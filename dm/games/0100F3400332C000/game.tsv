@@ -5,7 +5,6 @@ program_id	0100F3400332C000
 name	Xenoblade Chronicles 2 (Japan)
 ipa	XenobladeChronicles2JP.ipa
 app_category	public.app-category.role-playing-games
-pad_layout	full
 
 build	v1048576	3.0.1	main=a1b349c65f6ec42d252e16a25e36e507	subsdk0=2201bb705408ef610e9aac23195011d1	sdk=867b345248124ef3d70e3202e221e978
 package	v1048576
@@ -13,7 +12,7 @@ shader_versions	v1048576
 
 modules	main subsdk0 sdk
 romfs_marker	bf2.ard
-zip_store	.ard:.arh:.webm:.metallib
+zip_store	.ard:.arh:.webm
 
 # The survey reports the same memory layout as 0100E95004038000; the NPDM declares no system resource.
 mem_reserve	0x100000000

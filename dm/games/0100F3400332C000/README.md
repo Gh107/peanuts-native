@@ -52,6 +52,17 @@ The 2026-12-01 test build (`fdd7ca242178`) combined the two PRs on `dev`. Frame 
 
 Each row uses four 112-frame captures for frame times. A 2.1-second forward input on Turnip moved the objective marker from 63 to 48 at 60 FPS and from 62 to 49 at 30 FPS after returning to nearly the same spot. This checks local movement only. The [retest report](https://github.com/igawa6/peanuts-native/pull/967#issuecomment-7299255232) includes the Turnip log and both `vk_pipelines.keys` files (550 keys on Qualcomm and 444 on Turnip).
 
+#### Game clock at 30 and 60 FPS
+
+On Turnip T30 with frame generation off, Rex stood at the first Argentum checkpoint. The game's day/night clock was read from four rendered frames roughly ten real seconds apart at each cap.
+
+| Cap | In-game clock at 0, 10, 20 and 30 s | Real elapsed time | Native frames per second |
+| --- | --- | ---: | ---: |
+| 30 FPS | 13:30, 13:40, 13:50, 14:00 | 29.997 s | 29.97 |
+| 60 FPS | 15:36, 15:46, 15:56, 16:06 | 29.999 s | 60.10 |
+
+The clock advanced one game minute per real second at both caps, within the game's one-minute display resolution. This covers the port's idle day/night clock. Later gameplay timing is still open.
+
 ## Tested on
 
 Lenovo Legion Y700 Gen 5 (TB323FU, Snapdragon 8 Elite Gen 5, Adreno 840, 16 GB RAM, Android 16), 2026-11-27. Android reported 15,606,732 KiB usable RAM. The original gameplay measurements used an earlier development APK. The December 1 retest used the same tablet, now with the rebased profiles and host.
@@ -68,6 +79,8 @@ The survey found NVN in SDK 3.5.0, with `main`, `subsdk0` (NintendoSDK_movie) an
 ### Shaders
 
 The base and update split produced 12,738 keys: 4,089 vertex, 8,633 pixel, three geometry, and 13 compute. Six keys came from `main`. The split also found 9,512 vertex/pixel variation pairs. The tables were generated without add-on content.
+
+Fast Prepare uses [shader_files.tsv](shader_files.tsv). On Windows, using the same local Japan 3.0.1 dump and eight split workers, the full split took 91.09 s and the targeted split took 56.67 s. The targeted scan read one of 28,181 RomFS files. The map, compute facts, shader pairs and pipeline pairs were byte-for-byte identical between the two splits and the committed profile.
 
 
 ## Open
