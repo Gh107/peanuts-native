@@ -40,9 +40,21 @@ The notification runs had one-second samples of 53.7–61.0 and 59.0–61.0 FPS.
 
 The patch sites and animation corrections were cross-checked against [xc2-recomp's 3.0.1 timing patches](https://github.com/AksharDP/xc2-recomp/blob/fbebec796097f730eb723e81030259179cbab4ef/recomp/patches-v301.txt). All 13 original timing-site fingerprints matched the Japanese 3.0.1 module. Peanuts validates the Build ID and the original words it replaces before it installs the plan. See [the xc2-recomp MIT license](LICENSE.xc2-recomp).
 
+### Retest on dev
+
+The 2026-12-01 test build (`fdd7ca242178`) combined the two PRs on `dev`. Frame generation was off (`DM_LSFG=0`). Each driver started with empty Vulkan pipeline and shader parts caches. At the first Chapter 1 Argentum checkpoint, a scripted route combined walking and camera turns for about 25 seconds. The system driver still stretched Rex's geometry. Turnip T30 showed no stretching on the route.
+
+| Driver and cap | Native FPS in five-second windows | Median frame time | Slowest captured frame |
+| --- | ---: | ---: | ---: |
+| Turnip T30, 30 FPS | 29.8–30.2 | 33.34 ms | 33.83 ms |
+| Turnip T30, 60 FPS | 59.8–60.0 | 16.67 ms | 21.54 ms |
+| Qualcomm 842.31, 60 FPS | 54.7–57.7 | 16.66 ms | 73.02 ms |
+
+Each row uses four 112-frame captures for frame times. A 2.1-second forward input on Turnip moved the objective marker from 63 to 48 at 60 FPS and from 62 to 49 at 30 FPS after returning to nearly the same spot. This checks local movement only. The [retest report](https://github.com/igawa6/peanuts-native/pull/967#issuecomment-7299255232) includes the Turnip log and both `vk_pipelines.keys` files (550 keys on Qualcomm and 444 on Turnip).
+
 ## Tested on
 
-Lenovo Legion Y700 Gen 5 (TB323FU, Snapdragon 8 Elite Gen 5, Adreno 840, 16 GB RAM, Android 16), 2026-11-27. Android reported 15,606,732 KiB usable RAM. The gameplay measurements above used an earlier development APK.
+Lenovo Legion Y700 Gen 5 (TB323FU, Snapdragon 8 Elite Gen 5, Adreno 840, 16 GB RAM, Android 16), 2026-11-27. Android reported 15,606,732 KiB usable RAM. The original gameplay measurements used an earlier development APK. The December 1 retest used the same tablet, now with the rebased profiles and host.
 
 - **Qualcomm system driver 842.31:** Started a new game in Simplified Chinese on Normal, played through the King Crustip fight, reached Argentum in Chapter One, and created a manual save. Typical five-second log samples in the title and field were about 30 fps. Rex's model showed streaks before drawing his weapon and stretched across the screen in Argentum. The first run also saw three rejected pre-rasterization pipeline libraries and continued using whole pipelines.
 - **MrPurple Turnip T30 (PurpleVK 26.3.0-devel, driver ID 18):** Restarted and loaded the Argentum save, then walked and rotated the camera in the same area. The observed character streaks were absent and recent five-second log samples were about 30 fps. The main Build ID in the Android log matches the profile.
@@ -60,6 +72,6 @@ The base and update split produced 12,738 keys: 4,089 vertex, 8,633 pixel, three
 
 ## Open
 
-- Display pacing is marked experimental (`fps_limit_present 1`). The 20, 40, 45, 90 and 120 FPS caps are outside the reviewed menu until their frame times and game speed are verified.
+- Display pacing is marked experimental (`fps_limit_present 1`). The 20, 40, 45, 90 and 120 FPS caps are disabled in the cap menu until their frame times and game speed are verified.
 - The final APK was retested at the port with notifications enabled and frame generation off. The 45 cap produced about 45 FPS and the 90 cap about 90 FPS. The 120 cap used the 120 Hz display mode and produced roughly 88–91 FPS before the reported CPU ceilings fell to 0.998/1.747 GHz. Subsequent samples were about 74–78 FPS. Returning to the 60 cap restored about 60 FPS at the lower ceilings.
-- Later chapters, DLC, battles and cutscenes at 60 FPS, and fresh-cache pipeline keys for each driver remain to be checked.
+- Later chapters, DLC, battles and cutscenes at 60 FPS remain to be checked.
