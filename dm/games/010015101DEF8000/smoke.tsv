@@ -1,0 +1,9 @@
+# Phone route from an empty save: A every 110 frames (about 1.8 s) through the title, the first-run notices, the main menu and the control method into puzzle P001 of Picross (5x5), on the board from about frame 1,750; the last presses land on its first cell. That puzzle's start is where the replay worker hang of #1044 showed.
+# Frame steps halved by peanuts/scripts/smoke_halve.py: written on a phone against the doubled frame count before GitHub issue #2462 was fixed.
+android_save	new
+android_keys	f130:A,f240:A,f350:A,f460:A,f570:A,f680:A,f790:A,f900:A,f1010:A,f1120:A,f1230:A,f1340:A,f1450:A,f1560:A,f1670:A,f1780:A,f1890:A
+android_secs	95
+android_reach	4800@85
+android_window	75	15
+android_shots	80,92
+android_hang	20

@@ -1,0 +1,39 @@
+# Provisional game profile of PICROSS S NAMCO LEGENDARY edition (Switch, update 1.0.2, v131072), Unity 2021.3.30f1, SDK 16.2.0, NVN.
+# PEANUTS: new profile, provisional (see README.md)
+
+# ---- Identity ----
+title_id	010015101DEF8000
+program_id	010015101DEF8000
+
+# ---- App ----
+name	PICROSS S NAMCO LEGENDARY edition
+ipa	PicrossSNamcoLegendaryEdition.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=b67a696a58ff1faa912bf917ad5e4814	subsdk0=ff0149d0b5e882b87c2f06a981302b13	sdk=3053b22935e32ddf15ef81997603e5c2
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets
+zip_store	.assets:.dat
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: the 5 GB block with a 4.375 GB alias region; mem_stack and app_pool are the defaults
+mem_reserve	0x140000000
+mem_alias	0x118000000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+# the NPDM's address space type, 39-bit: read from the update's main.npdm (META +0xc = 0x37, type 3). The Switch's 64 GB alias region, reserved without commit, holds Unity's own reservations without a hand-sized block (dm/host/guest_layout.h)
+address_space	39
+
+# ---- Graphics ----
+# Default gates (peanuts-docs/development/development.md): baseline 2 takes DM_VK_IMG_DECL_REMAKE (epoch 1), DM_VK_IMG_DEAD and DM_VK_TEX_LINGER_FRESH (epoch 2), checked on the AYN Thor: the halved smoke route reached the P001 board in all five runs with no [gate] line
+baseline	2
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	PICROSS S NAMCO LEGENDARY edition shaders (provisional profile)

@@ -227,6 +227,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Persona 5 Royal, Asian release](01004B10157F2000/README.md) | `01004B10157F2000` | 1.0.2 | 13.3.2 | Atlus GFD / Needle (CRI middleware) | NVN |
 | [PICROSS S](0100BA0003EEA000/README.md) | `0100BA0003EEA000` | 1.6.2 | 13.3.2 | Unity 2019.4.35f1 IL2CPP | NVN <!-- PEANUTS: Peanuts-only profile, provisional --> |
 | [PICROSS S GENESIS & Master System edition](010089701567A000/README.md) | `010089701567A000` | 1.1.0 | 10.4.1 | Unity 2019.4.8f1 IL2CPP | NVN <!-- PEANUTS: Peanuts-only profile, provisional --> |
+| [PICROSS S NAMCO LEGENDARY edition](010015101DEF8000/README.md) | `010015101DEF8000` | 1.0.2 | 16.2.0 | Unity 2021.3.30f1 IL2CPP | NVN <!-- PEANUTS: Peanuts-only profile, provisional --> |
 | [PICROSS S+](0100D7B01AE58000/README.md) | `0100D7B01AE58000` | 1.0.1 | 16.2.0 | Unity 2021.3 IL2CPP | NVN <!-- PEANUTS: Peanuts-only profile, provisional --> |
 | [PICROSS S2](0100C9600A88E000/README.md) | `0100C9600A88E000` | 1.5.3 | 13.3.2 | Unity 2019.4.35f1 IL2CPP | NVN <!-- PEANUTS: Peanuts-only profile, provisional --> |
 | [PICROSS S3](010079200D330000/README.md) | `010079200D330000` | 1.5.3 | 13.3.2 | Unity 2019.4.35f1 IL2CPP | NVN <!-- PEANUTS: Peanuts-only profile, provisional --> |
