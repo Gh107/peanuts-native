@@ -1,0 +1,9 @@
+# Phone route from an empty save: A every 110 frames (about 1.8 s) through the title, the main menu, the first-run notices (the tutorial offer, the control method, the help roulette) into puzzle P001 of Picross (5x5), on the board from about frame 1,275; the last presses answer the error-correction notice and land on the board.
+# Frame steps halved by peanuts/scripts/smoke_halve.py: written on a phone against the doubled frame count before GitHub issue #2462 was fixed.
+android_save	new
+android_keys	f150:A,f260:A,f370:A,f480:A,f590:A,f700:A,f810:A,f920:A,f1030:A,f1140:A,f1250:A,f1360:A,f1470:A,f1580:A
+android_secs	95
+android_reach	4800@85
+android_window	75	15
+android_shots	80,92
+android_hang	20
