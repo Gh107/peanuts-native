@@ -5,13 +5,21 @@ Update 1.6.2 (`v589824`), SDK 13.3.2. **Unity 2019.4.35f1** (IL2CPP), rendering 
 
 ## Status
 
-**Provisional.** The profile was first made with nx2android's experimental port (its survey, `dm/games/profile_guess.py` and `shader_split.py`); the shader tables were then written again by this tree's `shader_split.py`. A development build of the app with this profile prepared the game on the phone and ran it from its title screen through its menus into puzzles P003 and P004 (5×5 and 10×10; P001 and P002 had been played by hand before), which were solved; the second puzzle's picture and time were then shown in the puzzle list. No crash in the log. The puzzle timer keeps real time: in the recorded run of PICROSS S it went 0, 9, 19, 29 s in 10 s steps of video, and in every game it read 00:00:14 at the same scripted point. Frame times over the run: median 16.8 ms (the panel's 59.6 Hz), the slowest 300-frame window's 95th percentile 23.6 ms, 0 frames dropped; the only longer frames (up to about 0.2 s) are while the game loads. Memory: footprint up to 923 MiB.
+**Provisional; it plays with the app's default settings.** A development build of `dev` with this profile prepared the game on the phone and played it from the library through the title and menus into puzzles, on Turnip 27.0.0-R2 and on the system driver, the replay worker on. A script solved puzzles of each kind the game's first lists hold (Picross 5x5; Picross 10x10; Picross 15x15; Picross 20x15; Mega Picross 5x5; Mega Picross 10x10; Mega Picross 15x15; Mega Picross 20x15), with the solutions read from the game's own puzzle data. One run per driver; none has a crash, a lost device or a stuck GPU wait in its log:
+
+| Driver | Run | Puzzles | Frame rate (SurfaceFlinger) | Frame time p50 / slowest window's p95 | Longest frame | PSS peak |
+|---|---|---|---|---|---|---|
+| Turnip 27.0.0-R2 | 10.6 min | 9 | 59.6 fps (lowest 10 s sample 55.6) | 16.82 / 23.26 ms | 248 ms | 1,081 MiB |
+| System | 10.5 min | 9 | 59.6 fps (lowest 10 s sample 55.6) | 16.82 / 22.78 ms | 206 ms | 1,012 MiB |
+
+Frame times are the log's 300-frame windows, PSS `dumpsys meminfo` every minute. The long frames (25 and 25 over 100 ms) come when a puzzle opens or closes: the game's main thread works for up to 187 ms of CPU while its render thread waits on it (`guest waits … condvar, ended by 0x1001 'main thread'`), with no pipeline built and no GPU wait. Audio: 2 and 2 underruns in the first 2,000 callbacks, none after. The puzzle timer keeps real time (31 s on the clock over 30 s of the recording, the clock showing whole seconds).
 
 ## Tested on
 
 - AYN Thor MAX: Snapdragon 8 Gen 2 (Adreno 740), 16 GB, Android 13.
-- Qualcomm's own driver (system): Vulkan 1.3.128, compiler E031.41.03.47, driver build 69e13475cb of 12/27/23.
-- The app's default settings: frame rate cap 60, upscaler SGSR1.
+- Turnip 27.0.0-R2 (Mesa 27.0.0-devel `2648b2059f`), the game's GPU driver in its Game settings.
+- Qualcomm's own driver (system): Vulkan 1.3.128, compiler E031.41.03.47, driver build 69e13475cb of 12/27/23, picked through `DM_VK_DRIVER` in `env-0100BA0003EEA000.txt`.
+- The app's default settings (frame rate cap 60, upscaler SGSR1).
 
 ## Frame rate
 
@@ -19,27 +27,16 @@ Game owned. The host logs `present cap 60 fps not applied`: this `main` has neit
 
 ## Builds
 
-| Module | Build ID |
-|---|---|
-| `main` | `3b86ba97f214ea43929e3a4a0947bf1b` |
-| `subsdk0` | `a8cb97803f7f442a3b6cce1c7cd4ee4a` |
-| `sdk` | `357efc198e728cb5d55265aff304f03c` |
-
-The display version is 1.6.2, `v589824`; the profile's `build`, `package` and `shader_versions` rows all say `v589824`.
-
-## Shaders
-
-- `shader_split.py` writes 543 rows into `shader_map.tsv` from the UnityFS data under `Data/` (`shader_groups /Data/=data`).
-- `shader_files.tsv` from a full split with `DM_SPLIT_FILES`. A targeted split (`DM_SPLIT_TARGETED=1`) reads 21 of the 339 RomFS files and writes `shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv` and `pso_pairs.tsv` byte for byte as the full split does: on a PC 4 s full, 3 s targeted. On the phone, Prepare took the targeted split (`its tables are the profile's, byte for byte`) and the full check passed for every shader.
+1.6.2, `v589824`; Build IDs in `game.tsv`.
 
 ## Found on this game
 
-- Nothing beyond the profile: the game needed no host change.
+- **Memory.** The NPDM declares a 39-bit address space (`address_space 39`): the Switch's 64 GB alias region holds Unity's reservations, and the profile keeps the 5 GB block the other 39-bit profiles use. The game's mapped part of the alias region reaches +3.50 GB in these runs.
 
 On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 
-- Only the first two puzzles of the Picross mode were played; Mega Picross, Clip Picross and the later pages were not opened.
-- Turnip and other phones were not tried.
-- The memory keys are the survey's guess; they held in this run.
+- **A start that hangs.** About 1 start in 10 never reaches its first frame and stays black on the app's "starting" line: at the start two of the game's threads take two of the host's locks, `LOG`'s `stderr` lock and `g_map_lock`, in opposite order, and each waits for the other (#2314). It is the host, not this profile: `dev` without `address_space` hangs as often. Stopping the game and starting it again plays.
+- The later pages of each list were not played.
+- Other phones were not tried.
