@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.0.2	2026-12-11	0.2.0
+changed	The game gets the 39-bit address space its files ask for, as on a Switch, in place of a fixed memory block.	zeedif	2337
 version	1.0.1	2026-12-10	0.2.0	5c1a3b5380d97d52404a2266a805baf7ceab5e495c11bfe278891cd67cc9cb03
 changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.0	2026-12-01	0.1.10	ea9c70c7275c138d5888aefeba3a6ae8d09a8e9952567682a82c9940a287e6d5
