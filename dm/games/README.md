@@ -313,6 +313,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [The Legend of Zelda: Link's Awakening](01006BB00C6F0000/README.md) | `01006BB00C6F0000` | 1.1.0 | 8.2.0 | Grezzo's engine on NintendoWare | NVN |
 | [The Legend of Zelda: Skyward Sword HD](01002DA013484000/README.md) | `01002DA013484000` | 1.0.1 | 11.4.0 | Nintendo's Wii-era engine, ported by Tantalus | NVN |
 | [The Legend of Zelda: Tears of the Kingdom](0100F2C0115B6000/README.md) | `0100F2C0115B6000` | 1.4.3 | 20.5.22 | Nintendo EPD (sead / agl / gsys) | NVN |
+| [The Stretchers](0100AA400A238000/README.md) | `0100AA400A238000` | 1.0.0 (base) | 5 | Unreal Engine | NVN |
 | [The Walking Dead: The Complete First Season](010029200B6AA000/README.md) | `010029200B6AA000` | 1.0.1 | 4.5.0 | Telltale Tool | NVN <!-- PEANUTS: Peanuts-only profile --> |
 | [The Witcher 3: Wild Hunt — Complete Edition](01003D100E9C6000/README.md) | `01003D100E9C6000` | 4.04b | 15.3.0 | REDengine 3 (Saber Interactive port), Havok, Wwise | NVN <!-- PEANUTS: from nxnative's RU profile, EU edition --> |
 | [Tiebreak: Official Game of the ATP and WTA](010008301AA96000/README.md) | `010008301AA96000` | 1.5.0 | 19.3.3 | Big Ant Studios' engine | NVN <!-- PEANUTS: Peanuts-only profile --> |
