@@ -2808,6 +2808,7 @@ def raw_shaders(d, label, known=()):
                 found.append((st, code, k))
                 if chosen: break
         if not chosen and not found: found = flush_code(d, label, c, nctl, n, ctl)   # PEANUTS(upstream-candidate): neither neighbour passes (flush_code)
+        if not chosen and len(found) > 1: found = [f for f in found if cry_record(d, f[2], n, nctl)] or found   #  a CryEngine record names its code area (cry_record)
         if not chosen and len(found) != 1: found = []   # both neighbours pass the checks, so which one the control section owns stays unknown
         for st, code, k in found: out.append((f'{label}#RAW@{c:#x}', st, ctl, code)); taken += [(c, c + nctl), (k, k + n)]; why = None
         if why: print(f'[RED] {label} control section @{c:#x}: {why}; left out', flush=True)
@@ -2825,6 +2826,14 @@ def raw_shaders(d, label, known=()):
         st, code, k = found[0]
         out.append((f'{label}#RAW@{c:#x}', st, ctl, code)); taken += [(c, c + nctl), (k, k + n)]
     return nx + out   # PEANUTS(upstream-candidate): nx
+
+def cry_record(d, k, n, nctl):
+    """ whether the code area at k opens a CryEngine shader record in main: 'Shader' padded to 8 bytes, then {u32 stage (0 vertex, 1 pixel, 5 compute),
+    u32 code length, u32 control length, u32 length of the rest}, then the code area, then its control section. Crysis Remastered keeps its 13 engine shaders this way
+    (main+0x2d1bce0 to +0x2d32c50). A compute code area has no header, so both neighbours of the compute control section main+0x2d1e7d0 pass the length check and it was left
+    out: shader 9ae3702d96f08163, which the game asked for at every run; without it objects, fire and characters vanished a second or two after the camera stopped.
+    The record names the one before the control section"""
+    return k >= 24 and d[k - 24:k - 16] == b'Shader\0\0' and struct.unpack_from('<II', d, k - 12) == (n, nctl)
 
 def flush_code(d, label, c, nctl, n, ctl):
     """PEANUTS(upstream-candidate): the code area that starts exactly at the control section's end (c + its length, no 16-byte alignment), for raw_shaders when neither of its

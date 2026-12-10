@@ -468,6 +468,14 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Fix:** `raw_shaders` tries one more code area, the one starting exactly at the control section's end (`flush_code`), only for a control section with no built-address evidence and when neither neighbour passes the checks. A control section taken by the rule above keeps its code area.
 - **Found on:** The Elder Scrolls V: Skyrim (`01000A10041EA000`, update v393216, main `0c0cac3fcf0f0beb`): 37 of its movie player's 50 records (3 at `main+0x20e0cf0`, 48 at `main+0x21216c8`) were left out; the opening movie binds two of them.
 
+### CryEngine shader records in main (headerless compute code)
+
+
+- **Symptom:** on Android, objects, fire, particles and characters show while the camera moves and vanish a second or two after it stops. The log has `[RED] vk: shader 9ae3702d96f08163 (program stage 0) is not in the shader library` every run, and the split prints `[RED] main control section @0x2d1e7d0: no code area: … left out`. The occlusion statistics show almost every samples-passed report segment reading 0 samples (324 of 327 a frame).
+- **Cause:** CryEngine keeps its engine programs in `main` as records: `'Shader'` padded to 8 bytes, `{u32 stage (0 vertex, 1 pixel, 5 compute), u32 code length, u32 control length, u32 length of the rest}`, the code area, then the control section. No relocation and no built address points at them, so the neighbour rule decides. A compute code area has no header and is checked by its length only, so both neighbours of the compute control section passed and it was left out. Without that compute shader the game's occlusion results read 0 samples and its CPU culling hid what it tested once the camera was still.
+- **Fix:** when both neighbours pass, `raw_shaders` keeps the one a CryEngine record opens with this control section's two lengths (`cry_record`). The other 12 programs of that `main` already had exactly one passing neighbour and are unchanged.
+- **Found on:** Crysis Remastered (0100E66010ADE000, 1.8.0, 13 records from `main+0x2d1bce0` to `+0x2d32c50`). With the shader in the library, the start position keeps its rocks and trees with the camera still for over a minute (Turnip, AYANEO Pocket FIT).
+
 ### SNVN program records in Retro Studios' RFRM forms
 
 <!-- nxnative Retro reader format notes, including the Prime 4 zstd and aligned-record fixes. -->
