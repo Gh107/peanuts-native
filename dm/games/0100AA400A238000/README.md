@@ -2,8 +2,8 @@
 
 ## Status
 
-Switch 1 base 1.0.0 prepares and plays on Android with the separate Unreal
-PAK v5 reader change ([#2548](https://github.com/igawa6/peanuts-native/pull/2548)). The route drove from the practice house to Gone Haywire,
+Switch 1 base 1.0.0 prepares and plays on Android with Unreal PAK v5
+support, now available on dev in `87c97f2f`. The route drove from the practice house to Gone Haywire,
 used both medics and the stretcher, rescued all five farmers, and drove back
 toward the hospital. The hospital drop-off was not completed in this run.
 
@@ -22,7 +22,8 @@ PSS values was 3,203,267 KiB. No missing-shader or red runtime log line in
 the game-owned run.
 
 With the PAK v5 fix, the 4,913-key desktop full and targeted shader tables
-matched byte for byte. Android Prepare matched those tables. The desktop
+matched byte for byte. Android Prepare matched those tables. The landed
+dev reader reproduced all four profile tables byte for byte. The desktop
 pack validated all 5,928 modules for Vulkan 1.3. A separate cold-cache
 smoke replay on the test build based on `24f42e1b109d` started a new save
 and moved both medics in the practice room. It recorded 2,788 frames by
@@ -42,4 +43,4 @@ stock Qualcomm, or later-mission run is claimed. The 32-minute rescue and
 drive were on the earlier candidate, not on the final branch. The current
 smoke kept the original default gates. Memory values marked as guesses in
 game.tsv are virtual layout inputs, not measured resident memory. The
-legacy PAK v5 reader must land before opening this profile for review.
+current dev shader extraction was repeated on desktop, not on the device.
