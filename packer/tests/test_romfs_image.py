@@ -6,6 +6,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -70,7 +71,12 @@ class Images(unittest.TestCase):
         self.assertEqual(image.file_identity(self.dst), identity)
         # Same length and a restored mtime: ctime still invalidates the cached image.
         times = (self.src / 'a').stat()
-        (self.src / 'a').write_bytes(b'new')
+        # written until its ctime moves: Linux stamps file times from a clock that moves once a tick (a few ms), so a write right after the pack can share
+        # the ctime the image recorded, and the change is then rightly not seen
+        for _ in range(1000):
+            (self.src / 'a').write_bytes(b'new')
+            if (self.src / 'a').stat().st_ctime_ns != times.st_ctime_ns: break
+            time.sleep(0.001)
         os.utime(self.src / 'a', ns=(times.st_atime_ns, times.st_mtime_ns))
         image.pack(self.src, self.dst, reuse=True)
         self.assertEqual(self.content('a'), b'new')
