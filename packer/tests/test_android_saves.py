@@ -593,8 +593,8 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
 
     def test_case_folding_volume_is_probed(self):
         """plat_android.c fs_case_insensitive says whether the volume folds case: there "SAVE.DAT" matches an old "save.dat" by lstat, so plat_clone_changed checks each
-        name against the old copy's listing (a folder that cannot be probed counts as folding). A case-folding volume is simulated by lower-casing the last name of
-        every path lstat sees"""
+        name against the old copy's listing (a folder that cannot be probed counts as folding). Both kinds of volume are simulated, whatever the temporary folder's is (a Mac's
+        folds case): lstat matches the last name of a path ignoring case on one, exactly on the other"""
         src = PLAT.read_text()
         a = src.index('static int fs_case_insensitive'); fn = src[a:src.index('\n}\n', a) + 3]
         b = src.index('int plat_clone_changed'); body = src[b:src.index('\n}\n', b)]
@@ -602,12 +602,15 @@ static int rec_rename(const char *a, const char *b) { struct stat st; const char
         self.assertIn('fold ? &clash : NULL', body, 'a folding volume has its names checked exactly')
         main = 'int main(int c, char **v) { return fs_case_insensitive(v[1]); }\n'
         head = '#include <stdio.h>\n#include <errno.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <ctype.h>\n#include <string.h>\n#include <sys/stat.h>\n'
+        exact = ('static int exact_lstat(const char *p, struct stat *st) { char q[4200]; snprintf(q, sizeof q, "%s", p); char *n = strrchr(q, 0x2f); *n++ = 0; DIR *d = opendir(q); struct dirent *e;\n'
+                 'while (d && (e = readdir(d))) if (!strcmp(e->d_name, n)) { closedir(d); return lstat(p, st); }\n'
+                 'if (d) closedir(d); errno = ENOENT; return -1; }\n#define lstat(p, s) exact_lstat(p, s)\n')
         fold = ('static int fold_lstat(const char *p, struct stat *st) { char q[4200]; snprintf(q, sizeof q, "%s", p); char *n = strrchr(q, 0x2f); *n++ = 0; DIR *d = opendir(q); struct dirent *e;\n'
                 'while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, n)) { char r[4400]; snprintf(r, sizeof r, "%s/%s", q, e->d_name); closedir(d); return lstat(r, st); }\n'
                 'if (d) closedir(d); errno = ENOENT; return -1; }\n#define lstat(p, s) fold_lstat(p, s)\n')
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            (d / 'cs.c').write_text(head + fn + main)
+            (d / 'cs.c').write_text(head + '#include <dirent.h>\n#include <errno.h>\n' + exact + fn + main)
             (d / 'ci.c').write_text(head + '#include <dirent.h>\n#include <errno.h>\n#include <strings.h>\n' + fold + fn + main)
             (d / 'io.c').write_text(head + '#define lstat(p, s) (errno = EIO, -1)\n' + fn + main)
             for n in ('cs', 'ci', 'io'): subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(d / n), str(d / (n + '.c'))], check=True, capture_output=True, text=True)
