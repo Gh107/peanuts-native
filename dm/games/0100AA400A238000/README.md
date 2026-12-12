@@ -38,9 +38,11 @@ guest virtual ranges, not resident memory.
 
 ## Open
 
-The long run used solo control of both medics. No separate controller,
-stock Qualcomm, or later-mission run is claimed. The 32-minute rescue and
-drive were on the earlier candidate, not on the final branch. The current
-smoke kept the original default gates. Memory values marked as guesses in
-game.tsv are virtual layout inputs, not measured resident memory. The
-current dev shader extraction was repeated on desktop, not on the device.
+On the cold drive to Gone Haywire, shader `654f72b561c57f2c` requested a
+single-sample 2D view of a multisampled D24S8 image at binding 257. The
+renderer left it unbound. The ambulance still drove into town. The effect
+on the picture is unknown.
+
+The long run used solo control of both medics on a combined test build.
+A second controller, the Qualcomm system driver and later missions remain
+untested.
