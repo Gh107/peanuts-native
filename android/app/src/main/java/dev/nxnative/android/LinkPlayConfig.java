@@ -89,7 +89,7 @@ final class LinkPlayConfig {
 
     /**
      * Off or invalid choices clear earlier global settings. The game's later typed environment lines can still override this choice. A join over the internet
-     * is off too: DM_COOP_INTERNET and DM_COOP_ROOM are the launcher's alone (dev.peanuts.online.OnlineEnv: only with the player's consent to online rooms),
+     * is off too: DM_COOP_INTERNET and DM_COOP_ROOM are the launcher's alone (OnlineEnv.launcherOnly: only with the player's consent to online rooms),
      * so GameActivity.guard would refuse them here, and a protocol 2 join to a public address finds no host. Internet play goes through Peanuts Online's rooms
      */
     static List<String> env(boolean enabled, String address, boolean internet, String room) {
