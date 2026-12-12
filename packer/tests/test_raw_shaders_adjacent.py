@@ -222,10 +222,10 @@ class RawShaders(unittest.TestCase):
 
     #  Crysis Remastered keeps its engine shaders in main as CryEngine records ('Shader', {stage, code length, control length, rest}, code area,
     # control section); its compute code area has no header, so both neighbours pass the length check and the record names the one before (cry_record)
-    def cry_image(self, n=NCODE, nctl=NCTL):
+    def cry_image(self, n=NCODE, nctl=NCTL, tag=b'Shader\0\0'):
         d = bytearray(image([CTL - NCODE, CTL + NCTL]))
         k = CTL - NCODE
-        d[k - 24:k - 16] = b'Shader\0\0'
+        d[k - 24:k - 16] = tag
         struct.pack_into('<4I', d, k - 16, 5, n, nctl, n + 0x60)
         return bytes(d)
 
@@ -238,6 +238,12 @@ class RawShaders(unittest.TestCase):
     def test_cryengine_record_with_other_lengths_decides_nothing(self):
         # a record whose lengths are not this control section's: both neighbours still pass, so neither is taken, as before
         out, log = self.shaders(self.cry_image(n=NCODE + 0x100))
+        self.assertEqual(out, [])
+        self.assertIn('[RED] main control section @0x1400:', log)
+
+    def test_lengths_without_the_cryengine_tag_decide_nothing(self):
+        # both lengths match by chance, but no 'Shader' tag opens the record: neither neighbour is taken
+        out, log = self.shaders(self.cry_image(tag=b'Shadow\0\0'))
         self.assertEqual(out, [])
         self.assertIn('[RED] main control section @0x1400:', log)
 
