@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x402000" android:required="false" />
+    <application
+        android:name=".NxApp"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.Peanuts"
+        android:extractNativeLibs="false"
+        android:allowNativeHeapPointerTagging="false"
+        android:largeHeap="true">
+        <activity
+            android:name=".ConformanceActivity"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:theme="@style/Theme.Peanuts"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name=".LogProvider"
+            android:authorities="${applicationId}.logs"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <provider
+            android:name="dev.peanuts.ui.ThemeStart"
+            android:authorities="${applicationId}.theme"
+            android:exported="false"
+            android:initOrder="100" />
+    </application>
+</manifest>

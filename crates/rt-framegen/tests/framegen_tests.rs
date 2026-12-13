@@ -1,17 +1,21 @@
+// Peanuts Native Core v2 — Frame Generation Unit & FFI Tests
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
 use core::ffi::CStr;
+use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rt_framegen::{
     evaluate_readiness, extract_pe_shaders, pn_fg_evaluate_readiness, pn_fg_extract_pe_shaders,
-    pn_fg_free_shader_archive, pn_fg_pacer_init, pn_fg_pacer_reset, pn_fg_pacer_step,
-    pn_fg_pe_status_name, pn_fg_plan_lsfg_chain, pn_fg_readiness_name, pn_fg_validate_pe_bytes,
-    required_shader_ids, validate_pe_bytes, PnFgPaceInput, PnFgPaceOutput, PnFgPacer,
-    PnLsfgReadiness, PnLsfgReadinessInput, PnLsfgReadinessReport, PnLsfgShaderArchive, PnPeStatus,
-    PnSlabPlanSummary, PnSlabPlacement, SlabPlanner, PN_LSFG_NATIVE_FP16_OFFSET, PN_LSFG_NMODULES,
+    pn_fg_free_lossless_modules, pn_fg_free_shader_archive, pn_fg_load_lossless_dll,
+    pn_fg_pacer_init, pn_fg_pacer_reset, pn_fg_pacer_step, pn_fg_pe_status_name,
+    pn_fg_plan_lsfg_chain, pn_fg_readiness_name, pn_fg_validate_lossless_dll,
+    pn_fg_validate_pe_bytes, required_shader_ids, validate_pe_bytes, PnFgPaceInput,
+    PnFgPaceOutput, PnFgPacer, PnLsfgReadiness, PnLsfgReadinessInput, PnLsfgReadinessReport,
+    PnLsfgShaderArchive, PnPeStatus, PnSlabPlanSummary, PnSlabPlacement, SlabPlanner,
+    PN_LSFG_NATIVE_FP16_OFFSET, PN_LSFG_NMODULES,
 };
 
 fn find_cbindgen() -> Option<PathBuf> {
@@ -459,6 +463,79 @@ fn lossless_pe_parses_pe32_and_pe32_plus_and_rejects_malformed_inputs() {
     );
     let st_name = unsafe { CStr::from_ptr(pn_fg_pe_status_name(PnPeStatus::NotPe)) };
     assert_eq!(st_name.to_str().unwrap(), "not a Windows DLL (PE image)");
+}
+
+#[test]
+fn lossless_dll_path_ffi_validates_loads_and_frees_safely() {
+    let required_res_ids: Vec<u32> = required_shader_ids()
+        .iter()
+        .map(|id| id + PN_LSFG_NATIVE_FP16_OFFSET)
+        .collect();
+    let pe = build_synthetic_pe(true, &required_res_ids);
+    let tmp_dir = std::env::temp_dir().join(format!("pn-fg-dll-test-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let dll_path = tmp_dir.join("Lossless.dll");
+    std::fs::write(&dll_path, &pe).unwrap();
+    let c_path = CString::new(dll_path.to_string_lossy().as_bytes()).unwrap();
+
+    assert_eq!(
+        unsafe { pn_fg_validate_lossless_dll(c_path.as_ptr()) },
+        PnPeStatus::Ok
+    );
+
+    let mut arch = PnLsfgShaderArchive::default();
+    assert_eq!(
+        unsafe { pn_fg_load_lossless_dll(c_path.as_ptr(), &mut arch) },
+        PnPeStatus::Ok
+    );
+    assert_eq!(arch.count as usize, PN_LSFG_NMODULES);
+    let expected_ids = required_shader_ids();
+    for (idx, &expected_id) in expected_ids.iter().enumerate() {
+        let m = arch.modules[idx];
+        assert_eq!(m.id, expected_id);
+        assert!(m.nwords >= 5);
+        assert!(!m.words.is_null());
+        let words = unsafe { core::slice::from_raw_parts(m.words, m.nwords as usize) };
+        assert_eq!(words[5 + 7], 2);
+        assert_eq!(words[5 + 15], 1);
+        assert_eq!(words[5 + 23], 0);
+    }
+    unsafe { pn_fg_free_lossless_modules(&mut arch) };
+    assert_eq!(arch.count, 0);
+
+    // Missing path -> NotInstalled, null -> NotInstalled, empty file -> Unreadable, garbage -> NotPe.
+    let missing_path = CString::new(tmp_dir.join("missing.dll").to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(
+        unsafe { pn_fg_validate_lossless_dll(missing_path.as_ptr()) },
+        PnPeStatus::NotInstalled
+    );
+    assert_eq!(
+        unsafe { pn_fg_load_lossless_dll(missing_path.as_ptr(), &mut arch) },
+        PnPeStatus::NotInstalled
+    );
+    assert_eq!(
+        unsafe { pn_fg_validate_lossless_dll(core::ptr::null()) },
+        PnPeStatus::NotInstalled
+    );
+
+    let empty_path = tmp_dir.join("empty.dll");
+    std::fs::write(&empty_path, b"").unwrap();
+    let c_empty = CString::new(empty_path.to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(
+        unsafe { pn_fg_validate_lossless_dll(c_empty.as_ptr()) },
+        PnPeStatus::Unreadable
+    );
+
+    let bad_path = tmp_dir.join("bad.dll");
+    std::fs::write(&bad_path, b"not-a-pe").unwrap();
+    let c_bad = CString::new(bad_path.to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(
+        unsafe { pn_fg_validate_lossless_dll(c_bad.as_ptr()) },
+        PnPeStatus::NotPe
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
 #[test]

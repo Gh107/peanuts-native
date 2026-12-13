@@ -196,6 +196,14 @@ extern "C" {
 PnPeStatus pn_fg_validate_pe_bytes(const uint8_t *data, uintptr_t len);
 
 /**
+ * Validates a `Lossless.dll` file at `path` via bounds-checked PE32/PE32+ parsing.
+ *
+ * # Safety
+ * `path` must be null or point to a valid NUL-terminated C string.
+ */
+PnPeStatus pn_fg_validate_lossless_dll(const char *path);
+
+/**
  * Extracts and binding-renumbers all 25 LSFG performance SPIR-V modules from `Lossless.dll` bytes.
  *
  * # Safety
@@ -205,6 +213,24 @@ PnPeStatus pn_fg_validate_pe_bytes(const uint8_t *data, uintptr_t len);
 PnPeStatus pn_fg_extract_pe_shaders(const uint8_t *data,
                                     uintptr_t len,
                                     struct PnLsfgShaderArchive *out_archive);
+
+/**
+ * Reads `Lossless.dll` from `path`, extracts all 25 performance SPIR-V modules, and renumbers bindings.
+ *
+ * # Safety
+ * `path` must be null or point to a valid NUL-terminated C string, and `out_archive` must be valid,
+ * aligned, and non-null. Release buffers with `pn_fg_free_lossless_modules`.
+ */
+PnPeStatus pn_fg_load_lossless_dll(const char *path,
+                                   struct PnLsfgShaderArchive *out_archive);
+
+/**
+ * Frees SPIR-V word buffers allocated by `pn_fg_extract_pe_shaders` or `pn_fg_load_lossless_dll`.
+ *
+ * # Safety
+ * `archive` must be null or point to an initialized `PnLsfgShaderArchive`.
+ */
+void pn_fg_free_lossless_modules(struct PnLsfgShaderArchive *archive);
 
 /**
  * Frees SPIR-V word buffers allocated by `pn_fg_extract_pe_shaders`.

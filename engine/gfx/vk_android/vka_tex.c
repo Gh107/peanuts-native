@@ -124,6 +124,19 @@ static VkFormatFeatureFlags feats(VkFormat f) {
 static int fmt_of_slow(int nf, vka_fmt *o);
 // By NVN format, answered once (the draws ask for every target and texture view: ~3% of the replay thread in format lookups and the feature cache's lock)
 int vka_fmt_of(int nf, vka_fmt *o) {
+    if (vka_bcn_is_nvn(nf)) {
+        static _Atomic uint8_t bcn_st[2][16];
+        static vka_fmt bcn_memo[2][16];
+        int fb = vka_hal_bcn_fallback() ? 1 : 0;
+        int idx = nf - 0x41;
+        int k = atomic_load_explicit(&bcn_st[fb][idx], memory_order_acquire);
+        if (k == 1) { *o = bcn_memo[fb][idx]; return 1; }
+        if (k == 2) return 0;
+        vka_fmt f; int ok = fmt_of_slow(nf, &f);
+        if (ok) { bcn_memo[fb][idx] = f; *o = f; }
+        atomic_store_explicit(&bcn_st[fb][idx], ok ? 1 : 2, memory_order_release);
+        return ok;
+    }
     static _Atomic uint8_t st[512]; static vka_fmt memo[512];   // st: 0 unknown, 1 has a format (memo), 2 none
     if (nf >= 0 && nf < 512) {
         int k = atomic_load_explicit(&st[nf], memory_order_acquire);

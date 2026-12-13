@@ -32,6 +32,8 @@ typedef enum {
 
 // Initializes HAL dispatch once during device init (reads DM_VK_FORCE_SHADOW and DM_VK_FORCE_BCN_FALLBACK).
 void vka_hal_init(int driver_id, uint32_t vendor_id, uint32_t api_version, int placed, int fd_alias, int bcn_native);
+// Re-evaluates HAL memory strategy and BCn fallback overrides using saved probe state (used by conformance mode).
+void vka_hal_reapply_overrides(int force_shadow, int force_bcn_fallback);
 
 vka_backend_class_t vka_hal_backend(void);
 vka_mem_strategy_t vka_hal_mem_strategy(void);

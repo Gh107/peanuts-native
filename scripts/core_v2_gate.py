@@ -21,6 +21,7 @@ UNITTEST_MODULES = [
     "tests/test_core_rt_fixes.py",
     "tests/test_mali_hal_shadow.py",
     "tests/test_framegen_ui.py",
+    "tests/test_conformance_apk.py",
     "packer/tests/test_android_readiness.py",
     "packer/tests/test_android_recommend.py",
 ]
@@ -32,7 +33,10 @@ LF_CHECK_ROOTS = [
     "engine/include/pn_framegen.h",
     "engine/gfx/vk_android/vka_conformance.c",
     "engine/gfx/vk_android/vka_framegen.c",
+    "engine/gfx/vk_android/vk_android.h",
+    "engine/gfx/vk_android/vka_tex.c",
     "engine/gfx/vk_android/lsfg/lsfg.h",
+    "engine/gfx/vk_android/lsfg/lsfg_dll.c",
     "engine/gfx/vk_android/lsfg/lsfg_chain.c",
     "engine/gfx/vk_android/vka_readiness.c",
     "engine/gfx/vk_android/vka_hal.h",
@@ -42,6 +46,11 @@ LF_CHECK_ROOTS = [
     "app/host/CMakeLists.txt",
     "app/build.gradle",
     "app/host/nxconformance.c",
+    "app/src/conformance/AndroidManifest.xml",
+    "app/src/main/cpp/nxlaunch.c",
+    "app/src/main/java/dev/peanuts/app/ConformanceActivity.java",
+    "app/src/main/java/dev/peanuts/app/LogProvider.java",
+    "app/src/main/java/dev/peanuts/app/Native.java",
     "app/src/main/java/dev/peanuts/app/Lsfg.java",
     "app/src/main/java/dev/peanuts/app/MainActivity.java",
     "app/src/main/java/dev/peanuts/build/PnkNative.java",
@@ -61,6 +70,7 @@ LF_CHECK_ROOTS = [
     "tests/test_core_rt_fixes.py",
     "tests/test_mali_hal_shadow.py",
     "tests/test_framegen_ui.py",
+    "tests/test_conformance_apk.py",
     ".github/workflows/core-v2.yml",
 ]
 

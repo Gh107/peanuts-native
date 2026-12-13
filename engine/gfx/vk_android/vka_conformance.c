@@ -4,6 +4,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#include "vka_hal.h"
 #include "vka_selftest_spv.h"
 #ifdef NX_LSFG
 #include "lsfg/lsfg.h"
@@ -322,6 +323,9 @@ static int json_extract_int(const char *json, const char *key, int def) {
 
 static char g_hal_json[131072];
 static int g_hal_rc = -1;
+static int g_conf_force_shadow = 0;
+static int g_conf_force_bcn_fallback = 0;
+static int g_conf_force_no_null_desc = 0;
 
 // ---------- Scenarios ----------
 
@@ -414,7 +418,7 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
         if (dst[i] != (0x12345600u + i)) match2 = 0;
     }
 
-    const char *mode = V.placed ? "placed" : V.fd_alias ? "fd_alias" : "mapped_fallback";
+    const char *mode = vka_shadow_on() ? "shadow_pool" : V.placed ? "placed" : V.fd_alias ? "fd_alias" : "mapped_fallback";
     mtl_queue_forget(q);
     conf_pool_destroy(&pool);
     if (!match1 || !match2) {
@@ -629,10 +633,12 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     conf_pool_destroy(&pool);
 
     if (!ok || max_diff > 2) {
-        snprintf(out->detail, sizeof out->detail, "rgba8 ok, BC1 draw failed: ok=%d px=%08x want=%08x diff=%d", ok, px_bc1, want_tri, max_diff);
+        snprintf(out->detail, sizeof out->detail, "rgba8 ok, BC1 draw failed (sw_fb=%d): ok=%d px=%08x want=%08x diff=%d",
+                 vka_hal_bcn_fallback(), ok, px_bc1, want_tri, max_diff);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "rgba8 exact + BC1-BC7 7/7 supported (BC1 max_diff=%d/255)", max_diff);
+    snprintf(out->detail, sizeof out->detail, "rgba8 exact + BC1-BC7 7/7 supported (sw_fallback=%d BC1 max_diff=%d/255)",
+             vka_hal_bcn_fallback(), max_diff);
     return CONF_PASS;
 }
 
@@ -1140,6 +1146,46 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
         return CONF_FAIL;
     }
 
+    int native_tested = 0;
+    if (!g_conf_force_no_null_desc && V.null_desc) {
+        lsfg_chain_destroy_cache();
+        lsfg_chain_set_force_dummy(0);
+        fg_smoke_outs_t n_outs;
+        if (!fg_smoke_outs_alloc(&n_outs, (VkExtent2D){64, 64})) {
+            lsfg_chain_set_force_dummy(-1);
+            if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
+            snprintf(out->detail, sizeof out->detail, "native output image allocation failed");
+            return CONF_FAIL;
+        }
+        lsfg_chain *nc = lsfg_chain_new(&mods, (VkExtent2D){64, 64}, 0.5f, n_outs.img, n_outs.view);
+        int n_dummy = nc ? lsfg_chain_dummy_active(nc) : -1;
+        VkResult nr = nc ? vk.vkBeginCommandBuffer(cb, &(VkCommandBufferBeginInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}) : VK_ERROR_INITIALIZATION_FAILED;
+        if (!nr) {
+            lsfg_chain_shared(nc, cb, 0);
+            lsfg_chain_shared(nc, cb, 1);
+            lsfg_chain_generate(nc, cb, 1, 1, 0);
+            nr = vk.vkEndCommandBuffer(cb);
+        }
+        if (!nr) {
+            VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+            pthread_mutex_lock(&V.qmu);
+            nr = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE);
+            pthread_mutex_unlock(&V.qmu);
+            if (!nr && !vka_queue_idle()) nr = VK_TIMEOUT;
+        }
+        lsfg_chain_free(nc);
+        fg_smoke_outs_free(&n_outs);
+        if (pfn_reset_cp) pfn_reset_cp(V.dev, cpool, 0);
+        if (!nc || n_dummy != 0 || nr != VK_SUCCESS) {
+            lsfg_chain_set_force_dummy(-1);
+            lsfg_chain_destroy_cache();
+            if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
+            snprintf(out->detail, sizeof out->detail, "native path failed: nc=%p dummy=%d vk=%d", (void *)nc, n_dummy, nr);
+            return CONF_FAIL;
+        }
+        native_tested = 1;
+    }
+
     lsfg_chain_destroy_cache();
     lsfg_chain_set_force_dummy(1);
 
@@ -1212,7 +1258,7 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
     double rss_delta = conf_rss_mb() - base_rss;
     out->rss_delta_mb = rss_delta;
 
-    lsfg_chain_set_force_dummy(-1);
+    lsfg_chain_set_force_dummy(g_conf_force_no_null_desc ? 1 : -1);
     lsfg_chain_destroy_cache();
     if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
 
@@ -1220,7 +1266,8 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
         snprintf(out->detail, sizeof out->detail, "rebuild_fail=%d pcache_hits=%d/22 rss_delta=%.2f MiB", rebuild_fail, pcache_hits, rss_delta);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "dummy=%d slabs=%d pcache_hits=22/22 rss_delta=%.2f MiB", dummy_ok, slabs, rss_delta);
+    snprintf(out->detail, sizeof out->detail, "native=%d dummy=%d slabs=%d pcache_hits=22/22 rss_delta=%.2f MiB",
+             native_tested, dummy_ok, slabs, rss_delta);
     return CONF_PASS;
 #endif
 }
@@ -1324,6 +1371,10 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     json_extract_str(g_hal_json, "driver_version", driver_ver, sizeof driver_ver);
     json_extract_str(g_hal_json, "selected_backend", selected_backend, sizeof selected_backend);
     json_extract_str(g_hal_json, "memory_strategy", memory_strategy, sizeof memory_strategy);
+    if (vka_ok()) {
+        snprintf(selected_backend, sizeof selected_backend, "%s", vka_hal_backend_name());
+        snprintf(memory_strategy, sizeof memory_strategy, "%s", vka_hal_mem_name());
+    }
     int driver_id = json_extract_int(g_hal_json, "driver_id", 0);
 
     const char *app_ver = getenv("DM_APP_VERSION");
@@ -1362,6 +1413,12 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     jput(&jb, "    \"driver_id\": %d,\n", driver_id);
     jput(&jb, "    \"selected_backend\": "); jstr_esc(&jb, selected_backend); jput(&jb, ",\n");
     jput(&jb, "    \"memory_strategy\": "); jstr_esc(&jb, memory_strategy); jput(&jb, "\n");
+    jput(&jb, "  },\n");
+    jput(&jb, "  \"simulation\": {\n");
+    jput(&jb, "    \"force_shadow\": %s,\n", g_conf_force_shadow ? "true" : "false");
+    jput(&jb, "    \"force_bcn_fallback\": %s,\n", g_conf_force_bcn_fallback ? "true" : "false");
+    jput(&jb, "    \"force_no_null_desc\": %s,\n", g_conf_force_no_null_desc ? "true" : "false");
+    jput(&jb, "    \"bcn_fallback_active\": %s\n", (vka_ok() && vka_hal_bcn_fallback()) ? "true" : "false");
     jput(&jb, "  },\n");
     jput(&jb, "  \"driver_profile\": %s,\n", (g_hal_rc >= 0 && g_hal_json[0] == '{') ? g_hal_json : "{}");
     jput(&jb, "  \"summary\": {\n");
@@ -1435,5 +1492,23 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     VLOG("conformance: summary passed=%d failed=%d skipped=%d duration=%.2fs", passed, failed, skipped, total_sec);
     free(results); free(statuses); free(durations); free(ran);
     return failed;
+}
+
+__attribute__((visibility("default"))) int nxhost_conformance_run(
+    const char *filter, const char *out_json_path,
+    int force_shadow, int force_bcn_fallback, int force_no_null_desc) {
+    g_conf_force_shadow = force_shadow ? 1 : 0;
+    g_conf_force_bcn_fallback = force_bcn_fallback ? 1 : 0;
+    g_conf_force_no_null_desc = force_no_null_desc ? 1 : 0;
+    setenv("DM_VK_FORCE_SHADOW", g_conf_force_shadow ? "1" : "0", 1);
+    setenv("DM_VK_FORCE_BCN_FALLBACK", g_conf_force_bcn_fallback ? "1" : "0", 1);
+    setenv("DM_VK_FORCE_NO_NULL_DESC", g_conf_force_no_null_desc ? "1" : "0", 1);
+    if (vka_ok()) {
+        vka_hal_reapply_overrides(g_conf_force_shadow, g_conf_force_bcn_fallback);
+    }
+#ifdef NX_LSFG
+    lsfg_chain_set_force_dummy(g_conf_force_no_null_desc ? 1 : -1);
+#endif
+    return nxhost_vk_conformance(NULL, filter, out_json_path);
 }
 #endif

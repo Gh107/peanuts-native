@@ -1,3 +1,7 @@
+// Peanuts Native Core v2 — LSFG Compute Chain (AFBC-Friendly Scoped Barriers)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native lsfg_chain.c by igawa6.
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -6,10 +10,9 @@
 
 // Ported to C for Banana Native from Eden's src/video_core/renderer_vulkan/present/lsfg_{common,chain,mipmaps,alpha,beta,gamma,delta,generate}.cpp: the compute passes of
 // Lossless Scaling's frame generation (performance set) over two input frames. Per game frame: mipmaps of the luminance-like flow input (7 levels), alpha (4 stages per
-// level, history of 3 frames), beta (5 stages); per generated frame: gamma at each level and delta at the 3 finest, then generate into the output image. The images,
-// descriptor sets and pass order are Eden's. Differences: every chain image is put in GENERAL layout once when the chain is made, so the barriers between passes are
-// global memory barriers (Eden's per-image barriers keep the layout GENERAL as well); the pipelines of one pass are made once and shared by the levels that run it; the
-// outputs are the frame generation's own images (vka_framegen.c) instead of the swapchain frames, and their descriptor sets are written when the chain is made
+// level, history of 3 frames), beta (5 stages); per generated frame: gamma at each level and delta at the 3 finest, then generate into the output image.
+// Core v2 upgrade: sampled read-only images transition to VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL with scoped VkImageMemoryBarriers instead of permanent GENERAL / global
+// barriers, preserving Mali AFBC and Adreno UBWC alongside pooled slab memory, 1x1 dummy descriptor fallback, and shared VkPipelineCache.
 #if defined(__ANDROID__)
 #include "../vka.h"
 #include "lsfg.h"
@@ -24,7 +27,7 @@ enum { HIST = 3, MIPS = 7, ALPHA_STAGES = 4, BETA_STAGES = 5, BETA_OUTPUTS = 6, 
        MAX_IMAGES = 192, MAX_SLABS = 16, MAX_UBO = 48, DESCRIPTORS_PER_TYPE = 4096, FIXED_SETS = 64, SETS_PER_SLOT = 112 };
 #define LSFG_SLAB_BYTES ((VkDeviceSize)(16u * 1024u * 1024u))
 
-typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkExtent2D ext; VkFormat fmt; } limg;
+typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkExtent2D ext; VkFormat fmt; VkImageLayout layout; } limg;
 typedef struct { VkDeviceMemory mem; VkDeviceSize size, used; uint32_t type_idx; } lslab;
 typedef struct { VkDescriptorSetLayout dsl; VkPipelineLayout pl; VkPipeline pipe; } lpass;
 typedef struct { struct { float ts; int fi, fis; } key; VkDeviceSize off; } lubo;
@@ -41,6 +44,7 @@ struct lsfg_chain {
     limg imgs[MAX_IMAGES]; int nimg;
     limg *dummy;
     limg *frames[2];
+    VkImage outs[LSFG_MAX_GENERATIONS];
     // mipmaps
     lpass mip_pass; VkDescriptorSet mip_sets[2]; VkExtent2D flow_ext; limg *mip[MIPS];
     // alpha
@@ -181,14 +185,14 @@ static VkResult slab_bind(lsfg_chain *c, limg *im, VkMemoryRequirements mr, uint
     return r;
 }
 
-static limg *img_new(lsfg_chain *c, VkExtent2D ext, VkFormat fmt) {
+static limg *img_new_usage(lsfg_chain *c, VkExtent2D ext, VkFormat fmt, VkImageUsageFlags usage) {
     if (c->bad) return NULL;
     if (c->nimg >= MAX_IMAGES) { VRED("lsfg: more than %d images", MAX_IMAGES); c->bad = 1; return NULL; }
     limg *im = &c->imgs[c->nimg++];
     im->ext = (VkExtent2D){ext.width ? ext.width : 1, ext.height ? ext.height : 1}; im->fmt = fmt;
+    im->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = fmt, .extent = {im->ext.width, im->ext.height, 1}, .mipLevels = 1, .arrayLayers = 1,
-        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+        .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage};
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img);
     VkMemoryRequirements mr = {0}; if (!r) vk.vkGetImageMemoryRequirements(V.dev, im->img, &mr);
     uint32_t mtype = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
@@ -198,6 +202,11 @@ static limg *img_new(lsfg_chain *c, VkExtent2D ext, VkFormat fmt) {
     if (!r) r = vk.vkCreateImageView(V.dev, &vi, NULL, &im->view);
     if (r) { VRED("lsfg: image %ux%u format %d: %d", im->ext.width, im->ext.height, fmt, r); c->bad = 1; return NULL; }
     return im;
+}
+
+static limg *img_new(lsfg_chain *c, VkExtent2D ext, VkFormat fmt) {
+    return img_new_usage(c, ext, fmt,
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
 }
 
 static VkSampler sampler_new(lsfg_chain *c, VkSamplerAddressMode mode, VkCompareOp op, int white) {
@@ -256,7 +265,13 @@ static void w_begin(lwriter *w, lsfg_chain *c, VkDescriptorSet s) { w->c = c; w-
 static void w_image(lwriter *w, VkDescriptorType t, VkSampler s, VkImageView v) {
     if (w->n >= 32) return;
     if (!v && t != VK_DESCRIPTOR_TYPE_SAMPLER && w->c && w->c->dummy) v = w->c->dummy->view;
-    w->ii[w->n] = (VkDescriptorImageInfo){s, v, v ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED};
+    VkImageLayout lay = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (v) {
+        lay = (t == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
+            ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+            : VK_IMAGE_LAYOUT_GENERAL;
+    }
+    w->ii[w->n] = (VkDescriptorImageInfo){s, v, lay};
     w->w[w->n] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = w->set, .dstBinding = w->n, .descriptorCount = 1, .descriptorType = t, .pImageInfo = &w->ii[w->n]};
     w->n++;
 }
@@ -274,13 +289,51 @@ static void w_ubo(lwriter *w, VkDeviceSize off) {
 }
 static void w_end(lwriter *w) { if (!w->c->bad && w->n) vk.vkUpdateDescriptorSets(V.dev, w->n, w->w, 0, NULL); }
 
-static void barrier(VkCommandBuffer cb, VkPipelineStageFlags src, VkAccessFlags sa, VkPipelineStageFlags dst, VkAccessFlags da) {
-    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = sa, .dstAccessMask = da};
-    vk.vkCmdPipelineBarrier(cb, src, dst, 0, 1, &mb, 0, NULL, 0, NULL);
+enum { LBAR_MAX = 32 };
+typedef struct {
+    VkImageMemoryBarrier bars[LBAR_MAX];
+    int n;
+    VkPipelineStageFlags src_stage;
+    VkPipelineStageFlags dst_stage;
+} lbar;
+
+static void bar_begin(lbar *b, VkPipelineStageFlags src, VkPipelineStageFlags dst) {
+    b->n = 0;
+    b->src_stage = src;
+    b->dst_stage = dst;
 }
-static void cbar(VkCommandBuffer cb) {   // one compute pass's writes before the next pass reads or overwrites them
-    barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+static void bar_flush(lbar *b, VkCommandBuffer cb) {
+    if (b->n > 0) {
+        vk.vkCmdPipelineBarrier(cb, b->src_stage, b->dst_stage, 0, 0, NULL, 0, NULL, (uint32_t)b->n, b->bars);
+        b->n = 0;
+    }
+}
+static void bar_raw(lbar *b, VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to,
+                    VkAccessFlags src_acc, VkAccessFlags dst_acc) {
+    if (!img) return;
+    if (b->n >= LBAR_MAX) bar_flush(b, cb);
+    b->bars[b->n++] = (VkImageMemoryBarrier){
+        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = src_acc,
+        .dstAccessMask = dst_acc,
+        .oldLayout = from,
+        .newLayout = to,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = img,
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+    };
+}
+static void bar_to_ro(lbar *b, VkCommandBuffer cb, limg *im, VkAccessFlags src_acc) {
+    if (!im) return;
+    if (im->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && !(src_acc & VK_ACCESS_TRANSFER_WRITE_BIT)) return;
+    bar_raw(b, cb, im->img, im->layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, src_acc, VK_ACCESS_SHADER_READ_BIT);
+    im->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+}
+static void bar_to_gen(lbar *b, VkCommandBuffer cb, limg *im) {
+    if (!im) return;
+    bar_raw(b, cb, im->img, im->layout, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    im->layout = VK_IMAGE_LAYOUT_GENERAL;
 }
 static void run(VkCommandBuffer cb, const lpass *p, VkDescriptorSet s, uint32_t gx, uint32_t gy) {
     vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipe);
@@ -326,8 +379,12 @@ lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_
     // Dummy 1x1 zeroed descriptor target when nullDescriptor is unavailable or forced off
     if (c->dummy_active) c->dummy = img_new(c, (VkExtent2D){1, 1}, LSFG_FORMAT);
 
-    // Inputs
-    for (int i = 0; i < 2; i++) c->frames[i] = img_new(c, ext, LSFG_FORMAT);
+    // Inputs (sampled-only after copy/blit: omit STORAGE_BIT to preserve Mali AFBC & Adreno UBWC)
+    for (int i = 0; i < 2; i++) {
+        c->frames[i] = img_new_usage(c, ext, LSFG_FORMAT,
+                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    }
+    for (int t = 0; t < LSFG_MAX_GENERATIONS; t++) c->outs[t] = outs ? outs[t] : VK_NULL_HANDLE;
 
     // Mipmaps (LsfgMipmaps)
     PASS(&c->mip_pass, LSFG_SH_MIPMAPS, {1, S_UBO}, {1, S_SMP}, {1, S_TEX}, {MIPS, S_STO});
@@ -467,7 +524,7 @@ lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_
         }
     }
 
-    // Every image in GENERAL layout, once (the outputs too)
+    // Chain images start in SHADER_READ_ONLY_OPTIMAL so unwritten history/sampled inputs match descriptors; outputs stay GENERAL
     if (!c->bad) {
         VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = V.qf};
         VkCommandBuffer cb = VK_NULL_HANDLE;
@@ -478,13 +535,21 @@ lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_
         VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
         if (!r) r = vk.vkBeginCommandBuffer(cb, &cbi);
         if (!r) {
-            for (int i = 0; i < c->nimg; i++) vka_img_barrier(cb, c->imgs[i].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-            for (int t = 0; t < LSFG_MAX_GENERATIONS; t++) vka_img_barrier(cb, outs[t], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             if (c->dummy && c->dummy->img) {
+                vka_img_barrier(cb, c->dummy->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
                 VkClearColorValue zero = {{0.0f, 0.0f, 0.0f, 0.0f}};
                 VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                 vk.vkCmdClearColorImage(cb, c->dummy->img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
-                vka_img_barrier(cb, c->dummy->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+                vka_img_barrier(cb, c->dummy->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                c->dummy->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            for (int i = 0; i < c->nimg; i++) {
+                if (&c->imgs[i] == c->dummy) continue;
+                vka_img_barrier(cb, c->imgs[i].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                c->imgs[i].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            for (int t = 0; t < LSFG_MAX_GENERATIONS; t++) {
+                if (outs && outs[t]) vka_img_barrier(cb, outs[t], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             }
             r = vk.vkEndCommandBuffer(cb);
         }
@@ -528,51 +593,222 @@ void lsfg_chain_free(lsfg_chain *c) {
 }
 
 VkImage lsfg_chain_input(lsfg_chain *c, uint64_t count) { return c->frames[count % 2]->img; }
+void lsfg_chain_prepare_input(lsfg_chain *c, VkCommandBuffer cb, uint64_t count) {
+    limg *im = c->frames[count % 2];
+    lbar b;
+    bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    bar_raw(&b, cb, im->img, im->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    bar_flush(&b, cb);
+    im->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+}
 int lsfg_chain_debug_images(lsfg_chain *c, lsfg_dbg_img *out, int max) {
     const limg *l[7] = {c->frames[0], c->frames[1], c->mip[0], c->gamma[0].out, c->gamma[MIPS - 1].out, c->delta[DELTA_N - 1].out1, c->delta[DELTA_N - 1].out2};
     static const char *nm[7] = {"in0", "in1", "flow_mip0", "gamma_coarse", "gamma_fine", "delta_out1", "delta_out2"};
     int n = 0;
-    for (int i = 0; i < 7 && n < max; i++) if (l[i]) out[n++] = (lsfg_dbg_img){l[i]->img, l[i]->ext, l[i]->fmt, nm[i]};
+    for (int i = 0; i < 7 && n < max; i++) if (l[i]) out[n++] = (lsfg_dbg_img){l[i]->img, l[i]->ext, l[i]->fmt, l[i]->layout, nm[i]};
     return n;
 }
 
 // LsfgChain::DispatchShared: mipmaps of the new frame, the 4 alpha stages at every level, beta
 void lsfg_chain_shared(lsfg_chain *c, VkCommandBuffer cb, uint64_t count) {
-    barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    lbar b;
+    int h = (int)(count % HIST);
+    limg *fin = c->frames[count % 2];
+
+    // Mipmaps: transition input frame to SHADER_READ_ONLY_OPTIMAL (if copied/blitted) and mip outputs to GENERAL
+    if (fin->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        bar_begin(&b, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, fin, VK_ACCESS_TRANSFER_WRITE_BIT);
+        bar_flush(&b, cb);
+    }
+    bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    for (int l = 0; l < MIPS; l++) bar_to_gen(&b, cb, c->mip[l]);
+    bar_flush(&b, cb);
     run(cb, &c->mip_pass, c->mip_sets[count % 2], groups(c->flow_ext.width, 6), groups(c->flow_ext.height, 6));
+
+    // Alpha stages 0..3 across all mip levels with scoped image barriers
     for (int s = 0; s < ALPHA_STAGES; s++) {
-        cbar(cb);
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int l = 0; l < MIPS; l++) {
+            __typeof__(c->alpha[0]) *a = &c->alpha[l];
+            if (s == 0) {
+                bar_to_ro(&b, cb, a->input, VK_ACCESS_SHADER_WRITE_BIT);
+                bar_to_gen(&b, cb, a->t1);
+            } else if (s == 1) {
+                bar_to_ro(&b, cb, a->t1, VK_ACCESS_SHADER_WRITE_BIT);
+                bar_to_gen(&b, cb, a->t2);
+            } else if (s == 2) {
+                bar_to_ro(&b, cb, a->t2, VK_ACCESS_SHADER_WRITE_BIT);
+                bar_to_gen(&b, cb, a->t3[0]);
+                bar_to_gen(&b, cb, a->t3[1]);
+            } else {
+                bar_to_ro(&b, cb, a->t3[0], VK_ACCESS_SHADER_WRITE_BIT);
+                bar_to_ro(&b, cb, a->t3[1], VK_ACCESS_SHADER_WRITE_BIT);
+                bar_to_gen(&b, cb, a->out[h][0]);
+                bar_to_gen(&b, cb, a->out[h][1]);
+            }
+        }
+        bar_flush(&b, cb);
         vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->alpha_pass[s].pipe);
         for (int l = 0; l < MIPS; l++) {
             VkExtent2D e = s < 2 ? c->alpha[l].t1->ext : c->alpha[l].t3[0]->ext;
-            VkDescriptorSet set = s < ALPHA_STAGES - 1 ? c->alpha[l].sets[s] : c->alpha[l].last[count % HIST];
+            VkDescriptorSet set = s < ALPHA_STAGES - 1 ? c->alpha[l].sets[s] : c->alpha[l].last[h];
             vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->alpha_pass[s].pl, 0, 1, &set, 0, NULL);
             vk.vkCmdDispatch(cb, groups(e.width, 3), groups(e.height, 3), 1);
         }
     }
+
+    // Beta stages 0..4: transition all alpha[l].out[h] to SHADER_READ_ONLY_OPTIMAL so beta/gamma/delta sample AFBC/RO
     VkExtent2D e = c->beta_t1[0]->ext; uint32_t gx = groups(e.width, 3), gy = groups(e.height, 3);
-    cbar(cb); run(cb, &c->beta_pass[0], c->beta_first[count % HIST], gx, gy);
-    for (int s = 1; s < BETA_STAGES - 1; s++) { cbar(cb); run(cb, &c->beta_pass[s], c->beta_sets[s - 1], gx, gy); }
-    cbar(cb); run(cb, &c->beta_pass[4], c->beta_sets[3], groups(e.width, 5), groups(e.height, 5));
+    bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    for (int l = 0; l < MIPS; l++) {
+        bar_to_ro(&b, cb, c->alpha[l].out[h][0], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_ro(&b, cb, c->alpha[l].out[h][1], VK_ACCESS_SHADER_WRITE_BIT);
+    }
+    bar_to_gen(&b, cb, c->beta_t1[0]);
+    bar_to_gen(&b, cb, c->beta_t1[1]);
+    bar_flush(&b, cb);
+    run(cb, &c->beta_pass[0], c->beta_first[h], gx, gy);
+
+    for (int s = 1; s < BETA_STAGES - 1; s++) {
+        limg **rd = (s & 1) ? c->beta_t1 : c->beta_t2;
+        limg **wr = (s & 1) ? c->beta_t2 : c->beta_t1;
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, rd[0], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_ro(&b, cb, rd[1], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, wr[0]);
+        bar_to_gen(&b, cb, wr[1]);
+        bar_flush(&b, cb);
+        run(cb, &c->beta_pass[s], c->beta_sets[s - 1], gx, gy);
+    }
+
+    bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    bar_to_ro(&b, cb, c->beta_t2[0], VK_ACCESS_SHADER_WRITE_BIT);
+    bar_to_ro(&b, cb, c->beta_t2[1], VK_ACCESS_SHADER_WRITE_BIT);
+    for (int i = 0; i < BETA_OUTPUTS; i++) bar_to_gen(&b, cb, c->beta_out[i]);
+    bar_flush(&b, cb);
+    run(cb, &c->beta_pass[4], c->beta_sets[3], groups(e.width, 5), groups(e.height, 5));
+
+    // Transition beta outputs to SHADER_READ_ONLY_OPTIMAL for subsequent gamma/delta generation passes
+    bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    for (int i = 0; i < BETA_OUTPUTS; i++) bar_to_ro(&b, cb, c->beta_out[i], VK_ACCESS_SHADER_WRITE_BIT);
+    bar_flush(&b, cb);
 }
 
 // LsfgChain::DispatchGeneration: gamma at each level (delta at the finest three) for the generation's slot, then generate into its output
 void lsfg_chain_generate(lsfg_chain *c, VkCommandBuffer cb, uint64_t count, size_t ngen, size_t gen) {
+    lbar b;
     size_t slot = gen_slot(ngen, gen); int h = (int)(count % HIST);
     for (int i = 0; i < MIPS; i++) {
         __typeof__(c->gamma[0]) *g = &c->gamma[i];
         VkExtent2D e = g->t1[0]->ext; uint32_t gx = groups(e.width, 3), gy = groups(e.height, 3);
-        cbar(cb); run(cb, &c->gamma_pass[0], g->g[slot].first[h], gx, gy);
-        for (int k = 1; k < GAMMA_STAGES; k++) { cbar(cb); run(cb, &c->gamma_pass[k], g->g[slot].sets[k - 1], gx, gy); }
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 3; k++) bar_to_gen(&b, cb, g->t1[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->gamma_pass[0], g->g[slot].first[h], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 3; k++) bar_to_ro(&b, cb, g->t1[k], VK_ACCESS_SHADER_WRITE_BIT);
+        for (int k = 0; k < 2; k++) bar_to_gen(&b, cb, g->t2[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->gamma_pass[1], g->g[slot].sets[0], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 2; k++) bar_to_ro(&b, cb, g->t2[k], VK_ACCESS_SHADER_WRITE_BIT);
+        for (int k = 0; k < 2; k++) bar_to_gen(&b, cb, g->t1[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->gamma_pass[2], g->g[slot].sets[1], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 2; k++) bar_to_ro(&b, cb, g->t1[k], VK_ACCESS_SHADER_WRITE_BIT);
+        for (int k = 0; k < 2; k++) bar_to_gen(&b, cb, g->t2[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->gamma_pass[3], g->g[slot].sets[2], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 2; k++) bar_to_ro(&b, cb, g->t2[k], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, g->out);
+        bar_flush(&b, cb);
+        run(cb, &c->gamma_pass[4], g->g[slot].sets[3], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, g->out, VK_ACCESS_SHADER_WRITE_BIT);
+        bar_flush(&b, cb);
+
         if (i < FIRST_DELTA_LEVEL) continue;
         __typeof__(c->delta[0]) *d = &c->delta[i - FIRST_DELTA_LEVEL];
-        cbar(cb); run(cb, &c->delta_pass[0], d->g[slot].first[h], gx, gy);
-        for (int k = 1; k <= 4; k++) { cbar(cb); run(cb, &c->delta_pass[k], d->g[slot].sets[k - 1], gx, gy); }
-        cbar(cb); run(cb, &c->delta_pass[5], d->g[slot].sixth[h], gx, gy);
-        for (int k = 6; k < DELTA_STAGES; k++) { cbar(cb); run(cb, &c->delta_pass[k], d->g[slot].sets[k - 2], gx, gy); }
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 3; k++) bar_to_gen(&b, cb, d->t1[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[0], d->g[slot].first[h], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 3; k++) bar_to_ro(&b, cb, d->t1[k], VK_ACCESS_SHADER_WRITE_BIT);
+        for (int k = 0; k < 2; k++) bar_to_gen(&b, cb, d->t2[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[1], d->g[slot].sets[0], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 2; k++) bar_to_ro(&b, cb, d->t2[k], VK_ACCESS_SHADER_WRITE_BIT);
+        for (int k = 0; k < 2; k++) bar_to_gen(&b, cb, d->t1[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[2], d->g[slot].sets[1], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 2; k++) bar_to_ro(&b, cb, d->t1[k], VK_ACCESS_SHADER_WRITE_BIT);
+        for (int k = 0; k < 2; k++) bar_to_gen(&b, cb, d->t2[k]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[3], d->g[slot].sets[2], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        for (int k = 0; k < 2; k++) bar_to_ro(&b, cb, d->t2[k], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, d->out1);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[4], d->g[slot].sets[3], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, d->out1, VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, d->t2[0]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[5], d->g[slot].sixth[h], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, d->t2[0], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, d->t1[0]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[6], d->g[slot].sets[4], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, d->t1[0], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, d->t2[0]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[7], d->g[slot].sets[5], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, d->t2[0], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, d->t1[0]);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[8], d->g[slot].sets[6], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, d->t1[0], VK_ACCESS_SHADER_WRITE_BIT);
+        bar_to_gen(&b, cb, d->out2);
+        bar_flush(&b, cb);
+        run(cb, &c->delta_pass[9], d->g[slot].sets[7], gx, gy);
+
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_to_ro(&b, cb, d->out2, VK_ACCESS_SHADER_WRITE_BIT);
+        bar_flush(&b, cb);
     }
-    cbar(cb);
+    if (gen < LSFG_MAX_GENERATIONS && c->outs[gen]) {
+        bar_begin(&b, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        bar_raw(&b, cb, c->outs[gen], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+        bar_flush(&b, cb);
+    }
     run(cb, &c->gen_pass, c->gen_sets[slot][gen][count % 2], groups(c->out_ext.width, 4), groups(c->out_ext.height, 4));
 }
 #endif

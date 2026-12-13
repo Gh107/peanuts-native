@@ -1,9 +1,10 @@
+// Peanuts Native Core v2 — Lossless Scaling PE & SPIR-V Extractor
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Safe, bounds-checked Lossless.dll PE32/PE32+ resource parser and SPIR-V descriptor renumberer
-// replacing raw C pointer arithmetic from lsfg_dll.c (Eden / lsfg-vk / igawa6).
+// Based on upstream Peanuts Native lsfg_dll by igawa6 (Eden / lsfg-vk).
 
-use core::ffi::c_char;
+use core::ffi::{c_char, CStr};
+use std::path::Path;
 
 pub const PN_LSFG_SH_MIPMAPS: u32 = 255;
 pub const PN_LSFG_SH_GENERATE: u32 = 256;
@@ -364,6 +365,63 @@ pub fn extract_pe_shaders(data: &[u8]) -> Result<Vec<(u32, Vec<u32>)>, PnPeStatu
     Ok(modules)
 }
 
+fn read_dll_path(path: *const c_char) -> Result<Vec<u8>, PnPeStatus> {
+    if path.is_null() {
+        return Err(PnPeStatus::NotInstalled);
+    }
+    // SAFETY: Caller guarantees `path` is a valid NUL-terminated C string.
+    let raw = unsafe { CStr::from_ptr(path) }.to_bytes();
+    if raw.is_empty() {
+        return Err(PnPeStatus::NotInstalled);
+    }
+    #[cfg(unix)]
+    let p = {
+        use std::os::unix::ffi::OsStrExt;
+        Path::new(std::ffi::OsStr::from_bytes(raw))
+    };
+    #[cfg(not(unix))]
+    let p = {
+        let Ok(s) = core::str::from_utf8(raw) else {
+            return Err(PnPeStatus::Unreadable);
+        };
+        Path::new(s)
+    };
+    let bytes = std::fs::read(p).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            PnPeStatus::NotInstalled
+        } else {
+            PnPeStatus::Unreadable
+        }
+    })?;
+    if bytes.is_empty() {
+        return Err(PnPeStatus::Unreadable);
+    }
+    Ok(bytes)
+}
+
+unsafe fn extract_into_archive(slice: &[u8], out_archive: *mut PnLsfgShaderArchive) -> PnPeStatus {
+    let modules = match extract_pe_shaders(slice) {
+        Ok(m) => m,
+        Err(st) => return st,
+    };
+    let mut archive = PnLsfgShaderArchive::default();
+    for (idx, (id, words)) in modules.into_iter().enumerate() {
+        let nwords = words.len() as u32;
+        let mut boxed = words.into_boxed_slice();
+        let ptr = boxed.as_mut_ptr();
+        core::mem::forget(boxed);
+        archive.modules[idx] = PnLsfgShaderModule {
+            id,
+            nwords,
+            words: ptr,
+        };
+        archive.count = (idx + 1) as u32;
+    }
+    // SAFETY: Caller guarantees `out_archive` is writable and aligned.
+    unsafe { *out_archive = archive };
+    PnPeStatus::Ok
+}
+
 /// Validates a `Lossless.dll` PE32/PE32+ image in memory.
 ///
 /// # Safety
@@ -376,6 +434,18 @@ pub unsafe extern "C" fn pn_fg_validate_pe_bytes(data: *const u8, len: usize) ->
     // SAFETY: Caller guarantees `data` is readable for `len` bytes.
     let slice = unsafe { core::slice::from_raw_parts(data, len) };
     validate_pe_bytes(slice)
+}
+
+/// Validates a `Lossless.dll` file at `path` via bounds-checked PE32/PE32+ parsing.
+///
+/// # Safety
+/// `path` must be null or point to a valid NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_fg_validate_lossless_dll(path: *const c_char) -> PnPeStatus {
+    match read_dll_path(path) {
+        Ok(bytes) => validate_pe_bytes(&bytes),
+        Err(st) => st,
+    }
 }
 
 /// Extracts and binding-renumbers all 25 LSFG performance SPIR-V modules from `Lossless.dll` bytes.
@@ -399,27 +469,41 @@ pub unsafe extern "C" fn pn_fg_extract_pe_shaders(
     }
     // SAFETY: Caller guarantees `data` is readable for `len` bytes.
     let slice = unsafe { core::slice::from_raw_parts(data, len) };
-    let modules = match extract_pe_shaders(slice) {
-        Ok(m) => m,
-        Err(st) => return st,
-    };
+    // SAFETY: `out_archive` checked non-null and initialized above.
+    unsafe { extract_into_archive(slice, out_archive) }
+}
 
-    let mut archive = PnLsfgShaderArchive::default();
-    for (idx, (id, words)) in modules.into_iter().enumerate() {
-        let nwords = words.len() as u32;
-        let mut boxed = words.into_boxed_slice();
-        let ptr = boxed.as_mut_ptr();
-        core::mem::forget(boxed);
-        archive.modules[idx] = PnLsfgShaderModule {
-            id,
-            nwords,
-            words: ptr,
-        };
-        archive.count = (idx + 1) as u32;
+/// Reads `Lossless.dll` from `path`, extracts all 25 performance SPIR-V modules, and renumbers bindings.
+///
+/// # Safety
+/// `path` must be null or point to a valid NUL-terminated C string, and `out_archive` must be valid,
+/// aligned, and non-null. Release buffers with `pn_fg_free_lossless_modules`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_fg_load_lossless_dll(
+    path: *const c_char,
+    out_archive: *mut PnLsfgShaderArchive,
+) -> PnPeStatus {
+    if out_archive.is_null() {
+        return PnPeStatus::TranslationFailed;
     }
     // SAFETY: Caller guarantees `out_archive` is writable and aligned.
-    unsafe { *out_archive = archive };
-    PnPeStatus::Ok
+    unsafe { *out_archive = PnLsfgShaderArchive::default() };
+    let bytes = match read_dll_path(path) {
+        Ok(b) => b,
+        Err(st) => return st,
+    };
+    // SAFETY: `out_archive` checked non-null and initialized above.
+    unsafe { extract_into_archive(&bytes, out_archive) }
+}
+
+/// Frees SPIR-V word buffers allocated by `pn_fg_extract_pe_shaders` or `pn_fg_load_lossless_dll`.
+///
+/// # Safety
+/// `archive` must be null or point to an initialized `PnLsfgShaderArchive`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_fg_free_lossless_modules(archive: *mut PnLsfgShaderArchive) {
+    // SAFETY: Same preconditions as `pn_fg_free_shader_archive`.
+    unsafe { pn_fg_free_shader_archive(archive) };
 }
 
 /// Frees SPIR-V word buffers allocated by `pn_fg_extract_pe_shaders`.

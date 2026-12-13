@@ -31,10 +31,14 @@
 #endif
 #endif
 
+static atomic_int g_hal_inited = 0;
 static atomic_int g_hal_backend = VKA_BACKEND_GENERIC_FALLBACK;
 static atomic_int g_hal_mem = VKA_MEM_SHADOW;
 static atomic_int g_hal_bcn_native = 1;
 static atomic_int g_hal_bcn_fb = 0;
+static int g_init_driver_id;
+static uint32_t g_init_vendor_id, g_init_api_version;
+static int g_init_placed, g_init_fd_alias, g_init_bcn_native;
 
 static vka_backend_class_t classify_backend(int driver_id, uint32_t vendor_id, uint32_t api_version) {
     (void)api_version;
@@ -56,6 +60,14 @@ static int env_truthy(const char *s) {
 }
 
 void vka_hal_init(int driver_id, uint32_t vendor_id, uint32_t api_version, int placed, int fd_alias, int bcn_native) {
+    g_init_driver_id = driver_id;
+    g_init_vendor_id = vendor_id;
+    g_init_api_version = api_version;
+    g_init_placed = placed;
+    g_init_fd_alias = fd_alias;
+    g_init_bcn_native = bcn_native ? 1 : 0;
+    atomic_store_explicit(&g_hal_inited, 1, memory_order_release);
+
     vka_backend_class_t backend = classify_backend(driver_id, vendor_id, api_version);
     int force_shadow = env_truthy(getenv("DM_VK_FORCE_SHADOW"));
     int force_bcn_fb = env_truthy(getenv("DM_VK_FORCE_BCN_FALLBACK"));
@@ -77,6 +89,23 @@ void vka_hal_init(int driver_id, uint32_t vendor_id, uint32_t api_version, int p
          vka_hal_backend_name(),
          vka_hal_mem_name(),
          force_bcn_fb ? "software-forced" : (!bcn_nat ? "software" : "native"));
+#endif
+}
+
+void vka_hal_reapply_overrides(int force_shadow, int force_bcn_fallback) {
+    if (!atomic_load_explicit(&g_hal_inited, memory_order_acquire)) return;
+    vka_mem_strategy_t mem = force_shadow ? VKA_MEM_SHADOW
+                           : g_init_placed ? VKA_MEM_PLACED
+                           : g_init_fd_alias ? VKA_MEM_FD_ALIAS
+                                             : VKA_MEM_SHADOW;
+    int bcn_fb = (!g_init_bcn_native || force_bcn_fallback) ? 1 : 0;
+    atomic_store_explicit(&g_hal_mem, (int)mem, memory_order_release);
+    atomic_store_explicit(&g_hal_bcn_fb, bcn_fb, memory_order_release);
+#if defined(__ANDROID__)
+    vka_shadow_init();
+    VLOG("hal: overrides memory=%s bcn=%s",
+         vka_hal_mem_name(),
+         force_bcn_fallback ? "software-forced" : (!g_init_bcn_native ? "software" : "native"));
 #endif
 }
 
