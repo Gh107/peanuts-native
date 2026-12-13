@@ -49,9 +49,28 @@ public final class PnkCapabilitySheet {
         PUi.add(trustCard, PUi.small(activity, PUi.joined(
                 "Version " + probe.version,
                 "Title " + probe.titleId)), 4);
+        if (!probe.authors.isEmpty()) {
+            PUi.add(trustCard, PUi.small(activity, "By " + String.join(", ", probe.authors)), 4);
+        }
 
+        LinearLayout badges = PUi.row(activity);
+        badges.setGravity(Gravity.CENTER_VERTICAL);
         TextView badge = tierBadge(activity, probe.tier);
-        PUi.add(trustCard, badge, 10, PUi.wrap());
+        badges.addView(badge, PUi.wrap());
+        if (probe.compatStatus != null && !probe.compatStatus.isEmpty()) {
+            TextView compatChip = PUi.chip(activity, compatBadgeText(probe.compatStatus, probe.compatConfidence));
+            compatChip.setBackground(ThemeParts.surface(
+                    activity,
+                    ThemeParts.Part.PILL,
+                    PUi.col(activity, R.color.pn_card),
+                    PUi.dp(activity, 999),
+                    0,
+                    0));
+            LinearLayout.LayoutParams cl = PUi.wrap();
+            cl.setMarginStart(PUi.dp(activity, 8));
+            badges.addView(compatChip, cl);
+        }
+        PUi.add(trustCard, badges, 10);
         PUi.add(trustCard, PUi.small(activity, signatureLine(probe)), 8);
         if (probe.summary != null) {
             PUi.add(trustCard, PUi.body(activity, probe.summary), 8);
@@ -61,6 +80,11 @@ public final class PnkCapabilitySheet {
         // Engine baseline window and explicit holds.
         body.group(Sheet.heading(activity, "Baseline and holds"));
         body.under(PUi.body(activity, baselineSummary(probe)));
+        if (probe.baselineStatus == PnkImporter.BaselineStatus.BELOW_FLOOR) {
+            body.note("Baseline mismatch: this kit targets an older engine baseline than this app requires. Some tuning options may be ignored.");
+        } else if (probe.baselineStatus == PnkImporter.BaselineStatus.ABOVE_CURRENT) {
+            body.note("Baseline mismatch: this kit targets a newer engine baseline than this app version supports. Update the app for full support.");
+        }
         if (probe.hasHolds()) {
             for (PnkImporter.EngineHold hold : probe.engineHolds) {
                 body.note("Hold on " + hold.gate + ": " + hold.reason);
@@ -224,7 +248,30 @@ public final class PnkCapabilitySheet {
         return t;
     }
 
+    private static String compatBadgeText(String status, String confidence) {
+        String s;
+        switch (status) {
+            case "perfect": s = "Perfect"; break;
+            case "playable": s = "Playable"; break;
+            case "ingame": s = "In game"; break;
+            case "menus": s = "Menus"; break;
+            case "boots": s = "Boots"; break;
+            case "broken": s = "Broken"; break;
+            default: s = status; break;
+        }
+        if (confidence == null || confidence.isEmpty()) return s;
+        String c = confidence.replace('-', ' ');
+        return s + ", " + c;
+    }
+
     private static String signatureLine(PnkImporter.ProbeResult probe) {
+        if (probe.delegatedByRoot) {
+            String role = probe.delegationRole != null && !probe.delegationRole.isEmpty()
+                    ? ", role " + probe.delegationRole : "";
+            String keys = !probe.verifiedKeyIds.isEmpty()
+                    ? ", keys " + String.join(", ", probe.verifiedKeyIds) : "";
+            return "Verified via official root delegation" + role + keys;
+        }
         if ("verified".equals(probe.signatureState) && !probe.verifiedKeyIds.isEmpty()) {
             return "Verified signature, keys " + String.join(", ", probe.verifiedKeyIds);
         }

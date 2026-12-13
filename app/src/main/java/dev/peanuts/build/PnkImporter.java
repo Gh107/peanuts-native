@@ -242,6 +242,8 @@ public final class PnkImporter {
         public final boolean hasRuntimeProfile;
         public final boolean hasPatches;
         public final boolean hasAnchors;
+        public final boolean delegatedByRoot;
+        public final String delegationRole;
 
         public ProbeResult(
                 String id,
@@ -265,6 +267,36 @@ public final class PnkImporter {
                 boolean hasRuntimeProfile,
                 boolean hasPatches,
                 boolean hasAnchors) {
+            this(id, titleId, name, version, summary, authors, license, engineBaseline, engineHolds,
+                    baselineStatusRaw, baselineStatus, signatureState, tier, verifiedKeyIds,
+                    capabilities, modules, compatStatus, compatConfidence,
+                    hasRuntimeProfile, hasPatches, hasAnchors, false, null);
+        }
+
+        public ProbeResult(
+                String id,
+                String titleId,
+                String name,
+                String version,
+                String summary,
+                List<String> authors,
+                String license,
+                int engineBaseline,
+                List<EngineHold> engineHolds,
+                String baselineStatusRaw,
+                BaselineStatus baselineStatus,
+                String signatureState,
+                Tier tier,
+                List<String> verifiedKeyIds,
+                Capabilities capabilities,
+                Map<String, ModuleDigest> modules,
+                String compatStatus,
+                String compatConfidence,
+                boolean hasRuntimeProfile,
+                boolean hasPatches,
+                boolean hasAnchors,
+                boolean delegatedByRoot,
+                String delegationRole) {
             this.id = id;
             this.titleId = titleId;
             this.name = name;
@@ -286,6 +318,8 @@ public final class PnkImporter {
             this.hasRuntimeProfile = hasRuntimeProfile;
             this.hasPatches = hasPatches;
             this.hasAnchors = hasAnchors;
+            this.delegatedByRoot = delegatedByRoot;
+            this.delegationRole = delegationRole;
         }
 
         public boolean requiresTier2OptIn() {
@@ -531,6 +565,10 @@ public final class PnkImporter {
             boolean hasRuntimeProfile = obj.optBoolean("has_runtime_profile", false);
             boolean hasPatches = obj.optBoolean("has_patches", false);
             boolean hasAnchors = obj.optBoolean("has_anchors", false);
+            String delegatedRaw = optNullableString(obj, "delegated_by_root");
+            boolean delegatedByRoot = obj.optBoolean("delegated_by_root", false)
+                    || (delegatedRaw != null && !"false".equalsIgnoreCase(delegatedRaw));
+            String delegationRole = optNullableString(obj, "delegation_role");
 
             return new ProbeResult(
                     id,
@@ -553,7 +591,9 @@ public final class PnkImporter {
                     compatConfidence,
                     hasRuntimeProfile,
                     hasPatches,
-                    hasAnchors);
+                    hasAnchors,
+                    delegatedByRoot,
+                    delegationRole);
         } catch (JSONException | IllegalArgumentException e) {
             throw new PnkException("json", "Invalid probe payload: " + e.getMessage());
         }

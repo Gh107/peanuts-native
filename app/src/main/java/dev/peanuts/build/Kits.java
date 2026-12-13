@@ -202,14 +202,17 @@ public final class Kits {
      * again without them when the merged table cannot be parsed, so an unsigned kit's row never costs the signed ones
      */
     public static String index(String apkTable, boolean unsignedToo) {
-        if (!remote() || app == null) return apkTable;
+        if (app == null) return apkTable;
         String t = apkTable;
-        File f = new File(dir(app), INDEX);
-        if (f.isFile()) {
-            try { t = overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME, NOT_ADDED::put); }
-            catch (IOException e) { t = apkTable; }
+        if (remote()) {
+            File f = new File(dir(app), INDEX);
+            if (f.isFile()) {
+                try { t = overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME, NOT_ADDED::put); }
+                catch (IOException e) { t = apkTable; }
+            }
+            if (unsignedToo) t = unsignedRows(app, t, apkTable, NOT_ADDED::put);
         }
-        return unsignedToo ? unsignedRows(app, t, apkTable, NOT_ADDED::put) : t;
+        return PnkStore.overlayIndex(PnkStore.dir(app), t);
     }
 
     /** Games the index in hand names and does not add (addProblem), with why: Profile.missing says it to the player */
