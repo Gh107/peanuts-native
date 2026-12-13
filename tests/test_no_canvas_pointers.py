@@ -15,7 +15,7 @@ def ours():
         java = src / 'java/dev/peanuts'
         if java.is_dir():
             yield from sorted(p for p in java.rglob('*.java') if p.relative_to(java).parts[0] != 'app')   # app: the former dev.nxnative.android
-    yield from sorted((APP / 'peanuts/res').rglob('*.xml'))
+    yield from sorted((APP / 'main/res').rglob('*.xml'))
     yield from sorted((APP / 'jvmtest/java/dev/peanuts').rglob('*.java'))
     for d in ('scripts', 'tests'):
         yield from sorted(p for p in (REPO / d).rglob('*') if p.suffix in ('.py', '.md', '.sh'))

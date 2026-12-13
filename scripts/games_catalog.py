@@ -30,7 +30,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_COPY = 'android/app/src/peanuts/res/raw/peanuts_games.json'
+APP_COPY = 'android/app/src/main/res/raw/peanuts_games.json'
 GAMES = 'release/games.tsv'
 READMES = ('README.md', 'peanuts-docs/project/README.github.md')
 TABLE_BEGIN = ('<!-- PEANUTS begin: the Supported games table, written by scripts/games_catalog.py from release/games.tsv, '

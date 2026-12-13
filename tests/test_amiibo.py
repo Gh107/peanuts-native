@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 PKG = APP / 'main/java/dev/peanuts/amiibo'
-TABLE = APP / 'peanuts/res/raw/amiibo_db.tsv'
+TABLE = APP / 'main/res/raw/amiibo_db.tsv'
 CORE = [PKG / 'AmiiboDb.java', PKG / 'AmiiboBin.java', PKG / 'AmiiboImport.java', PKG / 'AmiiboStore.java', PKG / 'AmiiboTag.java']
 TEST = APP / 'jvmtest/java/dev/peanuts/amiibo/AmiiboJvmTest.java'
 PICTURES_TEST = APP / 'jvmtest/java/dev/peanuts/amiibo/AmiiboPicturesJvmTest.java'
@@ -145,7 +145,7 @@ class Page(unittest.TestCase):
         self.assertIn('dev.peanuts.amiibo.AmiiboPage.back()', page, 'B from an amiibo\'s page goes back to the cards')
         self.assertIn('dev.peanuts.amiibo.AmiiboPage.leave()', page)
         self.assertIn('dev.peanuts.amiibo.AmiiboPage.result(a, request, result, data)', (ui / 'LibrarySettings.java').read_text(encoding='utf-8'))
-        self.assertTrue((APP / 'peanuts/res/drawable/pi_amiibo.xml').is_file(), 'the tile\'s icon')
+        self.assertTrue((APP / 'main/res/drawable/pi_amiibo.xml').is_file(), 'the tile\'s icon')
 
     def test_words(self):
         """UI-RULES.md: no separator glyphs, no dashes, no exclamation marks, no Loading text in the player's words"""
@@ -198,7 +198,7 @@ class InGame(unittest.TestCase):
         rail = (APP / 'main/java/dev/peanuts/ingame/Rail.java').read_text(encoding='utf-8')
         self.assertIn('case "amiibo": return "amiibo";', rail)
         self.assertIn('public static void lit(String tab)', rail)
-        self.assertTrue((APP / 'peanuts/res/drawable/pis_amiibo.xml').is_file(), 'the rail\'s solid icon')
+        self.assertTrue((APP / 'main/res/drawable/pis_amiibo.xml').is_file(), 'the rail\'s solid icon')
 
     def test_watch_wiring(self):
         panel = (self.LAUNCHER / 'InGamePanel.java').read_text(encoding='utf-8')

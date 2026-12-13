@@ -1,4 +1,4 @@
-"""The Peanuts icons (android/app/src/peanuts/res/drawable/pi_*.xml) are what scripts/icons.py writes: every file, byte for byte, and no
+"""The Peanuts icons (android/app/src/main/res/drawable/pi_*.xml) are what scripts/icons.py writes: every file, byte for byte, and no
 pi_*.xml without its icon there. The files said they came from an icons.py that was not in the repository (igawa6's note on #315); the script is
 now the one source, so a new icon or a changed one goes through it."""
 import contextlib
@@ -14,7 +14,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / 'scripts/icons.py'
-DRAWABLE = REPO / 'android/app/src/peanuts/res/drawable'
+DRAWABLE = REPO / 'android/app/src/main/res/drawable'
 
 
 def load():

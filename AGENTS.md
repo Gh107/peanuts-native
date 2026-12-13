@@ -11,8 +11,8 @@ upstream edit rows are needed for new changes. Leave the `PEANUTS` comments alre
 ## Where code goes
 
 - `android/app/src/main/java/dev/peanuts/` — launcher side (Java).
-- `android/app/src/peanuts/` — the Peanuts flavor source set (icons, strings, manifest fragment); does not exist
-  upstream.
+- `android/app/src/peanuts/` — the Peanuts app's clean launcher badge (a build type's resources, over the test app's "T"), and the
+  rebrand's notes `BRANDING.md` and `HOOKS.md`. Every other resource is in `android/app/src/main/res/`.
 - `dm/peanuts/` — host side (plain C): companion loader, guest readers, tick, input, importer, `.nup` RomFS
   provider, the companion runtime port (`dm/peanuts/rt/`).
 - `peanuts/` — companion packages, docs, tests, scripts.

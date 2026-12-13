@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
-CATALOG = APP / 'peanuts/res/raw/peanuts_games.json'
+CATALOG = APP / 'main/res/raw/peanuts_games.json'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

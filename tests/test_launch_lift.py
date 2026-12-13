@@ -14,7 +14,7 @@ APP = REPO / 'android/app/src'
 PN = APP / 'main/java/dev/peanuts'
 UI = PN / 'ui'
 UP = APP / 'main/java/dev/peanuts/app'
-ANIM = APP / 'peanuts/res/anim'
+ANIM = APP / 'main/res/anim'
 
 
 def read(p):

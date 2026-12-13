@@ -32,7 +32,7 @@ public final class LayoutChoice {
     static final long INPUT_DELAY_MS = 600;
 
     private static final int[] LAYOUTS = {PeanutsPrefs.LAYOUT_TWO, PeanutsPrefs.LAYOUT_RIGHT, PeanutsPrefs.LAYOUT_BOTTOM};
-    private static final String[] PICTURES = {"pil_layout_two", "pil_layout_right", "pil_layout_bottom"};   // Peanuts' res (src/peanuts/res): by name
+    private static final String[] PICTURES = {"pil_layout_two", "pil_layout_right", "pil_layout_bottom"};   // Peanuts' res: by name
     private static final String[] NAMES = {"Two menus", "One menu at the right", "Bottom screen"};   // short: each name fits one line of its card, so the lines under them start level
     private static final String[] LINES = {
             "The game menu at the left, the settings at the right.",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Peanuts icons: the one source of the launcher's android/app/src/peanuts/res/drawable/pi_*.xml.
+"""The Peanuts icons: the one source of the launcher's android/app/src/main/res/drawable/pi_*.xml.
 
 Every icon is a shell with at most one kernel, like the nut, on a 24 x 24 grid. An icon is a list of layers, each (kind, path data):
 
@@ -23,7 +23,7 @@ import sys
 
 STROKE = 1.75
 REPO = pathlib.Path(__file__).resolve().parents[1]
-OUT = REPO / 'android/app/src/peanuts/res/drawable'
+OUT = REPO / 'android/app/src/main/res/drawable'
 HEAD = '<!-- Peanuts icon, written by scripts/icons.py. Change it there and run the script, not here. -->'
 
 

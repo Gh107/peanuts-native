@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""amiibo-db.py: the app's amiibo list (android/app/src/peanuts/res/raw/amiibo_db.tsv) from AmiiboAPI's database.
+"""amiibo-db.py: the app's amiibo list (android/app/src/main/res/raw/amiibo_db.tsv) from AmiiboAPI's database.
 
 AmiiboAPI (https://github.com/N3evin/AmiiboAPI, MIT, Copyright (c) 2017 Nevin Vu) keeps every amiibo with its name, series and type in
 database/amiibo.json, and what each one does in which game in database/games_info.json. The app ships both, offline, as one table:

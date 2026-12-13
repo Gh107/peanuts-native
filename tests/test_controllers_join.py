@@ -14,7 +14,7 @@ CTL = APP / 'main/java/dev/peanuts/controllers'
 STATE, KIND, SCREEN, SETUP, STEPS = CTL / 'JoinState.java', CTL / 'PadKind.java', CTL / 'JoinScreen.java', CTL / 'PadSetup.java', CTL / 'SetupSteps.java'
 CTRL = APP / 'main/java/dev/peanuts/app/CtrlScreen.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/controllers/ControllersJvmTest.java'
-DRAW = APP / 'peanuts/res/drawable'
+DRAW = APP / 'main/res/drawable'
 
 
 class Source(unittest.TestCase):

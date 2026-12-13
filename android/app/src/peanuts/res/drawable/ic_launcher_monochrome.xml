@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Peanuts: the themed launcher icon at the same size as ic_launcher_foreground.xml (the peanut inset 4 %), with the variant's badge -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item><inset android:drawable="@drawable/ic_banana_happy_mono" android:inset="4%" /></item>
-    <item android:drawable="@drawable/ic_launcher_badge_mono" />
-</layer-list>

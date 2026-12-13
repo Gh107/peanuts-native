@@ -137,7 +137,7 @@ LICENSE).
      frames (`Backdrop.frameNs`: Lens, which drifts slowly, draws 30 frames a second) and the first line of `popAt`
      (`Backdrop.taps(this, x, y)`: only Classic's peanuts crack; Winter's tap shakes a puff of snow loose). `AndroidManifest.xml`: one marked block of three providers (`dev.peanuts.ui.ThemeStart`, per process:
      the launcher's, `:game`, `:readiness`) that put the theme on each activity before its views, and the `dev.peanuts.ui.ThemePage` activity line. The
-     colours need no Java hook: `src/peanuts/res/color` and `color-night` turn Banana's 15 `bn_*` colours into theme colour lists, and the overlay's copy
+     colours need no Java hook: `src/main/res/color` and `color-night` turn Banana's 15 `bn_*` colours into theme colour lists, and the overlay's copy
      of `Theme.Banana` (`peanuts_theme_banana.xml`) carries Classic's values (`tests/test_themes.py` keeps both equal to upstream's).
    - `android/app/src/main/java/dev/peanuts/app/GameActivity.java` — (2026-11-21, Who's playing?) the users line in `start()`'s env: the preselected
      user (`DM_USER`) is `dev.peanuts.users.WhoPlaysActivity.startUser(...)`, the user picked before the game started, else upstream's default.
@@ -431,7 +431,7 @@ check and the upstream edit list are gone with it.
   selected one on banana yellow, and the rows at the right; a tablet (its smaller side 600 dp or more) opens Settings on the ten sections as tiles across
   the screen (an overview of the sections on a page of its own), a tile opens its section's page and Back goes to the tiles again; a narrow phone has the
   section's page with a button of three lines that opens a drawer of the sections. Every row keeps upstream's look and listener; its tile and each section
-  show the Peanuts icons (`android/app/src/peanuts/res/drawable/pi_*.xml`, the kernel in the accent). Console's icon is a console with its two
+  show the Peanuts icons (`android/app/src/main/res/drawable/pi_*.xml`, the kernel in the accent). Console's icon is a console with its two
   controllers; Screens' is two screens on a device with a second screen, one screen on any other. The rows of Screens and Console mode show what they
   are set to (`SettingsSections.BY_VALUE`): the second screen on, left to Android or showing the cover, where the game plays after a swap, a turning or a
   sideways phone, a sun or a moon, a TV or the console; the icon changes with the value. The section that shows is kept while the app runs. `nav to=settings section=` of the control interface picks a section. test `tests/test_settings_sections.py`.

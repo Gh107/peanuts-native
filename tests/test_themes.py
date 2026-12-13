@@ -1,5 +1,5 @@
 """Themes (Settings › App › Look › Theme, dev.peanuts.ui.Themes): every one of Banana's bn_* colours is a theme colour list in the Peanuts overlay,
-every theme sets every colour, Classic stays equal to upstream's two sets, text stays readable on every theme, and BananaBackgroundView keeps its
+every theme sets every colour, Classic keeps Banana's two sets, text stays readable on every theme, and BananaBackgroundView keeps its
 three Backdrop lines."""
 import math
 import re
@@ -12,15 +12,16 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 MAIN_RES = APP / 'main/res'
-RES = APP / 'peanuts/res'
+RES = APP / 'main/res'
 THEMES_XML = RES / 'values/peanuts_themes.xml'
 THEMES_JAVA = APP / 'main/java/dev/peanuts/ui/Themes.java'
 BACKGROUND = APP / 'main/java/dev/peanuts/app/BananaBackgroundView.java'
-COLOR = re.compile(r'<color name="(bn_[a-z0-9_]+)">(#[0-9A-Fa-f]{8})</color>')
+CLASSIC = re.compile(r'<color name="pn_classic_([a-z0-9_]+)">(#[0-9A-Fa-f]{8})</color>')
 
 
 def upstream(night=False):
-    return dict(COLOR.findall((MAIN_RES / ('values-night' if night else 'values') / 'colors.xml').read_text(encoding='utf-8')))
+    """Banana's bn_* colours, as Classic keeps them since main's own copies went with the overlay's merge"""
+    return {'bn_' + n: v for n, v in CLASSIC.findall((RES / ('values-night' if night else 'values') / 'peanuts_classic_colors.xml').read_text(encoding='utf-8'))}
 
 
 def attr_of(name):
@@ -78,16 +79,14 @@ class ThemeColours(unittest.TestCase):
         for k, v in styles()['Classic'].items():
             self.assertTrue(v.startswith('@color/pn_classic_'), k)
 
-    def test_theme_banana_is_upstreams_plus_classic(self):
-        """The overlay's Theme.Banana (so the window Android draws before the app runs resolves the colour lists) is upstream's item for item"""
+    def test_theme_banana_sets_classic(self):
+        """Theme.Banana (so the window Android draws before the app runs resolves the colour lists) sets Classic's colours, and is the only one"""
         item = re.compile(r'<item name="([^"]+)">([^<]+)</item>')
         style = re.compile(r'<style name="Theme\.Banana" parent="([^"]+)">(.*?)</style>', re.S)
         for q in ('', '-night'):
-            up = style.search((MAIN_RES / ('values%s/themes.xml' % q)).read_text(encoding='utf-8'))
+            self.assertIsNone(style.search((MAIN_RES / ('values%s/themes.xml' % q)).read_text(encoding='utf-8')), q)
             ours = style.search((RES / ('values%s/peanuts_theme_banana.xml' % q)).read_text(encoding='utf-8'))
-            self.assertEqual(ours.group(1), up.group(1), q)
             mine = dict(item.findall(ours.group(2)))
-            self.assertEqual({k: v for k, v in mine.items() if not k.startswith('pn')}, dict(item.findall(up.group(2))), q)
             self.assertEqual({k: v for k, v in mine.items() if k.startswith('pn')}, {attr_of(n): '@color/pn_classic_' + n[3:] for n in upstream()}, q)
 
     def test_java_knows_every_theme_and_its_mark(self):

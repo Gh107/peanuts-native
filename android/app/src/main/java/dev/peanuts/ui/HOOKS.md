@@ -61,7 +61,7 @@ call `Haptics` themselves, and both would play.
 - `Haptics`, `Motion`: the launcher's feedback, six haptic words (TICK, CLICK, HEAVY, EDGE, DONE, REJECT) and six motion tokens (SNAP, FOCUS, ENTER, EXIT,
   EMPHASIS, PROGRESS), called from `Library`, `GameSheet`, `LibrarySettings` and `CompanionVersions`, never from inside `PUi` (it stays a verbatim copy). No
   upstream hook: the D-pad's focus haptic rides on the key listeners the library's own views have, the app-in-front flag and the focus after a game on
-  activity lifecycle callbacks `Library.fill` registers, and the sheet and launch animations are resources in `src/peanuts/res` found by name. Animations
+  activity lifecycle callbacks `Library.fill` registers, and the sheet and launch animations are resources in `src/main/res` found by name. Animations
   write alpha, translation and scale only, and none runs while a direction is held. `Library.render` skips a rebuild that would show the same thing, and a
   rebuild keeps the focus (by title ID) and the scroll position.
 - `Feel`: the same words and tokens for the pages upstream draws (a game's page, held cover; Settings and Home's cards through the same widgets), called from
@@ -69,7 +69,7 @@ call `Haptics` themselves, and both would play.
   section 4. `Haptics` and `Motion` themselves still take no upstream hook.
 - `LibraryScanner`, `Upstream`, `CompanionPort`, `ImporterPort` — as before (reflection into upstream and the sibling Peanuts packages).
 - `Themes`, `ThemeStart`, `Backdrop`, `ThemePage`, `ThemeRing` — Settings › App › Look › Theme. `Themes` holds the chosen theme and puts its
-  `PeanutsColors.*` style (src/peanuts/res/values/peanuts_themes.xml) on a theme; `ThemeStart` (a provider per process) does it for every activity
+  `PeanutsColors.*` style (src/main/res/values/peanuts_themes.xml) on a theme; `ThemeStart` (a provider per process) does it for every activity
   before its views, the Peanuts presentations call `Themes.apply` themselves. Banana's `bn_*` colours are theme colour lists in the overlay, so the colours
   need no code in `Ui` and `PUi`; their surfaces ask `ThemeParts` (below) with the same calls in both files, so the drift check above still holds
   (its only new line is `Ui`'s import of `ThemeParts`, which `PUi` shares a package with). `Backdrop` draws the theme's background in `BananaBackgroundView` (four PEANUTS lines) as one field over both screens
@@ -83,7 +83,7 @@ call `Haptics` themselves, and both would play.
   RuntimeShader from Android 13) and draws it again only when it or the background moved; `FocusGlide` is the one gliding ring per window that `PadFocus.watch` hands the focus to; `Toasts` is every screen's short note
   (Android's Toast, or a glass note); `Slide` the picked mark of a segmented choice and of Settings' sidebar that slides from choice to choice;
   `GlassSwitch` the switch of the frosted and glass looks (named by its drawables); `Spring` the spring Motion and the ring move on. The platform widgets take `PeanutsParts.*`
-  (`src/peanuts/res/values/peanuts_parts.xml`), which `Themes.parts` puts on after the colours.
+  (`src/main/res/values/peanuts_parts.xml`), which `Themes.parts` puts on after the colours.
 - `GameArt`, `CustomTheme`, `Shade`, `GamePictures` — the Game art and Custom themes and a game's own pictures. `GameArt` hears the focused cover from
   `BottomScreen.focus` (else the game played last, `RecentGames.latest`) and gives `Backdrop` its blurred, dimmed picture; `CustomTheme` keeps Custom's
   picture or colour, ground, accent, dim and both-screens switch (its own preferences, `peanuts_custom`), and `Themes.colours` puts its ground and accent

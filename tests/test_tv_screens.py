@@ -148,7 +148,7 @@ class PlayOnTheTv(unittest.TestCase):
         for bad in ('—', '–', '·', '•', '!'):
             self.assertNotIn(bad, texts)
         self.assertIn('new PUi.Setting(a, "", "TV and monitors"', src)   # no emoji: the tile is an icon of Peanuts' set
-        self.assertTrue((ROOT / 'android/app/src/peanuts/res/drawable/pi_tv.xml').is_file())
+        self.assertTrue((ROOT / 'android/app/src/main/res/drawable/pi_tv.xml').is_file())
         sections = read('dev/peanuts/ui/SettingsSections.java')
         self.assertIn('new Group("TV", r("TV and monitors", "tv"))', sections)   # Settings › Screens
         self.assertIn('put(m, "TV and monitors",', read('dev/peanuts/ui/SettingsHelp.java'))

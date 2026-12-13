@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The happy banana (the launcher header's face, ic_banana_happy.xml; inside the 66 dp safe circle, clear of the badge) and the test app's badge (src/variant-test) -->
+<!-- Peanuts: the launcher icon's peanut (ic_banana_happy) smaller than the header's (inset 4 %), so it keeps room to the round mask's top and bottom, and the variant's badge
+     (src/variant-test). Replaces src/main's ic_launcher_foreground.xml, which layers the same two at full size. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@drawable/ic_banana_happy" />
+    <item><inset android:drawable="@drawable/ic_banana_happy" android:inset="4%" /></item>
     <item android:drawable="@drawable/ic_launcher_badge" />
 </layer-list>
