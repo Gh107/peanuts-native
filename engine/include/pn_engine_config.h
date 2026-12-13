@@ -26,6 +26,106 @@
  */
 #define PN_EPOCH_CURRENT 4
 
+#define CONFIG_STR_COUNT 30
+
+#define PN_DBG_BOOT_PROF (1 << 0)
+
+#define PN_DBG_GUEST_DBG (1 << 1)
+
+#define PN_DBG_FS_LOG (1 << 2)
+
+#define PN_DBG_RT_LOG (1 << 3)
+
+#define PN_DBG_VK_VALIDATE (1 << 4)
+
+#define PN_DBG_NANSCAN (1 << 5)
+
+#define PN_DBG_STATS_OVERLAY (1 << 6)
+
+#define PN_DBG_COMPILE_TRACE (1 << 7)
+
+#define PN_DBG_GUEST_FPCR (1 << 8)
+
+#define PN_DBG_ZLOG (1 << 9)
+
+#define PN_DBG_SB_PEEK (1 << 10)
+
+#define PN_DBG_UB_PEEK (1 << 11)
+
+#define PN_DBG_TEX_PEEK (1 << 12)
+
+#define PN_DBG_RANGE_WATCH (1 << 13)
+
+#define PN_DBG_PEEK_DUMP (1 << 14)
+
+#define PN_DBG_BIND_LOG (1 << 15)
+
+#define PN_DBG_BISECT (1 << 16)
+
+#define PN_DBG_SKIP_FS (1 << 17)
+
+#define PN_DBG_DRAW_SKIP_KEY (1 << 18)
+
+#define PN_DBG_DISPATCH_LOG (1 << 19)
+
+#define PN_DBG_DISPATCH_SKIP (1 << 20)
+
+#define PN_DBG_DISPATCH_SKIP_KEY (1 << 21)
+
+#define PN_DBG_DISP_OBJ (1 << 22)
+
+#define PN_DBG_MESH_LOG (1 << 23)
+
+#define PN_DBG_SAMP_LOG (1 << 24)
+
+#define PN_DBG_SHADER_STATS (1 << 25)
+
+#define PN_DBG_TBUF_LOG (1 << 26)
+
+#define PN_DBG_SB_WATCH (1 << 27)
+
+#define PN_DBG_GMEM_REACH (1 << 28)
+
+#define PN_DBG_PROF (1 << 29)
+
+#define PN_DBG_ZEROLOG (1 << 30)
+
+#define PN_DBG_SHARE_MISS (1 << 31)
+
+#define PN_DBG_NANSCAN_DUMP (1 << 32)
+
+#define PN_DBG_PRESENT_TRACE (1 << 33)
+
+#define PN_DBG_TEST_HANG (1 << 34)
+
+#define PN_DBG_XP_TS (1 << 35)
+
+#define PN_DBG_TL_POLL (1 << 36)
+
+#define PN_DBG_DONE_LAST (1 << 37)
+
+#define PN_DBG_GPU_FLOOR_LOG (1 << 38)
+
+#define PN_DBG_GPL_PROBE (1 << 39)
+
+#define PN_DBG_POOL_SLOT_BIND (1 << 40)
+
+#define PN_DBG_EAGER_TEX (1 << 41)
+
+#define PN_DBG_TEX_STATS_TABLE (1 << 42)
+
+#define PN_DBG_MEMLOG_IMG (1 << 43)
+
+#define PN_DBG_DRAW_MASK ((((((((((((((((((((((((PN_DBG_RT_LOG | PN_DBG_ZLOG) | PN_DBG_SB_PEEK) | PN_DBG_UB_PEEK) | PN_DBG_TEX_PEEK) | PN_DBG_RANGE_WATCH) | PN_DBG_PEEK_DUMP) | PN_DBG_BIND_LOG) | PN_DBG_BISECT) | PN_DBG_SKIP_FS) | PN_DBG_DRAW_SKIP_KEY) | PN_DBG_DISPATCH_LOG) | PN_DBG_DISPATCH_SKIP) | PN_DBG_DISPATCH_SKIP_KEY) | PN_DBG_DISP_OBJ) | PN_DBG_MESH_LOG) | PN_DBG_SAMP_LOG) | PN_DBG_SHADER_STATS) | PN_DBG_TBUF_LOG) | PN_DBG_SB_WATCH) | PN_DBG_GMEM_REACH) | PN_DBG_PROF) | PN_DBG_NANSCAN_DUMP) | PN_DBG_XP_TS) | PN_DBG_TEX_STATS_TABLE)
+
+#define PN_DBG_TEX_MASK (((((((PN_DBG_SAMP_LOG | PN_DBG_ZEROLOG) | PN_DBG_SHARE_MISS) | PN_DBG_NANSCAN_DUMP) | PN_DBG_XP_TS) | PN_DBG_POOL_SLOT_BIND) | PN_DBG_EAGER_TEX) | PN_DBG_MEMLOG_IMG)
+
+#define PN_DBG_PRESENT_MASK (PN_DBG_PRESENT_TRACE | PN_DBG_TEST_HANG)
+
+#define PN_DBG_DEV_MASK (((((PN_DBG_VK_VALIDATE | PN_DBG_COMPILE_TRACE) | PN_DBG_GUEST_FPCR) | PN_DBG_TL_POLL) | PN_DBG_DONE_LAST) | PN_DBG_GPU_FLOOR_LOG)
+
+#define PN_DBG_PSO_MASK PN_DBG_GPL_PROBE
+
 /**
  * Compatibility status of a kit's `engine_baseline` against the app's `[F .. E]` window.
  */
@@ -588,6 +688,53 @@ typedef uint8_t PnControllerLayout;
 #endif // __cplusplus
 
 /**
+ * Startup & live environment string identifiers exposed via `pn_rt_config_str` / `pn_rt_config_live_str`.
+ */
+enum PnConfigStrId
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnConfigStrId_Temp = 0,
+    PnConfigStrId_Home = 1,
+    PnConfigStrId_TuDebug = 2,
+    PnConfigStrId_GlslcCapture = 3,
+    PnConfigStrId_ProfilePairs = 4,
+    PnConfigStrId_ProfilePrograms = 5,
+    PnConfigStrId_ProfileManifest = 6,
+    PnConfigStrId_Pcache = 7,
+    PnConfigStrId_PrewarmFile = 8,
+    PnConfigStrId_PeekDump = 9,
+    PnConfigStrId_DrawSkipKey = 10,
+    PnConfigStrId_BindLog = 11,
+    PnConfigStrId_DispatchSkipKey = 12,
+    PnConfigStrId_TexStatsTable = 13,
+    PnConfigStrId_SbPeek = 14,
+    PnConfigStrId_UbPeek = 15,
+    PnConfigStrId_TexPeek = 16,
+    PnConfigStrId_RangeWatch = 17,
+    PnConfigStrId_DispObj = 18,
+    PnConfigStrId_Bisect = 19,
+    PnConfigStrId_SkipFs = 20,
+    PnConfigStrId_DispatchSkip = 21,
+    PnConfigStrId_NanscanDump = 22,
+    PnConfigStrId_RtLog = 23,
+    PnConfigStrId_PictureAspect = 24,
+    PnConfigStrId_NdsrInput = 25,
+    PnConfigStrId_GpuFloorVia = 26,
+    PnConfigStrId_Prewarm = 27,
+    PnConfigStrId_Driver = 28,
+    PnConfigStrId_Ctl = 29,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnConfigStrId PnConfigStrId;
+#else
+typedef uint32_t PnConfigStrId;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * Metadata describing one registered Epoch Gate.
  */
 typedef struct PnEpochGateInfo {
@@ -599,11 +746,39 @@ typedef struct PnEpochGateInfo {
 } PnEpochGateInfo;
 
 /**
- * Lock-free atomic state shared between the Android quick-menu JNI bridge and render/host threads.
+ * Lock-free atomic state shared between the Android quick-menu JNI bridge, `vka_ctl.c`, and render/host threads.
  *
- * 4-byte atomics precede 1-byte atomics so the C ABI layout is compact (120 bytes, zero internal holes).
+ * 8-byte atomics precede 4-byte atomics, which precede 1-byte atomics, keeping the C ABI layout hole-free.
  */
 typedef struct PnLiveControls {
+    /**
+     * Bitmask of currently active live `PN_DBG_*` diagnostic flags.
+     */
+    PN_ATOMIC(uint64_t) debug_flags;
+    /**
+     * `DM_VK_LOG_FROM`: first frame at which log diagnostics emit (default `0`).
+     */
+    PN_ATOMIC(uint64_t) log_from_frame;
+    /**
+     * `DM_VK_BISECT`: shader key bitmask.
+     */
+    PN_ATOMIC(uint64_t) bisect_mask;
+    /**
+     * `DM_VK_BISECT`: shader key masked target value.
+     */
+    PN_ATOMIC(uint64_t) bisect_val;
+    /**
+     * `DM_VK_DISPATCH_SKIP`: inclusive start dispatch index.
+     */
+    PN_ATOMIC(uint64_t) dispatch_skip_from;
+    /**
+     * `DM_VK_DISPATCH_SKIP`: inclusive end dispatch index (default `u64::MAX`).
+     */
+    PN_ATOMIC(uint64_t) dispatch_skip_to;
+    /**
+     * `DM_VK_SKIP_FS`: up to 8 fragment shader keys to skip.
+     */
+    PN_ATOMIC(uint64_t) skip_fs_keys[8];
     /**
      * Monotonic generation bumped when any control updates, replacing `vka_env_gen`.
      */
@@ -705,6 +880,254 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(uint32_t) motion_sens_bits;
     /**
+     * `DM_VK_FRAME_RATE_HOLD`: ms hold window for window frame rate (default `5000`).
+     */
+    PN_ATOMIC(uint32_t) present_frame_rate_hold_ms;
+    /**
+     * `DM_VK_PRESENT_GATE_WAIT`: IEEE-754 f32 bits for ms gate wait (`< 0.0` sentinel = `Turnip ? 30.0 : 0.0`).
+     */
+    PN_ATOMIC(uint32_t) present_gate_wait_ms_bits;
+    /**
+     * `DM_VK_PRESENT_PREWAIT`: `-1` = auto (`prewait || g_fg_on`), `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) present_prewait;
+    /**
+     * `DM_VK_HANG_S`: IEEE-754 f32 bits for GPU hang timeout in seconds (default `6.0`).
+     */
+    PN_ATOMIC(uint32_t) hang_s_bits;
+    /**
+     * `DM_VK_UPLOAD_INFLIGHT_MB`: IEEE-754 f32 bits for upload batch inflight cap in MiB (default `256.0`).
+     */
+    PN_ATOMIC(uint32_t) upload_inflight_mb_bits;
+    /**
+     * `DM_VK_GPU_FLOOR`: target GPU clock floor % (`0..=100`, default `100`).
+     */
+    PN_ATOMIC(int32_t) gpu_floor_pct;
+    /**
+     * `DM_VK_GPU_FLOOR_AUTO`: `-1` = auto (`!perf_hint && kg_host ? 1 : 0`), `0` = fixed, `1` = auto, `2` = tail.
+     */
+    PN_ATOMIC(int32_t) gpu_floor_auto;
+    /**
+     * `DM_VK_GPU_FLOOR_VIA`: `0` = auto, `1` = kgsl, `2` = adpf, `3` = off.
+     */
+    PN_ATOMIC(uint32_t) gpu_floor_via;
+    /**
+     * `DM_VK_GPU_FLOOR_PERIOD`: IEEE-754 f32 bits for target period in ms (`0.0` = game shortest).
+     */
+    PN_ATOMIC(uint32_t) gpu_floor_period_ms_bits;
+    /**
+     * `DM_VK_GPU_FLOOR_HI`: IEEE-754 f32 bits for auto raise hysteresis ms (`< 0.0` sentinel = `host_bin ? 1.0 : 2.0`).
+     */
+    PN_ATOMIC(uint32_t) gpu_floor_hi_ms_bits;
+    /**
+     * `DM_VK_GPU_FLOOR_LO`: IEEE-754 f32 bits for auto lower hysteresis ms (default `5.0`).
+     */
+    PN_ATOMIC(uint32_t) gpu_floor_lo_ms_bits;
+    /**
+     * `DM_VK_GPU_FLOOR_OVER`: IEEE-754 f32 bits for host-DCVS raise threshold ms (default `0.5`).
+     */
+    PN_ATOMIC(uint32_t) gpu_floor_over_ms_bits;
+    /**
+     * `DM_VK_GPU_FLOOR_LOG`: `0` = off, `1` = transitions, `2` = all updates.
+     */
+    PN_ATOMIC(uint32_t) gpu_floor_log;
+    /**
+     * `PN_GPU_FLOOR_BEAT`: `-1` = policy default (`vka_rt_config_gpu_floor_beat_default()`), `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) gpu_floor_beat;
+    /**
+     * `PN_GPU_FLOOR_BEAT_MS`: beat interval in ms (default `8`).
+     */
+    PN_ATOMIC(uint32_t) gpu_floor_beat_ms;
+    /**
+     * `DM_VK_PCACHE_SAVE_S`: pipeline cache save interval in seconds (default `20`).
+     */
+    PN_ATOMIC(uint32_t) pcache_save_s;
+    /**
+     * `DM_VK_PCACHE_SAVE_BIG_S`: large pipeline cache save interval in seconds (default `150`).
+     */
+    PN_ATOMIC(uint32_t) pcache_save_big_s;
+    /**
+     * `DM_VK_PREWARM_KEEP`: max prewarm keys kept on disk (default `16384`).
+     */
+    PN_ATOMIC(uint32_t) prewarm_keep;
+    /**
+     * `DM_VK_GPL_GIVEUP`: refused pre-rasterization libs before disabling GPL (default `3`, `0` = never).
+     */
+    PN_ATOMIC(int32_t) gpl_giveup;
+    /**
+     * `DM_VK_PSO_SLOTS`: `-1` = auto (`Turnip ? 1 : 4`), else max parallel background compiles.
+     */
+    PN_ATOMIC(int32_t) pso_slots;
+    /**
+     * `DM_VK_PUSH_DESC`: `-1` = auto (`!(push_desc_qcom_old_off && qcom_old)`), `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) push_desc;
+    /**
+     * `DM_VK_DRAW`: `-1` = auto (`has_pool`), `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) draw_mode;
+    /**
+     * `DM_VK_PACE_LOG`: pace log interval in ms (default `5000`, `0` = off).
+     */
+    PN_ATOMIC(int32_t) pace_log_ms;
+    /**
+     * `DM_VK_PACE_PROF`: draw phase timing sampling period (default `16`, `0` = off).
+     */
+    PN_ATOMIC(int32_t) pace_prof;
+    /**
+     * `DM_VK_DYN_FILTER`: `-1` = auto (`!qcom_old`), `0` = off, `1` = filter, `2` = invalidate per pass.
+     */
+    PN_ATOMIC(int32_t) dyn_filter;
+    /**
+     * `DM_VK_LRZ_TOUCH`: Adreno LRZ depth touch mode (`0` = off, `1`, `2`).
+     */
+    PN_ATOMIC(uint32_t) lrz_touch;
+    /**
+     * `DM_VK_TBUF`: buffer texture mode (`0` = off, `1` = all, `2` = read-only).
+     */
+    PN_ATOMIC(int32_t) tbuf_mode;
+    /**
+     * `DM_VK_TBUF_COPY`: `-1` = profile `!DM_GAME_TBUF_COPY_OFF`, `0` = in-place, `1` = copy.
+     */
+    PN_ATOMIC(int32_t) tbuf_copy;
+    /**
+     * `DM_VK_TBUF_LOG`: max texel buffer diagnostic log lines (default `0`).
+     */
+    PN_ATOMIC(int32_t) tbuf_log_lines;
+    /**
+     * `DM_VK_PUSH_DELTA`: `-1` = auto (`Turnip || Qcom`), `0` = full push, `1` = delta.
+     */
+    PN_ATOMIC(int32_t) push_delta;
+    /**
+     * `DM_VK_MESH_PREPASS_SKIP`: `-1` = auto (`!memu && Qcom`), `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) mesh_prepass_skip;
+    /**
+     * `DM_VK_OQ_SYSMEM`: occlusion query sysmem feedback mode (`0`, `1`, `2`).
+     */
+    PN_ATOMIC(uint32_t) oq_sysmem;
+    /**
+     * `DM_VK_IMG_FLOAT`: compute integer storage image floatization (`0`, `1`, `2`; default `2`).
+     */
+    PN_ATOMIC(uint32_t) img_float;
+    /**
+     * `DM_VK_XP_TS`: bottom-of-pipe timestamp experiment bitmask (default `0`).
+     */
+    PN_ATOMIC(uint32_t) xp_ts_mask;
+    /**
+     * `DM_VK_LOG_LINES`: `-1` = per-diagnostic default, else explicit line cap.
+     */
+    PN_ATOMIC(int32_t) log_lines_limit;
+    /**
+     * `DM_VK_RT_LOG`: target width (`0` = off).
+     */
+    PN_ATOMIC(uint32_t) rt_log_w;
+    /**
+     * `DM_VK_RT_LOG`: target height (`0` = off).
+     */
+    PN_ATOMIC(uint32_t) rt_log_h;
+    /**
+     * `DM_VK_RT_LOG_LINES`: max `rt log` lines (default `400`).
+     */
+    PN_ATOMIC(int32_t) rt_log_lines;
+    /**
+     * `DM_VK_RANGE_WATCH_FRAMES`: frames followed by `range watch` (default `3`).
+     */
+    PN_ATOMIC(uint32_t) range_watch_frames;
+    /**
+     * `DM_VK_BISECT`: shader stage (`-1` = off, `0..5`).
+     */
+    PN_ATOMIC(int32_t) bisect_stage;
+    /**
+     * `DM_VK_SKIP_FS`: number of valid entries in `skip_fs_keys` (`0..=8`).
+     */
+    PN_ATOMIC(uint32_t) skip_fs_count;
+    /**
+     * `DM_VK_TEX_FOLLOW`: texture-follow mode (`0`, `1`, `2`; default `1`).
+     */
+    PN_ATOMIC(uint32_t) tex_follow_mode;
+    /**
+     * `DM_VK_SPARSE_RES` `res_mb`: IEEE-754 f32 bits (default `32.0`).
+     */
+    PN_ATOMIC(uint32_t) sparse_res_mb_bits;
+    /**
+     * `DM_VK_SPARSE_RES` `dense_mb`: IEEE-754 f32 bits (default `128.0`).
+     */
+    PN_ATOMIC(uint32_t) sparse_dense_mb_bits;
+    /**
+     * `DM_VK_ZSHARE_MAX_MB`: IEEE-754 f32 bits (`< 0.0` sentinel = `Turnip ? 0 : 32`).
+     */
+    PN_ATOMIC(uint32_t) zshare_max_mb_bits;
+    /**
+     * `DM_VK_BIGIMG_MB`: IEEE-754 f32 bits for large image threshold in MiB (default `64.0`).
+     */
+    PN_ATOMIC(uint32_t) bigimg_mb_bits;
+    /**
+     * `DM_VK_TEX_SOFT`: `-1` = profile `DM_GAME_TEX_SOFT`, `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) tex_soft;
+    /**
+     * `DM_VK_TEX_SOFT_LEVELS`: finest mip levels dropped (`1..=3`, default `1`).
+     */
+    PN_ATOMIC(uint32_t) tex_soft_levels;
+    /**
+     * `DM_VK_IMG_RESERVE_MB`: fixed RAM reserve in MiB (`0` = adaptive).
+     */
+    PN_ATOMIC(uint32_t) img_reserve_mb;
+    /**
+     * `DM_VK_IMG_PSI` `hold`: IEEE-754 f32 bits (default `10.0`).
+     */
+    PN_ATOMIC(uint32_t) img_psi_hold_bits;
+    /**
+     * `DM_VK_IMG_PSI` `ease`: IEEE-754 f32 bits (default `3.0`).
+     */
+    PN_ATOMIC(uint32_t) img_psi_ease_bits;
+    /**
+     * `DM_VK_IMG_PSI` `shrink`: IEEE-754 f32 bits (default `25.0`).
+     */
+    PN_ATOMIC(uint32_t) img_psi_shrink_bits;
+    /**
+     * `DM_VK_IMG_GPU_ONCE`: `-1` = epoch gate `VkImgGpuOnce`, `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) img_gpu_once;
+    /**
+     * `DM_VK_MEMLOG` `img=<s>`: IEEE-754 f32 bits for periodic image pressure log interval (default `0.0`).
+     */
+    PN_ATOMIC(uint32_t) memlog_img_s_bits;
+    /**
+     * `DM_VK_IMG_LIMIT_MB`: pinned texture cache limit in MiB (`0` = dynamic).
+     */
+    PN_ATOMIC(uint32_t) img_limit_mb;
+    /**
+     * `DM_VK_PRUNE_MS`: per-frame eviction time budget in ms (`0` = unbudgeted).
+     */
+    PN_ATOMIC(uint32_t) prune_ms;
+    /**
+     * `DM_VK_UPLOAD_MT`: helper upload threads (`<= 6`, default `3`, `0` = inline).
+     */
+    PN_ATOMIC(int32_t) upload_mt;
+    /**
+     * `DM_VK_UPLOAD_MT_MIN`: minimum upload size in bytes for multi-threaded deswizzle (default `262144`).
+     */
+    PN_ATOMIC(uint32_t) upload_mt_min;
+    /**
+     * `DM_VK_NANSCAN_DUMP`: NVN format parsed from `<hex>x<w>`.
+     */
+    PN_ATOMIC(uint32_t) nanscan_dump_fmt;
+    /**
+     * `DM_VK_NANSCAN_DUMP`: image width parsed from `<hex>x<w>`.
+     */
+    PN_ATOMIC(uint32_t) nanscan_dump_w;
+    /**
+     * `DM_VK_IMG_DEAD`: `-1` = epoch gate `VkImgDead`, `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) img_dead;
+    /**
+     * `DM_VK_RAW32`: `-1` = profile `DM_GAME_IMAGE_RAW32`, `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) raw32;
+    /**
      * `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
      */
     PN_ATOMIC(bool) fps_hold;
@@ -737,7 +1160,7 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) present_sgsr;
     /**
-     * `DM_VK_OVERLAY`: launcher HUD overlay visibility.
+     * `DM_VK_OVERLAY`: launcher HUD overlay visibility (default `true`).
      */
     PN_ATOMIC(bool) overlay_visible;
     /**
@@ -745,11 +1168,11 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) picture_stretch;
     /**
-     * `DM_VK_PRETRANSFORM`: swapchain pre-rotation enabled (default true).
+     * `DM_VK_PRETRANSFORM`: swapchain pre-rotation enabled (default `true`).
      */
     PN_ATOMIC(bool) pretransform;
     /**
-     * `DM_VK_PRESENT_DEADLINE`: honor Android display presentation deadline lead (default true).
+     * `DM_VK_PRESENT_DEADLINE`: honor Android display presentation deadline lead (default `true`).
      */
     PN_ATOMIC(bool) present_deadline;
     /**
@@ -772,6 +1195,282 @@ typedef struct PnLiveControls {
      * `DM_PAD_MOTION`: use gamepad's built-in gyro/accelerometer.
      */
     PN_ATOMIC(bool) pad_motion_enabled;
+    /**
+     * `DM_LSFG_GEN_PREWAIT`: generated frames carry game frame timeline fence (default `true`).
+     */
+    PN_ATOMIC(bool) lsfg_gen_prewait;
+    /**
+     * `DM_VK_FRAME_RATE`: call `ANativeWindow_setFrameRate` (default `true`).
+     */
+    PN_ATOMIC(bool) present_frame_rate;
+    /**
+     * `DM_VK_PRESENT_GRID`: align desired present timestamps to panel refresh grid (default `true`).
+     */
+    PN_ATOMIC(bool) present_grid;
+    /**
+     * `DM_VK_PRESENT_TRACE`: log display timing feedback per present (default `false`).
+     */
+    PN_ATOMIC(bool) present_trace;
+    /**
+     * `DM_VK_PRESENT_BY_STORAGE`: pin live window image by storage on game thread (default `true`).
+     */
+    PN_ATOMIC(bool) present_by_storage;
+    /**
+     * `DM_VK_PACE_PANEL`: pace acquire on measured panel refresh (default `true`).
+     */
+    PN_ATOMIC(bool) pace_panel;
+    /**
+     * `DM_VK_HANG_EXIT`: shut down host on GPU hang (default `true`).
+     */
+    PN_ATOMIC(bool) hang_exit;
+    /**
+     * `DM_VK_TL_POLL`: poll timeline counter instead of `vkWaitSemaphores` (default `false`).
+     */
+    PN_ATOMIC(bool) tl_poll;
+    /**
+     * `DM_VK_DONE_LAST`: wait for last queued fence instead of next (default `false`).
+     */
+    PN_ATOMIC(bool) done_last;
+    /**
+     * `DM_VK_GPU_FLOOR_ADPF`: allow ADPF GPU clock floor fallback (default `true`).
+     */
+    PN_ATOMIC(bool) gpu_floor_adpf;
+    /**
+     * `DM_VK_GPL_PROBE`: probe refused pre-rasterization GPLs (default `false`).
+     */
+    PN_ATOMIC(bool) gpl_probe;
+    /**
+     * `DM_VK_GPL_OPT`: build optimized pipelines in background for linked GPLs (default `true`).
+     */
+    PN_ATOMIC(bool) gpl_opt;
+    /**
+     * `DM_VK_PSO_PREFETCH`: compile newly discovered program parts in background (default `true`).
+     */
+    PN_ATOMIC(bool) pso_prefetch;
+    /**
+     * `DM_VK_CS_ASYNC`: build missing compute pipelines asynchronously (default `true`).
+     */
+    PN_ATOMIC(bool) cs_async;
+    /**
+     * `DM_VK_CS_ASYNC_RETYPE`: also build retyped compute pipelines asynchronously (default `true`).
+     */
+    PN_ATOMIC(bool) cs_async_retype;
+    /**
+     * `DM_VK_SKIP_NDVE`: skip NDVE compute shaders (default `true`).
+     */
+    PN_ATOMIC(bool) skip_ndve;
+    /**
+     * `DM_VK_TBUF_STATIC`: detect static read-only texel buffers for in-place views (default `true`).
+     */
+    PN_ATOMIC(bool) tbuf_static;
+    /**
+     * `DM_VK_PROF`: time every draw phase (default `false`).
+     */
+    PN_ATOMIC(bool) prof;
+    /**
+     * `DM_VK_PASS_KEEP`: keep pass open across target changes until next draw differs (default `true`).
+     */
+    PN_ATOMIC(bool) pass_keep;
+    /**
+     * `DM_VK_VB_FILTER`: filter redundant vertex/index buffer binds (default `true`).
+     */
+    PN_ATOMIC(bool) vb_filter;
+    /**
+     * `DM_VK_INSTANCE`: batch repeated indexed draws into instanced draws (default `false`).
+     */
+    PN_ATOMIC(bool) instance_draws;
+    /**
+     * `DM_VK_VIN_SKIP`: memoize vertex input state across draws (default `true`).
+     */
+    PN_ATOMIC(bool) vin_skip;
+    /**
+     * `DM_VK_VATTR_CLEAR`: clear trailing vertex attributes on bind (default `true`).
+     */
+    PN_ATOMIC(bool) vattr_clear;
+    /**
+     * `DM_VK_UB_DEFER`: defer inline uniform updates inside render pass (default `true`).
+     */
+    PN_ATOMIC(bool) ub_defer;
+    /**
+     * `DM_VK_UB_DEFER_OUTSIDE`: defer inline uniform updates outside render pass (default `true`).
+     */
+    PN_ATOMIC(bool) ub_defer_outside;
+    /**
+     * `DM_VK_BC_RT`: render into block-compressed color targets via uncompressed shadow (default `true`).
+     */
+    PN_ATOMIC(bool) bc_rt;
+    /**
+     * `DM_VK_RP_AREA`: bound huge render-pass area to scissor when safe (default `true`).
+     */
+    PN_ATOMIC(bool) rp_area;
+    /**
+     * `DM_VK_DS_PASS`: re-emit depth/stencil dynamic state on each new pass (default `true`).
+     */
+    PN_ATOMIC(bool) ds_pass;
+    /**
+     * `DM_VK_BAR_KEEP`: defer barriers inside open pass when no memory write occurred (default `true`).
+     */
+    PN_ATOMIC(bool) bar_keep;
+    /**
+     * `DM_VK_RD_GW`: include pending GPU writes when resolving uniform address reads (default `true`).
+     */
+    PN_ATOMIC(bool) rd_gw;
+    /**
+     * `DM_VK_DRV_MEMO`: reuse driver segment scratch spans when unchanged (default `true`).
+     */
+    PN_ATOMIC(bool) drv_memo;
+    /**
+     * `DM_VK_DRV_STAMP`: skip driver segment refill via stamp comparison (default `true`).
+     */
+    PN_ATOMIC(bool) drv_stamp;
+    /**
+     * `DM_VK_TBUF_GW`: track storage texel buffer writes across reads (default `true`).
+     */
+    PN_ATOMIC(bool) tbuf_gw;
+    /**
+     * `DM_VK_SB_GW`: track sized storage buffer writes as texel-buffer writes (default `true`).
+     */
+    PN_ATOMIC(bool) sb_gw;
+    /**
+     * `DM_VK_TEXU_ELEM`: index uniform handle arrays by `base + 8k` (default `true`).
+     */
+    PN_ATOMIC(bool) texu_elem;
+    /**
+     * `DM_VK_CS_IMG_ALIAS`: copy aliased read-only compute storage images to scratch (default `false`).
+     */
+    PN_ATOMIC(bool) cs_img_alias;
+    /**
+     * `DM_VK_TABLE_PREMAKE`: pre-create pool-table textures on draw (default `true`).
+     */
+    PN_ATOMIC(bool) table_premake;
+    /**
+     * `DM_VK_VEGETATION`: full vegetation (`true`) vs profile cut (`false`; default `true`).
+     */
+    PN_ATOMIC(bool) vegetation;
+    /**
+     * `DM_VK_MESH_PREPASS_DEPTH`: draw cut mesh prepass depth in colour pass (default `true`).
+     */
+    PN_ATOMIC(bool) mesh_prepass_depth;
+    /**
+     * `DM_VK_MESH_PREPASS_SIDE`: run cut mesh prepass with rasterizer discard when writing memory (default `true`).
+     */
+    PN_ATOMIC(bool) mesh_prepass_side;
+    /**
+     * `DM_VK_MDI_GPU`: use GPU `vkCmdDraw*IndirectCount` (default `true`).
+     */
+    PN_ATOMIC(bool) mdi_gpu;
+    /**
+     * `DM_VK_DLOOP_KEEP`: keep pass open on depth feedback loops without extension (default `false`).
+     */
+    PN_ATOMIC(bool) dloop_keep;
+    /**
+     * `DM_VK_DEPTH_FEEDBACK_SPLIT`: split pass before depth-sampling draw after depth write (default `true`).
+     */
+    PN_ATOMIC(bool) depth_feedback_split;
+    /**
+     * `DM_VK_BLEND_COPY`: draw ONE/ZERO/ADD attachments unblended to strip NaNs (default `true`).
+     */
+    PN_ATOMIC(bool) blend_copy;
+    /**
+     * `DM_VK_IMG_RETYPE`: retype compute float storage images matching integer textures (default `true`).
+     */
+    PN_ATOMIC(bool) img_retype;
+    /**
+     * `DM_VK_DISPATCH_LOG`: log each dispatch per frame (default `false`).
+     */
+    PN_ATOMIC(bool) dispatch_log;
+    /**
+     * `DM_VK_DISPATCH_ORDER`: emit full barrier after every dispatch (default `false`).
+     */
+    PN_ATOMIC(bool) dispatch_order;
+    /**
+     * `DM_VK_SAMP_LOG`: log sampler registrations and pool base changes (default `false`).
+     */
+    PN_ATOMIC(bool) samp_log;
+    /**
+     * `DM_VK_SHADER_STATS`: log top shaders every 2s (default `false`).
+     */
+    PN_ATOMIC(bool) shader_stats;
+    /**
+     * `DM_VK_SB_WATCH`: log readers of peeked storage buffers (default `false`).
+     */
+    PN_ATOMIC(bool) sb_watch;
+    /**
+     * `DM_VK_DISPATCH_SKIP`: skip dispatch range active (default `false`).
+     */
+    PN_ATOMIC(bool) dispatch_skip_active;
+    /**
+     * `DM_VK_BAR_SCOPED`: use stage/access-scoped barriers (default `true`).
+     */
+    PN_ATOMIC(bool) bar_scoped;
+    /**
+     * `DM_VK_UBWC`: preserve Adreno UBWC format lists on colour images (default `true`).
+     */
+    PN_ATOMIC(bool) ubwc;
+    /**
+     * `DM_VK_ZSHARE`: alias zero-init large GPU images (default `true`).
+     */
+    PN_ATOMIC(bool) zshare;
+    /**
+     * `DM_VK_TEX_TRACK`: track CPU writes to texture storage (default `true`).
+     */
+    PN_ATOMIC(bool) tex_track;
+    /**
+     * `DM_VK_BANDS`: upload only dirty block bands on 2D textures (default `true`).
+     */
+    PN_ATOMIC(bool) bands;
+    /**
+     * `DM_VK_IMG_PSI`: Linux PSI memory-pressure cache policy (default `true`).
+     */
+    PN_ATOMIC(bool) img_psi_enabled;
+    /**
+     * `DM_VK_EAGER_TEX`: eagerly create/upload textures on descriptor slot write (default `false`).
+     */
+    PN_ATOMIC(bool) eager_tex;
+    /**
+     * `DM_VK_NANSCAN_DUMP`: whether ASTC dump pattern is active (default `false`).
+     */
+    PN_ATOMIC(bool) nanscan_dump_active;
+    /**
+     * `DM_VK_B2T_MIRROR`: mirror whole-level B2T copies into block-linear storage (default `true`).
+     */
+    PN_ATOMIC(bool) b2t_mirror;
+    /**
+     * `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `true`).
+     */
+    PN_ATOMIC(bool) tiled_wb;
+    /**
+     * `DM_VK_CUBE_VIEW_FIX`: interpret cube view layer counts as cubes when needed (default `true`).
+     */
+    PN_ATOMIC(bool) cube_view_fix;
+    /**
+     * `DM_VK_IMG_UPGRADE`: upgrade textures bound to storage image slots (default `true`).
+     */
+    PN_ATOMIC(bool) img_upgrade;
+    /**
+     * `DM_VK_VIEW_RELIST`: remake images when sampled in an unlisted compatible format (default `true`).
+     */
+    PN_ATOMIC(bool) view_relist;
+    /**
+     * `DM_VK_VIEW_LEARN`: learn and persist cross-format view pairs (default `true`).
+     */
+    PN_ATOMIC(bool) view_learn;
+    /**
+     * `DM_VK_TEX_MEMO`: memoize texture/sampler slot lookups on recording thread (default `true`).
+     */
+    PN_ATOMIC(bool) tex_memo;
+    /**
+     * `DM_VK_POOL_SLOT_BIND`: write per-draw view into pool slot directly (default `false`).
+     */
+    PN_ATOMIC(bool) pool_slot_bind;
+    /**
+     * `DM_VK_GW_SORT_KEEP`: keep sorted live image list across submissions (default `true`).
+     */
+    PN_ATOMIC(bool) gw_sort_keep;
+    /**
+     * `DM_VK_ROWS`: upload only dirty row span on tracked linear 2D textures (default `true`).
+     */
+    PN_ATOMIC(bool) rows;
 } PnLiveControls;
 
 /**
@@ -899,9 +1598,15 @@ typedef struct PnActiveFeatures {
 } PnActiveFeatures;
 
 /**
- * Diagnostic & developer capture flags. All default to `false` in production runs.
+ * Diagnostic & developer capture flags. All default to `false` / `0` in production runs.
  */
 typedef struct PnDebugConfig {
+    /**
+     * Combined bitmask of active `PN_DBG_*` diagnostic/capture flags.
+     * Hot draw and texture loops can short-circuit all diagnostics in one branch (`any_active` or `flags & MASK`).
+     */
+    uint64_t flags;
+    bool any_active;
     bool boot_prof;
     bool guest_dbg;
     bool fs_log;
@@ -910,6 +1615,398 @@ typedef struct PnDebugConfig {
     bool nanscan;
     bool stats_overlay;
 } PnDebugConfig;
+
+/**
+ * Startup Vulkan device, timeline, and GPU-floor configuration (`vka_dev.c`).
+ *
+ * Fields with `-1` default represent driver-probed / `vka_auto.h` sentinels.
+ */
+typedef struct PnVulkanDevConfig {
+    /**
+     * `DM_VK_DESC_LOCK`: `-1` = auto (`V.qcom_old`), `0` = off, `1` = on.
+     */
+    int32_t desc_lock;
+    /**
+     * `DM_VK_MESH`: `-1` = auto (`!(mesh_ext && driver_id == QCOM)`), `0` = off, `1` = on.
+     */
+    int32_t mesh;
+    /**
+     * `DM_VK_MESH_EMU`: `-1` = auto (`!V.task`), `0` = off, `1` = on.
+     */
+    int32_t mesh_emu;
+    /**
+     * `DM_VK_VIN_DYN`: `-1` = auto (`!V.qcom_old`), `0` = off, `1` = on.
+     */
+    int32_t vin_dyn;
+    /**
+     * `DM_VK_VIN_SCALED_CVT`: `-1` = auto (`driver_id == QCOM`), `0` = off, `1` = on.
+     */
+    int32_t vin_scaled_cvt;
+    /**
+     * `DM_VK_TL_HOST`: `-1` = auto (probe), `0` = GPU signals, `1` = host signals.
+     */
+    int32_t tl_host;
+    /**
+     * `DM_VK_EVENT_WAIT`: default `1` (`0` = pass, `2` = park, `3` = no host event).
+     */
+    int32_t event_wait;
+    /**
+     * `DM_VK_MEMLOG`: MiB allocation step for memory log (default `512`, `0` = off).
+     */
+    uint32_t memlog_mb;
+    /**
+     * Bitmask of `AUTO_ENV_KEYS` explicitly non-empty in the startup environment.
+     */
+    uint32_t auto_env_set_mask;
+    /**
+     * `DM_VK_VALIDATE`: enable Khronos validation layer if installed (default `false`).
+     */
+    bool validate;
+    /**
+     * `DM_VK_GUEST_FPCR`: keep guest FPCR instead of setting host FPCR 0 (default `false`).
+     */
+    bool guest_fpcr;
+    /**
+     * `DM_VK_COMPILE_TRACE`: log driver module/pipeline compile durations (default `false`).
+     */
+    bool compile_trace;
+    /**
+     * `DM_VK_DEVICE_FAULT`: enable `VK_EXT_device_fault` if supported (default `true`).
+     */
+    bool device_fault;
+    /**
+     * Whether `DM_VK_DEVICE_FAULT` was explicitly present in startup env (for fault log formatting).
+     */
+    bool device_fault_env_set;
+    /**
+     * `DM_VK_XFB`: enable `VK_EXT_transform_feedback` if supported (default `true`).
+     */
+    bool xfb;
+    /**
+     * `DM_VK_FB_LOOP`: enable `VK_EXT_attachment_feedback_loop_*` if supported (default `true`).
+     */
+    bool fb_loop;
+    /**
+     * `DM_VK_UBWC_RAWVIEW`: enable `VK_EXT_image_compression_control` if supported (default `true`).
+     */
+    bool ubwc_rawview;
+    /**
+     * `DM_VK_RC_GPU`: enable `VK_EXT_conditional_rendering` (default `false`).
+     */
+    bool rc_gpu;
+    /**
+     * `DM_VK_TU_FLUSHALL`: whether Turnip `TU_DEBUG=flushall` diagnostic logging is enabled (default `false`).
+     */
+    bool tu_flushall;
+    /**
+     * `DM_VK_GPL`: enable `VK_EXT_graphics_pipeline_library` (default `true`).
+     */
+    bool gpl;
+    /**
+     * `DM_VK_GATE_EVENT`: use host VkEvent for CPU-waited gates (default `true`; `0` aliases `event_wait=3`).
+     */
+    bool gate_event;
+    /**
+     * `DM_VK_GPU_FLOOR_KGSL`: allow KGSL power constraint floor (default `true`).
+     */
+    bool gpu_floor_kgsl;
+} PnVulkanDevConfig;
+
+/**
+ * Startup presentation configuration (`vka_present.c`).
+ */
+typedef struct PnPresentConfig {
+    /**
+     * `NXHOST_VK_SELFTEST`: selftest frame count (default `0`).
+     */
+    int32_t selftest_frames;
+    /**
+     * `DM_VK_SWAP_RB`: `-1` = profile `DM_GAME_SWAP_RB` or `0`, else explicit int.
+     */
+    int32_t swap_rb;
+    /**
+     * `DM_VK_TEST_HANG`: hang test mode (`0` = off, `1` = next fence, `2` = unreachable).
+     */
+    int32_t test_hang_mode;
+    /**
+     * `DM_VK_TEST_HANG`: present ticket at which to trigger hang test (default `600`).
+     */
+    int32_t test_hang_at;
+    /**
+     * `DM_FPS`: `30` or `60` when explicitly pinned, else `0` (`mtl_fps_target` falls back to `60`).
+     */
+    int32_t dm_fps;
+    /**
+     * `DM_VK_PRESENT_TL_NO_PREWAIT`: skip CPU prewait under host-signalled timelines (default `false`).
+     */
+    bool tl_no_prewait;
+} PnPresentConfig;
+
+/**
+ * Startup pipeline cache, prewarm, async PSO, and compute-lane configuration (`vka_pso.c`).
+ */
+typedef struct PnPsoConfig {
+    /**
+     * `DM_VK_PCACHE_KEEP`: max stale shader % before discarding pipeline cache (default `50`).
+     */
+    int32_t pcache_keep_pct;
+    /**
+     * `DM_VK_PREWARM`: `-1` = auto (`V.qcom_old ? 0 : 4`), `0` = off, `1..=4` threads.
+     */
+    int32_t prewarm;
+    /**
+     * `DM_VK_PREWARM_MAX`: max pipelines compiled by prewarm threads (default `8192`).
+     */
+    uint32_t prewarm_max;
+    /**
+     * `DM_VK_PREWARM_MEM_MB`: MemAvailable threshold for extra prewarm threads (default `2048`).
+     */
+    uint32_t prewarm_mem_mb;
+    /**
+     * `DM_VK_PREWARM_WHY`: diagnostic log limit for prewarm misses (default `64`).
+     */
+    int32_t prewarm_why;
+    /**
+     * `DM_VK_DEPTH_ONLY_BLEND`: `-1` = auto (`V.qcom_old`), `0` = off, `1` = on.
+     */
+    int32_t depth_only_blend;
+    /**
+     * `DM_VK_CS_WARM`: `-1` = auto (`Turnip`), `0` = off, `1` = on.
+     */
+    int32_t cs_warm;
+    /**
+     * `DM_VK_CS_WARM` `max=` option: max compute shaders to warm (default `256`).
+     */
+    int32_t cs_warm_max;
+    /**
+     * `DM_VK_CS_WARM` `stop=` option: stop threshold in ms (default `1000`).
+     */
+    uint32_t cs_warm_stop_ms;
+    /**
+     * `DM_VK_PSO_ASYNC`: async graphics PSO threads (`0..=4`, default `0`).
+     */
+    int32_t pso_async;
+    /**
+     * `DM_VK_PSO_PREP`: shader parts pre-compilation (`0` = off, `1` = auto/on, `2` = force, default `1`).
+     */
+    int32_t pso_prep;
+    /**
+     * `DM_VK_PSO_PREP_DEPTH0`: `-1` = auto cascade, `0` = GL near=-w, `1` = zero near=0.
+     */
+    int32_t pso_prep_depth0;
+    /**
+     * `DM_VK_PSO_PARTS_KEEP_MB`: max parts cache size to keep across updates (default `640`).
+     */
+    uint32_t pso_parts_keep_mb;
+    /**
+     * `DM_VK_PSO_PREP_MIN_AVAIL_MB`: stop preparing under this MemAvailable MiB (default `1024`).
+     */
+    uint32_t pso_prep_min_avail_mb;
+    /**
+     * `DM_VK_PSO_PREP_THREADS`: preparing worker count (`1..=8`, default `4`).
+     */
+    int32_t pso_prep_threads;
+    /**
+     * `DM_VK_CS_LANE`: compute async lane threads (`<= 2`, default `2`, `0` = disabled).
+     */
+    int32_t cs_lane;
+    /**
+     * `DM_VK_CS_LANE` `mem=` option: MemAvailable floor in MiB (default `1024`).
+     */
+    uint32_t cs_lane_mem_mb;
+    /**
+     * `DM_VK_PCACHE=0`: pipeline cache file disabled (default `false`).
+     */
+    bool pcache_disabled;
+    /**
+     * `DM_VK_PREWARM_SEED`: include compiled-in profile seed keys (default `true`).
+     */
+    bool prewarm_seed;
+    /**
+     * `PN_SHADERWATCH`: Smoother-next-start hot-pipeline tracking enabled (default `false`).
+     */
+    bool shaderwatch;
+    /**
+     * `DM_VK_PSO_LINK_NOW`: link cached shader parts synchronously on frame miss (default `true`).
+     */
+    bool pso_link_now;
+    /**
+     * `DM_VK_PSO_PREP_COVER`: include pixel-input cover pairs in prepare step (default `true`).
+     */
+    bool pso_prep_cover;
+    /**
+     * `DM_VK_PSO_PARTS_DELTA`: write runtime parts to `.parts.delta` (default `true`).
+     */
+    bool pso_parts_delta;
+    /**
+     * `DM_VK_PSO_PREP_GUARD`: track `.inflight`/`.skip` guard files (default `true`).
+     */
+    bool pso_prep_guard;
+    /**
+     * `DM_GLSLC_CAPTURE`: non-empty runtime GLSLC capture directory set (disables prewarm/pcache).
+     */
+    bool glslc_capture;
+} PnPsoConfig;
+
+/**
+ * Startup draw/dispatch replay and diagnostic key-table configuration (`vka_draw.c`).
+ */
+typedef struct PnDrawConfig {
+    /**
+     * `DM_VK_RANGE_WATCH` guest address (`0` = disabled).
+     */
+    uint64_t range_watch_addr;
+    /**
+     * `DM_VK_RANGE_WATCH` byte length (`0` = disabled, else `4..=64` 4-byte aligned).
+     */
+    int32_t range_watch_len;
+    /**
+     * `DM_VK_CLASSIC_RP`: `-1` = policy default (`gpu.render_pass == ClassicRp`), `0` = dynamic, `1` = classic.
+     */
+    int32_t classic_rp;
+    /**
+     * `DM_VK_ZLOG` `min=` option: minimum depth pass side length in px (default `4096`).
+     */
+    int32_t zlog_min_px;
+    /**
+     * `DM_VK_GMEM_REACH`: MiB scan span for raw global memory pointer reach (default `0` = off).
+     */
+    int32_t gmem_reach_mb;
+    /**
+     * `DM_VK_SHARED_SPILL_MB`: compute shared-memory spill buffer cap in MiB (default `16`).
+     */
+    uint32_t shared_spill_mb;
+    /**
+     * Number of valid entries in `disp_obj_keys` (`0..=64`).
+     */
+    uint32_t disp_obj_nkeys;
+    /**
+     * Number of valid entries in `sb_peek_keys` (`0..=64`).
+     */
+    uint32_t sb_peek_nkeys;
+    /**
+     * Number of valid entries in `sb_peek_words` (`1..=8`, default `1` with `[0] = 0`).
+     */
+    uint32_t sb_peek_nwords;
+    /**
+     * Number of valid entries in `ub_peek_keys` (`0..=64`).
+     */
+    uint32_t ub_peek_nkeys;
+    /**
+     * Number of valid entries in `ub_peek_words` (`1..=8`, default `1` with `[0] = 0`).
+     */
+    uint32_t ub_peek_nwords;
+    /**
+     * Number of valid entries in `tex_peek_keys` (`0..=64`).
+     */
+    uint32_t tex_peek_nkeys;
+    /**
+     * Number of valid entries in `draw_skip_keys` (`0..=64`).
+     */
+    uint32_t draw_skip_nkeys;
+    /**
+     * `DM_VK_ZLOG`: log large depth passes (default `false`).
+     */
+    bool zlog;
+    /**
+     * `DM_VK_SB_UNBOUNDED`: bind storage buffers up to full placed run (default `true`).
+     */
+    bool sb_unbounded;
+    /**
+     * `DM_VK_UB_PEEK` `reread=` option: re-read uniform buffers on completion (default `true`).
+     */
+    bool ub_peek_reread;
+    /**
+     * `DM_VK_MESH_LOG`: log unique (task, mesh, pixel) shader triples once (default `false`).
+     */
+    bool mesh_log;
+    /**
+     * `DM_VK_DISP_OBJ=1`: track dispatch objects across all compute shaders (default `false`).
+     */
+    bool disp_obj_all;
+    /**
+     * `DM_VK_TEX_PEEK=all`: log texture bindings for all shaders (default `false`).
+     */
+    bool tex_peek_all;
+    /**
+     * `DM_VK_DISP_OBJ` shader keys (`0..disp_obj_nkeys`).
+     */
+    uint64_t disp_obj_keys[64];
+    /**
+     * `DM_VK_SB_PEEK` shader keys (`0..sb_peek_nkeys`).
+     */
+    uint64_t sb_peek_keys[64];
+    /**
+     * `DM_VK_SB_PEEK` `words=` offsets (`0..sb_peek_nwords`).
+     */
+    int32_t sb_peek_words[8];
+    /**
+     * `DM_VK_UB_PEEK` shader keys (`0..ub_peek_nkeys`).
+     */
+    uint64_t ub_peek_keys[64];
+    /**
+     * `DM_VK_UB_PEEK` `words=` offsets (`0..ub_peek_nwords`).
+     */
+    int32_t ub_peek_words[8];
+    /**
+     * `DM_VK_TEX_PEEK` shader keys (`0..tex_peek_nkeys`).
+     */
+    uint64_t tex_peek_keys[64];
+    /**
+     * `DM_VK_DRAW_SKIP_KEY` shader keys (`0..draw_skip_nkeys`).
+     */
+    uint64_t draw_skip_keys[64];
+} PnDrawConfig;
+
+/**
+ * Startup texture/image cache & descriptor-pool configuration (`vka_tex.c`).
+ */
+typedef struct PnTexConfig {
+    /**
+     * `DM_VK_SPARSE_PLAIN_ALL`: `-1` = profile `DM_GAME_SPARSE_PLAIN_ALL`, `0` = off, `1` = on.
+     */
+    int32_t sparse_plain_all;
+    /**
+     * `DM_VK_ZEROLOG`: log first N zero-init textures over non-zero memory (default `0`).
+     */
+    int32_t zerolog_limit;
+    /**
+     * `DM_VK_TEX_LINGER_FRESH`: `-1` = epoch gate `VkTexLingerFresh`, `0` = off, `1` = on.
+     */
+    int32_t tex_linger_fresh;
+    /**
+     * `DM_VK_SAMP_SLOTS`: sampler descriptor pool size (default `32768`).
+     */
+    uint32_t samp_slots;
+    /**
+     * `DM_VK_IMG_DECL_REMAKE`: `-1` = epoch gate `VkImgDeclRemake`, `0` = off, `1` = on.
+     */
+    int32_t img_decl_remake;
+    /**
+     * `DM_VK_IMG_FAMILY`: share allocations across live resolution variants (default `true`).
+     */
+    bool img_family;
+    /**
+     * `DM_VK_SPARSE_PLAIN_TRACK`: track SPARSE block-compressed textures in plain pools (default `true`).
+     */
+    bool sparse_plain_track;
+    /**
+     * `DM_VK_TEX_LINGER`: keep GPU-written images briefly past texture finalization (default `true`).
+     */
+    bool tex_linger;
+    /**
+     * `DM_VK_POOL_FB`: GPU texture-pool read feedback (default `true`).
+     */
+    bool pool_fb;
+    /**
+     * `DM_VK_SHARE_MISS`: log images created while another live image shares storage (default `false`).
+     */
+    bool share_miss;
+    /**
+     * `DM_VK_SPARSE_RES`: enable sparse residency for large sparse-pool textures (default `true`).
+     */
+    bool sparse_res;
+} PnTexConfig;
 
 /**
  * Immutable startup configuration resolved once at game launch by `rt-config`.
@@ -927,6 +2024,11 @@ typedef struct PnEngineConfig {
     struct PnPowerPolicyConfig power;
     struct PnActiveFeatures features;
     struct PnDebugConfig debug;
+    struct PnVulkanDevConfig dev;
+    struct PnPresentConfig present;
+    struct PnPsoConfig pso;
+    struct PnDrawConfig draw;
+    struct PnTexConfig tex;
 } PnEngineConfig;
 
 /**
@@ -955,6 +2057,8 @@ typedef struct PnLaunchSession {
     bool audio_follow_enabled;
     bool companion_requested;
 } PnLaunchSession;
+
+#define PnConfigStrId_ALL { PnConfigStrId_Temp, PnConfigStrId_Home, PnConfigStrId_TuDebug, PnConfigStrId_GlslcCapture, PnConfigStrId_ProfilePairs, PnConfigStrId_ProfilePrograms, PnConfigStrId_ProfileManifest, PnConfigStrId_Pcache, PnConfigStrId_PrewarmFile, PnConfigStrId_PeekDump, PnConfigStrId_DrawSkipKey, PnConfigStrId_BindLog, PnConfigStrId_DispatchSkipKey, PnConfigStrId_TexStatsTable, PnConfigStrId_SbPeek, PnConfigStrId_UbPeek, PnConfigStrId_TexPeek, PnConfigStrId_RangeWatch, PnConfigStrId_DispObj, PnConfigStrId_Bisect, PnConfigStrId_SkipFs, PnConfigStrId_DispatchSkip, PnConfigStrId_NanscanDump, PnConfigStrId_RtLog, PnConfigStrId_PictureAspect, PnConfigStrId_NdsrInput, PnConfigStrId_GpuFloorVia, PnConfigStrId_Prewarm, PnConfigStrId_Driver, PnConfigStrId_Ctl, }
 
 #ifdef __cplusplus
 extern "C" {
@@ -1003,6 +2107,44 @@ bool pn_epoch_gate_info(uint32_t gate_id, struct PnEpochGateInfo *out);
  * `out` must be either null or a valid, writable, aligned pointer to `PnLiveControls`.
  */
 void pn_live_controls_init(struct PnLiveControls *out);
+
+/**
+ * Initializes `out` in-place with defaults plus process environment overrides (no-op if `out` is null).
+ *
+ * # Safety
+ *
+ * `out` must be either null or a valid, writable, aligned pointer to `PnLiveControls`.
+ */
+void pn_live_controls_from_env(struct PnLiveControls *out);
+
+/**
+ * Synchronizes an already-initialized `PnLiveControls` with current process environment variables.
+ *
+ * # Safety
+ *
+ * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
+ */
+void pn_live_controls_sync_env(struct PnLiveControls *ctl);
+
+/**
+ * Applies one live `KEY=VALUE` update (or `NULL`/`""` to clear) to `ctl` and bumps generation if matched.
+ *
+ * # Safety
+ *
+ * `ctl` must be null or valid; `key` and `val` must be null or valid NUL-terminated C strings.
+ */
+bool pn_live_controls_apply_kv(struct PnLiveControls *ctl,
+                               const char *key,
+                               const char *val);
+
+/**
+ * Reads `ctl->debug_flags` atomically. Returns 0 if `ctl` is null.
+ *
+ * # Safety
+ *
+ * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
+ */
+uint64_t pn_live_controls_debug_flags(const struct PnLiveControls *ctl);
 
 /**
  * Reads `ctl->generation` atomically. Returns 0 if `ctl` is null.
@@ -1059,6 +2201,53 @@ bool pn_engine_config_is_zero_idle_cost(const struct PnEngineConfig *cfg);
  * Constructs a default `PnLaunchSession` with offline/single-player defaults.
  */
 struct PnLaunchSession pn_launch_session_default(void);
+
+/**
+ * Returns a NUL-terminated startup string for `id`, or `NULL` if unset or empty.
+ *
+ * The returned pointer remains valid for the lifetime of the process and must not be freed.
+ */
+const char *pn_rt_config_str(PnConfigStrId id);
+
+/**
+ * Returns `pn_rt_config_str(id)` if non-null, otherwise returns `fallback`.
+ *
+ * # Safety
+ *
+ * `fallback` may be null or a valid NUL-terminated string pointer.
+ */
+const char *pn_rt_config_str_or(PnConfigStrId id, const char *fallback);
+
+/**
+ * Copies the current live string for `id` into `out` (NUL-terminated if `cap > 0`).
+ *
+ * Returns the byte length of the live string (excluding NUL), or `0` if unset/empty.
+ *
+ * # Safety
+ *
+ * If `out` is non-null, it must point to at least `cap` writable bytes.
+ */
+uintptr_t pn_rt_config_live_str(PnConfigStrId id, char *out, uintptr_t cap);
+
+/**
+ * Updates the live string for `id` (called from `vka_ctl.c` on live `env KEY=VALUE`).
+ * Passing `NULL` or `""` clears the live string.
+ *
+ * # Safety
+ *
+ * `val` must be null or a valid NUL-terminated C string.
+ */
+void pn_rt_config_set_live_str(PnConfigStrId id, const char *val);
+
+/**
+ * Checks whether a `vka_auto.h` switch key was explicitly set in startup env (`auto_env_set_mask`).
+ *
+ * # Safety
+ *
+ * `cfg` must be null or a valid aligned pointer to `PnEngineConfig`; `key` must be null or a valid NUL-terminated C string.
+ */
+bool pn_rt_config_auto_key_is_set(const struct PnEngineConfig *cfg,
+                                  const char *key);
 
 #ifdef __cplusplus
 }  // extern "C"

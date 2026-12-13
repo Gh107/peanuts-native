@@ -16,6 +16,19 @@ use crate::policy::{
     PnSparseTexturePolicy, PnTexLingerPolicy, PnTexResidencyPolicy, PnTexSoftMipsPolicy,
     PnTexUploadTrackPolicy, PnThreadPacingPolicy,
 };
+use crate::strings::refresh_strings_from_env;
+use crate::vulkan::{
+    AUTO_ENV_KEYS, PN_DBG_BIND_LOG, PN_DBG_BISECT, PN_DBG_BOOT_PROF, PN_DBG_COMPILE_TRACE,
+    PN_DBG_DISPATCH_LOG, PN_DBG_DISPATCH_SKIP, PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DISP_OBJ,
+    PN_DBG_DONE_LAST, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX, PN_DBG_FS_LOG, PN_DBG_GMEM_REACH,
+    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR,
+    PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN, PN_DBG_NANSCAN_DUMP, PN_DBG_PEEK_DUMP,
+    PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_RANGE_WATCH, PN_DBG_RT_LOG,
+    PN_DBG_SAMP_LOG, PN_DBG_SB_PEEK, PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SHARE_MISS,
+    PN_DBG_SKIP_FS, PN_DBG_STATS_OVERLAY, PN_DBG_TBUF_LOG, PN_DBG_TEST_HANG, PN_DBG_TEX_PEEK,
+    PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_UB_PEEK, PN_DBG_VK_VALIDATE, PN_DBG_XP_TS,
+    PN_DBG_ZEROLOG, PN_DBG_ZLOG, auto_env_key_bit,
+};
 
 /// Error returned when parsing or validating a `profile/runtime.toml` payload fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +56,224 @@ fn parse_err(field: &str, val: &str, msg: &str) -> PnConfigParseError {
     }
 }
 
+// ---- Shared C-Compatible Env Parsing Helpers ----
+
+#[inline]
+pub(crate) fn first_token(s: &str) -> Option<&str> {
+    let tok = s.split(',').next()?.trim();
+    if tok.is_empty() { None } else { Some(tok) }
+}
+
+pub(crate) fn parse_bool_str(s: &str) -> Option<bool> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Parses a `VKA_ENV`-compatible boolean (`"0"/"false"/"off"/"no"` -> `false`, `"1"/"true"/"on"/"yes"` -> `true`,
+/// or `first_token` parsed as finite `f64 != 0.0`).
+pub(crate) fn parse_c_bool(s: &str) -> Option<bool> {
+    let tok = first_token(s)?;
+    if let Some(b) = parse_bool_str(tok) {
+        return Some(b);
+    }
+    tok.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v != 0.0)
+}
+
+/// Parses a `VKA_ENV`-compatible signed integer (`(int)strtod(first_token, NULL)` or boolean keywords).
+pub(crate) fn parse_c_i32(s: &str) -> Option<i32> {
+    let tok = first_token(s)?;
+    if let Some(b) = parse_bool_str(tok) {
+        return Some(i32::from(b));
+    }
+    if let Some(hex) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X"))
+        && let Ok(u) = u64::from_str_radix(hex, 16)
+    {
+        return Some(u as i32);
+    }
+    if let Ok(i) = tok.parse::<i32>() {
+        return Some(i);
+    }
+    tok.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v as i32)
+}
+
+/// Parses a `VKA_ENV`-compatible non-negative `u32` (negative values clamp to `0`, matching `vka_ctl.c`).
+pub(crate) fn parse_c_u32(s: &str) -> Option<u32> {
+    let tok = first_token(s)?;
+    if let Some(b) = parse_bool_str(tok) {
+        return Some(u32::from(b));
+    }
+    if let Some(hex) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X"))
+        && let Ok(u) = u64::from_str_radix(hex, 16)
+    {
+        return Some(u.min(u64::from(u32::MAX)) as u32);
+    }
+    if let Ok(i) = tok.parse::<i64>() {
+        return Some(if i <= 0 { 0 } else { (i as u64).min(u64::from(u32::MAX)) as u32 });
+    }
+    tok.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| if v <= 0.0 { 0 } else { v.min(f64::from(u32::MAX)) as u32 })
+}
+
+/// Parses a leading decimal integer from `s` (e.g. after `'x'` in `0x81x1024`), clamping `< 0` to `0`.
+pub(crate) fn parse_u32_clamped_zero(s: &str) -> Option<u32> {
+    let tok = first_token(s)?;
+    let val = tok.parse::<i64>().ok()?;
+    Some(if val <= 0 { 0 } else { (val as u64).min(u64::from(u32::MAX)) as u32 })
+}
+
+/// Parses a `VKA_ENVF`-compatible `f32` from `first_token`.
+pub(crate) fn parse_c_f32(s: &str) -> Option<f32> {
+    let tok = first_token(s)?;
+    if let Some(b) = parse_bool_str(tok) {
+        return Some(if b { 1.0 } else { 0.0 });
+    }
+    tok.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// Mirrors `vka_opt_find(s, opt)` returning the raw option value slice up to the next `,`.
+pub(crate) fn find_opt<'a>(s: &'a str, opt: &str) -> Option<&'a str> {
+    for part in s.split(',') {
+        let trimmed = part.trim_start();
+        if let Some(rest) = trimmed.strip_prefix(opt)
+            && let Some(val) = rest.strip_prefix('=')
+        {
+            let v = val.trim();
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_opt_f32(s: &str, opt: &str) -> Option<f32> {
+    find_opt(s, opt)?.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+pub(crate) fn parse_opt_i32(s: &str, opt: &str) -> Option<i32> {
+    let val = find_opt(s, opt)?;
+    if let Ok(i) = val.parse::<i32>() {
+        return Some(i);
+    }
+    val.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v as i32)
+}
+
+pub(crate) fn parse_opt_u32(s: &str, opt: &str) -> Option<u32> {
+    let val = find_opt(s, opt)?;
+    if let Ok(i) = val.parse::<i64>() {
+        return Some(if i <= 0 { 0 } else { (i as u64).min(u64::from(u32::MAX)) as u32 });
+    }
+    val.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| if v <= 0.0 { 0 } else { v.min(f64::from(u32::MAX)) as u32 })
+}
+
+/// Parses comma-separated hex keys into `out`, stopping at the first non-hex token (matching `strtoull` loop in C).
+pub(crate) fn parse_hex_list(s: &str, out: &mut [u64]) -> usize {
+    let mut n = 0;
+    for part in s.split(',') {
+        if n >= out.len() {
+            break;
+        }
+        let tok = part.trim();
+        let hex = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")).unwrap_or(tok);
+        if hex.is_empty() {
+            break;
+        }
+        let Ok(v) = u64::from_str_radix(hex, 16) else {
+            break;
+        };
+        out[n] = v;
+        n += 1;
+    }
+    n
+}
+
+/// Parses `DM_VK_DISPATCH_SKIP=<from>[,<to>]`.
+pub(crate) fn parse_dispatch_skip(s: &str) -> Option<(u64, u64)> {
+    let mut it = s.split(',');
+    let a = it.next()?.trim();
+    if a.is_empty() {
+        return None;
+    }
+    let from = a.parse::<u64>().ok()?;
+    let to = match it.next().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(b) => b.parse::<u64>().ok().unwrap_or(u64::MAX),
+        None => u64::MAX,
+    };
+    Some((from, to))
+}
+
+/// Parses `DM_VK_RANGE_WATCH=<hex addr>[+<hex bytes>]` using exact C alignment/bounds (`4..=64`).
+fn parse_range_watch(s: &str) -> (u64, i32) {
+    let mut parts = s.trim().splitn(2, '+');
+    let addr_str = parts.next().unwrap_or("").trim();
+    let addr_hex = addr_str
+        .strip_prefix("0x")
+        .or_else(|| addr_str.strip_prefix("0X"))
+        .unwrap_or(addr_str);
+    let Ok(addr) = u64::from_str_radix(addr_hex, 16) else {
+        return (0, 0);
+    };
+    if addr == 0 {
+        return (0, 0);
+    }
+    let raw_len = match parts.next() {
+        Some(len_str) => {
+            let clean = len_str.trim();
+            let hex = clean
+                .strip_prefix("0x")
+                .or_else(|| clean.strip_prefix("0X"))
+                .unwrap_or(clean);
+            i32::from_str_radix(hex, 16).unwrap_or(16)
+        }
+        None => 16,
+    };
+    let clamped = if raw_len <= 0 {
+        16
+    } else if raw_len > 64 {
+        64
+    } else {
+        raw_len
+    };
+    (addr, (clamped + 3) & !3)
+}
+
+/// Parses `words=<w0>:<w1>:...` option for `DM_VK_SB_PEEK` / `DM_VK_UB_PEEK`.
+fn parse_peek_words(s: &str, out: &mut [i32; 8]) -> u32 {
+    *out = [0; 8];
+    let Some(w_str) = find_opt(s, "words") else {
+        return 1;
+    };
+    let mut n = 0usize;
+    for tok in w_str.split(':') {
+        if n >= out.len() {
+            break;
+        }
+        let Ok(v) = tok.trim().parse::<i64>() else {
+            break;
+        };
+        out[n] = if v < 0 { 0 } else { v.min(i64::from(i32::MAX)) as i32 };
+        n += 1;
+    }
+    if n == 0 { 1 } else { n as u32 }
+}
+
 impl PnEngineConfig {
     /// Applies key startup environment overrides on top of `Self::with_baseline(...)`.
     ///
@@ -58,6 +289,20 @@ impl PnEngineConfig {
     where
         F: Fn(&str) -> Option<String>,
     {
+        let get_nonempty = |k: &str| get(k).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+
+        // Record `vka_auto.h` env presence mask (all 22 keys).
+        let mut auto_mask = 0u32;
+        for &k in &AUTO_ENV_KEYS {
+            if get_nonempty(k).is_some()
+                && let Some(bit) = auto_env_key_bit(k)
+            {
+                auto_mask |= bit;
+            }
+        }
+        self.dev.auto_env_set_mask = auto_mask;
+
+        // ---- Existing Core v2 policy / feature switches ----
         if let Some(v) = get("DM_VK_CHUNK").and_then(|s| s.parse::<u32>().ok()) {
             self.gpu.chunk_draws = v;
         }
@@ -104,11 +349,481 @@ impl PnEngineConfig {
             self.pacing.fps_target = v;
         }
         if let Some(v) = get("DM_VK_VALIDATE") {
-            self.debug.vk_validate = parse_bool_str(&v).unwrap_or(false);
+            let on = parse_c_bool(&v).unwrap_or(false);
+            self.debug.vk_validate = on;
+            self.dev.validate = on;
         }
         if let Some(v) = get("DM_BOOTPROF") {
-            self.debug.boot_prof = parse_bool_str(&v).unwrap_or(false);
+            self.debug.boot_prof = parse_c_bool(&v).unwrap_or(false);
         }
+
+        // ---- PnVulkanDevConfig (`vka_dev.c`) ----
+        if let Some(v) = get_nonempty("DM_VK_GUEST_FPCR") {
+            let pos = parse_bool_str(&v).unwrap_or_else(|| parse_c_i32(&v).unwrap_or(0) > 0);
+            self.dev.guest_fpcr = pos;
+        }
+        if let Some(v) = get_nonempty("DM_VK_COMPILE_TRACE") {
+            self.dev.compile_trace = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_DESC_LOCK")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.desc_lock = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_MESH")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.mesh = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_MESH_EMU")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.mesh_emu = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_DEVICE_FAULT") {
+            self.dev.device_fault_env_set = true;
+            self.dev.device_fault = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_XFB") {
+            self.dev.xfb = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_FB_LOOP") {
+            self.dev.fb_loop = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_UBWC_RAWVIEW") {
+            self.dev.ubwc_rawview = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_RC_GPU") {
+            self.dev.rc_gpu = parse_c_i32(&v) == Some(1);
+        }
+        if let Some(v) = get_nonempty("DM_VK_TU_FLUSHALL") {
+            self.dev.tu_flushall = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_GPL") {
+            self.dev.gpl = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_VIN_DYN")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.vin_dyn = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_VIN_SCALED_CVT")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.vin_scaled_cvt = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_TL_HOST")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.tl_host = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_GATE_EVENT") {
+            self.dev.gate_event = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_EVENT_WAIT")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.event_wait = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_MEMLOG")
+            && let Some(mb) = parse_c_u32(&v)
+        {
+            self.dev.memlog_mb = mb;
+        }
+        if let Some(v) = get_nonempty("DM_VK_GPU_FLOOR_KGSL") {
+            self.dev.gpu_floor_kgsl = parse_c_bool(&v).unwrap_or(true);
+        }
+
+        // ---- PnPresentConfig (`vka_present.c`) ----
+        if let Some(v) = get_nonempty("NXHOST_VK_SELFTEST")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.present.selftest_frames = i.max(0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SWAP_RB")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.present.swap_rb = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PRESENT_TL_NO_PREWAIT") {
+            self.present.tl_no_prewait = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_TEST_HANG") {
+            let mut it = v.split(',');
+            if let Some(m) = it.next().and_then(parse_c_i32) {
+                self.present.test_hang_mode = m;
+                if let Some(at) = it.next().and_then(parse_c_i32)
+                    && at > 0
+                {
+                    self.present.test_hang_at = at;
+                }
+            }
+        }
+        if let Some(v) = get_nonempty("DM_FPS")
+            && let Some(fps) = parse_c_i32(&v)
+            && (fps == 30 || fps == 60)
+        {
+            self.present.dm_fps = fps;
+        }
+
+        // ---- PnPsoConfig (`vka_pso.c`) ----
+        if let Some(v) = get_nonempty("DM_VK_PCACHE") {
+            self.pso.pcache_disabled = v == "0";
+        }
+        if let Some(v) = get_nonempty("DM_VK_PCACHE_KEEP")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.pcache_keep_pct = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PREWARM")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.prewarm = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PREWARM_SEED") {
+            self.pso.prewarm_seed = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PREWARM_MAX")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.pso.prewarm_max = u;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PREWARM_MEM_MB")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.pso.prewarm_mem_mb = u;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PREWARM_WHY")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.prewarm_why = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_DEPTH_ONLY_BLEND")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.depth_only_blend = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("PN_SHADERWATCH") {
+            self.pso.shaderwatch = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_CS_WARM") {
+            if let Some(i) = parse_c_i32(&v) {
+                self.pso.cs_warm = i32::from(i != 0);
+            }
+            if let Some(max) = parse_opt_i32(&v, "max") {
+                self.pso.cs_warm_max = max;
+            }
+            if let Some(stop) = parse_opt_u32(&v, "stop") {
+                self.pso.cs_warm_stop_ms = stop;
+            }
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_ASYNC")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.pso_async = i.clamp(0, 4);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_LINK_NOW") {
+            self.pso.pso_link_now = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PREP")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.pso_prep = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PREP_COVER") {
+            self.pso.pso_prep_cover = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PREP_DEPTH0")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.pso_prep_depth0 = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PARTS_KEEP_MB")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.pso.pso_parts_keep_mb = u;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PARTS_DELTA") {
+            self.pso.pso_parts_delta = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PREP_GUARD") {
+            self.pso.pso_prep_guard = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PREP_MIN_AVAIL_MB")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.pso.pso_prep_min_avail_mb = u;
+        }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PREP_THREADS")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.pso.pso_prep_threads = i.clamp(1, 8);
+        }
+        if let Some(v) = get_nonempty("DM_VK_CS_LANE") {
+            if let Some(i) = parse_c_i32(&v) {
+                self.pso.cs_lane = i.min(2);
+            }
+            if let Some(mem) = parse_opt_u32(&v, "mem") {
+                self.pso.cs_lane_mem_mb = mem;
+            }
+        }
+        if get_nonempty("DM_GLSLC_CAPTURE").is_some() {
+            self.pso.glslc_capture = true;
+        }
+
+        // ---- PnDrawConfig (`vka_draw.c`) ----
+        if let Some(v) = get_nonempty("DM_VK_CLASSIC_RP")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.draw.classic_rp = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_ZLOG") {
+            self.draw.zlog = parse_c_bool(&v).unwrap_or(false);
+            if let Some(min_px) = parse_opt_i32(&v, "min") {
+                self.draw.zlog_min_px = min_px;
+            }
+        }
+        if let Some(v) = get_nonempty("DM_VK_GMEM_REACH")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.draw.gmem_reach_mb = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_SB_UNBOUNDED") {
+            self.draw.sb_unbounded = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SHARED_SPILL_MB")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.draw.shared_spill_mb = u;
+        }
+        if let Some(v) = get_nonempty("DM_VK_MESH_LOG") {
+            self.draw.mesh_log = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_DISP_OBJ") {
+            if v == "1" {
+                self.draw.disp_obj_all = true;
+            } else {
+                self.draw.disp_obj_nkeys = parse_hex_list(&v, &mut self.draw.disp_obj_keys) as u32;
+            }
+        }
+        if let Some(v) = get_nonempty("DM_VK_RANGE_WATCH") {
+            let (addr, len) = parse_range_watch(&v);
+            self.draw.range_watch_addr = addr;
+            self.draw.range_watch_len = len;
+        }
+        if let Some(v) = get_nonempty("DM_VK_SB_PEEK") {
+            self.draw.sb_peek_nkeys = parse_hex_list(&v, &mut self.draw.sb_peek_keys) as u32;
+            self.draw.sb_peek_nwords = parse_peek_words(&v, &mut self.draw.sb_peek_words);
+        }
+        if let Some(v) = get_nonempty("DM_VK_UB_PEEK") {
+            self.draw.ub_peek_nkeys = parse_hex_list(&v, &mut self.draw.ub_peek_keys) as u32;
+            self.draw.ub_peek_nwords = parse_peek_words(&v, &mut self.draw.ub_peek_words);
+            if let Some(rr) = parse_opt_i32(&v, "reread") {
+                self.draw.ub_peek_reread = rr != 0;
+            }
+        }
+        if let Some(v) = get_nonempty("DM_VK_TEX_PEEK") {
+            if v == "all" {
+                self.draw.tex_peek_all = true;
+            } else {
+                self.draw.tex_peek_nkeys = parse_hex_list(&v, &mut self.draw.tex_peek_keys) as u32;
+            }
+        }
+        if let Some(v) = get_nonempty("DM_VK_DRAW_SKIP_KEY") {
+            self.draw.draw_skip_nkeys = parse_hex_list(&v, &mut self.draw.draw_skip_keys) as u32;
+        }
+
+        // ---- PnTexConfig (`vka_tex.c`) ----
+        if let Some(v) = get_nonempty("DM_VK_IMG_FAMILY") {
+            self.tex.img_family = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SPARSE_PLAIN_TRACK") {
+            self.tex.sparse_plain_track = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SPARSE_PLAIN_ALL")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.tex.sparse_plain_all = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_ZEROLOG")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.tex.zerolog_limit = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_TEX_LINGER") {
+            self.tex.tex_linger = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_TEX_LINGER_FRESH")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.tex.tex_linger_fresh = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_POOL_FB") {
+            self.tex.pool_fb = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SAMP_SLOTS")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.tex.samp_slots = u;
+        }
+        if let Some(v) = get_nonempty("DM_VK_SHARE_MISS") {
+            self.tex.share_miss = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_IMG_DECL_REMAKE")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.tex.img_decl_remake = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SPARSE_RES") {
+            self.tex.sparse_res = parse_c_bool(&v).unwrap_or(true);
+        }
+
+        // ---- Populate PnDebugConfig bitmask (`flags` + `any_active`) ----
+        let mut flags = 0u64;
+        if self.debug.boot_prof {
+            flags |= PN_DBG_BOOT_PROF;
+        }
+        if self.debug.guest_dbg {
+            flags |= PN_DBG_GUEST_DBG;
+        }
+        if self.debug.fs_log {
+            flags |= PN_DBG_FS_LOG;
+        }
+        if self.debug.rt_log || get_nonempty("DM_VK_RT_LOG").is_some() {
+            if let Some(v) = get_nonempty("DM_VK_RT_LOG")
+                && let Some((a, b)) = v.split_once('x').or_else(|| v.split_once('X'))
+                && a.trim().parse::<u32>().is_ok_and(|w| w > 0)
+                && b.trim().parse::<u32>().is_ok_and(|h| h > 0)
+            {
+                self.debug.rt_log = true;
+                flags |= PN_DBG_RT_LOG;
+            } else if self.debug.rt_log {
+                flags |= PN_DBG_RT_LOG;
+            }
+        }
+        if self.debug.vk_validate || self.dev.validate {
+            flags |= PN_DBG_VK_VALIDATE;
+        }
+        if self.debug.nanscan {
+            flags |= PN_DBG_NANSCAN;
+        }
+        if self.debug.stats_overlay {
+            flags |= PN_DBG_STATS_OVERLAY;
+        }
+        if self.dev.compile_trace {
+            flags |= PN_DBG_COMPILE_TRACE;
+        }
+        if self.dev.guest_fpcr {
+            flags |= PN_DBG_GUEST_FPCR;
+        }
+        if self.draw.zlog {
+            flags |= PN_DBG_ZLOG;
+        }
+        if self.draw.sb_peek_nkeys > 0 {
+            flags |= PN_DBG_SB_PEEK;
+        }
+        if self.draw.ub_peek_nkeys > 0 {
+            flags |= PN_DBG_UB_PEEK;
+        }
+        if self.draw.tex_peek_all || self.draw.tex_peek_nkeys > 0 {
+            flags |= PN_DBG_TEX_PEEK;
+        }
+        if self.draw.range_watch_len > 0 {
+            flags |= PN_DBG_RANGE_WATCH;
+        }
+        if get_nonempty("DM_VK_PEEK_DUMP").is_some() {
+            flags |= PN_DBG_PEEK_DUMP;
+        }
+        if get_nonempty("DM_VK_BIND_LOG").is_some() {
+            flags |= PN_DBG_BIND_LOG;
+        }
+        if get_nonempty("DM_VK_BISECT").is_some() {
+            flags |= PN_DBG_BISECT;
+        }
+        if get_nonempty("DM_VK_SKIP_FS").is_some() {
+            flags |= PN_DBG_SKIP_FS;
+        }
+        if self.draw.draw_skip_nkeys > 0 || get_nonempty("DM_VK_DRAW_SKIP_KEY").is_some() {
+            flags |= PN_DBG_DRAW_SKIP_KEY;
+        }
+        if get_nonempty("DM_VK_DISPATCH_LOG").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_DISPATCH_LOG;
+        }
+        if get_nonempty("DM_VK_DISPATCH_SKIP").and_then(|v| parse_dispatch_skip(&v)).is_some() {
+            flags |= PN_DBG_DISPATCH_SKIP;
+        }
+        if get_nonempty("DM_VK_DISPATCH_SKIP_KEY").is_some() {
+            flags |= PN_DBG_DISPATCH_SKIP_KEY;
+        }
+        if self.draw.disp_obj_all || self.draw.disp_obj_nkeys > 0 {
+            flags |= PN_DBG_DISP_OBJ;
+        }
+        if self.draw.mesh_log {
+            flags |= PN_DBG_MESH_LOG;
+        }
+        if get_nonempty("DM_VK_SAMP_LOG").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_SAMP_LOG;
+        }
+        if get_nonempty("DM_VK_SHADER_STATS").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_SHADER_STATS;
+        }
+        if get_nonempty("DM_VK_TBUF_LOG").and_then(|v| parse_c_i32(&v)).is_some_and(|n| n > 0) {
+            flags |= PN_DBG_TBUF_LOG;
+        }
+        if get_nonempty("DM_VK_SB_WATCH").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_SB_WATCH;
+        }
+        if self.draw.gmem_reach_mb > 0 {
+            flags |= PN_DBG_GMEM_REACH;
+        }
+        if get_nonempty("DM_VK_PROF").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_PROF;
+        }
+        if self.tex.zerolog_limit > 0 {
+            flags |= PN_DBG_ZEROLOG;
+        }
+        if self.tex.share_miss {
+            flags |= PN_DBG_SHARE_MISS;
+        }
+        if get_nonempty("DM_VK_NANSCAN_DUMP").is_some() {
+            flags |= PN_DBG_NANSCAN_DUMP;
+        }
+        if get_nonempty("DM_VK_PRESENT_TRACE").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_PRESENT_TRACE;
+        }
+        if self.present.test_hang_mode != 0 {
+            flags |= PN_DBG_TEST_HANG;
+        }
+        if get_nonempty("DM_VK_XP_TS").and_then(|v| parse_c_u32(&v)).is_some_and(|m| m != 0) {
+            flags |= PN_DBG_XP_TS;
+        }
+        if get_nonempty("DM_VK_TL_POLL").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_TL_POLL;
+        }
+        if get_nonempty("DM_VK_DONE_LAST").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_DONE_LAST;
+        }
+        if get_nonempty("DM_VK_GPU_FLOOR_LOG").and_then(|v| parse_c_u32(&v)).is_some_and(|lv| lv > 0) {
+            flags |= PN_DBG_GPU_FLOOR_LOG;
+        }
+        if get_nonempty("DM_VK_GPL_PROBE").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_GPL_PROBE;
+        }
+        if get_nonempty("DM_VK_POOL_SLOT_BIND").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_POOL_SLOT_BIND;
+        }
+        if get_nonempty("DM_VK_EAGER_TEX").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_EAGER_TEX;
+        }
+        if get_nonempty("DM_VK_TEX_STATS_TABLE").is_some() {
+            flags |= PN_DBG_TEX_STATS_TABLE;
+        }
+        if get_nonempty("DM_VK_MEMLOG").and_then(|v| parse_opt_f32(&v, "img")).is_some_and(|s| s > 0.0) {
+            flags |= PN_DBG_MEMLOG_IMG;
+        }
+
+        self.debug.flags = flags;
+        self.debug.any_active = flags != 0;
     }
 
     /// Constructs a `PnEngineConfig` starting from `Self::cool_baseline()` and applying `profile`.
@@ -315,17 +1030,12 @@ impl PnEngineConfig {
     }
 }
 
-fn parse_bool_str(s: &str) -> Option<bool> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "on" | "yes" => Some(true),
-        "0" | "false" | "off" | "no" => Some(false),
-        _ => None,
-    }
-}
-
 /// Resolves startup configuration from environment overrides + `(baseline, holds_mask)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_engine_config_from_env(baseline: u32, holds_mask: u64) -> PnEngineConfig {
-    catch_unwind(|| PnEngineConfig::from_env(baseline, holds_mask))
-        .unwrap_or_else(|_| PnEngineConfig::cool_baseline())
+    catch_unwind(|| {
+        refresh_strings_from_env();
+        PnEngineConfig::from_env(baseline, holds_mask)
+    })
+    .unwrap_or_else(|_| PnEngineConfig::cool_baseline())
 }

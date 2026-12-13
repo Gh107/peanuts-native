@@ -199,7 +199,7 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
     } else if (!strcmp(key, "DM_VK_CRT_LINES")) {
         atomic_store_explicit(&live->crt_lines_bits, ctl_parse_f32_bits(val, 0.0f), memory_order_release);
     } else if (!strcmp(key, "DM_VK_OVERLAY")) {
-        atomic_store_explicit(&live->overlay_visible, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->overlay_visible, ctl_parse_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_VK_STRETCH")) {
         atomic_store_explicit(&live->picture_stretch, ctl_parse_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_VK_PICTURE_SIZE")) {
@@ -258,6 +258,30 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
         atomic_store_explicit(&live->pad_motion_enabled, ctl_parse_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_MOTION_SENS")) {
         atomic_store_explicit(&live->motion_sens_bits, ctl_parse_f32_bits(val, 1.0f), memory_order_release);
+    } else {
+        pn_live_controls_apply_kv(live, key, val);
+    }
+    {
+        static const struct { const char *name; PnConfigStrId id; } k_live_str_map[] = {
+            {"DM_VK_DRAW_SKIP_KEY", PnConfigStrId_DrawSkipKey},
+            {"DM_VK_BIND_LOG", PnConfigStrId_BindLog},
+            {"DM_VK_DISPATCH_SKIP_KEY", PnConfigStrId_DispatchSkipKey},
+            {"DM_VK_TEX_STATS_TABLE", PnConfigStrId_TexStatsTable},
+            {"DM_VK_BISECT", PnConfigStrId_Bisect},
+            {"DM_VK_SKIP_FS", PnConfigStrId_SkipFs},
+            {"DM_VK_DISPATCH_SKIP", PnConfigStrId_DispatchSkip},
+            {"DM_VK_NANSCAN_DUMP", PnConfigStrId_NanscanDump},
+            {"DM_VK_RT_LOG", PnConfigStrId_RtLog},
+            {"DM_VK_PICTURE_ASPECT", PnConfigStrId_PictureAspect},
+            {"DM_VK_NDSR_INPUT", PnConfigStrId_NdsrInput},
+            {"DM_VK_GPU_FLOOR_VIA", PnConfigStrId_GpuFloorVia},
+        };
+        for (size_t i = 0; i < sizeof k_live_str_map / sizeof k_live_str_map[0]; i++) {
+            if (!strcmp(key, k_live_str_map[i].name)) {
+                pn_rt_config_set_live_str(k_live_str_map[i].id, val);
+                break;
+            }
+        }
     }
 }
 
@@ -275,10 +299,29 @@ static void ctl_sync_live_all(void) {
         "DM_OPMODE", "DM_RUMBLE", "DM_RUMBLE_GAIN", "DM_PAD_DEADZONE", "DM_PAD_ANTI_DEADZONE",
         "DM_PAD_LABELLED", "DM_MOTION", "DM_PAD_MOTION", "DM_MOTION_SENS",
     };
-    char buf[256];
+    pn_live_controls_sync_env(live);
+    char buf[1024];
     for (size_t i = 0; i < sizeof k_live_keys / sizeof k_live_keys[0]; i++) {
         int set = str_get(k_live_keys[i], buf, sizeof buf);
         ctl_sync_live_key(live, k_live_keys[i], set ? buf : NULL);
+    }
+    static const struct { const char *name; PnConfigStrId id; } k_all_live_strs[] = {
+        {"DM_VK_DRAW_SKIP_KEY", PnConfigStrId_DrawSkipKey},
+        {"DM_VK_BIND_LOG", PnConfigStrId_BindLog},
+        {"DM_VK_DISPATCH_SKIP_KEY", PnConfigStrId_DispatchSkipKey},
+        {"DM_VK_TEX_STATS_TABLE", PnConfigStrId_TexStatsTable},
+        {"DM_VK_BISECT", PnConfigStrId_Bisect},
+        {"DM_VK_SKIP_FS", PnConfigStrId_SkipFs},
+        {"DM_VK_DISPATCH_SKIP", PnConfigStrId_DispatchSkip},
+        {"DM_VK_NANSCAN_DUMP", PnConfigStrId_NanscanDump},
+        {"DM_VK_RT_LOG", PnConfigStrId_RtLog},
+        {"DM_VK_PICTURE_ASPECT", PnConfigStrId_PictureAspect},
+        {"DM_VK_NDSR_INPUT", PnConfigStrId_NdsrInput},
+        {"DM_VK_GPU_FLOOR_VIA", PnConfigStrId_GpuFloorVia},
+    };
+    for (size_t i = 0; i < sizeof k_all_live_strs / sizeof k_all_live_strs[0]; i++) {
+        int set = str_get(k_all_live_strs[i].name, buf, sizeof buf);
+        pn_rt_config_set_live_str(k_all_live_strs[i].id, set ? buf : NULL);
     }
     atomic_fetch_add_explicit(&live->generation, 1u, memory_order_acq_rel);
 }

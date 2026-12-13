@@ -822,5 +822,10 @@ int vka_rt_config_gpu_floor_beat_default(void);
 const struct PnEngineConfig *vka_rt_cfg(void);
 struct PnLiveControls *vka_rt_live(void);
 int vka_rt_epoch_active(uint32_t gate_id);
+const char *vka_rt_str(uint32_t id);
+const char *vka_rt_str_or(uint32_t id, const char *fallback);
+size_t vka_rt_live_str(uint32_t id, char *out, size_t cap);
+int vka_rt_auto_key_set(const char *key);
+uint64_t vka_rt_debug_flags(void);
 #endif
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)

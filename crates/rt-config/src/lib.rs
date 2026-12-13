@@ -6,6 +6,8 @@ pub mod live;
 pub mod parse;
 pub mod policy;
 pub mod session;
+pub mod strings;
+pub mod vulkan;
 
 pub use epochs::{
     epoch_active, pn_epoch_active, pn_epoch_current, pn_epoch_floor, pn_epoch_gate_info, pn_epoch_hold_bit,
@@ -13,8 +15,9 @@ pub use epochs::{
     PnEpochGateId, PnEpochGateInfo, PnEpochSubsystem,
 };
 pub use live::{
+    pn_live_controls_apply_kv, pn_live_controls_debug_flags, pn_live_controls_from_env,
     pn_live_controls_generation, pn_live_controls_get_fps_limit, pn_live_controls_init,
-    pn_live_controls_set_fps_limit, PnLiveControls,
+    pn_live_controls_set_fps_limit, pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
 };
 pub use parse::{pn_engine_config_from_env, PnConfigParseError};
 pub use policy::{
@@ -30,6 +33,25 @@ pub use policy::{
 pub use session::{
     pn_launch_session_default, PnControllerLayout, PnCoopMode, PnGameLanguage, PnLaunchSession,
 };
+pub use strings::{
+    pn_rt_config_live_str, pn_rt_config_set_live_str, pn_rt_config_str, pn_rt_config_str_or,
+    refresh_strings_from_env, refresh_strings_with, PnConfigStrId, PnConfigStrTable,
+    CONFIG_STR_COUNT,
+};
+pub use vulkan::{
+    auto_env_key_bit, pn_rt_config_auto_key_is_set, AUTO_ENV_KEYS, PN_DBG_BIND_LOG, PN_DBG_BISECT,
+    PN_DBG_BOOT_PROF, PN_DBG_COMPILE_TRACE, PN_DBG_DEV_MASK, PN_DBG_DISPATCH_LOG,
+    PN_DBG_DISPATCH_SKIP, PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DISP_OBJ, PN_DBG_DONE_LAST,
+    PN_DBG_DRAW_MASK, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX, PN_DBG_FS_LOG, PN_DBG_GMEM_REACH,
+    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR,
+    PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN, PN_DBG_NANSCAN_DUMP, PN_DBG_PEEK_DUMP,
+    PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_MASK, PN_DBG_PRESENT_TRACE, PN_DBG_PROF,
+    PN_DBG_PSO_MASK, PN_DBG_RANGE_WATCH, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG, PN_DBG_SB_PEEK,
+    PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SHARE_MISS, PN_DBG_SKIP_FS, PN_DBG_STATS_OVERLAY,
+    PN_DBG_TBUF_LOG, PN_DBG_TEST_HANG, PN_DBG_TEX_MASK, PN_DBG_TEX_PEEK, PN_DBG_TEX_STATS_TABLE,
+    PN_DBG_TL_POLL, PN_DBG_UB_PEEK, PN_DBG_VK_VALIDATE, PN_DBG_XP_TS, PN_DBG_ZEROLOG,
+    PN_DBG_ZLOG, PnDrawConfig, PnPresentConfig, PnPsoConfig, PnTexConfig, PnVulkanDevConfig,
+};
 
 #[cfg(test)]
 mod tests {
@@ -41,7 +63,7 @@ mod tests {
     use std::mem::{align_of, size_of};
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
     #[test]
     fn zero_idle_cost_cool_defaults() {
@@ -351,18 +373,26 @@ thermal_cap_30fps = true
 
     #[test]
     fn c_abi_layout_assertions() {
+        assert_eq!(size_of::<AtomicU64>(), size_of::<u64>());
+        assert_eq!(align_of::<AtomicU64>(), align_of::<u64>());
         assert_eq!(size_of::<AtomicU32>(), size_of::<u32>());
         assert_eq!(align_of::<AtomicU32>(), align_of::<u32>());
         assert_eq!(size_of::<AtomicBool>(), size_of::<bool>());
         assert_eq!(align_of::<AtomicBool>(), align_of::<bool>());
 
-        // 42 atomic fields (1 generation + 41 controls): 25 * 4 bytes + 17 * 1 byte -> 120 bytes aligned to 4.
-        assert_eq!(align_of::<PnLiveControls>(), 4);
-        assert_eq!(size_of::<PnLiveControls>(), 120);
+        // 14 * 8 (112) + 87 * 4 (348) + 86 * 1 (86) = 546 -> 552 bytes aligned to 8.
+        assert_eq!(align_of::<PnLiveControls>(), 8);
+        assert_eq!(size_of::<PnLiveControls>(), 552);
 
         assert_eq!(size_of::<PnEpochGateId>(), size_of::<u32>());
         assert_eq!(size_of::<PnEpochSubsystem>(), size_of::<u8>());
         assert_eq!(size_of::<PnGpuFloorPolicy>(), size_of::<u8>());
+        assert_eq!(size_of::<PnConfigStrId>(), size_of::<u32>());
+        assert_eq!(size_of::<PnVulkanDevConfig>() % align_of::<PnVulkanDevConfig>(), 0);
+        assert_eq!(size_of::<PnPresentConfig>() % align_of::<PnPresentConfig>(), 0);
+        assert_eq!(size_of::<PnPsoConfig>() % align_of::<PnPsoConfig>(), 0);
+        assert_eq!(size_of::<PnDrawConfig>() % align_of::<PnDrawConfig>(), 0);
+        assert_eq!(size_of::<PnTexConfig>() % align_of::<PnTexConfig>(), 0);
         assert_eq!(size_of::<PnEngineConfig>() % align_of::<PnEngineConfig>(), 0);
         assert_eq!(size_of::<PnLaunchSession>() % align_of::<PnLaunchSession>(), 0);
     }

@@ -3,6 +3,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::epochs::{epoch_active, PnEpochGateId, PN_EPOCH_CURRENT};
+use crate::vulkan::{PnDrawConfig, PnPresentConfig, PnPsoConfig, PnTexConfig, PnVulkanDevConfig};
 
 /// Real engine families identified across the 271-profile corpus.
 #[repr(u8)]
@@ -412,10 +413,14 @@ pub struct PnActiveFeatures {
     pub framegen_active: bool,
 }
 
-/// Diagnostic & developer capture flags. All default to `false` in production runs.
+/// Diagnostic & developer capture flags. All default to `false` / `0` in production runs.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PnDebugConfig {
+    /// Combined bitmask of active `PN_DBG_*` diagnostic/capture flags.
+    /// Hot draw and texture loops can short-circuit all diagnostics in one branch (`any_active` or `flags & MASK`).
+    pub flags: u64,
+    pub any_active: bool,
     pub boot_prof: bool,
     pub guest_dbg: bool,
     pub fs_log: bool,
@@ -441,6 +446,11 @@ pub struct PnEngineConfig {
     pub power: PnPowerPolicyConfig,
     pub features: PnActiveFeatures,
     pub debug: PnDebugConfig,
+    pub dev: PnVulkanDevConfig,
+    pub present: PnPresentConfig,
+    pub pso: PnPsoConfig,
+    pub draw: PnDrawConfig,
+    pub tex: PnTexConfig,
 }
 
 impl PnEngineConfig {
@@ -459,6 +469,11 @@ impl PnEngineConfig {
             power: PnPowerPolicyConfig::default(),
             features: PnActiveFeatures::default(),
             debug: PnDebugConfig::default(),
+            dev: PnVulkanDevConfig::default(),
+            present: PnPresentConfig::default(),
+            pso: PnPsoConfig::default(),
+            draw: PnDrawConfig::default(),
+            tex: PnTexConfig::default(),
         };
         cfg.apply_epoch_gates();
         cfg
@@ -525,6 +540,8 @@ impl PnEngineConfig {
             && !self.features.overlay_active
             && !self.features.shader_watch_active
             && !self.features.framegen_active
+            && !self.debug.any_active
+            && self.debug.flags == 0
             && !self.debug.boot_prof
             && !self.debug.guest_dbg
             && !self.debug.fs_log
