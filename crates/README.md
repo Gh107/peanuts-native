@@ -58,3 +58,9 @@ Individual commands:
   `python3 scripts/check_no_hotpath_env.py`
 - Regenerate C/C++ FFI header after editing `crates/rt-config`:
   `cbindgen --config crates/rt-config/cbindgen.toml --crate rt-config --output engine/include/pn_engine_config.h`
+
+---
+
+## 4. Licensing
+
+All `.pnk` crates (`pnk-format`, `pnk-profile`, and upcoming `pnk-patchops`, `pnk-readers`, `pnk-content`) are licensed under **`GPL-3.0-only`** (`Copyright (C) 2026 davdxpx`), matching their crate manifests and SPDX headers. This is compatible with the overall GPL-3.0 Android APK build (which already links GPL-3.0-or-later components including `libdmsh_xlate.so`, `lsfg`, and `ooz`).

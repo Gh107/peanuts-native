@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 //! `pnk-runtime/1` profile parser, lossless `game.tsv` converter, and on-device `profile.bin` compiler.
 
 pub mod compiler;

@@ -3,7 +3,8 @@ name = "pnk-format"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
 description = "Reads, parses, and verifies Peanuts Native Kit (.pnk v1) containers and manifests"
 
 [dependencies]
