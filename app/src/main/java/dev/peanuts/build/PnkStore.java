@@ -29,8 +29,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
+import java.util.zip.ZipFile;
 
 /**
  * On-device storage and profile-index overlay for installed `.pnk` kits (`files/peanuts/pnk/<TITLE_ID>/`).
@@ -357,14 +356,8 @@ public final class PnkStore {
         if (head[0] != 0x50 || head[1] != 0x4B || head[2] != 0x03 || head[3] != 0x04) {
             return false;
         }
-        try (ZipInputStream zip = new ZipInputStream(new FileInputStream(file))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (!entry.isDirectory() && "kit.toml".equals(entry.getName())) {
-                    return true;
-                }
-            }
-            return false;
+        try (ZipFile zip = new ZipFile(file)) {
+            return zip.getEntry("kit.toml") != null;
         } catch (IOException | RuntimeException e) {
             return false;
         }
@@ -445,28 +438,21 @@ public final class PnkStore {
 
         boolean moved = false;
         try {
+            if (dest.isDirectory()) {
+                copyExistingBaseDir(dest, tmp);
+            }
+
             File srcGameTsv = firstReadableInside(kit, new File(kit, "profile/game.tsv"), new File(kit, "game.tsv"));
             File outGameTsv = confinedChild(tmp, "game.tsv");
             if (srcGameTsv != null) {
                 copyGameTsvEnsuringModules(srcGameTsv, outGameTsv);
-            } else {
+            } else if (!outGameTsv.isFile()) {
                 writeSynthesizedGameTsv(outGameTsv, meta);
             }
 
             copyAllowedPackDir(kit, new File(kit, "tables"), tmp);
             copyAllowedPackDir(kit, new File(kit, "seeds"), tmp);
             copyAllowedPackDir(kit, new File(kit, "profile"), tmp);
-
-            if (dest.isDirectory()) {
-                File[] apkPy = dest.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".py"));
-                if (apkPy != null) {
-                    for (File py : apkPy) {
-                        if (py.isFile()) {
-                            Files.copy(py.toPath(), confinedChild(tmp, py.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
-                        }
-                    }
-                }
-            }
 
             if (dest.exists()) {
                 moveReplacing(dest, backup);
@@ -625,6 +611,21 @@ public final class PnkStore {
                 rejectPythonFiles(root, child);
             } else if (child.getName().toLowerCase(Locale.ROOT).endsWith(".py")) {
                 throw new IOException("Installed kit holds unsupported script file: " + child.getName());
+            }
+        }
+    }
+
+    private static void copyExistingBaseDir(File destDir, File tmpDir) throws IOException {
+        File[] children = destDir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (!isReadableInside(destDir, child) && !child.isDirectory()) continue;
+            File target = confinedChild(tmpDir, child.getName());
+            if (child.isDirectory()) {
+                Files.createDirectories(target.toPath());
+                copyExistingBaseDir(child, target);
+            } else if (child.isFile()) {
+                Files.copy(child.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }

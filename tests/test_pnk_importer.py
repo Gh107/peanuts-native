@@ -689,27 +689,40 @@ public final class PnkImporterJvmTest {
         String[] alphaWithBuilds = overlayRows[1].split("\t", -1);
         check(buildsCol.equals(alphaWithBuilds[4]), "row[4] carries buildsColumnOf: " + alphaWithBuilds[4]);
 
-        // Pre-seed APK patches.py inside repo/games/<idA>/ and confirm placeForPack preserves it and copies tables/seeds/game.tsv.
+        // Pre-seed APK patches.py and base tables inside repo/games/<idA>/ and confirm placeForPack preserves base files and overlays tables/seeds/game.tsv.
         File packRepo = workDir.resolve("pack_repo").toFile();
         File apkGameDir = new File(packRepo, "games/" + idA);
         Files.createDirectories(apkGameDir.toPath());
         Files.writeString(new File(apkGameDir, "patches.py").toPath(), "# apk patches\n", StandardCharsets.UTF_8);
-        Files.writeString(new File(apkGameDir, "stale.tsv").toPath(), "old\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(apkGameDir, "patches.tsv").toPath(), "apk_patch\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(apkGameDir, "shader_map.tsv").toPath(), "old_s0\n", StandardCharsets.UTF_8);
 
         PnkStore.placeForPack(pnkRoot, packRepo, idA);
         check(new File(apkGameDir, "patches.py").isFile(), "APK patches.py must be preserved");
-        check(!new File(apkGameDir, "stale.tsv").exists(), "old table replaced by placeForPack");
-        check(new File(apkGameDir, "shader_map.tsv").isFile(), "tables/*.tsv copied to game root");
+        check(new File(apkGameDir, "patches.tsv").isFile(), "existing patches.tsv preserved when .pnk does not replace it");
+        check("s0\n".equals(Files.readString(new File(apkGameDir, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)),
+                "tables/*.tsv overlays matching table in game root");
         check(new File(apkGameDir, "vk_prewarm.bin").isFile(), "seeds/*.bin copied to game root");
         check(new File(apkGameDir, "profile.bin").isFile(), "profile/*.bin copied to game root");
         check(!new File(apkGameDir, ".installed.json").exists(), ".installed.json must not be copied to pack repo");
         String placedGameTsv = Files.readString(new File(apkGameDir, "game.tsv").toPath(), StandardCharsets.UTF_8);
         check(placedGameTsv.contains("modules\t"), "game.tsv without modules gets default modules row");
 
-        // Synthesized game.tsv for idB (no game.tsv in kit).
+        // Runtime-only .pnk overlay for an already-supported game (idB with pre-existing APK tables & no game.tsv in .pnk) must keep base tables.
+        File existingB = new File(packRepo, "games/" + idB);
+        Files.createDirectories(existingB.toPath());
+        Files.writeString(new File(existingB, "shader_map.tsv").toPath(), "base_b\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(existingB, "game.tsv").toPath(), "title_id\t0x" + idB + "\nname\tBase B\n", StandardCharsets.UTF_8);
         PnkStore.placeForPack(ctx, packRepo, idB);
-        File placedB = new File(packRepo, "games/" + idB);
-        String synthTsv = Files.readString(new File(placedB, "game.tsv").toPath(), StandardCharsets.UTF_8);
+        check("base_b\n".equals(Files.readString(new File(existingB, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)),
+                "runtime-only .pnk must keep existing shader_map.tsv");
+        check(Files.readString(new File(existingB, "game.tsv").toPath(), StandardCharsets.UTF_8).contains("name\tBase B"),
+                "runtime-only .pnk must keep existing game.tsv");
+
+        // Synthesized game.tsv for a brand-new unsupported game (idB without pre-existing directory).
+        PnkStore.deleteQuietly(existingB);
+        PnkStore.placeForPack(ctx, packRepo, idB);
+        String synthTsv = Files.readString(new File(existingB, "game.tsv").toPath(), StandardCharsets.UTF_8);
         check(synthTsv.contains("title_id\t0x" + idB) && synthTsv.contains("modules\tmain"),
                 "synthesized game.tsv: " + synthTsv);
 

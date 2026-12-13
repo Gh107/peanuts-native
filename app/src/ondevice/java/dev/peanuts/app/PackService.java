@@ -721,14 +721,18 @@ public final class PackService extends Service {
             j.state("running", null, null);
             save(j, true);
             RewriteBeside.stopLeftover(besidePid(j));   // PEANUTS: a rewrite an earlier packer process left running
-            if (dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
-                dev.peanuts.build.PnkStore.placeForPack(this, PackNative.repo(), j.titleId());
-            } else if (dev.peanuts.build.Kits.remote()) {
+            if (dev.peanuts.build.Kits.remote()) {
                 // PEANUTS: program n of a multi-program game (nextProgram, Ondevice.programDue) has a kit of its own, which the game's build gets with its own
                 // (BuildService.stepKit); one not on the phone yet (a build before that, a download that failed) is fetched here, else the job says why
-                if (j.program() > 0 && dev.peanuts.build.Kits.kit(this, j.titleId()) == null)
+                boolean hasPnk = dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null;
+                if (!hasPnk && j.program() > 0 && dev.peanuts.build.Kits.kit(this, j.titleId()) == null)
                     dev.peanuts.build.Kits.fetch(this, j.titleId(), j.name(), (done, total) -> { }, line -> stepLog(j, line));
-                dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+                if (!hasPnk || dev.peanuts.build.Kits.kit(this, j.titleId()) != null) {
+                    dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+                }
+            }
+            if (dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
+                dev.peanuts.build.PnkStore.placeForPack(this, PackNative.repo(), j.titleId());
             }
             int i;
             while ((i = nextStep(j)) >= 0) {   // PEANUTS: nextStep (the rewrite beside)
@@ -1562,6 +1566,7 @@ public final class PackService extends Service {
         File have = new File(split, "shader_map.tsv");
         try {
             File want = new File(PackNative.repo(), "games/" + j.titleId() + "/shader_map.tsv");
+            if (!want.isFile() && dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) return null;
             if (tableRows(Files.readAllBytes(want.toPath())).equals(tableRows(Files.readAllBytes(have.toPath())))) return null;   // PEANUTS: without the comment lines (shader_split.py tables_data, upstream's since Banana Native v0.3.22; table_rows before: the header prose changed with the tool's wording on 2026-10-28, and 86 profiles carry the older prose)
             if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return null;   // a registered build that lacks only the profile's optional shaders (the shaders step leaves them out); PEANUTS: j.version(): or only what another listed version of the game has, checked before any message below
             if (dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null) return null;   // PEANUTS: boot-generated shaders are completed by Build, not missing DLC

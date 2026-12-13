@@ -1248,7 +1248,15 @@ public final class BuildService extends Service {
     private void stepKit(BuildRequest r) throws IOException {
         if (!Kits.remote()) return;
         if (PnkStore.installedMeta(this, r.titleId) != null) {
-            log("build kit: using installed .pnk kit for " + r.titleId);
+            if (Kits.kit(this, r.titleId) == null) {
+                try {
+                    Kits.fetch(this, r.titleId, name, (done, total) -> progress("import", percent.hold(SystemClock.elapsedRealtime()), "Getting the build kit, " + BuildLogBundle.size(done) + " of " + BuildLogBundle.size(total)), this::log);
+                } catch (IOException e) {
+                    log("build kit: using installed .pnk kit for " + r.titleId);
+                }
+            } else {
+                log("build kit: using installed .pnk kit for " + r.titleId);
+            }
         } else {
             progress("import", percent.hold(SystemClock.elapsedRealtime()), "Getting the build kit");
             Kits.fetch(this, r.titleId, name, (done, total) -> progress("import", percent.hold(SystemClock.elapsedRealtime()), "Getting the build kit, " + BuildLogBundle.size(done) + " of " + BuildLogBundle.size(total)), this::log);
