@@ -28,7 +28,6 @@ zip_store	.awb:.bundle:.dat:.json:.usm
 # within seconds and the game crashed (SIGSEGV at main+0x9df3e4); with this layout it played 11 minutes (AYN Thor, 2026-12-03)
 mem_reserve	0x140000000
 mem_alias	0x118000000
-mem_stack	0x10000000
 app_pool	0x40000000
 # the NPDM declares 16 MB of system resource: virtual address memory
 sys_resource	0x1000000
