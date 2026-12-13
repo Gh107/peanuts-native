@@ -1,3 +1,7 @@
+// Peanuts Native Core v2 — Companion Host Services
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native peanuts_services.c by igawa6.
 // Peanuts Native: what the Android host gives the companion runtime's smaller services (rt/shim/shim_services.cpp calls these through weak references):
 //   pn_host_power        the battery level and charging state, for a package's "@device.battery_pct" / "@device.charging"
 //   pn_host_perf_totals  running frame totals, for "@perf.fps" / "@perf.frametime_ms"
@@ -19,6 +23,9 @@
 #include "peanuts_frametime.h"   // pn_ft_read: whether the game has shown a frame (Bridge.opMode)
 #include "peanuts_nup.h"
 #include "peanuts_services.h"   // the parts that only compute (tested on a PC)
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+#include "../include/pn_core_host_api.h"
+#endif
 
 // ---- battery ----------------------------------------------------------------------------------------------------------------------------------------------
 // The app knows the battery from Android's sticky broadcast and pushes it (Bridge.battery, below): level 0..100, or -1 for a device without one. Until it has pushed
@@ -70,12 +77,23 @@ static int read_line(const char *path, char *out, size_t n) {
     if (ok) out[strcspn(out, "\r\n")] = 0;
     return ok;
 }
-int pn_host_power(int *percent, int *charging) {
+static int pn_host_power_read(int *percent, int *charging) {
     int p = atomic_load(&g_bat_pct);
     if (pn_battery_pushed_fresh(p, atomic_load(&g_bat_t), mono_ns())) { *percent = p; *charging = atomic_load(&g_bat_chg); return p >= 0; }
     char cap[32], st[32];
     if (!read_line("/sys/class/power_supply/battery/capacity", cap, sizeof cap)) return 0;
     return pn_battery_parse(cap, read_line("/sys/class/power_supply/battery/status", st, sizeof st) ? st : NULL, percent, charging);
+}
+
+int pn_host_power(int *percent, int *charging) {
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+    if (!pn_companion_is_active()) {
+        if (percent) *percent = -1;
+        if (charging) *charging = 0;
+        return 0;
+    }
+#endif
+    return pn_host_power_read(percent, charging);
 }
 
 // ---- frame totals -----------------------------------------------------------------------------------------------------------------------------------------
@@ -85,12 +103,44 @@ int pn_host_power(int *percent, int *charging) {
 uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f);
 void pn_host_perf_totals(uint64_t *game_frames, uint64_t *system_frames, int64_t *frametime_ns) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static pn_perf_acc acc;
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+    if (!pn_companion_is_active()) {
+        if (game_frames) *game_frames = 0;
+        if (system_frames) *system_frames = 0;
+        if (frametime_ns) *frametime_ns = 0;
+        return;
+    }
+#endif
     pthread_mutex_lock(&mu);
     uint64_t f = vka_frame();
     pn_perf_step(&acc, f, mtl_gpu_ms);
     *game_frames = f; *system_frames = acc.frames; *frametime_ns = acc.sum_ns;
     pthread_mutex_unlock(&mu);
 }
+
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+static uint64_t pn_svc_frame_count(void *ctx) {
+    (void)ctx;
+    return vka_frame();
+}
+
+static int32_t pn_svc_battery_pct(void *ctx, int32_t *out_charging) {
+    (void)ctx;
+    int pct = -1, chg = 0;
+    if (!pn_host_power_read(&pct, &chg)) {
+        if (out_charging) *out_charging = 0;
+        return -1;
+    }
+    if (out_charging) *out_charging = chg ? 1 : 0;
+    return (int32_t)pct;
+}
+
+void pn_companion_bind_services_api(struct PnCoreHostApi *api) {
+    if (!api) return;
+    api->frame_count = pn_svc_frame_count;
+    api->battery_pct = pn_svc_battery_pct;
+}
+#endif
 
 // ---- add-on content ---------------------------------------------------------------------------------------------------------------------------------------
 // The opened container lives as long as the process: the runtime opens "aoc:" once a game and keeps it

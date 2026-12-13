@@ -49,7 +49,6 @@ import dev.peanuts.build.GameEnv;
 import dev.peanuts.build.UpdateFound;
 
 import java.io.File;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -776,19 +775,15 @@ public final class Library {
     private static void removeEntry(Activity act, String gameDir) {
         act.runOnUiThread(() -> {
             try {
-                Class<?> g = Class.forName("dev.peanuts.app.Game");
-                java.lang.reflect.Method load = g.getDeclaredMethod("load", Context.class), save = g.getDeclaredMethod("save", Context.class, List.class);
-                java.lang.reflect.Field dir = g.getDeclaredField("gameDir");
-                load.setAccessible(true); save.setAccessible(true); dir.setAccessible(true);
-                synchronized (g) {   // Game's own lock (its put/load/save take Game.class): a scan thread adding a game between our load and save would be lost
-                    @SuppressWarnings("unchecked") List<Object> games = (List<Object>) load.invoke(null, act);
-                    boolean gone = games.removeIf(x -> { try { return gameDir.equals(dir.get(x)); } catch (IllegalAccessException e) { return false; } });
+                synchronized (dev.peanuts.app.Game.class) {   // Game's own lock (its put/load/save take Game.class): a scan thread adding a game between our load and save would be lost
+                    List<dev.peanuts.app.Game> games = dev.peanuts.app.Game.load(act);
+                    boolean gone = games.removeIf(x -> gameDir.equals(x.gameDir));
                     if (!gone) return;
-                    save.invoke(null, act, games);
+                    dev.peanuts.app.Game.save(act, games);
                 }
                 Log.i("peanuts", "[library] removed the entry of a missing game: " + gameDir);
                 rescan(act);
-            } catch (ReflectiveOperationException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 Log.w("peanuts", "[library] could not remove the entry of " + gameDir + ": " + e);
             }
         });
@@ -820,24 +815,18 @@ public final class Library {
      *  exception defaults to true: "might be a stand-in" is the safe guess, since treating one as a stand-in only ever means leaving it alone */
     private static boolean pickedNupStandIn(Context ctx, String gameDir) {
         try {
-            Class<?> k = Class.forName("dev.peanuts.app.PickedNup");
-            Method is = k.getDeclaredMethod("is", Context.class, String.class); is.setAccessible(true);
-            return Boolean.TRUE.equals(is.invoke(null, ctx, gameDir));
+            return dev.peanuts.app.PickedNup.is(ctx, gameDir);
         } catch (Throwable t) { return true; }
     }
 
     /** Mirrors upstream's own `readable` gate in {@code MainActivity.gone} (found in review): All files access, or the path is inside this
-     *  app's own storage ({@code CopyPlan.inApp}, reflection). Without either, upstream itself treats "cannot tell" as "not gone" — never as "gone" —
+     *  app's own storage ({@code CopyPlan.inApp}). Without either, upstream itself treats "cannot tell" as "not gone" — never as "gone" —
      *  and so does this: an exception here also defaults to false, the same "not gone" reading */
     private static boolean readableOutsideApp(Context ctx, String gameDir) {
         try {
             if (android.os.Environment.isExternalStorageManager()) return true;
-            Class<?> appStorage = Class.forName("dev.peanuts.app.AppStorage");
-            Method root = appStorage.getDeclaredMethod("root", Context.class); root.setAccessible(true);
-            File appRoot = (File) root.invoke(null, ctx);
-            Class<?> copyPlan = Class.forName("dev.peanuts.app.CopyPlan");
-            Method inApp = copyPlan.getDeclaredMethod("inApp", File.class, String.class); inApp.setAccessible(true);
-            return Boolean.TRUE.equals(inApp.invoke(null, appRoot, gameDir));
+            File appRoot = dev.peanuts.app.AppStorage.root(ctx);
+            return dev.peanuts.app.CopyPlan.inApp(appRoot, gameDir);
         } catch (Throwable t) { return false; }
     }
 

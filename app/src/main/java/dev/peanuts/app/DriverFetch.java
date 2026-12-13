@@ -32,11 +32,11 @@ import javax.net.ssl.HttpsURLConnection;
  * one, downloads it into the cache, installs it through GpuDriver.install and picks it. Nothing is fetched in the background or without a tap; no driver is bundled.
  * The repositories' own licences apply to what they publish (app/NOTICE.md).
  */
-final class DriverFetch {
+public final class DriverFetch {
     private DriverFetch() {}
 
     /** The one list of driver repositories: { GitHub owner/name, label } */
-    static final String[][] REPOS = {
+    public static final String[][] REPOS = {
         {"MrPurple666/purple-turnip", "Mr. Purple Turnip"},
         {"K11MCH1/AdrenoToolsDrivers", "KIMCHI Turnip"},
         {"whitebelyash/freedreno_turnip-CI", "whitebelyash Turnip CI"},

@@ -67,12 +67,12 @@ import java.util.regex.Pattern;
  * The launcher binds with a Messenger (MSG_REGISTER with replyTo) and gets MSG_STATE messages, data "job" = job.json's text, as the job changes.
  */
 public final class PackService extends Service {
-    static final String ACTION_START = "dev.nxnative.android.pack.START", ACTION_PAUSE = "dev.nxnative.android.pack.PAUSE";
+    public static final String ACTION_START = "dev.nxnative.android.pack.START", ACTION_PAUSE = "dev.nxnative.android.pack.PAUSE";
     /** Go on anyway: the heat pause is lifted (PackPolicy) until the job stops in this service; EXTRA_FROM says who asked */
-    static final String ACTION_GO_ON = "dev.nxnative.android.pack.GO_ON";
-    static final String EXTRA_JOB = "job";
+    public static final String ACTION_GO_ON = "dev.nxnative.android.pack.GO_ON";
+    public static final String EXTRA_JOB = "job";
     /** ACTION_PAUSE's sender, for the logs (a job paused with reason "user"): notification, launcher or adb; missing = an intent from elsewhere */
-    static final String EXTRA_FROM = "from";
+    public static final String EXTRA_FROM = "from";
     static final int MSG_REGISTER = 1, MSG_UNREGISTER = 2, MSG_STATE = 3;
     /** PEANUTS: the in-place shader upgrade (upgrade below, dev.peanuts.build.ShaderUpgrade): asked by a bound client with replyTo, answered with MSG_UPGRADE_DONE */
     static final int MSG_UPGRADE = 4, MSG_UPGRADE_DONE = 5;
@@ -1499,6 +1499,8 @@ public final class PackService extends Service {
             if (checking && (afterCheck != null || dev.peanuts.build.ReuseCheck.gameRunning(this))) return "interrupted";   // PEANUTS: a job or a game came while the check got ready (the interrupt reaches only a running tool)
             if (s.equals("split")) {
                 code = runSplitWithRustCutover(j, dump, upRomfs, upMain, split, tool, argv, log);
+            } else if (s.equals("rewrite")) {
+                code = runRewriteWithRustCutover(j, dump, upRomfs, upMain, pack, tool, argv, log);
             } else {
                 code = engine.run(tool, argv, log.getPath());
             }
@@ -1605,6 +1607,186 @@ public final class PackService extends Service {
         Outputs.begin(split);
         stepLog(j, "split: falling back to CPython shader_split.py (" + outcome.reason + ")");
         return engine.run(tool, argv, log.getPath());
+    }
+
+    /**
+     * Core v2: attempts eligible single-module `rewrite` via {@link RustPackCutover#tryRewrite}
+     * ({@code PnkNative.rewriteNso}) and falls back cleanly to CPython {@code scripts/pack_android.py}
+     * whenever simulated, opted out, multi-module/mod-overlaid, profile/SDK-cut gated, or failing.
+     */
+    private int runRewriteWithRustCutover(
+            Job j, File dump, String upRomfs, String upMain, File pack,
+            String tool, String[] argv, File log) throws IOException {
+        boolean hasModOverlays = !j.modArgs().isEmpty();
+        File mainFile = (!Nup.isNup(dump) && j.program() == 0 && upMain != null) ? new File(upMain) : null;
+        boolean requiresPython = requiresPythonRewrite(j, dump, upRomfs, mainFile);
+        final Map<String, String> envSnapshot;
+        synchronized (PackEngine.ENV) {
+            envSnapshot = new LinkedHashMap<>(PackEngine.ENV);
+        }
+        RustPackCutover.Outcome outcome = RustPackCutover.tryRewrite(
+                new RustPackBridge(),
+                mainFile,
+                pack,
+                "main",
+                "android",
+                envSnapshot,
+                hasModOverlays,
+                engine.simulated(),
+                requiresPython,
+                line -> stepLog(j, line));
+        if (outcome.usedRust) {
+            try {
+                writeRustRewriteKey(j.titleId(), mainFile, pack);
+                stepLog(j, "rewrite: Rust rewriteNso succeeded (module=main, sha256="
+                        + outcome.rewriteResult.patchedSha256 + ")");
+                return 0;
+            } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+                RustPackCutover.cleanRewriteOutputs(pack, "main");
+                stepLog(j, "[rust-pack] fallback: unable to finalize main.android.key (" + e.getMessage()
+                        + "); running CPython pack_android.py");
+                return engine.run(tool, argv, log.getPath());
+            }
+        }
+        stepLog(j, "rewrite: falling back to CPython pack_android.py (" + outcome.reason + ")");
+        return engine.run(tool, argv, log.getPath());
+    }
+
+    private boolean requiresPythonRewrite(Job j, File dump, String upRomfs, File mainFile) {
+        if (engine.simulated() || j.program() > 0 || Nup.isNup(dump) || mainFile == null || !mainFile.isFile()) {
+            return true;
+        }
+        Profile prof = Profile.of(j.titleId());
+        if (prof != null && !prof.variants.isEmpty()) {
+            return true;
+        }
+        File exefsDir = mainFile.getParentFile();
+        String[] siblings = exefsDir != null ? exefsDir.list() : null;
+        if (siblings != null) {
+            for (String name : siblings) {
+                if (!"main".equals(name) && !"main.npdm".equals(name)) {
+                    return true;
+                }
+            }
+        }
+        if (upRomfs != null && hasNrrFiles(new File(upRomfs))) {
+            return true;
+        }
+        try {
+            File repo = PackNative.repo();
+            File profDir = new File(repo, "games/" + j.titleId());
+            if (new File(profDir, "patches.tsv").isFile() || new File(profDir, "patches.py").isFile()) {
+                return true;
+            }
+            File gameTsv = new File(profDir, "game.tsv");
+            if (!gameTsv.isFile()) {
+                return true;
+            }
+            for (String raw : Files.readAllLines(gameTsv.toPath(), StandardCharsets.UTF_8)) {
+                String line = raw.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] cols = raw.split("\t", -1);
+                if ("variant".equals(cols[0]) || "fps_decouple".equals(cols[0])) {
+                    return true;
+                }
+                if ("modules".equals(cols[0])) {
+                    for (int k = 1; k < cols.length; k++) {
+                        String m = cols[k].trim();
+                        if (!m.isEmpty() && !"main".equals(m)) return true;
+                    }
+                }
+            }
+            File sdkTsv = new File(repo, "packer/sdk_patches.tsv");
+            if (sdkTsv.isFile() && hasSdkPatchRowsForBuild(sdkTsv, mainFile)) {
+                return true;
+            }
+            return false;
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            return true;
+        }
+    }
+
+    private static boolean hasNrrFiles(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        File[] kids = dir.listFiles();
+        if (kids == null) return false;
+        for (File k : kids) {
+            if (k.isDirectory()) {
+                if (hasNrrFiles(k)) return true;
+            } else if (k.getName().endsWith(".nrr")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasSdkPatchRowsForBuild(File sdkTsv, File mainFile) throws IOException {
+        byte[] head = new byte[0x60];
+        try (java.io.InputStream in = Files.newInputStream(mainFile.toPath())) {
+            int off = 0;
+            while (off < head.length) {
+                int n = in.read(head, off, head.length - off);
+                if (n < 0) break;
+                off += n;
+            }
+            if (off < 0x50) return true;
+        }
+        String buildId = RewriteKey.buildId(head);
+        if (buildId == null) return true;
+        for (String line : Files.readAllLines(sdkTsv.toPath(), StandardCharsets.UTF_8)) {
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] cols = line.split("\t", -1);
+            if (("cut".equals(cols[0]) || "keep".equals(cols[0])) && cols.length > 1 && buildId.equals(cols[1].trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void writeRustRewriteKey(String titleId, File mainFile, File pack) throws IOException {
+        File repo = PackNative.repo();
+        Map<String, byte[]> tools = new java.util.HashMap<>();
+        File packerDir = new File(repo, "packer");
+        File[] packerFiles = packerDir.listFiles();
+        if (packerFiles != null) {
+            for (File f : packerFiles) {
+                if (f.isFile()) tools.put("packer/" + f.getName(), Files.readAllBytes(f.toPath()));
+            }
+        }
+        File equivDir = new File(packerDir, "rewriter_equiv");
+        File[] equivFiles = equivDir.listFiles();
+        if (equivFiles != null) {
+            for (File f : equivFiles) {
+                if (f.isFile()) tools.put(RewriteKey.EQUIV + f.getName(), Files.readAllBytes(f.toPath()));
+            }
+        }
+        String gd = "games/" + titleId + "/";
+        File gameDir = new File(repo, gd);
+        for (String name : new String[] {"game.tsv", "patches.py", "patches.tsv"}) {
+            File f = new File(gameDir, name);
+            if (f.isFile()) tools.put(gd + name, Files.readAllBytes(f.toPath()));
+        }
+        List<String> keys = RewriteKey.keys(
+                tools,
+                BuildConfig.NX_REWRITER.split(" "),
+                gd,
+                "main",
+                h -> {
+                    byte[] buf = new byte[65536];
+                    try (java.io.InputStream in = Files.newInputStream(mainFile.toPath())) {
+                        int n;
+                        while ((n = in.read(buf)) > 0) h.update(buf, 0, n);
+                    }
+                },
+                null);
+        if (keys.isEmpty()) throw new IOException("RewriteKey returned no keys");
+        if (!pack.isDirectory() && !pack.mkdirs()) throw new IOException("cannot create pack directory " + pack);
+        File tmp = new File(pack, "main.android.key.tmp");
+        File dst = new File(pack, "main.android.key");
+        Files.write(tmp.toPath(), (keys.get(0) + "\n").getBytes(StandardCharsets.UTF_8));
+        Files.move(tmp.toPath(), dst.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
     /** Quietly checks whether Rust `split` output satisfies the profile's `shader_map.tsv` without mutating `failure`. */

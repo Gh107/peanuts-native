@@ -12,7 +12,7 @@ import java.util.Collections;
 import java.util.List;
 
 /** Opt-in phone-to-PC Link Play. Applied at the next start, before the game's typed environment lines (which win). */
-final class LinkPlay {
+public final class LinkPlay {
     private LinkPlay() {}
     static boolean has(String titleId) { Profile p = Profile.of(titleId); return p != null && p.linkPlay; }
 
@@ -31,7 +31,7 @@ final class LinkPlay {
         return p(c).getBoolean(k("internet", id), !room(c, id).isEmpty());
     }
 
-    static List<String> env(Context c, String id) {
+    public static List<String> env(Context c, String id) {
         if (!has(id)) return Collections.emptyList();
         return LinkPlayConfig.env("visit".equals(mode(c, id)), get(c, "addr", id), internet(c, id), room(c, id));
     }

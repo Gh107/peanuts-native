@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 UNITTEST_MODULES = [
     "tests/test_check_no_hotpath_env.py",
     "tests/test_no_new_c_subsystems.py",
+    "tests/test_no_internal_reflection.py",
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
     "tests/test_rust_pack_bridge.py",
@@ -24,6 +25,7 @@ UNITTEST_MODULES = [
     "tests/test_hal_rt_migration.py",
     "tests/test_framegen_ui.py",
     "tests/test_conformance_apk.py",
+    "tests/test_wp20_companion_and_rewrite.py",
     "packer/tests/test_android_readiness.py",
     "packer/tests/test_android_recommend.py",
 ]
@@ -33,6 +35,9 @@ LF_CHECK_ROOTS = [
     "engine/include/pn_engine_config.h",
     "engine/include/pn_gpu_hal.h",
     "engine/include/pn_framegen.h",
+    "engine/include/pn_core_host_api.h",
+    "engine/peanuts/peanuts.c",
+    "engine/peanuts/peanuts_services.c",
     "engine/gfx/vk_android/vka_conformance.c",
     "engine/gfx/vk_android/vka_framegen.c",
     "engine/gfx/vk_android/vk_android.h",
@@ -66,10 +71,12 @@ LF_CHECK_ROOTS = [
     "app/src/main/java/dev/peanuts/ui/FrameGenSheet.java",
     "scripts/check_no_hotpath_env.py",
     "scripts/check_no_new_c_subsystems.py",
+    "scripts/check_no_internal_reflection.py",
     "scripts/c_subsystem_baseline.json",
     "scripts/core_v2_gate.py",
     "tests/test_check_no_hotpath_env.py",
     "tests/test_no_new_c_subsystems.py",
+    "tests/test_no_internal_reflection.py",
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
     "tests/test_rust_pack_bridge.py",
@@ -79,6 +86,7 @@ LF_CHECK_ROOTS = [
     "tests/test_hal_rt_migration.py",
     "tests/test_framegen_ui.py",
     "tests/test_conformance_apk.py",
+    "tests/test_wp20_companion_and_rewrite.py",
     ".github/workflows/core-v2.yml",
     ".github/workflows/conformance-apk.yml",
 ]
@@ -186,6 +194,14 @@ def main() -> int:
     rc = run_step(
         "3b. No-new-C-subsystems guardrail",
         [py, "scripts/check_no_new_c_subsystems.py"],
+        env,
+    )
+    if rc != 0:
+        return rc
+
+    rc = run_step(
+        "3c. No-internal-reflection guardrail",
+        [py, "scripts/check_no_internal_reflection.py"],
         env,
     )
     if rc != 0:

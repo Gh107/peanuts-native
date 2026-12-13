@@ -18,7 +18,7 @@ import java.util.Set;
  * The game's card then uses it (a picked pack folder is let go). An older library goes through the usual restamp or shader update at Play. Both refuse while the
  * game runs; Play waits while one works (busy).
  */
-final class PackUi {
+public final class PackUi {
     static final int PICK_EXPORT = 40, PICK_IMPORT_ZIP = 41, PICK_IMPORT_DIR = 42;
     private static final Set<String> busy = new HashSet<>();
     private static Game pending;
@@ -26,7 +26,7 @@ final class PackUi {
     private PackUi() {}
 
     /** Whether an export or import of this game's pack is working (MainActivity.launch waits) */
-    static synchronized boolean busy(String titleId) { return busy.contains(titleId); }
+    public static synchronized boolean busy(String titleId) { return busy.contains(titleId); }
 
     private static synchronized boolean take(String titleId) { return busy.add(titleId); }
 

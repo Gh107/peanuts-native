@@ -13,7 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-final class ScreenMode {
+public final class ScreenMode {
     private ScreenMode() {}
 
     static final String KEY = "console_mode";   // int: 0 docked, 1 handheld; absent: the default (the game's own key: Prefs.gameKey)
@@ -48,7 +48,7 @@ final class ScreenMode {
     static int own(String id) { return handheld(id) || preferHandheld(id, "always") ? 1 : 0; }
 
     /** null: the player chooses; "": no row (the game's Resolution sets the mode); else the text of a row that cannot be changed */
-    static String fixed(String id) {
+    public static String fixed(String id) {
         Profile p = Profile.of(id);
         if (p != null && p.resolution.startsWith("scale:")) return "";
         if (handheld(id) && !free(id)) return "Handheld: this game needs it (touch or pointer)";
@@ -58,7 +58,7 @@ final class ScreenMode {
     /** The default for every game: 0 docked, 1 handheld, -1 each game's own */
     static int global(Context c) { int v = Prefs.of(c).getInt(KEY, -1); return v == 0 || v == 1 ? v : -1; }
 
-    static void global(Context c, int v) {
+    public static void global(Context c, int v) {
         if (v < 0) Prefs.of(c).edit().remove(KEY).commit();
         else Prefs.of(c).edit().putInt(KEY, v).commit();
     }
@@ -70,7 +70,7 @@ final class ScreenMode {
         return Prefs.of(c).getInt(Prefs.gameKey(KEY, id), g < 0 ? ownMode(c, id) : g) == 1 ? 1 : 0;   // PEANUTS: ownMode (12 GB or less)
     }
 
-    static void set(Context c, String id, Integer v) {
+    public static void set(Context c, String id, Integer v) {
         if (v == null) Prefs.of(c).edit().remove(Prefs.gameKey(KEY, id)).commit();
         else Prefs.of(c).edit().putInt(Prefs.gameKey(KEY, id), v).commit();
     }

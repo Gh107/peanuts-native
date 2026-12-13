@@ -37,7 +37,7 @@ import java.util.Set;
  *     it has one, the current save backed up first, the swap); the staging folder is removed afterwards.</li>
  * </ul>
  */
-final class SaveUi {
+public final class SaveUi {
     static final int PICK_IMPORT_ZIP = 30, PICK_IMPORT_DIR = 31, CREATE_EXPORT = 32;
     private static final Set<String> busy = new HashSet<>();
     private static Game pendingFor;
@@ -55,7 +55,7 @@ final class SaveUi {
      * Whether the game of this save runs now: its process holds the save's lock (GameActivity takes &lt;save&gt;.lock before the save is used and keeps it while the
      * process lives, and the kernel lets it go when the process ends, also after a crash). A :game process left idle, or another game's, does not count
      */
-    static boolean gameRunning(Context c, Game g) { return SaveStore.inUse(Folders.save(c, g)); }
+    public static boolean gameRunning(Context c, Game g) { return SaveStore.inUse(Folders.save(c, g)); }
 
     static String stamp() { return new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()); }
 

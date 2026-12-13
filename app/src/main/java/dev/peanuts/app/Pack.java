@@ -13,17 +13,17 @@ import java.util.Locale;
 import java.util.Map;
 
 /** A pack folder made by scripts/pack_android.py (its pack.tsv) and what it says about a game folder. */
-final class Pack {
+public final class Pack {
     static final int FORMAT = 1;   // never raised (a raise makes every pack stale): a new fact is a new optional row, which this reader skips when it does not know it (Contract)
 
-    final File dir;
-    final String titleId, name, version;
+    public final File dir;
+    public final String titleId, name, version;
     final String romfsRel;
     final String shadersRel;   // the shader library's path in the pack (its "shaders" row), null when the pack has none
-    final boolean simulated;   // made by the on-device flow's simulated engine (FakeEngine): a placeholder, never started
+    public final boolean simulated;   // made by the on-device flow's simulated engine (FakeEngine): a placeholder, never started
     final Map<Integer, String> aoc = new LinkedHashMap<>();   // DLC index → its RomFS folder inside the game folder (a .nup game: <name>.nup:addon/<tid>/romfs beside it)
     final String[] modules;   // the profile's modules, rewritten in the pack
-    final List<String> builds;   // "main=<build ID>" rows: the NSO builds the code was rewritten from (PackCheck.build)
+    public final List<String> builds;   // "main=<build ID>" rows: the NSO builds the code was rewritten from (PackCheck.build)
     final String packer;   // the commit of the tools that made it ("" when not recorded)
     final Contract contract;   // its optional contract rows (rewrite_key, chain, packer): empty for a pack from before them
     final String madeBy;   // its made_by row: "app <version>" when this app's pack step made it, "" for a pack from other tools (or from before the row)
@@ -171,7 +171,7 @@ final class Pack {
      * A library of another version the host plays while the shader update makes this APK's (ShaderLibs.playable: the game's, with this APK's DMSH_VK_ABI, else with one of
      * the older ABIs its host also plays, DMSH_VK_ABI_COMPAT), null when none; only asked when {@link #libraryProblem} finds this version's missing
      */
-    static File playableLibrary(File dir, String titleId) {
+    public static File playableLibrary(File dir, String titleId) {
         if (guestVulkan(titleId)) return null;   // PEANUTS: an NVN library cannot replace the guest's embedded shaders.
         return ShaderLibs.playable(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
     }
@@ -196,7 +196,7 @@ final class Pack {
     // PEANUTS end
 
     /** A library of another version made before versioned shader updates (no ABI): played with a warning when no playable one is there (ShaderLibs.legacy), null when none */
-    static File legacyLibrary(File dir, String titleId) { return guestVulkan(titleId) ? null : ShaderLibs.legacy(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN); }   // PEANUTS
+    public static File legacyLibrary(File dir, String titleId) { return guestVulkan(titleId) ? null : ShaderLibs.legacy(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN); }   // PEANUTS
 
     // PEANUTS: a guest Vulkan pack has no translated shader library. Verify its identity and the embedded bytes.
     static boolean guestVulkan(String id) {
@@ -271,7 +271,7 @@ final class Pack {
     }
 
     /** Why the game (titleId) would draw nothing with this pack folder, in one sentence; null when it has this APK's shader library built from that game's profile */
-    static String libraryProblem(File dir, String titleId) {
+    public static String libraryProblem(File dir, String titleId) {
         Profile prof = Profile.of(titleId);
         if (guestVulkan(titleId)) return embeddedShaders(dir, prof);  // PEANUTS: do not accept an unrelated shader library.
         String kit = keptInputs(dir), inputs = kit != null ? kit : prof == null ? "unknown" : prof.shaderInputs;   // PEANUTS: those of the build kit the pack was built with
@@ -344,7 +344,7 @@ final class Pack {
         return v.get(0);
     }
 
-    static Pack read(File dir) throws IOException {
+    public static Pack read(File dir) throws IOException {
         File f = new File(dir, "pack.tsv");
         if (!f.isFile()) throw new IOException(dir + " has no pack.tsv");
         Map<String, List<String>> rows = new LinkedHashMap<>();
@@ -360,7 +360,7 @@ final class Pack {
      * exefs/main and main.npdm and a RomFS with files (its own or the base's), in any of the three layouts (DumpLayout: the base alone, such as Mario Kart World
      * 1.8.0, an update alone that carries the whole game, or both). One version's folder (exefs/, romfs/ at its top) is not one: it needs a pack made elsewhere.
      */
-    static boolean isDump(File dir) { return DumpLayout.preparable(dir); }
+    public static boolean isDump(File dir) { return DumpLayout.preparable(dir); }
 
     /** The ACI0 program ID of a main.npdm, as 16 upper-case hex digits (scripts/pack_dump.py program_id). */
     static String programId(File npdm) throws IOException {
@@ -391,7 +391,7 @@ final class Pack {
     }
 
     /** The title ID of a game: a folder's main.npdm (npdmOf), or a .nup's (Nup.programId). The IOException's message says what is wrong in a sentence */
-    static String titleIdOf(File game) throws IOException {
+    public static String titleIdOf(File game) throws IOException {
         if (Nup.isNup(game)) {
             try {
                 Nup n = Nup.open(game);
@@ -434,7 +434,7 @@ final class Pack {
      * its own pack (&lt;its ID&gt;-work/android-pack beside it, pack_android.py --program n), as oe::ExecuteProgram plays a program (Edition.program). Empty for a
      * dump folder and for every other .nup
      */
-    static List<String> nupMembers(File game) {
+    public static List<String> nupMembers(File game) {
         List<String> out = new ArrayList<>();
         if (!Nup.isNup(game)) return out;
         try {
@@ -541,7 +541,7 @@ final class Pack {
      * pack's own version. A dump may keep the same build under another version number (Mario Kart World "1.8.1" with 1.8.0's code): identical build IDs are
      * identical code, so the pack plays it as it is; another build is not found here, and BuildCheck refuses it
      */
-    String gameVersion(File game) {
+    public String gameVersion(File game) {
         if (program > 0) return programSelector();   // a program pack: its program/<n> folder or .nup packages (BuildCheck.mod reads them), not one of program 0's versions
         long v = DumpLayout.versionWith(game, BuildCheck.builds(this));
         return v >= 0 ? String.valueOf(v) : version;

@@ -8,7 +8,7 @@ import android.content.Context;
 
 import java.util.List;
 
-final class ResScale {
+public final class ResScale {
     private ResScale() {}
 
     static final String KEY = "res_scale";   // int: the factor in quarters (2 = 0.5x … 8 = 2x); absent: the default (the game's own key: Prefs.gameKey)
@@ -27,7 +27,7 @@ final class ResScale {
     /** The default for every game, in quarters (1x when nothing is chosen) */
     static int global(Context c) { return QUARTERS[index(Prefs.of(c).getInt(KEY, ONE))]; }
 
-    static void global(Context c, int quarters) {
+    public static void global(Context c, int quarters) {
         if (quarters == ONE) Prefs.of(c).edit().remove(KEY).commit();
         else Prefs.of(c).edit().putInt(KEY, quarters).commit();
     }
@@ -37,7 +37,7 @@ final class ResScale {
     /** The factor a game starts with, in quarters */
     static int quarters(Context c, String id) { return QUARTERS[index(Prefs.of(c).getInt(Prefs.gameKey(KEY, id), global(c)))]; }
 
-    static void set(Context c, String id, Integer quarters) {
+    public static void set(Context c, String id, Integer quarters) {
         if (quarters == null) Prefs.of(c).edit().remove(Prefs.gameKey(KEY, id)).commit();
         else Prefs.of(c).edit().putInt(Prefs.gameKey(KEY, id), quarters).commit();
     }

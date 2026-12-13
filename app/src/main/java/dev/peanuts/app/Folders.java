@@ -20,7 +20,7 @@ import java.util.List;
  * host as it is (GameActivity.saveDir); when it is empty and the current one has a save, the user is asked before anything is copied, and nothing is ever deleted
  * or moved.
  */
-final class Folders {
+public final class Folders {
     static final int PICK_PACK = 20, PICK_SAVE = 21;
 
     /** The game whose folders the dialog shows: the pickers' results (activityResult) are for it */
@@ -29,7 +29,7 @@ final class Folders {
     private Folders() {}
 
     /** The pack folder the user picked for a title (null: none). The older single-game key "pack" still counts for the title whose pack it holds */
-    static String pickedPack(Context a, String id) {
+    public static String pickedPack(Context a, String id) {
         String p = Prefs.folder(a, "pack_" + id);
         if (p != null) return p;
         String old = Prefs.folder(a, "pack");
@@ -41,7 +41,7 @@ final class Folders {
         return null;
     }
 
-    static void pickedPack(Context a, String id, String path) { Prefs.folder(a, "pack_" + id, path); }
+    public static void pickedPack(Context a, String id, String path) { Prefs.folder(a, "pack_" + id, path); }
 
     /**
      * The pack folder for a game folder: the best pack PackFind finds (the picked folder, the app's packs/&lt;id&gt;, beside and inside the game, then &lt;id&gt;-work/&lt;any&gt;
@@ -49,7 +49,7 @@ final class Folders {
      * else the app's, else Pack.find's (Prepare then redoes what does not fit there). null when there is no pack of this title at all. Reads pack.tsv files and the
      * game's module headers: call it off the main thread
      */
-    static File packFor(Context a, File game, String id) {
+    public static File packFor(Context a, File game, String id) {
         String p = pickedPack(a, id);
         File picked = p != null && isPackOf(new File(p), id) ? new File(p) : null;   // a picked folder that lost its pack is not looked at
         PackFind.Found f = find(a, picked, game, id);

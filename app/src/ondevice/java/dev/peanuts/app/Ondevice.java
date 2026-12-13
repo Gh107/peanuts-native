@@ -39,9 +39,9 @@ import java.util.Locale;
  * <p>
  * Progress comes from the service over a bound Messenger while it runs, otherwise from job.json (read every second while the screen shows).
  */
-final class Ondevice {
+public final class Ondevice {
     static final int PICK_DUMP = 100, ASK_NOTIFY = 101;
-    private static Panel panel;
+    public static Panel panel;
 
     private Ondevice() {}
 
@@ -173,12 +173,12 @@ final class Ondevice {
         if (i.getBooleanExtra("ondevice_go_on", false) && panel != null) panel.goOnAnyway("adb");
     }
 
-    private static final class Panel implements ServiceConnection {
-        final MainActivity a;
+    public static final class Panel implements ServiceConnection {
+        public final MainActivity a;
         final LinearLayout view, card;
         final TextView head, title, status, detail, tile;
         final ProgressBar bar;
-        final Button go, goOn, anyway, update;
+        public final Button go, goOn, anyway, update;
         final Ui.Details why;   // a failed job's technical part (the tool's error, the folders, the logs), closed by default
         final Ui.Action play;
         final View more;
@@ -189,7 +189,7 @@ final class Ondevice {
         Messenger service;
         boolean bound, resumed;
         long resumedAt;
-        Job job;
+        public Job job;
         private String placedFor;   // which job (dump and pack) the list was last built for
         private boolean shown;   // whether show() put the card up (the view itself may be hidden by Home's setup page, SetupPage.chrome)
         private String metaLine;   // the game's version and publisher from its .nup, shown before the state
@@ -355,7 +355,7 @@ final class Ondevice {
         /** Whether the service's worker is running the job now (or may be: just resumed, the binding not yet answered) */
         boolean alive() { return jobAlive || (service == null && SystemClock.elapsedRealtime() - resumedAt < 2500 && job != null && "running".equals(job.state())); }
 
-        void show() {
+        public void show() {
             boolean alive = job != null && alive();
             boolean ready = job != null && ready(job);
             // A finished job: its game goes into the list with its pack (once), and the card goes: Play is on the game's card
@@ -475,7 +475,7 @@ final class Ondevice {
          * PEANUTS: a job for the first program n &gt; 0 of a .nup game that this app has a profile for and that has no build in the app's packs/ nor beside the game
          * (where Edition.program looks), saved; null when every program has one (or the game is not a .nup)
          */
-        static Job programDue(DumpCheck.Result r, Context c) {
+        public static Job programDue(DumpCheck.Result r, Context c) {
             if (!Nup.isNup(r.dump)) return null;
             try {
                 Nup n = Nup.open(r.dump);
@@ -541,9 +541,9 @@ final class Ondevice {
          * as it is; a pack that fits in part has only the rest redone; else the whole job. again: the user asked to prepare again (a game card's Manage): a pack
          * whose code another rewriter made has its code redone too
          */
-        void picked(File dump, boolean start, File packOverride) { picked(dump, start, packOverride, false); }
+        public void picked(File dump, boolean start, File packOverride) { picked(dump, start, packOverride, false); }
 
-        void picked(File dump, boolean start, File packOverride, boolean again) { picked(dump, start, packOverride, again, false); }
+        public void picked(File dump, boolean start, File packOverride, boolean again) { picked(dump, start, packOverride, again, false); }
 
         /** card: an automatic update of a game card's pack (autoUpdate): packOverride is that pack, checked as the pack to keep; nothing else is started or asked */
         void picked(File dump, boolean start, File packOverride, boolean again, boolean card) { picked(dump, start, packOverride, again, card, false); }
@@ -732,7 +732,7 @@ final class Ondevice {
             new dev.peanuts.ui.Sheet(a).setTitle(t).setMessage(msg).setPositiveButton(yes, (d, w) -> r.run()).setNegativeButton("Cancel", null).show();
         }
 
-        void startService(Job j) {
+        public void startService(Job j) {
             // Android 13+: the progress notification needs the user's yes; the job runs either way (without it the notification shows only in the task manager)
             if (android.os.Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)   // PEANUTS: Android 12 has no such permission: nothing to ask
                 a.requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
@@ -751,7 +751,7 @@ final class Ondevice {
             a.startService(new Intent(a, PackService.class).setAction(PackService.ACTION_GO_ON).putExtra(PackService.EXTRA_FROM, from));
         }
 
-        void goOrPause() {
+        public void goOrPause() {
             if (job == null) return;
             if (go.getText().toString().equals("Pause")) { pauseJob("launcher"); return; }
             // PEANUTS: a finished job of an earlier app version (its shaders or code are another version's: the card comes back with "Resume" after an update). Its

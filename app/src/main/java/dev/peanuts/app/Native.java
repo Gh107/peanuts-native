@@ -8,7 +8,7 @@ import android.view.Surface;
  * libnxhost_&lt;title ID&gt;.so, with its profile compiled in, and its own shim libnxlaunch_&lt;title ID&gt;.so; the JNI names are the same in each).
  * Each call does nothing (false, -1) in a host without that entry point.
  */
-final class Native {
+public final class Native {
     private static String loaded;
 
     private Native() {}
@@ -53,7 +53,7 @@ final class Native {
     static native int start(String[] args, String[] env, String logPath, String cwd);
 
     /** A launcher line in the host's log. */
-    static native void note(String line);
+    public static native void note(String line);
 
     /** PEANUTS: a Nextendo game token renewed during the run, for the host's next sign-in (engine/peanuts/net/pn_account.c); nothing in a host without online play. */
     static native void nextendoToken(String token);
