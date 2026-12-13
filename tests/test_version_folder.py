@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 BUILD = REPO / 'android/app/src/main/java/dev/peanuts/build'
-UP = REPO / 'android/app/src/main/java/dev/nxnative/android'
+UP = REPO / 'android/app/src/main/java/dev/peanuts/app'
 
 RUNNER = r'''package dev.peanuts.build;
 import java.io.File;

@@ -14,7 +14,7 @@ import android.widget.TextView;
 import java.util.List;
 import java.util.function.Consumer;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.mii.MiiGl;
 import dev.peanuts.mii.MiiStore;
 import dev.peanuts.ui.PUi;

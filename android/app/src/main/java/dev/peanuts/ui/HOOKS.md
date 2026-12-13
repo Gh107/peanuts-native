@@ -1,6 +1,6 @@
 # dev.peanuts.ui — the library inside Banana's Home
 
-Banana's Home (`dev.nxnative.android.MainActivity`) is the one home: its game box is filled by `Library.fill`, its Settings page starts with `LibrarySettings.add`,
+Banana's Home (`dev.peanuts.app.MainActivity`) is the one home: its game box is filled by `Library.fill`, its Settings page starts with `LibrarySettings.add`,
 its pickers' results pass through `LibrarySettings.result`, a game's page has a Build area (`GameSheet`) and Home's place shows the Builds page while it is open (`BuildsPage`). The look comes from `PUi`, a verbatim copy of
 upstream's package-private `Ui` on the same `R.color`/`R.drawable` resources (`diff Ui.java PUi.java | grep -v '^[<>] *\(package\|import dev\|public\)'` is the
 drift check; re-copy when upstream changes `Ui.java`). The five `dev.peanuts.ui.Feel` lines of `Ui.java` (marked `PEANUTS`) are not copied: Peanuts' screens
@@ -42,7 +42,7 @@ call `Haptics` themselves, and both would play.
   again…, Import pack…). The page's one yellow button of a game without a build (`primary`: Build, Add to queue with its place, or the setup step) sits where
   Play does. What goes in (which update or none, which DLC) is the Update and DLC cards' choosers (`dev.peanuts.build.FileChoice`, issue #867); their file pickers come back
   through `LibrarySettings.result` (requests 65, 66). A game the scan found but that has no build gets a
-  page of its own (`dev.nxnative.android.GamePagePort.openBuild`): Build, Files and Help.
+  page of its own (`dev.peanuts.app.GamePagePort.openBuild`): Build, Files and Help.
 - `BuildsPage` — everything about building in Home's place: Now (the build that runs with its steps, why the queue waits, Pause, Stop; Up next with Build next,
   Move up, Move down, Remove), History (`dev.peanuts.build.BuildHistory`: what ended, why one stopped and what helps), Screens off and Settings in its header.
   `BuildSteps` holds the step names, the live numbers and the causes in words for both.

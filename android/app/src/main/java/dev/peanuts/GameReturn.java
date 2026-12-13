@@ -28,7 +28,7 @@ import java.util.Map;
  * Only the launcher's own intent does this (MAIN + LAUNCHER, no extras): a shortcut, a frontend or an adb start that names what it wants is left alone.
  */
 public final class GameReturn {
-    private static final String PREFS = "peanuts_game_return", GAME_ACTIVITY = "dev.nxnative.android.GameActivity", GAME_PROCESS = ":game";
+    private static final String PREFS = "peanuts_game_return", GAME_ACTIVITY = "dev.peanuts.app.GameActivity", GAME_PROCESS = ":game";
     private static final String[] KEYS = {"title_id", "name", "game", "pack"};
 
     private GameReturn() {}

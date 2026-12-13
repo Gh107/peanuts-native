@@ -61,7 +61,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('e.key.equals(was.key)', screen)
 
     def test_segmented_is_upstreams(self):
-        up = body((APP / 'main/java/dev/nxnative/android/Ui.java').read_text(encoding='utf-8'), 'static final class Segmented')
+        up = body((APP / 'main/java/dev/peanuts/app/Ui.java').read_text(encoding='utf-8'), 'static final class Segmented')
         ours = body((UI / 'PUi.java').read_text(encoding='utf-8'), 'public static final class Segmented')
         up = up.replace('dev.peanuts.ui.Feel.picked(v); ', '').replace('   // PEANUTS: Feel.picked, the choice\'s haptic', '')
         norm = lambda s: re.sub(r'\bpublic ', '', s)

@@ -12,7 +12,7 @@ import android.util.Log;
 public final class SignInBack extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        try { startActivity(new Intent(this, dev.nxnative.android.MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
+        try { startActivity(new Intent(this, dev.peanuts.app.MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
         catch (RuntimeException e) { Log.w(Nextendo.TAG, "back to the app: " + e.getClass().getSimpleName()); }
         finish();
     }

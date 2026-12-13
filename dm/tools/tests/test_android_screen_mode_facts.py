@@ -14,7 +14,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 JAVA = REPO / 'android/app/src/main/java'
-SRC = JAVA / 'dev/nxnative/android'
+SRC = JAVA / 'dev/peanuts/app'
 GRADLE = REPO / 'android/app/build.gradle'
 GAMES = REPO / 'dm/games'
 
@@ -33,12 +33,12 @@ ADDED_NOTES = {'0100D9F01D474000': 'Docked: the game may ask for a TV latency ch
 OLD_FREE = OLD_FREE | ADDED_FREE
 OLD_NOTES = {**OLD_NOTES, **ADDED_NOTES}
 
-STUB = '''package dev.nxnative.android;
+STUB = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";
 }
 '''
-HARNESS = '''package dev.nxnative.android;
+HARNESS = '''package dev.peanuts.app;
 import java.nio.file.*;
 public final class ScreenFacts {
     public static void main(String[] a) throws Exception {
@@ -110,7 +110,7 @@ def parse_with_profile(cols):
         (Path(d) / 'table.tsv').write_text('\n'.join(table), encoding='utf-8')
         subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC / 'Profile.java'), str(Path(d) / 'BuildConfig.java'), str(Path(d) / 'ScreenFacts.java')],
                        check=True, capture_output=True, text=True)
-        r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.ScreenFacts', str(Path(d) / 'table.tsv')], capture_output=True, text=True, check=True)
+        r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.ScreenFacts', str(Path(d) / 'table.tsv')], capture_output=True, text=True, check=True)
     return {l.split('|')[0]: tuple(l.split('|')[1:]) for l in r.stdout.splitlines()}
 
 

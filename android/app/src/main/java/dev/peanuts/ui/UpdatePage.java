@@ -21,9 +21,9 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.BuildConfig;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.BuildConfig;
+import dev.peanuts.app.R;
 import dev.peanuts.update.Offer;
 import dev.peanuts.update.Problem;
 import dev.peanuts.update.Updates;
@@ -95,7 +95,7 @@ public final class UpdatePage extends Activity {
             return;
         }
         try {   // a controller: Settings' focus frame (PadFocus, package-private)
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
             m.setAccessible(true);
             m.invoke(null, getWindow());
         } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "focus frame: " + e); }

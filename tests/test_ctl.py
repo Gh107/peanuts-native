@@ -279,7 +279,7 @@ class CtlTest(unittest.TestCase):
         self.assertEqual(pages, {'home', 'settings', 'game', 'advanced'})
         row = next(l for l in (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8').splitlines() if l.startswith('| `screen`'))
         for p in pages: self.assertIn(f'`{p}`', row)
-        main = (REPO / 'android/app/src/main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        main = (REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         for decl in ('private boolean advancedOpen;', 'private void closeAdvanced() {', 'private void page(boolean settings) {', 'private Game settingsGame;', 'private boolean resumed, settingsPage;'):
             self.assertIn(decl, main, 'upstream changed what dev.peanuts.ctl.Up reads by name')
         page = up[up.index('static void page('):]; page = page[:page.index('\n    }')]
@@ -418,7 +418,7 @@ class CtlTest(unittest.TestCase):
         its row shows, the drivers read only for gpu_driver, and GameSettings' Display dialog and the control storing through the same setDisplay"""
         ctl = (CTL / 'Ctl.java').read_text(encoding='utf-8')
         up = (CTL / 'Up.java').read_text(encoding='utf-8')
-        gs = (REPO / 'android/app/src/main/java/dev/nxnative/android/GameSettings.java').read_text(encoding='utf-8')
+        gs = (REPO / 'android/app/src/main/java/dev/peanuts/app/GameSettings.java').read_text(encoding='utf-8')
         body = ctl[ctl.index('private static void set('):]; body = body[:body.index('\n    }')]
         self.assertIn('drivers ? Up.drivers(app) : null', body)
         self.assertIn('Up.fillable(app, id)', body)
@@ -525,7 +525,7 @@ class CtlTest(unittest.TestCase):
     def test_game_live_wiring(self):
         """The cross-process path, read from the source: GameActivity registers GameLink's receiver at onCreate and lets it go at onDestroy; the receiver is not
         exported; Ctl sends an ordered broadcast with the app's package set and a final receiver, and gives up after GameLive.ANSWER_MS"""
-        game = (REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text(encoding='utf-8')
+        game = (REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         create = game[game.index('protected void onCreate(Bundle saved) {'):]; create = create[:create.index('\n    }')]
         destroy = game[game.index('protected void onDestroy() {'):]; destroy = destroy[:destroy.index('\n    }')]
         self.assertIn('peanutsCtl = dev.peanuts.ctl.GameLink.register(this);', create)
@@ -692,11 +692,11 @@ class CtlTest(unittest.TestCase):
         for part in ('dev.peanuts.users.UsersPort.list(c)', 'one.put("id", u.uid);', 'one.put("name", u.name);', 'm.put("users", users);'):
             self.assertIn(part, app)
         lib = st[st.index('private static List<Map<String, Object>> library(Context c)'):]; lib = lib[:lib.index('\n    }')]
-        for part in ('dev.nxnative.android.GamePagePort.saveFolder(c, r.titleId, r.game)', 'm.put("save",', 'm.put("picked",'):
+        for part in ('dev.peanuts.app.GamePagePort.saveFolder(c, r.titleId, r.game)', 'm.put("save",', 'm.put("picked",'):
             self.assertIn(part, lib)
-        port = (REPO / 'android/app/src/main/java/dev/nxnative/android/GamePagePort.java').read_text(encoding='utf-8')
+        port = (REPO / 'android/app/src/main/java/dev/peanuts/app/GamePagePort.java').read_text(encoding='utf-8')
         self.assertIn('Folders.save(c, titleId, gameDir).getPath()', port)   # the folder Folders shows and the next start uses
-        folders = (REPO / 'android/app/src/main/java/dev/nxnative/android/Folders.java').read_text(encoding='utf-8')
+        folders = (REPO / 'android/app/src/main/java/dev/peanuts/app/Folders.java').read_text(encoding='utf-8')
         self.assertIn('static File save(Context a, Game g) { return g == null ? null : save(a, g.titleId, g.gameDir); }', folders)
         doc = (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8')
         rows = {l.split('|')[1].strip(): l for l in doc.splitlines() if l.startswith('| `')}

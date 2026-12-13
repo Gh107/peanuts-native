@@ -27,7 +27,7 @@ import java.util.List;
  * The game menu: everything about this session, on a sheet that slides in from the left over the
  * running game. A header with the game's cover, name, version and how long this session has run; the rows (Back to the game, Pause the game, Quick menu,
  * Back up the save, Button mapping, Share log); Stop the game set apart at the bottom, which asks once, inline. The header and Stop stay while the rows
- * scroll on a short screen. The controller moves a selection (up and down, A, B); a touch presses a row. The caller (dev.nxnative.android.InGamePanel)
+ * scroll on a short screen. The controller moves a selection (up and down, A, B); a touch presses a row. The caller (dev.peanuts.app.InGamePanel)
  * gives the rows their work and routes the keys.
  */
 public final class GameMenu extends FrameLayout {
@@ -241,7 +241,7 @@ public final class GameMenu extends FrameLayout {
         it.bind(value);
         if (it.chevron) {
             ImageView ch = new ImageView(c);
-            Drawable cd = c.getDrawable(dev.nxnative.android.R.drawable.ic_chevron);   // the launcher's own (PUi.Setting.chevron)
+            Drawable cd = c.getDrawable(dev.peanuts.app.R.drawable.ic_chevron);   // the launcher's own (PUi.Setting.chevron)
             if (cd != null) { cd = cd.mutate(); cd.setTint(Look.QUIET); ch.setImageDrawable(cd); }
             int chs = Look.dp(c, 18);
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(chs, chs);
@@ -340,7 +340,7 @@ public final class GameMenu extends FrameLayout {
         r.post(() -> r.requestRectangleOnScreen(new Rect(0, -Look.dp(getContext(), 8), r.getWidth(), r.getHeight() + Look.dp(getContext(), 8)), false));
     }
 
-    /** A controller direction (dev.nxnative.android.PadPanel's UP, DOWN, LEFT, RIGHT) */
+    /** A controller direction (dev.peanuts.app.PadPanel's UP, DOWN, LEFT, RIGHT) */
     public void move(boolean up, boolean down, boolean left, boolean right) {
         boolean was = pad;
         pad = true;

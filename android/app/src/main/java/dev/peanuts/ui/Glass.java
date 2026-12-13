@@ -20,7 +20,7 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewTreeObserver;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * The glass materials of {@link ThemeParts}: drawables a builder puts on a view as its background.

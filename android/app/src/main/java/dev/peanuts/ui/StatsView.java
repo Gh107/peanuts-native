@@ -41,7 +41,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.Bridge;
 import dev.peanuts.ingame.Look;
 import dev.peanuts.PeanutsPrefs;

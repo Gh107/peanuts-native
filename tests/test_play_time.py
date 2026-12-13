@@ -77,7 +77,7 @@ class Ledger(unittest.TestCase):
 
 class Hooks(unittest.TestCase):
     def test_counts_only_while_the_game_runs(self):
-        src = (JAVA / 'dev/nxnative/android/GameActivity.java').read_text(encoding='utf-8')
+        src = (JAVA / 'dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         tick = src.split('private void fpsTick() {', 1)[1].split('\n', 2)[1]
         self.assertIn('dev.peanuts.launch.PlayTime.tick(this, titleId(), started && resumedNow && !stopped && !paused && prewarmCover == null);   // PEANUTS:', tick)
         destroy = src.split('protected void onDestroy() {', 1)[1].split('super.onDestroy();', 1)[0]
@@ -87,7 +87,7 @@ class Hooks(unittest.TestCase):
         self.assertIn('StandardCopyOption.ATOMIC_MOVE', own)               # Home reads it from another process
 
     def test_game_page_shows_it(self):
-        main = (JAVA / 'dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        main = (JAVA / 'dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         self.assertRegex(main, r'dev\.peanuts\.launch\.PlayTime\.line\(this, g\.titleId\);.*"Played".*// PEANUTS:')
 
     def test_bottom_screen_card_shows_it_and_reads_it_again_at_resume(self):
@@ -115,7 +115,7 @@ class Hooks(unittest.TestCase):
     def test_stop_writes_before_the_kill(self):
         # a Stop that kills the :game process runs no onDestroy: without PlayTime.stopped first, Last run is never stamped
         for name, act in (('InGamePanel', 'a'), ('SidePanel', 'act'), ('ModsPanel', 'a')):
-            src = (JAVA / f'dev/nxnative/android/{name}.java').read_text(encoding='utf-8')
+            src = (JAVA / f'dev/peanuts/app/{name}.java').read_text(encoding='utf-8')
             hook = f'dev.peanuts.launch.PlayTime.stopped({act});'
             self.assertIn(hook, src, name)
             at = src.index(hook)

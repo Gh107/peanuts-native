@@ -35,7 +35,7 @@ import java.util.zip.ZipInputStream;
 
 import javax.net.ssl.HttpsURLConnection;
 
-import dev.nxnative.android.BuildConfig;
+import dev.peanuts.app.BuildConfig;
 
 /**
  * Build kits (peanuts-docs/development/BUILD-KITS.md). A remote APK (-PnxKits=remote) carries no game's shader tables: each game's build kit, a zip with what a bundled APK
@@ -1108,7 +1108,7 @@ public final class Kits {
     /** Whether the launcher's own reader (Profile.parse) takes the row as one game; true where it is not there to ask (the JVM tests of this class) */
     static boolean rowParses(String row) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.Profile").getDeclaredMethod("parse", String.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("parse", String.class);
             m.setAccessible(true);
             return ((List<?>) m.invoke(null, row)).size() == 1;
         } catch (ClassNotFoundException e) { return true; }
@@ -1397,7 +1397,7 @@ public final class Kits {
 
     /** The shader inputs digest the pack's library was built from: its stamp, shaders/v-&lt;this app's chain&gt;/inputs.tsv (dmsh_chain.py write_stamp); null without one */
     static String libraryInputs(File pack) {
-        File f = pack == null ? null : new File(pack, "shaders/v-" + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + "/inputs.tsv");
+        File f = pack == null ? null : new File(pack, "shaders/v-" + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + "/inputs.tsv");
         try { return f != null && f.isFile() ? rows(Files.readAllBytes(f.toPath())).get("inputs") : null; }
         catch (IOException e) { return null; }
     }

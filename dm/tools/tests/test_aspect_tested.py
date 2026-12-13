@@ -8,7 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 TESTED = ROOT / 'release/aspect-tested.tsv'
 GRADLE = ROOT / 'android/app/build.gradle'
-PROFILE = ROOT / 'android/app/src/main/java/dev/nxnative/android/Profile.java'
+PROFILE = ROOT / 'android/app/src/main/java/dev/peanuts/app/Profile.java'
 
 
 def tested():

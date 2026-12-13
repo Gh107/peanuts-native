@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/CheatsJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/CheatsJvmTest.java'
 OOT = REPO / 'tests/fixtures/profiles/ocarina/cheats/E0F3CCFAF50065AE.txt'   # PEANUTS: Ocarina of Time's file, kept as a fixture (its Switch 2 profile is not carried)
 
 
@@ -33,7 +33,7 @@ class Jvm(unittest.TestCase):
             subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), str(SRC / 'Cheats.java'), str(SRC / 'Json.java'), str(TEST)],
                            check=True, capture_output=True, text=True)
             (d / 'work').mkdir()
-            r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.nxnative.android.CheatsJvmTest', str(d / 'work'), str(OOT)], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.peanuts.app.CheatsJvmTest', str(d / 'work'), str(OOT)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
 

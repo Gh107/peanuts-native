@@ -57,7 +57,7 @@ public final class ShaderUpgradeUi {
     public static boolean before(Activity a, String titleId, File packDir, String inputs, boolean play, Runnable then) {
         if (running) { Log.i(TAG, "shader upgrade: " + titleId + ": another start while the shaders are being updated: dropped"); return true; }
         if (titleId == null || packDir == null) return false;
-        String current = dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN;
+        String current = dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN;
         if (ShaderUpgrade.cleanStale(packDir, current, System.currentTimeMillis())) Log.w(TAG, "shader upgrade: " + titleId + ": removed what a stopped upgrade left in " + packDir);
         List<File> libs = ShaderUpgrade.candidates(packDir, titleId, current, inputs);
         if (libs.isEmpty()) return false;

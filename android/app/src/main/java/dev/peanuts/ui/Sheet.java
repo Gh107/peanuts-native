@@ -20,7 +20,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -134,9 +134,9 @@ public class Sheet extends AlertDialog.Builder {
         AlertDialog d = create();
         d.show();
         Window w = d.getWindow();
-        if (w != null) dev.nxnative.android.PadFocus.watch(w);
+        if (w != null) dev.peanuts.app.PadFocus.watch(w);
         ListView l = d.getListView();
-        if (l != null) l.setSelector(dev.nxnative.android.PadFocus.frame(d.getContext()));
+        if (l != null) l.setSelector(dev.peanuts.app.PadFocus.frame(d.getContext()));
         View f = d.getCurrentFocus();
         if (f != null && !f.isInTouchMode()) f.requestFocus();   // the frame shows on what the dialog focused first
         return d;

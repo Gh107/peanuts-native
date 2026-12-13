@@ -9,13 +9,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Upstream's users (dev.nxnative.android.Users, package-private) read and changed through reflection, as dev.peanuts.ui.Upstream reads the launcher's classes, so
+ * Upstream's users (dev.peanuts.app.Users, package-private) read and changed through reflection, as dev.peanuts.ui.Upstream reads the launcher's classes, so
  * the console's users stay where upstream keeps them (its preferences, DM_USERS / DM_USER for the host) and no upstream file needs a hook for Settings › Users.
  */
 public final class UsersPort {
     private UsersPort() {}
 
-    private static final String USERS = "dev.nxnative.android.Users";
+    private static final String USERS = "dev.peanuts.app.Users";
     public static final int MAX = 8;
     /** The first user, the host's fixed one (its save is the game's save folder every earlier run used): it can be renamed, never removed */
     public static final String FIRST = "78626c000000000153574e4154495645";

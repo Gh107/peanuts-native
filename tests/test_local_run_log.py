@@ -22,7 +22,7 @@ class Wiring(unittest.TestCase):
     def test_start_lines_go_through_log_env(self):
         launch = NXLAUNCH.read_text(encoding='utf-8')
         self.assertIn('#include "../../../../../dm/peanuts/peanuts_local.h"', launch)
-        start = launch[launch.index('JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start('):]
+        start = launch[launch.index('JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_start('):]
         start = start[:start.index('\n}\n')]
         self.assertIn('log_env(kv, eq + 1);', start)
         self.assertNotIn('"[nxlaunch] env %s=%s', start)

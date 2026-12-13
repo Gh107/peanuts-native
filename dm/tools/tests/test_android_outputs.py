@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/Outputs.java'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/OutputsJvmTest.java'
-PACK_SERVICE = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java'
+SRC = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/Outputs.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/OutputsJvmTest.java'
+PACK_SERVICE = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -21,7 +21,7 @@ class SplitOutputs(unittest.TestCase):
             classes = tmp / 'classes'
             subprocess.run(['javac', '-d', str(classes), str(SRC), str(TEST)], check=True)
             work = tmp / 'work'; work.mkdir()
-            r = subprocess.run(['java', '-cp', str(classes), 'dev.nxnative.android.OutputsJvmTest', str(work)], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', str(classes), 'dev.peanuts.app.OutputsJvmTest', str(work)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('all ok', r.stdout)
         finally:

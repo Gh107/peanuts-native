@@ -15,8 +15,8 @@ import android.widget.FrameLayout;
 
 import java.io.File;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 
 /**

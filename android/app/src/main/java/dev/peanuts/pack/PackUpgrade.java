@@ -37,7 +37,7 @@ import dev.peanuts.Bridge;
  */
 public final class PackUpgrade {
     // PREFS: a file of its own. The game's process writes it, and the launcher keeps "peanuts" (its folders and choices) in memory and writes it whole
-    private static final String TAG = "peanuts", PREFS = "peanuts_pack", KEY = "origfill_", UPSTREAM = "dev.nxnative.android.";
+    private static final String TAG = "peanuts", PREFS = "peanuts_pack", KEY = "origfill_", UPSTREAM = "dev.peanuts.app.";
     private static final AtomicBoolean ran = new AtomicBoolean();
 
     private PackUpgrade() {}

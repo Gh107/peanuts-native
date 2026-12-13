@@ -21,7 +21,7 @@ public final class Crack {
      * tile's turn. False when it is not this one's to draw (upstream then draws as it always did)
      */
     public static boolean draw(View v, Canvas c, float tile, long age, int alpha, float tilt) {
-        if (age < 0 || age >= CRACK_MS || !ValueAnimator.areAnimatorsEnabled() || dev.nxnative.android.BuildConfig.NX_PEANUTS_ID.isEmpty()) return false;
+        if (age < 0 || age >= CRACK_MS || !ValueAnimator.areAnimatorsEnabled() || dev.peanuts.app.BuildConfig.NX_PEANUTS_ID.isEmpty()) return false;
         if (art == null) art = new PeanutArt();
         float t = age / (float) CRACK_MS;
         float crackT = Math.min(1f, t / 0.3f), swing = Math.max(0f, Math.min(1f, (t - 0.25f) / 0.45f));

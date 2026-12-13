@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import log_digest as L   # noqa: E402
 from test_log_digest import CRASH, TID, frames, start   # noqa: E402
 
-JAVA_DIR = REPO / 'android/app/src/main/java/dev/nxnative/android'
-SRC = [JAVA_DIR / 'LogDigest.java', JAVA_DIR / 'ExitNotice.java', JAVA_DIR / 'Errors.java', REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/LogDigestJvmTest.java']
+JAVA_DIR = REPO / 'android/app/src/main/java/dev/peanuts/app'
+SRC = [JAVA_DIR / 'LogDigest.java', JAVA_DIR / 'ExitNotice.java', JAVA_DIR / 'Errors.java', REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/LogDigestJvmTest.java']
 RULES, NOISE, ERRORS = REPO / 'dm/tools/log_rules.tsv', REPO / 'dm/tools/log_noise.tsv', REPO / 'dm/tools/errors.tsv'
 GRADLE = REPO / 'android/app/build.gradle'
 DOCS = 'https://github.com/igawa6/peanuts-native/blob/main/'
@@ -51,7 +51,7 @@ class LauncherDigest(unittest.TestCase):
     def tearDownClass(cls): shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def java(self, *a):
-        r = subprocess.run(['java', '-Dstdout.encoding=UTF-8', '-cp', str(self.tmp / 'classes'), 'dev.nxnative.android.LogDigestJvmTest', *map(str, a)],
+        r = subprocess.run(['java', '-Dstdout.encoding=UTF-8', '-cp', str(self.tmp / 'classes'), 'dev.peanuts.app.LogDigestJvmTest', *map(str, a)],
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
@@ -113,7 +113,7 @@ class LauncherDigest(unittest.TestCase):
     def test_java_crash(self):
         _, v = self.same(start() + ['[RED] crash: uncaught exception on thread main, the game process ends',
                                     '[RED] crash: java.lang.IllegalStateException: DM_TEST_CRASH=java: a test crash on purpose',
-                                    '[RED] crash: \tat dev.nxnative.android.X.run(X.java:1)'], RUN + 'state=java\n', 4)
+                                    '[RED] crash: \tat dev.peanuts.app.X.run(X.java:1)'], RUN + 'state=java\n', 4)
         self.assertEqual(v[:2], ['java_crash', 'java-crash'])
         self.assertEqual(v[3], '-')   # its cause is the notice's sentence: not said twice
 

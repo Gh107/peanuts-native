@@ -87,11 +87,11 @@ class Sources(unittest.TestCase):
         g = src(ROOT / 'android/app/build.gradle')
         self.assertIn("def onlinePlayOf = { String game -> tsvRows(game, 'online_play')", g)
         self.assertIn('fpsLockOf(g), drsFloorOf(g), onlinePlayOf(g)]', g)
-        self.assertIn('p.onlinePlay = c.length > 56 ? c[56] : "";', src(APP / 'main/java/dev/nxnative/android/Profile.java'))
+        self.assertIn('p.onlinePlay = c.length > 56 ? c[56] : "";', src(APP / 'main/java/dev/peanuts/app/Profile.java'))
         self.assertIn('| `online_play` |', src(ROOT / 'dm/games/README.md'))
 
     def test_keys_and_log(self):
-        self.assertIn('if (PROTECTED.contains(k) || dev.peanuts.online.OnlineEnv.launcherOnly(k))', src(APP / 'main/java/dev/nxnative/android/GameActivity.java'))
+        self.assertIn('if (PROTECTED.contains(k) || dev.peanuts.online.OnlineEnv.launcherOnly(k))', src(APP / 'main/java/dev/peanuts/app/GameActivity.java'))
         n = src(ONLINE / 'Nextendo.java')
         for key in ('ONLINE', 'PID', 'TOKEN', 'COUNTRY'):
             self.assertIn('out.add(OnlineEnv.' + key + ' + "=', n, "the lines use OnlineEnv's names")
@@ -132,7 +132,7 @@ class Sources(unittest.TestCase):
                      'android:exported="true"', 'android:theme="@android:style/Theme.NoDisplay"'):
             self.assertIn(line, a)
         back = src(ONLINE / 'SignInBack.java')
-        self.assertIn('new Intent(this, dev.nxnative.android.MainActivity.class)', back)
+        self.assertIn('new Intent(this, dev.peanuts.app.MainActivity.class)', back)
         self.assertNotIn('getIntent()', back, 'nothing of the link reaches MainActivity')
         self.assertNotIn('putExtra', back)
 

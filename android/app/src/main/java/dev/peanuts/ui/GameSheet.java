@@ -15,7 +15,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 import dev.peanuts.build.BuildHistory;
 import dev.peanuts.build.BuildPipeline;
@@ -122,7 +122,7 @@ public final class GameSheet {
     public static GameSheet forPage(Activity a, String titleId, String name) { return new GameSheet(a, titleId, name); }
 
     /** The game's page at its Build area (a cover's tap, Update shaders, a stopped build's Open the game page; MainActivity's and Ondevice's old sheet calls) */
-    public static void open(Activity a, String titleId) { dev.nxnative.android.GamePagePort.openBuild(a, titleId); }
+    public static void open(Activity a, String titleId) { dev.peanuts.app.GamePagePort.openBuild(a, titleId); }
 
     /** The scan's title of a game, null when the scan does not know it */
     static LibraryScanner.Title titleOf(String titleId) {
@@ -671,7 +671,7 @@ public final class GameSheet {
         File pack = title.packDir;
         String id = titleId;
         new Thread(() -> {
-            BuiltWith.Result r = BuiltWith.of(pack, id, dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN, dev.nxnative.android.BuildConfig.NX_DMSH_CHAIN);
+            BuiltWith.Result r = BuiltWith.of(pack, id, dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN, dev.peanuts.app.BuildConfig.NX_DMSH_CHAIN);
             a.runOnUiThread(() -> {
                 if (!built.isAttachedToWindow()) return;
                 String label = BuiltWith.label(r), warning = BuiltWith.warning(r), note = BuiltWith.note(r);

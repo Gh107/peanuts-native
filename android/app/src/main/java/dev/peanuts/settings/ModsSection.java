@@ -147,7 +147,7 @@ public final class ModsSection {
             if (codeMods.isEmpty()) return packDir;
             String variantId = ModStore.variantId(titleId, codeMods);
             if (variantId == null) return packDir;
-            File variantPack = dev.nxnative.android.AppStorage.pack(c, variantId);
+            File variantPack = dev.peanuts.app.AppStorage.pack(c, variantId);
             // a build of this very variant that is still running (its last module key is written before its shaders, game.tsv and mark): not ready, so Play
             // waits for it instead of starting a pack that is still being written (#514, found on the Thor)
             boolean running = variantId.equals(buildVariant);
@@ -196,7 +196,7 @@ public final class ModsSection {
         if (why == null && staleProfile(c, titleId, variantPack)) why = "it was made by another version of the app";
         // The shader library this app's host loads (Pack.libraryOf): the game's own pack has it and the variant, which copies the game's at its build, has not.
         // The launcher then starts its shader update for the pack it is about to play, a job of the game itself on the variant's folder
-        String lib = "shaders/v-" + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib";
+        String lib = "shaders/v-" + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib";
         if (why == null && normalPack != null && new File(normalPack, lib).isFile() && !new File(variantPack, lib).isFile()) why = "its shaders are of another version of the app";
         return why;
     }
@@ -210,7 +210,7 @@ public final class ModsSection {
      */
     private static File normalPack(android.content.Context c, String titleId, File listed) {
         if (listed == null || !ModdedBuild.isVariantPack(listed)) return listed;
-        for (File f : new File[] {ModdedBuild.normalPackBeside(listed), dev.nxnative.android.AppStorage.pack(c, titleId)})
+        for (File f : new File[] {ModdedBuild.normalPackBeside(listed), dev.peanuts.app.AppStorage.pack(c, titleId)})
             if (f != null && new File(f, "pack.tsv").isFile() && !ModdedBuild.isVariantPack(f)) {
                 android.util.Log.w("peanuts", "mods: " + titleId + ": the game list names a build with mods as the game's pack (" + listed + "); the game's own is " + f);
                 return f;
@@ -225,7 +225,7 @@ public final class ModsSection {
         if (gameDir == null || gameDir.isEmpty()) return;
         new Thread(() -> {
             try {
-                Class<?> k = Class.forName("dev.nxnative.android.Game");
+                Class<?> k = Class.forName("dev.peanuts.app.Game");
                 java.lang.reflect.Constructor<?> ctor = k.getDeclaredConstructor(String.class, String.class, String.class, String.class);
                 ctor.setAccessible(true);
                 java.lang.reflect.Method put = k.getDeclaredMethod("put", android.content.Context.class, k);
@@ -373,7 +373,7 @@ public final class ModsSection {
         if (row instanceof LinearLayout && when != null) {   // the chip before the switch
             TextView chip = dev.peanuts.ui.PUi.chip(a, when);
             chip.setSingleLine(true);
-            if (when.equals("Needs a build")) { chip.setBackground(dev.peanuts.ui.PUi.round(dev.peanuts.ui.PUi.col(a, dev.nxnative.android.R.color.bn_banana), SectionUi.dp(999), 0, 0)); chip.setTextColor(dev.peanuts.ui.PUi.col(a, dev.nxnative.android.R.color.bn_on_banana)); }
+            if (when.equals("Needs a build")) { chip.setBackground(dev.peanuts.ui.PUi.round(dev.peanuts.ui.PUi.col(a, dev.peanuts.app.R.color.bn_banana), SectionUi.dp(999), 0, 0)); chip.setTextColor(dev.peanuts.ui.PUi.col(a, dev.peanuts.app.R.color.bn_on_banana)); }
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             cp.rightMargin = SectionUi.dp(6);
             LinearLayout r = (LinearLayout) row;
@@ -467,7 +467,7 @@ public final class ModsSection {
             s.view.setFocusable(false);
             for (int by = -1; by <= 1; by += 2) {
                 int from = i, to = i + by, step = by;
-                View b = PUi.iconButton(a, dev.nxnative.android.R.drawable.ic_chevron, (by < 0 ? "Move up " : "Move down ") + m.name, PUi.Kind.QUIET,
+                View b = PUi.iconButton(a, dev.peanuts.app.R.drawable.ic_chevron, (by < 0 ? "Move up " : "Move down ") + m.name, PUi.Kind.QUIET,
                         dev.peanuts.ui.Feel.button(v -> { Collections.swap(mods, from, to); orderRows(card, mods, to, step); }));
                 b.setRotation(90 * by);   // the chevron points right
                 boolean can = to >= 0 && to < mods.size();
@@ -555,7 +555,7 @@ public final class ModsSection {
         try {
             if (!ModRuntime.modsRoot(home).isDirectory()) return;
             java.util.Set<String> keep = ModStore.reachableVariantIds(titleId, ModRuntime.mods(home, titleId));
-            File files = c.getExternalFilesDir(null);   // the app's packs/<id>, as dev.nxnative.android.AppStorage.pack (its root and packs are not public)
+            File files = c.getExternalFilesDir(null);   // the app's packs/<id>, as dev.peanuts.app.AppStorage.pack (its root and packs are not public)
             int n = ModdedBuild.sweepVariants(titleId, keep, new File(files != null ? files : c.getFilesDir(), "packs"), dev.peanuts.PeanutsPrefs.buildGameDir(c, titleId), home);
             if (n > 0) android.util.Log.i("peanuts", "mods: " + titleId + ": " + n + " build(s) with mods of a deleted mod removed");
         } catch (RuntimeException e) {
@@ -573,7 +573,7 @@ public final class ModsSection {
     /** The game's own RomFS files for a mod port's texts (dev.peanuts.mods.ModPort): the built game's; null before it is built */
     private dev.peanuts.mods.ModPort.GameFiles gameFiles() {
         File g = game, p = pack;
-        return g == null || p == null ? null : path -> dev.nxnative.android.GameFilesBridge.romfsFile(g, p, path);
+        return g == null || p == null ? null : path -> dev.peanuts.app.GameFilesBridge.romfsFile(g, p, path);
     }
 
     /** The folder picker's result. a: the activity that got it (the one the pick was started in may have been made again meanwhile) */
@@ -817,7 +817,7 @@ public final class ModsSection {
             v.stopTitle = "";   // nothing to build, and its Mod kit row says why
             return v;
         }
-        v.plan = ModBuild.compose(profileModules, codeMods, dev.nxnative.android.BuildConfig.NX_GENERIC_HOST);
+        v.plan = ModBuild.compose(profileModules, codeMods, dev.peanuts.app.BuildConfig.NX_GENERIC_HOST);
         if (v.plan.refusal != null) { v.stopTitle = "Cannot build with these mods"; v.stopText = v.plan.refusal; return v; }
         v.warning = ModdedBuild.exlaunchWarning(profileModules, v.plan);
         v.id = ModStore.variantId(titleId, codeMods);
@@ -828,7 +828,7 @@ public final class ModsSection {
             v.stopText = "The code mods that are on have no module (main, subsdk…) and no patch (.ips, .ips32 or .pchtxt) in them. Turn them off, or install them again.";
             return v;
         }
-        v.pack = dev.nxnative.android.AppStorage.pack(a, v.id);
+        v.pack = dev.peanuts.app.AppStorage.pack(a, v.id);
         v.problem = variantProblem(a, titleId, pack, v.pack);   // as packToPlay asks: the row says what Play does
         return v;
     }

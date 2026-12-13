@@ -8,7 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 LOADER = REPO / 'dm/host/loader.c'
-ACTIVITY = REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java'
+ACTIVITY = REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 class ElapsedStepEnv(unittest.TestCase):

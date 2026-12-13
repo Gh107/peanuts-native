@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
-UP = APP / 'main/java/dev/nxnative/android'
+UP = APP / 'main/java/dev/peanuts/app'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

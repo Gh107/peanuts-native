@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 LOCAL = APP / 'main/java/dev/peanuts/local'
 TEST = APP / 'jvmtest/java/dev/peanuts/local/ArmedStartJvmTest.java'
-GAME = APP / 'main/java/dev/nxnative/android/GameActivity.java'
+GAME = APP / 'main/java/dev/peanuts/app/GameActivity.java'
 SWITCHES = REPO / 'peanuts-docs/reference/env_switches.tsv'
 
 HOOK_A = ('user.addAll(guard(dev.peanuts.play.PlayMode.lines(this, id, LinkPlay.env(this, id)), "Link Play", false));   '

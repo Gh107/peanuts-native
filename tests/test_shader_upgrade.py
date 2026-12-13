@@ -15,8 +15,8 @@ APP = REPO / 'android/app/src'
 UP = APP / 'main/java/dev/peanuts/build/ShaderUpgrade.java'
 UI = APP / 'main/java/dev/peanuts/build/ShaderUpgradeUi.java'
 DUE = APP / 'main/java/dev/peanuts/build/CheckDue.java'
-PACK = APP / 'ondevice/java/dev/nxnative/android/PackService.java'
-MAIN = APP / 'main/java/dev/nxnative/android/MainActivity.java'
+PACK = APP / 'ondevice/java/dev/peanuts/app/PackService.java'
+MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'
 GRADLE = REPO / 'android/app/build.gradle'
 TOOL = REPO / 'dm/gfx/tools/vk_android_upgrade.py'
 TEST = APP / 'jvmtest/java/dev/peanuts/build/ShaderUpgradeJvmTest.java'
@@ -168,7 +168,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (code == dev.peanuts.build.ShaderUpgrade.UPGRADED) upgradedJobs(title, new File(pack));', up)
         jobs = method(read(PACK), '    private void upgradedJobs(String title, File pack) {')
         self.assertIn('Job.remembered(this)', jobs); self.assertIn('DumpCheck.workOf(', jobs); self.assertRegex(jobs, r'j\.takeUpgrade\(\)\) continue;\s*j\.save\(\);')
-        job = read(APP / 'ondevice/java/dev/nxnative/android/Job.java')
+        job = read(APP / 'ondevice/java/dev/peanuts/app/Job.java')
         self.assertIn('ShaderUpgrade.onlyVkChainDiffers(a::optString, b::optString)', job)
         ap = method(job, '    synchronized boolean apkChanged() {')
         self.assertIn('{"engine", "dmsh_chain", "dmsh_vk_chain", "xlate_source"}', ap)   # the keys onlyVkChainDiffers knows
@@ -218,7 +218,7 @@ class Words(unittest.TestCase):
         shown = [java_string(s, 'TEXT')] + re.findall(r'PUi\.(?:body|small|sheet)\(a, "([^"]+)"', u) + re.findall(r'"(This [^"]+)"', s) + [" Then the game starts."]
         self.assertGreaterEqual(len(shown), 4)
         self.assertNotIn('a few seconds. The game starts right after', u + s)
-        pack = read(APP / 'main/java/dev/nxnative/android/Pack.java')
+        pack = read(APP / 'main/java/dev/peanuts/app/Pack.java')
         shown += re.findall(r'return "([^"]+)";', method(pack, '    static String libraryText(File dir, String titleId) {'))
         for t in shown:
             for bad in ('—', '–', '·', '!', 'library', 'packer', 'job', 'tool', 'chain', 'APK', 'pack ', '/'):
@@ -230,7 +230,7 @@ class Words(unittest.TestCase):
         add = method(m, '    private boolean addWithPack(File game, String id, File packDir, List<String> replace) {')
         self.assertIn('note += " " + Pack.libraryText(packDir, id);', add)
         self.assertNotIn('note += " " + lp;', add)
-        f = read(APP / 'main/java/dev/nxnative/android/Folders.java')
+        f = read(APP / 'main/java/dev/peanuts/app/Folders.java')
         self.assertNotIn('setMessage(dir + "\\n\\n"', f)
         self.assertIn('Ui.explain(a, "Build folder set", lp == null ? "It has this app version\'s shaders. The game is ready to play." : Pack.libraryText(dir, p.titleId),', f)
 

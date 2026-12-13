@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = 'android/app/src/main/java/dev/nxnative/android/TouchControls.java'
+SRC = 'android/app/src/main/java/dev/peanuts/app/TouchControls.java'
 OUT = ROOT / 'android/app/src/jvmtest/touch-legacy-layout.txt'
 IDS = ['zl', 'l', 'zr', 'r', 'minus', 'plus', 'stick_l', 'dpad', 'l3', 'a', 'b', 'x', 'y', 'stick_r', 'r3']
 

@@ -8,7 +8,7 @@ REPO = Path(__file__).resolve().parents[1]
 CRT_JAVA = REPO / 'android/app/src/main/java/dev/peanuts/CompanionCrt.java'
 PRESENT = REPO / 'dm/gfx/vk_android/vka_present.c'
 FRAG = REPO / 'dm/gfx/vk_android/crt/crt.frag'
-FILTER = REPO / 'android/app/src/main/java/dev/nxnative/android/CrtFilter.java'
+FILTER = REPO / 'android/app/src/main/java/dev/peanuts/app/CrtFilter.java'
 PAGE = REPO / 'android/app/src/main/java/dev/peanuts/CompanionPage.java'
 
 

@@ -1334,7 +1334,7 @@ class Install(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = Tree(d)
             t.build()
-            for app in (kits.RELEASE_APP, 'com.example.app', 'dev.nxnative.android.'):
+            for app in (kits.RELEASE_APP, 'com.example.app', 'dev.peanuts.app.'):
                 with self.subTest(app=app), self.assertRaisesRegex(kits.Problem, 'test app only'):
                     kits.install(t.root, t.d, 'SERIAL', app=app)
             calls = []

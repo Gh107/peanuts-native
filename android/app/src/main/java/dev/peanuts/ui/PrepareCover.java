@@ -1,7 +1,7 @@
 package dev.peanuts.ui;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.R;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;

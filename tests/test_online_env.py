@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'android/app/src/main/java/dev/peanuts/online/OnlineEnv.java'
 TEST = ROOT / 'android/app/src/jvmtest/java/dev/peanuts/online/OnlineEnvJvmTest.java'
-ACTIVITY = ROOT / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java'
+ACTIVITY = ROOT / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 class Wiring(unittest.TestCase):

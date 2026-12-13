@@ -16,7 +16,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 import dev.peanuts.build.BuildHistory;
 import dev.peanuts.build.BuildListener;
@@ -81,7 +81,7 @@ public final class BuildsPage {
             if (r != null) tab = HISTORY;
         }
         expanded = null;
-        dev.nxnative.android.GamePagePort.showHome(a);
+        dev.peanuts.app.GamePagePort.showHome(a);
     }
 
     /** A build's notification opened the app (BuildPipeline.OPEN_BUILDS): the Builds page at its tab (MainActivity.fromIntent's hook) */
@@ -93,7 +93,7 @@ public final class BuildsPage {
         tab = HISTORY.equals(t) ? HISTORY : NOW;
         focusOn = null;
         expanded = null;
-        a.getWindow().getDecorView().post(() -> dev.nxnative.android.GamePagePort.showHome(a));
+        a.getWindow().getDecorView().post(() -> dev.peanuts.app.GamePagePort.showHome(a));
     }
 
     /** Back (SettingsPage.onBack): Home again; false when the page does not show */
@@ -107,7 +107,7 @@ public final class BuildsPage {
         open = false;
         if (observer != null) BuildPipeline.unobserve(observer);
         observer = null;
-        dev.nxnative.android.GamePagePort.showHome(a);
+        dev.peanuts.app.GamePagePort.showHome(a);
     }
 
     /** MainActivity.build's hook: the page into Home's place while it is open; false: Home as before */
@@ -134,7 +134,7 @@ public final class BuildsPage {
         tab = HISTORY.equals(t) ? HISTORY : NOW;
         focusOn = null;
         expanded = null;
-        dev.nxnative.android.GamePagePort.showHome(a);
+        dev.peanuts.app.GamePagePort.showHome(a);
     }
 
     private static boolean runs(String titleId) {
@@ -230,7 +230,7 @@ public final class BuildsPage {
             h.addView(off, ol);
         }
         View set = Library.headerAction(a, R.drawable.ic_settings, "Settings", "Settings: the build folder, Only while charging, Overnight", null,
-                Haptics.on(Haptics.Word.CLICK, v -> dev.nxnative.android.GamePagePort.showSettings(a, "Folders")));
+                Haptics.on(Haptics.Word.CLICK, v -> dev.peanuts.app.GamePagePort.showSettings(a, "Folders")));
         h.addView(set, PUi.wrap());
         PUi.add(c, h, 0);
     }
@@ -477,7 +477,7 @@ public final class BuildsPage {
             keyed.add(go);
             first = go;
         } else if (BuildQueue.WAIT_CHARGER.equals(w) || BuildQueue.WAIT_NIGHT.equals(w)) {   // the player's own wait: where to turn it off
-            Button set = PUi.button(a, "Settings", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> dev.nxnative.android.GamePagePort.showSettings(a, "Builds")));
+            Button set = PUi.button(a, "Settings", PUi.Kind.TONAL, Haptics.on(Haptics.Word.CLICK, v -> dev.peanuts.app.GamePagePort.showSettings(a, "Builds")));
             PUi.add(card, set, 12, PUi.wrap());
             keyed.add(set);
             first = set;

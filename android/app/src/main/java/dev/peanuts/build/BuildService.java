@@ -533,7 +533,7 @@ public final class BuildService extends Service {
 
     /** The hang time (BuildWatch): half an hour, or with the fake engine the test file's seconds (files/test-hang-seconds) */
     static long hangMs(Context c) {
-        boolean fake = "fake".equals(dev.nxnative.android.BuildConfig.NX_PACK_ENGINE);
+        boolean fake = "fake".equals(dev.peanuts.app.BuildConfig.NX_PACK_ENGINE);
         String t = null;
         if (fake) try { t = new String(java.nio.file.Files.readAllBytes(new File(c.getFilesDir(), BuildWatch.TEST_FILE).toPath()), StandardCharsets.UTF_8); } catch (IOException | RuntimeException e) { /* none */ }
         return BuildWatch.hangMs(fake, t);
@@ -580,7 +580,7 @@ public final class BuildService extends Service {
         notCaptured = 0;   // PEANUTS
         logKey = "";
         logBucket = -1;
-        log(BuildLog.START + "build of " + name + " (" + r.titleId + "), " + Upstream.buildTag(this) + ", engine " + dev.nxnative.android.BuildConfig.NX_PACK_ENGINE
+        log(BuildLog.START + "build of " + name + " (" + r.titleId + "), " + Upstream.buildTag(this) + ", engine " + dev.peanuts.app.BuildConfig.NX_PACK_ENGINE
                 + (buildAnyway ? ", Build anyway" : "") + (r.replaceNup != null ? ", Import again" + (r.deleteOldFirst ? " (the old .nup deleted first)" : "") : ""));
         log("base: " + fileLine(r.base) + holdsLine(r.base));
         log("update: " + fileLine(r.update) + holdsLine(r.update));

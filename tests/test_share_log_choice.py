@@ -45,9 +45,9 @@ class Words(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def setUp(self):
-        self.main = read(APP / 'main/java/dev/nxnative/android/MainActivity.java')
-        self.exit = read(APP / 'main/java/dev/nxnative/android/ExitWatch.java')
-        self.ond = read(APP / 'ondevice/java/dev/nxnative/android/Ondevice.java')
+        self.main = read(APP / 'main/java/dev/peanuts/app/MainActivity.java')
+        self.exit = read(APP / 'main/java/dev/peanuts/app/ExitWatch.java')
+        self.ond = read(APP / 'ondevice/java/dev/peanuts/app/Ondevice.java')
         self.lib = read(UI / 'Library.java')
         self.ui = read(UI / 'BuildLogUi.java')
 
@@ -121,9 +121,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('getDeclaredMethod("shareLog", File.class, File.class)', self.ui)
         self.assertIn('return new File(c.getFilesDir(), "last-exit.txt");', self.exit)
         self.assertIn('static File digestOf(File log) { return new File(log.getParentFile(), log.getName().replaceFirst("\\\\.log$", "") + LogProvider.DIGEST); }', self.exit)
-        self.assertIn('static final String DIGEST = ".digest.txt";', read(APP / 'main/java/dev/nxnative/android/LogProvider.java'))
-        self.assertIn('new File(c.getExternalFilesDir(null), "logs")', read(APP / 'main/java/dev/nxnative/android/LogProvider.java'))
-        game = read(APP / 'main/java/dev/nxnative/android/GameActivity.java')
+        self.assertIn('static final String DIGEST = ".digest.txt";', read(APP / 'main/java/dev/peanuts/app/LogProvider.java'))
+        self.assertIn('new File(c.getExternalFilesDir(null), "logs")', read(APP / 'main/java/dev/peanuts/app/LogProvider.java'))
+        game = read(APP / 'main/java/dev/peanuts/app/GameActivity.java')
         self.assertIn('id + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log"', game, 'a run log is named <title ID>-<start>.log')
 
     def test_steps_match_prepare(self):
@@ -131,7 +131,7 @@ class Wiring(unittest.TestCase):
         lc = read(UI / 'LogChoice.java')
         steps = re.search(r'STEP_TEXT = (\{[^}]*\})', lc).group(1)
         self.assertIn('STEP_TEXT = ' + steps, read(APP / 'main/java/dev/peanuts/build/Prepare.java'))
-        self.assertIn('STEP_TEXT = ' + steps, read(APP / 'ondevice/java/dev/nxnative/android/Job.java'))
+        self.assertIn('STEP_TEXT = ' + steps, read(APP / 'ondevice/java/dev/peanuts/app/Job.java'))
         keys = re.search(r'STEPS = (\{[^}]*\})', lc).group(1)
         self.assertIn('STEPS = ' + keys, read(APP / 'main/java/dev/peanuts/build/Prepare.java'))
         self.assertIn('log("prepare: the job failed at " + step + ": "', read(APP / 'main/java/dev/peanuts/build/Prepare.java'))

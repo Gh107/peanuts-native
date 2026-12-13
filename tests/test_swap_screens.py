@@ -9,7 +9,7 @@ JAVA = ROOT / 'android/app/src/main/java'
 
 class SwapScreens(unittest.TestCase):
     def test_both_game_starts_use_the_same_fallback(self):
-        for f in ('dev/nxnative/android/MainActivity.java', 'dev/nxnative/android/FrontendLaunch.java'):
+        for f in ('dev/peanuts/app/MainActivity.java', 'dev/peanuts/app/FrontendLaunch.java'):
             src = (JAVA / f).read_text(encoding='utf-8')
             self.assertRegex(src, r'dev\.peanuts\.Screens\.startGame\(this, \w+\);\s+// PEANUTS:', f)
 
@@ -43,7 +43,7 @@ class SwapScreens(unittest.TestCase):
         bottom = (JAVA / 'dev/peanuts/ui/BottomScreen.java').read_text(encoding='utf-8')
         self.assertIn('d.getDisplayId() == activeGameDisplay', bottom)
         self.assertNotIn('applyHeader', bottom)
-        main = (JAVA / 'dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        main = (JAVA / 'dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         self.assertIn('HomeBar.item(this, R.drawable.ic_settings, "Settings"', main)
         self.assertIn('"Settings (X)", dev.peanuts.ui.BottomScreen.settingsGlyph(this, 14)', main)
         panel = (JAVA / 'dev/peanuts/ui/BottomPanel.java').read_text(encoding='utf-8')

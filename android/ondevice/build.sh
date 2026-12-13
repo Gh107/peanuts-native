@@ -61,7 +61,7 @@ $=CC $EXT -o $SP/lz4/block/_block.$SFX $L/lz4/block/_block.c $L/lz4libs/lz4.c $L
 mkdir -p $SP/lz4/frame; cp $L/lz4/frame/*.py $SP/lz4/frame/
 $=CC $EXT -o $SP/lz4/frame/_frame.$SFX $L/lz4/frame/_frame.c $L/lz4libs/lz4.c $L/lz4libs/lz4hc.c $L/lz4libs/lz4frame.c $L/lz4libs/xxhash.c
 # PEANUTS end
-# libnxpack.so (dm_pack.c: the C entry and the JNI one, class dev.nxnative.android.PackNative) and the test runner
+# libnxpack.so (dm_pack.c: the C entry and the JNI one, class dev.peanuts.app.PackNative) and the test runner
 cp $P/lib/libpython3.14.so $S/lib/
 $=CC -shared -fPIC -O2 -Wall -I$INC -o $S/lib/libnxpack.so $HERE/dm_pack.c -L$P/lib -lpython3.14 -Wl,-z,max-page-size=16384
 $=CC -O2 -Wall -o $S/bin/dm_pack_cli $HERE/dm_pack_cli.c -L$S/lib -lnxpack -lpython3.14 -Wl,-rpath,'$ORIGIN/../lib'

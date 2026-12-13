@@ -31,11 +31,11 @@ import dev.peanuts.ui.GameStats;
  * the SoC, the peanuts cracked), Battery target (three profiles and a play-time goal, Power), the bottom screen chosen live, Save guard (beta), Smoother next
  * start (experimental, ShaderWatch) and the session report with Export and Share (Session). Built as the panel builds its own tabs (headings, notes, short
  * choices, check boxes, sliders), so PanelPolish gives it the menus' look; the session card and the report are its own. Its live lines refresh once a second,
- * only while the tab is in sight. dev.nxnative.android.ModsPanel puts it first on the rail and hands it the panel's box (InGamePeanuts.build).
+ * only while the tab is in sight. dev.peanuts.app.ModsPanel puts it first on the rail and hands it the panel's box (InGamePeanuts.build).
  */
 public final class PeanutsTab extends LinearLayout {
 
-    /** What the tab needs from the game's side (dev.nxnative.android.InGamePeanuts) */
+    /** What the tab needs from the game's side (dev.peanuts.app.InGamePeanuts) */
     public interface Host {
         String titleId();
         boolean guardOn();

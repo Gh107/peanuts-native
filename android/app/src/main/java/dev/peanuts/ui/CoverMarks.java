@@ -18,7 +18,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * A cover's state as a mark (Home's covers in every view, Round 5 of the Home design): one round mark top right, 24 dp on a cover of 150 dp, smaller on a

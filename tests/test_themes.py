@@ -15,7 +15,7 @@ MAIN_RES = APP / 'main/res'
 RES = APP / 'peanuts/res'
 THEMES_XML = RES / 'values/peanuts_themes.xml'
 THEMES_JAVA = APP / 'main/java/dev/peanuts/ui/Themes.java'
-BACKGROUND = APP / 'main/java/dev/nxnative/android/BananaBackgroundView.java'
+BACKGROUND = APP / 'main/java/dev/peanuts/app/BananaBackgroundView.java'
 COLOR = re.compile(r'<color name="(bn_[a-z0-9_]+)">(#[0-9A-Fa-f]{8})</color>')
 
 
@@ -140,7 +140,7 @@ class AfterAChoice(unittest.TestCase):
     UI = APP / 'main/java/dev/peanuts/ui'
 
     def test_one_focus_watcher_per_window(self):
-        pad = (APP / 'main/java/dev/nxnative/android/PadFocus.java').read_text(encoding='utf-8')
+        pad = (APP / 'main/java/dev/peanuts/app/PadFocus.java').read_text(encoding='utf-8')
         self.assertNotIn('addOnGlobalFocusChangeListener', pad)
         hook = [l for l in pad.splitlines() if 'FocusFrame.watch(' in l]
         self.assertEqual(len(hook), 1, hook)
@@ -248,7 +248,7 @@ class GameArtAndPictures(unittest.TestCase):
         self.assertEqual(re.search(r'REQ_COVER = (\d+), REQ_BANNER = (\d+)', pics).groups(), ('88', '89'))   # after the Theme page's 87
 
     def test_a_chosen_cover_stays_where_the_games_own_icon_comes_later(self):
-        panel = (APP / 'main/java/dev/nxnative/android/InGamePanel.java').read_text(encoding='utf-8')
+        panel = (APP / 'main/java/dev/peanuts/app/InGamePanel.java').read_text(encoding='utf-8')
         hook = [l for l in panel.splitlines() if 'GamePictures.ownCover' in l]
         self.assertEqual(len(hook), 1, hook)
         self.assertIn('m.icon != null && !dev.peanuts.ui.GamePictures.ownCover(a, id)', hook[0])
@@ -388,7 +388,7 @@ class Parts(unittest.TestCase):
     """Theme parts (dev.peanuts.ui.ThemeParts): every theme before them keeps its look to the pixel, the shared builders ask for every surface they
     make, Lens and Custom bring parts of their own, glass keeps quiet text readable over Lens's moving light, and every short note goes through Toasts"""
     UI = APP / 'main/java/dev/peanuts/ui'
-    UPSTREAM = APP / 'main/java/dev/nxnative/android'
+    UPSTREAM = APP / 'main/java/dev/peanuts/app'
 
     def src(self, name, upstream=False):
         return ((self.UPSTREAM if upstream else self.UI) / name).read_text(encoding='utf-8')

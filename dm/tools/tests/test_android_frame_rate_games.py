@@ -14,12 +14,12 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-JAVA = REPO / 'android/app/src/main/java/dev/nxnative/android'
+JAVA = REPO / 'android/app/src/main/java/dev/peanuts/app'
 GRADLE = REPO / 'android/app/build.gradle'
 GAMES = REPO / 'dm/games'
 VSYNC_KINDS = {'vsyncs_i32', 'min_vsyncs_i32', 'extra_vsyncs_u8', 'mode_u32', 'ticks_u32', 'interval_i32', 'interval_mode_u32'}   # build.gradle vsyncKinds (ticks_u32 presents in whole vsyncs)
-STUB = 'package dev.nxnative.android;\npublic final class BuildConfig { public static final String NX_PROFILES = ""; }\n'
-HARNESS = r'''package dev.nxnative.android;
+STUB = 'package dev.peanuts.app;\npublic final class BuildConfig { public static final String NX_PROFILES = ""; }\n'
+HARNESS = r'''package dev.peanuts.app;
 import java.nio.file.*;
 import java.util.*;
 public class FrameRateGames {
@@ -111,7 +111,7 @@ def run_harness(titles):
         (Path(d) / 'table.tsv').write_text(table(titles), encoding='utf-8')
         subprocess.run(['javac', '-encoding', 'UTF-8', '-d', d, str(JAVA / 'Profile.java'), str(JAVA / 'FrameRateCaps.java'), str(Path(d) / 'BuildConfig.java'), str(Path(d) / 'FrameRateGames.java')],
                        check=True, capture_output=True, text=True)
-        r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.FrameRateGames', str(Path(d) / 'table.tsv')], capture_output=True, text=True, check=True)
+        r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.FrameRateGames', str(Path(d) / 'table.tsv')], capture_output=True, text=True, check=True)
         return {l.split('|')[0]: tuple(l.split('|')[1:]) for l in r.stdout.splitlines()}
 
 

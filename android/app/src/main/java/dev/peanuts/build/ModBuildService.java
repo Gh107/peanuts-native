@@ -104,7 +104,7 @@ public final class ModBuildService extends Service {
         long started = System.currentTimeMillis();
         // the game's build log (BuildLog, Share build log): a build with mods is a run of its own there, its job in its own work folder
         BuildLogShare.line(this, r.titleId, BuildLog.START + "build of " + name + " (" + r.titleId + ") with mods, variant " + r.variantId + ", " + Upstream.buildTag(this)
-                + ", engine " + dev.nxnative.android.BuildConfig.NX_PACK_ENGINE + "\ngame file: " + r.dump + "\nwork folder: " + r.workDir + "\npack: " + r.packDir);
+                + ", engine " + dev.peanuts.app.BuildConfig.NX_PACK_ENGINE + "\ngame file: " + r.dump + "\nwork folder: " + r.workDir + "\npack: " + r.packDir);
         BuildLogShare.remember(this, r.titleId, r.workDir);
         try {
             // a remote APK: the game's build kit, as for its own build (in the cache since that build, or downloaded now: Kits.fetch says why it cannot)

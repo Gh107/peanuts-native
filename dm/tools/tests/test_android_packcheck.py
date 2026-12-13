@@ -24,8 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_nup  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PackCheckJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/PackCheckJvmTest.java'
 HAVE_JDK = bool(shutil.which('javac') and shutil.which('java'))
 try:
     from compression import zstd as pyzstd
@@ -67,7 +67,7 @@ class Jvm(unittest.TestCase):
     def tearDownClass(cls): cls.td.cleanup()
 
     def java(self, *args, xmx=None):
-        cmd = ['java'] + ([f'-Xmx{xmx}', '-XX:+UseSerialGC'] if xmx else []) + ['-cp', str(self.t / 'classes'), 'dev.nxnative.android.PackCheckJvmTest', *map(str, args)]
+        cmd = ['java'] + ([f'-Xmx{xmx}', '-XX:+UseSerialGC'] if xmx else []) + ['-cp', str(self.t / 'classes'), 'dev.peanuts.app.PackCheckJvmTest', *map(str, args)]
         r = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-3000:])
         self.assertRegex(r.stdout, r'ok \d+')

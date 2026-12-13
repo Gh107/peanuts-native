@@ -31,8 +31,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.R;
 import dev.peanuts.build.KitNotes;
 import dev.peanuts.build.Kits;
 import dev.peanuts.build.ModKits;
@@ -94,7 +94,7 @@ public final class GameCatalogPage extends Activity {
             return;
         }
         try {   // a controller: Settings' focus frame (PadFocus, package-private)
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
             m.setAccessible(true);
             m.invoke(null, getWindow());
         } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "focus frame: " + e); }
@@ -266,7 +266,7 @@ public final class GameCatalogPage extends Activity {
             finish();
             if (o == null || o.isFinishing() || o.isDestroyed()) return;
             String area = "Ready".equals(state) ? null : GameAreas.BUILD;   // ready: the page's tiles; else its Build area says what the files need
-            if (have) o.getWindow().getDecorView().post(() -> dev.nxnative.android.GamePagePort.open(o, game.titleId, area));
+            if (have) o.getWindow().getDecorView().post(() -> dev.peanuts.app.GamePagePort.open(o, game.titleId, area));
             else o.getWindow().getDecorView().post(() -> LibraryFolders.addSheet(o));
         };
         Button b = PUi.button(this, primaryWord, PUi.Kind.PRIMARY, Feel.heavy(v -> primary.run()));

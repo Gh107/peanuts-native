@@ -24,7 +24,7 @@ import ips_rows   # noqa: E402
 import pack_android   # noqa: E402
 
 ACNH = REPO / 'dm/games/01006F8002326000'
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
 
 
 def made_up(n=5000, seed=1):
@@ -316,17 +316,17 @@ class VariantMergeJvm(unittest.TestCase):   # PEANUTS
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class FpsVariantJvm(unittest.TestCase):
     def test_jvm(self):
-        stub = ('package dev.nxnative.android;\npublic final class BuildConfig {\n    public static final String NX_PROFILES = "";\n'
+        stub = ('package dev.peanuts.app;\npublic final class BuildConfig {\n    public static final String NX_PROFILES = "";\n'
                 '    public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";\n}\n')
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); (d / 'stub').mkdir(); (d / 'run').mkdir()
             (d / 'stub/BuildConfig.java').write_text(stub)
             srcs = [SRC / f'{n}.java' for n in ('Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'Profile', 'ShaderLibs', 'FrameRateCaps')]
-            test = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/FpsVariantJvmTest.java'
+            test = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/FpsVariantJvmTest.java'
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), *map(str, srcs), str(test), str(d / 'stub/BuildConfig.java')],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.nxnative.android.FpsVariantJvmTest', str(d / 'run')], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.peanuts.app.FpsVariantJvmTest', str(d / 'run')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
 

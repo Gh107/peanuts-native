@@ -11,7 +11,7 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.util.Log;
 
-import dev.nxnative.android.BuildConfig;
+import dev.peanuts.app.BuildConfig;
 import dev.peanuts.PeanutsPrefs;
 
 import org.json.JSONArray;
@@ -56,11 +56,11 @@ import java.util.concurrent.Executors;
  */
 public final class FrontendFolder {
     private static final String TAG = "peanuts";
-    private static final String P = "dev.nxnative.android.";
+    private static final String P = "dev.peanuts.app.";
     private static final long SETTLE_MS = 1500;   // a build saves the list a few times in a row: one run after the last
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final ExecutorService ONE = Executors.newSingleThreadExecutor(r -> new Thread(r, "peanuts-frontend-folder"));
-    /** Home's list: upstream's Game list, kept in these preferences under "list" (dev.nxnative.android.Game, Prefs.open) */
+    /** Home's list: upstream's Game list, kept in these preferences under "list" (dev.peanuts.app.Game, Prefs.open) */
     private static final String LIST_PREFS = "games", LIST_KEY = "list";
 
     private static volatile Context app;

@@ -162,6 +162,7 @@ STUB_CONTEXT = '''package android.content;
 import java.io.*;
 public class Context { public File getFilesDir() { return new File("."); } public Context getAssets() { return this; } public Context getApplicationContext() { return this; }
     public InputStream open(String p) throws IOException { throw new FileNotFoundException(p); } }'''
+# The released apps' BuildConfig, in their namespace from before the rename
 STUB_CONFIG = '''package dev.nxnative.android;
 public final class BuildConfig { public static final String NX_KITS = "bundled", VERSION_NAME = "0.1.11", NX_KITS_KEY = "k"; public static final boolean NX_MOD_KITS = true; }'''
 
@@ -180,7 +181,7 @@ class ReleasedApps(unittest.TestCase):
                 if r.returncode == 0:
                     (src / f'{f}.java').parent.mkdir(parents=True, exist_ok=True)
                     (src / f'{f}.java').write_bytes(r.stdout)
-            for path, code in (('android/content/Context.java', STUB_CONTEXT), ('dev/nxnative/android/BuildConfig.java', STUB_CONFIG), ('build/Old.java', OLD)):
+            for path, code in (('android/content/Context.java', STUB_CONTEXT), ('dev/nxnative/android/BuildConfig.java', STUB_CONFIG), ('build/Old.java', OLD)):   # BuildConfig: from before the rename
                 p = src / path
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(code)

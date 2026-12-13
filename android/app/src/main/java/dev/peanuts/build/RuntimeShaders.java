@@ -78,7 +78,7 @@ final class RuntimeShaders {
     }
 
     static int missingInPack(Context c, String titleId, File pack) throws IOException {
-        File library = new File(pack, "shaders/v-" + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib");
+        File library = new File(pack, "shaders/v-" + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib");
         return RuntimeShaderMap.missing(Kits.tables(c, titleId), titleId, library);
     }
 

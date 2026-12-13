@@ -25,7 +25,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import dev.nxnative.android.BuildConfig;
+import dev.peanuts.app.BuildConfig;
 
 /**
  * The app's own update (peanuts-docs/development/UPDATES.md): the check at a start and on demand (upstream's Updater asks the sources and picks the release), the download

@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/ShaderResults.java'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/ShaderResultsJvmTest.java'
+SRC = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/ShaderResults.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/ShaderResultsJvmTest.java'
 TOOL = REPO / 'dm/gfx/tools/vk_android_build.py'
 
 
@@ -45,7 +45,7 @@ class Retry(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def run_on(self, d):
-        r = subprocess.run(['java', '-cp', str(self.classes), 'dev.nxnative.android.ShaderResultsJvmTest', str(d)], capture_output=True, text=True)
+        r = subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.app.ShaderResultsJvmTest', str(d)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return [l.split(' ', 1)[1].split('\t') for l in r.stdout.splitlines()]
 

@@ -137,7 +137,7 @@ class PrReady(unittest.TestCase):
         self.write('dm/games/0100ACD0163D0000/readiness.tsv', 'status\tplays\n')
         self.write('dm/tools/patch_nso.py', 'x = 1\n')
         self.write('scripts/pack_android.py', 'x = 1\n')
-        self.write('android/app/src/main/java/dev/nxnative/android/Prepare.java', 'class P {}\n')
+        self.write('android/app/src/main/java/dev/peanuts/app/Prepare.java', 'class P {}\n')
         self.write('android/app/build.gradle', 'x\n')
         self.commit('profile with every-game code')
         _, must, out = self.run_it()

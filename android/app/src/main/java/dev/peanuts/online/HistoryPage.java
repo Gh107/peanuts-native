@@ -10,7 +10,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.local.LocalPage;
 import dev.peanuts.ui.PUi;
 

@@ -1,4 +1,4 @@
-"""The enabled mods' cheat files in upstream's cheat list (dev.nxnative.android.ModCheats over upstream's Cheats.java, both without Android classes): one merged
+"""The enabled mods' cheat files in upstream's cheat list (dev.peanuts.app.ModCheats over upstream's Cheats.java, both without Android classes): one merged
 file and one list, so the folder the host is given (DM_CHEATS) holds what the in-game panel lists and toggles. javac/java only, the pattern of test_ctl.py."""
 import shutil
 import subprocess
@@ -7,11 +7,11 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PKG = REPO / 'android/app/src/main/java/dev/nxnative/android'
+PKG = REPO / 'android/app/src/main/java/dev/peanuts/app'
 MODS = REPO / 'android/app/src/main/java/dev/peanuts/mods'
 BUILD = '0123456789ABCDEF'
 
-RUNNER = r'''package dev.nxnative.android;
+RUNNER = r'''package dev.peanuts.app;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -40,7 +40,7 @@ class ModCheats(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='modcheats-'))
-        src = cls.tmp / 'src/dev/nxnative/android'; src.mkdir(parents=True)
+        src = cls.tmp / 'src/dev/peanuts/app'; src.mkdir(parents=True)
         (src / 'ModCheatsTest.java').write_text(RUNNER, encoding='utf-8')
         cls.out = cls.tmp / 'out'
         mistel = sorted((REPO / 'dm/third_party/mistel/java').rglob('*.java'))   # Mistel's library: the check data beside each source (CheatSources)
@@ -53,7 +53,7 @@ class ModCheats(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def run_install(self, shipped, folder, on, dirs, full=False):
-        r = subprocess.run(['java', '-cp', str(self.out), 'dev.nxnative.android.ModCheatsTest', str(shipped) if shipped else '-', str(folder), BUILD, ','.join(on), *map(str, dirs)],
+        r = subprocess.run(['java', '-cp', str(self.out), 'dev.peanuts.app.ModCheatsTest', str(shipped) if shipped else '-', str(folder), BUILD, ','.join(on), *map(str, dirs)],
                            capture_output=True, text=True, check=True)
         lines = r.stdout.split('\n')
         if lines[0] == 'none' or not full: return lines[0]

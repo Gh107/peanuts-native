@@ -22,7 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.mii.MiiStore;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
@@ -278,7 +278,7 @@ public final class UsersPage {
         if (u == null) return b;
         int index = users.indexOf(u);
         boolean starts = u.uid.equals(UsersPort.defaultUid(a));
-        List<dev.nxnative.android.UserSaves.Saved> mine = dev.nxnative.android.UserSaves.of(a, u.uid);
+        List<dev.peanuts.app.UserSaves.Saved> mine = dev.peanuts.app.UserSaves.of(a, u.uid);
         View picture = PUi.button(a, "Change picture", PUi.Kind.PRIMARY, Feel.button(v ->
                 a.startActivity(new Intent(a, PictureActivity.class).putExtra(PictureActivity.EXTRA_UID, u.uid).putExtra(PictureActivity.EXTRA_INDEX, index))));
         View rename = PUi.button(a, "Rename", PUi.Kind.TONAL, Feel.button(v -> name("Rename", u.name, nn -> { UsersPort.rename(a, u.uid, nn); refresh(); })));
@@ -330,7 +330,7 @@ public final class UsersPage {
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER);
         PUi.add(who, name, 10, PUi.wrap());
-        List<dev.nxnative.android.UserSaves.Saved> mine = dev.nxnative.android.UserSaves.of(a, u.uid);
+        List<dev.peanuts.app.UserSaves.Saved> mine = dev.peanuts.app.UserSaves.of(a, u.uid);
         if (u.uid.equals(UsersPort.defaultUid(a)) && users.size() > 1) PUi.add(who, PUi.chip(c, "Playing now"), 6, PUi.wrap());
         PUi.add(who, PUi.chip(c, savesText(mine.size())), 6, PUi.wrap());
         root.addView(who, new LinearLayout.LayoutParams(PUi.dp(c, 170), ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -342,9 +342,9 @@ public final class UsersPage {
             ScrollView sv = new ScrollView(c);
             LinearLayout card = PUi.listCard(c);
             sv.addView(card);
-            for (dev.nxnative.android.UserSaves.Saved s : mine) {
+            for (dev.peanuts.app.UserSaves.Saved s : mine) {
                 View row = new PUi.Setting(c, "", s.name, Feel.row(v -> {
-                    if (!dev.nxnative.android.UserSaves.open(a, s.titleId, u.uid)) dev.peanuts.ui.Toasts.makeText(a, s.name + " is not in the library", Toast.LENGTH_SHORT).show();
+                    if (!dev.peanuts.app.UserSaves.open(a, s.titleId, u.uid)) dev.peanuts.ui.Toasts.makeText(a, s.name + " is not in the library", Toast.LENGTH_SHORT).show();
                 })).chevron(c).view;
                 android.graphics.Bitmap icon = android.graphics.BitmapFactory.decodeFile(new java.io.File(dev.peanuts.PeanutsPrefs.iconsDir(c), s.titleId + ".png").getPath());
                 if (icon != null) PUi.tileIcon((TextView) ((LinearLayout) row).getChildAt(0), icon);   // the game's own icon in the row's tile
@@ -372,25 +372,25 @@ public final class UsersPage {
      * How many games of the library keep a save for this user: their folder of each game's save (UserSaves.of: the game's own save folder for the first user, the
      * folder beside it for another; a save folder picked in a game's Folders as well), a file in it
      */
-    static int saves(Context c, String uid) { return dev.nxnative.android.UserSaves.of(c, uid).size(); }
+    static int saves(Context c, String uid) { return dev.peanuts.app.UserSaves.of(c, uid).size(); }
 
     /** The games this user has a save of, with its size (read off the main thread first); one opens that game's page on its Saves tab with this user picked */
-    private void showSaves(UsersPort.User u, List<dev.nxnative.android.UserSaves.Saved> mine) {
+    private void showSaves(UsersPort.User u, List<dev.peanuts.app.UserSaves.Saved> mine) {
         new Thread(() -> {
             String[] items = new String[mine.size()];
-            for (int i = 0; i < items.length; i++) items[i] = mine.get(i).name + "\n" + dev.nxnative.android.UserSaves.size(dev.nxnative.android.UserSaves.bytes(mine.get(i).dir));
+            for (int i = 0; i < items.length; i++) items[i] = mine.get(i).name + "\n" + dev.peanuts.app.UserSaves.size(dev.peanuts.app.UserSaves.bytes(mine.get(i).dir));
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 AlertDialog d = new dev.peanuts.ui.Sheet(a).setTitle(u.name + "'s saves")
                         .setItems(items, (x, w) -> {
                             Feel.picked(x);
-                            if (!dev.nxnative.android.UserSaves.open(a, mine.get(w).titleId, u.uid))
+                            if (!dev.peanuts.app.UserSaves.open(a, mine.get(w).titleId, u.uid))
                                 dev.peanuts.ui.Toasts.makeText(a, mine.get(w).name + " is not in the library", Toast.LENGTH_SHORT).show();
                         })
                         .setNegativeButton("Cancel", null).create();
                 Feel.dialog(d);
                 d.show();
-                if (d.getWindow() != null) dev.nxnative.android.PadFocus.watch(d.getWindow());
+                if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
             });
         }, "pn-user-saves").start();
     }
@@ -423,7 +423,7 @@ public final class UsersPage {
     private void name(String title, String initial, java.util.function.Consumer<String> done) {
         AlertDialog d = nameDialog(a, title, initial, done);
         d.show();
-        if (d.getWindow() != null) dev.nxnative.android.PadFocus.watch(d.getWindow());
+        if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
     }
 
     /**
@@ -501,6 +501,6 @@ public final class UsersPage {
                 .setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
         d.show();
-        if (d.getWindow() != null) dev.nxnative.android.PadFocus.watch(d.getWindow());
+        if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
     }
 }

@@ -37,7 +37,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('GameCatalogPage.open(a, g.titleId)', about)
         page = (UI / 'GameCatalogPage.java').read_text(encoding='utf-8')
         self.assertIn('String area = "Ready".equals(state) ? null : GameAreas.BUILD;', page, 'Open game page: a ready game on its tiles, else at its Build area')
-        self.assertIn('public static void open(android.app.Activity act, String titleId, String area)', (APP / 'main/java/dev/nxnative/android/GamePagePort.java').read_text(encoding='utf-8'))
+        self.assertIn('public static void open(android.app.Activity act, String titleId, String area)', (APP / 'main/java/dev/peanuts/app/GamePagePort.java').read_text(encoding='utf-8'))
         self.assertIn('GameSearch.find(GameCatalog.searchList(all), query)', about)
 
     def test_known_issues(self):

@@ -30,7 +30,7 @@ public class Context {
         throw new FileNotFoundException(path);
     }
 }''',
-    'dev/nxnative/android/BuildConfig.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/BuildConfig.java': '''package dev.peanuts.app;
 public final class BuildConfig { public static final String NX_KITS = "remote", VERSION_NAME = "0.1.10", NX_KITS_KEY = "", NX_PROFILES = "", NX_DMSH_VK_CHAIN = "0123456789ab"; public static final boolean NX_MOD_KITS = true; }''',
 }
 
@@ -67,7 +67,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("            include 'dm/games/*/patches.tsv'", g)
         self.assertIn("new File(baked, 'patches-sha256.tsv')", g, 'a remote APK knows its patch tables by SHA-256 (a kit file no manifest names must have them)')
         self.assertIn('BAKED_TABLES = "kits/patches-sha256.tsv"', read(BUILD / 'Kits.java'))
-        self.assertIn('RewriteKey.placed(t, gd, kit)', read(APP / 'src/main/java/dev/nxnative/android/PackCheck.java'), 'the launcher\'s key reads the kit the build placed')
+        self.assertIn('RewriteKey.placed(t, gd, kit)', read(APP / 'src/main/java/dev/peanuts/app/PackCheck.java'), 'the launcher\'s key reads the kit the build placed')
         self.assertIn("tasks.register('nxKits')", g)
         self.assertIn("new File(baked, 'manifest.tsv').text = manifest", g, 'the manifest the remote APK carries')
         self.assertIn("buildConfigField 'String', 'NX_KITS_KEY'", g, "a remote APK carries the releases' public key")
@@ -95,7 +95,7 @@ class Wiring(unittest.TestCase):
         s = read(BUILD / 'BuildService.java')
         self.assertLess(s.index('stepKit(r);'), s.index('File dump = stepImport(r);'), 'the kit before the import: a missing one stops in seconds')
         self.assertIn('Kits.keep(this, r.titleId, pack)', s)
-        p = read(APP / 'src/ondevice/java/dev/nxnative/android/PackService.java')
+        p = read(APP / 'src/ondevice/java/dev/peanuts/app/PackService.java')
         self.assertIn('dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());', p)
         self.assertIn('if (dev.peanuts.build.Kits.remote()) {', p)
         # program n of a multi-program game: its own kit, fetched with the game's (stepKit) and again before its job if it is not on the phone
@@ -142,8 +142,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('Kits.mark(a, titleId, pack)', k, 'the game sheet\'s Build kit row')
         self.assertIn('Kits.shareLine(c, t, pack(c, t))', read(BUILD / 'BuildLogShare.java'))
         self.assertIn('Kits.UNSIGNED_LOG', read(BUILD / 'BuildService.java'), 'the build log\'s start lines')
-        self.assertIn('dev.peanuts.build.Kits.runNote(this, id, packDir)', read(APP / 'src/main/java/dev/nxnative/android/GameActivity.java'), 'the run log\'s start lines')
-        prof = read(APP / 'src/main/java/dev/nxnative/android/Profile.java')
+        self.assertIn('dev.peanuts.build.Kits.runNote(this, id, packDir)', read(APP / 'src/main/java/dev/peanuts/app/GameActivity.java'), 'the run log\'s start lines')
+        prof = read(APP / 'src/main/java/dev/peanuts/app/Profile.java')
         self.assertIn('getMethod("index", String.class, boolean.class).invoke(null, table, false)', prof, 'a row of an unsigned kit never costs the signed index')
         self.assertIn('Allow unsigned build kits', read(ui / 'SettingsHelp.java'))
 

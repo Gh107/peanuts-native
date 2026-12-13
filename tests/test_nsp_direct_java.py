@@ -1,5 +1,5 @@
 """JVM unit tests for NSP Direct Stage 2 Java classes:
-dev.peanuts.build.NspDirect, dev.nxnative.android.DumpLayout, RomfsCheck, and Pack.
+dev.peanuts.build.NspDirect, dev.peanuts.app.DumpLayout, RomfsCheck, and Pack.
 
 Compiles with javac -Xlint:all -Werror and runs under java with no Android SDK dependency.
 """
@@ -11,10 +11,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 MAIN = REPO / 'android/app/src/main/java'
-UP = MAIN / 'dev/nxnative/android'
+UP = MAIN / 'dev/peanuts/app'
 BUILD = MAIN / 'dev/peanuts/build'
 
-BUILD_CONFIG_STUB = r'''package dev.nxnative.android;
+BUILD_CONFIG_STUB = r'''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "0100AAAA0000B000\tDirect Test Game\t100\tdeadbeef0000\t131072 main=11112222333344445555666677778888";
     public static final String NX_DMSH_VK_CHAIN = "6607c8d19abc";
@@ -23,7 +23,7 @@ public final class BuildConfig {
 }
 '''
 
-RUNNER = r'''package dev.nxnative.android;
+RUNNER = r'''package dev.peanuts.app;
 
 import dev.peanuts.build.NspDirect;
 
@@ -358,7 +358,7 @@ class NspDirectJavaTests(unittest.TestCase):
 
             run_dir = root / 'work'
             run_dir.mkdir()
-            r = subprocess.run(['java', '-Dfile.encoding=UTF-8', '-cp', str(classes), 'dev.nxnative.android.NspDirectJvmTest', str(run_dir)],
+            r = subprocess.run(['java', '-Dfile.encoding=UTF-8', '-cp', str(classes), 'dev.peanuts.app.NspDirectJvmTest', str(run_dir)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertRegex(r.stdout.strip(), r'^ok \d+$')

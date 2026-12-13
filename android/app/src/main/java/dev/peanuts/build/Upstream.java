@@ -11,12 +11,12 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 /**
- * Upstream's on-device classes (dev.nxnative.android: DumpCheck, Job, AppStorage, PackService, Pack, PackCheck, Folders, Game, Prefs; all package-private) reached
+ * Upstream's on-device classes (dev.peanuts.app: DumpCheck, Job, AppStorage, PackService, Pack, PackCheck, Folders, Game, Prefs; all package-private) reached
  * through reflection, as dev.peanuts.Games does for the game list, so no upstream file needs a hook. Every name here is one of upstream's; a rename shows up
  * as a ReflectiveOperationException in the build's error, not as a compile error.
  */
 final class Upstream {
-    static final String PKG = "dev.nxnative.android.";
+    static final String PKG = "dev.peanuts.app.";
     static final String ACTION_START = "dev.nxnative.android.pack.START", EXTRA_JOB = "job";
     static final int MSG_REGISTER = 1, MSG_UNREGISTER = 2, MSG_STATE = 3;
 

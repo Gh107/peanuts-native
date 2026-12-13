@@ -183,7 +183,7 @@ class Page(unittest.TestCase):
 
 class InGame(unittest.TestCase):
     """The quick menu's amiibo tab, the card over the game and the show (Part C)"""
-    LAUNCHER = APP / 'main/java/dev/nxnative/android'
+    LAUNCHER = APP / 'main/java/dev/peanuts/app'
 
     def test_tab_wiring(self):
         mods = (self.LAUNCHER / 'ModsPanel.java').read_text(encoding='utf-8')

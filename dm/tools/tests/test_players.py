@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 PLAYERS = REPO / 'peanuts-docs/players'   # with its faq/ and troubleshooting/ folders
-JAVA = REPO / 'android/app/src/main/java/dev/nxnative/android'
+JAVA = REPO / 'android/app/src/main/java/dev/peanuts/app'
 SETTING = re.compile(r'new Ui\.Setting\(\s*\w+\s*,\s*"[^"]*"\s*,\s*"([^"]+)"')
 # Titles of rows that are not settings a player changes (testers' knobs, dialogs, or shared with another row), or that no Peanuts game shows. Each
 # needs a reason.

@@ -34,9 +34,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.ControllersBridge;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.ControllersBridge;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.users.Bottom;

@@ -129,7 +129,7 @@ final class CompanionPage {
      * own): the page beside the game is a SurfaceView, whose picture a view's RenderEffect does not reach */
     private void crt() {
         if (image == null || !CompanionCrt.supported()) return;
-        int mode = dev.nxnative.android.CrtBridge.bottomMode(getContext(), Companion.runningTitleId());
+        int mode = dev.peanuts.app.CrtBridge.bottomMode(getContext(), Companion.runningTitleId());
         String key = mode + " " + image.getWidth() + "x" + image.getHeight() + " " + pw + "x" + ph;
         if (key.equals(crtKey)) return;
         crtKey = key;

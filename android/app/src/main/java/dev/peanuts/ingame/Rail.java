@@ -295,7 +295,7 @@ public final class Rail {
         return f.isEmpty() ? null : f.get(0);
     }
 
-    /** The tab after (+1) or before (-1) on the rail, with Game first on the bottom screen: for L and R there (dev.nxnative.android.InGamePanel) */
+    /** The tab after (+1) or before (-1) on the rail, with Game first on the bottom screen: for L and R there (dev.peanuts.app.InGamePanel) */
     public void step(int dir) {
         int n = names.length;
         if (n == 0) return;
@@ -433,7 +433,7 @@ public final class Rail {
         breath.start();
     }
 
-    /** The solid icon of a tab, by upstream's name (dev.nxnative.android.ModsPanel's names) */
+    /** The solid icon of a tab, by upstream's name (dev.peanuts.app.ModsPanel's names) */
     public static String iconOf(String tab) {
         switch (tab) {
             case "Peanuts": return "peanut";

@@ -82,7 +82,7 @@ public final class ModdedBuild {
 
     /**
      * Whether a pack folder is a build with mods' and not a game's own: it holds the mark, or it lies where the app puts a variant, packs/&lt;title ID&gt;-mod-&lt;hash&gt;
-     * in the app's storage or &lt;title ID&gt;/mod-&lt;hash&gt;/pack in the build folder (dev.nxnative.android.AppStorage.pack; the variants made before the mark).
+     * in the app's storage or &lt;title ID&gt;/mod-&lt;hash&gt;/pack in the build folder (dev.peanuts.app.AppStorage.pack; the variants made before the mark).
      * A variant's pack is a complete pack of the same game, which the launcher's list once took for the game's own (Ondevice.Panel.onMessage): whoever is
      * handed "the game's pack" asks this first, since the Mods section plans its builds from the game's pack and deletes variants' folders
      */
@@ -122,7 +122,7 @@ public final class ModdedBuild {
     /**
      * What Play says while code mods are on and their build with mods cannot be played (issue #514). The game itself would start then, and Pokemon Brilliant
      * Diamond started that way read Luminescent Platinum's save and wrote a new one over it about 11 s after the start, before its first picture, so stopping
-     * the game could not save it. So no start takes the game's own pack while its code mods are on (dev.nxnative.android.MainActivity.launch, FrontendLaunch):
+     * the game could not save it. So no start takes the game's own pack while its code mods are on (dev.peanuts.app.MainActivity.launch, FrontendLaunch):
      * the player waits for the build, or picks Play without mods after a warning. name: the game's; stale: there is a build with mods, of another version of
      * the app or the game (variantProblem, ModsSection.variantProblem, the launcher's own pack check); percent: how far this game's build with mods is, -1 when
      * none runs; elapsedMs: how long it has run; waits: it waits for another build, an install or a delete; failed: why its last try failed, null: none
@@ -149,7 +149,7 @@ public final class ModdedBuild {
         return min <= 1 ? "about a minute" : "about " + min + " min";
     }
 
-    /** The warning before Play without mods (issue #514): what can happen to the save, and the backup the start makes first (dev.nxnative.android.SaveStore.beforeNewBuild) */
+    /** The warning before Play without mods (issue #514): what can happen to the save, and the backup the start makes first (dev.peanuts.app.SaveStore.beforeNewBuild) */
     public static String withoutModsWarning(String name) {
         return name + " starts without its code mods. The game may change or replace the save you made with the mods, even before its first picture shows, and that "
                 + "cannot be undone in the game. The app backs up the save first when it changed since the last backup, and Restore saves on the game's Saves tab brings it back. If that backup fails, the game does not start.";
@@ -179,7 +179,7 @@ public final class ModdedBuild {
      * Removes the builds with mods of a game that no choice of its mods' switches gives any more (keep: dev.peanuts.mods.ModStore.reachableVariantIds, from the
      * mods installed now; null: unknown, nothing is removed): after a code mod is deleted its builds stayed, a pack of modules and a copy of the shader library
      * each, with nothing in the app to remove them, and a mod installed again under the same name got the old mod's build as "Ready". A variant
-     * {@code <TITLE ID>-mod-<hash>} has its pack in the app's storage (appPacks/&lt;variant id&gt;, dev.nxnative.android.AppStorage.pack) or in the build folder
+     * {@code <TITLE ID>-mod-<hash>} has its pack in the app's storage (appPacks/&lt;variant id&gt;, dev.peanuts.app.AppStorage.pack) or in the build folder
      * (buildGame/mod-&lt;hash&gt;/pack, dev.peanuts.PeanutsPrefs.buildPackDir), and its work folder in the game's home ({@link #workDir}); any of the three folders
      * may be null or missing. Only names of exactly that shape are touched. Returns how many variants went. Deletes: off the main thread.
      */

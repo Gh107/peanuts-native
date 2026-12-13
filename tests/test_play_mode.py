@@ -20,8 +20,8 @@ PLAY = APP / 'main/java/dev/peanuts/play/PlayMode.java'
 RUN = APP / 'main/java/dev/peanuts/play/OnlineRun.java'
 STATUS = APP / 'main/java/dev/peanuts/online/OnlineStatus.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/play/OnlineRunJvmTest.java'
-GAME = APP / 'main/java/dev/nxnative/android/GameActivity.java'
-MAIN = APP / 'main/java/dev/nxnative/android/MainActivity.java'
+GAME = APP / 'main/java/dev/peanuts/app/GameActivity.java'
+MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'
 
 
 def src(p):

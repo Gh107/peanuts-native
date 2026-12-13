@@ -16,10 +16,10 @@ sys.path.insert(0, str(REPO / 'scripts'))
 import pack_android  # noqa: E402
 
 APP = REPO / 'android/app/src'
-SRC = APP / 'main/java/dev/nxnative/android'
-STUB = ('package dev.nxnative.android;\npublic final class BuildConfig {\n    public static final String NX_PROFILES = "";\n'
+SRC = APP / 'main/java/dev/peanuts/app'
+STUB = ('package dev.peanuts.app;\npublic final class BuildConfig {\n    public static final String NX_PROFILES = "";\n'
         '    public static final String NX_DMSH_VK_CHAIN = "c0ffee000001", NX_DMSH_VK_ABI = "abc123abc123", NX_DMSH_VK_ABI_COMPAT = "";\n}\n')
-TEST = APP / 'jvmtest/java/dev/nxnative/android/PackContractJvmTest.java'
+TEST = APP / 'jvmtest/java/dev/peanuts/app/PackContractJvmTest.java'
 OLD = ('format\t1\ntitle_id\t0100000000010000\nname\tTest\nversion\t0\ntarget\tandroid\nmodules\tmain sdk\nbuild\tmain=aa\nbuild\tsdk=bb\nromfs\tbase/romfs\n'
        'shaders\tshaders/v-0123456789abcdef\npacker\t0123456789ab\n')   # a pack made before the contract rows
 KEY = '9f' * 32 + ' target=android'
@@ -32,7 +32,7 @@ class Rows(unittest.TestCase):
 
     def test_format_stays_1(self):
         self.assertEqual(pack_android.FORMAT, 1)
-        self.assertIn('static final int FORMAT = 1;', (APP / 'main/java/dev/nxnative/android/Pack.java').read_text(encoding='utf-8'))
+        self.assertIn('static final int FORMAT = 1;', (APP / 'main/java/dev/peanuts/app/Pack.java').read_text(encoding='utf-8'))
 
     def test_contract_rows(self):
         rows = pack_android.contract_rows(self.out, ['main', 'sdk', 'subsdk0'], None)   # subsdk0: no key file, no row
@@ -64,7 +64,7 @@ class Launcher(unittest.TestCase):
         d = self.tmp / 'pack'; d.mkdir(exist_ok=True)
         for m in ('main', 'sdk'): (d / f'{m}.patched.bin').write_bytes(b'code')
         (d / 'pack.tsv').write_text(text, encoding='utf-8')
-        r = subprocess.run(['java', '-cp', str(self.tmp / 'classes'), 'dev.nxnative.android.PackContractJvmTest', str(d)], capture_output=True, text=True)
+        r = subprocess.run(['java', '-cp', str(self.tmp / 'classes'), 'dev.peanuts.app.PackContractJvmTest', str(d)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         out = r.stdout.splitlines()
         if out and out[0].startswith('refused '): return out

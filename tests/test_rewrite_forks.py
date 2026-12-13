@@ -257,7 +257,7 @@ class Wiring(unittest.TestCase):
         pack = (REPO / 'scripts/pack_android.py').read_text(encoding='utf-8')
         self.assertIn("rc = pn_rewrite_worker(REPO / 'dm/tools/patch_nso.py'", pack)
         self.assertIn("start_new_session=True", pack)
-        svc = (REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java').read_text(encoding='utf-8')
+        svc = (REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
         self.assertIn('PackEngine.setenv("PN_REWRITE_J"', svc)
 
 

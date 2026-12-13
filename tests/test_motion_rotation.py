@@ -13,7 +13,7 @@ DISPLAY = ROOT / 'android/app/src/main/java/dev/peanuts/display'
 SRC = DISPLAY / 'MotionRotation.java'
 WATCH = DISPLAY / 'RotationWatch.java'
 TEST = ROOT / 'android/app/src/jvmtest/java/dev/peanuts/display/MotionRotationJvmTest.java'
-ACTIVITY = ROOT / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java'
+ACTIVITY = ROOT / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 def method(t, head):

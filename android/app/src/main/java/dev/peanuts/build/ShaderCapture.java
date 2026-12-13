@@ -22,7 +22,7 @@ public final class ShaderCapture {
     private ShaderCapture() {}
 
     static Intent intent(android.content.Context c, String title, File game, File pack, File dir, File save, String keys) {
-        return new Intent().setClassName(c.getPackageName(), "dev.nxnative.android.GameActivity")
+        return new Intent().setClassName(c.getPackageName(), "dev.peanuts.app.GameActivity")
                 .putExtra("title_id", title).putExtra("name", game.getName()).putExtra("game", game.getPath())
                 .putExtra("pack", pack.getPath()).putExtra(DIR, dir.getPath()).putExtra(SAVE, save.getPath()).putExtra(KEYS, keys == null ? "" : keys)
                 .putExtra("no_pause", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);

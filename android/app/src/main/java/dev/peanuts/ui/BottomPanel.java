@@ -35,9 +35,9 @@ import android.widget.TextView;
 import java.util.Calendar;
 import java.util.Locale;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.BuildConfig;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.BuildConfig;
+import dev.peanuts.app.R;
 
 /**
  * The bottom screen's window: logo, game card, build and start pages, built once and updated in place.

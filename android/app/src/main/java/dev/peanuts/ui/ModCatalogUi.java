@@ -15,7 +15,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.function.Consumer;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.build.ModKits;
 import dev.peanuts.mods.ModCatalog;
 import dev.peanuts.mods.ModSource;

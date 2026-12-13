@@ -66,6 +66,6 @@ says the same.
 A test build reads `update.txt` in its files folder (`Android/data/<app>/files`); the release never does. `dir=<folder>` takes a release from a folder: `releases.json`
 as GitHub's API gives it (a tag, `assets[]` with `name`, `size`, `digest`, `browser_download_url` on github.com) and the APK under the link's last part.
 `version=0.1.9` is the version the app takes as its own, `kbs=400` the speed, `cut=3000000` breaks each answer there, `offline=1` and `metered=1` are the network.
-`adb shell am start -n <app>/dev.nxnative.android.MainActivity --ez release_page_sample true` opens the page with a sample.
+`adb shell am start -n <app>/dev.peanuts.app.MainActivity --ez release_page_sample true` opens the page with a sample.
 
 Tests: `tests/test_app_update.py`, `test_github_text.py`, `dm/tools/tests/test_android_update.py`.

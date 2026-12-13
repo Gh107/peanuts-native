@@ -141,10 +141,10 @@ class ModRuntimeHomeJvmTest(unittest.TestCase):
 
 class ModRuntimeHomeWiringTest(unittest.TestCase):
     def test_picked_nup_reflection_matches_picked_nup_signature(self):
-        picked = (REPO / 'android/app/src/main/java/dev/nxnative/android/PickedNup.java').read_text(encoding='utf-8')
+        picked = (REPO / 'android/app/src/main/java/dev/peanuts/app/PickedNup.java').read_text(encoding='utf-8')
         runtime = (JAVA / 'mods/ModRuntime.java').read_text(encoding='utf-8')
         self.assertIn('static boolean is(Context c, File f)', picked)
-        self.assertIn('dev.nxnative.android.PickedNup', runtime)
+        self.assertIn('dev.peanuts.app.PickedNup', runtime)
         self.assertIn('getDeclaredMethod("is", Context.class, File.class)', runtime)
 
 

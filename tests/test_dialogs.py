@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / 'android/app/src'
 JAVA = SRC / 'main/java'
 UI = JAVA / 'dev/peanuts/ui'
-NX = JAVA / 'dev/nxnative/android'
+NX = JAVA / 'dev/peanuts/app'
 
 
 def read(p):
@@ -43,8 +43,8 @@ class OneComponent(unittest.TestCase):
         self.assertIn('public class Sheet extends AlertDialog.Builder', s)
         self.assertIn('k != KeyEvent.KEYCODE_BUTTON_B', s, 'B is Back')
         self.assertIn('d.onBackPressed();   // as Back: a dialog that is not cancelable stays', s)
-        self.assertIn('dev.nxnative.android.PadFocus.watch(w)', s, 'the focus frame shows')
-        self.assertIn('l.setSelector(dev.nxnative.android.PadFocus.frame(d.getContext()))', s, 'a choice list shows its selection')
+        self.assertIn('dev.peanuts.app.PadFocus.watch(w)', s, 'the focus frame shows')
+        self.assertIn('l.setSelector(dev.peanuts.app.PadFocus.frame(d.getContext()))', s, 'a choice list shows its selection')
         self.assertIn('Feel.dialog(d);', s, 'a choice picked in the list clicks')
         self.assertIn('super.setPositiveButton(s, Feel.confirm(l))', s, 'a confirm button clicks')
         self.assertIn('own != null && own.onKey(di, k, e)', s, "a key listener set on the builder still runs first")

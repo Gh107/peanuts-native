@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-ACT = REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java'
+ACT = REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
 LINE = 'if (env.contains("DM_VK_BAR_SPLIT=1")) env.add("DM_VK_BAR_KEEP=0");'
 
 

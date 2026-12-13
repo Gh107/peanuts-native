@@ -27,7 +27,7 @@ class Tables(unittest.TestCase):
         gradle = (REPO / 'android/app/build.gradle').read_text(encoding='utf-8')
         self.assertIn("def localPlayOf = { String game -> tsvRows(game, 'local_play')", gradle)
         self.assertIn("optionGroupsOf(g), localPlayOf(g), androidThreadTuningOf(g), opModeOf(g), codeOf(g), ueMallocOf(g), ", gradle)   # PEANUTS: #969 appends android_thread_tuning (column 46); C4 op_mode and code (47, 48); ue_malloc (49); columns 50-53 follow, then fps_lock (54) and drs_floor (55)
-        profile = (APP / 'main/java/dev/nxnative/android/Profile.java').read_text(encoding='utf-8')
+        profile = (APP / 'main/java/dev/peanuts/app/Profile.java').read_text(encoding='utf-8')
         self.assertIn('p.optionGroups = parseOptionGroups(c.length > 44 ? c[44] : "");', profile)
         self.assertIn('p.localPlay = c.length > 45 ? c[45] : "";', profile)
         self.assertIn('getDeclaredField("localPlay")', CODE.read_text(encoding='utf-8'))

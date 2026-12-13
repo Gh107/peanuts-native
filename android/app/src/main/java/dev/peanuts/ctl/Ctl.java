@@ -528,7 +528,7 @@ public final class Ctl {
             String id = r.titleId(true), tab = r.word("tab", Request.TABS);
             Up.Game g = Up.game(a, id);
             if (g == null && dev.peanuts.ui.Library.scannedGame(id) != null) {   // a game without a build: its page at the Build area
-                dev.nxnative.android.GamePagePort.openBuild(a, id);
+                dev.peanuts.app.GamePagePort.openBuild(a, id);
                 res.ok(null).put("page", "game").put("title_id", id).put("area", "build");
                 return;
             }

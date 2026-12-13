@@ -13,7 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.build.KitNotes;
 import dev.peanuts.build.ModKits;
 import dev.peanuts.mods.ModStore;

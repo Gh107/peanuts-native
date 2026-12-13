@@ -14,8 +14,8 @@ import android.widget.FrameLayout;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.BackgroundFlow;
 import dev.peanuts.ui.PUi;
 

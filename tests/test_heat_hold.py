@@ -130,7 +130,7 @@ class Hold(unittest.TestCase):
 class Wiring(unittest.TestCase):
     """The app's side, read from the sources: the hold file is the tool's (PN_HOLD_FILE), the card offers Go on anyway, and the watchdog takes a hold for a pause"""
     def test_service_and_card(self):
-        svc = (REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java').read_text(encoding='utf-8')
+        svc = (REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
         hold = svc[svc.index('private void hold(Job j)'):]
         hold = hold[:hold.index('\n    }\n')]
         self.assertNotIn('engine.interrupt()', hold)

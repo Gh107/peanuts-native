@@ -15,8 +15,8 @@ class Wiring(unittest.TestCase):
     def test_status_is_wired(self):
         self.assertIn('nxhost_warm_status', (REPO / 'dm/gfx/vk_android/vka_exec.c').read_text(encoding='utf-8'))
         self.assertIn('Native_warmStatus', (REPO / 'android/app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8'))
-        self.assertIn('native int warmStatus', (REPO / 'android/app/src/main/java/dev/nxnative/android/Native.java').read_text(encoding='utf-8'))
-        self.assertIn('WarmNotice.text', (REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text(encoding='utf-8'))
+        self.assertIn('native int warmStatus', (REPO / 'android/app/src/main/java/dev/peanuts/app/Native.java').read_text(encoding='utf-8'))
+        self.assertIn('WarmNotice.text', (REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8'))
 
     def test_background_builds_are_not_a_driver_cause(self):
         d = (REPO / 'dm/gfx/vk_android/vka_draw.c').read_text(encoding='utf-8')

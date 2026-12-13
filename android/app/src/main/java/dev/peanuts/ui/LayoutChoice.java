@@ -10,14 +10,14 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 
 /**
  * How the in-game menus look, picked once by the player: at the first start after the update, and for a new player at the start after the one that ran the
  * first start's setup (one question a start), Home's list shows the layouts as pictures (drawable/pil_layout_*.xml). Two menus (the game menu at the left, the quick menu at the right), One menu at the right, and on a device with
  * a second screen Bottom screen (one menu there), which the focus starts on there. Later (or closing it) keeps the two menus and asks once more at the next
- * start, then no more. The menu's own settings change it later (Layout, dev.nxnative.android.InGamePanel).
+ * start, then no more. The menu's own settings change it later (Layout, dev.peanuts.app.InGamePanel).
  */
 public final class LayoutChoice {
     private LayoutChoice() {}

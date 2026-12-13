@@ -42,16 +42,16 @@ class Wiring(unittest.TestCase):
         self.assertIn('NONE = "none"', java); self.assertIn('LIB = "dmsh_vk.lib"', java)
 
     def test_message_numbers(self):   # the client sends and reads the packer's numbers by value (it is in another source set)
-        svc = read(APP / 'ondevice/java/dev/nxnative/android/PackService.java')
+        svc = read(APP / 'ondevice/java/dev/peanuts/app/PackService.java')
         self.assertIn('MSG_MOD_SHADERS = 6, MSG_MOD_SHADERS_DONE = 7, MSG_MOD_SHADERS_STOP = 8', svc)
         ui = read(APP / 'main/java/dev/peanuts/build/ModShadersUi.java')
         self.assertIn('Message.obtain(null, 6)', ui); self.assertIn('m.what != 7', ui); self.assertEqual(ui.count('Message.obtain(null, 8)'), 2)
 
     def test_hooks(self):
-        self.assertIn('ModShadersUi.before(this, g.titleId', read(APP / 'main/java/dev/nxnative/android/MainActivity.java'))
-        self.assertIn('ModRuntime.shadersEnv(', read(APP / 'main/java/dev/nxnative/android/GameActivity.java'))
+        self.assertIn('ModShadersUi.before(this, g.titleId', read(APP / 'main/java/dev/peanuts/app/MainActivity.java'))
+        self.assertIn('ModRuntime.shadersEnv(', read(APP / 'main/java/dev/peanuts/app/GameActivity.java'))
         self.assertIn('ModShadersUi.before(a, s.titleId, s.pack, s.home, false', read(APP / 'main/java/dev/peanuts/settings/ModsSection.java'))
-        svc = read(APP / 'ondevice/java/dev/nxnative/android/PackService.java')
+        svc = read(APP / 'ondevice/java/dev/peanuts/app/PackService.java')
         self.assertRegex(svc, r'case MSG_MOD_SHADERS:\s+// PEANUTS[^\n]*\n\s+modShaders\(m\);')
         self.assertTrue(re.search(r'\{"DM_NUP_FD", ""\}', svc), 'a job\'s .nup descriptor is not passed to the tool\'s workers')
 

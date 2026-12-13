@@ -425,7 +425,7 @@ def aspectTested = new File(repo, 'release/aspect-tested.tsv').readLines().findA
 def aspectUntestedOf = { String game -> !tsvRows(game, 'aspect_plan').isEmpty() && !aspectTested.contains(game) ? '1' : '' }
 def aspectsOf = { String game -> tsvRows(game, 'aspect').findAll { it.size() > 1 && it[1].trim() }.collect { it[1].trim() }.join(',') }   // game.tsv aspect rows: the picture shapes whose 3D cameras the host follows, no module variant ("21:9,4:3"); Game settings > Aspect ratio
 // PEANUTS: the Console mode row and the firmware-font check as profile facts (dm/games/README.md screen_mode_free, screen_mode_handheld, screen_mode_note,
-// needs_firmware_fonts; dev.nxnative.android.ScreenMode, dev.peanuts.ui.FontGate) instead of title IDs in the app: Profile columns 50-53, after ue_malloc
+// needs_firmware_fonts; dev.peanuts.app.ScreenMode, dev.peanuts.ui.FontGate) instead of title IDs in the app: Profile columns 50-53, after ue_malloc
 // screen_mode <free|always|low_ram|default> [note] is the one row; the older keys screen_mode_free 1, screen_mode_handheld <always|low_ram> and screen_mode_note <text> still read the same
 def screenModeRowOf = { String game ->
     def rs = tsvRows(game, 'screen_mode')
@@ -460,7 +460,7 @@ def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' 
 def lockOf = { String key -> def f = new File(repo, 'dm/gfx/tools/dmsh_chain.lock'); f.isFile() ? (f.readLines().find { it.startsWith(key + '\t') }?.split('\t')?.getAt(1) ?: 'unknown') : 'unknown' }
 
 android {
-    namespace 'dev.nxnative.android'
+    namespace 'dev.peanuts.app'
     compileSdk 36
     ndkVersion '28.2.13676358'
 

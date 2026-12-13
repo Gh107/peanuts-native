@@ -18,12 +18,12 @@ sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/ga
 import game   # noqa: E402
 import recommend   # noqa: E402
 
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
 PRESENT = REPO / 'dm/gfx/vk_android/vka_present.c'
 TRAILS = '01007A2027548000'
 OPTION = 'DM_VK_PRESENT_TL_NO_PREWAIT'
-STUB = 'package dev.nxnative.android;\npublic final class BuildConfig {\n    public static final String NX_PROFILES = "";\n}\n'
-MAIN = '''package dev.nxnative.android;
+STUB = 'package dev.peanuts.app;\npublic final class BuildConfig {\n    public static final String NX_PROFILES = "";\n}\n'
+MAIN = '''package dev.peanuts.app;
 import java.util.*;
 public final class PrewaitProbe {
     public static void main(String[] a) {
@@ -89,7 +89,7 @@ class Equivalence(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             args = [';'.join(f'{k}={v}' for k, v in f.items()) for _, f in DRIVERS]
-            r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.nxnative.android.PrewaitProbe', column, *args], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.peanuts.app.PrewaitProbe', column, *args], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return [v == 'on' for v in r.stdout.split()]
 

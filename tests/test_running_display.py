@@ -12,7 +12,7 @@ class RunningDisplay(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
     def test_running_policy_window_changes_and_ui_fg_release(self):
         java = ROOT / 'android/app/src/main/java'
-        lsfg = (java / 'dev/nxnative/android/Lsfg.java').read_text()
+        lsfg = (java / 'dev/peanuts/app/Lsfg.java').read_text()
         push = lsfg[lsfg.index('    static void push(Context c, String titleId) {'):lsfg.rfind('\n}')]
         sources = {
             'android/content/Context.java': 'package android.content; public class Context {public boolean enabled;}',
@@ -47,7 +47,7 @@ public class Display {
         public int getPhysicalHeight(){return height;} public float getRefreshRate(){return hz;}
     }
 }''',
-            'dev/nxnative/android/DisplayTest.java': '''package dev.nxnative.android;
+            'dev/peanuts/app/DisplayTest.java': '''package dev.peanuts.app;
 import android.content.Context;
 import android.app.Activity;
 import dev.peanuts.display.RunningDisplayMode;
@@ -225,7 +225,7 @@ public class DisplayTest {
                 paths.append(str(path))
             paths += [str(java / 'dev/peanuts/display' / name) for name in ('RunningDisplayMode.java', 'RunningDisplayPolicy.java')]
             subprocess.run(['javac', '-d', td, *paths], check=True)
-            subprocess.run(['java', '-cp', td, 'dev.nxnative.android.DisplayTest'], check=True)
+            subprocess.run(['java', '-cp', td, 'dev.peanuts.app.DisplayTest'], check=True)
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_requested_frame_generation_state_precedes_rendering(self):

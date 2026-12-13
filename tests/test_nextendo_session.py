@@ -25,14 +25,14 @@ def src(p):
 
 class Sources(unittest.TestCase):
     def test_the_game_drives_it(self):
-        g = src(APP / 'main/java/dev/nxnative/android/GameActivity.java')
+        g = src(APP / 'main/java/dev/peanuts/app/GameActivity.java')
         running = 'started && resumedNow && !stopped && !paused && prewarmCover == null'
         self.assertIn('dev.peanuts.launch.PlayTime.tick(this, titleId(), ' + running + ');', g)
         self.assertIn('dev.peanuts.online.OnlineBeat.tick(this, titleId(), ' + running + ');', g, 'beats only while the game runs in front: paused or stopped, none')
         self.assertIn('if (isFinishing()) dev.peanuts.online.OnlineBeat.end(this);', g)
         # Stop's kill skips onDestroy: the end goes right before it, beside the play time (test_play_time)
         for name, act in (('InGamePanel.java', 'a'), ('SidePanel.java', 'act'), ('ModsPanel.java', 'a')):
-            s = src(APP / 'main/java/dev/nxnative/android' / name)
+            s = src(APP / 'main/java/dev/peanuts/app' / name)
             at = s.index(f'dev.peanuts.online.OnlineBeat.end({act});')
             self.assertNotIn('killProcess', s[at - 300:at], name + ': not after the kill')
             self.assertIn('killProcess(android.os.Process.myPid())', s[at:at + 700], name + ': but right before it')
@@ -77,14 +77,14 @@ class Sources(unittest.TestCase):
 
     def test_a_renewed_token_reaches_the_host(self):
         b = src(ONLINE / 'OnlineBeat.java')
-        self.assertIn('if (renewed != null) { dev.nxnative.android.OnlineBridge.nextendoToken(renewed); given = renewed; }', b)
+        self.assertIn('if (renewed != null) { dev.peanuts.app.OnlineBridge.nextendoToken(renewed); given = renewed; }', b)
         self.assertIn('if (NextendoProvider.BEAT.equals(method)) extras.putString(NextendoProvider.GIVEN, given);', b, 'each beat says which token the host has')
         self.assertIn('OnlineBeat.given = nx2;', src(ONLINE / 'Nextendo.java'), "the start's token is the first one the host has")
         p = src(ONLINE / 'NextendoProvider.java')
         self.assertIn('catch (RuntimeException e) {', p[p.index('public Bundle call('):], 'an exception never leaves the provider: Android would log its message')
-        bridge = src(APP / 'main/java/dev/nxnative/android/OnlineBridge.java')
+        bridge = src(APP / 'main/java/dev/peanuts/app/OnlineBridge.java')
         self.assertIn('try { Native.nextendoToken(token); } catch (UnsatisfiedLinkError e)', bridge)
-        self.assertIn('static native void nextendoToken(String token);', src(APP / 'main/java/dev/nxnative/android/Native.java'))
+        self.assertIn('static native void nextendoToken(String token);', src(APP / 'main/java/dev/peanuts/app/Native.java'))
         s = src(ONLINE / 'NextendoSession.java')
         self.assertIn('static final long RENEW_IN_RUN_MS = 3 * 3600_000L, RETRY_MS = 10 * 60_000L;', s)
         for f in (b, bridge, s, src(ONLINE / 'NextendoProvider.java')):

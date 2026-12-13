@@ -1,6 +1,6 @@
 package dev.peanuts.ui;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 import android.content.Context;
 import android.animation.ValueAnimator;

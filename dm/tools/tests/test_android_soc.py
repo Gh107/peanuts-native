@@ -9,7 +9,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / 'android/app/src/main/java/dev/peanuts/overlay/SocZones.java'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/overlay/SocZonesJvmTest.java'
-OVERLAY = REPO / 'android/app/src/main/java/dev/nxnative/android/Overlay.java'
+OVERLAY = REPO / 'android/app/src/main/java/dev/peanuts/app/Overlay.java'
 
 
 class Wiring(unittest.TestCase):

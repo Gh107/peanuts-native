@@ -1,5 +1,5 @@
 """Saves for each user (issue #422): each user has a save of their own (Users.saveDir), and the game page's Saves tab backs up, restores, imports, copies and
-deletes the save of the user picked on it (dev.nxnative.android.UserSaves), not only the first user's. On the JVM (UserSavesJvmTest with SaveStore and
+deletes the save of the user picked on it (dev.peanuts.app.UserSaves), not only the first user's. On the JVM (UserSavesJvmTest with SaveStore and
 UserSaveDirs): whose a folder and a backup are, the manifest's user line, another user's save as their account save alone (the device save stays the game's),
 a restore into another user's save stopped part way and finished at a game's start, the game's lock. From the sources: every place in SaveUi that works on a
 save takes the picked user's, under the game's lock for another user's; the hooks in MainActivity and GameActivity; SaveStore still needs no other file.
@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/UserSavesJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/UserSavesJvmTest.java'
 
 
 def read(name):
@@ -30,7 +30,7 @@ class UserSavesJvm(unittest.TestCase):
             srcs = [SRC / 'SaveStore.java', SRC / 'UserSaveDirs.java', TEST]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', d, *map(str, srcs)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.UserSavesJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.UserSavesJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
             self.assertIn('PASS', r.stdout)
 
@@ -112,10 +112,10 @@ class SettingsUsers(unittest.TestCase):
 
     def test_counts_come_from_the_games_save_folders(self):
         page = (self.USERS / 'UsersPage.java').read_text(encoding='utf-8')
-        self.assertIn('static int saves(Context c, String uid) { return dev.nxnative.android.UserSaves.of(c, uid).size(); }', page)
+        self.assertIn('static int saves(Context c, String uid) { return dev.peanuts.app.UserSaves.of(c, uid).size(); }', page)
         self.assertNotIn('getExternalFilesDir', page)
         who = (self.USERS / 'WhoPlaysActivity.java').read_text(encoding='utf-8')
-        self.assertIn('return tid != null && dev.nxnative.android.UserSaves.has(this, tid, uid);', who)
+        self.assertIn('return tid != null && dev.peanuts.app.UserSaves.has(this, tid, uid);', who)
         self.assertNotIn('new File(new File(getExternalFilesDir(null), "saves"), tid)', who)
         us = read('UserSaves.java')
         of = us[us.index('public static List<Saved> of(Context c, String uid)'):]

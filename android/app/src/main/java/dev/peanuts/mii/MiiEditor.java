@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.UiPort;
@@ -149,7 +149,7 @@ public final class MiiEditor extends Activity {
         if (index >= 0) keepId(m, all.get(index));
         original = MiiStore.charInfo(m);
         restore(saved);
-        dev.nxnative.android.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
+        dev.peanuts.app.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
@@ -654,7 +654,7 @@ public final class MiiEditor extends Activity {
                 .setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
         d.show();
-        if (d.getWindow() != null) dev.nxnative.android.PadFocus.watch(d.getWindow());
+        if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
     }
 
     private void saveCopy() {
@@ -685,7 +685,7 @@ public final class MiiEditor extends Activity {
                 .setPositiveButton("Leave", (x, w) -> { setResult(RESULT_CANCELED); finish(); }).setNegativeButton("Keep editing", null).create();
         Feel.dialog(d);
         d.show();
-        if (d.getWindow() != null) dev.nxnative.android.PadFocus.watch(d.getWindow());   // its buttons show the controller's frame too
+        if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());   // its buttons show the controller's frame too
     }
 
     @SuppressWarnings("deprecation")   // onBackPressed: the editor asks before its changes go
@@ -920,6 +920,6 @@ public final class MiiEditor extends Activity {
                 .setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
         d.show();
-        if (d.getWindow() != null) dev.nxnative.android.PadFocus.watch(d.getWindow());
+        if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
     }
 }

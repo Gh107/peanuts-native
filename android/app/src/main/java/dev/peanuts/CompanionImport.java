@@ -17,7 +17,7 @@ import dev.peanuts.ui.CtlPort;
  * A companion from a file: where it goes for its game and what to tell the player. The checks and the install are the catalog install's
  * (Installer.installFile: the same lock, extraction, title and runtime checks and swap), after CompanionFile.read checked the whole file. A game the
  * library has goes beside its pack, as the catalog's install does; a game that is not in the library yet goes where its build will look, the app's
- * packs/peanuts (dev.nxnative.android.AppStorage.pack's folder, BuildService.companionRoot). Off the main thread, all of it.
+ * packs/peanuts (dev.peanuts.app.AppStorage.pack's folder, BuildService.companionRoot). Off the main thread, all of it.
  */
 public final class CompanionImport {
     /** Larger than any companion today (the biggest is a few MB) by far */
@@ -86,7 +86,7 @@ public final class CompanionImport {
         CtlPort.Row row = row(CtlPort.rows(c), titleId);
         File root = row == null ? null : row.companionRoot;
         if (root == null) {
-            File pack = dev.nxnative.android.AppStorage.pack(c, titleId);   // where the game's build puts its pack, and its companions beside it
+            File pack = dev.peanuts.app.AppStorage.pack(c, titleId);   // where the game's build puts its pack, and its companions beside it
             root = new File(pack.getAbsoluteFile().getParentFile(), "peanuts");
         }
         return new Target(root, row == null || row.name == null || row.name.isEmpty() ? titleId : row.name, row != null, row != null && row.pack != null);

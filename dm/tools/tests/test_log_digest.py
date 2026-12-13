@@ -221,7 +221,7 @@ class Verdicts(Base):
 
     def test_java_crash_and_tombstone(self):
         d = self.digest(start() + ['[RED] crash: uncaught exception on thread main, the game process ends',
-                                   '[RED] crash: java.lang.IllegalStateException: DM_TEST_CRASH=java: a test crash on purpose', '[RED] crash: \tat dev.nxnative.android.X.run(X.java:1)'])
+                                   '[RED] crash: java.lang.IllegalStateException: DM_TEST_CRASH=java: a test crash on purpose', '[RED] crash: \tat dev.peanuts.app.X.run(X.java:1)'])
         self.assertEqual(d['verdict']['kind'], 'java_crash')
         self.assertEqual(d['crash']['java']['thread'], 'main')
         lc = self.root / 'lc.txt'
@@ -402,7 +402,7 @@ class Tables(unittest.TestCase):
                 self.assertEqual(m.search(line), want, line)
 
     def test_notice_sentences_are_the_launchers(self):
-        java = (REPO / 'android/app/src/main/java/dev/nxnative/android/ExitNotice.java').read_text()
+        java = (REPO / 'android/app/src/main/java/dev/peanuts/app/ExitNotice.java').read_text()
         for k, v in L.NOTICE.items():
             m = re.search(rf'\b{k} = "([^"]*)"', java)
             assert m, k

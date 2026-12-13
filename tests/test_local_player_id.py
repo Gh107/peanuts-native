@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 CODE = APP / 'main/java/dev/peanuts/local/PlayerId.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/local/PlayerIdJvmTest.java'
-USERS = APP / 'main/java/dev/nxnative/android/Users.java'
+USERS = APP / 'main/java/dev/peanuts/app/Users.java'
 
 
 class Wiring(unittest.TestCase):

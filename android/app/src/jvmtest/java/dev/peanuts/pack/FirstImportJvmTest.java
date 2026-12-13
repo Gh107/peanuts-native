@@ -94,7 +94,7 @@ public final class FirstImportJvmTest {
 
     // ---- the stand-ins' state (their fields are public: they are this test's) ----
 
-    static Class<?> k(String n) throws ClassNotFoundException { return Class.forName("dev.nxnative.android." + n); }
+    static Class<?> k(String n) throws ClassNotFoundException { return Class.forName("dev.peanuts.app." + n); }
 
     static void set(String cls, String field, Object v) throws ReflectiveOperationException {
         Field f = k(cls).getField(field);

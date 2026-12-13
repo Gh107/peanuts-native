@@ -91,7 +91,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('android.os.Process.killProcess(android.os.Process.myPid());', s)
         self.assertIn('BuildWatch.full(why)', s)
         # the test time is read only by a build with the fake engine
-        self.assertIn('boolean fake = "fake".equals(dev.nxnative.android.BuildConfig.NX_PACK_ENGINE);', s)
+        self.assertIn('boolean fake = "fake".equals(dev.peanuts.app.BuildConfig.NX_PACK_ENGINE);', s)
         p = read(BUILD / 'Prepare.java')
         # one watchdog for a build and a build with mods (a build with mods holds the queue while it runs), and a full disk in both
         self.assertIn('watch(w, file, step, stage, startedAt, false);', p)
@@ -118,7 +118,7 @@ class Wiring(unittest.TestCase):
         # another game's job that hangs does not hold this build either, and its heat pause is no hang
         self.assertIn('if (!"running".equals(otherState)) ow.changed(now);', p)
         # the packer's panel and notification have the watchdog's reasons in words (a marked hook)
-        j = read(APP / 'ondevice/java/dev/nxnative/android/Job.java')
+        j = read(APP / 'ondevice/java/dev/peanuts/app/Job.java')
         self.assertRegex(j, r'case "hung": return "[^"]+";\s+// PEANUTS:')
         self.assertRegex(j, r'case "ended": return "[^"]+";\s+// PEANUTS:')
         # the packer's own sentence for a full disk is not said twice on the card
@@ -233,7 +233,7 @@ class Wiring(unittest.TestCase):
                     self.assertNotRegex(lit, '[·•–—]', f.name + ': ' + lit)
 
     def test_upstream_hook(self):
-        ond = read(APP / 'ondevice/java/dev/nxnative/android/Ondevice.java')
+        ond = read(APP / 'ondevice/java/dev/peanuts/app/Ondevice.java')
         hook = [l for l in ond.splitlines() if 'Library.queuePrepare' in l]
         self.assertEqual(len(hook), 1)
         self.assertIn('PEANUTS', hook[0])

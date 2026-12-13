@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ACCOUNT = ROOT / 'dm/peanuts/net/pn_account.c'
 NXLAUNCH = ROOT / 'android/app/src/main/cpp/nxlaunch.c'
-NATIVE = ROOT / 'android/app/src/main/java/dev/nxnative/android/Native.java'
+NATIVE = ROOT / 'android/app/src/main/java/dev/peanuts/app/Native.java'
 
 
 def function(text, head):
@@ -22,7 +22,7 @@ class Wiring(unittest.TestCase):
     def test_renewal_reaches_the_host(self):
         self.assertIn('static native void nextendoToken(String token);', NATIVE.read_text(encoding='utf-8'))
         launch = NXLAUNCH.read_text(encoding='utf-8')
-        jni = function(launch, 'JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_nextendoToken(')
+        jni = function(launch, 'JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_nextendoToken(')
         self.assertIn('#pragma weak nxhost_nextendo_token', launch)
         self.assertIn('if (!token || !nxhost_nextendo_token) return;', jni)
         self.assertNotIn('fprintf', jni)   # never logged on the way

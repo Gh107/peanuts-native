@@ -28,7 +28,7 @@ def read(p): return p.read_text(encoding='utf-8')
 
 
 class Wiring(unittest.TestCase):
-    UPDATER = APP / 'main/java/dev/nxnative/android/Updater.java'
+    UPDATER = APP / 'main/java/dev/peanuts/app/Updater.java'
     UI = APP / 'main/java/dev/peanuts/ui'
 
     def test_the_release_takes_no_test_source(self):
@@ -36,12 +36,12 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (BuildConfig.NX_RELEASE) return m;', read(self.UPDATER))
         self.assertIn('on = BuildConfig.NX_RELEASE || !o.containsKey("dir") ? null', read(UPDATE / 'TestRelease.java'))
         self.assertIn('if (BuildConfig.NX_RELEASE) return true;', read(self.UI / 'UpdatePage.java'))
-        self.assertIn('!BuildConfig.NX_RELEASE', [l for l in read(APP / 'main/java/dev/nxnative/android/MainActivity.java').splitlines() if 'release_page_sample' in l][0])
+        self.assertIn('!BuildConfig.NX_RELEASE', [l for l in read(APP / 'main/java/dev/peanuts/app/MainActivity.java').splitlines() if 'release_page_sample' in l][0])
         self.assertIn('HttpWeb() { this("https"); }', read(UPDATE / 'HttpWeb.java'))
         self.assertIn('new HttpWeb(),', read(UPDATE / 'Updates.java'), 'the app asks over https')
 
     def test_pictures_follow_github_only(self):
-        self.assertIn('allowedImageRedirect(hop == 0 ? null : url, cur, source)', read(APP / 'main/java/dev/nxnative/android/ReleaseImages.java'))
+        self.assertIn('allowedImageRedirect(hop == 0 ? null : url, cur, source)', read(APP / 'main/java/dev/peanuts/app/ReleaseImages.java'))
 
     def test_hooks(self):
         u = read(self.UPDATER)

@@ -22,7 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.local.LocalPage;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;

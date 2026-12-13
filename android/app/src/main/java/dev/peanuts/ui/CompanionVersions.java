@@ -124,12 +124,12 @@ public final class CompanionVersions {
         }, "peanuts-companion-versions").start();
     }
 
-    /** PN_BUILD_ID set for this title (dev.peanuts.build.GameEnv.ensureBuildId writes it into the game's env; dev.nxnative.android.Prefs.gameEnv holds the
+    /** PN_BUILD_ID set for this title (dev.peanuts.build.GameEnv.ensureBuildId writes it into the game's env; dev.peanuts.app.Prefs.gameEnv holds the
      * text), or null when none is set yet (the game has never been built, or the line was never written). Read the same way dev.peanuts.build.Upstream does,
      * by its own small reflective call - that bridge is package-private to dev.peanuts.build, not reachable from here. */
     private String runningBuildId(String titleId) {
         try {
-            Class<?> prefs = Class.forName("dev.nxnative.android.Prefs");
+            Class<?> prefs = Class.forName("dev.peanuts.app.Prefs");
             java.lang.reflect.Method m = prefs.getDeclaredMethod("gameEnv", android.content.Context.class, String.class);
             m.setAccessible(true);
             Object env = m.invoke(null, act, titleId);
@@ -245,7 +245,7 @@ public final class CompanionVersions {
         r.setGravity(android.view.Gravity.TOP);
         r.addView(PUi.small(act, name), new LinearLayout.LayoutParams(PUi.dp(act, 120), LinearLayout.LayoutParams.WRAP_CONTENT));
         android.widget.TextView v = PUi.small(act, value);
-        v.setTextColor(PUi.col(act, dev.nxnative.android.R.color.bn_text));
+        v.setTextColor(PUi.col(act, dev.peanuts.app.R.color.bn_text));
         r.addView(v, PUi.weight());
         PUi.add(box, r, box.getChildCount() == 0 ? 0 : 4);
     }

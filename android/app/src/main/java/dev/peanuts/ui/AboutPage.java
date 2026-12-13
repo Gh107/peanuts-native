@@ -23,7 +23,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * Settings › About: a Segmented at its top right, Overview, Games, Credits and Licenses.
@@ -97,7 +97,7 @@ final class AboutPage {
         names.setOrientation(LinearLayout.VERTICAL);
         names.setPadding(PUi.dp(a, 14), 0, 0, 0);
         names.addView(PUi.text(a, "Peanuts Native", 24, R.color.bn_text, 800));
-        String id = dev.nxnative.android.BuildConfig.NX_PEANUTS_ID;
+        String id = dev.peanuts.app.BuildConfig.NX_PEANUTS_ID;
         if (!id.isEmpty()) PUi.add(names, PUi.text(a, id, 15, R.color.bn_text_2, 600), 2);
         top.addView(names, PUi.weight());
         info.addView(top);

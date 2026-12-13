@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
 PEANUTS = REPO / 'android/app/src/main/java/dev/peanuts'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/SaveCompareJvmTest.java'
-RULES_TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/SavesFolderJvmTest.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/SaveCompareJvmTest.java'
+RULES_TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/SavesFolderJvmTest.java'
 
 
 def read(name):
@@ -35,7 +35,7 @@ class SaveCompareJvm(unittest.TestCase):
             srcs = [SRC / 'SaveStore.java', SRC / 'SaveCompare.java', TEST]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', d, *map(str, srcs)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.SaveCompareJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.SaveCompareJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
             self.assertIn('PASS', r.stdout)
 
@@ -50,7 +50,7 @@ class SavesFolderJvm(unittest.TestCase):
             srcs = [SRC / 'SaveStore.java', SRC / 'SaveMigrate.java', SRC / 'UserSaveDirs.java', SRC / 'SavesFolder.java', RULES_TEST]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', d, *map(str, srcs)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.SavesFolderJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.SavesFolderJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
             self.assertIn('PASS', r.stdout)
 
@@ -166,7 +166,7 @@ class ThirdReview(unittest.TestCase):
     def test_turn_off_anyway_only_when_unreachable(self):
         k = (PEANUTS / 'folders/FolderKinds.java').read_text(encoding='utf-8')
         removing = between(k, '@Override public void removing(', '@Override public CharSequence state(')
-        self.assertIn('boolean folder = dev.nxnative.android.DefaultSaves.unreachable(a, path) != null;', removing)
+        self.assertIn('boolean folder = dev.peanuts.app.DefaultSaves.unreachable(a, path) != null;', removing)
         self.assertIn('if (folder) b.setNeutralButton("Turn off anyway"', removing)
         self.assertIn('Fix the saves folder', removing, "one game's missing folder is fixed from its card")
         self.assertIn('public static String unreachable(Context c, String root)', read('DefaultSaves.java'))

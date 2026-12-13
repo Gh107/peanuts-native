@@ -11,7 +11,7 @@ import java.util.function.Consumer;
  * the screen it was for is still there. A second tap while the first one's work runs starts nothing, so a slow folder opens one sheet, not two.
  * No Android class: OffMainJvmTest drives it with executors of its own (Android: a worker thread, and the main thread's Handler.post).
  */
-public final class OffMain {   // public: GameSettings.shaderUpdateCard (dev.nxnative.android) uses it too
+public final class OffMain {   // public: GameSettings.shaderUpdateCard (dev.peanuts.app) uses it too
     private final Executor work, main;
     private boolean busy;   // read and written on the main thread only: set by run, cleared when the result is back
 

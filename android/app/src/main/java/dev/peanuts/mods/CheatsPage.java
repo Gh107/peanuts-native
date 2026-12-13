@@ -23,8 +23,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import dev.nxnative.android.CheatsBridge;
-import dev.nxnative.android.R;
+import dev.peanuts.app.CheatsBridge;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 import dev.peanuts.ui.BottomScreen;
 import dev.peanuts.ui.Feel;

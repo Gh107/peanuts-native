@@ -138,7 +138,7 @@ public final class GameRows extends LinearLayout {
         it.bind(value);
         if (it.chevron()) {
             ImageView ch = new ImageView(c);
-            Drawable cd = c.getDrawable(dev.nxnative.android.R.drawable.ic_chevron);   // the launcher's own (PUi.Setting.chevron)
+            Drawable cd = c.getDrawable(dev.peanuts.app.R.drawable.ic_chevron);   // the launcher's own (PUi.Setting.chevron)
             if (cd != null) { cd = cd.mutate(); cd.setTint(Look.QUIET); ch.setImageDrawable(cd); }
             int chs = Look.dp(c, 18);
             LayoutParams cl = new LayoutParams(chs, chs);

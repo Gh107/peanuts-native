@@ -8,7 +8,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 import java.io.File;
 

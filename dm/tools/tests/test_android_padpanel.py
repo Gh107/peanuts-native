@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-JAVA = REPO / 'android/app/src/main/java/dev/nxnative/android'
+JAVA = REPO / 'android/app/src/main/java/dev/peanuts/app'
 SRC = [JAVA / 'PadPanel.java', JAVA / 'PadMap.java']
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PadPanelJvmTest.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/PadPanelJvmTest.java'
 
 
 class Wiring(unittest.TestCase):
@@ -48,7 +48,7 @@ class PadPanelJvm(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *map(str, SRC), str(TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.PadPanelJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.PadPanelJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
 

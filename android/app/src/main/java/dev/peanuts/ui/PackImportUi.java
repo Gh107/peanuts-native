@@ -75,7 +75,7 @@ final class PackImportUi {
         for (LibraryScanner.Source u : t.updates) updates.add(u.version);
         String chosen = PeanutsPrefs.chosenBuildDir(a, t.titleId);
         File dest = chosen == null ? null : PeanutsPrefs.buildGameDir(chosen, t.titleId);
-        File target = dest != null ? new File(dest, "pack") : dev.nxnative.android.AppStorage.pack(a, t.titleId);
+        File target = dest != null ? new File(dest, "pack") : dev.peanuts.app.AppStorage.pack(a, t.titleId);
         File buildDir = dest != null ? dest : PeanutsPrefs.buildGameDir(a, t.titleId);   // where Build writes an NSP's .nup (BuildService.stepImport), and so its job
         return new FirstImport.Game(t.titleId, t.name, file, version, updates, t.supportedBuilds, target, FirstImport.buildFile(file, buildDir, t.home, t.titleId));
     }

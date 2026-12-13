@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/ReadinessJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/ReadinessJvmTest.java'
 ONLINE_ENV = REPO / 'android/app/src/main/java/dev/peanuts/online/OnlineEnv.java'   # PEANUTS
 PROBE = REPO / 'dm/gfx/vk_android/vka_readiness.c'
 FIXTURE = REPO / 'android/app/src/jvmtest/honor-pnm-n49.readiness.txt'   # the tested phone's facts on its own driver (nxhost_vk_readiness, 2026-11-03)
@@ -93,7 +93,7 @@ class ReadinessJvm(unittest.TestCase):
         cls.tmp.cleanup()
 
     def java(self, *args):
-        return subprocess.run(['java', '-cp', str(self.classes), 'dev.nxnative.android.ReadinessJvmTest', *map(str, args)], capture_output=True, text=True)
+        return subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.app.ReadinessJvmTest', *map(str, args)], capture_output=True, text=True)
 
     def test_decisions(self):
         r = self.java()

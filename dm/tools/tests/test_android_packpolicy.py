@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackPolicy.java'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PackPolicyJvmTest.java'
-SERVICE = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java'
+SRC = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackPolicy.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/PackPolicyJvmTest.java'
+SERVICE = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -27,7 +27,7 @@ class Policy(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def run_on(self, *lines):
-        r = subprocess.run(['java', '-cp', str(self.tmp), 'dev.nxnative.android.PackPolicyJvmTest', *lines], capture_output=True, text=True)
+        r = subprocess.run(['java', '-cp', str(self.tmp), 'dev.peanuts.app.PackPolicyJvmTest', *lines], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.splitlines()
 
@@ -126,9 +126,9 @@ class Policy(unittest.TestCase):
             self.assertIn('stepLog(', src[src.index(what) - 40:src.index(what)], what)
 
     def test_keep_screen_on(self):   # Settings › Keep the screen on while preparing: on by default, applied by Home's card while the job runs
-        prefs = (REPO / 'android/app/src/main/java/dev/nxnative/android/Prefs.java').read_text(encoding='utf-8')
+        prefs = (REPO / 'android/app/src/main/java/dev/peanuts/app/Prefs.java').read_text(encoding='utf-8')
         self.assertIn('getBoolean("keep_screen_preparing", true)', prefs)
-        card = (REPO / 'android/app/src/ondevice/java/dev/nxnative/android/Ondevice.java').read_text(encoding='utf-8')
+        card = (REPO / 'android/app/src/ondevice/java/dev/peanuts/app/Ondevice.java').read_text(encoding='utf-8')
         self.assertIn('keepScreen(running && Prefs.keepScreenPreparing(a));', card)
         self.assertIn('FLAG_KEEP_SCREEN_ON', card[card.index('void keepScreen('):])
 

@@ -12,20 +12,20 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
 import android.widget.Toast;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 import java.util.Collections;
 import java.util.Locale;
 
 /**
  * Home screen shortcuts for one Peanuts-built game (LAUNCHERS.md "Home screen shortcuts"). A shortcut's intent is an explicit {@code ACTION_MAIN} at
- * {@code dev.nxnative.android.FrontendLaunch} carrying only the extra {@code title_id}: the same path emulator frontends take (FRONTENDS.md). A ready
+ * {@code dev.peanuts.app.FrontendLaunch} carrying only the extra {@code title_id}: the same path emulator frontends take (FRONTENDS.md). A ready
  * game starts at once; anything that needs the user (no pack, shaders to make, All files access) opens Home with that game instead. The intent is never
  * built from a path or a URI the caller supplies — only a title ID the library itself scanned — and {@code FrontendLaunch.byTitleId} looks that title ID
  * up again against the library's own list before doing anything, so a shortcut (or a dynamic shortcut, or anyone else who starts this exact component
  * with an unknown title ID) can never reach a file outside the library.
  * <p>
- * This duplicates the small intent/pin shape of upstream's own {@code dev.nxnative.android.Shortcuts}: that class is package-private, and its icon is
+ * This duplicates the small intent/pin shape of upstream's own {@code dev.peanuts.app.Shortcuts}: that class is package-private, and its icon is
  * always a plain letter tile. Here the icon is the game's own cover (the library's cached {@code files/icons/<title ID>.png}, {@code LibraryScanner.icon}),
  * since Peanuts' Home already shows that art on every card; the letter tile is only the fallback for a game with no cover yet.
  */
@@ -36,7 +36,7 @@ public final class GameShortcuts {
 
     /** The intent a pinned or dynamic shortcut for the title runs: an explicit class name, so only this app's own activity ever answers it */
     static Intent intent(Context c, String titleId) {
-        return new Intent(Intent.ACTION_MAIN).setClassName(c.getPackageName(), "dev.nxnative.android.FrontendLaunch").putExtra("title_id", titleId.toUpperCase(Locale.ROOT));
+        return new Intent(Intent.ACTION_MAIN).setClassName(c.getPackageName(), "dev.peanuts.app.FrontendLaunch").putExtra("title_id", titleId.toUpperCase(Locale.ROOT));
     }
 
     public static boolean supported(Context c) {

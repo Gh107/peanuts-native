@@ -20,8 +20,8 @@ import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.TextView;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.R;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -127,7 +127,7 @@ public final class DriverActivity extends Activity {
         content = PUi.page(this, frame, 760);
         ((View) content.getParent()).setFocusable(false);   // past a long text the page scrolls on; as the focus itself it would grey out whole
         try {   // a controller: Settings' focus frame (PadFocus, package-private)
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
             m.setAccessible(true);
             m.invoke(null, getWindow());
         } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "focus frame: " + e); }
@@ -532,7 +532,7 @@ public final class DriverActivity extends Activity {
     static List<Release> releases(String repo) throws Exception {
         HttpsURLConnection c = open("https://api.github.com/repos/" + repo + "/releases?per_page=30", "application/vnd.github+json");
         String body;
-        try (InputStream in = c.getInputStream()) { body = new String(dev.nxnative.android.Streams.readAll(in), StandardCharsets.UTF_8); }
+        try (InputStream in = c.getInputStream()) { body = new String(dev.peanuts.app.Streams.readAll(in), StandardCharsets.UTF_8); }
         finally { c.disconnect(); }
         List<Release> out = new ArrayList<>();
         JSONArray rel = new JSONArray(body);

@@ -23,7 +23,7 @@ import java.util.function.Consumer;
 
 /**
  * A picked file (.zip or .txt) or folder read for a game's cheats (CheatImport), off the UI thread with a spinner in a dialog meanwhile. The cheat rows' sheet
- * (dev.nxnative.android.CheatsBridge) and the Mods &amp; Cheats page's Add (CheatImportUi) both read their picks here. Nothing is kept: the caller decides.
+ * (dev.peanuts.app.CheatsBridge) and the Mods &amp; Cheats page's Add (CheatImportUi) both read their picks here. Nothing is kept: the caller decides.
  */
 public final class CheatPick {
     private CheatPick() {}
@@ -112,10 +112,10 @@ public final class CheatPick {
         return p == null ? null : new File(p).getName();
     }
 
-    /** A document's path on the device (dev.nxnative.android.PathUtil, package-private there, as ModImportUi reaches it), null when it has none */
+    /** A document's path on the device (dev.peanuts.app.PathUtil, package-private there, as ModImportUi reaches it), null when it has none */
     private static String path(String method, Uri u) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PathUtil").getDeclaredMethod(method, Uri.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PathUtil").getDeclaredMethod(method, Uri.class);
             m.setAccessible(true);
             return (String) m.invoke(null, u);
         } catch (ReflectiveOperationException | RuntimeException e) {

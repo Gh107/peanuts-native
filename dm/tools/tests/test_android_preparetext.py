@@ -11,10 +11,10 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-ONDEVICE = REPO / 'android/app/src/ondevice/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PrepareTextJvmTest.java'
-STUB = '''package dev.nxnative.android;
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+ONDEVICE = REPO / 'android/app/src/ondevice/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/PrepareTextJvmTest.java'
+STUB = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa";
 }
@@ -28,7 +28,7 @@ class Words(unittest.TestCase):
             stub = Path(t) / 'BuildConfig.java'
             stub.write_text(STUB)
             subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', t, str(SRC / 'PrepareText.java'), str(SRC / 'Profile.java'), str(stub), str(TEST)], check=True)
-            r = subprocess.run(['java', '-cp', t, 'dev.nxnative.android.PrepareTextJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', t, 'dev.peanuts.app.PrepareTextJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertRegex(r.stdout, r'^ok \d+')
 
@@ -96,7 +96,7 @@ class Wiring(unittest.TestCase):
         self.assertRegex(java, r'int only = red\.indexOf\(GUEST_VULKAN_ONLY\);[^}]*new Failure\([^;]*FIX_NONE, CAUSE_GUEST_VULKAN, 0, 0\)\);', 'the card: no Retry, its cause')
         ui = REPO / 'android/app/src/main/java/dev/peanuts'
         prep = (ui / 'build/Prepare.java').read_text(encoding='utf-8')
-        ends = 'if (dev.nxnative.android.PrepareText.CAUSE_GUEST_VULKAN.equals(cause)) throw new BuildListener.Failure(err, BuildListener.VERSION_UNPLAYABLE);'
+        ends = 'if (dev.peanuts.app.PrepareText.CAUSE_GUEST_VULKAN.equals(cause)) throw new BuildListener.Failure(err, BuildListener.VERSION_UNPLAYABLE);'
         self.assertIn(ends, prep, 'the build ends with a code of its own')
         failed = prep[prep.index('if (state.equals("failed")) {'):]
         self.assertLess(failed.index(ends), failed.index('BuildListener.TOOL_STOPPED'), 'before the code whose cards offer Retry')

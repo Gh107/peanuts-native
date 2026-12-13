@@ -5,7 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.util.Log;
 
-import dev.nxnative.android.DumpLayout;
+import dev.peanuts.app.DumpLayout;
 import dev.peanuts.PeanutsPrefs;
 
 import org.json.JSONArray;
@@ -255,7 +255,7 @@ final class LibraryScanner {
     /** Game.ready for a game file and a pack folder that are not in upstream's list (reflection: Game is upstream's); false when it cannot be asked */
     private static boolean ready(String titleId, File game, File pack) {
         try {
-            Class<?> k = Class.forName("dev.nxnative.android.Game");
+            Class<?> k = Class.forName("dev.peanuts.app.Game");
             java.lang.reflect.Constructor<?> ctor = k.getDeclaredConstructor(String.class, String.class, String.class, String.class);
             java.lang.reflect.Method m = k.getDeclaredMethod("ready", k);
             ctor.setAccessible(true); m.setAccessible(true);
@@ -275,7 +275,7 @@ final class LibraryScanner {
 
     // ---- P1: version truth ----
 
-    private static final String NXP = "dev.nxnative.android.";
+    private static final String NXP = "dev.peanuts.app.";
 
     /** The update a build of this title takes: the player's choice on its page (its version, else the last entry with its file), else the newest found; null
      *  when there is none, or none goes in (issue #867) */

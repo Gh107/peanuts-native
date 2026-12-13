@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 /**
  * One Atmosphère cheat file read for the game's page and the in-game tab (SPEC-mod-menu.md, Package B 4 and 5). No Android classes: CheatLoaderJvmTest runs it.
  * <p>
- * The entries are found as the host finds them (dm/host/hle_cheats.c parse_file, dev.nxnative.android.Cheats.parse): a line that starts with [Name] or {Name}
+ * The entries are found as the host finds them (dm/host/hle_cheats.c parse_file, dev.peanuts.app.Cheats.parse): a line that starts with [Name] or {Name}
  * starts an entry, words of 8 hex digits (or runs of them) are its code. What each entry is, here:
  * <ul>
  * <li>[Name] with code: a cheat. [Name] without code, or with only end / else words (cheatslips' [Item/Misc] over 20000000, its closing twin over 20000001): a

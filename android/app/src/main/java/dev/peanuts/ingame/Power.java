@@ -12,7 +12,7 @@ import android.os.SystemClock;
  * game takes), Battery the lowest cap the game takes from 20 up. A profile is kept per game, its cap as Performance keeps one. With a time to play for
  * ("Play for 2h 30m", this session only) Peanuts compares, every 30 seconds, the power the game draws (Session.average) with the budget the battery's energy
  * left gives for the time left, and moves the cap one step down or up inside the profile's range (PowerPlan); those steps are this session's only. The caps
- * and how they are set are Performance's own (dev.nxnative.android.InGamePeanuts.FpsCaps), so a game that takes a cap only at its next start is left alone.
+ * and how they are set are Performance's own (dev.peanuts.app.InGamePeanuts.FpsCaps), so a game that takes a cap only at its next start is left alone.
  */
 public final class Power {
     private Power() {}

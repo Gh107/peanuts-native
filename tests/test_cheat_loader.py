@@ -14,7 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 MODS = APP / 'main/java/dev/peanuts/mods'
-LAUNCHER = APP / 'main/java/dev/nxnative/android'
+LAUNCHER = APP / 'main/java/dev/peanuts/app'
 TEST = APP / 'jvmtest/java/dev/peanuts/mods/CheatLoaderJvmTest.java'
 CORE = [MODS / 'CheatFile.java', MODS / 'CheatImport.java', MODS / 'CheatSources.java', MODS / 'CheatStatus.java', MODS / 'CheatValues.java',
         MODS / 'MncfBuild.java', MODS / 'MncfConvert.java', MODS / 'MncfMain.java', MODS / 'MncfWords.java']
@@ -58,7 +58,7 @@ class Sources(unittest.TestCase):
         ui = (LAUNCHER / 'CheatsUi.java').read_text(encoding='utf-8')
         self.assertRegex(ui, r'add\.accept\(CheatsBridge\.filesRow\(a, g, again\)\);\s+// PEANUTS')
         lib = (APP / 'main/java/dev/peanuts/ui/LibrarySettings.java').read_text(encoding='utf-8')
-        self.assertIn('dev.nxnative.android.CheatsBridge.result(a, request, result, data)', lib, "the sheet's pickers come back through LibrarySettings.result")
+        self.assertIn('dev.peanuts.app.CheatsBridge.result(a, request, result, data)', lib, "the sheet's pickers come back through LibrarySettings.result")
         mc = (LAUNCHER / 'ModCheats.java').read_text(encoding='utf-8')
         self.assertIn('CheatSources.migrate(', mc, "upstream's imported/ files become sources")
         bridge = (LAUNCHER / 'CheatsBridge.java').read_text(encoding='utf-8')

@@ -71,7 +71,7 @@ class HostDefault(unittest.TestCase):
 
     def test_launcher_default(self):
         self.assertIn("rs[0].size() < 2 ? 'segment'", (ROOT / 'android/app/build.gradle').read_text())
-        self.assertIn('String gpuTs = "segment";', (ROOT / 'android/app/src/main/java/dev/nxnative/android/Profile.java').read_text())
+        self.assertIn('String gpuTs = "segment";', (ROOT / 'android/app/src/main/java/dev/peanuts/app/Profile.java').read_text())
 
 
 if __name__ == '__main__':

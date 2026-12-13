@@ -38,7 +38,7 @@ class Layout(unittest.TestCase):
 
 class Hooks(unittest.TestCase):
     def test_game_activity_hooks_are_one_liners(self):
-        game = read('dev/nxnative/android/GameActivity.java')
+        game = read('dev/peanuts/app/GameActivity.java')
         hooks = re.findall(r'^.*dev\.peanuts\.CompanionBeside\..*$', game, re.M)
         self.assertEqual(len(hooks), 3, hooks)
         for h in hooks:
@@ -94,7 +94,7 @@ class Window(unittest.TestCase):
 
 class Menus(unittest.TestCase):
     def test_arrange_screens(self):
-        panel = read('dev/nxnative/android/InGamePanel.java')
+        panel = read('dev/peanuts/app/InGamePanel.java')
         self.assertIn('new GameMenu.Item("panel", "Arrange screens", false,', panel)
         self.assertIn('dev.peanuts.ArrangeScreens.open(a)', panel)
         arrange = read('dev/peanuts/ArrangeScreens.java')

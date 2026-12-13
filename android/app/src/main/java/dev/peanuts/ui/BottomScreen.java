@@ -20,7 +20,7 @@ import android.view.View;
 import java.util.HashSet;
 import java.util.Set;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.Companion;
 import dev.peanuts.PeanutsPrefs;
 
@@ -30,7 +30,7 @@ import dev.peanuts.PeanutsPrefs;
  */
 public final class BottomScreen {
     static final String TAG = "peanuts";
-    private static final String MAIN = "dev.nxnative.android.MainActivity";
+    private static final String MAIN = "dev.peanuts.app.MainActivity";
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final long LAUNCH_STUCK_MS = 5000, LAUNCH_DIALOG_MS = 300, HANDOFF_MAX_MS = 8000, COVERED_MS = 150;
 

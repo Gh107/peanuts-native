@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 MAIN = REPO / 'android/app/src/main/java'
-UP = MAIN / 'dev/nxnative/android'
+UP = MAIN / 'dev/peanuts/app'
 BUILD = MAIN / 'dev/peanuts/build'
 
 PROFILES = '\\n'.join([
@@ -19,7 +19,7 @@ PROFILES = '\\n'.join([
     '0100AAAA0000B000\\tOne Program Game\\t100\\tdeadbeef0000\\t131072 main=33334444555566667777888899990000',
 ])
 
-BUILD_CONFIG_STUB = r'''package dev.nxnative.android;
+BUILD_CONFIG_STUB = r'''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "%s";
     public static final String NX_DMSH_VK_CHAIN = "6607c8d19abc";
@@ -28,7 +28,7 @@ public final class BuildConfig {
 }
 ''' % PROFILES
 
-RUNNER = r'''package dev.nxnative.android;
+RUNNER = r'''package dev.peanuts.app;
 
 public final class ProgramsJvmTest {
     static String ids(java.util.List<Profile> l) {
@@ -61,7 +61,7 @@ class OtherPrograms(unittest.TestCase):
                     root / 'BuildConfig.java', root / 'ProgramsJvmTest.java', root / 'Importer.java']
             c = subprocess.run(['javac', '-encoding', 'UTF-8', '-d', str(classes), *map(str, srcs)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
-            r = subprocess.run(['java', '-cp', str(classes), 'dev.nxnative.android.ProgramsJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', str(classes), 'dev.peanuts.app.ProgramsJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             out = dict(line.split('=', 1) for line in r.stdout.split())
             self.assertEqual(out['sonic'], '01005EA01C0FC001', 'program 0 of a game with another program: a .nup')

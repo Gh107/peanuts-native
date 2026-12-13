@@ -189,7 +189,7 @@ class Fallback(Env):
 class Phone(unittest.TestCase):
     """The phone's wiring, from the sources"""
     def test_pack_service_sets_the_library(self):
-        s = (REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java').read_text(encoding='utf-8')
+        s = (REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
         self.assertIn('findLibrary("unoodle")', s)
         self.assertIn('PackEngine.setenv("DM_OODLE_OOZ_LIB", ooz == null ? "" : "libunoodle.so");', s)
         self.assertLess(s.index('"DM_OODLE_OOZ_LIB"'), s.index('File envFile = new File(od, "env.txt");'), 'env.txt can turn it off')

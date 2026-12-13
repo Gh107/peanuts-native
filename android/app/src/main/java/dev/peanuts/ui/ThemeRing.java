@@ -25,7 +25,7 @@ final class ThemeRing {
         String k = Themes.current(ring.getContext());
         if (Themes.CLASSIC.equals(k)) return;
         float d = ring.getResources().getDisplayMetrics().density;
-        ring.setBackground(new Ring(k, d, ring.getContext().getColor(dev.nxnative.android.R.color.bn_accent), corner));
+        ring.setBackground(new Ring(k, d, ring.getContext().getColor(dev.peanuts.app.R.color.bn_accent), corner));
         // its fade without a layer: a layer is cut at the view's bounds, and the lines outside them (Contours' map lines, Monochrome's outer line, the glass
         // glow, Winter's bow) showed only where they cross the corners
         ring.forceHasOverlappingRendering(false);

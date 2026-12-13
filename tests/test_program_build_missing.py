@@ -8,7 +8,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 BUILD = REPO / 'android/app/src/main/java/dev/peanuts/build'
-ONDEVICE = REPO / 'android/app/src/ondevice/java/dev/nxnative/android'
+ONDEVICE = REPO / 'android/app/src/ondevice/java/dev/peanuts/app'
 
 
 def read(p):

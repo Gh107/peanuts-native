@@ -13,7 +13,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-MAIN = REPO / 'android/app/src/main/java/dev/nxnative/android/MainActivity.java'
+MAIN = REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/PagePlaceJvmTest.java'
 
 

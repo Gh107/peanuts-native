@@ -14,7 +14,7 @@ TOUCH = ROOT / 'android/app/src/main/java/dev/peanuts/touch'
 JSON = ROOT / 'android/app/src/main/java/dev/peanuts/ctl/Json.java'
 TESTS = ROOT / 'android/app/src/jvmtest/java/dev/peanuts/touch'
 SNAPSHOTS = ROOT / 'android/app/src/jvmtest/touch-legacy-layout.txt'
-VIEW = ROOT / 'android/app/src/main/java/dev/nxnative/android/TouchControls.java'
+VIEW = ROOT / 'android/app/src/main/java/dev/peanuts/app/TouchControls.java'
 
 
 class Wiring(unittest.TestCase):

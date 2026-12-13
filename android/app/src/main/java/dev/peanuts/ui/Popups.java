@@ -93,7 +93,7 @@ public final class Popups {
     }
 
     /** Over the game the in-game look; anywhere else Peanuts' own */
-    private static boolean game(Activity a) { return a instanceof dev.nxnative.android.GameActivity; }
+    private static boolean game(Activity a) { return a instanceof dev.peanuts.app.GameActivity; }
 
     /**
      * The weak connection mark (Peanuts Online: this device's own connection is weak): a small card with the signal bars, one lit in the warning color,
