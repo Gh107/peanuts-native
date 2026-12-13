@@ -68,7 +68,7 @@ public final class ClearDataPage extends Activity {
         d.setOnDismissListener(x -> { if (!isChangingConfigurations()) finish(); });
         d.setOnShowListener(x -> {
             Button yes = d.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (yes != null) yes.setTextColor(PUi.col(this, R.color.bn_danger));
+            if (yes != null) yes.setTextColor(PUi.col(this, R.color.pn_danger));
             Button no = d.getButton(AlertDialog.BUTTON_NEGATIVE);
             if (no != null) no.requestFocus();
         });

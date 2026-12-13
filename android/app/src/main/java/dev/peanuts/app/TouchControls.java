@@ -1268,7 +1268,7 @@ final class TouchControls extends View {
     /** Each control in the look of ControlsPainter, with its colour from the layout's look (Colors; the app theme's colour for App theme) */
     private void drawControls(Canvas c) {
         painter.opacity = opacity;
-        int accent = getContext().getColor(R.color.bn_accent);
+        int accent = getContext().getColor(R.color.pn_accent);
         boolean[] dir = new boolean[4];
         long[] dirs = {UP, RIGHT, DOWN, LEFT};
         for (int i = 0; i < n; i++) {

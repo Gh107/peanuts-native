@@ -15,7 +15,7 @@ import android.widget.FrameLayout;
 
 import java.io.File;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 
@@ -32,13 +32,13 @@ public final class GameScreen extends Presentation {
     private static String name = "", iconOf = "";
     private static Bitmap icon;
 
-    private BananaBackgroundView bg;
+    private PeanutBackgroundView bg;
     private StartView start;
     private StatsView stats;
     private android.view.View grip;   // the in-game menu's grip on the Now playing page (the stats page has its own)
     private FrameLayout root;
 
-    private GameScreen(Activity game, Display d) { super(game, d, R.style.Theme_Banana); }
+    private GameScreen(Activity game, Display d) { super(game, d, R.style.Theme_Peanuts); }
 
     /** Opens it on d, or switches it to mode */
     public static void open(Activity game, Display d, String titleId, String gameName, int m) {
@@ -115,11 +115,11 @@ public final class GameScreen extends Presentation {
         Themes.apply(getContext());   // the chosen theme: a presentation's context starts from the display's, not the game's
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // the game keeps the controller
         getWindow().setDecorFitsSystemWindows(false);
-        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.bn_bg)));
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.pn_bg)));
         boolean menuHere = dev.peanuts.ingame.BottomMenu.on(getContext());   // a swipe up from the bottom edge opens the in-game menu here (BottomMenu.edgeRoot)
         root = menuHere ? dev.peanuts.ingame.BottomMenu.edgeRoot(getContext()) : new FrameLayout(getContext());
-        root.setBackgroundColor(PUi.col(getContext(), R.color.bn_bg));
-        bg = new BananaBackgroundView(getContext());
+        root.setBackgroundColor(PUi.col(getContext(), R.color.pn_bg));
+        bg = new PeanutBackgroundView(getContext());
         root.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         start = new StartView(getContext());
         root.addView(start, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -144,7 +144,7 @@ public final class GameScreen extends Presentation {
         boolean loading = mode == LOADING || starting;
         String page = PeanutsPrefs.gamePage(getContext(), iconOf);
         boolean live = !loading && page.equals(PeanutsPrefs.GAMES_STATS), off = !loading && page.equals(PeanutsPrefs.GAMES_OFF);
-        int back = off ? android.graphics.Color.BLACK : PUi.col(getContext(), R.color.bn_bg);   // Off: black, which an OLED screen does not light
+        int back = off ? android.graphics.Color.BLACK : PUi.col(getContext(), R.color.pn_bg);   // Off: black, which an OLED screen does not light
         root.setBackgroundColor(back);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(back));
         bg.setVisibility(off ? android.view.View.GONE : android.view.View.VISIBLE);

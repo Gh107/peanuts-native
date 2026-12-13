@@ -20,7 +20,7 @@ public final class Icons {
 
     /** The shell and kernel colours: NORMAL (a row's tile), QUIET (a sidebar entry) and ON_BANANA (the selected one, on yellow) */
     public enum Ink {
-        NORMAL("PeanutsIcon"), QUIET("PeanutsIconQuiet"), ON_BANANA("PeanutsIconOnBanana");
+        NORMAL("PeanutsIcon"), QUIET("PeanutsIconQuiet"), ON_BANANA("PeanutsIconOnPrimary");
         final String style;
         Ink(String style) { this.style = style; }
     }

@@ -64,11 +64,11 @@ final class Shortcuts {
         int size = 432;   // 108 dp at 4x
         Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
-        cv.drawColor(c.getColor(R.color.bn_banana));
+        cv.drawColor(c.getColor(R.color.pn_primary));
         String n = name == null ? "" : name.trim();
         String letter = n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(c.getColor(R.color.bn_on_banana));
+        p.setColor(c.getColor(R.color.pn_on_primary));
         p.setTypeface(Typeface.create(Typeface.DEFAULT, 800, false));
         p.setTextSize(size * 0.36f);
         p.setTextAlign(Paint.Align.CENTER);

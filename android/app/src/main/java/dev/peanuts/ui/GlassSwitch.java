@@ -120,7 +120,7 @@ public final class GlassSwitch {
             float tw = Math.min(b.width(), TRACK_W * d), th = TRACK_H * d;
             r.set(cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2);
             float on = Math.max(0f, Math.min(1f, pos));
-            int text = ctx.getColor(R.color.bn_text), leaf = ctx.getColor(R.color.bn_leaf);
+            int text = ctx.getColor(R.color.pn_text), leaf = ctx.getColor(R.color.pn_leaf);
             int off = (text & 0x00FFFFFF) | (0x38 << 24);
             fill.setShader(null);
             fill.setColor(blend(off, leaf, on));

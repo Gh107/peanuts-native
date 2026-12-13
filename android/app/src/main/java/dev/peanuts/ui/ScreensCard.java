@@ -87,7 +87,7 @@ final class ScreensCard {
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
         if (wide) words.setPadding(PUi.dp(a, 20), 0, 0, 0);
-        TextView name = PUi.text(a, name(kind), 18, R.color.bn_text, 700);
+        TextView name = PUi.text(a, name(kind), 18, R.color.pn_text, 700);
         name.setAccessibilityHeading(true);
         words.addView(name);
         LinearLayout chips = PUi.row(a);
@@ -97,7 +97,7 @@ final class ScreensCard {
         cl.setMarginStart(PUi.dp(a, 6));
         chips.addView(tvChip, cl);
         PUi.add(words, chips, 8);
-        line = PUi.text(a, "", 14, R.color.bn_text_2, 400);
+        line = PUi.text(a, "", 14, R.color.pn_text_2, 400);
         PUi.add(words, line, 8);
         PUi.add(words, PUi.small(a, "Choose a screen to go to its settings."), 6);
         if (wide) in.addView(words, PUi.weight()); else PUi.add(in, words, 14);
@@ -185,7 +185,7 @@ final class ScreensCard {
 
     /** One box: the body and a TV's stand are drawn only; a screen has its word and leads to its group */
     private static View box(Context c, DeviceScreens.Box b) {
-        int text = PUi.col(c, R.color.bn_text), text2 = PUi.col(c, R.color.bn_text_2);
+        int text = PUi.col(c, R.color.pn_text), text2 = PUi.col(c, R.color.pn_text_2);
         switch (b.look) {
             case SHELL: {
                 View v = new View(c);
@@ -203,11 +203,11 @@ final class ScreensCard {
         }
         int fill, stroke, ink;
         switch (b.look) {
-            case GAME: fill = PUi.col(c, R.color.bn_tint); stroke = text; ink = text; break;
-            case COMPANION: fill = PUi.col(c, R.color.bn_banana); stroke = PUi.col(c, R.color.bn_banana_deep); ink = PUi.col(c, R.color.bn_on_banana); break;
+            case GAME: fill = PUi.col(c, R.color.pn_tint); stroke = text; ink = text; break;
+            case COMPANION: fill = PUi.col(c, R.color.pn_primary); stroke = PUi.col(c, R.color.pn_primary_deep); ink = PUi.col(c, R.color.pn_on_primary); break;
             case OFF: fill = Color.BLACK; stroke = text2; ink = 0x99FFFFFF; break;
             case NO_TV: fill = Color.TRANSPARENT; stroke = text2; ink = text2; break;
-            default: fill = PUi.col(c, R.color.bn_card); stroke = PUi.col(c, R.color.bn_card_stroke); ink = text2; break;   // ANDROID
+            default: fill = PUi.col(c, R.color.pn_card); stroke = PUi.col(c, R.color.pn_card_stroke); ink = text2; break;   // ANDROID
         }
         TextView t = new TextView(c);
         t.setText(b.word);

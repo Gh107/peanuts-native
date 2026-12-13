@@ -456,7 +456,7 @@ public final class GameSheet {
 
     /** A line in a soft card: a sentence the area says */
     private View info(CharSequence s) {
-        LinearLayout c = PUi.inner(a, R.color.bn_card);
+        LinearLayout c = PUi.inner(a, R.color.pn_card);
         c.setPadding(PUi.dp(a, 14), PUi.dp(a, 12), PUi.dp(a, 14), PUi.dp(a, 12));
         c.addView(PUi.body(a, s));
         return c;
@@ -478,9 +478,9 @@ public final class GameSheet {
         LinearLayout c = card();
         LinearLayout top = PUi.row(a);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        liveStep = PUi.text(a, "Starting", 16, R.color.bn_text, 700);
+        liveStep = PUi.text(a, "Starting", 16, R.color.pn_text, 700);
         top.addView(liveStep, PUi.weight());
-        livePct = PUi.text(a, "", 16, R.color.bn_accent, 700);
+        livePct = PUi.text(a, "", 16, R.color.pn_accent, 700);
         top.addView(livePct, PUi.wrap());
         c.addView(top);
         liveBar = Strip.card(a);
@@ -535,7 +535,7 @@ public final class GameSheet {
     /** This game waits in the queue: its place, the game before it, Remove from queue and Open Builds */
     private void queuedCard(BuildQueue.Item queued) {
         LinearLayout c = card();
-        c.addView(PUi.text(a, queuedWords(queued), 16, R.color.bn_text, 700));
+        c.addView(PUi.text(a, queuedWords(queued), 16, R.color.pn_text, 700));
         String before = before(queued);
         PUi.add(c, PUi.small(a, (before == null ? "It builds when the games before it are done." : "It builds after " + before + ".")
                 + " The files chosen here go into its build."), 4);
@@ -570,7 +570,7 @@ public final class GameSheet {
     /** The game's last build stopped: why, in words, and what helps (the same buttons as Builds › History) */
     private void stopCard(BuildHistory.Record r) {
         LinearLayout c = card();
-        c.addView(PUi.text(a, r.companionOnly() ? "The companion did not install" : r.cancelled() ? "The last build was stopped" : "The last build stopped", 16, R.color.bn_text, 700));
+        c.addView(PUi.text(a, r.companionOnly() ? "The companion did not install" : r.cancelled() ? "The last build was stopped" : "The last build stopped", 16, R.color.pn_text, 700));
         PUi.add(c, PUi.body(a, BuildSteps.cause(r.code, r.message)), 6);
         LinearLayout acts = new LinearLayout(a);
         acts.setOrientation(LinearLayout.VERTICAL);
@@ -585,9 +585,9 @@ public final class GameSheet {
     /** Keys and firmware are a one-time setup (owner, 2026-11-13): without either, Build waits; the page's button is the missing step */
     private void setup(boolean needKeys, boolean needFonts) {
         String what = needKeys && needFonts ? "Keys and firmware are needed before building." : needKeys ? "Keys are needed before building." : "Firmware is needed before building.";
-        LinearLayout c = PUi.inner(a, R.color.bn_warn_tint);
+        LinearLayout c = PUi.inner(a, R.color.pn_warn_tint);
         c.setPadding(PUi.dp(a, 14), PUi.dp(a, 12), PUi.dp(a, 14), PUi.dp(a, 12));
-        c.addView(PUi.text(a, what, 15, R.color.bn_text, 700));
+        c.addView(PUi.text(a, what, 15, R.color.pn_text, 700));
         PUi.add(c, PUi.small(a, "They stay on this device. Nothing is uploaded."), 4);
         LinearLayout buttons = PUi.row(a);
         if (needKeys) buttons.addView(PUi.button(a, "Add keys…", PUi.Kind.SOFT, Haptics.on(Haptics.Word.TICK, v -> LibrarySettings.pickKeys(a))), PUi.wrap());
@@ -626,7 +626,7 @@ public final class GameSheet {
     private void foundCard(UpdateFound.Found f) {
         LinearLayout c = card();
         String what = UpdateFound.what(f, updateName(f));
-        c.addView(PUi.text(a, what, 16, R.color.bn_text, 700));
+        c.addView(PUi.text(a, what, 16, R.color.pn_text, 700));
         PUi.add(c, PUi.small(a, UpdateFound.ask(f, name)), 4);
         boolean seen = f.key().equals(PeanutsPrefs.foundSeen(a, titleId));
         LinearLayout buttons = PUi.row(a);
@@ -649,7 +649,7 @@ public final class GameSheet {
      */
     private void rebuild() {
         LinearLayout c = card();
-        c.addView(PUi.text(a, "Rebuild", 16, R.color.bn_text, 700));
+        c.addView(PUi.text(a, "Rebuild", 16, R.color.pn_text, 700));
         TextView built = PUi.small(a, "");
         built.setVisibility(View.GONE);
         PUi.add(c, built, 4);
@@ -675,7 +675,7 @@ public final class GameSheet {
             a.runOnUiThread(() -> {
                 if (!built.isAttachedToWindow()) return;
                 String label = BuiltWith.label(r), warning = BuiltWith.warning(r), note = BuiltWith.note(r);
-                if (warning != null) { built.setText(warning); built.setTextColor(PUi.col(a, R.color.bn_danger)); }
+                if (warning != null) { built.setText(warning); built.setTextColor(PUi.col(a, R.color.pn_danger)); }
                 else if (label != null) built.setText(note != null ? label + ". " + note : label + ".");
                 built.setVisibility(built.getText().length() == 0 ? View.GONE : View.VISIBLE);
             });
@@ -696,8 +696,8 @@ public final class GameSheet {
         LinearLayout list = wide ? null : PUi.add(box, PUi.listCard(a), 6);
         // whether this app version knows the version that goes in: the update's, else the base's (its card carries the mark)
         LibraryScanner.VersionState vs = chosenVersionState();
-        int markColor = vs == LibraryScanner.VersionState.RECOMMENDED ? R.color.bn_leaf : vs == LibraryScanner.VersionState.SUPPORTED_OTHER ? R.color.bn_text_2
-                : vs == LibraryScanner.VersionState.UNSUPPORTED ? R.color.bn_danger : 0;
+        int markColor = vs == LibraryScanner.VersionState.RECOMMENDED ? R.color.pn_leaf : vs == LibraryScanner.VersionState.SUPPORTED_OTHER ? R.color.pn_text_2
+                : vs == LibraryScanner.VersionState.UNSUPPORTED ? R.color.pn_danger : 0;
         String mark = vs == LibraryScanner.VersionState.RECOMMENDED ? "Recommended" : vs == LibraryScanner.VersionState.SUPPORTED_OTHER ? "Supported, slower first build"
                 : vs == LibraryScanner.VersionState.UNSUPPORTED ? "Untested" : null;
         Object[] baseMark = chosenUpdate == null && mark != null && probing == null ? new Object[] {mark, markColor} : null;   // probing: no mark until the picked update is read
@@ -713,7 +713,7 @@ public final class GameSheet {
                 : directNew ? "NSP or XCI, read directly" : (dev.peanuts.build.Compressed.kind(b.file).isEmpty() ? "NSP or XCI" : dev.peanuts.build.Compressed.kind(b.file)) + ", imported first";
         String baseLine = b == null ? "" : baseGone ? (directMissing.isEmpty() ? "No longer where it was found" : dev.peanuts.build.NspDirect.missingSummary(directMissing) + " missing") : kind;
         View base = fileCard(wide, "game", b != null && (b.isDump() || b.isNup()) && b.version > 0 ? "Base " + versionText(b.version) : "Base", wide ? baseValue : (b == null ? "None found" : baseLine),
-                wide ? baseLine : null, baseGone ? R.color.bn_danger : 0, baseName, baseMark, null);
+                wide ? baseLine : null, baseGone ? R.color.pn_danger : 0, baseName, baseMark, null);
         place(row, list, base, 0);
         explain(base, () -> show(start("base", "game", "Base", b == null ? "No base game found. Only an update or DLC is in the folder."
                 : !directMissing.isEmpty() ? dev.peanuts.build.NspDirect.missingSummary(directMissing) + " is no longer where the app found it. "
@@ -739,7 +739,7 @@ public final class GameSheet {
         View.OnClickListener pick = building ? null : v -> { Haptics.play(v, Haptics.Word.TICK); chooseUpdate(); };
         // a list's row: "Update 1.2.0" over its line, else "Update" over "None found" (as Base and DLC)
         View up = fileCard(wide, "update", wide || chosenUpdate == null || probing != null ? "Update" : "Update " + upValue,
-                wide ? upValue : probing != null ? "Reading " + upLine : chosenUpdate == null ? (out ? upValue + ". " + upLine : upValue) : upLine, wide ? upLine : null, updateGone && probing == null ? R.color.bn_danger : 0, null,
+                wide ? upValue : probing != null ? "Reading " + upLine : chosenUpdate == null ? (out ? upValue + ". " + upLine : upValue) : upLine, wide ? upLine : null, updateGone && probing == null ? R.color.pn_danger : 0, null,
                 upMark, pick == null ? null : new Object[] {chosenUpdate == null ? "Choose" : "Choose another", pick});
         place(row, list, up, 1);
         explain(up, () -> {
@@ -769,7 +769,7 @@ public final class GameSheet {
         View.OnClickListener add = building ? null : v -> { Haptics.play(v, Haptics.Word.TICK); chooseDlc(); };
         String note = without == null ? null : String.format(Locale.getDefault(), "Built without %,d of its %,d shaders", without[0], without[1]);
         View dlc = fileCard(wide, "dlc", wide ? "DLC" : "DLC", wide ? dlcValue : (dlcAll == 0 ? "None found" : left.isEmpty() ? dlcLine : dlcValue + ". " + dlcLine), wide ? dlcLine : null, 0, null,
-                note == null ? null : new Object[] {note, R.color.bn_danger}, add == null ? null : new Object[] {dlcAct, add});
+                note == null ? null : new Object[] {note, R.color.pn_danger}, add == null ? null : new Object[] {dlcAct, add});
         place(row, list, dlc, 2);
         explain(dlc, () -> show(start("dlc", "dlc", "DLC", (dlcAll == 0 ? "No DLC was found for this game." : names.isEmpty() ? "No DLC goes in, as you chose." : (left.isEmpty() ? "Found: " : "Goes in: ") + String.join(", ", names) + ".")
                 + (left.isEmpty() ? "" : " Left out: " + String.join(", ", left) + ".") + (note == null ? "" : " " + note + ". They come with DLC that was not imported: the base game runs, and what the DLC adds is drawn without them. "
@@ -940,16 +940,16 @@ public final class GameSheet {
         int p = PUi.dp(a, wide ? 12 : 10);
         c.setPadding(p, PUi.dp(a, wide ? 12 : 8), p, PUi.dp(a, wide ? 10 : 8));
         c.setMinimumHeight(PUi.dp(a, wide ? 128 : 60));
-        c.setBackground(ThemeParts.pressable(a, wide ? ThemeParts.Part.CARD : ThemeParts.Part.ROW, wide ? PUi.col(a, R.color.bn_card) : Color.TRANSPARENT, PUi.dp(a, wide ? 16 : 14), wide ? PUi.col(a, R.color.bn_card_stroke) : 0, wide ? PUi.dp(a, 1) : 0));
+        c.setBackground(ThemeParts.pressable(a, wide ? ThemeParts.Part.CARD : ThemeParts.Part.ROW, wide ? PUi.col(a, R.color.pn_card) : Color.TRANSPARENT, PUi.dp(a, wide ? 16 : 14), wide ? PUi.col(a, R.color.pn_card_stroke) : 0, wide ? PUi.dp(a, 1) : 0));
         c.setFocusable(true);
-        TextView tile = PUi.text(a, "", 17, R.color.bn_text, 400);
+        TextView tile = PUi.text(a, "", 17, R.color.pn_text, 400);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.bn_tint), PUi.dp(a, 11), 0, 0));
+        tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.pn_tint), PUi.dp(a, 11), 0, 0));
         tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         Icons.tile(tile, icon);
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView h = PUi.text(a, head, wide ? 14 : 15, R.color.bn_text, 600);
+        TextView h = PUi.text(a, head, wide ? 14 : 15, R.color.pn_text, 600);
         h.setSingleLine(true);
         h.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (wide) {
@@ -960,7 +960,7 @@ public final class GameSheet {
             hl.setMarginStart(PUi.dp(a, 8));
             top.addView(h, hl);
             c.addView(top);
-            TextView v = PUi.text(a, value == null ? "" : value, 16, R.color.bn_text, 700);
+            TextView v = PUi.text(a, value == null ? "" : value, 16, R.color.pn_text, 700);
             v.setSingleLine(true);
             v.setEllipsize(android.text.TextUtils.TruncateAt.END);
             PUi.add(c, v, 6);
@@ -970,7 +970,7 @@ public final class GameSheet {
             col.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
             col.addView(h);
             if (value != null && value.length() > 0) {
-                TextView v = PUi.text(a, value, 13, lineColor != 0 ? lineColor : R.color.bn_text_2, 400);
+                TextView v = PUi.text(a, value, 13, lineColor != 0 ? lineColor : R.color.pn_text_2, 400);
                 v.setMaxLines(2);
                 v.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 col.addView(v);
@@ -978,24 +978,24 @@ public final class GameSheet {
         }
         LinearLayout lines = wide ? c : col;
         if (wide && line != null && line.length() > 0) {
-            TextView l = PUi.text(a, line, 12, lineColor != 0 ? lineColor : R.color.bn_text_2, 400);
+            TextView l = PUi.text(a, line, 12, lineColor != 0 ? lineColor : R.color.pn_text_2, 400);
             l.setMaxLines(2);
             l.setEllipsize(android.text.TextUtils.TruncateAt.END);
             PUi.add(c, l, 2);
         }
         if (wide && file != null) {
-            TextView f = PUi.text(a, file, 12, R.color.bn_text_2, 400);
+            TextView f = PUi.text(a, file, 12, R.color.pn_text_2, 400);
             f.setSingleLine(true);
             f.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             PUi.add(c, f, 2);
         }
         if (mark != null) {
-            TextView m = PUi.text(a, (String) mark[0], 12, (Integer) mark[1] != 0 ? (Integer) mark[1] : R.color.bn_text_2, 700);
-            Drawable ok = (Integer) mark[1] == R.color.bn_leaf ? Icons.get(a, "check", Icons.Ink.NORMAL) : null;
+            TextView m = PUi.text(a, (String) mark[0], 12, (Integer) mark[1] != 0 ? (Integer) mark[1] : R.color.pn_text_2, 700);
+            Drawable ok = (Integer) mark[1] == R.color.pn_leaf ? Icons.get(a, "check", Icons.Ink.NORMAL) : null;
             if (ok != null) {   // the app's ready mark (Builds' too): a check in a round circle. Icons.get, not getDrawable: the icon's ink is a theme attribute
                 ok = ok.mutate();
-                ok.setTint(PUi.col(a, R.color.bn_on_leaf));
-                android.graphics.drawable.LayerDrawable dot = new android.graphics.drawable.LayerDrawable(new Drawable[] { PUi.round(PUi.col(a, R.color.bn_leaf), PUi.dp(a, 999), 0, 0), ok });
+                ok.setTint(PUi.col(a, R.color.pn_on_leaf));
+                android.graphics.drawable.LayerDrawable dot = new android.graphics.drawable.LayerDrawable(new Drawable[] { PUi.round(PUi.col(a, R.color.pn_leaf), PUi.dp(a, 999), 0, 0), ok });
                 int s = PUi.dp(a, 16), in = PUi.dp(a, 3);
                 dot.setLayerInset(1, in, in, in, in);
                 dot.setBounds(0, 0, s, s);
@@ -1007,7 +1007,7 @@ public final class GameSheet {
         }
         if (!wide) c.addView(col, PUi.weight());
         if (action != null) {
-            TextView act = PUi.text(a, (String) action[0], 13, R.color.bn_accent, 700);
+            TextView act = PUi.text(a, (String) action[0], 13, R.color.pn_accent, 700);
             act.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             if (wide) {
                 c.addView(new android.widget.Space(a), new LinearLayout.LayoutParams(1, 0, 1));   // a Space asks for no height of its own (a View would take all a short page offers)
@@ -1138,12 +1138,12 @@ public final class GameSheet {
         boolean known = free > 0 && free != Long.MAX_VALUE;   // (MAX_VALUE: the volume is not known)
         String words = "Needs about " + SpaceEstimate.words(need) + (known ? ". " + SpaceEstimate.words(free) + " are free there." : ", a rough estimate.");
         row.value(warn != null ? warn + unpack + " Build still works, but it may run out of space part way." : words + unpack);
-        if (warn != null) row.value.setTextColor(PUi.col(a, R.color.bn_danger));
+        if (warn != null) row.value.setTextColor(PUi.col(a, R.color.pn_danger));
         if (known) {
             ProgressBar bar = Strip.card(a);
             bar.setMax(100);
             bar.setProgress((int) Math.max(2, Math.min(100, need * 100 / free)));
-            if (warn != null) bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PUi.col(a, R.color.bn_danger)));
+            if (warn != null) bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PUi.col(a, R.color.pn_danger)));
             ViewGroup col = (ViewGroup) row.value.getParent();
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = PUi.dp(a, 6);
@@ -1186,7 +1186,7 @@ public final class GameSheet {
         r.setFocusable(true);
         r.setClickable(true);
         r.setOnClickListener(Haptics.on(Haptics.Word.TICK, l));
-        TextView t = PUi.text(a, label, 15, R.color.bn_accent, 700);
+        TextView t = PUi.text(a, label, 15, R.color.pn_accent, 700);
         r.addView(t);
         TextView w = PUi.small(a, why);
         PUi.add(r, w, 2);

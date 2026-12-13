@@ -5,8 +5,8 @@ import android.graphics.Canvas;
 import android.view.View;
 
 /**
- * A tapped peanut of the drifting background cracks open instead of bursting (upstream's BananaBackgroundView draws a burst of flecks; one PEANUTS line
- * at the start of its drawBanana hands the first CRACK_MS of a pop to here). The app's own peanut (PeanutArt) at the tile's size and tilt: the seam
+ * A tapped peanut of the drifting background cracks open instead of bursting (upstream's PeanutBackgroundView draws a burst of flecks; one PEANUTS line
+ * at the start of its drawPeanut hands the first CRACK_MS of a pop to here). The app's own peanut (PeanutArt) at the tile's size and tilt: the seam
  * runs down it, the halves swing apart about the foot and show the kernels, and it fades away, calmly. After that upstream's view goes on as before:
  * the peanut stays away and grows back. Only in a Peanuts build, whose background is the peanut, and only while the system's animations are on.
  */

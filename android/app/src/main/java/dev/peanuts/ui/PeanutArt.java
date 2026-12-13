@@ -5,7 +5,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 
 /**
- * The app's peanut (res/drawable/ic_banana.xml of the peanuts source set: the same shell, 108 units across) split along its seam: drawn by PrepareCover
+ * The app's peanut (res/drawable/ic_peanut.xml of the peanuts source set: the same shell, 108 units across) split along its seam: drawn by PrepareCover
  * while shaders are prepared, by CrackedPeanut on About, and by Crack when a peanut of the background is tapped. A crack runs down the seam, the halves
  * swing apart about the foot (54, 90) and show the two kernels. Coordinates are the drawable's 108 units; the caller scales.
  */

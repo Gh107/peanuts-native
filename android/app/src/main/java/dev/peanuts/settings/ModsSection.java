@@ -373,7 +373,7 @@ public final class ModsSection {
         if (row instanceof LinearLayout && when != null) {   // the chip before the switch
             TextView chip = dev.peanuts.ui.PUi.chip(a, when);
             chip.setSingleLine(true);
-            if (when.equals("Needs a build")) { chip.setBackground(dev.peanuts.ui.PUi.round(dev.peanuts.ui.PUi.col(a, dev.peanuts.app.R.color.bn_banana), SectionUi.dp(999), 0, 0)); chip.setTextColor(dev.peanuts.ui.PUi.col(a, dev.peanuts.app.R.color.bn_on_banana)); }
+            if (when.equals("Needs a build")) { chip.setBackground(dev.peanuts.ui.PUi.round(dev.peanuts.ui.PUi.col(a, dev.peanuts.app.R.color.pn_primary), SectionUi.dp(999), 0, 0)); chip.setTextColor(dev.peanuts.ui.PUi.col(a, dev.peanuts.app.R.color.pn_on_primary)); }
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             cp.rightMargin = SectionUi.dp(6);
             LinearLayout r = (LinearLayout) row;

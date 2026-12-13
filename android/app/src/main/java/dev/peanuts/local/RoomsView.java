@@ -140,10 +140,10 @@ public final class RoomsView {
             ImageView icon = new ImageView(a);
             icon.setImageDrawable(dev.peanuts.ui.Icons.get(a, "search", dev.peanuts.ui.Icons.Ink.QUIET));
             icon.setScaleType(ImageView.ScaleType.CENTER);
-            icon.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 20), 0, 0));
+            icon.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 20), 0, 0));
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             empty.addView(icon, new LinearLayout.LayoutParams(PUi.dp(a, 64), PUi.dp(a, 64)));
-            TextView et = PUi.text(a, LocalText.NO_ROOMS, 17, R.color.bn_text, 700);
+            TextView et = PUi.text(a, LocalText.NO_ROOMS, 17, R.color.pn_text, 700);
             et.setGravity(Gravity.CENTER);
             PUi.add(empty, et, 10, PUi.wrap());
             emptyText = PUi.small(a, LocalText.empty("this game"));
@@ -255,14 +255,14 @@ public final class RoomsView {
             LinearLayout r = PUi.row(a);
             r.setTag(f.service);
             r.setPadding(PUi.dp(a, 12), PUi.dp(a, 12), PUi.dp(a, 12), PUi.dp(a, 12));
-            r.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 20), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1))));
+            r.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1))));
             TextView tile = PUi.tile(a, room.game != null ? room.game : f.txt.name, 52);
             cover(tile, f.txt.titleId);
             r.addView(tile);
             LinearLayout col = new LinearLayout(a);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
-            TextView t = PUi.text(a, title, 15.5f, R.color.bn_text, 700);
+            TextView t = PUi.text(a, title, 15.5f, R.color.pn_text, 700);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(t);
@@ -309,7 +309,7 @@ public final class RoomsView {
         /** The check in a banana circle for a room that can be joined, else the state's words (another version and other mods in the warning colour) */
         View mark(String state, boolean warn) {
             if (state == null) return LocalPage.disc(a, null, 30);
-            TextView s = PUi.text(a, state, 12.5f, warn ? R.color.bn_danger : R.color.bn_text_2, 600);
+            TextView s = PUi.text(a, state, 12.5f, warn ? R.color.pn_danger : R.color.pn_text_2, 600);
             s.setGravity(Gravity.END);
             s.setMaxLines(2);
             s.setMaxWidth(PUi.dp(a, 112));

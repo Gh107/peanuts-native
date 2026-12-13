@@ -232,7 +232,7 @@ public final class GamePage {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, 14), 0, 0, 0);
-        TextView name = PUi.text(a, f.name, 20, R.color.bn_text, 800);
+        TextView name = PUi.text(a, f.name, 20, R.color.pn_text, 800);
         name.setMaxLines(3);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setAccessibilityHeading(true);
@@ -283,7 +283,7 @@ public final class GamePage {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         Button b = PUi.button(a, pr.label, PUi.Kind.PRIMARY, Feel.heavy(v -> pr.run.run()));
-        b.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, pr.icon, R.color.bn_on_banana), null, null, null);
+        b.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, pr.icon, R.color.pn_on_primary), null, null, null);
         b.setCompoundDrawablePadding(PUi.dp(a, 4));
         b.setGravity(Gravity.CENTER);
         b.setEnabled(pr.enabled);
@@ -302,7 +302,7 @@ public final class GamePage {
     private static Button playButton(Activity a, Facts f) {
         playLabel = "Play";
         Button b = PUi.button(a, "Play", PUi.Kind.PRIMARY, Feel.launch(v -> { dev.peanuts.local.LocalStart.clear(a); f.play.run(); }));   // a plain start: no Local start armed
-        b.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_play, R.color.bn_on_banana), null, null, null);
+        b.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_play, R.color.pn_on_primary), null, null, null);
         b.setCompoundDrawablePadding(PUi.dp(a, 4));
         b.setGravity(Gravity.CENTER);
         return b;
@@ -317,7 +317,7 @@ public final class GamePage {
         cover.setTag(COVER_TAG);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         float coverR = ThemeParts.radius(a, ThemeParts.Part.COVER, PUi.dp(a, 16));
-        cover.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), coverR, 0, 0));
+        cover.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), coverR, 0, 0));
         cover.setForeground(ThemeParts.coverRim(a, PUi.dp(a, 16)));   // a theme of parts: the light round the cover (none as built)
         cover.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), coverR); }
@@ -346,7 +346,7 @@ public final class GamePage {
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(PUi.dp(a, 140), PUi.dp(a, 140));
         cp.topMargin = PUi.dp(a, 10);
         side.addView(cover, cp);
-        TextView name = PUi.text(a, f.name, 18, R.color.bn_text, 800);
+        TextView name = PUi.text(a, f.name, 18, R.color.pn_text, 800);
         name.setMaxLines(3);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setAccessibilityHeading(true);
@@ -426,7 +426,7 @@ public final class GamePage {
         bar.setOrientation(LinearLayout.VERTICAL);
         int p16 = PUi.dp(a, 16);
         bar.setPadding(p16, PUi.dp(a, 10), p16, PUi.dp(a, 14));
-        bar.setBackground(ThemeParts.surface(a, ThemeParts.Part.TOPBAR, PUi.col(a, R.color.bn_bg), 0, 0, 0));
+        bar.setBackground(ThemeParts.surface(a, ThemeParts.Part.TOPBAR, PUi.col(a, R.color.pn_bg), 0, 0, 0));
         bar.setElevation(PUi.dp(a, 6));
         bar.addView(pb, PUi.fill());
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
@@ -611,16 +611,16 @@ public final class GamePage {
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setMinimumHeight(PUi.dp(a, 52));
         t.setPadding(PUi.dp(a, 8), PUi.dp(a, 6), PUi.dp(a, 10), PUi.dp(a, 6));
-        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.bn_card), PUi.dp(a, 14), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.pn_card), PUi.dp(a, 14), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         t.addView(rowTile(a, "update"), new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, 10), 0, 0, 0);
-        TextView name = PUi.text(a, "Shader update", 14, R.color.bn_text, 600);
+        TextView name = PUi.text(a, "Shader update", 14, R.color.pn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(name);
-        TextView line = PUi.text(a, "Optional", 12, R.color.bn_text_2, 400);
+        TextView line = PUi.text(a, "Optional", 12, R.color.pn_text_2, 400);
         line.setSingleLine(true);
         col.addView(line);
         t.addView(col, PUi.weight());
@@ -651,16 +651,16 @@ public final class GamePage {
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setMinimumHeight(PUi.dp(a, 52));
         t.setPadding(PUi.dp(a, 8), PUi.dp(a, 6), PUi.dp(a, 10), PUi.dp(a, 6));
-        t.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 14), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1))));
+        t.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 14), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1))));
         t.addView(rowTile(a, "history"), new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, 10), 0, 0, 0);
-        TextView name = PUi.text(a, "What's new", 14, R.color.bn_text, 600);
+        TextView name = PUi.text(a, "What's new", 14, R.color.pn_text, 600);
         name.setSingleLine(true);
         col.addView(name);
         String when = v.version + (day == null ? "" : ", " + day);
-        TextView line = PUi.text(a, said == null ? when : when + ": " + said, 12, R.color.bn_text_2, 400);
+        TextView line = PUi.text(a, said == null ? when : when + ": " + said, 12, R.color.pn_text_2, 400);
         line.setSingleLine(true);
         line.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(line);
@@ -752,17 +752,17 @@ public final class GamePage {
         t.setMinimumHeight(PUi.dp(a, upright ? 104 : quiet ? 48 : 60));
         int pad = PUi.dp(a, upright ? 12 : 10);
         t.setPadding(pad, PUi.dp(a, upright ? 12 : 8), pad, PUi.dp(a, upright ? 12 : 8));
-        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, quiet ? Color.TRANSPARENT : PUi.col(a, R.color.bn_card), PUi.dp(a, 16), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, quiet ? Color.TRANSPARENT : PUi.col(a, R.color.pn_card), PUi.dp(a, 16), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         TextView ic = rowTile(a, ar.icon);
         t.addView(ic, new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(upright ? 0 : PUi.dp(a, 12), upright ? PUi.dp(a, 8) : 0, PUi.dp(a, 4), 0);
-        TextView name = PUi.text(a, ar.label, 15, R.color.bn_text, 600);
+        TextView name = PUi.text(a, ar.label, 15, R.color.pn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(name);
-        TextView l = PUi.text(a, line == null ? "" : line, 13, R.color.bn_text_2, 400);
+        TextView l = PUi.text(a, line == null ? "" : line, 13, R.color.pn_text_2, 400);
         if (upright) l.setMaxLines(2); else l.setSingleLine(true);
         l.setEllipsize(android.text.TextUtils.TruncateAt.END);
         l.setVisibility(line == null || line.length() == 0 ? View.GONE : View.VISIBLE);
@@ -822,9 +822,9 @@ public final class GamePage {
 
     /** A tile of 36 dp with a Peanuts icon (as a settings row's) */
     private static TextView rowTile(Context c, String icon) {
-        TextView t = PUi.text(c, "", 17, R.color.bn_text, 400);
+        TextView t = PUi.text(c, "", 17, R.color.pn_text, 400);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, PUi.col(c, R.color.bn_tint), PUi.dp(c, 11), 0, 0));
+        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, PUi.col(c, R.color.pn_tint), PUi.dp(c, 11), 0, 0));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         t.setLayoutParams(new LinearLayout.LayoutParams(PUi.dp(c, 36), PUi.dp(c, 36)));
         Icons.tile(t, icon);
@@ -850,11 +850,11 @@ public final class GamePage {
         LinearLayout t = new LinearLayout(a);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setPadding(wide ? 0 : PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
-        TextView title = PUi.text(a, ar.label, wide ? 20 : 22, R.color.bn_text, 800);
+        TextView title = PUi.text(a, ar.label, wide ? 20 : 22, R.color.pn_text, 800);
         title.setAccessibilityHeading(true);
         t.addView(title);
         if (!wide) {
-            TextView game = PUi.text(a, f.name, 12, R.color.bn_text_2, 400);
+            TextView game = PUi.text(a, f.name, 12, R.color.pn_text_2, 400);
             game.setSingleLine(true);
             game.setEllipsize(android.text.TextUtils.TruncateAt.END);
             t.addView(game);

@@ -50,14 +50,14 @@ final class CoverMarks {
         TextView t = new TextView(c);
         t.setText("New");
         t.setAllCaps(false);
-        t.setTextColor(PUi.col(c, R.color.bn_on_banana));
+        t.setTextColor(PUi.col(c, R.color.pn_on_primary));
         t.setTypeface(PUi.face(800));
         t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, Math.max(10f, markDp * 0.5f));
         t.setGravity(Gravity.CENTER);
         t.setIncludeFontPadding(false);
         int h = PUi.dp(c, markDp);
         t.setPadding(PUi.dp(c, markDp * 0.4f), 0, PUi.dp(c, markDp * 0.4f), 0);
-        t.setBackground(PUi.round(PUi.col(c, R.color.bn_banana), h / 2f, edged ? PUi.col(c, R.color.bn_on_banana) : 0, edged ? PUi.dp(c, 1.5f) : 0));
+        t.setBackground(PUi.round(PUi.col(c, R.color.pn_primary), h / 2f, edged ? PUi.col(c, R.color.pn_on_primary) : 0, edged ? PUi.dp(c, 1.5f) : 0));
         t.setElevation(PUi.dp(c, 2));
         t.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);   // the cover's description says it
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, h, Gravity.TOP | Gravity.START);
@@ -103,18 +103,18 @@ final class CoverMarks {
         v.setOrientation(LinearLayout.HORIZONTAL);
         v.setGravity(Gravity.CENTER_VERTICAL);
         int h = PUi.dp(c, markDp);
-        int pale = BuildPill.blend(PUi.col(c, R.color.bn_banana), 0xFFFFFFFF, 0.7f);
-        v.setBackground(PUi.round(pale, h / 2f, PUi.col(c, R.color.bn_banana_deep), Math.max(1, PUi.dp(c, 1))));
+        int pale = BuildPill.blend(PUi.col(c, R.color.pn_primary), 0xFFFFFFFF, 0.7f);
+        v.setBackground(PUi.round(pale, h / 2f, PUi.col(c, R.color.pn_primary_deep), Math.max(1, PUi.dp(c, 1))));
         v.setPadding(Math.round(h * 0.22f), 0, Math.round(h * (place > 0 ? 0.34f : 0.22f)), 0);
         v.setMinimumWidth(h);
         v.setElevation(PUi.dp(c, 1.5f));
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ImageView glass = new ImageView(c);
-        glass.setImageDrawable(icon(c, "hourglass", PUi.col(c, R.color.bn_on_banana)));
+        glass.setImageDrawable(icon(c, "hourglass", PUi.col(c, R.color.pn_on_primary)));
         int g = Math.round(h * 0.62f);
         v.addView(glass, new LinearLayout.LayoutParams(g, g));
         if (place > 0) {
-            TextView t = PUi.text(c, "#" + place, markDp * 0.5f, R.color.bn_on_banana, 800);
+            TextView t = PUi.text(c, "#" + place, markDp * 0.5f, R.color.pn_on_primary, 800);
             t.setIncludeFontPadding(false);
             LinearLayout.LayoutParams lp = PUi.wrap();
             lp.leftMargin = Math.round(h * 0.08f);
@@ -158,7 +158,7 @@ final class CoverMarks {
         BuildPill(Context c, int markDp, int percent, boolean edged) {
             super(c);
             h = PUi.dp(c, markDp);
-            banana = PUi.col(c, R.color.bn_banana); deep = PUi.col(c, R.color.bn_banana_deep); leaf = PUi.col(c, R.color.bn_leaf); onBanana = PUi.col(c, R.color.bn_on_banana);
+            banana = PUi.col(c, R.color.pn_primary); deep = PUi.col(c, R.color.pn_primary_deep); leaf = PUi.col(c, R.color.pn_leaf); onBanana = PUi.col(c, R.color.pn_on_primary);
             edge = edged ? onBanana : 0;
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeWidth(Math.max(1, PUi.dp(c, 1.5f)));   // as a round mark's outline (round)
@@ -167,7 +167,7 @@ final class CoverMarks {
             hammer.setCallback(this);
             hammer.still(!Motion.on());
             tool = icon(c, "build", onBanana);
-            check = icon(c, "check", PUi.col(c, R.color.bn_on_leaf));
+            check = icon(c, "check", PUi.col(c, R.color.pn_on_leaf));
             text.setColor(onBanana);
             text.setTypeface(Typeface.create(Typeface.SANS_SERIF, 800, false));
             text.setTextSize(h * 0.46f);
@@ -298,12 +298,12 @@ final class CoverMarks {
         Tape(Context c, float radiusPx) {
             super(c);
             radius = radiusPx;
-            band.setColor(PUi.col(c, R.color.bn_banana));
+            band.setColor(PUi.col(c, R.color.pn_primary));
             band.setShadowLayer(PUi.dp(c, 2), 0, PUi.dp(c, 1), 0x55000000);
-            letters.setColor(PUi.col(c, R.color.bn_on_banana));
+            letters.setColor(PUi.col(c, R.color.pn_on_primary));
             letters.setTypeface(Typeface.create(Typeface.SANS_SERIF, 800, false));
             letters.setLetterSpacing(0.12f);
-            peanut = icon(c, "peanut", PUi.col(c, R.color.bn_on_banana));
+            peanut = icon(c, "peanut", PUi.col(c, R.color.pn_on_primary));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 

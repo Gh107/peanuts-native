@@ -73,7 +73,7 @@ class EveryWindow(unittest.TestCase):
     def test_whole_window_dialogs_are_watched(self):
         """A dialog in the launcher's theme fills the window: it hands its window to SystemBars, else the bars come back over it"""
         for path, src in java_files().items():
-            if re.search(r'new (android\.app\.)?Dialog\([^;]*R\.style\.Theme_Banana\)', src):
+            if re.search(r'new (android\.app\.)?Dialog\([^;]*R\.style\.Theme_Peanuts\)', src):
                 self.assertIn('SystemBars.watch(', src, path)
         self.assertIn('dev.peanuts.ui.SystemBars.watch(w);', read(SRC / 'dev/peanuts/local/LocalPage.java'))
 

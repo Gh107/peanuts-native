@@ -63,14 +63,14 @@ public final class PadView extends View {
     public PadView(Context c) {
         super(c);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        boolean night = PadArt.night(c.getColor(R.color.bn_bg));   // the app's theme decides, not only Android's dark mode
+        boolean night = PadArt.night(c.getColor(R.color.pn_bg));   // the app's theme decides, not only Android's dark mode
         theme = night ? 0 : 1;
         fill.setStyle(Paint.Style.FILL);
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.DEFAULT_BOLD);
         load(c);
-        pal = art == null ? null : art.palette(night, c.getColor(R.color.bn_banana), c.getColor(R.color.bn_banana_deep), c.getColor(R.color.bn_on_banana));
+        pal = art == null ? null : art.palette(night, c.getColor(R.color.pn_primary), c.getColor(R.color.pn_primary_deep), c.getColor(R.color.pn_on_primary));
         defaults();
         kind(kind);
     }

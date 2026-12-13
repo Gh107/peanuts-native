@@ -60,10 +60,10 @@ public final class LayoutChoice {
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(22 * dp);
         box.setPadding(pad, Math.round(20 * dp), pad, Math.round(10 * dp));
-        box.setBackground(PUi.round(PUi.col(a, R.color.bn_card), 28 * dp, 0, 0));
-        TextView title = PUi.text(a, "How should the in-game menus look?", 22, R.color.bn_text, 700);
+        box.setBackground(PUi.round(PUi.col(a, R.color.pn_card), 28 * dp, 0, 0));
+        TextView title = PUi.text(a, "How should the in-game menus look?", 22, R.color.pn_text, 700);
         box.addView(title);
-        TextView intro = PUi.text(a, "Pick how the menus look in a game. The menu's own settings change it later.", 14, R.color.bn_text_2, 400);
+        TextView intro = PUi.text(a, "Pick how the menus look in a game. The menu's own settings change it later.", 14, R.color.pn_text_2, 400);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ip.topMargin = Math.round(6 * dp);
         box.addView(intro, ip);
@@ -90,7 +90,7 @@ public final class LayoutChoice {
         ScrollView list = new ScrollView(a);   // a short screen: the cards scroll between the title and Later
         list.addView(cards);
         box.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));   // the one to shrink
-        TextView later = PUi.text(a, "Later", 15, R.color.bn_accent, 700);
+        TextView later = PUi.text(a, "Later", 15, R.color.pn_accent, 700);
         int lh = Math.round(16 * dp), lv = Math.round(10 * dp);
         later.setPadding(lh, lv, lh, lv);
         later.setBackground(PUi.ripple(a, PUi.round(android.graphics.Color.TRANSPARENT, 99 * dp, 0, 0)));
@@ -134,9 +134,9 @@ public final class LayoutChoice {
         c.setPadding(p, p, p, p);
         float r = 18 * dp;
         StateListDrawable frame = new StateListDrawable();   // over the card: the controller's focus as an outline, nothing else
-        frame.addState(new int[] {android.R.attr.state_focused}, PUi.round(android.graphics.Color.TRANSPARENT, r, PUi.col(a, R.color.bn_banana_deep), Math.round(3 * dp)));
+        frame.addState(new int[] {android.R.attr.state_focused}, PUi.round(android.graphics.Color.TRANSPARENT, r, PUi.col(a, R.color.pn_primary_deep), Math.round(3 * dp)));
         frame.addState(new int[] {}, new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-        c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_tint), r, 0, 0)));
+        c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_tint), r, 0, 0)));
         c.setForeground(frame);
         c.setFocusable(true);
         c.setClickable(true);
@@ -149,20 +149,20 @@ public final class LayoutChoice {
         android.widget.FrameLayout top = new android.widget.FrameLayout(a);   // the picture, with the two screens' badge in its corner
         top.addView(pic, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (twoScreens) {
-            TextView tag = PUi.text(a, "For two screens", 12, R.color.bn_on_banana, 600);
+            TextView tag = PUi.text(a, "For two screens", 12, R.color.pn_on_primary, 600);
             int h = Math.round(8 * dp), v = Math.round(3 * dp);
             tag.setPadding(h, v, h, v);
-            tag.setBackground(PUi.round(PUi.col(a, R.color.bn_banana), 99 * dp, 0, 0));
+            tag.setBackground(PUi.round(PUi.col(a, R.color.pn_primary), 99 * dp, 0, 0));
             top.addView(tag, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                     android.view.Gravity.TOP | android.view.Gravity.START));
         }
         c.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.round(PICTURE_DP * dp)));   // one box for every picture, so the names line up
-        TextView name = PUi.text(a, NAMES[i], 15, R.color.bn_text, 700);
+        TextView name = PUi.text(a, NAMES[i], 15, R.color.pn_text, 700);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = Math.round(8 * dp);
         c.addView(name, np);
-        TextView line = PUi.text(a, LINES[i], 12.5f, R.color.bn_text_2, 400);
+        TextView line = PUi.text(a, LINES[i], 12.5f, R.color.pn_text_2, 400);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Math.round(2 * dp);
         c.addView(line, lp);

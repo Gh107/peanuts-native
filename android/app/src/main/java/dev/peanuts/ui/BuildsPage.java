@@ -217,7 +217,7 @@ public final class BuildsPage {
         LinearLayout h = PUi.row(a);
         h.setGravity(Gravity.CENTER_VERTICAL);
         h.addView(PUi.back(a, v -> close(a)), new LinearLayout.LayoutParams(PUi.dp(a, 44), PUi.dp(a, 44)));
-        TextView t = PUi.text(a, "Builds", 22, R.color.bn_text, 800);
+        TextView t = PUi.text(a, "Builds", 22, R.color.pn_text, 800);
         t.setAccessibilityHeading(true);
         LinearLayout.LayoutParams tl = PUi.weight();
         tl.setMarginStart(PUi.dp(a, 14));
@@ -244,13 +244,13 @@ public final class BuildsPage {
             boolean on = key.equals(tab);
             LinearLayout t = new LinearLayout(a);
             t.setOrientation(LinearLayout.VERTICAL);
-            TextView l = PUi.text(a, labels[k], 15, on ? R.color.bn_accent : R.color.bn_text_2, on ? 700 : 600);
+            TextView l = PUi.text(a, labels[k], 15, on ? R.color.pn_accent : R.color.pn_text_2, on ? 700 : 600);
             l.setSingleLine(true);
             l.setGravity(Gravity.CENTER);
             l.setPadding(PUi.dp(a, 12), PUi.dp(a, 10), PUi.dp(a, 12), PUi.dp(a, 8));
             t.addView(l);
             View bar = new View(a);
-            bar.setBackground(PUi.round(PUi.col(a, R.color.bn_accent), PUi.dp(a, 2), 0, 0));
+            bar.setBackground(PUi.round(PUi.col(a, R.color.pn_accent), PUi.dp(a, 2), 0, 0));
             bar.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
             LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(a, 3));
             bl.leftMargin = bl.rightMargin = PUi.dp(a, 8);
@@ -300,7 +300,7 @@ public final class BuildsPage {
         if (!waiting.isEmpty()) upNext(a, c, n, q, waiting);
         if (n == null && waiting.isEmpty()) {
             LinearLayout e = card(a);
-            e.addView(PUi.text(a, "Nothing builds now", 16, R.color.bn_text, 700));
+            e.addView(PUi.text(a, "Nothing builds now", 16, R.color.pn_text, 700));
             PUi.add(e, PUi.small(a, "A game's page builds it, and Build all builds every game that needs it, one after the other. History shows the builds that ended."), 4);
             Button all = PUi.button(a, "Build all…", PUi.Kind.TONAL, Haptics.on(Haptics.Word.TICK, v -> Library.buildAll(a)));
             PUi.add(e, all, 12, PUi.wrap());
@@ -319,7 +319,7 @@ public final class BuildsPage {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, 14), 0, 0, 0);
-        TextView name = PUi.text(a, n.mods ? n.name + " with mods" : n.name, 17, R.color.bn_text, 800);
+        TextView name = PUi.text(a, n.mods ? n.name + " with mods" : n.name, 17, R.color.pn_text, 800);
         name.setMaxLines(2);
         col.addView(name);
         BuildQueue.Item it = n.mods ? null : q.get(n.id);
@@ -328,14 +328,14 @@ public final class BuildsPage {
         col.addView(PUi.small(a, sub));
         top.addView(col, PUi.weight());
         card.addView(top);
-        nowWait = PUi.text(a, "", 14, R.color.bn_text, 600);
+        nowWait = PUi.text(a, "", 14, R.color.pn_text, 600);
         nowWait.setVisibility(View.GONE);
         PUi.add(card, nowWait, 10);
         nowBar = Strip.card(a);
         nowBar.setMax(100);
         PUi.add(card, nowBar, 12);
         LinearLayout under = PUi.row(a);
-        nowPct = PUi.text(a, "", 14, R.color.bn_accent, 700);
+        nowPct = PUi.text(a, "", 14, R.color.pn_accent, 700);
         under.addView(nowPct, PUi.weight());
         nowLeft = PUi.small(a, "");
         under.addView(nowLeft, PUi.wrap());
@@ -384,18 +384,18 @@ public final class BuildsPage {
         else if (at) {
             ProgressBar spin = new ProgressBar(a, null, android.R.attr.progressBarStyleSmall);
             spin.setIndeterminate(true);
-            spin.setIndeterminateTintList(ColorStateList.valueOf(PUi.col(a, R.color.bn_banana)));
+            spin.setIndeterminateTintList(ColorStateList.valueOf(PUi.col(a, R.color.pn_primary)));
             spin.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             mark = spin;
         } else mark = new View(a);
         r.addView(mark, new LinearLayout.LayoutParams(PUi.dp(a, 18), PUi.dp(a, 18)));
-        TextView name = PUi.text(a, BuildSteps.NAMES[s], 14, done || at ? R.color.bn_text : R.color.bn_text_2, at ? 700 : 500);
+        TextView name = PUi.text(a, BuildSteps.NAMES[s], 14, done || at ? R.color.pn_text : R.color.pn_text_2, at ? 700 : 500);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams nl = PUi.weight();
         nl.setMarginStart(PUi.dp(a, 10));
         r.addView(name, nl);
-        TextView right = PUi.text(a, "", 13, at ? R.color.bn_accent : R.color.bn_text_2, at ? 700 : 400);
+        TextView right = PUi.text(a, "", 13, at ? R.color.pn_accent : R.color.pn_text_2, at ? 700 : 400);
         r.addView(right, PUi.wrap());
         stepRight[s] = right;
         return r;
@@ -403,10 +403,10 @@ public final class BuildsPage {
 
     /** The app's ready mark: a check in a round leaf circle (as a ready cover's) */
     private static View readyMark(Activity a, int dp) {
-        TextView ok = PUi.text(a, "✓", Math.max(9, dp / 2 + 2), R.color.bn_on_leaf, 700);
+        TextView ok = PUi.text(a, "✓", Math.max(9, dp / 2 + 2), R.color.pn_on_leaf, 700);
         ok.setGravity(Gravity.CENTER);
         ok.setIncludeFontPadding(false);
-        ok.setBackground(PUi.round(PUi.col(a, R.color.bn_leaf), PUi.dp(a, 999), 0, 0));
+        ok.setBackground(PUi.round(PUi.col(a, R.color.pn_leaf), PUi.dp(a, 999), 0, 0));
         ok.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return ok;
     }
@@ -443,7 +443,7 @@ public final class BuildsPage {
     /** The queue is paused: who goes on first, Resume and Stop all */
     private static void paused(Activity a, LinearLayout c, BuildQueue.Item first) {
         LinearLayout card = card(a);
-        card.addView(PUi.text(a, "The build queue is paused", 16, R.color.bn_text, 700));
+        card.addView(PUi.text(a, "The build queue is paused", 16, R.color.pn_text, 700));
         PUi.add(card, PUi.small(a, "Resume goes on with " + first.name() + ", where it stopped."), 4);
         LinearLayout b = PUi.row(a);
         Button go = PUi.button(a, "Resume", PUi.Kind.TONAL, v -> { Haptics.play(v, Haptics.Word.HEAVY); BuildPipeline.release(a); });
@@ -467,7 +467,7 @@ public final class BuildsPage {
         LinearLayout card = card(a);
         card.addView(PUi.text(a, BuildQueue.WAIT_HEAT.equals(w) ? "Waiting: the phone is hot" : BuildQueue.WAIT_BATTERY.equals(w) ? "Waiting: the battery is low"
                 : BuildQueue.WAIT_GAME.equals(w) ? "Waiting: a game is running" : BuildQueue.WAIT_CHARGER.equals(w) ? "Waiting for the charger"
-                : BuildQueue.WAIT_NIGHT.equals(w) ? "Waiting for the night" : "Waiting", 16, R.color.bn_text, 700));
+                : BuildQueue.WAIT_NIGHT.equals(w) ? "Waiting for the night" : "Waiting", 16, R.color.pn_text, 700));
         PUi.add(card, PUi.small(a, BuildQueue.waitText(w)), 4);
         PUi.add(card, PUi.small(a, next.name() + " builds next."), 4);
         View first;
@@ -496,7 +496,7 @@ public final class BuildsPage {
         LinearLayout card = card(a);
         LinearLayout head = PUi.row(a);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(PUi.text(a, "Up next", 16, R.color.bn_text, 700), PUi.weight());
+        head.addView(PUi.text(a, "Up next", 16, R.color.pn_text, 700), PUi.weight());
         long wait = BuildQueue.startsIn(BuildPipeline.waitReason(), java.util.Calendar.getInstance());   // a queue that waits for the night starts then, not now
         long total = (n == null || n.left < 0 ? 0 : n.left) + Math.max(0, wait);
         List<Long> each = new ArrayList<>();
@@ -514,7 +514,7 @@ public final class BuildsPage {
             LinearLayout col = new LinearLayout(a);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
-            TextView name = PUi.text(a, i.name(), 15, R.color.bn_text, 600);
+            TextView name = PUi.text(a, i.name(), 15, R.color.pn_text, 600);
             name.setSingleLine(true);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(name);
@@ -612,7 +612,7 @@ public final class BuildsPage {
         List<BuildHistory.Record> list = h == null ? new ArrayList<>() : h.list();
         if (list.isEmpty()) {
             LinearLayout e = card(a);
-            e.addView(PUi.text(a, "No builds yet", 16, R.color.bn_text, 700));
+            e.addView(PUi.text(a, "No builds yet", 16, R.color.pn_text, 700));
             PUi.add(e, PUi.small(a, "The builds that end on this device show here: how long each one took, and why one stopped and what helps."), 4);
             e.setFocusable(true);
             keyed.add(e);
@@ -666,12 +666,12 @@ public final class BuildsPage {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(PUi.dp(a, 60));
         row.setPadding(PUi.dp(a, 10), PUi.dp(a, 8), PUi.dp(a, 12), PUi.dp(a, 8));
-        row.setBackground(PUi.ripple(a, PUi.round(open ? PUi.col(a, R.color.bn_tint) : Color.TRANSPARENT, PUi.dp(a, 14), 0, 0)));
+        row.setBackground(PUi.ripple(a, PUi.round(open ? PUi.col(a, R.color.pn_tint) : Color.TRANSPARENT, PUi.dp(a, 14), 0, 0)));
         row.addView(cover(a, r.titleId, r.name(), 42));
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
-        TextView name = PUi.text(a, r.mods ? r.name() + " with mods" : r.name(), 15, R.color.bn_text, 600);
+        TextView name = PUi.text(a, r.mods ? r.name() + " with mods" : r.name(), 15, R.color.pn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(name);
@@ -682,11 +682,11 @@ public final class BuildsPage {
         status.setGravity(Gravity.CENTER_VERTICAL);
         if (r.ready() || r.companionOnly()) {
             status.addView(readyMark(a, 16), new LinearLayout.LayoutParams(PUi.dp(a, 16), PUi.dp(a, 16)));
-            TextView t = PUi.text(a, line, 13, r.ready() ? R.color.bn_leaf : R.color.bn_text_2, 600);
+            TextView t = PUi.text(a, line, 13, r.ready() ? R.color.pn_leaf : R.color.pn_text_2, 600);
             LinearLayout.LayoutParams tl = PUi.wrap();
             tl.setMarginStart(PUi.dp(a, 6));
             status.addView(t, tl);
-        } else status.addView(PUi.text(a, line, 13, r.cancelled() ? R.color.bn_text_2 : R.color.bn_danger, 600));
+        } else status.addView(PUi.text(a, line, 13, r.cancelled() ? R.color.pn_text_2 : R.color.pn_danger, 600));
         col.addView(status);
         row.addView(col, PUi.weight());
         row.addView(PUi.small(a, android.text.format.DateFormat.getTimeFormat(a).format(new java.util.Date(r.ended))), PUi.wrap());
@@ -822,7 +822,7 @@ public final class BuildsPage {
     /** The ⋯ at the end of a waiting game's row (its menu: the row's own tap) */
     private static void moreMark(Activity a, LinearLayout row) {
         android.widget.ImageView m = new android.widget.ImageView(a);
-        m.setImageDrawable(PUi.icon(a, R.drawable.ic_more, R.color.bn_text_2));
+        m.setImageDrawable(PUi.icon(a, R.drawable.ic_more, R.color.pn_text_2));
         m.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(m, new LinearLayout.LayoutParams(PUi.dp(a, 22), PUi.dp(a, 22)));
     }

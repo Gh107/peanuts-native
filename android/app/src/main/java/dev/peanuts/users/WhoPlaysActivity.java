@@ -92,7 +92,7 @@ public final class WhoPlaysActivity extends Activity {
     private List<UsersPort.User> users;
     private final java.util.Map<String, View> cards = new java.util.HashMap<>();
     private Bottom bottom;
-    private dev.peanuts.app.BananaBackgroundView bananas;
+    private dev.peanuts.app.PeanutBackgroundView bananas;
     private LinearLayout alwaysHolder;   // "Always X" under the cards, made anew for the picked user
 
     @SuppressWarnings("deprecation")   // the untyped overload, the only one before API 33
@@ -110,9 +110,9 @@ public final class WhoPlaysActivity extends Activity {
         boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
+        root.setBackgroundColor(PUi.col(this, R.color.pn_bg));
         FrameLayout frame = new FrameLayout(this);
-        bananas = new dev.peanuts.app.BananaBackgroundView(this);
+        bananas = new dev.peanuts.app.PeanutBackgroundView(this);
         frame.addView(bananas, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));   // the app's drifting peanuts, as on Home
         root.addView(frame, new LinearLayout.LayoutParams(wide ? 0 : ViewGroup.LayoutParams.MATCH_PARENT, wide ? ViewGroup.LayoutParams.MATCH_PARENT : 0, 1));
         FrameLayout inline = new FrameLayout(this);
@@ -138,12 +138,12 @@ public final class WhoPlaysActivity extends Activity {
         int p = PUi.dp(this, 26);
         col.setPadding(p, PUi.dp(this, 20), p, p);
         col.addView(dev.peanuts.ui.Themes.badge(this, 52));   // the app's mark, as at the top of Home
-        TextView title = PUi.text(this, "Who's playing?", 26, R.color.bn_text, 800);
+        TextView title = PUi.text(this, "Who's playing?", 26, R.color.pn_text, 800);
         title.setGravity(Gravity.CENTER);
         title.setAccessibilityHeading(true);
         PUi.add(col, title, 10, PUi.wrap());
         TextView sub = PUi.text(this, game == null ? "Every game you start here plays as this user. Switch with the picture at the top right of Home."
-                : (name != null ? name : "This game") + " keeps a save for each user.", 14, R.color.bn_text_2, 400);
+                : (name != null ? name : "This game") + " keeps a save for each user.", 14, R.color.pn_text_2, 400);
         sub.setGravity(Gravity.CENTER);
         PUi.add(col, sub, 4, PUi.wrap());
         TileGrid grid = new TileGrid(this, 140, 18, 8).centred();   // every user on the screen, in rows the width holds (two on a phone held upright): no card cut at the edge
@@ -176,7 +176,7 @@ public final class WhoPlaysActivity extends Activity {
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
-        return PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(c, on ? 2 : 1));
+        return PUi.round(PUi.col(c, R.color.pn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.pn_primary : R.color.pn_card_stroke), PUi.dp(c, on ? 2 : 1));
     }
 
     private View card(UsersPort.User u, int index) {
@@ -190,7 +190,7 @@ public final class WhoPlaysActivity extends Activity {
         c.setClickable(true);
         c.setContentDescription(u.name);
         c.addView(UserFace.box(this, u.name, UserPictures.of(getFilesDir(), u.uid, index), 120, 14, true));   // the tile's width, as the Users page's cards
-        TextView n = PUi.text(this, u.name, 18, R.color.bn_text, 700);
+        TextView n = PUi.text(this, u.name, 18, R.color.pn_text, 700);
         n.setPadding(0, PUi.dp(this, 6), 0, 0);
         c.addView(n, PUi.wrap());
         c.addView(PUi.small(this, game == null ? UsersPage.savesText(UsersPage.saves(this, u.uid)) : hasSave(u.uid) ? "Has a save" : "No save yet"), PUi.wrap());
@@ -255,7 +255,7 @@ public final class WhoPlaysActivity extends Activity {
         LinearLayout text = new LinearLayout(c);
         text.setOrientation(LinearLayout.VERTICAL);
         text.setPadding(PUi.dp(c, 12), 0, 0, 0);
-        TextView n = PUi.text(c, name != null ? name : "", 20, R.color.bn_text, 800);
+        TextView n = PUi.text(c, name != null ? name : "", 20, R.color.pn_text, 800);
         n.setMaxLines(2);
         text.addView(n);
         LinearLayout chips = new LinearLayout(c);
@@ -284,7 +284,7 @@ public final class WhoPlaysActivity extends Activity {
         LinearLayout text = new LinearLayout(c);
         text.setOrientation(LinearLayout.VERTICAL);
         text.setPadding(PUi.dp(c, 14), 0, 0, 0);
-        TextView n = PUi.text(c, u.name, 24, R.color.bn_text, 800);
+        TextView n = PUi.text(c, u.name, 24, R.color.pn_text, 800);
         n.setSingleLine(true);
         n.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text.addView(n);

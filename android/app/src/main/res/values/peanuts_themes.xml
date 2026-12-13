@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Themes (Settings › App › Look › Theme, dev.peanuts.theme): each of Banana's 15 bn_* colours is, in this overlay, a colour list that reads
+    <!-- Themes (Settings › App › Look › Theme, dev.peanuts.theme): each of Banana's 15 pn_* colours is, in this overlay, a colour list that reads
          one of these attributes (res/color, res/color-night), and dev.peanuts.theme.Themes puts one PeanutsColors style on every activity's theme,
-         on the application's and on the Peanuts presentations' before their views are made. Every screen that reads bn_* takes the theme that way,
+         on the application's and on the Peanuts presentations' before their views are made. Every screen that reads pn_* takes the theme that way,
          without a line in Ui, PUi or MainActivity. Classic is upstream's own two sets (values-night/peanuts_classic_colors.xml): it still follows
          Android's dark mode -->
     <attr name="pnBg" format="color" />
     <attr name="pnCard" format="color" />
     <attr name="pnCardStroke" format="color" />
     <attr name="pnTint" format="color" />
-    <attr name="pnBanana" format="color" />
-    <attr name="pnBananaDeep" format="color" />
-    <attr name="pnOnBanana" format="color" />
+    <attr name="pnPrimary" format="color" />
+    <attr name="pnPrimaryDeep" format="color" />
+    <attr name="pnOnPrimary" format="color" />
     <attr name="pnText" format="color" />
     <attr name="pnText2" format="color" />
     <attr name="pnAccent" format="color" />
@@ -26,9 +26,9 @@
         <item name="pnCard">@color/pn_classic_card</item>
         <item name="pnCardStroke">@color/pn_classic_card_stroke</item>
         <item name="pnTint">@color/pn_classic_tint</item>
-        <item name="pnBanana">@color/pn_classic_banana</item>
-        <item name="pnBananaDeep">@color/pn_classic_banana_deep</item>
-        <item name="pnOnBanana">@color/pn_classic_on_banana</item>
+        <item name="pnPrimary">@color/pn_classic_primary</item>
+        <item name="pnPrimaryDeep">@color/pn_classic_primary_deep</item>
+        <item name="pnOnPrimary">@color/pn_classic_on_primary</item>
         <item name="pnText">@color/pn_classic_text</item>
         <item name="pnText2">@color/pn_classic_text_2</item>
         <item name="pnAccent">@color/pn_classic_accent</item>
@@ -45,9 +45,9 @@
         <item name="pnCard">#FF141210</item>
         <item name="pnCardStroke">#FF2A2622</item>
         <item name="pnTint">#FF221F1B</item>
-        <item name="pnBanana">#FFFFD43B</item>
-        <item name="pnBananaDeep">#FFF2B705</item>
-        <item name="pnOnBanana">#FF3B2611</item>
+        <item name="pnPrimary">#FFFFD43B</item>
+        <item name="pnPrimaryDeep">#FFF2B705</item>
+        <item name="pnOnPrimary">#FF3B2611</item>
         <item name="pnText">#FFF7F2EA</item>
         <item name="pnText2">#FFADA497</item>
         <item name="pnAccent">#FFFFD43B</item>
@@ -64,9 +64,9 @@
         <item name="pnCard">#FF0F1F27</item>
         <item name="pnCardStroke">#FF1C333D</item>
         <item name="pnTint">#FF163039</item>
-        <item name="pnBanana">#FFB9A4FF</item>
-        <item name="pnBananaDeep">#FF9A80F5</item>
-        <item name="pnOnBanana">#FF1A0F3D</item>
+        <item name="pnPrimary">#FFB9A4FF</item>
+        <item name="pnPrimaryDeep">#FF9A80F5</item>
+        <item name="pnOnPrimary">#FF1A0F3D</item>
         <item name="pnText">#FFE7F3F2</item>
         <item name="pnText2">#FF9DBAB7</item>
         <item name="pnAccent">#FFB9A4FF</item>
@@ -83,9 +83,9 @@
         <item name="pnCard">#FF1A2125</item>
         <item name="pnCardStroke">#FF2A3338</item>
         <item name="pnTint">#FF232C31</item>
-        <item name="pnBanana">#FFFF9F5A</item>
-        <item name="pnBananaDeep">#FFF07F33</item>
-        <item name="pnOnBanana">#FF2E1404</item>
+        <item name="pnPrimary">#FFFF9F5A</item>
+        <item name="pnPrimaryDeep">#FFF07F33</item>
+        <item name="pnOnPrimary">#FF2E1404</item>
         <item name="pnText">#FFECEFEA</item>
         <item name="pnText2">#FFA3AEAA</item>
         <item name="pnAccent">#FFFF9F5A</item>
@@ -102,9 +102,9 @@
         <item name="pnCard">#FF22172F</item>
         <item name="pnCardStroke">#FF3A2A4A</item>
         <item name="pnTint">#FF31233F</item>
-        <item name="pnBanana">#FFFFB36B</item>
-        <item name="pnBananaDeep">#FFF5934A</item>
-        <item name="pnOnBanana">#FF3A1A05</item>
+        <item name="pnPrimary">#FFFFB36B</item>
+        <item name="pnPrimaryDeep">#FFF5934A</item>
+        <item name="pnOnPrimary">#FF3A1A05</item>
         <item name="pnText">#FFFBF0F2</item>
         <item name="pnText2">#FFCDB0C2</item>
         <item name="pnAccent">#FFFFB36B</item>
@@ -121,9 +121,9 @@
         <item name="pnCard">#FFFFFDF8</item>
         <item name="pnCardStroke">#FFE3DDD0</item>
         <item name="pnTint">#FFECE6DA</item>
-        <item name="pnBanana">#FF2D5BA8</item>
-        <item name="pnBananaDeep">#FF24498A</item>
-        <item name="pnOnBanana">#FFFFFFFF</item>
+        <item name="pnPrimary">#FF2D5BA8</item>
+        <item name="pnPrimaryDeep">#FF24498A</item>
+        <item name="pnOnPrimary">#FFFFFFFF</item>
         <item name="pnText">#FF1E2226</item>
         <item name="pnText2">#FF5A616B</item>
         <item name="pnAccent">#FF2D5BA8</item>
@@ -140,9 +140,9 @@
         <item name="pnCard">#FF1B1B1B</item>
         <item name="pnCardStroke">#FF2E2E2E</item>
         <item name="pnTint">#FF262626</item>
-        <item name="pnBanana">#FFEDEDED</item>
-        <item name="pnBananaDeep">#FFCFCFCF</item>
-        <item name="pnOnBanana">#FF111111</item>
+        <item name="pnPrimary">#FFEDEDED</item>
+        <item name="pnPrimaryDeep">#FFCFCFCF</item>
+        <item name="pnOnPrimary">#FF111111</item>
         <item name="pnText">#FFF2F2F2</item>
         <item name="pnText2">#FFA8A8A8</item>
         <item name="pnAccent">#FFEDEDED</item>
@@ -159,9 +159,9 @@
         <item name="pnCard">#FFF8FBFD</item>
         <item name="pnCardStroke">#FFD2DEE8</item>
         <item name="pnTint">#FFE2EBF2</item>
-        <item name="pnBanana">#FF2C6CAA</item>
-        <item name="pnBananaDeep">#FF235889</item>
-        <item name="pnOnBanana">#FFFFFFFF</item>
+        <item name="pnPrimary">#FF2C6CAA</item>
+        <item name="pnPrimaryDeep">#FF235889</item>
+        <item name="pnOnPrimary">#FFFFFFFF</item>
         <item name="pnText">#FF13202D</item>
         <item name="pnText2">#FF4C5D6E</item>
         <item name="pnAccent">#FF2C6CAA</item>
@@ -178,9 +178,9 @@
         <item name="pnCard">#FF17131F</item>
         <item name="pnCardStroke">#FF2C2538</item>
         <item name="pnTint">#FF221C2E</item>
-        <item name="pnBanana">#FFF0A8E8</item>
-        <item name="pnBananaDeep">#FFD985D0</item>
-        <item name="pnOnBanana">#FF2A0A28</item>
+        <item name="pnPrimary">#FFF0A8E8</item>
+        <item name="pnPrimaryDeep">#FFD985D0</item>
+        <item name="pnOnPrimary">#FF2A0A28</item>
         <item name="pnText">#FFF5F0FA</item>
         <item name="pnText2">#FFB9AFC8</item>
         <item name="pnAccent">#FF8FE3E0</item>
@@ -197,9 +197,9 @@
         <item name="pnCard">#FF161C30</item>
         <item name="pnCardStroke">#FF2E3757</item>
         <item name="pnTint">#FF222A47</item>
-        <item name="pnBanana">#FFEAF2FF</item>
-        <item name="pnBananaDeep">#FFB9D4FF</item>
-        <item name="pnOnBanana">#FF0B1430</item>
+        <item name="pnPrimary">#FFEAF2FF</item>
+        <item name="pnPrimaryDeep">#FFB9D4FF</item>
+        <item name="pnOnPrimary">#FF0B1430</item>
         <item name="pnText">#FFF5F8FF</item>
         <item name="pnText2">#FFCDD5EC</item>
         <item name="pnAccent">#FF9CCFFF</item>
@@ -215,9 +215,9 @@
         <item name="pnCard">#FF191714</item>
         <item name="pnCardStroke">#FF2C2925</item>
         <item name="pnTint">#FF242120</item>
-        <item name="pnBanana">#FFFFD43B</item>
-        <item name="pnBananaDeep">#FFF2B705</item>
-        <item name="pnOnBanana">#FF3B2611</item>
+        <item name="pnPrimary">#FFFFD43B</item>
+        <item name="pnPrimaryDeep">#FFF2B705</item>
+        <item name="pnOnPrimary">#FF3B2611</item>
         <item name="pnText">#FFF7F2EA</item>
         <item name="pnText2">#FFB8AFA3</item>
         <item name="pnAccent">#FFFFD43B</item>
@@ -234,9 +234,9 @@
         <item name="pnCard">#FF13203A</item>
         <item name="pnCardStroke">#FF26385A</item>
         <item name="pnTint">#FF1B2B47</item>
-        <item name="pnBanana">#FFF4C866</item>
-        <item name="pnBananaDeep">#FFE3A93F</item>
-        <item name="pnOnBanana">#FF2B1B04</item>
+        <item name="pnPrimary">#FFF4C866</item>
+        <item name="pnPrimaryDeep">#FFE3A93F</item>
+        <item name="pnOnPrimary">#FF2B1B04</item>
         <item name="pnText">#FFF2F6FC</item>
         <item name="pnText2">#FFB7C4DA</item>
         <item name="pnAccent">#FF8FCBFF</item>
@@ -303,28 +303,28 @@
         <item name="pnWarnTint">#FFF4E6C2</item>
     </style>
 
-    <style name="PeanutsAccent.YellowDark" parent=""><item name="pnBanana">#FFFFD43B</item><item name="pnBananaDeep">#FFF2B705</item><item name="pnOnBanana">#FF3B2611</item><item name="pnAccent">#FFFFD43B</item></style>
-    <style name="PeanutsAccent.OrangeDark" parent=""><item name="pnBanana">#FFFF9F5A</item><item name="pnBananaDeep">#FFF07F33</item><item name="pnOnBanana">#FF2E1404</item><item name="pnAccent">#FFFF9F5A</item></style>
-    <style name="PeanutsAccent.CoralDark" parent=""><item name="pnBanana">#FFFF8A7A</item><item name="pnBananaDeep">#FFF0675A</item><item name="pnOnBanana">#FF3A0F0A</item><item name="pnAccent">#FFFF8A7A</item></style>
-    <style name="PeanutsAccent.PinkDark" parent=""><item name="pnBanana">#FFFF8FC8</item><item name="pnBananaDeep">#FFF06AAE</item><item name="pnOnBanana">#FF3A0A24</item><item name="pnAccent">#FFFF8FC8</item></style>
-    <style name="PeanutsAccent.VioletDark" parent=""><item name="pnBanana">#FFB9A4FF</item><item name="pnBananaDeep">#FF9A80F5</item><item name="pnOnBanana">#FF1A0F3D</item><item name="pnAccent">#FFB9A4FF</item></style>
-    <style name="PeanutsAccent.BlueDark" parent=""><item name="pnBanana">#FF8DB8FF</item><item name="pnBananaDeep">#FF6A9CF5</item><item name="pnOnBanana">#FF0A1A3A</item><item name="pnAccent">#FF8DB8FF</item></style>
-    <style name="PeanutsAccent.CyanDark" parent=""><item name="pnBanana">#FF6FD8E8</item><item name="pnBananaDeep">#FF3FC2D6</item><item name="pnOnBanana">#FF062A30</item><item name="pnAccent">#FF6FD8E8</item></style>
-    <style name="PeanutsAccent.GreenDark" parent=""><item name="pnBanana">#FF8EDDB0</item><item name="pnBananaDeep">#FF6ACB94</item><item name="pnOnBanana">#FF0E2619</item><item name="pnAccent">#FF8EDDB0</item></style>
-    <style name="PeanutsAccent.LimeDark" parent=""><item name="pnBanana">#FFCBE36A</item><item name="pnBananaDeep">#FFB3CF45</item><item name="pnOnBanana">#FF1F2A05</item><item name="pnAccent">#FFCBE36A</item></style>
-    <style name="PeanutsAccent.SilverDark" parent=""><item name="pnBanana">#FFE4E0D8</item><item name="pnBananaDeep">#FFC9C4BA</item><item name="pnOnBanana">#FF24211D</item><item name="pnAccent">#FFE4E0D8</item></style>
-    <style name="PeanutsAccent.YellowLight" parent=""><item name="pnBanana">#FF8A6400</item><item name="pnBananaDeep">#FF6E5000</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FF8A6400</item></style>
-    <style name="PeanutsAccent.OrangeLight" parent=""><item name="pnBanana">#FFB04E18</item><item name="pnBananaDeep">#FF933F0F</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FFB04E18</item></style>
-    <style name="PeanutsAccent.CoralLight" parent=""><item name="pnBanana">#FFB83A2E</item><item name="pnBananaDeep">#FF962D22</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FFB83A2E</item></style>
-    <style name="PeanutsAccent.PinkLight" parent=""><item name="pnBanana">#FFA83370</item><item name="pnBananaDeep">#FF8A275B</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FFA83370</item></style>
-    <style name="PeanutsAccent.VioletLight" parent=""><item name="pnBanana">#FF5B45B8</item><item name="pnBananaDeep">#FF4A3797</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FF5B45B8</item></style>
-    <style name="PeanutsAccent.BlueLight" parent=""><item name="pnBanana">#FF2D5BA8</item><item name="pnBananaDeep">#FF24498A</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FF2D5BA8</item></style>
-    <style name="PeanutsAccent.CyanLight" parent=""><item name="pnBanana">#FF0B6E80</item><item name="pnBananaDeep">#FF085A69</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FF0B6E80</item></style>
-    <style name="PeanutsAccent.GreenLight" parent=""><item name="pnBanana">#FF2E7A4E</item><item name="pnBananaDeep">#FF24633F</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FF2E7A4E</item></style>
-    <style name="PeanutsAccent.LimeLight" parent=""><item name="pnBanana">#FF4F6B0E</item><item name="pnBananaDeep">#FF3F560A</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FF4F6B0E</item></style>
-    <style name="PeanutsAccent.SilverLight" parent=""><item name="pnBanana">#FF4A4F57</item><item name="pnBananaDeep">#FF3A3E45</item><item name="pnOnBanana">#FFFFFFFF</item><item name="pnAccent">#FF4A4F57</item></style>
+    <style name="PeanutsAccent.YellowDark" parent=""><item name="pnPrimary">#FFFFD43B</item><item name="pnPrimaryDeep">#FFF2B705</item><item name="pnOnPrimary">#FF3B2611</item><item name="pnAccent">#FFFFD43B</item></style>
+    <style name="PeanutsAccent.OrangeDark" parent=""><item name="pnPrimary">#FFFF9F5A</item><item name="pnPrimaryDeep">#FFF07F33</item><item name="pnOnPrimary">#FF2E1404</item><item name="pnAccent">#FFFF9F5A</item></style>
+    <style name="PeanutsAccent.CoralDark" parent=""><item name="pnPrimary">#FFFF8A7A</item><item name="pnPrimaryDeep">#FFF0675A</item><item name="pnOnPrimary">#FF3A0F0A</item><item name="pnAccent">#FFFF8A7A</item></style>
+    <style name="PeanutsAccent.PinkDark" parent=""><item name="pnPrimary">#FFFF8FC8</item><item name="pnPrimaryDeep">#FFF06AAE</item><item name="pnOnPrimary">#FF3A0A24</item><item name="pnAccent">#FFFF8FC8</item></style>
+    <style name="PeanutsAccent.VioletDark" parent=""><item name="pnPrimary">#FFB9A4FF</item><item name="pnPrimaryDeep">#FF9A80F5</item><item name="pnOnPrimary">#FF1A0F3D</item><item name="pnAccent">#FFB9A4FF</item></style>
+    <style name="PeanutsAccent.BlueDark" parent=""><item name="pnPrimary">#FF8DB8FF</item><item name="pnPrimaryDeep">#FF6A9CF5</item><item name="pnOnPrimary">#FF0A1A3A</item><item name="pnAccent">#FF8DB8FF</item></style>
+    <style name="PeanutsAccent.CyanDark" parent=""><item name="pnPrimary">#FF6FD8E8</item><item name="pnPrimaryDeep">#FF3FC2D6</item><item name="pnOnPrimary">#FF062A30</item><item name="pnAccent">#FF6FD8E8</item></style>
+    <style name="PeanutsAccent.GreenDark" parent=""><item name="pnPrimary">#FF8EDDB0</item><item name="pnPrimaryDeep">#FF6ACB94</item><item name="pnOnPrimary">#FF0E2619</item><item name="pnAccent">#FF8EDDB0</item></style>
+    <style name="PeanutsAccent.LimeDark" parent=""><item name="pnPrimary">#FFCBE36A</item><item name="pnPrimaryDeep">#FFB3CF45</item><item name="pnOnPrimary">#FF1F2A05</item><item name="pnAccent">#FFCBE36A</item></style>
+    <style name="PeanutsAccent.SilverDark" parent=""><item name="pnPrimary">#FFE4E0D8</item><item name="pnPrimaryDeep">#FFC9C4BA</item><item name="pnOnPrimary">#FF24211D</item><item name="pnAccent">#FFE4E0D8</item></style>
+    <style name="PeanutsAccent.YellowLight" parent=""><item name="pnPrimary">#FF8A6400</item><item name="pnPrimaryDeep">#FF6E5000</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF8A6400</item></style>
+    <style name="PeanutsAccent.OrangeLight" parent=""><item name="pnPrimary">#FFB04E18</item><item name="pnPrimaryDeep">#FF933F0F</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FFB04E18</item></style>
+    <style name="PeanutsAccent.CoralLight" parent=""><item name="pnPrimary">#FFB83A2E</item><item name="pnPrimaryDeep">#FF962D22</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FFB83A2E</item></style>
+    <style name="PeanutsAccent.PinkLight" parent=""><item name="pnPrimary">#FFA83370</item><item name="pnPrimaryDeep">#FF8A275B</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FFA83370</item></style>
+    <style name="PeanutsAccent.VioletLight" parent=""><item name="pnPrimary">#FF5B45B8</item><item name="pnPrimaryDeep">#FF4A3797</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF5B45B8</item></style>
+    <style name="PeanutsAccent.BlueLight" parent=""><item name="pnPrimary">#FF2D5BA8</item><item name="pnPrimaryDeep">#FF24498A</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF2D5BA8</item></style>
+    <style name="PeanutsAccent.CyanLight" parent=""><item name="pnPrimary">#FF0B6E80</item><item name="pnPrimaryDeep">#FF085A69</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF0B6E80</item></style>
+    <style name="PeanutsAccent.GreenLight" parent=""><item name="pnPrimary">#FF2E7A4E</item><item name="pnPrimaryDeep">#FF24633F</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF2E7A4E</item></style>
+    <style name="PeanutsAccent.LimeLight" parent=""><item name="pnPrimary">#FF4F6B0E</item><item name="pnPrimaryDeep">#FF3F560A</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF4F6B0E</item></style>
+    <style name="PeanutsAccent.SilverLight" parent=""><item name="pnPrimary">#FF4A4F57</item><item name="pnPrimaryDeep">#FF3A3E45</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF4A4F57</item></style>
 
-    <!-- The system bars' icons for a theme whose ground does not follow Android's dark mode (Classic keeps Theme.Banana's own) -->
+    <!-- The system bars' icons for a theme whose ground does not follow Android's dark mode (Classic keeps Theme.Peanuts's own) -->
     <style name="PeanutsBars.Dark" parent="">
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>

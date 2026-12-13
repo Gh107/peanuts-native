@@ -258,7 +258,7 @@ final class LibraryFolders {
         Sheet.Body box = new Sheet.Body(a);
         LinearLayout card = box.group(PUi.card(a));
         card.setPadding(PUi.dp(a, 14), PUi.dp(a, 12), PUi.dp(a, 14), PUi.dp(a, 12));
-        TextView p = PUi.text(a, path, 16, R.color.bn_text, 600);
+        TextView p = PUi.text(a, path, 16, R.color.pn_text, 600);
         p.setTextIsSelectable(true);
         card.addView(p);
         CharSequence line = k.hooks.sheetLine(a, path);

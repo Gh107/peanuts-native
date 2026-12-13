@@ -80,12 +80,12 @@ class Counting(unittest.TestCase):
         self.assertIn('return CrackedCount.total(state(c), taps(c));', cracked)
 
     def test_crack_instead_of_burst(self):
-        view = (UP / 'BananaBackgroundView.java').read_text(encoding='utf-8')
+        view = (UP / 'PeanutBackgroundView.java').read_text(encoding='utf-8')
         hooks = [l for l in view.splitlines() if 'dev.peanuts.ui.Crack.draw' in l]
         self.assertEqual(len(hooks), 1)
         self.assertIn('PEANUTS', hooks[0])
-        body = view[view.index('private void drawBanana('):]
-        self.assertTrue(body.splitlines()[1].strip().startswith('if (at != null && dev.peanuts.ui.Crack.draw('), 'the first line of drawBanana')
+        body = view[view.index('private void drawPeanut('):]
+        self.assertTrue(body.splitlines()[1].strip().startswith('if (at != null && dev.peanuts.ui.Crack.draw('), 'the first line of drawPeanut')
         crack = (UI / 'Crack.java').read_text(encoding='utf-8')
         self.assertIn('BuildConfig.NX_PEANUTS_ID.isEmpty()', crack, 'a Banana build keeps its burst')
         self.assertIn('!ValueAnimator.areAnimatorsEnabled()', crack)

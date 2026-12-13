@@ -47,13 +47,13 @@ public final class TouchColors extends Activity {
         catch (IllegalArgumentException e) { return new ControlsDoc(); }   // none kept yet, or unreadable (TouchControls logs that): the default
     }
 
-    private int accent() { return getColor(R.color.bn_accent); }
+    private int accent() { return getColor(R.color.pn_accent); }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(PUi.col(this, R.color.bn_bg));
-        frame.addView(new BananaBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
+        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         content = PUi.page(this, frame, 900);
         content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Colors", "For all games", null));
@@ -170,7 +170,7 @@ public final class TouchColors extends Activity {
         for (int rgb : SWATCHES) {
             View sw = new View(ctx);
             String hex = Colors.hex(rgb);
-            sw.setBackground(PUi.round(0xFF000000 | rgb, size / 2f, hex.equals(now) ? PUi.col(ctx, R.color.bn_accent) : 0x55FFFFFF, PUi.dp(ctx, hex.equals(now) ? 3 : 1)));
+            sw.setBackground(PUi.round(0xFF000000 | rgb, size / 2f, hex.equals(now) ? PUi.col(ctx, R.color.pn_accent) : 0x55FFFFFF, PUi.dp(ctx, hex.equals(now) ? 3 : 1)));
             sw.setContentDescription(hex);
             sw.setFocusable(true);
             sw.setOnClickListener(v -> { picked.accept(hex); dlg[0].dismiss(); });

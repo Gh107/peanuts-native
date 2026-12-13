@@ -60,7 +60,7 @@ checked by reading the sources (`tests/test_home_views.py`, `test_home_filters.p
 
 ## Colour
 
-- The `bn_*` colours only; banana for focus, marks and the accent; leaf for Ready; danger for what stopped.
+- The `pn_*` colours only; banana for focus, marks and the accent; leaf for Ready; danger for what stopped.
 
 ## Keys and touch
 

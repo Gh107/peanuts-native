@@ -40,7 +40,7 @@ final class SignInPage {
     /** The sign-in did not finish: why, in the player's words (NextendoText.failLine; Nextendo's own words went to the log), Try again and Back */
     static void failed(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, String why, Runnable again, Runnable changed) {
         LocalPage p = new LocalPage(a, NextendoText.ROW, u.name, false).onBack(changed);
-        TextView title = PUi.text(a, NextendoText.failTitle(u.name), 22, R.color.bn_text, 800);
+        TextView title = PUi.text(a, NextendoText.failTitle(u.name), 22, R.color.pn_text, 800);
         title.setAccessibilityHeading(true);
         PUi.add(p.main, title, 8);
         PUi.add(p.main, PUi.body(a, NextendoText.failLine(why)), 8);
@@ -63,7 +63,7 @@ final class SignInPage {
             View r = new View(c);
             GradientDrawable g = new GradientDrawable();
             g.setCornerRadius(PUi.dp(c, Math.max(14, sizeDp / 7) + 8));
-            g.setStroke(PUi.dp(c, 3), PUi.col(c, R.color.bn_banana));
+            g.setStroke(PUi.dp(c, 3), PUi.col(c, R.color.pn_primary));
             r.setBackground(g);
             r.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             int size = PUi.dp(c, sizeDp + 16);   // 8 dp around the picture, a size of its own: a plain View would take the whole width
@@ -76,11 +76,11 @@ final class SignInPage {
         }
         f.setContentDescription(u.name);
         if (!badge) return f;
-        TextView globe = PUi.text(c, "", 15, R.color.bn_on_banana, 400);
+        TextView globe = PUi.text(c, "", 15, R.color.pn_on_primary, 400);
         globe.setGravity(Gravity.CENTER);
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(PUi.col(c, R.color.bn_banana));
+        dot.setColor(PUi.col(c, R.color.pn_primary));
         globe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         dev.peanuts.ui.Icons.tile(globe, "globe");
         globe.setBackground(dot);   // the tile's own background is a tinted square; the badge is a round one

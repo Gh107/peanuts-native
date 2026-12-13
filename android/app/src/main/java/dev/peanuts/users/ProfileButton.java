@@ -95,7 +95,7 @@ public final class ProfileButton {
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         int p = PUi.dp(a, 20);
         card.setPadding(p, p, p, p);
-        TextView title = PUi.text(a, "Switch profile", 22, R.color.bn_text, 800);
+        TextView title = PUi.text(a, "Switch profile", 22, R.color.pn_text, 800);
         title.setAccessibilityHeading(true);
         card.addView(title, PUi.wrap());
         PUi.add(card, PUi.small(a, "Games you start here play as the user you pick."), 4, PUi.wrap());
@@ -115,12 +115,12 @@ public final class ProfileButton {
             c.setGravity(Gravity.CENTER_HORIZONTAL);
             int cp = PUi.dp(a, 8);
             c.setPadding(cp, cp, cp, PUi.dp(a, 10));
-            c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 16), PUi.col(a, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(a, on ? 2 : 1))));
+            c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 16), PUi.col(a, on ? R.color.pn_primary : R.color.pn_card_stroke), PUi.dp(a, on ? 2 : 1))));
             c.setFocusable(true);
             c.setClickable(true);
             c.setContentDescription(u.name + (on ? ", playing now" : ""));
             c.addView(UserFace.box(a, u.name, UserPictures.of(a.getFilesDir(), u.uid, i), 112, 14, false));
-            TextView n = PUi.text(a, u.name, 16, R.color.bn_text, 700);
+            TextView n = PUi.text(a, u.name, 16, R.color.pn_text, 700);
             n.setSingleLine(true);
             n.setEllipsize(android.text.TextUtils.TruncateAt.END);
             n.setMaxWidth(PUi.dp(a, 112));
@@ -157,14 +157,14 @@ public final class ProfileButton {
         fill(a, anchor);
         ViewGroup decor = (ViewGroup) a.getWindow().getDecorView();
         FrameLayout cover = new FrameLayout(a);
-        cover.setBackgroundColor(PUi.col(a, R.color.bn_bg));
+        cover.setBackgroundColor(PUi.col(a, R.color.pn_bg));
         cover.setClickable(true);   // the page under it takes no touch meanwhile
         cover.setFocusable(true);
         LinearLayout mid = new LinearLayout(a);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.CENTER_HORIZONTAL);
         mid.addView(new dev.peanuts.ui.CrackingPeanut(a), new LinearLayout.LayoutParams(PUi.dp(a, 180), PUi.dp(a, 180)));
-        TextView t = PUi.text(a, "Switching to " + u.name, 20, R.color.bn_text, 700);
+        TextView t = PUi.text(a, "Switching to " + u.name, 20, R.color.pn_text, 700);
         t.setPadding(0, PUi.dp(a, 12), 0, 0);
         mid.addView(t, PUi.wrap());
         cover.addView(mid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -185,15 +185,15 @@ public final class ProfileButton {
         if (u != null) {
             r.addView(UserFace.box(a, u.name, UserPictures.of(a.getFilesDir(), u.uid, users.indexOf(u)), pictureDp, pictureDp > 44 ? 14 : 11, false));
         } else {
-            TextView tile = PUi.text(a, "", 18, R.color.bn_text, 700);   // an icon tile, as Settings' rows have (UserFace.rowIcon puts the icon in)
+            TextView tile = PUi.text(a, "", 18, R.color.pn_text, 700);   // an icon tile, as Settings' rows have (UserFace.rowIcon puts the icon in)
             tile.setGravity(Gravity.CENTER);
-            tile.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 11), 0, 0));
+            tile.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 11), 0, 0));
             r.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 40), PUi.dp(a, 40)));
         }
         LinearLayout text = new LinearLayout(a);
         text.setOrientation(LinearLayout.VERTICAL);
         text.setPadding(PUi.dp(a, 12), 0, 0, 0);
-        TextView t = PUi.text(a, title, pictureDp > 44 ? 18 : 15, R.color.bn_text, pictureDp > 44 ? 800 : 600);
+        TextView t = PUi.text(a, title, pictureDp > 44 ? 18 : 15, R.color.pn_text, pictureDp > 44 ? 800 : 600);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text.addView(t);

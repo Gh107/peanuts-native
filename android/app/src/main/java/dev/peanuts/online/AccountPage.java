@@ -57,21 +57,21 @@ final class AccountPage {
         LinearLayout passport = new LinearLayout(a);
         passport.setOrientation(LinearLayout.VERTICAL);
         int raised = raised(a);
-        passport.setBackground(ThemeParts.surface(a, ThemeParts.Part.CARD, raised, PUi.dp(a, 20), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        passport.setBackground(ThemeParts.surface(a, ThemeParts.Part.CARD, raised, PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         int pp = PUi.dp(a, 18);
         passport.setPadding(pp, pp, pp, pp);
         passport.addView(picture(a, u, index, wide ? 80 : 76, raised), PUi.wrap());
-        TextView name = PUi.text(a, account == null || account.isEmpty() ? NextendoText.ROW : account, 28, R.color.bn_text, 800);
+        TextView name = PUi.text(a, account == null || account.isEmpty() ? NextendoText.ROW : account, 28, R.color.pn_text, 800);
         name.setLetterSpacing(-0.02f);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setAccessibilityHeading(true);
         PUi.add(passport, name, 10);
-        PUi.add(passport, PUi.text(a, NextendoText.accountOf(u.name), 15, R.color.bn_text_2, 400), 2);
+        PUi.add(passport, PUi.text(a, NextendoText.accountOf(u.name), 15, R.color.pn_text_2, 400), 2);
         OnlineStatus.Reason refused = Nextendo.refused(a, uid);
         NextendoText.Reach reach = Nextendo.reach(a);
-        PUi.add(passport, refused != null ? statePill(a, NextendoText.STATE_HELD, R.color.bn_danger)
-                : statePill(a, reach.pill, reach == NextendoText.Reach.OK ? R.color.bn_leaf : R.color.bn_text_2), 10, PUi.wrap());
+        PUi.add(passport, refused != null ? statePill(a, NextendoText.STATE_HELD, R.color.pn_danger)
+                : statePill(a, reach.pill, reach == NextendoText.Reach.OK ? R.color.pn_leaf : R.color.pn_text_2), 10, PUi.wrap());
         if (refused == null && reach != NextendoText.Reach.OK) PUi.add(passport, PUi.small(a, reach.line), 8);
         LinearLayout flagPill = new LinearLayout(a);
         PUi.add(passport, flagPill, 6, PUi.wrap());   // under the state: side by side they do not fit the passport's width
@@ -167,7 +167,7 @@ final class AccountPage {
 
     /** The passport's fill: a step lighter than the cards beside it, in the theme's own colours (a card's and the tint's) */
     private static int raised(Context c) {
-        int card = PUi.col(c, R.color.bn_card), tint = PUi.col(c, R.color.bn_tint);
+        int card = PUi.col(c, R.color.pn_card), tint = PUi.col(c, R.color.pn_tint);
         float t = 0.35f;
         return Color.rgb(Math.round(Color.red(card) + (Color.red(tint) - Color.red(card)) * t), Math.round(Color.green(card) + (Color.green(tint) - Color.green(card)) * t),
                 Math.round(Color.blue(card) + (Color.blue(tint) - Color.blue(card)) * t));
@@ -181,13 +181,13 @@ final class AccountPage {
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         pl.rightMargin = pl.bottomMargin = over;
         f.addView(pic, pl);
-        TextView globe = PUi.text(c, "", 15, R.color.bn_on_banana, 400);
+        TextView globe = PUi.text(c, "", 15, R.color.pn_on_primary, 400);
         globe.setGravity(Gravity.CENTER);
         globe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         Icons.tile(globe, "globe");
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(PUi.col(c, R.color.bn_banana));
+        dot.setColor(PUi.col(c, R.color.pn_primary));
         dot.setStroke(PUi.dp(c, 3), behind);
         globe.setBackground(dot);   // round, on a ring of the passport's colour (the tile's own background is a square)
         int b = PUi.dp(c, Math.max(30, sizeDp * 9 / 25));
@@ -211,17 +211,17 @@ final class AccountPage {
         pill.removeAllViews();
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.bn_tint), PUi.dp(c, 10), 0, 0));
+        pill.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.pn_tint), PUi.dp(c, 10), 0, 0));
         pill.setPadding(PUi.dp(c, 6), PUi.dp(c, 4), PUi.dp(c, 12), PUi.dp(c, 4));
         String cc = Nextendo.country(c, uid);
         if (cc != null) {
-            TextView code = PUi.text(c, cc, 11, R.color.bn_on_banana, 800);
-            code.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.bn_banana), PUi.dp(c, 5), 0, 0));
+            TextView code = PUi.text(c, cc, 11, R.color.pn_on_primary, 800);
+            code.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.pn_primary), PUi.dp(c, 5), 0, 0));
             code.setPadding(PUi.dp(c, 5), PUi.dp(c, 1), PUi.dp(c, 5), PUi.dp(c, 1));
             code.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             pill.addView(code, PUi.wrap());
         }
-        TextView n = PUi.text(c, flagName(c, uid), 13, R.color.bn_text, 600);
+        TextView n = PUi.text(c, flagName(c, uid), 13, R.color.pn_text, 600);
         n.setSingleLine(true);
         LinearLayout.LayoutParams lp = PUi.wrap();
         lp.leftMargin = PUi.dp(c, cc != null ? 7 : 6);
@@ -258,7 +258,7 @@ final class AccountPage {
         i.setImageDrawable(Icons.get(c, icon, Icons.Ink.NORMAL));
         i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         h.addView(i, new LinearLayout.LayoutParams(PUi.dp(c, 18), PUi.dp(c, 18)));
-        TextView t = PUi.text(c, title, 16, later ? R.color.bn_text_2 : R.color.bn_text, 700);
+        TextView t = PUi.text(c, title, 16, later ? R.color.pn_text_2 : R.color.pn_text, 700);
         t.setAccessibilityHeading(true);
         LinearLayout.LayoutParams lp = PUi.wrap();
         lp.leftMargin = PUi.dp(c, 9);
@@ -274,9 +274,9 @@ final class AccountPage {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(PUi.dp(c, 38));
         r.setPadding(PUi.dp(c, 14), PUi.dp(c, 2), PUi.dp(c, 12), PUi.dp(c, 2));
-        TextView l = PUi.text(c, label, 15, R.color.bn_text, 600);
+        TextView l = PUi.text(c, label, 15, R.color.pn_text, 600);
         r.addView(l, PUi.weight());
-        TextView v = PUi.text(c, value == null ? "" : value, 15, R.color.bn_text_2, 400);
+        TextView v = PUi.text(c, value == null ? "" : value, 15, R.color.pn_text_2, 400);
         v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         v.setTag("value");
@@ -292,7 +292,7 @@ final class AccountPage {
     /** A line that opens something: the chevron, the row's touch, the D-pad's stop */
     private static void opens(Context c, View row, View.OnClickListener click) {
         ImageView chevron = new ImageView(c);
-        chevron.setImageDrawable(PUi.icon(c, R.drawable.ic_chevron, R.color.bn_text_2));
+        chevron.setImageDrawable(PUi.icon(c, R.drawable.ic_chevron, R.color.pn_text_2));
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(PUi.dp(c, 18), PUi.dp(c, 18));
         cl.leftMargin = PUi.dp(c, 8);
@@ -310,7 +310,7 @@ final class AccountPage {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(PUi.dp(c, 38));
         r.setPadding(PUi.dp(c, 14), PUi.dp(c, 2), PUi.dp(c, 8), PUi.dp(c, 2));
-        r.addView(PUi.text(c, label, 15, R.color.bn_text, 600), PUi.weight());
+        r.addView(PUi.text(c, label, 15, R.color.pn_text, 600), PUi.weight());
         Switch s = new Switch(c);
         s.setChecked(on);
         s.setClickable(false);   // the line takes the press
@@ -393,19 +393,19 @@ final class AccountPage {
             head.setOrientation(LinearLayout.VERTICAL);
             head.setGravity(Gravity.CENTER_HORIZONTAL);
             head.addView(SignInPage.picture(c, u, index, 100, true, false), PUi.wrap());
-            TextView n = PUi.text(c, u.name, 30, R.color.bn_text, 800);
+            TextView n = PUi.text(c, u.name, 30, R.color.pn_text, 800);
             n.setLetterSpacing(-0.02f);
             n.setSingleLine(true);
             n.setEllipsize(android.text.TextUtils.TruncateAt.END);
             n.setGravity(Gravity.CENTER);
             PUi.add(head, n, 8, PUi.wrap());
-            TextView on = PUi.text(c, NextendoText.onNextendoLine(account), 15, R.color.bn_text_2, 400);
+            TextView on = PUi.text(c, NextendoText.onNextendoLine(account), 15, R.color.pn_text_2, 400);
             on.setGravity(Gravity.CENTER);
             PUi.add(head, on, 0, PUi.wrap());
             root.addView(head, PUi.wrap());
             LinearLayout card = PUi.card(c);
-            card.addView(PUi.text(c, NextendoText.FLAG_PICK, 17, R.color.bn_text, 700));
-            PUi.add(card, PUi.text(c, NextendoText.flagHelp(u.name), 14, R.color.bn_text_2, 400), 4);
+            card.addView(PUi.text(c, NextendoText.FLAG_PICK, 17, R.color.pn_text, 700));
+            PUi.add(card, PUi.text(c, NextendoText.flagHelp(u.name), 14, R.color.pn_text_2, 400), 4);
             LinearLayout buttons = PUi.row(c);
             PUi.Action change = PUi.action(c, 0, NextendoText.CHANGE_FLAG, PUi.Kind.PRIMARY, Feel.button(v -> { if (second.flag) SignInPage.pickFlag(a, u.uid, picked); }));
             PUi.Action phone = PUi.action(c, 0, NextendoText.PHONE_OWN, PUi.Kind.TONAL, Feel.button(v -> { if (second.flag) { Nextendo.country(a, u.uid, null); picked.run(); } }));
@@ -440,7 +440,7 @@ final class AccountPage {
     }
 
     private static void glyph(Context c, PUi.Action b, String key, boolean primary) {
-        b.icon.setImageDrawable(new BottomPanel.KeyGlyph(c, key, PUi.col(c, primary ? R.color.bn_on_banana : R.color.bn_text), PUi.col(c, primary ? R.color.bn_banana : R.color.bn_tint)));
+        b.icon.setImageDrawable(new BottomPanel.KeyGlyph(c, key, PUi.col(c, primary ? R.color.pn_on_primary : R.color.pn_text), PUi.col(c, primary ? R.color.pn_primary : R.color.pn_tint)));
         b.icon.setVisibility(View.VISIBLE);
     }
 }

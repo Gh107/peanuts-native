@@ -91,7 +91,7 @@ class Wiring(unittest.TestCase):
         for t in ('fullVegetation', 'skipLayers', 'hold60', 'psoAsync'): self.assertIn(f'Prefs.{t}(a, id, on); refresh[0].run();', gs, f'{t}: the tag follows a toggle')   # PEANUTS(upstream-candidate)
         ui = (SRC / 'Ui.java').read_text(encoding='utf-8')
         self.assertIn('static TextView tag(Context c, CharSequence s, boolean warn)', ui)
-        self.assertIn('R.color.bn_warn_tint', ui)
+        self.assertIn('R.color.pn_warn_tint', ui)
 
 
 class Rows(unittest.TestCase):

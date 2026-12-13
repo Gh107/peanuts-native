@@ -93,7 +93,7 @@ public final class PlayTogether {
         head.addView(cover);
         LinearLayout words = LocalPage.column(a);
         words.setPadding(PUi.dp(a, 14), 0, 0, 0);
-        TextView title = PUi.text(a, LocalText.PLAY_TOGETHER, 19, R.color.bn_text, 700);
+        TextView title = PUi.text(a, LocalText.PLAY_TOGETHER, 19, R.color.pn_text, 700);
         title.setAccessibilityHeading(true);
         words.addView(title);
         words.addView(PUi.small(a, LocalText.where(g.name)));
@@ -153,7 +153,7 @@ public final class PlayTogether {
         LinearLayout code = PUi.card(a);
         if (at != null) {
             code.addView(LocalPage.label(a, LocalText.ROOM_CODE));
-            TextView big = PUi.text(a, RoomCode.encode(at.ip, at.port), 40, R.color.bn_text, 800);
+            TextView big = PUi.text(a, RoomCode.encode(at.ip, at.port), 40, R.color.pn_text, 800);
             big.setTypeface(Typeface.create(Typeface.MONOSPACE, 800, false));
             big.setLetterSpacing(0.06f);
             big.setTextIsSelectable(true);
@@ -174,7 +174,7 @@ public final class PlayTogether {
         PUi.add(p.main, checked(a, LocalText.SAME_NEEDED), 14);
         String[] play = LdnGames.play(g.titleId);
         if (p.wide) {
-            TextView ready = PUi.text(a, LocalText.READY_TO_HOST, 18, R.color.bn_text, 700);
+            TextView ready = PUi.text(a, LocalText.READY_TO_HOST, 18, R.color.pn_text, 700);
             ready.setAccessibilityHeading(true);
             p.side.addView(ready);
             PUi.add(p.side, PUi.small(a, LocalText.hostNow(play)), 8);
@@ -215,7 +215,7 @@ public final class PlayTogether {
 
     /** A link in the accent (P2's Change) */
     private static TextView link(Context c, CharSequence s, View.OnClickListener l) {
-        TextView t = PUi.text(c, s, 14, R.color.bn_accent, 700);
+        TextView t = PUi.text(c, s, 14, R.color.pn_accent, 700);
         t.setPadding(PUi.dp(c, 10), PUi.dp(c, 8), PUi.dp(c, 10), PUi.dp(c, 8));
         t.setBackground(PUi.ripple(c, PUi.round(Color.TRANSPARENT, PUi.dp(c, 12), 0, 0)));
         t.setFocusable(true);
@@ -250,13 +250,13 @@ public final class PlayTogether {
         field.setTypeface(Typeface.create(Typeface.MONOSPACE, 700, false));
         field.setTextSize(22);
         field.setLetterSpacing(0.06f);
-        field.setTextColor(PUi.col(a, R.color.bn_text));
+        field.setTextColor(PUi.col(a, R.color.pn_text));
         field.setPadding(PUi.dp(a, 16), 0, PUi.dp(a, 16), 0);
-        field.setBackground(PUi.round(PUi.col(a, R.color.bn_bg), PUi.dp(a, 16), PUi.col(a, R.color.bn_banana), PUi.dp(a, 2)));
+        field.setBackground(PUi.round(PUi.col(a, R.color.pn_bg), PUi.dp(a, 16), PUi.col(a, R.color.pn_primary), PUi.dp(a, 2)));
         field.setContentDescription(LocalText.CODE_FIELD);
         PUi.add(code, field, 10, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, PUi.dp(a, 54)));
         TextView error = PUi.small(a, "");
-        error.setTextColor(PUi.col(a, R.color.bn_danger));
+        error.setTextColor(PUi.col(a, R.color.pn_danger));
         error.setVisibility(View.GONE);
         PUi.add(code, error, 6);
         PUi.add(code, PUi.small(a, LocalText.CODE_HINT), 10);
@@ -328,7 +328,7 @@ public final class PlayTogether {
             if (r == null) return;
             shown = r;
             box.removeAllViews();
-            TextView t = PUi.text(a, LocalText.room(r.name), 18, R.color.bn_text, 700);
+            TextView t = PUi.text(a, LocalText.room(r.name), 18, R.color.pn_text, 700);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             box.addView(t);
@@ -349,7 +349,7 @@ public final class PlayTogether {
                 } else PUi.add(box, PUi.small(a, LocalText.notOpen(LdnGames.play(g.titleId), r.name)), 8);   // no probe: nothing answers before it opens
                 PUi.add(box, PUi.small(a, LocalText.joinNow(LdnGames.play(g.titleId), r.name)), 12);
             } else if (why != null) {
-                PUi.add(box, PUi.text(a, why.title, 15, R.color.bn_text, 600), 12);
+                PUi.add(box, PUi.text(a, why.title, 15, R.color.pn_text, 600), 12);
                 PUi.add(box, PUi.small(a, why.text), 6);
             }
             startButton.setEnabled(r.joinable());
@@ -424,7 +424,7 @@ public final class PlayTogether {
             PUi.add(card, LocalPage.check(a, LocalText.REACHED, LocalText.JUST_NOW), 0);
             LocalText.Why why = r == null ? null : RoomsView.why(list, r);
             if (why != null) {
-                PUi.add(card, PUi.text(a, why.title, 15, R.color.bn_text, 600), 12);
+                PUi.add(card, PUi.text(a, why.title, 15, R.color.pn_text, 600), 12);
                 PUi.add(card, PUi.small(a, why.text), 6);
             }
             PUi.add(card, PUi.small(a, LocalText.CHECKED_AT_JOIN), 12);
@@ -483,19 +483,19 @@ public final class PlayTogether {
         LinearLayout r = PUi.row(a);
         r.setMinimumHeight(PUi.dp(a, 72));
         r.setPadding(PUi.dp(a, 14), PUi.dp(a, 12), PUi.dp(a, 14), PUi.dp(a, 12));
-        r.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 20), Color.TRANSPARENT, 0)));
+        r.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 20), Color.TRANSPARENT, 0)));
         r.setFocusable(true);
         r.setClickable(true);
         r.setOnClickListener(Feel.row(l));
         ImageView i = new ImageView(a);
         i.setImageDrawable(Icons.get(a, icon, Icons.Ink.NORMAL));
         i.setScaleType(ImageView.ScaleType.CENTER);
-        i.setBackground(PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 14), 0, 0));
+        i.setBackground(PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 14), 0, 0));
         i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         r.addView(i, new LinearLayout.LayoutParams(PUi.dp(a, 44), PUi.dp(a, 44)));
         LinearLayout col = LocalPage.column(a);
         col.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
-        TextView t = PUi.text(a, title, 16, R.color.bn_text, 700);
+        TextView t = PUi.text(a, title, 16, R.color.pn_text, 700);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(t);
@@ -505,7 +505,7 @@ public final class PlayTogether {
         r.setTag(sub);
         r.addView(col, PUi.weight());
         ImageView ch = new ImageView(a);
-        ch.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_text_2));
+        ch.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
         ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         r.addView(ch, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
         return r;

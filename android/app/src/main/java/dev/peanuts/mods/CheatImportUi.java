@@ -208,14 +208,14 @@ public final class CheatImportUi {
         for (String[] line : lines) {
             LinearLayout r = PUi.row(a);
             r.setGravity(android.view.Gravity.TOP);
-            TextView tile = PUi.text(a, "", 12, R.color.bn_text, 400);
-            tile.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 10), 0, 0));
+            TextView tile = PUi.text(a, "", 12, R.color.pn_text, 400);
+            tile.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 10), 0, 0));
             r.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 32), PUi.dp(a, 32)));
             Icons.tile(tile, line[0]);
             LinearLayout col = new LinearLayout(a);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(PUi.dp(a, 12), PUi.dp(a, 1), 0, 0);
-            col.addView(PUi.text(a, line[1], 15, R.color.bn_text, 600));
+            col.addView(PUi.text(a, line[1], 15, R.color.pn_text, 600));
             TextView sub = PUi.small(a, line[2]);
             sub.setLineSpacing(0, 1.1f);
             col.addView(sub);

@@ -27,7 +27,7 @@ public final class PadFocus {
         Drawable theme = dev.peanuts.ui.ThemeParts.focusFrame(c);   // a theme of parts draws its own (a ring of glass); null: this frame
         if (theme != null) return theme;
         GradientDrawable outer = new GradientDrawable();
-        outer.setColor((c.getColor(R.color.bn_accent) & 0x00FFFFFF) | 0x26000000);
+        outer.setColor((c.getColor(R.color.pn_accent) & 0x00FFFFFF) | 0x26000000);
         outer.setStroke(Ui.dp(c, 3), 0xFFFFFFFF);
         outer.setCornerRadius(Ui.dp(c, 14));
         GradientDrawable inner = new GradientDrawable();

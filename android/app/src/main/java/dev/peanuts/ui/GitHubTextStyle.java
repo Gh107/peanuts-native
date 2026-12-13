@@ -42,14 +42,14 @@ final class GitHubTextStyle {
 
     /** The same from blocks read before */
     static TextView view(Context c, List<GitHubText.Block> blocks) {
-        TextView t = PUi.text(c, "", 15, R.color.bn_text, 400);
+        TextView t = PUi.text(c, "", 15, R.color.pn_text, 400);
         t.setLineSpacing(PUi.dp(c, 3), 1f);
         t.setText(styled(c, blocks, t.getPaint()));
         t.setOnTouchListener((v, e) -> tapLink((TextView) v, e));
         t.setFocusable(true);
         int r = PUi.dp(c, 14), w = PUi.dp(c, 3), p = PUi.dp(c, 10);
         StateListDrawable ring = new StateListDrawable();
-        ring.addState(new int[] {android.R.attr.state_focused}, PUi.round(Color.TRANSPARENT, r, PUi.col(c, R.color.bn_banana), w));
+        ring.addState(new int[] {android.R.attr.state_focused}, PUi.round(Color.TRANSPARENT, r, PUi.col(c, R.color.pn_primary), w));
         t.setBackground(ring);
         t.setPadding(p, p, p, p);
         return t;
@@ -58,7 +58,7 @@ final class GitHubTextStyle {
     /** The blocks as styled text; paint measures a table's columns (the view's own paint) */
     static CharSequence styled(Context c, List<GitHubText.Block> blocks, TextPaint paint) {
         SpannableStringBuilder s = new SpannableStringBuilder();
-        int accent = PUi.col(c, R.color.bn_accent), second = PUi.col(c, R.color.bn_text_2);
+        int accent = PUi.col(c, R.color.pn_accent), second = PUi.col(c, R.color.pn_text_2);
         int[] from = new int[blocks.size()], to = new int[blocks.size()];
         for (int i = 0; i < blocks.size(); i++) {   // the text first: a paragraph style set while text is still added would grow over it
             GitHubText.Block b = blocks.get(i);
@@ -94,7 +94,7 @@ final class GitHubTextStyle {
                     para(s, new Number(b.label, Math.round(paint.measureText("00.")) + PUi.dp(c, 8), accent), start, end);
                     break;
                 case QUOTE:
-                    para(s, new QuoteSpan(PUi.col(c, R.color.bn_card_stroke), PUi.dp(c, 3), PUi.dp(c, 12)), start, end);
+                    para(s, new QuoteSpan(PUi.col(c, R.color.pn_card_stroke), PUi.dp(c, 3), PUi.dp(c, 12)), start, end);
                     s.setSpan(new ForegroundColorSpan(second), start, to[i], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     break;
                 case ALERT:
@@ -129,7 +129,7 @@ final class GitHubTextStyle {
                 case STRIKE: s.setSpan(new StrikethroughSpan(), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); break;
                 case CODE:
                     s.setSpan(new TypefaceSpan("monospace"), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    s.setSpan(new BackgroundColorSpan(PUi.col(c, R.color.bn_tint)), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    s.setSpan(new BackgroundColorSpan(PUi.col(c, R.color.pn_tint)), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     break;
                 case LINK:
                     s.setSpan(new URLSpan(x.url), a, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -151,7 +151,7 @@ final class GitHubTextStyle {
     }
 
     private static int alertColor(Context c, String label) {
-        return "Warning".equals(label) || "Caution".equals(label) ? PUi.col(c, R.color.bn_danger) : PUi.col(c, R.color.bn_accent);
+        return "Warning".equals(label) || "Caution".equals(label) ? PUi.col(c, R.color.pn_danger) : PUi.col(c, R.color.pn_accent);
     }
 
     /** The tab stops of the table that starts at blocks[from]: each column as wide as its widest cell, and a gap */

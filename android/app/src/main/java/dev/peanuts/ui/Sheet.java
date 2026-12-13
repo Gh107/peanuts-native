@@ -38,7 +38,7 @@ import java.util.function.IntConsumer;
  *     its two ends), {@link Body#note} (helper text), {@link #heading}, and rows (a check box or a switch, 48 dp high, added as one group).</li>
  * <li>The buttons in a row at the bottom right, {@link #BOTTOM} under the column, their words on the same edge as the title.</li>
  * </ul>
- * The panel itself is the theme's (Theme.Banana.Dialog: the card colour, round corners; a look of glass, PeanutsParts.Dialog); over the game the game's own
+ * The panel itself is the theme's (Theme.Peanuts.Dialog: the card colour, round corners; a look of glass, PeanutsParts.Dialog); over the game the game's own
  * dialog theme, so only the spacing is this builder's there. The colours of the title and the text are the dialog theme's own text colours.
  * <p>
  * With a controller (the launcher's PadFocus): B cancels, the focus frame shows, a choice list shows its selection, a picked choice and a confirm button click
@@ -230,14 +230,14 @@ public class Sheet extends AlertDialog.Builder {
 
         /** A paragraph of the dialog's text, as a group */
         public TextView text(CharSequence s) {
-            TextView t = PUi.text(getContext(), s, 15, R.color.bn_text, 400);
+            TextView t = PUi.text(getContext(), s, 15, R.color.pn_text, 400);
             t.setTextColor(attr(getContext(), android.R.attr.textColorPrimary));
             return group(t);
         }
 
         /** A helper text: quieter and smaller, {@link #NOTE} under what it explains */
         public TextView note(CharSequence s) {
-            TextView t = PUi.text(getContext(), s, 13, R.color.bn_text_2, 400);
+            TextView t = PUi.text(getContext(), s, 13, R.color.pn_text_2, 400);
             t.setTextColor(attr(getContext(), android.R.attr.textColorSecondary));
             return add(t, NOTE);
         }
@@ -271,7 +271,7 @@ public class Sheet extends AlertDialog.Builder {
 
     /** A heading inside a dialog, over the control it names */
     public static TextView heading(Context c, CharSequence s) {
-        TextView t = PUi.text(c, s, 15, R.color.bn_text, 600);
+        TextView t = PUi.text(c, s, 15, R.color.pn_text, 600);
         t.setTextColor(attr(c, android.R.attr.textColorPrimary));
         t.setAccessibilityHeading(true);
         return t;
@@ -300,7 +300,7 @@ public class Sheet extends AlertDialog.Builder {
             setClipChildren(false);   // the thumb reaches past the track's ends
             LinearLayout top = PUi.row(c);
             name = heading(c, label == null ? "" : label);
-            value = PUi.text(c, names[index], 15, R.color.bn_accent, 700);
+            value = PUi.text(c, names[index], 15, R.color.pn_accent, 700);
             value.setTextColor(attr(c, android.R.attr.colorAccent));
             value.setGravity(Gravity.END);
             top.addView(name, PUi.weight());
@@ -325,7 +325,7 @@ public class Sheet extends AlertDialog.Builder {
             addView(bar, lp);
             if (left != null || right != null) {
                 LinearLayout ends = PUi.row(c);
-                TextView l = PUi.text(c, left == null ? "" : left, 13, R.color.bn_text_2, 400), r = PUi.text(c, right == null ? "" : right, 13, R.color.bn_text_2, 400);
+                TextView l = PUi.text(c, left == null ? "" : left, 13, R.color.pn_text_2, 400), r = PUi.text(c, right == null ? "" : right, 13, R.color.pn_text_2, 400);
                 l.setTextColor(attr(c, android.R.attr.textColorSecondary));
                 r.setTextColor(attr(c, android.R.attr.textColorSecondary));
                 r.setGravity(Gravity.END);

@@ -72,7 +72,7 @@ final class GameSettings {
         if (shown == null || !shown) return;
         LinearLayout card = Ui.add(content, Ui.card(a), 12);
         card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
-        card.addView(Ui.text(a, "Shader update available", 15, R.color.bn_text, 700));
+        card.addView(Ui.text(a, "Shader update available", 15, R.color.pn_text, 700));
         TextView t = Ui.add(card, Ui.small(a, "Optional: the game plays as it does now. This version of " + a.getString(R.string.app_name) + " makes shaders with an updated translator. "   // PEANUTS: the app's own name (upstream: "Banana Native")
                 + "Updating makes this game's shaders again on the phone, which can take a long time for a big game: keep the phone charging."), 6);
         t.setTextSize(13);
@@ -145,7 +145,7 @@ final class GameSettings {
             // the card shows on Performance; on Game it is built off the page, so the rows it tags (Full vegetation) keep their Recommended / Changed tags
             LinearLayout card = Ui.add(perf ? content : new LinearLayout(a), Ui.card(a), 12);
             card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
-            card.addView(Ui.text(a, "Recommended for this phone", 15, R.color.bn_text, 700));
+            card.addView(Ui.text(a, "Recommended for this phone", 15, R.color.pn_text, 700));
             Ui.Segmented[] seg = new Ui.Segmented[1];
             seg[0] = Ui.add(card, new Ui.Segmented(a, new String[] {"Recommended", "Custom"}, 0, k -> {
                 if (k == 1) { custom = true; refresh[0].run(); return; }   // Custom keeps the player's values: nothing to change
@@ -363,7 +363,7 @@ final class GameSettings {
         LinearLayout h = Ui.row(a);
         h.setMinimumHeight(Ui.dp(a, 56));
         h.addView(Ui.back(a, v -> close.run()));
-        TextView t = Ui.text(a, g.name, g.name.length() > 30 ? 19 : 22, R.color.bn_text, 800);
+        TextView t = Ui.text(a, g.name, g.name.length() > 30 ? 19 : 22, R.color.pn_text, 800);
         t.setMaxLines(2);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setAccessibilityHeading(true);
@@ -373,7 +373,7 @@ final class GameSettings {
         } else h.addView(Ui.spacer(a));
         if (play) {
             android.widget.Button b = Ui.button(a, "Play", Ui.Kind.PRIMARY, dev.peanuts.ui.Feel.launch(v -> a.launch(g)));   // PEANUTS: Play is the heavy word, and Home fades out over the game
-            b.setCompoundDrawablesRelativeWithIntrinsicBounds(Ui.icon(a, R.drawable.ic_play, R.color.bn_on_banana), null, null, null);
+            b.setCompoundDrawablesRelativeWithIntrinsicBounds(Ui.icon(a, R.drawable.ic_play, R.color.pn_on_primary), null, null, null);
             b.setCompoundDrawablePadding(Ui.dp(a, 4));
             b.setPadding(Ui.dp(a, 14), 0, Ui.dp(a, 18), 0);
             h.addView(b, Ui.wrap());
@@ -406,11 +406,11 @@ final class GameSettings {
             head.setMinimumHeight(Ui.dp(a, 44));
             head.setBackground(Ui.ripple(a, Ui.round(android.graphics.Color.TRANSPARENT, Ui.dp(a, 12), 0, 0)));
             head.addView(Ui.section(a, s.label), Ui.weight());
-            TextView act = Ui.text(a, "", 13, R.color.bn_accent, 700);
+            TextView act = Ui.text(a, "", 13, R.color.pn_accent, 700);
             act.setPadding(Ui.dp(a, 8), 0, Ui.dp(a, 4), 0);
             head.addView(act);
             ImageView ch = new ImageView(a);
-            ch.setImageDrawable(Ui.icon(a, R.drawable.ic_chevron, R.color.bn_accent));
+            ch.setImageDrawable(Ui.icon(a, R.drawable.ic_chevron, R.color.pn_accent));
             ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             head.addView(ch, new LinearLayout.LayoutParams(Ui.dp(a, 20), Ui.dp(a, 20)));
             head.setClickable(true);

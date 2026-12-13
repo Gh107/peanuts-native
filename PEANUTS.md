@@ -128,17 +128,17 @@ LICENSE).
      frame on through `dev.peanuts.ui.FocusFrame.at`, which draws it where the view shows: a one-line, centred text (every button, Segmented tab and chip)
      scrolls far inside itself, and a view draws its foreground in those scrolled coordinates, so the frame was off screen there and About's Check for
      updates showed no focus at all. The frame also counts as the view's focus look, so Android adds no grey highlight.
-   - `android/app/src/main/java/dev/peanuts/app/BananaBackgroundView.java` — (2026-11-21, Peanuts cracked) one line at the start of `drawBanana`:
+   - `android/app/src/main/java/dev/peanuts/app/PeanutBackgroundView.java` — (2026-11-21, Peanuts cracked) one line at the start of `drawPeanut`:
      `dev.peanuts.ui.Crack.draw(...)` draws the first 900 ms of a pop as the app's peanut cracking open (PeanutArt) in a Peanuts build while the system's
      animations are on; the burst stays upstream's otherwise, and so do the gone and grow-back phases.
-   - `android/app/src/main/java/dev/peanuts/app/BananaBackgroundView.java` — (2026-11-28, themes) four lines that hand the background to the
+   - `android/app/src/main/java/dev/peanuts/app/PeanutBackgroundView.java` — (2026-11-28, themes) four lines that hand the background to the
      chosen theme (`dev.peanuts.ui.Backdrop`): the first line of `onDraw` (`Backdrop.draw`: the theme draws instead, Classic answers false), `running()`'s
      `&& Backdrop.moves(this)` (a still theme draws no frames; reduced motion stops every moving one, Classic too), `doFrame`'s least time between
      frames (`Backdrop.frameNs`: Lens, which drifts slowly, draws 30 frames a second) and the first line of `popAt`
      (`Backdrop.taps(this, x, y)`: only Classic's peanuts crack; Winter's tap shakes a puff of snow loose). `AndroidManifest.xml`: one marked block of three providers (`dev.peanuts.ui.ThemeStart`, per process:
      the launcher's, `:game`, `:readiness`) that put the theme on each activity before its views, and the `dev.peanuts.ui.ThemePage` activity line. The
-     colours need no Java hook: `src/main/res/color` and `color-night` turn Banana's 15 `bn_*` colours into theme colour lists, and the overlay's copy
-     of `Theme.Banana` (`peanuts_theme_banana.xml`) carries Classic's values (`tests/test_themes.py` keeps both equal to upstream's).
+     colours need no Java hook: `src/main/res/color` and `color-night` turn Banana's 15 `pn_*` colours into theme colour lists, and the overlay's copy
+     of `Theme.Peanuts` (`peanuts_theme.xml`) carries Classic's values (`tests/test_themes.py` keeps both equal to upstream's).
    - `android/app/src/main/java/dev/peanuts/app/GameActivity.java` — (2026-11-21, Who's playing?) the users line in `start()`'s env: the preselected
      user (`DM_USER`) is `dev.peanuts.users.WhoPlaysActivity.startUser(...)`, the user picked before the game started, else upstream's default.
    - `android/app/src/main/java/dev/peanuts/app/MainActivity.java` — (2026-11-21, Who's playing?) `onCreate`'s `GameReturn.back` line: when no game
@@ -327,7 +327,7 @@ check and the upstream edit list are gone with it.
    - `android/app/src/main/java/dev/peanuts/app/MainActivity.java` — (2026-11-17, the launcher on a second display) one line in `buildHome`
      after the header: `dev.peanuts.ui.BottomScreen.home(...)` gets Home's header (it steps aside while the second display shows the launcher's
      page) and how Settings opens (X).
-   - `android/app/src/main/java/dev/peanuts/app/BananaBackgroundView.java` — (2026-11-17, the same) one line each in `onDraw` and `popAt`
+   - `android/app/src/main/java/dev/peanuts/app/PeanutBackgroundView.java` — (2026-11-17, the same) one line each in `onDraw` and `popAt`
      after the drift `wx, wy`: `dev.peanuts.ui.BackgroundFlow.drift(...)` replaces it while the second display shows the launcher, so both screens
      draw one field and a tap pops the banana where it is drawn. The drawing stays upstream's.
    - `android/app/src/main/java/dev/peanuts/app/MainActivity.java` — (2026-11-21, the bottom screen's peanuts pop) one line in `onCreate` after
@@ -345,9 +345,9 @@ check and the upstream edit list are gone with it.
 - 2026-11-17 (the launcher on the second display, `dev.peanuts.ui.BottomScreen` / `BottomPanel`): while Home, Settings or a game's page is in front, the
   second display (the Thor's Screen-2, or any presentation display) shows a page of the launcher instead of Android's own: the cover the D-pad is on
   (Ready: Play and Game page; to build: what the scan found and Build…; building: the step, the bar, Stop build and Screens off), else the logo.
-  A `Presentation` with `Theme.Banana`, not focusable (the controller stays on Home), shown while MainActivity is started and hidden (not
+  A `Presentation` with `Theme.Peanuts`, not focusable (the controller stays on Home), shown while MainActivity is started and hidden (not
   dismissed) when it stops, so a game's companion takes the display as before; a `DisplayListener` follows the display coming and going. Built
-  from the launcher's own pieces (`PUi`, `BananaBackgroundView`, the covers' marks); a column on a small or squarish panel, the cover beside the
+  from the launcher's own pieces (`PUi`, `PeanutBackgroundView`, the covers' marks); a column on a small or squarish panel, the cover beside the
   words on a landscape screen 600 dp or wider. Home keeps its Settings gear visible and labels its X shortcut. Y on a running build’s cover asks to stop it.
   Settings › Library › **Bottom screen** turns the panel off (`PeanutsPrefs.bottomScreen`). Its buttons show the face buttons while a controller is connected (`Pads`, the
   game's own rule), the app's icons without one. The cover mark
@@ -419,10 +419,10 @@ check and the upstream edit list are gone with it.
   and how. Emulator (test app, a run log, a failed build log and an exit record of Link's Awakening): Settings › Share log, the game page's Share log…
   and the "Game stopped" notice ask and share; the build card, the Prepare card and its menu are covered by `tests/test_share_log_choice.py`.
 - 2026-11-21 (the bottom screen's peanuts): a tap on the drifting peanuts of the launcher's page on the second display pops the one under it and counts it,
-  as on the top screen. The page drew upstream's `BananaBackgroundView` under its pages, but no touch ever reached its `popAt`: the pages' scroll views
+  as on the top screen. The page drew upstream's `PeanutBackgroundView` under its pages, but no touch ever reached its `popAt`: the pages' scroll views
   took every touch and nothing looked for a tap on the background. `BottomPanel.dispatchTouchEvent` now looks at each touch without taking it; a press
   where no card, button, bar or dimming scrim is, that moves no more than the touch slop and lifts before a long press (`BackgroundTap`, the same rule as
-  `MainActivity.bananaTaps`), pops the peanut there, with a light tick, and `BottomScreen.popped` counts it through MainActivity's own counter. The start
+  `MainActivity.peanutTaps`), pops the peanut there, with a light tick, and `BottomScreen.popped` counts it through MainActivity's own counter. The start
   page is not a background. The pop's look and the counter are upstream's, unchanged. test
   `tests/test_bottom_screen_peanuts.py`.
 - 2026-11-21 (Settings in ten sections): Settings shows one of ten sections at a time, Library,

@@ -40,8 +40,8 @@ final class ReleasePage {
         if (host == null) return;
         FrameLayout overlay = new FrameLayout(a);
         overlay.setClickable(true);   // the page under it gets no touches
-        overlay.setBackgroundColor(Ui.col(a, R.color.bn_bg));
-        overlay.addView(new BananaBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        overlay.setBackgroundColor(Ui.col(a, R.color.pn_bg));
+        overlay.addView(new PeanutBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
         overlay.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -63,10 +63,10 @@ final class ReleasePage {
         if (notes.getChildCount() == 0) notes.addView(Ui.small(a, "This release has no notes."));
 
         View line = new View(a);
-        line.setBackgroundColor(Ui.col(a, R.color.bn_card_stroke));
+        line.setBackgroundColor(Ui.col(a, R.color.pn_card_stroke));
         root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 1)));
         LinearLayout bar = Ui.row(a);
-        bar.setBackgroundColor(Ui.col(a, R.color.bn_bg));
+        bar.setBackgroundColor(Ui.col(a, R.color.pn_bg));
         bar.addView(Ui.button(a, "Later", Ui.Kind.TONAL, v -> close.run()), Ui.weight());
         View gap = new View(a);
         bar.addView(gap, new LinearLayout.LayoutParams(Ui.dp(a, 12), 1));
@@ -110,7 +110,7 @@ final class ReleasePage {
         if (run.isEmpty()) return;
         CharSequence s = Updater.styled(a, new ArrayList<>(run));
         if (s.length() == 0) return;
-        TextView t = Ui.text(a, s, 14, R.color.bn_text, 400);
+        TextView t = Ui.text(a, s, 14, R.color.pn_text, 400);
         t.setLineSpacing(Ui.dp(a, 2), 1f);
         t.setMovementMethod(LinkMovementMethod.getInstance());   // links open in the browser
         t.setFocusable(false);
@@ -123,7 +123,7 @@ final class ReleasePage {
         hold.setGravity(Gravity.CENTER);
         hold.setMinHeight(Ui.dp(a, 96));
         hold.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
-        hold.setBackground(Ui.round(Ui.col(a, R.color.bn_tint), Ui.dp(a, 12), 0, 0));
+        hold.setBackground(Ui.round(Ui.col(a, R.color.pn_tint), Ui.dp(a, 12), 0, 0));
         Ui.add(card, hold, 12);
         int edge = a.getResources().getDisplayMetrics().widthPixels;
         ReleaseImages.load(a, b.url, source, edge, bmp -> {

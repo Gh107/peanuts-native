@@ -221,7 +221,7 @@ public final class LibrarySettings {
         card.addView(smoothRow.view);
         smoothBox = new LinearLayout(a);
         smoothBox.setOrientation(LinearLayout.VERTICAL);
-        smoothBox.setBackground(PUi.round(PUi.col(a, dev.peanuts.app.R.color.bn_tint), PUi.dp(a, 14), 0, 0));
+        smoothBox.setBackground(PUi.round(PUi.col(a, dev.peanuts.app.R.color.pn_tint), PUi.dp(a, 14), 0, 0));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         bp.leftMargin = PUi.dp(a, 52); bp.rightMargin = PUi.dp(a, 6); bp.bottomMargin = PUi.dp(a, 6);   // under the switch's title, not its tile
         card.addView(smoothBox, bp);

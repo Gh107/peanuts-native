@@ -245,7 +245,7 @@ public final class CompanionVersions {
         r.setGravity(android.view.Gravity.TOP);
         r.addView(PUi.small(act, name), new LinearLayout.LayoutParams(PUi.dp(act, 120), LinearLayout.LayoutParams.WRAP_CONTENT));
         android.widget.TextView v = PUi.small(act, value);
-        v.setTextColor(PUi.col(act, dev.peanuts.app.R.color.bn_text));
+        v.setTextColor(PUi.col(act, dev.peanuts.app.R.color.pn_text));
         r.addView(v, PUi.weight());
         PUi.add(box, r, box.getChildCount() == 0 ? 0 : 4);
     }

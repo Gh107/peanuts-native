@@ -7,17 +7,17 @@
 
     <!-- A row's tile, a page's button: the text colour, the kernel in the accent (yellow in the dark theme, deep gold on cream) -->
     <style name="PeanutsIcon">
-        <item name="pnIconInk">@color/bn_text</item>
-        <item name="pnIconKernel">@color/bn_accent</item>
+        <item name="pnIconInk">@color/pn_text</item>
+        <item name="pnIconKernel">@color/pn_accent</item>
     </style>
     <!-- A sidebar or drawer entry that is not selected: the quieter text colour -->
     <style name="PeanutsIconQuiet" parent="PeanutsIcon">
-        <item name="pnIconInk">@color/bn_text_2</item>
+        <item name="pnIconInk">@color/pn_text_2</item>
     </style>
     <!-- The selected entry, on banana yellow: shell and kernel in the brown of text on yellow -->
-    <style name="PeanutsIconOnBanana">
-        <item name="pnIconInk">@color/bn_on_banana</item>
-        <item name="pnIconKernel">@color/bn_on_banana</item>
+    <style name="PeanutsIconOnPrimary">
+        <item name="pnIconInk">@color/pn_on_primary</item>
+        <item name="pnIconKernel">@color/pn_on_primary</item>
     </style>
 
     <!-- The drawer of the sections on a phone (dev.peanuts.ui.SettingsPage): it slides in a little from the left and fades in (Motion.ENTER), out with a fade -->

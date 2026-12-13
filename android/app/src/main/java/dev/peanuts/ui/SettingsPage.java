@@ -265,14 +265,14 @@ public final class SettingsPage {
         t.setMinimumHeight(PUi.dp(a, 148));
         int p = PUi.dp(a, 16);
         t.setPadding(p, p, p, p);
-        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.bn_card), PUi.dp(a, 20), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.pn_card), PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         ImageView ic = new ImageView(a);
         ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ic.setImageDrawable(Icons.get(a, icon(s), Icons.Ink.NORMAL));
         t.addView(ic, new LinearLayout.LayoutParams(PUi.dp(a, 30), PUi.dp(a, 30)));
-        TextView name = PUi.text(a, s.label, 17, R.color.bn_text, 700);
+        TextView name = PUi.text(a, s.label, 17, R.color.pn_text, 700);
         PUi.add(t, name, 12);
-        TextView line = PUi.text(a, SettingsSections.summary(s, kind), 14, R.color.bn_text_2, 400);
+        TextView line = PUi.text(a, SettingsSections.summary(s, kind), 14, R.color.pn_text_2, 400);
         line.setMaxLines(4);
         line.setEllipsize(android.text.TextUtils.TruncateAt.END);
         PUi.add(t, line, 4);
@@ -321,13 +321,13 @@ public final class SettingsPage {
         LinearLayout c = PUi.row(a);
         c.setTag(new Entry(s.key));
         c.setPadding(PUi.dp(a, 16), PUi.dp(a, 16), PUi.dp(a, 14), PUi.dp(a, 16));
-        c.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.bn_tint), PUi.dp(a, 22), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        c.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.pn_tint), PUi.dp(a, 22), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         c.addView(Themes.badge(a, 56));
         LinearLayout t = new LinearLayout(a);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
-        t.addView(PUi.text(a, "Peanuts Native", 20, R.color.bn_text, 800));
-        TextView line = PUi.text(a, "", 13, R.color.bn_text_2, 400);
+        t.addView(PUi.text(a, "Peanuts Native", 20, R.color.pn_text, 800));
+        TextView line = PUi.text(a, "", 13, R.color.pn_text_2, 400);
         PUi.add(t, line, 2);
         c.addView(t, PUi.weight());
         c.addView(chevron(a));
@@ -352,19 +352,19 @@ public final class SettingsPage {
         int p = PUi.dp(a, 14);
         t.setPadding(p, p, p, p);
         t.setMinimumHeight(PUi.dp(a, 108));
-        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.bn_card), PUi.dp(a, 20), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.CARD, PUi.col(a, R.color.pn_card), PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         LinearLayout head = PUi.row(a);
         LinearLayout faceBox = new LinearLayout(a);   // the picture is written again with the line (Users: who plays changed in place)
         faceBox.addView(face(a, s));
         head.addView(faceBox);
-        TextView name = PUi.text(a, s.label, 16, R.color.bn_text, 700);
+        TextView name = PUi.text(a, s.label, 16, R.color.pn_text, 700);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams np = PUi.weight();
         np.setMarginStart(PUi.dp(a, 10));
         head.addView(name, np);
         t.addView(head);
-        TextView line = PUi.text(a, "", 13, R.color.bn_text_2, 400);
+        TextView line = PUi.text(a, "", 13, R.color.pn_text_2, 400);
         line.setMaxLines(3);
         line.setEllipsize(android.text.TextUtils.TruncateAt.END);
         PUi.add(t, line, 10);
@@ -411,7 +411,7 @@ public final class SettingsPage {
         }
         TextView tile = new TextView(a);
         tile.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.bn_tint), PUi.dp(a, 11), 0, 0));
+        tile.setBackground(ThemeParts.surface(a, ThemeParts.Part.TILE, PUi.col(a, R.color.pn_tint), PUi.dp(a, 11), 0, 0));
         tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         Icons.tile(tile, icon(s));
         return tile;
@@ -457,7 +457,7 @@ public final class SettingsPage {
             int at = b.length();
             b.append(f[1]);
             boolean missing = f.length > 2;
-            b.setSpan(new android.text.style.ForegroundColorSpan(PUi.col(a, missing ? R.color.bn_accent : R.color.bn_text)), at, b.length(), 0);
+            b.setSpan(new android.text.style.ForegroundColorSpan(PUi.col(a, missing ? R.color.pn_accent : R.color.pn_text)), at, b.length(), 0);
             b.setSpan(new android.text.style.TypefaceSpan(PUi.face(missing ? 700 : 600)), at, b.length(), 0);
         }
         return b;
@@ -482,7 +482,7 @@ public final class SettingsPage {
     /** The chevron of a row that opens a page (PUi.Setting.chevron's) */
     private static ImageView chevron(Activity a) {
         ImageView ch = new ImageView(a);
-        ch.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_text_2));
+        ch.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
         ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ch.setLayoutParams(new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
         return ch;
@@ -564,7 +564,7 @@ public final class SettingsPage {
         if (lp == null || lp.width <= tileDp) return;
         lp.width = lp.height = tileDp;
         tile.setLayoutParams(lp);
-        tile.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, PUi.col(c, R.color.bn_tint), PUi.dp(c, 11), 0, 0));
+        tile.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, PUi.col(c, R.color.pn_tint), PUi.dp(c, 11), 0, 0));
         ((TextView) tile).setTextSize(17);
         r.setPadding(PUi.dp(c, 10), PUi.dp(c, 7), PUi.dp(c, 10), PUi.dp(c, 7));
         r.setMinimumHeight(PUi.dp(c, 52));
@@ -670,7 +670,7 @@ public final class SettingsPage {
         LinearLayout t = new LinearLayout(a);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setPadding(PUi.dp(a, wide ? 4 : 14), 0, PUi.dp(a, 8), 0);
-        TextView title = wide ? PUi.heading(a, s.label) : PUi.text(a, s.label, 22, R.color.bn_text, 800);
+        TextView title = wide ? PUi.heading(a, s.label) : PUi.text(a, s.label, 22, R.color.pn_text, 800);
         title.setAccessibilityHeading(true);
         t.addView(title);
         t.addView(wide ? line(a, s.line, 13) : line(a, "Settings", 12));
@@ -680,7 +680,7 @@ public final class SettingsPage {
     }
 
     private static TextView line(Activity a, String s, float sp) {
-        TextView t = PUi.text(a, s, sp, R.color.bn_text_2, 400);
+        TextView t = PUi.text(a, s, sp, R.color.pn_text_2, 400);
         t.setPadding(PUi.dp(a, 2), PUi.dp(a, 1), 0, 0);
         return t;
     }
@@ -766,7 +766,7 @@ public final class SettingsPage {
         ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         int size = PUi.dp(a, 20);
         e.addView(ic, new LinearLayout.LayoutParams(size, size));
-        TextView t = PUi.text(a, s.label, 14, R.color.bn_text, 600);
+        TextView t = PUi.text(a, s.label, 14, R.color.pn_text, 600);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tp = PUi.weight();
@@ -787,16 +787,16 @@ public final class SettingsPage {
         if (!(l.getTag() instanceof Entry)) return;
         Entry tag = (Entry) l.getTag();
         float r = PUi.dp(a, 11);
-        l.setBackground(on && !ThemeParts.slides(a) ? ThemeParts.surface(a, ThemeParts.Part.PRIMARY, PUi.col(a, R.color.bn_banana), r, 0, 0) : ThemeParts.pressable(a, ThemeParts.Part.ROW, Color.TRANSPARENT, r, 0, 0));
+        l.setBackground(on && !ThemeParts.slides(a) ? ThemeParts.surface(a, ThemeParts.Part.PRIMARY, PUi.col(a, R.color.pn_primary), r, 0, 0) : ThemeParts.pressable(a, ThemeParts.Part.ROW, Color.TRANSPARENT, r, 0, 0));
         l.setSelected(on);
         if (on) {   // the glass look: the mark slides to it (an entry being made gets it once it is in its card)
-            Runnable mark = () -> { if (l.isSelected() && l.getParent() instanceof ViewGroup) ThemeParts.slide((ViewGroup) l.getParent(), l, ThemeParts.Part.PRIMARY, PUi.col(a, R.color.bn_banana), r); };
+            Runnable mark = () -> { if (l.isSelected() && l.getParent() instanceof ViewGroup) ThemeParts.slide((ViewGroup) l.getParent(), l, ThemeParts.Part.PRIMARY, PUi.col(a, R.color.pn_primary), r); };
             if (l.getParent() != null) mark.run(); else l.post(mark);
         }
         SettingsSections.Section s = SettingsSections.section(tag.key);
         ((ImageView) l.getChildAt(0)).setImageDrawable(s == null ? null : Icons.get(a, icon(s), on ? Icons.Ink.ON_BANANA : Icons.Ink.QUIET));
         TextView t = (TextView) l.getChildAt(1);
-        t.setTextColor(PUi.col(a, on ? R.color.bn_on_banana : R.color.bn_text_2));
+        t.setTextColor(PUi.col(a, on ? R.color.pn_on_primary : R.color.pn_text_2));
         t.setTypeface(PUi.face(on ? 700 : 600));
     }
 
@@ -1271,7 +1271,7 @@ public final class SettingsPage {
     /** The row found lights up in banana yellow and fades out (Motion.EMPHASIS twice); under reduced motion it shows and goes */
     private static void flash(View row) {
         android.content.Context c = row.getContext();
-        GradientDrawable g = PUi.round((PUi.col(c, R.color.bn_banana) & 0x00FFFFFF) | 0x40000000, PUi.dp(c, 12), 0, 0);
+        GradientDrawable g = PUi.round((PUi.col(c, R.color.pn_primary) & 0x00FFFFFF) | 0x40000000, PUi.dp(c, 12), 0, 0);
         row.setForeground(g);
         if (!Motion.on()) { row.postDelayed(() -> { if (row.getForeground() == g) row.setForeground(null); }, 1200); return; }
         android.animation.ObjectAnimator f = android.animation.ObjectAnimator.ofInt(g, "alpha", 255, 0);

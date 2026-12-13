@@ -66,7 +66,7 @@ final class ReleaseView {
     }
 
     private static void heading(Activity a, LinearLayout into, GitHubText.Block b) {
-        TextView t = PUi.text(a, b.text, b.level == 1 ? 22 : b.level == 2 ? 20 : 17, R.color.bn_text, 700);
+        TextView t = PUi.text(a, b.text, b.level == 1 ? 22 : b.level == 2 ? 20 : 17, R.color.pn_text, 700);
         t.setAccessibilityHeading(true);
         int side = PUi.dp(a, 10);
         t.setPadding(side, PUi.dp(a, into.getChildCount() > 0 ? 14 : 4), side, 0);
@@ -77,7 +77,7 @@ final class ReleaseView {
     private static void ring(View v) {
         Context c = v.getContext();
         StateListDrawable d = new StateListDrawable();
-        d.addState(new int[] {android.R.attr.state_focused}, PUi.round(Color.TRANSPARENT, PUi.dp(c, 14), PUi.col(c, R.color.bn_banana), PUi.dp(c, 3)));
+        d.addState(new int[] {android.R.attr.state_focused}, PUi.round(Color.TRANSPARENT, PUi.dp(c, 14), PUi.col(c, R.color.pn_primary), PUi.dp(c, 3)));
         v.setBackground(d);
         v.setFocusable(true);
         v.setDefaultFocusHighlightEnabled(false);
@@ -97,7 +97,7 @@ final class ReleaseView {
         box.setPadding(p, p, p, p);
         ring(box);
         float[] share = new float[cols];
-        TextPaint paint = PUi.text(a, "", 14, R.color.bn_text, 400).getPaint();
+        TextPaint paint = PUi.text(a, "", 14, R.color.pn_text, 400).getPaint();
         for (CharSequence[] r : cells) for (int k = 0; k < r.length; k++) share[k] = Math.max(share[k], Math.min(paint.measureText(r[k].toString()), PUi.dp(a, 190)));
         for (int k = 0; k < cols; k++) share[k] = Math.max(share[k], PUi.dp(a, 48));
         boolean head = "head".equals(rows.get(0).label);
@@ -107,7 +107,7 @@ final class ReleaseView {
             StringBuilder said = new StringBuilder();
             for (int k = 0; k < cols; k++) {
                 CharSequence s = k < r.length ? r[k] : "";
-                TextView t = PUi.text(a, s, 14, head && i == 0 ? R.color.bn_text_2 : R.color.bn_text, head && i == 0 ? 700 : 400);
+                TextView t = PUi.text(a, s, 14, head && i == 0 ? R.color.pn_text_2 : R.color.pn_text, head && i == 0 ? 700 : 400);
                 t.setPadding(0, gap, gap, gap);
                 t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 t.setOnTouchListener((v, e) -> GitHubTextStyle.tapLink((TextView) v, e));
@@ -141,7 +141,7 @@ final class ReleaseView {
                     case ITALIC: how = new Object[] {new StyleSpan(Typeface.ITALIC)}; break;
                     case STRIKE: how = new Object[] {new StrikethroughSpan()}; break;
                     case CODE: how = new Object[] {new TypefaceSpan("monospace")}; break;
-                    default: how = new Object[] {new URLSpan(x.url), new ForegroundColorSpan(PUi.col(c, R.color.bn_accent))}; break;
+                    default: how = new Object[] {new URLSpan(x.url), new ForegroundColorSpan(PUi.col(c, R.color.pn_accent))}; break;
                 }
                 for (Object o : how) s.setSpan(o, from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
@@ -158,10 +158,10 @@ final class ReleaseView {
         LinearLayout row = PUi.row(a);
         row.setMinimumHeight(PUi.dp(a, 48));
         row.setPadding(PUi.dp(a, 14), PUi.dp(a, 8), PUi.dp(a, 12), PUi.dp(a, 8));
-        row.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 14), 0, 0)));
-        row.addView(PUi.text(a, b.text, 16, R.color.bn_text, 600), PUi.weight());
+        row.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 14), 0, 0)));
+        row.addView(PUi.text(a, b.text, 16, R.color.pn_text, 600), PUi.weight());
         ImageView arrow = new ImageView(a);
-        arrow.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_accent));
+        arrow.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_accent));
         arrow.setRotation(90);
         arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(arrow, new LinearLayout.LayoutParams(PUi.dp(a, 22), PUi.dp(a, 22)));
@@ -200,7 +200,7 @@ final class ReleaseView {
         words.setContentDescription(alt);
         words.setGravity(Gravity.CENTER);
         words.setPadding(p, PUi.dp(a, 20), p, PUi.dp(a, 20));
-        words.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 12), 0, 0));
+        words.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 12), 0, 0));
         hold.addView(words, PUi.fill());
         into.addView(hold, PUi.fill());
         Runnable none = () -> {

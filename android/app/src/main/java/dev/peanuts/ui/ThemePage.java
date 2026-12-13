@@ -23,7 +23,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 
@@ -53,8 +53,8 @@ public final class ThemePage extends Activity {
         super.onCreate(saved);
         if (getIntent().getBooleanExtra(CHANGED, false)) setResult(RESULT_OK);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(PUi.col(this, R.color.bn_bg));
-        frame.addView(new BananaBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
+        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         LinearLayout content = PUi.page(this, frame, 900);
         ((View) content.getParent()).setFocusable(false);
@@ -109,7 +109,7 @@ public final class ThemePage extends Activity {
         Context c = this;
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(across ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        card.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, PUi.col(c, R.color.bn_card), PUi.dp(c, 16), PUi.col(c, R.color.bn_card_stroke), PUi.dp(c, 1)));
+        card.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, PUi.col(c, R.color.pn_card), PUi.dp(c, 16), PUi.col(c, R.color.pn_card_stroke), PUi.dp(c, 1)));
         card.setClipToOutline(true);
         card.setFocusable(true);
         card.setClickable(true);
@@ -132,11 +132,11 @@ public final class ThemePage extends Activity {
         LinearLayout row = PUi.row(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(PUi.dp(c, 12), PUi.dp(c, across ? 0 : 9), PUi.dp(c, across ? 10 : 12), PUi.dp(c, across ? 4 : 10));
-        TextView name = PUi.text(c, Themes.name(k), 15, R.color.bn_text, 700);
+        TextView name = PUi.text(c, Themes.name(k), 15, R.color.pn_text, 700);
         row.addView(name, PUi.weight());
         if (inUse && !across) row.addView(readyMark(c), new LinearLayout.LayoutParams(PUi.dp(c, 20), PUi.dp(c, 20)));
         words.addView(row);
-        TextView line = PUi.text(c, Themes.line(k), 12.5f, R.color.bn_text_2, 400);
+        TextView line = PUi.text(c, Themes.line(k), 12.5f, R.color.pn_text_2, 400);
         line.setPadding(PUi.dp(c, 12), 0, PUi.dp(c, across ? 10 : 12), PUi.dp(c, across ? 0 : 12));
         words.addView(line);
         card.addView(words, across ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.35f)
@@ -153,7 +153,7 @@ public final class ThemePage extends Activity {
             @Override protected void onDraw(Canvas cv) {
                 float w = getWidth(), h = getHeight();
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(PUi.col(c, R.color.bn_leaf));
+                p.setColor(PUi.col(c, R.color.pn_leaf));
                 cv.drawCircle(w / 2, h / 2, Math.min(w, h) / 2, p);
                 check.reset();
                 check.moveTo(w * 0.28f, h * 0.52f);
@@ -163,7 +163,7 @@ public final class ThemePage extends Activity {
                 p.setStrokeWidth(w * 0.12f);
                 p.setStrokeCap(Paint.Cap.ROUND);
                 p.setStrokeJoin(Paint.Join.ROUND);
-                p.setColor(PUi.col(c, R.color.bn_on_leaf));
+                p.setColor(PUi.col(c, R.color.pn_on_leaf));
                 cv.drawPath(check, p);
             }
         };
@@ -346,7 +346,7 @@ public final class ThemePage extends Activity {
         return CustomTheme.ACCENT_COLOURS[Math.max(0, i)];
     }
 
-    private static TextView label(Context c, String s) { return PUi.text(c, s, 15, R.color.bn_text, 700); }
+    private static TextView label(Context c, String s) { return PUi.text(c, s, 15, R.color.pn_text, 700); }
 
     private static LinearLayout.LayoutParams topGap(Context c, int dp) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -366,7 +366,7 @@ public final class ThemePage extends Activity {
             GradientDrawable d = new GradientDrawable();
             d.setShape(GradientDrawable.OVAL);
             d.setColor(colours[i]);
-            d.setStroke(on ? PUi.dp(c, 3) : PUi.dp(c, 1), on ? PUi.col(c, R.color.bn_text) : PUi.col(c, R.color.bn_card_stroke));
+            d.setStroke(on ? PUi.dp(c, 3) : PUi.dp(c, 1), on ? PUi.col(c, R.color.pn_text) : PUi.col(c, R.color.pn_card_stroke));
             s.setBackground(d);
             s.setFocusable(true);
             s.setClickable(true);
@@ -447,12 +447,12 @@ public final class ThemePage extends Activity {
             th.setTo(c.getTheme());
             Themes.colours(c, th, k);
             Resources r = c.getResources();
-            bg = r.getColor(R.color.bn_bg, th);
-            tint = r.getColor(R.color.bn_tint, th);
-            text = r.getColor(R.color.bn_text, th);
-            accent = r.getColor(R.color.bn_accent, th);
-            banana = r.getColor(R.color.bn_banana, th);
-            peanut = Themes.CLASSIC.equals(k) ? c.getDrawable(R.drawable.ic_banana) : null;
+            bg = r.getColor(R.color.pn_bg, th);
+            tint = r.getColor(R.color.pn_tint, th);
+            text = r.getColor(R.color.pn_text, th);
+            accent = r.getColor(R.color.pn_accent, th);
+            banana = r.getColor(R.color.pn_primary, th);
+            peanut = Themes.CLASSIC.equals(k) ? c.getDrawable(R.drawable.ic_peanut) : null;
             glass = ThemeParts.lookOf(c, k).of(ThemeParts.Part.CARD) == ThemeParts.Material.GLASS;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             Backdrop.watch(this);   // Game art's picture arrives after the first draw
@@ -462,7 +462,7 @@ public final class ThemePage extends Activity {
             int w = getWidth(), h = getHeight();
             float d = getResources().getDisplayMetrics().density, vw = w / d, vh = h / d;
             c.drawColor(bg);
-            if (peanut != null) {   // Classic: a few of its peanuts, as faint as on Home (BananaBackgroundView: 40 at night, 72 by day)
+            if (peanut != null) {   // Classic: a few of its peanuts, as faint as on Home (PeanutBackgroundView: 40 at night, 72 by day)
                 int s = Math.round(26 * d);
                 int layer = c.saveLayerAlpha(0, 0, w, h, Color.luminance(bg) < 0.5f ? 40 : 72);
                 for (int y = -s / 3, row = 0; y < h; y += s, row++)

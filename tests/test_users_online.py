@@ -85,7 +85,7 @@ class Wiring(unittest.TestCase):
     def test_a_page_with_its_own_second_screen_keeps_it_lit(self):
         lp = src(APP / 'main/java/dev/peanuts/local/LocalPage.java')
         themed = lp[lp.index('    public LocalPage themed() {'):]
-        self.assertIn('new dev.peanuts.app.BananaBackgroundView(a)', themed[:600], "the theme's backdrop, the view Update and Who's playing use")
+        self.assertIn('new dev.peanuts.app.PeanutBackgroundView(a)', themed[:600], "the theme's backdrop, the view Update and Who's playing use")
         show = lp[lp.index('    public void show(View first) {'):]
         self.assertLess(show.index('BottomScreen.pageFocus(a, true);'), show.index('d.show();'), 'lit before the owner loses the focus to the page')
         self.assertIn('d.setOnDismissListener(x -> BottomScreen.pageClosed(a));', show)

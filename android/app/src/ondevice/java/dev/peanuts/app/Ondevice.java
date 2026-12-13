@@ -208,7 +208,7 @@ final class Ondevice {
             // laid out as a game card (MainActivity.gameCard): the game's tile, its name and state line, ⋯; MainActivity puts it into the game list
             tile = Ui.tile(a, "", 52);
             top.addView(tile);
-            head = Ui.text(a, "", 17, R.color.bn_text, 700);
+            head = Ui.text(a, "", 17, R.color.pn_text, 700);
             head.setMaxLines(2);
             head.setEllipsize(android.text.TextUtils.TruncateAt.END);
             title = Ui.small(a, "");
@@ -793,7 +793,7 @@ final class Ondevice {
             box.group(info);
             android.app.AlertDialog[] d = new android.app.AlertDialog[1];
             View line = new View(a);
-            line.setBackgroundColor(Ui.col(a, R.color.bn_card_stroke));
+            line.setBackgroundColor(Ui.col(a, R.color.pn_card_stroke));
             line.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
             box.group(line);
             Button share = Ui.button(a, "Share log", Ui.Kind.QUIET, v -> { d[0].dismiss(); dev.peanuts.ui.BuildLogUi.shareLog(a, j.titleId(), j.name(), null, null); });   // PEANUTS: Share log, the build or the game's newest run

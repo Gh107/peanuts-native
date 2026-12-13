@@ -62,7 +62,7 @@ public final class PictureActivity extends Activity {
         wide = getResources().getConfiguration().screenWidthDp >= 600;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);   // the bar beside the pictures on a wide screen (one Right reaches it), under them on a phone
-        root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
+        root.setBackgroundColor(PUi.col(this, R.color.pn_bg));
         frame = new FrameLayout(this);
         root.addView(frame, wide ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         barHolder = new FrameLayout(this);
@@ -127,7 +127,7 @@ public final class PictureActivity extends Activity {
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
-        return PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(c, on ? 2 : 1));
+        return PUi.round(PUi.col(c, R.color.pn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.pn_primary : R.color.pn_card_stroke), PUi.dp(c, on ? 2 : 1));
     }
 
     /** A picture to pick: its face on the current background, the Mii's name under it */
@@ -145,7 +145,7 @@ public final class PictureActivity extends Activity {
         box.setTag(BOX);
         c.addView(box);
         if (label != null) {
-            TextView t = PUi.text(this, label, 13, R.color.bn_text, 600);
+            TextView t = PUi.text(this, label, 13, R.color.pn_text, 600);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
             t.setGravity(Gravity.CENTER);
@@ -164,14 +164,14 @@ public final class PictureActivity extends Activity {
         c.setGravity(Gravity.CENTER);
         c.setMinimumHeight(PUi.dp(this, 124));
         GradientDrawable d = PUi.round(0, PUi.dp(this, 18), 0, 0);
-        d.setStroke(PUi.dp(this, 1.5f), PUi.col(this, R.color.bn_text_2), PUi.dp(this, 6), PUi.dp(this, 4));
+        d.setStroke(PUi.dp(this, 1.5f), PUi.col(this, R.color.pn_text_2), PUi.dp(this, 6), PUi.dp(this, 4));
         c.setBackground(PUi.ripple(this, d));
         c.setFocusable(true);
         c.setClickable(true);
         ImageView plus = new ImageView(this);
-        plus.setImageDrawable(PUi.icon(this, R.drawable.ic_add, R.color.bn_text_2));
+        plus.setImageDrawable(PUi.icon(this, R.drawable.ic_add, R.color.pn_text_2));
         c.addView(plus, new LinearLayout.LayoutParams(PUi.dp(this, 26), PUi.dp(this, 26)));
-        TextView t = PUi.text(this, "New Mii", 13, R.color.bn_text_2, 600);
+        TextView t = PUi.text(this, "New Mii", 13, R.color.pn_text_2, 600);
         t.setPadding(0, PUi.dp(this, 6), 0, 0);
         c.addView(t, PUi.wrap());
         c.setOnClickListener(Feel.button(v -> MiiEditor.edit(this, EDIT, null)));
@@ -254,7 +254,7 @@ public final class PictureActivity extends Activity {
         barLabel.setText("Background: " + UserPictures.BACKGROUND_NAMES[pick.background]);
         for (int k = 0; k < swatches.size(); k++) {
             boolean on = k == pick.background;
-            swatches.get(k).setBackground(PUi.ripple(this, PUi.round(0xff000000 | UserPictures.BACKGROUNDS[k], PUi.dp(this, 11), PUi.col(this, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(this, on ? 3 : 1))));
+            swatches.get(k).setBackground(PUi.ripple(this, PUi.round(0xff000000 | UserPictures.BACKGROUNDS[k], PUi.dp(this, 11), PUi.col(this, on ? R.color.pn_primary : R.color.pn_card_stroke), PUi.dp(this, on ? 3 : 1))));
         }
         edit.setVisibility(pick.mii() != null ? View.VISIBLE : View.GONE);
         use.setEnabled(!pick.none());
@@ -271,7 +271,7 @@ public final class PictureActivity extends Activity {
         float d = getResources().getDisplayMetrics().density;
         int size = Math.max(48, (int) (Math.min(preview.getWidth(), preview.getHeight() - PUi.dp(this, 36)) / d));
         col.addView(UserFace.box(this, name, pick, size, 22, false));
-        TextView n = PUi.text(this, shownName(), 17, R.color.bn_text, 800);
+        TextView n = PUi.text(this, shownName(), 17, R.color.pn_text, 800);
         n.setSingleLine(true);
         n.setEllipsize(android.text.TextUtils.TruncateAt.END);
         n.setGravity(Gravity.CENTER);
@@ -288,7 +288,7 @@ public final class PictureActivity extends Activity {
         int p = PUi.dp(c, 18);
         col.setPadding(p, p, p, p);
         col.addView(UserFace.box(c, name, pick, 220, 26, false));
-        TextView n = PUi.text(c, shownName(), 26, R.color.bn_text, 800);
+        TextView n = PUi.text(c, shownName(), 26, R.color.pn_text, 800);
         n.setSingleLine(true);
         n.setEllipsize(android.text.TextUtils.TruncateAt.END);
         n.setGravity(Gravity.CENTER);

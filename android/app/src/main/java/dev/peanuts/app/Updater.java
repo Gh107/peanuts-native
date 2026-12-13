@@ -298,7 +298,7 @@ final class Updater {
         SpannableStringBuilder b = new SpannableStringBuilder();
         List<Object[]> spans = new ArrayList<>();   // { span, start, end, flags }, set once the text is complete: a paragraph span set earlier grows over text appended at its end
         int indent = Ui.dp(c, 18), gap = Ui.dp(c, 8), dot = Ui.dp(c, 3);
-        int bullet = Ui.col(c, R.color.bn_text_2), codeBg = Ui.col(c, R.color.bn_card_stroke);
+        int bullet = Ui.col(c, R.color.pn_text_2), codeBg = Ui.col(c, R.color.pn_card_stroke);
         ReleaseNotes.Kind prev = null;
         for (ReleaseNotes.Block x : blocks) {
             if (x.kind == ReleaseNotes.Kind.IMAGE) continue;   // pictures are ReleasePage's

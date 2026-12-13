@@ -9,7 +9,7 @@ import android.view.animation.AnimationUtils;
 /**
  * One background across both screens while a Peanuts page is on the second one (BottomScreen, GameScreen).
  * Both displays sit in one field, the second centred right below the first. The phase is the clock's, the same in
- * every process, so the launcher's page and the game's line up. The drift itself is BananaBackgroundView's, unchanged.
+ * every process, so the launcher's page and the game's line up. The drift itself is PeanutBackgroundView's, unchanged.
  */
 public final class BackgroundFlow {
     private static final float GAP_DP = 0;   // none: a peanut leaving the top screen comes in below where it left
@@ -35,7 +35,7 @@ public final class BackgroundFlow {
     static void stale() { topId = -1; bottomId = -1; }
 
     /**
-     * BananaBackgroundView.onDraw and popAt (PEANUTS hooks): the grid's drift in px (BananaGrid's wx, wy, not wrapped) that puts this view's grid into the
+     * PeanutBackgroundView.onDraw and popAt (PEANUTS hooks): the grid's drift in px (PeanutGrid's wx, wy, not wrapped) that puts this view's grid into the
      * field, or null to draw as before. Arguments are upstream's own grid tilt and drift.
      */
     public static double[] drift(View v, float gridDeg, float speedX, float speedY) {

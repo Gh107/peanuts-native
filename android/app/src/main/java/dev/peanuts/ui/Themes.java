@@ -13,8 +13,8 @@ import dev.peanuts.PeanutsPrefs;
 /**
  * The app's themes (Settings › App › Look › Theme): the background, the colours and the components' look ({@link ThemeParts}). Games never change.
  *
- * Banana's 15 bn_* colours are, in the Peanuts overlay, colour lists that read the theme attributes of values/peanuts_themes.xml, so every view that
- * reads R.color.bn_* takes the theme from its context's Resources.Theme. {@link #start} puts the chosen PeanutsColors style on the application's theme
+ * Banana's 15 pn_* colours are, in the Peanuts overlay, colour lists that read the theme attributes of values/peanuts_themes.xml, so every view that
+ * reads R.color.pn_* takes the theme from its context's Resources.Theme. {@link #start} puts the chosen PeanutsColors style on the application's theme
  * and on every activity's theme before its views are made ({@link ThemeStart}, a provider per process); the Peanuts presentations call {@link #apply}
  * themselves, since a Presentation's context starts from the display's, not the activity's. The resources are looked up by name, so a build without
  * the Peanuts overlay keeps Banana's colours and nothing here does anything.
@@ -217,14 +217,14 @@ public final class Themes {
 
     private static volatile java.lang.ref.WeakReference<Activity> resumed = new java.lang.ref.WeakReference<>(null);
 
-    /** The app's own screen in front in this process (an activity under Theme.Banana, not a game's), or null: Toasts shows its glass notes there */
+    /** The app's own screen in front in this process (an activity under Theme.Peanuts, not a game's), or null: Toasts shows its glass notes there */
     static Activity resumed() { return resumed.get(); }
 
     /** ThemeStart: the application's theme now, every activity's before its onCreate */
     static void start(Application app) {
         Themes.app = app;
         apply(app, app.getTheme(), false);
-        int banana = id(app, "Theme.Banana", "style");
+        int banana = id(app, "Theme.Peanuts", "style");
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityPreCreated(Activity a, Bundle saved) { apply(a, a.getTheme(), banana != 0 && themeOf(a) == banana); }
             @Override public void onActivityCreated(Activity a, Bundle saved) {}

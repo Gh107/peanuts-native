@@ -61,10 +61,10 @@ public final class LocalPage {
         Configuration cf = a.getResources().getConfiguration();
         wide = twoPanes && cf.screenWidthDp >= 600 && cf.screenWidthDp >= cf.screenHeightDp * 1.25f;   // StatsView's rule for a wide landscape screen
         pad = Pads.connected(a);
-        d = new Dialog(a, R.style.Theme_Banana);   // not floating: the whole window, in the launcher's colours
+        d = new Dialog(a, R.style.Theme_Peanuts);   // not floating: the whole window, in the launcher's colours
         root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(PUi.col(a, R.color.bn_bg));
+        root.setBackgroundColor(PUi.col(a, R.color.pn_bg));
         root.addView(PUi.header(a, PUi.back(a, Feel.button(v -> d.cancel())), title, subtitle, null), PUi.fill());
         main = column(a);
         mainScroll = scroll(a, main);
@@ -123,7 +123,7 @@ public final class LocalPage {
     public LocalPage themed() {
         if (root.getParent() instanceof ViewGroup) ((ViewGroup) root.getParent()).removeView(root);
         FrameLayout f = new FrameLayout(a);
-        f.addView(new dev.peanuts.app.BananaBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        f.addView(new dev.peanuts.app.PeanutBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         f.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         d.setContentView(f);
@@ -177,8 +177,8 @@ public final class LocalPage {
     private void face(PUi.Action b, String key) {
         if (key == null || !pad) return;
         boolean primary = b.kind == PUi.Kind.PRIMARY;
-        b.icon.setImageDrawable(new BottomPanel.KeyGlyph(a, key, PUi.col(a, primary ? R.color.bn_on_banana : R.color.bn_text),
-                PUi.col(a, primary ? R.color.bn_banana : R.color.bn_tint)));
+        b.icon.setImageDrawable(new BottomPanel.KeyGlyph(a, key, PUi.col(a, primary ? R.color.pn_on_primary : R.color.pn_text),
+                PUi.col(a, primary ? R.color.pn_primary : R.color.pn_tint)));
         b.icon.setVisibility(View.VISIBLE);
     }
 
@@ -225,7 +225,7 @@ public final class LocalPage {
                 Button b = d.getButton(which[i]);
                 if (b == null || b.getVisibility() != View.VISIBLE) continue;
                 if (pad) {
-                    BottomPanel.KeyGlyph g = new BottomPanel.KeyGlyph(c, glyph[i], b.getCurrentTextColor(), PUi.col(c, R.color.bn_card), 20);
+                    BottomPanel.KeyGlyph g = new BottomPanel.KeyGlyph(c, glyph[i], b.getCurrentTextColor(), PUi.col(c, R.color.pn_card), 20);
                     b.setCompoundDrawablesRelativeWithIntrinsicBounds(g, null, null, null);
                     b.setCompoundDrawablePadding(PUi.dp(c, 8));
                 }
@@ -276,9 +276,9 @@ public final class LocalPage {
         LinearLayout r = PUi.row(c);
         r.setMinimumHeight(PUi.dp(c, 52));
         r.setPadding(PUi.dp(c, 16), 0, PUi.dp(c, trailing == null ? 16 : 6), 0);
-        r.setBackground(PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 18), 0, 0));
-        r.addView(PUi.text(c, name, 15, R.color.bn_text, 600), PUi.weight());
-        TextView v = PUi.text(c, value, 14, R.color.bn_text_2, 400);
+        r.setBackground(PUi.round(PUi.col(c, R.color.pn_tint), PUi.dp(c, 18), 0, 0));
+        r.addView(PUi.text(c, name, 15, R.color.pn_text, 600), PUi.weight());
+        TextView v = PUi.text(c, value, 14, R.color.pn_text_2, 400);
         v.setSingleLine(true);
         v.setEllipsize(TextUtils.TruncateAt.END);
         r.addView(v, PUi.wrap());
@@ -295,10 +295,10 @@ public final class LocalPage {
         LinearLayout r = PUi.row(c);
         r.setMinimumHeight(PUi.dp(c, 30));
         r.addView(disc(c, null, 26), new LinearLayout.LayoutParams(PUi.dp(c, 26), PUi.dp(c, 26)));
-        TextView t = PUi.text(c, what, 14.5f, R.color.bn_text, 400);
+        TextView t = PUi.text(c, what, 14.5f, R.color.pn_text, 400);
         t.setPadding(PUi.dp(c, 12), 0, PUi.dp(c, 8), 0);
         r.addView(t, PUi.weight());
-        if (value != null) r.addView(PUi.text(c, value, 13, R.color.bn_text_2, 400), PUi.wrap());
+        if (value != null) r.addView(PUi.text(c, value, 13, R.color.pn_text_2, 400), PUi.wrap());
         return r;
     }
 
@@ -307,13 +307,13 @@ public final class LocalPage {
         LinearLayout r = PUi.row(c);
         r.setGravity(Gravity.TOP);
         r.setPadding(PUi.dp(c, 14), PUi.dp(c, 14), PUi.dp(c, 14), PUi.dp(c, 14));
-        r.setBackground(card ? PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 20), PUi.col(c, R.color.bn_card_stroke), PUi.dp(c, 1))
-                : PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 18), 0, 0));
+        r.setBackground(card ? PUi.round(PUi.col(c, R.color.pn_card), PUi.dp(c, 20), PUi.col(c, R.color.pn_card_stroke), PUi.dp(c, 1))
+                : PUi.round(PUi.col(c, R.color.pn_tint), PUi.dp(c, 18), 0, 0));
         r.addView(disc(c, String.valueOf(n), card ? 32 : 26), new LinearLayout.LayoutParams(PUi.dp(c, card ? 32 : 26), PUi.dp(c, card ? 32 : 26)));
         LinearLayout col = column(c);
         col.setPadding(PUi.dp(c, 14), 0, 0, 0);
-        if (title != null) col.addView(PUi.text(c, title, 15.5f, R.color.bn_text, 700));
-        TextView t = PUi.text(c, text, 13.5f, title != null ? R.color.bn_text_2 : R.color.bn_text, 400);
+        if (title != null) col.addView(PUi.text(c, title, 15.5f, R.color.pn_text, 700));
+        TextView t = PUi.text(c, text, 13.5f, title != null ? R.color.pn_text_2 : R.color.pn_text, 400);
         if (title != null) t.setPadding(0, PUi.dp(c, 4), 0, 0);
         col.addView(t);
         r.addView(col, PUi.weight());
@@ -325,12 +325,12 @@ public final class LocalPage {
         LinearLayout r = PUi.row(c);
         r.setGravity(Gravity.TOP);
         r.setPadding(PUi.dp(c, 14), PUi.dp(c, 14), PUi.dp(c, 14), PUi.dp(c, 14));
-        r.setBackground(PUi.ripple(c, PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 18), 0, 0)));
+        r.setBackground(PUi.ripple(c, PUi.round(PUi.col(c, R.color.pn_tint), PUi.dp(c, 18), 0, 0)));
         ImageView i = new ImageView(c);
         i.setImageDrawable(Icons.get(c, icon, Icons.Ink.NORMAL));
         i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         r.addView(i, new LinearLayout.LayoutParams(PUi.dp(c, 22), PUi.dp(c, 22)));
-        TextView t = PUi.text(c, text, 13.5f, R.color.bn_text_2, 400);
+        TextView t = PUi.text(c, text, 13.5f, R.color.pn_text_2, 400);
         t.setPadding(PUi.dp(c, 12), 0, 0, 0);
         r.addView(t, PUi.weight());
         if (click != null) {
@@ -338,7 +338,7 @@ public final class LocalPage {
             r.setClickable(true);
             r.setOnClickListener(Feel.row(click));
             ImageView ch = new ImageView(c);
-            ch.setImageDrawable(PUi.icon(c, R.drawable.ic_chevron, R.color.bn_text_2));
+            ch.setImageDrawable(PUi.icon(c, R.drawable.ic_chevron, R.color.pn_text_2));
             ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             r.addView(ch, new LinearLayout.LayoutParams(PUi.dp(c, 20), PUi.dp(c, 20)));
         }
@@ -353,14 +353,14 @@ public final class LocalPage {
             v.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             int p = PUi.dp(c, dp / 6f);
             v.setPadding(p, p, p, p);
-            v.setBackground(PUi.round(PUi.col(c, R.color.bn_banana), PUi.dp(c, dp / 2f), 0, 0));
+            v.setBackground(PUi.round(PUi.col(c, R.color.pn_primary), PUi.dp(c, dp / 2f), 0, 0));
             v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             return v;
         }
-        TextView t = PUi.text(c, text, dp > 28 ? 15 : 13, R.color.bn_on_banana, 800);
+        TextView t = PUi.text(c, text, dp > 28 ? 15 : 13, R.color.pn_on_primary, 800);
         t.setGravity(Gravity.CENTER);
         t.setIncludeFontPadding(false);
-        t.setBackground(PUi.round(PUi.col(c, R.color.bn_banana), PUi.dp(c, dp / 2f), 0, 0));
+        t.setBackground(PUi.round(PUi.col(c, R.color.pn_primary), PUi.dp(c, dp / 2f), 0, 0));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return t;
     }
@@ -368,7 +368,7 @@ public final class LocalPage {
     /** A section's label in the accent (P2's ROOM CODE, P3's MARIO KART 8 DELUXE and OTHER GAMES, P4's ROOM CODE OR ADDRESS) */
     public static TextView label(Context c, CharSequence s) {
         TextView t = PUi.section(c, s);
-        t.setTextColor(PUi.col(c, R.color.bn_accent));
+        t.setTextColor(PUi.col(c, R.color.pn_accent));
         t.setPadding(0, 0, 0, 0);
         return t;
     }

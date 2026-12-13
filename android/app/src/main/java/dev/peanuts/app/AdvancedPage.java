@@ -79,9 +79,9 @@ final class AdvancedPage {
     }
 
     private static TextView pill(Context a, String s, View.OnClickListener l) {
-        TextView t = Ui.text(a, s, 14, R.color.bn_text, 700);
+        TextView t = Ui.text(a, s, 14, R.color.pn_text, 700);
         t.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
-        t.setBackground(Ui.ripple(a, Ui.round(Ui.col(a, R.color.bn_tint), Ui.dp(a, 999), 0, 0)));
+        t.setBackground(Ui.ripple(a, Ui.round(Ui.col(a, R.color.pn_tint), Ui.dp(a, 999), 0, 0)));
         t.setOnClickListener(l);
         t.setFocusable(true);
         return t;
@@ -139,7 +139,7 @@ final class AdvancedPage {
         LinearLayout t = new LinearLayout(a);
         t.setOrientation(LinearLayout.HORIZONTAL);
         t.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        t.addView(Ui.text(a, r.title(), 16, R.color.bn_text, 700), Ui.wrap());
+        t.addView(Ui.text(a, r.title(), 16, R.color.pn_text, 700), Ui.wrap());
         if (r.experimental()) {
             LinearLayout.LayoutParams bp = Ui.wrap();
             bp.setMarginStart(Ui.dp(a, 8));
@@ -150,7 +150,7 @@ final class AdvancedPage {
         box.addView(Ui.small(a, "Auto: " + r.deflt + (glob != null ? ". Settings: " + r.optionLabel(glob) + "." : ".")), Ui.fill());
         if (r.experimental() && !r.warn.isEmpty()) {
             TextView w = Ui.small(a, r.warn);
-            w.setTextColor(Ui.col(a, R.color.bn_danger));
+            w.setTextColor(Ui.col(a, R.color.pn_danger));
             box.addView(w, Ui.fill());
         }
         Flow flow = new Flow(a, Ui.dp(a, 8));
@@ -160,7 +160,7 @@ final class AdvancedPage {
         TextView[] cells = new TextView[chips.size()];
         for (int i = 0; i < chips.size(); i++) {
             final String value = chips.get(i)[1];
-            TextView c = Ui.text(a, chips.get(i)[0], 14, R.color.bn_text, 600);
+            TextView c = Ui.text(a, chips.get(i)[0], 14, R.color.pn_text, 600);
             c.setGravity(android.view.Gravity.CENTER);
             c.setPadding(Ui.dp(a, 16), Ui.dp(a, 10), Ui.dp(a, 16), Ui.dp(a, 10));
             c.setFocusable(true);
@@ -180,8 +180,8 @@ final class AdvancedPage {
         for (int i = 1; i < chips.size(); i++) if (chips.get(i)[1].equals(own)) sel = i;
         for (int i = 0; i < cells.length; i++) {
             boolean on = i == sel;
-            cells[i].setBackground(Ui.ripple(a, Ui.round(Ui.col(a, on ? R.color.bn_banana : R.color.bn_tint), Ui.dp(a, 12), 0, 0)));
-            cells[i].setTextColor(Ui.col(a, on ? R.color.bn_on_banana : R.color.bn_text));
+            cells[i].setBackground(Ui.ripple(a, Ui.round(Ui.col(a, on ? R.color.pn_primary : R.color.pn_tint), Ui.dp(a, 12), 0, 0)));
+            cells[i].setTextColor(Ui.col(a, on ? R.color.pn_on_primary : R.color.pn_text));
         }
     }
 
