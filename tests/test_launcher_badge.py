@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app'
+APP = REPO / 'app'
 OVERLAY = 'src/peanuts/res'
 ANDROID = '{http://schemas.android.com/apk/res/android}'
 

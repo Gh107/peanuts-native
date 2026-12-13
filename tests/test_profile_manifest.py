@@ -2,7 +2,7 @@
 
 The manifest's R rows are render pipeline keys from real play on the Mac (nvn_pso_skey.h pso_skey, as hex). The launcher turns each distinct one into the
 host's 64-byte program record (vka_pso.c prec) and hands the file over as DM_PROFILE_MANIFEST. The rule's cases and the zip reading run on the JVM
-(android/app/src/jvmtest/java/dev/peanuts/build/ProfileManifestJvmTest.java). Every profile's manifest then goes through the Java code from a tools.zip
+(app/src/jvmtest/java/dev/peanuts/build/ProfileManifestJvmTest.java). Every profile's manifest then goes through the Java code from a tools.zip
 stored inside a larger zip, as in the APK, and is compared with an independent decoder of the pso_skey layout (decode below). Skipped without a JDK."""
 import shutil
 import struct
@@ -13,11 +13,11 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app'
+APP = REPO / 'app'
 BUILD = APP / 'src/main/java/dev/peanuts/build'
 SRC = [BUILD / 'ProfilePairs.java', BUILD / 'ProfileManifest.java']
 TEST = APP / 'src/jvmtest/java/dev/peanuts/build/ProfileManifestJvmTest.java'
-GAMES = REPO / 'dm/games'
+GAMES = REPO / 'games'
 
 # pso_skey on the Mac's 64-bit build: vs[24], fs[24], vs_stage, fs_stage, merged, fz, pso_fz_desc (kind, fbmask, fx[32]), then pso_key at the next 8 bytes:
 # vs, fs (pointers), cfmt[8], dfmt, sfmt, samples, blend_en, chmask, a2c, blend[8] (8 bytes each), attr[16] (4), stream[16] (8), lmap[8], fsfn, atest, logic
@@ -87,7 +87,7 @@ class ManifestJvm(unittest.TestCase):
             tools = d / 'tools.zip'
             with zipfile.ZipFile(tools, 'w', zipfile.ZIP_DEFLATED) as z:
                 for g in games:
-                    z.write(g / 'pso_manifest.tsv', f'dm/games/{g.name}/pso_manifest.tsv')
+                    z.write(g / 'pso_manifest.tsv', f'games/{g.name}/pso_manifest.tsv')
             apk = d / 'app.apk'
             with zipfile.ZipFile(apk, 'w') as z:
                 z.writestr('AndroidManifest.xml', b'\0' * 1000, zipfile.ZIP_DEFLATED)

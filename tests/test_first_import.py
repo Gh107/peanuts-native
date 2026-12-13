@@ -5,7 +5,7 @@ and a zip in, into the app's packs/<id> and into a build folder's <id>/pack (sta
 version or another game refused with nothing written, the Storage tab's import, a running game, another list entry on the same pack folder and an unfinished
 Prepare job refusing it, a picked pack folder let go, a dump folder the pack fits listed (ready to play) and one of another build refused. The upstream classes
 that need Android are stand-ins written here; the source checks below say that upstream's still have the names and parameters Upstream.java reflects on, and
-that Build still takes a pack it finds where the import puts it. The hand-over to Build: a real .nup (dm/tools/nup_pack.py of a dump made here, the profile's
+that Build still takes a pack it finds where the import puts it. The hand-over to Build: a real .nup (packer/nup_pack.py of a dump made here, the profile's
 build in its update) put where Build writes it, and upstream's own PackFind and BuildCheck choose the imported pack for it, the way Folders.packFor does for
 Prepare; a .nup of another build gets none. Skipped without a JDK."""
 import hashlib
@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UP = APP / 'main/java/dev/peanuts/app'
 OND = APP / 'ondevice/java/dev/peanuts/app'
 OWN = APP / 'main/java/dev/peanuts'
@@ -301,7 +301,7 @@ TID, VER = 0x040074A01BF12000, 458752   # the stub BuildConfig's Donkey Kong Ban
 
 
 def nso(build):
-    """A valid NSO (three uncompressed segments with their hashes, as dm/tools/tests/test_nup.py's module) whose build ID is build"""
+    """A valid NSO (three uncompressed segments with their hashes, as packer/tests/test_nup.py's module) whose build ID is build"""
     hdr, body, mo = bytearray(0x100), b'', 0
     hdr[:4] = b'NSO0'; hdr[0x40:0x60] = build
     for i, s in enumerate((bytes(range(256)) * 20 + build, b'read-only ' * 300, b'\x01\x02' * 0x900)):
@@ -328,7 +328,7 @@ def game_nup(root, seed):
         (dump / sub / 'exefs/main').write_bytes(nso(build)); (dump / sub / 'exefs/main.npdm').write_bytes(npdm(TID))
         (dump / sub / 'romfs/data.bin').write_text(f'{sub}\n', encoding='utf-8')
     out = root / f'game-{seed}.nup'
-    r = subprocess.run([sys.executable, str(REPO / 'dm/tools/nup_pack.py'), '--raw', str(dump), str(out)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(REPO / 'packer/nup_pack.py'), '--raw', str(dump), str(out)], capture_output=True, text=True)
     if r.returncode: raise AssertionError(r.stdout + r.stderr)
     return out
 

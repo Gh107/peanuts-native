@@ -1,12 +1,12 @@
 # No line-end conversion anywhere (Git for Windows converts to CR LF by default): the tools hash their own files and the profiles' tables byte for byte (the rewrite key,
 # DMSH_CHAIN, DMSH_VK_CHAIN, the profile inputs digest), so a checkout on Windows must hold the Mac's bytes, or its packs and shader libraries are of another version
 * -text
-# The games gallery's table (dm/tools/docs_gallery.py writes peanuts-docs/reference/nxnative.md's gallery from it): a new game is a row at its end. peanuts-docs/reference/nxnative.md itself is not merged this way; after a
+# The games gallery's table (packer/docs_gallery.py writes peanuts-docs/reference/nxnative.md's gallery from it): a new game is a row at its end. peanuts-docs/reference/nxnative.md itself is not merged this way; after a
 # conflict in its gallery, run docs_gallery.py. test_docs fails on a game in the table twice
 peanuts-docs/images/gallery.tsv merge=union
 # Windows scripts keep CRLF line ends (cmd.exe misreads some LF-only batch files)
 *.bat text eol=crlf
 *.ps1 text eol=crlf
-# PEANUTS: Mistel's library, a copy of another project's code (dm/third_party/mistel/README.md, scripts/mncf-vendor.sh): folded away in GitHub's diffs and
+# PEANUTS: Mistel's library, a copy of another project's code (third_party/mistel/README.md, scripts/mncf-vendor.sh): folded away in GitHub's diffs and
 # left out of its language counts, so a review sees Peanuts' own lines
-dm/third_party/mistel/** linguist-generated=true
+third_party/mistel/** linguist-generated=true

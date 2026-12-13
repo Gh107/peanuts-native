@@ -1,9 +1,9 @@
 """Host defaults on for every game (owner decision 2026-12-07, no phone or Mac run before landing), each kept as an override of the old path:
 
 - enc_thread, vconv_range: the Metal host's defaults, gone with it; the profile keys stay and game.py writes both as 0 without the key, 1 on, 2 off (Keys below).
-- DM_VK_TBUF_STATIC: static texel buffers viewed in place (dm/gfx/vk_android/vka_draw.c tbuf_static); 0 copies them every submission.
-- DM_VK_IMG_FAMILY: live resolution variants share one allocation (dm/gfx/vk_android/vka_tex.c ifam_on); 0 gives each image its own memory.
-The logic of the last two is unit-tested in dm/host/tests/t_android_tbstatic.c and t_android_imgfam.c."""
+- DM_VK_TBUF_STATIC: static texel buffers viewed in place (engine/gfx/vk_android/vka_draw.c tbuf_static); 0 copies them every submission.
+- DM_VK_IMG_FAMILY: live resolution variants share one allocation (engine/gfx/vk_android/vka_tex.c ifam_on); 0 gives each image its own memory.
+The logic of the last two is unit-tested in engine/host/tests/t_android_tbstatic.c and t_android_imgfam.c."""
 from pathlib import Path
 import os
 import re
@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / 'dm/games/game.py'
+GAME = ROOT / 'games/game.py'
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
@@ -38,12 +38,12 @@ def env_row(name):
 
 class Replay(unittest.TestCase):   # the Vulkan replay's two switches: one reader each, default 1
     def test_tbuf_static_default_is_on(self):
-        src = (ROOT / 'dm/gfx/vk_android/vka_draw.c').read_text(encoding='utf-8')
+        src = (ROOT / 'engine/gfx/vk_android/vka_draw.c').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'VKA_ENV\("DM_VK_TBUF_STATIC", (\d+)\)', src), ['1'])
         self.assertIn('default 1', env_row('DM_VK_TBUF_STATIC'))
 
     def test_img_family_default_is_on(self):
-        src = (ROOT / 'dm/gfx/vk_android/vka_tex.c').read_text(encoding='utf-8')
+        src = (ROOT / 'engine/gfx/vk_android/vka_tex.c').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'VKA_ENV\("DM_VK_IMG_FAMILY", (\d+)\)', src), ['1'])
         self.assertIn('default 1', env_row('DM_VK_IMG_FAMILY'))
 
@@ -66,12 +66,12 @@ class Keys(unittest.TestCase):   # the keys still build and force either path
 
 
 def rows(tid):
-    return [ln.split('\t') for ln in (ROOT / 'dm/games' / tid / 'game.tsv').read_text(encoding='utf-8', errors='replace').splitlines() if ln.strip() and not ln.startswith('#')]
+    return [ln.split('\t') for ln in (ROOT / 'games' / tid / 'game.tsv').read_text(encoding='utf-8', errors='replace').splitlines() if ln.strip() and not ln.startswith('#')]
 
 
 class Profiles(unittest.TestCase):   # the rows the four defaults replaced are gone; a profile may still set a key to force the old path
     def test_no_profile_repeats_a_default(self):
-        for tsv in sorted((ROOT / 'dm/games').glob('*/game.tsv')):
+        for tsv in sorted((ROOT / 'games').glob('*/game.tsv')):
             for r in rows(tsv.parent.name):
                 self.assertNotIn((r[0], r[1].strip() if len(r) > 1 else ''), {('enc_thread', 'on'), ('vconv_range', 'on')}, tsv.parent.name)
 

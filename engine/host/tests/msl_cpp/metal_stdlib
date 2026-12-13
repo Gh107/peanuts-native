@@ -1,0 +1,6 @@
+// A stand-in for Metal's <metal_stdlib>, enough to build a host kernel of engine/gfx/msl as C++ and run it on the CPU (t_nvn_rcgpu_msl.cpp; with -Ddevice= -Dconstant=const
+// -Dkernel=static): the scalar types the kernels use, and an empty namespace metal. Address spaces and argument attributes are dropped
+#pragma once
+typedef unsigned int uint;
+typedef unsigned long ulong;   // 64 bits on the LP64 hosts the tests run on (the same typedef as glibc's sys/types.h)
+namespace metal {}

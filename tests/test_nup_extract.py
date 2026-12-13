@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/nup-extract.py: a dump folder packed into a .nup by dm/tools/nup_pack.py (a second, clean-room writer) comes back file for file in the
+"""scripts/nup-extract.py: a dump folder packed into a .nup by packer/nup_pack.py (a second, clean-room writer) comes back file for file in the
 layout scripts/pack_dump.py reads (base/, updates/<version>/, dlc/<title ID>/<version>/); --exefs-only leaves the RomFS out; --heads keeps the code modules and the NRO files whole and every other RomFS file as a file of its real size with its first
 32 bytes (what the survey reads of a game whose dump does not fit on the disk); a folder with files is refused"""
 import contextlib, importlib.util, io, subprocess, sys, tempfile, unittest
@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / 'scripts' / 'nup-extract.py'
-PACK = REPO / 'dm' / 'tools' / 'nup_pack.py'
+PACK = REPO / 'packer' / 'nup_pack.py'
 
 spec = importlib.util.spec_from_file_location('nup_extract', SCRIPT)
 ne = importlib.util.module_from_spec(spec); spec.loader.exec_module(ne)

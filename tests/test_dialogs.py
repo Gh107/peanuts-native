@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src'
+SRC = REPO / 'app/src'
 JAVA = SRC / 'main/java'
 UI = JAVA / 'dev/peanuts/ui'
 NX = JAVA / 'dev/peanuts/app'

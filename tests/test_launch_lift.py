@@ -1,4 +1,4 @@
-"""The game start from Home's cover (dev.peanuts.ui.LaunchLift, LaunchPose, StartCover): the pose on the JVM (android/app/src/jvmtest's
+"""The game start from Home's cover (dev.peanuts.ui.LaunchLift, LaunchPose, StartCover): the pose on the JVM (app/src/jvmtest's
 LaunchPoseJvmTest; skipped without a JDK), and the wiring: Library arms the cover, Screens.startGame lifts it only for a start on Home's own display after
 "Who's playing?", Motion's plain fade steps aside, the game's start screen follows the same pose, the window animations hold Home over the game for the
 whole motion, and no upstream file changes."""
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 PN = APP / 'main/java/dev/peanuts'
 UI = PN / 'ui'
 UP = APP / 'main/java/dev/peanuts/app'

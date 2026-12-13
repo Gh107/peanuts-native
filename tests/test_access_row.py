@@ -4,8 +4,8 @@ shows stays as it was: no All files access, and a game outside the app's storage
 import unittest
 from pathlib import Path
 
-UP = Path(__file__).resolve().parents[1] / 'android/app/src/main/java/dev/peanuts/app'
-UI = Path(__file__).resolve().parents[1] / 'android/app/src/main/java/dev/peanuts/ui'
+UP = Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts/app'
+UI = Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts/ui'
 
 
 class AccessRow(unittest.TestCase):

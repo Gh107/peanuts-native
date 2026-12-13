@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app'
+APP = REPO / 'app'
 JAVA = APP / 'src/main/java/dev/peanuts'
 TEST = APP / 'src/jvmtest/java/dev/peanuts'
 sys.path.insert(0, str(REPO / 'scripts'))
@@ -47,7 +47,7 @@ class Tree(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        ports = Path(self.tmp.name) / f'dm/games/{MK}/mod_ports'
+        ports = Path(self.tmp.name) / f'games/{MK}/mod_ports'
         ports.mkdir(parents=True)
         (ports / 'ctgpdx.tsv').write_text('name\tCTGP Deluxe\n')
 

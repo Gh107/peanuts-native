@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-MOD_STORE = REPO / 'android/app/src/main/java/dev/peanuts/mods/ModStore.java'
-MOD_BUILD = REPO / 'android/app/src/main/java/dev/peanuts/build/ModBuild.java'
-MODDED_BUILD = REPO / 'android/app/src/main/java/dev/peanuts/build/ModdedBuild.java'
+MOD_STORE = REPO / 'app/src/main/java/dev/peanuts/mods/ModStore.java'
+MOD_BUILD = REPO / 'app/src/main/java/dev/peanuts/build/ModBuild.java'
+MODDED_BUILD = REPO / 'app/src/main/java/dev/peanuts/build/ModdedBuild.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

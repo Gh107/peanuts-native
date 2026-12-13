@@ -18,7 +18,7 @@ class GameIds(unittest.TestCase):
     def test_comment_and_system_ids_are_not_findings(self):
         lines = [(1, '# 0100ABCD00010000 a comment'), (2, 'x = "0100000000000802"'), (3, 'y = "0100ABCD00010000"'),
                  (4, 'z = 1  # 0100ABCD00030000 trailing comment'), (5, 'w = "01000000000000AB0"')]
-        got = [(n, i) for _, n, i, _, _ in check_game_ids.ids_in('dm/tools/x.py', lines, {})]
+        got = [(n, i) for _, n, i, _, _ in check_game_ids.ids_in('packer/x.py', lines, {})]
         self.assertEqual(got, [(3, '0100ABCD00010000')])
 
     def test_tokenizer_cases(self):
@@ -41,9 +41,9 @@ class GameIds(unittest.TestCase):
         self.assertTrue(all(len(k) == 2 for k in keep))
 
     def test_shared_paths(self):
-        self.assertTrue(check_game_ids.is_shared('dm/host/hle_fs.c'))
-        self.assertTrue(check_game_ids.is_shared('android/app/src/main/java/dev/peanuts/X.java'))
-        for p in ('dm/host/tests/t_x.c', 'dm/tools/docs_patches.py', 'dm/games/0100ABCD00010000/patches.py', 'dm/third_party/zstd/zstd.c', 'dm/gfx/nvn/nvn_mtl.m',
+        self.assertTrue(check_game_ids.is_shared('engine/host/hle_fs.c'))
+        self.assertTrue(check_game_ids.is_shared('app/src/main/java/dev/peanuts/X.java'))
+        for p in ('engine/host/tests/t_x.c', 'packer/docs_patches.py', 'games/0100ABCD00010000/patches.py', 'third_party/zstd/zstd.c', 'engine/gfx/nvn/nvn_mtl.m',
                   'peanuts-docs/reference/rendering.md', 'tests/test_x.py'):
             self.assertFalse(check_game_ids.is_shared(p), p)
 
@@ -61,7 +61,7 @@ class GameLevels(unittest.TestCase):
     def test_ledger_reads_patch_tables(self):
         # the BINDING entries of patches.py (read without running it) and of patches.tsv's binding rows are ledgered alike
         import tempfile
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import docs_patches
         with tempfile.TemporaryDirectory() as d:
             Path(d, 'patches.py').write_text("BINDING = [{'what': 'a', 'purpose': 'race'}]\nCUTS = {}\n")
@@ -69,22 +69,22 @@ class GameLevels(unittest.TestCase):
             Path(d, 'game.tsv').write_text("option\tDM_X\tLabel\tText.\trestart\noption\tNOT_DM\tL\tT.\nrecommend\tany\tpso_async=off\tupscaler=fsr1\n")
             self.assertEqual(docs_patches.binding_whats(d), ['a', 'b'])
             self.assertEqual(docs_patches.profile_option_rows(d), ['DM_X', 'pso_async=off'])
-            g = Path(d, 'dm/games/0100ABCD00010000'); g.mkdir(parents=True)
+            g = Path(d, 'games/0100ABCD00010000'); g.mkdir(parents=True)
             for f in ('patches.py', 'game.tsv'): Path(d, f).rename(g / f)
             errs = docs_patches.ledger_errors(d)   # an unlisted row fails; so does every entry whose row is not in this tree
-            self.assertIn("dm/games/0100ABCD00010000: option row 'DM_X' has no docs_patches.py OPTION_LEDGER entry (choice or repair)", errs)
-            self.assertIn("dm/games/0100ABCD00010000: BINDING entry 'a' has no docs_patches.py PATCH_LEDGER entry (enhance, compat or repair)", errs)
-            self.assertTrue(any('PATCH_LEDGER: dm/games/0100ACD0163D0000 has no BINDING entry' in e for e in errs))
+            self.assertIn("games/0100ABCD00010000: option row 'DM_X' has no docs_patches.py OPTION_LEDGER entry (choice or repair)", errs)
+            self.assertIn("games/0100ABCD00010000: BINDING entry 'a' has no docs_patches.py PATCH_LEDGER entry (enhance, compat or repair)", errs)
+            self.assertTrue(any('PATCH_LEDGER: games/0100ACD0163D0000 has no BINDING entry' in e for e in errs))
 
     def test_ledger_class_rules(self):
         # compat (a patch of the game's own defect) needs its why and has no retire; a repair needs its retire; compat is a patch class only, not an option row's
         import tempfile
         from unittest import mock
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import docs_patches
         tid = '0100ABCD00010000'
         with tempfile.TemporaryDirectory() as d:
-            g = Path(d, 'dm/games', tid); g.mkdir(parents=True)
+            g = Path(d, 'games', tid); g.mkdir(parents=True)
             Path(g, 'game.tsv').write_text("option\tDM_X\tLabel\tText.\trestart\n")
             Path(g, 'patches.tsv').write_text("format\t1\nbinding\twhat=a\tnow=build\tgoal=game\tpurpose=race\twhy=c\n")
             def errs(patch, option={'class': 'choice', 'what': 'w', 'why': 'y'}):
@@ -102,7 +102,7 @@ class GameLevels(unittest.TestCase):
     def test_ledger_compat_rows(self):
         # the owner's 2026-12-07 reclassification: the three race rows shown to be the game's own bugs are compat. Digimon's deciding check (2026-12-08):
         # its waiting thread and workers span cores and it still stops with the core lock held, so it is compat too, with the masks in its 'why'
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import docs_patches
         cls = {t: e['class'] for t, _, e in docs_patches.PATCH_LEDGER}
         for tid in ('010038B015560000', '01006BB00C6F0000', '01008DB008C2C000', '010062E01FE0C000'): self.assertEqual(cls[tid], 'compat', tid)
@@ -115,7 +115,7 @@ class GameLevels(unittest.TestCase):
         # present_snap and pso_mtl4 only set the default of an Apple launcher setting (removed with it), a trade-off per game: not core gaps.
         # enc_thread and vconv_range stay in the gap list: the host's default for every game since 0.1.11, the keys still force the old path where a profile sets them off
         import game_levels
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import docs_patches
         gaps = game_levels.core_gap_keys()
         for k in ('present_snap', 'pso_mtl4'): self.assertNotIn(k, gaps)
@@ -127,14 +127,14 @@ class GameLevels(unittest.TestCase):
         for k in ('mask 0x1', 'mask 0x2', 'mask 0x4', 'DM_CORE_PREEMPT=lock', 'compat'): self.assertIn(k, cp[0]['why'])
 
     def test_tsb_rows_retired_for_the_rule(self):   # the rewriter's Unity 2018 rule runs on every Unity 2018 module: no profile lists the loads, the test keeps the list
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import docs_patches, game_levels, nso_match
         self.assertFalse([t for t, w, e in docs_patches.PATCH_LEDGER if w == 'ThreadedStreamBuffer load-acquires'])
-        self.assertTrue((REPO / 'dm/tools/tests/unity_tsb_listed.tsv').is_file())
+        self.assertTrue((REPO / 'packer/tests/unity_tsb_listed.tsv').is_file())
         # each keeps only the check that the rule reaches it, `rule unity_tsb <the count of its retired rows>`: classed enhance, never repair, and no L1
         rows = {r['tid']: r for r in game_levels.levels(REPO)[0]}
         for tid, count in (('01003D200BAA2000', 131), ('0100CE4010AAC000', 8)):
-            t = nso_match.read_patch_table(str(REPO / 'dm/games' / tid / 'patches.tsv'))
+            t = nso_match.read_patch_table(str(REPO / 'games' / tid / 'patches.tsv'))
             self.assertEqual(set(t), {'RULES', 'RULE_COUNTS', 'BINDING'}, tid)   # no cut rows
             self.assertEqual(t['RULE_COUNTS'], {'unity_tsb': count}, tid)
             (b,) = t['BINDING']
@@ -142,13 +142,13 @@ class GameLevels(unittest.TestCase):
             self.assertEqual((rows[tid]['level'], rows[tid]['repair_rows'], rows[tid]['enhance_rows']), (0, 0, 1), tid)
 
     def test_task_ring_rows_retired_for_the_rule(self):   # the rewriter's ue3_task_ring rule makes Batman: Arkham Knight's task ring barriers: the profile keeps only the check
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import docs_patches, nso_match
         tid = '0100ACD0163D0000'
         self.assertFalse([w for t, w, e in docs_patches.PATCH_LEDGER if t == tid and w == 'task ring push and pop barriers'])
-        listed = [l.split('\t') for l in (REPO / 'dm/tools/tests/ue3_task_ring_listed.tsv').read_text(encoding='utf-8').splitlines() if l and not l.startswith('#')]
+        listed = [l.split('\t') for l in (REPO / 'packer/tests/ue3_task_ring_listed.tsv').read_text(encoding='utf-8').splitlines() if l and not l.startswith('#')]
         self.assertEqual(len(listed), 7)
-        t = nso_match.read_patch_table(str(REPO / 'dm/games' / tid / 'patches.tsv'))
+        t = nso_match.read_patch_table(str(REPO / 'games' / tid / 'patches.tsv'))
         self.assertEqual(t['RULE_COUNTS'], {'ue3_task_ring': 3, 'ue3_gmalloc': 1})
         cut = {o for o, *_ in t.get('CUTS', {}).get(listed[0][1], [])}
         self.assertFalse(cut & {int(c[2], 16) for c in listed})   # no cut row of the ring's words
@@ -157,11 +157,11 @@ class GameLevels(unittest.TestCase):
         self.assertEqual(entry['class'], 'enhance')
 
     def test_gmalloc_cut_retired_for_the_rule(self):   # the rewriter's ue3_gmalloc rule cuts Batman: Arkham Knight's GMalloc setup: the profile keeps only the check
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import docs_patches, nso_match
         tid = '0100ACD0163D0000'
         self.assertFalse([w for t, w, e in docs_patches.PATCH_LEDGER if t == tid and 'GMalloc setup skipped' in w])
-        t = nso_match.read_patch_table(str(REPO / 'dm/games' / tid / 'patches.tsv'))
+        t = nso_match.read_patch_table(str(REPO / 'games' / tid / 'patches.tsv'))
         self.assertEqual(t['RULE_COUNTS'], {'ue3_task_ring': 3, 'ue3_gmalloc': 1})
         self.assertNotIn(0x192ec14, {o for rows in t.get('CUTS', {}).values() for o, *_ in rows})   # no cut row of the setup's word: the rule makes it
         entry = next(e for x, w, e in docs_patches.PATCH_LEDGER if x == tid and w == 'GMalloc rule check: 1 setup')
@@ -172,7 +172,7 @@ class GameLevels(unittest.TestCase):
     def test_every_profile_has_one_level(self):
         import game_levels
         rows, _ = game_levels.levels(REPO)
-        self.assertEqual(len(rows), len(list((REPO / 'dm/games').glob('*/game.tsv'))))
+        self.assertEqual(len(rows), len(list((REPO / 'games').glob('*/game.tsv'))))
         for r in rows:
             self.assertIn(r['level'], (0, 1, 2, 3))
             if r['named_in']: self.assertEqual(r['level'], 3, r)

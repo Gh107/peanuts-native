@@ -8,7 +8,7 @@
 #            optionally through a relocated .data pointer slot ("deref");
 #   - code:  the instructions at an offset of an identified function, with their original words;
 #   - cave:  the zero padding between the end of the code and the read-only data, where ASM cheats put their own code.
-# A function is found first the way the rewriter carries cuts across builds (dm/tools/nso_match.py: a unique function of
+# A function is found first the way the rewriter carries cuts across builds (packer/nso_match.py: a unique function of
 # the same length and SHA-256 fingerprint, its body and its direct callees), then by this tool's two fallbacks: the same
 # body digest alone (a callee changed), then a window of relocation-masked instructions that occurs once in the whole
 # text. No approximate similarity is used, and the original words of a code site are checked however it was found.
@@ -24,7 +24,7 @@
 import argparse, bisect, datetime, hashlib, re, struct, sys, tomllib
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parent.parent / 'dm' / 'tools'   # the repository's tools, found from this script's place
+TOOLS = Path(__file__).resolve().parent.parent / 'packer'   # the repository's tools, found from this script's place
 sys.path.insert(0, str(TOOLS))
 import nso_match                     # function boundaries and fingerprints: the rewriter's cross-build matcher
 from nso_syms import load as load_nso
@@ -525,7 +525,7 @@ def decode(words, i):
     its address field when it has a region-relative one ('rel', 'bits' 40 or 36, 'mem' the region), and for an opcode 0
     store 'width', 'reg' and 'value'. 'regs' is True when it can change a VM register (loads, arithmetic, loops, the
     incrementing forms of 6 and A). Raises AnchorError on an unknown or truncated form. The layouts are the ones of
-    Atmosphère's own docs/features/cheats.md (dmnt), as dm/host/hle_cheats.c decodes opcodes 0-8."""
+    Atmosphère's own docs/features/cheats.md (dmnt), as engine/host/hle_cheats.c decodes opcodes 0-8."""
     w = words[i]; op = w >> 28
     if op >= 0xC: op = op << 4 | (w >> 24) & 0xF
     if op >= 0xF0: op = op << 4 | (w >> 20) & 0xF

@@ -1,5 +1,5 @@
 """Settings › GPU driver as a Peanuts page (dev.peanuts.ui.DriverActivity): which Adreno a driver file is made for (DriverMatch, on the JVM with
-android/app/src/jvmtest's DriverMatchJvmTest; skipped without a JDK), and the wiring: the two hooks in MainActivity and the manifest entry, every
+app/src/jvmtest's DriverMatchJvmTest; skipped without a JDK), and the wiring: the two hooks in MainActivity and the manifest entry, every
 install through upstream's GpuDriver.install (DriverPort), no network before a source's page opens."""
 import re
 import shutil
@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-MAIN = REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java'
-MANIFEST = REPO / 'android/app/src/main/AndroidManifest.xml'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+MAIN = REPO / 'app/src/main/java/dev/peanuts/app/MainActivity.java'
+MANIFEST = REPO / 'app/src/main/AndroidManifest.xml'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -19,7 +19,7 @@ class Match(unittest.TestCase):
     def test_jvm(self):
         with tempfile.TemporaryDirectory(prefix='drivermatch_') as t:
             subprocess.run(['javac', '-encoding', 'UTF-8', '-Xlint:all', '-Werror', '-d', t, str(UI / 'DriverMatch.java'), str(UI / 'MaliDriver.java'),
-                            str(REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/DriverMatchJvmTest.java')], check=True)
+                            str(REPO / 'app/src/jvmtest/java/dev/peanuts/ui/DriverMatchJvmTest.java')], check=True)
             r = subprocess.run(['java', '-cp', t, 'dev.peanuts.ui.DriverMatchJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertRegex(r.stdout, r'^ok \d+')

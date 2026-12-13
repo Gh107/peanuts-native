@@ -42,11 +42,11 @@ class PrImpactTest(unittest.TestCase):
         games = {SMO: ('Super Mario Odyssey', 'save\tnew\nreach\t100@30\n'), XC3: ('Xenoblade 3', 'android_save\tnew\nandroid_reach\t100@30\n'),
                  BAT: ('Batman', None), SRC: ('Source Game', 'reach\t100@30\n'), OWN: ('Own Game', 'reach\t100@30\n')}
         for tid, (name, smoke) in games.items():
-            self.write(f'dm/games/{tid}/game.tsv', f'name\t{name}\nbaseline\t1\n')
-            self.write(f'dm/games/{tid}/README.md', f'# {name}\n')
-            if smoke: self.write(f'dm/games/{tid}/smoke.tsv', smoke)
-        self.write('dm/gfx/vk_android/vka_draw.c', 'int x;\n')
-        self.write('dm/gfx/tools/vk_android_spv.py', 'x = 1\n')
+            self.write(f'games/{tid}/game.tsv', f'name\t{name}\nbaseline\t1\n')
+            self.write(f'games/{tid}/README.md', f'# {name}\n')
+            if smoke: self.write(f'games/{tid}/smoke.tsv', smoke)
+        self.write('engine/gfx/vk_android/vka_draw.c', 'int x;\n')
+        self.write('packer/vk_android_spv.py', 'x = 1\n')
         self.write('peanuts-docs/reference/rendering.md', 'note\n')
         self.commit('base')
         self.git('branch', 'base')
@@ -70,12 +70,12 @@ class PrImpactTest(unittest.TestCase):
         return r.returncode, r.stdout, r.stderr
 
     def test_json_counts_routes_and_shortlist(self):
-        self.write('dm/gfx/vk_android/vka_draw.c', 'int x = 1;\n')
+        self.write('engine/gfx/vk_android/vka_draw.c', 'int x = 1;\n')
         self.commit('replay change')
         code, out, err = self.run_py(IMPACT, '--json')
         self.assertEqual(code, 0, err)
         data = json.loads(out)
-        self.assertEqual(data['shared'], ['dm/gfx/vk_android/vka_draw.c'])
+        self.assertEqual(data['shared'], ['engine/gfx/vk_android/vka_draw.c'])
         self.assertEqual(data['areas'], ['every NVN game on the Vulkan replay'])
         self.assertEqual(data['chain'], [])
         self.assertEqual(data['shader_impact'], [])
@@ -86,8 +86,8 @@ class PrImpactTest(unittest.TestCase):
         self.assertEqual({g['tid']: g['route'] for g in data['shortlist']}[XC3], 'phone')
 
     def test_shortlist_puts_own_game_last(self):
-        self.write('dm/gfx/vk_android/vka_draw.c', 'int x = 1;\n')
-        self.write(f'dm/games/{SRC}/README.md', '# Source Game, again\n')
+        self.write('engine/gfx/vk_android/vka_draw.c', 'int x = 1;\n')
+        self.write(f'games/{SRC}/README.md', '# Source Game, again\n')
         self.commit('replay change beside a profile')
         data = json.loads(self.run_py(IMPACT, '--json')[1])
         self.assertEqual([g['tid'] for g in data['shortlist']], [SMO, OWN, XC3, BAT])
@@ -103,7 +103,7 @@ class PrImpactTest(unittest.TestCase):
         self.assertEqual((data['shared'], data['profiles'], data['shortlist']), ([], None, []))
 
     def test_pr_ready_prints_one_shader_hint(self):
-        self.write('dm/gfx/tools/vk_android_spv.py', 'x = 2\n')
+        self.write('packer/vk_android_spv.py', 'x = 2\n')
         self.commit('a translator pass')
         code, out, err = self.run_py(PR_READY, '--impact')
         self.assertEqual(code, 0, out + err)
@@ -115,7 +115,7 @@ class PrImpactTest(unittest.TestCase):
         self.assertNotIn('digest', out)
         self.assertNotIn('gate', out)
         data = json.loads(self.run_py(IMPACT, '--json')[1])
-        self.assertEqual(data['chain'], ['dm/gfx/tools/vk_android_spv.py'])
+        self.assertEqual(data['chain'], ['packer/vk_android_spv.py'])
 
 
     def warnings(self):
@@ -141,17 +141,17 @@ class PrImpactTest(unittest.TestCase):
         self.assertNotIn('a default gate, or a proven core fix', self.warnings())
 
     def test_profile_without_baseline_while_gates_exist(self):
-        self.write(f'dm/games/{BAT}/game.tsv', 'name\tBatman\n')
-        self.write(f'dm/games/{SMO}/game.tsv', 'name\tSuper Mario Odyssey\nbaseline\t1\n# a comment\n')
+        self.write(f'games/{BAT}/game.tsv', 'name\tBatman\n')
+        self.write(f'games/{SMO}/game.tsv', 'name\tSuper Mario Odyssey\nbaseline\t1\n# a comment\n')
         self.commit('two profiles change')
         w = self.warnings()
-        self.assertIn(f'dm/games/{BAT}/game.tsv: no baseline row while the newest default-gate epoch is 1', w)
-        self.assertNotIn(f'dm/games/{SMO}/game.tsv: no baseline row', w)
+        self.assertIn(f'games/{BAT}/game.tsv: no baseline row while the newest default-gate epoch is 1', w)
+        self.assertNotIn(f'games/{SMO}/game.tsv: no baseline row', w)
 
     def test_profile_without_baseline_and_no_gates(self):
         self.write('peanuts-docs/reference/env_switches.tsv', 'name\tclass\tmeaning\tepoch\told_default\tretire_by\nDM_VK_PLAIN\tswitch\ta plain switch\n')
         self.commit('no default gates'); self.git('branch', '-f', 'base')
-        self.write(f'dm/games/{BAT}/game.tsv', 'name\tBatman\n')
+        self.write(f'games/{BAT}/game.tsv', 'name\tBatman\n')
         self.commit('a profile without baseline')
         self.assertNotIn('no baseline row', self.warnings())
 

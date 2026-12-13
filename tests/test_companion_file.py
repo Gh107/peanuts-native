@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 PKG = APP / 'main/java/dev/peanuts'
 FILE = PKG / 'CompanionFile.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/CompanionFileJvmTest.java'

@@ -1,6 +1,6 @@
 """The companion on the built-in display (dev.peanuts.CompanionScreen, GitHub issue #183): its activity's window takes the display's focus but no touch, hides the
 system bars and takes Back as the game's Back; the page is a panel above it that never takes the focus. Where the game and the companion go when Android moves
-the game (Recents) or a display goes away is ScreenPlace. Both rules (ScreenKeys, ScreenPlace) run on the JVM with android/app/src/jvmtest's tests;
+the game (Recents) or a display goes away is ScreenPlace. Both rules (ScreenKeys, ScreenPlace) run on the JVM with app/src/jvmtest's tests;
 skipped without a JDK."""
 import shutil
 import subprocess
@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PEANUTS = REPO / 'android/app/src/main/java/dev/peanuts'
-JVMTEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts'
-GAME = REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
+PEANUTS = REPO / 'app/src/main/java/dev/peanuts'
+JVMTEST = REPO / 'app/src/jvmtest/java/dev/peanuts'
+GAME = REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

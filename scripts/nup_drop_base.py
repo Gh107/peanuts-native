@@ -15,7 +15,7 @@
 import argparse, hashlib, os, shlex, struct, subprocess, sys, tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dm' / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'packer'))
 import nup as N   # noqa: E402
 
 SB = struct.Struct('<4sHHQQ32sQQII16s32s'); TOC = struct.Struct('<4sIQQQQQ'); PKG = struct.Struct('<QIIIIBBHIQI20s')

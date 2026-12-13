@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 CTL = APP / 'main/java/dev/peanuts/controllers'
 ART, VIEW, KIND, SETUP = CTL / 'PadArt.java', CTL / 'PadView.java', CTL / 'PadKind.java', CTL / 'PadSetup.java'
 ASSET = APP / 'main/assets/controller-art.txt'

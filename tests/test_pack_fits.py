@@ -2,7 +2,7 @@
 the same answer (a phone with 68 built games kept a core busy for 20 minutes and more, idle on Home), and the Build all button waited for the same check
 without saying so.
 
-The pure half runs on the JVM (android/app/src/jvmtest/java/dev/peanuts/build/PackFitsJvmTest.java: kept, read back by a new start, another stamp, forgotten,
+The pure half runs on the JVM (app/src/jvmtest/java/dev/peanuts/build/PackFitsJvmTest.java: kept, read back by a new start, another stamp, forgotten,
 a damaged file, the stamps of a pack, a game file, an .nsp with its update, a dump folder, the cap); skipped without a JDK. The source checks say that the
 pipeline makes the stamp from what upToDate reads and that Home and Build all use it."""
 import shutil
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 BUILD = APP / 'main/java/dev/peanuts/build'
 
 

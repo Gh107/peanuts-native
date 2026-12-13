@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 PEA = APP / 'main/java/dev/peanuts'
 INGAME = PEA / 'ingame'
 TAB = INGAME / 'PlayersTab.java'

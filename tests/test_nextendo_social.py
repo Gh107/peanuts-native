@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / 'android/app/src'
+APP = ROOT / 'app/src'
 MAIN = APP / 'main/java'
 ONLINE = MAIN / 'dev/peanuts/online'
 JVM = APP / 'jvmtest/java/dev/peanuts/online'
@@ -52,7 +52,7 @@ class Sources(unittest.TestCase):
         self.assertLess(menu.index('dd.dismiss();'), menu.index('onConfirm('), 'the menu closes before its question: one dialog at a time would drop it (Make a favorite did nothing)')
         self.assertIn('String[] icons = {fav ? "star" : "star_off", "trash", "block"};', menu, 'each choice with its icon')
         for icon in ('star', 'star_off', 'block', 'trash'):
-            self.assertTrue((ROOT / f'android/app/src/main/res/drawable/pi_{icon}.xml').is_file(), icon)
+            self.assertTrue((ROOT / f'app/src/main/res/drawable/pi_{icon}.xml').is_file(), icon)
         self.assertIn('star.setImageDrawable(dev.peanuts.ui.Icons.get(c, "star", dev.peanuts.ui.Icons.Ink.NORMAL));', f, "a favorite's star left of the name")
         self.assertIn('NextendoFriends.ordered(l.friends, seen)', f, 'favorites first on the Friends page')
         self.assertIn('NextendoFriends.ordered(f.all, java.util.Collections.emptyMap())', src(ONLINE / 'OnlineArea.java'), 'and on the game page')

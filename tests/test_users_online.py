@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / 'android/app/src'
+APP = ROOT / 'app/src'
 ONLINE = APP / 'main/java/dev/peanuts/online'
 USERS = APP / 'main/java/dev/peanuts/users/UsersPage.java'
 MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'

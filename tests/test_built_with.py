@@ -1,4 +1,4 @@
-"""The game sheet's "Built with" line or chip: android/app/src/main/java/dev/peanuts/build/BuiltWith.java (a library version's release, BuiltWithJvmTest on
+"""The game sheet's "Built with" line or chip: app/src/main/java/dev/peanuts/build/BuiltWith.java (a library version's release, BuiltWithJvmTest on
 the JVM) and its use in dev/peanuts/ui/GameSheet.java. The releases the sheet calls quick to upgrade must be ones vk_android_upgrade.py has a path from. The
 JVM part is skipped without a JDK."""
 import re
@@ -9,14 +9,14 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 BW = APP / 'main/java/dev/peanuts/build/BuiltWith.java'
 UP = APP / 'main/java/dev/peanuts/build/ShaderUpgrade.java'
 DUE = APP / 'main/java/dev/peanuts/build/CheckDue.java'
 SHEET = APP / 'main/java/dev/peanuts/ui/GameSheet.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/build/BuiltWithJvmTest.java'
 UP_TEST = APP / 'jvmtest/java/dev/peanuts/build/ShaderUpgradeJvmTest.java'
-TOOL = REPO / 'dm/gfx/tools/vk_android_upgrade.py'
+TOOL = REPO / 'packer/vk_android_upgrade.py'
 
 
 def read(p): return p.read_text(encoding='utf-8')
@@ -34,7 +34,7 @@ def releases():
 
 
 def define(header, name):
-    return re.search(r'#define ' + name + r' "([0-9a-f]{12})"', read(REPO / 'dm/gfx/nvn' / header)).group(1)
+    return re.search(r'#define ' + name + r' "([0-9a-f]{12})"', read(REPO / 'engine/gfx/nvn' / header)).group(1)
 
 
 def tool_hops():

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-# A pack for the Android launcher (android/app) from a dumped game folder (the layout scripts/pack_dump.py reads: base/, updates/<version>/, dlc/).
+# A pack for the Android launcher (app) from a dumped game folder (the layout scripts/pack_dump.py reads: base/, updates/<version>/, dlc/).
 # The pack holds what the host needs beside the game files and nothing the phone can read from the game folder itself:
 #   <module>.patched.bin, <module>.fixups.tsv, <module>.gates.tsv and the rewriter's other tables, for every module of the profile, rewritten with patch_nso.py --target android
 #   game.tsv     the profile the host was built with (for reference: the host has it compiled in)
 #   pack.tsv     what the launcher reads: title ID, version, build IDs, and the RomFS and DLC folders relative to the game folder; the shader library's path in the pack
-#   shaders/v-<DMSH_VK_CHAIN>/dmsh_vk.lib, inputs.tsv   the game's shaders as SPIR-V for the Vulkan replay (dm/gfx/tools/vk_android_build.py; peanuts-docs/development/android/SHADERS.md), the library
+#   shaders/v-<DMSH_VK_CHAIN>/dmsh_vk.lib, inputs.tsv   the game's shaders as SPIR-V for the Vulkan replay (packer/vk_android_build.py; peanuts-docs/development/android/SHADERS.md), the library
 #                of this source tree's version: an up-to-date one in the shader cache is copied, else it is built from the Switch shader package
-#   nro.tsv, nro<i>.patched.bin and the rest   the NROs the game loads at run time with nn::ro (dm/tools/nro_collect.py: by the SHA-256s its NRRs list, from the RomFS or packed in
+#   nro.tsv, nro<i>.patched.bin and the rest   the NROs the game loads at run time with nn::ro (packer/nro_collect.py: by the SHA-256s its NRRs list, from the RomFS or packed in
 #                a boot stub's main), collected into <work>/android-nro/ and rewritten like the modules; the host maps what nro.tsv lists (loader.c preload_nros). Not in pack.tsv's
 #                modules row: the launcher checks those against the dump's own files, and an NRO is not one
 #   build_src.sha256, rewrite_<module>.log
 #   ue_ui/<RomFS path of the patch pak>, ue_ui_aspect.tsv   for a profile with a ue_ui_layout row: the game's widget packages re-anchored for another picture shape
-#                (dm/tools/ue_ui_aspect.py), which the launcher passes as DM_ROMFS_OVERLAY at any shape but 16:9; made from the dump's own RomFS
+#                (packer/ue_ui_aspect.py), which the launcher passes as DM_ROMFS_OVERLAY at any shape but 16:9; made from the dump's own RomFS
 #   scene_res/<preset>/<RomFS path>, scene_res.tsv   for a profile with scene_scale_palette rows: the game's dynamic resolution palette rewritten, one RomFS overlay folder per
-#                scene_scale row and per res_preset row with a floor or fixed scene (dm/tools/scene_res.py), which the launcher's Resolution passes as DM_ROMFS_OVERLAY; made from the dump's own RomFS
+#                scene_scale row and per res_preset row with a floor or fixed scene (packer/scene_res.py), which the launcher's Resolution passes as DM_ROMFS_OVERLAY; made from the dump's own RomFS
 #   cheats/<build>.txt   the profile's Atmosphère-format cheat files (game.tsv cheats rows; place_cheats), for the launcher's Game settings › Cheats; not in the rewrite key
 # The RomFS is not in the pack (the app gives the host <game folder>/<romfs> as DM_ROMFS) and neither is anything else of the dump but the rewritten code.
-# The game may be a NUP file instead of a folder (peanuts-docs/development/android/NUP.md): its packages are read in place (pack_dump.scan, dm/tools/nup.py), the modules and the RomFS are
+# The game may be a NUP file instead of a folder (peanuts-docs/development/android/NUP.md): its packages are read in place (pack_dump.scan, packer/nup.py), the modules and the RomFS are
 # named `<name>.nup:update/<version>/...` (or `:base/...`), the DLC `<name>.nup:addon/<title ID>/romfs`, and pack.tsv's paths are relative to the folder holding the file.
 # Writes <game folder>/../<title ID>-work/android-pack/ unless --out names another folder. A repeat run keeps modules whose inputs are unchanged.
 # Needs Python with Capstone 5 and lz4 (pyproject.toml, dependency group android-pack). Packs are for the user's own phone: never commit or share one.
@@ -35,10 +35,10 @@
 import argparse, errno, hashlib, os, runpy, shutil, signal, struct, subprocess, sys, tempfile, time   # PEANUTS: struct (cross_module), tempfile (shader selection); PEANUTS(upstream-candidate): errno (copy_time, #495)
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'scripts')); sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'scripts')); sys.path.insert(0, str(REPO / 'games'))
 import pack_dump
 import game
-sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+sys.path.insert(0, str(REPO / 'packer'))
 import dmsh_chain
 
 REWRITER = ('patch_nso.py', 'nso.py', 'nso_code.py', 'nso_asm.py', 'nso_match.py', 'sdk_patches.py', 'ue_cvar.py', 'ue_malloc.py', 'fps_target.py', 'ue_region.py', 'loader_census.py')
@@ -153,7 +153,7 @@ def child_env(**kw):
     return dict(env, **kw)
 
 
-# PEANUTS begin: the phone's packer settings (android/app PackService) that change what a pack holds, so a pack made here is the one the Thor makes; a value
+# PEANUTS begin: the phone's packer settings (app PackService) that change what a pack holds, so a pack made here is the one the Thor makes; a value
 # already in the environment wins (as the phone's ondevice/env.txt does). The phone's worker settings (DM_SPLIT_WORKER, DMSH_VK_WORKER) are left out: they stand in
 # for the process pools a computer's Python already has
 def peanuts_env(step):
@@ -213,7 +213,7 @@ def windows_job():
 
 
 # The rewrite key, <module>.android.key: SHA-256 over name\0bytes of the REWRITER files, the module, the profile's patches.py and patches.tsv (each when there is one), the rows of
-# dm/tools/sdk_patches.tsv the module's rewrite reads (SDK_ROWS, below) and the part of the
+# packer/sdk_patches.tsv the module's rewrite reads (SDK_ROWS, below) and the part of the
 # profile's game.tsv the rewriter reads: its build rows (patch_nso.py reads them for a module whose build has no CUTS) and its fps_decouple rows (whether main's sead
 # frame-rate controller is gated: a profile without one keeps the key it had), normalized by build_rows and hashed under the name ROWS. The rest of game.tsv is the host's (GPU timing, window size, ...): a change there must not make every pack's code stale.
 # Packs made before (the v1 key) hash the whole game.tsv; one counts as current with this APK's game.tsv, or with the copy the pack keeps (<pack>/game.tsv,
@@ -243,12 +243,12 @@ def rewrite_key(src, g):
     return rewrite_keys(src, g)[0]
 
 
-# Earlier bytes of a REWRITER file whose rewrite output is the same as the current file's: dm/tools/rewriter_equiv/<file>.<commit> (that commit's version of the
+# Earlier bytes of a REWRITER file whose rewrite output is the same as the current file's: packer/rewriter_equiv/<file>.<commit> (that commit's version of the
 # file). A file goes there ONLY when the rewrite output with it was verified byte-identical to the current one (each game's modules); a pack whose key was made
 # with it then counts as up to date (rewrite_keys, the launcher's PackCheck.rewriteKeys), so a change that only saves memory or time does not redo every pack.
-EQUIV = REPO / 'dm/tools/rewriter_equiv'
+EQUIV = REPO / 'packer/rewriter_equiv'
 
-# The SDK cuts are data (dm/tools/sdk_patches.tsv, which sdk_patches.py reads): the key hashes sdk_patches.py (code) as a REWRITER file and, after the module, the profile's
+# The SDK cuts are data (packer/sdk_patches.tsv, which sdk_patches.py reads): the key hashes sdk_patches.py (code) as a REWRITER file and, after the module, the profile's
 # patches.py and patches.tsv, only the rows of SDK_DATA that the module's rewrite can read (sdk_rows: its own build's, and those of the builds of that module the game.tsv
 # build rows name), under the name SDK_ROWS. A row for a new SDK build moves no other module's key. A key made when the rows were still in sdk_patches.py (one file, no
 # SDK_ROWS) counts while the module's rows are the ones it was made with: rewriter_equiv/sdk_patches.py.<commit> is that commit's whole file, and
@@ -313,7 +313,7 @@ def rewrite_keys(src, g, pack=None):
     one whose build rows are the profile's (the same rule as the launcher's RewriteKey.keys). Also each with an sdk_patches.py of the time its rows were in it, and
     no SDK_ROWS, while the module's rows are that copy's (sdk_legacy)"""
     eq, legacy = equiv_files(), sdk_legacy()
-    files = {f: [(REPO / 'dm/tools' / f).read_bytes()] + eq.get(f, []) for f in REWRITER}
+    files = {f: [(REPO / 'packer' / f).read_bytes()] + eq.get(f, []) for f in REWRITER}
     variants = [([], None)]   # (files, the legacy sdk_patches.py's index in legacy, None for none: such a key has no SDK_ROWS)
     for f in REWRITER:
         variants = [(v + [(f, b)], None) for v, _ in variants for b in files[f]]
@@ -325,7 +325,7 @@ def rewrite_keys(src, g, pack=None):
     mod, gt = src.read_bytes(), (g.dir / 'game.tsv').read_bytes()
     if SDK_CODE in REWRITER:
         builds = sdk_builds(src.name, module_build_id(mod[:0x60]), gt)
-        data = REPO / 'dm/tools' / SDK_DATA
+        data = REPO / 'packer' / SDK_DATA
         rows = sdk_rows(data.read_bytes() if data.is_file() else b'', builds)
         variants = [(v, old) for v, old in variants if old is None or sdk_rows(legacy[old][1], builds) == rows]   # a legacy key while the module's rows are the same
     hs = []
@@ -368,11 +368,11 @@ def nso_text_size(path):   # the module's code segment, decompressed (NSO header
 
 
 # ---- NROs: the modules a game loads at run time (nn::ro) ----
-NRO_TOOLS = ('dm/tools/nro_collect.py', 'dm/tools/boot_nro.py', 'dm/tools/nso.py', 'dm/tools/nso_syms.py', 'dm/tools/romfs.py', 'dm/gfx/tools/smash_arc.py', 'dm/gfx/tools/cra.py')
+NRO_TOOLS = ('packer/nro_collect.py', 'packer/boot_nro.py', 'packer/nso.py', 'packer/nso_syms.py', 'packer/romfs.py', 'packer/smash_arc.py', 'packer/cra.py')
 
 
-def rfs():   # dm/tools/romfs.py: the os, open of plain folders and of paths inside a .nup package or a RomFS image
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+def rfs():   # packer/romfs.py: the os, open of plain folders and of paths inside a .nup package or a RomFS image
+    sys.path.insert(0, str(REPO / 'packer'))
     import romfs
     return romfs
 
@@ -416,10 +416,10 @@ def refused_nros(d):   # the rows of d/nro.tsv named 'refused' (an online SDK, E
 
 
 def collect_nros(exe, romfs, work, in_process=False):
-    """The NROs the game registers: {name: collected .nro} in <work>/android-nro/ (dm/tools/nro_collect.py, with the version's own ExeFS for a boot stub's NRO),
+    """The NROs the game registers: {name: collected .nro} in <work>/android-nro/ (packer/nro_collect.py, with the version's own ExeFS for a boot stub's NRO),
     {} without NRRs. Reused while nro_key is unchanged (Super Smash Bros. Ultimate's scan takes minutes). in_process: in this Python, without a pool (the phone).
     Written in place, its key file the marker (deleted first, written last, by a file's rename): a folder renamed under /storage/emulated goes through MediaProvider,
-    which may refuse it with EPERM (BananaNative issues #1 and #296; android/app Outputs.java)"""
+    which may refuse it with EPERM (BananaNative issues #1 and #296; app Outputs.java)"""
     work = Path(work); coll, kf = work / 'android-nro', work / 'android-nro.key'
     nrrs = nrr_files(romfs)
     if not nrrs:
@@ -432,9 +432,9 @@ def collect_nros(exe, romfs, work, in_process=False):
         coll.mkdir()
         stage('finding the rest of the game\'s code')  # PEANUTS: build text in the player's words (0.1.8)
         args, log = [str(romfs), str(coll), '--exefs', str(exe)], work / 'nro_collect.log'
-        if in_process: rc = run_in_process(REPO / 'dm/tools/nro_collect.py', args, {'DM_NRO_COLLECT_J': '1'}, log)
+        if in_process: rc = run_in_process(REPO / 'packer/nro_collect.py', args, {'DM_NRO_COLLECT_J': '1'}, log)
         else:
-            with open(log, 'w') as f: rc = subprocess.run([sys.executable, str(REPO / 'dm/tools/nro_collect.py'), *args], env=child_env(), stdout=f, stderr=subprocess.STDOUT).returncode
+            with open(log, 'w') as f: rc = subprocess.run([sys.executable, str(REPO / 'packer/nro_collect.py'), *args], env=child_env(), stdout=f, stderr=subprocess.STDOUT).returncode
         if rc:
             tail = log.read_text(errors='replace').splitlines()[-20:]
             raise Error(f'nro_collect.py exit code {rc} (full output: {log}):\n' + '\n'.join(tail))
@@ -519,7 +519,7 @@ def optional_keys(g):
     return {l.split('\t')[0] for l in f.read_text().splitlines() if l and not l.startswith('#')} if f.is_file() else set()
 
 
-# PEANUTS begin: a profile whose shader tables are the union of several versions of the game (game.tsv shader_versions, dm/games/README.md), packed from a dump
+# PEANUTS begin: a profile whose shader tables are the union of several versions of the game (game.tsv shader_versions, games/README.md), packed from a dump
 # of one of them. scripts/build_ipa_from_nsp.py derives a profile with that version's own tables then; a pack needs less: the map's rows say which shaders only
 # another version has. shader_split.py prefixes the source of a shader that first appears in a later version with that version (/v1507328/Common/..., main@v1507328;
 # the first version's rows carry none), so a dump of one listed version may lack exactly the rows tagged with the other listed versions, and they join the keys
@@ -572,7 +572,7 @@ def merge_mod_modules(mods, srcs, modules_override, mod_exefs):
     supplies its source, dev.peanuts.build.ModBuild.compose only adds a name when some mod's exefs/ has that file)."""
     out_mods = list(modules_override) if modules_override is not None else list(mods)
     out_srcs = dict(srcs)
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+    sys.path.insert(0, str(REPO / 'packer'))
     import xmod
     for name, path in mod_exefs.items():
         out_mods = xmod.insert(out_mods, name)   # where the console loads it (an added subsdk1 before sdk), not after the profile's last module
@@ -581,15 +581,15 @@ def merge_mod_modules(mods, srcs, modules_override, mod_exefs):
 
 
 def apply_mod_patches(name, src, patch_dirs, out, changed=None):
-    """src (a module's NSO path, stock or --mod-exefs-overridden) with name's exefs_patches applied (dm/tools/patch_ips.py's own IPS/IPS32 layer),
+    """src (a module's NSO path, stock or --mod-exefs-overridden) with name's exefs_patches applied (packer/patch_ips.py's own IPS/IPS32 layer),
     before the rewrite reads it - patch_nso.py's CUTS assert the module's original bytes and would otherwise abort on a mod's own edits. patch_dirs:
     the directories to search for '<build id>.ips(32)' (patch_ips.stem_matches: Atmosphère's rule for the name), every enabled mod's patch sets in
     priority order (a set is offered to every module and applies to the one whose build ID its file names). changed: a list that gets the offsets of
     the text words the patches changed (cross_module searches them for branches into another module). Returns src unchanged when none match (not an error: patch_ips.py's own
     documented case, e.g. a mod shipping exefs_patches for a build the dump is not). Writes the patched module (when any patch applies) to
     out/.mod-src/<name>/<name> and prints one line this module's rewrite_key then hashes by that file's bytes and name, so a different patch result
-    gets its own key and really is rewritten (dm/tools/pack_android.py rewrite_keys: part(h, p.name, p.read_bytes()))."""
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+    gets its own key and really is rewritten (packer/pack_android.py rewrite_keys: part(h, p.name, p.read_bytes()))."""
+    sys.path.insert(0, str(REPO / 'packer'))
     import ips as ips_mod, patch_ips, nso
     try: mod = nso.load(src.read_bytes(), str(src))   # read_bytes: a module inside a .nup is a path of its own kind (nso_build_id), not one open() takes
     except nso.Error as e: raise Error(f'{src}: {e}') from None
@@ -614,9 +614,9 @@ def apply_mod_patches(name, src, patch_dirs, out, changed=None):
 
 
 def mod_memory_rows(title_id):
-    """Whether a build with code mods of this title has memory numbers of its own (dm/peanuts/profile/mod_memory.tsv: rows of <title ID> <key> <value>, which
+    """Whether a build with code mods of this title has memory numbers of its own (engine/peanuts/profile/mod_memory.tsv: rows of <title ID> <key> <value>, which
     gen_runtime_profile.py profile-modules reads). main() then writes the variant its own profile.bin whatever its mods do, a patch as well as an added module"""
-    f = REPO / 'dm/peanuts/profile/mod_memory.tsv'
+    f = REPO / 'engine/peanuts/profile/mod_memory.tsv'
     if not f.is_file(): return False
     rows = (line.split('#', 1)[0].split() for line in f.read_text(encoding='utf-8').splitlines())
     return any(len(c) == 3 and c[0].upper() == title_id.upper() for c in rows)
@@ -626,13 +626,13 @@ XMOD_KEY = 'cross-module layout'
 
 
 def cross_module(mods, srcs, supplied, patched, out):
-    """A build with code mods: the branches that go straight from one module into another (dm/tools/xmod.py), searched in every module a mod supplies (supplied: all
+    """A build with code mods: the branches that go straight from one module into another (packer/xmod.py), searched in every module a mod supplies (supplied: all
     of its code) and in the words a patch changed in one of the game's (patched: {module: those offsets}). → {module: its layout file}, written to
     out/.mod-src/<module>/<module>.xmod-layout for each module that has such branches or is the target of one: rewrite() passes it to patch_nso.py (--xmod),
     which lists the branches in <module>.xmod.tsv for the loader, and hashes it into that module's key, so a change of any module's size or of the branches
     rewrites it. A module that takes no part is rewritten as in a build without mods and gets its usual key; a table an earlier build left for it is removed
     (the loader would apply it)."""
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+    sys.path.insert(0, str(REPO / 'packer'))
     import nso, xmod
     try: lay = xmod.layout({m: xmod.header(srcs[m].read_bytes()[:0x100], m) for m in mods})
     except ValueError as e: raise Error(str(e)) from None
@@ -663,7 +663,7 @@ def cross_module(mods, srcs, supplied, patched, out):
 def xmod_keys(keys, layout):
     """A module's keys (rewrite_keys) when it is rewritten with a cross-module layout: each with the layout file's bytes hashed in, and xmod.py's, which
     the rewriter reads such a module's relocations with (not one of REWRITER: no other module's key depends on it)"""
-    b = layout.read_bytes() + b'\0' + (REPO / 'dm/tools/xmod.py').read_bytes()
+    b = layout.read_bytes() + b'\0' + (REPO / 'packer/xmod.py').read_bytes()
     return [hashlib.sha256(k.encode() + b'\0' + XMOD_KEY.encode() + b'\0' + b).hexdigest() + ' target=android xmod' for k in keys]
 # PEANUTS end
 
@@ -861,8 +861,8 @@ def rewriter_src(src, out, m):
 
 def write_orig(src, out, m):   # PEANUTS
     """<m>.orig.bin for a pack that has none: the bytes the module's file has at the runs of <m>.changed.tsv, in the table's order, as patch_nso.py writes them with a
-    rewrite (the companion host reads them: dm/peanuts/peanuts.c rt_orig). The table must be of this file's build. Returns the bytes written"""
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+    rewrite (the companion host reads them: engine/peanuts/peanuts.c rt_orig). The table must be of this file's build. Returns the bytes written"""
+    sys.path.insert(0, str(REPO / 'packer'))
     import nso
     mod = nso.read(str(rewriter_src(src, out, m)))
     text = bytes(mod.image[:mod.text_end]); bid = mod.build_id[:0x10].hex(); buf = bytearray()
@@ -878,8 +878,8 @@ def write_orig(src, out, m):   # PEANUTS
     return len(buf)
 
 
-def pn_reuse():   # PEANUTS: dm/peanuts/reuse/rewrite_reuse.py (issue #120)
-    sys.path.insert(0, str(REPO / 'dm/peanuts/reuse'))
+def pn_reuse():   # PEANUTS: engine/peanuts/reuse/rewrite_reuse.py (issue #120)
+    sys.path.insert(0, str(REPO / 'engine/peanuts/reuse'))
     import rewrite_reuse
     return rewrite_reuse
 
@@ -906,7 +906,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
             if ok:
                 if have != key: tmp = out / f'{m}.android.key.tmp'; write_lf(tmp, key + '\n'); os.replace(tmp, kf)   # the same rewrite: its key as rewrite_key's (upgrade_keys)
                 print(f'  {m}: unchanged, kept'); continue
-        if m not in xmod and (pn_reuse().keep(m, src, out, g, key, REWRITER) or pn_reuse().restore(m, src, out, g, key, REWRITER)): continue   # PEANUTS: the key moved, the module's part of it did not; or the pack has none and the app's copy of its last rewrite is it (issue #120, dm/peanuts/reuse/rewrite_reuse.py)
+        if m not in xmod and (pn_reuse().keep(m, src, out, g, key, REWRITER) or pn_reuse().restore(m, src, out, g, key, REWRITER)): continue   # PEANUTS: the key moved, the module's part of it did not; or the pack has none and the app's copy of its last rewrite is it (issue #120, engine/peanuts/reuse/rewrite_reuse.py)
         todo[m] = (src, key)
     for m in todo: (out / f'{m}.android.key').unlink(missing_ok=True)   # every module to rewrite is unfinished from here on: no mix of old and new modules passes
     if in_process:
@@ -926,8 +926,8 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
             print(f'  {m}: rewriting {src} (in process)', flush=True)
             t0 = time.monotonic()
             width = 1000 * size[m] // total
-            rc = pn_rewrite_worker(REPO / 'dm/tools/patch_nso.py', [str(files[m]), staging(out, m), m, '--target', 'android', *xargs(m)], {'DM_GAME': g.id}, out / f'rewrite_{m}.log', (base, width))   # PEANUTS: on the fast cores (issue #120)
-            if rc is None: rc = run_in_process(REPO / 'dm/tools/patch_nso.py', [str(files[m]), staging(out, m), m, '--target', 'android', *xargs(m)], {'DM_GAME': g.id, 'DM_REWRITE_J': '1'}, out / f'rewrite_{m}.log', (base, width))   # PEANUTS: xargs; pn_rewrite_worker
+            rc = pn_rewrite_worker(REPO / 'packer/patch_nso.py', [str(files[m]), staging(out, m), m, '--target', 'android', *xargs(m)], {'DM_GAME': g.id}, out / f'rewrite_{m}.log', (base, width))   # PEANUTS: on the fast cores (issue #120)
+            if rc is None: rc = run_in_process(REPO / 'packer/patch_nso.py', [str(files[m]), staging(out, m), m, '--target', 'android', *xargs(m)], {'DM_GAME': g.id, 'DM_REWRITE_J': '1'}, out / f'rewrite_{m}.log', (base, width))   # PEANUTS: xargs; pn_rewrite_worker
             if rc:
                 tail = (out / f'rewrite_{m}.log').read_text(errors='replace').splitlines()[-20:]
                 raise Error(f'patch_nso.py exit code {rc} on {m}:\n' + '\n'.join(tail))
@@ -949,7 +949,7 @@ def rewrite(py, srcs, out, jobs, g, in_process=False, xmod=None):
                 m = pending.pop(0); kf = out / f'{m}.android.key'; kf.unlink(missing_ok=True); shutil.rmtree(staging(out, m), ignore_errors=True)
                 print(f'  {m}: rewriting {todo[m][0]}', flush=True)
                 log = open(out / f'rewrite_{m}.log', 'w')
-                procs[m] = (subprocess.Popen([py, str(REPO / 'dm/tools/patch_nso.py'), str(files[m]), str(staging(out, m)), m, '--target', 'android', *xargs(m)], env=dict(env, DM_REWRITE_J=str(share[m])), stdout=log, stderr=subprocess.STDOUT), log)   # PEANUTS: xargs
+                procs[m] = (subprocess.Popen([py, str(REPO / 'packer/patch_nso.py'), str(files[m]), str(staging(out, m)), m, '--target', 'android', *xargs(m)], env=dict(env, DM_REWRITE_J=str(share[m])), stdout=log, stderr=subprocess.STDOUT), log)   # PEANUTS: xargs
             for m in list(procs):
                 p, log = procs[m]
                 if p.poll() is None: continue
@@ -993,11 +993,11 @@ def rewrite_variants(py, srcs, out, g, in_process=False, modded=(), xmod=None): 
             t0, src, log = time.monotonic(), rewriter_src(srcs[m], out, m), vout / f'rewrite_{m}.log'
             args = [str(src), str(staging(vout, m)), m, '--target', 'android'] + (['--xmod', str(xmod[m])] if m in xmod else [])   # PEANUTS: its <m>.xmod.tsv in out/<name>/ too, which the loader reads there (xmod_apply)
             if in_process:
-                rc = pn_rewrite_worker(REPO / 'dm/tools/patch_nso.py', args, {'DM_GAME': g.id, 'DM_PATCH_VARIANT': v}, log)   # PEANUTS: on the fast cores, as the module's first rewrite (issue #120)
-                if rc is None: rc = run_in_process(REPO / 'dm/tools/patch_nso.py', args, {'DM_GAME': g.id, 'DM_REWRITE_J': '1', 'DM_PATCH_VARIANT': v}, log)
+                rc = pn_rewrite_worker(REPO / 'packer/patch_nso.py', args, {'DM_GAME': g.id, 'DM_PATCH_VARIANT': v}, log)   # PEANUTS: on the fast cores, as the module's first rewrite (issue #120)
+                if rc is None: rc = run_in_process(REPO / 'packer/patch_nso.py', args, {'DM_GAME': g.id, 'DM_REWRITE_J': '1', 'DM_PATCH_VARIANT': v}, log)
             else:
                 with open(log, 'w') as f:
-                    rc = subprocess.call([py, str(REPO / 'dm/tools/patch_nso.py'), *args], env=child_env(DM_GAME=g.id, DM_PATCH_VARIANT=v), stdout=f, stderr=subprocess.STDOUT)
+                    rc = subprocess.call([py, str(REPO / 'packer/patch_nso.py'), *args], env=child_env(DM_GAME=g.id, DM_PATCH_VARIANT=v), stdout=f, stderr=subprocess.STDOUT)
             if rc and rc > 0 and m in modded:   # PEANUTS: a build with code mods (a worker the system killed, rc < 0, is an error as any other): the variant's cuts assert the game's own bytes, which a mod changed (Animal Crossing: New Horizons'
                 # 60 fps speed fix imported as a mod beside its built-in variant). That build has no variant of its own; the pack is made all the same
                 print(f'  variant {v}: not made, a mod changes {m} (patch_nso.py exit code {rc}: {" / ".join(log.read_text(errors="replace").splitlines()[-2:])})', flush=True)
@@ -1009,17 +1009,17 @@ def rewrite_variants(py, srcs, out, g, in_process=False, modded=(), xmod=None): 
             print(f'  {m} ({v}): done ({time.monotonic() - t0:.1f} s)', flush=True)
 
 
-VK_BUILD = REPO / 'dm/gfx/tools/vk_android_build.py'
-VK_BUILD_WIN = REPO / 'dm/gfx/tools/vk_android_win.py'   # vk_android_build.py with what Windows needs put around it (that file's header)
-SPLIT = REPO / 'dm/gfx/tools/shader_split.py'
+VK_BUILD = REPO / 'packer/vk_android_build.py'
+VK_BUILD_WIN = REPO / 'packer/vk_android_win.py'   # vk_android_build.py with what Windows needs put around it (that file's header)
+SPLIT = REPO / 'packer/shader_split.py'
 AOC_SEP = '\x1f'   # shader_split.py's LIST_SEP, between its add-on roots: a path may hold a comma
 VK_LIB, VK_PREFIX = 'dmsh_vk.lib', 'v-'   # dmsh_abi_vk.h DMSH_VK_LIB_FILE / DMSH_VK_DIR_PREFIX
 
 
-def vk_chain():   # DMSH_VK_CHAIN of this source tree, as the host is compiled with (dm/gfx/nvn/dmsh_chain_vk.h)
+def vk_chain():   # DMSH_VK_CHAIN of this source tree, as the host is compiled with (engine/gfx/nvn/dmsh_chain_vk.h)
     import re
-    m = re.search(r'#define DMSH_VK_CHAIN "([0-9a-f]+)"', (REPO / 'dm/gfx/nvn/dmsh_chain_vk.h').read_text())
-    if not m: raise Error('dm/gfx/nvn/dmsh_chain_vk.h has no DMSH_VK_CHAIN')
+    m = re.search(r'#define DMSH_VK_CHAIN "([0-9a-f]+)"', (REPO / 'engine/gfx/nvn/dmsh_chain_vk.h').read_text())
+    if not m: raise Error('engine/gfx/nvn/dmsh_chain_vk.h has no DMSH_VK_CHAIN')
     return m.group(1)
 
 
@@ -1034,7 +1034,7 @@ def shader_python(want, split=False):
         r = subprocess.run([py, '-c', test], capture_output=True)
         if r.returncode == 0: return py
     raise Error(f'no Python with zstd{" and lz4" if split else ""} for {"shader_split.py" if split else "vk_android_build.py"} among {", ".join(filter(None, cands))}: '
-                'use the environment of android/README.md or pass --shader-python')
+                'use the environment of app/README.md or pass --shader-python')
 
 
 def lib_stamp(lib_dir):
@@ -1108,7 +1108,7 @@ def selected_keys(profile_dir):
     return vk_android_delta.selection(seen.read_text(encoding='utf-8'), keys)
 
 
-# PEANUTS begin: the check of a split whose Oodle streams the ooz worker decoded (DM_OODLE_OOZ, dm/third_party/ooz/README.md)
+# PEANUTS begin: the check of a split whose Oodle streams the ooz worker decoded (DM_OODLE_OOZ, third_party/ooz/README.md)
 def ooz_split_checked(ooz, g, tmp, ver=None):
     """An Oodle stream carries no checksum, and the ooz decoder is not the game's own: a shader's key (the hash of its bytes, shader_split.py skey) is the only
     check there is. So the split in <tmp> counts only when its keys are exactly the profile's, but for the keys shader_optional.tsv gives to another build; one
@@ -1177,7 +1177,7 @@ def empty_split(g, rd, tmp):
     return (f'the shader split read no shader from {rd} or main: the pack would have an empty shader library, and the game could not draw. Either the game keeps '
             f'its shaders in a form shader_split.py does not read yet (the profile\'s README.md says where they are, when that is known), or the dump is incomplete. '
             f'--no-shaders packs the code alone; a game that draws through the Vulkan or OpenGL layer says "no NVN shaders" in its profile\'s shader_note '
-            f'(dm/games/{g.id}/game.tsv) (the split is in {tmp})')
+            f'(games/{g.id}/game.tsv) (the split is in {tmp})')
 
 
 def require_shaders(g):
@@ -1205,7 +1205,7 @@ def indexed_aoc(dlc, app):
 
 
 def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None):   # parts: the version's (romfs, exefs) when they are not vdir's own (pack_dump.version_part); aoc: add-ons to split too, (index, RomFS root) pairs (indexed_aoc); nros: collected_nros
-    """The Switch shader package from the dump, as the phone's split step makes it (the version's romfs and main, android/app PackService "split"): shader_split.py into
+    """The Switch shader package from the dump, as the phone's split step makes it (the version's romfs and main, app PackService "split"): shader_split.py into
     <pkg> (written beside it, then renamed, so a stopped split leaves no half package). Its tables go beside the package. The library is the profile's (its shader_map.tsv
     decides what is built, and vk_android_build.py finds each of its shaders in the package by key), so the split must hold every shader of the profile's map: one that
     lacks any (a dump of another version, or incomplete) stops here"""
@@ -1215,7 +1215,7 @@ def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None):   # parts: th
     print(f'shaders: splitting the shaders out of {rd} into {pkg} with {py} (a few minutes)', flush=True)
     env = child_env(DM_GAME=g.id, DM_SPLIT_TARGETED='1', **({'DM_NRO_DIR': str(nros)} if nros else {}))   # as the phone: only the files the profile's map names, when the build is the profile's and the tables come out the same
     env.update(peanuts_env('split'))   # PEANUTS: as the phone's split (PackService): the direct scan
-    # PEANUTS: DM_OODLE_OOZ (the PC builder's worker from the open-source ooz decoder, dm/third_party/ooz) decodes in place of the game's own decoder, so its
+    # PEANUTS: DM_OODLE_OOZ (the PC builder's worker from the open-source ooz decoder, third_party/ooz) decodes in place of the game's own decoder, so its
     # split counts only against a profile's map (ooz_split_checked below); a game without one is not split with it at all
     if (ooz := env.get('DM_OODLE_OOZ')) and not (g.dir / 'shader_map.tsv').is_file():
         raise Error(f'DM_OODLE_OOZ is set ({ooz}), and the profile {g.id} has no shader_map.tsv to check the ooz decoder\'s output against: this game\'s shaders are not decoded with it')
@@ -1320,14 +1320,14 @@ def pack_shaders(a, g, work, out, vdir, parts=None, aoc=()):
 
 
 def scene_overlays(g, romfs, out):
-    """The Scene resolution overlays (dm/tools/scene_res.py) of a profile with scene_scale_palette rows, from this RomFS into <out>/scene_res/<preset>/: [(preset, folder in the
+    """The Scene resolution overlays (packer/scene_res.py) of a profile with scene_scale_palette rows, from this RomFS into <out>/scene_res/<preset>/: [(preset, folder in the
     pack)]. A palette that is not the profile's (another build) or a failed check is a [RED] line and no overlay: the pack is made all the same, the launcher's Scene resolution
     then offers nothing. Folders of presets the profile no longer has are removed"""
     d = out / 'scene_res'
     if not g.values('scene_scale_palette'):
         shutil.rmtree(d, ignore_errors=True); return []
     stage('saving the resolution settings for each scene')  # PEANUTS: build text in the player's words (0.1.8)
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+    sys.path.insert(0, str(REPO / 'packer'))
     import scene_res
     try:
         names = {p[0] for p in scene_res.presets(g)}
@@ -1344,10 +1344,10 @@ def scene_overlays(g, romfs, out):
     return [(m[0], f'scene_res/{m[0]}') for m in made]
 
 
-# PEANUTS begin: a variant's own game data and the pack.tsv rows of complete variants (Animal Crossing: New Horizons' 60 fps speed fix, dm/games/01006F8002326000/speedfix60)
+# PEANUTS begin: a variant's own game data and the pack.tsv rows of complete variants (Animal Crossing: New Horizons' 60 fps speed fix, games/01006F8002326000/speedfix60)
 def variant_cut_builds(g):
     """{(variant, build ID)} of the profile's VARIANT_CUTS, patches.tsv's and patches.py's (the builds each variant has cuts for: patch_nso.py rewrites any other build without them)"""
-    if str(REPO / 'dm/tools') not in sys.path: sys.path.insert(0, str(REPO / 'dm/tools'))
+    if str(REPO / 'packer') not in sys.path: sys.path.insert(0, str(REPO / 'packer'))
     import nso_match
     out = set()
     for pp in (g.dir / 'patches.tsv', g.dir / 'patches.py'):
@@ -1357,7 +1357,7 @@ def variant_cut_builds(g):
 
 def variant_overlays(g, romfs, out, ids):
     """The variants the pack holds complete, [(variant, its RomFS overlay folder in the pack or '-')]: each module of the variant row rewritten into out/<variant>/
-    with its key, every one of them a build the variant has cuts for (variant_cut_builds), and its game.tsv variant_romfs rows (dm/tools/romfs_rows.py) applied to
+    with its key, every one of them a build the variant has cuts for (variant_cut_builds), and its game.tsv variant_romfs rows (packer/romfs_rows.py) applied to
     this RomFS into out/<variant>/romfs/, the files they were applied to into out/<variant>/romfs-orig/ (Pack.variantOriginals: the launcher merges a mod's copy
     of one of those files into the variant's, dev.peanuts.mods.VariantMerge). Anything else (another game version, a build with code mods, rows that do not apply) is a line in the log and no row: the
     launcher then does not start the variant (Pack.variantReady). The pack is made all the same"""
@@ -1374,7 +1374,7 @@ def variant_overlays(g, romfs, out, ids):
         if v not in rows: out_rows.append((v, '-')); continue
         label = next((r[2] for r in g.values('variant') if r and r[0] == v and len(r) > 2), v)
         stage(f'making the {label.replace("fps", " fps")} game data from your game files')
-        sys.path.insert(0, str(REPO / 'dm/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import romfs_rows
         try: made = romfs_rows.make(g.dir / rows[v], str(romfs), vout / 'romfs', vout / 'romfs-orig')   # the originals: what a mod's copy of a file is merged against at a start
         except (romfs_rows.Error, OSError) as e:
@@ -1387,7 +1387,7 @@ def variant_overlays(g, romfs, out, ids):
 
 
 def ui_overlay(g, romfs, out):
-    """The UI at the picture's shape (dm/tools/ue_ui_aspect.py) of a profile with a ue_ui_layout row, from this RomFS into <out>/ue_ui/: the folder in the pack
+    """The UI at the picture's shape (packer/ue_ui_aspect.py) of a profile with a ue_ui_layout row, from this RomFS into <out>/ue_ui/: the folder in the pack
     (its pack.tsv ui_shape row), None for a profile without the row. The launcher passes it as a RomFS overlay at any picture shape but 16:9. A failure is a [RED] line
     and the row "-": the pack is made all the same (the UI then keeps the game's centred 16:9 layout at another shape), and the launcher's pack check does not ask for
     another Prepare because of it (PackCheck.codeNow)"""
@@ -1395,7 +1395,7 @@ def ui_overlay(g, romfs, out):
     shutil.rmtree(d, ignore_errors=True)
     if not g.values('ue_ui_layout'): return None
     stage('writing the UI layout for other shapes')
-    sys.path.insert(0, str(REPO / 'dm/tools'))
+    sys.path.insert(0, str(REPO / 'packer'))
     import ue_ui_aspect
     try:
         p, e, n = ue_ui_aspect.make(str(romfs), d, g)
@@ -1473,7 +1473,7 @@ def main():
     ap.add_argument('--mod-exefs', action='append', default=[], metavar='NAME=PATH',
                      help='a mod\'s exefs/NAME as that module\'s source, replacing the dump\'s own file or adding a module the dump does not have; repeatable')
     ap.add_argument('--mod-patches', action='append', default=[], metavar='NAME=DIR',
-                     help='a mod\'s exefs_patches/NAME directory, applied (dm/tools/patch_ips.py) to NAME\'s image before the rewrite; repeatable')
+                     help='a mod\'s exefs_patches/NAME directory, applied (packer/patch_ips.py) to NAME\'s image before the rewrite; repeatable')
     ap.add_argument('--mod-nro', action='append', default=[], metavar='PATH',
                      help="an NRO a mod's code loads at run time (a Cobalt or Skyline plugin): rewritten and listed in nro.tsv like the game's own; repeatable")
     # PEANUTS end
@@ -1485,7 +1485,7 @@ def main():
     folder = a.game.resolve()
     try:
         try: import capstone, lz4.block   # noqa: F401  (patch_nso.py needs both; checked here so a missing one fails before any work)
-        except ImportError as e: raise Error(f'{e.name} is missing in {sys.executable}: see android/README.md for the environment') from None
+        except ImportError as e: raise Error(f'{e.name} is missing in {sys.executable}: see app/README.md for the environment') from None
         if capstone.cs_version()[0] != 5: raise Error(f'Capstone {capstone.__version__}: the rewriter needs Capstone 5')
         app, vers, dlc = pack_dump.scan(folder)
         app0, conorig = app, None
@@ -1502,7 +1502,7 @@ def main():
         nup_program = app & 0xF if not a.program and pack_dump.nup.is_nup(folder) else 0   # PEANUTS: a .nup of program N (nximport_cli nup --program N): the application's title ID + N
         if nup_program: app0 = app & ~0xFF
         try: g = game.load(f'{app:016X}')
-        except SystemExit: raise Error(f'no profile dm/games/{app:016X}: the Android pack needs one (build_ipa_from_nsp.py makes a provisional one)') from None
+        except SystemExit: raise Error(f'no profile games/{app:016X}: the Android pack needs one (build_ipa_from_nsp.py makes a provisional one)') from None
         if not a.program:
             ver = a.version if a.version is not None else max(vers, default=0)
             if ver and ver not in vers: raise Error(f'no updates/{ver} (have: {", ".join(map(str, sorted(vers))) or "none"})')
@@ -1551,14 +1551,14 @@ def main():
         # PEANUTS end
         if missing := [m for m in mods if not srcs[m].is_file()]: raise Error(f'{exe}: no {", ".join(missing)} (the profile\'s modules are {" ".join(mods)})')
         if not a.keep_code and (zb := [m for m in mods if nso_zbic(srcs[m])]):
-            sys.path.insert(0, str(REPO / 'dm/tools')); import nso   # its ZBIC decoder, checked here so a missing one fails before any work
+            sys.path.insert(0, str(REPO / 'packer')); import nso   # its ZBIC decoder, checked here so a missing one fails before any work
             try: ok = nso.zbic_decoder()
             except nso.Error as e: raise Error(f'{" ".join(zb)}: ZBIC-compressed (system 22.0.0+): {e}') from None
-            if not ok: raise Error(f'{" ".join(zb)}: ZBIC-compressed (system 22.0.0+), and {sys.executable} has no decoder: {nso.ZBIC_MISSING} (android/README.md)')
+            if not ok: raise Error(f'{" ".join(zb)}: ZBIC-compressed (system 22.0.0+), and {sys.executable} has no decoder: {nso.ZBIC_MISSING} (app/README.md)')
         work = work_dir(out, app)
         ids = {m: nso_build_id(srcs[m]) for m in mods}
         # PEANUTS begin: code mods (DESIGN-MODS.md) - a modded build adding a module past the profile's own game.tsv row gets its own profile.bin (the
-        # generic host's per-title data, dm/peanuts/profile/gen_runtime_profile.py) written beside the pack, read instead of the APK asset
+        # generic host's per-title data, engine/peanuts/profile/gen_runtime_profile.py) written beside the pack, read instead of the APK asset
         # (dev.peanuts.build.GenericProfile.envLines(Context,String,File) when <packDir>/profile.bin exists). A plain replace-only mod (mods unchanged
         # from the dump's own list) needs none of this: the shipped per-title asset already lists every module the mod replaces.
         # The same for a variant of a title that has memory numbers for its builds with mods (mod_memory.tsv, which profile-modules reads), whatever its mods
@@ -1567,7 +1567,7 @@ def main():
         own_profile = mods != dump_modules(g, exe) or modded and mod_memory_rows(f'{app:016X}')
         if modded and not own_profile: (out / 'profile.bin').unlink(missing_ok=True)
         if own_profile:
-            gen = REPO / 'dm/peanuts/profile/gen_runtime_profile.py'
+            gen = REPO / 'engine/peanuts/profile/gen_runtime_profile.py'
             profile_bin, gen_log = out / 'profile.bin', out / 'rewrite_profile.log'
             gen_args = ['profile-modules', f'{app:016X}', str(profile_bin), ','.join(mods)]
             if a.in_process: rc = run_in_process(gen, gen_args, {}, gen_log)

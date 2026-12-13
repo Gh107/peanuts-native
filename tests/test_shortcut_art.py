@@ -1,4 +1,4 @@
-"""PEANUTS: a game's home-screen shortcut shows its whole cover (issue #258): dev.peanuts.launch's ShortcutArt on the JVM (android/app/src/jvmtest's
+"""PEANUTS: a game's home-screen shortcut shows its whole cover (issue #258): dev.peanuts.launch's ShortcutArt on the JVM (app/src/jvmtest's
 ShortcutArtJvmTest; skipped without a JDK), and GameShortcuts drawing the cover where ShortcutArt says, in the part of the adaptive icon a launcher shows."""
 import shutil
 import subprocess
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 LAUNCH = APP / 'main/java/dev/peanuts/launch'
 
 

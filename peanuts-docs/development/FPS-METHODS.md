@@ -1,6 +1,6 @@
 # FPS methods catalogue (Peanuts / Banana Native)
 
-Every game with FPS support uses one or more of these methods. For a new game, find the method that fits its engine and timing, copy the profile rows from the closest example, then measure. Keys are documented in `dm/games/README.md` (profile keys table). The mechanisms are explained in `peanuts-docs/reference/frame-rate.md`.
+Every game with FPS support uses one or more of these methods. For a new game, find the method that fits its engine and timing, copy the profile rows from the closest example, then measure. Keys are documented in `games/README.md` (profile keys table). The mechanisms are explained in `peanuts-docs/reference/frame-rate.md`.
 
 Refresh the example list from the live profiles before choosing (it changes as games are added):
 

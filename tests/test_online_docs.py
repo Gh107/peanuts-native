@@ -6,7 +6,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 README = REPO / 'peanuts-docs/multiplayer/online/README.md'
-JAVA = REPO / 'android/app/src/main/java/dev/peanuts'
+JAVA = REPO / 'app/src/main/java/dev/peanuts'
 
 
 def read(p): return p.read_text(encoding='utf-8')

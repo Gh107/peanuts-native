@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 HINT = APP / 'main/java/dev/peanuts/users/NameHint.java'
 PAGE = APP / 'main/java/dev/peanuts/users/UsersPage.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/users/NameHintJvmTest.java'

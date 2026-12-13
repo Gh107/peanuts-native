@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dm/gfx/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'packer'))
 import vk_android_delta as delta
 import zstandard  # pyright: ignore[reportMissingImports]  # Optional build-host dependency.
 

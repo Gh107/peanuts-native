@@ -1,4 +1,4 @@
-"""dm/peanuts/reuse/rewrite_reuse.py (issue #120): the rewrite step keeps a module whose key moved only with other builds' rows of the profile, and rewrites it on any
+"""engine/peanuts/reuse/rewrite_reuse.py (issue #120): the rewrite step keeps a module whose key moved only with other builds' rows of the profile, and rewrites it on any
 change of what its own rewrite reads (its build's patches, its module's build rows, main's fps_decouple rows, its bytes, the rewriter) or of its patched.bin. The
 profiles and modules here are small stand-ins (an NSO header with a build ID); no game files. BuildSrc runs the rewriter itself (skipped without Capstone 5)."""
 import os
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'dm/peanuts/reuse'), str(REPO / 'dm/games'), str(REPO / 'dm/tools/tests')]
+sys.path[:0] = [str(REPO / 'engine/peanuts/reuse'), str(REPO / 'games'), str(REPO / 'packer/tests')]
 import rewrite_reuse as rr   # noqa: E402
 import game   # noqa: E402
 try:
@@ -360,7 +360,7 @@ class BuildSrc(unittest.TestCase):
         os.environ['DM_GAMES_DIR'] = str(self.d / 'more')
         import test_xmod
         src = self.d / 'rewrite' / 'main'; src.parent.mkdir(); src.write_bytes(test_xmod.module({0x100: 0xD65F03C0}))   # a RET
-        r = subprocess.run([sys.executable, str(REPO / 'dm/tools/patch_nso.py'), str(src), str(self.d / 'rewrite' / 'pack'), 'main', '--target', 'android'],
+        r = subprocess.run([sys.executable, str(REPO / 'packer/patch_nso.py'), str(src), str(self.d / 'rewrite' / 'pack'), 'main', '--target', 'android'],
                            capture_output=True, text=True, env=dict(os.environ, DM_REWRITE_J='1', DM_GAME='0100000000BB0000'))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.want = (self.d / 'rewrite' / 'pack' / rr.SHARED).read_bytes()

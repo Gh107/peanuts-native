@@ -413,8 +413,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a game, fixing a bug and testi
 
 | Folder | What it holds |
 |---|---|
-| `android/app` | the Android app: its core in `dev.peanuts.app`, one package per feature beside it |
-| `dm/` | the engine: the host, NVN on Vulkan and the shader chain, the companion runtime and importer, the tools, and each game's profile in `dm/games/<title ID>/` |
+| `app` | the Android app: its core in `dev.peanuts.app`, one package per feature beside it |
+| `dm/` | the engine: the host, NVN on Vulkan and the shader chain, the companion runtime and importer, the tools, and each game's profile in `games/<title ID>/` |
 | `kits/` | the notes of every build kit and mod kit |
 | `release/` | the lists a release is made from: games, release titles, contributors |
 | `scripts/`, `tests/` | every script a person runs, and the repository's tests |
@@ -1252,5 +1252,5 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 ### License
 
-The project is licensed GPL-3.0-or-later. Bundled components keep their own licenses: see `android/NOTICE.md` and
-`dm/third_party/README.md`.
+The project is licensed GPL-3.0-or-later. Bundled components keep their own licenses: see `app/NOTICE.md` and
+`third_party/README.md`.

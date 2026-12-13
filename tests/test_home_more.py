@@ -1,5 +1,5 @@
 """Home, part 2 (on top of the five views): the key glyphs follow the controller (dev.peanuts.ui.PadGlyphs, Pads), "New" and the jump by letter
-(HomeOrder; on the JVM with android/app/src/jvmtest's HomeOrderJvmTest and PadGlyphsJvmTest, skipped without a JDK), Home's colours from the
+(HomeOrder; on the JVM with app/src/jvmtest's HomeOrderJvmTest and PadGlyphsJvmTest, skipped without a JDK), Home's colours from the
 chosen cover in every view, Continue, the strip's tick per game, the covers' glide and their flight into a game's page (FlipCovers), a pinch
 (HomePinch), the split for a tablet, the layout report for scripts/home_layout.py, and long lists (LazyGrid builds and draws only the
 rows near the screen). Y and a long press open the game's page at once,
@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-JVM = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+JVM = REPO / 'app/src/jvmtest/java/dev/peanuts/ui'
 
 
 def method(src, signature):
@@ -100,7 +100,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('                paint(new Canvas(b), w, h);', tape, 'the tape is drawn once a size')
 
     def test_recent_games(self):
-        recent = (REPO / 'android/app/src/main/java/dev/peanuts/launch/RecentGames.java').read_text(encoding='utf-8')
+        recent = (REPO / 'app/src/main/java/dev/peanuts/launch/RecentGames.java').read_text(encoding='utf-8')
         self.assertIn('private static final int MAX = 4;', recent)
         self.assertIn('int room = Math.max(1, sm.getMaxShortcutCountPerActivity());', recent)
 

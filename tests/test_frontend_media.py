@@ -1,7 +1,7 @@
 """A frontend's pictures (Settings › Library › Frontend pictures): each game takes its cover and banner from what ES-DE or Cocoon scraped, and
 Game options › Pictures stays the choice on top of it.
 
-The pure half runs on the JVM (android/app/src/jvmtest/java/dev/peanuts/folders/FrontendMediaJvmTest.java: Cocoon's and ES-DE's layouts, the folder
+The pure half runs on the JVM (app/src/jvmtest/java/dev/peanuts/folders/FrontendMediaJvmTest.java: Cocoon's and ES-DE's layouts, the folder
 picked at any level, names by title ID, update and DLC ID, file name and title, the order of types); it is skipped without a JDK. The source checks say
 that the folder kind, the scan, Game options and the settings search keep to it, and that nothing is downloaded."""
 import re
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 JAVA = APP / 'main/java/dev/peanuts'
 MEDIA = JAVA / 'folders/FrontendMedia.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/folders/FrontendMediaJvmTest.java'

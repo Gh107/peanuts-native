@@ -3,7 +3,7 @@ used to say "Looking in the folders again" and go."""
 import unittest
 from pathlib import Path
 
-UI = Path(__file__).resolve().parents[1] / 'android/app/src/main/java/dev/peanuts/ui'
+UI = Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts/ui'
 
 
 class RescanRow(unittest.TestCase):

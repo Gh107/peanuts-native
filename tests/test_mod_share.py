@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app'
+APP = REPO / 'app'
 JAVA = APP / 'src/main/java'
 
 

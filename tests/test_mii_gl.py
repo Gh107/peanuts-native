@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-MII = REPO / 'android/app/src/main/java/dev/peanuts/mii'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/mii/MiiGlRetryJvmTest.java'
+MII = REPO / 'app/src/main/java/dev/peanuts/mii'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/mii/MiiGlRetryJvmTest.java'
 SOURCES = [MII / n for n in ('MiiStore.java', 'MiiParts.java', 'Tegra.java', 'MiiGlRetry.java')]
 GL = MII / 'MiiGl.java'
 

@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TOUCH = ROOT / 'android/app/src/main/java/dev/peanuts/touch'
-JSON = ROOT / 'android/app/src/main/java/dev/peanuts/ctl/Json.java'
-TESTS = ROOT / 'android/app/src/jvmtest/java/dev/peanuts/touch'
-SNAPSHOTS = ROOT / 'android/app/src/jvmtest/touch-legacy-layout.txt'
-VIEW = ROOT / 'android/app/src/main/java/dev/peanuts/app/TouchControls.java'
+TOUCH = ROOT / 'app/src/main/java/dev/peanuts/touch'
+JSON = ROOT / 'app/src/main/java/dev/peanuts/ctl/Json.java'
+TESTS = ROOT / 'app/src/jvmtest/java/dev/peanuts/touch'
+SNAPSHOTS = ROOT / 'app/src/jvmtest/touch-legacy-layout.txt'
+VIEW = ROOT / 'app/src/main/java/dev/peanuts/app/TouchControls.java'
 
 
 class Wiring(unittest.TestCase):
@@ -133,13 +133,13 @@ class Wiring(unittest.TestCase):
 
     def test_companion_pad_never_writes_over_the_touch_controls(self):
         # the companion's virtual pad has its own HID source; dm_input_set is the on-screen controls' whole state, and the companion writing it let go of a button
-        # held on them (0.2.1: MK8D, A held, the game let go after a few seconds while the controls drew it held). dm/host/tests/t_hid.c t_touch_hold_companion checks the merge
+        # held on them (0.2.1: MK8D, A held, the game let go after a few seconds while the controls drew it held). engine/host/tests/t_hid.c t_touch_hold_companion checks the merge
         import re
-        rt = (ROOT / 'dm/peanuts/peanuts.c').read_text(encoding='utf-8')
+        rt = (ROOT / 'engine/peanuts/peanuts.c').read_text(encoding='utf-8')
         code = re.sub(r'//[^\n]*', '', rt)
         self.assertNotIn('dm_input_set(', code)
         self.assertEqual(code.count('dm_companion_pad_set(g_vpad_btn'), 2)
-        hid = (ROOT / 'dm/host/hle_hid.c').read_text(encoding='utf-8')
+        hid = (ROOT / 'engine/host/hle_hid.c').read_text(encoding='utf-8')
         self.assertIn('b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0) | atomic_load(&g_cp_btn) | atomic_exchange(&g_cp_latch, 0);', hid)
 
     def test_editor_backdrop(self):
@@ -204,7 +204,7 @@ class Wiring(unittest.TestCase):
         # the editor says which layout a change goes to, in Settings and in a game
         self.assertIn("forGame ? \"Editing this game's own layout\" : \"Editing the layout for all games\"", t)
         self.assertIn('setTitle("Colors for all games")', t)
-        self.assertIn('android:name=".TouchColors"', (ROOT / 'android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
+        self.assertIn('android:name=".TouchColors"', (ROOT / 'app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
 
     def test_skins(self):
         t = VIEW.read_text(encoding='utf-8')
@@ -239,7 +239,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('.setPositiveButton("Replace", (d, b) -> keep(s))', page)
         # the row on the page for all games and on a game's page, and the page itself
         self.assertIn('skinRow = row("picture", "Skin", null, v -> TouchSkins.open(this, titleId, name))', (android / 'TouchPage.java').read_text(encoding='utf-8'))
-        self.assertIn('android:name=".TouchSkins"', (ROOT / 'android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
+        self.assertIn('android:name=".TouchSkins"', (ROOT / 'app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
 
     def test_hide_like_the_settings_say(self):
         t = VIEW.read_text(encoding='utf-8')

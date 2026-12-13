@@ -5,14 +5,14 @@ writes; the launcher still offers the limits. This compiles every profile's rows
 
 Kirby and the Forgotten Land's limits keep the game's own frame timer (mode 2, the least wait at [main+0xA76728]+0x2c set to 1). The FPSLocker
 Warehouse row that sets the mode to 0 ([main+0xA76728]+0x50) selects a fixed 1/60 s step that catches a late frame up with up to 10 updates and no drawing, which
-collapsed the overworld to 4-9 fps (GitHub issue #153; dm/games/01004D300C5AE000/README.md, peanuts-docs/reference/frame-rate.md). These checks keep it from coming back."""
+collapsed the overworld to 4-9 fps (GitHub issue #153; games/01004D300C5AE000/README.md, peanuts-docs/reference/frame-rate.md). These checks keep it from coming back."""
 import pathlib
 import subprocess
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-GAMES = ROOT / 'dm/games'
+GAMES = ROOT / 'games'
 KIRBY = GAMES / '01004D300C5AE000/game.tsv'
 KIRBY_MAIN = 'a6ce40dc3aedb1becacd2f1ff4515307'
 
@@ -43,7 +43,7 @@ class EveryProfile(unittest.TestCase):
             src, exe = pathlib.Path(tmp, 'rows.c'), pathlib.Path(tmp, 'rows')
             src.write_text(source)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
-                            '-I', str(ROOT / 'dm/host'), str(src), '-lm', '-o', str(exe)], check=True)
+                            '-I', str(ROOT / 'engine/host'), str(src), '-lm', '-o', str(exe)], check=True)
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout)
 

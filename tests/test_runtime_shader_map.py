@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/peanuts/build/RuntimeShaderMap.java'
+SRC = REPO / 'app/src/main/java/dev/peanuts/build/RuntimeShaderMap.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -86,27 +86,27 @@ public final class RuntimeShaderMapTest {
 
     def test_capture_keys(self):
         t = '0100F9F00C696000'
-        shipped = {f'dm/games/{t}/game.tsv': (REPO / f'dm/games/{t}/game.tsv').read_text()}
+        shipped = {f'games/{t}/game.tsv': (REPO / f'games/{t}/game.tsv').read_text()}
         self.assertEqual(self.capture_keys(shipped, t), '[8:A*45/3]')   # issue #111: the empty save's Language Select screen
         fe3h = '010055D009F78000'
-        self.assertEqual(self.capture_keys({f'dm/games/{fe3h}/game.tsv': (REPO / f'dm/games/{fe3h}/game.tsv').read_text()}, fe3h), '[]')
+        self.assertEqual(self.capture_keys({f'games/{fe3h}/game.tsv': (REPO / f'games/{fe3h}/game.tsv').read_text()}, fe3h), '[]')
         self.assertEqual(self.capture_keys({}, t), '[]')   # an APK without the profile: no input, as before
-        self.assertEqual(self.capture_keys({f'dm/games/{t}/game.tsv': 'capture_keys\t8:A\nDM_AUDIO=1\n'}, t), '[8:A]')
-        self.assertEqual(self.capture_keys({f'dm/games/{t}/game.tsv': 'capture_keys\t\n'}, t), '[]')   # an empty row: none
+        self.assertEqual(self.capture_keys({f'games/{t}/game.tsv': 'capture_keys\t8:A\nDM_AUDIO=1\n'}, t), '[8:A]')
+        self.assertEqual(self.capture_keys({f'games/{t}/game.tsv': 'capture_keys\t\n'}, t), '[]')   # an empty row: none
         for bad in ('8:A B', '8:A=1', '8:A;rm'):
-            self.assertEqual(self.capture_keys({f'dm/games/{t}/game.tsv': f'capture_keys\t{bad}\n'}, t), 'error: The app\'s list for this game is damaged. Install the app again, then tap Retry.\nInvalid capture_keys in dm/games/' + t + '/game.tsv', bad)
+            self.assertEqual(self.capture_keys({f'games/{t}/game.tsv': f'capture_keys\t{bad}\n'}, t), 'error: The app\'s list for this game is damaged. Install the app again, then tap Retry.\nInvalid capture_keys in games/' + t + '/game.tsv', bad)
 
     def test_shipped_profiles(self):
         titles = {'010055D009F78000': 'true', '01008CF01BAAC000': 'false', '0100152000022000': 'false'}
-        entries = {f'dm/games/{title}/shader_map.tsv': (REPO / f'dm/games/{title}/shader_map.tsv').read_text()
+        entries = {f'games/{title}/shader_map.tsv': (REPO / f'games/{title}/shader_map.tsv').read_text()
                    for title in titles}
         for title, expected in titles.items():
             with self.subTest(title=title):
                 self.assertEqual(self.detect(entries, title), expected)
 
     def test_only_target_profile_and_source_column_count(self):
-        entries = {'dm/games/other/shader_map.tsv': 'vs_runtime.bin\t0\tvertex\t1234\t/glslc_capture/one.glslc\n',
-                   'dm/games/target/shader_map.tsv': '# /glslc_capture/ignored.glslc\nvs_runtime.bin\t0\tvertex\t1234\tmain\n'}
+        entries = {'games/other/shader_map.tsv': 'vs_runtime.bin\t0\tvertex\t1234\t/glslc_capture/one.glslc\n',
+                   'games/target/shader_map.tsv': '# /glslc_capture/ignored.glslc\nvs_runtime.bin\t0\tvertex\t1234\tmain\n'}
         self.assertEqual(self.detect(entries, 'target'), 'false')
 
     def test_missing_profile_is_an_error(self):
@@ -129,12 +129,12 @@ public final class RuntimeShaderMapTest {
 
     def test_adopted_three_houses_library_missing_runtime_shaders(self):
         title = '010055D009F78000'
-        profile = (REPO / f'dm/games/{title}/shader_map.tsv').read_text()
+        profile = (REPO / f'games/{title}/shader_map.tsv').read_text()
         rows = [line.split('\t') for line in profile.splitlines() if not line.startswith('#')]
         runtime = {r[3] for r in rows if len(r) >= 5 and r[4].startswith('/glslc_capture/')}
         self.assertEqual(len(runtime), 9)
         static = {r[3] for r in rows if len(r) >= 5 and r[0].endswith('.bin') and r[3] not in runtime}
-        entries = {f'dm/games/{title}/shader_map.tsv': profile}
+        entries = {f'games/{title}/shader_map.tsv': profile}
         # No job.json is needed: the incomplete library itself is sufficient evidence.
         lib = self.library(title, [(key, 1) for key in sorted(static)])
         self.assertEqual(self.detect(entries, title, lib), '9')
@@ -143,7 +143,7 @@ public final class RuntimeShaderMapTest {
 
     def test_entry_without_modules_is_still_missing(self):
         title = '0100000000000001'
-        entries = {f'dm/games/{title}/shader_map.tsv': 'vs_runtime.bin\t0\tvertex\tffffffffffffffff\t/glslc_capture/a.glslc\n'}
+        entries = {f'games/{title}/shader_map.tsv': 'vs_runtime.bin\t0\tvertex\tffffffffffffffff\t/glslc_capture/a.glslc\n'}
         lib = self.library(title, [('ffffffffffffffff', 0)])
         self.assertEqual(self.detect(entries, title, lib), '1')
         lib = self.library(title, [('ffffffffffffffff', 1)])
@@ -151,7 +151,7 @@ public final class RuntimeShaderMapTest {
 
     def test_invalid_library_does_not_report_complete(self):
         title = '0100000000000001'
-        entries = {f'dm/games/{title}/shader_map.tsv': 'vs_runtime.bin\t0\tvertex\t1234\t/glslc_capture/a.glslc\n'}
+        entries = {f'games/{title}/shader_map.tsv': 'vs_runtime.bin\t0\tvertex\t1234\t/glslc_capture/a.glslc\n'}
         lib = self.library('0100000000000002', [('1234', 1)])
         self.assertTrue(self.detect(entries, title, lib).startswith('error: '))
         lib = self.library(title, [('1234', 1)])
@@ -160,19 +160,19 @@ public final class RuntimeShaderMapTest {
 
     def test_profile_without_captures_does_not_need_library(self):
         title = '0100000000000001'
-        entries = {f'dm/games/{title}/shader_map.tsv': 'vs.bin\t0\tvertex\t1234\tmain\n'}
+        entries = {f'games/{title}/shader_map.tsv': 'vs.bin\t0\tvertex\t1234\tmain\n'}
         self.assertEqual(self.detect(entries, title, self.root / 'nonexistent.lib'), '0')
 
 
     def test_kirby_library_without_particle_group_needs_rebuild(self):
         title = '01006B601380E000'
-        profile = (REPO / f'dm/games/{title}/shader_map.tsv').read_text()
+        profile = (REPO / f'games/{title}/shader_map.tsv').read_text()
         rows = [x.split('\t') for x in profile.splitlines() if x and not x.startswith('#')]
         all_keys = {r[3] for r in rows if len(r) >= 5 and r[0].endswith('.bin')}
         particle = {r[3] for r in rows if len(r) >= 5 and '/ptcl/' in r[4]}
         self.assertEqual(len(all_keys), 47099)
         self.assertEqual(len(particle), 9693)
-        entries = {f'dm/games/{title}/shader_map.tsv': profile}
+        entries = {f'games/{title}/shader_map.tsv': profile}
         lib = self.library(title, [(k, 1) for k in sorted(all_keys - particle)])
         self.assertEqual(self.detect(entries, title, lib, static=True), '9693')
         lib = self.library(title, [(k, 1) for k in sorted(all_keys)])
@@ -180,7 +180,7 @@ public final class RuntimeShaderMapTest {
 
     def test_static_repair_leaves_runtime_keys_to_capture(self):
         title = '0100000000000001'
-        entries = {f'dm/games/{title}/shader_map.tsv':
+        entries = {f'games/{title}/shader_map.tsv':
                    'vs_file.bin\t0\tvertex\t1\t/base/file\nvs_runtime.bin\t1\tvertex\t2\t/glslc_capture/boot.glslc\n'}
         lib = self.library(title, [('1', 1)])
         self.assertEqual(self.detect(entries, title, lib, static=True), '0')
@@ -188,14 +188,14 @@ public final class RuntimeShaderMapTest {
 
     def test_static_repair_respects_optional_and_selected_profiles(self):
         title = '0100000000000001'
-        entries = {f'dm/games/{title}/shader_map.tsv':
+        entries = {f'games/{title}/shader_map.tsv':
                    'vs_file.bin\t0\tvertex\t1\t/base/file\nvs_file.bin\t1\tvertex\t2\t/update/file\n',
-                   f'dm/games/{title}/shader_optional.tsv': '# optional in a registered build\n2\tolder update\n'}
+                   f'games/{title}/shader_optional.tsv': '# optional in a registered build\n2\tolder update\n'}
         lib = self.library(title, [('1', 1)])
         self.assertEqual(self.detect(entries, title, lib, static=True), '0')
         lib = self.library(title, [('1', 0)])
         self.assertEqual(self.detect(entries, title, lib, static=True), '1')
-        entries[f'dm/games/{title}/shader_seen.tsv'] = '0000000000000001\n'
+        entries[f'games/{title}/shader_seen.tsv'] = '0000000000000001\n'
         self.assertEqual(self.detect(entries, title, lib, static=True), '0')
 
     def runtime_files(self, profile, found):
@@ -206,7 +206,7 @@ public final class RuntimeShaderMapTest {
 
     def test_first_build_accepts_only_runtime_generated_deficit(self):
         title = '010055D009F78000'
-        profile = (REPO / f'dm/games/{title}/shader_map.tsv').read_text()
+        profile = (REPO / f'games/{title}/shader_map.tsv').read_text()
         static = '\n'.join(line for line in profile.splitlines() if '/glslc_capture/' not in line)
         result = self.runtime_files(profile, static)
         self.assertEqual(len(result.strip('[]').split(', ')), 9)
@@ -219,8 +219,8 @@ public final class RuntimeShaderMapTest {
 
     def test_static_repair_map_build_matches_module_ids(self):
         title = '01006B601380E000'
-        profile = (REPO / f'dm/games/{title}/game.tsv').read_text()
-        entries = {f'dm/games/{title}/game.tsv': profile}
+        profile = (REPO / f'games/{title}/game.tsv').read_text()
+        entries = {f'games/{title}/game.tsv': profile}
         values = next(line.split('\t')[3:] for line in profile.splitlines() if line.startswith('build\t'))
         lib = self.root / 'unused.lib'
         self.assertEqual(self.detect(entries, title, lib, static=True, builds=','.join(values)), 'true')
@@ -233,33 +233,33 @@ public final class RuntimeShaderMapTest {
     def test_static_repair_leaves_out_other_versions_rows(self):
         title = '0100000000000001'
         game = 'build\tv100\t1.0.0\tmain=' + 'a' * 32 + '\nbuild\tv200\t2.0.0\tmain=' + 'b' * 32 + '\npackage\tv200\n'
-        entries = {f'dm/games/{title}/shader_map.tsv':
+        entries = {f'games/{title}/shader_map.tsv':
                    'vs_file.bin\t0\tvertex\t1\t/base/file\n'
                    'vs_file.bin\t1\tvertex\t2\t/v100/old/file\n'      # only 1.0.0 has it
                    'vs_main.bin\t0\tvertex\t3\tmain@v100\n'            # only 1.0.0's main
                    'vs_main.bin\t1\tvertex\t4\tmain@v1000\n'           # v1000 is not v100
                    'vs_file.bin\t2\tvertex\t5\t/v200/new/file\n',      # the package version's own
-                   f'dm/games/{title}/game.tsv': game + 'shader_versions\tv100 v200\n'}
+                   f'games/{title}/game.tsv': game + 'shader_versions\tv100 v200\n'}
         lib = self.library(title, [('1', 1), ('4', 1), ('5', 1)])
         self.assertEqual(self.detect(entries, title, lib, static=True), '0')
         self.assertEqual(self.detect(entries, title, self.library(title, [('1', 1), ('4', 1)]), static=True), '1')   # its own rows still count
         self.assertEqual(self.detect(entries, title, self.library(title, [('1', 1), ('5', 1)]), static=True), '1')   # @v1000 is no tag of v100
         lib = self.library(title, [('1', 1), ('4', 1), ('5', 1)])   # one file: each library() call writes it again
-        entries[f'dm/games/{title}/game.tsv'] = game   # no shader_versions: every row counts, as before
+        entries[f'games/{title}/game.tsv'] = game   # no shader_versions: every row counts, as before
         self.assertEqual(self.detect(entries, title, lib, static=True), '2')
-        entries[f'dm/games/{title}/game.tsv'] = game.replace('package\tv200', 'package\tv300') + 'shader_versions\tv100 v200\n'
+        entries[f'games/{title}/game.tsv'] = game.replace('package\tv200', 'package\tv300') + 'shader_versions\tv100 v200\n'
         self.assertEqual(self.detect(entries, title, lib, static=True), '2')   # a package version the tables were not made from: as before
 
     def test_shipped_multi_version_profiles_built_from_their_package_version(self):
         # #658 and #1819: the card asked to build after every build, for the 1,185 and 451 rows of the other version the packer leaves out
         for title, other in (('01007EF00011E000', 1185), ('010035F022078000', 451)):
             with self.subTest(title=title):
-                d = REPO / 'dm/games' / title
-                entries = {f'dm/games/{title}/{f}': (d / f).read_text(encoding='utf-8') for f in ('shader_map.tsv', 'game.tsv')}
-                game = entries[f'dm/games/{title}/game.tsv']
+                d = REPO / 'games' / title
+                entries = {f'games/{title}/{f}': (d / f).read_text(encoding='utf-8') for f in ('shader_map.tsv', 'game.tsv')}
+                game = entries[f'games/{title}/game.tsv']
                 pkg = next(l.split('\t')[1].strip() for l in game.splitlines() if l.startswith('package\t'))
                 others = [v for l in game.splitlines() if l.startswith('shader_versions\t') for v in l.split('\t')[1].split() if v != pkg]
-                rows = [l.split('\t') for l in entries[f'dm/games/{title}/shader_map.tsv'].splitlines() if l and not l.startswith('#')]
+                rows = [l.split('\t') for l in entries[f'games/{title}/shader_map.tsv'].splitlines() if l and not l.startswith('#')]
                 rows = [r for r in rows if len(r) >= 5 and r[0].endswith('.bin') and not r[4].startswith('/glslc_capture/')]
                 theirs = {r[3] for r in rows if any(r[4].startswith(f'/{v}/') or f'@{v}' in r[4] for v in others)}
                 self.assertEqual(len(theirs), other)
@@ -284,12 +284,12 @@ public final class RuntimeShaderMapTest {
             f'{st}_other.bin\t{i}\t{name}\t{i:016x}\t/glslc_capture/{i:016x}.glslc#GLSLC@0x0\n'
             for i, (st, name) in enumerate([('vs', 'vertex'), ('ps', 'pixel')] * 3))
         self.assertEqual(self.all_runtime(isaac), 'true')
-        fe3h = (REPO / 'dm/games/010055D009F78000/shader_map.tsv').read_text()
+        fe3h = (REPO / 'games/010055D009F78000/shader_map.tsv').read_text()
         self.assertEqual(self.all_runtime(fe3h), 'false')   # 9 run-time shaders beside file-based ones: its path does not change
         self.assertEqual(self.all_runtime('# comment only\n'), 'false')   # an empty map is not all run-time (a no-NVN game, or a failed split)
         self.assertEqual(self.all_runtime(isaac + 'vs_data.bin\t0\tvertex\t123456789abcdef0\t/data/file\n'), 'false')
         # every shipped profile but the all-run-time ones keeps the old checks
-        flagged = sorted(p.parent.name for p in (REPO / 'dm/games').glob('*/shader_map.tsv') if self.all_runtime(p.read_text()) == 'true')
+        flagged = sorted(p.parent.name for p in (REPO / 'games').glob('*/shader_map.tsv') if self.all_runtime(p.read_text()) == 'true')
         self.assertLessEqual(set(flagged), {'010021C000B6A000', '0100CAC01C2E4000', '0100F8D01A06E000'})   # The Binding of Isaac: Afterbirth+ once its profile is in, Power Rangers: Rita's Rewind (#1209) and ASTLIBRA Revision (#896): every shader a run-time capture
     # PEANUTS end
 

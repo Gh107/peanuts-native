@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-MAIN = REPO / 'android/app/src/main'
+MAIN = REPO / 'app/src/main'
 PAGE = MAIN / 'java/dev/peanuts/ui/ClearDataPage.java'
 
 

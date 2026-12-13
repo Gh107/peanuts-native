@@ -1225,5 +1225,5 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 ### License <!-- PEANUTS -->
 
-The project is licensed GPL-3.0-or-later. Bundled components keep their own licenses: see `android/NOTICE.md` and
-`dm/third_party/README.md`.
+The project is licensed GPL-3.0-or-later. Bundled components keep their own licenses: see `app/NOTICE.md` and
+`third_party/README.md`.

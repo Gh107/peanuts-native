@@ -1,5 +1,5 @@
 """Settings › About with Peanuts cracked (dev.peanuts.ui.AboutPage, Cracked, CrackedCount, Crack, CrackedPeanut, PeanutArt): the counting on the JVM
-(android/app/src/jvmtest's CrackedCountJvmTest; skipped without a JDK), and the wiring: where each kind of point is counted, the one upstream line that lets
+(app/src/jvmtest's CrackedCountJvmTest; skipped without a JDK), and the wiring: where each kind of point is counted, the one upstream line that lets
 a tapped peanut crack, the old count carried over (upstream's own tap counter is part of the total), the credits against the README, and the game catalog
 the app reads, the same as release/games.json."""
 import re
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 PEANUTS = APP / 'main/java/dev/peanuts'
 UI = PEANUTS / 'ui'
 UP = APP / 'main/java/dev/peanuts/app'
@@ -119,15 +119,15 @@ class About(unittest.TestCase):
                 self.assertRegex(lic, r'^(?:L|A)?GPL-\d\.\d-(?:only|or-later)$', name + ': ' + lic)
         readme = (REPO / 'README.md').read_text(encoding='utf-8')
         self.assertIn('The project is licensed ' + rows['Banana Native'] + '.', readme)   # PEANUTS: the README's sentence after the trim
-        notice = (REPO / 'android/NOTICE.md').read_text(encoding='utf-8')
+        notice = (REPO / 'app/NOTICE.md').read_text(encoding='utf-8')
         self.assertIn('**The Android build that includes LSFG is ' + rows['Frame generation'] + '.**', notice)
-        lsfg = (REPO / 'dm/gfx/vk_android/lsfg/LICENSE.md').read_text(encoding='utf-8')
+        lsfg = (REPO / 'engine/gfx/vk_android/lsfg/LICENSE.md').read_text(encoding='utf-8')
         self.assertIn('# License of this folder: ' + rows['Frame generation'], lsfg)
 
     def test_the_catalog_copy(self):
         self.assertEqual((APP / 'main/res/raw/peanuts_games.json').read_text(encoding='utf-8'), (REPO / 'release/games.json').read_text(encoding='utf-8'))
         self.assertIn("APP_COPY: render(catalog)", (REPO / 'scripts/games_catalog.py').read_text(encoding='utf-8'))
-        self.assertIn('android/app/src/main/res/raw/peanuts_games.json', (REPO / '.github/workflows/catalog.yml').read_text(encoding='utf-8'))
+        self.assertIn('app/src/main/res/raw/peanuts_games.json', (REPO / '.github/workflows/catalog.yml').read_text(encoding='utf-8'))
 
     def test_about_page(self):
         page = (UI / 'AboutPage.java').read_text(encoding='utf-8')

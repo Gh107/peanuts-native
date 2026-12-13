@@ -112,13 +112,13 @@ contain the devices' network addresses.
 
 | Part | Where |
 |---|---|
-| The app: Play together, the room beacon and Rooms nearby, room codes, the compatibility check, the player ID | `android/app/src/main/java/dev/peanuts/local/` |
-| The in-game Players tab | `android/app/src/main/java/dev/peanuts/ingame/PlayersTab.java`, `PlayersList.java` |
-| The start lines the app writes (`DM_COOP`, `DM_UID`, `DM_COOP_MODS`, `DM_COOP_DISCOVERY`) | [dm/peanuts/coop/README.md](../../../dm/peanuts/coop/README.md), How it is used |
-| The host: nn::ldn, nn::socket and nn::pctl over the Co-op module | `dm/host/hle_coop.c` |
-| The room for the app, the host's kick | `dm/peanuts/peanuts_local.c` |
-| The transport between the devices, its protocol | [dm/peanuts/coop/README.md](../../../dm/peanuts/coop/README.md) |
-| Tests | JVM tests in `android/app/src/jvmtest/java/dev/peanuts/local/`, `tests/test_local_*.py`, and the host tests `coop-sec-hash`, `net-coop` and `peanuts-local` (`make -C dm/host/tests`) |
+| The app: Play together, the room beacon and Rooms nearby, room codes, the compatibility check, the player ID | `app/src/main/java/dev/peanuts/local/` |
+| The in-game Players tab | `app/src/main/java/dev/peanuts/ingame/PlayersTab.java`, `PlayersList.java` |
+| The start lines the app writes (`DM_COOP`, `DM_UID`, `DM_COOP_MODS`, `DM_COOP_DISCOVERY`) | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md), How it is used |
+| The host: nn::ldn, nn::socket and nn::pctl over the Co-op module | `engine/host/hle_coop.c` |
+| The room for the app, the host's kick | `engine/peanuts/peanuts_local.c` |
+| The transport between the devices, its protocol | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md) |
+| Tests | JVM tests in `app/src/jvmtest/java/dev/peanuts/local/`, `tests/test_local_*.py`, and the host tests `coop-sec-hash`, `net-coop` and `peanuts-local` (`make -C engine/host/tests`) |
 
 Internet play builds on this: [Peanuts Online](../online/README.md).
 

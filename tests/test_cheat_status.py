@@ -1,6 +1,6 @@
-"""The cheats' state and reload for the launcher (Mod menu package A): Native.cheatStatus / Native.cheatsReload reach dm/peanuts/peanuts_cheats.inc through
+"""The cheats' state and reload for the launcher (Mod menu package A): Native.cheatStatus / Native.cheatsReload reach engine/peanuts/peanuts_cheats.inc through
 nxlaunch.c's weak forwarders. The C part compiles the production JNI block against a stand-in host (a status longer than the first buffer, a host without the calls);
-the Java part runs Native.java's UTF-8 decoding of the status (a name outside the BMP). The engine itself is tested by dm/host/tests t_cheats.c (make peanuts-cheats)."""
+the Java part runs Native.java's UTF-8 decoding of the status (a name outside the BMP). The engine itself is tested by engine/host/tests t_cheats.c (make peanuts-cheats)."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-NXLAUNCH = ROOT / 'android/app/src/main/cpp/nxlaunch.c'
-NATIVE = ROOT / 'android/app/src/main/java/dev/peanuts/app/Native.java'
-INC = ROOT / 'dm/peanuts/peanuts_cheats.inc'
+NXLAUNCH = ROOT / 'app/src/main/cpp/nxlaunch.c'
+NATIVE = ROOT / 'app/src/main/java/dev/peanuts/app/Native.java'
+INC = ROOT / 'engine/peanuts/peanuts_cheats.inc'
 
 
 def block(text, begin):
@@ -23,7 +23,7 @@ class Wiring(unittest.TestCase):
         inc = INC.read_text(encoding='utf-8')
         self.assertIn('size_t nxhost_cheat_status(char *out, size_t cap)', inc)
         self.assertIn('int nxhost_cheats_reload(void)', inc)
-        self.assertIn('#include "../peanuts/peanuts_cheats.inc"', (ROOT / 'dm/host/hle_cheats.c').read_text(encoding='utf-8'))
+        self.assertIn('#include "../peanuts/peanuts_cheats.inc"', (ROOT / 'engine/host/hle_cheats.c').read_text(encoding='utf-8'))
         native = NATIVE.read_text(encoding='utf-8')
         self.assertIn('private static native byte[] cheatStatusUtf8();', native)
         self.assertIn('static native int cheatsReload();', native)

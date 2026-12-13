@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/UserSavesJvmTest.java'
+SRC = REPO / 'app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/UserSavesJvmTest.java'
 
 
 def read(name):
@@ -108,7 +108,7 @@ class Hooks(unittest.TestCase):
 
 class SettingsUsers(unittest.TestCase):
     """Part 2: Settings › Users reaches a user's saves (UserSaves.of / has / open), counted from each game's real save folder (Folders.save, a picked one too)"""
-    USERS = REPO / 'android/app/src/main/java/dev/peanuts/users'
+    USERS = REPO / 'app/src/main/java/dev/peanuts/users'
 
     def test_counts_come_from_the_games_save_folders(self):
         page = (self.USERS / 'UsersPage.java').read_text(encoding='utf-8')
@@ -139,7 +139,7 @@ class SaveStoreStaysAlone(unittest.TestCase):
         self.src = read('SaveStore.java')
 
     def test_no_other_file(self):
-        """dm/tools/tests' JVM tests (saves, saf, packzip) compile SaveStore.java without UserSaves, UserSaveDirs or Users"""
+        """packer/tests' JVM tests (saves, saf, packzip) compile SaveStore.java without UserSaves, UserSaveDirs or Users"""
         code = '\n'.join(l for l in self.src.splitlines() if not l.lstrip().startswith(('*', '//', '/**')))
         for name in ('UserSaves', 'UserSaveDirs', 'Users.'):
             self.assertNotIn(name, re.sub(r'//.*', '', code), name)
@@ -150,7 +150,7 @@ class SaveStoreStaysAlone(unittest.TestCase):
         self.assertIn(f'static final String FIRST = "{first}"', users)
         self.assertIn('save.getName() + "_user_" + uid', users)
         self.assertIn('static final String USER_SUFFIX = "_user_";', self.src)
-        self.assertIn('"%s_user_%s"', (REPO / 'dm/host/hle_account.c').read_text(encoding='utf-8'))
+        self.assertIn('"%s_user_%s"', (REPO / 'engine/host/hle_account.c').read_text(encoding='utf-8'))
 
     def test_manifest_user_line(self):
         self.assertIn('s.append("user\\t")', self.src)

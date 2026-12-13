@@ -11,9 +11,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-LOCAL = REPO / 'android/app/src/main/java/dev/peanuts/local'
-PAGE = REPO / 'android/app/src/main/java/dev/peanuts/ui/GamePage.java'
-JVM = REPO / 'android/app/src/jvmtest/java/dev/peanuts/local'
+LOCAL = REPO / 'app/src/main/java/dev/peanuts/local'
+PAGE = REPO / 'app/src/main/java/dev/peanuts/ui/GamePage.java'
+JVM = REPO / 'app/src/jvmtest/java/dev/peanuts/local'
 
 # C8's texts as the boards write them (P1's Host line and P6's reach sentence are the boards' words)
 C8 = ['Play together', 'Host a room', 'Others on your Wi-Fi join you', 'Join a room', 'Start game',

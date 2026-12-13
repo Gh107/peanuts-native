@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class PresentationDeadline(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
     def test_activity_forwards_current_display_deadline(self):
-        activity = (ROOT / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text()
+        activity = (ROOT / 'app/src/main/java/dev/peanuts/app/GameActivity.java').read_text()
         begin = activity.index('    private void presentationDeadlineUpdate() {')
         helper = activity[begin:activity.index('    // PEANUTS end', begin)]
         harness = '''package dev.peanuts.app;
@@ -48,7 +48,7 @@ public long getPresentationDeadlineNanos(){return deadline;}}''')
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_jni_64_bit_values_and_unavailable_host(self):
-        native = (ROOT / 'android/app/src/main/cpp/nxlaunch.c').read_text()
+        native = (ROOT / 'app/src/main/cpp/nxlaunch.c').read_text()
         begin = native.index('JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_presentationDeadlineSet(')
         bridge = native[begin:native.index('\n}', begin)+2]
         harness = '''
@@ -85,7 +85,7 @@ int main(void) {
             for available in (False, True):
                 with self.subTest(available=available):
                     exe = Path(td) / ('available' if available else 'unavailable')
-                    args = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'dm/gfx/vk_android'), str(source)]
+                    args = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'engine/gfx/vk_android'), str(source)]
                     if available:
                         args += ['-DAVAILABLE', str(host)]
                     compiled = subprocess.run([*args, '-o', str(exe)], capture_output=True, text=True)

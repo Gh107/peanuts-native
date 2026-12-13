@@ -19,7 +19,7 @@ x0=… x28=…
 
 ## Pipeline compile waits
 
-Render-pipeline lookahead runs after the demanded pipeline is available and cached. It admits at most two predictions per scan and at most two scheduled or running predictions overall, so speculative attachment variants cannot create an unbounded compiler backlog ahead of real draws. Exact-key results are still recorded only when used; a full pending table may discard completed unused results, never running jobs. The independent startup warmer is not subject to this limit. A new pipeline can still stall on its intrinsic first-use compilation cost; compare pipeline-miss timings and live stacks with asset reads before attributing a hitch to loading. `dm/gfx/tests/t_pso_pending.m` exercises the queue and demand-before-prediction ordering with a gated fake compiler.
+Render-pipeline lookahead runs after the demanded pipeline is available and cached. It admits at most two predictions per scan and at most two scheduled or running predictions overall, so speculative attachment variants cannot create an unbounded compiler backlog ahead of real draws. Exact-key results are still recorded only when used; a full pending table may discard completed unused results, never running jobs. The independent startup warmer is not subject to this limit. A new pipeline can still stall on its intrinsic first-use compilation cost; compare pipeline-miss timings and live stacks with asset reads before attributing a hitch to loading. `engine/gfx/tests/t_pso_pending.m` exercises the queue and demand-before-prediction ordering with a gated fake compiler.
 
 ## Ghidra / objdump
 
@@ -27,7 +27,7 @@ Render-pipeline lookahead runs after the demanded pipeline is available and cach
 # decompile the functions containing these module offsets
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
   /opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless $W/ghidra/proj <proj> -process <module>.elf \
-  -noanalysis -readOnly -scriptPath <repo>/dm/tools/ghidra -postScript Decompile.java 0x373e04,0x2ea2ac
+  -noanalysis -readOnly -scriptPath <repo>/tools/ghidra -postScript Decompile.java 0x373e04,0x2ea2ac
 
 # raw disassembly (works where Ghidra defined no function)
 objdump -d --start-address=0x2ea1c0 --stop-address=0x2ea2b0 $W/elf/<module>.elf
@@ -122,13 +122,13 @@ To see the order of events, put temporary observation gates (`OBS` in the profil
 
 ## Threading cut regressions
 
-`dm/tools/check_thread_cuts.py` replays the registered FFT 1.4.0 and Link's Awakening 1.1.0 cuts against original NSOs without storing game bytes in the repository. Use a Python with `lz4` and `unicorn` (on Apple silicon Unicorn's JIT needs execution outside the agent sandbox):
+`packer/check_thread_cuts.py` replays the registered FFT 1.4.0 and Link's Awakening 1.1.0 cuts against original NSOs without storing game bytes in the repository. Use a Python with `lz4` and `unicorn` (on Apple silicon Unicorn's JIT needs execution outside the agent sandbox):
 
 ```bash
-python3 dm/tools/check_thread_cuts.py "<FFT ExeFS>/main" "<Link's Awakening ExeFS>/main"
+python3 packer/check_thread_cuts.py "<FFT ExeFS>/main" "<Link's Awakening ExeFS>/main"
 ```
 
-It verifies build IDs and original instructions, relocates vtables, then checks that the original wrong-worker wake and late destructor fail while the registered cuts pass. `--original` instead asserts the originals are safe and exits nonzero on these failures. This is a controlled instruction replay: FFT's SDK event is a FIFO model, and the physics scene getter supplies a test manager. It does not reproduce the full kernel or gameplay. `make -C dm/host/tests GAME=010038B015560000 preempt` independently checks actual host condition priority/FIFO, mutex reacquisition, start and wake handoffs. Keep the game-specific observations in their notes.
+It verifies build IDs and original instructions, relocates vtables, then checks that the original wrong-worker wake and late destructor fail while the registered cuts pass. `--original` instead asserts the originals are safe and exits nonzero on these failures. This is a controlled instruction replay: FFT's SDK event is a FIFO model, and the physics scene getter supplies a test manager. It does not reproduce the full kernel or gameplay. `make -C engine/host/tests GAME=010038B015560000 preempt` independently checks actual host condition priority/FIFO, mutex reacquisition, start and wake handoffs. Keep the game-specific observations in their notes.
 
 ## Memory growth
 
@@ -144,7 +144,7 @@ Instruments' Metal Resource Events didn't record this process from the command l
 
 ## Save failures
 
-`DM_TEST_FS_FAILAT=<point>[:<count>][,…]` makes steps of the save transaction fail with ENOSPC (`mountclone`, `reclone`, `guestname`, `renameback`; `dm/host/tests/t_fs.c` section 6). The game must keep running: a mount that cannot clone its work directory falls back to the committed saves read-only, and the iOS front end shows a notice.
+`DM_TEST_FS_FAILAT=<point>[:<count>][,…]` makes steps of the save transaction fail with ENOSPC (`mountclone`, `reclone`, `guestname`, `renameback`; `engine/host/tests/t_fs.c` section 6). The game must keep running: a mount that cannot clone its work directory falls back to the committed saves read-only, and the iOS front end shows a notice.
 
 ## Render-pass investigation
 
@@ -152,7 +152,7 @@ See [04](04-graphics.md) section 7. Notes: pass dumps are large and may contain 
 
 ## Replaying one frame
 
-To check a change to the replay layer on a frame without playing to it, or to tell a replay bug from a recording one: capture the frame with `DM_NVN_CAPTURE` and replay it with `dm/gfx/tests/nvn_replay` ([development.md](../development/development.md#frame-capture-and-replay)). Replays of an unchanged tree can differ from each other and from the live frame in a few pixels, so measure that noise with `--repeat` first and judge a change with `--max-pixels` set just above it.
+To check a change to the replay layer on a frame without playing to it, or to tell a replay bug from a recording one: capture the frame with `DM_NVN_CAPTURE` and replay it with `engine/gfx/tests/nvn_replay` ([development.md](../development/development.md#frame-capture-and-replay)). Replays of an unchanged tree can differ from each other and from the live frame in a few pixels, so measure that noise with `--repeat` first and judge a change with `--max-pixels` set just above it.
 
 ## On-device diagnostics (Android)
 
@@ -160,7 +160,7 @@ The test app (`dev.nxnative.android`) takes switches from `env.txt` in its files
 
 ## Players' issues and logs
 
-`dm/tools/log_digest.py <log>`, then the raw log only around named lines.
+`packer/log_digest.py <log>`, then the raw log only around named lines.
 
 ## On-device diagnostics (iOS)
 
@@ -177,7 +177,7 @@ The iPhone runs an unsigned IPA without a debugger: build it with switches, the 
 Which passes cost GPU time, on the iPhone or the Mac, without Xcode attached. The switches are off by default; on the phone they go in `Documents/env.txt` and the lines come back in `Documents/log.txt`.
 
 - **A profile every n frames**: `DM_NVN_GPUPROF=every:600` profiles frames 600, 1200, … each on its own (`DM_NVN_GPUPROF=f` or `f1-f2` suits the Mac, where a scripted route reaches the same scene at the same frame). A profiled frame prints one `[gpuprof] F<frame>` line per encoder: its GPU time and start (µs after the frame's first encoder); for a render pass the size, colour attachments, depth, loads, draws, the command-buffer segment, what it loaded and stored of its attachments (`load` / `store` KB, the bandwidth ledger's view: a DontCare store counts nothing) and `fmt <colour 0>/<depth>` as `MTLPixelFormat` numbers; for a compute / copy encoder its copies, uniform updates and dispatches. Then `[gpuprof] frame N: render … ms, compute / copy … ms over … encoders (… render passes, attachments load … MB store … MB), first start to last end … ms`. The timestamps are relaxed, so encoders overlap: their sum is not the frame's GPU time, the span is closer. It costs two timestamps per encoder; the frame runs as usual. `DM_NVN_PASSDUMP=every:600` adds a pass dump halfway between two profiled frames, for the shader keys of an expensive pass shape.
-- **Reading them**: `python3 dm/tools/gpuprof.py log.txt` prints per-frame totals (sum, span, idle time between encoders, draws, attachment traffic), then the mean per frame of each pass shape (size, colours, depth, formats), the most expensive first. `--by class` groups by size relative to the frame's largest colour pass instead (full, half, quarter … per axis; passes with four colours or more, a deferred renderer's G-buffer, apart), which compares games and resolutions; `--timeline <frame>` lists one frame's encoders in GPU order with the gaps between them; `--frames` keeps some frames. The GPU clock changes from frame to frame (on the iPhone with its thermal state), so compare means over many profiled frames.
+- **Reading them**: `python3 packer/gpuprof.py log.txt` prints per-frame totals (sum, span, idle time between encoders, draws, attachment traffic), then the mean per frame of each pass shape (size, colours, depth, formats), the most expensive first. `--by class` groups by size relative to the frame's largest colour pass instead (full, half, quarter … per axis; passes with four colours or more, a deferred renderer's G-buffer, apart), which compares games and resolutions; `--timeline <frame>` lists one frame's encoders in GPU order with the gaps between them; `--frames` keeps some frames. The GPU clock changes from frame to frame (on the iPhone with its thermal state), so compare means over many profiled frames.
 - **A/B in one run**: two runs on a phone differ by scene, temperature and clock more than most changes do. `DM_AB=<frames>` alternates every switch set to `ab` in phases of that many frames (on in the odd phases); `ab:<k,…>/<n>` turns it on in the phases whose number modulo n is one of the k, so `ab:1,3/4` on one switch and `ab:2,3/4` on another run four configurations. Each phase prints `[ab] phase N <switches on, or base>` with GPU and whole frame time (p50 / p90 / mean without the phase's first quarter) and attachment traffic and passes per frame; `gpuprof.py log.txt --ab` gives the medians per configuration and their difference from the base. `DM_NVN_BARRIER=ab` is the first such switch; another becomes one by reading its mode with `sw_mode` and asking `sw_on` where it applies (`nvn_mtl.m`).
 - **A frame for Xcode's Metal debugger** (per-draw cost, the shader profiler): `DM_GPU_CAPTURE=<frame>[:<frames>]`, or `gpu:<ms>[:<after frame>]` for the first frame, after that frame, that follows 60 frames in a row with more than `<ms>` of GPU time, writes `dm_<date>-<time>_f<frame>.gputrace` to `gpu_captures/` in the working directory (`Documents` on iOS, the run folder on the Mac; `DM_GPU_CAPTURE_DIR` names another folder). The iPhone needs an IPA built with `DM_METAL_CAPTURE=1` (`MetalCaptureEnabled` in its `Info.plist`), the Mac `MTL_CAPTURE_ENABLED=1`; on the Mac the `DM_CTL` line `env DM_GPU_CAPTURE=<frame>` sets it while the game runs. A trace takes 1.5–2 GB, so before each capture that folder alone is pruned to the newest `DM_GPU_CAPTURE_KEEP` traces (2, the new one included). Take it off the phone with Finder or the Files app and open it in Xcode. Such a run builds its pipelines through the `MTLDevice` ([GPU frame captures need pipelines built through the device](../reference/shaders.md#gpu-frame-captures-need-pipelines-built-through-the-device)), so time with the profile and look inside with a capture.
 

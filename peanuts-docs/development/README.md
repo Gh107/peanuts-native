@@ -17,7 +17,7 @@ Building, testing and changing the app, its games and its kits. How a change get
 | [HOME.md](HOME.md) | How Home looks, moves and answers |
 | [DESIGN-library.md](DESIGN-library.md) | The library flow: first run, the game folder, the library |
 | [development.md](development.md) | The engine's developer guide: building, the packing script's options, running games on the Mac, the regression harness, default gates |
-| [android/README.md](../../android/README.md) | The Android part: the launcher, the host, building the APK, GPU drivers |
+| [app/README.md](../../app/README.md) | The Android part: the launcher, the host, building the APK, GPU drivers |
 | [android/TESTING.md](android/TESTING.md) | Testing on a device: installing, logs, switches, saves |
 | [android/SHADERS.md](android/SHADERS.md) | The game's shaders as SPIR-V on Vulkan: translation, versions, the library |
 | [android/NUP.md](android/NUP.md) | Playing and building straight from one `.nup` file |

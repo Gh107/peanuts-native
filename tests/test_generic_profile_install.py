@@ -176,16 +176,16 @@ public class Check {
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(code)
             with zipfile.ZipFile(work / 'tools.zip', 'w', zipfile.ZIP_DEFLATED) as z:
-                z.writestr('dm/games/other/game.tsv', 'name\tAnother game\n')
-                z.writestr('dm/games/title/game.tsv', 'name\tA game\n')
-                z.writestr('dm/games/title/pso_pairs.tsv', '00000000000000bb\t00000000000000aa\n')
-                z.writestr('dm/games/title/shader_pairs.tsv', '# vertex\tpixel\n00000000000000aa\t00000000000000bb\n')
+                z.writestr('games/other/game.tsv', 'name\tAnother game\n')
+                z.writestr('games/title/game.tsv', 'name\tA game\n')
+                z.writestr('games/title/pso_pairs.tsv', '00000000000000bb\t00000000000000aa\n')
+                z.writestr('games/title/shader_pairs.tsv', '# vertex\tpixel\n00000000000000aa\t00000000000000bb\n')
                 # a recorded program (pso_manifest.tsv R row, a pso_skey of 440 bytes): vertex 00000000000000aa, pixel 00000000000000cc, single-sampled
                 skey = bytearray(440); skey[0:18] = b'00000000000000aa_b'; skey[24:42] = b'00000000000000cc_b'; skey[49] = 1; skey[88 + 56] = 1
-                z.writestr('dm/games/title/pso_manifest.tsv', '# seed list\nS\t00000000000000aa_b\t0\nR\t' + skey.hex() + '\n')
+                z.writestr('games/title/pso_manifest.tsv', '# seed list\nS\t00000000000000aa_b\t0\nR\t' + skey.hex() + '\n')
             (work / 'expected.manifest').write_bytes(bytes.fromhex('00000000000000aa' '00000000000000cc') + bytes(32) + bytes([2, 0, 0, 0, 1, 0, 0, 0]) + bytes(8))
             (work / 'expected.pairs').write_bytes(bytes.fromhex('00000000000000aa00000000000000bb' '00000000000000bb00000000000000aa'))
-            build = ROOT / 'android/app/src/main/java/dev/peanuts/build'
+            build = ROOT / 'app/src/main/java/dev/peanuts/build'
             subprocess.run(['javac', '-d', '.', *sources, *(build / n for n in ('GenericProfile.java', 'ProfilePairs.java', 'ProfileManifest.java', 'Kits.java', 'ModKits.java', 'KitNotes.java', 'BuildListener.java', 'BuildLogBundle.java', 'BuildLog.java')),
                             *(build.parent / 'mods' / n for n in ('ModPort.java', 'PortInstall.java', 'ModStore.java', 'Bflan.java', 'Bflyt.java', 'Bntx.java', 'Msbt.java', 'Sarc.java'))], cwd=work, check=True)
             subprocess.run(['java', '-ea', 'Check'], cwd=work, check=True)

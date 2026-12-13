@@ -2,7 +2,7 @@
 
 Peanuts Native is based on [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) by moceure, built on
 [nxnative](https://github.com/seedds/nxnative) by seedds. The full credits and licences are in the
-[README](../../../README.md#credits-and-license) and [android/NOTICE.md](../../../android/NOTICE.md). The pages here are
+[README](../../../README.md#credits-and-license) and [app/NOTICE.md](../../../app/NOTICE.md). The pages here are
 kept as they were:
 
 | Page | What |

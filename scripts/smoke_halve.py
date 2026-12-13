@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# A smoke route (dm/games/<id>/smoke.tsv) written or recorded (DM_REC) on a phone before GitHub issue #2462 was fixed, put into the frame count the route runs in now.
+# A smoke route (games/<id>/smoke.tsv) written or recorded (DM_REC) on a phone before GitHub issue #2462 was fixed, put into the frame count the route runs in now.
 # Until then a phone counted every presented frame twice for DM_KEYS `f<frame>` steps and DM_REC (vka_present.c ticked dm_guest_frame_tick again for each shown
 # frame), while a route's `reach` row reads the log's `[nvn] frame <n>` count, which counted once. A route written against the doubled count presses at twice the
 # time now: this halves its frame steps so it presses at the same moments as in the phone runs it was checked with.
 #
-# Usage: python3 scripts/smoke_halve.py dm/games/<id>/smoke.tsv [...]          (the halved route on stdout, one file)
-#        python3 scripts/smoke_halve.py --write dm/games/<id>/smoke.tsv [...]  (each file rewritten in place)
+# Usage: python3 scripts/smoke_halve.py games/<id>/smoke.tsv [...]          (the halved route on stdout, one file)
+#        python3 scripts/smoke_halve.py --write games/<id>/smoke.tsv [...]  (each file rewritten in place)
 #
 # Only the `keys` and `android_keys` rows change, and in them only what counts frames:
 #   - a step at f<frame> starts at frame // 2;

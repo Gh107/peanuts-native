@@ -2,9 +2,9 @@
 """How deep each game reaches into shared code (peanuts-docs/project/ARCHITECTURE.md). Prints a summary; --tsv prints one row per game.
 
 Levels (the deepest one a game hits):
-  L0  data only: identity, memory, build data, enhancements, the rewriter's patch tables as data (dm/games/<id>/patches.tsv)
+  L0  data only: identity, memory, build data, enhancements, the rewriter's patch tables as data (games/<id>/patches.tsv)
   L1  a core-gap key (docs_patches.py ledger: now 'game', goal 'host') or a DM_* option row that is not a player choice (OPTION_LEDGER: repair, or no entry)
-  L2  code in the profile (dm/games/<id>/patches.py)
+  L2  code in the profile (games/<id>/patches.py)
   L3  named in shared decision code (scripts/check_game_ids.py)
 The numbers only move one way as the modular work lands; CI prints them on every pull request (non-blocking).
 It also counts the repair rows (docs_patches.py OPTION_LEDGER, PATCH_LEDGER: target 0, not enforced yet), and apart from them the compat rows (patches of the
@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT / 'dm/tools'))
+sys.path.insert(0, str(ROOT / 'packer'))
 import check_game_ids  # noqa: E402
 
 
@@ -41,7 +41,7 @@ def ledger(root=ROOT):
 
 def profile(root, tid):
     keys, options = set(), []
-    for l in (root / 'dm/games' / tid / 'game.tsv').read_text(encoding='utf-8', errors='replace').splitlines():
+    for l in (root / 'games' / tid / 'game.tsv').read_text(encoding='utf-8', errors='replace').splitlines():
         if not l.strip() or l.startswith('#'): continue
         p = l.split('\t')
         keys.add(p[0])
@@ -59,7 +59,7 @@ def levels(root=ROOT):
                if len(l.strip()) == 16 and not l.startswith('#')}
     led = ledger(root)
     rows = []
-    for d in sorted((root / 'dm/games').glob('*/game.tsv')):
+    for d in sorted((root / 'games').glob('*/game.tsv')):
         tid = d.parent.name.upper()
         keys, options = profile(root, d.parent.name)
         gaps = sorted(keys & gap)
@@ -97,7 +97,7 @@ def main(argv):
     print(f'repair rows in profiles: {sum(r["repair_rows"] + r["option_repairs"] for r in rows)} (target 0; counted, not enforced yet)')
     print(f'compat rows in profiles: {sum(r["compat_rows"] for r in rows)} in {sum(1 for r in rows if r["compat_rows"])} games (the game\'s own defects: no core work retires them; not counted as repairs)')
     for e in unclassified: print(f'unclassified: {e}')
-    print(f'unclassified rows: {len(unclassified)} (dm/tools/docs_patches.py OPTION_LEDGER and PATCH_LEDGER; each row must be choice/enhance, compat (a patch) or repair)')
+    print(f'unclassified rows: {len(unclassified)} (packer/docs_patches.py OPTION_LEDGER and PATCH_LEDGER; each row must be choice/enhance, compat (a patch) or repair)')
     return 1 if unclassified else 0
 
 

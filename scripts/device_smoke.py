@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A boot smoke check of two builds of the app on one Android device over adb, game by game, along each game's route (dm/games/<id>/smoke.tsv): the multi-game check a
+# A boot smoke check of two builds of the app on one Android device over adb, game by game, along each game's route (games/<id>/smoke.tsv): the multi-game check a
 # change to shared runtime code asks for before it lands (peanuts-docs/project/ARCHITECTURE.md, the regress guardrail of pr_ready.py). regress.py does the same on a Mac with
 # the Mac host; this runs the APKs a pull request ships, on a phone.
 #
@@ -81,7 +81,7 @@ def read_route(text, where='route'):
 def load_routes(games, extra):
     out = {}
     for g in games:
-        f = Path(extra[g]) if g in extra else REPO / 'dm/games' / g / 'smoke.tsv'
+        f = Path(extra[g]) if g in extra else REPO / 'games' / g / 'smoke.tsv'
         if not f.is_file(): raise Stop(f'{g}: no route ({f.relative_to(REPO) if f.is_relative_to(REPO) else f}); --route {g}=<file> names one')
         out[g] = read_route(f.read_text(encoding='utf-8'), g)
     return out
@@ -621,7 +621,7 @@ def cmd_rejudge(a):
 
 
 def cmd_routes(a):
-    games = [x.strip().upper() for x in a.games.split(',')] if a.games else sorted(p.parent.name for p in (REPO / 'dm/games').glob('*/smoke.tsv'))
+    games = [x.strip().upper() for x in a.games.split(',')] if a.games else sorted(p.parent.name for p in (REPO / 'games').glob('*/smoke.tsv'))
     extra = {k.upper(): v for k, v in (x.split('=', 1) for x in a.route)}
     bad = 0
     for g in games:

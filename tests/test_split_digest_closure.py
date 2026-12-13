@@ -1,4 +1,4 @@
-"""dm/gfx/tools/shader_split.py's scan reuse digest (digest_sources) hashes exactly the modules the split imports (import_closure) plus the profile's
+"""packer/shader_split.py's scan reuse digest (digest_sources) hashes exactly the modules the split imports (import_closure) plus the profile's
 game.tsv and Python: a module outside it could change a split's result while kept results still count as current, and a module inside it that the split
 never imports would start every player's scan over for nothing. Imports are followed statically (inside functions too, __import__ with a literal name);
 a new dynamic import in the closure fails here, since the digest could not follow it."""
@@ -10,16 +10,16 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-FOLDERS = [REPO / 'dm/gfx/tools', REPO / 'dm/tools', REPO / 'dm/games', REPO / 'dm/peanuts']   # where digest_sources() resolves imports
-EXEMPT = {'dm/peanuts/reuse/split_reuse.py': 'the reuse cache itself: its FORMAT string and its own source (own_sources) are hashed into every key it makes'}
+FOLDERS = [REPO / 'packer', REPO / 'packer', REPO / 'games', REPO / 'engine/peanuts']   # where digest_sources() resolves imports
+EXEMPT = {'engine/peanuts/reuse/split_reuse.py': 'the reuse cache itself: its FORMAT string and its own source (own_sources) are hashed into every key it makes'}
 DYNAMIC = ('importlib', 'import_module', 'runpy', 'spec_from_file_location', 'exec(', 'eval(')
-ALLOWED_DYNAMIC = {('dm/gfx/tools/split_pool.py', 'runpy'),   # runs shader_split itself, which is in the closure
-                   ('dm/gfx/tools/shader_split.py', 'exec(')}  # none expected; listed only if a literal use appears
+ALLOWED_DYNAMIC = {('packer/split_pool.py', 'runpy'),   # runs shader_split itself, which is in the closure
+                   ('packer/shader_split.py', 'exec(')}  # none expected; listed only if a literal use appears
 
 
 def module_files(name):
     out = []
-    for d in FOLDERS + [REPO / 'dm/peanuts/reuse']:
+    for d in FOLDERS + [REPO / 'engine/peanuts/reuse']:
         f = d / (name.split('.')[0] + '.py')
         if f.is_file(): out.append(f)
     return out
@@ -41,7 +41,7 @@ def closure(start):
 
 
 class SplitDigest(unittest.TestCase):
-    START = REPO / 'dm/gfx/tools/shader_split.py'
+    START = REPO / 'packer/shader_split.py'
 
     def test_closure_inside_folders(self):
         outside = sorted(str(f.relative_to(REPO)) for f in closure(self.START) if f.parent not in FOLDERS and str(f.relative_to(REPO)) not in EXEMPT)
@@ -50,14 +50,14 @@ class SplitDigest(unittest.TestCase):
     def test_digest_sources_is_the_closure(self):
         # the real digest_sources(), for a real profile: the closure (in the folders) plus that profile's game.tsv and Python
         code = ('import os, sys, json; sys.argv = ["shader_split.py"]; os.environ["DM_GAME"] = "0100000000010000"; '
-                f'sys.path.insert(0, {str(REPO / "dm/gfx/tools")!r}); import shader_split as ss; '
+                f'sys.path.insert(0, {str(REPO / "packer")!r}); import shader_split as ss; '
                 'print(json.dumps([os.path.realpath(p) for p in ss.digest_sources()]))')
         r = subprocess.run([sys.executable, '-c', code], cwd=REPO, capture_output=True, text=True, env=dict(os.environ, DM_GAME='0100000000010000'))
         if r.returncode: self.skipTest(f'shader_split.py does not import here: {r.stderr.strip()[-200:]}')
         import json
         got = {str(Path(p).relative_to(REPO)) for p in json.loads(r.stdout.strip().splitlines()[-1])}
         want = {str(f.relative_to(REPO)) for f in closure(self.START) if f.parent in FOLDERS}
-        prof = REPO / 'dm/games/0100000000010000'
+        prof = REPO / 'games/0100000000010000'
         want |= {str(f.relative_to(REPO)) for f in prof.iterdir() if f.name == 'game.tsv' or f.suffix == '.py'}
         self.assertEqual(got, want)
         names = {Path(x).name for x in got}
@@ -75,7 +75,7 @@ class SplitDigest(unittest.TestCase):
                 if w in text and (rel, w) not in ALLOWED_DYNAMIC: found.append((rel, w))
             for n in ast.walk(ast.parse(text)):
                 if isinstance(n, ast.Call) and getattr(n.func, 'id', None) == '__import__' and not (n.args and isinstance(n.args[0], ast.Constant)):
-                    if not (rel == 'dm/gfx/tools/shader_split.py'): found.append((rel, '__import__ of a computed name'))
+                    if not (rel == 'packer/shader_split.py'): found.append((rel, '__import__ of a computed name'))
                 if isinstance(n, ast.ImportFrom) and n.level:   # import_closure follows absolute names only
                     found.append((rel, f'relative import (line {n.lineno})'))
         self.assertEqual(found, [], 'a module the digest cannot follow statically: hash it explicitly in digest_sources() or import it plainly')

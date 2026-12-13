@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 CTL = APP / 'main/java/dev/peanuts/controllers'
 STATE, KIND, SCREEN, SETUP, STEPS = CTL / 'JoinState.java', CTL / 'PadKind.java', CTL / 'JoinScreen.java', CTL / 'PadSetup.java', CTL / 'SetupSteps.java'
 CTRL = APP / 'main/java/dev/peanuts/app/CtrlScreen.java'
@@ -56,7 +56,7 @@ class Source(unittest.TestCase):
         self.assertIn('JoinState.ended(state)', ctrl)
         self.assertIn('screen.touchPlays(end[2] == 1)', ctrl)
         self.assertIn('join.again(', ctrl)
-        host = (REPO / 'dm/host/android/input_android.c').read_text(encoding='utf-8')
+        host = (REPO / 'engine/host/android/input_android.c').read_text(encoding='utf-8')
         self.assertIn('pad_join_keep(&g_join, ', host)
         self.assertIn('g_join.min == g_ok_min && g_join.max == g_ok_max', host, 'asked again: the same request only')
         self.assertIn('if (!held[0] && g_touch.enabled) held[0] = HANDHELD;', host, 'the on-screen controls taken over only while shown')

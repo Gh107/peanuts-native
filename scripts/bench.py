@@ -5,7 +5,7 @@
 # window of every run shows whether a variant changes the picture without stalling a measured frame.
 # Usage: python3 scripts/bench.py <id>_build folder [options]   (the folder the NSP script made with --platform mac: tools/dmhost, the rewritten modules, the extracted RomFS,
 #   shader/cache and font; the game's title ID is the folder name's start). -h lists the options. Exit code 0 when every run gave frames, 1 otherwise.
-#   --route <name>: a route of the game's profile (dm/games/<id>/bench.tsv); the first one by default. --save <folder>: the save the route starts from (default <id>_build/run/save);
+#   --route <name>: a route of the game's profile (games/<id>/bench.tsv); the first one by default. --save <folder>: the save the route starts from (default <id>_build/run/save);
 #   each run gets a copy, the folder itself is not changed. --variant 'label:KEY=VALUE,KEY=VALUE': a variant (repeatable; KEY host=<path> runs another host binary, msl=<folder>
 #   other Mac shader libraries, shmap=<file> another shader map (with the c1_full.tsv / cb_extent.tsv of those libraries beside it), patched=<folder> other rewritten modules,
 #   pso=<folder> another pipeline archive); without one, a single variant 'base'. --runs N: each variant N times, in turn (default 2).
@@ -17,7 +17,7 @@ import argparse, datetime, json, math, os, re, shutil, signal, statistics, subpr
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'packer'))
 import romfs as rfs
 
 
@@ -31,7 +31,7 @@ def newest(paths):   # the newest version folder (v<number>) of a glob
 
 
 def routes(gid):
-    f = REPO / 'dm/games' / gid / 'bench.tsv'
+    f = REPO / 'games' / gid / 'bench.tsv'
     if not f.is_file(): return {}
     out = {}
     for ln in f.read_text().splitlines():
@@ -82,7 +82,7 @@ def run_one(a, gid, build, var, route, out, lock):
     ver = patched.name.removeprefix('patched_')
     romfs = rfs.source(build / 'extract' / ver)
     if not romfs.is_dir(): romfs = rfs.source(newest(build.glob('extract/v*')))
-    prof = build / 'profile' / gid if (build / 'profile' / gid / 'game.tsv').is_file() else REPO / 'dm/games' / gid
+    prof = build / 'profile' / gid if (build / 'profile' / gid / 'game.tsv').is_file() else REPO / 'games' / gid
     out.mkdir(parents=True, exist_ok=True); save, temp = out / 'save', out / 'temp'
     shutil.rmtree(save, ignore_errors=True); shutil.copytree(a.save, save); temp.mkdir(exist_ok=True)
     env.update(DM_ROOT=str(build), DM_ROMFS=str(romfs), DM_SAVE=str(save), DM_TEMP=str(temp), DM_MSL_DIR=str(var.get('msl') or build / 'shader/cache'),
@@ -170,7 +170,7 @@ def table(results, keys):
 def main():
     ap = argparse.ArgumentParser(description='Benchmark a game in the Mac host along a fixed route (see the comment at the top of this file).')
     ap.add_argument('build', help='the <id>_build folder of a --platform mac build')
-    ap.add_argument('--route', help='a route name from dm/games/<id>/bench.tsv (default: its first)')
+    ap.add_argument('--route', help='a route name from games/<id>/bench.tsv (default: its first)')
     ap.add_argument('--save', help='the save folder the route starts from (default <id>_build/run/save)')
     ap.add_argument('--variant', action='append', default=[], help="'label:KEY=VALUE,…' (repeatable); keys host, msl, shmap, patched, pso take paths")
     ap.add_argument('--runs', type=int, default=2)
@@ -188,9 +188,9 @@ def main():
     if not m or not build.is_dir(): fail(f'{build} is not an <id>_build folder of the NSP script')
     gid = m.group(1).upper()
     rs = routes(gid)
-    if a.route: route = rs.get(a.route) or fail(f'no route {a.route!r} in dm/games/{gid}/bench.tsv (routes: {", ".join(rs) or "none"})')
+    if a.route: route = rs.get(a.route) or fail(f'no route {a.route!r} in games/{gid}/bench.tsv (routes: {", ".join(rs) or "none"})')
     elif rs: a.route, route = next(iter(rs.items()))
-    else: fail(f'dm/games/{gid}/bench.tsv has no route')
+    else: fail(f'games/{gid}/bench.tsv has no route')
     a.save = Path(a.save).expanduser() if a.save else build / 'run/save'
     if not a.save.is_dir(): fail(f'no save folder {a.save}')
     variants = {}

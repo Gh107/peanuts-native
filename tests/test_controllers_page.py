@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 CTL = APP / 'main/java/dev/peanuts/controllers'
 NX = APP / 'main/java/dev/peanuts/app'
 PAGE = CTL / 'ControllersActivity.java'
@@ -102,7 +102,7 @@ class Source(unittest.TestCase):
         self.assertIn('d.getVendorId() == PadKind.AYN && PadPrefs.kind(d) != PadKind.HANDHELD', src, "a controller AYN's service sends on says why it cannot rumble")
 
     def test_host_lays_the_controllers_map_over(self):
-        host = (REPO / 'dm/host/android/input_android.c').read_text(encoding='utf-8')
+        host = (REPO / 'engine/host/android/input_android.c').read_text(encoding='utf-8')
         self.assertIn('nxin_map_over(&g_setup[i].map, pad_map(), &own);', host)
 
     def test_texts(self):

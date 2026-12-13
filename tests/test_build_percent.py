@@ -2,7 +2,7 @@
 takes, planned from the times its caller passes in (none yet: a history of this phone's builds can) or fallback figures and the game's shader count, and
 from the part's own pace and the packer's shader rate while it runs. The bar never goes back and never leaps; each part's own percent is there beside it.
 
-The pure half runs on the JVM (android/app/src/jvmtest/java/dev/peanuts/build/BuildPercentJvmTest.java: builds played second by second, a long shaders
+The pure half runs on the JVM (app/src/jvmtest/java/dev/peanuts/build/BuildPercentJvmTest.java: builds played second by second, a long shaders
 step, an import and a companion, a slower and a faster shader rate, a heat pause, a resumed build, the run-time shaders' second run, a rewrite beside the
 split, times passed in, each part's own percent); skipped without a JDK. The source checks say that the build service and Prepare report every part into it and
 that no fixed share of the bar is left."""
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 BUILD = APP / 'main/java/dev/peanuts/build'
 SRC = [BUILD / 'BuildPercent.java']
 TEST = APP / 'jvmtest/java/dev/peanuts/build/BuildPercentJvmTest.java'

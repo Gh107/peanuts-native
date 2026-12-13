@@ -1,10 +1,29 @@
+# the engine, the packer and the games (dm/.gitignore before the B layout)
+engine/host/dmhost
+engine/host/dmhost_*
+engine/host/*.dSYM/
+engine/**/*.bin
+packer/**/*.bin
+games/**/*.bin
+third_party/**/*.bin
+# PEANUTS: ship the recorded Vulkan pipeline keys for DAVE THE DIVER.
+!games/010097F018538000/vk_prewarm.bin
+engine/**/*.pkl
+packer/**/*.pkl
+games/**/*.pkl
+# Intermediate build outputs of the shader translation tool (dotnet writes them next to the sources)
+packer/dmsh_xlate/obj/
+packer/dmsh_xlate/bin/
+third_party/ryujinx/**/obj/
+third_party/ryujinx/**/bin/
+
 # The importer build (peanuts_build.py makes it with cmake: objects and the nximport_cli binary, not committed)
 /.build/
 .DS_Store
 __pycache__/
 # Made from each shader build's Mac outputs (c1_guard.py, cb_extent.py; the NSP script makes them), not committed
-dm/games/*/c1_full.tsv
-dm/games/*/cb_extent.tsv
+games/*/c1_full.tsv
+games/*/cb_extent.tsv
 # coverage.py data and its JSON report (pyproject.toml, [tool.coverage.run])
 .coverage
 .coverage.*

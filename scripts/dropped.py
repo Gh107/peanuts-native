@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Banana Native paths Peanuts Native does not carry (the Switch 2 profiles, dm/games/04*, and their host gates), listed in DROPPED below.
+"""Banana Native paths Peanuts Native does not carry (the Switch 2 profiles, games/04*, and their host gates), listed in DROPPED below.
 
-Notes and docs that came from Banana Native may still link to them; the doc checks that would otherwise fail on such a link (dm/tools/tests/test_docs.py,
-dm/tools/docs_gallery.py) excuse a target this module calls dropped. Each pattern is a shell `case` pattern on the repo-relative path, where `*` also
+Notes and docs that came from Banana Native may still link to them; the doc checks that would otherwise fail on such a link (packer/tests/test_docs.py,
+packer/docs_gallery.py) excuse a target this module calls dropped. Each pattern is a shell `case` pattern on the repo-relative path, where `*` also
 matches `/` (fnmatchcase reads it the same way).
   dropped.py <path>...   prints each path that is dropped; exit 0 when all are, 1 otherwise
 """
@@ -12,17 +12,17 @@ import sys
 
 REPO = Path(__file__).resolve().parents[1]
 DROPPED = (   # (pattern, reason)
-    ('dm/games/04*', 'Switch 2 game profiles (title IDs 04...): Peanuts Native supports Switch 1 games only (owner, 2026-11-26)'),
-    ('dm/host/android/dkb_wide.c', 'Donkey Kong Bananza (Switch 2) aspect gates, OBS_DKB_WIDE'),
-    ('dm/host/android/mkw_wide.c', 'Mario Kart World (Switch 2) aspect gates, OBS_MKW_WIDE'),
-    ('dm/host/android/oot_wide.c', 'Ocarina of Time (Switch 2 profile 0400486024DEC000) aspect gates, OBS_OOT_WIDE'),
-    ('dm/host/android/mtf_size.c', 'Mario Tennis Fever (Switch 2) scene size gate, OBS_MTF_SIZE'),
-    ('dm/host/android/pkp_aspect.c', 'Pokopia (Switch 2) camera gates, OBS_PKP_*'),
-    ('dm/host/tests/t_dkb_wide.c', 'test of dkb_wide.c'),
-    ('dm/host/tests/t_mkw_wide.c', 'test of mkw_wide.c'),
-    ('dm/host/tests/t_oot_wide.c', 'test of oot_wide.c'),
-    ('dm/host/tests/t_mtf_size.c', 'test of mtf_size.c'),
-    ('dm/host/tests/t_pkp_aspect.c', 'test of pkp_aspect.c'),
+    ('games/04*', 'Switch 2 game profiles (title IDs 04...): Peanuts Native supports Switch 1 games only (owner, 2026-11-26)'),
+    ('engine/host/android/dkb_wide.c', 'Donkey Kong Bananza (Switch 2) aspect gates, OBS_DKB_WIDE'),
+    ('engine/host/android/mkw_wide.c', 'Mario Kart World (Switch 2) aspect gates, OBS_MKW_WIDE'),
+    ('engine/host/android/oot_wide.c', 'Ocarina of Time (Switch 2 profile 0400486024DEC000) aspect gates, OBS_OOT_WIDE'),
+    ('engine/host/android/mtf_size.c', 'Mario Tennis Fever (Switch 2) scene size gate, OBS_MTF_SIZE'),
+    ('engine/host/android/pkp_aspect.c', 'Pokopia (Switch 2) camera gates, OBS_PKP_*'),
+    ('engine/host/tests/t_dkb_wide.c', 'test of dkb_wide.c'),
+    ('engine/host/tests/t_mkw_wide.c', 'test of mkw_wide.c'),
+    ('engine/host/tests/t_oot_wide.c', 'test of oot_wide.c'),
+    ('engine/host/tests/t_mtf_size.c', 'test of mtf_size.c'),
+    ('engine/host/tests/t_pkp_aspect.c', 'test of pkp_aspect.c'),
 )
 
 
@@ -41,8 +41,8 @@ def dropped(path):
 
 
 def dropped_title(tid):
-    """whether a title ID's profile folder (dm/games/<tid>) is dropped"""
-    return dropped(f'dm/games/{tid}/game.tsv')
+    """whether a title ID's profile folder (games/<tid>) is dropped"""
+    return dropped(f'games/{tid}/game.tsv')
 
 
 if __name__ == '__main__':

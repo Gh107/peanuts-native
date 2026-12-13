@@ -1,6 +1,6 @@
-"""dm/tools/romfs.py walk over a .nup by its nodes (issue #120): the same directories, names and order as the walk it replaces (an is_dir stat of each entry's
+"""packer/romfs.py walk over a .nup by its nodes (issue #120): the same directories, names and order as the walk it replaces (an is_dir stat of each entry's
 whole path, which the .nup resolved from its root each time), top down and bottom up, a caller's pruning of dirs kept, and the same tree as os.walk of the folder
-the .nup was packed from. The .nup is made with dm/tools/nup_pack.py (raw). No game files."""
+the .nup was packed from. The .nup is made with packer/nup_pack.py (raw). No game files."""
 import os
 import shutil
 import subprocess
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'packer'))
 import romfs   # noqa: E402
 
 
@@ -42,7 +42,7 @@ class Walk(unittest.TestCase):
         exefs = cls.tmp / 'dump' / 'base' / 'exefs'; exefs.mkdir(parents=True)
         (exefs / 'main').write_bytes(b'NSO0' + bytes(0xfc))
         cls.nup = cls.tmp / 'game.nup'
-        r = subprocess.run([sys.executable, REPO / 'dm/tools/nup_pack.py', cls.tmp / 'dump', cls.nup, '--raw'], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, REPO / 'packer/nup_pack.py', cls.tmp / 'dump', cls.nup, '--raw'], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
         cls.top = f'{cls.nup}:base/romfs'
 

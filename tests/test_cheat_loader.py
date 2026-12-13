@@ -1,5 +1,5 @@
 """The cheat loader of a game's page (SPEC-mod-menu.md, Package B: dev.peanuts.mods.CheatFile, CheatImport, CheatSources, the launcher's ModCheats): the JVM
-part (android/app/src/jvmtest's CheatLoaderJvmTest; skipped without a JDK) reads a made-up cheat file of a cheat site's shape, the import's layouts and its
+part (app/src/jvmtest's CheatLoaderJvmTest; skipped without a JDK) reads a made-up cheat file of a cheat site's shape, the import's layouts and its
 choice of build, the sources and the merged file. PEANUTS_CHEATS_REAL=<file> also reads a real cheat file as a smoke test (it is never part of the
 repository). Then the sources: the gate that only a profile's games took cheats is gone, a start merges through CheatSources, and the text the player reads
 (CheatFile.describe) keeps UI-RULES.md."""
@@ -12,13 +12,13 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 MODS = APP / 'main/java/dev/peanuts/mods'
 LAUNCHER = APP / 'main/java/dev/peanuts/app'
 TEST = APP / 'jvmtest/java/dev/peanuts/mods/CheatLoaderJvmTest.java'
 CORE = [MODS / 'CheatFile.java', MODS / 'CheatImport.java', MODS / 'CheatSources.java', MODS / 'CheatStatus.java', MODS / 'CheatValues.java',
         MODS / 'MncfBuild.java', MODS / 'MncfConvert.java', MODS / 'MncfMain.java', MODS / 'MncfWords.java']
-MISTEL = REPO / 'dm/third_party/mistel/java'   # Mistel's MIT library, shipped unchanged (test_mncf_vendor.py): the check data beside each file
+MISTEL = REPO / 'third_party/mistel/java'   # Mistel's MIT library, shipped unchanged (test_mncf_vendor.py): the check data beside each file
 
 
 def compile_mistel(out):

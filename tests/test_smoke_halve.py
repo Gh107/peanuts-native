@@ -33,7 +33,7 @@ class Committed(unittest.TestCase):
         self.assertEqual(len(rows), 19)
         for gid, key, old in rows:
             with self.subTest(gid):
-                now = (REPO / 'dm/games' / gid / 'smoke.tsv').read_text(encoding='utf-8')
+                now = (REPO / 'games' / gid / 'smoke.tsv').read_text(encoding='utf-8')
                 self.assertIn(sh.MARK + '\n', now)
                 before = ''.join((f'{key}\t{old}\n' if ln.split('\t')[0] == key else ln) for ln in now.splitlines(True) if ln.rstrip() != sh.MARK)
                 notes = []
@@ -43,7 +43,7 @@ class Committed(unittest.TestCase):
 
     def test_marked_routes_are_only_the_19_and_those_halved_later(self):
         rows = {ln.split('\t', 1)[0] for ln in BEFORE.read_text(encoding='utf-8').splitlines()}
-        marked = {p.parent.name for p in (REPO / 'dm/games').glob('*/smoke.tsv') if sh.MARK in p.read_text(encoding='utf-8')}
+        marked = {p.parent.name for p in (REPO / 'games').glob('*/smoke.tsv') if sh.MARK in p.read_text(encoding='utf-8')}
         self.assertEqual(marked, rows | HALVED_LATER)
 
 

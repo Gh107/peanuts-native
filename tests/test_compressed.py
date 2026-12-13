@@ -1,7 +1,7 @@
 """Compressed game files, .nsz and .xcz (issue #149), in the app: dev.peanuts.build's Compressed and SpaceEstimate on the JVM (javac/java only, the pattern of
 test_reimport.py): the importer's steps in words, the bar that never goes back, the importer's errors in a player's words, the space a solid file needs while
 it is unpacked. The source checks say that the library, the sheet, the build and the log bundle keep to them. The importer itself is tested in C
-(dm/peanuts/import/tests/ncz_test.c)."""
+(engine/peanuts/import/tests/ncz_test.c)."""
 import re
 import shutil
 import subprocess
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-JAVA = REPO / 'android/app/src/main/java/dev/peanuts'
+JAVA = REPO / 'app/src/main/java/dev/peanuts'
 SRC = [JAVA / 'build/Compressed.java', JAVA / 'build/SpaceEstimate.java']
 
 RUNNER = r'''package dev.peanuts.build;
@@ -189,7 +189,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('case BuildListener.FILE_DAMAGED:', lib)
         native = self.read('importer/Native.java')
         self.assertIn('public static native void   cancel(boolean on);', native)
-        jni = (REPO / 'dm/peanuts/import/nximport_jni.c').read_text(encoding='utf-8')
+        jni = (REPO / 'engine/peanuts/import/nximport_jni.c').read_text(encoding='utf-8')
         self.assertIn('Java_dev_peanuts_importer_Native_cancel(JNIEnv *env, jclass cls, jboolean on)', jni)
 
     def test_log_bundle_takes_no_game_file(self):

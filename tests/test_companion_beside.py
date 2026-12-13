@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / 'android/app/src/main/java'
+JAVA = ROOT / 'app/src/main/java'
 PEANUTS = JAVA / 'dev/peanuts'
-JVMTEST = ROOT / 'android/app/src/jvmtest/java/dev/peanuts'
+JVMTEST = ROOT / 'app/src/jvmtest/java/dev/peanuts'
 
 
 def read(rel):

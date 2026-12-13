@@ -3,7 +3,7 @@
 MainActivity builds a page anew for every change, in a new ScrollView without a view id, so nothing kept where the page was: Back from Advanced, a rotation
 or a window resize, and the activity made again (dark mode, a fold, Android ending the process) showed Settings at the top, and a controller's focus on its
 first row. dev.peanuts.ui.PagePlace takes the scroll position and the focused row before such a rebuild and puts them back once the new page is laid out;
-the row is found again by its words (dev.peanuts.ui.PlacePick, on the JVM with android/app/src/jvmtest's PagePlaceJvmTest; skipped without a JDK).
+the row is found again by its words (dev.peanuts.ui.PlacePick, on the JVM with app/src/jvmtest's PagePlaceJvmTest; skipped without a JDK).
 The rest reads the hooks in MainActivity."""
 import shutil
 import subprocess
@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-MAIN = REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/PagePlaceJvmTest.java'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+MAIN = REPO / 'app/src/main/java/dev/peanuts/app/MainActivity.java'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/PagePlaceJvmTest.java'
 
 
 def method(src, signature):

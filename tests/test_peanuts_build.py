@@ -39,7 +39,7 @@ class Build(unittest.TestCase):
                 pb.REPO = Path(d)
                 rows = {'0100000000000001': 'a\tromfs/x/glslc_capture/1.glslc\n', '0100000000000002': 'a\tromfs/x/ue_shaders/1.ushaderbytecode\n', '0100000000000003': 'a\tromfs/x.bfres\n'}
                 for app, row in rows.items():
-                    g = Path(d, 'dm', 'games', app); g.mkdir(parents=True); (g / 'shader_map.tsv').write_text(row)
+                    g = Path(d, 'games', app); g.mkdir(parents=True); (g / 'shader_map.tsv').write_text(row)
                 for app in ('0100000000000001', '0100000000000002'):
                     with self.assertRaises(SystemExit) as c: pb.check_device_steps(app, 'Game')
                     self.assertIn('Build in the Peanuts app', str(c.exception)); self.assertTrue(str(c.exception).startswith('[RED] '))
@@ -73,7 +73,7 @@ class Build(unittest.TestCase):
                 os.environ.pop(k, None)
                 if v is not None: os.environ[k] = v
 
-    # the old PC_DECODE / PC_REFUSE table, now each game's own dm/games/<id>/pc_build.tsv
+    # the old PC_DECODE / PC_REFUSE table, now each game's own games/<id>/pc_build.tsv
     PC_FILES = {'01007E301AA90000': 'oodle', '010051C0134F8000': 'oodle', '0100A3D008C5C000': 'oodle', '01008F6008C5E000': 'oodle', '01001F5010DFA000': 'oodle',
                 '0100F43008C44000': 'oodle', '01009720213B0000': 'oodle', '0100AD80208A8000': 'oodle', '0100606026F12000': 'oodle',
                 '0100F7E00C70E000': 'oodle', '010069C01AB82000': 'oodle', '01005270232F2000': 'oodle', '01003E601E324000': 'unreal',
@@ -81,7 +81,7 @@ class Build(unittest.TestCase):
 
     def test_pc_build_files(self):
         """Every pc_build.tsv has a valid decode row, and the files are exactly the games the PC builder handled before the move"""
-        found = {f.parent.name: pb.pc_build(f.parent.name)[0] for f in (REPO / 'dm/games').glob('*/pc_build.tsv')}
+        found = {f.parent.name: pb.pc_build(f.parent.name)[0] for f in (REPO / 'games').glob('*/pc_build.tsv')}
         self.assertEqual(found, self.PC_FILES)
         self.assertTrue(pb.pc_build('0100F4300BF2C000')[1])   # refuse carries its reason
 
@@ -89,7 +89,7 @@ class Build(unittest.TestCase):
         real = pb.REPO
         try:
             with tempfile.TemporaryDirectory() as d:
-                pb.REPO = Path(d); g = Path(d, 'dm', 'games', '0100000000000007'); g.mkdir(parents=True)
+                pb.REPO = Path(d); g = Path(d, 'games', '0100000000000007'); g.mkdir(parents=True)
                 (g / 'pc_build.tsv').write_text('# x\ndecode\toodel\ttypo\n')
                 with self.assertRaises(SystemExit) as c: pb.pc_build('0100000000000007')
                 self.assertIn('decode row must be', str(c.exception))
@@ -101,7 +101,7 @@ class Build(unittest.TestCase):
     def test_refuse_real_profiles(self):
         """The two games the guide names, while this tree has their profiles"""
         for app, marker in (('010055D009F78000', '/glslc_capture/'), ('01005270232F2000', '/ue_shaders/')):
-            tsv = REPO / 'dm' / 'games' / app / 'shader_map.tsv'
+            tsv = REPO / 'games' / app / 'shader_map.tsv'
             if not tsv.is_file() or marker not in tsv.read_text(encoding='utf-8', errors='replace'): continue
             if os.environ.get('DM_GLSLC_CAPTURE') or os.environ.get('DM_UE_SHADERS'): continue
             with self.assertRaises(SystemExit): pb.check_device_steps(app, 'Game')
@@ -118,7 +118,7 @@ class Build(unittest.TestCase):
                 pb.REPO, pb.LINUX, pb.MAC, pb.build_unoodle, pb.build_nxaes = Path(d), linux, mac, lambda: unoodle, lambda: nxaes
                 os.environ.update(env or {})
                 for app, row in rows.items():
-                    g = Path(d, 'dm', 'games', app); g.mkdir(parents=True); (g / 'shader_map.tsv').write_text(row)
+                    g = Path(d, 'games', app); g.mkdir(parents=True); (g / 'shader_map.tsv').write_text(row)
                     if app in decode: (g / 'pc_build.tsv').write_text(f'# facts\ndecode\t{decode[app]}\tnote\n')
                     try: out[app] = pb.pc_decode(app, 'Game')
                     except SystemExit as e: out[app] = str(e)

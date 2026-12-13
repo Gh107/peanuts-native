@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / 'android/app/src/main/java'
+JAVA = ROOT / 'app/src/main/java'
 LEDGER = JAVA / 'dev/peanuts/launch/PlayLedger.java'
 
 DRIVER = r'''

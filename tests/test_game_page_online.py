@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / 'android/app/src/main/java/dev/peanuts'
+JAVA = ROOT / 'app/src/main/java/dev/peanuts'
 
 
 def src(p):
@@ -36,7 +36,7 @@ class Wiring(unittest.TestCase):
                       src('online/OnlineArea.java'), 'before the first read the tile waits for the version instead of asking for a build')
         self.assertIn('dev.peanuts.online.OnlineArea.area(a, body, f.titleId, f.name, wide, f.again, GamePage::open);', p)
         for icon in ('pi_globe.xml', 'pi_peanuts_local.xml', 'pi_peanuts_online.xml'):
-            self.assertTrue((ROOT / 'android/app/src/main/res/drawable' / icon).is_file(), icon)
+            self.assertTrue((ROOT / 'app/src/main/res/drawable' / icon).is_file(), icon)
 
     def test_friends_playing_now(self):
         a = src('online/OnlineArea.java')

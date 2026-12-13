@@ -1,5 +1,5 @@
-"""The profile key push_desc_qcom_old (dm/games/README.md): on Qualcomm's own driver before 512.800 (V.qcom_old), `off` makes the Android replay create draw and
-compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (dm/gfx/vk_android/vka_pso.c layout_slow). Untitled Goose Game, Sea of
+"""The profile key push_desc_qcom_old (games/README.md): on Qualcomm's own driver before 512.800 (V.qcom_old), `off` makes the Android replay create draw and
+compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (engine/gfx/vk_android/vka_pso.c layout_slow). Untitled Goose Game, Sea of
 Stars, Hollow Knight: Silksong and TRIANGLE STRATEGY set it (#888, #907, c3b1393e, #1153) until the replay's rule for those drivers replaced it (descriptor
 writes one thread at a time, DM_VK_DESC_LOCK in vka_dev.c): no profile sets it now, and the key stays readable as a fallback that forces descriptor sets
 there (off cost Breath of the Wild about 45 % more replay CPU on 512.676). The player's own DM_VK_PUSH_DESC line (env.txt, Extra environment) still wins both ways.
@@ -17,10 +17,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / 'dm/games/game.py'
-GEN = ROOT / 'dm/peanuts/profile/gen_runtime_profile.py'
-PSO = ROOT / 'dm/gfx/vk_android/vka_pso.c'
-AUTO = ROOT / 'dm/gfx/vk_android/vka_auto.h'
+GAME = ROOT / 'games/game.py'
+GEN = ROOT / 'engine/peanuts/profile/gen_runtime_profile.py'
+PSO = ROOT / 'engine/gfx/vk_android/vka_pso.c'
+AUTO = ROOT / 'engine/gfx/vk_android/vka_auto.h'
 SET = ('010006E0230AC000', '01007820196A6000')   # the driver rule (DM_VK_DESC_LOCK) replaced it for Untitled Goose Game, Sea of Stars, Hollow Knight: Silksong and
 # TRIANGLE STRATEGY; Tales of Eternia Remastered (a sprite drawn from the font and UI atlases) and Red Dead Redemption (a vkResetCommandBuffer crash in the opening)
 # still go wrong on Qualcomm's driver before 512.800 with the rule on, so their profiles keep the key (each game's README.md, the author's reruns)
@@ -58,7 +58,7 @@ class GameKey(unittest.TestCase):
             self.assertIn('push_desc_qcom_old must be on or off', out, v)
 
     def test_real_profiles(self):   # on (0) for every game: the driver rule (DM_VK_DESC_LOCK) serves them
-        titles = sorted(p.name for p in (ROOT / 'dm/games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
+        titles = sorted(p.name for p in (ROOT / 'games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
         self.assertGreater(len(titles), 100)
         for t in titles:
             rc, out, lines = header(None, t)
@@ -160,7 +160,7 @@ class LayoutPush(unittest.TestCase):   # vka_pso.c layout_slow's L->push line as
             for drv, qo, pd, mp, nd, now, before, rule in self.rows(prof, ''): self.assertEqual(now, 0 if prof and qo else before)   # empty = unset
 
 
-DEV = ROOT / 'dm/gfx/vk_android/vka_dev.c'
+DEV = ROOT / 'engine/gfx/vk_android/vka_dev.c'
 
 
 class DescLock(unittest.TestCase):   # the driver rule that replaces the key: descriptor writes one thread at a time on the same drivers (DM_VK_DESC_LOCK)

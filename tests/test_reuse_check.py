@@ -1,5 +1,5 @@
 """The full check of a build's kept shaders on the Android side (issue #120, peanuts-docs/development/INCREMENTAL-BUILD.md "The full check, later"):
-android/app/src/ondevice/java/dev/peanuts/app/PackService.java checkKept and android/app/src/main/java/dev/peanuts/build/ReuseCheck.java. They need
+app/src/ondevice/java/dev/peanuts/app/PackService.java checkKept and app/src/main/java/dev/peanuts/build/ReuseCheck.java. They need
 Android to run, so these tests read how they are wired, each for a fault a review found. No game files."""
 import re
 import shutil
@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PACK = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java'
-CHECK = REPO / 'android/app/src/main/java/dev/peanuts/build/ReuseCheck.java'
-PREPARE = REPO / 'android/app/src/main/java/dev/peanuts/build/Prepare.java'
+PACK = REPO / 'app/src/ondevice/java/dev/peanuts/app/PackService.java'
+CHECK = REPO / 'app/src/main/java/dev/peanuts/build/ReuseCheck.java'
+PREPARE = REPO / 'app/src/main/java/dev/peanuts/build/Prepare.java'
 
 
 def check_kept():
@@ -72,10 +72,10 @@ class Due(unittest.TestCase):
     def test_a_dropped_check_takes_the_tools_records_and_kept_copy(self):
         # CheckDue.drop deletes what shader_reuse.py keeps by and from, by its own names for them: a drop that left the records let the next build keep the same
         # entries again, unchecked (found in review). The names must be the tool's, or a drop on the phone would leave them
-        sys.path.insert(0, str(REPO / 'dm/peanuts/reuse'))
+        sys.path.insert(0, str(REPO / 'engine/peanuts/reuse'))
         try: import shader_reuse as sr
-        finally: sys.path.remove(str(REPO / 'dm/peanuts/reuse'))
-        s = (REPO / 'android/app/src/main/java/dev/peanuts/build/CheckDue.java').read_text(encoding='utf-8')
+        finally: sys.path.remove(str(REPO / 'engine/peanuts/reuse'))
+        s = (REPO / 'app/src/main/java/dev/peanuts/build/CheckDue.java').read_text(encoding='utf-8')
         java = dict(re.findall(r'\b([A-Z]+) = "([^"]*)"', s))
         self.assertEqual((java['TODO'], java['DIR'], java['RECORDS'], java['KEPT'], java['DROPPED']), (sr.TODO, sr.CHECK_DIR, sr.RECORDS_DIR, sr.KEEP_DIR, sr.DROPPED))
         drop = s[s.index('    public static void drop(File reuseDir) {'):]
@@ -328,7 +328,7 @@ class CachesInUse(unittest.TestCase):
             self.assertLess(take, body.index('wake.acquire('), start)
             fin = body.rindex('} finally {')
             self.assertIn('if (caches != null) caches.close();', body[fin:], start)
-        scan = (REPO / 'android/app/src/main/java/dev/peanuts/app/StorageScan.java').read_text(encoding='utf-8')
+        scan = (REPO / 'app/src/main/java/dev/peanuts/app/StorageScan.java').read_text(encoding='utf-8')
         delete = scan[scan.index('    static Result delete('):scan.index('\n    }\n', scan.index('    static Result delete('))]
         self.assertLess(delete.index('reuseLock(r.noBackup, it.file.getName(), false)'), delete.index('deleteTree('))
 
@@ -336,8 +336,8 @@ class CachesInUse(unittest.TestCase):
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):
     def test_jvm(self):
-        src = REPO / 'android/app/src/main/java/dev/peanuts/build/CheckDue.java'
-        test = REPO / 'android/app/src/jvmtest/java/dev/peanuts/build/CheckDueJvmTest.java'
+        src = REPO / 'app/src/main/java/dev/peanuts/build/CheckDue.java'
+        test = REPO / 'app/src/jvmtest/java/dev/peanuts/build/CheckDueJvmTest.java'
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             r = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes'), str(src), str(test)], capture_output=True, text=True)

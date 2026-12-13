@@ -1,4 +1,4 @@
-"""Tests NSP Direct Stage 2 Python integration: dm/peanuts/nsp_romfs.py, dm/tools/romfs.py, and scripts/pack_dump.py.
+"""Tests NSP Direct Stage 2 Python integration: engine/peanuts/nsp_romfs.py, packer/romfs.py, and scripts/pack_dump.py.
 
 Pure-Python manifest / pack_dump tests run unconditionally. End-to-end encrypted NSP / XCI / LZ4 / DLC
 RomFS parity and mmap tests run whenever libnximport and direct_test are available (via DM_NXIMPORT_LIB
@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'dm/tools'))
-sys.path.insert(0, str(REPO / 'dm/peanuts'))
+sys.path.insert(0, str(REPO / 'packer'))
+sys.path.insert(0, str(REPO / 'engine/peanuts'))
 sys.path.insert(0, str(REPO / 'scripts'))
 
 import nsp_romfs  # noqa: E402
@@ -28,7 +28,7 @@ def _find_native():
     dt_names = ['direct_test.exe', 'direct_test'] if sys.platform == 'win32' else ['direct_test']
 
     search_dirs = [
-        REPO / 'dm/peanuts/import/build',
+        REPO / 'engine/peanuts/import/build',
         Path(r'D:\Development\emulators\builds\peanuts-native\nximport-direct'),
     ]
     lib_path = Path(lib_env) if lib_env and Path(lib_env).is_file() else None

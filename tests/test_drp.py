@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dm/gfx/tools/drp.py, the DRPF (.drp) archive reader: a small archive written here in both of the format's forms (clear and encrypted) round-trips through entries(), a payload tagged 'Oodl'
+"""packer/drp.py, the DRPF (.drp) archive reader: a small archive written here in both of the format's forms (clear and encrypted) round-trips through entries(), a payload tagged 'Oodl'
 decodes through the Oodle decoder the caller passes, and a damaged archive is refused; and the shader_split.py DRPF branch (scan_file) finds the GLSLC output of a .nushdb entry of a
 synthetic archive and labels it <file>#<entry>#GLSLC@<offset>. No game data: the archives are built from the format's own rules (see drp.py's header), the Oodle
 stream is a block stored whole (0xCC, the decoder type, the bytes), which unoodle's tests also write by hand, and the XorShift seed roll is checked against a fixed vector so a silent
@@ -7,7 +7,7 @@ change of the crypto cannot pass."""
 import atexit, os, shutil, struct, sys, tempfile, unittest, zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dm' / 'gfx' / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'packer'))
 import drp
 
 # shader_split takes DM_GAME at its import (its GAME profile), and the DRPF branch needs nothing else of the game: a profile of the test's own (two empty rows) is made here, the

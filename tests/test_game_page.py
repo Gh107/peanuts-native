@@ -1,5 +1,5 @@
 """A game's page in areas (dev.peanuts.ui.GamePage, GameAreas; dev.peanuts.app.GamePagePort): the areas' table and Y's presses (Presses,
-#599) on the JVM (android/app/src/jvmtest's GameAreasJvmTest and PressesJvmTest; skipped without a JDK), and the wiring: the marked hooks in
+#599) on the JVM (app/src/jvmtest's GameAreasJvmTest and PressesJvmTest; skipped without a JDK), and the wiring: the marked hooks in
 GameSettings, the port's harvest of upstream's tabs, Mods & Cheats as an area (CheatsPage.area), Back and Home, and a drawable for every icon the
 table names."""
 import re
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 UP = APP / 'main/java/dev/peanuts/app'
 DRAWABLE = APP / 'main/res/drawable'

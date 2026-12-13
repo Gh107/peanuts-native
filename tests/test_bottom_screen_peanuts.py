@@ -2,7 +2,7 @@
 
 The launcher's page on the second display (dev.peanuts.ui.BottomPanel) draws upstream's PeanutBackgroundView under its pages, but nothing routed a tap to
 its popAt: tapping the peanuts there did nothing. The tap test (dev.peanuts.ui.BackgroundTap: a press on the background that moves no more than the slop and
-lifts before a long press, as MainActivity.peanutTaps) runs on the JVM; javac compiles it with android/app/src/jvmtest's BackgroundTapJvmTest. Skipped
+lifts before a long press, as MainActivity.peanutTaps) runs on the JVM; javac compiles it with app/src/jvmtest's BackgroundTapJvmTest. Skipped
 without a JDK. The rest reads the sources: the panel feeds every touch to it without taking any, pops the peanut under a tap, and the pop is counted through
 MainActivity's own counter (Prefs.addBananaPopped and Settings' line), with upstream's pop animation and counter left as they are."""
 import re
@@ -13,9 +13,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-MAIN = REPO / 'android/app/src/main/java/dev/peanuts/app'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/BackgroundTapJvmTest.java'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+MAIN = REPO / 'app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/BackgroundTapJvmTest.java'
 
 
 def read(p):

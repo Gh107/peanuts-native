@@ -13,16 +13,16 @@
 # (Donkey Kong Bananza 458752 drops 42 base files, among them the Product.100 tables its Product.200 ones replace).
 # Writes, under the build folder (<dump folder>/<title ID>_build unless --work-dir names another):
 #   extract/v<version>/ExeFS/   the newest version's code modules (APFS clones, or copies on another volume)
-#   extract/v<version>/RomFS.img   its RomFS as one image (dm/tools/romfs_image.py: the host's DM_ROMFS, the IPA's romfs.img)
+#   extract/v<version>/RomFS.img   its RomFS as one image (packer/romfs_image.py: the host's DM_ROMFS, the IPA's romfs.img)
 #   aoc/<index>.img   each DLC's RomFS (index = DLC title ID − base title ID − 0x1000), the host's DM_AOC_DIR
 # A dump in the console's layout has its control data (control/ with control.nacp and the icons; the launcher shows them, Nacp.java), which is not packed here.
 # A NUP file (one file holding base, updates and add-ons, peanuts-docs/development/android/NUP.md) stands for such a folder: its base, update/<version> and addon/<title ID> packages are
-# read in place (dm/tools/nup.py through romfs.py) as base/, updates/<version>/ and dlc/<title ID>/<n>/ are, and the build folder goes beside it.
+# read in place (packer/nup.py through romfs.py) as base/, updates/<version>/ and dlc/<title ID>/<n>/ are, and the build folder goes beside it.
 # The title ID is the program ID in main.npdm. A repeat run keeps code modules that are the same and an image whose source tree, packer and image are unchanged (romfs_image.py --reuse).
 # Usage: pack_dump.py <dump folder | .nup file> [--version N] [--work-dir DIR]   (exit 1 on error)
 import argparse, filecmp, os, re, shutil, struct, subprocess, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dm/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'packer'))
 import cnmt, nup, romfs, romfs_image
 
 TITLE_NUMBER = 0x00FF_FFFF_FFFF_FFFF   # a title ID without its platform byte (01 Switch, 04 Switch 2)
@@ -53,7 +53,7 @@ def is_direct(folder):
 
 
 def _direct_manifest(folder):
-    pdir = str(Path(__file__).resolve().parents[1] / 'dm/peanuts')
+    pdir = str(Path(__file__).resolve().parents[1] / 'engine/peanuts')
     if pdir not in sys.path: sys.path.insert(0, pdir)
     import nsp_romfs
     return nsp_romfs.parse_manifest(folder / 'nsp-direct.tsv')
@@ -239,7 +239,7 @@ def dlc_romfs(d):
     The newest data patch's RomFS is used, else the base's: a data patch's RomFS in a dump is the patched tree (the add-on with the patch applied, the storage the
     game mounts), like a game update's, so it is used on its own. The flattened layout: <version>/romfs (or romfs), the add-on's RomFS as it is. The console keeps
     one version of an add-on installed; of several numbered version folders the highest is taken. The content meta records in the packages' meta/ folders
-    (dm/tools/cnmt.py), when the dump has them, are checked: the add-on's is this add-on, and each data patch's names it (DataId) and is the one the add-on names
+    (packer/cnmt.py), when the dump has them, are checked: the add-on's is this add-on, and each data patch's names it (DataId) and is the one the add-on names
     (DataPatchId); a folder of another package stops the scan instead of being packed as this add-on"""
     tid = int(d.name, 16)
     def recs(v, typ):

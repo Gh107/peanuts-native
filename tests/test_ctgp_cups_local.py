@@ -1,11 +1,11 @@
-"""CTGP Deluxe's extra cups in Mario Kart 8 Deluxe 4.0.1 and local wireless (dm/mods/ctgp/mk8_cups.c pages(), GitHub issue #2546).
+"""CTGP Deluxe's extra cups in Mario Kart 8 Deluxe 4.0.1 and local wireless (engine/mods/ctgp/mk8_cups.c pages(), GitHub issue #2546).
 
 The library leaves the extra cups' pages out while a console without the same mods may join: it has no track 123. Since 0.2.0 every plain start of a
 game with Play together carries DM_COOP=auto (Peanuts Local's ready start), so "DM_COOP is set" no longer says that, and the pages were gone in every
-start. The rule now: the pages stay while local wireless is off as dm/host/hle_coop.c node_make reads DM_COOP, or while the start has a mods value that
+start. The rule now: the pages stay while local wireless is off as engine/host/hle_coop.c node_make reads DM_COOP, or while the start has a mods value that
 is not zero as hle_coop.c c_mods reads DM_COOP_MODS (the co-op module lets in only a console with the same value).
 
-GitHub CI runs tests, not dm/mods/ctgp/tests, so this file runs the library's own unit tests too. The contract test builds the host's reading
+GitHub CI runs tests, not engine/mods/ctgp/tests, so this file runs the library's own unit tests too. The contract test builds the host's reading
 from the production lines of hle_coop.c and holds pages() to it over a table of values, so a change on either side fails here, not on a player's cup
 select."""
 from pathlib import Path
@@ -17,9 +17,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CTGP = ROOT / 'dm/mods/ctgp'
-HLE_COOP = ROOT / 'dm/host/hle_coop.c'
-ARMED_START = ROOT / 'android/app/src/main/java/dev/peanuts/local/ArmedStart.java'
+CTGP = ROOT / 'engine/mods/ctgp'
+HLE_COOP = ROOT / 'engine/host/hle_coop.c'
+ARMED_START = ROOT / 'app/src/main/java/dev/peanuts/local/ArmedStart.java'
 CC = shutil.which('clang') or shutil.which('cc')
 POSIX = os.name == 'posix'   # the library's tests use pthread and setenv
 
@@ -35,7 +35,7 @@ class HostReading(unittest.TestCase):
     def test_found(self):
         off, mods = host_reading(HLE_COOP.read_text(encoding='utf-8'))
         self.assertTrue(off and mods, 'hle_coop.c no longer reads DM_COOP in node_make or DM_COOP_MODS in c_mods as this test expects: '
-                                      'make dm/mods/ctgp/mk8_cups.c pages() read them the same way, then update host_reading()')
+                                      'make engine/mods/ctgp/mk8_cups.c pages() read them the same way, then update host_reading()')
 
 
 @unittest.skipUnless(POSIX and CC and shutil.which('make'), 'a C compiler and make on Linux or macOS required')
@@ -77,7 +77,7 @@ int main(void) {{
         with tempfile.TemporaryDirectory(prefix='ctgp-pages-') as td:
             src, exe = Path(td) / 'pages.c', Path(td) / 'pages'
             src.write_text(harness, encoding='utf-8')
-            subprocess.run([CC, '-O1', '-Wall', '-Wno-unused-function', '-D_GNU_SOURCE', f'-I{(ROOT / "dm/host").as_posix()}', '-o', str(exe), str(src),
+            subprocess.run([CC, '-O1', '-Wall', '-Wno-unused-function', '-D_GNU_SOURCE', f'-I{(ROOT / "engine/host").as_posix()}', '-o', str(exe), str(src),
                             '-lpthread'], check=True)
             r = subprocess.run([str(exe)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, 'mk8_cups.c pages() and hle_coop.c read local wireless differently:\n' + r.stdout)
@@ -87,7 +87,7 @@ class Launcher(unittest.TestCase):
     def test_ready_start_lines(self):
         # the two lines pages() reads, written by every Peanuts Local start (ArmedStart.lines; test_local_start.py checks the lines themselves)
         src = ARMED_START.read_text(encoding='utf-8')
-        self.assertIn('"DM_COOP=auto"', src, 'a Local start no longer writes DM_COOP=auto: check dm/mods/ctgp/mk8_cups.c pages()')
+        self.assertIn('"DM_COOP=auto"', src, 'a Local start no longer writes DM_COOP=auto: check engine/mods/ctgp/mk8_cups.c pages()')
         self.assertIn('DM_COOP_MODS', src, 'a Local start no longer writes DM_COOP_MODS: CTGP extra cups (mk8_cups.c pages()) would be gone again')
 
 

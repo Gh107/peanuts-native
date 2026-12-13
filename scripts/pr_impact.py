@@ -8,7 +8,7 @@ of the games scripts/vk_impact.py measured (or how to measure them). It never re
 --base     the branch the PR targets (default: upstream/dev, else origin/dev, else dev)
 --vk-work  the --work folder of vk_impact.py: its translator entries go into the report
 --json     the same analysis as JSON, for a script
-A smoke route is a dm/games/<id>/smoke.tsv that scripts/regress.py runs: one with only android_ rows is a phone's (device_smoke.py), not a route (vk_impact.py).
+A smoke route is a games/<id>/smoke.tsv that scripts/regress.py runs: one with only android_ rows is a phone's (device_smoke.py), not a route (vk_impact.py).
 Exit 0, or 2 on a usage or git error.
 """
 import argparse
@@ -33,18 +33,18 @@ IMPACT_RULES = [
      lambda k, t: bool(k & {'avc_low_latency'}) or any(w in t for w in ('movie', '.mp4', '.webm', '.usm'))),
     (re.compile(r'(hle_fpslock|fpslocker)'), 'games with frame-rate controls',
      lambda k, t: bool(k & {'fps_limit', 'fps_target', 'fps_modes', 'fpslocker', 'fps_plan', 'fps_memory', 'fps_decouple', 'fps_steps'})),
-    (re.compile(r'(dm/gfx/gl/|hle_gl|egl)'), 'OpenGL / EGL games',
+    (re.compile(r'(engine/gfx/gl/|hle_gl|egl)'), 'OpenGL / EGL games',
      lambda k, t: 'opengl' in t or 'glsl' in t),
-    (re.compile(r'dm/gfx/vk/'), 'Vulkan guest-layer games',
+    (re.compile(r'engine/gfx/vk/'), 'Vulkan guest-layer games',
      lambda k, t: 'vulkan' in t or 'no nvn' in t),
     (re.compile(r'hle_cheats'), 'games with cheats', lambda k, t: 'cheats' in k),
     (re.compile(r'aspect_plan'), 'games with aspect_plan', lambda k, t: 'aspect_plan' in k),
     (re.compile(r'vka_soft'), 'games with soft textures', lambda k, t: 'tex_soft' in k),
     (re.compile(r'vka_dlss'), 'games with DLSS stand-in', lambda k, t: 'dlss_standin' in k),
-    (re.compile(r'dm/peanuts/import'), 'every game import (base + update)', lambda k, t: t.count('\nbuild\t') >= 2),
-    (re.compile(r'(shader_split|dmsh_|vk_android_|dm/third_party/)'), 'every NVN game shader split/translation',
+    (re.compile(r'engine/peanuts/import'), 'every game import (base + update)', lambda k, t: t.count('\nbuild\t') >= 2),
+    (re.compile(r'(shader_split|dmsh_|vk_android_|third_party/)'), 'every NVN game shader split/translation',
      lambda k, t: 'no nvn' not in t),
-    (re.compile(r'(dm/gfx/vk_android/|dm/gfx/nvn/)'), 'every NVN game on the Vulkan replay',
+    (re.compile(r'(engine/gfx/vk_android/|engine/gfx/nvn/)'), 'every NVN game on the Vulkan replay',
      lambda k, t: 'no nvn' not in t),
 ]
 
@@ -66,20 +66,20 @@ def blobs(rev, paths):
 
 
 def load_profiles(rev):
-    """[(tid, name, keys, text_lower, is_release, route)] of every dm/games/<id>/game.tsv at <rev>, release titles first; route is vk_impact.smoke_route of
+    """[(tid, name, keys, text_lower, is_release, route)] of every games/<id>/game.tsv at <rev>, release titles first; route is vk_impact.smoke_route of
     its smoke.tsv (yes, phone or no)"""
     rel = []
     if pr.blob_exists(rev, 'release/release-titles.txt'):
         rel = [l.strip() for l in pr.git('show', f'{rev}:release/release-titles.txt').splitlines() if l.strip() and not l.startswith('#')]
     rank = {tid: i for i, tid in enumerate(rel)}
-    if not pr.blob_exists(rev, 'dm/games'): return []
-    names = pr.git('ls-tree', '--name-only', rev, 'dm/games/').splitlines()
-    tids = sorted(p.split('/')[-1] for p in names if re.fullmatch(r'dm/games/[0-9A-Fa-f]{16}', p))
+    if not pr.blob_exists(rev, 'games'): return []
+    names = pr.git('ls-tree', '--name-only', rev, 'games/').splitlines()
+    tids = sorted(p.split('/')[-1] for p in names if re.fullmatch(r'games/[0-9A-Fa-f]{16}', p))
     if not tids: return []
-    texts = blobs(rev, [f'dm/games/{t}/{f}' for t in tids for f in ('game.tsv', 'smoke.tsv')])
+    texts = blobs(rev, [f'games/{t}/{f}' for t in tids for f in ('game.tsv', 'smoke.tsv')])
     out = []
     for tid in tids:
-        text = texts.get(f'dm/games/{tid}/game.tsv')
+        text = texts.get(f'games/{tid}/game.tsv')
         if text is None: continue
         keys, gname = set(), tid
         for l in text.splitlines():
@@ -88,7 +88,7 @@ def load_profiles(rev):
             k = cols[0].strip()
             keys.add(k)
             if k == 'name' and len(cols) > 1 and cols[1].strip(): gname = cols[1].strip()
-        out.append((tid, gname, keys, '\n' + text.lower(), tid in rank, vk_impact.smoke_route(texts.get(f'dm/games/{tid}/smoke.tsv')), rank.get(tid, 10**9)))
+        out.append((tid, gname, keys, '\n' + text.lower(), tid in rank, vk_impact.smoke_route(texts.get(f'games/{tid}/smoke.tsv')), rank.get(tid, 10**9)))
     out.sort(key=lambda r: (r[6], r[0]))
     return [r[:6] for r in out]
 
@@ -100,7 +100,7 @@ def analyze(base, head, vk_work=None):
     paths = [p for p, st in status.items() if st != 'D']
     data = {'base': base, 'head': head, 'shared': [], 'areas': [], 'chain': [p for p in paths if vk_impact.CHAIN.match(p)], 'profiles': None,
             'suggested': None, 'shortlist': [],
-            # every changed path: the split's dm/tools/romfs.py or ios_metal.py is not every-game code
+            # every changed path: the split's packer/romfs.py or ios_metal.py is not every-game code
             'shader_impact': vk_impact.impact_lines(vk_work, base, head, paths)}
     shared = sorted(p for p in paths if pr.EVERY_GAME.match(p) and not pr.TESTS.search(p))
     if not shared: return data

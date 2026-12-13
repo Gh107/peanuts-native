@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-LOADER = REPO / 'dm/host/loader.c'
-ACTIVITY = REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
+LOADER = REPO / 'engine/host/loader.c'
+ACTIVITY = REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 class ElapsedStepEnv(unittest.TestCase):
@@ -26,7 +26,7 @@ class ElapsedStepEnv(unittest.TestCase):
 
     def test_every_profile_with_the_key_has_a_frame_step_build(self):
         found = []
-        for t in sorted((REPO / 'dm/games').glob('*/game.tsv')):
+        for t in sorted((REPO / 'games').glob('*/game.tsv')):
             lines = t.read_text(encoding='utf-8').splitlines()
             if not any(l.split('\t')[0] == 'fps_step_elapsed' and l.split('\t')[1:2] == ['1'] for l in lines): continue
             mains = {m for l in lines if l.startswith('build\t') for m in re.findall(r'\bmain=([0-9a-f]{32})\b', l)}

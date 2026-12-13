@@ -2,7 +2,7 @@
 
 Every doc of Peanuts Native lives in `peanuts-docs/`, in one of its sections. This page says where a page goes, how it
 is written, and what a pull request that changes docs needs. CI checks the rules marked **(CI)** on every pull
-request: `dm/tools/tests/test_docs.py` the layout, the indexes and the links, and the scripts named at the other
+request: `packer/tests/test_docs.py` the layout, the indexes and the links, and the scripts named at the other
 rules. `scripts/pr_ready.py` runs the checks of a pull request's own lines before it is opened.
 
 ## Where a page goes
@@ -24,7 +24,7 @@ rules. `scripts/pr_ready.py` runs the checks of a pull request's own lines befor
   `CLAUDE.md` link) and `PEANUTS.md`, a `README.md` that describes its own code folder, licence and notice files,
   `.github/` templates, test fixtures, `third_party/`, and the notes beside code that `test_docs.py` names. A new
   page goes into a section. **(CI)**
-- A game's own facts stay in its note, `dm/games/<title ID>/README.md`.
+- A game's own facts stay in its note, `games/<title ID>/README.md`.
 - New file names are lower case with dashes (`room-codes.md`). Existing names stay: a rename costs every open pull
   request that touches the page, and every link from outside.
 
@@ -50,15 +50,15 @@ These are written by a script from their sources. Change the source, then run th
 
 | Page | Source | Script |
 |---|---|---|
-| `agents/symptoms.md` | the entries of `reference/*.md` | `python3 dm/tools/docs_symptoms.py` |
-| `agents/game-patches.md` | the patch files, host tables and profiles | `python3 dm/tools/docs_patches.py` |
+| `agents/symptoms.md` | the entries of `reference/*.md` | `python3 packer/docs_symptoms.py` |
+| `agents/game-patches.md` | the patch files, host tables and profiles | `python3 packer/docs_patches.py` |
 | `project/CONTRIBUTORS.md`, the contributors in `README.md` and `project/README.github.md` | `release/contributors.tsv` | `python3 scripts/credits.py` |
 | the Supported games tables in `README.md` and `project/README.github.md` | `release/games.tsv` | `python3 scripts/games_catalog.py` |
-| the gallery in `reference/nxnative.md` | `images/gallery.tsv` | `python3 dm/tools/docs_gallery.py` |
-| the fix table in `players/troubleshooting/start-and-crashes.md` | `dm/tools/advanced_fix.tsv` | `python3 dm/tools/advanced_fix.py --write` |
+| the gallery in `reference/nxnative.md` | `images/gallery.tsv` | `python3 packer/docs_gallery.py` |
+| the fix table in `players/troubleshooting/start-and-crashes.md` | `packer/advanced_fix.tsv` | `python3 packer/advanced_fix.py --write` |
 
 ## A pull request that changes docs
 
 - A change to what the app or the code does changes its page in the same pull request.
 - Moving or renaming a page updates every link to it in the same pull request. The old path gets no stub.
-- Run `python3 -m unittest dm/tools/tests/test_docs.py` and `python3 scripts/pr_ready.py`.
+- Run `python3 -m unittest packer/tests/test_docs.py` and `python3 scripts/pr_ready.py`.

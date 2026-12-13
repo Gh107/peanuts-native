@@ -4,7 +4,7 @@ the picked files are read (a folder of many files showed nothing until the toast
 import unittest
 from pathlib import Path
 
-JAVA = Path(__file__).resolve().parents[1] / 'android/app/src/main/java/dev/peanuts'
+JAVA = Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts'
 
 
 def read(rel):

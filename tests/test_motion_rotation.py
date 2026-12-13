@@ -9,11 +9,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DISPLAY = ROOT / 'android/app/src/main/java/dev/peanuts/display'
+DISPLAY = ROOT / 'app/src/main/java/dev/peanuts/display'
 SRC = DISPLAY / 'MotionRotation.java'
 WATCH = DISPLAY / 'RotationWatch.java'
-TEST = ROOT / 'android/app/src/jvmtest/java/dev/peanuts/display/MotionRotationJvmTest.java'
-ACTIVITY = ROOT / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
+TEST = ROOT / 'app/src/jvmtest/java/dev/peanuts/display/MotionRotationJvmTest.java'
+ACTIVITY = ROOT / 'app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 def method(t, head):

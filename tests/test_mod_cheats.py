@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PKG = REPO / 'android/app/src/main/java/dev/peanuts/app'
-MODS = REPO / 'android/app/src/main/java/dev/peanuts/mods'
+PKG = REPO / 'app/src/main/java/dev/peanuts/app'
+MODS = REPO / 'app/src/main/java/dev/peanuts/mods'
 BUILD = '0123456789ABCDEF'
 
 RUNNER = r'''package dev.peanuts.app;
@@ -43,7 +43,7 @@ class ModCheats(unittest.TestCase):
         src = cls.tmp / 'src/dev/peanuts/app'; src.mkdir(parents=True)
         (src / 'ModCheatsTest.java').write_text(RUNNER, encoding='utf-8')
         cls.out = cls.tmp / 'out'
-        mistel = sorted((REPO / 'dm/third_party/mistel/java').rglob('*.java'))   # Mistel's library: the check data beside each source (CheatSources)
+        mistel = sorted((REPO / 'third_party/mistel/java').rglob('*.java'))   # Mistel's library: the check data beside each source (CheatSources)
         subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", str(cls.out), *map(str, mistel), str(PKG / "Cheats.java"), str(PKG / "Json.java"), str(PKG / "ModCheats.java"),
                         *[str(MODS / f) for f in ("CheatFile.java", "CheatImport.java", "CheatSources.java", "CheatValues.java", "MncfBuild.java", "MncfConvert.java", "MncfMain.java", "MncfWords.java")],
                         str(src / "ModCheatsTest.java")], check=True)

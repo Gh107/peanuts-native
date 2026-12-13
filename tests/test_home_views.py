@@ -1,4 +1,4 @@
-"""Home's five views (dev.peanuts.ui.HomeViews; on the JVM with android/app/src/jvmtest's HomeViewsJvmTest, skipped without a JDK): Grid, Row, Compact,
+"""Home's five views (dev.peanuts.ui.HomeViews; on the JVM with app/src/jvmtest's HomeViewsJvmTest, skipped without a JDK): Grid, Row, Compact,
 Carousel and Covers, the View button and Settings › App › Look › Home view, the dock on a phone held upright, the one-screen rule (Row and Carousel
 take the chosen game's facts to its cover when no bottom screen shows its card), the strip's keys and swipes, the covers' marks and the NO SUPPORT tape.
 The checks below read the sources: what must stay wired for the views to work."""
@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/HomeViewsJvmTest.java'
-LEDGER = REPO / 'android/app/src/main/java/dev/peanuts/launch/PlayLedger.java'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/HomeViewsJvmTest.java'
+LEDGER = REPO / 'app/src/main/java/dev/peanuts/launch/PlayLedger.java'
 
 
 def method(src, signature):
@@ -82,7 +82,7 @@ class Library(unittest.TestCase):
         self.assertIn('if (!dock) findCaption.setVisibility(findText.isEmpty() ? View.GONE : View.VISIBLE);', show, "the bar: Find's words beside its icon while it filters")
         self.assertIn('column.setMinimumWidth(PUi.dp(a, HEADER_CELL));', self.src, "the dock's buttons in a cell of one width, so the gaps look the same")
         self.assertIn('d.shown(docked && any);', tools)
-        main = (REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
+        main = (REPO / 'app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         self.assertIn('LinearLayout trailing = dev.peanuts.ui.Library.headerTools(this);', main, 'the hook in buildHome')
         self.assertIn('headerButtons(trailing);', main, 'FAQ, Settings and the user playing now in the same bar')
 
@@ -102,7 +102,7 @@ class Library(unittest.TestCase):
         lib = method(self.src, 'public static LinearLayout headerTools(Activity a) {')
         self.assertIn('HomeBar bar = new HomeBar(a);', lib)
         self.assertLess(lib.index('headerTools.find, headerTools.sort, headerTools.view, headerTools.buildAll'), lib.index('bar.addView(UpdateHint.button(a));'))
-        main = (REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
+        main = (REPO / 'app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         buttons = main[main.index('private void headerButtons(LinearLayout bar) {'):main.index('// PEANUTS end', main.index('private void headerButtons(LinearLayout bar) {'))]
         order = [buttons.index(w) for w in ('"FAQ"', '"Settings"', 'ProfileButton.make(this')]
         self.assertEqual(order, sorted(order), 'Find, Sort, View, Build all, the update, then FAQ, Settings and the user playing now')
@@ -116,7 +116,7 @@ class Library(unittest.TestCase):
         pill = method(self.src, 'private View continuePill(Row r) {')
         self.assertIn('ThemeParts.pressable(a, ThemeParts.Part.PILL, PUi.col(a, R.color.pn_tint)', pill, "Continue is the theme's pill, as the bar")
         self.assertIn('Math.max(220, widthDp() * 2 / 5)', pill, "the game's whole name where the tabs leave room")
-        profile = (REPO / 'android/app/src/main/java/dev/peanuts/users/ProfileButton.java').read_text(encoding='utf-8')
+        profile = (REPO / 'app/src/main/java/dev/peanuts/users/ProfileButton.java').read_text(encoding='utf-8')
         self.assertIn('item.content(UserFace.box(', profile, 'the face in the bar\'s cell')
         self.assertNotIn('screensOffButton', main + self.src, 'Screens off is on the Builds page only')
         dock = (UI / 'HomeDock.java').read_text(encoding='utf-8')

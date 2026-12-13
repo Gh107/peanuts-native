@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PEANUTS = REPO / 'android/app/src/main/java/dev/peanuts'
-GAME = REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
+PEANUTS = REPO / 'app/src/main/java/dev/peanuts'
+GAME = REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 def body(src, start, end):

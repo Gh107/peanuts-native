@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The on-device packer's Python (android/ondevice/build.sh) carries every python-lz4 submodule the tools it runs import.
+"""The on-device packer's Python (packer/android/build.sh) carries every python-lz4 submodule the tools it runs import.
 
 build.sh once built only lz4 and lz4.block, while shader_split.py opens HAL's LZ4-framed .cmp containers with lz4.frame: on the phone every such
 container stayed closed (Kirby's Return to Dream Land Deluxe lost its 9,693 ptcl/ shaders and its Prepare stopped at "the dump's shaders are not
@@ -7,8 +7,8 @@ the ones this app knows")."""
 import os, re, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-# The tool folders the APK's tools.zip carries (android/app/build.gradle nxPackTools)
-TOOL_DIRS = ['scripts', 'dm/tools', 'dm/games', 'dm/gfx/tools']
+# The tool folders the APK's tools.zip carries (app/build.gradle nxPackTools)
+TOOL_DIRS = ['scripts', 'packer', 'games', 'packer']
 
 
 def imported_lz4_submodules():
@@ -26,7 +26,7 @@ def imported_lz4_submodules():
 
 class OndeviceLz4(unittest.TestCase):
     def test_every_imported_submodule_is_built(self):
-        sh = open(os.path.join(ROOT, 'android/ondevice/build.sh'), encoding='utf-8').read()
+        sh = open(os.path.join(ROOT, 'packer/android/build.sh'), encoding='utf-8').read()
         subs = imported_lz4_submodules()
         self.assertIn('frame', subs)   # shader_split.py's unsized(); the scan itself must keep finding it
         for sub, where in subs.items():

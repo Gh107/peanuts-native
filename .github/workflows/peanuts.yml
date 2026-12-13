@@ -46,9 +46,9 @@ jobs:
           done
           exit $fail
       # PEANUTS: the importer's own C tests (ctest), ncz_test (.nsz / .xcz, issue #149) among them; they need cmake, a C compiler and zlib, which the runner has
-      - name: Importer tests (dm/peanuts/import, no game data)
+      - name: Importer tests (engine/peanuts/import, no game data)
         run: |
-          cmake -S dm/peanuts/import -B "$RUNNER_TEMP/nximport" -DCMAKE_BUILD_TYPE=Release
+          cmake -S engine/peanuts/import -B "$RUNNER_TEMP/nximport" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/nximport" -j 4
           ctest --test-dir "$RUNNER_TEMP/nximport" --output-on-failure
       - name: Profiles, runtime profile and runtime version
@@ -62,7 +62,7 @@ jobs:
           python scripts/game_levels.py || echo "::warning::game_levels.py failed (see above)"
           python scripts/check_game_ids.py --warn || echo "::warning::check_game_ids.py failed (see above)"
 
-  # PEANUTS: what a pull request to dev or a dev-0.1.x line makes fail (scripts/pr_checks.sh): the tool tests (dm/tools/tests, which
+  # PEANUTS: what a pull request to dev or a dev-0.1.x line makes fail (scripts/pr_checks.sh): the tool tests (packer/tests, which
   # tests.yml runs only with UPSTREAM_CI), the catalog, issue-form, docs-index, switch-table and profile checks, each at the
   # pull request's head and at its merge-base; only a failure the head adds fails the job (the base already fails some tool tests). Then the publishing
   # rules (PEANUTS: check-publish.sh: no AI attribution in its commits, no private data in the files it changes).

@@ -1,5 +1,5 @@
-"""A sized storage buffer's stores as pending GPU writes (dm/games/README.md, sb_gw): the Android replay counts the stores of a storage buffer bound with a size of
-its own as pending GPU writes for buffer textures, as stores through storage texel buffers are (dm/gfx/vk_android/vka_draw.c stage_writes, vka_tbuf.h
+"""A sized storage buffer's stores as pending GPU writes (games/README.md, sb_gw): the Android replay counts the stores of a storage buffer bound with a size of
+its own as pending GPU writes for buffer textures, as stores through storage texel buffers are (engine/gfx/vk_android/vka_draw.c stage_writes, vka_tbuf.h
 vka_tbuf_sb_tb), for every game. It was the profile key sb_gw first: Hyrule Warriors: Age of Calamity (#936: its light list, stored by a dispatch and read by the
 lit draws of the same submission, hung the GPU entering the save menu at 60 fps) and Fire Emblem: Three Houses (#281); no profile sets it now. The key stays
 readable (`on` only) and changes nothing; profile.bin keeps its field (dropping it would change every game's profile.bin). DM_VK_SB_GW=0 (env.txt, Extra environment) turns it off for a diagnostic run.
@@ -16,10 +16,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / 'dm/games/game.py'
-GEN = ROOT / 'dm/peanuts/profile/gen_runtime_profile.py'
-DRAW = ROOT / 'dm/gfx/vk_android/vka_draw.c'
-TBUF = ROOT / 'dm/gfx/vk_android/vka_tbuf.h'
+GAME = ROOT / 'games/game.py'
+GEN = ROOT / 'engine/peanuts/profile/gen_runtime_profile.py'
+DRAW = ROOT / 'engine/gfx/vk_android/vka_draw.c'
+TBUF = ROOT / 'engine/gfx/vk_android/vka_tbuf.h'
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
@@ -53,7 +53,7 @@ class GameKey(unittest.TestCase):
             self.assertIn('sb_gw is on for every game', out, v)
 
     def test_real_profiles(self):   # no profile sets the key: 0 for every game
-        titles = sorted(p.name for p in (ROOT / 'dm/games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
+        titles = sorted(p.name for p in (ROOT / 'games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
         self.assertGreater(len(titles), 100)
         for t in titles:
             rc, out, lines = header(None, t)

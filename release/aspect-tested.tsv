@@ -1,6 +1,6 @@
-# Games whose aspect_plan rows (dm/games/<title ID>/game.tsv, dm/host/aspect_plan.h) were run on a device: a test result, kept out of the profile,
+# Games whose aspect_plan rows (games/<title ID>/game.tsv, engine/host/aspect_plan.h) were run on a device: a test result, kept out of the profile,
 # which only describes the game. A profile with aspect_plan rows that is not listed here offers Game settings > Display > Fill marked untested on
-# this game (android/app/build.gradle aspectUntestedOf, the launcher table's column 40, Profile.aspectUntested). Add a game once a device has run
+# this game (app/build.gradle aspectUntestedOf, the launcher table's column 40, Profile.aspectUntested). Add a game once a device has run
 # its rows, and say in the game's note what was seen; test_aspect_tested.py checks every row names a profile with aspect_plan rows.
 # title ID	what the device run showed (the game's note has the details)
 01004D300C5AE000	Kirby and the Forgotten Land 1.1.0: AYN Thor, Fill on the second screen (31:27), title screen at 60 fps; 21:9 and 8:7 seen earlier with aspect rows

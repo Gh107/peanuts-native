@@ -1,5 +1,5 @@
 """ModBuild's module-list composition and build-ID refusal (DESIGN-MODS.md "Code injection"/"ExeFS binary patch"): plain-Java, javac/java only, same
-pattern as test_mod_store.py and test_runtime_shader_map.py. Does not exercise the actual patch_ips.py/patch_nso.py file work (dm/tools/tests/
+pattern as test_mod_store.py and test_runtime_shader_map.py. Does not exercise the actual patch_ips.py/patch_nso.py file work (packer/tests/
 test_patch_ips.py covers that layer); this is the pure Java planning logic only."""
 import shutil
 import subprocess
@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-MOD_STORE = REPO / 'android/app/src/main/java/dev/peanuts/mods/ModStore.java'
-MOD_BUILD = REPO / 'android/app/src/main/java/dev/peanuts/build/ModBuild.java'
+MOD_STORE = REPO / 'app/src/main/java/dev/peanuts/mods/ModStore.java'
+MOD_BUILD = REPO / 'app/src/main/java/dev/peanuts/build/ModBuild.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

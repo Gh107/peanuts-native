@@ -14,7 +14,7 @@ from pathlib import Path
 from test_local_players import body, jar
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 LOCAL = APP / 'main/java/dev/peanuts/local'
 TAB = APP / 'main/java/dev/peanuts/ingame/PlayersTab.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/local/LocalGameJvmTest.java'
@@ -73,12 +73,12 @@ class Wiring(unittest.TestCase):
         self.assertIn('EditorInfo.IME_ACTION_GO', ask)
 
     def test_the_hosts_entry_point(self):
-        jni = src(REPO / 'dm/peanuts/peanuts_jni.c')
+        jni = src(REPO / 'engine/peanuts/peanuts_jni.c')
         self.assertIn('#pragma weak nxhost_peanuts_local_hosts', jni)
         self.assertIn('Java_dev_peanuts_Bridge_localHosts', jni)
         self.assertIn('public static int localHostsSafe(String spec) { try { return localHosts(spec); } catch (UnsatisfiedLinkError e) { return -1; } }',
                       src(APP / 'main/java/dev/peanuts/Bridge.java'))
-        h = src(REPO / 'dm/peanuts/coop/coop.h')
+        h = src(REPO / 'engine/peanuts/coop/coop.h')
         self.assertIn('int coop_disc_set(coop_node *n, const char *const *names, const uint32_t *ips, const uint16_t *ports, int count);', h)
 
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # Peanuts Native in one command: game files -> a .nup -> a pack for the Android app -> (with --push) the phone.
-#   .nsp / .xci files      nximport_cli (dm/peanuts/import, built here with cmake when it is missing or older than its sources) makes the .nup
+#   .nsp / .xci files      nximport_cli (engine/peanuts/import, built here with cmake when it is missing or older than its sources) makes the .nup
 #   .nsz / .xcz files      the same: compressed with nsz, each NCA is rebuilt and checked against its SHA-256 (a solid .nsz is unpacked into a temporary file
 #                          beside the .nup while it imports, about the size of the game; the space this needs is said before the import)
 #   a .nup or a dump       the import is skipped; the pack is made from it as it is
 #   the pack               scripts/pack_android.py (its own options go after --)
 #   --push                 scripts/push-pack.py copies the pack and the game to the phone over adb
 # Stdlib only. This file's own syntax is Python 3.9's (tests/test_peanuts_build.py checks it), but it starts scripts/pack_android.py with the interpreter it
-# runs on, and the packer needs its environment (android/environment.yml: Python 3.14). The launchers peanuts-build.command (macOS), peanuts-build.sh (Linux) and
+# runs on, and the packer needs its environment (packer/environment.yml: Python 3.14). The launchers peanuts-build.command (macOS), peanuts-build.sh (Linux) and
 # peanuts-build.bat (Windows) run this with the packer's Python.
 #   peanuts_build.py "Game [01006BB00C6F0000].nsp" "Game [01006BB00C6F0000] [Update v1.1.0].nsp" --keys ~/prod.keys   base + update: the .nup beside the first file, then the pack
 #   peanuts_build.py "Game folder with .nsp files" --update 131072 --push                                              pick an update, then copy the pack and the .nup to the phone
@@ -15,11 +15,11 @@
 #   peanuts_build.py "Dump folder" --dry-run --push                                                                    print the commands, write nothing
 # Keys: --keys, else NX_KEYS, else ~/.switch/prod.keys: the importer needs your own prod.keys (the import only; packs need none).
 # Importer: --importer, else NX_IMPORTER, else built into .build/nximport (needs cmake and a C compiler).
-# Oodle and Unreal games (dm/games/<title ID>/pc_build.tsv), on Linux and macOS (x86-64 or arm64): the Oodle decoding worker unoodle (dm/third_party/ooz, a GPL-3.0-or-later program
+# Oodle and Unreal games (games/<title ID>/pc_build.tsv), on Linux and macOS (x86-64 or arm64): the Oodle decoding worker unoodle (third_party/ooz, a GPL-3.0-or-later program
 # of its own, built into .build/ooz with a C++ compiler and patch) and, for the Unreal ones on Linux, the _nxaes module (.build/pymod, a C compiler
 # and Python's headers; macOS has CommonCrypto); the pack step then gets DM_OODLE_OOZ and DM_UE_DECODE. Every other game with such a step, and Windows, is refused
 # as before (peanuts-docs/development/BUILDER.md).
-# --any-version packs an update the game's profile (dm/games/<titleID>/game.tsv) has no build row for. --force-nup rebuilds a .nup that is already there.
+# --any-version packs an update the game's profile (games/<titleID>/game.tsv) has no build row for. --force-nup rebuilds a .nup that is already there.
 # The icon: for .nsp/.xci/.nsz/.xcz inputs the title's icon is written beside the .nup as "<the .nup's name without .nup>.png" (the app and push-pack.py use it; a failure only warns).
 # Output: the .nup (beside the first input unless --nup) and the pack (<titleID>-work/android-pack beside the .nup, as pack_android.py writes it).
 # --dry-run prints each command instead of importing, packing or pushing; probing and the importer build still run. Errors print [RED] and exit 1.
@@ -28,14 +28,14 @@ from collections import namedtuple
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-IMPORT_SRC = REPO / 'dm' / 'peanuts' / 'import'
+IMPORT_SRC = REPO / 'engine' / 'peanuts' / 'import'
 IMPORT_BUILD = REPO / '.build' / 'nximport'
 PACK_SCRIPT = REPO / 'scripts' / 'pack_android.py'
 PUSH_SCRIPT = REPO / 'scripts' / 'push-pack.py'
-OOZ_SRC = REPO / 'dm' / 'third_party' / 'ooz'
+OOZ_SRC = REPO / 'third_party' / 'ooz'
 OOZ_BUILD = REPO / '.build' / 'ooz'
-NXAES_SRC = REPO / 'dm' / 'peanuts' / 'pack_worker' / 'nxaes.c'
-NXYAZ0_SRC = REPO / 'dm' / 'peanuts' / 'pack_worker' / 'nxyaz0.c'
+NXAES_SRC = REPO / 'engine' / 'peanuts' / 'pack_worker' / 'nxaes.c'
+NXYAZ0_SRC = REPO / 'engine' / 'peanuts' / 'pack_worker' / 'nxyaz0.c'
 PYMOD_BUILD = REPO / '.build' / 'pymod'
 WINDOWS = sys.platform == 'win32'
 LINUX = sys.platform.startswith('linux')
@@ -249,13 +249,13 @@ STEP_MARKERS = (
 )
 
 
-# What this computer does for a game's Oodle or Unreal shaders is the game's own fact: dm/games/<title ID>/pc_build.tsv, row "decode" (no game is listed by
+# What this computer does for a game's Oodle or Unreal shaders is the game's own fact: games/<title ID>/pc_build.tsv, row "decode" (no game is listed by
 # title ID here, peanuts-docs/project/ARCHITECTURE.md). oodle: it has Oodle streams, which the unoodle worker decodes, each game checked on a PC against its profile's
-# shader keys (dm/third_party/ooz/README.md "Checked"); unreal: an Unreal game whose archives need no Oodle decoder; refuse: no checked decoder (the reason
+# shader keys (third_party/ooz/README.md "Checked"); unreal: an Unreal game whose archives need no Oodle decoder; refuse: no checked decoder (the reason
 # follows), refused before the import (check_device_steps) unless a decoder is given (DM_OODLE_OOZ, or the game's own with DM_OODLE_HOST and DM_OODLE_MODULES).
 def pc_build(app):
-    """-> (decode, note) from dm/games/<app>/pc_build.tsv, or (None, '')"""
-    tsv = REPO / 'dm' / 'games' / app / 'pc_build.tsv'
+    """-> (decode, note) from games/<app>/pc_build.tsv, or (None, '')"""
+    tsv = REPO / 'games' / app / 'pc_build.tsv'
     if tsv.is_file():
         for line in tsv.read_text(encoding='utf-8', errors='replace').splitlines():
             row = line.split('\t')
@@ -267,7 +267,7 @@ def pc_build(app):
 
 
 def profile_has(app, marker):
-    tsv = REPO / 'dm' / 'games' / app / 'shader_map.tsv'
+    tsv = REPO / 'games' / app / 'shader_map.tsv'
     return tsv.is_file() and marker in tsv.read_text(encoding='utf-8', errors='replace')
 
 
@@ -281,15 +281,15 @@ def stale(out, srcs):
 
 
 def build_unoodle():
-    """-> (.build/ooz/unoodle, '') built by dm/third_party/ooz/build.sh when it is missing or older than its sources, or (None, why this computer has none)"""
+    """-> (.build/ooz/unoodle, '') built by third_party/ooz/build.sh when it is missing or older than its sources, or (None, why this computer has none)"""
     if not (LINUX or MAC) or platform.machine().lower() not in ('x86_64', 'amd64', 'arm64', 'aarch64'):
-        return None, ('the Oodle worker (dm/third_party/ooz) is built on Linux and macOS, x86-64 and arm64 (its decoder uses x86 SSE2 intrinsics; ooz_neon.h has them '
+        return None, ('the Oodle worker (third_party/ooz) is built on Linux and macOS, x86-64 and arm64 (its decoder uses x86 SSE2 intrinsics; ooz_neon.h has them '
                       f'for arm64), and this is {platform.machine() or "an unknown processor"} on {sys.platform}')
     exe = OOZ_BUILD / 'unoodle'
     if not stale(exe, [OOZ_SRC / f for f in ('kraken.cpp', 'stdafx.h', 'unoodle.cpp', 'ooz-port.patch', 'ooz-guards.patch', 'ooz-multiarrays.patch', 'ooz-arm64.patch', 'ooz_neon.h', 'build.sh')]): return exe, ''
     cxx = os.environ.get('CXX') or next((c for c in ('g++', 'clang++', 'c++') if shutil.which(c)), None)
-    if not cxx: return None, 'the Oodle worker (dm/third_party/ooz) needs a C++ compiler (g++ or clang++) on PATH'
-    if not shutil.which('patch'): return None, 'the Oodle worker (dm/third_party/ooz) needs the patch program on PATH'
+    if not cxx: return None, 'the Oodle worker (third_party/ooz) needs a C++ compiler (g++ or clang++) on PATH'
+    if not shutil.which('patch'): return None, 'the Oodle worker (third_party/ooz) needs the patch program on PATH'
     say(f'building the Oodle worker into {OOZ_BUILD}')
     rc, _ = run(['sh', str(OOZ_SRC / 'build.sh'), str(exe), cxx], False, 'the Oodle worker build')
     if rc or not exe.is_file(): return None, f'the Oodle worker build failed (exit code {rc}; its messages are above)'
@@ -298,18 +298,18 @@ def build_unoodle():
 
 def build_nxaes():
     """-> (.build/pymod, '') holding _nxaes for this Python (uepak.py reads an Unreal pak's encrypted index with it off the Mac), built from
-    dm/peanuts/pack_worker/nxaes.c when it is missing or older than its source, or (None, why this computer has none)"""
+    engine/peanuts/pack_worker/nxaes.c when it is missing or older than its source, or (None, why this computer has none)"""
     return build_pymod('_nxaes', NXAES_SRC)
 
 
 def build_nxyaz0():
     """-> (.build/pymod, '') holding _nxyaz0 for this Python (shader_split.py's Yaz0 in C, many times faster than its Python loop, which it falls back to
-    without the module), built from dm/peanuts/pack_worker/nxyaz0.c when it is missing or older than its source, or (None, why this computer has none)"""
+    without the module), built from engine/peanuts/pack_worker/nxyaz0.c when it is missing or older than its source, or (None, why this computer has none)"""
     return build_pymod('_nxyaz0', NXYAZ0_SRC)
 
 
 def build_pymod(name, src):
-    """A module of dm/peanuts/pack_worker for this Python, in .build/pymod: (that folder, '') or (None, why this computer has none)"""
+    """A module of engine/peanuts/pack_worker for this Python, in .build/pymod: (that folder, '') or (None, why this computer has none)"""
     if not LINUX: return None, f'the {name} module ({src.relative_to(REPO).as_posix()}) is built on Linux only'
     inc, suffix = sysconfig.get_paths().get('include') or '', sysconfig.get_config_var('EXT_SUFFIX') or '.so'
     out = PYMOD_BUILD / (name + suffix)
@@ -321,7 +321,7 @@ def build_pymod(name, src):
     PYMOD_BUILD.mkdir(parents=True, exist_ok=True)
     say(f'building {name} into {PYMOD_BUILD}')
     tmp = PYMOD_BUILD / (name + '.tmp' + suffix)
-    rc, _ = run([cc, '-O2', '-Wall', '-fPIC', '-shared', f'-ffile-prefix-map={src.parent}=dm/peanuts/pack_worker', '-I', inc, '-o', str(tmp), str(src)], False, f'the {name} build')
+    rc, _ = run([cc, '-O2', '-Wall', '-fPIC', '-shared', f'-ffile-prefix-map={src.parent}=engine/peanuts/pack_worker', '-I', inc, '-o', str(tmp), str(src)], False, f'the {name} build')
     if rc or not tmp.is_file():
         tmp.unlink(missing_ok=True)
         return None, f'the {name} build failed (exit code {rc}; its messages are above)'
@@ -357,7 +357,7 @@ def pc_decode(app, name=None):
             die(f'{label} keeps its shaders in Oodle-compressed files, and this computer has no decoder for them: {why}. '
                 'Use Build in the Peanuts app on the device: it decodes them with the game\'s own code.')
         env['DM_OODLE_OOZ'] = str(exe)
-        say(f'{label}: its Oodle streams are decoded here by {exe} (the open-source ooz decoder, not the game\'s own; dm/third_party/ooz); '
+        say(f'{label}: its Oodle streams are decoded here by {exe} (the open-source ooz decoder, not the game\'s own; third_party/ooz); '
             'the pack is made only if every shader key is the profile\'s')
     if ue and not folder_given('DM_UE_SHADERS', '*.ushaderbytecode') and MAC:
         env['DM_UE_DECODE'] = ''   # uepak.py reads the pak index's AES through macOS's own CommonCrypto: no _nxaes
@@ -392,15 +392,15 @@ def members(app):
     """The programs N > 0 of an application whose program 0 has no profile and that have one (a collection: Kingdom Hearts HD 1.5+2.5 ReMIX is one
     application, its menu program 0 and the games programs 1 and 3) -> [(N, title ID)], [] for every other game. Each is packed from the application's one
     .nup with pack_android.py --program N, as a phone's Prepare packs a program (NUP.md, Programs)"""
-    if not app or (REPO / 'dm' / 'games' / app / 'game.tsv').is_file(): return []
+    if not app or (REPO / 'games' / app / 'game.tsv').is_file(): return []
     a = int(app, 16)
     if a & 0xF: return []   # a program's own title ID, not an application's
-    return [(n, f'{a + n:016X}') for n in range(1, 0x10) if (REPO / 'dm' / 'games' / f'{a + n:016X}' / 'game.tsv').is_file()]   # the low nibble, as Nup.Pkg.program
+    return [(n, f'{a + n:016X}') for n in range(1, 0x10) if (REPO / 'games' / f'{a + n:016X}' / 'game.tsv').is_file()]   # the low nibble, as Nup.Pkg.program
 
 
 def check_profile(app, version, any_version):
-    tsv = REPO / 'dm' / 'games' / app / 'game.tsv'
-    if not tsv.is_file(): die(f'no profile for {app} in dm/games: the pack cannot be made')
+    tsv = REPO / 'games' / app / 'game.tsv'
+    if not tsv.is_file(): die(f'no profile for {app} in games: the pack cannot be made')
     builds = []
     for line in tsv.read_text(encoding='utf-8', errors='replace').splitlines():
         f = line.split('\t')
@@ -575,7 +575,7 @@ def keep_pairs(pack_dir, app):
     """<pack>/kit/pairs.bin, as a build on the phone keeps it (Kits.keep): an app that downloads its build kits plays the pack without one"""
     d = Path(pack_dir) / 'kit'
     d.mkdir(exist_ok=True)
-    (d / 'pairs.bin').write_bytes(pairs_bytes(REPO / 'dm' / 'games' / app))
+    (d / 'pairs.bin').write_bytes(pairs_bytes(REPO / 'games' / app))
 
 
 BIG_CLUSTER = 256 * 1024   # an allocation unit at least this large makes the shader cache's one file per shader cost far more than its bytes

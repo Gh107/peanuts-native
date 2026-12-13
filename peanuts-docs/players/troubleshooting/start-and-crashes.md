@@ -159,7 +159,7 @@ When the app has no log of the run, or Android ended the game without a reason t
 
 For some ends a setting is known to help. The notice and its **What it means** page then show a line "A setting may help: …" with a button **Try:** and the setting's name. A tap sets that setting for this game only: the line then says it "Applies at the next start", and the button becomes **Undo**, which puts it back to **Auto**. The offer shows only while the setting is still **Auto** for the game, and once for each setting and game. You can set the same rows yourself: hold the game's cover › **Advanced** › **Advanced switches**, and search for the row's name ([Settings: Advanced](../Settings-Advanced.md)).
 
-<!-- fix-table:begin (dm/tools/advanced_fix.py) -->
+<!-- fix-table:begin (packer/advanced_fix.py) -->
 | What you see | Settings > Advanced > row | What it does |
 |---|---|---|
 | "The game stopped unexpectedly", likely cause: Android's low-memory killer ended the game: the phone ran out of memory | the game's ... button > Game settings > Advanced switches > Memory > **Soft textures**: On | Keeps large textures without their finest level: less memory, textures look a little softer. |

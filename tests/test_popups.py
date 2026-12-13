@@ -7,7 +7,7 @@ minute at the latest), only small pop-ups stacking (a big one comes in over the 
 In the launcher (PopupPills) Peanuts' own look: a pill like the dock's bar that joins later pop-ups into one shape, always at the top center;
 Settings' sample is that look, as many at once as Pop-ups at once lets come and one more that waits.
 
-The pure half runs on the JVM (android/app/src/jvmtest/java/dev/peanuts/ui/PopupQueueJvmTest.java); skipped without a JDK. The source checks say that
+The pure half runs on the JVM (app/src/jvmtest/java/dev/peanuts/ui/PopupQueueJvmTest.java); skipped without a JDK. The source checks say that
 the four-finger tap shows a pop-up instead of a toast, in one marked upstream line, and that Settings › App › Pop-ups has its six rows, each explained."""
 import shutil
 import subprocess
@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 SRC = [UI / 'PopupQueue.java']
 TEST = APP / 'jvmtest/java/dev/peanuts/ui/PopupQueueJvmTest.java'

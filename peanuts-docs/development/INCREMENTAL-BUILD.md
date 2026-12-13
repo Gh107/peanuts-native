@@ -14,7 +14,7 @@ its nodes and, on Linux, the split's Yaz0 in C ([BUILDER.md, Yaz0](BUILDER.md#ya
 
 ## What is kept
 
-The shaders step runs [`dm/peanuts/reuse/shader_reuse.py`](../../dm/peanuts/reuse/shader_reuse.py) with `vk_android_build.py`'s arguments. It looks at each
+The shaders step runs [`engine/peanuts/reuse/shader_reuse.py`](../../engine/peanuts/reuse/shader_reuse.py) with `vk_android_build.py`'s arguments. It looks at each
 library in the pack's `shaders/` of this app's `DMSH_VK_CHAIN` and this game:
 
 | The older library | Kept |
@@ -24,7 +24,7 @@ library in the pack's `shaders/` of this app's `DMSH_VK_CHAIN` and this game:
 | of another chain version, another game, with no record, or with a record of another translator or other translation options | nothing |
 
 The record is written when a library is made: `no_backup/reuse/<title ID>/shaders/<library id>.tsv`, one digest and the entry's hash a shader, the
-translator's source tree (`dm/gfx/tools/xlate_tree.py`) and the translation options (`XLATE_DEBUG` / `XLATE_REDUCED`, `dmsh_chain.py options`). Every keep
+translator's source tree (`packer/xlate_tree.py`) and the translation options (`XLATE_DEBUG` / `XLATE_REDUCED`, `dmsh_chain.py options`). Every keep
 needs it, the same inputs too: the translator's sources are not in `DMSH_CHAIN` (its lock fingerprints the Mac's dlls), so an app update can bring a translator
 library built from other sources with the same version, and only the record says which one made the library. The options are in `DMSH_CHAIN`'s version, by
 which `vk_android_build.py` refuses options its headers were not written with; the record names them as well, so a keep does not rest on that check. A
@@ -170,7 +170,7 @@ A module's key (`pack_android.py rewrite_key`) covers the profile's whole `patch
 version rewrote `sdk` and `subsdk*` again although their build IDs had not changed. The rewriter reads of the profile only what is keyed by the module's build ID:
 its build's tables in the profile's `patches.py` (`CUTS`, `OBS`, `FRAME_STEP`, `CAPABILITIES`, `VARIANT_CUTS`) and, for a build no patch file registers, the
 profile's `MATCH_CUTS` of the module's name and the `build` rows' IDs of that module; for `main` also the `fps_decouple` rows.
-[`dm/peanuts/reuse/rewrite_reuse.py`](../../dm/peanuts/reuse/rewrite_reuse.py) records, after each rewrite, that part (with the rewriter's files and the module's
+[`engine/peanuts/reuse/rewrite_reuse.py`](../../engine/peanuts/reuse/rewrite_reuse.py) records, after each rewrite, that part (with the rewriter's files and the module's
 bytes), the key and the SHA-256 of `patched.bin` (`no_backup/reuse/<title ID>/rewrite/<module>.tsv`). When the key moved later, the module is kept if its part
 and `patched.bin` are the recorded ones: the current key is written (`<module>: kept, its build and its part of the profile are unchanged ...` in `rewrite.log`),
 as upstream does for an equivalent rewriter (`rewriter_equiv`). The launcher's own key check then finds the current key. Whenever the profile's `patches.py` has
@@ -214,7 +214,7 @@ spin wait search 61 s). `patch_nso.py` computes those two phases in pieces with 
   parent kills the children first. The heap is frozen while the children run (`gc.freeze`): a collection in a child would copy the pages of every object it
   inherited (a model of it: 1 GB of objects and two children came to 2.4 GB). The children follow the worker's CPUs and priority when a game starts (the
   worker's game-yield watch moves only its own threads).
-- The rewriter file before this change is in `dm/tools/rewriter_equiv/` (`patch_nso.py.54b9ce16465e`, 0.1.7's since #177's second pass and #290's allocator cuts, as main has it at 54b9ce16): a pack made with
+- The rewriter file before this change is in `packer/rewriter_equiv/` (`patch_nso.py.54b9ce16465e`, 0.1.7's since #177's second pass and #290's allocator cuts, as main has it at 54b9ce16): a pack made with
   it counts as up to date (its key is one of the current rewriter's), so the update rewrites no module. It must stay the current file without the forks
   (`test_rewrite_forks.py`): it follows every change of the rewriter on the branch this lands on, and packs made before that change are rewritten.
 
@@ -239,12 +239,12 @@ Before the pack step it waits for that process; a rewrite that failed fails ther
   before a job runs again (`rewrite-beside.pid` in the job's `ondevice` folder, checked against `/proc/<pid>/cmdline`).
 - The heat pause holds it as it holds the step in the packer (`PN_HOLD_FILE` is in its environment).
 - The split needs the rewritten modules in one case: a game whose files only the game's own decoder can read (an Unreal game's Oodle, `ue_ondevice.DeviceOodle`;
-  Oodle- or LZ5-compressed files, `shader_split.py`). Just before it starts that decoder, the split waits for the rewrite (`dm/gfx/tools/rewrite_wait.py`):
+  Oodle- or LZ5-compressed files, `shader_split.py`). Just before it starts that decoder, the split waits for the rewrite (`packer/rewrite_wait.py`):
   when the rewrite's process ends the app writes its exit code to `rewrite-beside.done` (`PN_REWRITE_BESIDE_DONE`), and a failed rewrite stops the split
   with its words. A game that never needs the decoder never waits. Found on FINAL FANTASY RESONANCE (Thor, 2026-11-28): without the wait its split stopped at
   its first Oodle stream, before the rewrite had written `main`.
 - Oodle games no longer wait (2026-11-28): the split decodes Oodle streams with the open-source ooz decoder, `libunoodle.so` in the APK
-  (`DM_OODLE_OOZ_LIB`, [dm/third_party/ooz](../../dm/third_party/ooz/README.md) "On the phone", `dm/gfx/tools/ooz_split.py`), which needs no rewritten modules.
+  (`DM_OODLE_OOZ_LIB`, [third_party/ooz](../../third_party/ooz/README.md) "On the phone", `packer/ooz_split.py`), which needs no rewritten modules.
   FINAL FANTASY RESONANCE's split had waited 264 s of its 291 s on a Thor. ooz's output is written only when the split's tables are the profile's; otherwise,
   or when the split stops while ooz is in use, the split runs again with the game's own decoder, which waits for the rewrite as above, and the title's later
   splits of the same files go to the game's decoder at once (`PN_REUSE_DIR/ooz.refused`). LZ5 (DRAGON QUEST XI S's legacy paks) still needs the game's decoder.
@@ -255,14 +255,14 @@ Before the pack step it waits for that process; a rewrite that failed fails ther
 ## The split: game files that did not change
 
 The split scans every file of the profile's list (targeted) or of the RomFS (full) on every build; its `ScanCache` keeps results only to resume a stopped split,
-keyed by the job's place and the container's time, and is deleted once the split is done. [`dm/peanuts/reuse/split_reuse.py`](../../dm/peanuts/reuse/split_reuse.py)
+keyed by the job's place and the container's time, and is deleted once the split is done. [`engine/peanuts/reuse/split_reuse.py`](../../engine/peanuts/reuse/split_reuse.py)
 keeps, across builds, the result of every plain file job (`<PN_REUSE_DIR>/split/`): a file inside a `.nup`, whose table of contents has its SHA-256. A job's key:
 
 - that SHA-256 and size;
 - the names and SHA-256s of the files and folders beside it whose name starts with its stem (the name without its last extension), and for a Next Level
   Games index those of every file its reader can open (below);
 - the job's direct-scan entry (its recorded containers, `DM_SPLIT_DIRECT`);
-- a common part: the tools' and the profile's sources (`digest_sources`: shader_split.py and the modules of dm/gfx/tools, dm/tools, dm/games and dm/peanuts it imports, so a tool it never imports does not start the scan over), `split_reuse.py` itself and the `_nxyaz0` module (or none), Unity's common strings
+- a common part: the tools' and the profile's sources (`digest_sources`: shader_split.py and the modules of packer, packer, games and engine/peanuts it imports, so a tool it never imports does not start the scan over), `split_reuse.py` itself and the `_nxyaz0` module (or none), Unity's common strings
   from main, the zstd dictionaries, `DM_SPLIT_SELECTED`, the split's environment and Python's version. Another common part (other tools, another main whose
   strings differ) starts the kept results over.
 
@@ -299,13 +299,13 @@ full check later, so the sample is another one at every split (the log names the
 against the profile's.
 
 Archive ranges (several files, ranges planned over the whole archive), files without a hash (a plaintext NSP, a folder dump) and the Unity second pass are scanned
-as before. Tests: `tests/test_split_reuse.py` (`shader_split.py` run on a `.nup` made by `dm/tools/nup_pack.py`: a second split keeps every file but the
+as before. Tests: `tests/test_split_reuse.py` (`shader_split.py` run on a `.nup` made by `packer/nup_pack.py`: a second split keeps every file but the
 ones it checks and makes the same outputs byte for byte, a changed and a new file are scanned, kept results that differ are caught, `PN_REUSE=0`, the stem rule,
 what the Next Level Games reader opens).
 
 On ACNH the targeted, direct split reads only 93 files at their recorded containers: kept, they take 1 s in place of 9 s. A profile of the rest put 72 % of the
 split in `romfs.walk`, which the split runs three times over the RomFS: each entry's `is_dir` was a stat of its whole path, which a `.nup` resolved from its root
-(103,400 files). `dm/tools/romfs.py` `walk` now goes by the image's nodes (the same names in the same order, `topdown` and a caller's pruning as before;
+(103,400 files). `packer/romfs.py` `walk` now goes by the image's nodes (the same names in the same order, `topdown` and a caller's pruning as before;
 `tests/test_romfs_walk.py`; an upstream candidate). With both, the split takes 12 s from nothing in place of 56 s, and 6 s with its files kept in place
 of 58 s.
 

@@ -1,4 +1,4 @@
-"""Home's filter row shows only what has games: dev.peanuts.ui.HomeFilters (on the JVM with android/app/src/jvmtest's HomeFiltersJvmTest; skipped without a
+"""Home's filter row shows only what has games: dev.peanuts.ui.HomeFilters (on the JVM with app/src/jvmtest's HomeFiltersJvmTest; skipped without a
 JDK) says which chips show, and Library.render and its L/R shoulder keys follow it. A chip with no games ("Build needed 0", "Not Supported Yet 0") is not
 shown, and when one state has every game the chip row goes ("All 12" beside "Ready 12" said the same twice), while Find, Sort, View and Build all stay
 (in the header, or the dock on a phone held upright). The
@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/HomeFiltersJvmTest.java'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/HomeFiltersJvmTest.java'
 
 
 def method(src, signature):

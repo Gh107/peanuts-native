@@ -3,7 +3,7 @@
 this app version ships, from the sources the repository keeps:
 
 - release/release-titles.txt: which games ship (the release's title IDs);
-- dm/games/<title ID>/game.tsv: the profile's name, its builds (build rows: the update's version number and display version), the builds
+- games/<title ID>/game.tsv: the profile's name, its builds (build rows: the update's version number and display version), the builds
   Android plays (android_builds; all build rows without it) and the package's version;
 - release/games.tsv: the catalog's order, the name players know, the Game update cell where a profile has no display version ("?"),
   whether a companion exists, the GitHub accounts of the game's contributors (the Brought by column), and the other names players find it
@@ -30,13 +30,13 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_COPY = 'android/app/src/main/res/raw/peanuts_games.json'
+APP_COPY = 'app/src/main/res/raw/peanuts_games.json'
 GAMES = 'release/games.tsv'
 READMES = ('README.md', 'peanuts-docs/project/README.github.md')
 TABLE_BEGIN = ('<!-- PEANUTS begin: the Supported games table, written by scripts/games_catalog.py from release/games.tsv, '
                'release/release-titles.txt and the profiles. Edit release/games.tsv, not this table -->')
 TABLE_END = '<!-- PEANUTS end: the Supported games table -->'
-# The app's companion catalog (android/app/src/main/java/dev/peanuts/Catalog.java): the releases and their asset names
+# The app's companion catalog (app/src/main/java/dev/peanuts/Catalog.java): the releases and their asset names
 RELEASES = 'https://api.github.com/repos/igawa6/eden-duo-companions/releases?per_page=100'
 ASSET = re.compile(r'^([0-9A-Fa-f]{16})(?:-([A-Za-z0-9]+)-([0-9][0-9A-Za-z.\-]*))?\.dsmod\.zip$')
 
@@ -62,7 +62,7 @@ def game_rows(root=ROOT):
 
 
 def profile(root, title_id):
-    path = root / 'dm/games' / title_id / 'game.tsv'
+    path = root / 'games' / title_id / 'game.tsv'
     if not path.is_file():
         return None
     rows = [ln.rstrip('\n').split('\t') for ln in path.read_text(encoding='utf-8').splitlines() if ln and not ln.startswith('#')]
@@ -103,7 +103,7 @@ def build(root=ROOT, warn=print):
             continue
         p = profile(root, t)
         if p is None:
-            warn(f'catalog: {t} ships (release-titles.txt) but has no profile (dm/games/{t}/game.tsv); left out')
+            warn(f'catalog: {t} ships (release-titles.txt) but has no profile (games/{t}/game.tsv); left out')
             continue
         row = rows.get(t)
         if row is None:
@@ -111,7 +111,7 @@ def build(root=ROOT, warn=print):
         plays = [b for b in p['builds'] if not p['android'] or b[0] in p['android']]
         plays.sort(key=lambda b: number(b[0]), reverse=True)
         cell = row['update'] if row else ''
-        note = root / 'dm/games' / t / 'README.md'
+        note = root / 'games' / t / 'README.md'
         games.append({
             'title_id': t,
             'name': row['name'] if row and row['name'] else p['name'],
@@ -123,15 +123,15 @@ def build(root=ROOT, warn=print):
             'since': row['since'] or None if row else None,
             'contributors': row['contributors'] if row else [],
             'aka': row['aka'] if row else [],
-            'profile': f'dm/games/{t}/game.tsv',
-            'note': f'dm/games/{t}/README.md' if note.is_file() else None,
+            'profile': f'games/{t}/game.tsv',
+            'note': f'games/{t}/README.md' if note.is_file() else None,
         })
     for t in rows:
         if t not in shipped:
             warn(f'catalog: {GAMES} lists {t} ({rows[t]["name"]}), which release-titles.txt does not ship; left out')
     table = [g['title_id'] for g in games]
     games.sort(key=lambda g: g['name'].casefold())
-    return {'about': f'Written by scripts/games_catalog.py from release/release-titles.txt, dm/games/<title ID>/game.tsv and {GAMES}. '
+    return {'about': f'Written by scripts/games_catalog.py from release/release-titles.txt, games/<title ID>/game.tsv and {GAMES}. '
                      'Do not edit by hand.',
             'app_version': version, 'readme_order': table, 'games': games}
 

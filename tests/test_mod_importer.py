@@ -1,5 +1,5 @@
 """ModImporter's layout normalizer (Atmosphere / Yuzu-Eden "load" / bare) and its mod ports (ModPort), plain-Java javac/java, same pattern as
-test_runtime_shader_map.py. PortFormats runs android/app/src/jvmtest's ModPortJvmTest: MSBT labels, BNTX textures, BFLAN texture pattern keys and BFLYT text panes added
+test_runtime_shader_map.py. PortFormats runs app/src/jvmtest's ModPortJvmTest: MSBT labels, BNTX textures, BFLAN texture pattern keys and BFLYT text panes added
 (each written back byte for byte when nothing is added), the cup and track rows, the install's edits."""
 import shutil
 import struct
@@ -10,15 +10,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SRCS = [
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/ModStore.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/ModImporter.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/ModPort.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/PortInstall.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/Sarc.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/Msbt.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/Bntx.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/Bflan.java',
-    REPO / 'android/app/src/main/java/dev/peanuts/mods/Bflyt.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/ModStore.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/ModImporter.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/ModPort.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/PortInstall.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/Sarc.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/Msbt.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/Bntx.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/Bflan.java',
+    REPO / 'app/src/main/java/dev/peanuts/mods/Bflyt.java',
 ]
 
 
@@ -637,7 +637,7 @@ move	romfs/Audio/pBGM_CT_09_N.bfstm	romfs/Audio/pBGM_SlotZ_N.bfstm
         self.assertIn('32-bit', out)
 
     def test_the_shipped_ports_parse(self):
-        recipes = sorted(str(p) for p in (REPO / 'dm/games').glob('*/mod_ports/*.tsv'))
+        recipes = sorted(str(p) for p in (REPO / 'games').glob('*/mod_ports/*.tsv'))
         r = subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.mods.ModImporterTest', '--parse'] + recipes,
                            check=True, capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), 'parsed %d' % len(recipes))
@@ -650,7 +650,7 @@ class PortFormats(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             srcs = [s for s in SRCS if s.name in ('ModPort.java', 'Sarc.java', 'Msbt.java', 'Bntx.java', 'Bflan.java', 'Bflyt.java')]
-            test = REPO / 'android/app/src/jvmtest/java/dev/peanuts/mods/ModPortJvmTest.java'
+            test = REPO / 'app/src/jvmtest/java/dev/peanuts/mods/ModPortJvmTest.java'
             subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'classes')] + [str(s) for s in srcs] + [str(test)],
                            check=True, capture_output=True, text=True)
             (d / 'work').mkdir()

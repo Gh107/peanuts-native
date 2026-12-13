@@ -15,8 +15,8 @@ head=$(pwd)
 new=0
 echo "pull request checks: HEAD $(git rev-parse --short HEAD) against the merge-base $(git rev-parse --short "$base")"
 
-# 1. The tool tests (dm/tools/tests): the failing tests by name, HEAD's new ones held against it
-tests() { (cd "$1" && python3 -m unittest discover -s dm/tools/tests -p 'test_*.py' 2>&1) | grep -E '^(FAIL|ERROR):' | sort -u; }
+# 1. The tool tests (packer/tests): the failing tests by name, HEAD's new ones held against it
+tests() { (cd "$1" && python3 -m unittest discover -s packer/tests -p 'test_*.py' 2>&1) | grep -E '^(FAIL|ERROR):' | sort -u; }
 tests "$out/base" > "$out/tests.base"
 tests "$head" > "$out/tests.head"
 added=$(comm -13 "$out/tests.base" "$out/tests.head")
@@ -35,12 +35,12 @@ check() {   # check <name> <command...>: run at both; a failure only at HEAD is 
 }
 check "game catalog and Supported games tables (games_catalog.py --check)" python3 scripts/games_catalog.py --check
 check "issue forms (issue_forms.py --check)" python3 scripts/issue_forms.py --check
-check "game patches index (docs_patches.py --check)" python3 dm/tools/docs_patches.py --check
-check "symptom index (docs_symptoms.py --check)" python3 dm/tools/docs_symptoms.py --check
-check "environment switches (env_switches.py --check)" python3 dm/tools/env_switches.py --check
-check "advanced settings (advanced_switches.py --check)" python3 dm/tools/advanced_switches.py --check
-check "runtime profile C regions (gen_runtime_profile.py c-regions --check)" python3 dm/peanuts/profile/gen_runtime_profile.py c-regions --check
-check "runtime profiles (gen_runtime_profile.py check-all)" python3 dm/peanuts/profile/gen_runtime_profile.py check-all
+check "game patches index (docs_patches.py --check)" python3 packer/docs_patches.py --check
+check "symptom index (docs_symptoms.py --check)" python3 packer/docs_symptoms.py --check
+check "environment switches (env_switches.py --check)" python3 packer/env_switches.py --check
+check "advanced settings (advanced_switches.py --check)" python3 packer/advanced_switches.py --check
+check "runtime profile C regions (gen_runtime_profile.py c-regions --check)" python3 engine/peanuts/profile/gen_runtime_profile.py c-regions --check
+check "runtime profiles (gen_runtime_profile.py check-all)" python3 engine/peanuts/profile/gen_runtime_profile.py check-all
 check "profiles (check-profiles.sh)" sh scripts/check-profiles.sh
 
 # 2b. The docs style on the lines this pull request adds (peanuts-docs/STYLE.md): at HEAD only, against the merge-base
@@ -67,8 +67,8 @@ fi
 
 # 4. New-game rules (CONTRIBUTING.md, "A new-game pull request"): a vk_prewarm.bin the pull request adds fails it (we build seeds
 #    from the attached keys); a new profile without shader_files.tsv, or with frame-rate rows and no frame times in its note, is a warning
-for f in $(git diff --name-only --diff-filter=AM "$base" HEAD -- 'dm/games/*/vk_prewarm.bin'); do new=1; echo "NEW   $f: a prewarm seed in the pull request (attach the runs' .keys files instead)"; done
-for d in $(git diff --name-only --diff-filter=A "$base" HEAD -- 'dm/games/*/game.tsv' | sed 's,/game.tsv$,,'); do
+for f in $(git diff --name-only --diff-filter=AM "$base" HEAD -- 'games/*/vk_prewarm.bin'); do new=1; echo "NEW   $f: a prewarm seed in the pull request (attach the runs' .keys files instead)"; done
+for d in $(git diff --name-only --diff-filter=A "$base" HEAD -- 'games/*/game.tsv' | sed 's,/game.tsv$,,'); do
     # a map whose every source is a run-time capture (/glslc_capture/...) has no game file to target, so no shader_files.tsv is asked for
     runtime_only=$(awk -F'\t' '!/^#/ && $1 != "package" { n++; if ($5 !~ /^\/glslc_capture\//) other++ } END { print (n > 0 && other == 0) ? 1 : 0 }' "$d/shader_map.tsv" 2>/dev/null)
     [ -f "$d/shader_map.tsv" ] && [ ! -f "$d/shader_files.tsv" ] && [ "$runtime_only" != 1 ] && echo "warn  $d: no shader_files.tsv, so the phone's Prepare scans every game file (CONTRIBUTING, Fast Prepare)"

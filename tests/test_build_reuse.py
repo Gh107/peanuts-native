@@ -1,5 +1,5 @@
-"""android/app/src/main/java/dev/peanuts/build/BuildReuse.java (issue #120): the ready message says what a build took from earlier builds, read from its steps' logs
-(BuildReuseJvmTest on the JVM), and its patterns match the lines the reuse tools print (dm/peanuts/reuse, scripts/pack_android.py). The JVM part is skipped without a JDK."""
+"""app/src/main/java/dev/peanuts/build/BuildReuse.java (issue #120): the ready message says what a build took from earlier builds, read from its steps' logs
+(BuildReuseJvmTest on the JVM), and its patterns match the lines the reuse tools print (engine/peanuts/reuse, scripts/pack_android.py). The JVM part is skipped without a JDK."""
 import re
 import shutil
 import subprocess
@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 SRC = APP / 'main/java/dev/peanuts/build/BuildReuse.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/build/BuildReuseJvmTest.java'
 
@@ -17,10 +17,10 @@ class Lines(unittest.TestCase):
     """The words the Java patterns look for are the ones the tools print: a change on one side breaks this"""
     def test_the_tools_print_what_it_reads(self):
         java = SRC.read_text(encoding='utf-8')
-        shader = (REPO / 'dm/peanuts/reuse/shader_reuse.py').read_text(encoding='utf-8')
-        rewrite = (REPO / 'dm/peanuts/reuse/rewrite_reuse.py').read_text(encoding='utf-8')
+        shader = (REPO / 'engine/peanuts/reuse/shader_reuse.py').read_text(encoding='utf-8')
+        rewrite = (REPO / 'engine/peanuts/reuse/rewrite_reuse.py').read_text(encoding='utf-8')
         pack = (REPO / 'scripts/pack_android.py').read_text(encoding='utf-8')
-        split = (REPO / 'dm/peanuts/reuse/split_reuse.py').read_text(encoding='utf-8')
+        split = (REPO / 'engine/peanuts/reuse/split_reuse.py').read_text(encoding='utf-8')
         self.assertIn("shaders translated to check are the older library\\'s byte for byte; {len(kept)} shaders kept", shader)
         self.assertIn("[RED] reuse check: ", shader)
         self.assertIn("kept from the app\\'s copy of its last rewrite", rewrite)

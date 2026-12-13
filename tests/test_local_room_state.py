@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 STATE = APP / 'main/java/dev/peanuts/local/RoomState.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/local/RoomStateJvmTest.java'
 BRIDGE = APP / 'main/java/dev/peanuts/Bridge.java'
@@ -23,11 +23,11 @@ class Wiring(unittest.TestCase):
 
     def test_reading_the_room_never_makes_the_node(self):
         # the app may ask before the start's environment holds DM_COOP; dm_coop_node()'s pthread_once would then leave the run without a node
-        c = (REPO / 'dm/peanuts/peanuts_local.c').read_text(encoding='utf-8')
+        c = (REPO / 'engine/peanuts/peanuts_local.c').read_text(encoding='utf-8')
         self.assertIn('local_room(dm_coop_node_made(), out, cap)', c)
         self.assertIn('local_kick(dm_coop_node_made(), node)', c)
         self.assertNotRegex(c, r'dm_coop_node\(\)')
-        h = (REPO / 'dm/host/hle_coop.c').read_text(encoding='utf-8')
+        h = (REPO / 'engine/host/hle_coop.c').read_text(encoding='utf-8')
         self.assertIn('atomic_store(&g_node_made, g_node);', h)
         self.assertIn('coop_node *dm_coop_node_made(void) { return atomic_load(&g_node_made); }', h)
 

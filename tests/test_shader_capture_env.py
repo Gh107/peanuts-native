@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ShaderCaptureEnvTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
     def test_capture_isolates_accounts_and_saves_without_changing_play(self):
-        source = (ROOT / 'android/app/src/main/java/dev/peanuts/build/ShaderCapture.java').read_text()
+        source = (ROOT / 'app/src/main/java/dev/peanuts/build/ShaderCapture.java').read_text()
         hook = source[source.index('    public static void environment('):source.index('    /** Keep the rendering surface')]
         harness = '''
 import java.util.*;

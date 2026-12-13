@@ -5,11 +5,11 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CRT_JAVA = REPO / 'android/app/src/main/java/dev/peanuts/CompanionCrt.java'
-PRESENT = REPO / 'dm/gfx/vk_android/vka_present.c'
-FRAG = REPO / 'dm/gfx/vk_android/crt/crt.frag'
-FILTER = REPO / 'android/app/src/main/java/dev/peanuts/app/CrtFilter.java'
-PAGE = REPO / 'android/app/src/main/java/dev/peanuts/CompanionPage.java'
+CRT_JAVA = REPO / 'app/src/main/java/dev/peanuts/CompanionCrt.java'
+PRESENT = REPO / 'engine/gfx/vk_android/vka_present.c'
+FRAG = REPO / 'engine/gfx/vk_android/crt/crt.frag'
+FILTER = REPO / 'app/src/main/java/dev/peanuts/app/CrtFilter.java'
+PAGE = REPO / 'app/src/main/java/dev/peanuts/CompanionPage.java'
 
 
 def rows(text):

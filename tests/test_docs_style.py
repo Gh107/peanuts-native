@@ -71,7 +71,7 @@ class DocsStyle(unittest.TestCase):
         self.assertEqual(self.faults(), [])
 
     def test_outside_peanuts_docs_passes(self):
-        self.write('dm/games/README.md', f'# Games {EM} notes\n')
+        self.write('games/README.md', f'# Games {EM} notes\n')
         self.commit('a game note')
         self.assertEqual(self.faults(), [])
 

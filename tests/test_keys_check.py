@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-LIB = REPO / 'android/app/src/main/java/dev/peanuts/ui/LibrarySettings.java'
+LIB = REPO / 'app/src/main/java/dev/peanuts/ui/LibrarySettings.java'
 FAQ = REPO / 'peanuts-docs/players/faq/keys-and-firmware.md'
 
 

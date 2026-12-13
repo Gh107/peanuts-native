@@ -4,7 +4,7 @@ import sys, tempfile, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'scripts'), str(REPO / 'dm/tools'), str(REPO / 'dm/tools/tests')]
+sys.path[:0] = [str(REPO / 'scripts'), str(REPO / 'packer'), str(REPO / 'packer/tests')]
 import pack_android
 import test_nso
 

@@ -1,0 +1,4561 @@
+{
+  "about": "Written by scripts/games_catalog.py from release/release-titles.txt, games/<title ID>/game.tsv and release/games.tsv. Do not edit by hand.",
+  "app_version": "0.2.1",
+  "readme_order": [
+    "01006BB00C6F0000",
+    "01008CF01BAAC000",
+    "010055D009F78000",
+    "0100A6301214E000",
+    "010093801237C000",
+    "0100000000010000",
+    "0100152000022000",
+    "01006F8002326000",
+    "01005CA01580E000",
+    "0100BA4026E94000",
+    "01005270232F2000",
+    "0100000011D90000",
+    "010018E011D92000",
+    "0100ABF008968000",
+    "01008DB008C2C000",
+    "01007EF00011E000",
+    "0100F2C0115B6000",
+    "0100606026F12000",
+    "01002DA013484000",
+    "01001F5010DFA000",
+    "010099A00BC1E000",
+    "01004D300C5AE000",
+    "01006B601380E000",
+    "010028600EBDA000",
+    "010015100B514000",
+    "01003E601E324000",
+    "0100C510166F0000",
+    "0100C2901153C000",
+    "0100F9F00C696000",
+    "01009720213B0000",
+    "010097F018538000",
+    "0100AD80208A8000",
+    "0100453019AA8000",
+    "0100B63016916000",
+    "0100A0F00DA68000",
+    "01007300020FA000",
+    "01001B300B9BE000",
+    "0100C49025D3E000",
+    "010051F0207B2000",
+    "010069401ADB8000",
+    "0100DCA0064A6000",
+    "0100F43008C44000",
+    "0100DAE01E4C8000",
+    "01006AE02236C000",
+    "01007A2027548000",
+    "010035F022078000",
+    "0100A3D008C5C000",
+    "01008F6008C5E000",
+    "010051C0134F8000",
+    "01008BC024FDE000",
+    "0100B8E016F76000",
+    "01002B00111A2000",
+    "01002C9022770000",
+    "01006000040C2000",
+    "0100DE501433A000",
+    "0100F4300BF2C000",
+    "010062E01FE0C000",
+    "0100F7E00C70E000",
+    "010065301A2E0000",
+    "010075101EF84000",
+    "01003FC01670C000",
+    "01009BF0072D4000",
+    "0100300012F2A000",
+    "0100755017EE0000",
+    "010003F003A34000",
+    "0100187003A36000",
+    "0100F9D023176000",
+    "010089B01AB44000",
+    "0100BC0018138000",
+    "0100563010E0C000",
+    "0100739018020000",
+    "010085500130A000",
+    "01006F600FFC8000",
+    "0100A7C01B792000",
+    "01003D100E9C6000",
+    "01003D200BAA2000",
+    "01008FE00E2F6000",
+    "0100EB100AB42000",
+    "01000EA014150000",
+    "0100C5000F294000",
+    "010093C0215B4000",
+    "0100A9D01C446000",
+    "01008C0016544000",
+    "01001BB01E8E2000",
+    "01004BC0166CC000",
+    "0100ACD0163D0000",
+    "010057D006492000",
+    "0100E95004038000",
+    "010074F013262000",
+    "01002E7016C46000",
+    "01006A800016E000",
+    "0100A3501946E000",
+    "010088401495E000",
+    "01007A3024D10000",
+    "0100F6701FED4000",
+    "01002A000CD48000",
+    "0100276009872000",
+    "01006C7021024000",
+    "01008C2019598000",
+    "0100A250097F0000",
+    "0100D1B006744000",
+    "01005A20190A6000",
+    "0100D2D0190A4000",
+    "0100C99024EDE000",
+    "010082400BCC6000",
+    "01007E3006DDA000",
+    "01004A4010FEA000",
+    "0100FF500E34A000",
+    "010076F0049A2000",
+    "01007960049A0000",
+    "0100646009FBE000",
+    "010069C01AB82000",
+    "0100633007D48000",
+    "010013C00E930000",
+    "0100B0C0086B0000",
+    "01008DD013200000",
+    "0100C8E01DD16000",
+    "01007C600EB42000",
+    "0100149019460000",
+    "0100EAE010560000",
+    "0100DCD01F306000",
+    "0100D9601A994000",
+    "010021C000B6A000",
+    "0100713016CCC000",
+    "01006C300E9F0000",
+    "0100535012974000",
+    "010012101468C000",
+    "0100189018E56000",
+    "010060A00B53C000",
+    "01006D0017F7A000",
+    "010086A022444000",
+    "01008BA02525A000",
+    "01009D901BC56000",
+    "0100B8A026F14000",
+    "0100B98019068000",
+    "0100CAC01C2E4000",
+    "0100ECD018EBE000",
+    "0100CC80140F8000",
+    "01009CC00C97C000",
+    "0100C9302832C000",
+    "0100C9600A88E000",
+    "0100AC30133EC000",
+    "01002CE017D26000",
+    "0100BA0003EEA000",
+    "0100C250115DC000",
+    "010025901432A000",
+    "010079200D330000",
+    "01009B2016104000",
+    "010021A0197BA000",
+    "010089701567A000",
+    "0100F8D01A06E000",
+    "0100A00019DE0000",
+    "010008301AA96000",
+    "010008C00B2F2000",
+    "0100599012F08000",
+    "010012301932A000",
+    "010032B01C6F2000",
+    "01003DC0144B6000",
+    "010073700E412000",
+    "01009B50139A8000",
+    "0100ED400EEC2000",
+    "0100D7000C2C6000",
+    "010089D018D18000",
+    "0100BDF0197C8000",
+    "0100D2D009028000",
+    "0100DA801624E000",
+    "0100DBF01000A000",
+    "010038B015560000",
+    "0100B36008F90000",
+    "01005EA01C0FC000",
+    "01007E301AA90000",
+    "0100D560102C8000",
+    "01007820196A6000",
+    "0100CBF022E18000",
+    "010006E0230AC000",
+    "01009970122E4000",
+    "010090C022978001",
+    "010090C022978003",
+    "01002EF01A316000",
+    "0100BC60099FE000",
+    "010027F017B12000",
+    "0100B1F023E08000",
+    "010073401175E000",
+    "010076801929A000",
+    "010061D00DB74000",
+    "010062B01525C000",
+    "010067300059A000",
+    "0100D9F01D474000",
+    "0100C1F0051B6000",
+    "0100B99019412000",
+    "0100B04011742000",
+    "0100D7C01F254000",
+    "0100BDE00862A000",
+    "0100E870163CA000",
+    "01007B102141A000",
+    "010047000E9AA000",
+    "0100E21011446000"
+  ],
+  "games": [
+    {
+      "title_id": "01003FC01670C000",
+      "name": "13 Sentinels: Aegis Rim",
+      "profile_name": "13 Sentinels: Aegis Rim",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.10"
+        }
+      ],
+      "readme_update": "1.10",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/01003FC01670C000/game.tsv",
+      "note": "games/01003FC01670C000/README.md"
+    },
+    {
+      "title_id": "0100300012F2A000",
+      "name": "Advance Wars 1+2: Re-Boot Camp",
+      "profile_name": "Advance Wars 1+2: Re-Boot Camp",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100300012F2A000/game.tsv",
+      "note": "games/0100300012F2A000/README.md"
+    },
+    {
+      "title_id": "0100713016CCC000",
+      "name": "AI: THE SOMNIUM FILES - nirvanA Initiative",
+      "profile_name": "AI: THE SOMNIUM FILES - nirvanA Initiative",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100713016CCC000/game.tsv",
+      "note": "games/0100713016CCC000/README.md"
+    },
+    {
+      "title_id": "01006F8002326000",
+      "name": "Animal Crossing: New Horizons",
+      "profile_name": "Animal Crossing: New Horizons",
+      "builds": [
+        {
+          "version": "v2228224",
+          "number": 2228224,
+          "display": "3.0.3"
+        }
+      ],
+      "readme_update": "3.0.3",
+      "package": "v2228224",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01006F8002326000/game.tsv",
+      "note": "games/01006F8002326000/README.md"
+    },
+    {
+      "title_id": "010047000E9AA000",
+      "name": "AO Tennis 2",
+      "profile_name": "AO Tennis 2",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.7.0"
+        }
+      ],
+      "readme_update": "1.7.0",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/010047000E9AA000/game.tsv",
+      "note": "games/010047000E9AA000/README.md"
+    },
+    {
+      "title_id": "0100F8D01A06E000",
+      "name": "ASTLIBRA Revision",
+      "profile_name": "ASTLIBRA Revision",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v393216",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "ydorb-design"
+      ],
+      "aka": [],
+      "profile": "games/0100F8D01A06E000/game.tsv",
+      "note": "games/0100F8D01A06E000/README.md"
+    },
+    {
+      "title_id": "01007300020FA000",
+      "name": "Astral Chain",
+      "profile_name": "ASTRAL CHAIN",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01007300020FA000/game.tsv",
+      "note": "games/01007300020FA000/README.md"
+    },
+    {
+      "title_id": "010086A022444000",
+      "name": "BALL x PIT",
+      "profile_name": "BALL x PIT",
+      "builds": [
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "1.308"
+        },
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.293"
+        }
+      ],
+      "readme_update": "1.293, 1.308",
+      "package": "v524288",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/010086A022444000/game.tsv",
+      "note": "games/010086A022444000/README.md"
+    },
+    {
+      "title_id": "0100E870163CA000",
+      "name": "Batman: Arkham Asylum",
+      "profile_name": "Batman: Arkham Asylum",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "murizada1"
+      ],
+      "aka": [],
+      "profile": "games/0100E870163CA000/game.tsv",
+      "note": "games/0100E870163CA000/README.md"
+    },
+    {
+      "title_id": "0100ACD0163D0000",
+      "name": "Batman: Arkham Knight",
+      "profile_name": "Batman: Arkham Knight",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.0.5"
+        }
+      ],
+      "readme_update": "1.0.5",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/0100ACD0163D0000/game.tsv",
+      "note": "games/0100ACD0163D0000/README.md"
+    },
+    {
+      "title_id": "0100C5000F294000",
+      "name": "Battle Brothers",
+      "profile_name": "Battle Brothers",
+      "builds": [
+        {
+          "version": "v917504",
+          "number": 917504,
+          "display": "1.14.0"
+        }
+      ],
+      "readme_update": "1.14.0",
+      "package": "v917504",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "marojiro"
+      ],
+      "aka": [],
+      "profile": "games/0100C5000F294000/game.tsv",
+      "note": "games/0100C5000F294000/README.md"
+    },
+    {
+      "title_id": "010076F0049A2000",
+      "name": "Bayonetta",
+      "profile_name": "Bayonetta",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1"
+        }
+      ],
+      "readme_update": "1.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010076F0049A2000/game.tsv",
+      "note": "games/010076F0049A2000/README.md"
+    },
+    {
+      "title_id": "01007960049A0000",
+      "name": "Bayonetta 2",
+      "profile_name": "Bayonetta 2",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.2"
+        }
+      ],
+      "readme_update": "1.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01007960049A0000/game.tsv",
+      "note": "games/01007960049A0000/README.md"
+    },
+    {
+      "title_id": "01004A4010FEA000",
+      "name": "Bayonetta 3",
+      "profile_name": "Bayonetta 3",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.2.0"
+        }
+      ],
+      "readme_update": "1.2.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01004A4010FEA000/game.tsv",
+      "note": "games/01004A4010FEA000/README.md"
+    },
+    {
+      "title_id": "0100D560102C8000",
+      "name": "BioShock Infinite: The Complete Edition",
+      "profile_name": "BioShock Infinite: The Complete Edition",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100D560102C8000/game.tsv",
+      "note": "games/0100D560102C8000/README.md"
+    },
+    {
+      "title_id": "01008C2019598000",
+      "name": "Bluey: The Videogame",
+      "profile_name": "Bluey: The Videogame",
+      "builds": [
+        {
+          "version": "v851968",
+          "number": 851968,
+          "display": "1.0.13"
+        }
+      ],
+      "readme_update": "1.0.13",
+      "package": "v851968",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/01008C2019598000/game.tsv",
+      "note": "games/01008C2019598000/README.md"
+    },
+    {
+      "title_id": "01009970122E4000",
+      "name": "Borderlands 3 Ultimate Edition",
+      "profile_name": "Borderlands 3 Ultimate Edition",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01009970122E4000/game.tsv",
+      "note": "games/01009970122E4000/README.md"
+    },
+    {
+      "title_id": "010060A00B53C000",
+      "name": "Broforce",
+      "profile_name": "Broforce",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.1.3167"
+        }
+      ],
+      "readme_update": "1.1.3167",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/010060A00B53C000/game.tsv",
+      "note": "games/010060A00B53C000/README.md"
+    },
+    {
+      "title_id": "01002EF01A316000",
+      "name": "Brotato",
+      "profile_name": "Brotato",
+      "builds": [
+        {
+          "version": "v786432",
+          "number": 786432,
+          "display": "1.1.14.5a"
+        }
+      ],
+      "readme_update": "1.1.14.5a",
+      "package": "v786432",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/01002EF01A316000/game.tsv",
+      "note": "games/01002EF01A316000/README.md"
+    },
+    {
+      "title_id": "0100DBF01000A000",
+      "name": "Burnout Paradise Remastered",
+      "profile_name": "Burnout Paradise Remastered",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "murizada1"
+      ],
+      "aka": [],
+      "profile": "games/0100DBF01000A000/game.tsv",
+      "note": "games/0100DBF01000A000/README.md"
+    },
+    {
+      "title_id": "01009BF0072D4000",
+      "name": "Captain Toad: Treasure Tracker",
+      "profile_name": "Captain Toad: Treasure Tracker",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.4.2"
+        }
+      ],
+      "readme_update": "1.4.2",
+      "package": "v393216",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/01009BF0072D4000/game.tsv",
+      "note": "games/01009BF0072D4000/README.md"
+    },
+    {
+      "title_id": "01009720213B0000",
+      "name": "Captain Tsubasa 2: World Fighters",
+      "profile_name": "CAPTAIN TSUBASA 2: WORLD FIGHTERS",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.0.6"
+        }
+      ],
+      "readme_update": "1.0.6",
+      "package": "v327680",
+      "companion": false,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01009720213B0000/game.tsv",
+      "note": "games/01009720213B0000/README.md"
+    },
+    {
+      "title_id": "0100EAE010560000",
+      "name": "Captain Tsubasa: Rise of New Champions",
+      "profile_name": "Captain Tsubasa: Rise of New Champions",
+      "builds": [
+        {
+          "version": "v1048576",
+          "number": 1048576,
+          "display": "v1048576"
+        }
+      ],
+      "readme_update": "1048576",
+      "package": "v1048576",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100EAE010560000/game.tsv",
+      "note": "games/0100EAE010560000/README.md"
+    },
+    {
+      "title_id": "0100BA4026E94000",
+      "name": "Castlevania: Belmont's Curse",
+      "profile_name": "Castlevania: Belmont's Curse",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v65536",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100BA4026E94000/game.tsv",
+      "note": "games/0100BA4026E94000/README.md"
+    },
+    {
+      "title_id": "0100C510166F0000",
+      "name": "Chained Echoes",
+      "profile_name": "Chained Echoes",
+      "builds": [
+        {
+          "version": "v1310720",
+          "number": 1310720,
+          "display": "1.41"
+        }
+      ],
+      "readme_update": "1.41",
+      "package": "v1310720",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100C510166F0000/game.tsv",
+      "note": "games/0100C510166F0000/README.md"
+    },
+    {
+      "title_id": "010073401175E000",
+      "name": "Crash Bandicoot 4: It's About Time",
+      "profile_name": "Crash Bandicoot 4: It's About Time",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.2"
+        }
+      ],
+      "readme_update": "1.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "aaron4567891-prog"
+      ],
+      "aka": [],
+      "profile": "games/010073401175E000/game.tsv",
+      "note": "games/010073401175E000/README.md"
+    },
+    {
+      "title_id": "0100D1B006744000",
+      "name": "Crash Bandicoot N. Sane Trilogy",
+      "profile_name": "Crash Bandicoot N. Sane Trilogy",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Sed-El"
+      ],
+      "aka": [],
+      "profile": "games/0100D1B006744000/game.tsv",
+      "note": "games/0100D1B006744000/README.md"
+    },
+    {
+      "title_id": "0100F9F00C696000",
+      "name": "Crash Team Racing Nitro-Fueled",
+      "profile_name": "Crash Team Racing Nitro-Fueled",
+      "builds": [
+        {
+          "version": "v983040",
+          "number": 983040,
+          "display": "1.0.15"
+        }
+      ],
+      "readme_update": "1.0.15",
+      "package": "v983040",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100F9F00C696000/game.tsv",
+      "note": "games/0100F9F00C696000/README.md"
+    },
+    {
+      "title_id": "01004BC0166CC000",
+      "name": "CRISIS CORE –FINAL FANTASY VII– REUNION",
+      "profile_name": "CRISIS CORE –FINAL FANTASY VII– REUNION",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/01004BC0166CC000/game.tsv",
+      "note": "games/01004BC0166CC000/README.md"
+    },
+    {
+      "title_id": "01002E7016C46000",
+      "name": "Cult of the Lamb",
+      "profile_name": "Cult of the Lamb",
+      "builds": [
+        {
+          "version": "v1966080",
+          "number": 1966080,
+          "display": "1.5.28"
+        }
+      ],
+      "readme_update": "1.5.28",
+      "package": "v1966080",
+      "companion": true,
+      "since": "0.1.10",
+      "contributors": [
+        "bryan-era24"
+      ],
+      "aka": [],
+      "profile": "games/01002E7016C46000/game.tsv",
+      "note": "games/01002E7016C46000/README.md"
+    },
+    {
+      "title_id": "010097F018538000",
+      "name": "DAVE THE DIVER",
+      "profile_name": "DAVE THE DIVER",
+      "builds": [
+        {
+          "version": "v3080192",
+          "number": 3080192,
+          "display": "1.0.6.1267"
+        }
+      ],
+      "readme_update": "1.0.6.1267",
+      "package": "v3080192",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010097F018538000/game.tsv",
+      "note": "games/010097F018538000/README.md"
+    },
+    {
+      "title_id": "0100646009FBE000",
+      "name": "Dead Cells",
+      "profile_name": "Dead Cells",
+      "builds": [
+        {
+          "version": "v3014656",
+          "number": 3014656,
+          "display": "1.25.0"
+        }
+      ],
+      "readme_update": "1.25.0",
+      "package": "v3014656",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/0100646009FBE000/game.tsv",
+      "note": "games/0100646009FBE000/README.md"
+    },
+    {
+      "title_id": "01009CC00C97C000",
+      "name": "DEAD OR ALIVE Xtreme 3 Scarlet",
+      "profile_name": "DEAD OR ALIVE Xtreme 3 Scarlet",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.0.6"
+        }
+      ],
+      "readme_update": "1.0.6",
+      "package": "v393216",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "marojiro"
+      ],
+      "aka": [],
+      "profile": "games/01009CC00C97C000/game.tsv",
+      "note": "games/01009CC00C97C000/README.md"
+    },
+    {
+      "title_id": "0100AD80208A8000",
+      "name": "Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2",
+      "profile_name": "Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2",
+      "builds": [
+        {
+          "version": "v917504",
+          "number": 917504,
+          "display": "1.80"
+        }
+      ],
+      "readme_update": "1.80",
+      "package": "v917504",
+      "companion": false,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100AD80208A8000/game.tsv",
+      "note": "games/0100AD80208A8000/README.md"
+    },
+    {
+      "title_id": "01001B300B9BE000",
+      "name": "Diablo III: Eternal Collection",
+      "profile_name": "Diablo III: Eternal Collection",
+      "builds": [
+        {
+          "version": "v1441792",
+          "number": 1441792,
+          "display": "2.7.7.92380"
+        }
+      ],
+      "readme_update": "2.7.7.92380",
+      "package": "v1441792",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01001B300B9BE000/game.tsv",
+      "note": "games/01001B300B9BE000/README.md"
+    },
+    {
+      "title_id": "010062E01FE0C000",
+      "name": "Digimon Story Time Stranger",
+      "profile_name": "Digimon Story Time Stranger",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.2.2"
+        }
+      ],
+      "readme_update": "1.2.2",
+      "package": "v262144",
+      "companion": true,
+      "since": "0.1.7",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/010062E01FE0C000/game.tsv",
+      "note": "games/010062E01FE0C000/README.md"
+    },
+    {
+      "title_id": "01008BA02525A000",
+      "name": "Dispatch",
+      "profile_name": "Dispatch",
+      "builds": [
+        {
+          "version": "v720896",
+          "number": 720896,
+          "display": "1.0.19657"
+        }
+      ],
+      "readme_update": "1.0.19657",
+      "package": "v720896",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "delusional-png"
+      ],
+      "aka": [],
+      "profile": "games/01008BA02525A000/game.tsv",
+      "note": "games/01008BA02525A000/README.md"
+    },
+    {
+      "title_id": "01009D901BC56000",
+      "name": "Donkey Kong Country Returns HD",
+      "profile_name": "Donkey Kong Country Returns HD",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "aaron4567891-prog"
+      ],
+      "aka": [],
+      "profile": "games/01009D901BC56000/game.tsv",
+      "note": "games/01009D901BC56000/README.md"
+    },
+    {
+      "title_id": "0100C1F0051B6000",
+      "name": "Donkey Kong Country: Tropical Freeze",
+      "profile_name": "Donkey Kong Country: Tropical Freeze",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/0100C1F0051B6000/game.tsv",
+      "note": "games/0100C1F0051B6000/README.md"
+    },
+    {
+      "title_id": "010073700E412000",
+      "name": "Doraemon Story of Seasons",
+      "profile_name": "Doraemon Story of Seasons",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/010073700E412000/game.tsv",
+      "note": "games/010073700E412000/README.md"
+    },
+    {
+      "title_id": "01009B50139A8000",
+      "name": "Doraemon Story of Seasons: Friends of the Great Kingdom",
+      "profile_name": "Doraemon Story of Seasons - Friends of the Great Kingdom",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.3.0"
+        }
+      ],
+      "readme_update": "1.3.0",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/01009B50139A8000/game.tsv",
+      "note": "games/01009B50139A8000/README.md"
+    },
+    {
+      "title_id": "01006AE02236C000",
+      "name": "Double Dragon Revive",
+      "profile_name": "Double Dragon Revive",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "N1.10"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, N1.10",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/01006AE02236C000/game.tsv",
+      "note": "games/01006AE02236C000/README.md"
+    },
+    {
+      "title_id": "0100A250097F0000",
+      "name": "DRAGON BALL FIGHTERZ",
+      "profile_name": "DRAGON BALL FighterZ",
+      "builds": [
+        {
+          "version": "v1703936",
+          "number": 1703936,
+          "display": "1.33"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.33",
+      "package": "v1703936",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "dnyan007"
+      ],
+      "aka": [],
+      "profile": "games/0100A250097F0000/game.tsv",
+      "note": "games/0100A250097F0000/README.md"
+    },
+    {
+      "title_id": "010051C0134F8000",
+      "name": "DRAGON BALL Z: KAKAROT + A NEW POWER AWAKENS SET",
+      "profile_name": "DRAGON BALL Z: KAKAROT + A NEW POWER AWAKENS SET",
+      "builds": [
+        {
+          "version": "v1048576",
+          "number": 1048576,
+          "display": "1.70"
+        }
+      ],
+      "readme_update": "1.70",
+      "package": "v1048576",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010051C0134F8000/game.tsv",
+      "note": "games/010051C0134F8000/README.md"
+    },
+    {
+      "title_id": "010035F022078000",
+      "name": "DRAGON BALL: Sparking! ZERO",
+      "profile_name": "DRAGON BALL: Sparking! ZERO",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "2.0.76"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 2.0.76",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [
+        "dnyan007"
+      ],
+      "aka": [],
+      "profile": "games/010035F022078000/game.tsv",
+      "note": "games/010035F022078000/README.md"
+    },
+    {
+      "title_id": "0100D7C01F254000",
+      "name": "DRAGON QUEST I & II HD-2D Remake",
+      "profile_name": "DRAGON QUEST I & II HD-2D Remake",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "KylerN45",
+        "giftederic"
+      ],
+      "aka": [],
+      "profile": "games/0100D7C01F254000/game.tsv",
+      "note": "games/0100D7C01F254000/README.md"
+    },
+    {
+      "title_id": "01003E601E324000",
+      "name": "DRAGON QUEST III HD-2D Remake",
+      "profile_name": "DRAGON QUEST III HD-2D Remake",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.1.2"
+        }
+      ],
+      "readme_update": "1.1.2",
+      "package": "v262144",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01003E601E324000/game.tsv",
+      "note": "games/01003E601E324000/README.md"
+    },
+    {
+      "title_id": "0100A9D01C446000",
+      "name": "DRAGON QUEST VII Reimagined",
+      "profile_name": "DRAGON QUEST VII Reimagined",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.2.0"
+        },
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1.0"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.1.0, 1.2.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/0100A9D01C446000/game.tsv",
+      "note": "games/0100A9D01C446000/README.md"
+    },
+    {
+      "title_id": "01006C300E9F0000",
+      "name": "DRAGON QUEST XI S",
+      "profile_name": "DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.0.4"
+        }
+      ],
+      "readme_update": "1.0.4",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01006C300E9F0000/game.tsv",
+      "note": "games/01006C300E9F0000/README.md"
+    },
+    {
+      "title_id": "010032B01C6F2000",
+      "name": "DreadOut 2",
+      "profile_name": "Dreadout 2",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "0.7"
+        }
+      ],
+      "readme_update": "0.7",
+      "package": "v393216",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "ridhanwara"
+      ],
+      "aka": [],
+      "profile": "games/010032B01C6F2000/game.tsv",
+      "note": "games/010032B01C6F2000/README.md"
+    },
+    {
+      "title_id": "0100C49025D3E000",
+      "name": "EA Sports FC 27",
+      "profile_name": "EA SPORTS FC 27",
+      "builds": [
+        {
+          "version": "v655360",
+          "number": 655360,
+          "display": "1.8f.2caf"
+        },
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "1.8d.f570"
+        },
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.8d.6523"
+        }
+      ],
+      "readme_update": "1.8d.6523, 1.8d.f570, 1.8f.2caf",
+      "package": "v655360",
+      "companion": false,
+      "since": null,
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100C49025D3E000/game.tsv",
+      "note": "games/0100C49025D3E000/README.md"
+    },
+    {
+      "title_id": "0100C8E01DD16000",
+      "name": "Europa",
+      "profile_name": "Europa",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.4.0"
+        }
+      ],
+      "readme_update": "1.4.0",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100C8E01DD16000/game.tsv",
+      "note": "games/0100C8E01DD16000/README.md"
+    },
+    {
+      "title_id": "01001BB01E8E2000",
+      "name": "FANTASIAN Neo Dimension",
+      "profile_name": "FANTASIAN Neo Dimension",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/01001BB01E8E2000/game.tsv",
+      "note": "games/01001BB01E8E2000/README.md"
+    },
+    {
+      "title_id": "0100755017EE0000",
+      "name": "FANTASY LIFE i: The Girl Who Steals Time",
+      "profile_name": "FANTASY LIFE i: The Girl Who Steals Time",
+      "builds": [
+        {
+          "version": "v917504",
+          "number": 917504,
+          "display": "2.2.0"
+        },
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "1.5.0"
+        }
+      ],
+      "readme_update": "1.5.0, 2.2.0",
+      "package": "v917504",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/0100755017EE0000/game.tsv",
+      "note": "games/0100755017EE0000/README.md"
+    },
+    {
+      "title_id": "01000EA014150000",
+      "name": "FINAL FANTASY (Pixel Remaster)",
+      "profile_name": "FINAL FANTASY (Pixel Remaster)",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.2.0"
+        }
+      ],
+      "readme_update": "1.2.0",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "shamonj03"
+      ],
+      "aka": [],
+      "profile": "games/01000EA014150000/game.tsv",
+      "note": "games/01000EA014150000/README.md"
+    },
+    {
+      "title_id": "0100606026F12000",
+      "name": "FINAL FANTASY RESONANCE",
+      "profile_name": "FINAL FANTASY RESONANCE",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100606026F12000/game.tsv",
+      "note": "games/0100606026F12000/README.md"
+    },
+    {
+      "title_id": "0100B8A026F14000",
+      "name": "FINAL FANTASY RESONANCE (Asian release)",
+      "profile_name": "FINAL FANTASY RESONANCE (Asian release)",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "joonhyuk"
+      ],
+      "aka": [],
+      "profile": "games/0100B8A026F14000/game.tsv",
+      "note": "games/0100B8A026F14000/README.md"
+    },
+    {
+      "title_id": "010038B015560000",
+      "name": "FINAL FANTASY TACTICS - The Ivalice Chronicles",
+      "profile_name": "FINAL FANTASY TACTICS - The Ivalice Chronicles",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.5.0"
+        },
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.4.0"
+        },
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.2.0"
+        }
+      ],
+      "readme_update": "1.2.0, 1.4.0, 1.5.0",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010038B015560000/game.tsv",
+      "note": "games/010038B015560000/README.md"
+    },
+    {
+      "title_id": "0100EB100AB42000",
+      "name": "FINAL FANTASY XII THE ZODIAC AGE",
+      "profile_name": "FINAL FANTASY XII THE ZODIAC AGE",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "shamonj03"
+      ],
+      "aka": [],
+      "profile": "games/0100EB100AB42000/game.tsv",
+      "note": "games/0100EB100AB42000/README.md"
+    },
+    {
+      "title_id": "0100A6301214E000",
+      "name": "Fire Emblem Engage",
+      "profile_name": "Fire Emblem Engage",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "2.0.0"
+        }
+      ],
+      "readme_update": "2.0.0",
+      "package": "v327680",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100A6301214E000/game.tsv",
+      "note": "games/0100A6301214E000/README.md"
+    },
+    {
+      "title_id": "010055D009F78000",
+      "name": "Fire Emblem: Three Houses",
+      "profile_name": "Fire Emblem: Three Houses",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.2.0"
+        }
+      ],
+      "readme_update": "1.2.0",
+      "package": "v327680",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [
+        "FE3H"
+      ],
+      "profile": "games/010055D009F78000/game.tsv",
+      "note": "games/010055D009F78000/README.md"
+    },
+    {
+      "title_id": "0100189018E56000",
+      "name": "GrimGrimoire OnceMore",
+      "profile_name": "GrimGrimoire OnceMore",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "ydorb-design"
+      ],
+      "aka": [],
+      "profile": "games/0100189018E56000/game.tsv",
+      "note": "games/0100189018E56000/README.md"
+    },
+    {
+      "title_id": "0100535012974000",
+      "name": "Hades",
+      "profile_name": "Hades",
+      "builds": [
+        {
+          "version": "v589824",
+          "number": 589824,
+          "display": "1.0.38233"
+        }
+      ],
+      "readme_update": "1.0.38233",
+      "package": "v589824",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100535012974000/game.tsv",
+      "note": "games/0100535012974000/README.md"
+    },
+    {
+      "title_id": "0100A00019DE0000",
+      "name": "Hades II",
+      "profile_name": "Hades II",
+      "builds": [
+        {
+          "version": "v655360",
+          "number": 655360,
+          "display": "1.0.141667"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "0.0.126424"
+        }
+      ],
+      "readme_update": "0.0.126424, 1.0.141667",
+      "package": "v655360",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100A00019DE0000/game.tsv",
+      "note": "games/0100A00019DE0000/README.md"
+    },
+    {
+      "title_id": "0100F7E00C70E000",
+      "name": "Hogwarts Legacy",
+      "profile_name": "Hogwarts Legacy",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.0.5"
+        }
+      ],
+      "readme_update": "1.0.5",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.7",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/0100F7E00C70E000/game.tsv",
+      "note": "games/0100F7E00C70E000/README.md"
+    },
+    {
+      "title_id": "0100633007D48000",
+      "name": "Hollow Knight",
+      "profile_name": "Hollow Knight",
+      "builds": [
+        {
+          "version": "v589824",
+          "number": 589824,
+          "display": "1.5.12620"
+        }
+      ],
+      "readme_update": "1.5.12620",
+      "package": "v589824",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/0100633007D48000/game.tsv",
+      "note": "games/0100633007D48000/README.md"
+    },
+    {
+      "title_id": "010013C00E930000",
+      "name": "Hollow Knight: Silksong",
+      "profile_name": "Hollow Knight: Silksong",
+      "builds": [
+        {
+          "version": "v655360",
+          "number": 655360,
+          "display": "1.0.30000"
+        }
+      ],
+      "readme_update": "1.0.30000",
+      "package": "v655360",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/010013C00E930000/game.tsv",
+      "note": "games/010013C00E930000/README.md"
+    },
+    {
+      "title_id": "01002B00111A2000",
+      "name": "Hyrule Warriors: Age of Calamity",
+      "profile_name": "Hyrule Warriors: Age of Calamity",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.4.1"
+        },
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.3.0"
+        }
+      ],
+      "readme_update": "1.3.0, 1.4.1",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01002B00111A2000/game.tsv",
+      "note": "games/01002B00111A2000/README.md"
+    },
+    {
+      "title_id": "0100BC60099FE000",
+      "name": "Iconoclasts",
+      "profile_name": "Iconoclasts",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.15p"
+        }
+      ],
+      "readme_update": "1.15p",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/0100BC60099FE000/game.tsv",
+      "note": "games/0100BC60099FE000/README.md"
+    },
+    {
+      "title_id": "0100B36008F90000",
+      "name": "INAZUMA ELEVEN: Victory Road",
+      "profile_name": "INAZUMA ELEVEN: Victory Road",
+      "builds": [
+        {
+          "version": "v1048576",
+          "number": 1048576,
+          "display": "7.0.0"
+        }
+      ],
+      "readme_update": "7.0.0",
+      "package": "v1048576",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100B36008F90000/game.tsv",
+      "note": "games/0100B36008F90000/README.md"
+    },
+    {
+      "title_id": "010027F017B12000",
+      "name": "Inscryption",
+      "profile_name": "Inscryption",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.41.2"
+        }
+      ],
+      "readme_update": "1.41.2",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/010027F017B12000/game.tsv",
+      "note": "games/010027F017B12000/README.md"
+    },
+    {
+      "title_id": "0100D2D009028000",
+      "name": "INSIDE",
+      "profile_name": "INSIDE",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.3"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.0.3",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "trustworthytroi"
+      ],
+      "aka": [],
+      "profile": "games/0100D2D009028000/game.tsv",
+      "note": "games/0100D2D009028000/README.md"
+    },
+    {
+      "title_id": "0100B1F023E08000",
+      "name": "Is This Seat Taken?",
+      "profile_name": "Is This Seat Taken?",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/0100B1F023E08000/game.tsv",
+      "note": "games/0100B1F023E08000/README.md"
+    },
+    {
+      "title_id": "0100C9302832C000",
+      "name": "K-Pop Rising - Dream to Shine",
+      "profile_name": "K-Pop Rising - Dream to Shine",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.6962"
+        }
+      ],
+      "readme_update": "1.0.6962",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/0100C9302832C000/game.tsv",
+      "note": "games/0100C9302832C000/README.md"
+    },
+    {
+      "title_id": "0100D7000C2C6000",
+      "name": "Katamari Damacy REROLL",
+      "profile_name": "Katamari Damacy REROLL",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.2"
+        }
+      ],
+      "readme_update": "1.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/0100D7000C2C6000/game.tsv",
+      "note": "games/0100D7000C2C6000/README.md"
+    },
+    {
+      "title_id": "010090C022978001",
+      "name": "Kingdom Hearts Final Mix",
+      "profile_name": "Kingdom Hearts Final Mix",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010090C022978001/game.tsv",
+      "note": "games/010090C022978001/README.md"
+    },
+    {
+      "title_id": "010090C022978003",
+      "name": "Kingdom Hearts II Final Mix",
+      "profile_name": "Kingdom Hearts II Final Mix",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010090C022978003/game.tsv",
+      "note": "games/010090C022978003/README.md"
+    },
+    {
+      "title_id": "01004D300C5AE000",
+      "name": "Kirby and the Forgotten Land",
+      "profile_name": "Kirby and the Forgotten Land",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v65536",
+      "companion": false,
+      "since": null,
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/01004D300C5AE000/game.tsv",
+      "note": "games/01004D300C5AE000/README.md"
+    },
+    {
+      "title_id": "01007E3006DDA000",
+      "name": "Kirby Star Allies",
+      "profile_name": "Kirby Star Allies",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "4.0.0a"
+        }
+      ],
+      "readme_update": "4.0.0a",
+      "package": "v393216",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/01007E3006DDA000/game.tsv",
+      "note": "games/01007E3006DDA000/README.md"
+    },
+    {
+      "title_id": "01006B601380E000",
+      "name": "Kirby's Return to Dream Land Deluxe",
+      "profile_name": "Kirby's Return to Dream Land Deluxe",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": true,
+      "since": null,
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/01006B601380E000/game.tsv",
+      "note": "games/01006B601380E000/README.md"
+    },
+    {
+      "title_id": "0100739018020000",
+      "name": "LEGO 2K Drive",
+      "profile_name": "LEGO 2K Drive",
+      "builds": [
+        {
+          "version": "v1114112",
+          "number": 1114112,
+          "display": "1.17"
+        }
+      ],
+      "readme_update": "1.17",
+      "package": "v1114112",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100739018020000/game.tsv",
+      "note": "games/0100739018020000/README.md"
+    },
+    {
+      "title_id": "010085500130A000",
+      "name": "LEGO CITY UNDERCOVER",
+      "profile_name": "LEGO CITY UNDERCOVER",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/010085500130A000/game.tsv",
+      "note": "games/010085500130A000/README.md"
+    },
+    {
+      "title_id": "01006F600FFC8000",
+      "name": "LEGO MARVEL Super Heroes",
+      "profile_name": "LEGO MARVEL Super Heroes",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/01006F600FFC8000/game.tsv",
+      "note": "games/01006F600FFC8000/README.md"
+    },
+    {
+      "title_id": "0100DCA0064A6000",
+      "name": "Luigi's Mansion 3",
+      "profile_name": "Luigi's Mansion 3",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.4.0"
+        }
+      ],
+      "readme_update": "1.4.0",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100DCA0064A6000/game.tsv",
+      "note": "games/0100DCA0064A6000/README.md"
+    },
+    {
+      "title_id": "01006D0017F7A000",
+      "name": "Mario & Luigi: Brothership",
+      "profile_name": "Mario & Luigi: Brothership",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": true,
+      "since": "0.1.10",
+      "contributors": [
+        "aaron4567891-prog"
+      ],
+      "aka": [],
+      "profile": "games/01006D0017F7A000/game.tsv",
+      "note": "games/01006D0017F7A000/README.md"
+    },
+    {
+      "title_id": "010067300059A000",
+      "name": "Mario + Rabbids Kingdom Battle",
+      "profile_name": "Mario + Rabbids Kingdom Battle",
+      "builds": [
+        {
+          "version": "v589824",
+          "number": 589824,
+          "display": "1.9.589692"
+        }
+      ],
+      "readme_update": "1.9.589692",
+      "package": "v589824",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "jhuerta27"
+      ],
+      "aka": [],
+      "profile": "games/010067300059A000/game.tsv",
+      "note": "games/010067300059A000/README.md"
+    },
+    {
+      "title_id": "0100152000022000",
+      "name": "Mario Kart 8 Deluxe",
+      "profile_name": "Mario Kart 8 Deluxe",
+      "builds": [
+        {
+          "version": "v1507328",
+          "number": 1507328,
+          "display": "4.0.1"
+        },
+        {
+          "version": "v1441792",
+          "number": 1441792,
+          "display": "4.0.0"
+        }
+      ],
+      "readme_update": "4.0.0, 4.0.1",
+      "package": "v1507328",
+      "companion": true,
+      "since": null,
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100152000022000/game.tsv",
+      "note": "games/0100152000022000/README.md"
+    },
+    {
+      "title_id": "0100BDE00862A000",
+      "name": "Mario Tennis Aces",
+      "profile_name": "Mario Tennis Aces",
+      "builds": [
+        {
+          "version": "v786432",
+          "number": 786432,
+          "display": "3.1.0"
+        }
+      ],
+      "readme_update": "3.1.0",
+      "package": "v786432",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "virizar"
+      ],
+      "aka": [],
+      "profile": "games/0100BDE00862A000/game.tsv",
+      "note": "games/0100BDE00862A000/README.md"
+    },
+    {
+      "title_id": "0100B99019412000",
+      "name": "Mario vs. Donkey Kong",
+      "profile_name": "Mario vs. Donkey Kong",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722",
+        "Kyss007"
+      ],
+      "aka": [],
+      "profile": "games/0100B99019412000/game.tsv",
+      "note": "games/0100B99019412000/README.md"
+    },
+    {
+      "title_id": "0100149019460000",
+      "name": "Master Detective Archives: RAIN CODE",
+      "profile_name": "Master Detective Archives: RAIN CODE",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.4.0"
+        }
+      ],
+      "readme_update": "1.4.0",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100149019460000/game.tsv",
+      "note": "games/0100149019460000/README.md"
+    },
+    {
+      "title_id": "0100B0C0086B0000",
+      "name": "Mega Man 11",
+      "profile_name": "Mega Man 11",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100B0C0086B0000/game.tsv",
+      "note": "games/0100B0C0086B0000/README.md"
+    },
+    {
+      "title_id": "0100C99024EDE000",
+      "name": "Mega Man Star Force Legacy Collection",
+      "profile_name": "Mega Man Star Force Legacy Collection",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "ddagent"
+      ],
+      "aka": [],
+      "profile": "games/0100C99024EDE000/game.tsv",
+      "note": "games/0100C99024EDE000/README.md"
+    },
+    {
+      "title_id": "010012301932A000",
+      "name": "Melatonin",
+      "profile_name": "Melatonin",
+      "builds": [
+        {
+          "version": "v720896",
+          "number": 720896,
+          "display": "231013_2"
+        }
+      ],
+      "readme_update": "231013_2",
+      "package": "v720896",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "pd-phuc"
+      ],
+      "aka": [],
+      "profile": "games/010012301932A000/game.tsv",
+      "note": "games/010012301932A000/README.md"
+    },
+    {
+      "title_id": "010093801237C000",
+      "name": "Metroid Dread",
+      "profile_name": "Metroid Dread",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "2.1.0"
+        }
+      ],
+      "readme_update": "2.1.0",
+      "package": "v327680",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010093801237C000/game.tsv",
+      "note": "games/010093801237C000/README.md"
+    },
+    {
+      "title_id": "010012101468C000",
+      "name": "Metroid Prime Remastered",
+      "profile_name": "Metroid Prime Remastered",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": true,
+      "since": "0.1.10",
+      "contributors": [
+        "raptaml"
+      ],
+      "aka": [],
+      "profile": "games/010012101468C000/game.tsv",
+      "note": "games/010012101468C000/README.md"
+    },
+    {
+      "title_id": "0100CAC01C2E4000",
+      "name": "Mighty Morphin Power Rangers: Rita's Rewind",
+      "profile_name": "Mighty Morphin Power Rangers: Rita's Rewind",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.0.7"
+        }
+      ],
+      "readme_update": "1.0.7",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/0100CAC01C2E4000/game.tsv",
+      "note": "games/0100CAC01C2E4000/README.md"
+    },
+    {
+      "title_id": "0100DCD01F306000",
+      "name": "Mina the Hollower",
+      "profile_name": "Mina the Hollower",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100DCD01F306000/game.tsv",
+      "note": "games/0100DCD01F306000/README.md"
+    },
+    {
+      "title_id": "0100A7C01B792000",
+      "name": "Minecraft Dungeons II",
+      "profile_name": "Minecraft Dungeons II",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.1.3.0"
+        }
+      ],
+      "readme_update": "1.1.3.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100A7C01B792000/game.tsv",
+      "note": "games/0100A7C01B792000/README.md"
+    },
+    {
+      "title_id": "0100B04011742000",
+      "name": "Monster Hunter Rise",
+      "profile_name": "Monster Hunter Rise",
+      "builds": [
+        {
+          "version": "v2228224",
+          "number": 2228224,
+          "display": "16.0.2"
+        }
+      ],
+      "readme_update": "16.0.2",
+      "package": "v2228224",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "bombastompa",
+        "stiben7"
+      ],
+      "aka": [],
+      "profile": "games/0100B04011742000/game.tsv",
+      "note": "games/0100B04011742000/README.md"
+    },
+    {
+      "title_id": "0100E21011446000",
+      "name": "Monster Hunter Stories 2: Wings of Ruin",
+      "profile_name": "Monster Hunter Stories 2: Wings of Ruin",
+      "builds": [
+        {
+          "version": "v589824",
+          "number": 589824,
+          "display": "1.5.2"
+        }
+      ],
+      "readme_update": "1.5.2",
+      "package": "v589824",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Alliance-Sky"
+      ],
+      "aka": [],
+      "profile": "games/0100E21011446000/game.tsv",
+      "note": "games/0100E21011446000/README.md"
+    },
+    {
+      "title_id": "0100A0F00DA68000",
+      "name": "Monster Sanctuary",
+      "profile_name": "Monster Sanctuary",
+      "builds": [
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "2.1.0"
+        }
+      ],
+      "readme_update": "2.1.0",
+      "package": "v524288",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100A0F00DA68000/game.tsv",
+      "note": "games/0100A0F00DA68000/README.md"
+    },
+    {
+      "title_id": "01006C7021024000",
+      "name": "MotoGP 25",
+      "profile_name": "MotoGP 25",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.0.4"
+        }
+      ],
+      "readme_update": "1.0.4",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "ridhanwara"
+      ],
+      "aka": [],
+      "profile": "games/01006C7021024000/game.tsv",
+      "note": "games/01006C7021024000/README.md"
+    },
+    {
+      "title_id": "0100B63016916000",
+      "name": "My Time at Sandrock",
+      "profile_name": "My Time at Sandrock",
+      "builds": [
+        {
+          "version": "v851968",
+          "number": 851968,
+          "display": "1.4.2.0"
+        }
+      ],
+      "readme_update": "1.4.2.0",
+      "package": "v851968",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100B63016916000/game.tsv",
+      "note": "games/0100B63016916000/README.md"
+    },
+    {
+      "title_id": "01005A20190A6000",
+      "name": "NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS",
+      "profile_name": "NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS",
+      "builds": [
+        {
+          "version": "v655360",
+          "number": 655360,
+          "display": "1.70"
+        }
+      ],
+      "readme_update": "1.70",
+      "package": "v655360",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/01005A20190A6000/game.tsv",
+      "note": "games/01005A20190A6000/README.md"
+    },
+    {
+      "title_id": "0100D2D0190A4000",
+      "name": "NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS (US release)",
+      "profile_name": "NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS",
+      "builds": [
+        {
+          "version": "v655360",
+          "number": 655360,
+          "display": "1.70"
+        }
+      ],
+      "readme_update": "1.70",
+      "package": "v655360",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/0100D2D0190A4000/game.tsv",
+      "note": "games/0100D2D0190A4000/README.md"
+    },
+    {
+      "title_id": "0100CBF022E18000",
+      "name": "NBA 2K26",
+      "profile_name": "NBA 2K26",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.03"
+        }
+      ],
+      "readme_update": "1.03",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100CBF022E18000/game.tsv",
+      "note": "games/0100CBF022E18000/README.md"
+    },
+    {
+      "title_id": "0100F4300BF2C000",
+      "name": "New Pokémon Snap",
+      "profile_name": "New Pokemon Snap",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": null
+        }
+      ],
+      "readme_update": "v0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.7",
+      "contributors": [
+        "ssv0225"
+      ],
+      "aka": [],
+      "profile": "games/0100F4300BF2C000/game.tsv",
+      "note": "games/0100F4300BF2C000/README.md"
+    },
+    {
+      "title_id": "0100B8E016F76000",
+      "name": "NieR:Automata The End of YoRHa Edition (Asian release)",
+      "profile_name": "NieR:Automata The End of YoRHa Edition",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100B8E016F76000/game.tsv",
+      "note": "games/0100B8E016F76000/README.md"
+    },
+    {
+      "title_id": "01007C600EB42000",
+      "name": "No More Heroes 3",
+      "profile_name": "No More Heroes 3",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.1.1"
+        }
+      ],
+      "readme_update": "1.1.1",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01007C600EB42000/game.tsv",
+      "note": "games/01007C600EB42000/README.md"
+    },
+    {
+      "title_id": "010057D006492000",
+      "name": "OCTOPATH TRAVELER",
+      "profile_name": "OCTOPATH TRAVELER",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.0.5"
+        }
+      ],
+      "readme_update": "1.0.5",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "Alliance-Sky"
+      ],
+      "aka": [],
+      "profile": "games/010057D006492000/game.tsv",
+      "note": "games/010057D006492000/README.md"
+    },
+    {
+      "title_id": "01005270232F2000",
+      "name": "OCTOPATH TRAVELER 0",
+      "profile_name": "OCTOPATH TRAVELER 0",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.0.5"
+        }
+      ],
+      "readme_update": "1.0.5",
+      "package": "v327680",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01005270232F2000/game.tsv",
+      "note": "games/01005270232F2000/README.md"
+    },
+    {
+      "title_id": "0100A3501946E000",
+      "name": "OCTOPATH TRAVELER II",
+      "profile_name": "OCTOPATH TRAVELER II",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.1.1"
+        }
+      ],
+      "readme_update": "1.1.1",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zelkibuilds"
+      ],
+      "aka": [],
+      "profile": "games/0100A3501946E000/game.tsv",
+      "note": "games/0100A3501946E000/README.md"
+    },
+    {
+      "title_id": "0100BDF0197C8000",
+      "name": "Once Upon a Katamari",
+      "profile_name": "Once Upon a Katamari",
+      "builds": [
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "2.0.2"
+        }
+      ],
+      "readme_update": "2.0.2",
+      "package": "v524288",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/0100BDF0197C8000/game.tsv",
+      "note": "games/0100BDF0197C8000/README.md"
+    },
+    {
+      "title_id": "0100D9601A994000",
+      "name": "One Piece Odyssey Deluxe Edition",
+      "profile_name": "One Piece Odyssey Deluxe Edition",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100D9601A994000/game.tsv",
+      "note": "games/0100D9601A994000/README.md"
+    },
+    {
+      "title_id": "01008FE00E2F6000",
+      "name": "One Piece: Pirate Warriors 4",
+      "profile_name": "One Piece Pirate Warriors 4",
+      "builds": [
+        {
+          "version": "v1179648",
+          "number": 1179648,
+          "display": "1.8.7"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.8.7",
+      "package": "v1179648",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01008FE00E2F6000/game.tsv",
+      "note": "games/01008FE00E2F6000/README.md"
+    },
+    {
+      "title_id": "010061D00DB74000",
+      "name": "Ori and the Blind Forest: Definitive Edition",
+      "profile_name": "Ori and the Blind Forest: Definitive Edition",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "ltkien0105"
+      ],
+      "aka": [],
+      "profile": "games/010061D00DB74000/game.tsv",
+      "note": "games/010061D00DB74000/README.md"
+    },
+    {
+      "title_id": "01008DD013200000",
+      "name": "Ori and the Will of the Wisps",
+      "profile_name": "Ori and the Will of the Wisps",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.2.1"
+        }
+      ],
+      "readme_update": "1.2.1",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01008DD013200000/game.tsv",
+      "note": "games/01008DD013200000/README.md"
+    },
+    {
+      "title_id": "01003DC0144B6000",
+      "name": "Outer Wilds",
+      "profile_name": "Outer Wilds",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1.14"
+        }
+      ],
+      "readme_update": "1.1.14",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "murizada1"
+      ],
+      "aka": [],
+      "profile": "games/01003DC0144B6000/game.tsv",
+      "note": "games/01003DC0144B6000/README.md"
+    },
+    {
+      "title_id": "0100ECD018EBE000",
+      "name": "Paper Mario: The Thousand-Year Door",
+      "profile_name": "Paper Mario: The Thousand-Year Door",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/0100ECD018EBE000/game.tsv",
+      "note": "games/0100ECD018EBE000/README.md"
+    },
+    {
+      "title_id": "0100B98019068000",
+      "name": "Pepper Grinder",
+      "profile_name": "Pepper Grinder",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.0.4"
+        }
+      ],
+      "readme_update": "1.0.4",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/0100B98019068000/game.tsv",
+      "note": "games/0100B98019068000/README.md"
+    },
+    {
+      "title_id": "010062B01525C000",
+      "name": "Persona 4 Golden",
+      "profile_name": "Persona 4 Golden",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Alliance-Sky"
+      ],
+      "aka": [],
+      "profile": "games/010062B01525C000/game.tsv",
+      "note": "games/010062B01525C000/README.md"
+    },
+    {
+      "title_id": "01005CA01580E000",
+      "name": "Persona 5 Royal",
+      "profile_name": "Persona 5 Royal",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v65536",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01005CA01580E000/game.tsv",
+      "note": "games/01005CA01580E000/README.md"
+    },
+    {
+      "title_id": "0100BA0003EEA000",
+      "name": "PICROSS S",
+      "profile_name": "Picross S",
+      "builds": [
+        {
+          "version": "v589824",
+          "number": 589824,
+          "display": "1.6.2"
+        }
+      ],
+      "readme_update": "1.6.2",
+      "package": "v589824",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/0100BA0003EEA000/game.tsv",
+      "note": "games/0100BA0003EEA000/README.md"
+    },
+    {
+      "title_id": "010089701567A000",
+      "name": "PICROSS S GENESIS & Master System edition",
+      "profile_name": "Picross S GENESIS & Master System edition",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/010089701567A000/game.tsv",
+      "note": "games/010089701567A000/README.md"
+    },
+    {
+      "title_id": "0100C9600A88E000",
+      "name": "PICROSS S2",
+      "profile_name": "Picross S2",
+      "builds": [
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "1.5.3"
+        }
+      ],
+      "readme_update": "1.5.3",
+      "package": "v524288",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/0100C9600A88E000/game.tsv",
+      "note": "games/0100C9600A88E000/README.md"
+    },
+    {
+      "title_id": "010079200D330000",
+      "name": "PICROSS S3",
+      "profile_name": "Picross S3",
+      "builds": [
+        {
+          "version": "v720896",
+          "number": 720896,
+          "display": "1.5.3"
+        }
+      ],
+      "readme_update": "1.5.3",
+      "package": "v720896",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/010079200D330000/game.tsv",
+      "note": "games/010079200D330000/README.md"
+    },
+    {
+      "title_id": "0100C250115DC000",
+      "name": "PICROSS S4",
+      "profile_name": "Picross S4",
+      "builds": [
+        {
+          "version": "v655360",
+          "number": 655360,
+          "display": "1.4.2"
+        }
+      ],
+      "readme_update": "1.4.2",
+      "package": "v655360",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/0100C250115DC000/game.tsv",
+      "note": "games/0100C250115DC000/README.md"
+    },
+    {
+      "title_id": "0100AC30133EC000",
+      "name": "PICROSS S5",
+      "profile_name": "Picross S5",
+      "builds": [
+        {
+          "version": "v589824",
+          "number": 589824,
+          "display": "1.3.2"
+        }
+      ],
+      "readme_update": "1.3.2",
+      "package": "v589824",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/0100AC30133EC000/game.tsv",
+      "note": "games/0100AC30133EC000/README.md"
+    },
+    {
+      "title_id": "010025901432A000",
+      "name": "PICROSS S6",
+      "profile_name": "Picross S6",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.3.0"
+        }
+      ],
+      "readme_update": "1.3.0",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/010025901432A000/game.tsv",
+      "note": "games/010025901432A000/README.md"
+    },
+    {
+      "title_id": "01009B2016104000",
+      "name": "PICROSS S7",
+      "profile_name": "Picross S7",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.2.0"
+        }
+      ],
+      "readme_update": "1.2.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/01009B2016104000/game.tsv",
+      "note": "games/01009B2016104000/README.md"
+    },
+    {
+      "title_id": "01002CE017D26000",
+      "name": "PICROSS S8",
+      "profile_name": "Picross S8",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/01002CE017D26000/game.tsv",
+      "note": "games/01002CE017D26000/README.md"
+    },
+    {
+      "title_id": "010021A0197BA000",
+      "name": "PICROSS S9",
+      "profile_name": "Picross S9",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zeedif"
+      ],
+      "aka": [],
+      "profile": "games/010021A0197BA000/game.tsv",
+      "note": "games/010021A0197BA000/README.md"
+    },
+    {
+      "title_id": "0100000011D90000",
+      "name": "Pokémon Brilliant Diamond",
+      "profile_name": "Pokémon Brilliant Diamond",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.3.0"
+        }
+      ],
+      "readme_update": "1.3.0",
+      "package": "v393216",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [
+        "BDSP"
+      ],
+      "profile": "games/0100000011D90000/game.tsv",
+      "note": "games/0100000011D90000/README.md"
+    },
+    {
+      "title_id": "01001F5010DFA000",
+      "name": "Pokémon Legends: Arceus",
+      "profile_name": "Pokémon Legends: Arceus",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.1.1"
+        }
+      ],
+      "readme_update": "1.1.1",
+      "package": "v262144",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01001F5010DFA000/game.tsv",
+      "note": "games/01001F5010DFA000/README.md"
+    },
+    {
+      "title_id": "0100F43008C44000",
+      "name": "Pokémon Legends: Z-A",
+      "profile_name": "Pokémon Legends: Z-A",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "2.0.2"
+        }
+      ],
+      "readme_update": "2.0.2",
+      "package": "v393216",
+      "companion": true,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100F43008C44000/game.tsv",
+      "note": "games/0100F43008C44000/README.md"
+    },
+    {
+      "title_id": "01003D200BAA2000",
+      "name": "Pokémon Mystery Dungeon: Rescue Team DX",
+      "profile_name": "Pokémon Mystery Dungeon: Rescue Team DX",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": true,
+      "since": "0.1.8",
+      "contributors": [
+        "shamonj03"
+      ],
+      "aka": [],
+      "profile": "games/01003D200BAA2000/game.tsv",
+      "note": "games/01003D200BAA2000/README.md"
+    },
+    {
+      "title_id": "0100A3D008C5C000",
+      "name": "Pokémon Scarlet",
+      "profile_name": "Pokémon Scarlet",
+      "builds": [
+        {
+          "version": "v786432",
+          "number": 786432,
+          "display": "4.0.0"
+        }
+      ],
+      "readme_update": "4.0.0",
+      "package": "v786432",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [
+        "SV"
+      ],
+      "profile": "games/0100A3D008C5C000/game.tsv",
+      "note": "games/0100A3D008C5C000/README.md"
+    },
+    {
+      "title_id": "01008DB008C2C000",
+      "name": "Pokémon Shield",
+      "profile_name": "Pokémon Shield",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.3.2"
+        }
+      ],
+      "readme_update": "1.3.2",
+      "package": "v458752",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [
+        "SwSh"
+      ],
+      "profile": "games/01008DB008C2C000/game.tsv",
+      "note": "games/01008DB008C2C000/README.md"
+    },
+    {
+      "title_id": "010018E011D92000",
+      "name": "Pokémon Shining Pearl",
+      "profile_name": "Pokémon Shining Pearl",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.3.0"
+        }
+      ],
+      "readme_update": "1.3.0",
+      "package": "v393216",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [
+        "BDSP"
+      ],
+      "profile": "games/010018E011D92000/game.tsv",
+      "note": "games/010018E011D92000/README.md"
+    },
+    {
+      "title_id": "0100ABF008968000",
+      "name": "Pokémon Sword",
+      "profile_name": "Pokémon Sword",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.3.2"
+        }
+      ],
+      "readme_update": "1.3.2",
+      "package": "v458752",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [
+        "SwSh"
+      ],
+      "profile": "games/0100ABF008968000/game.tsv",
+      "note": "games/0100ABF008968000/README.md"
+    },
+    {
+      "title_id": "01008F6008C5E000",
+      "name": "Pokémon Violet",
+      "profile_name": "Pokémon Violet",
+      "builds": [
+        {
+          "version": "v786432",
+          "number": 786432,
+          "display": "4.0.0"
+        }
+      ],
+      "readme_update": "4.0.0",
+      "package": "v786432",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [
+        "SV"
+      ],
+      "profile": "games/01008F6008C5E000/game.tsv",
+      "note": "games/01008F6008C5E000/README.md"
+    },
+    {
+      "title_id": "0100187003A36000",
+      "name": "Pokémon: Let's Go, Eevee!",
+      "profile_name": "Pokémon: Let's Go, Eevee!",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "fireworksordie"
+      ],
+      "aka": [
+        "LGPE"
+      ],
+      "profile": "games/0100187003A36000/game.tsv",
+      "note": "games/0100187003A36000/README.md"
+    },
+    {
+      "title_id": "010003F003A34000",
+      "name": "Pokémon: Let's Go, Pikachu!",
+      "profile_name": "Pokémon: Let's Go, Pikachu!",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "fireworksordie"
+      ],
+      "aka": [
+        "LGPE"
+      ],
+      "profile": "games/010003F003A34000/game.tsv",
+      "note": "games/010003F003A34000/README.md"
+    },
+    {
+      "title_id": "01007E301AA90000",
+      "name": "Professor Layton and the New World of Steam",
+      "profile_name": "Professor Layton and the New World of Steam",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01007E301AA90000/game.tsv",
+      "note": "games/01007E301AA90000/README.md"
+    },
+    {
+      "title_id": "01007820196A6000",
+      "name": "Red Dead Redemption",
+      "profile_name": "Red Dead Redemption",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.0.7"
+        }
+      ],
+      "readme_update": "1.0.7",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01007820196A6000/game.tsv",
+      "note": "games/01007820196A6000/README.md"
+    },
+    {
+      "title_id": "010099A00BC1E000",
+      "name": "Resident Evil 4",
+      "profile_name": "Resident Evil 4",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "v131072"
+        }
+      ],
+      "readme_update": "131072",
+      "package": "v131072",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010099A00BC1E000/game.tsv",
+      "note": "games/010099A00BC1E000/README.md"
+    },
+    {
+      "title_id": "01002A000CD48000",
+      "name": "Resident Evil 6",
+      "profile_name": "Resident Evil 6",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "2.0.0"
+        }
+      ],
+      "readme_update": "2.0.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "aldotms89"
+      ],
+      "aka": [],
+      "profile": "games/01002A000CD48000/game.tsv",
+      "note": "games/01002A000CD48000/README.md"
+    },
+    {
+      "title_id": "0100D9F01D474000",
+      "name": "Rhythm Heaven Groove",
+      "profile_name": "Rhythm Heaven Groove",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Coolaaron88"
+      ],
+      "aka": [],
+      "profile": "games/0100D9F01D474000/game.tsv",
+      "note": "games/0100D9F01D474000/README.md"
+    },
+    {
+      "title_id": "01008C0016544000",
+      "name": "Sea of Stars",
+      "profile_name": "Sea of Stars",
+      "builds": [
+        {
+          "version": "v983040",
+          "number": 983040,
+          "display": "3.0.60151"
+        },
+        {
+          "version": "v786432",
+          "number": 786432,
+          "display": "2.0.59001"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.45861"
+        }
+      ],
+      "readme_update": "1.0.45861, 2.0.59001, 3.0.60151",
+      "package": "v983040",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "Alliance-Sky"
+      ],
+      "aka": [],
+      "profile": "games/01008C0016544000/game.tsv",
+      "note": "games/01008C0016544000/README.md"
+    },
+    {
+      "title_id": "010069C01AB82000",
+      "name": "SHIN MEGAMI TENSEI V: Vengeance",
+      "profile_name": "SHIN MEGAMI TENSEI V: Vengeance",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010069C01AB82000/game.tsv",
+      "note": "games/010069C01AB82000/README.md"
+    },
+    {
+      "title_id": "01005EA01C0FC000",
+      "name": "SONIC X SHADOW GENERATIONS",
+      "profile_name": "SONIC X SHADOW GENERATIONS",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01005EA01C0FC000/game.tsv",
+      "note": "games/01005EA01C0FC000/README.md"
+    },
+    {
+      "title_id": "010089B01AB44000",
+      "name": "SPY×ANYA: Operation Memories",
+      "profile_name": "SPY×ANYA Operation Memories",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "nomnomab"
+      ],
+      "aka": [
+        "SPY x ANYA"
+      ],
+      "profile": "games/010089B01AB44000/game.tsv",
+      "note": "games/010089B01AB44000/README.md"
+    },
+    {
+      "title_id": "010065301A2E0000",
+      "name": "Star Ocean The Second Story R",
+      "profile_name": "STAR OCEAN THE SECOND STORY R",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v196608",
+      "companion": true,
+      "since": "0.1.7",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010065301A2E0000/game.tsv",
+      "note": "games/010065301A2E0000/README.md"
+    },
+    {
+      "title_id": "01008BC024FDE000",
+      "name": "STEINS;GATE RE:BOOT",
+      "profile_name": "STEINS;GATE RE:BOOT",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.4"
+        },
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3, 1.0.4",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [
+        "skyhong2002"
+      ],
+      "aka": [],
+      "profile": "games/01008BC024FDE000/game.tsv",
+      "note": "games/01008BC024FDE000/README.md"
+    },
+    {
+      "title_id": "010008C00B2F2000",
+      "name": "Steven Universe: Save the Light",
+      "profile_name": "Steven Universe: Save the Light",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "JosiahHumphrey"
+      ],
+      "aka": [],
+      "profile": "games/010008C00B2F2000/game.tsv",
+      "note": "games/010008C00B2F2000/README.md"
+    },
+    {
+      "title_id": "0100599012F08000",
+      "name": "Steven Universe: Unleash the Light",
+      "profile_name": "Steven Universe: Unleash the Light",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "4.0.2"
+        }
+      ],
+      "readme_update": "4.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "JosiahHumphrey"
+      ],
+      "aka": [],
+      "profile": "games/0100599012F08000/game.tsv",
+      "note": "games/0100599012F08000/README.md"
+    },
+    {
+      "title_id": "010076801929A000",
+      "name": "Story of Seasons: A Wonderful Life",
+      "profile_name": "Story of Seasons - A Wonderful Life",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/010076801929A000/game.tsv",
+      "note": "games/010076801929A000/README.md"
+    },
+    {
+      "title_id": "0100ED400EEC2000",
+      "name": "Story of Seasons: Friends of Mineral Town",
+      "profile_name": "Story of Seasons: Friends of Mineral Town",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.0.5"
+        }
+      ],
+      "readme_update": "1.0.5",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/0100ED400EEC2000/game.tsv",
+      "note": "games/0100ED400EEC2000/README.md"
+    },
+    {
+      "title_id": "0100DAE01E4C8000",
+      "name": "STORY OF SEASONS: Grand Bazaar",
+      "profile_name": "STORY OF SEASONS: Grand Bazaar",
+      "builds": [
+        {
+          "version": "v655360",
+          "number": 655360,
+          "display": null
+        }
+      ],
+      "readme_update": "v655360",
+      "package": "v655360",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100DAE01E4C8000/game.tsv",
+      "note": "games/0100DAE01E4C8000/README.md"
+    },
+    {
+      "title_id": "010075101EF84000",
+      "name": "Stray",
+      "profile_name": "Stray",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "dnyan007"
+      ],
+      "aka": [],
+      "profile": "games/010075101EF84000/game.tsv",
+      "note": "games/010075101EF84000/README.md"
+    },
+    {
+      "title_id": "010028600EBDA000",
+      "name": "Super Mario 3D World + Bowser's Fury",
+      "profile_name": "Super Mario 3D World + Bowser's Fury",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.2.2"
+        }
+      ],
+      "readme_update": "1.2.2",
+      "package": "v262144",
+      "companion": false,
+      "since": null,
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/010028600EBDA000/game.tsv",
+      "note": "games/010028600EBDA000/README.md"
+    },
+    {
+      "title_id": "010015100B514000",
+      "name": "Super Mario Bros. Wonder",
+      "profile_name": "Super Mario Bros. Wonder",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.2.1"
+        },
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.2.0"
+        }
+      ],
+      "readme_update": "1.2.0, 1.2.1",
+      "package": "v327680",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010015100B514000/game.tsv",
+      "note": "games/010015100B514000/README.md"
+    },
+    {
+      "title_id": "0100000000010000",
+      "name": "Super Mario Odyssey",
+      "profile_name": "Super Mario Odyssey",
+      "builds": [
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.4.1"
+        },
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.3.0"
+        }
+      ],
+      "readme_update": "1.3.0, 1.4.1",
+      "package": "v393216",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100000000010000/game.tsv",
+      "note": "games/0100000000010000/README.md"
+    },
+    {
+      "title_id": "0100BC0018138000",
+      "name": "Super Mario RPG",
+      "profile_name": "Super Mario RPG",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100BC0018138000/game.tsv",
+      "note": "games/0100BC0018138000/README.md"
+    },
+    {
+      "title_id": "01006A800016E000",
+      "name": "Super Smash Bros. Ultimate",
+      "profile_name": "Super Smash Bros. Ultimate",
+      "builds": [
+        {
+          "version": "v2031616",
+          "number": 2031616,
+          "display": "13.0.5"
+        }
+      ],
+      "readme_update": "13.0.5",
+      "package": "v2031616",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "bryan-era24"
+      ],
+      "aka": [],
+      "profile": "games/01006A800016E000/game.tsv",
+      "note": "games/01006A800016E000/README.md"
+    },
+    {
+      "title_id": "010006E0230AC000",
+      "name": "Tales of Eternia Remastered",
+      "profile_name": "Tales of Eternia Remastered",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "2.1.0"
+        }
+      ],
+      "readme_update": "2.1.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010006E0230AC000/game.tsv",
+      "note": "games/010006E0230AC000/README.md"
+    },
+    {
+      "title_id": "0100DE501433A000",
+      "name": "Tetris Effect: Connected",
+      "profile_name": "Tetris Effect: Connected",
+      "builds": [
+        {
+          "version": "v1310720",
+          "number": 1310720,
+          "display": "2.0.2.2"
+        }
+      ],
+      "readme_update": "2.0.2.2",
+      "package": "v1310720",
+      "companion": false,
+      "since": "0.1.7",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100DE501433A000/game.tsv",
+      "note": "games/0100DE501433A000/README.md"
+    },
+    {
+      "title_id": "010021C000B6A000",
+      "name": "The Binding of Isaac: Afterbirth+",
+      "profile_name": "The Binding of Isaac: Afterbirth+",
+      "builds": [
+        {
+          "version": "v524288",
+          "number": 524288,
+          "display": "1.7.9b"
+        }
+      ],
+      "readme_update": "1.7.9b",
+      "package": "v524288",
+      "companion": true,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010021C000B6A000/game.tsv",
+      "note": "games/010021C000B6A000/README.md"
+    },
+    {
+      "title_id": "01007A3024D10000",
+      "name": "THE HOUSE OF THE DEAD 2: Remake",
+      "profile_name": "THE HOUSE OF THE DEAD 2: Remake",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.0.2",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Sed-El"
+      ],
+      "aka": [],
+      "profile": "games/01007A3024D10000/game.tsv",
+      "note": "games/01007A3024D10000/README.md"
+    },
+    {
+      "title_id": "010088401495E000",
+      "name": "THE HOUSE OF THE DEAD: Remake",
+      "profile_name": "THE HOUSE OF THE DEAD: Remake",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.1.0"
+        },
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0, 1.1.0",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Sed-El"
+      ],
+      "aka": [],
+      "profile": "games/010088401495E000/game.tsv",
+      "note": "games/010088401495E000/README.md"
+    },
+    {
+      "title_id": "010093C0215B4000",
+      "name": "The Hundred Line -Last Defense Academy-",
+      "profile_name": "The Hundred Line -Last Defense Academy-",
+      "builds": [
+        {
+          "version": "v589824",
+          "number": 589824,
+          "display": "1.2.1"
+        }
+      ],
+      "readme_update": "1.2.1",
+      "package": "v589824",
+      "companion": false,
+      "since": "0.1.9",
+      "contributors": [
+        "buinghia98"
+      ],
+      "aka": [],
+      "profile": "games/010093C0215B4000/game.tsv",
+      "note": "games/010093C0215B4000/README.md"
+    },
+    {
+      "title_id": "01007B102141A000",
+      "name": "The Legend of Heroes: Trails beyond the Horizon",
+      "profile_name": "The Legend of Heroes: Trails beyond the Horizon",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.6"
+        }
+      ],
+      "readme_update": "1.0.6",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/01007B102141A000/game.tsv",
+      "note": "games/01007B102141A000/README.md"
+    },
+    {
+      "title_id": "0100F6701FED4000",
+      "name": "The Legend of Heroes: Trails through Daybreak II",
+      "profile_name": "The Legend of Heroes: Trails through Daybreak II",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [
+        "Kuro no Kiseki II"
+      ],
+      "profile": "games/0100F6701FED4000/game.tsv",
+      "note": "games/0100F6701FED4000/README.md"
+    },
+    {
+      "title_id": "01007EF00011E000",
+      "name": "The Legend of Zelda: Breath of the Wild",
+      "profile_name": "The Legend of Zelda: Breath of the Wild",
+      "builds": [
+        {
+          "version": "v1114112",
+          "number": 1114112,
+          "display": "1.9.0"
+        },
+        {
+          "version": "v786432",
+          "number": 786432,
+          "display": "1.6.0"
+        }
+      ],
+      "readme_update": "1.6.0, 1.9.0",
+      "package": "v1114112",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01007EF00011E000/game.tsv",
+      "note": "games/01007EF00011E000/README.md"
+    },
+    {
+      "title_id": "01008CF01BAAC000",
+      "name": "The Legend of Zelda: Echoes of Wisdom",
+      "profile_name": "The Legend of Zelda: Echoes of Wisdom",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v196608",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01008CF01BAAC000/game.tsv",
+      "note": "games/01008CF01BAAC000/README.md"
+    },
+    {
+      "title_id": "01006BB00C6F0000",
+      "name": "The Legend of Zelda: Link's Awakening",
+      "profile_name": "The Legend of Zelda: Link's Awakening",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.1.0"
+        }
+      ],
+      "readme_update": "1.1.0",
+      "package": "v131072",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01006BB00C6F0000/game.tsv",
+      "note": "games/01006BB00C6F0000/README.md"
+    },
+    {
+      "title_id": "01002DA013484000",
+      "name": "The Legend of Zelda: Skyward Sword HD",
+      "profile_name": "The Legend of Zelda: Skyward Sword HD",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01002DA013484000/game.tsv",
+      "note": "games/01002DA013484000/README.md"
+    },
+    {
+      "title_id": "0100F2C0115B6000",
+      "name": "The Legend of Zelda: Tears of the Kingdom",
+      "profile_name": "The Legend of Zelda: Tears of the Kingdom",
+      "builds": [
+        {
+          "version": "v720896",
+          "number": 720896,
+          "display": "1.4.3"
+        }
+      ],
+      "readme_update": "1.4.3",
+      "package": "v720896",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100F2C0115B6000/game.tsv",
+      "note": "games/0100F2C0115B6000/README.md"
+    },
+    {
+      "title_id": "01003D100E9C6000",
+      "name": "The Witcher 3: Wild Hunt — Complete Edition",
+      "profile_name": "The Witcher 3: Wild Hunt — Complete Edition",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "4.04b"
+        }
+      ],
+      "readme_update": "4.04b",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/01003D100E9C6000/game.tsv",
+      "note": "games/01003D100E9C6000/README.md"
+    },
+    {
+      "title_id": "010008301AA96000",
+      "name": "Tiebreak: Official Game of the ATP and WTA",
+      "profile_name": "Tiebreak: Official Game of the ATP and WTA",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.5.0"
+        }
+      ],
+      "readme_update": "1.5.0",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010008301AA96000/game.tsv",
+      "note": "games/010008301AA96000/README.md"
+    },
+    {
+      "title_id": "010051F0207B2000",
+      "name": "Tomodachi Life: Living the Dream",
+      "profile_name": "Tomodachi Life: Living the Dream",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.0.4"
+        }
+      ],
+      "readme_update": "1.0.4",
+      "package": "v262144",
+      "companion": false,
+      "since": null,
+      "contributors": [
+        "intermission88",
+        "davdxpx"
+      ],
+      "aka": [],
+      "profile": "games/010051F0207B2000/game.tsv",
+      "note": "games/010051F0207B2000/README.md"
+    },
+    {
+      "title_id": "01002C9022770000",
+      "name": "Trails in the Sky 1st Chapter",
+      "profile_name": "Trails in the Sky 1st Chapter",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "1.0.8"
+        },
+        {
+          "version": "v393216",
+          "number": 393216,
+          "display": "1.0.7"
+        }
+      ],
+      "readme_update": "1.0.7, 1.0.8",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.1.7",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/01002C9022770000/game.tsv",
+      "note": "games/01002C9022770000/README.md"
+    },
+    {
+      "title_id": "01007A2027548000",
+      "name": "Trails in the Sky 2nd Chapter",
+      "profile_name": "Trails in the Sky 2nd Chapter",
+      "builds": [
+        {
+          "version": "v327680",
+          "number": 327680,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v327680",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/01007A2027548000/game.tsv",
+      "note": "games/01007A2027548000/README.md"
+    },
+    {
+      "title_id": "0100CC80140F8000",
+      "name": "TRIANGLE STRATEGY",
+      "profile_name": "TRIANGLE STRATEGY",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.1.1"
+        }
+      ],
+      "readme_update": "1.1.1",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "zelkibuilds"
+      ],
+      "aka": [],
+      "profile": "games/0100CC80140F8000/game.tsv",
+      "note": "games/0100CC80140F8000/README.md"
+    },
+    {
+      "title_id": "0100DA801624E000",
+      "name": "TUNIC",
+      "profile_name": "TUNIC",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.0.3"
+        }
+      ],
+      "readme_update": "1.0.3",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "rossmessing"
+      ],
+      "aka": [],
+      "profile": "games/0100DA801624E000/game.tsv",
+      "note": "games/0100DA801624E000/README.md"
+    },
+    {
+      "title_id": "010069401ADB8000",
+      "name": "Unicorn Overlord",
+      "profile_name": "Unicorn Overlord",
+      "builds": [
+        {
+          "version": "v262144",
+          "number": 262144,
+          "display": "1.05"
+        }
+      ],
+      "readme_update": "1.05",
+      "package": "v262144",
+      "companion": false,
+      "since": "0.1.6",
+      "contributors": [],
+      "aka": [],
+      "profile": "games/010069401ADB8000/game.tsv",
+      "note": "games/010069401ADB8000/README.md"
+    },
+    {
+      "title_id": "010082400BCC6000",
+      "name": "Untitled Goose Game",
+      "profile_name": "Untitled Goose Game",
+      "builds": [
+        {
+          "version": "v458752",
+          "number": 458752,
+          "display": "v458752"
+        }
+      ],
+      "readme_update": "458752",
+      "package": "v458752",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "Alliance-Sky"
+      ],
+      "aka": [],
+      "profile": "games/010082400BCC6000/game.tsv",
+      "note": "games/010082400BCC6000/README.md"
+    },
+    {
+      "title_id": "0100F9D023176000",
+      "name": "Viewfinder",
+      "profile_name": "Viewfinder",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "dnyan007"
+      ],
+      "aka": [],
+      "profile": "games/0100F9D023176000/game.tsv",
+      "note": "games/0100F9D023176000/README.md"
+    },
+    {
+      "title_id": "0100563010E0C000",
+      "name": "WarioWare: Get It Together!",
+      "profile_name": "WarioWare: Get It Together!",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.8",
+      "contributors": [
+        "intermission88"
+      ],
+      "aka": [],
+      "profile": "games/0100563010E0C000/game.tsv",
+      "note": "games/0100563010E0C000/README.md"
+    },
+    {
+      "title_id": "010089D018D18000",
+      "name": "We Love Katamari REROLL + Royal Reverie",
+      "profile_name": "We Love Katamari REROLL + Royal Reverie",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.3"
+        },
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2, 1.0.3",
+      "package": "v131072",
+      "companion": false,
+      "since": "0.2.0",
+      "contributors": [
+        "Filip722"
+      ],
+      "aka": [],
+      "profile": "games/010089D018D18000/game.tsv",
+      "note": "games/010089D018D18000/README.md"
+    },
+    {
+      "title_id": "0100E95004038000",
+      "name": "Xenoblade Chronicles 2",
+      "profile_name": "Xenoblade Chronicles 2",
+      "builds": [
+        {
+          "version": "v983040",
+          "number": 983040,
+          "display": "2.1.0"
+        }
+      ],
+      "readme_update": "2.1.0",
+      "package": "v983040",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/0100E95004038000/game.tsv",
+      "note": "games/0100E95004038000/README.md"
+    },
+    {
+      "title_id": "010074F013262000",
+      "name": "Xenoblade Chronicles 3",
+      "profile_name": "Xenoblade Chronicles 3",
+      "builds": [
+        {
+          "version": "v720896",
+          "number": 720896,
+          "display": "2.2.1"
+        }
+      ],
+      "readme_update": "2.2.1",
+      "package": "v720896",
+      "companion": true,
+      "since": "0.1.10",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [],
+      "profile": "games/010074F013262000/game.tsv",
+      "note": "games/010074F013262000/README.md"
+    },
+    {
+      "title_id": "0100453019AA8000",
+      "name": "Xenoblade Chronicles X: Definitive Edition",
+      "profile_name": "Xenoblade Chronicles X: Definitive Edition",
+      "builds": [
+        {
+          "version": "v131072",
+          "number": 131072,
+          "display": "1.0.2"
+        }
+      ],
+      "readme_update": "1.0.2",
+      "package": "v131072",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100453019AA8000/game.tsv",
+      "note": "games/0100453019AA8000/README.md"
+    },
+    {
+      "title_id": "0100FF500E34A000",
+      "name": "Xenoblade Chronicles: Definitive Edition",
+      "profile_name": "Xenoblade Chronicles: Definitive Edition",
+      "builds": [
+        {
+          "version": "v196608",
+          "number": 196608,
+          "display": "1.1.2"
+        }
+      ],
+      "readme_update": "1.1.2",
+      "package": "v196608",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "tapionallanaire"
+      ],
+      "aka": [
+        "XC1"
+      ],
+      "profile": "games/0100FF500E34A000/game.tsv",
+      "note": "games/0100FF500E34A000/README.md"
+    },
+    {
+      "title_id": "0100C2901153C000",
+      "name": "Yoru, Tomosu",
+      "profile_name": "Yoru, Tomosu",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "base game"
+        }
+      ],
+      "readme_update": "Base game (v0)",
+      "package": "v0",
+      "companion": true,
+      "since": null,
+      "contributors": [],
+      "aka": [],
+      "profile": "games/0100C2901153C000/game.tsv",
+      "note": "games/0100C2901153C000/README.md"
+    },
+    {
+      "title_id": "01006000040C2000",
+      "name": "Yoshi's Crafted World",
+      "profile_name": "Yoshi's Crafted World",
+      "builds": [
+        {
+          "version": "v65536",
+          "number": 65536,
+          "display": "1.0.1"
+        }
+      ],
+      "readme_update": "1.0.1",
+      "package": "v65536",
+      "companion": false,
+      "since": "0.1.7",
+      "contributors": [
+        "999sian"
+      ],
+      "aka": [],
+      "profile": "games/01006000040C2000/game.tsv",
+      "note": "games/01006000040C2000/README.md"
+    },
+    {
+      "title_id": "0100276009872000",
+      "name": "Ōkami HD",
+      "profile_name": "ŌKAMI HD",
+      "builds": [
+        {
+          "version": "v0",
+          "number": 0,
+          "display": "1.0.0"
+        }
+      ],
+      "readme_update": "1.0.0",
+      "package": "v0",
+      "companion": false,
+      "since": "0.1.10",
+      "contributors": [
+        "darth0n3"
+      ],
+      "aka": [],
+      "profile": "games/0100276009872000/game.tsv",
+      "note": "games/0100276009872000/README.md"
+    }
+  ]
+}

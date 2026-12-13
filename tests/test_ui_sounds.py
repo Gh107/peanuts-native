@@ -1,4 +1,4 @@
-"""The app's feedback sounds (dev.peanuts.ui.Sounds, the tones in UiTones; on the JVM with android/app/src/jvmtest's UiTonesJvmTest, skipped without a
+"""The app's feedback sounds (dev.peanuts.ui.Sounds, the tones in UiTones; on the JVM with app/src/jvmtest's UiTonesJvmTest, skipped without a
 JDK): one place plays them, every feedback word of the launcher (Haptics) has its tone, the in-game menus play theirs through it, and one setting (Settings ›
 App › Feel › Sounds, the in-game menu's Menu sounds row) turns them on and off. The checks below read the sources: what must stay wired."""
 import shutil
@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/UiTonesJvmTest.java'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/UiTonesJvmTest.java'
 
 
 def method(src, signature):

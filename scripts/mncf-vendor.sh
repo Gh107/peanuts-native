@@ -1,17 +1,17 @@
 #!/bin/sh
 # mncf-vendor.sh <mistel checkout> [<commit>] : copies Mistel's MIT Java library for .mncf cheat files (format/lib/java, package io.github.davdxpx.mistel.mncf)
-# into dm/third_party/mistel/, word for word, with the MIT notice of Mistel's format/ folder: only the files Peanuts needs. Those are the files
-# dm/third_party/mistel/MISTEL.sha256 already lists, the ones Peanuts' own Java names (android/app/src/*/java/dev/peanuts), and every file of the library
+# into third_party/mistel/, word for word, with the MIT notice of Mistel's format/ folder: only the files Peanuts needs. Those are the files
+# third_party/mistel/MISTEL.sha256 already lists, the ones Peanuts' own Java names (app/src/*/java/dev/peanuts), and every file of the library
 # a kept file names in its code, again until nothing new comes (comments and strings do not count). A file nobody needs any more goes when its line is
 # taken out of MISTEL.sha256 before the run. Writes MISTEL.sha256 (the commit, then a SHA-256 and a path a line), README.md (the commit, the files kept
-# and left out) and the commit in dm/third_party/README.md's row. tests/test_mncf_vendor.py checks the copy against that list, so a change to the
+# and left out) and the commit in third_party/README.md's row. tests/test_mncf_vendor.py checks the copy against that list, so a change to the
 # copy itself fails the tests: fixes go to Mistel first (https://github.com/davdxpx/mistel), then come here with this script. <commit> defaults to
 # origin/main of the checkout. Only format/ is MIT; nothing else of Mistel (GPL-3.0) may be copied into this repository.
 set -eu
 src="${1:?usage: mncf-vendor.sh <mistel checkout> [<commit>]}"
 rev="${2:-origin/main}"
 cd "$(git rev-parse --show-toplevel)"
-dst="dm/third_party/mistel"
+dst="third_party/mistel"
 pkg="java/io/github/davdxpx/mistel/mncf"
 lib="format/lib/java/src/main/java/io/github/davdxpx/mistel/mncf"
 commit=$(git -C "$src" rev-parse --verify "$rev^{commit}")
@@ -22,7 +22,7 @@ git -C "$src" archive "$commit" format/LICENSE "$lib" | tar -x -C "$tmp"
 [ -f "$tmp/format/LICENSE" ] && grep -q '^MIT License' "$tmp/format/LICENSE" || { echo "mncf-vendor: $commit has no MIT format/LICENSE"; exit 1; }
 
 # The files to keep, as paths under the library's package folder (Foo.java, toml/Toml.java); then the ones left out
-python3 - "$tmp/$lib" "$dst/MISTEL.sha256" android/app/src > "$tmp/keep" <<'EOF'
+python3 - "$tmp/$lib" "$dst/MISTEL.sha256" app/src > "$tmp/keep" <<'EOF'
 import os, re, sys
 lib, listed, users = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -115,8 +115,8 @@ library of [Mistel](https://github.com/davdxpx/mistel)'s \`format/\` folder, pac
 at commit \`$commit\` (\`$short\`), **unmodified**. License: MIT, see [LICENSE](LICENSE) (Mistel's \`format/LICENSE\`). Only \`format/\` of Mistel is MIT;
 nothing of its GPL-3.0 parts is in this repository.
 
-\`android/app/build.gradle\` adds \`java/\` to the app's Java sources (\`java.srcDirs\`), so the library is compiled with the launcher, which uses it in
-\`android/app/src/main/java/dev/peanuts/mods/\`. Nothing is downloaded at build time.
+\`app/build.gradle\` adds \`java/\` to the app's Java sources (\`java.srcDirs\`), so the library is compiled with the launcher, which uses it in
+\`app/src/main/java/dev/peanuts/mods/\`. Nothing is downloaded at build time.
 
 Only the files the launcher needs are kept: those Peanuts' own code names, and every file of the library they name in turn. $kept files, $lines lines:
 $keepnames.
@@ -133,14 +133,14 @@ commit. A fix Peanuts then needs is made in this copy as a Peanuts commit, with 
 out. The player's own cheat files never depend on it: they work as on 0.1.8 either way.
 EOF
 
-# The commit in dm/third_party/README.md's row
-python3 - dm/third_party/README.md "$short" <<'EOF'
+# The commit in third_party/README.md's row
+python3 - third_party/README.md "$short" <<'EOF'
 import re, sys
 p, short = sys.argv[1], sys.argv[2]
 s = open(p, encoding='utf-8', newline='').read()
 t = re.sub(r'(\n\| `mistel/` \|[^\n]*?Mistel commit `)[0-9a-f]{7,40}(`)', lambda m: m.group(1) + short + m.group(2), s)
 if t == s and f'Mistel commit `{short}`' not in s:
-    sys.exit('mncf-vendor: dm/third_party/README.md has no `mistel/` row with "Mistel commit `...`"')
+    sys.exit('mncf-vendor: third_party/README.md has no `mistel/` row with "Mistel commit `...`"')
 open(p, 'w', encoding='utf-8', newline='').write(t)
 EOF
 echo "mncf-vendor: $kept files ($lines lines) of mistel $short in $dst; left out: $(grep -c '^drop ' "$tmp/keep")"

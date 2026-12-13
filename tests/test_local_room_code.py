@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 CODE = APP / 'main/java/dev/peanuts/local/RoomCode.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/local/RoomCodeJvmTest.java'
 

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SHEET = REPO / 'android/app/src/main/java/dev/peanuts/ui/GameSheet.java'
+SHEET = REPO / 'app/src/main/java/dev/peanuts/ui/GameSheet.java'
 
 
 def method(src, signature):

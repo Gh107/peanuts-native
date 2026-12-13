@@ -1,12 +1,12 @@
 # Audio
 
-The audio renderer (`dm/host/hle_audren.c`), AudioOut, audio devices and codecs. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
+The audio renderer (`engine/host/hle_audren.c`), AudioOut, audio devices and codecs. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
 
 ## Audio renderer
 
 ### Running the SDK's own renderer on the CPU
 
-Check whether the SDK carries the renderer: list the `sdk` module's exports for `nn::audio::server::` and `nn::audio::dsp::CommandListProcessor`. If they are there ([Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md), SDK 16), do not write a mixer:
+Check whether the SDK carries the renderer: list the `sdk` module's exports for `nn::audio::server::` and `nn::audio::dsp::CommandListProcessor`. If they are there ([Super Mario Bros. Wonder](../../games/010015100B514000/README.md), SDK 16), do not write a mixer:
 
 - switch a copy of `AudioRendererParameter` to rendering device = CPU (+0x2c = 1) and execution mode = manual (+0x30 = 1) in `GetAudioRendererWorkBufferSize` and both `OpenAudioRenderer` overloads;
 - call the SDK originals (`guest_sym` returns the module's own code even for a forced symbol);
@@ -20,24 +20,24 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 
 - **Symptom:** `[RED] sf: the game connects to service audren:u itself, which the host does not serve`, then `Break#1 reason=0` in `nn::diag::detail::AbortImpl` under `nn::audio::GetAudioRendererWorkBufferSize` → `CreateAudioRendererManagerForAppletByHipc`, at boot.
 - **Cause:** SDK 1.3.1's `sdk` links no renderer server: no `AudioRendererManagerImpl`, no `ExecuteAudioRendererRendering`, no DFC manager, only the IPC client (`CreateAudioRendererManagerByHipc`). Every renderer call goes to the `audren:u` service, so the host's way of running the SDK's own renderer on the CPU ([above](#running-the-sdks-own-renderer-on-the-cpu)) has nothing to run. The SDK's calls between its functions are direct branches, so they cannot be taken over one by one; its connection to the service can.
-- **Fix:** when neither `ExecuteAudioRendererRendering` is in the game's modules, the host serves `audren:u` itself (`dm/host/hle_audren_svc.c`), and `hle_audren.c` hands the SDK's calls to the SDK, whose client keeps all its own work. `hle_sf.c` gained services that read their requests: the raw arguments, the A / B / X / C buffers and the copied handles in, data, a copied handle and a new object (a domain object or a session) out (`sf_req`, `hle.h`). The manager opens renderers (`OpenAudioRenderer`, `GetWorkBufferSize`, an audio device object that answers nothing); a renderer answers its getters, `Start` / `Stop`, `QuerySystemEvent` (a kernel event a host thread signals every 5 ms while it is started) and `RequestUpdate` in the layout SDK 1.3.1's client builds and checks byte for byte (`RequestUpdateAudioRenderer`, sdk+0x1617d0; the file's header lists it): memory pools asked to attach are attached, the service mixes: a render thread renders a frame of the renderer's samples every 5 ms (clock-paced like `render_main`, into the host PCM output) from the voices (PCM16, DSP-ADPCM decoded as in the Nintendo header: 8-byte frames of 14 samples, coefficients at the voice's ADPCM parameter, history from the buffer's context), their channel resources' 24 destination volumes, the submixes' 24 × 24 volume matrices and the device sink's input buffers (downmixed to stereo), and the voices' played samples and consumed buffers come from that rendering; a stopped voice gives its buffers back. The first update of the game: `REV2`, 512 memory pools, 128 voices, one sink, an output of 0x2920 bytes, the client's own.
+- **Fix:** when neither `ExecuteAudioRendererRendering` is in the game's modules, the host serves `audren:u` itself (`engine/host/hle_audren_svc.c`), and `hle_audren.c` hands the SDK's calls to the SDK, whose client keeps all its own work. `hle_sf.c` gained services that read their requests: the raw arguments, the A / B / X / C buffers and the copied handles in, data, a copied handle and a new object (a domain object or a session) out (`sf_req`, `hle.h`). The manager opens renderers (`OpenAudioRenderer`, `GetWorkBufferSize`, an audio device object that answers nothing); a renderer answers its getters, `Start` / `Stop`, `QuerySystemEvent` (a kernel event a host thread signals every 5 ms while it is started) and `RequestUpdate` in the layout SDK 1.3.1's client builds and checks byte for byte (`RequestUpdateAudioRenderer`, sdk+0x1617d0; the file's header lists it): memory pools asked to attach are attached, the service mixes: a render thread renders a frame of the renderer's samples every 5 ms (clock-paced like `render_main`, into the host PCM output) from the voices (PCM16, DSP-ADPCM decoded as in the Nintendo header: 8-byte frames of 14 samples, coefficients at the voice's ADPCM parameter, history from the buffer's context), their channel resources' 24 destination volumes, the submixes' 24 × 24 volume matrices and the device sink's input buffers (downmixed to stereo), and the voices' played samples and consumed buffers come from that rendering; a stopped voice gives its buffers back. The first update of the game: `REV2`, 512 memory pools, 128 voices, one sink, an output of 0x2920 bytes, the client's own.
 - **Check:** on an AYN Thor (Turnip) the title and menu music, the opening movie's sound (two PCM16 stereo voices fed by the movie module) and the game's sound effects (DSP-ADPCM voices, one or two at a time) play through the host's output, and the voices' biquad filters (the game's low-pass, Q14 with a1 / a2 stored negated) are applied; heard by the player, not compared with a console.
 - **Open:** effects / splitters / the performance buffer are ignored (this game uses none); a renderer rate other than 48000 is resampled only linearly per block (logged `[RED]`); the mixes' buffer offsets (the running sum of the buffer counts: no field in the input) and the ADPCM context use (taken at a loop restart or a mid-stream start sample, otherwise the history carries over) are inferred.
-- **Found on:** [LEGO CITY UNDERCOVER](../../dm/games/010085500130A000/README.md) (SDK 1.3.1). A first stopgap answered the SDK's public renderer calls with nothing: past the abort, the game reached its title screen once its textures were fixed ([its note](../../dm/games/010085500130A000/README.md#resolved)).
+- **Found on:** [LEGO CITY UNDERCOVER](../../games/010085500130A000/README.md) (SDK 1.3.1). A first stopgap answered the SDK's public renderer calls with nothing: past the abort, the game reached its title screen once its textures were fixed ([its note](../../games/010085500130A000/README.md#resolved)).
 
 ### SDK 8's longer `AudioRendererParameter`
 
 - **Symptom:** abort with Result 0x499 in `audio::GetAudioRendererWorkBufferSize`.
 - **Cause:** SDK 8's `AudioRendererParameter` is one word longer than SDK 16's: its revision sits at +0x38. The host copies the game's parameter before switching it to CPU rendering with manual execution, and copied only 0x38 bytes, so `CheckValidRevision` read garbage.
 - **Fix:** it copies 0x40 now.
-- **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) (SDK 8.2.0).
+- **Found on:** [The Legend of Zelda: Link's Awakening](../../games/01006BB00C6F0000/README.md) (SDK 8.2.0).
 
 ### A renderer opened without an event
 
 - **Symptom:** the game is silent; only the game's updates render (catch-up frames that nothing plays). The log has `audren: OpenAudioRenderer (no event)` and no `render thread started`.
 - **Cause:** the game opens the renderer with `OpenAudioRenderer(handle, parameter, work, size)`, the form with no system event, and paces its own updates, but the renderer must still run every 5 ms. The host used to start its render thread only for the form with an event.
 - **Fix:** both forms go through one open that starts the thread (`hle_audren.c` `ar_open`).
-- **Found on:** [Balatro](../../dm/games/0100CD801CE5E000/README.md) (SDK 18.3.2, LÖVE's OpenAL Soft; one boot).
+- **Found on:** [Balatro](../../games/0100CD801CE5E000/README.md) (SDK 18.3.2, LÖVE's OpenAL Soft; one boot).
 
 <!-- PEANUTS(upstream-candidate): nxnative 18b435ac38 / a334797d12, more than one audio renderer -->
 ### A game with more than one renderer
@@ -47,7 +47,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Fix:** `hle_audren.c` keeps each renderer's state in `ar_t`, up to four at once (`AR_MAX`): its render thread with its own clock pacing, its output, the PCM blocks the output plays from, its catch-up queue with its lock and condition, its update, render and catch-up counts, and its upsampler history. Two renderers play through two outputs, which the sound card mixes. An SDK call that names only the `AudioRenderSystem` finds its renderer by `ar_of_sys`. `CloseAudioRenderer` joins that renderer's thread and frees its slot after the SDK's close. One lock (the recursive render lock) still serializes all rendering, since the header layout is decided once, from the first list, by trying each layout in turn; a frame takes about 0.02 ms. The thread dump prints one `audren: renderer N` line per renderer. Upstream's catch-up renders went from 7,625 to 0 or 1 in a run.
 - **The blocks are each renderer's own:** AudioOut queues a block's pointer and copies its samples when the sound card asks (`h_au_Append`, `pull` in `hle_audio.c`). Blocks kept in `render_main`'s statics would be filled by every render thread: a block queued for one output is rewritten by the other renderer's thread before it plays (one renderer's waveform on the other, single 5 ms frames between silences; nxnative issue #1336). The slots are static and `CloseAudioRenderer` joins the render thread before a slot is reused, so a block outlives its output.
 - **Updates before the systems are known:** each render thread names its renderer's `AudioRenderSystem` at its first render, right after the open. An update of a system not named yet, while two or more open renderers have none, used to go to the SDK unheld, so a renderer with effects that took two updates before its first render could lose an effect's initialization ([A renderer opened without effects is not held](#a-renderer-opened-without-effects-is-not-held)). Such an update now waits, at most 15 ms, for the render threads to name their systems (`ar_of_sys_wait`), when one of those renderers is held; one still unknown after that goes to the SDK unheld, as before. `t_audren_hold.c` checks the wait, the case without effects (no wait) and the timeout.
-- **Check:** `dm/host/tests/t_audren_layout.c` checks the lookup, the upsampler's separate history and that one renderer's queued blocks keep their samples while the other renders; `t_audren_work.c` opens two renderers at once and closes them one by one.
+- **Check:** `engine/host/tests/t_audren_layout.c` checks the lookup, the upsampler's separate history and that one renderer's queued blocks keep their samples while the other renders; `t_audren_work.c` opens two renderers at once and closes them one by one.
 - **Found on:** Mario & Luigi: Brothership (`01006D0017F7A000`, SDK 12.3.2, upstream): one renderer at 48 kHz, which sounds during the movie, and Unreal's mixer at 32 kHz. Ported for Crash Team Racing Nitro-Fueled (`0100F9F00C696000`), which opens one at 32 kHz at boot and one at 48 kHz when its intro starts; not yet run with the port.
 
 ### The SDK's open with an event calls the open without one (`t_in_open`)
@@ -55,14 +55,14 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** `audren: OpenAudioRenderer` logged twice right after the first open, with the same work buffer and "original device 1 mode 1", and a second render thread (the second log line used to be `[RED] audren: a second renderer`, which now means [more than one renderer](#a-game-with-more-than-one-renderer)). <!-- PEANUTS -->
 - **Cause:** not a second renderer: SDK 17.5.3's `OpenAudioRenderer` with an event opens it by calling the form without one through the PLT (`sdk+0x1e489c`), which the loader binds to the host's hook since that form has one ([A renderer opened without an event](#a-renderer-opened-without-an-event)), so `ar_open` ran twice for one renderer. The inner call started the render thread before the outer one had created the event, and the outer call took the renderer for a second one.
 - **Fix:** a thread-local flag (`t_in_open`) hands the inner call straight to the SDK with the host's CPU / manual copy of the parameter, and only the outer call starts the thread (`hle_audren.c`).
-- **Found on:** [ROMANCE OF THE THREE KINGDOMS 8 REMAKE](../../dm/games/0100C2A01A730000/README.md) (SDK 17.5.3).
+- **Found on:** [ROMANCE OF THE THREE KINGDOMS 8 REMAKE](../../games/0100C2A01A730000/README.md) (SDK 17.5.3).
 
 ### The renderer event as the service gives it: a kernel event
 
 - **Symptom:** the frame loop stops for good as a level loads while audio keeps rendering. The main thread waits in `os::WaitSystemEvent` under `CAudioMemoryPool::Shutdown`, and a sound thread of higher priority waits on the same condition variable.
 - **Cause:** with the DSP service (device 0, what the game asks for) `OpenAudioRenderer` attaches the service's renderer event, a kernel readable event (`AttachReadableHandleToSystemEvent`, auto-clear). With CPU rendering and manual execution, which the host switches to ([Running the SDK's own renderer on the CPU](#running-the-sdks-own-renderer-on-the-cpu)), it creates a local one instead (`CreateSystemEvent(event, AutoClear, false)`, SDK 4: `sdk+0x190b6c`). Signalling a local auto-clear event wakes one waiter, the one of highest priority. A kernel event wakes every waiter, and each one tries `ResetSignal`. Donkey Kong Country: Tropical Freeze waits on the event from two threads: its sound thread (priority 29, `main+0x971e8`) every frame, and the main thread while it detaches an audio memory pool (`main+0x6fa8c`: `RequestDetachMemoryPool`, then wait and update until `IsMemoryPoolAttached` is false). The sound thread took every wake, and the main thread never woke again.
 - **Fix:** when the game opened the renderer for the service, the host replaces the SDK's local event with an inter-process auto-clear one (`DestroySystemEvent`, then `hle_bind_system_event(event, 1)` in `ar_open`), and the game's event waits on a copy of its read end. That event is the renderer's own, not the game's ([The renderer event belongs to the renderer, not the game](#the-renderer-event-belongs-to-the-renderer-not-the-game)). The SDK's renderer signals through `os::SignalSystemEvent`, which handles either kind. A game that opens a CPU renderer itself keeps the SDK's local event.
-- **Found on:** [Donkey Kong Country: Tropical Freeze](../../dm/games/0100C1F0051B6000/README.md) (SDK 4.4.0): the first level's load after the intro cinematic.
+- **Found on:** [Donkey Kong Country: Tropical Freeze](../../games/0100C1F0051B6000/README.md) (SDK 4.4.0): the first level's load after the intro cinematic.
 
 ### The renderer event belongs to the renderer, not the game
 
@@ -76,22 +76,22 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** none of its own; command generation races the game's `Update` on SDKs whose lock is not at SDK 16's offset.
 - **Cause:** `AudioRenderSystem::Update` holds a mutex in `AudioRenderSystem`; `GenerateCommand` does not take it, so the host does (the auto-mode system thread does the same in `SendCommandToDsp`). Which mutex depends on the SDK: `nn::os::LockMutex(MutexType *)` at +0x1d0 in SDK 4.4 and at +0x1d8 in 6.4–8.2, `SdkMutexType::Lock` at +0x1d8 in 10.4–11.4, +0x1f0 in 13.3–16.2 and +0x1f8 in 17.5 (the `sdk` builds of 24 games on hand), inlined in 19 and 20 (+0x2d0, the Span layout: [SDK 20's `AudioRenderSystem` layout](#sdk-20s-audiorendersystem-layout)). The host took SDK 16's for every SDK before 20, which wrote a lock word into another field and excluded nothing.
 - **Fix:** `update_lock` in `hle_audren.c` reads it off the SDK's own `Update`: the register the prologue adds the offset to and moves into x0 before its first `bl`, whose PLT slot must hold `LockMutex` or `SdkMutexType::Lock`; anything else keeps SDK 16's.
-- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) (4.4), the first game it was plainly wrong for.
-- **Check:** checked with sound on [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md) (11.4, +0x1d8), [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (7.3, `MutexType` +0x1d8) and [Super Mario Odyssey](../../dm/games/0100000000010000/README.md) (7.3, which is silent for its first minute with either lock).
+- **Found on:** [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) (4.4), the first game it was plainly wrong for.
+- **Check:** checked with sound on [Big Brain Academy: Brain vs. Brain](../../games/0100620012D6E000/README.md) (11.4, +0x1d8), [DRAGON QUEST XI S](../../games/01006C300E9F0000/README.md) (7.3, `MutexType` +0x1d8) and [Super Mario Odyssey](../../games/0100000000010000/README.md) (7.3, which is silent for its first minute with either lock).
 
 ### No `SdkMutexType` in SDK 3
 
 - **Symptom:** `FATAL audren: missing SDK symbol _ZN2nn2os12SdkMutexType4LockEv` right after the renderer's render thread starts.
 - **Cause:** the render path looked up `SdkMutexType::Lock` / `Unlock` before reading which lock the SDK's `Update` takes ([The renderer's update lock](#the-renderers-update-lock-update_lock)); SDK 3.5.1's `sdk` has no `SdkMutexType` and takes `nn::os::LockMutex` at +0x1f8.
 - **Fix:** `render_once` looks up the `SdkMutexType` functions only when `update_lock` does not find `LockMutex` (`hle_audren.c`).
-- **Found on:** [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md) (SDK 3.5.1), the first SDK 3 game through the audio renderer (Bayonetta 2's 3.6.0 plays through `AudioOut`).
+- **Found on:** [OCTOPATH TRAVELER](../../games/010057D006492000/README.md) (SDK 3.5.1), the first SDK 3 game through the audio renderer (Bayonetta 2's 3.6.0 plays through `AudioOut`).
 
 ### Where the `AudioRenderSystem` sits in `AudioRendererImpl`
 
 - **Symptom:** the sound is choppy: about two of every three 5 ms blocks are silent (a `DM_AUDIO_DUMP`), with no underruns. The log's `catch-up renders so far` grows by one for each rendered frame (2000 of every 2000), and every update logs `no frame rendered before update N`.
 - **Cause:** the host's takeover of `AudioRendererImpl::ExecuteAudioRendererRendering` found the `AudioRenderSystem` at a fixed `+0x60`, where SDK 16 and 20 keep it. SDK 3.4 keeps it at `+0x50` (`add x19, x0, #0x50` in the prologue, `sdk+0x188a10`). With the wrong pointer, the execution mode and rendering device came from other fields, so each render on the 5 ms render thread failed with 0x40299 and played a silent block. Only the game's updates rendered: one catch-up frame each, at 60 Hz instead of 200.
 - **Fix:** `impl_sys_off` in `hle_audren.c` reads the offset from the SDK's own function: the first `add xd, x0, #imm` before the first branch. If it finds none, it keeps `+0x60`. Every other `sdk` build on hand (18 games, SDK 4.5 to 21) reads `+0x60`.
-- **Found on:** [SteamWorld Dig](../../dm/games/01009320084A4000/README.md) and [SteamWorld Dig 2](../../dm/games/0100CA9002322000/README.md) (both ship the same SDK 3.4.0 `sdk` build).
+- **Found on:** [SteamWorld Dig](../../games/01009320084A4000/README.md) and [SteamWorld Dig 2](../../games/0100CA9002322000/README.md) (both ship the same SDK 3.4.0 `sdk` build).
 - **Check:** after the fix, the log has `audren: AudioRenderSystem at +0x50 in AudioRendererImpl`, a few dozen catch-up renders per 2000 frames, and a dump with no silent blocks once the music starts.
 
 ### The render thread's route through the public `ExecuteAudioRendererRendering` (SDK 20)
@@ -99,7 +99,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** `CommandListProcessor::Process` crashes now and then (SIGSEGV under `render_main`, once at 60 s and once at 134 s in the shrine); every `RequestUpdate` renders a catch-up frame.
 - **Cause:** the public `ExecuteAudioRendererRendering` (`sdk+0x221e90`) reaches `AudioRendererImpl::ExecuteAudioRendererRendering` (`sdk+0x22ca88`, `x0 += 0x60` and a jump through the PLT) through the vtable, so the host's takeover of the `Impl` function was never called. The SDK's own `AudioRenderSystem::ExecuteAudioRendererRendering` ran instead (no update lock), every `RequestUpdate` rendered a catch-up frame because the host's render counter never moved, and the two threads wrote the same command buffer.
 - **Fix:** the host also takes over `AudioRenderSystem::ExecuteAudioRendererRendering`, the PLT target (`hle_audren.c`); catch-ups fell from one per update to 3 per run.
-- **Found on:** [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) (SDK 20).
+- **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) (SDK 20).
 - **Note:** the same SDK's other `AudioRenderSystem` layout is in [SDK 20's `AudioRenderSystem` layout](#sdk-20s-audiorendersystem-layout).
 
 ### A renderer below 48 kHz with no upsampler on the CPU
@@ -107,7 +107,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** SIGSEGV at address 0x18 in `UpsamplerManager::Allocate` on the render thread.
 - **Cause:** a DeviceSink below 48 kHz is upsampled by the SDK's upsampler, and `AudioRenderSystem::SetUpRenderResourceSet` allocates the `UpsamplerManager` only for the DSP (`sdk+0x21eb6c`: rate 0x7d00 and rendering device +0x48 == 0); with the host's CPU rendering the manager pointer (`AudioRenderSystem+0x150`, the render context's +0x20) is null.
 - **Fix:** the host answers `Allocate` on a null manager with no upsampler, so the generator skips the upsample command (`sdk+0x225b40`), and resamples the DeviceSink's stereo downmix 3:2 itself (a 16-tap windowed sinc in three phases, `up_3_2` in `hle_audren.c`), 240 samples per 5 ms frame for the 48 kHz output.
-- **Found on:** [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md): rate 32000, 160 samples per frame, `GenerateSinkCommands` `sdk+0x225a80`.
+- **Found on:** [DRAGON QUEST VII Reimagined](../../games/0100A9D01C446000/README.md): rate 32000, 160 samples per frame, `GenerateSinkCommands` `sdk+0x225a80`.
 - **Note:** until then the output code assumed an upsampled buffer at 32 kHz that no game had produced.
 
 ### A sound engine's heap too small for its renderer and players
@@ -115,8 +115,8 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** the main thread spins at start-up in a resource wait (a `YieldThread` loop, no crash), right after `OpenAudioRenderer`.
 - **Cause:** the DSP service and an application's local SDK server use different command/state representations. The host forwarded the local CPU server's work-buffer requirement as the guest's DSP-service requirement. Larger local command structures could then exhaust a fixed sound heap that fits the service's budget. Changing only the device / execution fields in the local sizing routine does not reveal this difference: it still sizes the same compiled structures. The game note records the comparison against Horizon's actual sizing code and the resulting allocation failure.
 - **Fix:** `ar_service_work_size` in `hle_audren.c` computes the Horizon service budget through renderer revision 15, with revision gates for graph/splitter storage, effect states, performance frames and command storage. A DSP caller receives that size. On open the host independently asks the SDK for its CPU/manual requirement and supplies a page-aligned, zeroed backend buffer if it exceeds the caller's capacity; a buffer below the declared service requirement is rejected. Both open forms share the allocation, including a nested no-event open. Failed opens free it; close joins the render thread, closes the SDK renderer, then frees it. Explicit CPU renderers keep their SDK contract. A sufficient caller buffer is reused; revisions beyond the verified service model retain the SDK size. No firmware is loaded or distributed at runtime, and no game's heap constants change.
-- **Found on:** [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md).
-- **Check:** `make -C dm/host/tests GAME=<id> audren-work` checks independently obtained Horizon sizing fixtures, both public parameter layouts, uninitialized padding, unsupported revisions, nested opens, undersized buffers, failure cleanup, caller-owned storage and close lifetime. The sizing implementation also matched 360 seeded parameter sets executed through Horizon's original machine code across REV1–REV15. The game note records the original-heap reproduction and audio check.
+- **Found on:** [Hyrule Warriors: Age of Calamity](../../games/01002B00111A2000/README.md).
+- **Check:** `make -C engine/host/tests GAME=<id> audren-work` checks independently obtained Horizon sizing fixtures, both public parameter layouts, uninitialized padding, unsupported revisions, nested opens, undersized buffers, failure cleanup, caller-owned storage and close lifetime. The sizing implementation also matched 360 seeded parameter sets executed through Horizon's original machine code across REV1–REV15. The game note records the original-heap reproduction and audio check.
 
 ## Command lists by SDK
 
@@ -125,7 +125,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** no sound after boot; `audren: no DeviceSink (ID 0x13) in the command list` and a malformed-command error persist even when later command lists are valid.
 - **Cause:** the host's render thread can generate commands before the game's first `RequestUpdate`. Mario Kart 8 Deluxe's first list ended in a zeroed third command, so none of the supported header layouts could walk it. `capture` nevertheless latched the default layout and consumed the one-time sink scan. Later SDK 6 headers were read as SDK 8–20 headers, and SDK 4's DeviceSink was never found. Retrying only header detection still leaves the sink scan consumed.
 - **Fix:** select the header only when the whole list walks in a supported layout. Until then, return a silent frame before the sink scan; the first valid list can select both the header and its sink. `t_audren_layout` reproduces the failure and checks stereo PCM for SDK 4, 6, 16 and 21, with valid-first, empty and incomplete startup lists and SDK 21's short first list.
-- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) (SDK 4.4.0; [PR #331](https://github.com/seedds/nxnative/pull/331)).
+- **Found on:** [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) (SDK 4.4.0; [PR #331](https://github.com/seedds/nxnative/pull/331)).
 
 ### Malformed later command lists and bounded histogram logging
 
@@ -146,7 +146,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** no sound: `[RED] audren: no DeviceSink (ID 0x10) in the command list, 0 commands of 0x148 bytes`.
 - **Cause:** SDK 4's command list has SDK 6's header, but its DeviceSink (`CommandBuffer::GenerateDeviceSinkCommand`, `sdk+0x19e690`) is ID 0xf and 0x130 bytes: device name +0x14, upsample buffer +0x118, input count +0x120, input indices as bytes from +0x124.
 - **Fix:** `capture` takes the one 0x130-byte command with 1 to 6 inputs when there is no 0x148-byte one (`g_sink4` in `hle_audren.c`).
-- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) (4.0.0, SDK 4.4.0; one boot).
+- **Found on:** [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) (4.0.0, SDK 4.4.0; one boot).
 - **Note:** its `AudioRenderSystem::Update` (`sdk+0x19b77c`) locks an `nn::os::MutexType` at +0x1d0, not SDK 16's `SdkMutexType` at +0x1f0; see [The renderer's update lock (`update_lock`)](#the-renderers-update-lock-update_lock).
 
 ### SDK 6: the DSP command header layout
@@ -154,14 +154,14 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** no sound; red `audren: command 1 in the command list is malformed (magic 0 size 0)`.
 - **Cause:** SDK 6's DSP command header is +0x04 size (s16), +0x06 command ID (s16), +0x10 enabled, where SDK 8–20 have +0x04 enabled, +0x05 ID, +0x06 size (`CommandListProcessor::Process`, `sdk+0xaaa00`); its DeviceSink is ID 0x10.
 - **Fix:** `capture` in `hle_audren.c` takes the layout whose walk finds the 0xcafebabe magic on every command of the first valid list; [incomplete startup lists](#incomplete-startup-lists-must-not-select-the-command-layout) leave detection open.
-- **Found on:** [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md) (SDK 6.5.0).
+- **Found on:** [Fire Emblem: Three Houses](../../games/010055D009F78000/README.md) (SDK 6.5.0).
 
 ### SDK 5: a startup list that walks in two layouts, and a 0x138-byte DeviceSink
 
 - **Symptom:** no sound: `[RED] audren: no DeviceSink (ID 0x13) in the command list, 0 commands of 0x148 bytes` and `[RED] audren: command 2 in the command list is malformed (offset 0x3e, …)`, with `first-frame commands 13, by command ID:  0×2`.
 - **Cause:** SDK 5.4.0's command list has SDK 6's header. Its first list holds two commands, the first of ID 0x14 and 0x14 bytes, so it walks in the SDK 8–20 layout as well (the ID read as the size), and that layout was taken because it is tried first. Its DeviceSink (`CommandBuffer::GenerateDeviceSinkCommand`, `sdk+0x233890`) is SDK 4's (ID 0xf, device name +0x14, upsample buffer +0x118, input count +0x120) but 0x138 bytes, with the input indices as s16 from +0x124.
 - **Fix:** `capture` in `hle_audren.c` takes a header layout only from a list that walks in exactly one; a list that walks in none or in several is a silent frame. The sink scan takes the one 0x130-byte (s8 indices) or 0x138-byte (s16 indices, `g_sink5`) command with 1 to 6 inputs. `t_audren_layout` covers SDK 5 and Bastion's first list.
-- **Found on:** [Bastion](../../dm/games/010038600B27E000/README.md) (1.0.0, SDK 5.4.0).
+- **Found on:** [Bastion](../../games/010038600B27E000/README.md) (1.0.0, SDK 5.4.0).
 
 ### Unaligned command headers during layout probing
 
@@ -169,20 +169,20 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Cause:** interpreting the command ID as another layout's size can advance the candidate pointer off word alignment. Typed header loads then have undefined C behavior even though arm64 supports the machine load. A wrong size could also take the next header outside the generated list.
 - **Fix:** `cmd_size`, `cmd_id` and the magic check decode multibyte wire fields with `memcpy`. `cmd_ok` verifies that the complete header and command fit before consuming them; malformed-command diagnostics do not dereference a rejected header. All supported SDK layouts use the same readers, with no game gate.
 - **Check:** `t_audren_layout` checks deliberately unaligned headers, every truncated header/body length, invalid signed sizes and stereo PCM for SDK 4/6/16/21, including recovery from incomplete startup lists. The shipped SDK 6 processor reads the enabled byte at +0x10 before dispatching any command, confirming the 0x11-byte minimum used by the parser. Its UBSan alignment suppression was removed.
-- **Found on:** the sanitizer audit's SDK 4/6 fixtures, representing [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) and [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md); no game crash was attributed to this undefined load.
+- **Found on:** the sanitizer audit's SDK 4/6 fixtures, representing [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) and [Fire Emblem: Three Houses](../../games/010055D009F78000/README.md); no game crash was attributed to this undefined load.
 
 ### SDK 8: command IDs numbered differently
 
 - **Symptom:** no music and no sound effects, only the movies' sound (the log repeats `audren: first-frame commands …` every frame and never prints `DeviceSink inputs`).
 - **Cause:** SDK 8 numbers the DSP commands differently: its command list goes 4×6, 7×24, 11×2, 16×1, 21×1 where SDK 20's goes 7×6, 11×24, 15×2, 20×1, 25×1, and the output command (DeviceSink, the same 0x148-byte layout with device name `MainAudioOut`, six inputs) is 0x10, not SDK 16's 0x13. The host never found it and played silence.
 - **Fix:** when the expected ID is missing from the first full command list, `capture` in `hle_audren.c` now takes the one 0x148-byte command with 1 to 6 inputs as the sink and logs the ID it adopted.
-- **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) (SDK 8.2.0).
+- **Found on:** [The Legend of Zelda: Link's Awakening](../../games/01006BB00C6F0000/README.md) (SDK 8.2.0).
 
 ### SDK 20's `AudioRenderSystem` layout
 
 - **Cause:** in SDK 20 the getters the host used (`GetExecutionMode`, `GetRenderingDevice`, `GetCommandBufferWorkBufferSize`) are inlined away, `GenerateCommand` takes and returns a `Span<std::byte>` (the generated list comes back in x0 / x1), the device and mode are words at +0x48 / +0x4c, the command buffer is at +0xf8 / +0x100, and `UpdateImpl` locks the mutex at +0x2d0 instead of +0x1f0. The DeviceSink command became ID 0x14 (SDK 20 inserted a command before it) with the same layout.
 - **Fix:** `render_once` picks the layout by whether the Span version of `GenerateCommand` exists (`hle_audren.c`).
-- **Found on:** [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md).
+- **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md).
 - **Note:** the render thread's call takes another route in this SDK too: see [The render thread's route through the public `ExecuteAudioRendererRendering` (SDK 20)](#the-render-threads-route-through-the-public-executeaudiorendererrendering-sdk-20); the update lock at +0x2d0 is in [The renderer's update lock (`update_lock`)](#the-renderers-update-lock-update_lock).
 
 ### SDK 21 DSP command header without a magic
@@ -190,7 +190,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** no sound; red `audren: command 0 in the command list is malformed (first word 0x181901 size 0)`.
 - **Cause:** SDK 21's DSP command header has no magic: +0x00 enabled (bit 0), +0x01 command ID, +0x02 size (s16), +0x04 estimated time, +0x08 node ID (`CommandListProcessor::Process`, `sdk+0x24fd50`), and every command body moved 8 bytes forward. DeviceSink is still ID 0x14 but 0x140 bytes: input count +0x128, input indices +0x12c, upsample buffer +0x120 (written at `sdk+0x23a7b0`). `AudioRenderSystem` keeps SDK 20's offsets (update lock +0x2d0).
 - **Fix:** `capture` (`hle_audren.c`) tries this layout when neither magic walk works, bounded by the generated list's length. Its first lists hold 4 commands or fewer, so the layout is now chosen on the first non-empty list.
-- **Found on:** [Rhythm Heaven Groove](../../dm/games/0100D9F01D474000/README.md) (SDK 21.4.0, one boot).
+- **Found on:** [Rhythm Heaven Groove](../../games/0100D9F01D474000/README.md) (SDK 21.4.0, one boot).
 
 ## AudioOut and devices
 
@@ -215,7 +215,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** FMOD waits for buffer release after stopping an AudioOut, hanging the game during a scene transition.
 - **Cause:** the host stopped its backend but left unplayed and partially played buffers in the pending queue, so no callback could release them.
 - **Fix:** after stopping a started backend, `au_release_pending` moves the pending buffers to the released queue in order, resets the partial-buffer position and signals the client's release event and the host waiter. Calling Stop on an already stopped output preserves buffers queued for its next Start.
-- **Found on:** [Pokémon Brilliant Diamond](../../dm/games/0100000011D90000/README.md): reported on 1.0.0 in [PR #190](https://github.com/seedds/nxnative/pull/190); the 1.3.0 bring-up passed that transition before this fix.
+- **Found on:** [Pokémon Brilliant Diamond](../../games/0100000011D90000/README.md): reported on 1.0.0 in [PR #190](https://github.com/seedds/nxnative/pull/190); the 1.3.0 bring-up passed that transition before this fix.
 - **Check:** `t_audio_spsc` covers a partially consumed buffer, queue wraparound, release notification, repeated Stop and buffers queued before Start, then runs its 100,000-buffer producer/consumer stress test.
 
 ### RemoteIO's default I/O buffer duration
@@ -230,8 +230,8 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** clicks and dropouts on the Mac, heard as clipping; the log's `audio #N device callbacks` lines show hundreds of underruns per 2000 callbacks. Closing an output can also log `[RED] audio device buffer: ... (status 560947818)` (`!obj`).
 - **Cause:** the Mac's default output asks for 512 device frames per callback (10.7 ms at 48 kHz; 557 frames of the 48 kHz stream when the device runs at 44.1 kHz), more than a game that keeps only a few small blocks queued has ready every time. Unicorn Overlord on a MacBook Pro's speakers: 250–290 underruns in every 2000 callbacks at 48 kHz (0.1–0.2 s of zeros), about 1,000 at 44.1 kHz. Whether a game underruns depends on how much it queues: 13 Sentinels (2.8 blocks queued, like Unicorn Overlord's 3.0, but larger ones) had none at 512 frames.
 - **Fix:** like iOS's session buffer, the Mac sets its output unit's device buffer to about 5 ms of device frames (`kAudioDevicePropertyBufferFrameSize`, 240 at 48 kHz, 221 at 44.1 kHz), within the device's supported range (`au_buffer` in `hle_audio.c`). It reapplies this when the default output changes and when the same device's output sample rate changes; `CurrentDevice` alone does not notify a rate change. An unchanged buffer is not written again, since a write can itself notify the format listener. Both listeners are removed before uninitializing or disposing the unit, including a failed open: disposal otherwise calls the listener after the device has gone (`!obj`). The log reads back the actual frame count. `DM_DBG_AU_FRAMES=N` asks N frames instead.
-- **Found on:** [Unicorn Overlord](../../dm/games/010069401ADB8000/README.md) (Asian release 1.05 on the Mac).
-- **Check:** [PR #262](https://github.com/seedds/nxnative/pull/262) reports Unicorn Overlord at 240 frames: 0 underruns in 10,000 callbacks; 13 Sentinels stays at 0. A silent Core Audio probe on a Mac mini reproduced the disposal error and the stale buffer after a rate change, then verified the fixes: default output switched between USB at 48 kHz and speakers at 44.1 kHz with callbacks continuing, and the same speakers at 44.1 / 96 / 48 kHz used 221 / 480 / 240 frames. The original default output and device rates were restored. `make -C dm/host/tests GAME=<id> audio-device` checks setup, device and rate notifications, scope filtering, buffer limits, synchronous notifications, the diagnostic override, absent devices, close and failed-open listener cleanup without audio hardware.
+- **Found on:** [Unicorn Overlord](../../games/010069401ADB8000/README.md) (Asian release 1.05 on the Mac).
+- **Check:** [PR #262](https://github.com/seedds/nxnative/pull/262) reports Unicorn Overlord at 240 frames: 0 underruns in 10,000 callbacks; 13 Sentinels stays at 0. A silent Core Audio probe on a Mac mini reproduced the disposal error and the stale buffer after a rate change, then verified the fixes: default output switched between USB at 48 kHz and speakers at 44.1 kHz with callbacks continuing, and the same speakers at 44.1 / 96 / 48 kHz used 221 / 480 / 240 frames. The original default output and device rates were restored. `make -C engine/host/tests GAME=<id> audio-device` checks setup, device and rate notifications, scope filtering, buffer limits, synchronous notifications, the diagnostic override, absent devices, close and failed-open listener cleanup without audio hardware.
 - **Open:** the listed HDMI output was not retained as the system default during the probe, so switching to it remains unvalidated. The probe verifies silent host playback; gameplay listening after these listener changes has not been repeated.
 
 ### The ring / silent switch muted the game on iOS
@@ -239,7 +239,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** a game is silent on an iPhone whose ring / silent switch is set to silent, though the volume is up; a game or video app plays through the switch.
 - **Cause:** the audio session's category was `AVAudioSessionCategorySoloAmbient`, which iOS silences with the switch.
 - **Fix:** `front_ios_audio_session` in `front_ios.m` sets `AVAudioSessionCategoryPlayback`: the switch no longer mutes the game, and it still interrupts other apps' audio, as `SoloAmbient` did. The host still suspends its output when the app goes to the background (no background audio mode is declared).
-- **Found on:** [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) (iPhone: reported by the player); also [issue #155](https://github.com/seedds/nxnative/issues/155), whose commenter has to toggle the switch to hear any game.
+- **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) (iPhone: reported by the player); also [issue #155](https://github.com/seedds/nxnative/issues/155), whose commenter has to toggle the switch to hear any game.
 - **Check:** open question, not run on a device: with the switch on silent, the game's sound should play; the log's `audio session:` line shows the session came up.
 
 ### Interruptions that stop RemoteIO callbacks
@@ -250,7 +250,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
   - `front_ios.m` observes `AVAudioSessionInterruptionNotification` (began → the silent sink stands in, ended → session up again and resume; becoming active also ends an interruption whose "ended" never came);
   - `front_ios.m` also observes `AVAudioSessionMediaServicesWereResetNotification` (`dm_audio_reset` recreates every AudioUnit);
   - a watchdog in `hle_audio.c` switches any started output whose device has not called back for 200 ms in focus to the silent sink, retrying the AudioUnit after 1, 2, 4, 8 s. A start that fails (session still held by a call) falls back the same way instead of aborting.
-- **Check:** the log shows `audio session: interrupted`, `the device has not called back for N ms` and `AudioUnit restarted`. `tests/t_audio.c` (in `dm/host`) scenario 3 stops a playing AudioUnit behind the host's back.
+- **Check:** the log shows `audio session: interrupted`, `the device has not called back for N ms` and `AudioUnit restarted`. `tests/t_audio.c` (in `engine/host`) scenario 3 stops a playing AudioUnit behind the host's back.
 
 ### AudioUnit construction before output publication
 
@@ -269,7 +269,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** combined numbers mislead: one fully fed output plus one fed by nobody look like "every other callback underruns, 2.0 blocks queued".
 - **Cause:** a game may open several outputs. Engage opens one AudioOut from Wwise (`main+0x177d924`, no release event, the game polls); on the phone it opened a second one later, and the Mac runs never did. Unity's FMOD also has an output (`main+0x4aec0c` / `0x4aec4c`).
 - **Fix:** the host logs each output as `audio #N`: the open with its call site, Start / Stop / Close (the first 32 per output), and the callback statistics normally every 2000 of that output's callbacks, through the [watchdog](#periodic-diagnostics-outside-the-audiounit-callback).
-- **Found on:** [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md).
+- **Found on:** [Fire Emblem Engage](../../games/0100A6301214E000/README.md).
 
 ### Checking audio without listening
 
@@ -280,35 +280,35 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** a null read at `sdk+0x1f2314` as the first movie starts (the title menu's background, right after the first press), in `nn::audio::SetAudioOutVolume`, called from `main+0x1c4fbc`.
 - **Cause:** the call is on the AudioOut the game opens for the movie's AAC sound (`OpenDefaultAudioOut` without an event, `main+0x1c48c0`). The SDK's version calls the audout session's virtual method, and the host never made the session. The game sets the volume every frame while a movie plays.
 - **Fix:** the host keeps the volume per output and scales the PCM16 it plays, saturating; `GetAudioOutVolume` reads it back (`hle_audio.c`).
-- **Found on:** [STEINS;GATE RE:BOOT](../../dm/games/01008BC024FDE000/README.md) (SDK 20.5.17, M2's ADV engine; the one call it needed).
+- **Found on:** [STEINS;GATE RE:BOOT](../../games/01008BC024FDE000/README.md) (SDK 20.5.17, M2's ADV engine; the one call it needed).
 
 ### AudioOut buffer count from the host queue
 
 - **Symptom:** a null read in `audio::GetAudioOutBufferCount` on Wwise's sink wakeup thread (`sdk+0x1e7ed0`, from `main+0x30faae8`).
 - **Cause:** after every release event Wwise asks how many buffers are still queued and marks the sink starved at 0; the SDK's version read the audout session the host never made.
 - **Fix:** it answers from the host queue: appended and not yet played to the end (`hle_audio.c`).
-- **Found on:** [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md) (19.3.11; one boot).
+- **Found on:** [Pokémon Legends: Z-A](../../games/0100F43008C44000/README.md) (19.3.11; one boot).
 
 ### Audio device output volume and names
 
 - **Symptom:** an abort in `sm::Initialize` under `audio::GetAudioDeviceOutputVolume` (the game thread, `main+0xee8edc`).
 - **Fix:** the volume `SetAudioDeviceOutputVolume` sets is now kept and read back (`hle_audren.c`). `audio::GetAudioOutName` is hooked too.
-- **Found on:** [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md) (SDK 19.3.1, Unreal Engine 4.27: `GetAudioDeviceOutputVolume`); [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md) (SDK 11: `GetAudioOutName`).
-- **Note:** older SDKs name some device calls differently (`ListAudioDeviceName` / `GetActiveAudioDeviceName`, `OpenDefaultAudioOut` in SDK 12; [Older SDK names for the same calls](services.md#older-sdk-names-for-the-same-calls)), and [Super Mario Odyssey](../../dm/games/0100000000010000/README.md) (SDK 7) aborted in `audio::AcquireAudioDeviceSwitchNotification` ([SDK calls that open a system service through sm](services.md#sdk-calls-that-open-a-system-service-through-sm)).
+- **Found on:** [DRAGON QUEST VII Reimagined](../../games/0100A9D01C446000/README.md) (SDK 19.3.1, Unreal Engine 4.27: `GetAudioDeviceOutputVolume`); [13 Sentinels: Aegis Rim](../../games/01003FC01670C000/README.md) (SDK 11: `GetAudioOutName`).
+- **Note:** older SDKs name some device calls differently (`ListAudioDeviceName` / `GetActiveAudioDeviceName`, `OpenDefaultAudioOut` in SDK 12; [Older SDK names for the same calls](services.md#older-sdk-names-for-the-same-calls)), and [Super Mario Odyssey](../../games/0100000000010000/README.md) (SDK 7) aborted in `audio::AcquireAudioDeviceSwitchNotification` ([SDK calls that open a system service through sm](services.md#sdk-calls-that-open-a-system-service-through-sm)).
 
 ### No audio input devices
 
 - **Symptom:** SDL3's audio driver lists the input devices (AudioIn) when its audio starts. `[RED] sf: the game connects to service audren:u itself`, then `nn::diag abort: Result 0xe15` under `audio::AcquireAudioDeviceNotificationForInput` (`sdk+0x5633c`).
 - **Cause:** the host has no microphone. The input device-change notification goes through the audio device service, like the output one the host answers.
 - **Fix:** `ListAudioIns` reports none, both opens fail, and the calls that need an open AudioIn answer without touching the game's object (`hle_audio.c`). `AcquireAudioDeviceNotificationForInput` binds an event that is never signaled and returns 0x499 when acquired again, as the SDK does with a flag of its own (SDK 13.3.0 `sdk+0x56300`: `+0x851`, the output's `+0x852`; `hle_audren.c`).
-- **Found on:** [Absolum](../../dm/games/0100A83022A22000/README.md) (SDK 18.3.2, FNA on .NET NativeAOT with SDL3; one boot each); [Portal 2](../../dm/games/0100ABD01785C000/README.md) (SDK 13.3.0: its audio thread at start, `main+0x19f37c`).
+- **Found on:** [Absolum](../../games/0100A83022A22000/README.md) (SDK 18.3.2, FNA on .NET NativeAOT with SDL3; one boot each); [Portal 2](../../games/0100ABD01785C000/README.md) (SDK 13.3.0: its audio thread at start, `main+0x19f37c`).
 
 ### `OpenAudioOut` without a release event (SDK 22)
 
 - **Symptom:** `game called nn::diag abort: Result 0xe15, call site sdk+0x1f8704`, i.e. inside `nn::audio::CreateAudioOutManagerByHipc+0xb4`, before any audio device opened.
 - **Cause:** SDK 22 calls **`nn::audio::OpenAudioOut(AudioOut*, const char*, const AudioOutParameter&)`** (`sdk+0x1f7914`, `nn::audio::OpenAudioOut(AudioOut*, const char*, const AudioOutParameter&)`'s failure path) — the overload without the `SystemEvent` the host implemented (`_ZN2nn5audio12OpenAudioOutEPNS0_8AudioOutEPKcRKNS0_17AudioOutParameterEPNS_2os11SystemEventE`). With no hook the SDK's own IPC path ran and the audout service is not there.
 - **Fix:** `hle_audio.c` gained the 4-argument hook, which opens through the same `au_open_at` and leaves the release event NULL (`au_open_at(g, NULL, name, param, __builtin_return_address(0))`), so the output polls its released buffers. The log then reads `OpenAudioOut … , no release event (the game polls)`.
-- **Found on:** [Well Dweller](../../dm/games/0100217023F6C000/README.md) (SDK 22.2.0); the game's first `AudioOut` is the "DeviceOut" form, the second its 48 kHz music output.
+- **Found on:** [Well Dweller](../../games/0100217023F6C000/README.md) (SDK 22.2.0); the game's first `AudioOut` is the "DeviceOut" form, the second its 48 kHz music output.
 
 ### SDK 21's OutputStream on a virtual output device
 
@@ -318,7 +318,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **The frames are interleaved:** `WriteOutputStream` takes L, R, L, R, although the game's code that zeroes an unfilled tail (`main+0xad1684`) steps by a period per channel. Read as planar, each 10 ms block's first half played as left and its second half as right, each at half speed: all sound an octave low (voices very deep) with a jump at every block (crackling). In `DM_AUDIO_DUMP` that shows as a spectrum mirrored about 12 kHz (33-39 % of the energy above 20 kHz where 0.00 % belongs) and channels whose samples alternate between two signals (lag-1 autocorrelation 0.18, lag-2 0.99). `t_output_stream` checks the order.
 - **A larger statistics result ends the game:** Star Fox keeps its 24 bytes at `sp` with its stack canary right behind them (`main+0xbce9b90`), so a 32-byte result ended in `__stack_chk_fail` on the audio thread (`CRASH sig=4`, `lr=main+0xbce9f98`).
 - **Focus:** Star Fox closes its stream when its window loses focus and opens a new one when it regains it; 14 rounds went by with the sound intact.
-- **Found on:** Xenoblade Chronicles 2, Nintendo Switch 2 Edition (`0400E95004038001`) (SDK 21.4.4, one or two 2-channel streams at 48 kHz, 10 ms periods, 40 ms capacity; the second when the active device is `AudioExternalOutput`); [Star Fox](../../dm/games/0400E88025B1A000/README.md) (Wwise 2024.1, SDK 21.4.4).
+- **Found on:** Xenoblade Chronicles 2, Nintendo Switch 2 Edition (`0400E95004038001`) (SDK 21.4.4, one or two 2-channel streams at 48 kHz, 10 ms periods, 40 ms capacity; the second when the active device is `AudioExternalOutput`); [Star Fox](../../games/0400E88025B1A000/README.md) (Wwise 2024.1, SDK 21.4.4).
 
 ## Codecs
 
@@ -331,22 +331,22 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
   - the single-stream C interface (`GetHardwareOpusDecoderWorkBufferSize`, `InitializeHardwareOpusDecoder`, `DecodeOpusInterleavedWithHardware`, …) is forwarded to the `sdk`'s software `OpusDecoder` C interface with a host-held decoder state per game object.
   - the multi-stream C interface, including the SDK 12+ overload with an option argument, goes to the `sdk`'s software `OpusMultiStreamDecoder` C interface, with a host-held state per game object as for the single-stream decoder. `GetHardwareOpusMultiStreamDecoderProcessingTime` reports 0.
   - the two-argument `GetHardwareOpusDecoderWorkBufferSize` is hooked beside the three-argument one.
-- **Found on:** [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md) (SDK 9.6: only the `HardwareOpusMultiStreamDecoder` class and the four-argument size); [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) (1.4.3, the single-stream C interface); [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md) (SDK 11.4.3, the two-argument size); [Unicorn Overlord](../../dm/games/010069401ADB8000/README.md) (SDK 16.2.4, the multi-stream C interface; one boot).
+- **Found on:** [Hyrule Warriors: Age of Calamity](../../games/01002B00111A2000/README.md) (SDK 9.6: only the `HardwareOpusMultiStreamDecoder` class and the four-argument size); [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md) (1.4.3, the single-stream C interface); [Big Brain Academy: Brain vs. Brain](../../games/0100620012D6E000/README.md) (SDK 11.4.3, the two-argument size); [Unicorn Overlord](../../games/010069401ADB8000/README.md) (SDK 16.2.4, the multi-stream C interface; one boot).
 
 ### SDK 21's hardware Opus decoder manager
 
 - **Symptom:** `game called nn::diag abort: Result 0xe15` under `nn::codec::GetHardwareOpusDecoderManagerWorkBufferSize` (`sdk+0x323180`), the game's sound setup.
 - **Cause:** SDK 21's asynchronous interface to the hardware decoder: a manager (`HardwareOpusDecoderManagerType`, with a system event, a decoder count and an I/O buffer count) owns decoders (`InitializeHardwareOpusDecoder` with a manager). The game enqueues one packet per call (`EnqueueOpusDataToHardwareOpusDecoder`, Nintendo's 8-byte header and the packet, as `DecodeOpusInterleaved` takes it; it expects all of it consumed), calls `ExecuteHardwareOpusDecoderDecoding` once per audio frame, dequeues finished frames (`DequeuePcmInterleavedDataFromHardwareOpusDecoder`) as many as the completed count, and reads the waiting / executing / completed counts and the free I/O buffers. It tells an initialized manager by the struct's first word.
 - **Fix:** `hle_codec.c` keeps the manager in host state (its pointer in that first word) and decodes with the `sdk`'s software `OpusDecoder`: Enqueue queues the packet and takes an I/O buffer, Execute decodes every waiting packet on the caller's thread and signals the event, Dequeue hands back a frame and its buffer. So a request is never "executing". A packet the decoder refuses completes as 20 ms of silence, with a red line. `ResetHardwareOpusDecoder` and `FinalizeHardwareOpusDecoder` serve both interfaces.
-- **Found on:** Xenoblade Chronicles 2, Nintendo Switch 2 Edition (`0400E95004038001`) (SDK 21.4.4: a mono manager of 128 decoders and 255 I/O buffers, a stereo one of 72 and 160, 48 kHz, 20 ms frames); [Star Fox](../../dm/games/0400E88025B1A000/README.md) (the same figures).
+- **Found on:** Xenoblade Chronicles 2, Nintendo Switch 2 Edition (`0400E95004038001`) (SDK 21.4.4: a mono manager of 128 decoders and 255 I/O buffers, a stereo one of 72 and 160, 48 kHz, 20 ms frames); [Star Fox](../../games/0400E88025B1A000/README.md) (the same figures).
 
 ### The older interface's Reset taken for a manager's decoder
 
 - **Symptom:** a game whose sound streams are Opus is nearly silent (cutscene voices and music missing; button sounds remain), with a healthy output: `audren: rendered 12000 frames, 205 of them not silent` where the release before had about 10,000. No `[RED]` codec line.
 - **Cause:** `ResetHardwareOpusDecoder` and `FinalizeHardwareOpusDecoder` serve both C interfaces, and the manager form (above) looked its decoder up in `objmap` first, taking any entry whose third word was not zero for one of its own. A decoder of the older interface has the software `OpusDecoderType` there, which the `sdk`'s `InitializeOpusDecoder` fills with the work buffer at +0 and +8 and its size at +0x10 (Ocarina of Time's `sdk+0x327750`). Read as a manager's decoder it had a "manager" (the work buffer), so Reset locked a mutex inside the game's libopus state and called `ResetOpusDecoder` on the work buffer: the decoder's state was overwritten and later frames decoded to silence. Finalize freed host memory at the work buffer's address.
 - **Fix:** `hle_codec.c` lists a manager's decoders in a registry of their own, by the game's object; Reset and Finalize take the manager path only for a decoder found there. `objmap` holds only the older interface's states.
-- **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) (imports only the older interface; v0.3.12 and v0.3.13, every driver).
-- **Check:** `make -C dm/host/tests GAME=<id> run` (`t_opus_hw`: Reset and Finalize of the older interface reach its software state and leave the work buffer alone); on a run log, the `not silent` count of the `audren: rendered` lines.
+- **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md) (imports only the older interface; v0.3.12 and v0.3.13, every driver).
+- **Check:** `make -C engine/host/tests GAME=<id> run` (`t_opus_hw`: Reset and Finalize of the older interface reach its software state and leave the work buffer alone); on a run log, the `not silent` count of the `audren: rendered` lines.
 
 ### The sdk's Opus decoder read the game's libopus tables
 
@@ -354,7 +354,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** voices and music muffled and thin, at full frame rate with no underruns: the decoded Opus PCM (`DM_OPUS_DUMP`) is 15-20 dB below what libopus makes of the same packets and, per CELT band, three of every four bands are 25-38 dB down (coherence near 1 in the bands kept); the game's final mix carries the loss (dialogue 8-16 kHz 16 dB under an Eden-based emulator on the same line).
 - **Cause:** the `sdk`'s libopus (fixed point, functions renamed `nncodecLibopus_*`) keeps its tables under libopus's plain names (`eMeans`, `tf_select_table`, `silk_*`, ~70 symbols) with default visibility, and the loader binds a name to the first module that defines it. Hogwarts Legacy's `main` links its own libopus 1.1-beta (floating point), so the `sdk`'s CELT decoder read `main`'s tables (float `eMeans` read as fixed-point bytes): wrong band energies. The same `sdk` code run alone (unicorn, its own tables) decodes bit-exactly as libopus. On the console this code never runs: the hardware decoder (hwopus) does the work.
 - **Fix:** `hle_codec.c`: when a game module exports libopus's own decoder (`opus_decoder_get_size`, `_init`, `opus_decode`, `opus_decoder_ctl`), the hardware decoder's C interface decodes with it, one state per game decoder, Nintendo's 8-byte packet header stripped; `DM_OPUS_SDK=1` keeps the `sdk`'s. The multi-stream and manager forms still use the `sdk`'s decoders.
-- **Found on:** [Hogwarts Legacy](../../dm/games/0100F7E00C70E000/README.md) (1.0.5, SDK 17.5.4): every hwopus stream (dialogue at 24 kHz mono, music and ambience at 48 kHz stereo).
+- **Found on:** [Hogwarts Legacy](../../games/0100F7E00C70E000/README.md) (1.0.5, SDK 17.5.4): every hwopus stream (dialogue at 24 kHz mono, music and ambience at 48 kHz stereo).
 - **Check:** `DM_OPUS_DUMP=<file>` (each packet with its PCM) decoded again with libopus on a PC (`ffmpeg -c:a libopus` on the packets as Ogg): the same PCM (correlation 1.000, at most a few LSB apart).
 
 ## Timing and catch-up
@@ -364,7 +364,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** the light limiter crashed on a null state pointer (`ApplyLightLimiterEffect`, `sdk+0x228494`).
 - **Cause:** an effect's "needs init" parameter state is set only in the update where the game flags it new; the next update copies the game's value over it. Mario updates twice in a row at start-up; with a real audio device the first frame came after both.
 - **Fix:** the `AudioRenderSystem::Update` hook renders a catch-up frame first when nothing was rendered since the last update, for a renderer opened with effects ([below](#a-renderer-opened-without-effects-is-not-held)).
-- **Found on:** [Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md).
+- **Found on:** [Super Mario Bros. Wonder](../../games/010015100B514000/README.md).
 - **Check:** `DM_AUDREN_TRACE=1` logs every update with the number of frames rendered since the previous one.
 
 ### A renderer opened without effects is not held
@@ -372,31 +372,31 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** the frame rate drops on screens where the game updates its audio renderer many times a frame, with the GPU idle; the main thread waits in `nn::audio::RequestUpdateAudioRenderer`, and threads that share a lock with it wait for that lock.
 - **Cause:** the update hook held every renderer: an update with no frame rendered since the one before waited up to 15 ms for the render thread's next frame (`DM_AUDREN_WAIT`), else rendered a catch-up frame ([above](#at-least-one-rendered-frame-between-two-updates)). The render thread makes one frame every 5 ms, so each extra update in a frame waited up to 5 ms, and a game that updates under a lock of its own stalled its other threads for as long. The frame in between is there only for an effect's initialization, and a renderer opened without effects has none.
 - **Fix:** `ar_open` keeps each renderer's effect count (`AudioRendererParameter` +0x18, read only from a parameter whose revision is at +0x34, or at +0x38 in SDK 8; any other layout counts as unknown), and `ar_holds` holds a renderer only when the count is not 0. A renderer without effects takes every update at once, as the console's does; one with effects, or of an unknown layout, is held as before. Each renderer is decided on its own, so a game with one renderer of each kind holds only the one with effects. The open logs `audren: renderer N: E effects, its updates are held for a rendered frame` (or `are not held`). `DM_AUDREN_WAIT` set (`1` or `0`) holds every renderer as before. There is no switch that holds none: without the hold, Tomodachi Life: Living the Dream (17 effects) crashed on the render thread at its first frames, a null read in the SDK's command processing (checked on an AYN Thor, Android 13).
-- **Check:** `dm/host/tests/t_audren_hold.c` (the effect count in each layout, both kinds of renderer at once, `DM_AUDREN_WAIT` unset, `1`, `0` and empty); on the phone, the open's line and the thread dump's `audren: renderer N` line name the effect count and whether the renderer is held, and the 2000-frame `render time` line counts its catch-up frames. Checked on an AYN Thor (Android 13): Mario Kart 8 Deluxe (SDK 4, 14 effects) and Tomodachi Life: Living the Dream (17 effects) are held as before, with the same catch-up counts and frame rates.
+- **Check:** `engine/host/tests/t_audren_hold.c` (the effect count in each layout, both kinds of renderer at once, `DM_AUDREN_WAIT` unset, `1`, `0` and empty); on the phone, the open's line and the thread dump's `audren: renderer N` line name the effect count and whether the renderer is held, and the 2000-frame `render time` line counts its catch-up frames. Checked on an AYN Thor (Android 13): Mario Kart 8 Deluxe (SDK 4, 14 effects) and Tomodachi Life: Living the Dream (17 effects) are held as before, with the same catch-up counts and frame rates.
 
 ### A sound driver that never waits on the renderer event
 
 - **Symptom:** the sound runs about 50 times faster than the output; the loop runs 11,000 updates a second on one core.
 - **Cause:** Square Enix's `SQEX::Sd::Driver::Core::CoreAudioOut` (its loop at `main+0x442c5c0`) appends a wave buffer, mixes the next block on the same thread, calls `RequestUpdate` and takes the next released buffer. It waits on the renderer event only when no buffer is released. Every update there finds no frame rendered since the last one and renders a catch-up frame, which releases the buffer just appended, so the loop never waits. When a full catch-up queue discarded the frame, the loop ran unchecked.
-- **Fix:** an update with a full queue waits (at most 50 ms) for the render thread to play one queued frame, so catch-up frames keep real time (`hle_audren.c`). The render thread then only plays queued frames, and the driver's updates render every frame. A queued frame does not signal the renderer event (the SDK signals it in each render): signalled, an ordinary game woke, updated with nothing rendered since and rendered the next catch-up frame, so every frame became one ([Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md), about 38,000 catch-up renders instead of 37).
-- **Found on:** [DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition](../../dm/games/01006C300E9F0000/README.md).
+- **Fix:** an update with a full queue waits (at most 50 ms) for the render thread to play one queued frame, so catch-up frames keep real time (`hle_audren.c`). The render thread then only plays queued frames, and the driver's updates render every frame. A queued frame does not signal the renderer event (the SDK signals it in each render): signalled, an ordinary game woke, updated with nothing rendered since and rendered the next catch-up frame, so every frame became one ([Big Brain Academy: Brain vs. Brain](../../games/0100620012D6E000/README.md), about 38,000 catch-up renders instead of 37).
+- **Found on:** [DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition](../../games/01006C300E9F0000/README.md).
 - **Check:** `audren: rendered 12000 frames, N of them not silent` shows whether a game's sound reaches the output.
 
-<!-- PEANUTS begin: the sound follows the game's pace (dm/peanuts/peanuts_audiosync.c) -->
+<!-- PEANUTS begin: the sound follows the game's pace (engine/peanuts/peanuts_audiosync.c) -->
 ### A game that keeps its sound in step with its frames
 
 - **Symptom:** short dropouts in cutscenes and heavy scenes, 85–115 ms of exact zeros every few seconds (every 0.5 s at 47 fps), each with a one-frame volume ramp down before and up after; the output has no underruns and every rendered frame sounds.
 - **Cause:** the game's timeline counts frames, while its sound plays in real time. Below its frame rate (a panel slower than 60 Hz: the AYN Thor's measures 59.84 Hz; dropped frames) the timeline falls behind the sound, and the game resyncs: it sets the volume of a synced stream's voices to 0, pauses them (`nn::audio::SetVoicePlayState`) and starts them again about 70 ms later, each time the sound is about 100 ms ahead.
 - **Fix:** the host plays the renderer's output at the game's pace (presented frames / the game's frame rate, against real time, and the sound's lead): within 1 % for every game (a resampler, inaudible), which is the default (`PN_AUDIO_FOLLOW=1`). Following fully (a WSOLA time-stretch, pitch kept) is `PN_AUDIO_FOLLOW=2` only: 0.1.8 also turned it on for a game seen pausing and restarting a group of voices within 300 ms twice within 60 s while it ran slow, kept in `<DM_TEMP>/audio_follow`, which slowed the sound under a frame rate cap (below). `PN_AUDIO_FOLLOW=0` off.
-- **Found on:** [Super Mario Odyssey](../../dm/games/0100000000010000/README.md) 1.4.1 on the AYN Thor.
-- **Check:** `t_peanuts_audiosync` (`make -C dm/host/tests GAME=<id> peanuts-host`); on the phone the log's `peanuts: the sound follows the game's pace` lines give the pace, the lead and the tempo, and a `DM_AUDIO_DUMP` shows no runs of exact zeros inside the sound.
+- **Found on:** [Super Mario Odyssey](../../games/0100000000010000/README.md) 1.4.1 on the AYN Thor.
+- **Check:** `t_peanuts_audiosync` (`make -C engine/host/tests GAME=<id> peanuts-host`); on the phone the log's `peanuts: the sound follows the game's pace` lines give the pace, the lead and the tempo, and a `DM_AUDIO_DUMP` shows no runs of exact zeros inside the sound.
 
 ### Sound slowed and stretched under a frame rate cap (0.1.8)
 
 - **Symptom:** with a frame rate cap below the game's own rate (Breath of the Wild or Tears of the Kingdom with the 60 fps rows at a 30 to 45 fps cap), the sound plays slower than normal, stretched, with an echo or crackling; at the game's full rate it is normal. `PN_AUDIO_FOLLOW=0` brings it back. Since 0.1.8; GitHub issue #600 (and #592, #627, #730, #768).
 - **Cause:** under the cap the game runs slower than real time and resyncs its sound, which the automatic mode of [the section above](#a-game-that-keeps-its-sound-in-step-with-its-frames) took as a game that keeps its sound in step with its frames: it then followed the game's pace in full, down to 0.5, and kept that finding for every later start in `<DM_TEMP>/audio_follow`.
 - **Fix:** the automatic mode keeps to the inaudible 1 % (the finding is logged once, `the sound keeps its speed`); an `audio_follow` file from 0.1.8 is ignored; full following is `PN_AUDIO_FOLLOW=2` only (`peanuts_audiosync.c`).
-- **Found on:** [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) and [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md), several phones.
+- **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) and [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md), several phones.
 - **Check:** `t_peanuts_audiosync`: a game at 0.85 of its pace with two resyncs stays at the inaudible tempo, and an old finding does not turn full following on.
 
 ### Sound held 1 % slow in a game on an elapsed-time frame step under a cap (Android)
@@ -404,13 +404,13 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** Tears of the Kingdom at a 30 fps cap: the log's `peanuts: the sound follows the game's pace` lines read the game's pace as about 0.52, and the sound plays at the slow end of the inaudible range (1 % slow) for the whole session; at the game's own rate the pace reads 1.
 - **Cause:** the game's pace for the audio output counted 1 / (the game's frame rate) of game time a presented frame (`pn_as_frame`). A game on an elapsed-time frame step (`dm_fps_elapsed_step`: its frame-rate hooks advance the world by the time between frames) runs in real time at any cap, so at a 30 cap it counted half the game time it played.
 - **Fix:** for such a game each presented frame adds the real time since the one before, at most 1/15 s (`pn_as_frame_ns`, from `peanuts_tick`); other games are counted as before.
-- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) 1.4.3 on a Lenovo TB520FU.
+- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md) 1.4.3 on a Lenovo TB520FU.
 - **Check:** `t_peanuts_audiosync`: a game on an elapsed-time frame step presenting at 30 fps counts 0.993 of real time as game time (0.507 counted at 1 / 60 a frame, which fails the check). On the tablet, Tears of the Kingdom at a 30 cap for 2 minutes (30.2 fps): the pace lines read the game at 0.998 of real time (median of 33; 0.95 to 1.01) and the tempo 0.998 (0.994 to 1.000), against 0.52 and a tempo held 1 % slow before.
 
 ### Sound held 1 % slow in an Unreal game under a cap the engine holds (Android)
 
 - **Symptom:** LEGO Horizon Adventures at a 40 or 45 fps cap: the log's `peanuts: the sound follows the game's pace` lines read the game's pace as about 0.75, and the sound plays at the slow end of the inaudible range (tempo 0.990 in 36 of 38 lines), up to 383 ms ahead of the picture; at 60 the pace reads 1.
-- **Cause:** the host holds an Unreal game's cap by writing the engine's own frame limit (`t.MaxFPS`, [hle_fpslock.c](../../dm/host/hle_fpslock.c)), so the graphics layer keeps the game's present interval and reports 60 as the game's frame rate (`nvn_game_fps`). The pace counted 1/60 s of game time a presented frame, but Unreal advances its world by the time between frames, so at 45 fps it counted three quarters of the game time it played.
+- **Cause:** the host holds an Unreal game's cap by writing the engine's own frame limit (`t.MaxFPS`, [hle_fpslock.c](../../engine/host/hle_fpslock.c)), so the graphics layer keeps the game's present interval and reports 60 as the game's frame rate (`nvn_game_fps`). The pace counted 1/60 s of game time a presented frame, but Unreal advances its world by the time between frames, so at 45 fps it counted three quarters of the game time it played.
 - **Fix:** an Unreal main (the rewriter found its variables, `dm_fps_lock_unreal`) is counted like a game on an elapsed-time frame step: each presented frame adds the real time since the one before, at most 1/15 s (`peanuts_tick`).
 - **Found on:** LEGO Horizon Adventures 1.4.0 on a Lenovo TB520FU.
 - **Check:** `t_fpslock`: `dm_fps_lock_unreal` is 1 for a main with Unreal's frame limit or present interval variables and 0 for the other engines' rows and a main with none (a version that always answers 0 fails case 8). On the tablet, LEGO Horizon Adventures 1.4.0 in play at caps of 45 and 40 for 2.5 minutes each: the pace lines read the game at 1.004 and 0.996 of real time (medians of 30) and the tempo 1.000 (0.990 to 1.000), against 0.75 and a tempo held at 0.990 before.
@@ -428,7 +428,7 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Symptom:** `peanuts: the sound follows the game's pace: game 0.500 of real time ... sound +300 ms ahead` during 30 fps caps or FPSLocker cutscene drops.
 - **Cause:** `peanuts_tick()` passed `nvn_game_fps()` (60) to `pn_as_frame()` even when `nxhost_fps_limit_get()` (a 30 fps cap, or a cutscene `flag_cap_u8`) paced the game at 30 fps, so the audio follower took 30 fps for half-speed slow-down.
 - **Fix:** `peanuts.c` clamps the frame rate it passes to `pn_as_frame()` to `nxhost_fps_limit_get()`. The renderer update's wait for the render thread (`h_ars_Update`, `DM_AUDREN_WAIT`) stays as it was: up to 15 ms, so a held update with effects does not render a catch-up frame that runs its voices 5 ms ahead (the Fire Emblem: Three Houses / Animal Crossing crackle); renderers without effects are not held since #1917.
-- **Found on:** [Xenoblade Chronicles 2](../../dm/games/0100E95004038000/README.md) 2.1.0, [Xenoblade Chronicles: Definitive Edition](../../dm/games/0100FF500E34A000/README.md) 1.1.2, and [Xenoblade Chronicles 3](../../dm/games/010074F013262000/README.md) 2.2.1 on AYN Thor and Odin 2 (Turnip 27.0.0-R2).
+- **Found on:** [Xenoblade Chronicles 2](../../games/0100E95004038000/README.md) 2.1.0, [Xenoblade Chronicles: Definitive Edition](../../games/0100FF500E34A000/README.md) 1.1.2, and [Xenoblade Chronicles 3](../../games/010074F013262000/README.md) 2.2.1 on AYN Thor and Odin 2 (Turnip 27.0.0-R2).
 - **Check:** `t_peanuts_audiosync` checks that a 30 fps capped stream passed with `game_fps = 30` stays at tempo 1.000 without drift.
 <!-- PEANUTS end -->
 
@@ -436,5 +436,5 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 
 - **Symptom:** abort at boot in SDK 22's audio input subsystem when listing virtual audio input devices.
 - **Cause:** SDK 22 added `nn::audio::ListVirtualInputDevices` and related virtual device query hooks (`auddmg:u`), which were unhandled.
-- **Fix:** implement `ListVirtualInputDevices` (returning 0 devices) and `GetVirtualInputDeviceProperties` (`RES_FAIL`), along with input stream hooks in `dm/host/hle_audio.c`.
-- **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md).
+- **Fix:** implement `ListVirtualInputDevices` (returning 0 devices) and `GetVirtualInputDeviceProperties` (`RES_FAIL`), along with input stream hooks in `engine/host/hle_audio.c`.
+- **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md).

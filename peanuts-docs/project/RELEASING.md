@@ -22,7 +22,7 @@ After a change to `VERSION`, run `scripts/games_catalog.py` and `scripts/issue_f
 
 ## Version code
 
-Without `-PnxVersionCode`, `android/app/build.gradle` computes it from `-PnxVersion`: `X·10⁷ + Y·10⁵ + Z·10² + W` (0.1.11 is 101100, 0.1.11.1 is 101101,
+Without `-PnxVersionCode`, `app/build.gradle` computes it from `-PnxVersion`: `X·10⁷ + Y·10⁵ + Z·10² + W` (0.1.11 is 101100, 0.1.11.1 is 101101,
 0.2.0 is 200000). It rises with every release and hotfix, and Android and the updater (`ApkCheck`) refuse a lower one. `Y` up to 99, `Z` up to 999 and `W`
 up to 99 fit; another version stops the build unless `-PnxVersionCode` is given. A build without a version (`0.1-bringup`) keeps version code 1.
 

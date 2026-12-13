@@ -4,7 +4,7 @@ the app's sliding bar instead of the words "Loading versions…"."""
 import unittest
 from pathlib import Path
 
-JAVA = Path(__file__).resolve().parents[1] / 'android/app/src/main/java/dev/peanuts'
+JAVA = Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts'
 
 
 class Busy(unittest.TestCase):

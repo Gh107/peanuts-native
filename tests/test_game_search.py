@@ -1,4 +1,4 @@
-"""The search of Settings › About › Games (dev.peanuts.ui.GameSearch): the matching and order on the JVM (android/app/src/jvmtest's GameSearchJvmTest, run on
+"""The search of Settings › About › Games (dev.peanuts.ui.GameSearch): the matching and order on the JVM (app/src/jvmtest's GameSearchJvmTest, run on
 a small list and on the app's own game catalog; skipped without a JDK), and the wiring: a card opens the game's page (GameCatalogPage, an activity the second
 screen follows), Back leaves the search field before Settings, Home's Find leads here when none of the player's games matches."""
 import json
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 CATALOG = APP / 'main/res/raw/peanuts_games.json'
 

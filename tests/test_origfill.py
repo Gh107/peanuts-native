@@ -1,6 +1,6 @@
 """scripts/pack_origfill.py and dev.peanuts.pack.OrigFill (the app's side, the same checks in Java): <module>.orig.bin added to a pack made before the
 rewriter wrote it, from the game's own module and the pack's <module>.changed.tsv. The file is byte for byte the one the rewriter writes (a pack is made here with
-dm/tools/patch_nso.py, its main.orig.bin taken away and made again), and nothing is written when the pack's code is not made from the game's file: another build,
+packer/patch_nso.py, its main.orig.bin taken away and made again), and nothing is written when the pack's code is not made from the game's file: another build,
 a byte changed outside the table's runs, a table past the code, a damaged module. Written through a .part file and never a second time. The Java half is
 skipped without a JDK, the rewriter's without Capstone 5."""
 import os, shutil, struct, subprocess, sys, tempfile, unittest
@@ -10,12 +10,12 @@ from unittest import mock
 import lz4.block
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'scripts'), str(REPO / 'dm/tools'), str(REPO / 'dm/tools/tests'), str(REPO / 'scripts')]
+sys.path[:0] = [str(REPO / 'scripts'), str(REPO / 'packer'), str(REPO / 'packer/tests'), str(REPO / 'scripts')]
 import pack_origfill
 import test_nso
 import test_xmod
 
-JAVA_SRC = REPO / 'android/app/src/main/java/dev/peanuts/pack/OrigFill.java'
+JAVA_SRC = REPO / 'app/src/main/java/dev/peanuts/pack/OrigFill.java'
 RET, BID = 0xD65F03C0, '11' * 16
 # Code the rewriter changes: x18 as a register, the thread pointer, a supervisor call
 CODE = {0x100: 0xAA0003F2, 0x104: 0xF9400240, 0x108: RET, 0x200: 0xD53BD040, 0x204: RET, 0x300: 0xD40000E1, 0x304: RET}
@@ -214,7 +214,7 @@ class Game(unittest.TestCase):
 
     def test_nup(self):
         nup = self.d / 'Game.nup'
-        r = subprocess.run([sys.executable, '-I', str(REPO / 'dm/tools/nup_pack.py'), str(self.dump), str(nup), '--raw'], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, '-I', str(REPO / 'packer/nup_pack.py'), str(self.dump), str(nup), '--raw'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         p = self.pack('p')
         r = self.run_cli(p.dir, nup)
@@ -254,7 +254,7 @@ class Rewriter(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(prefix='origfill_rw_'); cls.d = Path(cls.tmp.name)
         cls.plain = test_xmod.module(CODE); cls.lz4 = compressed(cls.plain)
         cls.src = cls.d / 'main'; cls.src.write_bytes(cls.lz4)
-        r = subprocess.run([sys.executable, str(REPO / 'dm/tools/patch_nso.py'), str(cls.src), str(cls.d / 'pack'), 'main', '--target', 'android'],
+        r = subprocess.run([sys.executable, str(REPO / 'packer/patch_nso.py'), str(cls.src), str(cls.d / 'pack'), 'main', '--target', 'android'],
                            capture_output=True, text=True, env=dict(os.environ, DM_REWRITE_J='1', DM_GAME=''))
         assert r.returncode == 0, r.stdout + r.stderr
         cls.built = {f.name: f.read_bytes() for f in (cls.d / 'pack').iterdir()}
@@ -378,7 +378,7 @@ public final class OrigFillTest {
         for name, module in (('lz4', compressed(plain)), ('plain', plain)):
             with self.subTest(name):
                 src = self.d / f'rw-{name}-main'; src.write_bytes(module); p = self.d / f'rw-{name}'
-                r = subprocess.run([sys.executable, str(REPO / 'dm/tools/patch_nso.py'), str(src), str(p), 'main', '--target', 'android'],
+                r = subprocess.run([sys.executable, str(REPO / 'packer/patch_nso.py'), str(src), str(p), 'main', '--target', 'android'],
                                    capture_output=True, text=True, env=dict(os.environ, DM_REWRITE_J='1', DM_GAME=''))
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 built = {f.name: f.read_bytes() for f in p.iterdir()}

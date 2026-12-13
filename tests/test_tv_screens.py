@@ -1,4 +1,4 @@
-"""TV and monitors (GitHub issue #358): which display is a screen of the device and which a TV (ScreenRole, on the JVM with android/app/src/jvmtest's
+"""TV and monitors (GitHub issue #358): which display is a screen of the device and which a TV (ScreenRole, on the JVM with app/src/jvmtest's
 ScreenRoleJvmTest), and that Peanuts' pages only ever use the device's own screens while a game may play on the TV."""
 from pathlib import Path
 import re
@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / 'android/app/src/main/java'
+JAVA = ROOT / 'app/src/main/java'
 PEANUTS = JAVA / 'dev/peanuts'
-JVMTEST = ROOT / 'android/app/src/jvmtest/java/dev/peanuts'
+JVMTEST = ROOT / 'app/src/jvmtest/java/dev/peanuts'
 
 
 def read(rel):
@@ -148,7 +148,7 @@ class PlayOnTheTv(unittest.TestCase):
         for bad in ('—', '–', '·', '•', '!'):
             self.assertNotIn(bad, texts)
         self.assertIn('new PUi.Setting(a, "", "TV and monitors"', src)   # no emoji: the tile is an icon of Peanuts' set
-        self.assertTrue((ROOT / 'android/app/src/main/res/drawable/pi_tv.xml').is_file())
+        self.assertTrue((ROOT / 'app/src/main/res/drawable/pi_tv.xml').is_file())
         sections = read('dev/peanuts/ui/SettingsSections.java')
         self.assertIn('new Group("TV", r("TV and monitors", "tv"))', sections)   # Settings › Screens
         self.assertIn('put(m, "TV and monitors",', read('dev/peanuts/ui/SettingsHelp.java'))

@@ -1,4 +1,4 @@
-"""The first-run setup (dev.peanuts.setup.SetupSteps, drawn by dev.peanuts.ui.SetupPage): the steps on the JVM (android/app/src/jvmtest's
+"""The first-run setup (dev.peanuts.setup.SetupSteps, drawn by dev.peanuts.ui.SetupPage): the steps on the JVM (app/src/jvmtest's
 SetupStepsJvmTest; skipped without a JDK), and against the sources: Home shows the setup in place of the library until a game folder is set and Show my
 games is pressed, it uses the folder lists of Settings › Library, B goes a step back through the one Back hook there is, a wrong keys file
 shows on the keys step (the check itself: test_keys_check.py), the second screen explains the step, and the new text keeps UI-RULES.md."""
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 SETUP = APP / 'main/java/dev/peanuts/setup'
 

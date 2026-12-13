@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copy a game's files to its iPhone app's Documents/romfs.img; resources.env also replaces Documents/aoc with the build's DLC set (see peanuts-docs/development/development.md, Quick reinstalls).
-# The files go as one RomFS image (dm/tools/romfs_image.py), packed next to the RomFS folder on first use: one file copies at full speed, where a folder of a few hundred
+# The files go as one RomFS image (packer/romfs_image.py), packed next to the RomFS folder on first use: one file copies at full speed, where a folder of a few hundred
 # thousand files ran the phone's file service out of open files (Tears of the Kingdom: 304,000). main.m only takes a complete image, so a copy cut off halfway is never used.
 # Usage: push_romfs.sh <device UDID> <bundle ID> <game>_build/xcode/Gen/resources.env [--repack]
 #    or: push_romfs.sh <device UDID> <bundle ID> <RomFS.img>   (the image build_ipa_from_nsp.py --romfs separate prints: <game>_build/extract/<version>/RomFS.img)
@@ -21,10 +21,10 @@ else
     img=${DM_RESOURCE_ROMFS%/}.img
     repack=${4:-}; set -- "$DM_RESOURCE_ROMFS" "$img"
     [ "$repack" = --repack ] || set -- --reuse "$@"
-    python3 -I "$(dirname "$0")/../dm/tools/romfs_image.py" "$@"
+    python3 -I "$(dirname "$0")/../packer/romfs_image.py" "$@"
 fi
-python3 -I "$(dirname "$0")/../dm/tools/romfs.py" "$img" "${DM_RESOURCE_MARKER:-}"
-echo "identity: $(python3 -I "$(dirname "$0")/../dm/tools/romfs_image.py" --identity "$img")"
+python3 -I "$(dirname "$0")/../packer/romfs.py" "$img" "${DM_RESOURCE_MARKER:-}"
+echo "identity: $(python3 -I "$(dirname "$0")/../packer/romfs_image.py" --identity "$img")"
 xcrun devicectl device copy to --device "$dev" --domain-type appDataContainer --domain-identifier "$id" --source "$img" --destination Documents/romfs.img -q
 # Add-on content (DLC): <index>.img files or legacy <index>/ trees. devicectl merges directories by default, retaining removed DLC that the host would still report owned.
 # resources.env describes the complete DLC set. An empty set replaces old content with an empty directory, which also takes precedence over bundled DLC at startup.

@@ -183,7 +183,7 @@ kit converts the rest for version 4.0.1 on your device: CTGP's 16 cups with thei
 music, pictures and names, and the game's own cups and tracks stay as they are. It installs as a mod of files, so it needs no build
 with mods.
 
-More on what works: [the game's note](../../../dm/games/0100152000022000/README.md#ctgp-deluxe-android).
+More on what works: [the game's note](../../../games/0100152000022000/README.md#ctgp-deluxe-android).
 
 ### How do I update a mod kit, or go back?
 

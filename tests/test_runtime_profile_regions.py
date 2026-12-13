@@ -1,13 +1,13 @@
-"""The generic host's runtime profile C files (dm/peanuts/profile): the struct fields in profile_rt.h, the scalar #defines in game_profile_generic.h and the scalar print
+"""The generic host's runtime profile C files (engine/peanuts/profile): the struct fields in profile_rt.h, the scalar #defines in game_profile_generic.h and the scalar print
 lines in test/dump_const.c and test/dump_runtime.c are generated from SCALAR and LAYOUT in gen_runtime_profile.py, so a new key cannot be added to one and forgotten in
-another. Fails when a file differs from what the tables generate: run `python3 dm/peanuts/profile/gen_runtime_profile.py c-regions --write`."""
+another. Fails when a file differs from what the tables generate: run `python3 engine/peanuts/profile/gen_runtime_profile.py c-regions --write`."""
 import importlib.util
 import re
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('gen_runtime_profile_mod', REPO / 'dm/peanuts/profile/gen_runtime_profile.py')
+spec = importlib.util.spec_from_file_location('gen_runtime_profile_mod', REPO / 'engine/peanuts/profile/gen_runtime_profile.py')
 gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
 
@@ -16,7 +16,7 @@ class RuntimeProfileRegions(unittest.TestCase):
     def test_regions_are_current(self):
         for path in gen.C_REGION_FILES:
             text = (REPO / path).read_text()
-            self.assertEqual(gen.splice(path, text, gen.region_text(path)), text, f'{path}: run python3 dm/peanuts/profile/gen_runtime_profile.py c-regions --write')
+            self.assertEqual(gen.splice(path, text, gen.region_text(path)), text, f'{path}: run python3 engine/peanuts/profile/gen_runtime_profile.py c-regions --write')
 
     def test_markers_once_per_file(self):
         for path, name in gen.C_REGION_FILES.items():

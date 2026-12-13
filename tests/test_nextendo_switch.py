@@ -1,4 +1,4 @@
-"""Nextendo, one provider of Peanuts Online, parked behind -PnxNextendo (android/app/build.gradle, BuildConfig.NEXTENDO): off unless a build sets it. Peanuts
+"""Nextendo, one provider of Peanuts Online, parked behind -PnxNextendo (app/build.gradle, BuildConfig.NEXTENDO): off unless a build sets it. Peanuts
 Online stays the umbrella its providers show up in; Peanuts Local and the players' stored sign-ins stay as they are.
 
 - The property is off by default; off, the build carries no client ID and a release needs none.
@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / 'android/app/src'
+APP = ROOT / 'app/src'
 JAVA = APP / 'main/java'
 ONLINE = JAVA / 'dev/peanuts/online'
 
@@ -34,7 +34,7 @@ def method(text, head):
 
 class Switch(unittest.TestCase):
     def test_off_unless_set(self):
-        g = src(ROOT / 'android/app/build.gradle')
+        g = src(ROOT / 'app/build.gradle')
         self.assertIn("def nxNextendo = providers.gradleProperty('nxNextendo').getOrElse('false').toBoolean()", g)
         self.assertIn("def nxNextendoClientId = nxNextendo ? providers.gradleProperty('nxNextendoClientId')", g, 'off: no client ID in the build')
         self.assertTrue(re.search(r"def nxNextendoClientId = nxNextendo \?.*\.trim\(\) : ''\n", g.replace('\r\n', '\n')))

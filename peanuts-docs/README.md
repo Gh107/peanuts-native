@@ -18,7 +18,7 @@ At the repository root: [README.md](../README.md), [CONTRIBUTING.md](../CONTRIBU
 ## Old paths
 
 Some files keep their exact bytes, so their comments still name where a doc was before this folder: the game
-profiles (`dm/games/<title ID>/`, which kits carry), the rewriter's files (the rewrite key hashes them) and the
+profiles (`games/<title ID>/`, which kits carry), the rewriter's files (the rewrite key hashes them) and the
 shader chain's files. The docs are here now:
 
 | Old path | Now |
