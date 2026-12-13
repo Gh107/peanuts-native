@@ -167,8 +167,14 @@ def fix_line(line, old_file, new_file):
     line = PATH.sub(lambda m: mapped(m.group(1)), line)
     line = WINPATH.sub(lambda m: mapped(m.group(1)).replace('/', '\\'), line)
     line = PARTS.sub(lambda m: (m.group(2)).join(m.group(3) + p + m.group(3) for p in mapped(m.group(4)).split('/')), line)
+    return climb_less(line, old_file, new_file)
+
+
+def climb_less(line, old_file, new_file, py=True):
+    """A line of a file that moved up some folders: what climbed from the file to the repository's root climbs that much less (py=False:
+    the shell and batch forms only; the layout step writes Python's lookups again whole)"""
     depth = old_file.count('/') - new_file.count('/')
-    if depth > 0:   # the file itself moved up: what climbed to the repository's root climbs less
+    if depth > 0 and py:   # the file itself moved up: what climbed to the repository's root climbs less
         line = re.sub(r'(__file__\)(?:\.resolve\(\)|\.absolute\(\))?\.parents\[)(\d+)\]',
                       lambda m: m.group(1) + str(int(m.group(2)) - depth) + ']' if int(m.group(2)) >= 2 else m.group(0), line)
         if '__file__' in line:
@@ -178,6 +184,7 @@ def fix_line(line, old_file, new_file):
             k = m and m.group(1).count('os.path.dirname(')
             if m and line[m.end():m.end() + k] == ')' * k:
                 line = line[:m.start()] + 'os.path.dirname(' * (k - depth) + m.group(2) + ')' * (k - depth) + line[m.end() + k:]
+    if depth > 0:
         line = re.sub(r'((?:dirname "\$0"\)|dirname \$0\)|dirname -- "\$0"\))/)\.\./\.\.', r'\1..', line)
         line = line.replace('%~dp0..\\..\\', '%~dp0..\\')
     return line
@@ -506,17 +513,17 @@ class Step:
     no rule touches (frozen), a path that exists only before it (marker, for rebase), and what still names an old name (old) unless the line,
     or the one above it, says keep"""
 
-    def __init__(self, name, place, line, extra, frozen, marker, old, keep, link=None, gone=()):
-        self.name, self.place, self.line, self.extra, self.frozen = name, place, line, extra, frozen
+    def __init__(self, name, place, line, extra, frozen, marker, old, keep, link=None, gone=(), text=None):
+        self.name, self.place, self.line, self.extra, self.frozen, self.text = name, place, line, extra, frozen, text
         self.marker, self.old, self.keep, self.link = marker, old, keep, link or (lambda target, old_file, new_file: target)
         self.gone = set(gone)   # files of the old tree that go on purpose, listed (their place may be taken by a moved file)
 
     def fix_text(self, data, old_file, new_file, used=None):
         text = data.decode('utf-8', 'surrogateescape')
-        out = ''.join(self.line(l, old_file, new_file) for l in text.splitlines(keepends=True))
+        out = self.text(text, old_file, new_file) if self.text else ''.join(self.line(l, old_file, new_file) for l in text.splitlines(keepends=True))
         for i, (path, a, b) in enumerate(self.extra):   # a: the old text, or a regular expression for it
             if path == new_file and (a.search(out) if hasattr(a, 'search') else a in out):
-                out = a.sub(lambda m: b, out) if hasattr(a, 'sub') else out.replace(a, b)
+                out = a.sub(b if callable(b) else (lambda m: b), out) if hasattr(a, 'sub') else out.replace(a, b)
                 if used is not None:
                     used.add(i)
         return out.encode('utf-8', 'surrogateescape')
@@ -534,7 +541,370 @@ OVERLAY = Step('overlay', overlay_place, overlay_line, OVERLAY_EXTRA, lambda p: 
                gone=OVERLAY_GONE)
 NAMES = Step('names', names_place, names_line, NAMES_EXTRA, lambda p: NAMES_STEP_FROZEN.search(p),
              MAIN_RES + 'drawable/bn_dialog_bg.xml', lambda line, path: any(rx.search(line) for rx, to in NAMES_RULES), KEEP)
-STEPS = [MOVE, SCRIPTS, PACKAGES, OVERLAY, NAMES]
+
+# Step "layout" (B, davdxpx 2026-12-13; B-DAY-PLAN.md): dm/ and android/ go. The app, the engine, the games, the packer and the third-party
+# code each get a folder at the root. The first prefix that fits wins: a folder ends in /, the others are files.
+LAYOUT = [
+    ('android/app/', 'app/'),
+    ('android/host/', 'app/host/'),
+    ('android/images/', 'app/images/'),
+    ('android/README.md', 'app/README.md'),
+    ('android/NOTICE.md', 'app/NOTICE.md'),
+    ('android/ondevice/', 'packer/android/'),
+    ('android/tools/', 'tools/'),
+    ('android/environment.yml', 'packer/environment.yml'),
+    ('dm/tools/ghidra/', 'tools/ghidra/'),
+    ('dm/tools/', 'packer/'),
+    ('dm/gfx/tools/', 'packer/'),
+    ('dm/ios/tools/ios_metal.py', 'packer/ios_metal.py'),
+    ('dm/peanuts/third_party/', 'third_party/'),
+    ('dm/third_party/', 'third_party/'),
+    ('dm/games/', 'games/'),
+    ('dm/host/', 'engine/host/'),
+    ('dm/gfx/', 'engine/gfx/'),
+    ('dm/peanuts/', 'engine/peanuts/'),
+    ('dm/mods/', 'engine/mods/'),
+    ('dm/sanitizers/', 'engine/sanitizers/'),
+]
+GFX_TESTS = 'dm/gfx/tests/'   # its Python tests test the packer's shader tools and go with them; its C tests stay with the engine
+DM_GITIGNORE = 'dm/.gitignore'   # its rules join the root .gitignore (LAYOUT_EXTRA), with the paths moved
+# The rewriter's files: the rewrite key hashes their names and bytes (scripts/pack_android.py REWRITER, rewrite_keys), so they keep both
+# (their own lookups, ../games, land right from packer/). rewriter_equiv/ holds earlier bytes of the same files
+REWRITER_FILES = ('patch_nso', 'nso', 'nso_code', 'nso_asm', 'nso_match', 'sdk_patches', 'ue_cvar', 'ue_malloc', 'fps_target', 'ue_region',
+                  'loader_census')
+LAYOUT_FROZEN = re.compile(NAMES_STEP_FROZEN.pattern + r'|^dm/tools/(?:' + '|'.join(REWRITER_FILES) + r')\.py$|^dm/tools/rewriter_equiv/'
+                           r'|^packer/(?:' + '|'.join(REWRITER_FILES) + r')\.py$|^packer/rewriter_equiv/|^third_party/|^games/[^/]+/(?!README\.md$)'
+                           r'|^app/src/peanuts/(?:BRANDING|HOOKS)\.md$|^app/images/logo\.svg$')
+# a repository path into dm/ or android/, after any number of ../: not the tail of another path, a URL's host or a Java package
+LAYOUT_PATH = re.compile(r'(?:(?<=-I)|(?<=-L)|(?<![\w.@:-])(?<![\w-]/))((?:\.\./)*)((?:dm|android)(?:/[\w.@+*-]+)+/?)')
+LAYOUT_URL = re.compile(r'((?:github\.com/igawa6/peanuts-native/(?:blob|tree|raw|edit)/[\w.-]+/)|(?:raw\.githubusercontent\.com/igawa6/peanuts-native/[\w.-]+/))'
+                        r'((?:dm|android)(?:/[\w.@+-]+)+/?)')
+# a path relative to the file's own folder: ../ at least once, then names (also a compiler's -I../x, -L../x)
+LAYOUT_REL = re.compile(r'(?:(?<=-I)|(?<=-L)|(?<![\w./-]))((?:\.\./)+)([\w.@+*-]+(?:/[\w.@+*-]+)*/?)')
+# path components: 'dm', 'gfx', 'tools' (os.path.join) and 'dm' / 'gfx' (pathlib)
+LAYOUT_PARTS = re.compile(r'''(['"])(dm|android)\1((?:\s*[,/]\s*\1[\w.-]+\1)+)''')
+LAYOUT_OLD = set()   # the old tree's files and folders, for the relative paths (layout_tree)
+
+
+def layout_tree(paths):
+    """The tree the layout step reads relative paths against: its files and every folder above them"""
+    LAYOUT_OLD.clear()
+    for p in paths:
+        LAYOUT_OLD.add(p)
+        while '/' in p:
+            p = p.rsplit('/', 1)[0]
+            LAYOUT_OLD.add(p)
+
+
+# A Python lookup that starts at the file and the path it reaches: Path(__file__)...parents[n] / 'a/b', os.path.join(os.path.dirname(
+# os.path.abspath(__file__)), '..', 'x'), an os.path.dirname(...) chain alone, and a name that holds one of them (HERE.parent / 'games').
+# The layout step maps the path it reaches and writes the lookup again from the file's new place, in its own style.
+PY_FILE = r'(?:pathlib\.)?Path\(\s*__file__\s*\)(?:\.resolve\(\)|\.absolute\(\))?'
+PY_UPS = r'(?P<up>(?:\.parent(?!s))*)(?:\.parents\[(?P<n>\d+)\])?'
+PY_TAIL = r'''(?P<tail>(?:\s*/\s*(?P<q>['"])[\w./-]+(?P=q))*)'''
+OS_DIRS = r'(?P<d>(?:os\.path\.dirname\(\s*)+)(?P<abs>os\.path\.(?:abspath|realpath)\(\s*)?__file__(?P<cl>(?:\s*\))+)'
+OS_TAIL = r'''(?P<tail>(?:\s*,\s*(?P<q>['"])[\w./-]+(?P=q))*)'''
+PY_FILE_RX = re.compile(PY_FILE + PY_UPS + PY_TAIL)
+OS_JOIN_RX = re.compile(r'os\.path\.join\(\s*' + OS_DIRS + OS_TAIL)
+OS_DIRS_RX = re.compile(r'(?<!os\.path\.join\()' + OS_DIRS)
+PY_ASSIGN = re.compile(r'^\s*(\w+)\s*=\s*(.+?)\s*(?:#.*)?$')
+
+
+def py_up(folder, ups, parts):
+    """The path that ups folders above folder ('' the root) and then parts reach; None above the repository"""
+    f = folder.split('/') if folder else []
+    if ups > len(f):
+        return None
+    at = posixpath.normpath('/'.join(f[:len(f) - ups] + list(parts))) if (f[:len(f) - ups] or parts) else ''
+    return None if at.startswith('..') else ('' if at == '.' else at)
+
+
+def py_lookups(line, path, names):
+    """The lookups of one line: (start, end, kind, the match, the path reached), kind 'file', 'join', 'dirs' or a name of names"""
+    out, here = [], posixpath.dirname(path)
+    for m in PY_FILE_RX.finditer(line):
+        c = m.group('up').count('.parent') + (int(m.group('n')) + 1 if m.group('n') else 0)
+        if c:
+            parts = re.findall(r'''(['"])([\w./-]+)\1''', m.group('tail'))
+            out.append((m.start(), m.end(), 'file', m, py_up(here, c - 1, [p for q, p in parts])))
+    for rx, kind in ((OS_JOIN_RX, 'join'), (OS_DIRS_RX, 'dirs')):
+        for m in rx.finditer(line):
+            k, need = m.group('d').count('dirname'), m.group('d').count('dirname') + (1 if m.group('abs') else 0)
+            got = m.group('cl').count(')')
+            if got < need or (kind == 'join' and got != need) or any(s <= m.start() < e for s, e, *_ in out):
+                continue
+            end = m.end() if kind == 'join' else m.start('cl') + [i for i, ch in enumerate(m.group('cl')) if ch == ')'][need - 1] + 1
+            parts = re.findall(r'''(['"])([\w./-]+)\1''', m.group('tail')) if kind == 'join' else []
+            out.append((m.start(), end, kind, m, py_up(here, k - 1, [p for q, p in parts])))
+    hit = lambda s0, e0: any(not (e0 <= s1 or s0 >= e1) for s1, e1, *_ in out)
+    for name, (target, _) in names.items():
+        if target is None:
+            continue
+        for m in re.finditer(r'(?P<d>(?:os\.path\.dirname\(\s*)+)' + re.escape(name) + r'(?!\w)(?P<cl>(?:\s*\))+)', line):   # os.path.dirname(HERE)
+            k = m.group('d').count('dirname')
+            if m.group('cl').count(')') < k or hit(m.start(), m.end()):
+                continue
+            end = m.start('cl') + [i for i, ch in enumerate(m.group('cl')) if ch == ')'][k - 1] + 1
+            out.append((m.start(), end, name + ' dirs', m, py_up(target, k, [])))
+        for m in re.finditer(r'os\.path\.join\(\s*' + re.escape(name) + r'(?!\w)' + OS_TAIL, line):   # first: the name inside it is part of it
+            if m.group('tail') and not hit(m.start(), m.end()):
+                parts = re.findall(r'''(['"])([\w./-]+)\1''', m.group('tail'))
+                out.append((m.start(), m.end(), name + ' join', m, py_up(target, 0, [p for q, p in parts])))
+        for m in re.finditer(r'(?<![\w./])' + re.escape(name) + r'(?!\w)' + PY_UPS + PY_TAIL, line):
+            if hit(m.start(), m.end()) or re.match(r'\s*=(?!=)|/', line[m.end():]):   # not the name being set, nor a word of a path
+                continue
+            c = m.group('up').count('.parent') + (int(m.group('n')) + 1 if m.group('n') else 0)
+            parts = re.findall(r'''(['"])([\w./-]+)\1''', m.group('tail'))
+            out.append((m.start(), m.end(), name, m, py_up(target, c, [p for q, p in parts])))
+    return sorted(out, key=lambda x: x[0])
+
+
+def py_reach(kind, m, base):
+    """What the lookup m reaches when its start (the file's folder, or the folder its name holds) is base"""
+    parts = [p for q, p in re.findall(r'''(['"])([\w./-]+)\1''', m.group('tail'))] if not kind.endswith('dirs') else []
+    if kind in ('join', 'dirs'):
+        return py_up(base, m.group('d').count('dirname') - 1, parts)
+    if kind.endswith(' join'):
+        return py_up(base, 0, parts)
+    if kind.endswith(' dirs'):
+        return py_up(base, m.group('d').count('dirname'), [])
+    c = m.group('up').count('.parent') + (int(m.group('n')) + 1 if m.group('n') else 0)
+    return py_up(base, c - 1 if kind == 'file' else c, parts)
+
+
+def py_names(lines, path):
+    """{name: (the path it holds, None)} for each name a line sets to a lookup that starts at the file, in the order they are set"""
+    names = {}
+    for line in lines:
+        for part in line.split(';') if '#' not in line.split(';')[0] else [line]:   # HERE = ...; GFX = os.path.dirname(HERE)
+            a = PY_ASSIGN.match(part)
+            if not a:
+                continue
+            rhs = a.group(2)
+            found = py_lookups(rhs, path, names)
+            if len(found) == 1 and found[0][0] == 0 and (found[0][1] == len(rhs) or found[0][2].endswith('join')
+                                                           and re.fullmatch(r'\s*\)', rhs[found[0][1]:])):   # a join's own parenthesis
+                names[a.group(1)] = (found[0][4], None)
+    return names
+
+
+def py_remap(t, old_file, new_file):
+    """Where a path a lookup reached is after the layout step: the file's own folder follows the file"""
+    if t is None:
+        return None
+    return posixpath.dirname(new_file) if t == posixpath.dirname(old_file) else layout_place(t)
+
+
+def py_render(kind, m, start, new):
+    """The lookup again, from start (a folder, '' the root) to new, in the match's own style"""
+    rel = posixpath.relpath(new or '.', start or '.') if new is not None else None
+    parts = [] if rel in (None, '.') else rel.split('/')
+    ups = len([p for p in parts if p == '..']); rest = parts[ups:]
+    q = m.groupdict().get('q') or "'"
+    if kind.endswith(' dirs'):   # os.path.dirname(HERE) climbs; a place beside it needs a join
+        name = kind.split(' ')[0]
+        if not rest:
+            return 'os.path.dirname(' * ups + name + ')' * ups
+        return 'os.path.join(%s, %s%s%s)' % (name, q, '/'.join(['..'] * ups + rest), q)
+    if kind in ('join', 'dirs'):
+        k = m.group('d').count('dirname')
+        old = re.findall(r'''(['"])([\w./-]+)\1''', m.group('tail')) if kind == 'join' else []
+        dots = any(p.startswith('..') for _, p in old)
+        k2, tail = (k, ['..'] * ups + rest) if dots and k == 1 else (1 + ups, rest)
+        d = 'os.path.dirname(' * k2 + (m.group('abs') or '') + '__file__' + ')' * (k2 + (1 if m.group('abs') else 0))
+        if kind == 'dirs':
+            return d
+        if not tail:   # nothing to join: the folder alone (py_layout_text drops the join's closing parenthesis)
+            return d
+        many = len(old) > 1 and not any('/' in p for _, p in old)
+        return 'os.path.join(' + d + (''.join(', %s%s%s' % (q, p, q) for p in tail) if many else ', %s%s%s' % (q, '/'.join(tail), q))
+    head = m.group(0)[:m.start('up') - m.start()] if kind == 'file' else kind.split(' ')[0]
+    if kind.endswith(' join'):   # nothing left to join: the name alone (py_layout_text drops the join's closing parenthesis)
+        return 'os.path.join(' + head + ', %s%s%s' % (q, '/'.join(['..'] * ups + rest), q) if ups or rest else head
+    style_n = m.group('n') is not None
+    c = (1 + ups) if kind == 'file' else ups
+    up = ('' if c == 0 else '.parent' if c == 1 else '.parents[%d]' % (c - 1)) if style_n or c > 3 else '.parent' * c
+    old = re.findall(r'''(['"])([\w./-]+)\1''', m.group('tail'))
+    many = len(old) > 1 and not any('/' in p for _, p in old)
+    tail = '' if not rest else ''.join(' / %s%s%s' % (q, p, q) for p in rest) if many else ' / %s%s%s' % (q, '/'.join(rest), q)
+    return head + up + tail
+
+
+def py_layout_text(text, old_file, new_file, held):
+    """A Python file's lookups that start at the file, written again for its new place. Each rewritten lookup is a placeholder in the text,
+    its new text in held, so the line rules leave it alone"""
+    lines = text.splitlines(keepends=True)
+    names = py_names(lines, old_file)
+    out = []
+    for line in lines:
+        found = py_lookups(line, old_file, names)
+        for s, e, kind, m, t in reversed(found):
+            if t is None:
+                continue
+            now = py_remap(t, old_file, new_file)
+            if kind in ('file', 'join', 'dirs'):
+                start = posixpath.dirname(new_file)
+            else:
+                start = py_remap(names[kind.split(' ')[0]][0], old_file, new_file)
+                if start is None:
+                    continue
+            if py_reach(kind, m, start) == now:   # it reaches the right place as it is
+                continue
+            new = py_render(kind, m, start, now)
+            if kind.endswith('join') and not new.startswith('os.path.join('):
+                close = re.match(r'\s*\)', line[e:])
+                if not close:
+                    continue
+                e += close.end()
+            held.append(new)
+            line = line[:s] + '\0%d\0' % (len(held) - 1) + line[e:]
+        out.append(line)
+    return ''.join(out)
+
+
+def py_lookup_problems(o, n, old, new):
+    """For verify: each lookup of the new file reaches where the old file's lookup reached, mapped"""
+    def reached(path, text):
+        lines = text.splitlines()
+        names = py_names(lines, path)
+        return [(i, t, line.strip()) for i, line in enumerate(lines, 1) for s, e, kind, m, t in py_lookups(line, path, names)]
+    a, b = reached(o, old), reached(n, new)
+    if len(a) != len(b):
+        return ['%s: %d lookups that start at the file, before the step %d' % (n, len(b), len(a))]
+    return ['%s:%d reaches %s; from its old place it reached %s, which is %s now: %s' % (n, i, t2, t1, py_remap(t1, o, n), text[:120])
+            for (_, t1, _), (i, t2, text) in zip(a, b) if py_remap(t1, o, n) != t2]
+
+
+def layout_place(path):
+    """Where a repository path (a file, or a folder with or without its /) is after the layout step"""
+    if path.startswith(GFX_TESTS) and path != GFX_TESTS:
+        return ('packer/tests/' if path.endswith('.py') else 'engine/gfx/tests/') + path[len(GFX_TESTS):]
+    for old, new in LAYOUT:
+        if old.endswith('/'):
+            if path == old.rstrip('/'):
+                return new.rstrip('/')
+            if path.startswith(old):
+                return new + path[len(old):]
+        elif path == old:
+            return new
+    if path == 'dm/ios/tools' or path.startswith('dm/ios/tools/*'):   # its one file, ios_metal.py, goes to the packer
+        return 'packer' + path[len('dm/ios/tools'):]
+    if path.startswith('dm/ios/tools/ios_metal'):   # ios_metal.compile, a function named after the path
+        return 'packer/ios_metal' + path[len('dm/ios/tools/ios_metal'):]
+    if path in (GFX_TESTS, GFX_TESTS.rstrip('/')):
+        return 'engine/gfx/tests' + path[len(GFX_TESTS.rstrip('/')):]
+    return path
+
+
+def layout_line(line, old_file, new_file):
+    if LAYOUT_FROZEN.search(old_file) or LAYOUT_FROZEN.search(new_file) or DEVICE.search(line):
+        return line
+    old_dir, new_dir = posixpath.dirname(old_file), posixpath.dirname(new_file)
+
+    def path(m):
+        up, p = m.group(1), m.group(2)
+        end = re.search(r'[.,;:]+$', p)
+        if end and not re.search(r'\.\w+[.,;:]+$', p) or end and layout_place(p[:end.start()]) != p[:end.start()] and layout_place(p) == p:
+            return path_of(up, p[:end.start()]) + end.group(0)
+        return path_of(up, p)
+
+    def path_of(up, p):
+        if not up:
+            return layout_place(p)
+        at = posixpath.normpath(posixpath.join(old_dir, up + p.rstrip('/')))
+        if at.startswith('../') or at == '..':
+            return up + p
+        out = posixpath.relpath(layout_place(at), new_dir or '.')
+        return out + ('/' if p.endswith('/') else '')
+
+    def relative(m):   # only when it reaches a file or folder of the old tree from the file: not GFX/'../x', whose root is another folder
+        at = posixpath.normpath(posixpath.join(old_dir, m.group(1) + m.group(2).rstrip('/')))
+        if at.startswith('..') or at not in LAYOUT_OLD or (layout_place(at) == at and old_file == new_file):
+            return m.group(0)
+        out = posixpath.relpath(layout_place(at), new_dir or '.')
+        return out + ('/' if m.group(2).endswith('/') else '')
+
+    line = LAYOUT_URL.sub(lambda m: m.group(1) + layout_place(m.group(2)), line)
+    line = LAYOUT_PATH.sub(path, line)
+    line = LAYOUT_REL.sub(relative, line) if LAYOUT_OLD else line
+
+    def parts(m):   # 'dm', 'gfx', 'tools' -> 'packer'; the separator stays the one the line uses
+        q, sep = m.group(1), re.match(r'\s*[,/]\s*', m.group(3)).group(0)
+        names = [m.group(2)] + re.findall(r'[\w.-]+', m.group(3))
+        return sep.join(q + n + q for n in layout_place('/'.join(names)).split('/'))
+    line = LAYOUT_PARTS.sub(parts, line)
+    return climb_less(line, old_file, new_file, py=False)
+
+
+def layout_text(text, old_file, new_file):
+    """A file after the layout step: a Python file's lookups that start at the file written again whole, then every line by the line rules"""
+    if LAYOUT_FROZEN.search(old_file) or LAYOUT_FROZEN.search(new_file):
+        return text
+    held = []
+    if old_file.endswith('.py'):
+        text = py_layout_text(text, old_file, new_file, held)
+    out = ''.join(layout_line(l, old_file, new_file) for l in text.splitlines(keepends=True))
+    return re.sub(r'\0(\d+)\0', lambda m: held[int(m.group(1))], out) if held else out
+
+
+LAYOUT_EXTRA = [
+    # dm/.gitignore's rules at the root, each under the folder its files are in now (they matched below dm/ only)
+    ('.gitignore', re.compile(r'\A'),
+     '# the engine, the packer and the games (dm/.gitignore before the B layout)\n'
+     'engine/host/dmhost\nengine/host/dmhost_*\nengine/host/*.dSYM/\n'
+     'engine/**/*.bin\npacker/**/*.bin\ngames/**/*.bin\nthird_party/**/*.bin\n'
+     '# PEANUTS: ship the recorded Vulkan pipeline keys for DAVE THE DIVER.\n!games/010097F018538000/vk_prewarm.bin\n'
+     'engine/**/*.pkl\npacker/**/*.pkl\ngames/**/*.pkl\n'
+     '# Intermediate build outputs of the shader translation tool (dotnet writes them next to the sources)\n'
+     'packer/dmsh_xlate/obj/\npacker/dmsh_xlate/bin/\nthird_party/ryujinx/**/obj/\nthird_party/ryujinx/**/bin/\n\n'),
+    # paths relative to another file than the one they are written in: the app's CMakeLists.txt, its nxlaunch.c and its build.gradle
+    ('engine/peanuts/import/HOOKS.md', '${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import',
+     '${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/peanuts/import'),
+    ('tests/test_local_run_log.py', '#include "../../../../../dm/peanuts/peanuts_local.h"', '#include "../../../../engine/peanuts/peanuts_local.h"'),
+    ('tests/test_mncf_vendor.py', "\"'../../dm/third_party/mistel/java'\"", "\"'../third_party/mistel/java'\""),
+    # the shader chain's file lists named their files from dm/gfx (GFX); they name them from the root now, where the packer, the engine's
+    # headers and the translator's sources are three folders. The lists are the chain's input: its digest moves once (B-DAY-PLAN.md, point 1)
+    ('packer/dmsh_chain.py', re.compile(r'^FILES \+?= .*$', re.M), lambda m: chain_entries(m.group(0))),
+    ('packer/dmsh_chain.py', "open(os.path.join(GFX, f), 'rb')", "open(os.path.join(REPO, f), 'rb')"),
+    ('packer/dmsh_chain.py', "GFX = os.path.join(HERE, '../engine/gfx'); HOME", "GFX = os.path.join(HERE, '../engine/gfx'); REPO = os.path.dirname(HERE); HOME"),
+    ('packer/vk_android_build.py', re.compile(r'^VK_FILES = \[[^\]]*\]', re.M), lambda m: chain_entries(m.group(0))),
+    ('packer/vk_android_build.py', "open(os.path.join(GFX, f), 'rb')", "open(os.path.join(REPO, f), 'rb')"),
+    ('packer/vk_android_build.py', "GFX = os.path.join(HERE, '../engine/gfx')\n", "GFX = os.path.join(HERE, '../engine/gfx'); REPO = os.path.dirname(HERE)\n"),
+    ('packer/tests/test_dmsh_abi.py', "'nvn/dmsh_abi.h', dmsh_chain.FILES", "'engine/gfx/nvn/dmsh_abi.h', dmsh_chain.FILES"),
+    ('packer/tests/test_dmsh_abi.py', "'tools/dmsh_abi.py', dmsh_chain.FILES", "'packer/dmsh_abi.py', dmsh_chain.FILES"),
+    ('packer/tests/test_nsp_env_checks.py', "'tools/tool_lock.py', dmsh_chain.FILES", "'packer/tool_lock.py', dmsh_chain.FILES"),
+    ('packer/tests/test_vk_android_upgrade.py', "assertNotIn('tools/vk_android_upgrade.py'", "assertNotIn('packer/vk_android_upgrade.py'"),
+    ('tests/test_pr_ready.py', """FILES = ['tools/dmsh_chain.py', 'tools/dmsh_build.py']\\n""", """FILES = ['packer/dmsh_chain.py', 'packer/dmsh_build.py']\\n"""),
+    ('tests/test_pr_ready.py', "FILES += ['../third_party/ryujinx/src/Ryujinx.Graphics.Shader/'", "FILES += ['third_party/ryujinx/src/Ryujinx.Graphics.Shader/'"),
+    # regular expressions over repository paths, which the path rules do not read
+    ('scripts/pr_ready.py', r"EVERY_GAME = re.compile(r'^(dm/(host|gfx|peanuts|third_party)/|", r"EVERY_GAME = re.compile(r'^((?:engine/(?:host|gfx|peanuts)|third_party)/|"),
+    ('scripts/pr_ready.py', r"SHARED_RUNTIME = re.compile(r'^dm/(host|gfx/vk_android|gfx/nvn)/')", r"SHARED_RUNTIME = re.compile(r'^engine/(host|gfx/vk_android|gfx/nvn)/')"),
+    ('scripts/check_game_ids.py', r"SHARED = re.compile(r'^(dm/(host|gfx|tools|peanuts)/|", r"SHARED = re.compile(r'^((?:engine/(?:host|gfx|peanuts)|packer)/|"),
+    ('scripts/check_game_ids.py', r"|^games/|^dm/(ios|mac)/|", r"|^games/|^packer/ios_metal\.py$|"),
+    # the whole of dm/ or android/ as one folder: the folders they became
+    ('packer/env_switches.py', "['git', 'ls-files', 'dm', 'scripts',", "['git', 'ls-files', 'engine', 'packer', 'games', 'third_party', 'tools/ghidra', 'scripts',"),
+    ('packer/fuzz/fuzzlib.py', "f.filename.startswith(str(REPO / 'dm'))", "f.filename.startswith(str(REPO / 'packer'))"),
+    ('packer/tests/test_android_logdigest.py', re.compile(r"\(REPO / 'android'\)"), "(REPO / 'app')"),
+    ('.github/workflows/lint-python.yml', 'over scripts/ and the tools under dm/:', 'over scripts/ and the packer (packer/):'),
+    ('pyproject.toml', '# Scope: scripts/ and the tools under dm/.', '# Scope: scripts/ and the packer (packer/).'),
+    ('pyproject.toml', 'include = ["scripts", "packer", "packer", "games/game.py", "games/profile_guess.py", "packer"]',
+     'include = ["scripts", "packer", "games/game.py", "games/profile_guess.py"]'),
+    ('pyproject.toml', 'extraPaths = ["packer", "packer", "games", "packer", "packer/fuzz", "scripts"]', 'extraPaths = ["packer", "games", "packer/fuzz", "scripts"]'),
+    ('pyproject.toml', 'include = ["scripts/**/*.py", "packer/**/*.py", "packer/**/*.py", "games/*.py", "packer/**/*.py"]',
+     'include = ["scripts/**/*.py", "packer/**/*.py", "games/*.py"]'),
+]
+
+
+def chain_entries(text):
+    """A chain file list's entries, named from the root: dm/gfx/tools and dm/ios/tools are the packer, nvn/ the engine's, ../third_party/ the root's"""
+    for a, b in (("'tools/", "'packer/"), ("'nvn/", "'engine/gfx/nvn/"), ("'../ios/tools/", "'packer/"), ("'../third_party/", "'third_party/")):
+        text = text.replace(a, b)
+    return text
+LAYOUT_STEP = Step('layout', layout_place, layout_line, LAYOUT_EXTRA, lambda p: LAYOUT_FROZEN.search(p), 'android/app/build.gradle',
+                   lambda line, path: not DEVICE.search(line) and any(layout_place(m.group(2).rstrip('.,;:')) != m.group(2).rstrip('.,;:')
+                                                                     for m in LAYOUT_PATH.finditer(line)), KEEP, gone={DM_GITIGNORE}, text=layout_text)
+STAGE1 = [MOVE, SCRIPTS, PACKAGES, OVERLAY, NAMES]   # the five steps of the Monday plan; the self-test checks them as they were
+STEPS = STAGE1 + [LAYOUT_STEP]
 
 
 def docs_tree():
@@ -588,7 +958,10 @@ def apply(step):
         sys.exit('these files the step removes are not here:\n  ' + '\n  '.join(missing))
     files = [p for p in files if p not in step.gone]
     lower = {p.lower() for p in files}
-    left = [p for p in files if step is MOVE and p.startswith('peanuts/') and step.place(p) == p and p not in (FAQ, GITIGNORE)]
+    left = [p for p in files if step is MOVE and p.startswith('peanuts/') and step.place(p) == p and p not in (FAQ, GITIGNORE)
+            or step is LAYOUT_STEP and p.startswith(('dm/', 'android/')) and step.place(p) == p]
+    if step is LAYOUT_STEP:
+        layout_tree(files)
     if left:   # a file dev added under peanuts/ since the rules were written: give it a place in MOVES first
         sys.exit('these files have no place in the move:\n  ' + '\n  '.join(left))
     plan = [(p, step.place(p)) for p in files if step.place(p) != p]
@@ -640,7 +1013,10 @@ def apply(step):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'wb') as f:
             f.write(text.encode())
-    git('add', '-A')
+    # tracked files only, and the stubs it wrote: a build's output under a moved folder (android/app/build) is no longer ignored there
+    git('add', '-u')
+    if step is MOVE and STUBS:
+        git('add', '--', *STUBS)
     print('%s: %d files renamed or moved; staged, not committed. Next: python3 %s check %s' % (step.name, len(plan), sys.argv[0], step.name))
     missed = [e for i, e in enumerate(step.extra) if i not in used]
     for path, a, b in missed:   # dev changed there since the rules were written: read that place before committing
@@ -751,15 +1127,16 @@ def landing(path, c):
     return None if c - 1 > len(parts) else '/'.join(parts[:len(parts) - (c - 1)])
 
 
-def climb_problems(o, n, old, new):
-    """A moved file's lookups that no longer reach the place they reached before the move (the root stays the root)"""
+def climb_problems(o, n, old, new, place=None):
+    """A moved file's lookups that no longer reach the place they reached before the move (the root stays the root); place: the step's map of
+    a folder (the move's by default)"""
     la, lb = climbs(old), climbs(new)
     if len(la) != len(lb):
         return ['%s: %d lookups that climb from the file, before the step %d' % (n, len(lb), len(la))]
     out = []
     for (_, ca, _), (i, cb, text) in zip(la, lb):
         was, now = landing(o, ca), landing(n, cb)
-        want = None if was is None else new_place(was) if was else ''
+        want = None if was is None else (place or new_place)(was) if was else ''
         if now != want:
             out.append('%s:%d climbs %d folders to %s; from its old place it reached %s: %s' % (
                 n, i, cb, 'above the repository' if now is None else now or 'the root', ('the root' if not want else want) if want is not None
@@ -799,6 +1176,9 @@ def verify(step, old_ref, new_ref, report=None):
     problems += ['in the step but not from it: %s' % n for n in sorted(b) if n not in expect and n not in stubs and not n.endswith('repo_move.py')]
     problems += ['the old place still exists: %s' % o for o in sorted(a) if o != step.place(o) and o in b and o not in stubs]
     problems += ['still under peanuts/ after the move: %s' % n for n in sorted(b) if move and n.startswith('peanuts/') and n != FAQ]
+    problems += ['still under dm/ or android/ after the layout step: %s' % n for n in sorted(b) if step is LAYOUT_STEP and n.startswith(('dm/', 'android/'))]
+    if step is LAYOUT_STEP:
+        layout_tree(a)
     look = [(n, o) for n, o in expect.items() if n in b and (n != o or a[o][1] != b[n][1])]
     data = read_blobs([a[o][1] for n, o in look] + [b[n][1] for n, o in look] + ([a[GITIGNORE][1]] if move and GITIGNORE in a else []))
     kinds, examples, same, fixed, lines = collections.Counter(), {}, 0, 0, 0
@@ -819,7 +1199,12 @@ def verify(step, old_ref, new_ref, report=None):
             problems.append('%s: its bytes are not what the step makes of %s' % (n, o))
             continue
         if n != o and ma != '120000' and is_text(old):
-            problems += climb_problems(o, n, old.decode('utf-8', 'surrogateescape'), want.decode('utf-8', 'surrogateescape'))
+            ot, nt = old.decode('utf-8', 'surrogateescape'), want.decode('utf-8', 'surrogateescape')
+            if step is LAYOUT_STEP and o.endswith('.py'):
+                if n not in {e[0] for e in step.extra}:   # a listed fix changes what a lookup reaches on purpose: the tests check those
+                    problems += py_lookup_problems(o, n, ot, nt)
+            elif not (step is LAYOUT_STEP and n in {e[0] for e in step.extra}):
+                problems += climb_problems(o, n, ot, nt, layout_place if step is LAYOUT_STEP else new_place)
         if sa == sb:
             same += 1
             continue
@@ -1125,17 +1510,17 @@ def self_test():
         '<resources>\n    <style name="Theme.Banana.Dialog" parent="x">\n    </style>\n</resources>\n')
     # the rebase helper: a file of an old commit, carried through the steps
     src = b"SRC = 'android/app/src/main/java/dev/nxnative/android/Game.java'\nRUN = 'scripts/bananative.command'\n"
-    assert carry('peanuts/tests/test_b.py', '100644', src, STEPS) == (
+    assert carry('peanuts/tests/test_b.py', '100644', src, STAGE1) == (
         'tests/test_b.py', b"SRC = 'android/app/src/main/java/dev/peanuts/app/Game.java'\nRUN = 'scripts/peanuts-packer.command'\n")
     assert carry('peanuts/tests/test_b.py', '100644', src, [SCRIPTS, PACKAGES])[0] == 'peanuts/tests/test_b.py'   # a branch made after the move
-    assert carry('android/app/src/main/java/dev/nxnative/android/Pack.java', '100644', b'package dev.nxnative.android;   // x\n', STEPS) == (
+    assert carry('android/app/src/main/java/dev/nxnative/android/Pack.java', '100644', b'package dev.nxnative.android;   // x\n', STAGE1) == (
         'android/app/src/main/java/dev/peanuts/app/Pack.java', b'package dev.peanuts.app;   // x\n')
-    assert carry('kits/games/a.tsv', '100644', b'about\tscripts/bananative.command\n', STEPS)[1] == b'about\tscripts/bananative.command\n'
+    assert carry('kits/games/a.tsv', '100644', b'about\tscripts/bananative.command\n', STAGE1)[1] == b'about\tscripts/bananative.command\n'
     gi = b'# The packer environment scripts/bananative.command / .bat uses (a local path)\n/.bananative-env\n'
-    assert carry('.gitignore', '100644', gi, STEPS)[1] == (b'# The packer environment scripts/peanuts-packer.command / .bat uses (a local path)\n'
+    assert carry('.gitignore', '100644', gi, STAGE1)[1] == (b'# The packer environment scripts/peanuts-packer.command / .bat uses (a local path)\n'
                                                        b'/.peanuts-env\n# Written before the rename (the packer scripts still read it)\n/.bananative-env\n')
-    assert last_place('peanuts/scripts/kits.py', STEPS) == 'scripts/kits.py'
-    assert last_place('scripts/bananative.ps1', STEPS) == 'scripts/peanuts-packer.ps1'
+    assert last_place('peanuts/scripts/kits.py', STAGE1) == 'scripts/kits.py'
+    assert last_place('scripts/bananative.ps1', STAGE1) == 'scripts/peanuts-packer.ps1'
     assert new_place('peanuts/obs-gates.tsv') == 'release/obs-gates.tsv'
     nm = lambda line, path='A.java': names_line(line + '\n', path, NAMES.place(path))[:-1]
     assert nm('c.getColor(R.color.bn_banana) + R.color.bn_banana_deep + R.color.bn_on_banana + R.color.bn_text_2') == \
@@ -1159,10 +1544,57 @@ def self_test():
         'android/app/src/jvmtest/java/dev/peanuts/app/PeanutGridJvmTest.java'
     assert NAMES.place('dm/tools/tests/test_android_bananagrid.py') == 'dm/tools/tests/test_android_peanutgrid.py'
     assert NAMES.place('peanuts-docs/bn_text.md') == 'peanuts-docs/bn_text.md'
-    assert last_place('android/app/src/peanuts/res/color/bn_on_banana.xml', STEPS) == MAIN_RES + 'color/pn_on_primary.xml'
+    assert last_place('android/app/src/peanuts/res/color/bn_on_banana.xml', STAGE1) == MAIN_RES + 'color/pn_on_primary.xml'
     docs_tree()   # last: it changes the rules for the rest of the run
     assert t("opens peanuts/docs/FAQ.md, see peanuts/scripts/kits.py\n", 'a.md', 'a.md') == "opens peanuts/docs/FAQ.md, see scripts/kits.py\n"
     assert new_place('peanuts/docs/FAQ.md') == 'peanuts/docs/FAQ.md' and not STUBS
+    # the layout step (B)
+    lp = layout_place
+    assert lp('android/app/build.gradle') == 'app/build.gradle' and lp('dm/gfx/tools/shader_split.py') == 'packer/shader_split.py'
+    assert lp('dm/tools/ghidra/x.py') == 'tools/ghidra/x.py' and lp('dm/tools/patch_nso.py') == 'packer/patch_nso.py'
+    assert lp('dm/gfx/tests/test_a.py') == 'packer/tests/test_a.py' and lp('dm/gfx/tests/t_a.c') == 'engine/gfx/tests/t_a.c'
+    assert lp('dm/gfx/tests') == 'engine/gfx/tests' and lp('dm/gfx') == 'engine/gfx' and lp('dm/tools') == 'packer' and lp('dm') == 'dm'
+    assert lp('dm/peanuts/third_party/mbedtls/x.h') == 'third_party/mbedtls/x.h' and lp('dm/peanuts/rt/a.c') == 'engine/peanuts/rt/a.c'
+    assert lp('scripts/pack_android.py') == 'scripts/pack_android.py'
+    layout_tree(['dm/host/Makefile', 'dm/gfx/hle_nv.c', 'dm/third_party/zstd/zstd.h', 'dm/gfx/tools/vk_android_build.py', 'scripts/x.py'])
+    ll = lambda s, o, n: layout_line(s, o, n)
+    assert ll("CFLAGS += -I../third_party/zstd ../gfx/hle_nv.c\n", 'dm/host/Makefile', 'engine/host/Makefile') == \
+        "CFLAGS += -I../../third_party/zstd ../gfx/hle_nv.c\n"
+    assert ll("run dm/gfx/tools/vk_android_build.py and android/app/build.gradle\n", 'a.md', 'a.md') == \
+        "run packer/vk_android_build.py and app/build.gradle\n"
+    assert ll("p = os.path.join(HERE, '../dm/tools/nso.py')\n", 'scripts/x.py', 'scripts/x.py') == "p = os.path.join(HERE, '../packer/nso.py')\n"
+    assert ll("os.path.join(REPO, 'dm', 'gfx', 'tools', 'x.py')\n", 'scripts/x.py', 'scripts/x.py') == "os.path.join(REPO, 'packer', 'x.py')\n"
+    assert ll("REPO / 'dm' / 'games' / gid\n", 'scripts/x.py', 'scripts/x.py') == "REPO / 'games' / gid\n"
+    lt = layout_text
+    assert lt("REPO = Path(__file__).resolve().parents[3]\n", 'dm/gfx/tools/a.py', 'packer/a.py') == "REPO = Path(__file__).resolve().parents[1]\n"
+    assert lt("sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))\n", 'dm/gfx/tests/test_a.py', 'packer/tests/test_a.py') == \
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
+    assert lt("GFX = Path(__file__).resolve().parents[1]\nH = GFX / 'nvn/dmsh_abi_vk.h'\n", 'dm/gfx/tools/a.py', 'packer/a.py') == \
+        "GFX = Path(__file__).resolve().parents[1] / 'engine/gfx'\nH = GFX / 'nvn/dmsh_abi_vk.h'\n"
+    assert lt("HERE = Path(__file__).resolve().parent\nG = HERE.parent / 'games'\nT = HERE.parent / 'gfx/tools'\n", 'dm/tools/a.py', 'packer/a.py') == \
+        "HERE = Path(__file__).resolve().parent\nG = HERE.parent / 'games'\nT = HERE\n"
+    assert lt("sys.path.insert(0, os.path.join(os.path.dirname(__file__), '.'))\n", 'dm/tools/a.py', 'packer/a.py') == \
+        "sys.path.insert(0, os.path.join(os.path.dirname(__file__), '.'))\n"
+    assert lt("sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gfx', 'tools'))\n", 'dm/tools/a.py', 'packer/a.py') == \
+        "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
+    assert lt("R = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n", 'dm/gfx/tools/a.py', 'packer/a.py') == \
+        "R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
+    assert lt("p = HERE / 'x.py'\n", 'dm/tools/a.py', 'packer/a.py') == "p = HERE / 'x.py'\n"
+    assert lt("HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.dirname(HERE)\n", 'dm/gfx/tools/a.py', 'packer/a.py') == \
+        "HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.join(HERE, '../engine/gfx')\n"
+    assert lt("HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))\n",
+              'dm/gfx/tools/a.py', 'packer/a.py') == "HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.dirname(HERE)\n"
+    assert lt("HERE = os.path.dirname(os.path.abspath(__file__))\nsys.path.insert(0, os.path.join(HERE, '../../tools')); sys.path.insert(0, HERE)\n",
+              'dm/gfx/tools/a.py', 'packer/a.py') == \
+        "HERE = os.path.dirname(os.path.abspath(__file__))\nsys.path.insert(0, HERE); sys.path.insert(0, HERE)\n"   # no lookup: HERE is not set in this text
+    assert ll("GFX/'../third_party'\n", 'dm/gfx/tools/a.py', 'packer/a.py') == "GFX/'../third_party'\n"   # not from the file: a listed fix
+    assert ll("https://github.com/igawa6/peanuts-native/blob/main/dm/games/README.md\n", 'a.md', 'a.md') == \
+        "https://github.com/igawa6/peanuts-native/blob/main/games/README.md\n"
+    assert ll("developer.android.com/x and com.android/tools and Android/data\n", 'a.md', 'a.md') == "developer.android.com/x and com.android/tools and Android/data\n"
+    assert ll("REPO / 'dm/games'\n", 'packer/patch_nso.py', 'packer/patch_nso.py') == "REPO / 'games'\n" if not LAYOUT_FROZEN.search('packer/patch_nso.py') \
+        else ll("x\n", 'dm/tools/patch_nso.py', 'packer/patch_nso.py') == "x\n"
+    assert layout_line("'../games' dm/games/x\n", 'dm/tools/patch_nso.py', 'packer/patch_nso.py') == "'../games' dm/games/x\n"   # frozen
+    LAYOUT_OLD.clear()
     print('self-test ok')
 
 
