@@ -46,11 +46,9 @@ final class Upstream {
     /** Reloads `Profile.all()` and refreshes the launcher's cached title-ID map after `.pnk` installation. */
     static void reloadProfiles() {
         try {
-            Method m = Class.forName(P + "Profile").getDeclaredMethod("reload");
-            m.setAccessible(true);
-            m.invoke(null);
+            Profile.reload();
         } catch (Throwable t) {
-            Log.w("peanuts", "reloadProfiles: " + cause(t));
+            Log.w("peanuts", "reloadProfiles: " + t.getMessage());
         }
         synchronized (Upstream.class) {
             profilesCache = loadProfiles();

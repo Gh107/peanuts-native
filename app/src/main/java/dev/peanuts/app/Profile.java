@@ -576,7 +576,7 @@ public final class Profile {
     }
 
     /** Clears the cached profile list so newly installed `.pnk` kits take effect without an app restart. */
-    static synchronized void reload() { all = null; }
+    public static synchronized void reload() { all = null; }
 
     // PEANUTS begin: which of the merged table's games the APK's own table lacks (a build kit added it: Kits.overlay). The APK's table is read here on purpose,
     // as the one list of what this APK itself carries; everything else reads the merged table (all)
