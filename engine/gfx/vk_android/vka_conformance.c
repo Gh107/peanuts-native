@@ -99,9 +99,6 @@ static int conf_read_long(const char *path, long long *out) {
 
 static double conf_power_w(void) {
     long long p = 0, cur = 0, volt = 0;
-    if (conf_read_long("/sys/class/power_supply/battery/power_now", &p) && p != 0) {
-        return fabs((double)p) / 1e6;
-    }
     if (conf_read_long("/sys/class/power_supply/battery/current_now", &cur) && cur != 0 &&
         conf_read_long("/sys/class/power_supply/battery/voltage_now", &volt) && volt > 0) {
         double ca = fabs((double)cur);
@@ -109,6 +106,9 @@ static double conf_power_w(void) {
         double amps = ca / 1e6;
         double volts = va < 20000.0 ? va / 1e3 : va / 1e6;
         return amps * volts;
+    }
+    if (conf_read_long("/sys/class/power_supply/battery/power_now", &p) && p != 0) {
+        return fabs((double)p) / 1e6;
     }
     return 0.0;
 }
