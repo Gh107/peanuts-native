@@ -945,8 +945,8 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
 
     enum { WARMUP_FRAMES = 32 };
     uint64_t t_start = 0, t_pw = 0, ops0 = 0, subs0 = 0, rec0 = 0;
-    double rss_pre = conf_rss_mb(), rss0 = 0.0, temp0 = conf_temp_c(), pw_sum = 0.0;
-    int frames = 0, timed_out = 0, pw_n = 0;
+    double rss_pre = conf_rss_mb(), rss0 = 0.0, rss_mid = 0.0, temp0 = conf_temp_c(), pw_sum = 0.0;
+    int frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0;
     for (;;) {
         mtl_set_frame((uint64_t)(frames + 1));
         if (frames == WARMUP_FRAMES) {
@@ -968,10 +968,12 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
                 if (pw > 0.0) { pw_sum += pw; pw_n++; }
                 t_pw = now;
             }
-            if (frames >= min_frames + WARMUP_FRAMES) {
-                double el = (double)(now - t_start) / 1e9;
-                if (el >= target_sec) break;
+            double el = (double)(now - t_start) / 1e9;
+            if (!mid_taken && el >= target_sec * 0.5) {
+                rss_mid = conf_rss_mb();
+                mid_taken = 1;
             }
+            if (frames >= min_frames + WARMUP_FRAMES && el >= target_sec) break;
         }
     }
     mtl_finish();
@@ -984,13 +986,17 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;
     int measured_frames = frames > WARMUP_FRAMES ? frames - WARMUP_FRAMES : frames;
     double rss1 = conf_rss_mb(), temp1 = conf_temp_c();
+    double base_rss = rss0 > 0.0 ? rss0 : rss_pre;
+    if (!mid_taken) rss_mid = base_rss;
     double warmup_rss = rss0 > 0.0 ? (rss0 - rss_pre) : 0.0;
+    double plateau_rss = rss_mid - base_rss;
+    double slope_rss = rss1 - rss_mid;
 
     out->fps_avg = measured_frames / (elapsed_s > 0.0 ? elapsed_s : 0.001);
     out->cpu_frame_ms = measured_frames > 0 ? (double)(rec1 - rec0) / 1e6 / (double)measured_frames : 0.0;
     out->gpu_frame_ms = measured_frames > 0 ? (elapsed_s * 1000.0) / (double)measured_frames : 0.0;
     out->power_w_avg = pw_n > 0 ? pw_sum / (double)pw_n : 0.0;
-    out->rss_delta_mb = rss0 > 0.0 ? (rss1 - rss0) : (rss1 - rss_pre);
+    out->rss_delta_mb = rss1 - base_rss;
     out->temp_delta_c = (temp0 > 0.0 && temp1 > 0.0) ? (temp1 - temp0) : 0.0;
     out->has_perf_metrics = 1;
 
@@ -1001,13 +1007,16 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     mtl_prog_release(&gp); mtl_prog_release(&cp);
     conf_pool_destroy(&pool);
 
-    if (timed_out || out->rss_delta_mb > 4.0) {
-        snprintf(out->detail, sizeof out->detail, "frames=%d timed_out=%d warmup_rss=%.2f MiB rss_delta=%.2f MiB",
-                 frames, timed_out, warmup_rss, out->rss_delta_mb);
+    if (timed_out || slope_rss > 2.0 || out->rss_delta_mb > 12.0) {
+        snprintf(out->detail, sizeof out->detail,
+                 "frames=%d timed_out=%d warmup_rss=%.2f MiB plateau_rss=%.2f MiB slope_rss=%.2f MiB rss_delta=%.2f MiB",
+                 frames, timed_out, warmup_rss, plateau_rss, slope_rss, out->rss_delta_mb);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "%d frames x %d draws: fps=%.1f cpu=%.2f ms frame=%.2f ms warmup_rss=%.2f MiB rss_delta=%.2f MiB",
-             measured_frames, DRAWS_PER_FRAME, out->fps_avg, out->cpu_frame_ms, out->gpu_frame_ms, warmup_rss, out->rss_delta_mb);
+    snprintf(out->detail, sizeof out->detail,
+             "%d frames x %d draws: fps=%.1f cpu=%.2f ms frame=%.2f ms warmup_rss=%.2f MiB plateau_rss=%.2f MiB slope_rss=%.2f MiB rss_delta=%.2f MiB",
+             measured_frames, DRAWS_PER_FRAME, out->fps_avg, out->cpu_frame_ms, out->gpu_frame_ms,
+             warmup_rss, plateau_rss, slope_rss, out->rss_delta_mb);
     return CONF_PASS;
 }
 

@@ -1256,8 +1256,12 @@ int mtl_link_wait_ticks(int ticks, uint64_t timeout_ns) { (void)ticks; (void)tim
 // A pacing period in whole refreshes of the panel (DM_VK_PACE_PANEL, live, default 1): the acquire pacer's slot period (hle_nvn.c), the frame limiter's (hle_fpslock.c)
 // and the vi vsync event's (hle_sdk16.c). The period as given when the switch is off, nothing is measured yet, it is no whole number of refreshes within 2 %,
 // or local play is on (vkpanel_tick). Any thread
+int dm_coop_active_play(void) __attribute__((weak));                // engine/host/hle_coop.c: 1 only when a room/peers or explicit co-op session are active
 struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // engine/host/hle_coop.c: absent in a build without the co-op module
-static int local_play(void) { return &dm_coop_node_made && dm_coop_node_made(); }
+static int local_play(void) {
+    if (&dm_coop_active_play) return dm_coop_active_play();
+    return &dm_coop_node_made && dm_coop_node_made();
+}
 uint64_t vka_panel_tick(uint64_t period_ns) {
     return vkpanel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), VKA_ENV("DM_VK_PACE_PANEL", 1), local_play());
 }

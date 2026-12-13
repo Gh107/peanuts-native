@@ -58,6 +58,15 @@ coop_node *dm_coop_node(void) { pthread_once(&g_node_once, node_make); return g_
 // PEANUTS: the node if the host has made it, else NULL, and never makes it: a reader from the app's side (engine/peanuts/peanuts_local.c) may ask before the
 // start's environment holds DM_COOP, and dm_coop_node's pthread_once would then settle on "no node" for the whole run
 coop_node *dm_coop_node_made(void) { return atomic_load(&g_node_made); }
+// Returns 1 only when an actual local multiplayer room/peers are active or co-op mode is explicit (host/join), not while waiting idle in DM_COOP=auto.
+int dm_coop_active_play(void) {
+    coop_node *n = dm_coop_node_made();
+    if (!n) return 0;
+    int role = coop_role(n);
+    if (role == COOP_ROLE_HOST || role == COOP_ROLE_JOIN) return 1;
+    int st = coop_ldn_state(n);
+    return st == COOP_LS_AP_CREATED || st == COOP_LS_STATION_CONNECTED;
+}
 int dm_coop_vfd(int fd) { coop_node *n = dm_coop_node(); return n && fd >= COOP_FD_BASE && coop_vnet_is(n, fd); }
 // PEANUTS(upstream-candidate) begin: the module numbers socket errors as FreeBSD does (coop.h), the game reads them as Horizon numbers them, as Linux does (hle_net.c SK_ENETDOWN).
 // 1..34 are the same in both; FreeBSD's socket range 35..65 (EAGAIN .. EHOSTUNREACH) becomes Linux's, so an empty nonblocking receive is 11, not 35 (Linux's EDEADLK)
@@ -83,4 +92,6 @@ void dm_coop_trace(const char *fn, int64_t r) {
     if (log) LOG("coop: %s -> %#llx", fn, (unsigned long long)r);
 }
 // PEANUTS end
+#else
+int dm_coop_active_play(void) { return 0; }
 #endif
