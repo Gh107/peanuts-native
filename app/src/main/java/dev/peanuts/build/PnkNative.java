@@ -1,8 +1,14 @@
+// Peanuts Native Core v2 — Android JNI Bridge Declarations
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native packer architecture by igawa6.
+
 package dev.peanuts.build;
 
 /**
  * JNI bridge to the Rust Core v2 `.pnk` / build engine (`libpeanuts_pack.so`).
- * Covers the four Phase-2 kit contracts plus NSO rewriting without duplicating TOML/ZIP logic in Java.
+ * Covers `.pnk` kit contracts, NSO rewriting, streaming archive extraction, and streaming shader splitting
+ * without duplicating TOML/ZIP/archive/shader-split logic in Java.
  */
 public final class PnkNative {
     private static volatile boolean loaded;
@@ -41,6 +47,12 @@ public final class PnkNative {
 
     /** Rewrites one NSO/NRO executable module natively in Rust (JSON). */
     public static native String nativeRewriteNso(String nsoPath, String outDir, String moduleName, String target);
+
+    /** Splits and deduplicates shaders from a directory, RomFS, PFS0/NSP, or NUP container (JSON). */
+    public static native String nativeSplitShaders(String inputPath, String outDir, String mode);
+
+    /** Extracts a Switch archive (Yaz0, PFS0, RomFS, NUP, SARC) streamingly with path-traversal guards (JSON). */
+    public static native String nativeExtractArchive(String archivePath, String outDir, String filter);
 
     public static String version() {
         if (!load()) return null;
@@ -91,6 +103,24 @@ public final class PnkNative {
         if (!load()) return unavailableJson();
         try {
             return nativeRewriteNso(nsoPath, outDir, moduleName, target);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String splitShaders(String inputPath, String outDir, String mode) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeSplitShaders(inputPath, outDir, mode == null ? "auto" : mode);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String extractArchive(String archivePath, String outDir, String filter) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeExtractArchive(archivePath, outDir, filter == null ? "" : filter);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();
         }

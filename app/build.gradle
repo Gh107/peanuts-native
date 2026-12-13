@@ -573,6 +573,8 @@ tasks.named('preBuild') { dependsOn nxDigest }
 if (nxRust) {
     def cratesDir = new File(repo, 'crates')
     def nxRustAndroid = tasks.register('nxRustAndroid') {
+        inputs.dir(new File(cratesDir, 'archives/src'))
+        inputs.dir(new File(cratesDir, 'shader-split/src'))
         inputs.dir(new File(cratesDir, 'rewriter/src'))
         inputs.dir(new File(cratesDir, 'rt-config/src'))
         inputs.dir(new File(cratesDir, 'rt-gpu-hal/src'))
