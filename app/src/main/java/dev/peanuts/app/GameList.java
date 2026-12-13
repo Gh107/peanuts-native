@@ -13,7 +13,7 @@ import java.util.function.Predicate;
  * through {@link #matches} (an add replaces the entries it matches) and a list that already has duplicates is collapsed by {@link #collapse}, which keeps the
  * entry that is ready to play, else the one played last, else the one added last; no file is touched. No Android classes: the JVM test (GameListJvmTest) runs it.
  */
-final class GameList {
+public final class GameList {
     private GameList() {}
 
     /** What the list logic reads of an entry (Game) */
@@ -36,7 +36,7 @@ final class GameList {
         return n;
     }
 
-    static boolean samePath(String a, String b) { return a != null && b != null && canon(a).equals(canon(b)); }
+    public static boolean samePath(String a, String b) { return a != null && b != null && canon(a).equals(canon(b)); }
 
     /**
      * Whether two title IDs on one file are two programs of a collection's .nup (Pack.nupMembers: Kingdom Hearts HD 1.5+2.5 ReMIX's games, programs 1 and 3 of

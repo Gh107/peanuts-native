@@ -219,20 +219,15 @@ public final class ModsSection {
         return null;
     }
 
-    /** Puts the game's own pack back into the launcher's list (upstream's Game.put, which replaces the game's entry and keeps its place; not public: reflection,
-     *  as dev.peanuts.ui.Upstream.addToList). Off the main thread: it reads the dumps' build keys. Quiet: the section works from the right pack either way */
+    /** Puts the game's own pack back into the launcher's list (Game.put, which replaces the game's entry and keeps its place).
+     *  Off the main thread: it reads the dumps' build keys. Quiet: the section works from the right pack either way */
     private static void repairEntry(android.content.Context c, String titleId, String name, String gameDir, File pack) {
         if (gameDir == null || gameDir.isEmpty()) return;
         new Thread(() -> {
             try {
-                Class<?> k = Class.forName("dev.peanuts.app.Game");
-                java.lang.reflect.Constructor<?> ctor = k.getDeclaredConstructor(String.class, String.class, String.class, String.class);
-                ctor.setAccessible(true);
-                java.lang.reflect.Method put = k.getDeclaredMethod("put", android.content.Context.class, k);
-                put.setAccessible(true);
-                put.invoke(null, c, ctor.newInstance(titleId, name, gameDir, pack.getPath()));
+                dev.peanuts.app.Game.put(c, new dev.peanuts.app.Game(titleId, name, gameDir, pack.getPath()));
                 android.util.Log.i("peanuts", "mods: " + titleId + ": the game list has the game's own pack again (" + pack + ")");
-            } catch (ReflectiveOperationException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 android.util.Log.w("peanuts", "mods: " + titleId + ": the game list could not be put right: " + e);
             }
         }, "peanuts-mod-list").start();

@@ -10,13 +10,13 @@ import android.provider.DocumentsContract;
 import java.io.File;
 
 /** A Storage Access Framework tree (or document) URI → the /storage path the host can open (All files access lets it read there). */
-final class PathUtil {
+public final class PathUtil {
     private PathUtil() {}
 
     static volatile Context app;   // the application (NxApp), for StorageManager: the callers give only a URI
 
     /** null when the tree is not on a local volume (a cloud provider, say). */
-    static String treeToPath(Uri tree) {
+    public static String treeToPath(Uri tree) {
         String id;
         try {
             id = DocumentsContract.getTreeDocumentId(tree);
@@ -27,7 +27,7 @@ final class PathUtil {
     }
 
     /** A picked document (ACTION_OPEN_DOCUMENT: a .nup) → its path; null when it is not on a local volume or its provider gives no path (Recent, a MediaStore number) */
-    static String documentToPath(Uri doc) {
+    public static String documentToPath(Uri doc) {
         String id;
         try {
             id = DocumentsContract.getDocumentId(doc);
@@ -70,7 +70,7 @@ final class PathUtil {
 
     /** What a folder picker says when treeToPath gives no path: a folder on an SD card or USB drive the app cannot read yet (some phones show the drive a
      *  moment after it is plugged in, issue #614), else a folder off the phone's storage */
-    static String refused(Uri tree) {
+    public static String refused(Uri tree) {
         String id = null;
         try {
             id = DocumentsContract.getTreeDocumentId(tree);

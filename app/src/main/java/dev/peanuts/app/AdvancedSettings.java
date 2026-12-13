@@ -17,14 +17,14 @@ import java.util.Set;
  * no entry is Auto: nothing is written and the app, the game's profile or the host decides. They reach the host as KEY=value lines before env.txt's, so a line of env.txt and the
  * game's Extra environment win (GameActivity); each one in effect is a [adv] line of the run's log.
  */
-final class AdvancedSettings {
+public final class AdvancedSettings {
     private AdvancedSettings() {}
 
     private static final String PREFIX = "adv:";
     private static List<AdvancedTable.Row> cache;
 
     /** The table from the APK's assets (empty when the asset is missing: an APK built without it shows an empty page) */
-    static synchronized List<AdvancedTable.Row> table(Context c) {
+    public static synchronized List<AdvancedTable.Row> table(Context c) {
         if (cache == null) {
             try (InputStream in = c.getAssets().open(AdvancedTable.ASSET)) {
                 cache = AdvancedTable.parse(new String(Streams.readAll(in), StandardCharsets.UTF_8));   // PEANUTS: Android 12 (Streams: the same call from API 33)

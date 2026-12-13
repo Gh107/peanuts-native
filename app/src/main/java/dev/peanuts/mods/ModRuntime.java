@@ -62,15 +62,19 @@ public final class ModRuntime {
         return (home.isDirectory() || home.mkdirs()) && old.renameTo(now);
     }
 
-    /** {@code PickedNup.is(Context, File)} by reflection: true for a .nup picked in place, whose stand-in path never exists on disk (PickedPath) */
+    public interface PickedNupCheck { boolean is(Context c, File f); }
+
+    private static volatile PickedNupCheck pickedNupCheck;
+
+    public static void setPickedNupCheck(PickedNupCheck check) { pickedNupCheck = check; }
+
+    /** {@code PickedNup.is(Context, File)} wired by NxApp: true for a .nup picked in place, whose stand-in path never exists on disk (PickedPath) */
     private static boolean pickedStandIn(Context c, File f) {
         if (c == null || f == null) return false;
-        try {
-            Class<?> k = Class.forName("dev.peanuts.app.PickedNup");
-            java.lang.reflect.Method is = k.getDeclaredMethod("is", Context.class, File.class);
-            is.setAccessible(true);
-            return Boolean.TRUE.equals(is.invoke(null, c, f));
-        } catch (Throwable t) { return false; }
+        PickedNupCheck check = pickedNupCheck;
+        if (check == null) return false;
+        try { return check.is(c, f); }
+        catch (Throwable t) { return false; }
     }
 
     /** The mods currently installed for this title, highest priority (wins first) first. A port between two versions of its mod kit is finished before anything reads

@@ -56,13 +56,10 @@ public final class GameLink {
      * A finished screen is never restarted. Its result was set before this runs, so Ctl has its answer before the process ends.
      */
     private static void stop(Activity game) {
-        try {
-            Up.call(Up.k("Native"), null, "note", new Class<?>[] {String.class}, "stopped by the adb control");
-            Up.call(Up.k("ExitWatch"), null, "stopped", new Class<?>[0]);
-        } catch (ReflectiveOperationException e) { Log.w(Ctl.TAG, "upstream changed: " + e); }
+        dev.peanuts.app.Native.note("stopped by the adb control");
+        dev.peanuts.app.ExitWatch.stopped();
         dev.peanuts.launch.PlayTime.stopped(game);   // the kill skips onDestroy, so the play time and Last run are written here, as the panel's Stop does
-        try { Up.call(Up.k("GameActivity"), game, "backToFrontend", new Class<?>[0]); }
-        catch (ReflectiveOperationException e) { Log.w(Ctl.TAG, "upstream changed: " + e); }
+        if (game instanceof dev.peanuts.app.GameActivity) ((dev.peanuts.app.GameActivity) game).backToFrontend();
         game.finish();
         // On its own handler, as GameActivity.end() does: onDestroy clears the activity's callbacks
         new Handler(Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 300);
@@ -90,17 +87,14 @@ public final class GameLink {
             @Override public int capRunning() { return h.capRunning(); }
             @Override public void cap(int v) { h.cap(v); }
             @Override public void forgetCap() {
-                try { Up.call(Up.k("Prefs"), null, "fpsCap", new Class<?>[] {Context.class, String.class, Integer.class}, game, id, null); }
-                catch (ReflectiveOperationException e) { throw new IllegalStateException("upstream changed: " + e, e); }
+                dev.peanuts.app.Prefs.fpsCap(game, id, null);
             }
             @Override public Integer defaultCap() {
-                try {
-                    // a limited game's cap without its own: Prefs.paceCap (the recommended one, the profile's limit, Game owned, the main screen's); the others: Prefs.fpsCap
-                    boolean limited = Up.prefsBool("limited", id);
-                    int v = ((Number) Up.call(Up.k("Prefs"), null, limited ? "paceCap" : "fpsCap", new Class<?>[] {Context.class, String.class}, game, id)).intValue();
-                    for (int c : h.caps()) if (c == v) return v;
-                    return null;   // the profile's own target (-1): only a start sets it
-                } catch (ReflectiveOperationException e) { throw new IllegalStateException("upstream changed: " + e, e); }
+                // a limited game's cap without its own: Prefs.paceCap (the recommended one, the profile's limit, Game owned, the main screen's); the others: Prefs.fpsCap
+                boolean limited = dev.peanuts.app.Prefs.limited(id);
+                int v = limited ? dev.peanuts.app.Prefs.paceCap(game, id) : dev.peanuts.app.Prefs.fpsCap(game, id);
+                for (int c : h.caps()) if (c == v) return v;
+                return null;   // the profile's own target (-1): only a start sets it
             }
             @Override public Boolean screenShown() { return Companion.screenShown(game); }
             @Override public Boolean toggleScreen() { return Companion.toggleScreen(game); }

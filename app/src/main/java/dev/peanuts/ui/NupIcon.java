@@ -1,10 +1,9 @@
 package dev.peanuts.ui;
 
+import dev.peanuts.app.Nup;
+
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.Locale;
@@ -45,18 +44,12 @@ final class NupIcon {
      */
     static byte[] inside(File nup) throws IOException {
         try {
-            Class<?> k = Class.forName("dev.peanuts.app.Nup");
-            Method peek = k.getDeclaredMethod("peek", File.class), meta = k.getDeclaredMethod("gameMeta");
-            peek.setAccessible(true); meta.setAccessible(true);
-            Object m = meta.invoke(peek.invoke(null, nup));
-            Field icon = m.getClass().getDeclaredField("icon");
-            icon.setAccessible(true);
-            byte[] b = (byte[]) icon.get(m);
+            Nup.Meta m = Nup.peek(nup).gameMeta();
+            byte[] b = m.icon;
             return b == null || b.length == 0 || b.length > MAX ? null : b;
-        } catch (InvocationTargetException e) {
-            Throwable c = e.getCause();
-            throw c instanceof IOException ? (IOException) c : new IOException(String.valueOf(c), c);
-        } catch (ReflectiveOperationException | LinkageError | ClassCastException e) {
+        } catch (IOException e) {
+            throw e;
+        } catch (RuntimeException | LinkageError e) {
             throw new IOException("upstream's .nup reader: " + e, e);
         }
     }

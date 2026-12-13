@@ -1110,14 +1110,16 @@ public final class Kits {
         return false;
     }
 
+    private static volatile java.util.function.Predicate<String> rowParser;
+
+    public static void setRowParser(java.util.function.Predicate<String> parser) { rowParser = parser; }
+
     /** Whether the launcher's own reader (Profile.parse) takes the row as one game; true where it is not there to ask (the JVM tests of this class) */
     static boolean rowParses(String row) {
-        try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("parse", String.class);
-            m.setAccessible(true);
-            return ((List<?>) m.invoke(null, row)).size() == 1;
-        } catch (ClassNotFoundException e) { return true; }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError e) { return false; }
+        java.util.function.Predicate<String> p = rowParser;
+        if (p == null) return true;
+        try { return p.test(row); }
+        catch (RuntimeException | LinkageError e) { return false; }
     }
 
     /**

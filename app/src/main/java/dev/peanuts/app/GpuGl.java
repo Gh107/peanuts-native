@@ -13,7 +13,7 @@ import android.opengl.GLES20;
  * context, once a process, off the main thread (MainActivity's start). The renderer names the GPU in the game page's chip ("Adreno 840"); vendor and version give
  * the phone's own driver stand-in facts (Recommend.glFacts) until a readiness check has answered on it, so recommended settings show before the first game start.
  */
-final class GpuGl {
+public final class GpuGl {
     private GpuGl() {}
 
     private static volatile String vendor, renderer, version;
@@ -21,7 +21,7 @@ final class GpuGl {
     private static boolean started;
 
     /** The GPU's short name (Readiness.gpuName), null until known */
-    static String name() { return Readiness.gpuName(renderer); }
+    public static String name() { return Readiness.gpuName(renderer); }
 
     static boolean done() { return done; }
 

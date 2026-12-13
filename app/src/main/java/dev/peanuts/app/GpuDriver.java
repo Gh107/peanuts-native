@@ -30,29 +30,29 @@ import java.util.Locale;
  * the app's own Android/data/<app>/files/gpu_drivers/ or adb; the launcher never opens files in other folders (Download, …) by itself. Installs run off the UI thread
  * and a failed one is a message, never a crash.
  */
-final class GpuDriver {
+public final class GpuDriver {
     private GpuDriver() {}
 
     /** The driver the picker marks " (recommended)": an installed one whose meta.json name starts with this; empty = none marked. Empty on purpose: on the PNM-N49 System
      *  stays fastest (44 fps vs 20-22 on Turnip, app/README.md "Custom GPU drivers"); the best Turnip measured is T30 (Mr_Purple, PurpleVK 26.3) */
     static final String RECOMMENDED_NAME_PREFIX = "";
-    static boolean recommended(Info i) { return !RECOMMENDED_NAME_PREFIX.isEmpty() && i.name.startsWith(RECOMMENDED_NAME_PREFIX); }
+    public static boolean recommended(Info i) { return !RECOMMENDED_NAME_PREFIX.isEmpty() && i.name.startsWith(RECOMMENDED_NAME_PREFIX); }
 
-    static final class Info {
-        final File dir; final String name, version, vendor, library;
+    public static final class Info {
+        public final File dir; public final String name, version, vendor, library;
         final String description;   // PEANUTS: meta.json's description, where some builds name their Mesa commit (KnownDrivers)
         Info(File dir, JSONObject m) {
             this.dir = dir;
             name = m.optString("name", dir.getName()); version = m.optString("driverVersion", ""); vendor = m.optString("vendor", ""); library = m.optString("libraryName", "");
             description = m.optString("description", "");   // PEANUTS
         }
-        String label() { return name + (version.isEmpty() ? "" : " (" + version + ")"); }
+        public String label() { return name + (version.isEmpty() ? "" : " (" + version + ")"); }
     }
 
     static File root(Context c) { return new File(c.getFilesDir(), "gpu_drivers"); }
 
     /** The installed drivers, by folder name */
-    static List<Info> installed(Context c) {
+    public static List<Info> installed(Context c) {
         List<Info> out = new ArrayList<>();
         File[] l = root(c).listFiles(d -> d.isDirectory() && !d.getName().startsWith("."));   // never .installing or .replaced-<name> (DriverZip)
         if (l == null) return out;
@@ -65,21 +65,21 @@ final class GpuDriver {
     }
 
     /** The picked driver, null = the system's (also when the picked one was removed) */
-    static Info selected(Context c) {
+    public static Info selected(Context c) {
         String s = Prefs.of(c).getString("gpu_driver", "");
         if (s.isEmpty()) return null;
         for (Info i : installed(c)) if (i.dir.getName().equals(s)) return i;
         return null;
     }
 
-    static void select(Context c, Info i) { Prefs.of(c).edit().putString("gpu_driver", i == null ? "" : i.dir.getName()).commit(); }   // commit: the game runs in its own process (:game), which reads the file at start
+    public static void select(Context c, Info i) { Prefs.of(c).edit().putString("gpu_driver", i == null ? "" : i.dir.getName()).commit(); }   // commit: the game runs in its own process (:game), which reads the file at start
 
     /** A game's own pick (its Game settings), stored per title ID: absent = the default above, SYSTEM = the phone's own driver, else a driver's folder name
      *  (":" is never in one, DriverZip.safe()) */
-    static final String SYSTEM = Recommend.SYSTEM;
-    static String choice(Context c, String titleId) { return Prefs.of(c).getString(Prefs.gameKey("gpu_driver", titleId), null); }
+    public static final String SYSTEM = Recommend.SYSTEM;
+    public static String choice(Context c, String titleId) { return Prefs.of(c).getString(Prefs.gameKey("gpu_driver", titleId), null); }
     /** null: back to the default */
-    static void choice(Context c, String titleId, String v) {
+    public static void choice(Context c, String titleId, String v) {
         String k = Prefs.gameKey("gpu_driver", titleId);
         if (v == null) Prefs.of(c).edit().remove(k).commit();
         else Prefs.of(c).edit().putString(k, v).commit();
@@ -87,7 +87,7 @@ final class GpuDriver {
 
     /** The driver a game starts with: its own pick, else the recommended one for this phone (Prefs.recommendedDriver: only one installed here), else the default; null = the
      *  system's (also when the picked one was removed) */
-    static Info selected(Context c, String titleId) {
+    public static Info selected(Context c, String titleId) {
         String s = choice(c, titleId);
         if (s == null) s = Prefs.recommendedDriver(c, titleId);
         if (s == null) return selected(c);
@@ -131,7 +131,7 @@ final class GpuDriver {
     }
 
     /** The driver pickers' line for a known bad build, null for none (DriverPort reads it for Settings › GPU driver and a game's GPU driver page) */
-    static String problemText(Context c, Info i) {
+    public static String problemText(Context c, Info i) {
         KnownDrivers.Bad b = problem(c, i);
         return b == null ? null : KnownDrivers.pickerText(b);
     }
@@ -151,14 +151,14 @@ final class GpuDriver {
 
     /** Unpacks a driver zip into gpu_drivers/<name from its meta.json>/ (replacing an earlier one of that name only once the new one is checked; DriverZip). Returns the
      *  driver, or throws with the reason, leaving the installed drivers and the pick as they were. Reads files: call off the UI thread. */
-    static Info install(Context c, InputStream zin, String fallbackName) throws IOException {
+    public static Info install(Context c, InputStream zin, String fallbackName) throws IOException {
         File dir = DriverZip.install(root(c), zin, fallbackName, GpuDriver::metaFields);
         JSONObject m = meta(new File(dir, "meta.json"));
         if (m == null) throw new IOException("cannot read the installed " + dir + "/meta.json");
         return new Info(dir, m);
     }
 
-    static Info install(Context c, Uri uri) throws IOException {
+    public static Info install(Context c, Uri uri) throws IOException {
         try (InputStream in = c.getContentResolver().openInputStream(uri)) {
             if (in == null) throw new IOException("cannot open " + uri);
             String last = uri.getLastPathSegment();
@@ -166,19 +166,19 @@ final class GpuDriver {
         }
     }
 
-    static Info install(Context c, File zip) throws IOException {
+    public static Info install(Context c, File zip) throws IOException {
         try (InputStream in = new FileInputStream(zip)) { return install(c, in, zip.getName().replaceAll("\\.zip$", "")); }
     }
 
     /** This app's own folder for driver zips, Android/data/<app>/files/gpu_drivers/ (null without external storage). The launcher never looks into other folders
      *  (Download, …): a zip from elsewhere comes through the system picker, which the user points at it. */
-    static File zipFolder(Context c) {
+    public static File zipFolder(Context c) {
         File ext = c.getExternalFilesDir(null);
         return ext == null ? null : new File(ext, "gpu_drivers");
     }
 
     /** The .zip files in zipFolder, by name only: none is opened here (install checks the one tapped) */
-    static List<File> found(Context c) {
+    public static List<File> found(Context c) {
         List<File> out = new ArrayList<>();
         File d = zipFolder(c);
         File[] l = d == null ? null : d.listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".zip"));

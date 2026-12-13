@@ -34,7 +34,7 @@ import java.util.zip.ZipOutputStream;
  *     A swap that stopped between the two renames is put back by recover.</li>
  * </ul>
  */
-final class PackZip {
+public final class PackZip {
     static final String PARTIAL = ".partial", REPLACED = ".replaced";
 
     private PackZip() {}
@@ -162,7 +162,7 @@ final class PackZip {
     }
 
     /** The title ID pack.tsv names (upper case), of a zip or a pack folder */
-    static String titleOf(File source) throws IOException {
+    public static String titleOf(File source) throws IOException {
         byte[] tsv;
         if (source.isDirectory()) {
             File f = new File(source, "pack.tsv");
@@ -216,7 +216,7 @@ final class PackZip {
      * Unpacks or copies a pack (a zip or a pack folder) into &lt;packs&gt;/&lt;title ID&gt;.partial and checks it (see the class comment). want: the title it must be,
      * null for any game of this APK. Returns the checked pack (its dir the .partial folder); nothing is left behind when it throws
      */
-    static Pack stage(File source, File packs, String want) throws IOException {
+    public static Pack stage(File source, File packs, String want) throws IOException {
         String id = titleOf(source);
         if (!id.matches("[0-9A-F]{16}")) throw new IOException("pack.tsv names the title " + id + ", not a title ID");
         String why = Profile.missing(id, null);
@@ -249,7 +249,7 @@ final class PackZip {
     }
 
     /** Puts a checked .partial folder in place of target; the pack that was there is kept until the new one has its name, then removed */
-    static void swapIn(File part, File target) throws IOException {
+    public static void swapIn(File part, File target) throws IOException {
         File old = new File(target.getPath() + REPLACED);
         recover(target);
         if (old.exists()) SaveStore.deleteTree(old);   // target is there (recover): a removal that stopped

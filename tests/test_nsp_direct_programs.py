@@ -89,8 +89,8 @@ class Wiring(unittest.TestCase):
         pipe = self.read(BUILD / 'BuildPipeline.java')
         self.assertIn('public static String otherPrograms(String titleId) { return Upstream.otherPrograms(titleId); }', pipe)
         up = self.read(BUILD / 'Upstream.java')
-        self.assertIn('call(k("Profile"), null, "otherPrograms", new Class<?>[] {String.class}, titleId)', up)
-        self.assertRegex(self.read(UP / 'Profile.java'), r'\n    static List<Profile> otherPrograms\(String titleId\) \{', 'the name Upstream reaches by reflection')
+        self.assertIn('dev.peanuts.app.Profile.otherPrograms(titleId)', up)
+        self.assertRegex(self.read(UP / 'Profile.java'), r'\n    public static List<Profile> otherPrograms\(String titleId\) \{', 'the name Upstream calls directly')
 
     def test_the_direct_folder_goes_only_after_a_ready_build(self):
         svc = self.read(BUILD / 'BuildService.java')

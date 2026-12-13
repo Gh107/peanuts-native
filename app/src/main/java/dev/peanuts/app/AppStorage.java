@@ -22,7 +22,7 @@ import java.io.File;
 public final class AppStorage {
     private AppStorage() {}
 
-    static File root(Context c) {
+    public static File root(Context c) {
         File f = c.getExternalFilesDir(null);
         return f != null ? f : c.getFilesDir();
     }

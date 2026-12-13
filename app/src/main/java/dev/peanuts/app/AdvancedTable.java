@@ -9,15 +9,15 @@ import java.util.Locale;
  * described there; pure Java: packer/tests/test_android_advanced.py runs it on the JVM). One row for each switch of peanuts-docs/reference/env_switches.tsv: the tier decides whether and where the
  * Advanced pages show it, the type and choices say what a player may set, and "Auto" (nothing written) is always the first choice.
  */
-final class AdvancedTable {
+public final class AdvancedTable {
     private AdvancedTable() {}
 
     static final String ASSET = "advanced/advanced_settings.tsv", MEANINGS_ASSET = "advanced/env_switches.tsv";
     static final int SEARCH_MAX = 50;
     static final String[] AREAS = {"Graphics", "Performance", "Memory", "Input", "Audio", "Packing", "Game", "Diagnostics"};
 
-    static final class Row {
-        String name = "", tier = "", area = "", label = "", tryIf = "", type = "", choices = "", deflt = "", scope = "", warn = "", owner = "", profileKey = "", games = "", fixes = "", reason = "";
+    public static final class Row {
+        public String name = "", tier = "", area = "", label = "", tryIf = "", type = "", choices = "", deflt = "", scope = "", warn = "", owner = "", profileKey = "", games = "", fixes = "", reason = "";
 
         boolean shown() { return !tier.equals("internal"); }
         boolean developer() { return tier.equals("developer"); }
@@ -25,7 +25,7 @@ final class AdvancedTable {
         boolean owned() { return !owner.isEmpty(); }
         /** Whether the page lets the player set it: a launcher control owns the others */
         boolean editable() { return shown() && !owned(); }
-        String title() { return label.isEmpty() ? name : label; }
+        public String title() { return label.isEmpty() ? name : label; }
 
         /** toggle and choice: {label, value} pairs, Auto not included */
         List<String[]> options() {
@@ -133,7 +133,7 @@ final class AdvancedTable {
      * The rows a page shows: for a game (titleId) or the global list (null), the developer rows and the rows a launcher control owns only with dev on (a query that is exactly a DM_ name finds it either way), and with a
      * query only the rows whose name, label, "try this if" line or fix words contain every word of it, at most SEARCH_MAX
      */
-    static List<Row> visible(List<Row> rows, String titleId, boolean dev, String query) {
+    public static List<Row> visible(List<Row> rows, String titleId, boolean dev, String query) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         String[] words = q.isEmpty() ? new String[0] : q.split("\\s+");
         List<Row> out = new ArrayList<>();

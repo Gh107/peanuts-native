@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * once per exit ("shown=1" is appended). LogDigest reads the end of that log with packer/log_digest.py's rules: the notice adds the likely cause and "What it means"
  * (the rule's doc) when a rule matched, and Share log sends the digest's text beside the log.
  */
-final class ExitWatch {
+public final class ExitWatch {
     private ExitWatch() {}
 
     static File record(Context c) { return new File(c.getFilesDir(), "last-exit.txt"); }
@@ -85,7 +85,7 @@ final class ExitWatch {
     }
 
     /** The player stopped the game (Stop, Back at a start that cannot go on): no notice */
-    static void stopped() { if (owned && recordFile != null) append(recordFile, "state=stopped\n"); }
+    public static void stopped() { if (owned && recordFile != null) append(recordFile, "state=stopped\n"); }
 
     /** An end the game's screen told the player about itself (a screen restored into a new process): the launcher does not tell it again */
     static void shown(Context c) { append(record(c), "shown=1\n"); }

@@ -34,9 +34,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (badDriverLine != null) Native.note(badDriverLine);', g)
 
     def test_pickers(self):
-        self.assertIn('static String problemText(Context c, Info i)', read(SRC / 'GpuDriver.java'))
+        self.assertIn('public static String problemText(Context c, Info i)', read(SRC / 'GpuDriver.java'))
         self.assertIn('String bad = problemText(a, inst.get(k));', read(SRC / 'GpuDriver.java'), 'the main screen dialog')
-        self.assertIn('method("GpuDriver", "problemText", Context.class, Class.forName(P + "GpuDriver$Info"))', read(UI / 'DriverPort.java'))
+        self.assertIn('GpuDriver.problemText(c, d.info)', read(UI / 'DriverPort.java'))
         self.assertIn('withProblem(about(d), problem(d))', read(UI / 'DriverActivity.java'), 'Settings › GPU driver and a game\'s GPU driver page')
 
     def test_driver_info_kept(self):

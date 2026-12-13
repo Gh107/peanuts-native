@@ -49,7 +49,7 @@ import java.util.TreeMap;
  *     b): b and the marker are then left as they are.</li>
  * </ul>
  */
-final class SaveStore {
+public final class SaveStore {
     static final String MANIFEST = ".manifest.tsv", PARTIAL = ".partial-", BEFORE_RESTORE = "-before-restore", RESTORE_SUFFIX = ".restore", DEVICE_SUFFIX = "_device",
             SET_SUFFIX = ".restore-set", LOCK_SUFFIX = ".lock";
     static final String MAIN = "main", DEVICE = "device";
@@ -757,7 +757,7 @@ final class SaveStore {
         }
     }
 
-    static void deleteTree(File f) {
+    public static void deleteTree(File f) {
         if (Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             File[] l = f.listFiles();
             if (l != null) for (File x : l) deleteTree(x);

@@ -346,9 +346,8 @@ public final class BuildService extends Service {
     private String policy(String was, long hotMs) {
         boolean override = heatGoOn || heatGoOnRemembered();
         try {   // hotMs: how long the heat wait has lasted, for the pause's cool-down (PackPolicy.COOL_MS, #803)
-            return (String) Upstream.call(Upstream.k("PackPolicy"), null, "reason", new Class<?>[] {int.class, boolean.class, int.class, String.class, boolean.class, long.class},
-                    batteryPct, charging, thermal, was, override, hotMs);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return dev.peanuts.app.PackPolicy.reason(batteryPct, charging, thermal, was, override, hotMs);
+        } catch (RuntimeException e) {
             if (!policyBroken) { policyBroken = true; Log.w(TAG, "queue: the packer's pause rule cannot be read (" + e + "): the queue does not wait for heat or the battery"); }
             return null;
         }
@@ -357,8 +356,8 @@ public final class BuildService extends Service {
     /** Whether Go on anyway lifts this heat wait (PackPolicy.canOverride: not at CRITICAL or worse) */
     private boolean canGoOn() {
         try {
-            return Boolean.TRUE.equals(Upstream.call(Upstream.k("PackPolicy"), null, "canOverride", new Class<?>[] {String.class, int.class}, "thermal", thermal));
-        } catch (ReflectiveOperationException | RuntimeException e) { return false; }
+            return dev.peanuts.app.PackPolicy.canOverride("thermal", thermal);
+        } catch (RuntimeException e) { return false; }
     }
 
     /**
@@ -431,9 +430,10 @@ public final class BuildService extends Service {
     /** The packer's Pause for the job this game prepares (as its notification's Pause): its job is kept, the game's Resume goes on with it */
     private void pausePacker() {
         try {
-            Class<?> s = Upstream.k("PackService");
-            startService(new Intent(this, s).setAction(Upstream.str(Upstream.getStatic(s, "ACTION_PAUSE"))).putExtra(Upstream.str(Upstream.getStatic(s, "EXTRA_FROM")), "launcher"));
-        } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "the packer's pause: " + e); }
+            startService(new Intent(this, dev.peanuts.app.PackService.class)
+                    .setAction(dev.peanuts.app.PackService.ACTION_PAUSE)
+                    .putExtra(dev.peanuts.app.PackService.EXTRA_FROM, "launcher"));
+        } catch (RuntimeException e) { Log.w(TAG, "the packer's pause: " + e); }
     }
 
     /** The partial wake lock: held while a game builds and while the queue waits for heat or a game, so the screen can be off all night; not while it waits for a charger */

@@ -22,13 +22,8 @@ final class FontGate {
 
     private static boolean firmwareFontsOf(String titleId) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("of", String.class);
-            m.setAccessible(true);
-            Object p = m.invoke(null, titleId);
-            if (p == null) return false;
-            java.lang.reflect.Field f = p.getClass().getDeclaredField("firmwareFonts");
-            f.setAccessible(true);
-            return f.getBoolean(p);
+            dev.peanuts.app.Profile p = dev.peanuts.app.Profile.of(titleId);
+            return p != null && p.firmwareFonts;
         } catch (Throwable t) { return false; }
     }
 

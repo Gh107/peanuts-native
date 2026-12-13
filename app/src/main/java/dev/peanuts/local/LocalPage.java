@@ -245,13 +245,11 @@ public final class LocalPage {
         d.show();
     }
 
-    /** The launcher's focus frame in a window of its own (PadFocus.watch, package-private: as SettingsPage and DriverActivity reach it) */
+    /** The launcher's focus frame in a window of its own (PadFocus.watch) */
     private static void padFocus(Window w) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", Window.class);
-            m.setAccessible(true);
-            m.invoke(null, w);
-        } catch (ReflectiveOperationException ignored) { /* touch still works */ }
+            dev.peanuts.app.PadFocus.watch(w);
+        } catch (RuntimeException ignored) { /* touch still works */ }
     }
 
     // ---- The pages' pieces (the boards' rows, checks, steps and notes) ----
