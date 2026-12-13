@@ -66,7 +66,7 @@ def resolve(source=None):
         if version.returncode or version.stdout.strip() != SDK:
             raise RuntimeError('install the .NET SDK ' + SDK + ' or set PEANUTS_DOTNET_SDK to its dotnet executable')
         project = str(project_dir / 'dmsh_xlate.csproj')
-        common = ['-m:1', '-nr:false', '-p:UseSharedCompilation=false']
+        common = ['-m:1', '-nr:false', '-p:UseSharedCompilation=false', f'-p:RyuSrc={root / "third_party/ryujinx"}']
         source = source or os.environ.get('PEANUTS_NUGET_SOURCE')
         feed = ['--source', str(Path(source).resolve())] if source else []
         publish = root / 'publish'
