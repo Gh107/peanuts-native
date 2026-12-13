@@ -14,6 +14,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 UNITTEST_MODULES = [
     "tests/test_check_no_hotpath_env.py",
+    "tests/test_no_new_c_subsystems.py",
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
     "tests/test_core_rt_fixes.py",
@@ -33,8 +34,11 @@ LF_CHECK_ROOTS = [
     "engine/gfx/vk_android/vka_bcn_fallback.c",
     "app/host/nxconformance.c",
     "scripts/check_no_hotpath_env.py",
+    "scripts/check_no_new_c_subsystems.py",
+    "scripts/c_subsystem_baseline.json",
     "scripts/core_v2_gate.py",
     "tests/test_check_no_hotpath_env.py",
+    "tests/test_no_new_c_subsystems.py",
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
     "tests/test_core_rt_fixes.py",
@@ -137,6 +141,14 @@ def main() -> int:
     rc = run_step(
         "3. Hot-path getenv/VKA_ENV lint",
         [py, "scripts/check_no_hotpath_env.py"],
+        env,
+    )
+    if rc != 0:
+        return rc
+
+    rc = run_step(
+        "3b. No-new-C-subsystems guardrail",
+        [py, "scripts/check_no_new_c_subsystems.py"],
         env,
     )
     if rc != 0:

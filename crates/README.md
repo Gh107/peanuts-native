@@ -61,6 +61,12 @@ Individual commands:
 
 ---
 
-## 4. Licensing
+## 4. Guardrails & Licensing
 
-All `.pnk` crates (`pnk-format`, `pnk-profile`, and upcoming `pnk-patchops`, `pnk-readers`, `pnk-content`) are licensed under **`GPL-3.0-only`** (`Copyright (C) 2026 davdxpx`), matching their crate manifests and SPDX headers. This is compatible with the overall GPL-3.0 Android APK build (which already links GPL-3.0-or-later components including `libdmsh_xlate.so`, `lsfg`, and `ooz`).
+### No-New-C-Subsystems CI Guardrail
+New standalone C/C++ subsystems under `engine/` or `app/host/` are forbidden (`scripts/check_no_new_c_subsystems.py`, enforced in CI via `scripts/core_v2_gate.py`). New subsystems live in Rust under `crates/` and expose thin `cbindgen` headers in `engine/include/pn_*.h`; existing C files shrink or are removed as modules migrate.
+
+### Licensing & Copyright Attribution
+- **100% newly designed Core v2 subsystems & `.pnk` crates:** `GPL-3.0-only` with `Copyright (C) 2026 davdxpx`.
+- **Refactored or improved upstream subsystems:** credit `davdxpx` alongside `igawa6` (and preserve existing upstream/third-party SPDX notices such as Eden / `lsfg-vk` where applicable).
+- **Compatibility:** Linking `GPL-3.0-only` Rust crates into the Android APK is compatible with the overall GPL-3.0 APK build (which already ships `GPL-3.0-or-later` components such as `libdmsh_xlate.so`, `lsfg`, and `ooz`).
