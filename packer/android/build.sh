@@ -72,40 +72,40 @@ if [[ $WHAT == all || $WHAT == python || $WHAT == zbic ]]; then
   # modules, which nso.py loads through ctypes by its bare name, as vk_android_build.py does libdmsh_xlate.so. An earlier stage's GPLv2 zbic package goes.
   [ -d $S/lib ] || { echo "[RED] $S has no lib/: run build.sh $W python first"; exit 1; }
   rm -rf $S/python/lib/python3.14/site-packages/zbic.*(N) $S/python/lib/python3.14/site-packages/zbic-*.dist-info(N)
-  sh $HERE/../../../android/dm/third_party/zstd-zbic/build.sh $S/lib/libzbicdec.so $=CC -Wall
+  sh $HERE/../../third_party/zstd-zbic/build.sh $S/lib/libzbicdec.so $=CC -Wall
   $BIN/llvm-strip --strip-debug $S/lib/libzbicdec.so
   if grep -qaF "$HOME" $S/lib/libzbicdec.so; then echo "[RED] $S/lib/libzbicdec.so names this machine's home folder"; exit 1; fi
   # libcra.so (packer/cra_unscramble.c): the unscramble of Camelot's archive (Mario Tennis Fever), which cra.py loads through ctypes by its bare name;
   # the phone's split runs in one process, where the Python loop was most of its time
-  $=CC -shared -fPIC -O2 -Wall -Werror -ffile-prefix-map=$HERE/../..=. -Wl,-soname,libcra.so -Wl,-z,max-page-size=16384 -o $S/lib/libcra.so $HERE/../../../android/dm/gfx/tools/cra_unscramble.c
+  $=CC -shared -fPIC -O2 -Wall -Werror -ffile-prefix-map=$HERE/../..=. -Wl,-soname,libcra.so -Wl,-z,max-page-size=16384 -o $S/lib/libcra.so $HERE/../cra_unscramble.c
   $BIN/llvm-strip --strip-debug $S/lib/libcra.so
   if grep -qaF "$HOME" $S/lib/libcra.so; then echo "[RED] $S/lib/libcra.so names this machine's home folder"; exit 1; fi
   # PEANUTS begin: libdmsh_spvn.so (packer/vk_android_spv_native/spvn.c): the shader build's SPIR-V post-passes in C, which vk_android_spvn.py loads through
   # ctypes by its bare name; without it the phone runs the same passes in Python (peanuts-docs/development/android/SHADERS.md, Native post-passes)
-  sh $HERE/../../../android/dm/gfx/tools/vk_android_spv_native/build.sh $S/lib/libdmsh_spvn.so $=CC
+  sh $HERE/../vk_android_spv_native/build.sh $S/lib/libdmsh_spvn.so $=CC
   $BIN/llvm-strip --strip-debug $S/lib/libdmsh_spvn.so
   if grep -qaF "$HOME" $S/lib/libdmsh_spvn.so; then echo "[RED] $S/lib/libdmsh_spvn.so names this machine's home folder"; exit 1; fi
   # PEANUTS end
   # PEANUTS begin: libdmsh_rwspin.so (packer/rwspin_native/rwspin.c): the rewriter's spin wait search in C, which patch_nso.py loads through ctypes by its bare
   # name; without it the phone runs the same search in Python (peanuts-docs/reference/rewriter.md, "The spin wait search in C")
-  sh $HERE/../../../android/dm/tools/rwspin_native/build.sh $S/lib/libdmsh_rwspin.so $=CC
+  sh $HERE/../rwspin_native/build.sh $S/lib/libdmsh_rwspin.so $=CC
   $BIN/llvm-strip --strip-debug $S/lib/libdmsh_rwspin.so
   if grep -qaF "$HOME" $S/lib/libdmsh_rwspin.so; then echo "[RED] $S/lib/libdmsh_rwspin.so names this machine's home folder"; exit 1; fi
   # PEANUTS end
   # PEANUTS begin: libunoodle.so (third_party/ooz: ooz's Oodle decoder, GPL-3.0-or-later, the worker the PC builder runs, as a library): the split loads it in a
   # worker process (packer/ooz_split.py) and decodes Oodle streams without the game's own decoder, so it does not wait for the rewrite beside it. It carries
   # the SHA-256 of its sources (unoodle_source), which build.gradle checks
-  sh $HERE/../../../android/dm/third_party/ooz/build.sh $S/lib/libunoodle.so $BIN/clang++ --target=aarch64-linux-android33
+  sh $HERE/../../third_party/ooz/build.sh $S/lib/libunoodle.so $BIN/clang++ --target=aarch64-linux-android33
   $BIN/llvm-strip --strip-debug $S/lib/libunoodle.so
   if grep -qaF "$HOME" $S/lib/libunoodle.so; then echo "[RED] $S/lib/libunoodle.so names this machine's home folder"; exit 1; fi
   # PEANUTS end
 fi
 if [[ $WHAT == all || $WHAT == tools ]]; then
   [ -d $S/lib ] || { echo "[RED] $S has no lib/: run build.sh $W python first"; exit 1; }
-  G=$HERE/../../../android/dm/gfx/tools/dmsh_xlate_android
+  G=$HERE/../dmsh_xlate_android
   zsh $G/build.sh $W/xlate lib > $W/xlate.log 2>&1 || { tail -20 $W/xlate.log; echo "[RED] the translator did not build (log: $W/xlate.log)"; exit 1; }
   zsh $G/build_spirv_tools.sh $W/spvtools > $W/spvtools.log 2>&1 || { tail -20 $W/spvtools.log; echo "[RED] SPIRV-Tools did not build (log: $W/spvtools.log)"; exit 1; }
   cp $W/xlate/lib/libdmsh_xlate.so $W/spvtools/libSPIRV-Tools-shared.so $S/lib/
-  python3 $HERE/../../../android/dm/gfx/tools/xlate_tree.py --check-lib $S/lib/libdmsh_xlate.so || exit 1   # built from this tree (build.gradle checks it again at every APK build)
+  python3 $HERE/../xlate_tree.py --check-lib $S/lib/libdmsh_xlate.so || exit 1   # built from this tree (build.gradle checks it again at every APK build)
 fi
 du -sh $S/lib/* $S/python $S/bin/*

@@ -235,7 +235,7 @@ final class PackCheck {
             ZipEntry e;
             while ((e = z.getNextEntry()) != null) {
                 String n = e.getName();
-                boolean want = n.startsWith("packer/") && n.indexOf('/', 9) < 0 || n.startsWith(RewriteKey.EQUIV) && n.indexOf('/', RewriteKey.EQUIV.length()) < 0
+                boolean want = n.startsWith("packer/") && n.indexOf('/', 7) < 0 || n.startsWith(RewriteKey.EQUIV) && n.indexOf('/', RewriteKey.EQUIV.length()) < 0
                         || n.startsWith("games/") && (n.endsWith("/patches.py") || n.endsWith("/patches.tsv") || n.endsWith("/game.tsv"));
                 if (want && !e.isDirectory()) out.put(n, Streams.readAll(z));   // PEANUTS: Android 12 (Streams: the same call from API 33)
             }
