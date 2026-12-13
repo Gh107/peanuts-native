@@ -25,6 +25,7 @@ UNITTEST_MODULES = [
     "tests/test_hal_rt_migration.py",
     "tests/test_framegen_ui.py",
     "tests/test_conformance_apk.py",
+    "tests/test_wp20_companion_and_rewrite.py",
     "packer/tests/test_android_readiness.py",
     "packer/tests/test_android_recommend.py",
 ]
@@ -34,6 +35,9 @@ LF_CHECK_ROOTS = [
     "engine/include/pn_engine_config.h",
     "engine/include/pn_gpu_hal.h",
     "engine/include/pn_framegen.h",
+    "engine/include/pn_core_host_api.h",
+    "engine/peanuts/peanuts.c",
+    "engine/peanuts/peanuts_services.c",
     "engine/gfx/vk_android/vka_conformance.c",
     "engine/gfx/vk_android/vka_framegen.c",
     "engine/gfx/vk_android/vk_android.h",
@@ -82,6 +86,7 @@ LF_CHECK_ROOTS = [
     "tests/test_hal_rt_migration.py",
     "tests/test_framegen_ui.py",
     "tests/test_conformance_apk.py",
+    "tests/test_wp20_companion_and_rewrite.py",
     ".github/workflows/core-v2.yml",
     ".github/workflows/conformance-apk.yml",
 ]
