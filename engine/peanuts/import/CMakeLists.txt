@@ -11,7 +11,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 # zstd's decoder (third_party/zstd, BSD, as vendored for the host): the NCZs of .nsz / .xcz files (nx_ncz.c). Its functions stay inside the library:
 # no default visibility of their own, so -fvisibility=hidden covers them (another library of the app with its own zstd never meets this one)
-get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/zstd/zstddeclib.c ABSOLUTE)
+get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/zstd/zstddeclib.c ABSOLUTE)
 set_source_files_properties(${NX_ZSTD} PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "ZSTDLIB_VISIBLE=;ZSTDERRORLIB_VISIBLE=")
 set(NXIMPORT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/nx_crypto.c

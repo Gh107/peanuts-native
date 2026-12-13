@@ -8,9 +8,9 @@ if(NOT NX_GAMES AND NOT NX_GENERIC_HOST)   # PEANUTS: or the generic host (-PnxG
 endif()
 set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384")
 # PEANUTS: source paths in the libraries (__FILE__ in log lines, debug info) relative to the repository, not the build machine's folders
-get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../.. ABSOLUTE)
+get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSOLUTE)
 add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)   # PEANUTS: see above
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)   # PEANUTS: the importer (libnximport.so, dev.peanuts.importer.Native)
 # PEANUTS: -PnxGenericHost=true links one libnxlaunch.so against the one libnxhost.so instead of a pair per title
 if(NX_GENERIC_HOST)

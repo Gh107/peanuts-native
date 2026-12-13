@@ -100,7 +100,7 @@ if (nxKits == 'remote' || nxModKits) {
 }
 // What the on-device job checks a dump against and stamps its outputs with: the profile's builds (game.tsv build rows: version, then module=NSO build ID) and the
 // shader chain versions (a job translated with other versions starts its translation over, ONDEVICE.md "Versions")
-def repo = file('../..')
+def repo = file('..')
 nxGames.each { g -> if (!new File(repo, "games/$g/game.tsv").isFile()) throw new GradleException("nxGames: $g has no profile (games/$g/game.tsv)") }
 def tsvRows = { String game, String key -> def t = new File(repo, "games/$game/game.tsv"); t.isFile() ? t.readLines().findAll { it.startsWith(key + '\t') }.collect { it.split('\t') } : [] }
 // PEANUTS begin: game.tsv android_builds <version> ...: the builds of the profile this app builds and plays, when not all of them (Super Mario Bros. Wonder: 1.2.1 only).
