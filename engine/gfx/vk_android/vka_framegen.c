@@ -9,6 +9,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#include "vka_hal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +24,7 @@
 #include "../../include/pn_framegen.h"
 #endif
 
-static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 0, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable; g_flow: 0 = auto (HAL recommended)
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu); snprintf(g_reason, sizeof g_reason, fmt, a); pthread_mutex_unlock(&g_rmu); }
@@ -212,10 +213,13 @@ static int rebuild_now(VkExtent2D e, int flow) {
     VkImage imgs[LSFG_MAX_GENERATIONS];
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) { if (!(F.out[i] = out_new(e, i, &F.out_view[i]))) { teardown(); return 0; } imgs[i] = F.out[i]->img; }
     uint64_t t0 = now_ns();
-    F.chain = lsfg_chain_new(&F.mods, e, flow ? flow / 100.0f : 1.0f, imgs, F.out_view);
+    int eff_flow = flow > 0 ? flow : (int)vka_hal_recommended_flow_pct();
+    if (eff_flow < 25) eff_flow = 25;
+    if (eff_flow > 100) eff_flow = 100;
+    F.chain = lsfg_chain_new(&F.mods, e, eff_flow / 100.0f, imgs, F.out_view);
     if (!F.chain) { teardown(); return 0; }
-    F.ext = e; F.flow = flow;
-    VLOG("frame generation: chain for %ux%u made in %.1f ms", e.width, e.height, (now_ns() - t0) / 1e6);
+    F.ext = e; F.flow = eff_flow;
+    VLOG("frame generation: chain for %ux%u made in %.1f ms (flow %d%%)", e.width, e.height, (now_ns() - t0) / 1e6, eff_flow);
     return 1;
 }
 
@@ -284,7 +288,11 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period) {   // PEANUTS(upstream-candidate)
     settings_init();
     *hold = 0; *out_period = 0;
-    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow);
+    int raw_flow = atomic_load(&g_flow);
+    int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_recommended_flow_pct();
+    if (flow < 25) flow = 25;
+    if (flow > 100) flow = 100;
+    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);
     if (!on) {
         if (F.chain) { teardown(); VLOG("frame generation off"); }
         if (F.state >= 0) { atomic_store(&g_state, 0); reason("%s", "off"); }

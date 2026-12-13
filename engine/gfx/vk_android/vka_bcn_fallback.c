@@ -1,8 +1,76 @@
-// Software BC1-BC7 block decoders for GPUs/drivers lacking native BCn sampled support.
+// Peanuts Native Core v2 — Software BC1-BC7 Decoder (Rust FFI Bridge & Fallback)
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native vka_bcn_fallback.c by igawa6.
 #if defined(__ANDROID__) || defined(VKA_BCN_HOST_TEST)
 
 #include "vka_hal.h"
 #include <string.h>
+
+#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
+#include "../../include/pn_gpu_hal.h"
+
+int vka_bcn_is_nvn(int f) {
+    return pn_bcn_is_nvn_format(f) ? 1 : 0;
+}
+
+#if defined(__ANDROID__)
+int vka_bcn_fallback_vkfmt(int nf, VkFormat *vk_out, VkFormat *view_out, uint8_t *srgb_out, uint8_t *bpb_out) {
+    PnBcnFormatInfo info;
+    if (!pn_bcn_format_info(nf, &info)) return 0;
+    VkFormat vk = VK_FORMAT_R8G8B8A8_UNORM, view = VK_FORMAT_R8G8B8A8_UNORM;
+    switch (info.target_format) {
+    case PnBcnTargetFormat_Rgba8Srgb:
+        vk = VK_FORMAT_R8G8B8A8_UNORM;
+        view = VK_FORMAT_R8G8B8A8_SRGB;
+        break;
+    case PnBcnTargetFormat_R8Unorm:
+        vk = view = VK_FORMAT_R8_UNORM;
+        break;
+    case PnBcnTargetFormat_R8Snorm:
+        vk = view = VK_FORMAT_R8_SNORM;
+        break;
+    case PnBcnTargetFormat_Rg8Unorm:
+        vk = view = VK_FORMAT_R8G8_UNORM;
+        break;
+    case PnBcnTargetFormat_Rg8Snorm:
+        vk = view = VK_FORMAT_R8G8_SNORM;
+        break;
+    case PnBcnTargetFormat_Rgba16Sfloat:
+        vk = view = VK_FORMAT_R16G16B16A16_SFLOAT;
+        break;
+    case PnBcnTargetFormat_Rgba8Unorm:
+    default:
+        break;
+    }
+    if (vk_out) *vk_out = vk;
+    if (view_out) *view_out = view;
+    if (srgb_out) *srgb_out = info.is_srgb ? 1 : 0;
+    if (bpb_out) *bpb_out = info.bytes_per_pixel;
+    return 1;
+}
+#endif
+
+int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d,
+                            const uint8_t *src, size_t src_row_bytes,
+                            uint8_t *dst, size_t dst_row_bytes) {
+    PnBcnFormatInfo info;
+    if (!src || !dst || !w || !h || !d || !pn_bcn_format_info(nf, &info)) return 0;
+    size_t nx = ((size_t)w + 3u) / 4u;
+    size_t ny = ((size_t)h + 3u) / 4u;
+    size_t s_stride = src_row_bytes ? src_row_bytes : nx * (size_t)info.block_bytes;
+    size_t d_stride = dst_row_bytes ? dst_row_bytes : (size_t)w * (size_t)info.bytes_per_pixel;
+    if (s_stride < nx * (size_t)info.block_bytes) return 0;
+    if (d_stride < (size_t)w * (size_t)info.bytes_per_pixel) return 0;
+    if ((size_t)d > SIZE_MAX / ny || ((size_t)d * ny) > SIZE_MAX / s_stride) return 0;
+    if ((size_t)d > SIZE_MAX / (size_t)h || ((size_t)d * (size_t)h) > SIZE_MAX / d_stride) return 0;
+    size_t src_len = (size_t)d * ny * s_stride;
+    size_t dst_len = (size_t)d * (size_t)h * d_stride;
+    return pn_bcn_decode_surface(nf, w, h, d, src, (uintptr_t)src_len, (uintptr_t)src_row_bytes,
+                                 dst, (uintptr_t)dst_len, (uintptr_t)dst_row_bytes) ? 1 : 0;
+}
+
+#else
 
 int vka_bcn_is_nvn(int f) {
     return f >= 0x41 && f <= 0x50;
@@ -820,4 +888,5 @@ int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d,
     return 1;
 }
 
+#endif
 #endif
