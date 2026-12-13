@@ -1,0 +1,14 @@
+[package]
+name = "pnk-profile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Core v2 pnk-runtime/1 parser, game.tsv lossless converter, and on-device profile.bin compiler"
+
+[dependencies]
+crc32fast.workspace = true
+pnk-format = { path = "../pnk-format" }
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "android-pack-jni"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Thin JNI cdylib bridge (libpeanuts_pack.so) for PackService"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hex.workspace = true
+jni.workspace = true
+pnk-format = { path = "../pnk-format" }
+pnk-profile = { path = "../pnk-profile" }
+rewriter = { path = "../rewriter" }
+sha2.workspace = true

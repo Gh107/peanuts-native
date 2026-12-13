@@ -1,0 +1,12 @@
+//! Parallel ARM64 NSO/NRO rewriter (`patch_nso.py` + `rwspin.c` replacement).
+
+pub mod asm;
+pub mod eh_frame;
+pub mod nso;
+pub mod patches;
+pub mod rewrite;
+pub mod spin;
+
+pub use nso::{build_uncompressed_nso, load_module, lz4_block_decompress, Module, NsoError};
+pub use patches::{apply_patch_ops, parse_patches_tsv, AppliedCut, ObsEntry, PatchDiagnostic, PatchError, PatchTables};
+pub use rewrite::{rewrite_module, RewriteError, RewriteOptions, RewriteOutput, RewriteTarget};
