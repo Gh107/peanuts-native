@@ -814,4 +814,8 @@ enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period);   // PEANUTS(upstream-candidate): acq_s, game_wait_s
 uint64_t vka_refresh_ns(void);   // vka_present.c: the panel's refresh period in ns from display timing, 0 when not known (present thread)
+#if defined(__ANDROID__)
+void vka_rt_config_init(uint32_t baseline, uint64_t holds_mask);
+int vka_rt_config_gpu_floor_beat_default(void);
+#endif
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)
