@@ -6,7 +6,7 @@ This page describes nxnative's Metal path. Banana Native replays the same record
 
 ## Mistel CLI and MCP graphics workflow
 
-Drive packing, prewarm seed collection, and Native Screen Fill planning with `mistel-cli` or `mistel mcp` ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)):
+Drive packing, prewarm seed collection, and Native Screen Fill planning with `mistel-cli` or `mistel-cli mcp` ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)):
 
 ```sh
 mistel-cli recomp pack <input>... --json

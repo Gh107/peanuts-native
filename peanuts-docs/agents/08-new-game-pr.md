@@ -17,4 +17,4 @@ mistel-cli verify-kit <file.pnk> [--dump <dir>] [--trust <file>] --json
 pnk-check probe <kit.pnk>
 ```
 
-Kit signing stays human-only via the OS keychain (`mistel mcp` and `mistel-cli` exclude signing tools). Paste the check result lines and open the pull request with the game form (`?template=game.md` on the compare page's address).
+Kit signing stays human-only via the OS keychain (`mistel-cli mcp` and `mistel-cli` exclude signing tools). Paste the check result lines and open the pull request with the game form (`?template=game.md` on the compare page's address).

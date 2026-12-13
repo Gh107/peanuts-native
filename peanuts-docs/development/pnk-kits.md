@@ -23,9 +23,10 @@ A `.pnk` archive is a bounded ZIP container with strict structural checks enforc
 
 - `kit.toml` must be the first ZIP entry, start at local header offset 0, and be stored uncompressed (`method 0`) and unencrypted.
 - `kit.sig`, when present, must be the second ZIP entry, follow `kit.toml` directly, and be stored uncompressed (`method 0`) and unencrypted.
+- `kit.cert`, when present, requires `kit.sig` as the second entry, must be the third ZIP entry immediately following `kit.sig`, and must be stored uncompressed (`method 0`) and unencrypted.
 - Archives enforce hard bounds against ZIP bombs and malformed headers (`64 MiB` max archive, `256 MiB` max unpacked payload, `16 MiB` max per manifest/TSV, `4096` max entries, overlapping LFH ranges rejected, CRC-32 verified).
 - **Zero game data:** Known game container/binary/key filenames and extensions (`prod.keys`, `title.keys`, `dev.keys`, `main.npdm`, `.nsp`, `.nsz`, `.xci`, `.xcz`, `.nca`, `.ncz`, `.nso`, `.nro`, `.nup`, `.keys`, `.key`, `.pem`, `.p12`, `.minisign`) are refused on read and write.
-- **Canonical module digests:** Every module folder (`profile`, `shaders`, `seeds`, `display`, `presets`, `ux`, `content`, `compat`, `mods`, `readers`) is covered by a deterministic SHA-256 digest in `kit.toml` `[modules]`. Modifying any byte invalidates `[modules]` and `kit.sig`.
+- **Canonical module digests:** Every module folder (`profile`, `shaders`, `seeds`, `display`, `presets`, `ux`, `content`, `compat`, `mods`, `readers`) is covered by a deterministic SHA-256 digest in `kit.toml` `[modules]` (`kit.toml`, `kit.sig`, and `kit.cert` are excluded). Modifying any module byte invalidates `[modules]` and `kit.sig`.
 
 ## Manifest (`kit.toml`) and ABI constraints
 
@@ -63,11 +64,16 @@ Rare `[[raw_cut]]` entries must be a multiple of 4 bytes, match `expect` length,
 
 ## 3-tier trust model and Android `PackNative` boundary
 
-`kit.sig` carries Ed25519 signatures over `SHA-256(kit.toml)`. Verification assigns one of three tiers governing what capabilities run automatically vs. require user notice or explicit opt-in:
+`kit.sig` carries Ed25519 signatures over `SHA-256(kit.toml)`. Verification supports both direct keys and a two-level root-to-delegated PKI, assigning one of three tiers governing what capabilities run automatically vs. require user notice or explicit opt-in:
+
+- **Inline delegation certificate (`kit.cert`, `format = "pnk-cert/1"`):** Optional single-key certificate stored immediately after `kit.sig` (`delegated_key_id`, `delegated_pubkey`, `role` in `official_catalog`, `trusted_ci`, or `maintainer`, optional `scope_title_ids`, optional UTC `valid_from` and `expires_at` dates in `YYYY-MM-DD`, and a `# mncf-signature:` trailer signed by an offline root Ed25519 key). When `kit.cert` verifies against a configured root key, authorizes the kit's `program_id`, falls within the current date window, and is not revoked, a `kit.sig` signed by `delegated_key_id` verifies at Official tier (`0`).
+- **Catalog delegation manifest (`delegations.toml`, `format = "pnk-delegations/1"`):** Root-signed TOML manifest (`[[delegations]]` entries with `key_id`, `pubkey`, `role`, optional `scope_title_ids`, `valid_from`, `expires_at`, and `note`) signed with `# mncf-signature:` trailers over `SHA-256` of the LF body.
+- **Revocation list (`revocations.toml`, `format = "pnk-revocations/1"`):** Root-signed TOML manifest listing revoked 16-hex-character `key_id` records (`revoked_on`, `reason`). Any `kit.sig`, `kit.cert`, `delegations.toml`, or `revocations.toml` referencing a revoked key fails verification.
+- Use `pnk-check probe <kit.pnk> [--root-key <hex_or_toml>] [--date <YYYY-MM-DD>]` and `pnk-check verify-delegations` / `verify-revocations` / `verify-cert` to inspect trust chains standalone.
 
 | Tier | Level | `kit.sig` trust | Capability policy |
 |---|---|---|---|
-| Official | `0` | Signed by official catalog key | All declared capabilities `auto_allowed` (including `.wasm` readers when authorized) |
+| Official | `0` | Signed by official catalog key or valid root-delegated `kit.cert` key | All declared capabilities `auto_allowed` (including `.wasm` readers when authorized) |
 | Trusted Creator | `1` | Signed by a user-trusted creator key | `runtime_tuning`, `typed_patches`, `content_recipes`, `native_screen_fill`, `anchors` `auto_allowed`; `raw_code_cuts` and `custom_readers` `notice_required`; `.wasm` readers refused |
 | Local / Unsigned | `2` | Unsigned or unknown key | Data/recipes/screen-fill `auto_allowed`; tuning/patches/anchors `notice_required`; `raw_code_cuts` and `custom_readers` `opt_in_off_by_default` (refused by `install_kit_file` unless `allow_tier2 = true`) |
 

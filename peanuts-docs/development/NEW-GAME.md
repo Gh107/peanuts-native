@@ -11,14 +11,14 @@ Keep every game file and everything made from it outside the repository, beside 
 
 ## Recommended toolset (Mistel Studio, CLI, and MCP)
 
-You can run the manual steps below by hand or drive the whole bring-up loop through [Mistel](https://github.com/davdxpx/mistel) (`Mistel Studio`, `mistel-cli`, or the local `mistel mcp` server). One-click setup installs an isolated toolchain (Python 3.14, Git, CMake, Ninja, compiler tooling, `spirv-tools`, `.NET`, `fonttools`, `capstone`, `lz4`, `zbic`, and `nximport_cli`), links your engine checkout under Settings › **Engines and keys**, and registers `prod.keys` and firmware once centrally without copying keys into projects or kits.
+You can run the manual steps below by hand or drive the whole bring-up loop through [Mistel](https://github.com/davdxpx/mistel) (`Mistel Studio`, `mistel-cli`, or the local `mistel-cli mcp` server). One-click setup installs an isolated toolchain (Python 3.14, Git, CMake, Ninja, compiler tooling, `spirv-tools`, `.NET`, `fonttools`, `capstone`, `lz4`, `zbic`, and `nximport_cli`), links your engine checkout under Settings › **Engines and keys**, and registers `prod.keys` and firmware once centrally without copying keys into projects or kits.
 
 The four Studio areas and matching CLI/MCP actions map onto every stage of bringing up and updating a game:
 
 - **Game & Build:** Ingest base `.nsp`/`.xci` and update packages into a `.nup`, unpack `--heads` or dumps, run survey and provisional profile heuristics, split shaders, match device crash logs against [symptoms.md](../agents/symptoms.md), and port offsets/patterns across game updates.
 - **Kit Editor:** Edit `kit.toml`, typed `profile/runtime.toml`, `expect`-verified `profile/patches.toml` (`patch-ops/1`), `profile/anchors.toml`, `display/screen.toml`, and zero-game-data content recipes ([pnk-kits.md](pnk-kits.md)).
 - **Device Lab:** Launch isolated smoke tests on `dev.nxnative.android.test.peanuts` (release app refused in code) using a copied `DM_SAVE` workspace, collect logs/screenshots/FPS/thermal/power/RAM readings, and pull prewarm `.seed` files.
-- **Export & Verify:** Run dry-run checks, export `.pnk` archives, verify against a local dump and trust list, and sign releases offline via the OS keychain (`mistel mcp` excludes signing tools so only a human signs releases).
+- **Export & Verify:** Run dry-run checks, export `.pnk` archives, verify against a local dump and trust list, and sign releases offline via the OS keychain (`mistel-cli mcp` excludes signing tools so only a human signs releases).
 
 Use `pnk-check` from [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates) (`probe`, `install`, `compile-profile`, `diff-impact`) for standalone kit inspection and `profile.bin` checks.
 

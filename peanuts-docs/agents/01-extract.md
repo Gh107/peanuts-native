@@ -2,7 +2,7 @@
 
 ## Mistel CLI and MCP ingest
 
-Drive extraction and container inspection through `mistel-cli` or the local `mistel mcp` server ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)) so all extracted files and `.nup` containers stay in a local `<work-dir>` outside the repository:
+Drive extraction and container inspection through `mistel-cli` or the local `mistel-cli mcp` server ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)) so all extracted files and `.nup` containers stay in a local `<work-dir>` outside the repository:
 
 ```sh
 mistel-cli recomp doctor --json
