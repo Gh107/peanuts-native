@@ -209,3 +209,7 @@ A tester on Windows should run and report:
 3. A real `.nup` run, then `nximport_cli verify` ending in `ok,`.
 4. A real pack, and `sha256sum` (or `certutil -hashfile ... SHA256`) of `shaders/v-*/dmsh_vk.lib` in the pack, compared with the macOS build's hash.
 5. `--push` to a phone, and whether the app starts the game from the pushed pack.
+
+## Core v2 native CLI (`crates/peanuts-pack`)
+
+Core v2 adds `crates/peanuts-pack`, a native Rust CLI (`split-shaders`, `extract-archive`, `rewrite-nso`, `probe-kit`, `compile-profile`, `diff-kit`) backed by `crates/archives`, `crates/shader-split`, `crates/rewriter`, and `davdxpx/pnk-crates`. See [core-v2-architecture.md](core-v2-architecture.md) and [pnk-kits.md](pnk-kits.md).

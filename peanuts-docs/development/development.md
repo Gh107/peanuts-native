@@ -162,7 +162,7 @@ Python standard library; LZ4 is loaded when decoding NSO files.
 run on Linux are the `t_android_*` targets of `engine/host/tests/Makefile` (`make -C engine/host/tests GAME=<id> run`).
 
 `.github/workflows/lint-python.yml` lints `scripts/` and the Python tools under
-`dm/` with ruff (rules for bugs, never reformatting) and type-checks them with
+`packer/` with ruff (rules for bugs, never reformatting) and type-checks them with
 pyright in basic mode (`pyproject.toml`). It is a ratchet: today's findings are
 in `packer/lint_python_baseline.tsv`, so it fails only on a new finding, or on
 a fixed one still listed there. Astral's ty, a faster type checker, can replace
@@ -444,7 +444,7 @@ make -C engine/host GAME=$id dmhost
 mkdir -p "$build/font" "$build/run/save" "$build/run/temp"
 "$py" packer/make_ext_font.py "$build/font/nintendo_ext.ttf"
 (cd "$build/run" && DM_ROOT="$build" DM_ROMFS="$build/extract/$ver/RomFS.img" DM_SAVE="$build/run/save" DM_TEMP="$build/run/temp" DM_MSL_DIR="$out" \
-  DM_FONT_DIR="$build/font" DM_NVN_SHMAP="$repo/dm/games/$id/shader_map.tsv" DM_WINDOW=1 DM_AUDIO=1 "$repo/dm/host/dmhost" "$build/patched_$ver" 2>&1 | tee "$log")
+  DM_FONT_DIR="$build/font" DM_NVN_SHMAP="$repo/games/$id/shader_map.tsv" DM_WINDOW=1 DM_AUDIO=1 "$repo/engine/host/dmhost" "$build/patched_$ver" 2>&1 | tee "$log")
 ```
 
 - The keys go on the command line, not through `xargs`, which runs a command per 5,000 arguments on macOS.

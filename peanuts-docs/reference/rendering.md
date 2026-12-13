@@ -2315,3 +2315,7 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Found on:** DARK SOULS: REMASTERED 1.0.3 (`01004AB00A260000`) on AYN Thor (`PurpleVK T30` and Qualcomm `512.676.53`: `[dm] [vk] depth resolve drawn (format 130): serial 24 level 0 -> serial 12 level 0, 1920x1080`, `0` depth-resolve REDs, restored depth occlusion).
 - **Check:** `make -C engine/host/tests GAME=0100000000010000 B=/tmp/b /tmp/b/t_android_depth_resolve` (validates embedded `vka_depthcopy_frag` / `vka_depthresolve_frag` SPIR-V headers and `vka_t2tpath.h`), `spirv-val --target-env vulkan1.1`, plus `nxreplay` on Turnip and Qualcomm (`0` depth-resolve REDs).
 <!-- PEANUTS(upstream-candidate) end -->
+
+## Core v2 graphics HAL and Lossless Scaling v2
+
+Core v2 consolidates Vulkan backend detection, `ShadowBufferPool` non-UMA fallbacks, Rust BC1 to BC7 software texture decoding (`crates/rt-gpu-hal`), Vulkan 1.2 fallback support, and Lossless Scaling v2 (`crates/rt-framegen`, 1x1 dummy descriptor fallback when `nullDescriptor` is absent, `lslab` memory pooling, and AFBC-friendly shader-read layouts). See [multi-gpu-hal.md](../development/multi-gpu-hal.md), [lsfg-v2.md](../development/lsfg-v2.md), and [conformance-suite.md](../development/conformance-suite.md).

@@ -5,7 +5,12 @@ Building, testing and changing the app, its games and its kits. How a change get
 | Page | Covers |
 |---|---|
 | [NEW-GAME.md](NEW-GAME.md) | A Switch 1 game with no profile yet: guided Studio/CLI/MCP workflow and manual steps from survey to play |
-| [pnk-kits.md](pnk-kits.md) | Portable `.pnk` build kit container, typed `runtime.toml` / `patch-ops/1` schemas, 3-tier trust, and `pnk-crates` |
+| [core-v2-architecture.md](core-v2-architecture.md) | Core v2 Strangler-Fig Rust workspace (`crates/`), B-layout, `cbindgen` ABI headers, and CI guardrails |
+| [pnk-kits.md](pnk-kits.md) | Portable `.pnk` build kit container, typed `runtime.toml` / `patch-ops/1` schemas, 3-tier trust, `pnk-crates`, and Android `PnkNative` |
+| [multi-gpu-hal.md](multi-gpu-hal.md) | Five-backend Vulkan HAL (`crates/rt-gpu-hal`), `ShadowBufferPool`, Rust BC1 to BC7 software decoder, and Vulkan 1.2 fallback |
+| [lsfg-v2.md](lsfg-v2.md) | Lossless Scaling v2 (`crates/rt-framegen`), 1x1 dummy descriptor fallback, `lslab` pooling, AFBC layouts, and Frame Generation UI |
+| [conformance-suite.md](conformance-suite.md) | Standalone `nxconformance` host binary, Conformance APK, and 8 synthetic hardware probes |
+| [thermals-and-epochs.md](thermals-and-epochs.md) | Atomic `PnEngineConfig` / `PnLiveControls`, Universal Epoch Gates, `PN_GPU_FLOOR_BEAT`, and zero-idle companion ABI |
 | [FPS-METHODS.md](FPS-METHODS.md) | The methods games with FPS support use, and which profile rows each takes |
 | [BUILD-KITS.md](BUILD-KITS.md) | Build kits and mod kits: what a kit holds, its versions, signing, and making and checking kits |
 | [BUILDER.md](BUILDER.md) | Building a game on a computer: Peanuts Native Builder on Windows, the script on macOS and Linux |

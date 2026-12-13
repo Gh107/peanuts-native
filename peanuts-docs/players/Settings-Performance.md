@@ -80,7 +80,7 @@ Not every game shows every row. A row appears only when the game's profile has t
 - **Default:** 40 % to 100 %.
 
 ### Frame generation for this game
-- **What it does:** turns [frame generation](#frame-generation) on or off for this game only. Its target, multiplier and motion estimation resolution are the ones in Settings, for every game. A `DM_LSFG=0` or `DM_LSFG=1` line in the game's **Extra environment** still wins at its start.
+- **What it does:** turns [frame generation](#frame-generation) on or off for this game only. Its mode, multiplier, target frame rate and flow quality come from the Frame Generation sheet (`FrameGenSheet`) in Settings. A `DM_LSFG=0` or `DM_LSFG=1` line in the game's **Extra environment** still wins at its start.
 - **Default:** follows Settings.
 
 ### GPU driver
@@ -103,11 +103,12 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 
 ## Frame generation
 
-- **What it does:** adds generated frames between the game's frames, using Lossless Scaling's frame generation (LSFG). It needs a `Lossless.dll` you already own: the app looks in `Documents/Emulation/bios`, `Switch2` and `Download` on the phone's storage and copies the first it finds, or you pick one with **Pick Lossless.dll**. Without a usable file the overlay says LSFG is unavailable.
-- **Settings:** on / off; **Target frame rate** (Fixed, 60, 90, 120); **Frames per game frame** (2x, 3x, 4x, with Fixed); **Motion estimation resolution** (25, 50, 75, 100 %; lower is faster). The in-game panel applies changes from the next frame.
+- **What it does:** adds generated frames between the game's frames, using Lossless Scaling v2 (`crates/rt-framegen`) and a `Lossless.dll` you already own: the app looks in `Documents/Emulation/bios`, `Switch2` and `Download` on the phone's storage and copies the first it finds, or you pick one in **Lossless.dll source** with **Pick Lossless.dll**. Without a usable file the overlay says LSFG is unavailable.
+- **Settings (`FrameGenSheet`):** **Status and GPU readiness**, **Frame generation** toggle, **Mode** (**Fixed multiplier** or **Target FPS**), **Multiplier** (**2x**, **3x**, **4x**), **Target frame rate** (**60**, **90**, **120**), **Flow quality** (**25%**, **50%**, **75%**, **100%**; defaults to the active GPU backend's preset), **Lossless.dll source** (**Pick Lossless.dll**), and **Done**.
+- **GPU compatibility:** GPUs lacking `nullDescriptor` (such as stock Mali drivers) now use a 1x1 dummy descriptor fallback and AFBC-friendly shader-read layouts. Simulated Stock-Mali passed `fg.chain_smoke` on an AYN Thor on 2026-12-13 without `Lossless.dll`; real Mali devices running `Lossless.dll` should behave identically and are awaiting community testing. See [lsfg-v2.md](../development/lsfg-v2.md).
 - **Per game:** on / off can be set for one game on its page ([Speed](#frame-generation-for-this-game)); a game without its own follows Settings. The in-game panel's switch changes the running game's own on / off; its other choices change the ones for every game.
-- **What to expect:** the game's own frame is shown last, so the picture is one game frame behind. The app also makes no more generated frames than the screen's refresh leaves room for. A game that is limited by the GPU gets no free frames from it: how much it costs on a phone is **not measured yet** in this wiki.
-- **Default:** off; motion estimation 50 %.
+- **What to expect:** the game's own frame is shown last, so the picture is one game frame behind. The closed-loop pacer (`PnFgPacer`) caps generated frames to panel refresh limits. A game that is limited by the GPU gets no free frames from it: how much it costs on a phone is **not measured yet** in this wiki.
+- **Default:** off; **Flow quality** follows the active HAL backend (`50%` on Mali/Generic, `65%` on Qualcomm Stock / Xclipse RADV, `75%` on Turnip).
 
 ## Overlay
 

@@ -62,7 +62,7 @@ Rare `[[raw_cut]]` entries must be a multiple of 4 bytes, match `expect` length,
 
 `compat.toml` (`format = "pnk-compat/1"`) stores overall grade (`perfect` to `broken`), confidence (`device-verified`, `community-tested`, `experimental`), feature readiness (`native_screen_fill`, `fps_60`, `audio`, `saves`, `dual_screen_companion`, `online_local`), `[[known_issues]]`, and structured `[[device_reports]]` telemetry (`fps_avg`, `fps_p1`, `temp_c_avg`, `temp_c_peak`, `power_w_avg`, `cpu_frame_ms`, `gpu_frame_ms`, `ram_peak_mb`, `ram_drift_mb_per_min`, `render_passes_avg`).
 
-## 3-tier trust model and Android `PackNative` boundary
+## 3-tier trust model and Android `dev.peanuts.build.PnkNative` boundary
 
 `kit.sig` carries Ed25519 signatures over `SHA-256(kit.toml)`. Verification supports both direct keys and a two-level root-to-delegated PKI, assigning one of three tiers governing what capabilities run automatically vs. require user notice or explicit opt-in:
 
@@ -77,4 +77,6 @@ Rare `[[raw_cut]]` entries must be a multiple of 4 bytes, match `expect` length,
 | Trusted Creator | `1` | Signed by a user-trusted creator key | `runtime_tuning`, `typed_patches`, `content_recipes`, `native_screen_fill`, `anchors` `auto_allowed`; `raw_code_cuts` and `custom_readers` `notice_required`; `.wasm` readers refused |
 | Local / Unsigned | `2` | Unsigned or unknown key | Data/recipes/screen-fill `auto_allowed`; tuning/patches/anchors `notice_required`; `raw_code_cuts` and `custom_readers` `opt_in_off_by_default` (refused by `install_kit_file` unless `allow_tier2 = true`) |
 
-On Android, `PackNative` exposes the four operations implemented in `pnk::ops` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`), keeping all container hardening, tier gating, `profile.bin` compilation, and update-impact diffing inside Rust rather than duplicating TOML or ZIP parsers in Java.
+On Android, `dev.peanuts.build.PnkNative` exposes the four operations implemented in `pnk::ops` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`), keeping all container hardening, tier gating, `profile.bin` compilation, and update-impact diffing inside Rust rather than duplicating TOML or ZIP parsers in Java. `PnkImporter`, `PnkStore`, `KitImportUi`, and `PnkCapabilitySheet` manage user-facing kit import, persistence, and 3-tier capability gating in the Android app.
+
+Portable .pnk build kits were designed and built by [davdxpx](https://github.com/davdxpx).

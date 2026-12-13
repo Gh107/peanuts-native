@@ -6,8 +6,8 @@ folder only. This page is the target; the Levels section shows how far the repos
 
 ## Rules
 
-- **P1 One core.** The runtime host (`engine/host`), the graphics replay (`engine/gfx/vk_android`, `engine/gfx/nvn`), the code rewriter
-  (`packer/patch_nso.py` and the files in `scripts/pack_android.py` `REWRITER`) and the shader translator (`packer/dmsh_*`,
+- **P1 One core.** The runtime host (`engine/host`), the graphics replay (`engine/gfx/vk_android`, `engine/gfx/nvn`), the Core v2 Rust crates (`crates/`), the code rewriter
+  (`packer/patch_nso.py`, `crates/rewriter`, and the files in `scripts/pack_android.py` `REWRITER`) and the shader translator (`packer/dmsh_*`,
   `vk_android_*`) are the same for every game.
 - **P2 A profile describes or improves.** Allowed in `games/<title ID>/`: the game's identity, its memory layout, build data for
   the builder (shader tables), enhancements (frame rate, aspect, resolution choices) and game facts the host cannot find out by itself.
@@ -66,3 +66,9 @@ reclassified as game facts.
   would make every pack rewrite unannounced; an edit of only comments, docstrings or formatting always needs the copy. With that line, an
   earlier copy of the changed file left in `packer/rewriter_equiv/` is a warning too: a pack made with it would count as current and never
   get the change.
+
+## Core v2 architecture and B-layout
+
+Core v2 introduces a Strangler-Fig migration into the `crates/` Rust workspace (`archives`, `shader-split`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`, `rt-config`, `rt-gpu-hal`, `rt-framegen`, `rt-companion`, plus pinned `davdxpx/pnk-crates`) alongside the B-layout repository folders (`app/`, `crates/`, `engine/`, `games/`, `kits/`, `packer/`, `scripts/`, `tests/`). Runtime crates export deterministic C99 headers into `engine/include/` via `cbindgen` (`pn_engine_config.h`, `pn_gpu_hal.h`, `pn_framegen.h`, `pn_core_host_api.h`), while `scripts/core_v2_gate.py` enforces frozen C-subsystem baselines (`check_no_new_c_subsystems.py`), forbids hot-path `getenv()` scans (`check_no_hotpath_env.py`), and forbids internal Java reflection (`check_no_internal_reflection.py`).
+
+See [core-v2-architecture.md](../development/core-v2-architecture.md) and [pnk-kits.md](../development/pnk-kits.md) for the full design and subsystem guides.

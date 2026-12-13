@@ -452,3 +452,7 @@ To enroll a cut for any game's own module:
 ## Checking a rewriter change
 
 Rewrite every extracted module of every title with the old and the new `patch_nso.py` and compare all outputs; only `build_src.sha256` (the rewriter's own hash) may differ for titles the change is not meant for.
+
+## Core v2 Rust rewriter (`crates/rewriter`)
+
+Core v2 provides a parallel Rust ARM64 NSO/NRO rewriter (`crates/rewriter`, `rewrite_module`) and typed patch-op engine (`apply_patch_ops`), exposed through `peanuts-pack rewrite-nso` and `crates/android-pack-jni` (`PN_RUST_REWRITE` cutover with CPython fallback in `PackService`). See [core-v2-architecture.md](../development/core-v2-architecture.md).
