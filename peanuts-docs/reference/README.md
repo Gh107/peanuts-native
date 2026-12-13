@@ -31,4 +31,4 @@ Also in this folder:
 | [nxnative.md](nxnative.md) | Upstream nxnative's README (Mac, iPhone, iPad), kept with its tools, credits and licence; with [playing.md](playing.md) |
 | [geometry-metal-research.md](geometry-metal-research.md) | Geometry shaders on Metal 4: the research and the compute path |
 
-Core v2 architecture guides live in [development/](../development/README.md): see [core-v2-architecture.md](../development/core-v2-architecture.md), [multi-gpu-hal.md](../development/multi-gpu-hal.md), [lsfg-v2.md](../development/lsfg-v2.md), [conformance-suite.md](../development/conformance-suite.md), and [thermals-and-epochs.md](../development/thermals-and-epochs.md).
+Core architecture guides live in [development/core/](../development/core/README.md): see [gpu-hal.md](../development/core/gpu-hal.md), [frame-generation.md](../development/core/frame-generation.md), [conformance.md](../development/core/conformance.md), [runtime-config.md](../development/core/runtime-config.md), and [pnk-kits.md](../development/pnk-kits.md).

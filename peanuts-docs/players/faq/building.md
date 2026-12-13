@@ -318,7 +318,7 @@ for my games**, with their size, gets the kits of the games in your library, on 
 each build. You
 can change it later in Settings › App › **Build kits**.
 
-Core v2 also introduces portable `.pnk` build kits (`pnk/1` format with 3-tier trust verification in `PnkCapabilitySheet` and native `PnkNative` storage via `PnkStore`) alongside the Rust archive, shader-split, and NSO rewriter cutover (`PackService` with automatic CPython fallback). See [Modular .pnk build kits](../../development/pnk-kits.md) and [Core v2 architecture](../../development/core-v2-architecture.md).
+Peanuts Native also supports portable `.pnk` build kits (`pnk/1` format with 3-tier trust verification in `PnkCapabilitySheet` and native `PnkNative` storage via `PnkStore`) alongside the Rust archive, shader-split, and NSO rewriter pipeline (`PackService` with automatic CPython fallback). See [Modular .pnk build kits](../../development/pnk-kits.md) and [Core Architecture](../../development/core/README.md).
 
 ## Builds made elsewhere
 

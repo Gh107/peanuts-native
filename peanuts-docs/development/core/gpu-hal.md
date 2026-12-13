@@ -1,6 +1,6 @@
 # Multi-GPU HAL and Mali groundwork
 
-`crates/rt-gpu-hal` moves GPU vendor detection, memory-strategy selection, hardware quirk flags, and fallback texture decoding out of scattered Vulkan driver checks into a single typed layer exported via [engine/include/pn_gpu_hal.h](../../engine/include/pn_gpu_hal.h) and bridged in `engine/gfx/vk_android/` (`vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c`).
+`crates/rt-gpu-hal` moves GPU vendor detection, memory-strategy selection, hardware quirk flags, and fallback texture decoding out of scattered Vulkan driver checks into a single typed layer exported via [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h) and bridged in `engine/gfx/vk_android/` (`vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c`).
 
 ## Five backends and quirk matrix
 
@@ -39,12 +39,12 @@ Switch games store compressed textures in BC1 through BC7 (`NVN` block-compresse
 
 ## Vulkan 1.2 device fallback
 
-`engine/gfx/vk_android/vka_dev.c` no longer hard-rejects devices whose Vulkan loader or driver reports `VK_API_VERSION_1_2` instead of `1.3`. When a device reports Vulkan 1.2, the device setup path falls back to the promoted KHR/EXT extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related extensions) whenever the driver advertises them.
+`engine/gfx/vk_android/vka_dev.c` accepts devices whose Vulkan loader or driver reports `VK_API_VERSION_1_2` instead of requiring `1.3`. When a device reports Vulkan 1.2, the device setup path falls back to the promoted KHR/EXT extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related extensions) whenever the driver advertises them.
 
 ## Verification status on Mali
 
-The HAL, `ShadowBufferPool`, BCn software decoder, and Vulkan 1.2 paths were tested in Simulated Stock-Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via the [conformance suite](conformance-suite.md) on an AYN Thor (Android 13) on 2026-12-13, passing 8/8 scenarios.
+The HAL, `ShadowBufferPool`, BCn software decoder, and Vulkan 1.2 paths were tested in Simulated Stock-Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via the [conformance suite](conformance.md) on an AYN Thor (Android 13) on 2026-12-13, passing 8/8 scenarios.
 
-Real Mali hardware (both `MaliStock` and `MaliPanVk`) should behave identically under these quirks and fallbacks, and real-device community verification on Mali phones and handhelds is still pending. See [gpu-drivers.md](../players/faq/gpu-drivers.md) and [rendering.md](../reference/rendering.md) for driver diagnostics.
+Real Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically under these quirks and fallbacks, and real-device community verification on Mali phones and handhelds is still pending. See [gpu-drivers.md](../../players/faq/gpu-drivers.md) and [rendering.md](../../reference/rendering.md) for driver diagnostics.
 
 The Multi-GPU HAL and Mali groundwork were designed and built by [davdxpx](https://github.com/davdxpx), building on upstream Vulkan runtime work by [igawa6](https://github.com/igawa6).

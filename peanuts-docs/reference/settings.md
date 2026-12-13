@@ -237,6 +237,6 @@ A line like `DM_PRESENT_SNAP=0` in `Documents/env.txt` (in the Files app, under 
 
 `DM_LAUNCHER=0` skips the settings screen; the choices you saved there still apply. `DM_SAVED_CHOICES=0` starts with the tested defaults and keeps your saved choices for later.
 
-## Core v2 runtime configuration (`crates/rt-config`)
+## Runtime configuration (`crates/rt-config`)
 
-On Android Core v2 builds, startup environment settings and live UI toggles flow through `PnEngineConfig`, atomic `PnLiveControls` (`engine/include/pn_engine_config.h`), and Universal Epoch Gates rather than repeated hot-path `getenv()` scans. See [thermals-and-epochs.md](../development/thermals-and-epochs.md).
+On Android builds, startup environment settings and live UI toggles flow through `PnEngineConfig`, atomic `PnLiveControls` (`engine/include/pn_engine_config.h`), and Universal Epoch Gates rather than repeated hot-path `getenv()` scans. See [runtime-config.md](../development/core/runtime-config.md).

@@ -1,6 +1,6 @@
 # Standalone Conformance Suite (`nxconformance`)
 
-The Standalone Conformance Suite tests Peanuts Native's Vulkan HAL, memory fallbacks, texture decoders, render-graph coalescing, and Lossless Scaling v2 chain directly on Android devices or hosts without requiring Switch game dumps, keys, firmware, or `Lossless.dll`.
+The Standalone Conformance Suite tests Peanuts Native's Vulkan HAL, memory fallbacks, texture decoders, render-graph coalescing, and Lossless Scaling frame-generation chain directly on Android devices or hosts without requiring Switch game dumps, keys, firmware, or `Lossless.dll`.
 
 ## Targets and distribution
 
@@ -35,7 +35,7 @@ This produces `app/out/nxnative-android-conformance.apk` and is built automatica
 | `tex.rt_linger` | `textures` | Render-target lifetime and image-view reclamation across frame churn |
 | `rg.coalesce` | `rendergraph` | Render-pass and barrier coalescing correctness |
 | `perf.soak` | `perf` | Sustained draw/submit soak loop checking stability and frame-time variance |
-| `fg.chain_smoke` | `perf` | Lossless Scaling v2 chain (`lsfg_chain.c`), 1x1 dummy descriptor fallback, `lslab` pooling, and `VkPipelineCache` reuse across 22 rebuilds (`rss_delta <= 4.0 MiB`) without `Lossless.dll` |
+| `fg.chain_smoke` | `perf` | Lossless Scaling frame-generation chain (`lsfg_chain.c`), 1x1 dummy descriptor fallback, `lslab` pooling, and `VkPipelineCache` reuse across 22 rebuilds (`rss_delta <= 4.0 MiB`) without `Lossless.dll` |
 
 ## Device verification baseline
 
@@ -47,6 +47,6 @@ Checked on an AYN Thor (Android 13) on 2026-12-13 across all three driver/fallba
 | Turnip T30 | 8/8 PASS | Open-source Turnip Mesa driver |
 | Simulated Stock-Mali | 8/8 PASS | Exercises `ShadowBufferPool`, Rust BCn decode, and 1x1 dummy descriptor fallback |
 
-Real Mali phones and handhelds should match the Simulated Stock-Mali results and are awaiting community `conformance-report.json` submissions. See [android/TESTING.md](android/TESTING.md) for general Android device test workflows.
+Real Mali phones and handhelds should match the Simulated Stock-Mali results and are awaiting community `conformance-report.json` submissions. See [TESTING.md](../android/TESTING.md) and [frame-generation.md](frame-generation.md) for device test workflows and frame-generation probe details.
 
 The Standalone Conformance Suite was designed and built by [davdxpx](https://github.com/davdxpx).

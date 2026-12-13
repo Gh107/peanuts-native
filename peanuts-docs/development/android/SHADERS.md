@@ -333,6 +333,6 @@ Full DKB build on the Mac (`J=12`, 14.5 min), library `v-9b3a2294056a`: **22,852
 8. **Tessellation:** the build passes hull and domain shaders through like the others (stage ranges 1 and 2), but no game here has one and their `c0` storage tables were never measured.
 9. **Not run on the phone.** Everything above is checked by `spirv-val` only; no module has been through Adreno's compiler.
 
-## Core v2 Rust shader split (`crates/shader-split`)
+## Rust shader split (`crates/shader-split`)
 
-On Android, `crates/shader-split` (`ShaderCollector`, `extract_bnsh`, `extract_bahs`, `extract_glslc`, `extract_mshd`, `extract_spirv_modules`) replaces the Python shader extraction pass (`PackService` `runSplitWithRustCutover`, `PN_RUST_SPLIT`) with automatic CPython fallback, emitting `shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_pairs.tsv`, and `BTCDBTCD`. See [core-v2-architecture.md](../core-v2-architecture.md).
+On Android, `crates/shader-split` (`ShaderCollector`, `extract_bnsh`, `extract_bahs`, `extract_glslc`, `extract_mshd`, `extract_spirv_modules`) replaces the Python shader extraction pass (`PackService` `runSplitWithRustCutover`, `PN_RUST_SPLIT`) with automatic CPython fallback, emitting `shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_pairs.tsv`, and `BTCDBTCD`. See [core/README.md](../core/README.md).

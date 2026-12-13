@@ -6,7 +6,7 @@ Every doc of Peanuts Native, by section. How docs are written and changed: [STYL
 |---|---|
 | [players/](players/README.md) | Using the app: setup, playing, settings, and what to do when something goes wrong |
 | [multiplayer/](multiplayer/README.md) | Peanuts Local and Peanuts Online |
-| [development/](development/README.md) | Building, testing, Core v2 architecture (`crates/`, `.pnk`, HAL, Lossless Scaling v2, Conformance), and changing the app, its games and its kits |
+| [development/](development/README.md) | Building, testing, Rust core architecture (`crates/`, `.pnk`, GPU HAL, Lossless Scaling, Conformance), and changing the app, its games and its kits |
 | [reference/](reference/README.md) | How the engine meets each part of a game, and the switch tables |
 | [agents/](agents/README.md) | Playbooks for porting and debugging a game; the symptom and patch indexes |
 | [project/](project/README.md) | Architecture, releases, contributors and credits |

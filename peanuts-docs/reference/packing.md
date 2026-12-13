@@ -656,6 +656,6 @@
 - **Check:** `packer/tests/test_frostbite.py` `test_damaged_tables_name_their_file` and `tests/test_damaged_game_files.py` `Frostbite`, on a synthetic RomFS. Not run on a device, and not against the game.
 - **Found on:** the build log of GitHub issue #2434 (EA SPORTS FC 27 1.8d.6523, app 0.1.11, three runs). Applies to Frostbite games only; no other game's split reaches this code.
 
-## Core v2 Rust build engine
+## Rust build engine
 
-Core v2 moves archive extraction (`crates/archives`: streaming O(1) `Yaz0Reader`, `Pfs0Reader`, `RomFsReader`, `NupReader`, `SarcReader`), shader splitting (`crates/shader-split`), `peanuts-pack` CLI, and JNI bridge (`crates/android-pack-jni`, `libpeanuts_pack.so`) into Rust. On Android, `dev.peanuts.app.PackService` routes splitting through `RustPackCutover` (`runSplitWithRustCutover`) and `PnkNative` / `RustPackBridge` (`PN_RUST_SPLIT`) with automatic fallback to CPython when needed. See [core-v2-architecture.md](../development/core-v2-architecture.md) and [pnk-kits.md](../development/pnk-kits.md).
+Peanuts Native moves archive extraction (`crates/archives`: streaming O(1) `Yaz0Reader`, `Pfs0Reader`, `RomFsReader`, `NupReader`, `SarcReader`), shader splitting (`crates/shader-split`), `peanuts-pack` CLI, and JNI bridge (`crates/android-pack-jni`, `libpeanuts_pack.so`) into Rust. On Android, `dev.peanuts.app.PackService` routes splitting through `RustPackCutover` (`runSplitWithRustCutover`) and `PnkNative` / `RustPackBridge` (`PN_RUST_SPLIT`) with automatic fallback to CPython when needed. See [core/README.md](../development/core/README.md) and [pnk-kits.md](../development/pnk-kits.md).

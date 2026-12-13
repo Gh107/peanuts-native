@@ -141,9 +141,9 @@ ran Crash Bandicoot N. Sane Trilogy at 60 fps (log median) and The Legend of Zel
 mode at 48 fps: 60 for its first minute, then 40 to 58 as the phone grew hot and lowered its clocks. On a PowerVR GPU the
 system driver is the only one.
 
-On a Mali or Immortalis GPU, the device's own driver has no placed memory maps (`VK_EXT_map_memory_placed`), and often lacks `nullDescriptor` or native BC1 to BC7 support. Previously **System** left the screen black; PanVK builds with placed memory maps (such as **PanVK faux123** from v1.1.5 on Mali-G57 and G77) are still recommended where available, and **Core v2 adds Multi-GPU HAL fallback paths** (`ShadowBufferPool` non-UMA uploads, Rust software BC1 to BC7 decoding, Vulkan 1.2 device support, and the 1x1 dummy descriptor fallback for frame generation).
+On a Mali or Immortalis GPU, the device's own driver has no placed memory maps (`VK_EXT_map_memory_placed`), and often lacks `nullDescriptor` or native BC1 to BC7 support. Previously **System** left the screen black; PanVK builds with placed memory maps (such as **PanVK faux123** from v1.1.5 on Mali-G57 and G77) are still recommended where available, and **the Multi-GPU HAL fallback paths** add `ShadowBufferPool` non-UMA uploads, Rust software BC1 to BC7 decoding, Vulkan 1.2 device support, and the 1x1 dummy descriptor fallback for frame generation.
 
-Simulated Stock-Mali mode (`ShadowBufferPool`, Rust BCn decode, and 1x1 dummy descriptor fallback) passed 8/8 probes in the [Standalone Conformance Suite](../../development/conformance-suite.md) on an AYN Thor (Android 13) on 2026-12-13. Real Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically through these fallback paths and is awaiting community device verification; reports from Mali users running the Conformance APK (`conformance-report.json`), **Readiness check**'s **Copy report**, and game logs help confirm real-hardware behavior. See [multi-gpu-hal.md](../../development/multi-gpu-hal.md).
+Simulated Stock-Mali mode (`ShadowBufferPool`, Rust BCn decode, and 1x1 dummy descriptor fallback) passed 8/8 probes in the [Standalone Conformance Suite](../../development/core/conformance.md) on an AYN Thor (Android 13) on 2026-12-13. Real Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically through these fallback paths and is awaiting community device verification; reports from Mali users running the Conformance APK (`conformance-report.json`), **Readiness check**'s **Copy report**, and game logs help confirm real-hardware behavior. See [gpu-hal.md](../../development/core/gpu-hal.md).
 
 ## Picking and removing
 
@@ -248,7 +248,7 @@ colour that changes, on the driver picked in Settings. It ends in **PASS** or **
 returns, and **Share log** then sends the log of that run. The on-screen controls are drawn over the test picture, so
 you can try their layout there too. A FAIL on **System** with a PASS on a custom driver means: use the custom one.
 
-For deeper Vulkan HAL, memory fallback, BCn texture decoding, and frame-generation diagnostics without game files, Core v2 also provides the [Standalone Conformance Suite](../../development/conformance-suite.md) (`dev.nxnative.android.conformance`).
+For deeper Vulkan HAL, memory fallback, BCn texture decoding, and frame-generation diagnostics without game files, the app also provides the [Standalone Conformance Suite](../../development/core/conformance.md) (`dev.nxnative.android.conformance`).
 
 ### A driver made things worse. What can I try?
 

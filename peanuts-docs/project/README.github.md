@@ -15,7 +15,7 @@
 
 ## Contents <!-- PEANUTS -->
 
-[Supported games](#supported-games) | [Features](#features) | [What you need](#what-you-need) | [Getting started](#getting-started) | [Settings](#settings-worth-knowing) | [Companions](#companions) | [FAQ](#faq) | [Core v2](#core-v2-architecture) | [Contributing](#contributing) | [Credits](#credits-and-license) <!-- PEANUTS -->
+[Supported games](#supported-games) | [Features](#features) | [What you need](#what-you-need) | [Getting started](#getting-started) | [Settings](#settings-worth-knowing) | [Companions](#companions) | [FAQ](#faq) | [Core](#core-architecture) | [Contributing](#contributing) | [Credits](#credits-and-license) <!-- PEANUTS -->
 
 ## What it is
 
@@ -258,14 +258,13 @@ What Peanuts Native has beyond running a game, and who made it. Everyone's work 
 | Build kits | Each game's tables as a signed kit with no code in it, fetched only once the player allows it, for an app of 35 MB instead of 86. From 0.2.0 each app line reads its own kits release, each kit names the oldest app that reads it, and an unsigned kit brings no code. | [davdxpx](https://github.com/davdxpx) | #1104, #1140, #1228, #1261, #1845, #2097, #2063 |
 | Build queue | Games build one after the other while you are away, wait for heat, battery and play, and a game that crashes, hangs or fills the storage never holds the next one. | [davdxpx](https://github.com/davdxpx) | #448, #555, #813 |
 | Building from .nsz and .xcz | Compressed files in the app and in the desktop builder, rebuilt below the reader. | [davdxpx](https://github.com/davdxpx) | #186 |
-| Central engine config and thermal gates | Atomic PnEngineConfig and PnLiveControls snapshot, universal epoch gates, GPU clock floor beat control, zero-idle-cost companion extension ABI, and removal of 94 internal reflection call sites. | [davdxpx](https://github.com/davdxpx) |  |
+| Central engine config and epoch gates | Atomic PnEngineConfig and PnLiveControls snapshot, universal epoch gates, GPU clock floor beat control, zero-idle companion extension ABI, and static Java dispatch without internal reflection. | [davdxpx](https://github.com/davdxpx) |  |
 | Cheats after a game update | A cheat file keeps working on a newer version of the game: each place is found again by the code around it and checked before a cheat writes there. | [davdxpx](https://github.com/davdxpx) | #677 |
 | Cheats for every game | Code cheats on Android, live status and reload, import of zip, txt and folders in every common layout, the Mods & Cheats page, the in-game tab and number fields. | [davdxpx](https://github.com/davdxpx) | #436 to #441 |
 | Code mods with hooks | exlaunch modules start, their hooks work and the Mods card says so (Pokémon Compass), and Cobalt for Fire Emblem Engage gets an SD card and its plugins. | [davdxpx](https://github.com/davdxpx) | #1101, #1133, #1497 |
 | Companion versions | A page for each version with its notes as text, and a companion screen without system bars or a frozen Back. | [davdxpx](https://github.com/davdxpx) | #104, #191 |
 | Companions on every device | From the in-game menu, beside the game with a controller, on a TV, and Settings, Screens that fits the device. | [davdxpx](https://github.com/davdxpx) | #1134, #1146, #1200 |
 | Controllers | Each controller drawn as it really looks and live, every controller in one place with Test every button, and a Players window: the handheld is player 1, and a friend joins with L and R. | [davdxpx](https://github.com/davdxpx) | #2015, #2043, #2044 |
-| Core v2 Rust architecture | Strangler-Fig Rust core workspace under crates/, cbindgen C ABI headers, frozen C-subsystem baseline, and hot-path getenv and internal reflection CI guardrails. | [davdxpx](https://github.com/davdxpx) |  |
 | Crash-safe saves | A save is written in place with a recovery journal, and only changed files are copied. | [vhoxha08](https://github.com/vhoxha08) | #732, #733 |
 | CTGP Deluxe in Mario Kart 8 Deluxe | Converts the original download on the device: all 64 tracks, 16 extra cups beside the game's own, title screen, speedometer, second music, song titles, records and trophies of their own. Add again and a picked atmosphere folder never make a second copy. | [davdxpx](https://github.com/davdxpx) | #1135, #1256, #1489, #1493 |
 | DLC mods and the order of mods | A mod for a DLC changes that DLC, and you choose which mod wins. | [davdxpx](https://github.com/davdxpx) | #1091, #1253 |
@@ -284,10 +283,11 @@ What Peanuts Native has beyond running a game, and who made it. Everyone's work 
 | Incremental builds | Each stage of a phone build keeps what an earlier build made, by its exact inputs, checks a sample byte for byte and makes again only what changed, with a full check later while the phone charges. An Import again of Animal Crossing: New Horizons went from 7 min 31 s to 1 min 2 s on an AYN Thor. | [davdxpx](https://github.com/davdxpx) | #150 |
 | Issue forms and the game catalog | Seven forms and the Supported games table from one source, kept up to date by themselves. | [davdxpx](https://github.com/davdxpx) | #175 |
 | Load NSP and XCI directly | Uncompressed files build and play in place, without a second copy. | [tapionallanaire](https://github.com/tapionallanaire) | #1183 |
-| Lossless Scaling v2 | Safe Rust PE32/PE32+ Lossless.dll loader, 1x1 dummy descriptor fallback when nullDescriptor is missing, lslab memory pooling, VkPipelineCache, AFBC-friendly shader-read layout, closed-loop pacer, and redesigned Frame Generation sheet. | [davdxpx](https://github.com/davdxpx) |  |
+| Lossless Scaling frame generation | Safe Rust PE32/PE32+ Lossless.dll loader, 1x1 dummy descriptor fallback when nullDescriptor is missing, lslab memory pooling, VkPipelineCache, AFBC-friendly shader-read layout, closed-loop pacer, and redesigned Frame Generation sheet. | [davdxpx](https://github.com/davdxpx) |  |
 | Menu sounds | A soft tone for each step, choice and Play, with one switch shared with the in-game menus. | [davdxpx](https://github.com/davdxpx) | #1019 |
 | Mod kits | A ported mod's conversion as a signed kit with versions, What's new, Update and Go back, CTGP Deluxe first. | [davdxpx](https://github.com/davdxpx) | #1343 |
 | Modular .pnk build kits | .pnk v1 modular kit format via shared GPL-3.0 pnk-crates, PnkNative JNI bridge, PnkImporter, PnkStore, KitImportUi, pnk-cert/1 trust chains, and 3-tier PnkCapabilitySheet. | [davdxpx](https://github.com/davdxpx) |  |
+| Modular Rust core architecture | Strangler-Fig Rust core workspace under crates/, cbindgen C ABI headers, frozen C-subsystem baseline, and hot-path getenv and internal reflection CI guardrails. | [davdxpx](https://github.com/davdxpx) |  |
 | Multi-GPU HAL and Mali groundwork | Five-backend Vulkan hardware abstraction layer, ShadowBufferPool non-UMA fallback, Rust BC1 to BC7 software texture decoder, and Vulkan 1.2 fallback path. | [davdxpx](https://github.com/davdxpx) |  |
 | On-screen controller | Every button, stick and the D-pad on its own: drag it, size it from 0.5x to 4x, hide it or reset it, with touches that feel right between buttons and on the D-pad. A settings page with a live preview, a layout for each game, colours and a flat, bold look, sticks that sit under your thumb or turn the camera with a swipe, controls that hide while a controller is in use, Home, Capture and buttons that press several at once, a game's own settings, and layouts shared as .pnc files or brought over from RetroArch. | [davdxpx](https://github.com/davdxpx) | #2302, #2303, #2309, #2419 to #2423, #2426, #2427 |
 | Online play in the host | Mario Kart 8 Deluxe signs in, matches and finishes races on Nextendo Network, Animal Crossing: New Horizons signs in and hosts, each host's certificate pinned, and network waits that never hold the game's core. The Nextendo provider is switched off for now, since Nextendo has shut down its servers, and its code stays. | [elliott-groves](https://github.com/elliott-groves) | #2267 |
@@ -397,16 +397,16 @@ running.
 
 More questions and troubleshooting: [Questions and answers](../players/faq/README.md).
 
-## Core v2 architecture
+## Core architecture
 
-Core v2 moves Peanuts Native's build engine, runtime configuration, Vulkan hardware abstraction, frame generation, and companion ABI into a modular Rust workspace (`crates/`) with `cbindgen` C headers (`engine/include/`), a clean B-layout repository structure, and CI guardrails keeping C subsystems frozen and hot paths free of `getenv()` scans and internal Java reflection:
+Peanuts Native's build engine, runtime configuration, Vulkan hardware abstraction, frame generation, and companion ABI live in a modular Rust workspace (`crates/`) with `cbindgen` C headers (`engine/include/`), a clean B-layout repository structure, and CI guardrails keeping C subsystems frozen and hot paths free of `getenv()` scans and internal Java reflection:
 
-- [Core v2 architecture](../development/core-v2-architecture.md): Strangler-Fig Rust workspace (`crates/`), B-layout, `cbindgen` ABI headers, and CI guardrails
+- [Core architecture](../development/core/README.md): Modular Rust workspace (`crates/`), B-layout, `cbindgen` ABI headers, and CI guardrails
 - [Modular `.pnk` build kits](../development/pnk-kits.md): Portable `.pnk` v1 container, `pnk-cert/1` trust chains, and Android `PnkNative` integration
-- [Multi-GPU HAL and Mali groundwork](../development/multi-gpu-hal.md): Five-backend Vulkan HAL (`crates/rt-gpu-hal`), `ShadowBufferPool`, Rust BC1 to BC7 software decoder, and Vulkan 1.2 fallback
-- [Lossless Scaling v2](../development/lsfg-v2.md): Safe Rust PE loader, 1x1 dummy descriptor fallback for `nullDescriptor`, `lslab` pooling, AFBC layouts, and redesigned Frame Generation UI
-- [Standalone Conformance Suite](../development/conformance-suite.md): Native `nxconformance` binary and Conformance APK running 8 synthetic Vulkan and frame-generation tests without game files
-- [Central engine config and thermal gates](../development/thermals-and-epochs.md): Atomic `PnEngineConfig` / `PnLiveControls`, Universal Epoch Gates, `PN_GPU_FLOOR_BEAT`, and zero-idle companion ABI
+- [Multi-GPU HAL and Mali groundwork](../development/core/gpu-hal.md): Five-backend Vulkan HAL (`crates/rt-gpu-hal`), `ShadowBufferPool`, Rust BC1 to BC7 software decoder, and Vulkan 1.2 fallback
+- [Lossless Scaling frame generation](../development/core/frame-generation.md): Safe Rust PE loader, 1x1 dummy descriptor fallback for `nullDescriptor`, `lslab` pooling, AFBC layouts, and Frame Generation UI
+- [Standalone Conformance Suite](../development/core/conformance.md): Native `nxconformance` binary and Conformance APK running 8 synthetic Vulkan and frame-generation tests without game files
+- [Central engine config and epoch gates](../development/core/runtime-config.md): Atomic `PnEngineConfig` / `PnLiveControls`, Universal Epoch Gates, `PN_GPU_FLOOR_BEAT`, and zero-idle companion ABI
 
 ## Contributing
 
@@ -416,7 +416,7 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md) for adding a game, fixing a bug and
 | Folder | What it holds |
 |---|---|
 | `app/` | the Android app (`dev.peanuts.app`), feature packages beside it, the conformance flavor (`app/src/conformance/`), and native host entry points |
-| `crates/` | the Core v2 Rust workspace (`archives`, `shader-split`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`, `rt-config`, `rt-gpu-hal`, `rt-framegen`, `rt-companion`) |
+| `crates/` | the Rust core workspace (`archives`, `shader-split`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`, `rt-config`, `rt-gpu-hal`, `rt-framegen`, `rt-companion`) |
 | `engine/` | the C host, NVN on Vulkan (`engine/gfx/vk_android/`), clock/runtime glue (`engine/peanuts/`), and `cbindgen` ABI headers (`engine/include/`) |
 | `games/` | each game's build and runtime profile in `games/<title ID>/` |
 | `kits/` | build kit and mod kit manifests and release notes |
@@ -528,12 +528,12 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 - **Get mods:** The mods tried in Peanuts Native, from their makers' own sites, in a game's Mods tab. (#2099)
 - **App:** Frame generation on for one game and off for another, Landscape (fixed) and Reverse landscape (fixed), skins for the on-screen controller with ARMSX2's layouts and skins taken as they are and one .pnc file that keeps everything, a floating stick that starts under the thumb, a cross D-pad and each button's own opacity and color, Home's buttons as one compact bar, and an icon for every new row. (#2527, #2534, #2567, #2568, #2700, #2702)
 - **Builds:** The 0.2.1 fixes: a card that no longer asks to build again after a good build, a game with a second program made into one .nup, mods that reach the game, Luigi's Mansion 3 and Tears of the Kingdom with their settings of 0.1.11 again, Monster Hunter Rise at the merchant, run logs with only what the player changed, What's new only while a newer build kit waits, Settings' sidebar at full height on a wide screen, and touch on MediaTek phones. (#2655 to #2659, #2661, #2664, #2669, #2673, #2678, #2681, #2684, #2717, #2719, #2803)
-- **Core v2 Rust architecture:** Strangler-Fig Rust core workspace under crates/, cbindgen C ABI headers, frozen C-subsystem baseline, and hot-path getenv and internal reflection CI guardrails.
+- **Modular Rust core architecture:** Strangler-Fig Rust core workspace under crates/, cbindgen C ABI headers, frozen C-subsystem baseline, and hot-path getenv and internal reflection CI guardrails.
 - **Modular .pnk build kits:** .pnk v1 modular kit format via shared GPL-3.0 pnk-crates, PnkNative JNI bridge, PnkImporter, PnkStore, KitImportUi, pnk-cert/1 trust chains, and 3-tier PnkCapabilitySheet.
 - **Rust build engine:** Streaming O(1) Yaz0, PFS0, RomFS, NUP, and SARC archive readers, Rust shader splitter, NSO rewriter, peanuts-pack CLI, and PackService split and rewrite cutover with automatic fallback.
 - **Multi-GPU HAL and Mali groundwork:** Five-backend Vulkan hardware abstraction layer, ShadowBufferPool non-UMA fallback, Rust BC1 to BC7 software texture decoder, and Vulkan 1.2 fallback path.
-- **Lossless Scaling v2:** Safe Rust PE32/PE32+ Lossless.dll loader, 1x1 dummy descriptor fallback when nullDescriptor is missing, lslab memory pooling, VkPipelineCache, AFBC-friendly shader-read layout, closed-loop pacer, and redesigned Frame Generation sheet.
-- **Central engine config and thermal gates:** Atomic PnEngineConfig and PnLiveControls snapshot, universal epoch gates, GPU clock floor beat control, zero-idle-cost companion extension ABI, and removal of 94 internal reflection call sites.
+- **Lossless Scaling frame generation:** Safe Rust PE32/PE32+ Lossless.dll loader, 1x1 dummy descriptor fallback when nullDescriptor is missing, lslab memory pooling, VkPipelineCache, AFBC-friendly shader-read layout, closed-loop pacer, and redesigned Frame Generation sheet.
+- **Central engine config and epoch gates:** Atomic PnEngineConfig and PnLiveControls snapshot, universal epoch gates, GPU clock floor beat control, zero-idle companion extension ABI, and static Java dispatch without internal reflection.
 - **Standalone Conformance Suite:** Standalone nxconformance binary and conformance APK running synthetic Vulkan, BCn decode, shadow-pool, and frame-generation probes without game files, with JSON report export and CI artifact builds.
 
 #### [@tapionallanaire](https://github.com/tapionallanaire) | Core team & backend developer

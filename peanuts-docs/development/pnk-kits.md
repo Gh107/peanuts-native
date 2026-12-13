@@ -6,7 +6,7 @@ For the app-bundled / manifest-indexed distribution format used by existing rele
 
 ## Shared crates and licensing
 
-Container parsing, manifest/signature verification, typed patch-ops, runtime profile compilation, and update diffing live in one shared repository, [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates), licensed under `GPL-3.0-only` (`Copyright (C) 2026 davdxpx igawa6`):
+Container parsing, manifest/signature verification, typed patch-ops, runtime profile compilation, and update diffing live in one shared repository, [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates), licensed under `GPL-3.0-only` (`Copyright (C) 2026 davdxpx`):
 
 | Crate | Responsibility |
 |---|---|

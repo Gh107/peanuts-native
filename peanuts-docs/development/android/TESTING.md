@@ -371,4 +371,4 @@ Without a DLL (or on a GPU without what the shaders need), turning it on leaves 
 
 ## Test 3: Standalone Conformance Suite (`nxconformance`)
 
-Core v2 adds a standalone conformance host binary (`app/host/nxconformance.c`) and Android APK (`dev.nxnative.android.conformance`, built by `.github/workflows/conformance-apk.yml`) that run 8 synthetic hardware probes (`hal.probe`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`) in Standard or Simulated Mali Mode without game files or `Lossless.dll`. See [conformance-suite.md](../conformance-suite.md) and [lsfg-v2.md](../lsfg-v2.md).
+The standalone conformance host binary (`app/host/nxconformance.c`) and Android APK (`dev.nxnative.android.conformance`, built by `.github/workflows/conformance-apk.yml`) run 8 synthetic hardware probes (`hal.probe`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`) in Standard or Simulated Mali Mode without game files or `Lossless.dll`. See [conformance.md](../core/conformance.md) and [frame-generation.md](../core/frame-generation.md).
