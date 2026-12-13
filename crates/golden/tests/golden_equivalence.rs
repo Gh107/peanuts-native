@@ -4,7 +4,7 @@ use golden::{
     fixture_benchmark_4mb, fixture_core_rewrites, fixture_jump_tables, fixture_windows_and_spin, repo_root,
     resolve_python, run_python_patch_nso, run_rust_rewriter, sha256_hex,
 };
-use pnk_format::parse_patches;
+use pnk_patchops::parse_patches;
 use rewriter::{build_uncompressed_nso, load_module, rewrite_module, RewriteOptions, RewriteTarget};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);

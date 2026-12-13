@@ -8,7 +8,7 @@ description = "Automated byte-exact equivalence and timing harness comparing pat
 
 [dependencies]
 hex.workspace = true
-pnk-format = { path = "../pnk-format" }
-pnk-profile = { path = "../pnk-profile" }
+pnk-patchops.workspace = true
+pnk-profile.workspace = true
 rewriter = { path = "../rewriter" }
 sha2.workspace = true

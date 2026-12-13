@@ -1,8 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "pnk-format",
-    "pnk-profile",
     "rewriter",
     "golden",
     "android-pack-jni",
@@ -22,6 +20,10 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std", "f
 hex = "0.4"
 jni = "0.21"
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+pnk = { git = "https://github.com/davdxpx/pnk-crates", rev = "8eb5bae6faaccdaac72d5d00cff5d570da57b30b" }
+pnk-format = { git = "https://github.com/davdxpx/pnk-crates", rev = "8eb5bae6faaccdaac72d5d00cff5d570da57b30b" }
+pnk-patchops = { git = "https://github.com/davdxpx/pnk-crates", rev = "8eb5bae6faaccdaac72d5d00cff5d570da57b30b" }
+pnk-profile = { git = "https://github.com/davdxpx/pnk-crates", rev = "8eb5bae6faaccdaac72d5d00cff5d570da57b30b" }
 rayon = "1.12"
 serde = { version = "1.0", features = ["derive"] }
 sha2 = "0.10"

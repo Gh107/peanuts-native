@@ -1,5 +1,7 @@
 package dev.peanuts.app;
 
+import org.json.JSONObject;
+
 /**
  * JNI bridge to the Rust Core v2 `.pnk` / build engine (`libpeanuts_pack.so`).
  * Covers the four Phase-2 kit contracts plus NSO rewriting without duplicating TOML/ZIP logic in Java.
@@ -21,6 +23,10 @@ public final class PackNative {
         }
     }
 
+    public static boolean isLoaded() {
+        return loaded;
+    }
+
     public static native String nativeVersion();
 
     /** Probing & verification of a `.pnk` archive for the 3-tier capability sheet (JSON). */
@@ -37,4 +43,66 @@ public final class PackNative {
 
     /** Rewrites one NSO/NRO executable module natively in Rust (JSON). */
     public static native String nativeRewriteNso(String nsoPath, String outDir, String moduleName, String target);
+
+    public static String version() {
+        if (!load()) return null;
+        try {
+            return nativeVersion();
+        } catch (UnsatisfiedLinkError ignored) {
+            return null;
+        }
+    }
+
+    public static String probeKit(String pnkPath) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeProbeKit(pnkPath);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String installKit(String pnkPath, String destDir, boolean allowTier2) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeInstallKit(pnkPath, destDir, allowTier2);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String compileProfile(String runtimeTomlPath, String outProfileBinPath) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeCompileProfile(runtimeTomlPath, outProfileBinPath);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String diffKitImpact(String pnkPath, String currentPackDir) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeDiffKitImpact(pnkPath, currentPackDir);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String rewriteNso(String nsoPath, String outDir, String moduleName, String target) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeRewriteNso(nsoPath, outDir, moduleName, target);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    private static String unavailableJson() {
+        return new JSONObject()
+                .put("ok", false)
+                .put("code", "native_unavailable")
+                .put("error", "libpeanuts_pack.so is not loaded in this build")
+                .toString();
+    }
 }

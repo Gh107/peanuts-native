@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 UNITTEST_MODULES = [
     "tests/test_check_no_hotpath_env.py",
     "tests/test_conformance_hal.py",
+    "tests/test_pnk_importer.py",
     "packer/tests/test_android_readiness.py",
     "packer/tests/test_android_recommend.py",
 ]

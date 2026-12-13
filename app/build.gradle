@@ -571,8 +571,6 @@ tasks.named('preBuild') { dependsOn nxDigest }
 if (nxRust) {
     def cratesDir = new File(repo, 'crates')
     def nxRustAndroid = tasks.register('nxRustAndroid') {
-        inputs.dir(new File(cratesDir, 'pnk-format/src'))
-        inputs.dir(new File(cratesDir, 'pnk-profile/src'))
         inputs.dir(new File(cratesDir, 'rewriter/src'))
         inputs.dir(new File(cratesDir, 'rt-config/src'))
         inputs.dir(new File(cratesDir, 'android-pack-jni/src'))

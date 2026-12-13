@@ -10,4 +10,4 @@ description = "Central typed EngineConfig, LiveControls, LaunchSession, and Univ
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-pnk-profile = { path = "../pnk-profile" }
+pnk-profile.workspace = true

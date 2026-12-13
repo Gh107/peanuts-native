@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use pnk_format::PatchManifest;
+use pnk_patchops::PatchManifest;
 use rayon::prelude::*;
 use thiserror::Error;
 

@@ -14,7 +14,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 hex.workspace = true
 jni.workspace = true
-pnk-format = { path = "../pnk-format" }
-pnk-profile = { path = "../pnk-profile" }
+pnk.workspace = true
+pnk-format.workspace = true
 rewriter = { path = "../rewriter" }
+rt-config = { path = "../rt-config" }
 sha2.workspace = true
+
+[dev-dependencies]
+ed25519-dalek.workspace = true

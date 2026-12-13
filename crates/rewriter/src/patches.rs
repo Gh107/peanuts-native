@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pnk_format::{parse_hex_bytes, PatchManifest, PatchSite, RawCut, TypedPatch, TypedPatchOp};
+use pnk_patchops::{parse_hex_bytes, PatchManifest, PatchSite, RawCut, TypedPatch, TypedPatchOp};
 use thiserror::Error;
 
 use crate::asm::{enc_b, enc_movk_w, enc_movn_w, enc_movz_w, NOP, RET};

@@ -12,11 +12,13 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "android-pack-jni"
 version = "0.2.0-spike"
 dependencies = [
+ "ed25519-dalek",
  "hex",
  "jni",
+ "pnk",
  "pnk-format",
- "pnk-profile",
  "rewriter",
+ "rt-config",
  "sha2",
 ]
 
@@ -243,7 +245,7 @@ name = "golden"
 version = "0.2.0-spike"
 dependencies = [
  "hex",
- "pnk-format",
+ "pnk-patchops",
  "pnk-profile",
  "rewriter",
  "sha2",
@@ -270,6 +272,12 @@ dependencies = [
  "equivalent",
  "hashbrown",
 ]
+
+[[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jni"
@@ -353,8 +361,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pnk"
+version = "0.1.0"
+source = "git+https://github.com/davdxpx/pnk-crates?rev=8eb5bae6faaccdaac72d5d00cff5d570da57b30b#8eb5bae6faaccdaac72d5d00cff5d570da57b30b"
+dependencies = [
+ "pnk-format",
+ "pnk-patchops",
+ "pnk-profile",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pnk-format"
-version = "0.2.0-spike"
+version = "0.1.0"
+source = "git+https://github.com/davdxpx/pnk-crates?rev=8eb5bae6faaccdaac72d5d00cff5d570da57b30b#8eb5bae6faaccdaac72d5d00cff5d570da57b30b"
 dependencies = [
  "base64",
  "crc32fast",
@@ -367,8 +388,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pnk-patchops"
+version = "0.1.0"
+source = "git+https://github.com/davdxpx/pnk-crates?rev=8eb5bae6faaccdaac72d5d00cff5d570da57b30b#8eb5bae6faaccdaac72d5d00cff5d570da57b30b"
+dependencies = [
+ "pnk-format",
+ "toml",
+]
+
+[[package]]
 name = "pnk-profile"
-version = "0.2.0-spike"
+version = "0.1.0"
+source = "git+https://github.com/davdxpx/pnk-crates?rev=8eb5bae6faaccdaac72d5d00cff5d570da57b30b#8eb5bae6faaccdaac72d5d00cff5d570da57b30b"
 dependencies = [
  "crc32fast",
  "pnk-format",
@@ -429,7 +460,7 @@ name = "rewriter"
 version = "0.2.0-spike"
 dependencies = [
  "hex",
- "pnk-format",
+ "pnk-patchops",
  "rayon",
  "sha2",
  "thiserror 2.0.21",
@@ -494,6 +525,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_json"
+version = "1.0.157"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
 ]
 
 [[package]]
@@ -775,3 +819,9 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
