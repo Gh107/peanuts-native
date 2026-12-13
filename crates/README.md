@@ -66,7 +66,19 @@ Individual commands:
 ### No-New-C-Subsystems CI Guardrail
 New standalone C/C++ subsystems under `engine/` or `app/host/` are forbidden (`scripts/check_no_new_c_subsystems.py`, enforced in CI via `scripts/core_v2_gate.py`). New subsystems live in Rust under `crates/` and expose thin `cbindgen` headers in `engine/include/pn_*.h`; existing C files shrink or are removed as modules migrate.
 
-### Licensing & Copyright Attribution
-- **100% newly designed Core v2 subsystems & `.pnk` crates:** `GPL-3.0-only` with `Copyright (C) 2026 davdxpx`.
-- **Refactored or improved upstream subsystems:** credit `davdxpx` alongside `igawa6` (and preserve existing upstream/third-party SPDX notices such as Eden / `lsfg-vk` where applicable).
+### Licensing, File Headers & Copyright Attribution
+- **Standard 3-line / 4-line file header:**
+  - 100% newly designed Core v2 subsystems & `.pnk` crates (`Copyright (C) 2026 davdxpx`, `GPL-3.0-only`):
+    ```
+    // Peanuts Native Core v2 — <Short Title>
+    // SPDX-License-Identifier: GPL-3.0-only
+    // Copyright (C) 2026 davdxpx
+    ```
+  - Refactored or ported upstream subsystems credit `davdxpx` alongside `igawa6` (preserving existing third-party SPDX notices such as Eden / `lsfg-vk` where applicable):
+    ```
+    // Peanuts Native Core v2 — <Short Title>
+    // SPDX-License-Identifier: GPL-3.0-only
+    // Copyright (C) 2026 davdxpx
+    // Based on upstream Peanuts Native <subsystem> by igawa6.
+    ```
 - **Compatibility:** Linking `GPL-3.0-only` Rust crates into the Android APK is compatible with the overall GPL-3.0 APK build (which already ships `GPL-3.0-or-later` components such as `libdmsh_xlate.so`, `lsfg`, and `ooz`).
