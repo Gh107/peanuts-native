@@ -1,6 +1,6 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.rt_linger, rg.coalesce, perf.soak)
-// and emits a privacy-safe "peanuts-conformance/1" JSON report embedding hal.probe's driver_profile.
+// Runs a modular scenario registry (hal.probe, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke)
+// and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -27,6 +28,7 @@ typedef enum {
     CONF_PASS = 0,
     CONF_FAIL = 1,
     CONF_SKIP = 2,
+    CONF_PASS_FALLBACK = 3,
 } conf_status_t;
 
 typedef struct {
@@ -39,14 +41,19 @@ typedef struct {
     double gpu_frame_ms;
     double power_w_avg;
     double rss_delta_mb;
+    double rss_peak_mb;
     double temp_delta_c;
+    long mem_available_end_mb;
     int has_rp_metrics;
     int has_perf_metrics;
+    int simulated;
+    char path[32];
     char detail[256];
 } conf_res_t;
 
 typedef struct {
     const char *id;
+    int version;
     const char *category;
     const char *description;
     conf_status_t (*run)(ANativeWindow *w, conf_res_t *out);
@@ -1272,15 +1279,130 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
 #endif
 }
 
+static long conf_meminfo_mb(const char *key) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return -1;
+    char line[128];
+    size_t klen = strlen(key);
+    long kb = -1;
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, key, klen)) {
+            long val = 0;
+            if (sscanf(line + klen, "%ld", &val) == 1) kb = val;
+            break;
+        }
+    }
+    fclose(f);
+    return kb >= 0 ? kb / 1024L : -1;
+}
+
+static double conf_rss_hwm_mb(void) {
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) return conf_rss_mb();
+    char line[128];
+    long kb = -1;
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "VmHWM:", 6)) {
+            long val = 0;
+            if (sscanf(line + 6, "%ld", &val) == 1) kb = val;
+            break;
+        }
+    }
+    fclose(f);
+    return kb >= 0 ? (double)kb / 1024.0 : conf_rss_mb();
+}
+
+static void conf_read_soc(char *out, size_t cap) {
+    if (!out || !cap) return;
+    out[0] = 0;
+    const char *env_soc = getenv("NX_CONF_SOC");
+    if (env_soc && *env_soc) {
+        snprintf(out, cap, "%s", env_soc);
+        return;
+    }
+    char prop[PROP_VALUE_MAX] = "";
+    if (__system_property_get("ro.soc.model", prop) > 0 && prop[0]) {
+        snprintf(out, cap, "%s", prop);
+        return;
+    }
+    if (__system_property_get("ro.board.platform", prop) > 0 && prop[0]) {
+        snprintf(out, cap, "%s", prop);
+        return;
+    }
+    snprintf(out, cap, "unknown");
+}
+
+static long conf_env_long(const char *k, long def) {
+    const char *v = getenv(k);
+    if (!v || !*v) return def;
+    char *end = NULL;
+    long parsed = strtol(v, &end, 10);
+    return (end && end != v) ? parsed : def;
+}
+
+static double conf_env_double(const char *k, double def) {
+    const char *v = getenv(k);
+    if (!v || !*v) return def;
+    char *end = NULL;
+    double parsed = strtod(v, &end);
+    return (end && end != v && isfinite(parsed)) ? parsed : def;
+}
+
+static void conf_env_str(const char *k, const char *def, char *out, size_t cap) {
+    const char *v = getenv(k);
+    snprintf(out, cap, "%s", (v && *v) ? v : def);
+}
+
+static int conf_battery_pct(void) {
+    long env_pct = conf_env_long("NX_CONF_BATTERY_PCT", -999);
+    if (env_pct >= 0 && env_pct <= 100) return (int)env_pct;
+    long long v = -1;
+    if (conf_read_long("/sys/class/power_supply/battery/capacity", &v) && v >= 0 && v <= 100) {
+        return (int)v;
+    }
+    return -1;
+}
+
+static int conf_battery_charging(void) {
+    long env_ch = conf_env_long("NX_CONF_CHARGING", -1);
+    if (env_ch == 0 || env_ch == 1) return (int)env_ch;
+    FILE *f = fopen("/sys/class/power_supply/battery/status", "r");
+    if (!f) return 0;
+    char st[32] = "";
+    if (!fgets(st, sizeof st, f)) st[0] = 0;
+    fclose(f);
+    return (!strncmp(st, "Charging", 8) || !strncmp(st, "Full", 4)) ? 1 : 0;
+}
+
+static const char *conf_vulkan_impl(const char *backend) {
+    if (!backend) return "native";
+    if (strstr(backend, "Turnip")) return "mesa:turnip";
+    if (strstr(backend, "PanVK")) return "mesa:panvk";
+    if (strstr(backend, "Radv") || strstr(backend, "RADV")) return "mesa:radv";
+    return "native";
+}
+
+static const char *conf_platform_arch(void) {
+#if defined(__aarch64__)
+    return "aarch64";
+#elif defined(__x86_64__)
+    return "x86_64";
+#elif defined(__arm__)
+    return "arm";
+#else
+    return "unknown";
+#endif
+}
+
 static const conf_scenario_t k_scenarios[] = {
-    {"hal.probe",     "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
-    {"mem.alias",     "memory",      "Placed/ExportedAlias/Mapped guest pool CPU<->GPU coherency and readback",              run_mem_alias},
-    {"mem.leak_10k",  "memory",      "10,000-cycle pool & texture alloc/free RSS and placed-memory leak check",               run_mem_leak_10k},
-    {"tex.rgba_bcn",  "textures",    "RGBA8 exact upload/draw/readback + BC1-BC7 capability & transcode/native draw check",   run_tex_rgba_bcn},
-    {"tex.rt_linger", "textures",    "Rapid render-target create/draw/linger/destroy stress without OOM or stale alias",        run_tex_rt_linger},
-    {"rg.coalesce",   "rendergraph", "Single RenderPass coalescing across 4 draws + 3 in-pass barriers via vka_rp_stats()",   run_rg_coalesce},
-    {"perf.soak",     "perf",        "Synthetic 1,000-draw-call/frame loop measuring frame ms, FPS, RSS drift, temp delta",   run_perf_soak},
-    {"fg.chain_smoke","perf",        "LSFG chain dummy-descriptor 1x1 fallback, slab pooling, pcache reuse & rebuild RSS",    run_fg_chain_smoke},
+    {"hal.probe",     1, "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
+    {"mem.alias",     1, "memory",      "Placed/ExportedAlias/Mapped guest pool CPU<->GPU coherency and readback",              run_mem_alias},
+    {"mem.leak_10k",  1, "memory",      "10,000-cycle pool & texture alloc/free RSS and placed-memory leak check",               run_mem_leak_10k},
+    {"tex.rgba_bcn",  1, "textures",    "RGBA8 exact upload/draw/readback + BC1-BC7 capability & transcode/native draw check",   run_tex_rgba_bcn},
+    {"tex.rt_linger", 1, "textures",    "Rapid render-target create/draw/linger/destroy stress without OOM or stale alias",        run_tex_rt_linger},
+    {"rg.coalesce",   1, "rendergraph", "Single RenderPass coalescing across 4 draws + 3 in-pass barriers via vka_rp_stats()",   run_rg_coalesce},
+    {"perf.soak",     1, "perf",        "Synthetic 1,000-draw-call/frame loop measuring frame ms, FPS, RSS drift, temp delta",   run_perf_soak},
+    {"fg.chain_smoke",1, "perf",        "LSFG chain dummy-descriptor 1x1 fallback, slab pooling, pcache reuse & rebuild RSS",    run_fg_chain_smoke},
 };
 
 static int filter_matches(const char *filter, const char *id) {
@@ -1333,6 +1455,20 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     // Always capture HAL probe first (before any vka_init()) so Vulkan 1.1/1.2 and non-placed devices still emit driver_profile
     g_hal_rc = nxhost_vk_hal_probe(g_hal_json, sizeof g_hal_json);
 
+    long ram_total_mb = conf_meminfo_mb("MemTotal:");
+    long ram_available_start_mb = conf_meminfo_mb("MemAvailable:");
+    long swap_total_mb = conf_meminfo_mb("SwapTotal:");
+    long memory_class_mb = conf_env_long("NX_CONF_MEMORY_CLASS_MB", -1);
+    long large_memory_class_mb = conf_env_long("NX_CONF_LARGE_MEMORY_CLASS_MB", -1);
+    int low_ram_device = (int)conf_env_long("NX_CONF_LOW_RAM_DEVICE", 0);
+    char thermal_status_start[32] = "";
+    conf_env_str("NX_CONF_THERMAL_STATUS", "unknown", thermal_status_start, sizeof thermal_status_start);
+    int battery_pct = conf_battery_pct();
+    int battery_charging = conf_battery_charging();
+    double refresh_hz = conf_env_double("NX_CONF_REFRESH_HZ", 0.0);
+    char soc_model[64] = "";
+    conf_read_soc(soc_model, sizeof soc_model);
+
     size_t nscen = sizeof k_scenarios / sizeof *k_scenarios;
     conf_res_t *results = calloc(nscen, sizeof *results);
     conf_status_t *statuses = calloc(nscen, sizeof *statuses);
@@ -1343,22 +1479,66 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
         return -1;
     }
 
-    int passed = 0, failed = 0, skipped = 0;
+    int passed = 0, passed_fallback = 0, failed = 0, skipped = 0;
     int has_perf = 0;
     conf_res_t perf_summary = {0};
 
     for (size_t i = 0; i < nscen; i++) {
         if (!filter_matches(filter, k_scenarios[i].id)) continue;
         ran[i] = 1;
+        double rss_before = conf_rss_mb();
         uint64_t t0 = conf_mono_ns();
-        statuses[i] = k_scenarios[i].run(w, &results[i]);
+        conf_status_t raw_st = k_scenarios[i].run(w, &results[i]);
         durations[i] = (double)(conf_mono_ns() - t0) / 1e6;
-        const char *st = statuses[i] == CONF_PASS ? "PASS" : statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
+        double rss_after = conf_rss_mb();
+        double rss_hwm = conf_rss_hwm_mb();
+        results[i].rss_peak_mb = fmax(rss_hwm, fmax(rss_before, rss_after));
+        results[i].mem_available_end_mb = conf_meminfo_mb("MemAvailable:");
+
+        if (!results[i].path[0]) {
+            if (!strcmp(k_scenarios[i].id, "hal.probe")) {
+                snprintf(results[i].path, sizeof results[i].path, "native");
+                results[i].simulated = 0;
+            } else if (!strcmp(k_scenarios[i].id, "tex.rgba_bcn")) {
+                int fb = (g_conf_force_bcn_fallback || (vka_ok() && vka_hal_bcn_fallback())) ? 1 : 0;
+                snprintf(results[i].path, sizeof results[i].path, "%s", fb ? "bcn_transcode" : "native");
+                results[i].simulated = (g_conf_force_bcn_fallback || g_conf_force_shadow) ? 1 : 0;
+            } else if (!strcmp(k_scenarios[i].id, "fg.chain_smoke")) {
+                int dum = (g_conf_force_no_null_desc || !V.null_desc) ? 1 : 0;
+                snprintf(results[i].path, sizeof results[i].path, "%s", dum ? "dummy_desc" : "native");
+                results[i].simulated = g_conf_force_no_null_desc ? 1 : 0;
+            } else {
+                const char *mem_name = vka_ok() ? vka_hal_mem_name() : "";
+                if (g_conf_force_shadow || !strcmp(mem_name, "ShadowBufferPool")) {
+                    snprintf(results[i].path, sizeof results[i].path, "shadow");
+                    results[i].simulated = g_conf_force_shadow ? 1 : 0;
+                } else if (!strcmp(mem_name, "PlacedMap")) {
+                    snprintf(results[i].path, sizeof results[i].path, "placed");
+                    results[i].simulated = 0;
+                } else if (!strcmp(mem_name, "ExportedAlias")) {
+                    snprintf(results[i].path, sizeof results[i].path, "aliased");
+                    results[i].simulated = 0;
+                } else {
+                    snprintf(results[i].path, sizeof results[i].path, "native");
+                    results[i].simulated = 0;
+                }
+            }
+        }
+        int is_fallback_path = (!strcmp(results[i].path, "shadow") ||
+                                !strcmp(results[i].path, "bcn_transcode") ||
+                                !strcmp(results[i].path, "dummy_desc"));
+        statuses[i] = (raw_st == CONF_PASS && is_fallback_path) ? CONF_PASS_FALLBACK : raw_st;
+
+        const char *st = statuses[i] == CONF_PASS ? "PASS" :
+                         statuses[i] == CONF_PASS_FALLBACK ? "PASS-FALLBACK" :
+                         statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
         if (statuses[i] == CONF_PASS) passed++;
+        else if (statuses[i] == CONF_PASS_FALLBACK) { passed++; passed_fallback++; }
         else if (statuses[i] == CONF_SKIP) skipped++;
         else failed++;
         if (results[i].has_perf_metrics) { has_perf = 1; perf_summary = results[i]; }
-        VLOG("conformance: %-14s %-4s (%.1f ms) %s", k_scenarios[i].id, st, durations[i], results[i].detail);
+        VLOG("conformance: %-14s %-13s path=%s sim=%d (%.1f ms) %s",
+             k_scenarios[i].id, st, results[i].path, results[i].simulated, durations[i], results[i].detail);
     }
 
     double total_sec = (double)(conf_mono_ns() - suite_t0) / 1e9;
@@ -1399,12 +1579,16 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     }
     jbuf_t jb = {jmem, jcap, 0, 0};
     jput(&jb, "{\n");
-    jput(&jb, "  \"format\": \"peanuts-conformance/1\",\n");
+    jput(&jb, "  \"format\": \"peanuts-conformance/2\",\n");
     jput(&jb, "  \"app_version\": "); jstr_esc(&jb, app_ver); jput(&jb, ",\n");
     jput(&jb, "  \"commit\": "); jstr_esc(&jb, commit); jput(&jb, ",\n");
     jput(&jb, "  \"filter\": "); jstr_esc(&jb, filter ? filter : ""); jput(&jb, ",\n");
+    jput(&jb, "  \"platform\": \"android\",\n");
+    jput(&jb, "  \"arch\": "); jstr_esc(&jb, conf_platform_arch()); jput(&jb, ",\n");
+    jput(&jb, "  \"vulkan_impl\": "); jstr_esc(&jb, conf_vulkan_impl(selected_backend)); jput(&jb, ",\n");
     jput(&jb, "  \"device\": {\n");
     jput(&jb, "    \"model\": "); jstr_esc(&jb, dev_model); jput(&jb, ",\n");
+    jput(&jb, "    \"soc\": "); jstr_esc(&jb, soc_model); jput(&jb, ",\n");
     jput(&jb, "    \"android_api\": %d,\n", android_api);
     jput(&jb, "    \"gpu_vendor\": "); jstr_esc(&jb, gpu_vendor); jput(&jb, ",\n");
     jput(&jb, "    \"gpu_renderer\": "); jstr_esc(&jb, gpu_renderer); jput(&jb, ",\n");
@@ -1412,7 +1596,17 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     jput(&jb, "    \"driver_version\": "); jstr_esc(&jb, driver_ver); jput(&jb, ",\n");
     jput(&jb, "    \"driver_id\": %d,\n", driver_id);
     jput(&jb, "    \"selected_backend\": "); jstr_esc(&jb, selected_backend); jput(&jb, ",\n");
-    jput(&jb, "    \"memory_strategy\": "); jstr_esc(&jb, memory_strategy); jput(&jb, "\n");
+    jput(&jb, "    \"memory_strategy\": "); jstr_esc(&jb, memory_strategy); jput(&jb, ",\n");
+    jput(&jb, "    \"ram_total_mb\": %ld,\n", ram_total_mb);
+    jput(&jb, "    \"ram_available_start_mb\": %ld,\n", ram_available_start_mb);
+    jput(&jb, "    \"swap_total_mb\": %ld,\n", swap_total_mb);
+    jput(&jb, "    \"memory_class_mb\": %ld,\n", memory_class_mb);
+    jput(&jb, "    \"large_memory_class_mb\": %ld,\n", large_memory_class_mb);
+    jput(&jb, "    \"low_ram_device\": %s,\n", low_ram_device ? "true" : "false");
+    jput(&jb, "    \"thermal_status_start\": "); jstr_esc(&jb, thermal_status_start); jput(&jb, ",\n");
+    jput(&jb, "    \"battery_pct\": %d,\n", battery_pct);
+    jput(&jb, "    \"charging\": %s,\n", battery_charging ? "true" : "false");
+    jput(&jb, "    \"refresh_hz\": %.2f\n", refresh_hz);
     jput(&jb, "  },\n");
     jput(&jb, "  \"simulation\": {\n");
     jput(&jb, "    \"force_shadow\": %s,\n", g_conf_force_shadow ? "true" : "false");
@@ -1423,6 +1617,7 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     jput(&jb, "  \"driver_profile\": %s,\n", (g_hal_rc >= 0 && g_hal_json[0] == '{') ? g_hal_json : "{}");
     jput(&jb, "  \"summary\": {\n");
     jput(&jb, "    \"passed\": %d,\n", passed);
+    jput(&jb, "    \"passed_fallback\": %d,\n", passed_fallback);
     jput(&jb, "    \"failed\": %d,\n", failed);
     jput(&jb, "    \"skipped\": %d,\n", skipped);
     jput(&jb, "    \"duration_sec\": %.3f\n", total_sec);
@@ -1443,11 +1638,17 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     int first = 1;
     for (size_t i = 0; i < nscen; i++) {
         if (!ran[i]) continue;
-        const char *st = statuses[i] == CONF_PASS ? "PASS" : statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
+        const char *st = statuses[i] == CONF_PASS ? "PASS" :
+                         statuses[i] == CONF_PASS_FALLBACK ? "PASS-FALLBACK" :
+                         statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
         jput(&jb, "%s    {\"id\": ", first ? "" : ",\n");
         jstr_esc(&jb, k_scenarios[i].id);
+        jput(&jb, ", \"version\": %d", k_scenarios[i].version);
         jput(&jb, ", \"category\": "); jstr_esc(&jb, k_scenarios[i].category);
-        jput(&jb, ", \"status\": \"%s\", \"ms\": %.2f, \"detail\": ", st, durations[i]);
+        jput(&jb, ", \"status\": \"%s\", \"path\": ", st);
+        jstr_esc(&jb, results[i].path);
+        jput(&jb, ", \"simulated\": %s, \"ms\": %.2f, \"rss_peak_mb\": %.2f, \"mem_available_end_mb\": %ld, \"detail\": ",
+             results[i].simulated ? "true" : "false", durations[i], results[i].rss_peak_mb, results[i].mem_available_end_mb);
         jstr_esc(&jb, results[i].detail);
         if (results[i].has_rp_metrics) {
             jput(&jb, ", \"rp_delta\": %llu, \"bar_full_delta\": %llu, \"bar_scoped_delta\": %llu, \"bar_kept_delta\": %llu",

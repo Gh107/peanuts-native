@@ -20,7 +20,7 @@ This produces `app/out/nxnative-android-conformance.apk` and is built automatica
 - **Standard Mode**: runs probes against the device's native GPU backend (`TurnipAdreno`, `QualcommStock`, `MaliStock`, `MaliPanVk`, `XclipseRadv`, or `GenericFallback`)
 - **Simulated Mali Mode**: forces `ShadowBufferPool` (`forceShadow=true`), Rust BCn software decoding (`forceBcnFallback=true`), and the 1x1 dummy descriptor fallback (`forceNoNullDesc=true`) on any Vulkan device so Mali fallback paths can be verified on Snapdragon hardware
 - **Run Conformance Suite**: executes all 8 scenarios in sequence and prints pass/fail timings live
-- **Share conformance-report.json**: exports a `peanuts-conformance/1` JSON report (`conformance-report.json`) via Android's share sheet or downloads folder
+- **Share conformance-report.json**: exports a `peanuts-conformance/2` JSON report (`conformance-report.json`) via Android's share sheet or downloads folder, capturing memory class and RAM availability (`ram_total_mb`, `ram_available_start_mb`, `swap_total_mb`, `memory_class_mb`, `large_memory_class_mb`, `low_ram_device`), thermal and power state (`soc`, `thermal_status_start`, `battery_pct`, `charging`, `refresh_hz`), platform metadata (`platform`, `arch`, `vulkan_impl`), and per-scenario execution tracking (`version`, `path`, `simulated`, `rss_peak_mb`, `mem_available_end_mb`, and `PASS-FALLBACK` when passing through fallback paths)
 
 ## The 8 conformance scenarios
 

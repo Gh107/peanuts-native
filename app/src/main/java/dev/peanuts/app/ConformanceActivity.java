@@ -5,14 +5,18 @@
 package dev.peanuts.app;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -91,9 +95,14 @@ public final class ConformanceActivity extends Activity {
 
     public static final class ScenarioResult {
         public final String id;
+        public final int version;
         public final String category;
         public final String status;
+        public final String path;
+        public final boolean simulated;
         public final double ms;
+        public final double rssPeakMb;
+        public final long memAvailableEndMb;
         public final String detail;
         public final long rpDelta;
         public final long barFullDelta;
@@ -101,13 +110,19 @@ public final class ConformanceActivity extends Activity {
         public final long barKeptDelta;
         public final boolean hasRpMetrics;
 
-        public ScenarioResult(String id, String category, String status, double ms, String detail,
-                              long rpDelta, long barFullDelta, long barScopedDelta,
+        public ScenarioResult(String id, int version, String category, String status, String path,
+                              boolean simulated, double ms, double rssPeakMb, long memAvailableEndMb,
+                              String detail, long rpDelta, long barFullDelta, long barScopedDelta,
                               long barKeptDelta, boolean hasRpMetrics) {
             this.id = id;
+            this.version = version;
             this.category = category;
             this.status = status;
+            this.path = path;
+            this.simulated = simulated;
             this.ms = ms;
+            this.rssPeakMb = rssPeakMb;
+            this.memAvailableEndMb = memAvailableEndMb;
             this.detail = detail;
             this.rpDelta = rpDelta;
             this.barFullDelta = barFullDelta;
@@ -121,43 +136,78 @@ public final class ConformanceActivity extends Activity {
         public final String format;
         public final String appVersion;
         public final String commit;
+        public final String platform;
+        public final String arch;
+        public final String vulkanImpl;
         public final String model;
+        public final String soc;
         public final int androidApi;
         public final String gpuRenderer;
         public final String driverName;
         public final String driverVersion;
         public final String selectedBackend;
         public final String memoryStrategy;
+        public final long ramTotalMb;
+        public final long ramAvailableStartMb;
+        public final long swapTotalMb;
+        public final long memoryClassMb;
+        public final long largeMemoryClassMb;
+        public final boolean lowRamDevice;
+        public final String thermalStatusStart;
+        public final int batteryPct;
+        public final boolean charging;
+        public final double refreshHz;
         public final boolean forceShadow;
         public final boolean forceBcnFallback;
         public final boolean forceNoNullDesc;
         public final int passed;
+        public final int passedFallback;
         public final int failed;
         public final int skipped;
         public final double durationSec;
         public final PerfMetrics perf;
         public final List<ScenarioResult> results;
 
-        public ReportData(String format, String appVersion, String commit, String model, int androidApi,
+        public ReportData(String format, String appVersion, String commit,
+                          String platform, String arch, String vulkanImpl,
+                          String model, String soc, int androidApi,
                           String gpuRenderer, String driverName, String driverVersion,
                           String selectedBackend, String memoryStrategy,
+                          long ramTotalMb, long ramAvailableStartMb, long swapTotalMb,
+                          long memoryClassMb, long largeMemoryClassMb, boolean lowRamDevice,
+                          String thermalStatusStart, int batteryPct, boolean charging, double refreshHz,
                           boolean forceShadow, boolean forceBcnFallback, boolean forceNoNullDesc,
-                          int passed, int failed, int skipped, double durationSec,
+                          int passed, int passedFallback, int failed, int skipped, double durationSec,
                           PerfMetrics perf, List<ScenarioResult> results) {
             this.format = format;
             this.appVersion = appVersion;
             this.commit = commit;
+            this.platform = platform;
+            this.arch = arch;
+            this.vulkanImpl = vulkanImpl;
             this.model = model;
+            this.soc = soc;
             this.androidApi = androidApi;
             this.gpuRenderer = gpuRenderer;
             this.driverName = driverName;
             this.driverVersion = driverVersion;
             this.selectedBackend = selectedBackend;
             this.memoryStrategy = memoryStrategy;
+            this.ramTotalMb = ramTotalMb;
+            this.ramAvailableStartMb = ramAvailableStartMb;
+            this.swapTotalMb = swapTotalMb;
+            this.memoryClassMb = memoryClassMb;
+            this.largeMemoryClassMb = largeMemoryClassMb;
+            this.lowRamDevice = lowRamDevice;
+            this.thermalStatusStart = thermalStatusStart;
+            this.batteryPct = batteryPct;
+            this.charging = charging;
+            this.refreshHz = refreshHz;
             this.forceShadow = forceShadow;
             this.forceBcnFallback = forceBcnFallback;
             this.forceNoNullDesc = forceNoNullDesc;
             this.passed = passed;
+            this.passedFallback = passedFallback;
             this.failed = failed;
             this.skipped = skipped;
             this.durationSec = durationSec;
@@ -375,9 +425,14 @@ public final class ConformanceActivity extends Activity {
                 boolean hasRp = rm.containsKey("rp_delta");
                 rows.add(new ScenarioResult(
                         strVal(rm, "id", ""),
+                        intVal(rm, "version", 1),
                         strVal(rm, "category", ""),
                         strVal(rm, "status", "FAIL"),
+                        strVal(rm, "path", "native"),
+                        boolVal(rm, "simulated", false),
                         doubleVal(rm, "ms", 0.0),
+                        doubleVal(rm, "rss_peak_mb", 0.0),
+                        longVal(rm, "mem_available_end_mb", -1L),
                         strVal(rm, "detail", ""),
                         longVal(rm, "rp_delta", 0L),
                         longVal(rm, "bar_full_delta", 0L),
@@ -390,17 +445,32 @@ public final class ConformanceActivity extends Activity {
                     strVal(root, "format", ""),
                     strVal(root, "app_version", "unknown"),
                     strVal(root, "commit", "unknown"),
+                    strVal(root, "platform", "android"),
+                    strVal(root, "arch", "unknown"),
+                    strVal(root, "vulkan_impl", "native"),
                     strVal(dev, "model", ""),
+                    strVal(dev, "soc", "unknown"),
                     intVal(dev, "android_api", 0),
                     strVal(dev, "gpu_renderer", ""),
                     strVal(dev, "driver_name", ""),
                     strVal(dev, "driver_version", ""),
                     strVal(dev, "selected_backend", "Unknown"),
                     strVal(dev, "memory_strategy", "Unknown"),
+                    longVal(dev, "ram_total_mb", -1L),
+                    longVal(dev, "ram_available_start_mb", -1L),
+                    longVal(dev, "swap_total_mb", -1L),
+                    longVal(dev, "memory_class_mb", -1L),
+                    longVal(dev, "large_memory_class_mb", -1L),
+                    boolVal(dev, "low_ram_device", false),
+                    strVal(dev, "thermal_status_start", "unknown"),
+                    intVal(dev, "battery_pct", -1),
+                    boolVal(dev, "charging", false),
+                    doubleVal(dev, "refresh_hz", 0.0),
                     boolVal(sim, "force_shadow", false),
                     boolVal(sim, "force_bcn_fallback", false),
                     boolVal(sim, "force_no_null_desc", false),
                     intVal(sum, "passed", 0),
+                    intVal(sum, "passed_fallback", 0),
                     intVal(sum, "failed", 0),
                     intVal(sum, "skipped", 0),
                     doubleVal(sum, "duration_sec", 0.0),
@@ -437,6 +507,50 @@ public final class ConformanceActivity extends Activity {
         probeHalAsync();
     }
 
+    private static String mapThermalStatus(int st) {
+        switch (st) {
+            case PowerManager.THERMAL_STATUS_NONE: return "none";
+            case PowerManager.THERMAL_STATUS_LIGHT: return "light";
+            case PowerManager.THERMAL_STATUS_MODERATE: return "moderate";
+            case PowerManager.THERMAL_STATUS_SEVERE: return "severe";
+            case PowerManager.THERMAL_STATUS_CRITICAL: return "critical";
+            case PowerManager.THERMAL_STATUS_EMERGENCY: return "emergency";
+            case PowerManager.THERMAL_STATUS_SHUTDOWN: return "shutdown";
+            default: return "unknown";
+        }
+    }
+
+    private String[] collectDeviceContextEnvs() {
+        List<String> envs = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL != null && !Build.SOC_MODEL.isEmpty()
+                && !"UNKNOWN".equalsIgnoreCase(Build.SOC_MODEL)) {
+            envs.add("NX_CONF_SOC=" + Build.SOC_MODEL);
+        }
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am != null) {
+            envs.add("NX_CONF_MEMORY_CLASS_MB=" + am.getMemoryClass());
+            envs.add("NX_CONF_LARGE_MEMORY_CLASS_MB=" + am.getLargeMemoryClass());
+            envs.add("NX_CONF_LOW_RAM_DEVICE=" + (am.isLowRamDevice() ? "1" : "0"));
+        }
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null && Build.VERSION.SDK_INT >= 29) {
+            envs.add("NX_CONF_THERMAL_STATUS=" + mapThermalStatus(pm.getCurrentThermalStatus()));
+        }
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        if (bm != null) {
+            int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if (pct >= 0 && pct <= 100) envs.add("NX_CONF_BATTERY_PCT=" + pct);
+            envs.add("NX_CONF_CHARGING=" + (bm.isCharging() ? "1" : "0"));
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            Display disp = getDisplay();
+            if (disp != null) {
+                envs.add(String.format(Locale.US, "NX_CONF_REFRESH_HZ=%.2f", disp.getRefreshRate()));
+            }
+        }
+        return envs.toArray(new String[0]);
+    }
+
     private void ensureNativeReady() {
         Native.loadStandalone();
         if (!nativeEnvApplied) {
@@ -448,6 +562,7 @@ public final class ConformanceActivity extends Activity {
             envs.add("NX_APP_VERSION=" + BuildConfig.VERSION_NAME);
             envs.add("NX_COMMIT=" + BuildConfig.NX_COMMIT);
             if (drv != null) envs.add("DM_VK_DRIVER=" + drv.dir.getPath());
+            Collections.addAll(envs, collectDeviceContextEnvs());
             Native.selftestEnv(envs.toArray(new String[0]));
             Native.note("conformance apk: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + "), device "
                     + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE);
@@ -491,6 +606,7 @@ public final class ConformanceActivity extends Activity {
             String err = null;
             try {
                 ensureNativeReady();
+                Native.selftestEnv(collectDeviceContextEnvs());
                 rc = Native.conformanceRun("", reportFile.getPath(), maliMode, maliMode, maliMode);
                 if (reportFile.isFile()) {
                     byte[] bytes = Files.readAllBytes(reportFile.toPath());
@@ -532,7 +648,13 @@ public final class ConformanceActivity extends Activity {
         Sheet.Body body = new Sheet.Body(this);
         LinearLayout box = PUi.inner(this, R.color.pn_tint);
         PUi.add(box, PUi.status(this, r.status, statusColor(r.status)), 0);
-        PUi.add(box, PUi.small(this, String.format(Locale.US, "Category: %s, Duration: %.2f ms", r.category, r.ms)), 6);
+        PUi.add(box, PUi.small(this, String.format(Locale.US,
+                "Category: %s (v%d), Path: %s%s, Duration: %.2f ms",
+                r.category, r.version, r.path, r.simulated ? " (simulated)" : "", r.ms)), 6);
+        if (r.rssPeakMb > 0.0 || r.memAvailableEndMb >= 0) {
+            PUi.add(box, PUi.small(this, String.format(Locale.US,
+                    "Peak RSS: %.1f MiB, MemAvailable end: %d MiB", r.rssPeakMb, r.memAvailableEndMb)), 6);
+        }
         if (r.detail != null && !r.detail.isEmpty()) {
             PUi.add(box, PUi.body(this, r.detail), 8);
         }
@@ -548,7 +670,7 @@ public final class ConformanceActivity extends Activity {
     }
 
     private static int statusColor(String st) {
-        if ("PASS".equals(st)) return R.color.pn_leaf;
+        if ("PASS".equals(st) || "PASS-FALLBACK".equals(st)) return R.color.pn_leaf;
         if ("SKIP".equals(st)) return R.color.pn_accent;
         return R.color.pn_danger;
     }
@@ -617,12 +739,19 @@ public final class ConformanceActivity extends Activity {
                     : "Standard Device HAL";
             PUi.add(halBox, PUi.text(this, "Backend: " + lastReport.selectedBackend + " | Memory: " + lastReport.memoryStrategy,
                     13, R.color.pn_text, 600), 0);
-            PUi.add(halBox, PUi.small(this, "GPU: " + lastReport.gpuRenderer), 4);
+            PUi.add(halBox, PUi.small(this, "GPU: " + lastReport.gpuRenderer + " (" + lastReport.vulkanImpl + ")"), 4);
             PUi.add(halBox, PUi.small(this, "Driver: " + lastReport.driverName + " (" + lastReport.driverVersion + ")"), 4);
             PUi.add(halBox, PUi.small(this, "Profile mode: " + activeMode), 4);
+            if (lastReport.ramTotalMb > 0) {
+                PUi.add(halBox, PUi.small(this, String.format(Locale.US,
+                        "RAM: %d MiB free / %d MiB total (class %d / %d MiB), thermal: %s",
+                        lastReport.ramAvailableStartMb, lastReport.ramTotalMb,
+                        lastReport.memoryClassMb, lastReport.largeMemoryClassMb,
+                        lastReport.thermalStatusStart)), 4);
+            }
             PUi.add(halBox, PUi.small(this, String.format(Locale.US,
-                    "Results: %d passed, %d failed, %d skipped in %.2f s",
-                    lastReport.passed, lastReport.failed, lastReport.skipped, lastReport.durationSec)), 6);
+                    "Results: %d passed (%d fallback), %d failed, %d skipped in %.2f s",
+                    lastReport.passed, lastReport.passedFallback, lastReport.failed, lastReport.skipped, lastReport.durationSec)), 6);
             if (lastReport.perf != null) {
                 PUi.add(halBox, PUi.small(this, String.format(Locale.US,
                         "Perf micro-soak: %.1f FPS, CPU %.2f ms, frame %.2f ms, RSS delta %.2f MiB, temp delta %.2f C",
@@ -664,7 +793,9 @@ public final class ConformanceActivity extends Activity {
                 top.addView(PUi.status(this, r.status, statusColor(r.status)), PUi.wrap());
                 col.addView(top, PUi.fill());
 
-                String meta = String.format(Locale.US, "%s | %.1f ms", r.category, r.ms);
+                String simTag = r.simulated ? " sim" : "";
+                String meta = String.format(Locale.US, "%s v%d | %s%s | %.1f ms",
+                        r.category, r.version, r.path, simTag, r.ms);
                 if (r.detail != null && !r.detail.isEmpty()) meta = meta + " | " + r.detail;
                 PUi.add(col, PUi.small(this, meta), 4);
                 row.addView(col, PUi.fill());

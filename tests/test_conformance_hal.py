@@ -39,8 +39,11 @@ class ConformanceHalWiringTests(unittest.TestCase):
     def test_conformance_registry_and_cli(self):
         c = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')
         self.assertIn('int nxhost_vk_conformance(ANativeWindow *w, const char *filter, const char *json_out)', c)
-        self.assertIn('\\"peanuts-conformance/1\\"', c)
+        self.assertIn('\\"peanuts-conformance/2\\"', c)
         self.assertIn('\\"driver_profile\\"', c)
+        for field in ('\\"ram_total_mb\\"', '\\"ram_available_start_mb\\"', '\\"memory_class_mb\\"',
+                      '\\"thermal_status_start\\"', '\\"passed_fallback\\"', '\\"mem_available_end_mb\\"'):
+            self.assertIn(field, c)
         for sid in ('hal.probe', 'mem.alias', 'mem.leak_10k', 'tex.rgba_bcn', 'tex.rt_linger', 'rg.coalesce', 'perf.soak'):
             self.assertIn(f'"{sid}"', c)
         cli = (ROOT / 'app/host/nxconformance.c').read_text(encoding='utf-8')

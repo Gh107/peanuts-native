@@ -195,6 +195,7 @@ class ConformanceApkTests(unittest.TestCase):
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.View;
 public class Activity extends Context {
     protected void onCreate(Bundle b) {}
@@ -204,6 +205,14 @@ public class Activity extends Context {
     public boolean isDestroyed() { return false; }
     public void startActivity(Intent i) {}
     public String getPackageName() { return "dev.nxnative.android.conformance"; }
+    public Display getDisplay() { return new Display(); }
+}
+""",
+                "android/app/ActivityManager.java": """package android.app;
+public class ActivityManager {
+    public int getMemoryClass() { return 256; }
+    public int getLargeMemoryClass() { return 512; }
+    public boolean isLowRamDevice() { return false; }
 }
 """,
                 "android/app/AlertDialog.java": """package android.app;
@@ -232,8 +241,12 @@ public class ClipData {
                 "android/content/Context.java": """package android.content;
 import java.io.File;
 public class Context {
+    public static final String ACTIVITY_SERVICE = "activity";
+    public static final String POWER_SERVICE = "power";
+    public static final String BATTERY_SERVICE = "batterymanager";
     public File getFilesDir() { return new File("."); }
     public File getCacheDir() { return new File("."); }
+    public Object getSystemService(String name) { return null; }
 }
 """,
                 "android/content/DialogInterface.java": """package android.content;
@@ -275,10 +288,35 @@ public class Uri {
 public class Build {
     public static final String MANUFACTURER = "TestMaker";
     public static final String MODEL = "TestDevice";
+    public static final String SOC_MODEL = "TestSoC";
     public static class VERSION {
         public static final int SDK_INT = 34;
         public static final String RELEASE = "14";
     }
+}
+""",
+                "android/os/BatteryManager.java": """package android.os;
+public class BatteryManager {
+    public static final int BATTERY_PROPERTY_CAPACITY = 4;
+    public int getIntProperty(int id) { return 85; }
+    public boolean isCharging() { return false; }
+}
+""",
+                "android/os/PowerManager.java": """package android.os;
+public class PowerManager {
+    public static final int THERMAL_STATUS_NONE = 0;
+    public static final int THERMAL_STATUS_LIGHT = 1;
+    public static final int THERMAL_STATUS_MODERATE = 2;
+    public static final int THERMAL_STATUS_SEVERE = 3;
+    public static final int THERMAL_STATUS_CRITICAL = 4;
+    public static final int THERMAL_STATUS_EMERGENCY = 5;
+    public static final int THERMAL_STATUS_SHUTDOWN = 6;
+    public int getCurrentThermalStatus() { return THERMAL_STATUS_NONE; }
+}
+""",
+                "android/view/Display.java": """package android.view;
+public class Display {
+    public float getRefreshRate() { return 60.0f; }
 }
 """,
                 "android/os/Bundle.java": "package android.os; public class Bundle {}\n",
@@ -504,28 +542,36 @@ public class ConformanceDriver {
         if (!"shadow_pool".equals(hal.memoryStrategy)) throw new AssertionError("strategy=" + hal.memoryStrategy);
 
         String reportJson = "{"
-            + "\"format\":\"peanuts-conformance/1\","
+            + "\"format\":\"peanuts-conformance/2\","
             + "\"app_version\":\"0.2.1\","
             + "\"commit\":\"abc1234\","
-            + "\"device\":{\"model\":\"Pixel 9\",\"android_api\":35,\"gpu_renderer\":\"Mali-G715\",\"driver_name\":\"arm\",\"driver_version\":\"49.1\",\"selected_backend\":\"mali\",\"memory_strategy\":\"shadow_pool\"},"
+            + "\"platform\":\"android\","
+            + "\"arch\":\"aarch64\","
+            + "\"vulkan_impl\":\"native\","
+            + "\"device\":{\"model\":\"Pixel 9\",\"soc\":\"Tensor G4\",\"android_api\":35,\"gpu_renderer\":\"Mali-G715\",\"driver_name\":\"arm\",\"driver_version\":\"49.1\",\"selected_backend\":\"MaliStock\",\"memory_strategy\":\"ShadowBufferPool\",\"ram_total_mb\":11500,\"ram_available_start_mb\":6400,\"swap_total_mb\":4096,\"memory_class_mb\":256,\"large_memory_class_mb\":512,\"low_ram_device\":false,\"thermal_status_start\":\"none\",\"battery_pct\":88,\"charging\":false,\"refresh_hz\":120.0},"
             + "\"simulation\":{\"force_shadow\":true,\"force_bcn_fallback\":true,\"force_no_null_desc\":true},"
-            + "\"summary\":{\"passed\":2,\"failed\":1,\"skipped\":1,\"duration_sec\":1.25},"
+            + "\"summary\":{\"passed\":2,\"passed_fallback\":2,\"failed\":1,\"skipped\":1,\"duration_sec\":1.25},"
             + "\"perf_micro_soak\":{\"fps_avg\":59.5,\"cpu_frame_ms\":6.1,\"gpu_frame_ms\":8.2,\"power_w_avg\":3.4,\"temp_delta_c\":1.5,\"rss_delta_mb\":0.00},"
             + "\"results\":["
-            + "{\"id\":\"mem.alias_offset_rw\",\"category\":\"memory\",\"status\":\"PASS\",\"ms\":12,\"detail\":\"mode=shadow_pool\"},"
-            + "{\"id\":\"fg.chain_smoke\",\"category\":\"framegen\",\"status\":\"PASS\",\"ms\":45,\"detail\":\"native=ok\",\"rp_delta\":10,\"bar_full_delta\":0,\"bar_scoped_delta\":40,\"bar_kept_delta\":8},"
-            + "{\"id\":\"tex.rgba8_bcn_upload\",\"category\":\"texture\",\"status\":\"FAIL\",\"ms\":19,\"detail\":\"sw_fallback=1\"},"
-            + "{\"id\":\"sync.timeline_semaphore\",\"category\":\"sync\",\"status\":\"SKIP\",\"ms\":1,\"detail\":\"unsupported\"}"
+            + "{\"id\":\"mem.alias\",\"version\":1,\"category\":\"memory\",\"status\":\"PASS-FALLBACK\",\"path\":\"shadow\",\"simulated\":true,\"ms\":12,\"rss_peak_mb\":42.5,\"mem_available_end_mb\":6380,\"detail\":\"mode=shadow_pool\"},"
+            + "{\"id\":\"fg.chain_smoke\",\"version\":1,\"category\":\"perf\",\"status\":\"PASS-FALLBACK\",\"path\":\"dummy_desc\",\"simulated\":true,\"ms\":45,\"rss_peak_mb\":55.0,\"mem_available_end_mb\":6350,\"detail\":\"native=ok\",\"rp_delta\":10,\"bar_full_delta\":0,\"bar_scoped_delta\":40,\"bar_kept_delta\":8},"
+            + "{\"id\":\"tex.rgba_bcn\",\"version\":1,\"category\":\"textures\",\"status\":\"FAIL\",\"path\":\"bcn_transcode\",\"simulated\":true,\"ms\":19,\"rss_peak_mb\":60.0,\"mem_available_end_mb\":6340,\"detail\":\"sw_fallback=1\"},"
+            + "{\"id\":\"rg.coalesce\",\"version\":1,\"category\":\"rendergraph\",\"status\":\"SKIP\",\"path\":\"native\",\"simulated\":false,\"ms\":1,\"rss_peak_mb\":40.0,\"mem_available_end_mb\":6390,\"detail\":\"unsupported\"}"
             + "]"
             + "}";
         ConformanceActivity.ReportData rep = ConformanceActivity.parseReportJson(reportJson);
-        if (!"peanuts-conformance/1".equals(rep.format)) throw new AssertionError("format");
-        if (!"mali".equals(rep.selectedBackend) || !"shadow_pool".equals(rep.memoryStrategy)) throw new AssertionError("hal fields");
+        if (!"peanuts-conformance/2".equals(rep.format)) throw new AssertionError("format");
+        if (!"aarch64".equals(rep.arch) || !"native".equals(rep.vulkanImpl) || !"Tensor G4".equals(rep.soc)) throw new AssertionError("platform/soc");
+        if (rep.ramTotalMb != 11500 || rep.ramAvailableStartMb != 6400 || rep.memoryClassMb != 256 || rep.batteryPct != 88 || !"none".equals(rep.thermalStatusStart)) throw new AssertionError("fingerprint");
+        if (!"MaliStock".equals(rep.selectedBackend) || !"ShadowBufferPool".equals(rep.memoryStrategy)) throw new AssertionError("hal fields");
         if (!rep.forceShadow || !rep.forceBcnFallback || !rep.forceNoNullDesc) throw new AssertionError("simulation flags");
-        if (rep.passed != 2 || rep.failed != 1 || rep.skipped != 1) throw new AssertionError("counts");
+        if (rep.passed != 2 || rep.passedFallback != 2 || rep.failed != 1 || rep.skipped != 1) throw new AssertionError("counts");
         if (rep.perf == null || rep.perf.fpsAvg < 59.0) throw new AssertionError("perf");
         if (rep.results.size() != 4) throw new AssertionError("results.size");
         ConformanceActivity.ScenarioResult fg = rep.results.get(1);
+        if (!"PASS-FALLBACK".equals(fg.status) || !"dummy_desc".equals(fg.path) || !fg.simulated || fg.version != 1 || fg.memAvailableEndMb != 6350) {
+            throw new AssertionError("fg v2 metadata mismatch");
+        }
         if (!fg.hasRpMetrics || fg.rpDelta != 10 || fg.barFullDelta != 0 || fg.barScopedDelta != 40 || fg.barKeptDelta != 8) {
             throw new AssertionError("fg metrics mismatch");
         }
