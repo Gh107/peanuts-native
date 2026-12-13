@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Lossless Scaling frame generation (LSFG): the user's own Lossless.dll and the settings. The DLL is never part of the APK: the launcher looks for it in a few known places on
@@ -159,6 +160,55 @@ final class Lsfg {
         box.addView(opts);
         vis.run();
         return st;
+    }
+
+    static void setMultiplier(Context c, int mult) { prefs(c).edit().putInt("lsfg_mult", mult).commit(); }
+    static void setTarget(Context c, int target) { prefs(c).edit().putInt("lsfg_target", target).commit(); }
+    static void setFlow(Context c, int flow) { prefs(c).edit().putInt("lsfg_flow", flow).commit(); }
+
+    private static boolean isTruthyFact(String v) {
+        if (v == null) return false;
+        String s = v.trim();
+        return "1".equals(s) || "true".equalsIgnoreCase(s);
+    }
+
+    static dev.peanuts.ui.FrameGenSheet.State state(Context c) {
+        dev.peanuts.ui.FrameGenSheet.State s = new dev.peanuts.ui.FrameGenSheet.State();
+        File dll = find(c);
+        s.buildEnabled = BuildConfig.NX_LSFG;
+        s.enabled = on(c);
+        s.multiplier = multiplier(c);
+        s.targetRate = target(c);
+        s.flowPercent = flow(c);
+        s.dllInstalled = dll != null;
+        s.dllSummary = dll != null
+                ? note
+                : "Lossless.dll not found. Put it in Documents/Emulation/bios or Switch2, or pick it below.";
+
+        GpuDriver.Info drv = GpuDriver.selected(c);
+        String choice = drv == null ? Recommend.SYSTEM : drv.dir.getName();
+        Map<String, String> facts = Prefs.facts(c, choice);
+        String fallbackGl = GpuGl.name();
+        s.backendLabel = drv != null
+                ? drv.label()
+                : facts.getOrDefault("driver.name", fallbackGl != null && !fallbackGl.isEmpty() ? fallbackGl : "System Vulkan");
+
+        dev.peanuts.ui.FrameGenSheet.ReadinessInput in = s.readiness;
+        in.buildEnabled = s.buildEnabled;
+        in.dllFound = s.dllInstalled;
+        in.panelMaxHz = Prefs.displayMaxHz(c);
+        in.backendLabel = s.backendLabel;
+        in.gpuChecked = facts.containsKey("shaderFloat16");
+        if (in.gpuChecked) {
+            in.shaderFloat16 = isTruthyFact(facts.get("shaderFloat16"));
+            in.storageExtended = isTruthyFact(facts.get("shaderStorageImageExtendedFormats"))
+                    && isTruthyFact(facts.get("shaderStorageImageWriteWithoutFormat"));
+            in.storageFormatsOk = true;
+            String driverId = facts.getOrDefault("driver.id", "").trim();
+            String nullDesc = facts.get("nullDescriptor");
+            in.hasNullDescriptor = nullDesc != null ? isTruthyFact(nullDesc) : !"9".equals(driverId);
+        }
+        return s;
     }
 
     static void push(Context c, String titleId) {

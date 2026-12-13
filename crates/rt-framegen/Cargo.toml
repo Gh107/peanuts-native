@@ -1,0 +1,12 @@
+[package]
+name = "rt-framegen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Core v2 LSFG readiness evaluator, lifetime-aliased slab planner, closed-loop pacer, and safe Lossless.dll PE parser"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]

@@ -5,6 +5,9 @@
 #include "vka.h"
 #include "vk_android.h"
 #include "vka_selftest_spv.h"
+#ifdef NX_LSFG
+#include "lsfg/lsfg.h"
+#endif
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/dmsh_chain.h"
 #include "../nvn/dmsh_chain_vk.h"
@@ -1020,6 +1023,208 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     return CONF_PASS;
 }
 
+#ifdef NX_LSFG
+static const uint32_t k_nop_comp_spv[] = {
+    0x07230203u, 0x00010000u, 0x00000000u, 0x00000005u, 0x00000000u,
+    (2u << 16) | 17u, 1u,                                 /* OpCapability Shader */
+    (3u << 16) | 14u, 0u, 1u,                             /* OpMemoryModel Logical GLSL450 */
+    (5u << 16) | 15u, 5u, 4u, 0x6e69616du, 0x00000000u,   /* OpEntryPoint GLCompute %4 "main" */
+    (6u << 16) | 16u, 4u, 17u, 1u, 1u, 1u,                /* OpExecutionMode %4 LocalSize 1 1 1 */
+    (2u << 16) | 19u, 1u,                                 /* %1 = OpTypeVoid */
+    (3u << 16) | 33u, 2u, 1u,                             /* %2 = OpTypeFunction %1 */
+    (5u << 16) | 54u, 1u, 4u, 0u, 2u,                     /* %4 = OpFunction %1 None %2 */
+    (2u << 16) | 248u, 3u,                                /* %3 = OpLabel */
+    (1u << 16) | 253u,                                    /* OpReturn */
+    (1u << 16) | 56u,                                     /* OpFunctionEnd */
+};
+
+static const uint32_t k_lsfg_perf_ids[LSFG_NMODULES] = {
+    LSFG_SH_MIPMAPS, LSFG_SH_GENERATE,
+    280u, 281u, 282u, 283u, 284u, 285u, 286u, 287u, 288u, 289u,
+    290u, 291u, 292u, 293u, 294u, 295u, 296u, 297u, 298u, 299u,
+    300u, 301u, 302u,
+};
+
+typedef struct {
+    VkImage img[LSFG_MAX_GENERATIONS];
+    VkDeviceMemory mem[LSFG_MAX_GENERATIONS];
+    VkImageView view[LSFG_MAX_GENERATIONS];
+} fg_smoke_outs_t;
+
+static void fg_smoke_outs_free(fg_smoke_outs_t *o) {
+    for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) {
+        if (o->view[i]) vk.vkDestroyImageView(V.dev, o->view[i], NULL);
+        if (o->img[i]) vk.vkDestroyImage(V.dev, o->img[i], NULL);
+        if (o->mem[i]) vk.vkFreeMemory(V.dev, o->mem[i], NULL);
+    }
+    memset(o, 0, sizeof *o);
+}
+
+static int fg_smoke_outs_alloc(fg_smoke_outs_t *o, VkExtent2D ext) {
+    memset(o, 0, sizeof *o);
+    for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) {
+        VkImageCreateInfo ci = {
+            VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+            .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {ext.width, ext.height, 1},
+            .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        };
+        if (vk.vkCreateImage(V.dev, &ci, NULL, &o->img[i]) != VK_SUCCESS) { fg_smoke_outs_free(o); return 0; }
+        VkMemoryRequirements mr = {0};
+        vk.vkGetImageMemoryRequirements(V.dev, o->img[i], &mr);
+        uint32_t mt = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+        if (mt == UINT32_MAX) { fg_smoke_outs_free(o); return 0; }
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = mt};
+        if (vk.vkAllocateMemory(V.dev, &ai, NULL, &o->mem[i]) != VK_SUCCESS ||
+            vk.vkBindImageMemory(V.dev, o->img[i], o->mem[i], 0) != VK_SUCCESS) {
+            fg_smoke_outs_free(o);
+            return 0;
+        }
+        VkImageViewCreateInfo vi = {
+            VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = o->img[i],
+            .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        if (vk.vkCreateImageView(V.dev, &vi, NULL, &o->view[i]) != VK_SUCCESS) { fg_smoke_outs_free(o); return 0; }
+    }
+    return 1;
+}
+#endif
+
+static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+#ifndef NX_LSFG
+    snprintf(out->detail, sizeof out->detail, "NX_LSFG disabled in this build");
+    return CONF_SKIP;
+#else
+    if (!ensure_vka(out)) return CONF_SKIP;
+    VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
+    vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
+    if (!f12.shaderFloat16 || !f2.features.shaderStorageImageExtendedFormats || !f2.features.shaderStorageImageWriteWithoutFormat) {
+        snprintf(out->detail, sizeof out->detail, "skip: GPU lacks float16 or extended storage image features");
+        return CONF_SKIP;
+    }
+    VkFormat req_fmts[3] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
+    for (int i = 0; i < 3; i++) {
+        VkFormatProperties fp = {0};
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, req_fmts[i], &fp);
+        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) ||
+            !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
+            snprintf(out->detail, sizeof out->detail, "skip: format %d lacks storage or linear filter", req_fmts[i]);
+            return CONF_SKIP;
+        }
+    }
+
+    PFN_vkDestroyCommandPool pfn_destroy_cp = (PFN_vkDestroyCommandPool)vk.vkGetDeviceProcAddr(V.dev, "vkDestroyCommandPool");
+    PFN_vkResetCommandPool pfn_reset_cp = (PFN_vkResetCommandPool)vk.vkGetDeviceProcAddr(V.dev, "vkResetCommandPool");
+    lsfg_modules mods = {0};
+    mods.n = LSFG_NMODULES;
+    for (int i = 0; i < LSFG_NMODULES; i++) {
+        mods.m[i].id = k_lsfg_perf_ids[i];
+        mods.m[i].nwords = (uint32_t)(sizeof k_nop_comp_spv / sizeof k_nop_comp_spv[0]);
+        mods.m[i].words = (uint32_t *)k_nop_comp_spv;
+    }
+
+    VkCommandPool cpool = VK_NULL_HANDLE;
+    VkCommandBuffer cb = VK_NULL_HANDLE;
+    VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = V.qf};
+    if (vk.vkCreateCommandPool(V.dev, &cpi, NULL, &cpool) != VK_SUCCESS) {
+        snprintf(out->detail, sizeof out->detail, "vkCreateCommandPool failed");
+        return CONF_FAIL;
+    }
+    VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = cpool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+    if (vk.vkAllocateCommandBuffers(V.dev, &cai, &cb) != VK_SUCCESS) {
+        if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
+        snprintf(out->detail, sizeof out->detail, "vkAllocateCommandBuffers failed");
+        return CONF_FAIL;
+    }
+
+    lsfg_chain_destroy_cache();
+    lsfg_chain_set_force_dummy(1);
+
+    fg_smoke_outs_t outs;
+    if (!fg_smoke_outs_alloc(&outs, (VkExtent2D){64, 64})) {
+        lsfg_chain_set_force_dummy(-1);
+        if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
+        snprintf(out->detail, sizeof out->detail, "output image allocation failed");
+        return CONF_FAIL;
+    }
+
+    lsfg_chain *c = lsfg_chain_new(&mods, (VkExtent2D){64, 64}, 0.5f, outs.img, outs.view);
+    if (!c) {
+        fg_smoke_outs_free(&outs);
+        lsfg_chain_set_force_dummy(-1);
+        lsfg_chain_destroy_cache();
+        if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
+        snprintf(out->detail, sizeof out->detail, "lsfg_chain_new failed under dummy descriptor fallback");
+        return CONF_FAIL;
+    }
+
+    int dummy_ok = lsfg_chain_dummy_active(c);
+    int slabs = lsfg_chain_slab_count(c);
+    int cold_hits = lsfg_chain_pcache_hits(c);
+
+    VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VkResult r = vk.vkBeginCommandBuffer(cb, &cbi);
+    if (!r) {
+        lsfg_chain_shared(c, cb, 0);
+        lsfg_chain_shared(c, cb, 1);
+        lsfg_chain_generate(c, cb, 1, 1, 0);
+        r = vk.vkEndCommandBuffer(cb);
+    }
+    if (!r) {
+        VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+        pthread_mutex_lock(&V.qmu);
+        r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE);
+        pthread_mutex_unlock(&V.qmu);
+        if (!r && !vka_queue_idle()) r = VK_TIMEOUT;
+    }
+    lsfg_chain_free(c);
+    fg_smoke_outs_free(&outs);
+    if (pfn_reset_cp) pfn_reset_cp(V.dev, cpool, 0);
+
+    if (r != VK_SUCCESS || !dummy_ok || slabs < 1 || slabs > 8) {
+        lsfg_chain_set_force_dummy(-1);
+        lsfg_chain_destroy_cache();
+        if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
+        snprintf(out->detail, sizeof out->detail, "smoke failed: vk=%d dummy=%d slabs=%d cold_hits=%d", r, dummy_ok, slabs, cold_hits);
+        return CONF_FAIL;
+    }
+
+    int rebuild_fail = 0, pcache_hits = 0;
+    double base_rss = 0.0;
+    for (int it = 0; it < 22; it++) {
+        if (it == 2) base_rss = conf_rss_mb();
+        VkExtent2D e = (it & 1) ? (VkExtent2D){96, 54} : (VkExtent2D){64, 64};
+        if (!fg_smoke_outs_alloc(&outs, e)) { rebuild_fail++; break; }
+        lsfg_chain *rc = lsfg_chain_new(&mods, e, 0.5f, outs.img, outs.view);
+        if (!rc) {
+            fg_smoke_outs_free(&outs);
+            rebuild_fail++;
+            break;
+        }
+        if (!lsfg_chain_dummy_active(rc) || lsfg_chain_slab_count(rc) > 8) rebuild_fail++;
+        if (lsfg_chain_pcache_hits(rc) == 1) pcache_hits++;
+        lsfg_chain_free(rc);
+        fg_smoke_outs_free(&outs);
+    }
+    double rss_delta = conf_rss_mb() - base_rss;
+    out->rss_delta_mb = rss_delta;
+
+    lsfg_chain_set_force_dummy(-1);
+    lsfg_chain_destroy_cache();
+    if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
+
+    if (rebuild_fail || pcache_hits != 22 || rss_delta > 4.0) {
+        snprintf(out->detail, sizeof out->detail, "rebuild_fail=%d pcache_hits=%d/22 rss_delta=%.2f MiB", rebuild_fail, pcache_hits, rss_delta);
+        return CONF_FAIL;
+    }
+    snprintf(out->detail, sizeof out->detail, "dummy=%d slabs=%d pcache_hits=22/22 rss_delta=%.2f MiB", dummy_ok, slabs, rss_delta);
+    return CONF_PASS;
+#endif
+}
+
 static const conf_scenario_t k_scenarios[] = {
     {"hal.probe",     "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
     {"mem.alias",     "memory",      "Placed/ExportedAlias/Mapped guest pool CPU<->GPU coherency and readback",              run_mem_alias},
@@ -1028,6 +1233,7 @@ static const conf_scenario_t k_scenarios[] = {
     {"tex.rt_linger", "textures",    "Rapid render-target create/draw/linger/destroy stress without OOM or stale alias",        run_tex_rt_linger},
     {"rg.coalesce",   "rendergraph", "Single RenderPass coalescing across 4 draws + 3 in-pass barriers via vka_rp_stats()",   run_rg_coalesce},
     {"perf.soak",     "perf",        "Synthetic 1,000-draw-call/frame loop measuring frame ms, FPS, RSS drift, temp delta",   run_perf_soak},
+    {"fg.chain_smoke","perf",        "LSFG chain dummy-descriptor 1x1 fallback, slab pooling, pcache reuse & rebuild RSS",    run_fg_chain_smoke},
 };
 
 static int filter_matches(const char *filter, const char *id) {

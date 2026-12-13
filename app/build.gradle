@@ -68,6 +68,8 @@ def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
 def nxRust = providers.gradleProperty('nxRust').getOrElse('true') != 'false'
 def nxRustDir = layout.buildDirectory.dir('nxrust')
 def nxRustRtLib = nxRustDir.map { it.file('lib/arm64-v8a/librt_config.a') }.get().asFile.absolutePath.replace('\\', '/')
+def nxRustHalLib = nxRustDir.map { it.file('lib/arm64-v8a/librt_gpu_hal.a') }.get().asFile.absolutePath.replace('\\', '/')
+def nxRustFgLib = nxRustDir.map { it.file('lib/arm64-v8a/librt_framegen.a') }.get().asFile.absolutePath.replace('\\', '/')
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
 // in :pack) with the embedded packer: CPython 3.14 with the repository's tools, the translator (libdmsh_xlate.so) and SPIRV-Tools (libSPIRV-Tools-shared.so). Part of
 // every APK (test and play). -PnxPackStage=<packer/android/build.sh work dir>/stage (or NX_PACK_STAGE) names the native side's stage; -PnxPackEngine=fake builds a
@@ -510,7 +512,7 @@ android {
             cmake {
                 // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so that loads any of nxGames' profiles at
                 // run time, instead of a compiled-in pair per title - gated here, not on by default, so the per-title path (today's APK) stays available.
-                def cmakeRustArgs = nxRust ? ["-DPN_RT_CONFIG_LIB=$nxRustRtLib".toString()] : []
+                def cmakeRustArgs = nxRust ? ["-DPN_RT_CONFIG_LIB=$nxRustRtLib".toString(), "-DPN_RT_GPU_HAL_LIB=$nxRustHalLib".toString(), "-DPN_RT_FRAMEGEN_LIB=$nxRustFgLib".toString()] : []
                 if (nxGenericHost) {
                     arguments(*(['-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"] + cmakeRustArgs))
                     targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport'] : [])))
@@ -573,6 +575,8 @@ if (nxRust) {
     def nxRustAndroid = tasks.register('nxRustAndroid') {
         inputs.dir(new File(cratesDir, 'rewriter/src'))
         inputs.dir(new File(cratesDir, 'rt-config/src'))
+        inputs.dir(new File(cratesDir, 'rt-gpu-hal/src'))
+        inputs.dir(new File(cratesDir, 'rt-framegen/src'))
         inputs.dir(new File(cratesDir, 'android-pack-jni/src'))
         inputs.files(new File(cratesDir, 'Cargo.toml'), new File(cratesDir, 'Cargo.lock'))
         outputs.dir(nxRustDir)
@@ -585,7 +589,7 @@ if (nxRust) {
             def cc = new File(llvmBin, win ? 'aarch64-linux-android33-clang.cmd' : 'aarch64-linux-android33-clang')
             def ar = new File(llvmBin, win ? 'llvm-ar.exe' : 'llvm-ar')
             if (!cc.isFile() || !ar.isFile()) throw new GradleException("nxRustAndroid: NDK LLVM tools missing under $llvmBin")
-            def pb = new ProcessBuilder([cargo, 'build', '--manifest-path', new File(cratesDir, 'Cargo.toml').path, '--release', '--target', 'aarch64-linux-android', '-p', 'rt-config', '-p', 'android-pack-jni', '--locked'])
+            def pb = new ProcessBuilder([cargo, 'build', '--manifest-path', new File(cratesDir, 'Cargo.toml').path, '--release', '--target', 'aarch64-linux-android', '-p', 'rt-config', '-p', 'rt-gpu-hal', '-p', 'rt-framegen', '-p', 'android-pack-jni', '--locked'])
             pb.directory(repo)
             pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', cc.absolutePath)
             pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_AR', ar.absolutePath)
@@ -596,9 +600,13 @@ if (nxRust) {
             def relDir = new File(cratesDir, 'target/aarch64-linux-android/release')
             def soOut = new File(nxRustDir.get().asFile, 'jni/arm64-v8a/libpeanuts_pack.so')
             def aOut = new File(nxRustDir.get().asFile, 'lib/arm64-v8a/librt_config.a')
+            def halOut = new File(nxRustDir.get().asFile, 'lib/arm64-v8a/librt_gpu_hal.a')
+            def fgOut = new File(nxRustDir.get().asFile, 'lib/arm64-v8a/librt_framegen.a')
             soOut.parentFile.mkdirs(); aOut.parentFile.mkdirs()
             java.nio.file.Files.copy(new File(relDir, 'libpeanuts_pack.so').toPath(), soOut.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             java.nio.file.Files.copy(new File(relDir, 'librt_config.a').toPath(), aOut.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            java.nio.file.Files.copy(new File(relDir, 'librt_gpu_hal.a').toPath(), halOut.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            java.nio.file.Files.copy(new File(relDir, 'librt_framegen.a').toPath(), fgOut.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     }
     android.sourceSets.main.jniLibs.srcDir(nxRustDir.map { it.dir('jni') })

@@ -13,6 +13,7 @@
 #if defined(__ANDROID__)
 #include "../vka.h"
 #include "lsfg.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,18 +21,25 @@
 #define LSFG_FLOW_FORMAT VK_FORMAT_R8_UNORM
 #define LSFG_MOTION_FORMAT VK_FORMAT_R16G16B16A16_SFLOAT
 enum { HIST = 3, MIPS = 7, ALPHA_STAGES = 4, BETA_STAGES = 5, BETA_OUTPUTS = 6, GAMMA_STAGES = 5, DELTA_STAGES = 10, DELTA_N = 3, FIRST_DELTA_LEVEL = 4,
-       MAX_IMAGES = 192, MAX_UBO = 48, DESCRIPTORS_PER_TYPE = 4096, FIXED_SETS = 64, SETS_PER_SLOT = 112 };
+       MAX_IMAGES = 192, MAX_SLABS = 16, MAX_UBO = 48, DESCRIPTORS_PER_TYPE = 4096, FIXED_SETS = 64, SETS_PER_SLOT = 112 };
+#define LSFG_SLAB_BYTES ((VkDeviceSize)(16u * 1024u * 1024u))
 
 typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkExtent2D ext; VkFormat fmt; } limg;
+typedef struct { VkDeviceMemory mem; VkDeviceSize size, used; uint32_t type_idx; } lslab;
 typedef struct { VkDescriptorSetLayout dsl; VkPipelineLayout pl; VkPipeline pipe; } lpass;
 typedef struct { struct { float ts; int fi, fis; } key; VkDeviceSize off; } lubo;
 
 struct lsfg_chain {
     int bad;
+    int dummy_active;
+    int pcache_hit;
+    VkPipelineCache pcache;
     VkDescriptorPool pool; VkCommandPool cpool;
     VkSampler samp, samp_border, samp_edge;
     VkBuffer ubuf; VkDeviceMemory umem; uint8_t *umap; VkDeviceSize ustride; lubo ubo[MAX_UBO]; int nubo;
+    lslab slabs[MAX_SLABS]; int nslab;
     limg imgs[MAX_IMAGES]; int nimg;
+    limg *dummy;
     limg *frames[2];
     // mipmaps
     lpass mip_pass; VkDescriptorSet mip_sets[2]; VkExtent2D flow_ext; limg *mip[MIPS];
@@ -72,7 +80,107 @@ static float slot_timestamp(size_t slot) {
 }
 static uint32_t groups(uint32_t size, uint32_t shift) { return (size + (1u << shift) - 1) >> shift; }
 
+// Persistent pipeline cache & dummy-descriptor mode state
+static _Atomic int g_force_dummy = -1;
+static _Atomic int g_env_no_null = -1;
+static pthread_mutex_t g_pcache_mu = PTHREAD_MUTEX_INITIALIZER;
+static VkPipelineCache g_pcache = VK_NULL_HANDLE;
+static VkDevice g_pcache_dev = VK_NULL_HANDLE;
+
+void lsfg_chain_set_force_dummy(int force) { atomic_store(&g_force_dummy, force); }
+
+static int lsfg_init_env_no_null(void) {
+    int exp = -1;
+    int v = atomic_load(&g_env_no_null);
+    if (v != -1) return v;
+    const char *e = getenv("DM_VK_FORCE_NO_NULL_DESC");
+    int parsed = (e && atoi(e) != 0) ? 1 : 0;
+    atomic_compare_exchange_strong(&g_env_no_null, &exp, parsed);
+    return atomic_load(&g_env_no_null);
+}
+
+static int dummy_mode_active(void) {
+    int f = atomic_load(&g_force_dummy);
+    if (f >= 0) return f > 0;
+    if (!V.null_desc) return 1;
+    return lsfg_init_env_no_null();
+}
+
+static VkPipelineCache pcache_obtain(int *hit) {
+    pthread_mutex_lock(&g_pcache_mu);
+    if (g_pcache != VK_NULL_HANDLE && g_pcache_dev == V.dev) {
+        *hit = 1;
+        VkPipelineCache c = g_pcache;
+        pthread_mutex_unlock(&g_pcache_mu);
+        return c;
+    }
+    if (g_pcache != VK_NULL_HANDLE && g_pcache_dev != VK_NULL_HANDLE) {
+        vk.vkDestroyPipelineCache(g_pcache_dev, g_pcache, NULL);
+        g_pcache = VK_NULL_HANDLE;
+        g_pcache_dev = VK_NULL_HANDLE;
+    }
+    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcache) == VK_SUCCESS) {
+        g_pcache_dev = V.dev;
+    } else {
+        g_pcache = VK_NULL_HANDLE;
+        g_pcache_dev = VK_NULL_HANDLE;
+    }
+    *hit = 0;
+    VkPipelineCache c = g_pcache;
+    pthread_mutex_unlock(&g_pcache_mu);
+    return c;
+}
+
+void lsfg_chain_destroy_cache(void) {
+    pthread_mutex_lock(&g_pcache_mu);
+    if (g_pcache != VK_NULL_HANDLE && g_pcache_dev != VK_NULL_HANDLE) {
+        vk.vkDestroyPipelineCache(g_pcache_dev, g_pcache, NULL);
+    }
+    g_pcache = VK_NULL_HANDLE;
+    g_pcache_dev = VK_NULL_HANDLE;
+    pthread_mutex_unlock(&g_pcache_mu);
+}
+
+int lsfg_chain_dummy_active(const lsfg_chain *c) { return c ? c->dummy_active : 0; }
+int lsfg_chain_slab_count(const lsfg_chain *c) { return c ? c->nslab : 0; }
+int lsfg_chain_pcache_hits(const lsfg_chain *c) { return c ? c->pcache_hit : 0; }
+
 // ---------- Resources ----------
+static VkResult slab_bind(lsfg_chain *c, limg *im, VkMemoryRequirements mr, uint32_t mtype) {
+    VkDeviceSize align = mr.alignment ? mr.alignment : 256;
+    for (int i = 0; i < c->nslab; i++) {
+        lslab *s = &c->slabs[i];
+        if (s->type_idx != mtype) continue;
+        VkDeviceSize off = (s->used + align - 1) / align * align;
+        if (off + mr.size <= s->size) {
+            VkResult r = vk.vkBindImageMemory(V.dev, im->img, s->mem, off);
+            if (!r) s->used = off + mr.size;
+            return r;
+        }
+    }
+    if (c->nslab < MAX_SLABS) {
+        VkDeviceSize sz = mr.size > LSFG_SLAB_BYTES ? mr.size : LSFG_SLAB_BYTES;
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = sz, .memoryTypeIndex = mtype};
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+        VkResult r = vk.vkAllocateMemory(V.dev, &ai, NULL, &mem);
+        if (r && sz != mr.size) {
+            sz = mr.size;
+            ai.allocationSize = sz;
+            r = vk.vkAllocateMemory(V.dev, &ai, NULL, &mem);
+        }
+        if (!r) {
+            lslab *s = &c->slabs[c->nslab++];
+            s->mem = mem; s->size = sz; s->used = mr.size; s->type_idx = mtype;
+            return vk.vkBindImageMemory(V.dev, im->img, s->mem, 0);
+        }
+    }
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = mtype};
+    VkResult r = vk.vkAllocateMemory(V.dev, &ai, NULL, &im->mem);
+    if (!r) r = vk.vkBindImageMemory(V.dev, im->img, im->mem, 0);
+    return r;
+}
+
 static limg *img_new(lsfg_chain *c, VkExtent2D ext, VkFormat fmt) {
     if (c->bad) return NULL;
     if (c->nimg >= MAX_IMAGES) { VRED("lsfg: more than %d images", MAX_IMAGES); c->bad = 1; return NULL; }
@@ -83,10 +191,9 @@ static limg *img_new(lsfg_chain *c, VkExtent2D ext, VkFormat fmt) {
         .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img);
     VkMemoryRequirements mr = {0}; if (!r) vk.vkGetImageMemoryRequirements(V.dev, im->img, &mr);
-    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
-    if (!r && ai.memoryTypeIndex == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    if (!r) r = vk.vkAllocateMemory(V.dev, &ai, NULL, &im->mem);
-    if (!r) r = vk.vkBindImageMemory(V.dev, im->img, im->mem, 0);
+    uint32_t mtype = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    if (!r && mtype == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (!r) r = slab_bind(c, im, mr, mtype);
     VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = im->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     if (!r) r = vk.vkCreateImageView(V.dev, &vi, NULL, &im->view);
     if (r) { VRED("lsfg: image %ux%u format %d: %d", im->ext.width, im->ext.height, fmt, r); c->bad = 1; return NULL; }
@@ -130,7 +237,7 @@ static void pass_new(lsfg_chain *c, lpass *p, const lsfg_modules *mods, uint32_t
     if (!r) r = m ? vk.vkCreateShaderModule(V.dev, &mi, NULL, &sm) : VK_ERROR_INITIALIZATION_FAILED;
     VkComputePipelineCreateInfo pi = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = sm, .pName = "main"}, .layout = p->pl};
-    if (!r) r = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &pi, NULL, &p->pipe);
+    if (!r) r = vk.vkCreateComputePipelines(V.dev, c->pcache, 1, &pi, NULL, &p->pipe);
     if (sm) vk.vkDestroyShaderModule(V.dev, sm, NULL);
     if (r) { VRED("lsfg: pipeline of shader %u: %d", id, r); c->bad = 1; }
 }
@@ -148,6 +255,7 @@ typedef struct { lsfg_chain *c; VkDescriptorSet set; uint32_t n; VkWriteDescript
 static void w_begin(lwriter *w, lsfg_chain *c, VkDescriptorSet s) { w->c = c; w->set = s; w->n = 0; }
 static void w_image(lwriter *w, VkDescriptorType t, VkSampler s, VkImageView v) {
     if (w->n >= 32) return;
+    if (!v && t != VK_DESCRIPTOR_TYPE_SAMPLER && w->c && w->c->dummy) v = w->c->dummy->view;
     w->ii[w->n] = (VkDescriptorImageInfo){s, v, v ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED};
     w->w[w->n] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = w->set, .dstBinding = w->n, .descriptorCount = 1, .descriptorType = t, .pImageInfo = &w->ii[w->n]};
     w->n++;
@@ -193,6 +301,8 @@ lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_
     if (!lk_load()) return NULL;
     lsfg_chain *c = calloc(1, sizeof *c);
     if (!c) return NULL;
+    c->dummy_active = dummy_mode_active();
+    c->pcache = pcache_obtain(&c->pcache_hit);
     lwriter w;
     // Descriptor pool, samplers, uniform buffer
     VkDescriptorPoolSize ps[4] = {{S_UBO, DESCRIPTORS_PER_TYPE}, {S_SMP, DESCRIPTORS_PER_TYPE}, {S_TEX, DESCRIPTORS_PER_TYPE}, {S_STO, DESCRIPTORS_PER_TYPE}};
@@ -212,6 +322,9 @@ lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_
     if (!r) r = vk.vkBindBufferMemory(V.dev, c->ubuf, c->umem, 0);
     void *map = NULL; if (!r) r = vk.vkMapMemory(V.dev, c->umem, 0, VK_WHOLE_SIZE, 0, &map);
     if (r) { VRED("lsfg: uniform buffer: %d", r); c->bad = 1; } else c->umap = map;
+
+    // Dummy 1x1 zeroed descriptor target when nullDescriptor is unavailable or forced off
+    if (c->dummy_active) c->dummy = img_new(c, (VkExtent2D){1, 1}, LSFG_FORMAT);
 
     // Inputs
     for (int i = 0; i < 2; i++) c->frames[i] = img_new(c, ext, LSFG_FORMAT);
@@ -367,6 +480,12 @@ lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_
         if (!r) {
             for (int i = 0; i < c->nimg; i++) vka_img_barrier(cb, c->imgs[i].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             for (int t = 0; t < LSFG_MAX_GENERATIONS; t++) vka_img_barrier(cb, outs[t], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            if (c->dummy && c->dummy->img) {
+                VkClearColorValue zero = {{0.0f, 0.0f, 0.0f, 0.0f}};
+                VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vk.vkCmdClearColorImage(cb, c->dummy->img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
+                vka_img_barrier(cb, c->dummy->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+            }
             r = vk.vkEndCommandBuffer(cb);
         }
         VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
@@ -389,6 +508,9 @@ void lsfg_chain_free(lsfg_chain *c) {
         if (c->imgs[i].view) vk.vkDestroyImageView(V.dev, c->imgs[i].view, NULL);
         if (c->imgs[i].img) vk.vkDestroyImage(V.dev, c->imgs[i].img, NULL);
         if (c->imgs[i].mem) vk.vkFreeMemory(V.dev, c->imgs[i].mem, NULL);
+    }
+    for (int i = 0; i < c->nslab; i++) {
+        if (c->slabs[i].mem) vk.vkFreeMemory(V.dev, c->slabs[i].mem, NULL);
     }
     pass_free(&c->mip_pass); pass_free(&c->gen_pass);
     for (int i = 0; i < ALPHA_STAGES; i++) pass_free(&c->alpha_pass[i]);

@@ -485,6 +485,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-framegen"
+version = "0.2.0-spike"
+
+[[package]]
+name = "rt-gpu-hal"
+version = "0.2.0-spike"
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

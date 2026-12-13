@@ -19,12 +19,24 @@
 #include "vka_fg_pace.h"   // PEANUTS(upstream-candidate): closed-loop pacing math
 #endif
 
-static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+#if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
+#include "../../include/pn_framegen.h"
+#endif
+
+static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu); snprintf(g_reason, sizeof g_reason, fmt, a); pthread_mutex_unlock(&g_rmu); }
 
 static void settings_init(void) {
+    if (atomic_load(&g_force_no_null_desc) == -1) {
+        int fexp = -1;
+        const char *fn = getenv("DM_VK_FORCE_NO_NULL_DESC");
+        atomic_compare_exchange_strong(&g_force_no_null_desc, &fexp, (fn && atoi(fn) != 0) ? 1 : 0);
+#ifdef NX_LSFG
+        if (atomic_load(&g_force_no_null_desc) > 0) lsfg_chain_set_force_dummy(1);
+#endif
+    }
     int exp = -1;
     if (atomic_load(&g_on) != -1) return;
     const char *e;
@@ -76,19 +88,49 @@ static struct {
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void unavailable(const char *why, const char *a) { F.state = -1; reason(why, a); atomic_store(&g_state, -1); VRED("frame generation unavailable: %s", g_reason); }
 
-// The device must have what the shaders use (Float16, StorageImageExtendedFormats, StorageImageWriteWithoutFormat), null descriptors, and storage images of the chain's formats
+// The device must have what the shaders use (Float16, StorageImageExtendedFormats, StorageImageWriteWithoutFormat) and storage images of the chain's formats; missing null descriptors falls back to a 1x1 zeroed dummy view
 static int device_ok(void) {
+    settings_init();
     VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
     const char *miss = !f12.shaderFloat16 ? "shaderFloat16" : !f2.features.shaderStorageImageExtendedFormats ? "shaderStorageImageExtendedFormats"
-                     : !f2.features.shaderStorageImageWriteWithoutFormat ? "shaderStorageImageWriteWithoutFormat" : !V.null_desc ? "null descriptors (robustness2)" : NULL;
+                     : !f2.features.shaderStorageImageWriteWithoutFormat ? "shaderStorageImageWriteWithoutFormat" : NULL;
     VkFormat fmts[3] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
-    for (int i = 0; i < 3 && !miss; i++) {
+    int fmt_storage[3] = {1, 1, 1}, fmt_linear[3] = {1, 1, 1};
+    for (int i = 0; i < 3; i++) {
         VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fmts[i], &fp);
-        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) miss = "storage images of R8, RGBA8 or RGBA16F";
+        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) fmt_storage[i] = 0;
+        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) fmt_linear[i] = 0;
+        if ((!fmt_storage[i] || !fmt_linear[i]) && !miss) miss = "storage images of R8, RGBA8 or RGBA16F";
     }
+    int forced_dummy = atomic_load(&g_force_no_null_desc) > 0;
+#if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
+    PnLsfgReadinessInput rin = {
+        .build_enabled = true,
+        .shader_float16 = f12.shaderFloat16 != 0,
+        .storage_extended_formats = f2.features.shaderStorageImageExtendedFormats != 0,
+        .storage_write_without_format = f2.features.shaderStorageImageWriteWithoutFormat != 0,
+        .storage_r8 = fmt_storage[1] != 0,
+        .storage_rgba8 = fmt_storage[0] != 0,
+        .storage_rgba16f = fmt_storage[2] != 0,
+        .linear_filter_r8 = fmt_linear[1] != 0,
+        .linear_filter_rgba8 = fmt_linear[0] != 0,
+        .linear_filter_rgba16f = fmt_linear[2] != 0,
+        .has_null_descriptor = V.null_desc != 0,
+        .force_no_null_desc = forced_dummy != 0,
+        .panel_max_hz = 0,
+    };
+    PnLsfgReadinessReport rep = {0};
+    PnLsfgReadiness r = pn_fg_evaluate_readiness(&rin, &rep);
+    if (r == PnLsfgReadiness_ReadyDummyDescFallback) {
+        VLOG("lsfg: %s", pn_fg_readiness_name(r));
+    }
+#endif
     if (miss) { unavailable("the GPU lacks %s", miss); return 0; }
+    if (!V.null_desc || forced_dummy) {
+        VLOG("lsfg: nullDescriptor unavailable%s, using 1x1 zeroed dummy descriptor fallback", forced_dummy ? " (DM_VK_FORCE_NO_NULL_DESC=1)" : "");
+    }
     return 1;
 }
 

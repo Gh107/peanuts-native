@@ -7,6 +7,8 @@ members = [
     "golden",
     "android-pack-jni",
     "rt-config",
+    "rt-gpu-hal",
+    "rt-framegen",
 ]
 
 [workspace.package]
