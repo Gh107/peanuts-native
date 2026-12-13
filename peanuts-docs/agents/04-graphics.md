@@ -2,7 +2,21 @@
 
 The graphics layer records NVN commands into its own command format (`engine/gfx/nvn/hle_nvn.c`) and replays them as Metal 4 at submit time (`nvn_mtl.m`). Shaders are never translated at run time: the original Maxwell shader binaries are translated offline (Ryujinx's translator → SPIR-V → spirv-cross → metallib) and looked up by key. See `engine/gfx/README.md` for the full pipeline; this page lists what changes per title.
 
-This page describes nxnative's Metal path. Banana Native replays the same recorded commands on Vulkan (`engine/gfx/vk_android`) and loads the same translator's output as SPIR-V instead of metallibs: the shader keys, containers and binding census below hold for both; the Vulkan side (library, descriptor ABI, what the replay does) is in [peanuts-docs/development/android/SHADERS.md](../development/android/SHADERS.md).
+This page describes nxnative's Metal path. Banana Native replays the same recorded commands on Vulkan (`engine/gfx/vk_android`) and loads the same translator's output as SPIR-V instead of metallibs: the shader keys, containers and binding census below hold for both; the Vulkan side (library, descriptor ABI, what the replay does) is in [peanuts-docs/development/android/SHADERS.md](../development/android/SHADERS.md). The shader chain is one unified pipeline (`DMSH_VK_CHAIN` covers `DMSH_CHAIN`), so never edit `dmsh_*` or `vk_android_*` without following [CONTRIBUTING.md](../../CONTRIBUTING.md#the-shader-chain-is-one-thing-not-two).
+
+## Mistel CLI and MCP graphics workflow
+
+Drive packing, prewarm seed collection, and Native Screen Fill planning with `mistel-cli` or `mistel mcp` ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)):
+
+```sh
+mistel-cli recomp pack <input>... --json
+mistel-cli lab pull-seeds --target <id> --title <title_id> --out <dir> --json
+mistel-cli display plan <screen.toml> --aspect <ratio> [--mode handheld|docked] [--insets l,t,r,b] [--panes <panes.json>] [--blyt <file.bflyt|file.szs!layout.bflyt>] --json
+```
+
+- `recomp pack` (`recomp.pack`) invokes `peanuts_build.py` to split shaders and build the unified Vulkan shader library (`DMSH_VK_CHAIN`).
+- `lab pull-seeds` (`lab.pull_seeds`) discovers and pulls `.seed` and `.keys` prewarm files for `<title_id>` from `dev.nxnative.android.test.peanuts` with SHA-256 verification (it refuses `dev.nxnative.android.peanuts`).
+- `display plan` (`display.plan`) computes runtime-parameterized Native Screen Fill resolution, camera FOV, movie fit rectangle, and optional UI pane re-anchoring from a `display/screen.toml` (`pnk-display/1`) file.
 
 ## 1. Find every shader container
 

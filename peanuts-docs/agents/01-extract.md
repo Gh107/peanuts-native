@@ -1,5 +1,22 @@
 # 01 — The dump folder
 
+## Mistel CLI and MCP ingest
+
+Drive extraction and container inspection through `mistel-cli` or the local `mistel mcp` server ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)) so all extracted files and `.nup` containers stay in a local `<work-dir>` outside the repository:
+
+```sh
+mistel-cli recomp doctor --json
+mistel-cli recomp probe <input>... --json
+mistel-cli recomp ingest <input>... -o <work-dir> [--title <tid>] [--fonts] --json
+mistel-cli dump inspect <dir> --json
+```
+
+- `recomp doctor` (`recomp.doctor`) checks the local engine checkout, `prod.keys`, firmware, Python, `nximport_cli`, survey scripts, and `log_digest.py`. Use `mistel-cli recomp build-importer --json` (`recomp.build_importer`) if `nximport_cli` is missing.
+- `recomp probe` (`recomp.probe`) inspects `.nsp` and `.xci` containers via `nximport_cli` and returns grouped base, update, DLC, and multi-program metadata.
+- `recomp ingest` (`recomp.ingest`) builds a local `.nup` from base, update, and DLC files and extracts the newest ExeFS modules (plus optional system fonts with `--fonts`) into `<work-dir>`.
+- `dump inspect` (`dump.inspect`) reads a local dump folder in read-only mode and prints the Title ID, ExeFS `NSO0` build IDs, and RomFS summary.
+- When porting an existing profile or `.pnk` kit across a game update, run `mistel-cli recomp port-update --old <exefs-dir> --new <exefs-dir> --project <dir> [--version <ver>] --json` (`recomp.port_update`) after ingesting both builds.
+
 ## Dump folder
 
 - The input is a dump folder of the game, made from your own console: its files already extracted, in the console's layout ([`scripts/pack_dump.py`](../../scripts/pack_dump.py) lists it). It has one folder for each content meta record the console keeps (application, patch, add-on, data patch), with each content at its program index, as OunceCake serves it:

@@ -2,7 +2,21 @@
 
 Do this before touching the host. Every item answers "what will break, and how much work is it".
 
-**The first pass is automatic.** Run `scripts/build_ipa_from_nsp.py` on the title's dump folder. When no game profile (`games/*/game.tsv`) has its title ID, the script does no build. It copies only the code modules and writes a RomFS manifest (path, size and first 32 bytes of every file, with no game files written). It then writes `<dump folder>/<title ID>_survey/survey.md`, which covers:
+## Mistel CLI and MCP survey
+
+Run the survey and project scaffold from the extracted work folder or ExeFS directory ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)):
+
+```sh
+mistel-cli recomp survey <work-or-exefs-dir> [--ref <exefs-dir>] --json
+mistel-cli init <dump-dir> -o <project-dir> [--name <name>] [--targets peanuts] --json
+mistel-cli recomp next [<project-dir>] [--work <work-dir>] --json
+```
+
+- `recomp survey` (`recomp.survey`) runs `packer/insn_census.py`, `packer/nso_syms.py`, and `packer/loader_census.py` on the extracted ExeFS modules and emits a bring-up checklist. Pass `--ref <exefs-dir>` when comparing imports against an already-supported title's `exefs/`.
+- `init` (`project.init`) scaffolds a zero-game-data `mistel.toml` and `.pnk` kit tree (`kit.toml`, `profile/`) from the local dump in read-only mode.
+- `recomp next` (`recomp.next`) inspects the toolchain, work folder, and optional project directory and prints the next bring-up stage, CLI command, and MCP tool.
+
+**Manual pass (`build_ipa_from_nsp.py`).** Run `scripts/build_ipa_from_nsp.py` on the title's dump folder. When no game profile (`games/*/game.tsv`) has its title ID, the script does no build. It copies only the code modules and writes a RomFS manifest (path, size and first 32 bytes of every file, with no game files written). It then writes `<dump folder>/<title ID>_survey/survey.md`, which covers:
 
 - game name and display version: a dump folder has no NACP, so the survey shows `?` and the name comes from the profile (`packer/nacp.py` decodes a NACP when there is one, including the compressed title area of newer SDKs);
 - base, updates and DLC of the dump folder;
