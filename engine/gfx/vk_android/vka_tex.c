@@ -7,6 +7,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_poolslot.h"
+#include "vka_hal.h"
 #include "../nvn/nvn_mtl.h"
 #include "../tex/nvn_deswizzle.h"
 #include "../nvn/dmsh_abi_vk.h"
@@ -139,6 +140,13 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
+    if (vka_bcn_is_nvn(nf) && (vka_hal_bcn_fallback() || e.vk == VK_FORMAT_UNDEFINED || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)))) {
+        VkFormat fvk = VK_FORMAT_UNDEFINED, fview = VK_FORMAT_UNDEFINED; uint8_t fsrgb = 0, fbpb = 0;
+        if (vka_bcn_fallback_vkfmt(nf, &fvk, &fview, &fsrgb, &fbpb) && (feats(fvk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
+            *o = (vka_fmt){fvk, fview, e.kind, fsrgb, fbpb, 1, 1};
+            return 1;
+        }
+    }
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
         if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan format on this device (VkFormat %d)", nf, e.vk);
@@ -149,6 +157,7 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
 }
 static VkImageAspectFlags aspect_of(int kind) { return kind == 3 ? VK_IMAGE_ASPECT_DEPTH_BIT : kind == 4 ? VK_IMAGE_ASPECT_STENCIL_BIT : kind == 5 ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT; }
 static int compressed(const vka_fmt *f) { return f->bw > 1 || f->bh > 1; }
+static int is_comp_nvn(const nvn_texdesc *d, const vka_fmt *f) { return compressed(f) || vka_bcn_is_nvn(d->format); }
 
 uint64_t vka_n_bar;    // full barriers recorded (vka_exec.c replay statistics)
 uint64_t vka_n_sbar;   // PEANUTS: stage-scoped barriers recorded (vka_exec.c replay statistics)
@@ -646,7 +655,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     VkFormatFeatureFlags ff = feats(f->vk);
     VkImageUsageFlags u = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (ff & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) u |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    if ((ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) && !compressed(f)) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if ((ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) && !is_comp_nvn(&im->d, f)) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if ((ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && (d->flags & NVN_TEXTURE_FLAGS_IMAGE)) u |= VK_IMAGE_USAGE_STORAGE_BIT;
     // Views in another format: only an 8-bit / BC / ASTC UNORM image as its sRGB twin (NVN sRGB formats are stored as UNORM, and UNORM textures have sRGB views; the
@@ -891,7 +900,7 @@ static int storage_sampled_content(const tex_t *t, const vka_fmt *f, unsigned pf
     int n2 = vka_nvn2();   // (vka_nvn2: captures too)
     // has_data 1: the header's NVN2 arm ignores it (coherent memory is tracked from zeros too, and reading the storage here would cost every texture made);
     // the NVN1 arm's data check is the mem_any below, at the first use only (vka_texcontent.h)
-    if (!t->pool || !vka_tc_sampled_content(n2, t->d.flags, pf, t->has_layout, compressed(f), f->kind, sampled, 1)) return 0;
+    if (!t->pool || !vka_tc_sampled_content(n2, t->d.flags, pf, t->has_layout, is_comp_nvn(&t->d, f), f->kind, sampled, 1)) return 0;
     if (!n2 && !mem_any_mapped(c, t)) return 0;
     return !gpu_image_over(t->mem);
 }
@@ -906,7 +915,7 @@ static int storage_mode(const tex_t *t, const uint8_t *c, const vka_fmt *f, int 
     // memory where nothing is mapped (no host alias on Android), so mem_any and the other checks below must not read it
     int sp = 0; unsigned pf = 0; if (t->pool && !nvn_pool_live(t->pool, &pf, &sp)) return ST_ZERO;   // a finalized pool: its memory may be unmapped (treg_dead)
     if (sp) return sparse_sampled(t, f) ? ST_SPARSE : ST_ZERO;
-    int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0, comp = compressed(f);
+    int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0, comp = is_comp_nvn(d, f);
     int is_vid = t->mem && dm_codec_is_video_mem(t->mem, t->L.size, NULL);
     // PEANUTS begin: profile tex_dirty_upload on Android. hle_nvn.c ft_add write-protected every texture it registered at nvnTextureInitialize, and nvn_ft_poll found the CPU's
     // writes at each submission; Tears of the Kingdom faulted about 102,000 times on pages the CPU was still filling before any first use. Its pages are protected here instead,
@@ -1425,6 +1434,7 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
 // PEANUTS: a buffer texture's rows (img_create_) the same way: one row of pitch bytes each, through tbuf_rows_copy (its last row ends at the storage's end)
 static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f; int tbuf = d->target == NVN_TEXTURE_TARGET_BUFFER;   // PEANUTS: tbuf (see above)
+    if (vka_bcn_is_nvn(d->format) && !compressed(f)) return 0;
     if (!(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
     uint32_t bx = (im->w + f->bw - 1) / f->bw, by = (im->h + f->bh - 1) / f->bh; size_t pitch = (size_t)bx * f->bpb, st = tbuf ? pitch : im->d.stride ? im->d.stride : d->stride ? d->stride : pitch;
     if (st < pitch) return 0;
@@ -1447,6 +1457,7 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
 // texture again. 0 = not such a texture, or content the GPU has pending writes over (the caller uploads all of it)
 static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi, uint64_t old) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
+    if (vka_bcn_is_nvn(d->format) && !compressed(f)) return 0;
     if (!VKA_ENV("DM_VK_BANDS", 1) || im->vpool || im->m.z || im->is_video || vka_nan_on() || f->kind >= 3 || d->target == NVN_TEXTURE_TARGET_3D || d->target == NVN_TEXTURE_TARGET_BUFFER /* PEANUTS: tbuf */ || im->depth > 1 ||
         (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || im->L.size < (1u << 20)) return 0;
     uint64_t seen; uint8_t *c = gw_content(t->mem, t->L.size, &seen);
@@ -1576,12 +1587,16 @@ static void copy_bound(vka_img *im, VkCommandBuffer cb, const vka_span *s, uint3
 // batch may go to the queue (vka_up_point)
 static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, uint64_t stamp, int all, int bind_only) {
     const nvn_texdesc *d = &im->d; const vka_fmt *f = &im->f; uint64_t mem = (uint64_t)(uintptr_t)im->mem;
-    uint8_t *part = NULL, *bst = NULL; uint64_t cap = 0, up = 0, mapped = 0, zeroed = 0; unsigned nsub = 0, nzero = 0; uint32_t bst_cap = 0;
+    int bcn_fb = vka_bcn_is_nvn(d->format) && !compressed(f);
+    int sbw = 4, sbh = 4, sbpb = bcn_fb ? nvn_fmt_bpb(d->format, &sbw, &sbh) : 0;
+    uint8_t *part = NULL, *bst = NULL, *dec_src = NULL; uint64_t cap = 0, dec_cap = 0, up = 0, mapped = 0, zeroed = 0; unsigned nsub = 0, nzero = 0; uint32_t bst_cap = 0;
     int is3d = d->target == NVN_TEXTURE_TARGET_3D;
     for (uint32_t i = 0; i < im->levels && cb; i++) {
         uint32_t lv = i + im->base, w = im->w >> i ? im->w >> i : 1, h = im->h >> i ? im->h >> i : 1;
-        uint32_t bx = (w + f->bw - 1) / f->bw, by = (h + f->bh - 1) / f->bh;
-        size_t pitch = (size_t)bx * f->bpb;
+        uint32_t bw_eff = bcn_fb ? (uint32_t)sbw : f->bw, bh_eff = bcn_fb ? (uint32_t)sbh : f->bh;
+        uint32_t bpb_eff = bcn_fb ? (uint32_t)sbpb : f->bpb;
+        uint32_t bx = (w + bw_eff - 1) / bw_eff, by = (h + bh_eff - 1) / bh_eff;
+        size_t pitch = (size_t)bx * bpb_eff;
         // Bands: block rows and storage bytes of each (a 3D level: one band of all of it)
         uint32_t band_rows = by; uint64_t band_bytes = 0;
         if (is3d || nvn_deswizzle_block_rows(d, lv) != (int)by || nvn_deswizzle_bands(d, lv, &band_rows, &band_bytes)) band_rows = by, band_bytes = 0;
@@ -1619,8 +1634,12 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                 uint32_t y0 = k * band_rows, y1 = k1 * band_rows < by ? k1 * band_rows : by;
                 if (!st) continue;
                 any = 1;
-                size_t sz = (size_t)(y1 - y0) * pitch * (is3d ? (im->depth >> i ? im->depth >> i : 1) : 1);
-                if (st == 1 && !is3d && zero_rows(im, cb, i, ly, w, h, bx, pitch, y0, y1)) { zeroed += sz; continue; }
+                uint32_t py0 = y0 * bh_eff, py1 = y1 * bh_eff > h ? h : y1 * bh_eff;
+                uint32_t dz = is3d ? (im->depth >> i ? im->depth >> i : 1) : 1;
+                size_t dpitch = (size_t)w * f->bpb;
+                size_t sz_src = (size_t)(y1 - y0) * pitch * dz;
+                size_t sz = bcn_fb ? (size_t)(py1 - py0) * dpitch * dz : sz_src;
+                if (st == 1 && !is3d && zero_rows(im, cb, i, ly, w, h, bcn_fb ? w : bx, bcn_fb ? dpitch : pitch, bcn_fb ? py0 : y0, bcn_fb ? py1 : y1)) { zeroed += sz; continue; }
                 vka_span s; if (!vka_scratch(sz, 16, &s)) { VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, sz); goto out; }
                 if (st == 1) { if (is_astc(f->vk)) for (size_t q = 0; q + 16 <= sz; q += 16) memcpy(s.ptr + q, k_astc_zero, 16); else memset(s.ptr, 0, sz); zeroed += sz; }
                 else {
@@ -1629,14 +1648,18 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                     if (sl > cap) { free(part); cap = sl; if (!(part = malloc(cap))) { VRED("sparse texture serial %llu: copy of %llu bytes not allocated", (unsigned long long)im->serial, (unsigned long long)sl); goto out; } }
                     mapped += sl - nvn_sparse_copy(im->vpool, part, mem + so, sl);
                     if (is_astc(f->vk)) astc_zero_blocks(part, sl);
+                    uint8_t *desw_dst = s.ptr;
+                    if (bcn_fb) {
+                        if (sz_src > dec_cap) { free(dec_src); dec_cap = sz_src; if (!(dec_src = malloc(dec_cap))) { VRED("sparse texture serial %llu: BCn scratch %zu bytes not allocated", (unsigned long long)im->serial, sz_src); goto out; } }
+                        desw_dst = dec_src;
+                    }
                     // the deswizzler reads level lv of layer ly at its offset in the whole storage, and writes row y at y * pitch: part holds just this run's bytes
-                    if (nvn_deswizzle_rows(d, lv, ly, (const uint8_t *)((uintptr_t)part - (uintptr_t)so), s.ptr - (size_t)y0 * pitch, pitch, y0, y1)) {
+                    if (nvn_deswizzle_rows(d, lv, ly, (const uint8_t *)((uintptr_t)part - (uintptr_t)so), desw_dst - (size_t)y0 * pitch, pitch, y0, y1)) {
                         VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)im->serial, d->format, d->target); goto out; }
+                    if (bcn_fb) vka_bcn_fallback_decode(d->format, w, py1 - py0, dz, dec_src, pitch, s.ptr, dpitch);
                     up += sz;
                 }
-                uint32_t py0 = y0 * f->bh, py1 = y1 * f->bh > h ? h : y1 * f->bh;
-                uint32_t dz = is3d ? (im->depth >> i ? im->depth >> i : 1) : 1;
-                VkBufferImageCopy c = {s.off, bx * f->bw, (y1 - y0) * f->bh, {im->aspect, i, ly, 1}, {0, (int32_t)py0, 0}, {w, py1 - py0, dz}};
+                VkBufferImageCopy c = {s.off, bcn_fb ? w : bx * f->bw, bcn_fb ? (py1 - py0) : (y1 - y0) * f->bh, {im->aspect, i, ly, 1}, {0, (int32_t)py0, 0}, {w, py1 - py0, dz}};
                 if (rt) copy_bound(im, cb, &s, i, ly, w, h, pitch, band_rows, k, k1, y0);   // only the bound tiles (an unbound one takes no write)
                 else vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
                 cb = vka_up_point(cb);
@@ -1649,7 +1672,7 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
         }
     }
 out:
-    free(part); free(bst);
+    free(part); free(bst); free(dec_src);
     static _Atomic int nl; if (nsub && atomic_fetch_add(&nl, 1) < 64)
         VLOG("sparse texture serial %llu %ux%u layers %u levels %u+%u of %u format %#x: %u levels x layers uploaded (%u with nothing mapped), %.1f MiB through staging, %.1f MiB of zero texels, %.1f MiB of pages mapped behind them%s",
              (unsigned long long)im->serial, im->d.width, im->d.height, im->layers, im->base, im->levels, im->base + im->levels, d->format, nsub, nzero, up / 1048576.0, zeroed / 1048576.0, mapped / 1048576.0, all ? "" : " (changed since the last upload)");
@@ -2658,13 +2681,13 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             // CPU-filled compressed image not used this frame (e.g. a streaming texture pool reusing memory without nvnTextureFinalize, which is
             // a no-op on Switch NVN), evict the overwritten zombie image now so it neither leaks VRAM until LMK nor keeps mprotect/re-upload
             // tracking alive over the new texture's pages. redirty_ids() ensures any future use recreates it transparently.
-            if (compressed(&im->f) && (mode == ST_TRACK || mode == ST_FILL) && im->mem && !im->vpool && im->layers == 1) {
+            if (is_comp_nvn(&im->d, &im->f) && (mode == ST_TRACK || mode == ST_FILL) && im->mem && !im->vpool && im->layers == 1) {
                 uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
                 uint64_t cf = vka_frame();
                 static uint64_t g_over_evict;
                 for (int i = g_nlive - 1; i >= 0; i--) {
                     vka_img *o = g_live[i];
-                    if (o->gpu_owned || !o->from_mem || !compressed(&o->f) || o->vpool || o->layers != 1 || o->is_video) continue;
+                    if (o->gpu_owned || !o->from_mem || !is_comp_nvn(&o->d, &o->f) || o->vpool || o->layers != 1 || o->is_video) continue;
                     if (o->nkids || o->par || o->holds || o->rw_pend || o->cpu_dirty || !o->mem) continue;
                     if (cf && o->last_frame >= cf) continue;
                     uintptr_t oa = (uintptr_t)o->mem, oe = oa + o->L.size;
@@ -2866,7 +2889,7 @@ static int up_parallel(up_part *p, uint32_t n, int *fail) {
 static int upload_mt(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
     int is3d = d->target == NVN_TEXTURE_TARGET_3D;
-    if (vka_nan_on() || im->is_video || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || f->kind >= 3) return 0;
+    if (vka_nan_on() || im->is_video || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || f->kind >= 3 || (vka_bcn_is_nvn(d->format) && !compressed(f))) return 0;
     uint64_t total = 0; uint32_t npieces = im->levels * im->layers;
     for (uint32_t lv = 0; lv < im->levels; lv++) {
         uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1, z = is3d ? (im->depth >> lv ? im->depth >> lv : 1) : 1;
@@ -2930,15 +2953,26 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
     uint64_t bytes = 0;
     // A sparse pool's texture: gathered from its page table by bands, unmapped ones as zero texels (until 2026-11-03 a copy of its whole range was made first)
     if (im->vpool) { if (!im->vbind) upload_sparse_parts(im, cb, 0, 0, 1, 0); return; }   // (a GPU-written one's content is the GPU's: sparse_bind)
-    uint8_t *part = NULL; const uint8_t *src = t->mem;
+    uint8_t *part = NULL; size_t part_cap = 0; const uint8_t *src = t->mem;
+    int bcn_fb = vka_bcn_is_nvn(d->format) && !compressed(f);
+    int sbw = 4, sbh = 4, sbpb = bcn_fb ? nvn_fmt_bpb(d->format, &sbw, &sbh) : 0;
     for (uint32_t lv = 0; lv < (linear ? 1 : im->levels); lv++) {
         uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1, z = is3d ? (im->depth >> lv ? im->depth >> lv : 1) : 1;
         uint32_t bx = (w + f->bw - 1) / f->bw, by = (h + f->bh - 1) / f->bh;
         size_t pitch = (size_t)bx * f->bpb, piece = pitch * by * z;
         for (uint32_t ly = 0; ly < (linear ? 1 : im->layers); ly++) {
             vka_span s; if (!vka_scratch(piece, 16, &s)) { free(part); return; }
-            if (linear) { size_t st = im->d.stride ? im->d.stride : d->stride ? d->stride : pitch; for (uint32_t y = 0; y < by; y++) memcpy(s.ptr + y * pitch, src + y * st, pitch); }
-            else if (nvn_deswizzle(d, lv + im->base, ly, src, s.ptr, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(part); return; }   // (image level lv is texture level lv + base: a soft texture's; a sparse pool's go above)
+            if (bcn_fb) {
+                uint32_t sbx = (w + (uint32_t)sbw - 1) / (uint32_t)sbw, sby = (h + (uint32_t)sbh - 1) / (uint32_t)sbh;
+                size_t spitch = (size_t)sbx * (size_t)sbpb, spiece = spitch * sby * z;
+                if (spiece > part_cap) { uint8_t *np = realloc(part, spiece); if (!np) { free(part); return; } part = np; part_cap = spiece; }
+                if (linear) { size_t st = im->d.stride ? im->d.stride : d->stride ? d->stride : spitch; for (uint32_t y = 0; y < sby; y++) memcpy(part + y * spitch, src + y * st, spitch); }
+                else if (nvn_deswizzle(d, lv + im->base, ly, src, part, spitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(part); return; }
+                vka_bcn_fallback_decode(d->format, w, h, z, part, spitch, s.ptr, pitch);
+            } else {
+                if (linear) { size_t st = im->d.stride ? im->d.stride : d->stride ? d->stride : pitch; for (uint32_t y = 0; y < by; y++) memcpy(s.ptr + y * pitch, src + y * st, pitch); }
+                else if (nvn_deswizzle(d, lv + im->base, ly, src, s.ptr, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(part); return; }   // (image level lv is texture level lv + base: a soft texture's; a sparse pool's go above)
+            }
             if (d->format >= 0x79 && d->format <= 0x94 && vka_nan_on()) {   // DM_VK_NANSCAN: all-zero blocks of ASTC textures (an all-zero ASTC block is an error block)
                 uint64_t zb = 0, nb = piece / 16; for (uint64_t k = 0; k < nb; k++) if (!mem_any(s.ptr + 16 * k, 16)) zb++;
                 const char *dm = getenv("DM_VK_NANSCAN_DUMP"); static _Atomic int nd;   // <format>x<w>: level 0 of such textures written to DM_TEMP (diagnostic, at most 64)
@@ -3206,6 +3240,7 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
         vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof geometry[i], geometry[i]);
         vk.vkCmdDispatch(cb, (geometry[i][7] + 63) / 64, 1, 1);
     }
+    vka_shadow_note_write((uint64_t)(uintptr_t)im->mem, im->L.size);
     static _Atomic unsigned logs;
     unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 16 || !(n & 255))
@@ -3275,6 +3310,7 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     vka_dyn_invalidate();
     vka_barrier(cb);   // later copies and reads of the storage see it
     vka_tex_gw_opaque((uint64_t)(uintptr_t)t->mem + base, bytes);   // other images over the range are uploaded again once the write is done (the copy's own image is gpu_owned: it keeps its content)
+    vka_shadow_note_write((uint64_t)(uintptr_t)t->mem + base, bytes);
     static _Atomic unsigned logs; unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 8 || !(n & 1023)) VLOG("buffer -> texture copy #%u into serial %llu %ux%u format %#x level %u layer %u: mirrored into its block-linear storage %p+%#llx (%#llx bytes)", n + 1, (unsigned long long)im->serial, im->w, im->h,
                                    im->d.format, level, layer, (void *)t->mem, (unsigned long long)base, (unsigned long long)bytes);
@@ -3341,6 +3377,7 @@ void vka_tex_writeback(VkCommandBuffer cb) {
         if (!any) { vka_barrier(cb); any = 1; }
         VkBufferImageCopy c = {o, (uint32_t)(row / bpb), h, {im->aspect, 0, 0, 1}, {0, 0, 0}, {im->w, h, 1}};
         vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
+        vka_shadow_note_write((uint64_t)(uintptr_t)im->mem, (uint64_t)row * (h - 1) + (uint64_t)im->w * bpb);
         im->wb_fence = vka_fence_last();   // (the submission this copy is recorded in, as vka_img_written's last_fence: vka_wbfollow.h)
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("linear texture serial %llu %ux%u format %#x: the GPU's content copied back into its storage", (unsigned long long)im->serial, im->w, h, im->d.format);
         unref_locked(im);

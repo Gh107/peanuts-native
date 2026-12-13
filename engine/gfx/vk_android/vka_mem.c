@@ -22,6 +22,7 @@
 #include "../nvn/nvn_dirty.h"
 #include "vka_place.h"
 #include "vka_gmem.h"
+#include "vka_hal.h"
 #include "../../host/dm.h"
 #include <errno.h>
 #include <stddef.h>
@@ -67,7 +68,7 @@ static void logq_flush(void) {
 static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pools (below): a placement took [lo, hi) from the file
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
 typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias;
-                 VkDeviceSize boff; } seg_t;   // PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
+                 VkDeviceSize boff; uint8_t *shadow; } seg_t;   // PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
 static seg_t *g_sg; static int g_nsg, g_sgcap;   // sorted by lo, disjoint
 // Bumped (under g_rw for writing) whenever a segment comes or goes: the replay's per-thread lookup cache (vka_addr, vka_addr_run) holds while it stands
 static _Atomic uint64_t g_sg_gen = 1;
@@ -526,6 +527,15 @@ static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (mtl_pool_add's attribution: other threads place while it waits)
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
+    if (vka_shadow_on()) {
+        if (!vka_shadow_alloc(lo, hi, &s.buf, &s.mem, &s.bda, &s.shadow)) return 0;
+        pthread_rwlock_wrlock(&g_rw);
+        sg_insert(&s);
+        g_placed_bytes += n; if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes; t_place_bytes += n;
+        pthread_rwlock_unlock(&g_rw);
+        vka_mem_grew(n);
+        return 1;
+    }
     vka_fd_memory exported = {.fd = -1};
     if (V.fd_alias) {
         fd_alias_gpu_probe();
@@ -641,7 +651,8 @@ static void detach(int i, segvec *v) {   // caller holds g_pl, and g_rw for writ
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (vka_tbuf.c) are made again
 static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     atomic_fetch_add(&vka_seg_gen, 1);
-    if (waited) { if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem); vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return; }
+    if (s->shadow) { vka_shadow_free_seg(s->lo, s->hi, s->buf, s->mem, s->shadow, waited); if (waited) return; }
+    else if (waited) { if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem); vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return; }
     static _Atomic int nk; if (atomic_fetch_add(&nk, 1) < 8) VRED("giving back pool memory %#lx+%#zx: the GPU is not known to be done with it (fence %llu%s): its Vulkan memory is kept, not freed",
                                                                (unsigned long)s->lo, (size_t)(s->hi - s->lo), (unsigned long long)fence, vka_hung() ? ", GPU hang" : " not reached in the hang time");
 }
@@ -724,6 +735,12 @@ static void seg_free_defer_cb(void *arg) {
 static void unplace(const seg_t *sp) {
     seg_t s = *sp; size_t n = s.hi - s.lo;
     uint64_t fence = vka_fence_last();
+    if (s.shadow) {
+        int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
+        if (waited) vka_shadow_sync_post(fence);
+        seg_free(&s, waited, fence);
+        return;
+    }
     int defer = !s.fd_alias && defer_free_on() && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1 && !vka_hung();
     int waited = defer ? 0 : (vka_wait_done(fence, vka_hang_ns()) && !vka_hung());
     // PEANUTS begin: copy overlapping holes before nvn_dirty_hold (avoid g_rw under g_slot_mu), then hold the dirty tracker after vka_wait_done so unplace cannot snapshot or restore a stale PROT_READ (#1444)
@@ -1014,7 +1031,11 @@ static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a
 int vka_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, VkDeviceAddress *bda) {
     seg_t tmp; const seg_t *g = lookup((uintptr_t)addr, &tmp);
     int ok = g && addr + len <= g->hi;
-    if (ok) { if (buf) *buf = g->buf; if (off) *off = addr - g->lo + g->boff; if (bda) *bda = g->bda ? g->bda + (addr - g->lo) : 0; }   // PEANUTS: boff
+    if (ok) {
+        if (buf) { *buf = g->buf; if (g->shadow) vka_shadow_note_read(addr, len); }
+        if (off) *off = addr - g->lo + g->boff;
+        if (bda) *bda = g->bda ? g->bda + (addr - g->lo) : 0;
+    }   // PEANUTS: boff
     return ok;
 }
 
@@ -1029,7 +1050,7 @@ void vka_mem_describe(uint64_t addr, char *out, size_t n) {
 }
 uint64_t vka_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     seg_t tmp; const seg_t *g = lookup((uintptr_t)addr, &tmp); uint64_t n = 0;
-    if (g) { n = g->hi - addr; if (n > len) n = len; *buf = g->buf; *off = addr - g->lo + g->boff; }   // PEANUTS: boff
+    if (g) { n = g->hi - addr; if (n > len) n = len; *buf = g->buf; *off = addr - g->lo + g->boff; if (g->shadow) vka_shadow_note_read(addr, n); }   // PEANUTS: boff
     return n;
 }
 
@@ -1252,6 +1273,7 @@ int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
     // the direct segments or the virtual-pool runs did not all fit (max entries; nvn_sparse_runs lists at most vcap runs, capped at 4096, and drops what is past them)
     if ((n == max && (n < nsg || n < n_total)) || (vcap && nvr == vcap))
         VRED_ONCE("more than %d placed segments or %d virtual-pool runs (at most 4096): raw global memory sees the first %d segments and %d runs", max, vcap, n, nvr);
+    if (n > 0 && vka_shadow_on()) vka_shadow_note_read_all();
     // PEANUTS end
     return n;
 }
@@ -1289,7 +1311,7 @@ static uint64_t part_gran(void) {
     if (v < 0) { v = (int64_t)16 << 20; uintptr_t al = pg_align(); v = (v + (int64_t)al - 1) & ~(int64_t)(al - 1); }
     return (uint64_t)v;
 }
-static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && (V.placed || V.fd_alias); }
+static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && (V.placed || V.fd_alias || vka_shadow_on()); }
 // Place [mem, mem+size) (page aligned out): its segments into *l (which may list some already: they take no second reference). Caller holds g_pl. *lg: the placed total
 // crossed a 256 MiB step since the last line (*tot). *mine: the bytes this call placed
 static int place_pool(uintptr_t mem, uint64_t size, seglist *l, int *lg, uint64_t *tot, uint64_t *mine_out) {
@@ -1762,7 +1784,24 @@ static int join_alias(int k0, int k1, seglist *l) {
 // replay thread with the queue idle: Kirby and the Forgotten Land places its 1.4 GiB pool in 16 MiB parts as the player walks, and joining them (up to 256 MiB, 32 a
 // submission) held the frame 100-700 ms at the same two spots of the first path at 7 % of the limit (130,000-770,000 page faults on the replay thread, 2026-11-13).
 // Ocarina of Time's thousands of small pools, which the joins are for, pass the share long before the 75 % budget. Not counted yet (the first count, DM_VK_MAPS=0): no joins
+static int join_shadow(int k0, int k1, seglist *l) {
+    uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi;
+    int cnt = k1 - k0 + 1;
+    seg_t s = {lo, hi, .refs = 1};
+    if (!vka_shadow_alloc(lo, hi, &s.buf, &s.mem, &s.bda, &s.shadow)) return 0;
+    seg_t *old = malloc((size_t)cnt * sizeof *old);
+    if (!old) { vka_shadow_free_seg(lo, hi, s.buf, s.mem, s.shadow, 1); return 0; }
+    memcpy(old, &g_sg[k0], (size_t)cnt * sizeof *old);
+    pthread_rwlock_wrlock(&g_rw);
+    atomic_fetch_add(&g_sg_gen, 1);
+    memmove(&g_sg[k0], &g_sg[k1 + 1], (size_t)(g_nsg - k1 - 1) * sizeof *g_sg); g_nsg -= cnt;
+    pthread_rwlock_unlock(&g_rw);
+    for (int i = 0; i < cnt; i++) seg_free(&old[i], 1, 0);
+    join_finish(&s, old, cnt, l);
+    return 1;
+}
 static int coalesce_pressure(void) {
+    if (vka_shadow_on()) return 0;
     int pct = VKA_ENV("DM_VK_COALESCE_PCT", 40); if (pct <= 0) return 1;
     int n = atomic_load(&g_maps_n), mx = atomic_load(&g_maps_max);
     return n > 0 && mx > 0 && (int64_t)n * 100 >= (int64_t)mx * pct;
@@ -1825,8 +1864,8 @@ void vka_mem_join_due(void) {
         c = vkp_join(g_sg, sizeof *g_sg, g_nsg, q.a, q.e, &k0, &k1);
         if (c > 1) {
             jlo = g_sg[k0].lo; jhi = g_sg[k1].hi;
-            int nalias = 0; for (int k = k0; k <= k1; k++) { nalias += g_sg[k].fd_alias; if (g_sg[k].refs != 1 || !sl_has(&l, g_sg[k].lo)) shared = 1; }
-            alias = nalias && nalias != c;   // (placed and exported-alias parts mixed: not joined)
+            int nalias = 0, nshadow = 0; for (int k = k0; k <= k1; k++) { nalias += g_sg[k].fd_alias; nshadow += (g_sg[k].shadow != NULL); if (g_sg[k].refs != 1 || !sl_has(&l, g_sg[k].lo)) shared = 1; }
+            alias = (nalias && nalias != c) || (nshadow && nshadow != c) || (nalias && nshadow);
             int fits = jhi - jlo <= cap && (!V.max_alloc || jhi - jlo <= V.max_alloc);
             if (fits && join_measured() && jhi - jlo > ((uint64_t)VKP_JOIN_MIN_MB << 20)) {   // a join the old fixed 256 MiB refused ([RED] … which are not joined)
                 static _Atomic int nbig; if (atomic_fetch_add(&nbig, 1) < 8) VLOG("memory pool %#lx+%#llx: a join of %llu MiB, past the old 256 MiB cap, taken: %llu MiB available, the texture cache's reserve %llu MiB",
@@ -1836,7 +1875,7 @@ void vka_mem_join_due(void) {
             // since the range is one the GPU is given now. These were left to the contiguous joins at each submission's start, which ran whatever the memory-map count
             // and are now kept for map pressure (DM_VK_COALESCE_PCT): without this, Kirby and the Forgotten Land's textures in a shader-code pool that lie across a
             // part shared with another pool were skipped (missing textures, `which are not joined (a part is shared with another pool)`, 2026-11-13)
-            if (!alias && fits) { seglist *lp = shared ? NULL : &l; done = nalias ? join_alias(k0, k1, lp) : join(k0, k1, lp); across = done && shared; }
+            if (!alias && fits) { seglist *lp = shared ? NULL : &l; done = nshadow ? join_shadow(k0, k1, lp) : nalias ? join_alias(k0, k1, lp) : join(k0, k1, lp); across = done && shared; }
         }
         pthread_mutex_unlock(&g_pl);
         pthread_mutex_lock(&g_pmu);
@@ -1865,7 +1904,9 @@ void vka_mem_join_due(void) {
             int plan = vkp_rjoin_plan(g_sg, sizeof *g_sg, offsetof(seg_t, fd_alias), g_nsg, rq.a, rq.e, cap, V.max_alloc, &k0, &k1);
             if (plan > 0) {
                 cnt = k1 - k0 + 1; clo = g_sg[k0].lo; chi = g_sg[k1].hi;
-                done = plan == 2 ? join_alias(k0, k1, NULL) : join(k0, k1, NULL);
+                int all_shadow = 1;
+                for (int k = k0; k <= k1; k++) if (!g_sg[k].shadow) { all_shadow = 0; break; }
+                done = plan == 2 ? join_alias(k0, k1, NULL) : all_shadow ? join_shadow(k0, k1, NULL) : join(k0, k1, NULL);
             }
             uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
             pthread_mutex_unlock(&g_pl);
@@ -1891,7 +1932,7 @@ void vka_mem_join_due(void) {
         for (int it = 0; it < 32 && g_nsg > 1; it++) {
             int k0 = -1, k1 = -1;
             for (int i = 0; i < g_nsg - 1; i++) {
-                if (g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias) {
+                if (g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias && !g_sg[i].shadow && !g_sg[i + 1].shadow) {
                     k0 = i; k1 = i + 1;
                     while (k1 + 1 < g_nsg && g_sg[k1].hi == g_sg[k1 + 1].lo && !g_sg[k1 + 1].fd_alias
                            && (g_sg[k1 + 1].hi - g_sg[k0].lo) <= join_cap()
@@ -1978,7 +2019,7 @@ static int compact(uintptr_t lo, uintptr_t hi) {
     int k = sg_find(lo); if (k < 0 || g_sg[k].lo != lo || g_sg[k].hi != hi) return 0;   // given back (or placed again) since the scan
     // An exported alias (vka_fd_alias.h) is the host's own mmap of the memory's fd, and the driver's map of it lives elsewhere: unmap_placed would take that map
     // down and a placed map is not what the alias is (on a driver without placed maps it lands elsewhere and the host stops). The maps thread never picks one
-    if (g_sg[k].fd_alias) return 0;
+    if (g_sg[k].fd_alias || g_sg[k].shadow) return 0;
     VkDeviceMemory mem = g_sg[k].mem; size_t n = hi - lo;
     nvn_dirty_hold((const void *)lo, n);   // (as place: no protection of the tracker's in the range until the swap ends)
     prun pr[MAXRUN]; int npr = prot_runs(lo, hi, pr, MAXRUN), exact = prot_known(pr, &npr, lo, hi);
