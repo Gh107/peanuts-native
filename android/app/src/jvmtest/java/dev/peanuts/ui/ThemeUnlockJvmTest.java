@@ -1,4 +1,4 @@
-// PEANUTS: ThemeUnlock on the JVM (peanuts/tests/test_themes.py): a right file unlocks, anything else does not; prints "ok <n>" or throws
+// PEANUTS: ThemeUnlock on the JVM (tests/test_themes.py): a right file unlocks, anything else does not; prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.io.ByteArrayOutputStream;

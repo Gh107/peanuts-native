@@ -45,4 +45,4 @@ So the image a sprite draw samples goes wrong when its descriptors are pushed on
 - iPhone, iPad and Mac.
 - The base game alone (v0) was not played; packing it takes a derived profile.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- PEANUTS: on the 0.2.0 release list -->

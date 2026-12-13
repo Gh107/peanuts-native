@@ -6,7 +6,7 @@
 
 ## Status
 
-Provisional (2026-11-30). Packed on the PC from update 1.1.1 with both DLC: all three modules rewritten, all 49,869 shaders translated and valid for `spirv-val`. On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+Provisional (2026-11-30). Packed on the PC from update 1.1.1 with both DLC: all three modules rewritten, all 49,869 shaders translated and valid for `spirv-val`. On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 AYN Thor (Turnip 27.0.0-R2, 2026-11-30): boots with the memory keys as guessed (footprint up to 2.4 GB), difficulty select, the opening movies (subsdk0 movie decoder) and the playable Deathman prologue at 59.2-59.3 fps (GPU p50 5.3 ms, up to 710 draws a frame) with input, audio (48 kHz, 2 underruns at the start only) and the pause menu; no crash in two runs (about 38 and 12 minutes), warm relaunch prewarms 144 pipelines in 1.6 s with no prepare. The Deathman boss was not beaten, so the 3D game after it is untested, and no save is written before it. The profile offers frame rate caps from 20 to 120 fps (see [Frame rate](#frame-rate)).
 

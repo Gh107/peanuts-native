@@ -92,9 +92,9 @@ class Launcher(unittest.TestCase):
 
 class Readers(unittest.TestCase):
     def test_python_readers_skip_unknown_rows(self):   # the repository's own pack.tsv readers take rows by name
-        sys.path.insert(0, str(REPO / 'peanuts/scripts'))
+        sys.path.insert(0, str(REPO / 'scripts'))
         import importlib.util
-        spec = importlib.util.spec_from_file_location('pack_origfill', REPO / 'peanuts/scripts/pack_origfill.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        spec = importlib.util.spec_from_file_location('pack_origfill', REPO / 'scripts/pack_origfill.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         (d / 'pack.tsv').write_text(OLD + f'rewrite_key\tmain\t{KEY}\nchain\tabc\n')
         self.assertIn(('chain', 'abc'), m.pack_rows(d)); self.assertIn(('title_id', '0100000000010000'), m.pack_rows(d))

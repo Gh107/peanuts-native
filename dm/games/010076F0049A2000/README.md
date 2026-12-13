@@ -40,7 +40,7 @@ Nothing new: the CPK reader and the two rendering fixes made for [Bayonetta 2](.
 <!-- PEANUTS begin: Bayonetta Android support -->
 ## Android
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. It is still little tested on Android: the runs below are short, on one 8 GB tablet.
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. It is still little tested on Android: the runs below are short, on one 8 GB tablet.
 
 ### Status
 

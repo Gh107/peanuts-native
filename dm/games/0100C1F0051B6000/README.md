@@ -66,4 +66,4 @@ General host and tool changes first needed here; each applies to every game:
 - The Mac check played the start of the first level (about two minutes); later levels, the world map, bosses and the movies (`movies/*.mp4`, the SDK movie library in `subsdk0`) are untested.
 - The four programs of the startup archive in `main` are found by their `CBufferedCompression` header and LZSS type 1 only; other compression types (2–13) are not read, and none were met.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

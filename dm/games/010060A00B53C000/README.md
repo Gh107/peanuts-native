@@ -39,7 +39,7 @@ Neither run has a `[RED]` line besides the Mac-only counters that are not on And
 
 **Fast Prepare.** [`shader_files.tsv`](shader_files.tsv) names the 15 of 35 RomFS files that hold shaders. On a Mac, a full split of 1.1.3167 (with `DM_SPLIT_FILES`) took 2.8 s and a targeted one (`DM_SPLIT_TARGETED=1`) 2.6 s; both found the same 764 shaders and wrote the same `shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv` and `pso_pairs.tsv`, byte for byte, and they are the profile's.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

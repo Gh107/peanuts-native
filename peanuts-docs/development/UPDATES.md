@@ -68,4 +68,4 @@ as GitHub's API gives it (a tag, `assets[]` with `name`, `size`, `digest`, `brow
 `version=0.1.9` is the version the app takes as its own, `kbs=400` the speed, `cut=3000000` breaks each answer there, `offline=1` and `metered=1` are the network.
 `adb shell am start -n <app>/dev.nxnative.android.MainActivity --ez release_page_sample true` opens the page with a sample.
 
-Tests: `peanuts/tests/test_app_update.py`, `test_github_text.py`, `dm/tools/tests/test_android_update.py`.
+Tests: `tests/test_app_update.py`, `test_github_text.py`, `dm/tools/tests/test_android_update.py`.

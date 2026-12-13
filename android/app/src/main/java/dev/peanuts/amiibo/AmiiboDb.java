@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Every amiibo, offline: the table peanuts/scripts/amiibo-db.py makes from AmiiboAPI's database (MIT), res/raw/amiibo_db.tsv of the peanuts source set.
+ * Every amiibo, offline: the table scripts/amiibo-db.py makes from AmiiboAPI's database (MIT), res/raw/amiibo_db.tsv of the peanuts source set.
  * An ID is the 8 bytes a figure's data holds at 0x54, as 16 hex digits: the game series (the first 12 bits), the character, its variant, the type, the model
  * number and the amiibo series (the 7th byte). What each amiibo does in a Switch game comes with it ("U" rows), with whether the game keeps data on it.
  * No Android class: the JVM tests read the table from the repository; the app's copy is AmiiboStand.db.

@@ -5,7 +5,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The catalogue's rows (ModCatalog.parse, ModSource.of) and where a mod came from (record, from). Prints "ok" (peanuts/tests/test_mod_catalog.py); args: a work folder */
+/** The catalogue's rows (ModCatalog.parse, ModSource.of) and where a mod came from (record, from). Prints "ok" (tests/test_mod_catalog.py); args: a work folder */
 public final class ModCatalogJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 

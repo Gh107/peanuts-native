@@ -6,7 +6,7 @@ import dev.peanuts.online.OnlineStatus.Reason;
 import java.util.Arrays;
 
 /**
- * Nextendo parked on the JVM (peanuts/tests/test_nextendo_switch.py): with -PnxNextendo off PlayMode takes OnlineRun.NONE and the build has no application
+ * Nextendo parked on the JVM (tests/test_nextendo_switch.py): with -PnxNextendo off PlayMode takes OnlineRun.NONE and the build has no application
  * (Nextendo.configured), so no start goes online with Nextendo and no Online card is wanted; on, every status and start is what it was
  */
 public final class NextendoSwitchJvmTest {

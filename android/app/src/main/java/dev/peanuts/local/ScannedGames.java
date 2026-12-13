@@ -9,7 +9,7 @@ import java.util.Set;
 
 /**
  * Home's newest scan of the game folders, for Peanuts Local's rooms. dev.peanuts.ui.Library hands each scan over here, so this package never
- * reaches into the UI (RoomBrowser compiles on its own: peanuts/tests/test_local_ready.py). Empty until this process scanned once.
+ * reaches into the UI (RoomBrowser compiles on its own: tests/test_local_ready.py). Empty until this process scanned once.
  */
 public final class ScannedGames {
     private ScannedGames() {}

@@ -31,4 +31,4 @@ With a 4.375 GiB alias, Unity exhausted virtual address space after the logos an
 - Two audio underruns at boot and one during the first 1.0.3 tutorial run. In the timed-stage replay, two were logged at boot and none later. Music was not checked by ear.
 - First timed-stage clear, multiplayer and companions.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

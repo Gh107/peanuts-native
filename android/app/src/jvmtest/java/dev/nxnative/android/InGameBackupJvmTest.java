@@ -1,4 +1,4 @@
-// PEANUTS: new file. The game menu's Back up the save (InGamePanel, SaveStore.backupRunning) on the JVM, run by peanuts/tests/test_ingame_menus.py with SaveStore.
+// PEANUTS: new file. The game menu's Back up the save (InGamePanel, SaveStore.backupRunning) on the JVM, run by tests/test_ingame_menus.py with SaveStore.
 package dev.nxnative.android;
 
 import java.io.File;

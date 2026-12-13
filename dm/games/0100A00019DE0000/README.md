@@ -58,7 +58,7 @@ General host changes first needed here; each applies to every game:
 - **The SDK 19 `nn::ro::LoadModule` form** and `ro::Finalize` hooked (`hle_ro.c`): [`nn::ro` and its port](../../../peanuts-docs/reference/services.md#nnro-and-its-port).
 - **Fullscreen startup from another fullscreen app (resolved):** the NX2Apple reporter reproduced the rollback on four of four launches and confirmed the deferred request succeeds: [A game opened from a fullscreen app stays a window](../../../peanuts-docs/reference/frame-rate.md#a-game-opened-from-a-fullscreen-app-stays-a-window).
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

@@ -4,7 +4,7 @@
 
 ## Status
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 Update 2.0.0 reached gameplay on both Turnip and the system Qualcomm driver. The game controls frame pacing and the profile offers no frame rate cap overrides.
 

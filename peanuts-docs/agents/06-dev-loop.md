@@ -48,7 +48,7 @@ nxnative's `scripts/regress.py` compares a baseline revision with a candidate on
 
 ## 6. Continuous integration
 
-`.github/workflows/peanuts.yml` runs on every pull request: `peanuts/tests`, the importer tests, the profile checks and `peanuts/scripts/pr_checks.sh` (the Python tool tests of `dm/tools/tests` on the head against the merge-base) ([Continuous integration](../development/development.md#continuous-integration)). `.github/workflows/fuzz.yml` fuzzes the file parsers nightly from synthetic seeds; a change to a parser in `romfs.py`, `nacp.py`, `shader_split.py` or `uepak.py` can run its harness locally (`dm/tools/fuzz/fuzz_<parser>.py --time 300`). The phone runs, `profile_guess.py --check` and the translator tests with `DMSH_TEST_METAL=1` / `DMSH_TEST_GPU=1` stay local.
+`.github/workflows/peanuts.yml` runs on every pull request: `tests`, the importer tests, the profile checks and `scripts/pr_checks.sh` (the Python tool tests of `dm/tools/tests` on the head against the merge-base) ([Continuous integration](../development/development.md#continuous-integration)). `.github/workflows/fuzz.yml` fuzzes the file parsers nightly from synthetic seeds; a change to a parser in `romfs.py`, `nacp.py`, `shader_split.py` or `uepak.py` can run its harness locally (`dm/tools/fuzz/fuzz_<parser>.py --time 300`). The phone runs, `profile_guess.py --check` and the translator tests with `DMSH_TEST_METAL=1` / `DMSH_TEST_GPU=1` stay local.
 
 ## 7. Before you open a pull request
 

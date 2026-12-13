@@ -87,8 +87,8 @@ Other modules (`sdk.orig.bin`, `subsdk0.orig.bin`) are written by the rewriter t
 The same for a pack on a PC, before it is pushed to the device:
 
 ```
-python3 peanuts/scripts/pack_origfill.py <pack folder> <game .nup or dump folder>
-python3 peanuts/scripts/pack_origfill.py <pack folder> <game> --module all
+python3 scripts/pack_origfill.py <pack folder> <game .nup or dump folder>
+python3 scripts/pack_origfill.py <pack folder> <game> --module all
 ```
 
 It prints one line per module and exits with 1 when a file could not be made. `--module all` also makes the
@@ -97,6 +97,6 @@ keeps a module's code (`write_orig`), so this command is only for a pack that is
 
 ## Tests
 
-`peanuts/tests/test_origfill.py`: a pack made by the rewriter itself gets the same `main.orig.bin` back after
+`tests/test_origfill.py`: a pack made by the rewriter itself gets the same `main.orig.bin` back after
 it is taken away, from the Python and from the Java; both refuse the same cases with the same sentence and
 leave nothing behind; the file is written through `.part` and never a second time.

@@ -6,7 +6,7 @@ Capcom's *Mega Man Star Force Legacy Collection* (RE Engine, Havok, Wwise, SDK `
 
 ## Status
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 On Turnip T30, played the collection launcher (3D Mega Man), and Star Force 1, 2 and 3: overworld, encounter transitions and 3D battles at 60 fps, GPU busy p50/p90 2.3/4.5 ms in menus and 3.7–3.9 ms in gameplay and encounters. A fresh save is created on first boot, and saving and loading work. It needs the NVN virtual-pool buffers (#883) to draw 3D and the two-argument `InitializeGesture` (#912) to boot.
 

@@ -249,7 +249,7 @@ SWITCH_BINDING = [
 # 'retire' names the core work that makes it unneeded. Repairs are debt (P3): the count is to reach 0. A patch may also be compat: it works around the game's own defect, which no host work
 # retires (evidence that does not depend on the host: an instruction replay, an unlocked write in the game's code, the game's own core masks); its 'why' gives that evidence, and it has no 'retire'. Kept here, not in the rows: patches.py and patches.tsv are part of a pack's rewrite key
 # (scripts/pack_android.py rewrite_keys), so a note there would rewrite that game's packs. ledger_errors() fails on a row without an entry and on an entry without its row; game_levels.py
-# prints the counts and peanuts/tests/test_game_ids.py fails on either.
+# prints the counts and tests/test_game_ids.py fails on either.
 OPTION_SETTINGS = {'pso_async': 'DM_VK_PSO_ASYNC'}   # `recommend` settings that are one DM_ switch of the host: their recommend rows are ledgered as option rows
 OPTION_CLASSES, PATCH_CLASSES = ('choice', 'repair'), ('enhance', 'compat', 'repair')
 _PSO_ASYNC = "Background pipelines trade first-run stalls for draws skipped while their pipelines are made (vka_draw.c g_skip_warm); this game keeps what such draws would have made, so with them on its first run draws wrong until the pipeline cache is warm"
@@ -671,7 +671,7 @@ def page():
          'Each profile row that sets a host switch for its game, and each patch of a profile\'s code, is the player\'s choice or an enhancement, or a **repair**: it works around a problem of '
          'the host, the graphics replay, the translator or the rewriter, and is debt until the core work in its last column lands (peanuts-docs/project/ARCHITECTURE.md, P2 and P3). A patch may '
          'also be **compat**: it works around the game\'s own defect, which no host work retires; its evidence does not depend on the host, and it is listed apart. From '
-         '`OPTION_LEDGER` and `PATCH_LEDGER` in `docs_patches.py`; `peanuts/scripts/game_levels.py` counts them.', '',
+         '`OPTION_LEDGER` and `PATCH_LEDGER` in `docs_patches.py`; `scripts/game_levels.py` counts them.', '',
          f'### Option rows: {sum(e["class"] == "choice" for _, _, e in lopt)} choice, {sum(e["class"] == "repair" for _, _, e in lopt)} repair', '',
          '`option` rows of a `DM_` switch, and `recommend` rows of a setting that is one (`pso_async`).', '',
          '| Game | Row | Class | What it does | Why | Retired by |', '|---|---|---|---|---|---|',

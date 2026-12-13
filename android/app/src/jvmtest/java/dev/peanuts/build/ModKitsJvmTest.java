@@ -1,5 +1,5 @@
 // PEANUTS begin: a Peanuts file as a whole (mod kits), so every hunk of it is marked.
-// ModKits on the JVM (peanuts/tests/test_mod_kits.py, with stand-ins for Context and BuildConfig): args[0] holds the kits and the list modkits.py made of this tree
+// ModKits on the JVM (tests/test_mod_kits.py, with stand-ins for Context and BuildConfig): args[0] holds the kits and the list modkits.py made of this tree
 // (the APK's assets). The list (well formed or not used at all), a kit's bytes and what it may hold, the newest version an app can run, the list of the releases
 // beside the APK's, a signature, a kit file by hand
 package dev.peanuts.build;

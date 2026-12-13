@@ -1,4 +1,4 @@
-// PEANUTS: the shaders a files mod brings (ModShaders) on the JVM; peanuts/tests/test_mod_shaders_java.py compiles and runs it
+// PEANUTS: the shaders a files mod brings (ModShaders) on the JVM; tests/test_mod_shaders_java.py compiles and runs it
 package dev.peanuts.mods;
 
 import java.io.File;
@@ -8,7 +8,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
-/** ModShaders on the JVM (peanuts/tests/test_mod_shaders_java.py): which mods still need their shaders translated, the start's line, the wait's text. Prints "ok" */
+/** ModShaders on the JVM (tests/test_mod_shaders_java.py): which mods still need their shaders translated, the start's line, the wait's text. Prints "ok" */
 public final class ModShadersJvmTest {
     private static final String V = "64c452c06378";
 

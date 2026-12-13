@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The gate number of the game's patches.tsv rows (0x25, and 0x125 with the parameter 1), pinned in peanuts/obs-gates.tsv: a pack keeps the numbers it was rewritten with
+// The gate number of the game's patches.tsv rows (0x25, and 0x125 with the parameter 1), pinned in release/obs-gates.tsv: a pack keeps the numbers it was rewritten with
 enum { OBS_DBFZ_RES = 37 };
 
 extern const dm_mod_host_t *dbfz_host;   // mod_dbfz.c (the tests give their own)

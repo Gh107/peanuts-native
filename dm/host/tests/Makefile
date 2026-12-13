@@ -925,7 +925,7 @@ coop-sec-hash: $(B)/t_coop_sec_hash
 	$(B)/t_coop_sec_hash
 # PEANUTS end
 
-# PEANUTS: the Switch 2 games' gate tests (t_mkw_wide, t_mtf_size, t_oot_wide, t_dkb_wide, t_pkp_aspect) are gone with their host files (peanuts/scripts/dropped.py)
+# PEANUTS: the Switch 2 games' gate tests (t_mkw_wide, t_mtf_size, t_oot_wide, t_dkb_wide, t_pkp_aspect) are gone with their host files (scripts/dropped.py)
 
 # PEANUTS begin: the host side of the companion runtime, on a Linux PC: make GAME=<id> peanuts-host (in `run` on a Linux host). The host's files are compiled as they
 # are, as if for Android (their declarations; what differs on a PC is replaced in each test). t_peanuts_stopworld: every game thread stopped (hle_thread.c

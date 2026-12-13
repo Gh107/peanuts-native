@@ -15,7 +15,7 @@ story progression, saving / reloading and iPhone validation remain open.
 <!-- PEANUTS begin: Android -->
 ## Android (AYN Thor, Turnip v27.0.0-R1, 2026-11-25)
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row; the Colony 9 roads stay open below.
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row; the Colony 9 roads stay open below.
 
 New Game → Sword Valley prologue (Mechon M72, the M82 boss) → Colony 9: Shulk and Reyn's
 first fights, the road into Colony 9 and the Commercial District, day to evening, save and load.

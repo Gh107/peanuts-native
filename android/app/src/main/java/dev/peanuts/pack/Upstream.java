@@ -14,7 +14,7 @@ import java.util.List;
 /**
  * Upstream's launcher classes that {@link PackImport} works with (dev.nxnative.android: PackZip, Pack, BuildCheck, SaveStore, PackUi, SaveUi, Game, GameList,
  * Folders, Prefs, Job, DumpCheck; all package-private) reached through reflection, as dev.peanuts.build.Upstream does, so no upstream file needs a hook. Every
- * name here is one of upstream's; peanuts/tests/test_first_import.py checks that each still exists with these parameters. An IOException upstream throws comes
+ * name here is one of upstream's; tests/test_first_import.py checks that each still exists with these parameters. An IOException upstream throws comes
  * through as itself (its sentence is the player's), anything else a rename or a changed signature causes as a ReflectiveOperationException.
  */
 final class Upstream {

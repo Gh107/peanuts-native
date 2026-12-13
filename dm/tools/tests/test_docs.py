@@ -18,7 +18,7 @@ sys.path.insert(0, str(REPO / 'dm/tools'))
 import docs_symptoms   # noqa: E402
 import docs_gallery   # noqa: E402
 import docs_patches   # noqa: E402
-sys.path.insert(0, str(REPO / 'peanuts/scripts'))   # PEANUTS: upstream docs may link to what Peanuts does not carry (peanuts/scripts/dropped.py, the Switch 2 profiles)
+sys.path.insert(0, str(REPO / 'scripts'))   # PEANUTS: upstream docs may link to what Peanuts does not carry (scripts/dropped.py, the Switch 2 profiles)
 import dropped   # noqa: E402   PEANUTS
 
 SKIP = ('third_party', 'node_modules')
@@ -243,8 +243,8 @@ BESIDE = {
     'dm/peanuts/rt/PORT.md': "the companion runtime port's notes, beside its code",
     'dm/gfx/nvn_metal_mapping.md': "the Metal backend's notes, beside its code",
 }
-# The old paths installed apps open (peanuts-docs/STYLE.md, "Paths installed apps open"): each stays as one line linking the moved page
-STUBS = {'peanuts/docs/FAQ.md': 'peanuts-docs/players/faq/README.md'}
+# Old paths kept as a one-line page that links the moved page: none
+STUBS = {}
 
 
 def tracked(root=REPO, *paths):
@@ -254,7 +254,7 @@ def tracked(root=REPO, *paths):
 def doc_outside(rel):   # a Markdown file that may live outside peanuts-docs
     name = rel.rsplit('/', 1)[-1]
     return (rel in ROOT_DOCS or name == 'README.md' or re.match(r'(LICEN[CS]E|NOTICE|COPYING)\b', name)
-            or rel.startswith(('.github/', 'peanuts/tests/fixtures/', 'android/app/src/jvmtest/')) or rel in BESIDE or rel in STUBS)
+            or rel.startswith(('.github/', 'tests/fixtures/', 'android/app/src/jvmtest/')) or rel in BESIDE or rel in STUBS)
 
 
 def reached(root=REPO):   # the pages of peanuts-docs that its README.md reaches through links, a folder's link counting as its README.md

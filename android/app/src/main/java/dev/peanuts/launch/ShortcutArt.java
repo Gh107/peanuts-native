@@ -1,7 +1,7 @@
 package dev.peanuts.launch;
 
 /**
- * PEANUTS: where a game's cover goes in its home-screen shortcut (plain Java, JVM-tested: peanuts/tests/test_shortcut_art.py, ShortcutArtJvmTest). An adaptive
+ * PEANUTS: where a game's cover goes in its home-screen shortcut (plain Java, JVM-tested: tests/test_shortcut_art.py, ShortcutArtJvmTest). An adaptive
  * icon is 108 dp square and a launcher shows only about its middle 72 dp, cut to its own shape. The cover was cropped to a square and drawn over all 108 dp, so a
  * launcher that does not let the player change it, such as the phone's own, showed about half of a tall cover, zoomed in (issue #258). The whole cover now goes
  * into the middle two thirds, on its own average colour.

@@ -63,4 +63,4 @@ A full split of update `v196608` extracts 66,477 shaders from 17 paks (8,032 pak
 
 `t.MaxFPS` and `rhi.SyncInterval` are found by name ([Unreal's frame limit and present interval, found by name](../../../peanuts-docs/reference/frame-rate.md#unreals-frame-limit-and-present-interval-found-by-name)); `fps_target 30` is the default, 60 stays selectable.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- PEANUTS: on the 0.2.0 release list -->

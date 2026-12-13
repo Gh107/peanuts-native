@@ -7,6 +7,6 @@ peanuts-docs/images/gallery.tsv merge=union
 # Windows scripts keep CRLF line ends (cmd.exe misreads some LF-only batch files)
 *.bat text eol=crlf
 *.ps1 text eol=crlf
-# PEANUTS: Mistel's library, a copy of another project's code (dm/third_party/mistel/README.md, peanuts/scripts/mncf-vendor.sh): folded away in GitHub's diffs and
+# PEANUTS: Mistel's library, a copy of another project's code (dm/third_party/mistel/README.md, scripts/mncf-vendor.sh): folded away in GitHub's diffs and
 # left out of its language counts, so a review sees Peanuts' own lines
 dm/third_party/mistel/** linguist-generated=true

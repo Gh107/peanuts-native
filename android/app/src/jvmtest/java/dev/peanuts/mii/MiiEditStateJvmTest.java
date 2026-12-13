@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/** MiiEditState on the JVM (peanuts/tests/test_mii_editor.py): the edited Mii and the Undo steps survive the editor's saved state */
+/** MiiEditState on the JVM (tests/test_mii_editor.py): the edited Mii and the Undo steps survive the editor's saved state */
 public final class MiiEditStateJvmTest {
     static int fails;
     static void check(boolean ok, String what) { if (!ok) { fails++; System.out.println("FAIL " + what); } }

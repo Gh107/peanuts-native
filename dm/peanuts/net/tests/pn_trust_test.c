@@ -1,4 +1,4 @@
-// PEANUTS: pn_trust.c's verification on the PC, without a network (peanuts/tests/test_online_trust.py builds it with Mbed TLS). The certificates in this folder are
+// PEANUTS: pn_trust.c's verification on the PC, without a network (tests/test_online_trust.py builds it with Mbed TLS). The certificates in this folder are
 // made for the test only (self-signed, CN=nintendo-private-server, keys not kept): pin_valid.pem and its key's twins pin_expired.pem (2020 to 2021) and
 // pin_future.pem (2040 to 2041), and other_valid.pem with another key. The pin is given as the launcher would, PN_NEXTENDO_PIN=host=key.
 #include "pn_trust.h"

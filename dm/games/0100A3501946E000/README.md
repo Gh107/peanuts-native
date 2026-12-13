@@ -72,7 +72,7 @@ General changes first needed here; each applies to every game:
 
 ## Android
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 PEANUTS: this profile is Banana Native's, taken as it is: no `game.tsv` key, shader table or code changed. Packed on macOS from update 1.1.1 (v131072) over the base game with its DLC (a licence only): the shader split gave 13,980 shaders whose keys are exactly the profile's `shader_map.tsv`, and the Vulkan library has 24,616 modules, every one valid for spirv-val `--target-env vulkan1.3` (217.6 MB; the pack is 340 MiB). The builder logs six red lines for Oodle- or LZ5-compressed pak files it cannot read (three effect `.uasset` and three level `.umap`, "their shaders are left out"); none of them is the first source of any shader in the profile's map and the key sets are equal, so no shader is lost.
 

@@ -1,4 +1,4 @@
-// PEANUTS: SettingsSearch on the JVM (peanuts/tests/test_settings_search.py); prints "ok <n>" or throws
+// PEANUTS: SettingsSearch on the JVM (tests/test_settings_search.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.ArrayList;

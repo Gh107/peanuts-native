@@ -10,7 +10,7 @@ import java.util.Set;
 
 /**
  * Import pack… before a game's first build (GitHub issue #44): the rules and the words of {@link PackImport}, without Android, so
- * peanuts/tests/test_first_import.py runs them on the JVM.
+ * tests/test_first_import.py runs them on the JVM.
  * <p>
  * Upstream's Import pack… sits on a listed game's Storage tab (PackUi, PackZip): before the first build the game has no list entry, so there was nowhere
  * to import a pack made on a PC or exported from another phone. The game's sheet offers it (dev.peanuts.ui.GameSheet), and the pack goes where that

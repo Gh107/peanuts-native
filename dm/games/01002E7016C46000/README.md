@@ -25,7 +25,7 @@ No code of the game is cut. The game asks for present interval 1, so it needs no
 
 ## Android
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 `baseline 2` (from 0.2.1) takes the two Vulkan replay fixes found on this game, which ship as default gate 2: `DM_VK_IMG_DEAD`, without which the screen goes dark after 10 to 20 minutes, and `DM_VK_TEX_LINGER_FRESH`, without which the world flashes black for a frame under the HUD (#1499). It also takes `DM_VK_IMG_DECL_REMAKE` (gate 1), which had nothing to remake in the Turnip logs of #2065: no image was asked for a view in a format outside its list. <!-- PEANUTS -->
 

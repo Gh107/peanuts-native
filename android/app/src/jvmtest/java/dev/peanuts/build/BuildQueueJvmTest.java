@@ -1,4 +1,4 @@
-// PEANUTS: the build queue (BuildQueue, issue #348) on the JVM; peanuts/tests/test_build_queue.py compiles and runs it
+// PEANUTS: the build queue (BuildQueue, issue #348) on the JVM; tests/test_build_queue.py compiles and runs it
 package dev.peanuts.build;
 
 import java.io.File;

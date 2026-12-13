@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  * job wrote it (a step that did not run leaves an earlier build's log) and only after its last "== " line (each run of a step starts one): the lines the reuse
  * tools print (dm/peanuts/reuse: shader_reuse.py "reuse check: …; N shaders kept", rewrite_reuse.py and pack_android.py "&lt;module&gt;: kept …" / "unchanged, kept",
  * split_reuse.py "split reuse: N of M files kept"). A check that failed keeps nothing, and says so in the log; then nothing is counted. No Android class here: the
- * JVM test (BuildReuseJvmTest, peanuts/tests/test_build_reuse.py) drives it.
+ * JVM test (BuildReuseJvmTest, tests/test_build_reuse.py) drives it.
  */
 public final class BuildReuse {
     private BuildReuse() {}

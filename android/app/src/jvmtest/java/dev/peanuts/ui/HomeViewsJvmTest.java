@@ -1,4 +1,4 @@
-// PEANUTS: HomeViews on the JVM (peanuts/tests/test_home_views.py); prints "ok <n>" or exits 1 naming the first case that differs
+// PEANUTS: HomeViews on the JVM (tests/test_home_views.py); prints "ok <n>" or exits 1 naming the first case that differs
 package dev.peanuts.ui;
 
 import static dev.peanuts.ui.HomeViews.CAROUSEL;

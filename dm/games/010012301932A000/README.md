@@ -53,4 +53,4 @@ Game owned. The host logs `present cap 60 fps not applied`: this `main` has neit
 - Memory beyond run 3 (footprint up to 1.32 GB in 9 minutes): `app_pool` and `mem_stack` are still the survey's guess.
 - The smoke route (`smoke.tsv`) was written from run 3's recording and checked against the route rules, but not replayed with `scripts/regress.py` (the harness runs on a Mac).
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

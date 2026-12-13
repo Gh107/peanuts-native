@@ -1,5 +1,5 @@
 // PEANUTS: BuiltWith on the JVM: a library version's release and what the game's sheet says of it (this app version, one the upgrade takes, one made again
-// once while it plays, an older one, an unknown one), and which of a pack's libraries it reads. peanuts/tests/test_built_with.py compiles and runs it. CUR and
+// once while it plays, an older one, an unknown one), and which of a pack's libraries it reads. tests/test_built_with.py compiles and runs it. CUR and
 // DM are made up: nothing here depends on this tree's DMSH_VK_CHAIN or DMSH_CHAIN; V18 / DM18 are 0.1.8's, the end of the upgrade tool's hops
 package dev.peanuts.build;
 

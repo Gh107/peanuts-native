@@ -1,4 +1,4 @@
-// Ambient on the JVM (peanuts/tests/test_home_redraw_idle.py); prints "ok <n>" or throws
+// Ambient on the JVM (tests/test_home_redraw_idle.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 public final class AmbientJvmTest {

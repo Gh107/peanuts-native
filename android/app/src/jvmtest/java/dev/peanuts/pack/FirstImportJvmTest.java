@@ -1,4 +1,4 @@
-// PEANUTS begin: Peanuts' own file, down to the marker on its last line. Import pack… before the first build (#44) on the JVM with upstream's own PackZip, Pack, BuildCheck and SaveStore (peanuts/tests/test_first_import.py compiles and runs it)
+// PEANUTS begin: Peanuts' own file, down to the marker on its last line. Import pack… before the first build (#44) on the JVM with upstream's own PackZip, Pack, BuildCheck and SaveStore (tests/test_first_import.py compiles and runs it)
 package dev.peanuts.pack;
 
 import android.content.Context;
@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Import pack… before the first build (GitHub issue #44) on the JVM: run by peanuts/tests/test_first_import.py, which compiles this with FirstImport,
+ * Import pack… before the first build (GitHub issue #44) on the JVM: run by tests/test_first_import.py, which compiles this with FirstImport,
  * PackImport and its Upstream, upstream's own PackZip, Pack, BuildCheck, SaveStore, Profile (and what they need), and stand-ins for the upstream classes
  * that need Android (Game, GameList, PackUi, SaveUi, Folders, Prefs, Job, DumpCheck, with the parameters upstream's have; the test checks those
  * against upstream's sources) and for android.content.Context and android.util.Log. The profile is the stub BuildConfig's Donkey Kong Bananza

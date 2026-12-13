@@ -54,7 +54,7 @@ The [JP routes](../0100606026F12000/README.md#mac-routes) were used in #289: bri
 - The production frame-limit test covers the regional build at 60 and 30 fps, disabled override, repeated writes after a level resets the interval, a mismatched build and a console pointer that is not initialized yet. Both thread copies are checked.
 - All 35 manual facts were checked against the merged generated table, every shader/compute prewarm key exists in the map, and the current production parser accepted all 111 recorded render-pipeline keys. Their embedded shader keys and stages also match the retained map.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

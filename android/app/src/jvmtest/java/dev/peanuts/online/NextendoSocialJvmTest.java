@@ -15,7 +15,7 @@ import java.util.Map;
  * 300-friend list and one more, names as plain text (no control or direction marks, markup kept as text), blocked players, recent players, the live
  * counts, a friend's and the player's own history, every write only with a confirm of that very change (none without, none for another player or value),
  * Nextendo's 404, 400 and 409 on a request, appear offline, the flag, the name, and pictures only from nextendo.network over https within their limits.
- * Every token holds SECRET: no log line may. Run by peanuts/tests/test_nextendo_social.py; prints "ok".
+ * Every token holds SECRET: no log line may. Run by tests/test_nextendo_social.py; prints "ok".
  */
 public final class NextendoSocialJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }

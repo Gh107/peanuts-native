@@ -1,5 +1,5 @@
 // PEANUTS begin: a Peanuts file as a whole (build kits), so every hunk of it is marked.
-// Kits on the JVM (peanuts/tests/test_kits.py compiles it with stand-ins for Context and BuildConfig): the manifest (well formed or not used at
+// Kits on the JVM (tests/test_kits.py compiles it with stand-ins for Context and BuildConfig): the manifest (well formed or not used at
 // all, this app version's only, the fetched one before the APK's), a kit file taken only when a trusted manifest names its SHA-256, the cache, the tables
 // stream, placing a kit over the game's folder of the unpacked tools (and refusing an entry outside it), the pairs kept in the pack, the size limit
 package dev.peanuts.build;

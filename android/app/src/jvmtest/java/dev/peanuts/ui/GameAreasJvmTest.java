@@ -1,4 +1,4 @@
-// PEANUTS: GameAreas on the JVM (peanuts/tests/test_game_page.py); prints "ok <n>" or throws
+// PEANUTS: GameAreas on the JVM (tests/test_game_page.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.ArrayList;

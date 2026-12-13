@@ -3,7 +3,7 @@ package dev.peanuts.ui;
 /**
  * Which of Home's filter chips show (Library.render and its L/R shoulder keys): a chip only for a state that has games, and no chip row when one state
  * has them all (All would only repeat its number). The Building chip is as before: it shows while something builds, and then the row shows with it.
- * Plain Java, no Android (HomeFiltersJvmTest, peanuts/tests/test_home_filters.py).
+ * Plain Java, no Android (HomeFiltersJvmTest, tests/test_home_filters.py).
  */
 final class HomeFilters {
     private HomeFilters() {}

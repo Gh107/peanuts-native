@@ -1,5 +1,5 @@
 <!-- A pull request that changes one game's files only (CONTRIBUTING.md, "The game lane"). Open it with this form: add ?template=game.md to the compare page's address.
-     Scripts check the rest (python3 peanuts/scripts/pr_ready.py, and the Game rules check). Here go the facts no script can check, each as what was run. -->
+     Scripts check the rest (python3 scripts/pr_ready.py, and the Game rules check). Here go the facts no script can check, each as what was run. -->
 
 ## The game
 
@@ -7,7 +7,7 @@
 
 ## What players get
 
-<!-- What is better for someone playing it, in a sentence or two. The same words go into the version's row in peanuts/kits/games/<title ID>.tsv. -->
+<!-- What is better for someone playing it, in a sentence or two. The same words go into the version's row in kits/games/<title ID>.tsv. -->
 
 ## Checked on
 

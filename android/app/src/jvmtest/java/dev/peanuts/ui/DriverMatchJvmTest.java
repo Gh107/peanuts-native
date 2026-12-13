@@ -1,4 +1,4 @@
-// PEANUTS: DriverMatch on the JVM (peanuts/tests/test_driver_page.py); prints "ok <n>" or throws
+// PEANUTS: DriverMatch on the JVM (tests/test_driver_page.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.Arrays;

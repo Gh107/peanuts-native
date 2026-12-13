@@ -26,7 +26,7 @@ Headless on the Apple M6, with `DM_KEYS`-style presses through `DM_CTL`:
 <!-- PEANUTS begin: Android -->
 ## Tested on Android
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row.
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row.
 
 The test app with this profile only (`-PnxGames=0100646009FBE000`), the pack made on a Mac from the `.nup` of the base, the update and the five DLC; the build IDs are the `build` row's (`main` `6e35ee0a…`, `subsdk0` `c366dfa3…`, `sdk` `3644a676…`). The rewrite cuts nothing in `main`; `sdk` gets the SDK-wide function-matched cuts. All 1,262 shaders translate and pass `spirv-val` (Vulkan 1.3); the library is 7.9 MB. Of what a readiness row could ask for, it needs only shader draw parameters: all 85 vertex modules read them (`dm/tools/library_caps.py` on the v3014656 Android library, 1,262 modules: 85 vertex, 1,177 pixel).
 

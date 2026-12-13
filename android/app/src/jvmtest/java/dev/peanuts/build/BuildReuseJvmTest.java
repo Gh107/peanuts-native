@@ -1,4 +1,4 @@
-// PEANUTS: BuildReuse (issue #120) on the JVM: what a build took from earlier builds, from its step logs; peanuts/tests/test_build_reuse.py compiles and runs it
+// PEANUTS: BuildReuse (issue #120) on the JVM: what a build took from earlier builds, from its step logs; tests/test_build_reuse.py compiles and runs it
 package dev.peanuts.build;
 
 import java.io.File;
@@ -6,7 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
-/** BuildReuse (issue #120): what a build took from earlier builds, from its steps' logs, and the ready message's sentence. Run by peanuts/tests/test_build_reuse.py */
+/** BuildReuse (issue #120): what a build took from earlier builds, from its steps' logs, and the ready message's sentence. Run by tests/test_build_reuse.py */
 public final class BuildReuseJvmTest {
     private static void check(boolean c, String what) { if (!c) throw new AssertionError(what); }
 

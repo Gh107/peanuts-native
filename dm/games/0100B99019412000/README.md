@@ -81,4 +81,4 @@ General host changes first needed here; each applies to every game:
 - `game.tsv`'s header says the game plays on the Mac and does not mention the iPhone, where it plays.
 - Android: Qualcomm system driver run not checked yet.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

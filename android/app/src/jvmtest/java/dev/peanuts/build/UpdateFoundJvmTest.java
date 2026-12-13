@@ -1,4 +1,4 @@
-// PEANUTS: UpdateFound (issue #120) on the JVM: a newer update or new add-ons beside a built game; peanuts/tests/test_update_found.py compiles and runs it
+// PEANUTS: UpdateFound (issue #120) on the JVM: a newer update or new add-ons beside a built game; tests/test_update_found.py compiles and runs it
 package dev.peanuts.build;
 
 import java.util.Arrays;

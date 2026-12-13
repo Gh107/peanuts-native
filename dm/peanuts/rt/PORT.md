@@ -221,7 +221,7 @@ working tree that other work moves.
    reason is unknown is marked "reason not recorded", never given an invented one.
 7. The number: `DualScreenRuntimeVersion` comes with `mod_runtime.h`. Set
    `dev.peanuts.Installer.RUNTIME_VERSION` and `ExpectedRuntime` in `test/rt_test.cpp` to it;
-   `peanuts/scripts/check-runtime-version.sh` compares the first two.
+   `scripts/check-runtime-version.sh` compares the first two.
 8. For every change of the new runtime, decide: works from the lifted files alone, needs a value
    or a call from the host, or cannot exist here. A package must not be told of a mode this host
    does not have. Write the table as in "Runtime 25 on this host".

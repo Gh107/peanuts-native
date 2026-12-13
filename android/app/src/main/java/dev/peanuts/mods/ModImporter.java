@@ -18,7 +18,7 @@ import java.util.Map;
  * whatever the player picked (a folder tree, or an extracted zip — the Android-side copy/extract into that staging folder is {@code ModImportUi}'s job,
  * not this class's), works out which of the three common mod layouts it is, and moves the right pieces into
  * {@code <modsRoot>/<modName>/} (the game's own mods folder) with a fresh {@code mod.json}. Plain Java (no {@code android.*}) so
- * {@code peanuts/tests/test_mod_importer.py} can drive it directly with javac/java on a real temp directory, the same way
+ * {@code tests/test_mod_importer.py} can drive it directly with javac/java on a real temp directory, the same way
  * {@code dev.peanuts.build.RuntimeShaderMap} is tested.
  * <p>
  * Layouts recognized, in this order:

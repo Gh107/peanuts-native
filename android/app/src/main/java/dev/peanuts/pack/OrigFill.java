@@ -26,7 +26,7 @@ import java.util.Locale;
  * &lt;module&gt;.orig.bin.part and renamed when it is complete; one that is there is never written again, and no other file of the pack is touched.
  * <p>
  * The module is read as a stream and its code decompressed through a 64 KiB window (an LZ4 match reaches no farther back), so a main of 100 MiB of code costs
- * the heap a few MiB. The same checks as peanuts/scripts/pack_origfill.py, which peanuts/tests/test_origfill.py compares this with. No Android classes.
+ * the heap a few MiB. The same checks as scripts/pack_origfill.py, which tests/test_origfill.py compares this with. No Android classes.
  */
 public final class OrigFill {
     private OrigFill() {}

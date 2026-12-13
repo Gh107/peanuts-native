@@ -18,7 +18,7 @@ On macOS, and for work on this repository, `peanuts_build.py` takes a game from 
 
 1. **Import**: `.nsp`, `.xci`, `.nsz` or `.xcz` files become a `.nup` (`nximport_cli`, built from `dm/peanuts/import` with cmake the first time).
 2. **Pack**: `scripts/pack_android.py` makes the pack from the `.nup` (or from a dump folder, which skips step 1).
-3. **Push** (`--push`): `peanuts/scripts/push-pack.py` copies the pack and the game to the phone over adb.
+3. **Push** (`--push`): `scripts/push-pack.py` copies the pack and the game to the phone over adb.
 
 The importer needs your own `prod.keys`. Nothing in the repository supplies keys.
 
@@ -40,12 +40,12 @@ Set `NX_KEYS` to your `prod.keys`, or pass `--keys`. The default is `~/.switch/p
 
 ### Desktop shader translator
 
-Peanuts Native 0.1.9 builds its desktop shader translator from source the first time a pack needs a new shader library. Install the .NET **SDK 10.0.114** for that first build. If the packer environment contains only the runtime, set `PEANUTS_DOTNET_SDK` to the full path of the SDK’s `dotnet` executable. The launcher preserves an explicit `XLATE` selection. Later builds reuse the verified translator under `peanuts/.build/pc-translator/`. Cached shader libraries and code-only packs can be used without preparing a translator.
+Peanuts Native 0.1.9 builds its desktop shader translator from source the first time a pack needs a new shader library. Install the .NET **SDK 10.0.114** for that first build. If the packer environment contains only the runtime, set `PEANUTS_DOTNET_SDK` to the full path of the SDK’s `dotnet` executable. The launcher preserves an explicit `XLATE` selection. Later builds reuse the verified translator under `.build/pc-translator/`. Cached shader libraries and code-only packs can be used without preparing a translator.
 
 For an offline build set `PEANUTS_NUGET_SOURCE` to a local NuGet feed containing the packages required by `dm/third_party/ryujinx/Directory.Packages.props` and their dependencies. A populated NuGet global-packages folder works as a local feed. To prepare explicitly and print the value for `XLATE`, run:
 
 ```sh
-python3 peanuts/scripts/prepare_pc_translator.py --source "$HOME/.nuget/packages"
+python3 scripts/prepare_pc_translator.py --source "$HOME/.nuget/packages"
 ```
 
 The helper verifies the three portable DLL fingerprints and the translator’s embedded source digest against `dm/gfx/tools/dmsh_chain.lock` before publishing its cache directory. SDK 10.0.114 reproduced all three locked DLLs byte for byte on x86-64 Linux. Other platforms check the same fingerprints. Both the Peanuts desktop launchers and direct calls to `scripts/pack_android.py` select the result automatically. On Windows use the packer environment’s `python` and a Windows path for the feed.
@@ -59,7 +59,7 @@ Two ways to get the packer environment. Either way the importer needs cmake, gcc
    ```sh
    python3.14 -m venv --system-site-packages ~/peanuts-env
    ~/peanuts-env/bin/pip install zbic==1.0.1.post1
-   PEANUTS_PYTHON=~/peanuts-env/bin/python peanuts/scripts/peanuts-build.sh "Game.nsp" "Game-update.nsp" --keys ~/prod.keys --push
+   PEANUTS_PYTHON=~/peanuts-env/bin/python scripts/peanuts-build.sh "Game.nsp" "Game-update.nsp" --keys ~/prod.keys --push
    ```
 
    If pip finds no ready-made `zbic` for your system it builds it, which needs gcc and Python's headers.
@@ -72,14 +72,14 @@ Without `PEANUTS_PYTHON` the launcher uses `python3.14`, or `python3` when it is
 
 ```sh
 # macOS
-peanuts/scripts/peanuts-build.command "Game folder" --keys ~/prod.keys --push
+scripts/peanuts-build.command "Game folder" --keys ~/prod.keys --push
 # Linux
-PEANUTS_PYTHON=~/peanuts-env/bin/python peanuts/scripts/peanuts-build.sh "Game.nsp" "Game-update.nsp" "Game-dlc.nsp" --push
+PEANUTS_PYTHON=~/peanuts-env/bin/python scripts/peanuts-build.sh "Game.nsp" "Game-update.nsp" "Game-dlc.nsp" --push
 ```
 
 ```bat
 rem Windows
-peanuts\scripts\peanuts-build.bat "D:\Games\Game folder" --update 131072 --push
+scripts\peanuts-build.bat "D:\Games\Game folder" --update 131072 --push
 ```
 
 Other inputs: a `.nup` (`... "Game [01006BB00C6F0000][v131072].nup" --push --dest "/sdcard/Peanut Roms/Game"`), a dump folder (`... "Dump folder" --dry-run`), and anything after `--` goes to `pack_android.py` (`... "Game.nup" -- -j 8`).
@@ -94,7 +94,7 @@ Files compressed with nsz go in like `.nsp` and `.xci`, mixed with them as you l
 - A **solid** file (the `.nsz` default) cannot be read out of order, so the importer unpacks it once into a temporary file beside the `.nup`, in the hidden folder `.<name>.nup.tmp.unpack`, and deletes it when the import ends. While it imports the folder needs about the game's size twice (the `.nup` and the unpacked copy); the builder says how much before it starts. `NXIMPORT_TMPDIR` puts the temporary file on another drive.
 - A solid file whose zstd window is larger than 128 MiB is refused (nsz's levels ask for 8 MiB at the default and 128 MiB at most; another tool might ask for more): compress it again with nsz.
 - When a folder holds both the `.nsp` and the `.nsz` of a game, the `.nsp` is used (nothing to unpack).
-- To check a compressed file without importing it: `nximport_cli --keys prod.keys check Game.nsz` (`peanuts/.build/nximport/nximport_cli` once the builder has built it).
+- To check a compressed file without importing it: `nximport_cli --keys prod.keys check Game.nsz` (`.build/nximport/nximport_cli` once the builder has built it).
 - Ctrl-C during the import stops it cleanly: no `.nup`, no temporary file.
 
 ## Flags
@@ -131,7 +131,7 @@ On Linux and macOS (x86-64 or arm64) the builder does that step itself for the g
 | Minecraft Dungeons II (`0100A7C01B792000`) | decodes its IoStore shader libraries (Oodle Leviathan) with `unoodle` | 15,826 of 15,826 keys on 1.1.3.0, arm64 macOS; needs the worker built with `-fno-strict-overflow` ([Leviathan on arm64](../../dm/third_party/ooz/README.md#leviathan-on-arm64-macos)) |
 | LEGO 2K Drive (`0100739018020000`) | reads its Unreal shader archives (LZ4, no Oodle) | 15,885 of 15,885 keys on 1.17 with 14 DLC, arm64 macOS |
 
-- **`unoodle`** is a small worker built from the open-source ooz decoder in [`dm/third_party/ooz`](../../dm/third_party/ooz/README.md). It is GPL-3.0-or-later and a program of its own: the builder's tools start it and talk to it over a pipe (`DM_OODLE_OOZ`). It is for the PC builder only: it is not in the APK, not in the on-device build and not in any release file. Its licence as that folder's README records it: the decoder's source file carries a GPL-3.0-or-later notice, but the ooz project has no licence file, and its files without a notice that hold decoder code are left out. The builder compiles it into `peanuts/.build/ooz` the first time such a game is built. It needs x86-64 or arm64 (on arm64 the decoder's SSE2 intrinsics come from `ooz_neon.h`, in NEON), g++ or clang++, and the `patch` program.
+- **`unoodle`** is a small worker built from the open-source ooz decoder in [`dm/third_party/ooz`](../../dm/third_party/ooz/README.md). It is GPL-3.0-or-later and a program of its own: the builder's tools start it and talk to it over a pipe (`DM_OODLE_OOZ`). It is for the PC builder only: it is not in the APK, not in the on-device build and not in any release file. Its licence as that folder's README records it: the decoder's source file carries a GPL-3.0-or-later notice, but the ooz project has no licence file, and its files without a notice that hold decoder code are left out. The builder compiles it into `.build/ooz` the first time such a game is built. It needs x86-64 or arm64 (on arm64 the decoder's SSE2 intrinsics come from `ooz_neon.h`, in NEON), g++ or clang++, and the `patch` program.
 - On Linux the builder compiles the `_nxaes` module for Unreal games so it can read encrypted pak indexes. It needs gcc or clang and Python's headers (`python3-dev` or `python3-devel`). macOS needs none: the pak reader uses the system's CommonCrypto. The split decodes the archives into `<TITLE ID>-work/android-shaders/ue_shaders` and reuses them while the game's paks are the same.
 - **ooz is not the game's own decoder**, and an Oodle stream has no checksum. So the pack is made only if the shader keys that come out of the split are exactly the ones in the game's profile; each key is a hash of its shader's bytes. With one key missing or one key more the build stops with a `[RED]` message that names the ooz decoder, and nothing it decoded is used. The usual cause is game files of another version than the profile's; build on the device then. A worker built before `-fno-strict-overflow` was in `build.sh` decodes Oodle Leviathan wrongly on arm64 macOS, with no error of its own (the split then stops at `neither an LSLG record nor an NVN2 one`); the builder rebuilds it when `build.sh` is newer.
 - Where the worker cannot be built (another processor, no compiler), the Unreal games are refused as above and Arceus and Z-A stop before the import with the reason. On Windows nothing changes: these games are refused as before. Other games with Oodle-compressed files (for example Bayonetta 3) are not on the list, because their decode was not checked on a PC; they still stop at the shader split.
@@ -140,7 +140,7 @@ On Linux and macOS (x86-64 or arm64) the builder does that step itself for the g
 
 ## Yaz0
 
-Nintendo's own games keep nearly all of their shaders in Yaz0 files (`.szs`, and `.bfres` members of SARC archives), and decoding them was nearly all of their shader split's time. On Linux the builder compiles the `_nxyaz0` module (Yaz0 in C, [`dm/peanuts/pack_worker/nxyaz0.c`](../../dm/peanuts/pack_worker/nxyaz0.c)) for its own Python into `peanuts/.build/pymod` and puts that folder on the pack step's `PYTHONPATH`; the APK carries the same module for the phone's split. The outputs are the same byte for byte with and without it. The builder gets this and the faster walk of a `.nup`, but none of the phone's keep rules: a build on a computer makes every shader, module and scan result again ([INCREMENTAL-BUILD.md](INCREMENTAL-BUILD.md)). It needs gcc or clang and Python's headers (`python3-dev` or `python3-devel`); without them the builder says so in a `note:` line and the split decodes in Python, about 20 times slower. On macOS and Windows the split decodes in Python.
+Nintendo's own games keep nearly all of their shaders in Yaz0 files (`.szs`, and `.bfres` members of SARC archives), and decoding them was nearly all of their shader split's time. On Linux the builder compiles the `_nxyaz0` module (Yaz0 in C, [`dm/peanuts/pack_worker/nxyaz0.c`](../../dm/peanuts/pack_worker/nxyaz0.c)) for its own Python into `.build/pymod` and puts that folder on the pack step's `PYTHONPATH`; the APK carries the same module for the phone's split. The outputs are the same byte for byte with and without it. The builder gets this and the faster walk of a `.nup`, but none of the phone's keep rules: a build on a computer makes every shader, module and scan result again ([INCREMENTAL-BUILD.md](INCREMENTAL-BUILD.md)). It needs gcc or clang and Python's headers (`python3-dev` or `python3-devel`); without them the builder says so in a `note:` line and the split decodes in Python, about 20 times slower. On macOS and Windows the split decodes in Python.
 
 ## .NET
 
@@ -150,9 +150,9 @@ The shader translator needs .NET. The builder points the tools it starts at the 
 
 - The `.nup` goes beside the first input file, named `<Name> [<TITLE ID>][v<version>].nup`. Characters Windows does not allow in the name become `-`.
 - The title's icon goes beside the `.nup` as `<the .nup's name without .nup>.png` (`nximport_cli icon`, from the base file, else the update). It is written for `.nsp`, `.xci`, `.nsz` and `.xcz` inputs, also when the `.nup` is reused and only the PNG is missing (`--force-nup` writes it again). A failure is a warning, not an error. `--push` copies it beside the `.nup` on the phone, where the Peanuts library takes it as the game's icon when the game has none yet: it must be a PNG of at most 4 MiB, and once the library has an icon for a title it keeps it. Since issue #158 the `.nup` also carries the icon itself (its base package's meta block, which `nximport` writes); the library reads the PNG beside it first, then the icon inside.
-- With an update, the `.nup` holds the update package alone (since Peanuts Native 0.1.7). An update's package carries a full RomFS (its patch applied), so the base package was a second copy that playing the update never reads, and a game whose data is one big archive the update touches doubled (Yoshi's Crafted World 11.34 GB, now 5.67 GB). The base file is still an input: the update's patch reads it. The update is marked standalone and carries the icon, title and publisher. `nximport_cli nup --keep-base` writes the base package too (to play version 0 from the `.nup`). An older `.nup` is fixed in place with `peanuts/scripts/nup_drop_base.py <file.nup>` (or on the phone, without copying it over, with `--adb <serial> <path on the phone>`): no dumps or keys, every kept file byte for byte.
+- With an update, the `.nup` holds the update package alone (since Peanuts Native 0.1.7). An update's package carries a full RomFS (its patch applied), so the base package was a second copy that playing the update never reads, and a game whose data is one big archive the update touches doubled (Yoshi's Crafted World 11.34 GB, now 5.67 GB). The base file is still an input: the update's patch reads it. The update is marked standalone and carries the icon, title and publisher. `nximport_cli nup --keep-base` writes the base package too (to play version 0 from the `.nup`). An older `.nup` is fixed in place with `scripts/nup_drop_base.py <file.nup>` (or on the phone, without copying it over, with `--adb <serial> <path on the phone>`): no dumps or keys, every kept file byte for byte.
 - The pack goes to `<folder of the .nup>/<TITLE ID>-work/android-pack`.
-- The importer is built into `peanuts/.build/nximport`, the Oodle worker into `peanuts/.build/ooz`, and `_nxaes` and `_nxyaz0` into `peanuts/.build/pymod` (all git-ignored).
+- The importer is built into `.build/nximport`, the Oodle worker into `.build/ooz`, and `_nxaes` and `_nxyaz0` into `.build/pymod` (all git-ignored).
 - **Keep the `.nup` (and so the work folder) or at least the shader cache on a local disk, not on an exFAT or FAT drive.** The shader library's cache
   (`<TITLE ID>-work/android-shaders/lib/v-<V>/results`) keeps one small file per shader for the next build, and each file takes at least one allocation
   unit. External drives formatted exFAT on macOS often have 1 MiB units: on one, Mario Kart 8 Deluxe's 59,302 files took 58 GB for under 1 GB of data,
@@ -187,7 +187,7 @@ library, and then makes the environment again):
 
 ```sh
 J=10 XLATE=<folder>/dmsh_xlate.dylib SPIRV_VAL=<env>/lib/libSPIRV-Tools-shared.dylib DMSH_VK_PROCS=10 \
-  <env>/bin/python peanuts/scripts/peanuts_build.py "Game folder" --nup <folder on a local disk> --push -- -j 10 -J 10
+  <env>/bin/python scripts/peanuts_build.py "Game folder" --nup <folder on a local disk> --push -- -j 10 -J 10
 ```
 
 `sysctl -n hw.ncpu` gives the number of cores. Rebuild the library after a change to the translator's sources (`xlate_tree.py --check-lib <library>` says

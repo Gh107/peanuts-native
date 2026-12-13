@@ -72,7 +72,7 @@ import java.util.zip.ZipInputStream;
 public final class ModPort {
     /**
      * What a recipe can ask of this app (a kit names the level it needs; an older app keeps its earlier kit). ROWS are the row kinds each level brought, the
-     * first level's first; a new row kind, or a row that needs something new of the game's host, is one level more (peanuts/scripts/kits.py reads ROWS)
+     * first level's first; a new row kind, or a row that needs something new of the game's host, is one level more (scripts/kits.py reads ROWS)
      */
     static final String[] ROWS = {"name match drop move text texture gamefile", "newtexture frame cup track pane textpane member menutext song"};
     public static final int LEVEL = ROWS.length;

@@ -1,6 +1,6 @@
 // PEANUTS: ShaderUpgrade (the in-place shader upgrade, ~/pn-build/xver-upgrade-spec.md) and CheckDue's unchecked marker on the JVM: which libraries of a pack
 // get an upgrade, the tool's two calls and every way they end, the marker that names its library by id (critique B1, review M3/M4), the job record an upgrade
-// makes current (M1). peanuts/tests/test_shader_upgrade.py compiles and runs it ("--id <file>" prints a library's id, which that test compares with shader_reuse.py's).
+// makes current (M1). tests/test_shader_upgrade.py compiles and runs it ("--id <file>" prints a library's id, which that test compares with shader_reuse.py's).
 // The versions are made up: nothing here depends on this tree's DMSH_VK_CHAIN
 package dev.peanuts.build;
 

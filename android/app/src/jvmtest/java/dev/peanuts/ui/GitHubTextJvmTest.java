@@ -1,4 +1,4 @@
-// PEANUTS: GitHubText and CompanionNotes on the JVM (peanuts/tests/test_github_text.py); prints "ok <n>" or throws
+// PEANUTS: GitHubText and CompanionNotes on the JVM (tests/test_github_text.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.List;

@@ -8,7 +8,7 @@ import java.util.Map;
  * and the page plays at Y's release, so the release of the press that opened the page came to the page and started the game, even for a quick tap. A
  * release counts here only when this page also saw its press: the same key and the same down time (a release carries its press's down time). A held
  * key's repeats change nothing, and a cancelled release (the window lost the focus) does nothing. Plain Java, so the rule is tested on the JVM
- * (PressesJvmTest); the Android constants below are copied, and peanuts/tests/test_game_page.py checks them.
+ * (PressesJvmTest); the Android constants below are copied, and tests/test_game_page.py checks them.
  */
 final class Presses {
     // android.view.KeyEvent

@@ -9,7 +9,7 @@ import java.util.Locale;
 /**
  * The list of one kind of folder (FolderKind), as plain data: what a store reads back, what an added or a removed folder makes of it, and which folder of a list
  * holds a file. Paths are /storage paths as the folder picker gives them (Upstream.treeToPath); a trailing slash never makes a second entry. Plain Java (no
- * android.*): peanuts/tests/test_folder_list.py runs FolderListJvmTest on it.
+ * android.*): tests/test_folder_list.py runs FolderListJvmTest on it.
  */
 public final class FolderList {
     private FolderList() {}

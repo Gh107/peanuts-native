@@ -74,7 +74,7 @@ call `Haptics` themselves, and both would play.
   need no code in `Ui` and `PUi`; their surfaces ask `ThemeParts` (below) with the same calls in both files, so the drift check above still holds
   (its only new line is `Ui`'s import of `ThemeParts`, which `PUi` shares a package with). `Backdrop` draws the theme's background in `BananaBackgroundView` (four PEANUTS lines) as one field over both screens
   (`BackgroundFlow.place`); `ThemePage` is the page of cards (the bottom screen stays with it, `AppScreens`, and is made again in a chosen theme,
-  `BottomScreen.restyle`); `ThemeRing` the frame round a starting game's cover, in the cover's rounded square (StartView). `peanuts/tests/test_themes.py`.
+  `BottomScreen.restyle`); `ThemeRing` the frame round a starting game's cover, in the cover's rounded square (StartView). `tests/test_themes.py`.
 - `ThemeParts`, `Glass`, `FocusGlide`, `Slide`, `GlassSwitch`, `Toasts`, `Spring` — a theme's components ([THEMES.md](../../../../../../../../peanuts-docs/players/THEMES.md), the
   component contract). `ThemeParts` holds each theme's look (materials, corners, focus, press, motion) and is what the shared builders ask for every
   surface: `Ui`, `PUi`, `Strip`, `PadFocus`, `Motion`, and the few pages that draw a card of their own (`GamePage`, `GameSheet`, `SettingsPage`,
@@ -91,7 +91,7 @@ call `Haptics` themselves, and both would play.
   Game options › Pictures (`GamePage`, Game options area): a chosen cover takes the place of `files/icons/<title ID>.png`, the game's own kept beside
   it; its picker results come back through `LibrarySettings.result` (88, 89). One upstream line: `InGamePanel` keeps a chosen cover over the game's own icon.
 - `Winter`, `ThemeUnlock` — Winter, the limited theme. `ThemeUnlock` reads the file Theme › Import takes (a zip with `peanuts-unlock.txt`, made by
-  `peanuts/scripts/theme_unlock.py`) and checks its code against the SHA-256 in `KNOWN`; `Themes.unlock` keeps it (`peanuts_unlocks`) and `Themes.shown`
+  `scripts/theme_unlock.py`) and checks its code against the SHA-256 in `KNOWN`; `Themes.unlock` keeps it (`peanuts_unlocks`) and `Themes.shown`
   puts the unlocked theme first on the Theme page. `Winter` draws its snowy night for `Backdrop` (and a puff of snow at a tap, `Backdrop.taps`), its
   wreath for `ThemeRing` and its candy-cane fill for `Strip`.
 

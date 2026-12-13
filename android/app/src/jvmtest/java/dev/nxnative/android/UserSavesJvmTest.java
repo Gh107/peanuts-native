@@ -1,4 +1,4 @@
-// PEANUTS: new file. Saves for each user (issue #422) on the JVM, run by peanuts/tests/test_user_saves.py with SaveStore and UserSaveDirs.
+// PEANUTS: new file. Saves for each user (issue #422) on the JVM, run by tests/test_user_saves.py with SaveStore and UserSaveDirs.
 package dev.nxnative.android;
 
 import java.io.File;

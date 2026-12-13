@@ -68,7 +68,7 @@ The app writes the entries by their path, so it needs All files access (as it do
 waiting for it. A frontend's player for Peanuts Native lists `nutshell` beside `nup` among its file extensions.
 
 Code: `android/app/src/main/java/dev/peanuts/launch/FrontendFolder.java` (the folder, the launch's title ID) and
-`FrontendEntry.java` (names and texts, checked on the JVM by `peanuts/tests/test_frontend_folder.py`).
+`FrontendEntry.java` (names and texts, checked on the JVM by `tests/test_frontend_folder.py`).
 
 ## The launch contract, for emulator frontends
 

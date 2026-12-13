@@ -79,4 +79,4 @@ The profile gives the alias region 16 GiB without changing the heap capacity, po
 - Frame rate: only 30 and 60 are offered and timed (the walk at both). Battle and cutscene speed at 60 were not timed separately; 40 / 45 are not offered.
 - Not played: save and load, play past the ruins, a fight on the Qualcomm driver, and 10 minutes on it. No memory peak at a heavy spot.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). Use Turnip: on Qualcomm's own driver tree shadows draw as squares. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). Use Turnip: on Qualcomm's own driver tree shadows draw as squares. <!-- PEANUTS: on the 0.2.0 release list -->

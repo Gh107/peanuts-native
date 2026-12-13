@@ -1,4 +1,4 @@
-// PEANUTS: SetupSteps on the JVM (peanuts/tests/test_setup_steps.py); prints "ok <n>" or throws
+// PEANUTS: SetupSteps on the JVM (tests/test_setup_steps.py); prints "ok <n>" or throws
 package dev.peanuts.setup;
 
 import dev.peanuts.setup.SetupSteps.State;

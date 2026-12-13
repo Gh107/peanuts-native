@@ -1,10 +1,10 @@
 # PEANUTS: the game lane (CONTRIBUTING.md, "The game lane"). Two jobs:
 # - Game rules (pull_request, a read-only token and no secrets): on every pull request that touches a game, the rules it is sent back for, by
-#   peanuts/scripts/pr_ready.py (the split rule, the profile rules and every other mechanical rule), then per game check-profiles.sh, kits.py
+#   scripts/pr_ready.py (the split rule, the profile rules and every other mechanical rule), then per game check-profiles.sh, kits.py
 #   equivalence and the docs test. It passes the pull request's labels and body from the event: a maintainer's migration (the label migration and an
 #   "Identical output:" line in the body) has the split rule and the kit notes' next version as notes. It runs again when a label or the body changes.
 # - Game lane (pull_request_target, a token that may label and comment): a pull request that changes one game's files and nothing else
-#   (peanuts/scripts/game_lane.py) gets the label game-lane, and the game's named authors (its kit notes, peanuts/kits/games/<title ID>.tsv) are asked
+#   (scripts/game_lane.py) gets the label game-lane, and the game's named authors (its kit notes, kits/games/<title ID>.tsv) are asked
 #   to review it in a comment that mentions them: GitHub requests reviews only from accounts with access to the repository, and a mention reaches
 #   every account. Nothing of the pull request is checked out or run: its file names and patches come from the API, the kit notes from its base
 #   branch, game_lane.py from the default branch, whose copy of this file pull_request_target runs. Values reach the scripts as environment variables.
@@ -15,8 +15,8 @@ on:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]   # a label or the body changes what pr_ready.py holds a migration to
     paths:
       - 'dm/games/**'
-      - 'peanuts/kits/games/**'
-      - 'peanuts/kits/mods/**'
+      - 'kits/games/**'
+      - 'kits/mods/**'
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review]
 
@@ -54,16 +54,16 @@ jobs:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}   # only a maintainer can label a pull request: migration is the maintainer's
         run: |
           printf '%s' "$BODY" > "$RUNNER_TEMP/body"
-          python3 peanuts/scripts/pr_ready.py --base "origin/$BASE_REF" --body "$RUNNER_TEMP/body" --labels "$LABELS"
+          python3 scripts/pr_ready.py --base "origin/$BASE_REF" --body "$RUNNER_TEMP/body" --labels "$LABELS"
       - name: Per game, check-profiles.sh and kits.py equivalence; the docs test
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           fail=0
-          for g in $(git diff --name-only "origin/$BASE_REF...HEAD" | sed -nE 's,^(dm/games/|peanuts/kits/games/|peanuts/kits/mods/)([0-9A-F]{16}).*,\2,p' | sort -u); do
+          for g in $(git diff --name-only "origin/$BASE_REF...HEAD" | sed -nE 's,^(dm/games/|kits/games/|kits/mods/)([0-9A-F]{16}).*,\2,p' | sort -u); do
             [ -f "dm/games/$g/game.tsv" ] || continue   # a profile taken out
-            sh peanuts/scripts/check-profiles.sh "$g" || fail=1
-            python3 peanuts/scripts/kits.py equivalence --only "$g" || fail=1
+            sh scripts/check-profiles.sh "$g" || fail=1
+            python3 scripts/kits.py equivalence --only "$g" || fail=1
           done
           python3 dm/tools/tests/test_docs.py || fail=1
           exit $fail
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: peanuts/scripts/game_lane.py
+          sparse-checkout: scripts/game_lane.py
           sparse-checkout-cone-mode: false
       - name: One game's files, its authors asked to review
         env:
@@ -93,14 +93,14 @@ jobs:
           FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           set -euo pipefail
-          [ -f peanuts/scripts/game_lane.py ] || { echo "the default branch has no game_lane.py yet"; exit 0; }
+          [ -f scripts/game_lane.py ] || { echo "the default branch has no game_lane.py yet"; exit 0; }
           tmp=$(mktemp -d)
           gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$tmp/labels"   # a failed lookup stops here: no second label or comment
           labeled=$(grep -cx game-lane "$tmp/labels" || true)
           game=''
           if [ "$FILES" -le 300 ]; then
             gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | @json' > "$tmp/files"
-            game=$(python3 peanuts/scripts/game_lane.py which "$tmp/files" || true)
+            game=$(python3 scripts/game_lane.py which "$tmp/files" || true)
           fi
           if [ -z "$game" ]; then
             [ "$labeled" = 0 ] || gh api -X DELETE "repos/$REPO/issues/$PR/labels/game-lane" > /dev/null
@@ -113,7 +113,7 @@ jobs:
           gh api "repos/$REPO/issues/$PR/labels" -f 'labels[]=game-lane' > /dev/null
           who=''
           if gh api -X GET -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/peanuts/kits/games/$game.tsv" -f ref="$BASE" > "$tmp/notes" 2> /dev/null; then
-            who=$(python3 peanuts/scripts/game_lane.py authors "$tmp/notes" | grep -vixF -- "$AUTHOR" | sed 's/^/@/' | paste -sd ' ' || true)
+            who=$(python3 scripts/game_lane.py authors "$tmp/notes" | grep -vixF -- "$AUTHOR" | sed 's/^/@/' | paste -sd ' ' || true)
           fi
           [ -n "$who" ] || { echo "no other author named in its kit notes: the maintainer reviews it"; exit 0; }
           gh api "repos/$REPO/issues/$PR/comments" -f body="This pull request changes only the files of $game, so it is in the game lane. $who, you are named in this game's kit notes: please review it, with an approval or a comment here. Once its checks pass, the maintainer lands it with the day's other game-lane pull requests and publishes it as a kit fix (CONTRIBUTING.md, \"The game lane\")." > /dev/null

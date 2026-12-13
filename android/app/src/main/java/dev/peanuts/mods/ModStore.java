@@ -22,7 +22,7 @@ import java.util.Set;
  * (dev.peanuts.build.ModBuild) — and all of a "code" mod, its files and cheats too, applies only to a start that plays that build ({@link #contributing}).
  * <p>
  * This class is plain Java (no {@code android.*}, no {@code org.json}) so it can be exercised by a JVM-only test the same way
- * {@code dev.peanuts.build.RuntimeShaderMap} is ({@code peanuts/tests/test_mod_store.py}): javac it alone, run a small driver against a real temp
+ * {@code dev.peanuts.build.RuntimeShaderMap} is ({@code tests/test_mod_store.py}): javac it alone, run a small driver against a real temp
  * directory. The hand-rolled JSON in {@link #readJson}/{@link #writeJson} covers exactly the five flat fields {@code mod.json} ever has — never a
  * general-purpose parser, and never used for anything else in this package.
  */

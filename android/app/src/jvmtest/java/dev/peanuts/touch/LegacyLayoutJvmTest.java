@@ -8,7 +8,7 @@ import java.util.List;
 
 /**
  * LegacyLayout on the JVM (argument: touch-legacy-layout.txt; prints "ok" or throws). The file holds what TouchControls.layout() at 8f11b3190 did, run by
- * peanuts/scripts/touch_legacy_snapshots.py on screens of nine shapes (phone landscape and portrait, a 4:3 tablet, both screens of a foldable, a short screen
+ * scripts/touch_legacy_snapshots.py on screens of nine shapes (phone landscape and portrait, a 4:3 tablet, both screens of a foldable, a short screen
  * that shrinks the controls, the Thor's top screen, an ultrawide phone, a smaller picture), each with no group moved and with two sets of moved and scaled
  * groups. Each centre and radius must match within a pixel: from LegacyLayout itself, and after the move-over (placed controls, written into the layout,
  * read back and drawn again).

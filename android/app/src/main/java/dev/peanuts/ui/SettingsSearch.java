@@ -7,7 +7,7 @@ import java.util.Locale;
 /**
  * One search over every setting (SettingsPage's search sheet), with Advanced's rule (AdvancedTable.visible): a row matches when every word of the query is
  * in its text, here its title, its section and group, its value and what it does (SettingsHelp). Rows whose title starts with the query come first, then
- * rows whose title has every word, then the rest, each in the order Settings shows them. Plain Java, no Android: peanuts/tests/test_settings_search.py runs
+ * rows whose title has every word, then the rest, each in the order Settings shows them. Plain Java, no Android: tests/test_settings_search.py runs
  * SettingsSearchJvmTest on it.
  */
 public final class SettingsSearch {

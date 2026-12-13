@@ -4,7 +4,7 @@ import dev.peanuts.online.OnlineStatus.Reason;
 
 import java.util.Arrays;
 
-/** OnlineStatus.decide and its helpers on the JVM (peanuts/tests/test_nextendo_account.py); OnlineEnv.launcherOnly has OnlineEnvJvmTest */
+/** OnlineStatus.decide and its helpers on the JVM (tests/test_nextendo_account.py); OnlineEnv.launcherOnly has OnlineEnvJvmTest */
 public final class OnlineStatusJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
     private static final long H = 3600_000L;

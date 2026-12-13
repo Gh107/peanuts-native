@@ -1,4 +1,4 @@
-// PEANUTS: CrackedCount on the JVM (peanuts/tests/test_peanuts_cracked.py); prints "ok <n>" or throws
+// PEANUTS: CrackedCount on the JVM (tests/test_peanuts_cracked.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.Arrays;

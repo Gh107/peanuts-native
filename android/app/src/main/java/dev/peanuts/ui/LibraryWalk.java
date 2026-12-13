@@ -11,7 +11,7 @@ import java.util.Set;
  * game's code in a layout upstream's DumpLayout reads ({@link #isDump}), and is not walked further. Mods are left out (issue #46): a mod for Eden or Atmosphere is
  * a folder with exefs/ and romfs/ too, but its exefs/ holds patches and at most its own main.npdm and main, never the SDK's module sdk or the dynamic loader rtld ({@link #wholeCode});
  * and the walk does not go into a folder named mods, load (Eden's and yuzu's) or atmosphere below the root. Before, a mod with a main.npdm was taken as a dump
- * of the game, and a dump wins over the game's NSP. Plain Java (no android.*) so peanuts/tests/test_library_walk.py runs it on the JVM.
+ * of the game, and a dump wins over the game's NSP. Plain Java (no android.*) so tests/test_library_walk.py runs it on the JVM.
  */
 final class LibraryWalk {
     private LibraryWalk() {}

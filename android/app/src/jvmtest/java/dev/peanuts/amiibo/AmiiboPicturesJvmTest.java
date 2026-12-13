@@ -21,7 +21,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The amiibo pictures as a strict opt-in, on the JVM (peanuts/tests/test_amiibo.py, with stand-ins for Android's classes): AmiiboPictures.load opens no
+ * The amiibo pictures as a strict opt-in, on the JVM (tests/test_amiibo.py, with stand-ins for Android's classes): AmiiboPictures.load opens no
  * connection, makes no cache folder and answers at once with none (Peanuts' own card) unless the player turned the pictures on and amiibo is on
  * somewhere (Settings' row or a game's own switch). Every http and https connection the JVM opens is counted here, and none reaches the network.
  */

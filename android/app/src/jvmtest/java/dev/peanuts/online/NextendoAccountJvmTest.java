@@ -37,7 +37,7 @@ import java.util.function.Function;
  * The account's rules (NextendoAccount, NextendoApi, NextendoSignIn, NextendoCatalog, NextendoJson) against a fake Nextendo on 127.0.0.1: every kind of 401,
  * refresh rotation with two callers at once, 429 with Retry-After, 503, no network, each online-status reason, the signed catalog (a bad signature, an
  * expired catalog, a wrong version), the loopback (cancelled, timed out, another state, refused), two users with two accounts or one. Every token the fake
- * hands out holds SECRET: no log line may. Run by peanuts/tests/test_nextendo_account.py; prints "ok".
+ * hands out holds SECRET: no log line may. Run by tests/test_nextendo_account.py; prints "ok".
  */
 public final class NextendoAccountJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }

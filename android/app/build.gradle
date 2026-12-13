@@ -58,9 +58,9 @@ def commit = gitOut(['rev-parse', '--short=12', 'HEAD'])
 def branch = gitOut(['rev-parse', '--abbrev-ref', 'HEAD'])
 def dirty = gitOut(['status', '--porcelain', '--untracked-files=no']) ? '+dirty' : ''
 // PEANUTS: what the Peanuts Native app shows as its build, in place of branch@commit[+dirty]: "peanuts-native-<version>" for the release (-PnxRelease=true, its
-// -PnxVersion) and "peanuts-native-<version>-dev" for every other build, <version> then being the one in work (peanuts/VERSION, unless -PnxVersion names one).
+// -PnxVersion) and "peanuts-native-<version>-dev" for every other build, <version> then being the one in work (VERSION, unless -PnxVersion names one).
 // The commit stays in each log's "nxnative <version> (<commit>)" line. Empty for any other app
-def peanutsVersionFile = file('../../peanuts/VERSION')
+def peanutsVersionFile = file('../../VERSION')
 def peanutsVersion = providers.gradleProperty('nxVersion').getOrElse(peanutsVersionFile.isFile() ? peanutsVersionFile.text.trim() : '0.0.0')
 def nxPeanutsId = nxApp == 'peanuts' ? "peanuts-native-${peanutsVersion}" + (nxRelease ? '' : '-dev') : ''
 // Lossless Scaling frame generation (GPL-3.0-or-later, dm/gfx/vk_android/lsfg): in by default, which makes the APK GPL-3.0-or-later; -PnxLsfg=false builds without it (the packer's libdmsh_xlate.so is GPL-3.0-or-later too: android/NOTICE.md)
@@ -83,18 +83,18 @@ if (!(nxNextendoClientId ==~ /(nxc_[A-Za-z0-9_-]{4,64})?/)) throw new GradleExce
 if (!(nxPackEngine in ['fake', 'native'])) throw new GradleException("nxPackEngine must be native or fake, not $nxPackEngine")
 // PEANUTS: build kits (peanuts-docs/development/BUILD-KITS.md). -PnxKits=bundled keeps every game's tables in tools.zip as before (the default, for every build); remote
 // leaves them out of the APK, and the app downloads each game's build kit (./gradlew nxKits) when it builds the game. A release turns it on with -PnxKits=remote
-// once the kits of its version are on its line's kits release (peanuts/scripts/release-kits.sh): an APK without its kits published could build nothing
+// once the kits of its version are on its line's kits release (scripts/release-kits.sh): an APK without its kits published could build nothing
 def nxKits = providers.gradleProperty('nxKits').getOrElse('bundled')
 if (!(nxKits in ['bundled', 'remote'])) throw new GradleException("nxKits must be bundled or remote, not $nxKits")
 if (nxKits == 'remote' && !(nxGenericHost && nxPackEngine == 'native')) throw new GradleException('-PnxKits=remote needs the generic host and the native pack engine')
 // PEANUTS: the releases' signing key (BUILD-KITS.md, Signing): a remote app takes a fetched manifest, history or index only with its signature (Kits.signed).
-// peanuts/kits/signing-key.pub (kits.py keygen), or -PnxKitsKey=<file> for a test key
+// kits/signing-key.pub (kits.py keygen), or -PnxKitsKey=<file> for a test key
 // PEANUTS: mod kits (BUILD-KITS.md, "Mod kits"): a bundled APK brings each port's newest kit, a remote one gets it when the mod is added; -PnxModKits=true (the default)
 // also lets a bundled APK take newer ones once the player allows downloads, which needs the key in it too. -PnxModKits=false: it keeps the kits it came with
 def nxModKits = providers.gradleProperty('nxModKits').getOrElse('true').toBoolean()
 def nxKitsKey = ''
 if (nxKits == 'remote' || nxModKits) {
-    def keyFile = file(providers.gradleProperty('nxKitsKey').getOrElse('../../peanuts/kits/signing-key.pub'))
+    def keyFile = file(providers.gradleProperty('nxKitsKey').getOrElse('../../kits/signing-key.pub'))
     if (nxKits == 'remote' && !keyFile.isFile()) throw new GradleException("-PnxKits=remote needs the releases' signing key, $keyFile (peanuts-docs/development/BUILD-KITS.md, Signing)")
     if (keyFile.isFile()) nxKitsKey = keyFile.getText('US-ASCII').replaceAll(/-----[A-Z ]+-----/, '').replaceAll(/\s/, '')
 }
@@ -419,9 +419,9 @@ def aspectPlanOf = { String game ->
         c[1..4].join(',')
     }.join(';')
 }
-// Whether the profile's aspect_plan rows were never run on a device: "1" for a profile with rows that peanuts/aspect-tested.tsv does not list, else empty
+// Whether the profile's aspect_plan rows were never run on a device: "1" for a profile with rows that release/aspect-tested.tsv does not list, else empty
 // (Profile.aspectUntested, column 40: Fill then says it is untested on this game). A test result, not a game.tsv key: the profile only describes the game
-def aspectTested = new File(repo, 'peanuts/aspect-tested.tsv').readLines().findAll { it.trim() && !it.startsWith('#') }.collect { it.split('\t')[0].trim() } as Set
+def aspectTested = new File(repo, 'release/aspect-tested.tsv').readLines().findAll { it.trim() && !it.startsWith('#') }.collect { it.split('\t')[0].trim() } as Set
 def aspectUntestedOf = { String game -> !tsvRows(game, 'aspect_plan').isEmpty() && !aspectTested.contains(game) ? '1' : '' }
 def aspectsOf = { String game -> tsvRows(game, 'aspect').findAll { it.size() > 1 && it[1].trim() }.collect { it[1].trim() }.join(',') }   // game.tsv aspect rows: the picture shapes whose 3D cameras the host follows, no module variant ("21:9,4:3"); Game settings > Aspect ratio
 // PEANUTS: the Console mode row and the firmware-font check as profile facts (dm/games/README.md screen_mode_free, screen_mode_handheld, screen_mode_note,
@@ -648,7 +648,7 @@ if (nxPackEngine == 'native') {
     need += ['lib/libunoodle.so']   // PEANUTS: the split's Oodle decoder (zbic makes it too); without it the split waits for the rewrite beside it at its first Oodle stream
     // PEANUTS: HAL's .cmp containers need lz4.frame; an older stage silently lost Kirby's 9,693 particle shaders (issue #78).
     need += ['python/lib/python3.14/site-packages/lz4/frame/__init__.py', 'python/lib/python3.14/site-packages/lz4/frame/_frame.cpython-314-aarch64-linux-android.so']
-    // PEANUTS: shader_split.py's Yaz0 in C (dm/peanuts/pack_worker/nxyaz0.c); a stage without it splits in Python, many times slower (peanuts/scripts/ondevice-stage.sh <work dir> zbic adds it)
+    // PEANUTS: shader_split.py's Yaz0 in C (dm/peanuts/pack_worker/nxyaz0.c); a stage without it splits in Python, many times slower (scripts/ondevice-stage.sh <work dir> zbic adds it)
     need += ['python/lib/python3.14/lib-dynload/_nxyaz0.cpython-314-aarch64-linux-android.so']
     need.each { if (!new File(stage, it).isFile()) throw new GradleException("$stage has no $it: run android/ondevice/build.sh <work dir> (it makes <work dir>/stage)") }
     // The stage's translator must be built from this tree: vk_android_build.py check_translator refuses any other on the phone, so an APK with a stale one fails
@@ -673,7 +673,7 @@ if (nxPackEngine == 'native') {
         doLast {
             def sha = java.security.MessageDigest.getInstance('SHA-256').digest(src.bytes).encodeHex().toString()
             if (!new String(lib.bytes, 'ISO-8859-1').contains(sha))
-                throw new GradleException("$lib was not built from this tree's spvn.c (SHA-256 $sha): run android/ondevice/build.sh <work dir> zbic (Linux: peanuts/scripts/ondevice-stage.sh <work dir> zbic)")
+                throw new GradleException("$lib was not built from this tree's spvn.c (SHA-256 $sha): run android/ondevice/build.sh <work dir> zbic (Linux: scripts/ondevice-stage.sh <work dir> zbic)")
         }
     }
     // PEANUTS end
@@ -685,7 +685,7 @@ if (nxPackEngine == 'native') {
         doLast {
             def sha = java.security.MessageDigest.getInstance('SHA-256').digest(src.bytes).encodeHex().toString()
             if (!new String(lib.bytes, 'ISO-8859-1').contains(sha))
-                throw new GradleException("$lib was not built from this tree's rwspin.c (SHA-256 $sha): run android/ondevice/build.sh <work dir> zbic (Linux: peanuts/scripts/ondevice-stage.sh <work dir> zbic)")
+                throw new GradleException("$lib was not built from this tree's rwspin.c (SHA-256 $sha): run android/ondevice/build.sh <work dir> zbic (Linux: scripts/ondevice-stage.sh <work dir> zbic)")
         }
     }
     // PEANUTS end
@@ -700,7 +700,7 @@ if (nxPackEngine == 'native') {
             srcs.each { md.update(it.bytes) }
             def sha = md.digest().encodeHex().toString()
             if (!new String(lib.bytes, 'ISO-8859-1').contains('unoodle_source=' + sha))
-                throw new GradleException("$lib was not built from this tree's dm/third_party/ooz (sources SHA-256 $sha): run android/ondevice/build.sh <work dir> zbic (Linux: peanuts/scripts/ondevice-stage.sh <work dir> zbic)")
+                throw new GradleException("$lib was not built from this tree's dm/third_party/ooz (sources SHA-256 $sha): run android/ondevice/build.sh <work dir> zbic (Linux: scripts/ondevice-stage.sh <work dir> zbic)")
         }
     }
     // PEANUTS end
@@ -780,10 +780,10 @@ if (nxPackEngine == 'native') {
 // kits.py mods build (the same bytes release-kits.sh publishes). A remote APK carries the list alone and gets a mod's kit when the mod is added, like a game's build kit
 def modKitsAssets = layout.buildDirectory.dir('generated/nxmodkits/assets')
 def modKits = tasks.register('nxModKitsAssets') {
-    def script = new File(repo, 'peanuts/scripts/kits.py')
+    def script = new File(repo, 'scripts/kits.py')
     def out = modKitsAssets.get().dir('kits/mods').asFile
     def cmd = ['python3', script.path, 'mods', 'build', out.path] + (nxKits == 'remote' ? ['--list-only'] : []) + nxGames.collectMany { ['--only', it] }
-    inputs.files(script, new File(repo, 'peanuts/kits/mods'), new File(repo, 'peanuts/catalog'), new File(repo, 'android/app/src/main/java/dev/peanuts/mods/ModPort.java'))   // PEANUTS: the catalogue's entries are rows of the list
+    inputs.files(script, new File(repo, 'kits/mods'), new File(repo, 'kits/catalog'), new File(repo, 'android/app/src/main/java/dev/peanuts/mods/ModPort.java'))   // PEANUTS: the catalogue's entries are rows of the list
     inputs.files(nxGames.collect { new File(repo, "dm/games/$it/mod_ports") })
     inputs.property('games', nxGames)
     inputs.property('kits', nxKits)
@@ -819,7 +819,7 @@ if (nxGenericHost) {
         inputs.files(nxGames.collect { new File(repo, "dm/games/$it/vk_programs.bin") }.findAll { it.isFile() })   // PEANUTS: the .programs assets' inputs
         inputs.files(seeds)
         // PEANUTS: release seeds captured on the device are private build inputs.
-        def manifest = new File(repo, 'peanuts/prewarm-sha256.tsv')
+        def manifest = new File(repo, 'release/prewarm-sha256.tsv')
         def seedDir = providers.environmentVariable('PN_PREWARM_SEEDS').getOrElse('')
         def expectedSeeds = manifest.readLines('UTF-8').collectEntries { line ->
             def fields = line.split('\t')
@@ -877,11 +877,11 @@ if (nxGenericHost) {
     // PEANUTS begin: build kits (peanuts-docs/development/BUILD-KITS.md). ./gradlew nxKits writes, into build/nxkits, for each of nxGames the kit the app downloads when it
     // builds the game: kit-<title ID>-<first 12 hex digits of its SHA-256>.zip, holding what a bundled APK carries for the game at the same paths (its
     // dm/games/<title ID>/ as tools.zip takes it, and assets/profiles' files) and kit.tsv; and kits-<version>.tsv, the manifest
-    // peanuts/scripts/release-kits.sh uploads. A remote APK carries the manifest as assets/kits/manifest.tsv. Fixed entry times: the same tree makes the same bytes
+    // scripts/release-kits.sh uploads. A remote APK carries the manifest as assets/kits/manifest.tsv. Fixed entry times: the same tree makes the same bytes
     def kitsOut = layout.buildDirectory.dir('nxkits')
     def kitsAssets = layout.buildDirectory.dir('generated/nxkits/assets')
-    // each game's version: the newest of its notes, peanuts/kits/games/<title ID>.tsv (kits.py verify: a kit that changed has a new one), 1.0.0 for a game without
-    def kitNotes = new File(repo, 'peanuts/kits/games')
+    // each game's version: the newest of its notes, kits/games/<title ID>.tsv (kits.py verify: a kit that changed has a new one), 1.0.0 for a game without
+    def kitNotes = new File(repo, 'kits/games')
     // the game index, kits-index-<version>.tsv: each game's NX_PROFILES row as Profile.parse reads it (the same rows, real tabs and line ends), so a fix on the kits
     // release can change what the launcher knows of a game, a build row for one, without an app update. A remote APK carries it and the history as assets/kits/
     def kitIndex = "# build kit index\tformat 1\tapp $nxVersion\n" + nxProfiles.replace('\\t', '\t').replace('\\n', '\n') + '\n'
@@ -893,7 +893,7 @@ if (nxGenericHost) {
         inputs.files(genProfiles)
         inputs.property('version', nxVersion)
         inputs.property('commit', commit ?: 'unknown')
-        inputs.files(fileTree(kitNotes), new File(repo, 'peanuts/scripts/kits.py'), new File(repo, 'peanuts/kits/first-versions.tsv'))
+        inputs.files(fileTree(kitNotes), new File(repo, 'scripts/kits.py'), new File(repo, 'kits/first-versions.tsv'))
         inputs.property('index', kitIndex)
         outputs.dir(kitsOut)
         outputs.dir(kitsAssets)
@@ -946,10 +946,10 @@ if (nxGenericHost) {
                 def baseline = row == null ? '0' : row.drop(1).collect { it.trim() }.join('\t')
                 rows << ([g, version, name, zip.length, h, build, play] + (kitBaselines ? [baseline] : [])).join('\t')
             }
-            // from 0.2.0 on each kit's minimum app version (kits.py min-app: the highest of the line's X.Y.0 and the first app versions, peanuts/kits/first-versions.tsv,
+            // from 0.2.0 on each kit's minimum app version (kits.py min-app: the highest of the line's X.Y.0 and the first app versions, kits/first-versions.tsv,
             // of what it holds), so an older app of the line keeps the kit it has rather than take one it cannot read (Kits.parse)
             if (kitBaselines) {
-                def ask = new ProcessBuilder(['python3', new File(repo, 'peanuts/scripts/kits.py').path, 'min-app', nxVersion, out.path]).redirectErrorStream(true).start()
+                def ask = new ProcessBuilder(['python3', new File(repo, 'scripts/kits.py').path, 'min-app', nxVersion, out.path]).redirectErrorStream(true).start()
                 def said = ask.inputStream.text
                 if (ask.waitFor() != 0) throw new GradleException("build kits' minimum app versions: $said")
                 def mins = said.readLines().findAll { it ==~ /[0-9A-F]{16}\t\d+\.\d+\.\d+(\.\d+)?/ }.collectEntries { it.split('\t') as List }
@@ -964,7 +964,7 @@ if (nxGenericHost) {
             new File(baked, 'index.tsv').setText(kitIndex, 'UTF-8')
             // the SHA-256 of each game's patches.tsv (its patch tables), which a remote tools.zip lacks: a kit file no manifest names must have the app's own (Kits.uncheckedProblem)
             new File(baked, 'patches-sha256.tsv').text = (['# patch tables\tformat 1'] + nxGames.findAll { new File(repo, "dm/games/$it/patches.tsv").isFile() }.collect { g -> "$g\t${sha(new File(repo, "dm/games/$g/patches.tsv").bytes)}" }).join('\n') + '\n'
-            def history = new ProcessBuilder(['python3', new File(repo, 'peanuts/scripts/kits.py').path, 'history', new File(baked, 'history.tsv').path]).redirectErrorStream(true).start()
+            def history = new ProcessBuilder(['python3', new File(repo, 'scripts/kits.py').path, 'history', new File(baked, 'history.tsv').path]).redirectErrorStream(true).start()
             def said = history.inputStream.text
             if (history.waitFor() != 0) throw new GradleException("build kit history: $said")
             logger.lifecycle("build kits: ${rows.size()} in $out, ${String.format('%.1f', out.listFiles().findAll { it.name.endsWith('.zip') }.sum(0L) { it.length() } / 1048576d)} MB")

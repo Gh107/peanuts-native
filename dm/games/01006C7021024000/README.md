@@ -4,7 +4,7 @@
 
 ## Status
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. The 12 GB run that Open asks for is still welcome. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. The 12 GB run that Open asks for is still welcome. <!-- PEANUTS: on the 0.1.10 release list -->
 
 Played on Android with the Vulkan host; wearpack and bike numbers render normally in customization, Grand Prix (factory team and custom rider), career and on track. A 16.6-minute run reached frame 28,846 with 28,246 frames presented, no crash, and was left running in the background. Career reached Moto 2. The original wearpack noise was gone after the host fix in #824.
 

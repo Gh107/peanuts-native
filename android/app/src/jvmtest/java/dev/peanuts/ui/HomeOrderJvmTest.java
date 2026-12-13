@@ -1,4 +1,4 @@
-// PEANUTS: HomeOrder on the JVM (peanuts/tests/test_home_more.py); prints "ok <n>" or exits 1 naming the first case that differs
+// PEANUTS: HomeOrder on the JVM (tests/test_home_more.py); prints "ok <n>" or exits 1 naming the first case that differs
 package dev.peanuts.ui;
 
 import java.util.Arrays;

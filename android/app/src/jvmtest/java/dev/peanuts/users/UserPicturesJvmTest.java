@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.List;
 
-/** UserPictures and WhoPlays on the JVM (peanuts/tests/test_users_page.py): the pictures file, what it refuses, the decision at a game's start */
+/** UserPictures and WhoPlays on the JVM (tests/test_users_page.py): the pictures file, what it refuses, the decision at a game's start */
 public final class UserPicturesJvmTest {
     static int fails;
     static void check(boolean ok, String what) { if (!ok) { fails++; System.out.println("FAIL " + what); } }

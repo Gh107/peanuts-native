@@ -14,11 +14,11 @@
 // takes the untouched `#else` branch with today's compiled-in macro. If this header is in use and one of those eight macros is still referenced
 // unconverted somewhere, the build fails with "undeclared" at that line - that failure is intentional: it is the build guard for a missed site.
 //
-// The scalar #define block below is GENERATED from SCALAR/LAYOUT in gen_runtime_profile.py (`gen_runtime_profile.py c-regions --write`; peanuts/tests/
+// The scalar #define block below is GENERATED from SCALAR/LAYOUT in gen_runtime_profile.py (`gen_runtime_profile.py c-regions --write`; tests/
 // test_runtime_profile_regions.py fails when it is stale); the rest of this file is hand-written. A new simple scalar key is: the key in dm/games/game.py, one
 // SCALAR row and one LAYOUT row in gen_runtime_profile.py, then `c-regions --write` (it also writes profile_rt.h's fields and the dump_const.c /
 // dump_runtime.c print lines). gen_runtime_profile.py checks that header() never emits a macro name outside its own SCALAR/PRESENCE/ARRAY_NAMES tables
-// (peanuts/scripts/check-runtime-profile.sh runs that, as check-all, over every profile under dm/games and fails the same way); a new ARRAY_NAMES macro
+// (scripts/check-runtime-profile.sh runs that, as check-all, over every profile under dm/games and fails the same way); a new ARRAY_NAMES macro
 // still needs a converted call site by hand, and the presence macros below are hand-written.
 #pragma once
 #include "profile_rt.h"

@@ -66,4 +66,4 @@ iPhone: no IPA was built, and the touch layout is untested.
   the 1.0.1 update are not.
 - iPhone: not built, not installed, not tested.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

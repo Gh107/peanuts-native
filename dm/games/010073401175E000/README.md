@@ -54,4 +54,4 @@ Fast Prepare, on a Windows PC from the `.nup` with the decoded archives: the ful
 - A prewarm seed from the fresh-cache pipeline keys of both Turnip runs (in the pull request).
 - The base game alone (`v0`).
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

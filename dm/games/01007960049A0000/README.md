@@ -46,7 +46,7 @@ The work folder's `run/route.sh <run> [secs]` boots on a fresh save and presses 
 
 ## Android
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. It is still little tested on Android: the runs below are on one 8 GB tablet.
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. It is still little tested on Android: the runs below are on one 8 GB tablet.
 
 ### Status
 

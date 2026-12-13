@@ -1,4 +1,4 @@
-"""The frame rate caps every release game offers (peanuts/release-titles.txt), pinned: each profile's game.tsv turned into the launcher's profile columns the way
+"""The frame rate caps every release game offers (release/release-titles.txt), pinned: each profile's game.tsv turned into the launcher's profile columns the way
 android/app/build.gradle does (checked against build.gradle's own closures when Gradle's Groovy is at hand), parsed by Profile.java and passed through FrameRateCaps.java,
 the policy Game settings, the in-game panel, the stats page and adb share (Prefs.offeredCaps). Before a first run and before Prepare: the fps_target list from the profile
 alone (FrameRateCaps.startRates with no pack), Game owned alone unless every main has an fps_lock row of a rate kind; Prepare's main.fixups.tsv and a run add the
@@ -90,7 +90,7 @@ def columns(t, kinds):
 
 
 def release():
-    return [t for t in (REPO / 'peanuts/release-titles.txt').read_text().split() if t.strip()]
+    return [t for t in (REPO / 'release/release-titles.txt').read_text().split() if t.strip()]
 
 
 def table(titles):

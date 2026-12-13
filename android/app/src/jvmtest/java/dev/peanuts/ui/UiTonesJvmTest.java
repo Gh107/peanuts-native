@@ -1,4 +1,4 @@
-// PEANUTS: UiTones on the JVM (peanuts/tests/test_ui_sounds.py); prints "ok <n>" or exits 1 naming the first case that differs
+// PEANUTS: UiTones on the JVM (tests/test_ui_sounds.py); prints "ok <n>" or exits 1 naming the first case that differs
 package dev.peanuts.ui;
 
 public final class UiTonesJvmTest {

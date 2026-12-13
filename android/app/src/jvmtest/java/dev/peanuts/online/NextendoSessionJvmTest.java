@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
  * a signed-out user or a title that is no title ID, a 401 drops the kept game token, a 429 holds the next beats. Presence only with its scope, with the
  * access token: playing the title while the game runs, offline at its end, after a beat still under way; a presence that stays 401 drops only presence. Every token holds SECRET: no log
  * line may.
- * Run by peanuts/tests/test_nextendo_session.py; prints "ok".
+ * Run by tests/test_nextendo_session.py; prints "ok".
  */
 public final class NextendoSessionJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }

@@ -14,7 +14,7 @@
 #            when the file is not one after all: the next reader then tries it, with what found holds
 #   SINGLE_STAGE (optional) the label tags of its shaders whose every shader is a program of one stage, as a main reader's
 # ss is shader_split itself (its helpers, constants and the pool's state, looked up when called): a reader imports no shader_split. No two readers claim the
-# same magic or tag (peanuts/tests/test_shader_readers.py, which also tries each reader's claim on a sample of its own).
+# same magic or tag (tests/test_shader_readers.py, which also tries each reader's claim on a sample of its own).
 # The order is the order the readers had in scan_file_in: a reader of '*' jobs comes before linkdata, the catch-all of archive jobs, and a reader of
 # plain files that may give the file back (bnd2_v2, heaps, ycd, hvp, eabig, rdhs) before the ones a file of its kind could also look like.
 #

@@ -1,7 +1,7 @@
 // PEANUTS: a test of the fork's own classes (HostCounts: the host's numbers as the Peanuts tab shows them); upstream has no dev.peanuts tests
 package dev.peanuts.shaders;
 
-/** HostCounts on the JVM (peanuts/tests/test_shader_watch.py): the host's four numbers as the Peanuts tab's */
+/** HostCounts on the JVM (tests/test_shader_watch.py): the host's four numbers as the Peanuts tab's */
 public final class HostCountsJvmTest {
     private static int failed;
 

@@ -12,7 +12,7 @@ sys.path.insert(0, str(REPO / 'dm/games'))
 import game  # noqa: E402
 # PEANUTS: the two profiles with cheat files (Ocarina of Time 0400486024DEC000, Fire Emblem Fortune's Weave 04007EF01F8AE000) are Switch 2 profiles, which
 # Peanuts Native does not carry; their game.tsv rows and cheat files are kept as fixtures, loaded by path
-FIXTURES = REPO / 'peanuts/tests/fixtures/profiles'
+FIXTURES = REPO / 'tests/fixtures/profiles'
 OOT_PROFILE, FE_PROFILE = str(FIXTURES / 'ocarina'), str(FIXTURES / 'fortunes-weave')   # PEANUTS
 
 # opcode → its length in words, from the first word (peanuts-docs/reference/cheats.md: the VM), for the opcodes these files may use

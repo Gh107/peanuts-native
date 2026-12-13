@@ -1,4 +1,4 @@
-// PEANUTS: HomeFilters on the JVM (peanuts/tests/test_home_filters.py); prints "ok <n>" or exits 1 naming the first case that differs
+// PEANUTS: HomeFilters on the JVM (tests/test_home_filters.py); prints "ok <n>" or exits 1 naming the first case that differs
 package dev.peanuts.ui;
 
 import static dev.peanuts.ui.HomeFilters.ALL;

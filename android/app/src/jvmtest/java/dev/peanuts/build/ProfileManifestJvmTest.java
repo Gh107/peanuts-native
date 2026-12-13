@@ -1,7 +1,7 @@
 // ProfileManifest on the JVM: a recorded pso_manifest.tsv row of Hollow Knight: Silksong decoded into the host's 64-byte program record, the rows it
 // skips (other rows, malformed keys, geometry stand-ins, a function the Mac made, wrong stages), each program once, the older 432-byte rows, and the same
 // bytes from a tools.zip read in place or from its start. With arguments (<file> <offset> <length> <out dir> <title ID>...) it writes each game's records
-// from the zip at that range and prints a line of counts a game: peanuts/tests/test_profile_manifest.py compiles and runs it both ways
+// from the zip at that range and prints a line of counts a game: tests/test_profile_manifest.py compiles and runs it both ways
 package dev.peanuts.build;
 
 import java.io.ByteArrayInputStream;

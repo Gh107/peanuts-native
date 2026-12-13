@@ -24,4 +24,4 @@ The `spring-2` Android smoke loaded the copied journal and walked around the far
 
 Later seasons, crop growth, special events and other game builds. Qualcomm journal stacking and foliage differences remain. No claims for a companion or faster presentation in later play.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Classic: copies of upstream's bn_* night set (main/res/values-night/colors.xml), which the theme colour lists replace. peanuts/tests/test_themes.py checks that they stay equal -->
+    <!-- Classic: copies of upstream's bn_* night set (main/res/values-night/colors.xml), which the theme colour lists replace. tests/test_themes.py checks that they stay equal -->
     <color name="pn_classic_bg">#FF17120C</color>
     <color name="pn_classic_card">#FF241C14</color>
     <color name="pn_classic_card_stroke">#FF3A2E20</color>

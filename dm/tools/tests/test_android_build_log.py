@@ -18,7 +18,7 @@ class Wiring(unittest.TestCase):
     def test_entry_points(self):
         main = (APP / 'main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
         self.assertIn('v -> dev.peanuts.ui.BuildLogUi.shareLog(this, this::shareLog)', main)
-        self.assertIn('dev.peanuts.ui.BuildLogUi.shareLog(this, g.titleId, g.name, null, () -> shareLog(g.titleId))', main)   # PEANUTS Round 42: one Share log row asks which (peanuts/tests/test_share_log_choice.py)
+        self.assertIn('dev.peanuts.ui.BuildLogUi.shareLog(this, g.titleId, g.name, null, () -> shareLog(g.titleId))', main)   # PEANUTS Round 42: one Share log row asks which (tests/test_share_log_choice.py)
         ond = (APP / 'ondevice/java/dev/nxnative/android/Ondevice.java').read_text(encoding='utf-8')
         self.assertIn('dev.peanuts.ui.BuildLogUi.card(a, card, ', ond)
         self.assertIn('dev.peanuts.ui.BuildLogUi.shareLog(a, j.titleId(), j.name(), null, null)', ond)

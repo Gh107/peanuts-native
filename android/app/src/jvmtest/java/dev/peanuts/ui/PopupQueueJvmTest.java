@@ -1,4 +1,4 @@
-// PEANUTS: PopupQueue on the JVM (peanuts/tests/test_popups.py); prints "ok" or throws
+// PEANUTS: PopupQueue on the JVM (tests/test_popups.py); prints "ok" or throws
 package dev.peanuts.ui;
 
 import dev.peanuts.ui.PopupQueue.Item;

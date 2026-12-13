@@ -2,7 +2,7 @@ package dev.peanuts.ui;
 
 /**
  * The spring a theme's parts can move on (ThemeParts.Feel.SPRING): a damped swing from 0 to 1 that passes its end a little and settles, for the focus
- * scale, a press's way back, things that enter and the gliding focus ring. Plain Java: SpringJvmTest (peanuts/tests/test_themes.py) checks its ends,
+ * scale, a press's way back, things that enter and the gliding focus ring. Plain Java: SpringJvmTest (tests/test_themes.py) checks its ends,
  * how far it overshoots and that it has settled before its time is up.
  */
 final class Spring {

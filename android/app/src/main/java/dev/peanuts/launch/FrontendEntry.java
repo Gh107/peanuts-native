@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  * FrontendLaunch reads the title ID from the bracket. Its text is two lines, the marker of the app that wrote it and the title ID, so a sync only ever changes
  * the files of this app, and a renamed file still starts its game.
  * <p>
- * Plain Java, no Android: FrontendEntryJvmTest checks it on the JVM (peanuts/tests/test_frontend_folder.py).
+ * Plain Java, no Android: FrontendEntryJvmTest checks it on the JVM (tests/test_frontend_folder.py).
  */
 public final class FrontendEntry {
     private FrontendEntry() {}

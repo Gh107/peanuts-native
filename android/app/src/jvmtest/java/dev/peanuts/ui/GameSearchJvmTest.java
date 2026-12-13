@@ -1,4 +1,4 @@
-// GameSearch on the JVM (peanuts/tests/test_game_search.py, which hands over the app's game catalog as lines of title ID, name, also known as, versions);
+// GameSearch on the JVM (tests/test_game_search.py, which hands over the app's game catalog as lines of title ID, name, also known as, versions);
 // prints "ok <n>" or throws
 package dev.peanuts.ui;
 

@@ -11,7 +11,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The search of Settings › About › Games, over the game catalog (peanuts/games.json). A player searches with the name on their file, a part of it, the short
+ * The search of Settings › About › Games, over the game catalog (release/games.json). A player searches with the name on their file, a part of it, the short
  * name a forum uses or the title ID their dump tool printed, so every one of those finds the game:
  * <ul>
  * <li>the name: every word of the query starts a word of the name or is in it, in any order; case, accents and punctuation do not matter;</li>
@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  * </ul>
  * The order: a title ID, then names that start with the query, names whose words start with the query's words, short names, then names that hold the query
  * anywhere; each in the catalog's order. Typos (up to two letters off) never mix in: when nothing else is found they come apart, as close matches.
- * Plain Java, no Android: peanuts/tests/test_game_search.py runs GameSearchJvmTest on it.
+ * Plain Java, no Android: tests/test_game_search.py runs GameSearchJvmTest on it.
  */
 public final class GameSearch {
     private GameSearch() {}

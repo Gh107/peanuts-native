@@ -25,7 +25,7 @@ public final class BuildConfig {
 '''
 
 
-OOT = str(REPO / 'peanuts/tests/fixtures/profiles/ocarina')   # PEANUTS: Ocarina of Time's rows, a fixture (its Switch 2 profile is not carried); no Switch 1 profile has presets
+OOT = str(REPO / 'tests/fixtures/profiles/ocarina')   # PEANUTS: Ocarina of Time's rows, a fixture (its Switch 2 profile is not carried); no Switch 1 profile has presets
 
 
 def rows(game_id, key):

@@ -118,7 +118,7 @@ contain the devices' network addresses.
 | The host: nn::ldn, nn::socket and nn::pctl over the Co-op module | `dm/host/hle_coop.c` |
 | The room for the app, the host's kick | `dm/peanuts/peanuts_local.c` |
 | The transport between the devices, its protocol | [dm/peanuts/coop/README.md](../../../dm/peanuts/coop/README.md) |
-| Tests | JVM tests in `android/app/src/jvmtest/java/dev/peanuts/local/`, `peanuts/tests/test_local_*.py`, and the host tests `coop-sec-hash`, `net-coop` and `peanuts-local` (`make -C dm/host/tests`) |
+| Tests | JVM tests in `android/app/src/jvmtest/java/dev/peanuts/local/`, `tests/test_local_*.py`, and the host tests `coop-sec-hash`, `net-coop` and `peanuts-local` (`make -C dm/host/tests`) |
 
 Internet play builds on this: [Peanuts Online](../online/README.md).
 

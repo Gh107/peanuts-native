@@ -56,7 +56,7 @@ On Android the game's Vulkan calls go to the phone's own loader and driver (`dm/
 
 ### Status
 
-Plays (2026-11-30, AYN Thor (Snapdragon 8 Gen 2), Android 13, Turnip 27.0.0-R2): title, Play, a save slot, the intro, the House of Hades with movement, attacks and dashes, sound. On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+Plays (2026-11-30, AYN Thor (Snapdragon 8 Gen 2), Android 13, Turnip 27.0.0-R2): title, Play, a save slot, the intro, the House of Hades with movement, attacks and dashes, sound. On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 - **10-minute run** at the default 60 fps cap, walking, attacking and dashing in the House of Hades (the run did not reach Tartarus): no crash; 38,424 frames, frame time p50 16.62 ms, p95 19.38 ms, slowest 257 ms (the save's load; 45.7 ms after it, not counting the 10 s in the background); 60.0 fps median; 5 audio underruns (35 ms each time), at the start and after the return; memory peak 2.10 GB PSS, 2.21 GB RSS.
 - **Suspend and resume:** screen off and on, and Home for 10 s and back, on the title and in play: the game waits for a window, gets a new Android swapchain, and plays on after the launcher's pause. Before the host kept its own swapchain the game crashed in the driver after the return.

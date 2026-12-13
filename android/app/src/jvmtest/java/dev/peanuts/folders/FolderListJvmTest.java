@@ -1,4 +1,4 @@
-// PEANUTS: FolderList on the JVM (peanuts/tests/test_folder_list.py); prints "ok <n>" or throws
+// PEANUTS: FolderList on the JVM (tests/test_folder_list.py); prints "ok <n>" or throws
 package dev.peanuts.folders;
 
 import java.io.File;

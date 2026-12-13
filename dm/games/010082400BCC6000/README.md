@@ -9,7 +9,7 @@ Update `v458752`, SDK 8.2.0. Unity 2018.4.1f1 IL2CPP with FMOD audio and NVN gra
 
 ## Android
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK). Its `readiness.tsv` stays: `status playable`, its memory row (`ram_gib` 10, tested on a 12 GB phone) and the shader feature rows. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK). Its `readiness.tsv` stays: `status playable`, its memory row (`ram_gib` 10, tested on a 12 GB phone) and the shader feature rows. <!-- PEANUTS: on the 0.1.10 release list -->
 
 Tested on OnePlus 13R (`CPH2691`, Snapdragon 8 Gen 3, Adreno 750, 12 GB / 11.0 GiB usable RAM, Android 16) with zero Extra environment overrides:
 

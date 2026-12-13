@@ -25,7 +25,7 @@ folder only. This page is the target; the Levels section shows how far the repos
   one of the newest three releases or of a commit since (`dm/tools/tests/test_rewriter_equiv.py`, which also rewrites synthetic modules,
   a Unity 2018 one among them, with each such tool set, with each copy alone, and with the current files, and fails when they differ; `sdk_patches.tsv.<commit>` is the data half of
   `sdk_patches.py.<commit>`, one copy with it). Gate numbers between rewritten code and the host are only appended, never renumbered or reused
-  (`peanuts/obs-gates.tsv`, checked by `peanuts/tests/test_obs_gates.py`).
+  (`release/obs-gates.tsv`, checked by `tests/test_obs_gates.py`).
 - **P5 Shared code never names a game.** No title ID, build ID or game-only branch in shared code. A game's difference is a key or a
   row in its profile. Code for one game's feature (a mod's cups and HUD, for example) is moving to a mod library loaded only for it.
 - **One-game changes in shared code** ship on for every game after the maintainer's multi-game check (the standard set: Hollow
@@ -33,7 +33,7 @@ folder only. This page is the target; the Levels section shows how far the repos
   a ledgered core-gap key with the condition that removes it and the owner's OK, or it does not land.
 - **Profile data and code.** The rewriter's patch tables of a game's builds (cuts, observation gates, function-matched rules, capabilities, variants, frame-step stubs) are data rows in
   `patches.tsv` ([format](../../dm/games/README.md)), which a build kit can carry. **Profile code** (`patches.py`: a frame step the `step_*` rows cannot express; no release game has one, code written for other addresses is moved by the rewriter's relocator, `step_reloc_*` rows) ships with the app and uses only `nso_asm`, `struct` and the rewriter's `ctx` helpers (`here`, `emit`,
-  `state`, `site`, `put`, `render_scale`; `peanuts/tests/test_patch_api.py`). A need beyond them becomes a rewriter helper.
+  `state`, `site`, `put`, `render_scale`; `tests/test_patch_api.py`). A need beyond them becomes a rewriter helper.
 - **Choice or repair ledgers.** Each patch's `BINDING` entry (`PATCH_LEDGER`) and each profile row that sets a `DM_` switch for its game
   (`OPTION_LEDGER`: `option` rows, and `recommend` rows of `pso_async`) is classified in `dm/tools/docs_patches.py`: an enhancement or the
   player's choice, or a repair that works around a core problem, with the host, translator or rewriter work that retires it, or (a patch
@@ -41,26 +41,26 @@ folder only. This page is the target; the Levels section shows how far the repos
   is a hint, not the class (Mario Kart 8 Deluxe's extra cups say runtime and are an enhancement; Three Houses' yield-to-sleep says power and
   is a repair of the host's yield). The ledgers live there because `patches.py` and `patches.tsv` are hashed into the rewrite key.
   `game_levels.py` counts the repairs (target 0, not enforced yet) and the compat rows apart from them; a row without an entry fails
-  `peanuts/tests/test_game_ids.py` and `docs_patches.py --check`. The table is in `peanuts-docs/agents/game-patches.md`, "Choice or repair".
+  `tests/test_game_ids.py` and `docs_patches.py --check`. The table is in `peanuts-docs/agents/game-patches.md`, "Choice or repair".
 
 ## Levels
 
-`python3 peanuts/scripts/game_levels.py` prints how deep each game reaches into shared code (CI prints it on every pull request):
+`python3 scripts/game_levels.py` prints how deep each game reaches into shared code (CI prints it on every pull request):
 L0 data only (`patches.tsv` included), L1 a core-gap key or a `DM_` option row the ledger counts as a repair (a player-choice option row is an enhancement, L0), L2 code in the profile (`patches.py`), L3 named in shared code. The aim is
 that L3 reaches zero and L1 shrinks as core gaps are fixed. L1 counts every ledger `goal: host` key; a few of them may still be
 reclassified as game facts.
 
 ## Guardrails
 
-`peanuts/scripts/pr_ready.py` warns (one release as warnings, then must-fix):
+`scripts/pr_ready.py` warns (one release as warnings, then must-fix):
 
-- `gameid`: a title or build ID added to shared code (`peanuts/scripts/check_game_ids.py`; today's ones are in
-  `peanuts/game-ids-allowlist.tsv`, a list that only shrinks).
+- `gameid`: a title or build ID added to shared code (`scripts/check_game_ids.py`; today's ones are in
+  `release/game-ids-allowlist.tsv`, a list that only shrinks).
 - `key`: a new `game.tsv` key without a profile that sets it, or without its ledger row.
 - `regress`: a change to shared runtime code: list in the pull request the games you ran it on; the maintainer adds the multi-game
   check before it lands (a warning, not yet a required check).
 - `chain`: a shader chain change without a per-game impact table in the pull request body (today a text check only;
-  `peanuts/scripts/vk_impact.py` measures the games the author has and `pr_ready.py --impact --vk-work` prints the table).
+  `scripts/vk_impact.py` measures the games the author has and `pr_ready.py --impact --vk-work` prints the table).
 - `rewriter`: an edit to a rewriter file without its `dm/tools/rewriter_equiv/` copy (whose output the author checks is the same on
   game modules, and `test_rewriter_equiv.py` on synthetic ones) and without a "Rewrite output: changes (<what>)" line in the body, which
   would make every pack rewrite unannounced; an edit of only comments, docstrings or formatting always needs the copy. With that line, an

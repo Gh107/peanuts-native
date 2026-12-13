@@ -695,7 +695,7 @@ public final class Kits {
     }
 
     /**
-     * Whether key signed text: the releases' public key (X.509, base64: BuildConfig.NX_KITS_KEY, from peanuts/kits/signing-key.pub), ECDSA P-256 over
+     * Whether key signed text: the releases' public key (X.509, base64: BuildConfig.NX_KITS_KEY, from kits/signing-key.pub), ECDSA P-256 over
      * SHA-256, the signature in DER as openssl writes it (kits.py sign). No key, no signature: false
      */
     static boolean signed(byte[] text, byte[] sig, String key) {

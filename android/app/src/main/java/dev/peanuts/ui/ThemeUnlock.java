@@ -11,7 +11,7 @@ import java.util.zip.ZipInputStream;
 
 /**
  * A theme that is not on the Theme page until a file unlocks it (Winter, the limited one). The file is a small zip handed out on Discord, made by
- * peanuts/scripts/theme_unlock.py: one entry, peanuts-unlock.txt, with the lines {@code theme=<key>} and {@code code=<code>}. Only the code's SHA-256
+ * scripts/theme_unlock.py: one entry, peanuts-unlock.txt, with the lines {@code theme=<key>} and {@code code=<code>}. Only the code's SHA-256
  * is in the app, so the file cannot be made from the sources. Plain Java (no Android), so it runs on the JVM (ThemeUnlockJvmTest).
  */
 final class ThemeUnlock {

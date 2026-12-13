@@ -32,7 +32,7 @@ public final class CtlPort {
         m.put("chosen", l.chosenTitle());
         m.put("show_hidden", l.hiddenShown());
         m.put("scanning", l.scanningNow());
-        m.put("layout", l.layout());   // where Home's parts are (peanuts/scripts/home_layout.py)
+        m.put("layout", l.layout());   // where Home's parts are (scripts/home_layout.py)
         return m;
     }
 

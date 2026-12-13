@@ -1,5 +1,5 @@
 // PEANUTS: profile_rt_env_overrides (profile_rt.c): DM_<KEY>=0 / 1 replaces a loaded profile's switch for one run, anything else leaves it, and the message
-// names what changed. Built and run once by peanuts/scripts/check-runtime-profile.sh against any title's profile.bin
+// names what changed. Built and run once by scripts/check-runtime-profile.sh against any title's profile.bin
 #include "profile_rt.h"
 #include <stdio.h>
 #include <stdlib.h>

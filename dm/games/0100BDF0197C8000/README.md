@@ -34,4 +34,4 @@ The surveyed 5 GiB virtual reservation and 4.375 GiB alias region fit the tutori
 
 Later stages, a completed Edo result and campaign reload, online play, longer Qualcomm play, companions and the stage clock at 60 fps were not verified.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

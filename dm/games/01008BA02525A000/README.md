@@ -27,7 +27,7 @@ Playable at a 30 fps cap set by hand (`DM_FPS_TARGET=30`; the profile sets no ca
 
 - `v720896` (`1.0.19657`): `main=ddf60d47bee8a51be9cf615b658196c3`
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

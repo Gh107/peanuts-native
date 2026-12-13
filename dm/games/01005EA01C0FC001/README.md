@@ -39,4 +39,4 @@ Plays from SONIC X SHADOW GENERATIONS' card on an AYN Thor: its game select star
 - Frame rate: [FPSLocker](https://github.com/masagrator/FPSLocker-Warehouse) has a 1.1.0 patch for this program (`D91C67509C6AED8D`), not yet a profile row; the game holds its own 30.
 - Gameplay past the title screen (a stage), and Qualcomm's own driver.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK) as a program of its game, which has the card. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK) as a program of its game, which has the card. <!-- PEANUTS: on the 0.2.0 release list -->

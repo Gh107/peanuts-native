@@ -19,7 +19,7 @@ Plays on an AYN Odin3 on Qualcomm's driver and on Turnip Gen8 V39, from the titl
 
   The tables of this pull request are the ones the device ran with, but for `shader_map.tsv`'s header line (the profile's `shader_note`), regenerated on `dev`.
 
-- 2026-12-11, the same Odin3 on Turnip Gen8 V39, the test app built from this branch on `dev` (`feb0a1f4da60`, shader chain `077302b21a05`) with `baseline 1`, the app's cap at 90: the smoke route ([Smoke route](#smoke-route)) with `peanuts/scripts/device_smoke.py`, a warmup run and ABBA, 130 s each: PASS, 89.9 to 90.0 fps over the window, frame time p50/p95 11.11/11.2 ms, frames 11468 to 11489 by the stop; no crash, hang, `[RED]` or `[gate]` line, no shader missing from the library, no failed pipeline.
+- 2026-12-11, the same Odin3 on Turnip Gen8 V39, the test app built from this branch on `dev` (`feb0a1f4da60`, shader chain `077302b21a05`) with `baseline 1`, the app's cap at 90: the smoke route ([Smoke route](#smoke-route)) with `scripts/device_smoke.py`, a warmup run and ABBA, 130 s each: PASS, 89.9 to 90.0 fps over the window, frame time p50/p95 11.11/11.2 ms, frames 11468 to 11489 by the stop; no crash, hang, `[RED]` or `[gate]` line, no shader missing from the library, no failed pipeline.
 
 ## Smoke route
 

@@ -7,4 +7,4 @@
 /.github/workflows/protected-files.yml @igawa6 @davdxpx
 
 # The key every remote APK trusts a kits release with (peanuts/docs/BUILD-KITS.md, Signing)
-/peanuts/kits/signing-key.pub @igawa6 @davdxpx
+/kits/signing-key.pub @igawa6 @davdxpx

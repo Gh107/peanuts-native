@@ -168,7 +168,7 @@ class Regress(unittest.TestCase):
                     self.assertEqual(r['save'], 'new')
                     self.assertEqual(r['reach'], (1200, 30.0))
 
-    def test_route_android_rows_are_skipped(self):   # a phone's own values (peanuts/scripts/device_smoke.py) leave the Mac's route as it was
+    def test_route_android_rows_are_skipped(self):   # a phone's own values (scripts/device_smoke.py) leave the Mac's route as it was
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / 'smoke.tsv'
             f.write_text('save\tnew\nkeys\t1:A\nreach\t1200@30\nandroid_keys\tf900:A\nandroid_reach\t1200@60\nandroid_save\tmenu\n')

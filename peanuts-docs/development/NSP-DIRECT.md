@@ -74,9 +74,9 @@ Direct mode refuses (with an actionable error message; use `.nup` import instead
 
 - **C unit tests (`dm/peanuts/import/tests/direct_test.c`, `nsp_test.c`, `crypto_test.c`, `lz4_test.c`):**
   Synthetic encrypted NSP, BKTR update, LZ4 compressed RomFS, XCI base + NSP update, DLC add-on, 4-thread x 1,000 random LZ4 reads, `nximport_romfs_read_file`, shared host/companion image refcount, and all refusal cases (`direct_test`: 23/23 pass).
-- **Python tests (`peanuts/tests/test_nsp_direct.py`):**
+- **Python tests (`tests/test_nsp_direct.py`):**
   End-to-end `nsp_romfs.py` + `romfs.py` (`os.walk`, `scandir`, `seek`, lazy `mmap` spill + cleanup) + `pack_dump.py` parity against synthetic encrypted NSP/LZ4/XCI/DLC fixtures (7/7 pass).
-- **Java JVM tests (`peanuts/tests/test_nsp_direct_java.py`):**
+- **Java JVM tests (`tests/test_nsp_direct_java.py`):**
   Compiles with `javac -Xlint:all -Werror` and verifies `NspDirect`, `DumpLayout`, `RomfsCheck`, and `Pack` including missing-file handling and `Free up space` path protection.
 - **Real commercial Switch NSP PC measurements (Windows x86-64, Release, `aes=aesni`):**
   - *Double Dragon Revive* (4.73 GiB base + BKTR update v65536): ExeFS extract **0.14 s** warm / **2.19 s** cold, **78.61 MiB** on disk vs **3,826.30 MiB** `.nup` (97.9% storage saved); RomFS open **1 ms**; warm sequential 1 MiB decrypt+read **4,428 MiB/s**; full **3.66 GiB (23 files) SHA-256 byte-for-byte parity** between Python `nsp_romfs.py` and `nup.py` verified identical in 6.96 s.

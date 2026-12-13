@@ -1,4 +1,4 @@
-# TouchControls.layout() at 8f11b3190, run by peanuts/scripts/touch_legacy_snapshots.py: "case <name> <w> <h> <unit> <size> <picture x> <six groups: dx dy scale>", then each control "<id> <centre x> <centre y> <radius>" in pixels
+# TouchControls.layout() at 8f11b3190, run by scripts/touch_legacy_snapshots.py: "case <name> <w> <h> <unit> <size> <picture x> <six groups: dx dy scale>", then each control "<id> <centre x> <centre y> <radius>" in pixels
 case phone-landscape/none 2400 1080 3.0 1.0 0.09999999403953552 0.0 0.0 1.0 0.0 0.0 1.0 0.0 0.0 1.0 0.0 0.0 1.0 0.0 0.0 1.0 0.0 0.0 1.0
 zl 117.0 94.5 75.0
 l 297.0 94.5 75.0

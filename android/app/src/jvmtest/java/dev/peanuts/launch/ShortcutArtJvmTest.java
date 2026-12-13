@@ -1,4 +1,4 @@
-// PEANUTS: ShortcutArt on the JVM (peanuts/tests/test_shortcut_art.py); prints "ok <n>" or throws
+// PEANUTS: ShortcutArt on the JVM (tests/test_shortcut_art.py); prints "ok <n>" or throws
 package dev.peanuts.launch;
 
 import java.util.Arrays;

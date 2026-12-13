@@ -5,7 +5,7 @@ package dev.peanuts;
  * display's navigation bar and, while this display is the top one (for a moment after its start; always on a phone without per-display focus), the
  * controller's keys and sticks. Back does what it does in the game (the in-game
  * panel); a controller's key goes to the game; anything else is the activity's own. Plain Java, so the rule is tested on the JVM (ScreenKeysJvmTest); the
- * Android constants below are copied, and peanuts/tests/test_companion_screen.py checks them.
+ * Android constants below are copied, and tests/test_companion_screen.py checks them.
  */
 final class ScreenKeys {
     /** The activity handles the key itself */

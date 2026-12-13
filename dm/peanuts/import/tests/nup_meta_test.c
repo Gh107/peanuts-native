@@ -1,7 +1,7 @@
 // nup_meta_test: the meta blocks the importer's .nup writer puts in (SPEC §5; nximport.c pkg_meta, issue #158), on any PC with a C compiler and no game data:
 // the dumps are written here (nsp_fixture.h) with keys made up for the test, and every record is compared with the bytes the fixture put into the dumps.
 //   nup_meta_test         the files go to a scratch folder under $TMPDIR (else /tmp), removed at the end
-//   nup_meta_test <dir>   the dumps and the .nups stay in dir (peanuts/tests/test_nup_icon.py reads them with the other readers: dm/tools/nup.py, Nup.java)
+//   nup_meta_test <dir>   the dumps and the .nups stay in dir (tests/test_nup_icon.py reads them with the other readers: dm/tools/nup.py, Nup.java)
 // What is checked:
 //   a base with its control data, its update with its own, an add-on: the base's block has main.npdm, the NACP, the English icon, the display version, the title
 //     and the publisher; the update's main.npdm, its NACP and version; the add-on none; the blocks lie behind the last extent and the file ends with them

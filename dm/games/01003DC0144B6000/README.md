@@ -52,4 +52,4 @@ Draft. With one tool fix built locally (the colour grading LUT, #2141) it boots 
 - #2141; then the runs again on a build of `dev`.
 - The runs the profile rules ask for: 10 minutes or more past the first scene on Turnip 27.0.0-R2 and on Qualcomm's driver, a 30-minute soak per driver with the memory sampled, frame times at 40.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
