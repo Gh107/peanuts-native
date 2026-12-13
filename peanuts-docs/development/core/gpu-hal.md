@@ -1,50 +1,82 @@
-# Multi-GPU HAL and Mali groundwork
+# Multi-GPU Hardware Abstraction Layer (`crates/rt-gpu-hal`)
 
-`crates/rt-gpu-hal` moves GPU vendor detection, memory-strategy selection, hardware quirk flags, and fallback texture decoding out of scattered Vulkan driver checks into a single typed layer exported via [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h) and bridged in `engine/gfx/vk_android/` (`vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c`).
+`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, hardware quirk flags, and software block-compressed texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h), bridged into `engine/gfx/vk_android/` through `vka_hal.c`, `vka_shadow.c`, and `vka_bcn_fallback.c`.
 
-## Five backends and quirk matrix
+```text
+  Switch NVN Guest Texture / Memory / Feature Request
+                         |
+                         v
+  +-------------------------------------------------------------------+
+  |  crates/rt-gpu-hal  (engine/include/pn_gpu_hal.h + vka_hal.c)     |
+  |  - Probes Vulkan 1.2 / 1.3 driver ID, vendor ID, extensions       |
+  |  - Assigns PnGpuBackend + PN_QUIRK_* bitmask                      |
+  +----------------+------------------------+-------------------------+
+                   |                        |
+       +-----------+-----------+            +-----------+-------------+
+       v                       v                        v             v
+  PlacedMap /            ShadowBufferPool       Native BCn       Rust BC1-BC7
+  ExportedAlias          (vka_shadow.c)         Sampling         SW Decoder
+  (Turnip/QCOM/PanVK)    (Mali Stock / Gen.)                     (vka_bcn_fallback.c)
+```
 
-`PnGpuBackend` classifies the active Vulkan device into five GPU/driver profiles plus `GenericFallback`:
+## Design rationale
 
-| Backend (`PnGpuBackend`) | Target hardware / driver | Default memory strategy | Key quirks handled |
+Adreno GPUs running Mesa Turnip expose desktop-like Vulkan features (`VK_EXT_map_memory_placed`, native BC1 to BC7 sampling, `VK_EXT_robustness2` `nullDescriptor`, and Vulkan 1.3 core promotion) that stock ARM Mali, PowerVR, and older proprietary drivers frequently omit. Coupling replay paths directly to those assumptions blocked non-Turnip GPUs and risked breaking Turnip fast paths whenever driver workarounds were added globally.
+
+Isolating capability classification and fallback paths inside `crates/rt-gpu-hal` keeps zero-overhead fast paths intact on Turnip while allowing `MaliStock`, `MaliPanVk`, `QualcommStock`, `XclipseRadv`, and `GenericFallback` to select compatible strategies cleanly at device setup.
+
+## Backends and quirk matrix
+
+`PnGpuBackend` classifies the active Vulkan physical device into five explicit profiles plus `GenericFallback`:
+
+| Backend (`PnGpuBackend`) | Driver ID / target hardware | Default memory strategy | Key quirks & LSFG preset |
 |---|---|---|---|
-| `TurnipAdreno` | Qualcomm Adreno on Mesa Turnip | `PlacedMap` / `ExportedAlias` | None on modern Turnip; highest LSFG defaults (75%, async compute on) |
-| `QualcommStock` | Qualcomm Adreno proprietary driver | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline and LSFG defaults (65%, async compute off) |
-| `MaliPanVk` | ARM Mali on Mesa PanVK | `PlacedMap` / `ShadowBufferPool` | `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_NO_NATIVE_BCN` (where omitted), LSFG defaults 50% async on |
-| `MaliStock` | ARM Mali proprietary driver | `ShadowBufferPool` | `PN_QUIRK_NO_NULL_DESCRIPTOR`, `PN_QUIRK_NO_PLACED_MEMORY`, `PN_QUIRK_NO_NATIVE_BCN`, `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_HOST_SIGNALED_TIMELINE`, LSFG defaults 50% async off |
-| `XclipseRadv` | Samsung Xclipse (AMD RDNA) on RADV | `PlacedMap` / `ExportedAlias` | Hardware-aligned quirk probe; LSFG defaults 65% async on |
-| `GenericFallback` | PowerVR and unrecognized Vulkan 1.2+ GPUs | `ShadowBufferPool` | Safe fallback defaults: 50% flow quality, async compute off |
+| `TurnipAdreno` | `VK_DRIVER_ID_MESA_TURNIP` (18), Qualcomm Adreno | `PlacedMap` / `ExportedAlias` | None on current Turnip; LSFG default 75% flow, async compute on |
+| `QualcommStock` | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (8), Adreno stock | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline & LSFG defaults (65% flow, async compute off) |
+| `MaliPanVk` | `VK_DRIVER_ID_MESA_PANVK` (20), ARM Mali on PanVK | `PlacedMap` / `ShadowBufferPool` | `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_NO_NATIVE_BCN` (when omitted); LSFG 50% flow, async on |
+| `MaliStock` | `VK_DRIVER_ID_ARM_PROPRIETARY` (9), ARM Mali proprietary | `ShadowBufferPool` | `PN_QUIRK_NO_NULL_DESCRIPTOR`, `PN_QUIRK_NO_PLACED_MEMORY`, `PN_QUIRK_NO_NATIVE_BCN`, `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_HOST_SIGNALED_TIMELINE`; LSFG 50% flow, async off |
+| `XclipseRadv` | `VK_DRIVER_ID_MESA_RADV` (3) on Samsung Xclipse | `PlacedMap` / `ExportedAlias` | Driver-probed quirk flags; LSFG 65% flow, async compute on |
+| `GenericFallback` | PowerVR and unrecognized Vulkan 1.2+ GPUs | `ShadowBufferPool` | Safe conservative fallback (50% flow, async compute off) |
 
-The full `PN_QUIRK_*` bitmask tracks `PN_QUIRK_NO_NULL_DESCRIPTOR`, `PN_QUIRK_SLOW_DYNAMIC_PIPELINE`, `PN_QUIRK_HOST_SIGNALED_TIMELINE`, `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_NO_NATIVE_BCN`, `PN_QUIRK_NO_PLACED_MEMORY`, `PN_QUIRK_SCALED_VERTEX_CVT`, and `PN_QUIRK_PANEL_REFRESH_CAP`.
+### Full `PN_QUIRK_*` bitmask
 
-## `ShadowBufferPool` non-UMA fallback
+| Flag | Bit | Runtime meaning |
+|---|---|---|
+| `PN_QUIRK_NO_NULL_DESCRIPTOR` | `1 << 0` | Driver omits `VK_EXT_robustness2` `nullDescriptor`; frame generation binds a 1x1 dummy `VkImageView` |
+| `PN_QUIRK_SLOW_DYNAMIC_PIPELINE` | `1 << 1` | Driver has high synchronous shader compile latency; favor prewarmed `VkPipelineCache` reuse |
+| `PN_QUIRK_HOST_SIGNALED_TIMELINE` | `1 << 2` | Driver benefits from host-signaled timeline semaphores (e.g., KGSL emulated timelines) |
+| `PN_QUIRK_PREFER_AFBC_READONLY` | `1 << 3` | Prefer `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` and scoped barriers over `GENERAL` to keep AFBC/UBWC active |
+| `PN_QUIRK_NO_NATIVE_BCN` | `1 << 4` | Driver omits native hardware BC1 to BC7 block-compressed textures; route via Rust BCn fallback |
+| `PN_QUIRK_NO_PLACED_MEMORY` | `1 << 5` | Driver lacks `VK_EXT_map_memory_placed`; route guest memory mapping to `ExportedAlias` or `ShadowBufferPool` |
+| `PN_QUIRK_SCALED_VERTEX_CVT` | `1 << 6` | Driver omits `USCALED` / `SSCALED` vertex formats; enable shader vertex conversion |
+| `PN_QUIRK_PANEL_REFRESH_CAP` | `1 << 7` | Panel or driver caps refresh rate; clamp frame pacer accordingly |
 
-Previously, guest memory aliasing relied on `VK_EXT_map_memory_placed` or exported host file-descriptor aliasing (`ExportedAlias`). Stock drivers on Mali and many non-Qualcomm SoCs lack both extensions.
+## `ShadowBufferPool` non-UMA fallback (`vka_shadow.c`)
 
-`PnMemStrategy::ShadowBufferPool` (`engine/gfx/vk_android/vka_shadow.c`) handles GPUs without placed or aliased guest mappings:
+When neither `VK_EXT_map_memory_placed` (`PlacedMap`) nor host file-descriptor aliasing (`ExportedAlias`) is available, guest CPU memory cannot be mapped directly into fixed GPU virtual addresses.
 
-- Allocates coherent host-visible `VkBuffer` slabs backed by device-accessible staging memory
-- Stages guest writes cleanly on CPU-to-GPU upload boundaries without relying on host pointer placement
-- Supports explicit conformance forcing (`forceShadow=true`) so non-Mali devices can exercise the exact `ShadowBufferPool` upload path
+`PnMemStrategy::ShadowBufferPool` resolves this cleanly:
 
-## Rust BC1 to BC7 software texture decoder
+- Allocates coherent host-visible staging `VkBuffer` slabs paired with device-local resources
+- Synchronizes CPU guest memory ranges across explicit upload boundaries (`mem.alias` conformance test validates readback integrity)
+- Supports conformance override forcing (`DM_VK_FORCE_SHADOW=1` / `forceShadow=true`) so Snapdragon devices can verify exact non-UMA staging behavior
 
-Switch games store compressed textures in BC1 through BC7 (`NVN` block-compressed formats), while mobile GPUs without desktop BC support cannot sample those formats natively.
+## Rust BC1 to BC7 software texture decoder (`bcn.rs`)
 
-`crates/rt-gpu-hal/src/bcn.rs` implements a deterministic Rust software BC1 to BC7 decoder exported to C through `vka_bcn_fallback.c`:
+Mobile GPUs on stock Mali and some PowerVR drivers expose ASTC/ETC2 but cannot sample Switch BC1 through BC7 textures natively in hardware. `crates/rt-gpu-hal/src/bcn.rs` implements a deterministic software decoder compiled into the engine through `engine/gfx/vk_android/vka_bcn_fallback.c`:
 
-- `pn_bcn_is_nvn_format`: identifies compressed NVN formats handled by the fallback path
-- `pn_bcn_format_info`: reports block dimensions, bytes per block, and decompressed Vulkan target format (`Rgba8Unorm`, `Rgba8Srgb`, `R8Unorm`, `R8Snorm`, `Rg8Unorm`, `Rg8Snorm`, `Rgba16Sfloat`)
-- `pn_bcn_decode_surface`: decodes full 2D surfaces and mip levels into uncompressed RGBA/R/RG pixels before staging
+- **`pn_bcn_is_nvn_format`**: checks whether an NVN texture format maps to a supported BC1 to BC7 compressed block layout
+- **`pn_bcn_format_info`**: returns block width/height, bytes per compressed block, and target decompressed Vulkan format (`PnBcnTargetFormat`: `Rgba8Unorm`, `Rgba8Srgb`, `R8Unorm`, `R8Snorm`, `Rg8Unorm`, `Rg8Snorm`, `Rgba16Sfloat`)
+- **`pn_bcn_decode_surface`**: decodes 2D surfaces and mip levels into uncompressed texel buffers prior to Vulkan staging, validated pixel-exact (`max_diff = 0/255` on BC1) in the `tex.rgba_bcn` conformance scenario
 
-## Vulkan 1.2 device fallback
+## Vulkan 1.2 device fallback (`vka_dev.c`)
 
-`engine/gfx/vk_android/vka_dev.c` accepts devices whose Vulkan loader or driver reports `VK_API_VERSION_1_2` instead of requiring `1.3`. When a device reports Vulkan 1.2, the device setup path falls back to the promoted KHR/EXT extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related extensions) whenever the driver advertises them.
+Older SoC BSPs often report Vulkan API `1.2.x` in the loader while still exposing promoted KHR/EXT extensions needed by the replay backend. `engine/gfx/vk_android/vka_dev.c` accepts Vulkan `1.2` devices when the required promoted extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related device features) are advertised.
 
 ## Verification status on Mali
 
-The HAL, `ShadowBufferPool`, BCn software decoder, and Vulkan 1.2 paths were tested in Simulated Stock-Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via the [conformance suite](conformance.md) on an AYN Thor (Android 13) on 2026-12-13, passing 8/8 scenarios.
+The HAL classification logic, `ShadowBufferPool`, Rust BCn software decoder, Vulkan 1.2 fallback, and dummy-descriptor path were verified in Simulated Stock-Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via [conformance.md](conformance.md) on an AYN Thor (Android 13) on 2026-12-13, passing 8/8 scenarios (`max_diff=0/255` on software BC1 decode).
 
-Real Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically under these quirks and fallbacks, and real-device community verification on Mali phones and handhelds is still pending. See [gpu-drivers.md](../../players/faq/gpu-drivers.md) and [rendering.md](../../reference/rendering.md) for driver diagnostics.
+Real ARM Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically under these fallback paths and is awaiting community device verification through `conformance-report.json` submissions. See [gpu-drivers.md](../../players/faq/gpu-drivers.md) and [rendering.md](../../reference/rendering.md) for driver diagnostics.
 
 The Multi-GPU HAL and Mali groundwork were designed and built by [davdxpx](https://github.com/davdxpx), building on upstream Vulkan runtime work by [igawa6](https://github.com/igawa6).

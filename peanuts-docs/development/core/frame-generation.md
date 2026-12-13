@@ -1,45 +1,74 @@
-# Lossless Scaling frame generation (`crates/rt-framegen`)
+# Lossless Scaling Frame Generation (`crates/rt-framegen`)
 
-Lossless Scaling frame generation runs on top of `crates/rt-framegen`, exported through [engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h) and wired into `vka_framegen.c`, `lsfg_chain.c`, `lsfg_dll.c`, and `dev.peanuts.ui.FrameGenSheet`.
+Lossless Scaling frame generation integrates `crates/rt-framegen` via [engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h), bridging into `engine/gfx/vk_android/vka_framegen.c`, `lsfg/lsfg_dll.c`, `lsfg/lsfg_chain.c`, `lsfg/lsfg_pacer.c`, and the Android UI controller `dev.peanuts.ui.FrameGenSheet`.
+
+```text
+  User Lossless.dll bytes
+             |
+             v
+  +-------------------------------------------------------------------+
+  | crates/rt-framegen PE32/PE32+ Validator & SPIR-V Extractor        |
+  | (pn_fg_validate_pe_bytes / pn_fg_extract_pe_shaders)              |
+  | Bounds-checks PE headers, sections, resources -> 25 SPIR-V modules|
+  +---------------------------------+---------------------------------+
+                                    |
+                                    v
+  +-------------------------------------------------------------------+
+  | SlabPlanner & lsfg_chain.c                                        |
+  | - MAX_SLABS = 16 x 16 MiB lslab pool (bounded RSS on res change)  |
+  | - Persistent VkPipelineCache (lsfg_chain_pcache_hits)             |
+  | - SHADER_READ_ONLY_OPTIMAL transitions + scoped barriers (AFBC)   |
+  | - Shared 1x1 dummy VkImageView when nullDescriptor is absent      |
+  +---------------------------------+---------------------------------+
+                                    |
+                                    v
+  +-------------------------------------------------------------------+
+  | PnFgPacer (pn_fg_pacer_step)                                      |
+  | Closed-loop cadence control (Fixed multiplier or Target FPS)      |
+  +-------------------------------------------------------------------+
+```
+
+## Design rationale
+
+Earlier mobile frame generation hit five structural bottlenecks: drivers lacking `VK_EXT_robustness2` `nullDescriptor` (such as stock ARM Mali drivers) were rejected unconditionally in `vka_framegen.c`, dynamic resolution switches repeatedly freed and reallocated large optical-flow buffers, rebuilds suffered pipeline compilation hitches, `VK_IMAGE_LAYOUT_GENERAL` with global barriers disabled ARM Frame Buffer Compression (AFBC), and PE shader extraction relied on manual C pointer arithmetic over user-provided DLL files.
+
+Moving PE parsing, slab planning, readiness classification, and frame pacing into `crates/rt-framegen` fixes all five issues simultaneously while preserving a clean C99 boundary for the Vulkan command recorder.
 
 ## 1x1 dummy descriptor fallback for `nullDescriptor`
 
-Previously, `vka_framegen.c` (`device_ok()`) rejected any GPU lacking `VK_EXT_robustness2` `nullDescriptor`, blocking stock Mali and several other mobile Vulkan drivers from enabling frame generation altogether.
+When `V.null_desc` is false or `DM_VK_FORCE_NO_NULL_DESC=1` is set, `vka_framegen.c` no longer rejects the GPU:
 
-In the Rust frame generation pipeline, `nullDescriptor` is no longer a hard requirement:
+- `rt-gpu-hal` reports `PnLsfgReadiness_ReadyDummyDescFallback` alongside `PN_QUIRK_NO_NULL_DESCRIPTOR`.
+- `lsfg_chain.c` allocates one shared 1x1 zeroed `VkImage` and `VkImageView` (`dummy_active`) and binds it wherever Lossless Scaling descriptors previously expected a null image descriptor.
+- On real Mali hardware lacking `nullDescriptor`, frame generation should initialize and run cleanly through this path without hitting legacy driver refusal; real Mali silicon testing is still pending community verification.
 
-- When `V.null_desc` is false (or `DM_VK_FORCE_NO_NULL_DESC=1` is active), `lsfg_chain.c` allocates a shared 1x1 zeroed dummy `VkImage` and `VkImageView` (`dummy_active`) and binds it in place of null image descriptors (`PnLsfgReadiness_ReadyDummyDescFallback`).
-- On real Mali hardware lacking `nullDescriptor`, frame generation should initialize and run through this dummy descriptor path without hitting the old `device_ok()` refusal; real Mali silicon testing is still pending community verification.
+## `lslab` memory pooling, `VkPipelineCache`, and AFBC-friendly layouts
 
-## `lslab` pooling, `VkPipelineCache`, and AFBC-friendly layouts
+Three graphics optimizations keep frame generation stable and bandwidth-efficient across dynamic-resolution titles:
 
-`lsfg_chain.c` and `crates/rt-framegen` (`SlabPlanner` / `pn_fg_plan_lsfg_chain`) eliminate dynamic-resolution allocation churn and driver stalls:
+- **Pooled `lslab` allocations (`SlabPlanner`)**: optical-flow, motion-vector (`PnSlabFormatClass`: `Rgba8`, `FlowR8`, `MotionRgba16f`), and synthesis intermediates suballocate from up to `MAX_SLABS = 16` pooled `16 MiB` device slabs (`LSFG_SLAB_BYTES`). During dynamic resolution changes, allocations reuse pooled slabs rather than churning driver heaps (`fg.chain_smoke` enforces `<= 4.0 MiB` RSS delta across 22 rebuilds).
+- **Persistent `VkPipelineCache`**: `pcache_obtain` keeps a persistent pipeline cache alive across chain rebuilds and records hits (`lsfg_chain_pcache_hits`) to eliminate shader recompilation stalls.
+- **AFBC-friendly shader-read transitions**: `lsfg_chain_prepare_input` transitions sampled inputs to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` using scoped `VkImageMemoryBarrier`s instead of keeping textures in `VK_IMAGE_LAYOUT_GENERAL` with full-pipeline stalls, so tile-GPU compression (AFBC on Mali, UBWC on Adreno) should remain intact across passes.
 
-- **Pooled `lslab` memory**: intermediate optical-flow and synthesis images suballocate from up to `MAX_SLABS = 16` pooled `16 MiB` slabs (`LSFG_SLAB_BYTES`), bounding RSS growth across resolution changes (`fg.chain_smoke` verifies `<= 4.0 MiB` RSS delta across 22 rebuilds).
-- **Persistent `VkPipelineCache`**: `pcache_obtain` keeps a persistent Vulkan pipeline cache and counts reuse via `lsfg_chain_pcache_hits` so shader chain rebuilds avoid repeated compilation stalls.
-- **AFBC-friendly layouts**: instead of leaving intermediate textures in `VK_IMAGE_LAYOUT_GENERAL` with global pipeline barriers, the chain transitions sampled optical-flow inputs to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` using scoped `VkImageMemoryBarrier`s so ARM Frame Buffer Compression (AFBC) on Mali GPUs should stay intact across passes.
+## Safe Rust PE32/PE32+ `Lossless.dll` loader and closed-loop pacer
 
-## Safe Rust PE32/PE32+ `Lossless.dll` loader and pacer
+- **Bounds-checked PE parsing**: `pn_fg_validate_pe_bytes`, `pn_fg_extract_pe_shaders`, `pn_fg_validate_lossless_dll`, `pn_fg_load_lossless_dll`, and `pn_fg_free_lossless_modules` validate DOS/COFF headers, section bounds, and resource directories in safe Rust, returning typed `PnPeStatus` codes (`Ok`, `NotInstalled`, `Unreadable`, `NotPe`, `MissingShaders`, `TranslationFailed`) before extracting the `PN_LSFG_NMODULES` (`25`) performance-mode SPIR-V modules.
+- **Mali `Lossless.dll` expectation**: loading and executing `Lossless.dll` on real ARM Mali devices should work via the dummy descriptor fallback and AFBC-friendly barrier chain, pending community device reports.
+- **Closed-loop cadence (`PnFgPacer`)**: `pn_fg_pacer_step` tracks smoothed frame intervals, deficit, and output credit in both fixed-multiplier and target-FPS modes, adapting generated cadence to active panel refresh limits without runaway pacing drift.
 
-Instead of manual C pointer arithmetic on user-supplied DLL bytes, `crates/rt-framegen` parses PE32 and PE32+ binaries safely in Rust:
+## Redesigned Frame Generation UI (`FrameGenSheet`)
 
-- `pn_fg_validate_pe_bytes`, `pn_fg_extract_pe_shaders`, and `pn_fg_load_lossless_dll` bounds-check every PE header, section table, and resource directory entry, returning typed `PnPeStatus` codes.
-- Shader extraction pulls and renumbers the 25 performance-mode SPIR-V modules directly from `Lossless.dll`. Loading and running `Lossless.dll` on real Mali hardware should work through the dummy descriptor and AFBC-friendly chain, pending community testing on real Mali devices.
-- `PnFgPacer` (`pn_fg_pacer_step`) implements a closed-loop frame pacer that adapts generated cadence to panel pacing in both fixed-multiplier and target-FPS modes.
+`dev.peanuts.ui.FrameGenSheet` presents HAL readiness, mode selection, flow quality, and DLL state inside unified `Sheet` / `PUi` cards with backend-aware defaults (`lsfg_defaults_for_backend`):
 
-## Frame Generation UI (`FrameGenSheet`)
-
-`dev.peanuts.ui.FrameGenSheet` surfaces live HAL readiness, mode selection, flow quality, and DLL status cleanly inside game and global settings:
-
-- **Status and GPU readiness**: shows live backend/HAL readiness (including dummy descriptor fallback status) before launch
+- **Status and GPU readiness**: shows live backend readiness (`Ready` vs dummy descriptor fallback or missing capability)
 - **Frame generation**: master toggle and **Mode** selector (**Fixed multiplier** or **Target FPS**)
-- **Multiplier**: **2x**, **3x**, or **4x** when using **Fixed multiplier**
-- **Target frame rate**: **60**, **90**, or **120** when using **Target FPS**
-- **Flow quality**: **25%**, **50%**, **75%**, or **100%** (pre-populated from `lsfg_defaults_for_backend` for the active GPU backend)
-- **Lossless.dll source**: import and verification status via **Pick Lossless.dll**, closing with **Done**
+- **Multiplier**: **2x**, **3x**, or **4x** (defaults active for fixed-multiplier mode)
+- **Target frame rate**: **60**, **90**, or **120** (for target-FPS mode)
+- **Flow quality**: **25%**, **50%**, **75%**, or **100%** (pre-selected by HAL backend: `50%` Mali/Generic, `65%` Qualcomm Stock/Xclipse RADV, `75%` Turnip)
+- **Lossless.dll source**: import and verification status with **Pick Lossless.dll**, closing via **Done**
 
-## Smoke verification (`fg.chain_smoke`)
+## Automated smoke probe (`fg.chain_smoke`)
 
-The `fg.chain_smoke` scenario in the [conformance suite](conformance.md) exercises the dummy descriptor fallback, `lslab` slab pooling, and `VkPipelineCache` reuse directly on-device without requiring `Lossless.dll` or any game files. For player setup instructions, see [Settings-Performance.md](../../players/Settings-Performance.md).
+The `fg.chain_smoke` scenario in [conformance.md](conformance.md) validates the 1x1 dummy descriptor fallback, `lslab` suballocation, and `VkPipelineCache` reuse across 22 resolution rebuilds on-device without requiring `Lossless.dll` or any game dump. On an AYN Thor (Android 13, 2026-12-13), Simulated Stock-Mali passed `fg.chain_smoke` with `0.00 MiB` RSS delta and `22/22` pipeline cache hits. For player setup steps, see [Settings-Performance.md](../../players/Settings-Performance.md).
 
 Lossless Scaling frame generation was designed and built by [davdxpx](https://github.com/davdxpx), building on upstream frame generation work by [igawa6](https://github.com/igawa6) and lsfg-vk.
