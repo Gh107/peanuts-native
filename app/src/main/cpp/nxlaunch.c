@@ -35,6 +35,8 @@ void nxhost_env_changed(void);
 #pragma weak nxhost_input_env_changed
 #pragma weak nxhost_set_window
 #pragma weak nxhost_vk_selftest
+#pragma weak nxhost_vk_hal_probe
+#pragma weak nxhost_vk_conformance
 #pragma weak nxhost_prewarm_progress   // PEANUTS: optional startup shader progress
 #pragma weak nxhost_prewarm_skip       // PEANUTS: Play anyway on the Preparing shaders screen
 void nxhost_prewarm_skip(void);
@@ -615,6 +617,38 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_selftest(JNIEnv *env, jclass 
     int r = nxhost_vk_selftest(w, frames);
     fprintf(stderr, "[nxlaunch] graphics selftest returned %d: %s\n", r, r ? "FAIL" : "PASS");
     if (w) ANativeWindow_release(w);   // the replay holds its own reference
+    return r;
+}
+
+// Standalone HAL capability probe (nxhost_vk_hal_probe): emits "peanuts-hal-probe/1" JSON without calling vka_init()
+JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_halProbe(JNIEnv *env, jclass cls, jobjectArray envs) {
+    (void)cls; if (!nxhost_vk_hal_probe) return NULL;
+    for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
+        char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i)); char *eq = strchr(kv, '=');
+        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); }
+        free(kv);
+    }
+    size_t cap = 131072; char *buf = calloc(1, cap);
+    if (!buf) return NULL;
+    nxhost_vk_hal_probe(buf, (int)cap);
+    jstring s = (*env)->NewStringUTF(env, buf); free(buf);
+    return s;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_hasConformance(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_vk_conformance != NULL; }
+
+// Standalone Multi-GPU & runtime conformance suite (nxhost_vk_conformance): 0 = passed, >0 = failure count, -1 = not in this host
+JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_conformance(JNIEnv *env, jclass cls, jobject surface, jstring filter, jstring outPath) {
+    (void)cls; if (!nxhost_vk_conformance) return -1;
+    ANativeWindow *w = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+    pthread_mutex_lock(&g_win_mu); g_win_ready = 1; pthread_mutex_unlock(&g_win_mu);
+    char *flt = filter ? jstr(env, filter) : NULL;
+    char *out = outPath ? jstr(env, outPath) : NULL;
+    fprintf(stderr, "[nxlaunch] graphics conformance: filter=%s out=%s\n", flt ? flt : "(all)", out ? out : "(stdout)");
+    int r = nxhost_vk_conformance(w, flt, out);
+    fprintf(stderr, "[nxlaunch] graphics conformance returned %d\n", r);
+    free(flt); free(out);
+    if (w) ANativeWindow_release(w);
     return r;
 }
 

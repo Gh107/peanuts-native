@@ -1,0 +1,1005 @@
+// nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
+// Runs a modular scenario registry (hal.probe, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.rt_linger, rg.coalesce, perf.soak)
+// and emits a privacy-safe "peanuts-conformance/1" JSON report embedding hal.probe's driver_profile.
+#if defined(__ANDROID__)
+#include "vka.h"
+#include "vk_android.h"
+#include "vka_selftest_spv.h"
+#include "../nvn/nvn_mtl.h"
+#include "../nvn/dmsh_chain.h"
+#include "../nvn/dmsh_chain_vk.h"
+#include <fcntl.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef enum {
+    CONF_PASS = 0,
+    CONF_FAIL = 1,
+    CONF_SKIP = 2,
+} conf_status_t;
+
+typedef struct {
+    uint64_t rp_delta;
+    uint64_t bar_full_delta;
+    uint64_t bar_scoped_delta;
+    uint64_t bar_kept_delta;
+    double fps_avg;
+    double cpu_frame_ms;
+    double gpu_frame_ms;
+    double rss_delta_mb;
+    double temp_delta_c;
+    int has_rp_metrics;
+    int has_perf_metrics;
+    char detail[256];
+} conf_res_t;
+
+typedef struct {
+    const char *id;
+    const char *category;
+    const char *description;
+    conf_status_t (*run)(ANativeWindow *w, conf_res_t *out);
+} conf_scenario_t;
+
+// ---------- Shared helpers ----------
+
+static uint64_t conf_mono_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static double conf_rss_mb(void) {
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (!f) return 0.0;
+    unsigned long size_p = 0, res_p = 0;
+    int ok = fscanf(f, "%lu %lu", &size_p, &res_p) == 2;
+    fclose(f);
+    if (!ok) return 0.0;
+    long pg = sysconf(_SC_PAGESIZE);
+    return (double)res_p * (double)(pg > 0 ? pg : 4096) / 1048576.0;
+}
+
+static double conf_temp_c(void) {
+    for (int z = 0; z < 16; z++) {
+        char path[64], type[48] = "";
+        snprintf(path, sizeof path, "/sys/class/thermal/thermal_zone%d/type", z);
+        FILE *ft = fopen(path, "r");
+        if (!ft) continue;
+        if (!fgets(type, sizeof type, ft)) type[0] = 0;
+        fclose(ft);
+        if (!strstr(type, "gpu") && !strstr(type, "GPU") && !strstr(type, "soc") && !strstr(type, "cpu")) continue;
+        snprintf(path, sizeof path, "/sys/class/thermal/thermal_zone%d/temp", z);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        long mv = 0;
+        int ok = fscanf(f, "%ld", &mv) == 1;
+        fclose(f);
+        if (ok && mv > 0) return mv > 1000 ? (double)mv / 1000.0 : (double)mv;
+    }
+    return 0.0;
+}
+
+static uint8_t *conf_rec(uint8_t *p, uint32_t op, const void *a, uint32_t n) {
+    op_hdr h = {op, (8 + n + 7) & ~7u};
+    memcpy(p, &h, 8);
+    if (n) memcpy(p + 8, a, n);
+    memset(p + 8 + n, 0, h.size - 8 - n);
+    return p + h.size;
+}
+
+typedef struct {
+    uint8_t *base;
+    uint8_t *anon;
+    size_t size;
+    int placed;
+    int mapped;
+} conf_pool_t;
+
+static int conf_pool_create(conf_pool_t *p, size_t size, const char *why) {
+    memset(p, 0, sizeof *p);
+    p->size = size;
+    p->anon = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p->anon == MAP_FAILED) { p->anon = NULL; return 0; }
+    p->base = p->anon;
+    mtl_pool_add(p->base, size);
+    mtl_pool_need(p->base, size, why);
+    p->placed = vka_addr((uintptr_t)p->base, size, NULL, NULL, NULL);
+    if (!p->placed) {
+        mtl_pool_del(p->base);
+        uint8_t *m = vka_mem_mapped(size);
+        if (!m) { munmap(p->anon, size); p->anon = p->base = NULL; return 0; }
+        p->base = m;
+        p->mapped = 1;
+        mtl_pool_add(p->base, size);
+    }
+    return 1;
+}
+
+static void conf_pool_destroy(conf_pool_t *p) {
+    if (p->base) mtl_pool_del(p->base);
+    if (!p->mapped && p->anon) munmap(p->anon, p->size);
+    memset(p, 0, sizeof *p);
+}
+
+static void conf_make_tex2d(tex_t *t, uint8_t *mem, uint32_t w, uint32_t h, int format, uint32_t flags, uint32_t stride) {
+    memset(t, 0, sizeof *t);
+    t->magic = MAGIC('T', 'E', 'X', 0);
+    t->d.target = NVN_TEXTURE_TARGET_2D;
+    t->d.format = format;
+    t->d.flags = flags;
+    t->d.stride = stride;
+    t->d.width = w;
+    t->d.height = h;
+    t->d.depth = 1;
+    t->d.levels = 1;
+    nvn_tex_layout(&t->d, &t->L);
+    t->mem = mem;
+    t->serial = nvn_new_serial();
+    mtl_tex_init(t);
+}
+
+// Shared shader library (built once per process for draw/compute scenarios)
+#define CK_VS 0x5e1f7e5700000001ull
+#define CK_FS 0x5e1f7e5700000002ull
+#define CK_CS 0x5e1f7e5700000003ull
+static const float CONF_TINT[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+static uint32_t rgba8_of(const float c[4]) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) v |= (uint32_t)(c[i] * 255.0f + 0.5f) << (8 * i);
+    return v;
+}
+
+static int conf_ensure_progs(prog_t *gp_out, prog_t *cp_out, char *err, size_t errn) {
+    static uint8_t *limg;
+    static size_t lsz;
+    static vka_shlib L;
+    static int lib_ok = -1;
+    if (lib_ok < 0) {
+        enum { NE = 3, NB = 6, NM = 3 };
+        size_t eo = DMSH_VK_HEADER_SIZE, bo = eo + NE * DMSH_VK_ENTRY_SIZE, mo = bo + NB * DMSH_VK_BIND_SIZE;
+        size_t blo = (mo + NM * DMSH_VK_MOD_SIZE + 15) & ~(size_t)15;
+        size_t m0 = 0, m1 = (m0 + sizeof SPV_TRI_VERT + 15) & ~(size_t)15;
+        size_t m2 = (m1 + sizeof SPV_TRI_FRAG + 15) & ~(size_t)15, c1 = (m2 + sizeof SPV_FILL_COMP + 15) & ~(size_t)15;
+        size_t blob = c1 + 16;
+        lsz = blo + blob;
+        limg = calloc(1, lsz);
+        if (!limg) { snprintf(err, errn, "oom"); return 0; }
+        dmsh_vk_header *h = (dmsh_vk_header *)limg;
+        h->magic = DMSH_VK_LIB_MAGIC; h->version = DMSH_VK_LIB_VERSION;
+        memcpy(h->chain, DMSH_CHAIN, strlen(DMSH_CHAIN));
+        memcpy(h->vk_chain, DMSH_VK_CHAIN, strlen(DMSH_VK_CHAIN));
+        memcpy(h->game, "conform", 7); memcpy(h->inputs, "conform", 7);
+        h->entry_count = NE; h->entry_off = (uint32_t)eo;
+        h->bind_count = NB; h->bind_off = (uint32_t)bo;
+        h->mod_count = NM; h->mod_off = (uint32_t)mo;
+        h->blob_off = blo; h->blob_size = blob;
+        dmsh_vk_entry *e = (dmsh_vk_entry *)(limg + eo);
+        e[0] = (dmsh_vk_entry){.key = CK_VS, .stage = DMSH_VK_STAGE_VS, .mod_count = 1, .mod = 0, .bind = 0, .bind_count = 1, .flags = DMSH_VK_F_GL_DEPTH, .vin_mask = 3};
+        e[1] = (dmsh_vk_entry){.key = CK_FS, .stage = DMSH_VK_STAGE_FS, .mod_count = 1, .mod = 1, .bind = 1, .bind_count = 3, .fout_mask = 1, .flags = DMSH_VK_F_ALPHA_TEST, .c1_off = (uint32_t)c1, .c1_len = 16};
+        e[2] = (dmsh_vk_entry){.key = CK_CS, .stage = DMSH_VK_STAGE_CS, .mod_count = 1, .mod = 2, .bind = 4, .bind_count = 2, .local = {64, 1, 1}};
+        dmsh_vk_bind *b = (dmsh_vk_bind *)(limg + bo);
+        b[0] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_CBUF, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .binding = 0, .count = 1, .reg = 0, .soff = 0xFFFF};
+        b[1] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_TEX, .desc = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .binding = DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS, .count = 1, .reg = 0,
+                              .skind = DMSH_VK_KIND_SAMP_TEX, .sreg = 0, .dim = 1, .soff = 0};
+        b[2] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_C1, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .binding = DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS + 1, .count = 1, .reg = -1, .soff = 0xFFFF};
+        b[3] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_SUPPORT, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .binding = DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS + 2, .count = 1, .reg = -1, .soff = 0xFFFF};
+        b[4] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_DRVCB, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .binding = 1, .count = 1, .reg = 0, .soff = 0xFFFF};
+        b[5] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_SBUF, .desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .binding = 0, .count = 1, .reg = 0, .flags = DMSH_VK_BF_RW, .soff = 0xFFFF};
+        dmsh_vk_module *m = (dmsh_vk_module *)(limg + mo);
+        m[0] = (dmsh_vk_module){(uint32_t)m0, sizeof SPV_TRI_VERT, sizeof SPV_TRI_VERT, DMSH_VK_MOD_BASE, DMSH_VK_CODEC_RAW, 0};
+        m[1] = (dmsh_vk_module){(uint32_t)m1, sizeof SPV_TRI_FRAG, sizeof SPV_TRI_FRAG, DMSH_VK_MOD_BASE, DMSH_VK_CODEC_RAW, 0};
+        m[2] = (dmsh_vk_module){(uint32_t)m2, sizeof SPV_FILL_COMP, sizeof SPV_FILL_COMP, DMSH_VK_MOD_BASE, DMSH_VK_CODEC_RAW, 0};
+        memcpy(limg + blo + m0, SPV_TRI_VERT, sizeof SPV_TRI_VERT);
+        memcpy(limg + blo + m1, SPV_TRI_FRAG, sizeof SPV_TRI_FRAG);
+        memcpy(limg + blo + m2, SPV_FILL_COMP, sizeof SPV_FILL_COMP);
+        memcpy(limg + blo + c1, CONF_TINT, sizeof CONF_TINT);
+        lib_ok = vka_shlib_check(&L, limg, lsz, DMSH_CHAIN, DMSH_VK_CHAIN, NULL, NULL, err, errn);
+    }
+    if (!lib_ok) return 0;
+    vka_progsh gps = {0}, cps = {0};
+    gps.sh[0] = vka_shader_make(&L, CK_VS);
+    gps.sh[1] = vka_shader_make(&L, CK_FS);
+    cps.sh[5] = vka_shader_make(&L, CK_CS);
+    if (!gps.sh[0] || !gps.sh[1] || !cps.sh[5]) {
+        snprintf(err, errn, "vka_shader_make failed");
+        return 0;
+    }
+    memset(gp_out, 0, sizeof *gp_out);
+    memset(cp_out, 0, sizeof *cp_out);
+    gp_out->magic = cp_out->magic = MAGIC('P', 'R', 'O', 'G');
+    gp_out->nstage = 2; cp_out->nstage = 1;
+    gp_out->serial = nvn_new_serial(); cp_out->serial = nvn_new_serial();
+    vka_prog_put(gp_out->serial, &gps);
+    vka_prog_put(cp_out->serial, &cps);
+    return 1;
+}
+
+static uint8_t *rec_tri_draw_state(uint8_t *p, prog_t *gp, const void *vbuf, const void *ubo, int tex_id, int samp_id, uint32_t w, uint32_t h) {
+    p_bind_program bp = {gp, 0x3};
+    p_bind_state cs_ = {0}; cs_.kind = 1;
+    color_st col = {0, NVN_LOGIC_OP_COPY, NVN_ALPHA_FUNC_GREATER};
+    memcpy(cs_.bytes, &col, sizeof col);
+    p_alpha_ref ar = {0.5f};
+    p_bind_vattr va = {0}; va.first = 0; va.n = 2;
+    va_st a0 = {0x16 /* RG32F */, 0, 0}, a1 = {0x16, 8, 0};
+    memcpy(&va.st[0], &a0, 4); memcpy(&va.st[1], &a1, 4);
+    p_bind_vstream vs = {0}; vs.first = 0; vs.n = 1; vs.st[0] = (vs_st){16, 0};
+    p_bind_vbuf vb = {0}; vb.first = 0; vb.n = 1; vb.r[0] = (NVNbufferRange){(uintptr_t)vbuf, 48};
+    p_bind_buf ub = {0, 0, (uintptr_t)ubo, 256};
+    p_bind_handles th = {0}; th.stage = 1; th.first = 0; th.n = 1; th.h[0] = (uint64_t)tex_id | ((uint64_t)samp_id << 20);
+    p_viewports vp = {0}; vp.first = 0; vp.n = 1; vp.v[0][2] = (float)w; vp.v[0][3] = (float)h; vp.v[0][5] = 1.0f;
+    p_draw dr = {0}; dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
+    p = conf_rec(p, OP_BIND_PROGRAM, &bp, sizeof bp);
+    p = conf_rec(p, OP_BIND_VATTR, &va, sizeof va);
+    p = conf_rec(p, OP_BIND_VSTREAM, &vs, sizeof vs);
+    p = conf_rec(p, OP_BIND_VBUF, &vb, sizeof vb);
+    p = conf_rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col);
+    p = conf_rec(p, OP_ALPHA_REF, &ar, sizeof ar);
+    p = conf_rec(p, OP_BIND_UBO, &ub, sizeof ub);
+    p = conf_rec(p, OP_BIND_TEX, &th, sizeof th);
+    p = conf_rec(p, OP_VIEWPORTS, &vp, sizeof vp);
+    p = conf_rec(p, OP_DRAW, &dr, sizeof dr);
+    return p;
+}
+
+static int json_extract_str(const char *json, const char *key, char *out, size_t cap) {
+    if (!json || !key || !out || !cap) return 0;
+    out[0] = 0;
+    char pat[96];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *k = strstr(json, pat);
+    if (!k) return 0;
+    const char *c = strchr(k + strlen(pat), ':');
+    if (!c) return 0;
+    const char *q = strchr(c, '"');
+    if (!q) return 0;
+    q++;
+    size_t i = 0;
+    while (q[i] && q[i] != '"' && i + 1 < cap) {
+        if (q[i] == '\\' && q[i + 1]) { q++; }
+        out[i] = q[i];
+        i++;
+    }
+    out[i] = 0;
+    return 1;
+}
+
+static int json_extract_int(const char *json, const char *key, int def) {
+    if (!json || !key) return def;
+    char pat[96];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *k = strstr(json, pat);
+    if (!k) return def;
+    const char *c = strchr(k + strlen(pat), ':');
+    if (!c) return def;
+    return atoi(c + 1);
+}
+
+static char g_hal_json[65536];
+static int g_hal_rc = -1;
+
+// ---------- Scenarios ----------
+
+static conf_status_t run_hal_probe(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (g_hal_rc < 0) g_hal_rc = nxhost_vk_hal_probe(g_hal_json, sizeof g_hal_json);
+    if (g_hal_rc != 0) {
+        char err[160] = "probe failed";
+        json_extract_str(g_hal_json, "error", err, sizeof err);
+        snprintf(out->detail, sizeof out->detail, "hal.probe error (%d): %s", g_hal_rc, err);
+        return CONF_FAIL;
+    }
+    char backend[64] = "?", mem[64] = "?";
+    json_extract_str(g_hal_json, "selected_backend", backend, sizeof backend);
+    json_extract_str(g_hal_json, "memory_strategy", mem, sizeof mem);
+    snprintf(out->detail, sizeof out->detail, "backend=%s memory_strategy=%s", backend, mem);
+    return CONF_PASS;
+}
+
+static int ensure_vka(conf_res_t *out) {
+    if (vka_init()) return 1;
+    snprintf(out->detail, sizeof out->detail, "vka_init() unavailable on this Vulkan tier/driver");
+    return 0;
+}
+
+static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    conf_pool_t pool;
+    const size_t sz = 16u << 20;
+    if (!conf_pool_create(&pool, sz, "conformance mem.alias")) {
+        snprintf(out->detail, sizeof out->detail, "cannot allocate or map 16 MiB guest pool");
+        return CONF_FAIL;
+    }
+    if ((V.placed || V.fd_alias) && !pool.placed) {
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "driver reported placed/fd_alias but vka_addr failed");
+        return CONF_FAIL;
+    }
+    uint32_t *src = (uint32_t *)(pool.base + 0);
+    uint32_t *dst = (uint32_t *)(pool.base + 4096);
+    uint32_t *clr = (uint32_t *)(pool.base + 8192);
+    uint32_t *clr_dst = (uint32_t *)(pool.base + 12288);
+    for (uint32_t i = 0; i < 1024; i++) src[i] = 0x5eed0000u ^ i;
+    memset(dst, 0, 4096);
+    memset(clr_dst, 0, 4096);
+
+    uint8_t cmd[512];
+    uint64_t b2b1[3] = {(uint64_t)(uintptr_t)src, (uint64_t)(uintptr_t)dst, 4096};
+    p_clear_buf cb = {(uint64_t)(uintptr_t)clr, 4096, 0xc0ffee42u, 0};
+    uint64_t b2b2[3] = {(uint64_t)(uintptr_t)clr, (uint64_t)(uintptr_t)clr_dst, 4096};
+    uint8_t *p = cmd;
+    p = conf_rec(p, OP_COPY_B2B, b2b1, sizeof b2b1);
+    p = conf_rec(p, OP_CLEAR_BUF, &cb, sizeof cb);
+    p = conf_rec(p, OP_COPY_B2B, b2b2, sizeof b2b2);
+    conf_rec(p, OP_END, NULL, 0);
+
+    uint64_t q = nvn_new_serial();
+    mtl_queue_activate(q);
+    mtl_sub_begin(); mtl_exec(cmd);
+    uint64_t f1 = mtl_sub_commit();
+    int ok1 = mtl_wait(f1, 2000000000ull);
+
+    int match1 = ok1;
+    for (uint32_t i = 0; i < 1024 && match1; i++) {
+        if (dst[i] != (0x5eed0000u ^ i) || clr_dst[i] != 0xc0ffee42u) match1 = 0;
+    }
+
+    // Second pass: CPU write after GPU use -> GPU copy -> CPU readback
+    for (uint32_t i = 0; i < 1024; i++) src[i] = 0x12345600u + i;
+    p = conf_rec(cmd, OP_COPY_B2B, b2b1, sizeof b2b1);
+    conf_rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd);
+    uint64_t f2 = mtl_sub_commit();
+    int ok2 = mtl_wait(f2, 2000000000ull);
+    int match2 = ok2;
+    for (uint32_t i = 0; i < 1024 && match2; i++) {
+        if (dst[i] != (0x12345600u + i)) match2 = 0;
+    }
+
+    const char *mode = V.placed ? "placed" : V.fd_alias ? "fd_alias" : "mapped_fallback";
+    conf_pool_destroy(&pool);
+    if (!match1 || !match2) {
+        snprintf(out->detail, sizeof out->detail, "mode=%s ok1=%d m1=%d ok2=%d m2=%d", mode, ok1, match1, ok2, match2);
+        return CONF_FAIL;
+    }
+    snprintf(out->detail, sizeof out->detail, "mode=%s 4 KiB CPU<->GPU alias & clear verified", mode);
+    return CONF_PASS;
+}
+
+static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    const size_t sz = 64u << 10;
+    uint8_t *mem = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) {
+        snprintf(out->detail, sizeof out->detail, "mmap failed");
+        return CONF_FAIL;
+    }
+    // Warmup 200 cycles so one-time internal buffers/tables settle
+    for (int i = 0; i < 200; i++) {
+        mtl_pool_add(mem, sz);
+        if ((i & 63) == 0) mtl_pool_need(mem, sz, "mem.leak_10k warmup");
+        tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
+        mtl_tex_release(&tx);
+        mtl_pool_del(mem);
+    }
+    mtl_finish();
+
+    uint64_t placed0 = vka_mem_placed_bytes(NULL);
+    double rss0 = conf_rss_mb();
+
+    for (int i = 0; i < 10000; i++) {
+        mtl_pool_add(mem, sz);
+        if ((i & 127) == 0) mtl_pool_need(mem, sz, "mem.leak_10k");
+        tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
+        mtl_tex_release(&tx);
+        mtl_pool_del(mem);
+        if ((i % 1000) == 999) mtl_finish();
+    }
+    mtl_finish();
+    munmap(mem, sz);
+
+    uint64_t placed1 = vka_mem_placed_bytes(NULL);
+    double rss1 = conf_rss_mb();
+    double drift = rss1 - rss0;
+    out->rss_delta_mb = drift;
+    int placed_leaked = placed1 > placed0;
+    if (placed_leaked || drift > 4.0) {
+        snprintf(out->detail, sizeof out->detail, "10,000 cycles rss_delta=%.2f MiB placed_delta=%llu B",
+                 drift, (unsigned long long)(placed1 - placed0));
+        return CONF_FAIL;
+    }
+    snprintf(out->detail, sizeof out->detail, "10,000 cycles rss_delta=%.2f MiB placed_delta=0 B", drift);
+    return CONF_PASS;
+}
+
+static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    char err[200] = "";
+    prog_t gp, cp;
+    if (!conf_ensure_progs(&gp, &cp, err, sizeof err)) {
+        snprintf(out->detail, sizeof out->detail, "shader lib error: %s", err);
+        return CONF_FAIL;
+    }
+    conf_pool_t pool;
+    const size_t sz = 16u << 20;
+    if (!conf_pool_create(&pool, sz, "conformance tex.rgba_bcn")) {
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        snprintf(out->detail, sizeof out->detail, "pool alloc failed");
+        return CONF_FAIL;
+    }
+    vka_draw_force(1);
+
+    uint8_t *rt_mem = pool.base;
+    uint8_t *rgba_mem = pool.base + (2u << 20);
+    uint8_t *bc1_mem = pool.base + (4u << 20);
+    uint8_t *vbuf = pool.base + (6u << 20);
+    uint8_t *ubo = pool.base + (7u << 20);
+    uint8_t *rb = pool.base + (8u << 20);
+
+    // 1. RGBA8 checkerboard 64x64 + textured triangle into 64x64 RT
+    tex_t rt; conf_make_tex2d(&rt, rt_mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+        uint32_t v = ((x >> 3) + (y >> 3)) & 1 ? 0x00000000u : 0xffffffffu;
+        memcpy(rgba_mem + 4 * (64 * y + x), &v, 4);
+    }
+    tex_t ct; conf_make_tex2d(&ct, rgba_mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
+    mtl_tex_cpu_written(&ct);
+    mtl_reg_tex(400, &ct, NULL);
+    samp_par sp = {0};
+    sp.minf = NVN_MIN_FILTER_LINEAR; sp.magf = NVN_MAG_FILTER_LINEAR;
+    sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
+    mtl_reg_samp(6, &sp);
+    if (!vka_samp_id_rec(6, VK_FORMAT_R8G8B8A8_UNORM)) {
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "sampler registration failed");
+        return CONF_FAIL;
+    }
+
+    static const float tri[3][2] = {{-0.9f, -0.9f}, {0.9f, -0.9f}, {0.0f, 0.9f}};
+    for (int i = 0; i < 3; i++) {
+        float v[4] = {tri[i][0], tri[i][1], tri[i][0] * 0.5f + 0.8125f, tri[i][1] * 0.5f + 0.8125f};
+        memcpy(vbuf + 16 * i, v, 16);
+    }
+    float u[8] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f};
+    memcpy(ubo, u, sizeof u);
+
+    uint8_t cmd[4096];
+    p_set_rt srt = {0}; srt.n = 1; srt.color[0] = &rt;
+    p_scissor all = {0, 0, 1 << 16, 1 << 16};
+    p_clear_color cc = {0, 0xf, {0.1f, 0.2f, 0.3f, 1.0f}};
+    p_copy_b2t r_bg = {0}; r_bg.src = (uintptr_t)rb; r_bg.tex = &rt; r_bg.r = (NVNcopyRegion){2, 2, 0, 1, 1, 1};
+    p_copy_b2t r_tri = r_bg; r_tri.src = (uintptr_t)rb + 16; r_tri.r.xoffset = 32; r_tri.r.yoffset = 32;
+
+    uint8_t *p = cmd;
+    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec_tri_draw_state(p, &gp, vbuf, ubo, 400, 6, 64, 64);
+    p = conf_rec(p, OP_COPY_T2B, &r_bg, sizeof r_bg);
+    p = conf_rec(p, OP_COPY_T2B, &r_tri, sizeof r_tri);
+    conf_rec(p, OP_END, NULL, 0);
+
+    uint64_t q = nvn_new_serial();
+    mtl_queue_activate(q);
+    mtl_sub_begin(); mtl_exec(cmd);
+    uint64_t f1 = mtl_sub_commit();
+    int ok = mtl_wait(f1, 2000000000ull);
+    uint32_t px_bg = 0, px_tri = 0;
+    memcpy(&px_bg, rb, 4);
+    memcpy(&px_tri, rb + 16, 4);
+    uint32_t want_bg = rgba8_of(cc.rgba), want_tri = rgba8_of(CONF_TINT);
+    if (!ok || px_bg != want_bg || px_tri != want_tri) {
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "rgba8 failed: ok=%d bg=%08x(want %08x) tri=%08x(want %08x)", ok, px_bg, want_bg, px_tri, want_tri);
+        return CONF_FAIL;
+    }
+
+    // 2. BC1-BC7 capability & BC1 draw+readback check
+    static const int bcn_nvns[] = {0x42 /* BC1 */, 0x43 /* BC2 */, 0x44 /* BC3 */, 0x49 /* BC4 */, 0x4B /* BC5 */, 0x50 /* BC6H */, 0x4D /* BC7 */};
+    int bcn_ok = 0;
+    vka_fmt fmt_tmp;
+    for (size_t i = 0; i < sizeof bcn_nvns / sizeof *bcn_nvns; i++) if (vka_fmt_of(bcn_nvns[i], &fmt_tmp)) bcn_ok++;
+    if (bcn_ok < (int)(sizeof bcn_nvns / sizeof *bcn_nvns)) {
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "rgba8 passed; BC1-BC7 unsupported natively (%d/7)", bcn_ok);
+        return CONF_SKIP;
+    }
+
+    // Fill 16x16 BC1_RGBA (4x4 blocks = 16 blocks * 8 bytes = 128 bytes) with solid white (c0=0xFFFF, c1=0xFFFF, idx=0)
+    for (int blk = 0; blk < 16; blk++) {
+        uint8_t *bp = bc1_mem + blk * 8;
+        bp[0] = 0xFF; bp[1] = 0xFF; bp[2] = 0xFF; bp[3] = 0xFF;
+        bp[4] = 0x00; bp[5] = 0x00; bp[6] = 0x00; bp[7] = 0x00;
+    }
+    tex_t bc1; conf_make_tex2d(&bc1, bc1_mem, 16, 16, 0x42 /* BC1_RGBA_UNORM */, NVN_TEXTURE_FLAGS_LINEAR, 0);
+    mtl_tex_cpu_written(&bc1);
+    mtl_reg_tex(401, &bc1, NULL);
+
+    p = cmd;
+    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec_tri_draw_state(p, &gp, vbuf, ubo, 401, 6, 64, 64);
+    p = conf_rec(p, OP_COPY_T2B, &r_tri, sizeof r_tri);
+    conf_rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd);
+    uint64_t f2 = mtl_sub_commit();
+    ok = mtl_wait(f2, 2000000000ull);
+    uint32_t px_bc1 = 0;
+    memcpy(&px_bc1, rb + 16, 4);
+    int max_diff = 0;
+    for (int ch = 0; ch < 4; ch++) {
+        int d = abs((int)((px_bc1 >> (8 * ch)) & 0xff) - (int)((want_tri >> (8 * ch)) & 0xff));
+        if (d > max_diff) max_diff = d;
+    }
+    mtl_tex_release(&bc1); mtl_tex_release(&ct); mtl_tex_release(&rt);
+    mtl_prog_release(&gp); mtl_prog_release(&cp);
+    conf_pool_destroy(&pool);
+
+    if (!ok || max_diff > 2) {
+        snprintf(out->detail, sizeof out->detail, "rgba8 ok, BC1 draw failed: ok=%d px=%08x want=%08x diff=%d", ok, px_bc1, want_tri, max_diff);
+        return CONF_FAIL;
+    }
+    snprintf(out->detail, sizeof out->detail, "rgba8 exact + BC1-BC7 7/7 supported (BC1 max_diff=%d/255)", max_diff);
+    return CONF_PASS;
+}
+
+static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    conf_pool_t pool;
+    const size_t sz = 16u << 20;
+    if (!conf_pool_create(&pool, sz, "conformance tex.rt_linger")) {
+        snprintf(out->detail, sizeof out->detail, "pool alloc failed");
+        return CONF_FAIL;
+    }
+    uint8_t *rb = pool.base + (12u << 20);
+    uint64_t q = nvn_new_serial();
+    mtl_queue_activate(q);
+
+    double rss0 = 0.0;
+    int bad = 0;
+    for (int it = 0; it < 200; it++) {
+        if (it == 16) rss0 = conf_rss_mb();
+        mtl_set_frame((uint64_t)(it + 1));
+        uint32_t w0 = (it & 1) ? 256 : 192, h0 = (it & 2) ? 256 : 192;
+        tex_t rt0, rt1;
+        conf_make_tex2d(&rt0, pool.base, w0, h0, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+        conf_make_tex2d(&rt1, pool.base + (4u << 20), 256, 256, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+
+        float col0[4] = {(float)(it % 17) / 16.0f, 0.25f, 0.75f, 1.0f};
+        float col1[4] = {0.125f, (float)(it % 13) / 12.0f, 0.5f, 1.0f};
+        p_set_rt srt0 = {0}; srt0.n = 1; srt0.color[0] = &rt0;
+        p_set_rt srt1 = {0}; srt1.n = 1; srt1.color[0] = &rt1;
+        p_scissor all = {0, 0, 1 << 16, 1 << 16};
+        p_clear_color cc0 = {0, 0xf, {col0[0], col0[1], col0[2], col0[3]}};
+        p_clear_color cc1 = {0, 0xf, {col1[0], col1[1], col1[2], col1[3]}};
+
+        uint8_t cmd[1024];
+        uint8_t *p = cmd;
+        p = conf_rec(p, OP_SET_RT, &srt0, sizeof srt0);
+        p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
+        p = conf_rec(p, OP_CLEAR_COLOR, &cc0, sizeof cc0);
+        p = conf_rec(p, OP_SET_RT, &srt1, sizeof srt1);
+        p = conf_rec(p, OP_CLEAR_COLOR, &cc1, sizeof cc1);
+        int check_rb = (it % 25) == 24;
+        if (check_rb) {
+            p_copy_b2t r0 = {0}; r0.src = (uintptr_t)rb; r0.tex = &rt0; r0.r = (NVNcopyRegion){8, 8, 0, 1, 1, 1};
+            p_copy_b2t r1 = {0}; r1.src = (uintptr_t)rb + 16; r1.tex = &rt1; r1.r = (NVNcopyRegion){8, 8, 0, 1, 1, 1};
+            p = conf_rec(p, OP_COPY_T2B, &r0, sizeof r0);
+            p = conf_rec(p, OP_COPY_T2B, &r1, sizeof r1);
+        }
+        conf_rec(p, OP_END, NULL, 0);
+
+        mtl_sub_begin(); mtl_exec(cmd);
+        uint64_t f = mtl_sub_commit();
+        if (check_rb || (it & 15) == 15) {
+            if (!mtl_wait(f, 2000000000ull)) bad++;
+        }
+        if (check_rb) {
+            uint32_t g0 = 0, g1 = 0;
+            memcpy(&g0, rb, 4); memcpy(&g1, rb + 16, 4);
+            if (g0 != rgba8_of(col0) || g1 != rgba8_of(col1)) bad++;
+        }
+        mtl_tex_release(&rt0);
+        mtl_tex_release(&rt1);
+    }
+    mtl_finish();
+    double rss1 = conf_rss_mb();
+    out->rss_delta_mb = rss1 - rss0;
+    conf_pool_destroy(&pool);
+
+    if (bad || out->rss_delta_mb > 8.0) {
+        snprintf(out->detail, sizeof out->detail, "200 rapid RT cycles bad=%d rss_delta=%.2f MiB", bad, out->rss_delta_mb);
+        return CONF_FAIL;
+    }
+    snprintf(out->detail, sizeof out->detail, "200 rapid RT create/draw/linger cycles rss_delta=%.2f MiB", out->rss_delta_mb);
+    return CONF_PASS;
+}
+
+static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    char err[200] = "";
+    prog_t gp, cp;
+    if (!conf_ensure_progs(&gp, &cp, err, sizeof err)) {
+        snprintf(out->detail, sizeof out->detail, "shader lib error: %s", err);
+        return CONF_FAIL;
+    }
+    conf_pool_t pool;
+    const size_t sz = 16u << 20;
+    if (!conf_pool_create(&pool, sz, "conformance rg.coalesce")) {
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        snprintf(out->detail, sizeof out->detail, "pool alloc failed");
+        return CONF_FAIL;
+    }
+    vka_draw_force(1);
+
+    uint8_t *rt_mem = pool.base;
+    uint8_t *tex_mem = pool.base + (2u << 20);
+    uint8_t *vbuf = pool.base + (4u << 20);
+    uint8_t *ubo = pool.base + (5u << 20);
+    uint8_t *rb = pool.base + (6u << 20);
+
+    tex_t rt; conf_make_tex2d(&rt, rt_mem, 256, 256, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+    for (int i = 0; i < 64 * 64; i++) { uint32_t v = 0xffffffffu; memcpy(tex_mem + 4 * i, &v, 4); }
+    tex_t ct; conf_make_tex2d(&ct, tex_mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
+    mtl_tex_cpu_written(&ct);
+    mtl_reg_tex(402, &ct, NULL);
+    samp_par sp = {0}; sp.minf = sp.magf = NVN_MIN_FILTER_LINEAR; sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
+    mtl_reg_samp(7, &sp);
+    vka_samp_id_rec(7, VK_FORMAT_R8G8B8A8_UNORM);
+
+    static const float tri[3][2] = {{-0.8f, -0.8f}, {0.8f, -0.8f}, {0.0f, 0.8f}};
+    for (int i = 0; i < 3; i++) { float v[4] = {tri[i][0], tri[i][1], 0.5f, 0.5f}; memcpy(vbuf + 16 * i, v, 16); }
+    float u[8] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f};
+    memcpy(ubo, u, sizeof u);
+
+    uint8_t cmd[8192];
+    p_set_rt srt = {0}; srt.n = 1; srt.color[0] = &rt;
+    p_scissor all = {0, 0, 1 << 16, 1 << 16};
+    p_clear_color cc = {0, 0xf, {0.0f, 0.0f, 0.0f, 1.0f}};
+    uint32_t bar_bits = 0x1fff;
+    p_copy_b2t r_out = {0}; r_out.src = (uintptr_t)rb; r_out.tex = &rt; r_out.r = (NVNcopyRegion){128, 128, 0, 1, 1, 1};
+
+    uint8_t *p = cmd;
+    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    for (int d = 0; d < 4; d++) {
+        p = rec_tri_draw_state(p, &gp, vbuf, ubo, 402, 7, 256, 256);
+        if (d < 3) p = conf_rec(p, OP_BARRIER, &bar_bits, sizeof bar_bits);
+    }
+    p = conf_rec(p, OP_COPY_T2B, &r_out, sizeof r_out);
+    conf_rec(p, OP_END, NULL, 0);
+
+    uint64_t rp0, bf0, bs0, bk0, rp1, bf1, bs1, bk1;
+    vka_rp_stats(&rp0, &bf0, &bs0, &bk0);
+    uint64_t q = nvn_new_serial();
+    mtl_queue_activate(q);
+    mtl_sub_begin(); mtl_exec(cmd);
+    uint64_t f = mtl_sub_commit();
+    int ok = mtl_wait(f, 2000000000ull);
+    vka_rp_stats(&rp1, &bf1, &bs1, &bk1);
+
+    uint32_t got = 0; memcpy(&got, rb, 4);
+    uint32_t want = rgba8_of(CONF_TINT);
+
+    out->rp_delta = rp1 - rp0;
+    out->bar_full_delta = bf1 - bf0;
+    out->bar_scoped_delta = bs1 - bs0;
+    out->bar_kept_delta = bk1 - bk0;
+    out->has_rp_metrics = 1;
+
+    mtl_tex_release(&ct); mtl_tex_release(&rt);
+    mtl_prog_release(&gp); mtl_prog_release(&cp);
+    conf_pool_destroy(&pool);
+
+    int bar_keep_on = VKA_ENV("DM_VK_BAR_KEEP", 1);
+    if (!ok || got != want || out->rp_delta != 1 || (bar_keep_on && out->bar_kept_delta != 3)) {
+        snprintf(out->detail, sizeof out->detail, "ok=%d px=%08x(want %08x) rp=%llu bar_kept=%llu(keep=%d)",
+                 ok, got, want, (unsigned long long)out->rp_delta, (unsigned long long)out->bar_kept_delta, bar_keep_on);
+        return CONF_FAIL;
+    }
+    snprintf(out->detail, sizeof out->detail, "4 draws + 3 barriers -> rp=%llu bar_full=%llu bar_scoped=%llu bar_kept=%llu",
+             (unsigned long long)out->rp_delta, (unsigned long long)out->bar_full_delta,
+             (unsigned long long)out->bar_scoped_delta, (unsigned long long)out->bar_kept_delta);
+    return CONF_PASS;
+}
+
+static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    char err[200] = "";
+    prog_t gp, cp;
+    if (!conf_ensure_progs(&gp, &cp, err, sizeof err)) {
+        snprintf(out->detail, sizeof out->detail, "shader lib error: %s", err);
+        return CONF_FAIL;
+    }
+    conf_pool_t pool;
+    const size_t sz = 16u << 20;
+    if (!conf_pool_create(&pool, sz, "conformance perf.soak")) {
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        snprintf(out->detail, sizeof out->detail, "pool alloc failed");
+        return CONF_FAIL;
+    }
+    vka_draw_force(1);
+
+    uint8_t *rt_mem = pool.base;
+    uint8_t *tex_mem = pool.base + (2u << 20);
+    uint8_t *vbuf = pool.base + (4u << 20);
+    uint8_t *ubo = pool.base + (5u << 20);
+
+    tex_t rt; conf_make_tex2d(&rt, rt_mem, 256, 256, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+    for (int i = 0; i < 64 * 64; i++) { uint32_t v = 0xffffffffu; memcpy(tex_mem + 4 * i, &v, 4); }
+    tex_t ct; conf_make_tex2d(&ct, tex_mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
+    mtl_tex_cpu_written(&ct);
+    mtl_reg_tex(403, &ct, NULL);
+    samp_par sp = {0}; sp.minf = sp.magf = NVN_MIN_FILTER_LINEAR; sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
+    mtl_reg_samp(8, &sp);
+    vka_samp_id_rec(8, VK_FORMAT_R8G8B8A8_UNORM);
+
+    static const float tri[3][2] = {{-0.6f, -0.6f}, {0.6f, -0.6f}, {0.0f, 0.6f}};
+    for (int i = 0; i < 3; i++) { float v[4] = {tri[i][0], tri[i][1], 0.5f, 0.5f}; memcpy(vbuf + 16 * i, v, 16); }
+    float u[8] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f};
+    memcpy(ubo, u, sizeof u);
+
+    // 1,000 draws/frame into a single RenderPass
+    enum { DRAWS_PER_FRAME = 1000 };
+    size_t cmd_cap = 256u << 10;
+    uint8_t *cmd = malloc(cmd_cap);
+    if (!cmd) {
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "oom cmd buffer");
+        return CONF_FAIL;
+    }
+
+    p_set_rt srt = {0}; srt.n = 1; srt.color[0] = &rt;
+    p_scissor all = {0, 0, 1 << 16, 1 << 16};
+    p_clear_color cc = {0, 0xf, {0.0f, 0.0f, 0.0f, 1.0f}};
+    p_draw dr = {0}; dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
+
+    uint8_t *p = cmd;
+    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec_tri_draw_state(p, &gp, vbuf, ubo, 403, 8, 256, 256);
+    for (int d = 1; d < DRAWS_PER_FRAME; d++) p = conf_rec(p, OP_DRAW, &dr, sizeof dr);
+    conf_rec(p, OP_END, NULL, 0);
+
+    double target_sec = 3.0;
+    const char *env_sec = getenv("DM_CONF_SOAK_SEC");
+    if (env_sec && atof(env_sec) > 0.0) target_sec = atof(env_sec);
+    int min_frames = 30;
+    const char *env_frames = getenv("DM_CONF_SOAK_FRAMES");
+    if (env_frames && atoi(env_frames) > 0) min_frames = atoi(env_frames);
+
+    uint64_t q = nvn_new_serial();
+    mtl_queue_activate(q);
+
+    uint64_t t_start = 0, ops0 = 0, subs0 = 0, rec0 = 0;
+    double rss0 = 0.0, temp0 = conf_temp_c();
+    int frames = 0, timed_out = 0;
+    for (;;) {
+        mtl_set_frame((uint64_t)(frames + 1));
+        if (frames == 5) {
+            t_start = conf_mono_ns();
+            vka_exec_counts(&ops0, &subs0, &rec0);
+            rss0 = conf_rss_mb();
+        }
+        mtl_sub_begin(); mtl_exec(cmd);
+        uint64_t f = mtl_sub_commit();
+        if (!mtl_wait(f, 5000000000ull)) { timed_out = 1; break; }
+        frames++;
+        if (frames >= min_frames && t_start) {
+            double el = (double)(conf_mono_ns() - t_start) / 1e9;
+            if (el >= target_sec) break;
+        }
+    }
+    mtl_finish();
+    uint64_t ops1 = 0, subs1 = 0, rec1 = 0;
+    vka_exec_counts(&ops1, &subs1, &rec1);
+    double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;
+    int measured_frames = frames > 5 ? frames - 5 : frames;
+    double rss1 = conf_rss_mb(), temp1 = conf_temp_c();
+
+    out->fps_avg = measured_frames / (elapsed_s > 0.0 ? elapsed_s : 0.001);
+    out->cpu_frame_ms = measured_frames > 0 ? (double)(rec1 - rec0) / 1e6 / (double)measured_frames : 0.0;
+    out->gpu_frame_ms = measured_frames > 0 ? (elapsed_s * 1000.0) / (double)measured_frames : 0.0;
+    out->rss_delta_mb = rss1 - rss0;
+    out->temp_delta_c = (temp0 > 0.0 && temp1 > 0.0) ? (temp1 - temp0) : 0.0;
+    out->has_perf_metrics = 1;
+
+    free(cmd);
+    mtl_tex_release(&ct); mtl_tex_release(&rt);
+    mtl_prog_release(&gp); mtl_prog_release(&cp);
+    conf_pool_destroy(&pool);
+
+    if (timed_out || out->rss_delta_mb > 4.0) {
+        snprintf(out->detail, sizeof out->detail, "frames=%d timed_out=%d rss_delta=%.2f MiB", frames, timed_out, out->rss_delta_mb);
+        return CONF_FAIL;
+    }
+    snprintf(out->detail, sizeof out->detail, "%d frames x %d draws: fps=%.1f cpu=%.2f ms frame=%.2f ms rss_delta=%.2f MiB",
+             measured_frames, DRAWS_PER_FRAME, out->fps_avg, out->cpu_frame_ms, out->gpu_frame_ms, out->rss_delta_mb);
+    return CONF_PASS;
+}
+
+static const conf_scenario_t k_scenarios[] = {
+    {"hal.probe",     "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
+    {"mem.alias",     "memory",      "Placed/ExportedAlias/Mapped guest pool CPU<->GPU coherency and readback",              run_mem_alias},
+    {"mem.leak_10k",  "memory",      "10,000-cycle pool & texture alloc/free RSS and placed-memory leak check",               run_mem_leak_10k},
+    {"tex.rgba_bcn",  "textures",    "RGBA8 exact upload/draw/readback + BC1-BC7 capability & transcode/native draw check",   run_tex_rgba_bcn},
+    {"tex.rt_linger", "textures",    "Rapid render-target create/draw/linger/destroy stress without OOM or stale alias",        run_tex_rt_linger},
+    {"rg.coalesce",   "rendergraph", "Single RenderPass coalescing across 4 draws + 3 in-pass barriers via vka_rp_stats()",   run_rg_coalesce},
+    {"perf.soak",     "perf",        "Synthetic 1,000-draw-call/frame loop measuring frame ms, FPS, RSS drift, temp delta",   run_perf_soak},
+};
+
+static int filter_matches(const char *filter, const char *id) {
+    if (!filter || !*filter) return 1;
+    size_t n = strlen(filter);
+    return !strcmp(filter, id) || !strncmp(id, filter, n);
+}
+
+typedef struct { char *p; int n, at; } jbuf_t;
+static void jput(jbuf_t *b, const char *fmt, ...) {
+    if (b->at >= b->n - 1) return;
+    va_list ap; va_start(ap, fmt);
+    int w = vsnprintf(b->p + b->at, (size_t)(b->n - b->at), fmt, ap);
+    va_end(ap);
+    if (w > 0) b->at = b->at + w < b->n - 1 ? b->at + w : b->n - 1;
+}
+static void jstr_esc(jbuf_t *b, const char *s) {
+    jput(b, "\"");
+    if (s) {
+        for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+            unsigned char c = *p;
+            if (c == '"' || c == '\\') jput(b, "\\%c", c);
+            else if (c == '\n') jput(b, "\\n");
+            else if (c == '\r') jput(b, "\\r");
+            else if (c == '\t') jput(b, "\\t");
+            else if (c < 0x20) jput(b, "\\u%04x", c);
+            else jput(b, "%c", c);
+        }
+    }
+    jput(b, "\"");
+}
+
+__attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *w, const char *filter, const char *json_out) {
+    if (w) nxhost_set_window(w);
+
+    uint64_t suite_t0 = conf_mono_ns();
+    // Always capture HAL probe first (before any vka_init()) so Vulkan 1.1/1.2 and non-placed devices still emit driver_profile
+    g_hal_rc = nxhost_vk_hal_probe(g_hal_json, sizeof g_hal_json);
+
+    size_t nscen = sizeof k_scenarios / sizeof *k_scenarios;
+    conf_res_t *results = calloc(nscen, sizeof *results);
+    conf_status_t *statuses = calloc(nscen, sizeof *statuses);
+    double *durations = calloc(nscen, sizeof *durations);
+    int *ran = calloc(nscen, sizeof *ran);
+    if (!results || !statuses || !durations || !ran) {
+        free(results); free(statuses); free(durations); free(ran);
+        return -1;
+    }
+
+    int passed = 0, failed = 0, skipped = 0;
+    int has_perf = 0;
+    conf_res_t perf_summary = {0};
+
+    for (size_t i = 0; i < nscen; i++) {
+        if (!filter_matches(filter, k_scenarios[i].id)) continue;
+        ran[i] = 1;
+        uint64_t t0 = conf_mono_ns();
+        statuses[i] = k_scenarios[i].run(w, &results[i]);
+        durations[i] = (double)(conf_mono_ns() - t0) / 1e6;
+        const char *st = statuses[i] == CONF_PASS ? "PASS" : statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
+        if (statuses[i] == CONF_PASS) passed++;
+        else if (statuses[i] == CONF_SKIP) skipped++;
+        else failed++;
+        if (results[i].has_perf_metrics) { has_perf = 1; perf_summary = results[i]; }
+        VLOG("conformance: %-14s %-4s (%.1f ms) %s", k_scenarios[i].id, st, durations[i], results[i].detail);
+    }
+
+    double total_sec = (double)(conf_mono_ns() - suite_t0) / 1e9;
+
+    char gpu_vendor[32] = "", gpu_renderer[128] = "", driver_name[128] = "", driver_ver[32] = "";
+    char selected_backend[64] = "", memory_strategy[64] = "";
+    json_extract_str(g_hal_json, "vendor_id", gpu_vendor, sizeof gpu_vendor);
+    json_extract_str(g_hal_json, "gpu_name", gpu_renderer, sizeof gpu_renderer);
+    json_extract_str(g_hal_json, "driver_name", driver_name, sizeof driver_name);
+    json_extract_str(g_hal_json, "driver_version", driver_ver, sizeof driver_ver);
+    json_extract_str(g_hal_json, "selected_backend", selected_backend, sizeof selected_backend);
+    json_extract_str(g_hal_json, "memory_strategy", memory_strategy, sizeof memory_strategy);
+    int driver_id = json_extract_int(g_hal_json, "driver_id", 0);
+
+    int jcap = 131072;
+    char *jmem = malloc((size_t)jcap);
+    if (jmem) {
+        jbuf_t jb = {jmem, jcap, 0};
+        jput(&jb, "{\n");
+        jput(&jb, "  \"format\": \"peanuts-conformance/1\",\n");
+        jput(&jb, "  \"filter\": "); jstr_esc(&jb, filter ? filter : ""); jput(&jb, ",\n");
+        jput(&jb, "  \"device\": {\n");
+        jput(&jb, "    \"gpu_vendor\": "); jstr_esc(&jb, gpu_vendor); jput(&jb, ",\n");
+        jput(&jb, "    \"gpu_renderer\": "); jstr_esc(&jb, gpu_renderer); jput(&jb, ",\n");
+        jput(&jb, "    \"driver_name\": "); jstr_esc(&jb, driver_name); jput(&jb, ",\n");
+        jput(&jb, "    \"driver_version\": "); jstr_esc(&jb, driver_ver); jput(&jb, ",\n");
+        jput(&jb, "    \"driver_id\": %d,\n", driver_id);
+        jput(&jb, "    \"selected_backend\": "); jstr_esc(&jb, selected_backend); jput(&jb, ",\n");
+        jput(&jb, "    \"memory_strategy\": "); jstr_esc(&jb, memory_strategy); jput(&jb, "\n");
+        jput(&jb, "  },\n");
+        jput(&jb, "  \"driver_profile\": %s,\n", g_hal_json[0] == '{' ? g_hal_json : "{}");
+        jput(&jb, "  \"summary\": {\n");
+        jput(&jb, "    \"passed\": %d,\n", passed);
+        jput(&jb, "    \"failed\": %d,\n", failed);
+        jput(&jb, "    \"skipped\": %d,\n", skipped);
+        jput(&jb, "    \"duration_sec\": %.3f\n", total_sec);
+        jput(&jb, "  },\n");
+        if (has_perf) {
+            jput(&jb, "  \"perf_micro_soak\": {\n");
+            jput(&jb, "    \"fps_avg\": %.2f,\n", perf_summary.fps_avg);
+            jput(&jb, "    \"cpu_frame_ms\": %.3f,\n", perf_summary.cpu_frame_ms);
+            jput(&jb, "    \"gpu_frame_ms\": %.3f,\n", perf_summary.gpu_frame_ms);
+            jput(&jb, "    \"temp_delta_c\": %.2f,\n", perf_summary.temp_delta_c);
+            jput(&jb, "    \"rss_delta_mb\": %.3f\n", perf_summary.rss_delta_mb);
+            jput(&jb, "  },\n");
+        } else {
+            jput(&jb, "  \"perf_micro_soak\": null,\n");
+        }
+        jput(&jb, "  \"results\": [\n");
+        int first = 1;
+        for (size_t i = 0; i < nscen; i++) {
+            if (!ran[i]) continue;
+            const char *st = statuses[i] == CONF_PASS ? "PASS" : statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
+            jput(&jb, "%s    {\"id\": ", first ? "" : ",\n");
+            jstr_esc(&jb, k_scenarios[i].id);
+            jput(&jb, ", \"category\": "); jstr_esc(&jb, k_scenarios[i].category);
+            jput(&jb, ", \"status\": \"%s\", \"ms\": %.2f, \"detail\": ", st, durations[i]);
+            jstr_esc(&jb, results[i].detail);
+            if (results[i].has_rp_metrics) {
+                jput(&jb, ", \"rp_delta\": %llu, \"bar_full_delta\": %llu, \"bar_scoped_delta\": %llu, \"bar_kept_delta\": %llu",
+                     (unsigned long long)results[i].rp_delta, (unsigned long long)results[i].bar_full_delta,
+                     (unsigned long long)results[i].bar_scoped_delta, (unsigned long long)results[i].bar_kept_delta);
+            }
+            jput(&jb, "}");
+            first = 0;
+        }
+        jput(&jb, "\n  ]\n}\n");
+
+        if (json_out && *json_out) {
+            FILE *f = fopen(json_out, "wb");
+            if (f) {
+                fwrite(jmem, 1, (size_t)jb.at, f);
+                fclose(f);
+                VLOG("conformance: wrote report to %s (%d bytes)", json_out, jb.at);
+            } else {
+                VRED("conformance: cannot write report %s", json_out);
+            }
+        } else {
+            fwrite(jmem, 1, (size_t)jb.at, stdout);
+            fflush(stdout);
+        }
+        free(jmem);
+    }
+
+    VLOG("conformance: summary passed=%d failed=%d skipped=%d duration=%.2fs", passed, failed, skipped, total_sec);
+    free(results); free(statuses); free(durations); free(ran);
+    return failed;
+}
+#endif

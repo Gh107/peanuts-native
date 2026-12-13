@@ -4338,6 +4338,13 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
 void vka_draw_stats(uint64_t *draws, uint64_t *skipped, uint64_t *dispatches, uint64_t *pipelines) {
     if (draws) *draws = g_draws; if (skipped) *skipped = g_skipped; if (dispatches) *dispatches = g_dispatches; if (pipelines) *pipelines = 0;
 }
+void vka_rp_stats(uint64_t *rp, uint64_t *bar_full, uint64_t *bar_scoped, uint64_t *bar_kept) {
+    extern uint64_t vka_n_bar, vka_n_sbar;
+    if (rp) *rp = vka_n_rp;
+    if (bar_full) *bar_full = vka_n_bar;
+    if (bar_scoped) *bar_scoped = vka_n_sbar;
+    if (bar_kept) *bar_kept = g_bar_kept;
+}
 // PEANUTS begin: the uses of memory that is not placed since the last line and in all, for the replay statistics (vka_exec.c mtl_set_frame); "" while none is new
 void vka_draw_unplaced(char *b, size_t n) {
     static uint64_t last[UNP_N]; uint64_t d[UNP_N], dt = 0;

@@ -1,0 +1,107 @@
+"""Spike F conformance & HAL probe wiring, Turnip driver ID 18 fix, and SelftestActivity decoupling tests."""
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+VKA = ROOT / 'engine/gfx/vk_android'
+APP_JAVA = ROOT / 'app/src/main/java/dev/peanuts/app'
+ONLINE_ENV = ROOT / 'app/src/main/java/dev/peanuts/online/OnlineEnv.java'
+
+
+class ConformanceHalWiringTests(unittest.TestCase):
+    def test_hal_probe_does_not_call_vka_init(self):
+        src = (VKA / 'vka_readiness.c').read_text(encoding='utf-8')
+        self.assertIn('int nxhost_vk_hal_probe(char *json_buf, int cap)', src)
+        code_only = re.sub(r'//.*', '', src)
+        self.assertNotIn('vka_init(', code_only)
+        body = src[src.index('int nxhost_vk_hal_probe('):]
+        for needle in ('\\"peanuts-hal-probe/1\\"', 'selected_backend', 'memory_strategy', 'probe_memory_impl('):
+            self.assertIn(needle, body)
+        for needle in ('peanuts_placed_probe', 'vka_fd_probe', 'VK_FORMAT_R8G8_USCALED',
+                       'VK_FORMAT_BC1_RGBA_UNORM_BLOCK', 'VK_FORMAT_ASTC_4x4_UNORM_BLOCK'):
+            self.assertIn(needle, src)
+        self.assertIn('nxhost_vk_hal_probe(char *json_buf, int cap)', (VKA / 'vk_android.h').read_text(encoding='utf-8'))
+
+    def test_vka_rp_stats_exposed(self):
+        h = (VKA / 'vka.h').read_text(encoding='utf-8')
+        c = (VKA / 'vka_draw.c').read_text(encoding='utf-8')
+        sig = 'void vka_rp_stats(uint64_t *rp, uint64_t *bar_full, uint64_t *bar_scoped, uint64_t *bar_kept)'
+        self.assertIn(sig + ';', h)
+        self.assertIn(sig, c)
+        body = c[c.index(sig):c.index(sig) + 320]
+        for sym in ('vka_n_rp', 'vka_n_bar', 'vka_n_sbar', 'g_bar_kept'):
+            self.assertIn(sym, body)
+
+    def test_conformance_registry_and_cli(self):
+        c = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')
+        self.assertIn('int nxhost_vk_conformance(ANativeWindow *w, const char *filter, const char *json_out)', c)
+        self.assertIn('\\"peanuts-conformance/1\\"', c)
+        self.assertIn('\\"driver_profile\\"', c)
+        for sid in ('hal.probe', 'mem.alias', 'mem.leak_10k', 'tex.rgba_bcn', 'tex.rt_linger', 'rg.coalesce', 'perf.soak'):
+            self.assertIn(f'"{sid}"', c)
+        cli = (ROOT / 'app/host/nxconformance.c').read_text(encoding='utf-8')
+        self.assertIn('nxhost_vk_conformance(', cli)
+        cmake = (ROOT / 'app/host/CMakeLists.txt').read_text(encoding='utf-8')
+        self.assertIn('add_executable(nxconformance EXCLUDE_FROM_ALL nxconformance.c)', cmake)
+        self.assertIn('target_link_libraries(nxconformance PRIVATE nxhost)', cmake)
+
+    def test_jni_and_selftest_decoupling(self):
+        nx = (ROOT / 'app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8')
+        for sym in ('#pragma weak nxhost_vk_hal_probe', '#pragma weak nxhost_vk_conformance',
+                    'Java_dev_peanuts_app_Native_halProbe', 'Java_dev_peanuts_app_Native_hasConformance',
+                    'Java_dev_peanuts_app_Native_conformance'):
+            self.assertIn(sym, nx)
+        nat = (APP_JAVA / 'Native.java').read_text(encoding='utf-8')
+        for decl in ('static synchronized void loadStandalone()', 'static native String halProbe(String[] env);',
+                     'static native boolean hasConformance();', 'static native int conformance(Surface surface, String filter, String outPath);'):
+            self.assertIn(decl, nat)
+        st = (APP_JAVA / 'SelftestActivity.java').read_text(encoding='utf-8')
+        self.assertIn('Native.loadStandalone();', st)
+        self.assertNotIn('Profile.first()', st)
+
+    def test_turnip_driver_id_18(self):
+        r = (APP_JAVA / 'Readiness.java').read_text(encoding='utf-8')
+        rec = (APP_JAVA / 'Recommend.java').read_text(encoding='utf-8')
+        self.assertIn('case "18": return "Turnip "', r)
+        self.assertNotIn('case "13": return "Turnip "', r)
+        self.assertIn('driver.id=18\\n', rec)
+        self.assertNotIn('driver.id=13\\n', rec)
+
+    @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
+    def test_turnip_driver_id_18_jvm(self):
+        stub = '''package dev.peanuts.app;
+public final class BuildConfig { public static final String NX_PROFILES = ""; }
+'''
+        test_java = '''package dev.peanuts.app;
+import java.util.Map;
+public final class TurnipIdTest {
+    public static void main(String[] args) {
+        String w18 = Readiness.driverWord(Readiness.facts("driver.id=18\\ndriver.version=0x6801000"));
+        if (!"Turnip 26.1.0".equals(w18)) throw new AssertionError("expected Turnip 26.1.0, got " + w18);
+        String w13 = Readiness.driverWord(Readiness.facts("driver.id=13\\ndriver.version=0x6801000"));
+        if (w13 != null) throw new AssertionError("driver.id=13 (LLVMpipe) must not map to Turnip: " + w13);
+        String gl = Recommend.glFacts("Qualcomm", "OpenGL ES 3.2 Mesa 25.1.0");
+        if (!"gpu.vendor=0x5143\\ndriver.id=18\\n".equals(gl)) throw new AssertionError("unexpected glFacts: " + gl);
+        System.out.println("ok");
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / 'BuildConfig.java').write_text(stub, encoding='utf-8')
+            (d / 'TurnipIdTest.java').write_text(test_java, encoding='utf-8')
+            srcs = [APP_JAVA / 'Readiness.java', APP_JAVA / 'Recommend.java', APP_JAVA / 'Profile.java',
+                    ONLINE_ENV, d / 'BuildConfig.java', d / 'TurnipIdTest.java']
+            subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(d / 'cls'), *map(str, srcs)],
+                           check=True, capture_output=True, text=True)
+            res = subprocess.run(['java', '-cp', str(d / 'cls'), 'dev.peanuts.app.TurnipIdTest'],
+                                 check=True, capture_output=True, text=True)
+            self.assertEqual(res.stdout.strip(), 'ok')
+
+
+if __name__ == '__main__':
+    unittest.main()
