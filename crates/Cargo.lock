@@ -23,6 +23,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "archives"
+version = "0.2.0-spike"
+dependencies = [
+ "miniz_oxide",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -244,11 +253,13 @@ dependencies = [
 name = "golden"
 version = "0.2.0-spike"
 dependencies = [
+ "archives",
  "hex",
  "pnk-patchops",
  "pnk-profile",
  "rewriter",
  "sha2",
+ "shader-split",
 ]
 
 [[package]]
@@ -558,6 +569,18 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shader-split"
+version = "0.2.0-spike"
+dependencies = [
+ "archives",
+ "hex",
+ "miniz_oxide",
+ "rayon",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

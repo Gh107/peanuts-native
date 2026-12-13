@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//
+// Canonical TSV serialization/parsing (`shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`,
+// `pso_pairs.tsv`) and streaming BTCDBTCD package writer.
+// Format rules refactored from Peanuts Native's packer/shader_split.py (davdxpx, igawa6).
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
+use std::path::Path;
+
+use crate::dedup::{ShaderMapRow, SplitOutput};
+use crate::error::SplitError;
+use crate::types::{write_package_record, ShaderStage, EMPTY_RECORD};
+
+/// Formats the `kinds` summary substring inside `shader_map.tsv`'s header comment.
+fn format_kinds(rows: &[ShaderMapRow]) -> String {
+    let has = |needle: &str| rows.iter().any(|r| r.source.contains(needle));
+    let mut parts = Vec::new();
+    if has("#BNSH@") || has("#BAHS@") {
+        parts.push("BNSH / BAHS");
+    }
+    if rows.iter().any(|r| {
+        r.source.contains("#var")
+            && !r.source.contains("#PMAP@")
+            && !r.source.contains("#BNSH@")
+            && !r.source.contains("#MSHD#")
+            && !r.source.contains("#SDF#")
+            && !r.source.contains("#GLSLC@")
+            && !r.source.contains("#SNVN@")
+            && !r.source.contains("#ZFX#")
+    }) {
+        parts.push("Unity Shader");
+    }
+    if has("#ZFX#") {
+        parts.push("Blobfish ZFX");
+    }
+    if has("#SNVN@") {
+        parts.push("Retro Studios SNVN");
+    }
+    if has("#PMAP@") {
+        parts.push("phx PMAP");
+    }
+    if has("#MSHD#") {
+        parts.push("MSHD");
+    }
+    if has("#GLSLC@") {
+        parts.push("GLSLC");
+    }
+    if has("#SDF#") {
+        parts.push("RE Engine SDF");
+    }
+    if has("#MTSPK@") {
+        parts.push("MT Framework SPK");
+    }
+    if has("#MGFX@") {
+        parts.push("MonoGame MGFX");
+    }
+    if has("#PGSO") {
+        parts.push("PlatinumGames shader objects");
+    }
+    if has("#SNOWDROP@") {
+        parts.push("Snowdrop shader objects");
+    }
+    if has("#NEEDLE@") {
+        parts.push("Needle");
+    }
+    if has("#UE") {
+        parts.push("Unreal Engine shader code archives");
+    }
+    parts.join(" / ")
+}
+
+/// Serializes canonical LF-only `shader_map.tsv` matching `packer/shader_split.py` byte-for-byte.
+pub fn format_shader_map(out: &SplitOutput) -> String {
+    let kinds = format_kinds(&out.rows);
+    let mut s = String::new();
+    s.push_str(&format!(
+        "# kind: evidence  {} ({kinds} in RomFS + main) → control section + code area keys (packer/shader_split.py)\n",
+        out.note
+    ));
+    s.push_str("# column 5 records where each key first appears; no PC shader pairing supplied\n");
+    s.push_str("package\tindex\tstage\tdm_ctl_sha16\tsource\n");
+    for r in &out.rows {
+        s.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            r.package,
+            r.index,
+            r.stage.long_name(),
+            r.key,
+            r.source
+        ));
+    }
+    s
+}
+
+/// Parses `shader_map.tsv` text (supporting `#` comments and header line) into structured rows.
+pub fn parse_shader_map(text: &str) -> Result<Vec<ShaderMapRow>, SplitError> {
+    let mut rows = Vec::new();
+    let mut saw_header = false;
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if !saw_header && line == "package\tindex\tstage\tdm_ctl_sha16\tsource" {
+            saw_header = true;
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() != 5 {
+            return Err(SplitError::InvalidMap {
+                line: line_no,
+                reason: format!("expected 5 tab-separated columns, found {}", cols.len()),
+            });
+        }
+        let index: usize = cols[1].parse().map_err(|_| SplitError::InvalidMap {
+            line: line_no,
+            reason: format!("invalid index {:?}", cols[1]),
+        })?;
+        let stage = ShaderStage::from_name(cols[2]).ok_or_else(|| SplitError::InvalidMap {
+            line: line_no,
+            reason: format!("unknown stage {:?}", cols[2]),
+        })?;
+        if cols[3].len() != 16 || !cols[3].bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(SplitError::InvalidMap {
+                line: line_no,
+                reason: format!("invalid 16-hex key {:?}", cols[3]),
+            });
+        }
+        rows.push(ShaderMapRow {
+            package: cols[0].to_string(),
+            index,
+            stage,
+            key: cols[3].to_string(),
+            source: cols[4].to_string(),
+        });
+    }
+    Ok(rows)
+}
+
+/// Serializes canonical LF-only `shader_facts.tsv` matching `packer/shader_split.py`.
+pub fn format_shader_facts(out: &SplitOutput) -> String {
+    let mut s = String::from(
+        "# Answer table for translation queries (generated by packer/shader_split.py, do not edit): key <TAB> fact JSON. No PC shader pairing supplied: only the thread group / shared memory of compute shaders (taken from the control section); other queries get the translator defaults\n",
+    );
+    for (key, fact) in &out.facts {
+        s.push_str(&format!(
+            "{key}\t{{\"local\":[{},{},{}],\"shared\":{}}}\n",
+            fact.local[0], fact.local[1], fact.local[2], fact.shared
+        ));
+    }
+    s
+}
+
+/// Serializes canonical LF-only `shader_pairs.tsv`.
+pub fn format_shader_pairs(out: &SplitOutput) -> String {
+    let mut s = String::from(
+        "# kind: evidence  vertex / pixel shader pairs within BNSH variations (generated by packer/shader_split.py, do not edit): vertex key <TAB> pixel key\n",
+    );
+    for (vs, ps) in &out.pairs {
+        s.push_str(&format!("{vs}\t{ps}\n"));
+    }
+    s
+}
+
+/// Serializes canonical LF-only `pso_pairs.tsv`.
+pub fn format_pso_pairs(out: &SplitOutput) -> String {
+    let mut s = String::from(
+        "# kind: evidence  supplemental vertex / pixel shader pairs (BAHS program variations and legacy Unity pass-input covers) for vertex output padding and the pipeline prebuild (generated by packer/shader_split.py, do not edit): vertex key <TAB> pixel key\n",
+    );
+    for (vs, ps) in &out.pso_pairs {
+        s.push_str(&format!("{vs}\t{ps}\n"));
+    }
+    s
+}
+
+/// Writes `.bin` packages streamingly and writes LF-only TSV files to disk (`write_outputs`).
+pub fn write_outputs(
+    out: &SplitOutput,
+    pkg_dir: &Path,
+    map_path: &Path,
+    facts_path: &Path,
+    pairs_path: Option<&Path>,
+    pso_pairs_path: Option<&Path>,
+) -> Result<(), SplitError> {
+    fs::create_dir_all(pkg_dir)?;
+    for ent in fs::read_dir(pkg_dir)? {
+        let ent = ent?;
+        let p = ent.path();
+        if p.extension().is_some_and(|e| e == "bin") && p.is_file() {
+            fs::remove_file(p)?;
+        }
+    }
+
+    let mut writers: HashMap<String, BufWriter<File>> = HashMap::new();
+    for (row, key) in out.rows.iter().zip(out.order.iter()) {
+        let entry = &out.shaders[key];
+        if !writers.contains_key(&row.package) {
+            let f = File::create(pkg_dir.join(&row.package))?;
+            writers.insert(row.package.clone(), BufWriter::new(f));
+        }
+        let w = writers.get_mut(&row.package).unwrap();
+        if entry.kept {
+            write_package_record(w, &entry.ctl, &entry.code)?;
+        } else {
+            w.write_all(&EMPTY_RECORD)?;
+        }
+    }
+    for (_, mut w) in writers {
+        w.flush()?;
+    }
+
+    write_lf_file(map_path, &format_shader_map(out))?;
+    write_lf_file(facts_path, &format_shader_facts(out))?;
+    if let Some(p) = pairs_path {
+        write_lf_file(p, &format_shader_pairs(out))?;
+    }
+    if let Some(p) = pso_pairs_path {
+        write_lf_file(p, &format_pso_pairs(out))?;
+    }
+    Ok(())
+}
+
+fn write_lf_file(path: &Path, content: &str) -> Result<(), SplitError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let mut f = BufWriter::new(File::create(path)?);
+    f.write_all(content.as_bytes())?;
+    f.flush()?;
+    Ok(())
+}
