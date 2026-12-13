@@ -76,16 +76,7 @@ void nxhost_set_window(ANativeWindow *w) {
     pthread_mutex_unlock(&g_pmu);
     VLOG("window %p%s", (void *)w, w ? "" : " (none: presents are dropped)");
     int st_frames = 0;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    if (first && w) {
-        const struct PnEngineConfig *cfg = vka_rt_cfg();
-        if (!cfg) {
-            vka_rt_config_init((uint32_t)DM_GAME_BASELINE, 0);
-            cfg = vka_rt_cfg();
-        }
-        st_frames = cfg ? cfg->present.selftest_frames : 0;
-    }
-#endif
+    if (first && w) st_frames = vka_rt_selftest_frames();
     if (first && w && st_frames > 0) { first = 0; pthread_t th; if (!pthread_create(&th, NULL, selftest_main, (void *)(intptr_t)st_frames)) pthread_detach(th); }
     if (w) first = 0;
 }
@@ -1433,11 +1424,8 @@ int mtl_fps_target(void) {
     if (v < 0) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
         const struct PnEngineConfig *cfg = vka_rt_cfg();
-        if (!cfg) {
-            vka_rt_config_init((uint32_t)DM_GAME_BASELINE, 0);
-            cfg = vka_rt_cfg();
-        }
-        int f = cfg ? cfg->present.dm_fps : 0;
+        if (!cfg) return 60;
+        int f = cfg->present.dm_fps;
         v = (f == 30 || f == 60) ? f : 60;
 #else
         v = 60;

@@ -425,10 +425,8 @@ impl PnEngineConfig {
         {
             self.dev.event_wait = i;
         }
-        if let Some(v) = get_nonempty("DM_VK_MEMLOG")
-            && let Some(mb) = parse_c_u32(&v)
-        {
-            self.dev.memlog_mb = mb;
+        if let Some(v) = get_nonempty("DM_VK_MEMLOG") {
+            self.dev.memlog_mb = parse_c_u32(&v).unwrap_or(0);
         }
         if let Some(v) = get_nonempty("DM_VK_GPU_FLOOR_KGSL") {
             self.dev.gpu_floor_kgsl = parse_c_bool(&v).unwrap_or(true);
@@ -1038,4 +1036,20 @@ pub extern "C" fn pn_engine_config_from_env(baseline: u32, holds_mask: u64) -> P
         PnEngineConfig::from_env(baseline, holds_mask)
     })
     .unwrap_or_else(|_| PnEngineConfig::cool_baseline())
+}
+
+/// Reads `NXHOST_VK_SELFTEST` directly from the process environment without latching global config.
+/// Used by early Android surface creation (`nxhost_set_window`) before `profile_rt_load()` runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_config_selftest_frames_env() -> i32 {
+    catch_unwind(|| {
+        env::var("NXHOST_VK_SELFTEST")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .and_then(|s| parse_c_i32(&s))
+            .unwrap_or(0)
+            .max(0)
+    })
+    .unwrap_or(0)
 }

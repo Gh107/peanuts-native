@@ -127,6 +127,14 @@
 #define PN_DBG_PSO_MASK PN_DBG_GPL_PROBE
 
 /**
+ * Bitmask of all `PN_DBG_*` flags controlled dynamically via `PnLiveControls`.
+ *
+ * Startup-only bits outside this mask stay controlled by `PnEngineConfig::debug.flags`,
+ * while live-controlled bits resolve exclusively from `PnLiveControls::debug_flags`.
+ */
+#define PN_DBG_LIVE_MASK (((((((((((((((((((((((PN_DBG_PRESENT_TRACE | PN_DBG_TL_POLL) | PN_DBG_DONE_LAST) | PN_DBG_GPU_FLOOR_LOG) | PN_DBG_GPL_PROBE) | PN_DBG_PROF) | PN_DBG_TBUF_LOG) | PN_DBG_DISPATCH_LOG) | PN_DBG_SAMP_LOG) | PN_DBG_SHADER_STATS) | PN_DBG_SB_WATCH) | PN_DBG_XP_TS) | PN_DBG_RT_LOG) | PN_DBG_BISECT) | PN_DBG_DISPATCH_SKIP) | PN_DBG_SKIP_FS) | PN_DBG_MEMLOG_IMG) | PN_DBG_EAGER_TEX) | PN_DBG_NANSCAN_DUMP) | PN_DBG_POOL_SLOT_BIND) | PN_DBG_DRAW_SKIP_KEY) | PN_DBG_BIND_LOG) | PN_DBG_DISPATCH_SKIP_KEY) | PN_DBG_TEX_STATS_TABLE)
+
+/**
  * Compatibility status of a kit's `engine_baseline` against the app's `[F .. E]` window.
  */
 enum PnBaselineWindowStatus
@@ -2177,6 +2185,12 @@ uint32_t pn_live_controls_get_fps_limit(const struct PnLiveControls *ctl);
  * Resolves startup configuration from environment overrides + `(baseline, holds_mask)`.
  */
 struct PnEngineConfig pn_engine_config_from_env(uint32_t baseline, uint64_t holds_mask);
+
+/**
+ * Reads `NXHOST_VK_SELFTEST` directly from the process environment without latching global config.
+ * Used by early Android surface creation (`nxhost_set_window`) before `profile_rt_load()` runs.
+ */
+int32_t pn_rt_config_selftest_frames_env(void);
 
 /**
  * Returns the default cool `PnEngineConfig` at `PN_EPOCH_CURRENT`.

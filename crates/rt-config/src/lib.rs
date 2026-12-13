@@ -19,7 +19,7 @@ pub use live::{
     pn_live_controls_generation, pn_live_controls_get_fps_limit, pn_live_controls_init,
     pn_live_controls_set_fps_limit, pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
 };
-pub use parse::{pn_engine_config_from_env, PnConfigParseError};
+pub use parse::{pn_engine_config_from_env, pn_rt_config_selftest_frames_env, PnConfigParseError};
 pub use policy::{
     pn_engine_config_default, pn_engine_config_for_baseline, pn_engine_config_is_zero_idle_cost,
     PnActiveFeatures, PnAdpfPolicy, PnAudioClockPolicy, PnBarrierModePolicy, PnCorePreemptPolicy,
@@ -43,7 +43,7 @@ pub use vulkan::{
     PN_DBG_BOOT_PROF, PN_DBG_COMPILE_TRACE, PN_DBG_DEV_MASK, PN_DBG_DISPATCH_LOG,
     PN_DBG_DISPATCH_SKIP, PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DISP_OBJ, PN_DBG_DONE_LAST,
     PN_DBG_DRAW_MASK, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX, PN_DBG_FS_LOG, PN_DBG_GMEM_REACH,
-    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR,
+    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR, PN_DBG_LIVE_MASK,
     PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN, PN_DBG_NANSCAN_DUMP, PN_DBG_PEEK_DUMP,
     PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_MASK, PN_DBG_PRESENT_TRACE, PN_DBG_PROF,
     PN_DBG_PSO_MASK, PN_DBG_RANGE_WATCH, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG, PN_DBG_SB_PEEK,

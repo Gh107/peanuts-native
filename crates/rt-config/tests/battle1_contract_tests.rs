@@ -14,7 +14,7 @@ use rt_config::{
     PN_DBG_BOOT_PROF, PN_DBG_COMPILE_TRACE, PN_DBG_DEV_MASK, PN_DBG_DISPATCH_LOG,
     PN_DBG_DISPATCH_SKIP, PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DISP_OBJ, PN_DBG_DONE_LAST,
     PN_DBG_DRAW_MASK, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX, PN_DBG_FS_LOG, PN_DBG_GMEM_REACH,
-    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR,
+    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR, PN_DBG_LIVE_MASK,
     PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN, PN_DBG_NANSCAN_DUMP, PN_DBG_PEEK_DUMP,
     PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_MASK, PN_DBG_PRESENT_TRACE, PN_DBG_PROF,
     PN_DBG_PSO_MASK, PN_DBG_RANGE_WATCH, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG, PN_DBG_SB_PEEK,
@@ -25,7 +25,8 @@ use rt_config::{
     PnOpModePolicy, pn_engine_config_from_env, pn_live_controls_apply_kv,
     pn_live_controls_debug_flags, pn_live_controls_from_env, pn_live_controls_generation,
     pn_live_controls_init, pn_live_controls_sync_env, pn_rt_config_auto_key_is_set,
-    pn_rt_config_live_str, pn_rt_config_set_live_str, pn_rt_config_str, pn_rt_config_str_or,
+    pn_rt_config_live_str, pn_rt_config_selftest_frames_env, pn_rt_config_set_live_str,
+    pn_rt_config_str, pn_rt_config_str_or,
 };
 
 /// Guard for FFI tests that temporarily mutate process env or global string table.
@@ -813,7 +814,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
 
-    let overrides: [(&str, &str); 165] = [
+    let overrides: [(&str, &str); 169] = [
         ("DM_FPS_LIMIT", "45"),
         ("DM_FPS_TARGET", "60"),
         ("DM_FPS_HOLD", "0"),
@@ -979,6 +980,10 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_POOL_SLOT_BIND", "1"),
         ("DM_VK_GW_SORT_KEEP", "0"),
         ("DM_VK_ROWS", "0"),
+        ("DM_VK_DRAW_SKIP_KEY", "0x1111"),
+        ("DM_VK_BIND_LOG", "0x2222"),
+        ("DM_VK_DISPATCH_SKIP_KEY", "0x3333"),
+        ("DM_VK_TEX_STATS_TABLE", "1"),
     ];
 
     assert_eq!(overrides.len(), ALL_LIVE_KEYS.len());
@@ -1047,6 +1052,10 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_ne!(df & PN_DBG_EAGER_TEX, 0);
     assert_ne!(df & PN_DBG_NANSCAN_DUMP, 0);
     assert_ne!(df & PN_DBG_POOL_SLOT_BIND, 0);
+    assert_ne!(df & PN_DBG_DRAW_SKIP_KEY, 0);
+    assert_ne!(df & PN_DBG_BIND_LOG, 0);
+    assert_ne!(df & PN_DBG_DISPATCH_SKIP_KEY, 0);
+    assert_ne!(df & PN_DBG_TEX_STATS_TABLE, 0);
 
     // Unknown keys return false
     assert!(!live.apply_kv("DM_UNKNOWN_KEY_1234", Some("1")));
@@ -1169,4 +1178,60 @@ fn auto_env_keys_mask_and_ffi_lookup_work_for_all_22_keys() {
     assert!(!unsafe { pn_rt_config_auto_key_is_set(&raw const cfg, unknown.as_ptr()) });
     assert!(!unsafe { pn_rt_config_auto_key_is_set(ptr::null(), unknown.as_ptr()) });
     assert!(!unsafe { pn_rt_config_auto_key_is_set(&raw const cfg, ptr::null()) });
+}
+
+#[test]
+fn audit_fixes_memlog_img_live_dbg_mask_and_selftest_env() {
+    // 1. DM_VK_MEMLOG=img=5 must clear memlog_mb (512 -> 0) while keeping PN_DBG_MEMLOG_IMG on.
+    let mut cfg_img = PnEngineConfig::cool_baseline();
+    assert_eq!(cfg_img.dev.memlog_mb, 512);
+    let img_only = HashMap::from([("DM_VK_MEMLOG".to_owned(), "img=5".to_owned())]);
+    cfg_img.apply_env_with(|k| img_only.get(k).cloned());
+    assert_eq!(cfg_img.dev.memlog_mb, 0);
+    assert_ne!(cfg_img.debug.flags & PN_DBG_MEMLOG_IMG, 0);
+
+    let mut cfg_both = PnEngineConfig::cool_baseline();
+    let img_and_mb = HashMap::from([("DM_VK_MEMLOG".to_owned(), "256,img=5".to_owned())]);
+    cfg_both.apply_env_with(|k| img_and_mb.get(k).cloned());
+    assert_eq!(cfg_both.dev.memlog_mb, 256);
+    assert_ne!(cfg_both.debug.flags & PN_DBG_MEMLOG_IMG, 0);
+
+    // 2. Startup-enabled live debug bits must turn off via live controls while non-live startup bits stay on.
+    let mut cfg_dbg = PnEngineConfig::cool_baseline();
+    let dbg_env = HashMap::from([
+        ("DM_VK_PRESENT_TRACE".to_owned(), "1".to_owned()),
+        ("DM_VK_BIND_LOG".to_owned(), "0x1234".to_owned()),
+        ("DM_VK_VALIDATE".to_owned(), "1".to_owned()),
+    ]);
+    cfg_dbg.apply_env_with(|k| dbg_env.get(k).cloned());
+    let live = PnLiveControls::from_env_with(|k| dbg_env.get(k).cloned());
+    let effective0 = (cfg_dbg.debug.flags & !PN_DBG_LIVE_MASK) | live.debug_flags.load(Ordering::Acquire);
+    assert_ne!(effective0 & PN_DBG_PRESENT_TRACE, 0);
+    assert_ne!(effective0 & PN_DBG_BIND_LOG, 0);
+    assert_ne!(effective0 & PN_DBG_VK_VALIDATE, 0);
+
+    assert!(live.apply_kv("DM_VK_PRESENT_TRACE", Some("0")));
+    assert!(live.apply_kv("DM_VK_BIND_LOG", None));
+    let effective1 = (cfg_dbg.debug.flags & !PN_DBG_LIVE_MASK) | live.debug_flags.load(Ordering::Acquire);
+    assert_eq!(effective1 & PN_DBG_PRESENT_TRACE, 0);
+    assert_eq!(effective1 & PN_DBG_BIND_LOG, 0);
+    assert_ne!(effective1 & PN_DBG_VK_VALIDATE, 0);
+
+    // 3. pn_rt_config_selftest_frames_env() reads and clamps NXHOST_VK_SELFTEST directly.
+    let _guard = PROCESS_ENV_LOCK.lock().unwrap();
+    let prev = std::env::var_os("NXHOST_VK_SELFTEST");
+    unsafe {
+        std::env::set_var("NXHOST_VK_SELFTEST", "12");
+    }
+    assert_eq!(pn_rt_config_selftest_frames_env(), 12);
+    unsafe {
+        std::env::set_var("NXHOST_VK_SELFTEST", "-4");
+    }
+    assert_eq!(pn_rt_config_selftest_frames_env(), 0);
+    unsafe {
+        match prev {
+            Some(v) => std::env::set_var("NXHOST_VK_SELFTEST", v),
+            None => std::env::remove_var("NXHOST_VK_SELFTEST"),
+        }
+    }
 }

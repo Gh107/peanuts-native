@@ -14,11 +14,12 @@ use crate::parse::{
 };
 use crate::policy::PnOpModePolicy;
 use crate::vulkan::{
-    PN_DBG_BISECT, PN_DBG_DISPATCH_LOG, PN_DBG_DISPATCH_SKIP, PN_DBG_DONE_LAST, PN_DBG_EAGER_TEX,
+    PN_DBG_BIND_LOG, PN_DBG_BISECT, PN_DBG_DISPATCH_LOG, PN_DBG_DISPATCH_SKIP,
+    PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DONE_LAST, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX,
     PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_MEMLOG_IMG, PN_DBG_NANSCAN_DUMP,
     PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG,
-    PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SKIP_FS, PN_DBG_TBUF_LOG, PN_DBG_TL_POLL,
-    PN_DBG_XP_TS,
+    PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SKIP_FS, PN_DBG_TBUF_LOG,
+    PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
 };
 
 /// Lock-free atomic state shared between the Android quick-menu JNI bridge, `vka_ctl.c`, and render/host threads.
@@ -1323,6 +1324,18 @@ impl PnLiveControls {
             "DM_VK_ROWS" => {
                 self.rows.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
+            "DM_VK_DRAW_SKIP_KEY" => {
+                self.set_dbg_flag(PN_DBG_DRAW_SKIP_KEY, v.is_some());
+            }
+            "DM_VK_BIND_LOG" => {
+                self.set_dbg_flag(PN_DBG_BIND_LOG, v.is_some());
+            }
+            "DM_VK_DISPATCH_SKIP_KEY" => {
+                self.set_dbg_flag(PN_DBG_DISPATCH_SKIP_KEY, v.is_some());
+            }
+            "DM_VK_TEX_STATS_TABLE" => {
+                self.set_dbg_flag(PN_DBG_TEX_STATS_TABLE, v.is_some());
+            }
             _ => return false,
         }
         true
@@ -1523,6 +1536,10 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_POOL_SLOT_BIND",
     "DM_VK_GW_SORT_KEEP",
     "DM_VK_ROWS",
+    "DM_VK_DRAW_SKIP_KEY",
+    "DM_VK_BIND_LOG",
+    "DM_VK_DISPATCH_SKIP_KEY",
+    "DM_VK_TEX_STATS_TABLE",
 ];
 
 /// Initializes `out` in-place with safe cool default `PnLiveControls` (no-op if `out` is null).

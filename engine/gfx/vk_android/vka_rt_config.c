@@ -67,9 +67,17 @@ int vka_rt_auto_key_set(const char *key) {
     return pn_rt_config_auto_key_is_set(&g_pn_cfg, key) ? 1 : 0;
 }
 
+int vka_rt_selftest_frames(void) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+        return g_pn_cfg.present.selftest_frames;
+    }
+    return pn_rt_config_selftest_frames_env();
+}
+
 uint64_t vka_rt_debug_flags(void) {
     if (!__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) return 0;
-    return g_pn_cfg.debug.flags | atomic_load_explicit(&g_pn_live.debug_flags, memory_order_relaxed);
+    return (g_pn_cfg.debug.flags & ~PN_DBG_LIVE_MASK)
+         | atomic_load_explicit(&g_pn_live.debug_flags, memory_order_relaxed);
 }
 #else
 void vka_rt_config_init(uint32_t baseline, uint64_t holds_mask) {
@@ -112,6 +120,10 @@ size_t vka_rt_live_str(uint32_t id, char *out, size_t cap) {
 
 int vka_rt_auto_key_set(const char *key) {
     (void)key;
+    return 0;
+}
+
+int vka_rt_selftest_frames(void) {
     return 0;
 }
 

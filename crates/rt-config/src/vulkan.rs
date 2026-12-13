@@ -95,6 +95,35 @@ pub const PN_DBG_DEV_MASK: u64 =
     PN_DBG_VK_VALIDATE | PN_DBG_COMPILE_TRACE | PN_DBG_GUEST_FPCR | PN_DBG_TL_POLL | PN_DBG_DONE_LAST | PN_DBG_GPU_FLOOR_LOG;
 pub const PN_DBG_PSO_MASK: u64 = PN_DBG_GPL_PROBE;
 
+/// Bitmask of all `PN_DBG_*` flags controlled dynamically via `PnLiveControls`.
+///
+/// Startup-only bits outside this mask stay controlled by `PnEngineConfig::debug.flags`,
+/// while live-controlled bits resolve exclusively from `PnLiveControls::debug_flags`.
+pub const PN_DBG_LIVE_MASK: u64 = PN_DBG_PRESENT_TRACE
+    | PN_DBG_TL_POLL
+    | PN_DBG_DONE_LAST
+    | PN_DBG_GPU_FLOOR_LOG
+    | PN_DBG_GPL_PROBE
+    | PN_DBG_PROF
+    | PN_DBG_TBUF_LOG
+    | PN_DBG_DISPATCH_LOG
+    | PN_DBG_SAMP_LOG
+    | PN_DBG_SHADER_STATS
+    | PN_DBG_SB_WATCH
+    | PN_DBG_XP_TS
+    | PN_DBG_RT_LOG
+    | PN_DBG_BISECT
+    | PN_DBG_DISPATCH_SKIP
+    | PN_DBG_SKIP_FS
+    | PN_DBG_MEMLOG_IMG
+    | PN_DBG_EAGER_TEX
+    | PN_DBG_NANSCAN_DUMP
+    | PN_DBG_POOL_SLOT_BIND
+    | PN_DBG_DRAW_SKIP_KEY
+    | PN_DBG_BIND_LOG
+    | PN_DBG_DISPATCH_SKIP_KEY
+    | PN_DBG_TEX_STATS_TABLE;
+
 /// Ordered list of the 22 `vka_auto.h` keys whose env presence is recorded in `PnVulkanDevConfig::auto_env_set_mask`.
 pub const AUTO_ENV_KEYS: [&str; 22] = [
     "DM_VK_MESH",

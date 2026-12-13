@@ -826,6 +826,7 @@ const char *vka_rt_str(uint32_t id);
 const char *vka_rt_str_or(uint32_t id, const char *fallback);
 size_t vka_rt_live_str(uint32_t id, char *out, size_t cap);
 int vka_rt_auto_key_set(const char *key);
+int vka_rt_selftest_frames(void);
 uint64_t vka_rt_debug_flags(void);
 #endif
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)
