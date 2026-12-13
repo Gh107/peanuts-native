@@ -9,6 +9,19 @@ Most of the work is automatic. Two things decide how long it takes:
 
 Keep every game file and everything made from it outside the repository, beside the game (`<work dir>` below). Never commit or share them ([CONTRIBUTING.md](../../CONTRIBUTING.md#commit-and-pr-rules)).
 
+## Recommended toolset (Mistel Studio, CLI, and MCP)
+
+You can run the manual steps below by hand or drive the whole bring-up loop through [Mistel](https://github.com/davdxpx/mistel) (`Mistel Studio`, `mistel-cli`, or the local `mistel mcp` server). One-click setup installs an isolated toolchain (Python 3.14, Git, CMake, Ninja, compiler tooling, `spirv-tools`, `.NET`, `fonttools`, `capstone`, `lz4`, `zbic`, and `nximport_cli`), links your engine checkout under Settings › **Engines and keys**, and registers `prod.keys` and firmware once centrally without copying keys into projects or kits.
+
+The four Studio areas and matching CLI/MCP actions map onto every stage of bringing up and updating a game:
+
+- **Game & Build:** Ingest base `.nsp`/`.xci` and update packages into a `.nup`, unpack `--heads` or dumps, run survey and provisional profile heuristics, split shaders, match device crash logs against [symptoms.md](../agents/symptoms.md), and port offsets/patterns across game updates.
+- **Kit Editor:** Edit `kit.toml`, typed `profile/runtime.toml`, `expect`-verified `profile/patches.toml` (`patch-ops/1`), `profile/anchors.toml`, `display/screen.toml`, and zero-game-data content recipes ([pnk-kits.md](pnk-kits.md)).
+- **Device Lab:** Launch isolated smoke tests on `dev.nxnative.android.test.peanuts` (release app refused in code) using a copied `DM_SAVE` workspace, collect logs/screenshots/FPS/thermal/power/RAM readings, and pull prewarm `.seed` files.
+- **Export & Verify:** Run dry-run checks, export `.pnk` archives, verify against a local dump and trust list, and sign releases offline via the OS keychain (`mistel mcp` excludes signing tools so only a human signs releases).
+
+Use `pnk-check` from [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates) (`probe`, `install`, `compile-profile`, `diff-impact`) for standalone kit inspection and `profile.bin` checks.
+
 ## Crucial steps (the ones that cost hours when missed)
 
 1. **Put the packer's Python first on `PATH`**, also for Gradle: macOS's own `python3` (3.9) cannot import `games/game.py`, and Gradle's `:nxGenericProfiles` fails with `SyntaxError: f-string expression part cannot include a backslash`.
@@ -118,7 +131,7 @@ Then:
 - In `game.tsv`, set `name` (the game's name), `ipa`, the `build` row's display version (the `?` after `v<version>`) and `shader_note`. Replace the header comments with what the profile is. Leave the shader keys and the tables as the tools wrote them: their bytes are in the shader library's stamp.
 - Write the note, `games/<TITLE ID>/README.md`: Status, Tested on, Builds and Open, then shaders, memory and what was found on this game. Add its row to the games table in `games/README.md`.
 - Write its smoke route, `games/<TITLE ID>/smoke.tsv`, from your run in [step 7](#7-test-on-the-device): the save it starts from, the presses that reach play, and the frame the game has presented by a given second ([CONTRIBUTING.md, The smoke route](../../CONTRIBUTING.md#the-smoke-route)), or a video of the run with its log for the maintainers to write it from.
-- Check: `python packer/tests/test_docs.py` (every profile has a note and a row) and `bash scripts/check-profiles.sh`. Once the profile is committed, `python scripts/pr_ready.py` checks every rule a new profile meets ([CONTRIBUTING.md, The profile rules](../../CONTRIBUTING.md#the-profile-rules)) and says how to fix what it finds.
+- Check: `python packer/tests/test_docs.py` (every profile has a note and a row) and `bash scripts/check-profiles.sh`. Once the profile is committed, `python scripts/pr_ready.py` checks every rule a new profile meets ([CONTRIBUTING.md, The profile rules](../../CONTRIBUTING.md#the-profile-rules)) and says how to fix what it finds. For portable `.pnk` kits, verify container digests, `profile.bin` output, and capability gates with `pnk-check` or Mistel ([pnk-kits.md](pnk-kits.md)).
 - A key that makes the game work rather than better is a core problem. The ledger in `packer/docs_patches.py` marks most of them
   `goal: host` (for example `core_preempt`). `gpu_timestamps segment` is the host's default, so a new profile needs no row for it. Keep the key in your profile
   for now, and open a "Core fix request" issue if none exists for it yet (ARCHITECTURE.md). `tex_flush_upload` and `tex_dirty_upload` are not
@@ -168,7 +181,7 @@ In the test app:
 ## 8. The pull request
 
 - Revert the local `build.gradle` line. A pull request brings source only: no pack, APK, `.nup`, log with game data, or key.
-- Run the checks ([CONTRIBUTING.md](../../CONTRIBUTING.md#testing)): `scripts/pr_ready.py` (nothing to fix), `packer/tests/test_docs.py`, `test_android_games.py`, `test_android_gamefonts.py`, `test_android_gamelist.py`, `tests/*.py`, `engine/peanuts/profile/gen_runtime_profile.py check-all`, `scripts/check-profiles.sh`, then `scripts/check-publish.sh origin/dev`.
+- Run the checks ([CONTRIBUTING.md](../../CONTRIBUTING.md#testing)): `scripts/pr_ready.py` (nothing to fix), `packer/tests/test_docs.py`, `test_android_games.py`, `test_android_gamefonts.py`, `test_android_gamelist.py`, `tests/*.py`, `engine/peanuts/profile/gen_runtime_profile.py check-all`, `scripts/check-profiles.sh`, then `scripts/check-publish.sh origin/dev` (and `pnk-check probe` / `mistel-cli` dry-run checks when exporting `.pnk` kits, see [pnk-kits.md](pnk-kits.md)).
 - The Supported games tables of `README.md` and `peanuts-docs/project/README.github.md` list the games of `release/release-titles.txt`, the release's games. The maintainer adds a game to that list after our own device runs, never the pull request. They and the issue forms follow it on main by themselves (`.github/workflows/catalog.yml`), so never edit the tables by hand. If the profile's name is in capitals, give the game's row in `release/games.tsv` the name players know.
 - Attached: the keys files of each driver's run (no `vk_prewarm.bin`). In the profile: `shader_files.tsv`, with the full and targeted split times and that their tables match. In the note's Status: the frame times and game speed per cap.
 - Only the game's own files: an engine change goes in its own pull request first. The one exception is a maintainer's migration, which moves a game's special case out of shared code into its profile in one change, with the label `migration` and an `Identical output:` line as proof ([CONTRIBUTING.md, Migrations](../../CONTRIBUTING.md#migrations)).

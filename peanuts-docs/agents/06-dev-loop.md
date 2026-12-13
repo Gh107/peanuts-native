@@ -11,6 +11,10 @@ Banana Native's target is Android: a change is checked with the unit tests, the 
 3. **A phone run** ([peanuts-docs/development/android/TESTING.md](../development/android/TESTING.md)): install and run the test app `dev.nxnative.android`, never the play app `dev.nxnative.android.play` or the release. Never delete or overwrite a save folder: test runs use a copied save ([Saves](../development/android/TESTING.md#saves)). About 20 s of roaming play after the level loads is enough ([Fast test runs](../development/android/TESTING.md#fast-test-runs)); read the log for new `[RED]` lines, crashes and frame times. Every round includes one run on the system driver and one on a Turnip driver through `DM_VK_DRIVER` ([Custom GPU drivers](../../app/README.md#custom-gpu-drivers)). Force-stop the test app afterwards (`adb shell am force-stop dev.nxnative.android`).
 4. **The pull request** names the tests that ran, the games and versions played on the phone, the phone and both drivers, measurements before and after where the change is about speed, memory, power or heat, and what was not checked.
 
+### Guided studio, CLI, and MCP tooling
+
+When iterating on game dumps, profiles, content recipes, or portable `.pnk` build kits, `mistel-cli` (`--json`) and the local `mistel mcp` server wrap ingest, survey, shader split, crash triage, update porting, isolated `DM_SAVE` smoke runs on `dev.nxnative.android.test.peanuts`, `.seed` capture, and dry-run kit checks using the same core validation paths ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp), [pnk-kits.md](../development/pnk-kits.md)). Signing keys remain human-only in the OS keychain and are never exposed over MCP. Use `pnk-check` (`probe`, `install`, `compile-profile`, `diff-impact`) for standalone `.pnk` validation and `profile.bin` checks.
+
 ## 1. Build and run on the Mac (upstream toolchain)
 
 | Step | Tool | Details |

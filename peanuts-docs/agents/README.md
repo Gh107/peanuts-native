@@ -29,6 +29,7 @@ Everything here was learned on Diablo II: Resurrected (SDK ~12, NVN 53, the orig
 | Another title | `scripts/build_ipa_from_nsp.py` on its dump folder (survey: `<dump folder>/<title ID>_survey/survey.md`), then the pages above |
 | Packing, building, the launcher, GPU drivers | [app/README.md](../../app/README.md); the upstream tools in [peanuts-docs/development/development.md](../development/development.md) |
 | Checking a change before a pull request | [06-dev-loop.md](06-dev-loop.md) |
+| Bringing up a game or authoring `.pnk` kits with Studio, CLI, or MCP | [NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp) and [pnk-kits.md](../development/pnk-kits.md) |
 
 ## Ground rules
 
@@ -40,6 +41,8 @@ Everything here was learned on Diablo II: Resurrected (SDK ~12, NVN 53, the orig
 - **Test where it runs.** The Mac host (`engine/host/dmhost`) is the bring-up loop; the Android app reuses the same host and rewriter with its own graphics layer (`engine/gfx/vk_android`). Never claim something works on Android without running it on a phone, on the system driver and on Turnip ([06](06-dev-loop.md#checking-a-change-for-android)).
 
 ## Checklist for a new title
+
+You can execute steps 1 through 10 manually or drive them through `mistel-cli` and the local `mistel mcp` server ([NEW-GAME.md](../development/NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp)), which enforce test-app-only targeting, copied `DM_SAVE` runs, and human-only signing in code.
 
 1. Run `scripts/build_ipa_from_nsp.py` on the title's dump folder. With no profile for its title ID, it writes `<dump folder>/<title ID>_survey/survey.md`:
    - modules and build IDs, SDK version and components, engine and graphics API markers;
