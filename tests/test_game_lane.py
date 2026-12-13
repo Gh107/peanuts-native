@@ -58,12 +58,12 @@ class Lane(unittest.TestCase):
         self.assertIsNone(game_lane.lane([row(f'games/{A}/README.md'), row('games/README.md', '')]))   # binary or too large: no patch to read
 
     def test_rows_of_a_shared_per_game_list(self):
-        mine = f'@@ -9 +8,0 @@\n-dm/host/hle_fpslock.c\t{"a" * 32}\tbuild of {A}'
+        mine = f'@@ -9 +8,0 @@\n-engine/host/hle_fpslock.c\t{"a" * 32}\tbuild of {A}'
         tested = f'@@ -5,0 +6 @@\n+{A}\tGame 1.0.0: AYN Thor, Fill on the second screen'
         for path, patch in (('release/game-ids-allowlist.tsv', mine), ('release/aspect-tested.tsv', tested)):
             self.assertEqual(game_lane.lane([row(f'games/{A}/game.tsv'), row(path, patch)]), A)
             self.assertEqual(game_lane.lane([row(f'games/{A}/game.tsv'), row(path)]), A)   # no patch known: as the games table
-        other = mine + f'\n-dm/host/hle_fpslock.c\t{"b" * 32}\tbuild of {B}'
+        other = mine + f'\n-engine/host/hle_fpslock.c\t{"b" * 32}\tbuild of {B}'
         self.assertIsNone(game_lane.lane([row(f'games/{A}/game.tsv'), row('release/game-ids-allowlist.tsv', other)]))
         self.assertIsNone(game_lane.lane([row(f'games/{A}/game.tsv'), row('release/aspect-tested.tsv', '@@ -1 +1 @@\n-# title ID\n+# the title ID')]))
         self.assertIsNone(game_lane.lane([row(f'games/{A}/game.tsv'), row('peanuts/other-list.tsv', tested)]))   # not a per-game list
@@ -85,7 +85,7 @@ class Lane(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / 'files'
             p.write_text(json.dumps({'filename': f'games/{A}/game.tsv', 'patch': '+x'}) + '\n'
-                         + json.dumps({'filename': f'games/{A}/new.tsv', 'previous_filename': 'engine/host/old.tsv'}) + '\n\ndm/games/README.md\n', encoding='utf-8')
+                         + json.dumps({'filename': f'games/{A}/new.tsv', 'previous_filename': 'engine/host/old.tsv'}) + '\n\ngames/README.md\n', encoding='utf-8')
             self.assertEqual(game_lane.read_files(p), [(f'games/{A}/game.tsv', '+x'), (f'games/{A}/new.tsv', None), ('engine/host/old.tsv', None),
                                                        ('games/README.md', None)])
 

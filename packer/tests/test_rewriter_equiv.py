@@ -115,7 +115,7 @@ def window_sets():
     names = pack_android.REWRITER
     asked = ''.join(f'{c}:dm/tools/{f}\n' for c in commits for f in names)
     got = (git('cat-file', '--batch-check=%(objectname)', inp=asked) or '').splitlines()
-    cur = {f: git('rev-parse', f'HEAD:dm/tools/{f}').strip() for f in names}
+    cur = {f: git('rev-parse', f'HEAD:packer/{f}').strip() for f in names}
     kept, sets = copies(), {}
     for i, c in enumerate(commits):
         blobs = got[i * len(names):(i + 1) * len(names)]

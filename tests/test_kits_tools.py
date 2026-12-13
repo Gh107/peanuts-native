@@ -61,7 +61,7 @@ def chain_inputs(g, files):
         d.mkdir()
         (d / 'game.tsv').write_bytes(b'')
         for n, b in files.items():
-            if n.startswith(f'games/{g}/') and n.count('/') == 3:
+            if n.startswith(f'games/{g}/') and n.count('/') == 2:
                 (d / n.rsplit('/', 1)[1]).write_bytes(b)
         return dmsh_chain.inputs(game.Game(d))
 
@@ -117,7 +117,7 @@ class Tree:
         self.files[g] = files
         shutil.rmtree(self.root / 'games' / g, ignore_errors=True)
         for n, b in files.items():
-            if n.startswith('dm/'):
+            if n.startswith('games/'):
                 (self.root / n).parent.mkdir(parents=True, exist_ok=True)
                 (self.root / n).write_bytes(b)
 

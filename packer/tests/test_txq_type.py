@@ -2,7 +2,7 @@
 
 The handle of a bindless TXQ and of a TEX OR the same texture word in c[2] with different sampler words, so they are two bindings of one texture slot, as in Princess Peach: Showtime!.
 Needs the translator:
-  DMSH_TEST_XLATE=$PWD/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate python3 -m unittest discover -s packer/tests -p test_txq_type.py -v
+  DMSH_TEST_XLATE=$PWD/packer/dmsh_xlate_bin/dmsh_xlate python3 -m unittest discover -s packer/tests -p test_txq_type.py -v
 No game inputs are used.
 """
 import json

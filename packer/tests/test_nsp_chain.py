@@ -34,7 +34,7 @@ class Header(Base):
         super().setUp()
         self.repo = self.tmp / 'repo'
         (self.repo / 'engine/gfx/nvn').mkdir(parents=True)
-        (self.repo / 'packer').symlink_to(REPO / 'packer'); (self.repo / 'dm/ios').symlink_to(REPO / 'dm/ios')
+        (self.repo / 'packer').symlink_to(REPO / 'packer')
         (self.repo / 'third_party').symlink_to(REPO / 'third_party')
         (self.repo / 'engine/gfx/nvn/dmsh_abi.h').symlink_to(REPO / 'engine/gfx/nvn/dmsh_abi.h')   # the shader library ABI, a chain input beside the header
         self.h = self.repo / nsp.CHAIN_H

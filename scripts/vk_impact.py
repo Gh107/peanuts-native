@@ -60,7 +60,7 @@ def tree(work, sha):
 def package_key(sha, gid):
     """What makes a game's shader package (shader_split.py and what it imports, game.py, and the profile, whose map decides which files the split reads):
     revisions with the same share it"""
-    return hashlib.sha256(git('rev-parse', f'{sha}:dm/gfx/tools', f'{sha}:dm/tools', f'{sha}:dm/games/game.py', f'{sha}:dm/games/{gid}').encode()).hexdigest()[:12]
+    return hashlib.sha256(git('rev-parse', f'{sha}:packer', f'{sha}:games/game.py', f'{sha}:games/{gid}').encode()).hexdigest()[:12]
 
 
 def in_tree(t, game_path, gwork, key, every, jobs, tag):

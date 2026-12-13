@@ -15,7 +15,7 @@ set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 CONF="$REPO/.peanuts-env"
 OLD_CONF="$REPO/.bananative-env"   # where it was remembered before the rename
-YML="$REPO/android/environment.yml"
+YML="$REPO/packer/environment.yml"
 
 say() { printf '%s\n' "$*" >&2; }
 die() { say "[RED] $*"; exit 1; }

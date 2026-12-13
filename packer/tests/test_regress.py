@@ -407,7 +407,7 @@ class Regress(unittest.TestCase):
             root, gid = Path(td), '0123456789ABCDEF'
             build = root / f'{gid}_build'; (build / 'profile' / gid).mkdir(parents=True); (build / 'profile' / gid / 'game.tsv').write_text('# Provisional game profile\n')
             self.assertTrue(regress.Game(root, build).derived)                       # no profile in games: the provisional one
-            (root / 'repo/dm/games' / gid).mkdir(parents=True); (root / 'repo/dm/games' / gid / 'game.tsv').write_text('title_id\t' + gid + '\n')
+            (root / 'repo/games' / gid).mkdir(parents=True); (root / 'repo/games' / gid / 'game.tsv').write_text('title_id\t' + gid + '\n')
             self.assertFalse(regress.Game(root, build).derived)                      # a profile in games: it runs, not the leftover guesses
             (build / 'profile' / f'{gid}.derived.key').write_text('key\n')
             self.assertTrue(regress.Game(root, build).derived)                       # derived from it for another version

@@ -574,9 +574,11 @@ REWRITER_FILES = ('patch_nso', 'nso', 'nso_code', 'nso_asm', 'nso_match', 'sdk_p
                   'loader_census')
 LAYOUT_FROZEN = re.compile(NAMES_STEP_FROZEN.pattern + r'|^dm/tools/(?:' + '|'.join(REWRITER_FILES) + r')\.py$|^dm/tools/rewriter_equiv/'
                            r'|^packer/(?:' + '|'.join(REWRITER_FILES) + r')\.py$|^packer/rewriter_equiv/|^third_party/|^games/[^/]+/(?!README\.md$)'
+                           r'|^(?:dm/tools|packer)/rwspin_native/rwspin\.c$|^(?:dm/gfx/tools|packer)/vk_android_spv_native/spvn\.c$'
+                           r'|^(?:dm/gfx/tools|packer)/dmsh_xlate/Program\.cs$'
                            r'|^app/src/peanuts/(?:BRANDING|HOOKS)\.md$|^app/images/logo\.svg$')
-# a repository path into dm/ or android/, after any number of ../: not the tail of another path, a URL's host or a Java package
-LAYOUT_PATH = re.compile(r'(?:(?<=-I)|(?<=-L)|(?<![\w.@:-])(?<![\w-]/))((?:\.\./)*)((?:dm|android)(?:/[\w.@+*-]+)+/?)')
+# a repository path into dm/ or android/, after an optional $VAR/ and any number of ../: not the tail of another path, a URL's host, the middle of ../.., or a Java package
+LAYOUT_PATH = re.compile(r'(?:(\$[A-Za-z_]\w*/)|(?<=-I)|(?<=-L)|(?<=\\n)|(?<=\\t)|(?<![\w.@:-])(?<![\w-]/))(?<!\.\./)((?:\.\./)*)((?:dm|android)(?:/[\w.@+*-]+)+/?)')
 LAYOUT_URL = re.compile(r'((?:github\.com/igawa6/peanuts-native/(?:blob|tree|raw|edit)/[\w.-]+/)|(?:raw\.githubusercontent\.com/igawa6/peanuts-native/[\w.-]+/))'
                         r'((?:dm|android)(?:/[\w.@+-]+)+/?)')
 # a path relative to the file's own folder: ../ at least once, then names (also a compiler's -I../x, -L../x)
@@ -796,17 +798,22 @@ def layout_place(path):
     return path
 
 
+# A line that names the kit format's folder on purpose (Kits.KIT_GAMES, kits.py KIT_GAMES, build.gradle kitGames): published kits and the apps
+# that read them name a game's folder dm/games/, whatever folder the repository keeps the profiles in (davdxpx 2026-12-13)
+KIT_FORMAT = re.compile(r'(?:#|//)\s*kit format\b')
+
+
 def layout_line(line, old_file, new_file):
-    if LAYOUT_FROZEN.search(old_file) or LAYOUT_FROZEN.search(new_file) or DEVICE.search(line):
+    if LAYOUT_FROZEN.search(old_file) or LAYOUT_FROZEN.search(new_file) or DEVICE.search(line) or KIT_FORMAT.search(line):
         return line
     old_dir, new_dir = posixpath.dirname(old_file), posixpath.dirname(new_file)
 
     def path(m):
-        up, p = m.group(1), m.group(2)
+        pre, up, p = m.group(1) or '', m.group(2), m.group(3)
         end = re.search(r'[.,;:]+$', p)
         if end and not re.search(r'\.\w+[.,;:]+$', p) or end and layout_place(p[:end.start()]) != p[:end.start()] and layout_place(p) == p:
-            return path_of(up, p[:end.start()]) + end.group(0)
-        return path_of(up, p)
+            return pre + path_of(up, p[:end.start()]) + end.group(0)
+        return pre + path_of(up, p)
 
     def path_of(up, p):
         if not up:
@@ -890,6 +897,48 @@ LAYOUT_EXTRA = [
     ('pyproject.toml', 'include = ["scripts", "packer", "packer", "games/game.py", "games/profile_guess.py", "packer"]',
      'include = ["scripts", "packer", "games/game.py", "games/profile_guess.py"]'),
     ('pyproject.toml', 'extraPaths = ["packer", "packer", "games", "packer", "packer/fuzz", "scripts"]', 'extraPaths = ["packer", "games", "packer/fuzz", "scripts"]'),
+    # app/build.gradle and app/src/main/cpp/CMakeLists.txt move one folder up (android/app -> app); android/host -> app/host
+    ('app/build.gradle', "def repo = file('../..')", "def repo = file('..')"),
+    ('app/src/main/cpp/CMakeLists.txt', 'get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../.. ABSOLUTE)',
+     'get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSOLUTE)'),
+    ('app/src/main/cpp/CMakeLists.txt', 'add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)',
+     'add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)'),
+    ('engine/peanuts/rt/CMakeLists.txt', 'set(PNRT_THIRD_PARTY ${PNRT_DIR}/../third_party)',
+     'set(PNRT_THIRD_PARTY ${PNRT_DIR}/../../../third_party)'),
+    ('engine/peanuts/rt/CMakeLists.txt', re.compile(r'\$\{PNRT_DIR\}/\.\./\.\./third_party/zstd/zstddeclib\.c'),
+     '${PNRT_DIR}/../../../third_party/zstd/zstddeclib.c'),
+    ('engine/peanuts/import/CMakeLists.txt', 'get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/zstd/zstddeclib.c ABSOLUTE)',
+     'get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/zstd/zstddeclib.c ABSOLUTE)'),
+    # numeric prefix lengths and slash counts beside moved paths
+    ('app/src/main/java/dev/peanuts/app/PackCheck.java', '''n.startsWith("packer/") && n.indexOf('/', 9) < 0''',
+     '''n.startsWith("packer/") && n.indexOf('/', 7) < 0'''),
+    ('tests/test_kits_tools.py', "if n.startswith(f'games/{g}/') and n.count('/') == 3:",
+     "if n.startswith(f'games/{g}/') and n.count('/') == 2:"),
+    ('tests/test_kits_tools.py', "if n.startswith('dm/'):", "if n.startswith('games/'):"),
+    # dm/gfx/tests' Python tests moved to packer/tests/ (not engine/gfx/tests/)
+    ('tests/test_damaged_game_files.py', "sys.path.insert(0, str(REPO / 'engine' / 'gfx' / 'tests'))",
+     "sys.path.insert(0, str(REPO / 'packer' / 'tests'))"),
+    # paths inside regexes, git rev:path strings, unified diffs, and repo URL tails
+    ('app/src/main/java/dev/peanuts/ui/AboutData.java', re.compile(r'"/blob/main/android/NOTICE\.md"'), '"/blob/main/app/NOTICE.md"'),
+    ('app/src/main/java/dev/peanuts/ui/AboutData.java', re.compile(r'"/blob/main/dm/third_party/README\.md"'), '"/blob/main/third_party/README.md"'),
+    ('scripts/game_lane.py', r"OWN = re.compile(r'^(?:dm/games/([0-9A-Fa-f]{16})/", r"OWN = re.compile(r'^(?:games/([0-9A-Fa-f]{16})/"),
+    ('scripts/pr_ready.py', "git('show', f'{rev}:dm/games/README.md')", "git('show', f'{rev}:games/README.md')"),
+    ('scripts/pr_ready.py', re.compile(r"\{rev\}:dm/games/game\.py"), '{rev}:games/game.py'),
+    ('scripts/pr_ready.py', re.compile(r"\{rev\}:dm/tools/docs_patches\.py"), '{rev}:packer/docs_patches.py'),
+    ('scripts/pr_ready.py', r"m = re.match(r'[^:]+:dm/games/([0-9A-Fa-f]{16})/game\.tsv:(.*)$', l)",
+     r"m = re.match(r'[^:]+:games/([0-9A-Fa-f]{16})/game\.tsv:(.*)$', l)"),
+    ('scripts/pr_ready.py', "{head}:dm/games/{g}/game.tsv", "{head}:games/{g}/game.tsv"),
+    ('scripts/pr_ready.py', "{head}:android/app/gradle.properties", "{head}:app/gradle.properties"),
+    ('scripts/pr_ready.py', "{head}:android/app/build.gradle", "{head}:app/build.gradle"),
+    ('scripts/vk_impact.py', "f'{sha}:dm/gfx/tools', f'{sha}:dm/tools', f'{sha}:dm/games/game.py', f'{sha}:dm/games/{gid}'",
+     "f'{sha}:packer', f'{sha}:games/game.py', f'{sha}:games/{gid}'"),
+    ('tests/test_game_lane.py', re.compile(r"-dm/host/hle_fpslock\.c"), '-engine/host/hle_fpslock.c'),
+    ('packer/tests/test_nsp_chain.py', "(self.repo / 'packer').symlink_to(REPO / 'packer'); (self.repo / 'dm/ios').symlink_to(REPO / 'dm/ios')",
+     "(self.repo / 'packer').symlink_to(REPO / 'packer')"),
+    ('packer/tests/test_regress.py', "(root / 'repo/dm/games' / gid).mkdir(parents=True); (root / 'repo/dm/games' / gid / 'game.tsv')",
+     "(root / 'repo/games' / gid).mkdir(parents=True); (root / 'repo/games' / gid / 'game.tsv')"),
+    ('packer/tests/test_rewriter_equiv.py', "cur = {f: git('rev-parse', f'HEAD:dm/tools/{f}').strip() for f in names}",
+     "cur = {f: git('rev-parse', f'HEAD:packer/{f}').strip() for f in names}"),
     ('pyproject.toml', 'include = ["scripts/**/*.py", "packer/**/*.py", "packer/**/*.py", "games/*.py", "packer/**/*.py"]',
      'include = ["scripts/**/*.py", "packer/**/*.py", "games/*.py"]'),
 ]
@@ -901,7 +950,7 @@ def chain_entries(text):
         text = text.replace(a, b)
     return text
 LAYOUT_STEP = Step('layout', layout_place, layout_line, LAYOUT_EXTRA, lambda p: LAYOUT_FROZEN.search(p), 'android/app/build.gradle',
-                   lambda line, path: not DEVICE.search(line) and any(layout_place(m.group(2).rstrip('.,;:')) != m.group(2).rstrip('.,;:')
+                   lambda line, path: not DEVICE.search(line) and not KIT_FORMAT.search(line) and any(layout_place(m.group(3).rstrip('.,;:')) != m.group(3).rstrip('.,;:')
                                                                      for m in LAYOUT_PATH.finditer(line)), KEEP, gone={DM_GITIGNORE}, text=layout_text)
 STAGE1 = [MOVE, SCRIPTS, PACKAGES, OVERLAY, NAMES]   # the five steps of the Monday plan; the self-test checks them as they were
 STEPS = STAGE1 + [LAYOUT_STEP]
@@ -1594,6 +1643,15 @@ def self_test():
     assert ll("REPO / 'dm/games'\n", 'packer/patch_nso.py', 'packer/patch_nso.py') == "REPO / 'games'\n" if not LAYOUT_FROZEN.search('packer/patch_nso.py') \
         else ll("x\n", 'dm/tools/patch_nso.py', 'packer/patch_nso.py') == "x\n"
     assert layout_line("'../games' dm/games/x\n", 'dm/tools/patch_nso.py', 'packer/patch_nso.py') == "'../games' dm/games/x\n"   # frozen
+    assert ll("    public static final String KIT_GAMES = \"dm/games/\";   // kit format\n", 'a/Kits.java', 'a/Kits.java') == \
+        "    public static final String KIT_GAMES = \"dm/games/\";   // kit format\n"
+    assert ll("    public static final String TOOLS_GAMES = \"dm/games/\";\n", 'a/Kits.java', 'a/Kits.java') == "    public static final String TOOLS_GAMES = \"games/\";\n"
+    assert ll("sh $HERE/../../dm/third_party/zstd-zbic/build.sh\n", 'android/ondevice/build.sh', 'packer/android/build.sh') == \
+        "sh $HERE/../../third_party/zstd-zbic/build.sh\n"
+    assert ll('zsh "$REPO/android/ondevice/build.sh" "$@"\n', 'scripts/ondevice-stage.sh', 'scripts/ondevice-stage.sh') == \
+        'zsh "$REPO/packer/android/build.sh" "$@"\n'
+    assert ll("'# a\\ndm/host/hle_x.c\\tdm/games/README.md\\n'\n", 'tests/a.py', 'tests/a.py') == \
+        "'# a\\nengine/host/hle_x.c\\tgames/README.md\\n'\n"
     LAYOUT_OLD.clear()
     print('self-test ok')
 

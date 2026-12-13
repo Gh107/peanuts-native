@@ -146,7 +146,7 @@ class Frostbite(unittest.TestCase):
     a bundle manifest where its table says ended the split with a bare "ValueError: no bundle manifest at ... (frostbite.py:128)", which the build's card
     answered with a Retry that stopped at the same place every time"""
     def setUp(self):
-        sys.path.insert(0, str(REPO / 'engine' / 'gfx' / 'tests'))
+        sys.path.insert(0, str(REPO / 'packer' / 'tests'))
         import test_frostbite
         self.fx = test_frostbite.FrostbiteTests('test_name_hash'); self.fx.setUp(); self.addCleanup(self.fx.tearDown)
         self.root = Path(self.fx.root); self.cas = self.root / 'Data/NX/superbundlelayout/installpackage_00/cas_01.cas'

@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 LABEL = 'game-lane'
-OWN = re.compile(r'^(?:dm/games/([0-9A-Fa-f]{16})/|kits/games/([0-9A-Fa-f]{16})\.tsv$|kits/mods/([0-9A-Fa-f]{16})-[^/]+\.tsv$)')
+OWN = re.compile(r'^(?:games/([0-9A-Fa-f]{16})/|kits/games/([0-9A-Fa-f]{16})\.tsv$|kits/mods/([0-9A-Fa-f]{16})-[^/]+\.tsv$)')
 TABLE = 'games/README.md'   # the games table: a new game adds its row
 GENERATED = {'peanuts-docs/agents/game-patches.md'}   # docs_patches.py's index of every patches.py; pr_ready.py checks that it is current
 GAME_LISTS = ('release/game-ids-allowlist.tsv', 'release/aspect-tested.tsv')   # shared lists whose rows each name one game; either may not exist yet

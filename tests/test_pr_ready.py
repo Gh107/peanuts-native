@@ -453,7 +453,7 @@ class PrReady(unittest.TestCase):
         self.assertIn('gameid: engine/host/hle_x.c:4: build of 0100ABCD00010000', out)
         self.assertNotIn('0100ABCD00020000', out)
         self.assertNotIn('0100000000000802 in shared', out)
-        self.write('release/game-ids-allowlist.tsv', '# allow\ndm/host/hle_x.c\t0100ABCD00010000\ttitle\ndm/host/hle_x.c\t0123456789abcdef\tbuild\n')
+        self.write('release/game-ids-allowlist.tsv', '# allow\nengine/host/hle_x.c\t0100ABCD00010000\ttitle\nengine/host/hle_x.c\t0123456789abcdef\tbuild\n')
         self.commit('allowlisted')
         self.assertNotIn('gameid:', self.run_it()[2])
 
@@ -977,12 +977,12 @@ class PrReady(unittest.TestCase):
     def test_shared_per_game_list_rows(self):
         gid, other = '0100ACD0163D0000', '0100ACD0163D0001'
         allow, tested = 'release/game-ids-allowlist.tsv', 'release/aspect-tested.tsv'
-        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\ndm/host/hle_fpslock.c\t{"a" * 32}\tbuild of {gid}\n'
+        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\nengine/host/hle_fpslock.c\t{"a" * 32}\tbuild of {gid}\n'
                           f'engine/host/hle_fpslock.c\t{"b" * 32}\tbuild of {other}\n')
         self.write(tested, '# title ID\twhat the device run showed\n')
         self.profile_at_base()
         self.write(f'games/{gid}/game.tsv', 'name\tGame\noption\tx\t1\n')
-        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\ndm/host/hle_fpslock.c\t{"b" * 32}\tbuild of {other}\n')
+        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\nengine/host/hle_fpslock.c\t{"b" * 32}\tbuild of {other}\n')
         self.write(tested, f'# title ID\twhat the device run showed\n{gid}\tGame 1.0.0: AYN Thor, Fill\n')
         self.commit('its row out of one list, into another')
         self.assertNotIn('split', self.run_it()[1])   # rows naming only this pull request's game are its own

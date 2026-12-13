@@ -5,7 +5,7 @@
  * What is here, each the Python function of the same name transliterated: spin_quick, spin_region (the stores loop and the region without stores) and
  * spin_region1 (the node search, prune, walk, the live registers). What a word reads as (spin_word: its kind, an unconditional b, spin_store, a load, the
  * first word of a spin_lock sequence; spin_rw: the registers read and written) is decoded here from the instruction's bits for the classes below, which give
- * capstone's values (checked against capstone over every text word of four large modules and millions of random words: packer/tests/test_rwspin.py and
+ * capstone's values (checked against capstone over every text word of four large modules and millions of random words: dm/tools/tests/test_rwspin.py and
  * docs/reference/rewriter.md). spin_rmw and spin_lock are decided here where every word they read has one of the encodings checked the same way (rmw_c,
  * lock_c). Any other word or sequence is asked from the Python through the callback (patch_nso.py spin_native_ask), which answers with patch_nso.py's own
  * functions; the answers are kept for the process.

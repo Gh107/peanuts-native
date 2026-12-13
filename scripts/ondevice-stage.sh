@@ -21,12 +21,12 @@
 set -e
 HERE=${0:A:h}
 REPO=${HERE:A:h}   # scripts -> repo root
-[ -d "$REPO/android/ondevice" ] || { echo "[RED] $REPO does not look like the Peanuts Native repo root"; exit 1; }
+[ -d "$REPO/packer/android" ] || { echo "[RED] $REPO does not look like the Peanuts Native repo root"; exit 1; }
 [ -n "$ANDROID_NDK_HOME" ] || { echo "[RED] set ANDROID_NDK_HOME to the Android NDK (e.g. ~/android-sdk/ndk/28.2.13676358)"; exit 1; }
 [ -d "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" ] || { echo "[RED] $ANDROID_NDK_HOME: no toolchains/llvm/prebuilt (not an NDK root?)"; exit 1; }
 command -v zsh >/dev/null || { echo "[RED] zsh is required (upstream's build.sh scripts are zsh)"; exit 1; }
 
 export MSBuildEnableWorkloadResolver=false   # this machine's dotnet SDK has broken workload manifests; see header comment
 
-zsh "$REPO/android/ondevice/build.sh" "$@"
-sh "$REPO/dm/peanuts/pack_worker/build.sh" "$1/stage" "$1/py/prefix/include/python3.14"   # PEANUTS hook: nxpack_worker into stage/python/bin (shader_split.py's pool workers on the phone)
+zsh "$REPO/packer/android/build.sh" "$@"
+sh "$REPO/engine/peanuts/pack_worker/build.sh" "$1/stage" "$1/py/prefix/include/python3.14"   # PEANUTS hook: nxpack_worker into stage/python/bin (shader_split.py's pool workers on the phone)

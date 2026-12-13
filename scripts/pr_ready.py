@@ -260,14 +260,14 @@ def known_game_keys(rev):
     """game.tsv keys read by the tools at <rev>, starting from KNOWN_GAME_KEYS plus any added in games/README.md or game.py"""
     keys = set(KNOWN_GAME_KEYS)
     if blob_exists(rev, 'games/README.md'):
-        text = git('show', f'{rev}:dm/games/README.md')
+        text = git('show', f'{rev}:games/README.md')
         if '## Keys' in text:
             sec = text.split('## Keys', 1)[1].split('\n### ', 1)[0]
             for l in sec.splitlines():
                 if l.startswith('| `'):
                     keys.update(re.findall(r'`([a-z][a-z0-9_]+)\b', l.split('|')[1]))
     if blob_exists(rev, 'games/game.py'):
-        src = git('show', f'{rev}:dm/games/game.py')
+        src = git('show', f'{rev}:games/game.py')
         keys.update(re.findall(r"""g\.(?:get|values|words|int|pairs)\(\s*['"]([a-z][a-z0-9_]+)['"]""", src))
     return keys
 
@@ -297,7 +297,7 @@ def route_problems(text):
 def release_games(head):
     """The release's games at <head> (app/gradle.properties nxGames, what kits.py builds kits for)"""
     if not blob_exists(head, 'app/gradle.properties'): return set()
-    row = next((l for l in git('show', f'{head}:android/app/gradle.properties').splitlines() if l.startswith('nxGames=')), '')
+    row = next((l for l in git('show', f'{head}:app/gradle.properties').splitlines() if l.startswith('nxGames=')), '')
     return {g.strip().upper() for g in row[len('nxGames='):].split(',') if g.strip()}
 
 
@@ -321,7 +321,7 @@ def kit_rules(head):
         with tempfile.TemporaryDirectory() as t:
             p = pathlib.Path(t) / 'app/build.gradle'
             p.parent.mkdir(parents=True)
-            p.write_bytes(subprocess.run(['git', 'cat-file', 'blob', f'{head}:android/app/build.gradle'], capture_output=True).stdout)
+            p.write_bytes(subprocess.run(['git', 'cat-file', 'blob', f'{head}:app/build.gradle'], capture_output=True).stdout)
             RULES[head] = kits.rules(pathlib.Path(t))
     return RULES[head]
 
@@ -812,19 +812,19 @@ def in_list(p, entries):
 def switch_keys(rev):
     """game.tsv keys that docs_patches.py must classify: the ones game.py header() reads with a default, less NOT_SWITCHES"""
     if not blob_exists(rev, 'games/game.py'): return set()
-    src = git('show', f'{rev}:dm/games/game.py')
+    src = git('show', f'{rev}:games/game.py')
     src = src[src.find('def header('):]
     src = re.split(r'\n(?=\S)', src)[0]
     keys = set(re.findall(r'g\.(?:get|words)\(\s*[\'"](\w+)[\'"]\s*,\s*[\'"][^\'"]*[\'"]\s*\)', src))
     if blob_exists(rev, 'packer/docs_patches.py'):
-        m = NOT_SWITCHES_RE.search(git('show', f'{rev}:dm/tools/docs_patches.py'))
+        m = NOT_SWITCHES_RE.search(git('show', f'{rev}:packer/docs_patches.py'))
         if m: keys -= set(re.findall(r"'(\w+)'", m.group(1)))
     return keys
 
 
 def ledger_keys(rev):
     if not blob_exists(rev, 'packer/docs_patches.py'): return set()
-    text = git('show', f'{rev}:dm/tools/docs_patches.py')
+    text = git('show', f'{rev}:packer/docs_patches.py')
     i = text.find('SWITCH_BINDING')
     return set(re.findall(r"^\s*\(\s*'(\w+)'\s*,", text[i:], re.M)) if i >= 0 else set()
 
@@ -867,7 +867,7 @@ def guard_findings(base, head, body=None):
     if shared:
         builds = {}
         for l in git_grep('-I', '-e', '^build', head, '--', ':(top)games/*/game.tsv').splitlines():
-            m = re.match(r'[^:]+:dm/games/([0-9A-Fa-f]{16})/game\.tsv:(.*)$', l)
+            m = re.match(r'[^:]+:games/([0-9A-Fa-f]{16})/game\.tsv:(.*)$', l)
             if m:
                 for b in ids.BUILD_ROW.findall(m.group(2)): builds[b] = m.group(1).upper()
         keep, src = set(), mb if blob_exists(mb, ids.ALLOWLIST) else head   # the merge-base's list: a pull request cannot allow itself
@@ -1113,7 +1113,7 @@ def run_findings(base, head, mb, logs, body=None, fetched=()):
                                     " older build, rerun on the head"))
         g = r['gid']
         if g and r['build_id'] and blob_exists(head, f'games/{g}/game.tsv'):
-            mains = re.findall(r'\bmain=([0-9A-Fa-f]{16,})', git('show', f'{head}:dm/games/{g}/game.tsv'))
+            mains = re.findall(r'\bmain=([0-9A-Fa-f]{16,})', git('show', f'{head}:games/{g}/game.tsv'))
             if mains and not any(r['build_id'].lower().startswith(m.lower()) for m in mains):
                 warn.append(('run', f"{r['name']}: the game build {r['build_id'][:16]} is not a build row of games/{g}/game.tsv"))
     for g in new:

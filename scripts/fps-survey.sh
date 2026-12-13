@@ -2,7 +2,7 @@
 # PEANUTS: lists every profile's FPS rows, grouped by method, from a Peanuts checkout.
 # Usage: sh scripts/fps-survey.sh [checkout]   (default: the checkout this script is in). The methods: peanuts-docs/development/FPS-METHODS.md
 src=${1:-$(cd "$(dirname "$0")/.." && pwd)}
-cd "$src/dm/games" || exit 1
+cd "$src/games" || exit 1
 for f in */game.tsv; do
     t=${f%%/*}
     rows=$(grep -oE '^(fps_[a-z_0-9]+|present_interval[[:space:]]+[a-z]+|fpslocker(_plan)?|capture_keys)' "$f" \

@@ -2,7 +2,7 @@
 
 Each shader adds the IADD3 result to image slot 0 with SUATOM.ADD; its operands are MOV32I constants, so the translator folds the result and the atomic's value is a SPIR-V constant.
 Needs the translator:
-  DMSH_TEST_XLATE=$PWD/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate python3 -m unittest discover -s packer/tests -p test_iadd3_rs.py -v
+  DMSH_TEST_XLATE=$PWD/packer/dmsh_xlate_bin/dmsh_xlate python3 -m unittest discover -s packer/tests -p test_iadd3_rs.py -v
 No game inputs are used.
 """
 import json

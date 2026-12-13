@@ -4,7 +4,7 @@ Also checked: the shared word index (Ra >> 2) + Imm22, the global address Ra + t
 
 Left out, Minecraft Dungeons II's spin lock around its brightest-pixel write never got the lock and the GPU hung (#1001).
 Needs the translator and spirv-dis:
-  DMSH_TEST_XLATE=$PWD/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate python3 -m unittest discover -s packer/tests -p test_atom_cas.py -v
+  DMSH_TEST_XLATE=$PWD/packer/dmsh_xlate_bin/dmsh_xlate python3 -m unittest discover -s packer/tests -p test_atom_cas.py -v
 (on Linux the apphost there is the Mac's: point DMSH_TEST_XLATE at a script that runs `dotnet <repo>/packer/dmsh_xlate_bin/dmsh_xlate.dll "$@"`)
 No game inputs are used.
 """
