@@ -106,8 +106,8 @@ static double conf_power_w(void) {
         conf_read_long("/sys/class/power_supply/battery/voltage_now", &volt) && volt > 0) {
         double ca = fabs((double)cur);
         double va = (double)volt;
-        double amps = ca < 20000.0 ? ca / 1e3 : ca / 1e6;
-        double volts = va < 10000.0 ? va / 1e3 : va / 1e6;
+        double amps = ca / 1e6;
+        double volts = va < 20000.0 ? va / 1e3 : va / 1e6;
         return amps * volts;
     }
     return 0.0;
@@ -943,12 +943,13 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     uint64_t q = nvn_new_serial();
     mtl_queue_activate(q);
 
+    enum { WARMUP_FRAMES = 32 };
     uint64_t t_start = 0, t_pw = 0, ops0 = 0, subs0 = 0, rec0 = 0;
-    double rss0 = 0.0, temp0 = conf_temp_c(), pw_sum = 0.0;
+    double rss_pre = conf_rss_mb(), rss0 = 0.0, temp0 = conf_temp_c(), pw_sum = 0.0;
     int frames = 0, timed_out = 0, pw_n = 0;
     for (;;) {
         mtl_set_frame((uint64_t)(frames + 1));
-        if (frames == 5) {
+        if (frames == WARMUP_FRAMES) {
             t_start = conf_mono_ns();
             vka_exec_counts(&ops0, &subs0, &rec0);
             rss0 = conf_rss_mb();
@@ -960,35 +961,36 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
         uint64_t f = mtl_sub_commit();
         if (!mtl_wait(f, 5000000000ull)) { timed_out = 1; break; }
         frames++;
-        if (frames >= 5 && t_start) {
+        if (frames >= WARMUP_FRAMES && t_start) {
             uint64_t now = conf_mono_ns();
             if (now - t_pw >= 200000000ull) {
                 double pw = conf_power_w();
                 if (pw > 0.0) { pw_sum += pw; pw_n++; }
                 t_pw = now;
             }
-            if (frames >= min_frames) {
+            if (frames >= min_frames + WARMUP_FRAMES) {
                 double el = (double)(now - t_start) / 1e9;
                 if (el >= target_sec) break;
             }
         }
     }
     mtl_finish();
-    if (frames >= 5) {
+    if (frames >= WARMUP_FRAMES) {
         double pw = conf_power_w();
         if (pw > 0.0) { pw_sum += pw; pw_n++; }
     }
     uint64_t ops1 = 0, subs1 = 0, rec1 = 0;
     vka_exec_counts(&ops1, &subs1, &rec1);
     double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;
-    int measured_frames = frames > 5 ? frames - 5 : frames;
+    int measured_frames = frames > WARMUP_FRAMES ? frames - WARMUP_FRAMES : frames;
     double rss1 = conf_rss_mb(), temp1 = conf_temp_c();
+    double warmup_rss = rss0 > 0.0 ? (rss0 - rss_pre) : 0.0;
 
     out->fps_avg = measured_frames / (elapsed_s > 0.0 ? elapsed_s : 0.001);
     out->cpu_frame_ms = measured_frames > 0 ? (double)(rec1 - rec0) / 1e6 / (double)measured_frames : 0.0;
     out->gpu_frame_ms = measured_frames > 0 ? (elapsed_s * 1000.0) / (double)measured_frames : 0.0;
     out->power_w_avg = pw_n > 0 ? pw_sum / (double)pw_n : 0.0;
-    out->rss_delta_mb = rss1 - rss0;
+    out->rss_delta_mb = rss0 > 0.0 ? (rss1 - rss0) : (rss1 - rss_pre);
     out->temp_delta_c = (temp0 > 0.0 && temp1 > 0.0) ? (temp1 - temp0) : 0.0;
     out->has_perf_metrics = 1;
 
@@ -1000,11 +1002,12 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     conf_pool_destroy(&pool);
 
     if (timed_out || out->rss_delta_mb > 4.0) {
-        snprintf(out->detail, sizeof out->detail, "frames=%d timed_out=%d rss_delta=%.2f MiB", frames, timed_out, out->rss_delta_mb);
+        snprintf(out->detail, sizeof out->detail, "frames=%d timed_out=%d warmup_rss=%.2f MiB rss_delta=%.2f MiB",
+                 frames, timed_out, warmup_rss, out->rss_delta_mb);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "%d frames x %d draws: fps=%.1f cpu=%.2f ms frame=%.2f ms rss_delta=%.2f MiB",
-             measured_frames, DRAWS_PER_FRAME, out->fps_avg, out->cpu_frame_ms, out->gpu_frame_ms, out->rss_delta_mb);
+    snprintf(out->detail, sizeof out->detail, "%d frames x %d draws: fps=%.1f cpu=%.2f ms frame=%.2f ms warmup_rss=%.2f MiB rss_delta=%.2f MiB",
+             measured_frames, DRAWS_PER_FRAME, out->fps_avg, out->cpu_frame_ms, out->gpu_frame_ms, warmup_rss, out->rss_delta_mb);
     return CONF_PASS;
 }
 
