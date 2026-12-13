@@ -1,7 +1,5 @@
 package dev.peanuts.build;
 
-import org.json.JSONObject;
-
 /**
  * JNI bridge to the Rust Core v2 `.pnk` / build engine (`libpeanuts_pack.so`).
  * Covers the four Phase-2 kit contracts plus NSO rewriting without duplicating TOML/ZIP logic in Java.
@@ -99,10 +97,6 @@ public final class PnkNative {
     }
 
     private static String unavailableJson() {
-        return new JSONObject()
-                .put("ok", false)
-                .put("code", "native_unavailable")
-                .put("error", "libpeanuts_pack.so is not loaded in this build")
-                .toString();
+        return "{\"ok\":false,\"code\":\"native_unavailable\",\"error\":\"libpeanuts_pack.so is not loaded in this build\"}";
     }
 }
