@@ -1,0 +1,351 @@
+# Peanuts Native Core v2 — PackService Rust Shader-Split Cutover Tests
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 davdxpx
+"""Unit, JVM, and live Cargo contract tests for RustPackCutover, PackService wiring, and conformance-apk.yml."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PNK_NATIVE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkNative.java"
+RUST_PACK_BRIDGE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/RustPackBridge.java"
+RUST_PACK_CUTOVER_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/RustPackCutover.java"
+PACK_SERVICE_JAVA = ROOT / "app/src/ondevice/java/dev/peanuts/app/PackService.java"
+CONFORMANCE_WORKFLOW_YML = ROOT / ".github/workflows/conformance-apk.yml"
+CORE_V2_WORKFLOW_YML = ROOT / ".github/workflows/core-v2.yml"
+
+# Reuse minimal pure-Java org.json stubs matching tests/test_rust_pack_bridge.py
+from tests.test_rust_pack_bridge import (  # noqa: E402
+    ORG_JSON_ARRAY_JAVA,
+    ORG_JSON_EXCEPTION,
+    ORG_JSON_OBJECT_JAVA,
+    ORG_JSON_PARSER,
+)
+
+JVM_CUTOVER_TEST_JAVA = r"""package dev.peanuts.build;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class RustPackCutoverJvmTest {
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError(msg);
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path tmp = Path.of(args[0]);
+        String liveCliJson = Files.readString(tmp.resolve("live_cli.json"), StandardCharsets.UTF_8);
+        String splitErrJson = Files.readString(tmp.resolve("ops/split_err.json"), StandardCharsets.UTF_8);
+        Path liveOutDir = tmp.resolve("live_out");
+        Path romfsFile = tmp.resolve("ops/fixture.romfs");
+
+        // Create dummy files/dirs for eligibility matrix
+        Path dirIn = tmp.resolve("dump_dir");
+        Files.createDirectories(dirIn);
+        Path nupFile = tmp.resolve("game.nup");
+        Files.writeString(nupFile, "NUP1", StandardCharsets.UTF_8);
+        Path pfsFile = tmp.resolve("game.pfs0");
+        Files.writeString(pfsFile, "PFS0", StandardCharsets.UTF_8);
+        Path nspFile = tmp.resolve("game.nsp");
+        Files.writeString(nspFile, "PFS0", StandardCharsets.UTF_8);
+        Path xciFile = tmp.resolve("game.xci");
+        Files.writeString(xciFile, "HEAD", StandardCharsets.UTF_8);
+
+        // 1. Eligibility checks
+        check(RustPackCutover.decideSplit(dirIn.toFile(), null, false).eligible, "dir should be eligible");
+        check(RustPackCutover.decideSplit(nupFile.toFile(), "nup:update/65536", null, false).eligible, ".nup should be eligible");
+        check(RustPackCutover.decideSplit(romfsFile.toFile(), null, false).eligible, ".romfs should be eligible");
+        check(RustPackCutover.decideSplit(pfsFile.toFile(), null, false).eligible, ".pfs0 should be eligible");
+        check(RustPackCutover.decideSplit(nspFile.toFile(), null, false).eligible, ".nsp should be eligible");
+
+        check(!RustPackCutover.decideSplit(null, null, false).eligible, "null input must be ineligible");
+        check(!RustPackCutover.decideSplit(tmp.resolve("missing.romfs").toFile(), null, false).eligible, "missing input must be ineligible");
+        check(!RustPackCutover.decideSplit(xciFile.toFile(), null, false).eligible, ".xci must be ineligible");
+        check(!RustPackCutover.decideSplit(romfsFile.toFile(), null, true).eligible, "extra addons must be ineligible");
+        check(!RustPackCutover.decideSplit(romfsFile.toFile(), "auto", null, false, true, false).eligible, "simulated must be ineligible");
+
+        // PN_RUST_SPLIT=0 opt-out
+        Map<String, String> optOutEnv = new LinkedHashMap<>();
+        optOutEnv.put("PN_RUST_SPLIT", "0");
+        RustPackCutover.Decision optOutDecision = RustPackCutover.decideSplit(romfsFile.toFile(), optOutEnv, false);
+        check(!optOutDecision.eligible && optOutDecision.reason.contains("PN_RUST_SPLIT=0"), "PN_RUST_SPLIT=0 must disable");
+
+        // Python-only flag opt-out
+        Map<String, String> fdEnv = new LinkedHashMap<>();
+        fdEnv.put("DM_NUP_FD", "42:/data/user/0/game.nup");
+        check(!RustPackCutover.decideSplit(nupFile.toFile(), fdEnv, false).eligible, "DM_NUP_FD must fall back");
+
+        // 2. Fallback when native libpeanuts_pack.so is unavailable (PnkNative)
+        List<String> unavailLogs = new ArrayList<>();
+        Path unavailOut = tmp.resolve("unavail_out");
+        Files.createDirectories(unavailOut);
+        RustPackCutover.Outcome unavailOutc = RustPackCutover.trySplit(
+                romfsFile.toFile(), unavailOut.toFile(), "romfs", null, unavailLogs::add);
+        check(!unavailOutc.usedRust && unavailOutc.fellBack, "native_unavailable must fall back");
+        check("native_unavailable".equals(unavailOutc.errorCode), "expected native_unavailable, got " + unavailOutc.errorCode);
+        check(unavailLogs.stream().anyMatch(l -> l.contains("[rust-pack] fallback (native_unavailable)")), "missing native_unavailable log");
+
+        // 3. Fallback when PN_RUST_SPLIT=0 (must not invoke backend)
+        final boolean[] called = {false};
+        RustPackBridge guardBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { called[0] = true; return liveCliJson; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        List<String> optOutLogs = new ArrayList<>();
+        RustPackCutover.Outcome optOutOutcome = RustPackCutover.trySplit(
+                guardBridge, romfsFile.toFile(), liveOutDir.toFile(), "romfs", optOutEnv, optOutLogs::add);
+        check(!called[0], "backend must not be called when PN_RUST_SPLIT=0");
+        check(!optOutOutcome.usedRust && optOutOutcome.fellBack, "PN_RUST_SPLIT=0 must fall back");
+        check(optOutLogs.stream().anyMatch(l -> l.contains("[rust-pack] fallback:")), "missing opt-out log");
+
+        // 4. Fallback when Rust returns !ok (must clean partial outputs cleanly)
+        Path errOut = tmp.resolve("err_out");
+        Files.createDirectories(errOut);
+        Files.writeString(errOut.resolve("shader_map.tsv"), "corrupt-partial", StandardCharsets.UTF_8);
+        RustPackBridge errBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { return splitErrJson; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        List<String> errLogs = new ArrayList<>();
+        RustPackCutover.Outcome errOutcome = RustPackCutover.trySplit(
+                errBridge, romfsFile.toFile(), errOut.toFile(), "romfs", null, errLogs::add);
+        check(!errOutcome.usedRust && errOutcome.fellBack, "Rust !ok must fall back");
+        check("split_arg".equals(errOutcome.errorCode), "expected split_arg, got " + errOutcome.errorCode);
+        check(!Files.exists(errOut.resolve("shader_map.tsv")), "partial shader_map.tsv must be cleaned on fallback");
+        check(errLogs.stream().anyMatch(l -> l.contains("[rust-pack] fallback (split_arg)")), "missing split_arg log");
+
+        // 5. Fallback when Rust returns 0 shaders
+        RustPackBridge emptyBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) {
+                return "{\"ok\":true,\"mode\":\"romfs\",\"shader_count\":0,\"unique_count\":0,\"map_path\":\""
+                        + errOut.resolve("shader_map.tsv").toString().replace("\\", "\\\\")
+                        + "\",\"elapsed_ms\":1}";
+            }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        RustPackCutover.Outcome emptyOutcome = RustPackCutover.trySplit(
+                emptyBridge, romfsFile.toFile(), errOut.toFile(), "romfs", null, null);
+        check(!emptyOutcome.usedRust && emptyOutcome.fellBack, "0 shaders must fall back");
+        check("empty_split".equals(emptyOutcome.errorCode), "expected empty_split, got " + emptyOutcome.errorCode);
+
+        // 6. Live peanuts-pack split-shaders JSON + real shader_map.tsv output validation
+        RustPackBridge liveBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { return liveCliJson; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        List<String> okLogs = new ArrayList<>();
+        RustPackCutover.Outcome okOutcome = RustPackCutover.trySplit(
+                liveBridge, romfsFile.toFile(), liveOutDir.toFile(), "romfs", null, okLogs::add);
+        check(okOutcome.usedRust && !okOutcome.fellBack, "live split must succeed: " + okOutcome.reason);
+        check(okOutcome.result != null && okOutcome.result.uniqueCount == 2, "expected uniqueCount=2");
+        check(RustPackCutover.isValidShaderMap(liveOutDir.resolve("shader_map.tsv").toFile()), "shader_map.tsv must be valid");
+        check(okLogs.stream().anyMatch(l -> l.contains("[rust-pack] shader-split ok:")), "missing ok summary log");
+
+        System.out.println("cutover_ok");
+    }
+}
+"""
+
+
+def _find_jdk_tool(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in (
+        Path(r"D:\David\Development\OpenSource\devenv\jdk17\bin"),
+        Path(os.environ.get("JAVA_HOME", "")) / "bin",
+    ):
+        for ext in (".exe", ""):
+            cand = d / f"{name}{ext}"
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+class PackServiceRustCutoverTests(unittest.TestCase):
+    def test_cutover_java_is_pure_java_with_locked_header(self) -> None:
+        src = RUST_PACK_CUTOVER_JAVA.read_text(encoding="utf-8")
+        self.assertIn("// Peanuts Native Core v2 — PackService Rust Shader-Split Cutover", src)
+        self.assertIn("// SPDX-License-Identifier: GPL-3.0-only", src)
+        self.assertIn("// Copyright (C) 2026 davdxpx", src)
+        self.assertNotIn("import android.", src)
+        self.assertNotIn("import dalvik.", src)
+        self.assertIn("decideSplit(", src)
+        self.assertIn("trySplit(", src)
+        self.assertIn("PN_RUST_SPLIT", src)
+        self.assertIn("[rust-pack]", src)
+
+    def test_packservice_wires_rust_cutover_and_fallback(self) -> None:
+        src = PACK_SERVICE_JAVA.read_text(encoding="utf-8")
+        self.assertIn("// SPDX-License-Identifier: GPL-3.0-only", src)
+        self.assertIn("import dev.peanuts.build.RustPackCutover;", src)
+        self.assertIn("import dev.peanuts.build.RustPackBridge;", src)
+        self.assertIn("runSplitWithRustCutover(", src)
+        self.assertIn("splitOutputMatchesProfile(", src)
+        self.assertIn("RustPackCutover.trySplit(", src)
+        self.assertIn('engine.run(tool, argv, log.getPath())', src)
+        self.assertIn("j.tryAnyway()", src)
+        self.assertIn("falling back to CPython shader_split.py", src)
+
+    def test_conformance_apk_workflow_security_triggers_and_artifact(self) -> None:
+        wf = CONFORMANCE_WORKFLOW_YML.read_text(encoding="utf-8")
+        core_wf = CORE_V2_WORKFLOW_YML.read_text(encoding="utf-8")
+
+        # Least privilege
+        self.assertRegex(wf, r"(?m)^permissions:\s*\n\s+contents:\s*read\s*$")
+        # Triggers: workflow_dispatch + push on core-v2 with scoped paths
+        self.assertIn("workflow_dispatch:", wf)
+        self.assertIn("branches: [core-v2]", wf)
+        for required_path in (
+            "engine/gfx/vk_android/vka_conformance.c",
+            "engine/gfx/vk_android/vka_hal.*",
+            "engine/gfx/vk_android/vka_shadow.c",
+            "engine/gfx/vk_android/vka_bcn_fallback.c",
+            "engine/gfx/vk_android/vka_framegen.c",
+            "engine/gfx/vk_android/lsfg/**",
+            "app/src/conformance/**",
+            "app/src/main/java/dev/peanuts/app/ConformanceActivity.java",
+            "crates/rt-gpu-hal/**",
+            "crates/rt-framegen/**",
+            ".github/workflows/conformance-apk.yml",
+        ):
+            self.assertIn(required_path, wf)
+
+        # Toolchain & pinned action SHAs
+        self.assertIn("aarch64-linux-android", wf)
+        self.assertIn("cbindgen", wf)
+        self.assertIn("-PnxApp=conformance", wf)
+        self.assertIn("-PnxGenericHost=true", wf)
+        self.assertIn("-PnxPackEngine=fake", wf)
+        self.assertIn('-PnxLabel="Peanuts Conformance"', wf)
+        self.assertIn("-PnxVersion=0.2.1", wf)
+        self.assertIn("app/out/nxnative-android-conformance.apk", wf)
+        self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", wf)
+        for pinned_line in (
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+        ):
+            self.assertIn(pinned_line, core_wf)
+            self.assertIn(pinned_line, wf)
+        self.assertNotIn("persist-credentials: true", wf)
+
+    def test_live_rust_cutover_on_jdk17(self) -> None:
+        javac = _find_jdk_tool("javac")
+        java = _find_jdk_tool("java")
+        cargo = shutil.which("cargo")
+        if not (javac and java and cargo):
+            self.skipTest("JDK 17 and Cargo required")
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            ops_dir = d / "ops"
+            ops_res = subprocess.run(
+                [
+                    cargo,
+                    "run",
+                    "--manifest-path",
+                    str(ROOT / "crates/Cargo.toml"),
+                    "-p",
+                    "android-pack-jni",
+                    "--example",
+                    "pnk_ops_json",
+                    "--locked",
+                    "--offline",
+                    "--",
+                    str(ops_dir),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ops_res.returncode, 0, ops_res.stdout + ops_res.stderr)
+
+            live_out = d / "live_out"
+            cli_res = subprocess.run(
+                [
+                    cargo,
+                    "run",
+                    "--manifest-path",
+                    str(ROOT / "crates/Cargo.toml"),
+                    "-p",
+                    "peanuts-pack",
+                    "--locked",
+                    "--offline",
+                    "--",
+                    "split-shaders",
+                    str(ops_dir / "fixture.romfs"),
+                    str(live_out),
+                    "--mode",
+                    "romfs",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cli_res.returncode, 0, cli_res.stdout + cli_res.stderr)
+            payload = json.loads(cli_res.stdout)
+            self.assertTrue(payload["ok"])
+            (d / "live_cli.json").write_text(cli_res.stdout, encoding="utf-8", newline="\n")
+
+            json_pkg = d / "src/org/json"
+            json_pkg.mkdir(parents=True)
+            (json_pkg / "JSONException.java").write_text(ORG_JSON_EXCEPTION, encoding="utf-8")
+            (json_pkg / "JsonParser.java").write_text(ORG_JSON_PARSER, encoding="utf-8")
+            (json_pkg / "JSONObject.java").write_text(ORG_JSON_OBJECT_JAVA, encoding="utf-8")
+            (json_pkg / "JSONArray.java").write_text(ORG_JSON_ARRAY_JAVA, encoding="utf-8")
+            test_file = d / "RustPackCutoverJvmTest.java"
+            test_file.write_text(JVM_CUTOVER_TEST_JAVA, encoding="utf-8")
+
+            cls_dir = d / "cls"
+            cls_dir.mkdir()
+            srcs = [
+                json_pkg / "JSONException.java",
+                json_pkg / "JsonParser.java",
+                json_pkg / "JSONObject.java",
+                json_pkg / "JSONArray.java",
+                PNK_NATIVE_JAVA,
+                RUST_PACK_BRIDGE_JAVA,
+                RUST_PACK_CUTOVER_JAVA,
+                test_file,
+            ]
+            javac_res = subprocess.run(
+                [javac, "-Xlint:all,-try", "-Werror", "-encoding", "UTF-8", "-d", str(cls_dir), *map(str, srcs)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(javac_res.returncode, 0, javac_res.stdout + javac_res.stderr)
+
+            java_res = subprocess.run(
+                [java, "-cp", str(cls_dir), "dev.peanuts.build.RustPackCutoverJvmTest", str(d)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(java_res.returncode, 0, java_res.stdout + java_res.stderr)
+            self.assertEqual(java_res.stdout.strip(), "cutover_ok")
+
+
+if __name__ == "__main__":
+    unittest.main()

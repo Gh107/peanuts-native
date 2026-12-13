@@ -9,6 +9,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#include "vka_hal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,12 +20,24 @@
 #include "vka_fg_pace.h"   // PEANUTS(upstream-candidate): closed-loop pacing math
 #endif
 
-static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+#if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
+#include "../../include/pn_framegen.h"
+#endif
+
+static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 0, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable; g_flow: 0 = auto (HAL recommended)
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu); snprintf(g_reason, sizeof g_reason, fmt, a); pthread_mutex_unlock(&g_rmu); }
 
 static void settings_init(void) {
+    if (atomic_load(&g_force_no_null_desc) == -1) {
+        int fexp = -1;
+        const char *fn = getenv("DM_VK_FORCE_NO_NULL_DESC");
+        atomic_compare_exchange_strong(&g_force_no_null_desc, &fexp, (fn && atoi(fn) != 0) ? 1 : 0);
+#ifdef NX_LSFG
+        if (atomic_load(&g_force_no_null_desc) > 0) lsfg_chain_set_force_dummy(1);
+#endif
+    }
     int exp = -1;
     if (atomic_load(&g_on) != -1) return;
     const char *e;
@@ -76,19 +89,49 @@ static struct {
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void unavailable(const char *why, const char *a) { F.state = -1; reason(why, a); atomic_store(&g_state, -1); VRED("frame generation unavailable: %s", g_reason); }
 
-// The device must have what the shaders use (Float16, StorageImageExtendedFormats, StorageImageWriteWithoutFormat), null descriptors, and storage images of the chain's formats
+// The device must have what the shaders use (Float16, StorageImageExtendedFormats, StorageImageWriteWithoutFormat) and storage images of the chain's formats; missing null descriptors falls back to a 1x1 zeroed dummy view
 static int device_ok(void) {
+    settings_init();
     VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
     const char *miss = !f12.shaderFloat16 ? "shaderFloat16" : !f2.features.shaderStorageImageExtendedFormats ? "shaderStorageImageExtendedFormats"
-                     : !f2.features.shaderStorageImageWriteWithoutFormat ? "shaderStorageImageWriteWithoutFormat" : !V.null_desc ? "null descriptors (robustness2)" : NULL;
+                     : !f2.features.shaderStorageImageWriteWithoutFormat ? "shaderStorageImageWriteWithoutFormat" : NULL;
     VkFormat fmts[3] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT};
-    for (int i = 0; i < 3 && !miss; i++) {
+    int fmt_storage[3] = {1, 1, 1}, fmt_linear[3] = {1, 1, 1};
+    for (int i = 0; i < 3; i++) {
         VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fmts[i], &fp);
-        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) miss = "storage images of R8, RGBA8 or RGBA16F";
+        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) fmt_storage[i] = 0;
+        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) fmt_linear[i] = 0;
+        if ((!fmt_storage[i] || !fmt_linear[i]) && !miss) miss = "storage images of R8, RGBA8 or RGBA16F";
     }
+    int forced_dummy = atomic_load(&g_force_no_null_desc) > 0;
+#if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
+    PnLsfgReadinessInput rin = {
+        .build_enabled = true,
+        .shader_float16 = f12.shaderFloat16 != 0,
+        .storage_extended_formats = f2.features.shaderStorageImageExtendedFormats != 0,
+        .storage_write_without_format = f2.features.shaderStorageImageWriteWithoutFormat != 0,
+        .storage_r8 = fmt_storage[1] != 0,
+        .storage_rgba8 = fmt_storage[0] != 0,
+        .storage_rgba16f = fmt_storage[2] != 0,
+        .linear_filter_r8 = fmt_linear[1] != 0,
+        .linear_filter_rgba8 = fmt_linear[0] != 0,
+        .linear_filter_rgba16f = fmt_linear[2] != 0,
+        .has_null_descriptor = V.null_desc != 0,
+        .force_no_null_desc = forced_dummy != 0,
+        .panel_max_hz = 0,
+    };
+    PnLsfgReadinessReport rep = {0};
+    PnLsfgReadiness r = pn_fg_evaluate_readiness(&rin, &rep);
+    if (r == PnLsfgReadiness_ReadyDummyDescFallback) {
+        VLOG("lsfg: %s", pn_fg_readiness_name(r));
+    }
+#endif
     if (miss) { unavailable("the GPU lacks %s", miss); return 0; }
+    if (!V.null_desc || forced_dummy) {
+        VLOG("lsfg: nullDescriptor unavailable%s, using 1x1 zeroed dummy descriptor fallback", forced_dummy ? " (DM_VK_FORCE_NO_NULL_DESC=1)" : "");
+    }
     return 1;
 }
 
@@ -170,10 +213,13 @@ static int rebuild_now(VkExtent2D e, int flow) {
     VkImage imgs[LSFG_MAX_GENERATIONS];
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) { if (!(F.out[i] = out_new(e, i, &F.out_view[i]))) { teardown(); return 0; } imgs[i] = F.out[i]->img; }
     uint64_t t0 = now_ns();
-    F.chain = lsfg_chain_new(&F.mods, e, flow ? flow / 100.0f : 1.0f, imgs, F.out_view);
+    int eff_flow = flow > 0 ? flow : (int)vka_hal_recommended_flow_pct();
+    if (eff_flow < 25) eff_flow = 25;
+    if (eff_flow > 100) eff_flow = 100;
+    F.chain = lsfg_chain_new(&F.mods, e, eff_flow / 100.0f, imgs, F.out_view);
     if (!F.chain) { teardown(); return 0; }
-    F.ext = e; F.flow = flow;
-    VLOG("frame generation: chain for %ux%u made in %.1f ms", e.width, e.height, (now_ns() - t0) / 1e6);
+    F.ext = e; F.flow = eff_flow;
+    VLOG("frame generation: chain for %ux%u made in %.1f ms (flow %d%%)", e.width, e.height, (now_ns() - t0) / 1e6, eff_flow);
     return 1;
 }
 
@@ -186,7 +232,7 @@ static float half_f(uint16_t h) {
 }
 static void fg_dump(unsigned k, uint64_t count, size_t ng) {
     lsfg_dbg_img im[16]; int n = lsfg_chain_debug_images(F.chain, im, 12);
-    for (size_t g = 0; g < ng && n < 16; g++) { static const char *gn[3] = {"gen0", "gen1", "gen2"}; im[n++] = (lsfg_dbg_img){F.out[g]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, gn[g]}; }
+    for (size_t g = 0; g < ng && n < 16; g++) { static const char *gn[3] = {"gen0", "gen1", "gen2"}; im[n++] = (lsfg_dbg_img){F.out[g]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_GENERAL, gn[g]}; }
     VkDeviceSize off[16], tot = 0;
     for (int i = 0; i < n; i++) { int bpp = im[i].fmt == VK_FORMAT_R8_UNORM ? 1 : im[i].fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4; off[i] = tot; tot += ((VkDeviceSize)im[i].ext.width * im[i].ext.height * bpp + 255) & ~(VkDeviceSize)255; }
     vk.vkWaitForFences(V.dev, 1, &F.fr[k].fence, VK_TRUE, 2000000000ull);
@@ -209,7 +255,7 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
     if (!r) {
         VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
         vk.vkBeginCommandBuffer(cb, &cbi); vka_barrier(cb);
-        for (int i = 0; i < n; i++) { VkBufferImageCopy c = {off[i], 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {im[i].ext.width, im[i].ext.height, 1}}; vk.vkCmdCopyImageToBuffer(cb, im[i].img, VK_IMAGE_LAYOUT_GENERAL, buf, 1, &c); }
+        for (int i = 0; i < n; i++) { VkBufferImageCopy c = {off[i], 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {im[i].ext.width, im[i].ext.height, 1}}; vk.vkCmdCopyImageToBuffer(cb, im[i].img, im[i].layout, buf, 1, &c); }
         VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
         vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
         vk.vkEndCommandBuffer(cb);
@@ -242,7 +288,11 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period) {   // PEANUTS(upstream-candidate)
     settings_init();
     *hold = 0; *out_period = 0;
-    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow);
+    int raw_flow = atomic_load(&g_flow);
+    int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_recommended_flow_pct();
+    if (flow < 25) flow = 25;
+    if (flow > 100) flow = 100;
+    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);
     if (!on) {
         if (F.chain) { teardown(); VLOG("frame generation off"); }
         if (F.state >= 0) { atomic_store(&g_state, 0); reason("%s", "off"); }
@@ -318,11 +368,13 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     vk.vkBeginCommandBuffer(cb, &bi);
     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
     if (wv) {   // the same rectangle as the blit (1:1, no flip), without the read in the image's format
+        lsfg_chain_prepare_input(F.chain, cb, count);
         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {cx, cy, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {(uint32_t)cw, (uint32_t)ch, 1}};
-        vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     } else {
+        lsfg_chain_prepare_input(F.chain, cb, count);
         VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {cw, ch, 1}}};
-        vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+        vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
     }
     if (warm) lsfg_chain_shared(F.chain, cb, count);
     for (size_t g = 0; g < ng; g++) lsfg_chain_generate(F.chain, cb, count, ng, g);

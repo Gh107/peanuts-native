@@ -5,7 +5,7 @@ import io
 import struct
 import unittest
 
-from dm.tools.tests.test_split_gzip import ss
+from packer.tests.test_split_gzip import ss
 
 CTL_A, CTL_B, POOL, CODE_LEN = 0x100, 0x980, 0x1200, 0x80
 

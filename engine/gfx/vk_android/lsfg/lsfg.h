@@ -1,3 +1,7 @@
+// Peanuts Native Core v2 — LSFG Runtime Header
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native lsfg.h by igawa6.
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -46,10 +50,17 @@ typedef struct lsfg_chain lsfg_chain;
 // The chain for frames of extent ext (RGBA8 UNORM inputs); flow_scale 0.25..1 is the optical flow's resolution. outs[g] are the images generation g writes (storage, RGBA8)
 lsfg_chain *lsfg_chain_new(const lsfg_modules *mods, VkExtent2D ext, float flow_scale, VkImage outs[LSFG_MAX_GENERATIONS], VkImageView out_views[LSFG_MAX_GENERATIONS]);
 void lsfg_chain_free(lsfg_chain *c);   // the GPU must be done with it
-VkImage lsfg_chain_input(lsfg_chain *c, uint64_t count);   // the image game frame count is copied into (GENERAL layout)
+VkImage lsfg_chain_input(lsfg_chain *c, uint64_t count);   // the image game frame count is copied into (TRANSFER_DST_OPTIMAL after lsfg_chain_prepare_input)
+void lsfg_chain_prepare_input(lsfg_chain *c, VkCommandBuffer cb, uint64_t count);                  // transitions input image to TRANSFER_DST_OPTIMAL via scoped barrier
 void lsfg_chain_shared(lsfg_chain *c, VkCommandBuffer cb, uint64_t count);                            // after the copy: mipmaps, alpha, beta of frame count
 void lsfg_chain_generate(lsfg_chain *c, VkCommandBuffer cb, uint64_t count, size_t ngen, size_t gen);  // generation gen of ngen between frames count - 1 and count, into outs[gen]
-// Diagnostics (DM_LSFG_DUMP, vka_framegen.c): the chain's images worth looking at, in GENERAL layout: the inputs, the flow input, the motion fields. The count returned
-typedef struct { VkImage img; VkExtent2D ext; VkFormat fmt; const char *name; } lsfg_dbg_img;
+// Diagnostics (DM_LSFG_DUMP, vka_framegen.c): the chain's images worth looking at, with their current layout. The count returned
+typedef struct { VkImage img; VkExtent2D ext; VkFormat fmt; VkImageLayout layout; const char *name; } lsfg_dbg_img;
 int lsfg_chain_debug_images(lsfg_chain *c, lsfg_dbg_img *out, int max);
+// Core v2 dummy-descriptor fallback, slab memory pooling, and persistent pipeline cache telemetry/control
+void lsfg_chain_set_force_dummy(int force);
+int lsfg_chain_dummy_active(const lsfg_chain *c);
+int lsfg_chain_slab_count(const lsfg_chain *c);
+int lsfg_chain_pcache_hits(const lsfg_chain *c);
+void lsfg_chain_destroy_cache(void);
 #endif

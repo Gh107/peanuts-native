@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from dm.tools.tests.test_nso import make_nro, make_nso
+from packer.tests.test_nso import make_nro, make_nso
 
 TOOL = Path(__file__).resolve().parents[1] / 'il2cpp_sym.py'
 # .eh_frame functions: the aliases, a native function no method starts, Target, Tail, then a gap and another native function

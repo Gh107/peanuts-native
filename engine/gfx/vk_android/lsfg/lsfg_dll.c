@@ -1,3 +1,7 @@
+// Peanuts Native Core v2 — LSFG DLL Loader (Rust FFI Bridge & Standalone Fallback)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native lsfg_dll.c by igawa6.
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -7,11 +11,65 @@
 // Ported to C for Banana Native from Eden's src/video_core/frame_gen/lossless_dll.cpp and lsfg_translate.cpp: the user's own Lossless.dll (Lossless Scaling) is a PE image
 // whose RCDATA resources hold the frame generation shaders as SPIR-V. The performance set's modules (255, 256, 280..302) are taken from their native-FP16 twins
 // (resource ID + 49) and their bindings renumbered in (set, binding) order, as the descriptor set layouts of lsfg_chain.c expect. Unlike Eden there is no translated-module
-// cache: reading and renumbering the image takes a few milliseconds. Nothing of the DLL is ever part of this repository or the APK
+// cache: reading and renumbering the image takes a few milliseconds. Nothing of the DLL is ever part of this repository or the APK.
+// When PN_HAS_RT_FRAMEGEN=1, PE parsing and SPIR-V binding renumbering delegate to the safe bounds-checked Rust crate crates/rt-framegen.
 #include "lsfg.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
+#include "../../../include/pn_framegen.h"
+
+int lsfg_dll_load(const char *path, lsfg_modules *out) {
+    if (!out) return LSFG_TRANSLATION_FAILED;
+    memset(out, 0, sizeof *out);
+    PnLsfgShaderArchive arch;
+    PnPeStatus st = pn_fg_load_lossless_dll(path, &arch);
+    if (st != PnPeStatus_Ok) {
+        pn_fg_free_lossless_modules(&arch);
+        return (int)st;
+    }
+    int n = (int)(arch.count < LSFG_NMODULES ? arch.count : LSFG_NMODULES);
+    out->n = n;
+    for (int i = 0; i < n; i++) {
+        out->m[i].id = arch.modules[i].id;
+        out->m[i].nwords = arch.modules[i].nwords;
+        out->m[i].words = arch.modules[i].words;
+    }
+    return LSFG_OK;
+}
+
+int lsfg_dll_validate(const char *path) {
+    return (int)pn_fg_validate_lossless_dll(path);
+}
+
+void lsfg_modules_free(lsfg_modules *m) {
+    if (!m) return;
+    PnLsfgShaderArchive arch = {0};
+    int n = m->n < 0 ? 0 : (m->n > LSFG_NMODULES ? LSFG_NMODULES : m->n);
+    arch.count = (uint32_t)n;
+    for (int i = 0; i < n; i++) {
+        arch.modules[i].id = m->m[i].id;
+        arch.modules[i].nwords = m->m[i].nwords;
+        arch.modules[i].words = m->m[i].words;
+    }
+    pn_fg_free_lossless_modules(&arch);
+    memset(m, 0, sizeof *m);
+}
+
+const lsfg_module *lsfg_module_get(const lsfg_modules *m, uint32_t id) {
+    if (!m) return NULL;
+    for (int i = 0; i < m->n; i++) if (m->m[i].id == id) return &m->m[i];
+    return NULL;
+}
+
+const char *lsfg_status_name(int s) {
+    if (s < 0 || s > PnPeStatus_TranslationFailed) return "unknown";
+    return pn_fg_pe_status_name((PnPeStatus)s);
+}
+
+#else
 
 #define DOS_MAGIC 0x5A4Du
 #define PE_SIGNATURE 0x00004550u
@@ -199,3 +257,4 @@ const char *lsfg_status_name(int s) {
     default: return "unknown";
     }
 }
+#endif

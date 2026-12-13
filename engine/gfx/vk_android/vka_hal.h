@@ -1,4 +1,7 @@
-// Multi-GPU HAL dispatch, ShadowBufferPool interface, and BC1-BC7 software fallback interface.
+// Peanuts Native Core v2 — Multi-GPU HAL & Software BCn Interface
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native vka_hal.h by igawa6.
 #pragma once
 
 #include <stddef.h>
@@ -30,11 +33,43 @@ typedef enum {
     VKA_MEM_SHADOW,
 } vka_mem_strategy_t;
 
+#ifndef PN_QUIRK_NONE
+#define PN_QUIRK_NONE 0
+#define PN_QUIRK_NO_NULL_DESCRIPTOR (1 << 0)
+#define PN_QUIRK_SLOW_DYNAMIC_PIPELINE (1 << 1)
+#define PN_QUIRK_HOST_SIGNALED_TIMELINE (1 << 2)
+#define PN_QUIRK_PREFER_AFBC_READONLY (1 << 3)
+#define PN_QUIRK_NO_NATIVE_BCN (1 << 4)
+#define PN_QUIRK_NO_PLACED_MEMORY (1 << 5)
+#define PN_QUIRK_SCALED_VERTEX_CVT (1 << 6)
+#define PN_QUIRK_PANEL_REFRESH_CAP (1 << 7)
+#endif
+
+typedef struct {
+    vka_backend_class_t backend;
+    vka_mem_strategy_t mem_strategy;
+    uint32_t quirks;
+    int bcn_native;
+    int bcn_fallback;
+    uint32_t recommended_flow_pct;
+    uint32_t recommended_mult;
+    int use_dummy_descriptor;
+    int prefer_async_compute;
+    int prefer_slab_aliasing;
+    int prefer_afbc_readonly_layouts;
+    int inited;
+} vka_hal_info_t;
+
 // Initializes HAL dispatch once during device init (reads DM_VK_FORCE_SHADOW and DM_VK_FORCE_BCN_FALLBACK).
 void vka_hal_init(int driver_id, uint32_t vendor_id, uint32_t api_version, int placed, int fd_alias, int bcn_native);
+// Re-evaluates HAL memory strategy and BCn fallback overrides using saved probe state (used by conformance mode).
+void vka_hal_reapply_overrides(int force_shadow, int force_bcn_fallback);
 
+const vka_hal_info_t *vka_hal_get(void);
 vka_backend_class_t vka_hal_backend(void);
 vka_mem_strategy_t vka_hal_mem_strategy(void);
+uint32_t vka_hal_quirks(void);
+uint32_t vka_hal_recommended_flow_pct(void);
 int vka_hal_bcn_native(void);
 int vka_hal_bcn_fallback(void);
 const char *vka_hal_backend_name(void);

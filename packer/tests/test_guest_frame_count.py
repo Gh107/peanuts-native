@@ -19,7 +19,7 @@ def strip_comments(text):
 
 def callers():
     out = {}
-    for p in sorted((ROOT / 'dm').rglob('*')):
+    for p in sorted((ROOT / 'engine').rglob('*')):
         if p.suffix not in ('.c', '.m', '.mm', '.cpp', '.h', '.inc') or 'tests' in p.relative_to(ROOT).parts: continue
         n = len(CALL.findall(strip_comments(p.read_text(errors='replace'))))
         if n: out[p.relative_to(ROOT).as_posix()] = n

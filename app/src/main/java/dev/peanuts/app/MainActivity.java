@@ -503,7 +503,7 @@ public final class MainActivity extends Activity {
         sharpRow.value(GameUpscaler.sharpName(GameUpscaler.sharp(this)));
         sharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_FSR ? View.VISIBLE : View.GONE);
         drsRow.value(Prefs.DRS_NAMES[Prefs.drs(this)]);
-        lsfgRow.value(!BuildConfig.NX_LSFG ? "Not in this build" : Lsfg.on(this) ? "On · " + Lsfg.multiplier(this) + "x" + (Lsfg.find(this) == null ? " · Lossless.dll missing" : "") : "Off");
+        lsfgRow.value(dev.peanuts.ui.FrameGenSheet.summaryText(Lsfg.state(this)));
         GpuDriver.Info d = GpuDriver.selected(this);
         gpuRow.value(d == null ? "System" : d.label());
         timeRow.value(TimeOfDay.label(this));
@@ -1180,6 +1180,7 @@ public final class MainActivity extends Activity {
         if (request == PICK_DLL) {
             String err = Lsfg.install(this, data.getData());
             dev.peanuts.ui.Toasts.makeText(this, err == null ? "Lossless.dll installed" : "Lossless.dll not installed: " + err, Toast.LENGTH_LONG).show();
+            refreshSettings();
             return;
         }
         String path = PathUtil.treeToPath(data.getData());
@@ -1728,15 +1729,17 @@ public final class MainActivity extends Activity {
 
     /** Frame generation's settings and the Lossless.dll found (or a manual pick when it is in none of the known places) */
     private void frameGen() {
-        dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(this);
-        File dll = Lsfg.find(this);
-        Lsfg.rows(this, box, Lsfg.note + (dll != null ? "" : ". Put it in Documents/Emulation/bios or Switch2, or pick it."), null, () -> {});
-        box.group(Ui.small(this, "Ported from Eden (GPL-3.0-or-later). Lossless.dll is yours; it is never part of the app."));
-        Ui.sheet(this, "Frame generation", box).setPositiveButton("Done", null).setOnDismissListener(d -> refreshSettings())
-                .setNeutralButton("Pick Lossless.dll", (d, w) -> {
-                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                    startActivityForResult(i, PICK_DLL);
-                }).show();
+        dev.peanuts.ui.FrameGenSheet.show(this, Lsfg.state(this), new dev.peanuts.ui.FrameGenSheet.Actions() {
+            @Override public void onToggle(boolean enabled) { Lsfg.on(MainActivity.this, null, enabled); }
+            @Override public void onMultiplierChanged(int multiplier) { Lsfg.setMultiplier(MainActivity.this, multiplier); }
+            @Override public void onTargetRateChanged(int targetRate) { Lsfg.setTarget(MainActivity.this, targetRate); }
+            @Override public void onFlowChanged(int flowPercent) { Lsfg.setFlow(MainActivity.this, flowPercent); }
+            @Override public void onPickDll() {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                startActivityForResult(i, PICK_DLL);
+            }
+            @Override public void onDone() { refreshSettings(); }
+        });
     }
 
     private void shareLog() { shareLog((String) null); }

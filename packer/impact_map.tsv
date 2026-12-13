@@ -107,5 +107,5 @@ engine/host/hle.c	hle:*	the HLE tables
 engine/host/dm_input.h	hle:*hid*	the shared input interface
 engine/host/motion_fusion.h	hle:*SixAxisSensor*	six-axis motion mapping and orientation
 engine/host/front.h	present:*	the front end
-dm/ios/*	*:*	the iOS app
+packer/ios_metal.py	*:*	the iOS app
 third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Transforms/GeometryToCompute.cs	shader:stage:gs	geometry compute input and output lowering

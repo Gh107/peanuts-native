@@ -1,0 +1,26 @@
+[package]
+name = "peanuts-pack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
+description = "Core v2 native CLI for shader splitting, archive extraction, NSO rewriting, and .pnk kit ops"
+
+[[bin]]
+name = "peanuts-pack"
+path = "src/main.rs"
+
+[dependencies]
+archives = { path = "../archives" }
+pack_bridge = { package = "android-pack-jni", path = "../android-pack-jni" }
+pnk.workspace = true
+pnk-format.workspace = true
+rewriter = { path = "../rewriter" }
+rt-config = { path = "../rt-config" }
+serde.workspace = true
+serde_json.workspace = true
+shader-split = { path = "../shader-split" }
+
+[dev-dependencies]
+ed25519-dalek.workspace = true

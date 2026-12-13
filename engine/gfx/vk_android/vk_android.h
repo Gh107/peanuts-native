@@ -53,3 +53,7 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
 // Standalone synthetic conformance suite (vka_conformance.c): runs registered scenarios (filtered by id/prefix when filter is non-NULL/non-empty), optionally writes
 // "peanuts-conformance/1" JSON (embedding driver_profile) to json_out. 0 = zero failures (skips allowed), >0 = failure count, -1 = error
 __attribute__((visibility("default"))) int nxhost_vk_conformance(struct ANativeWindow *w, const char *filter, const char *json_out);
+// Standalone Conformance APK entry point (vka_conformance.c): applies simulation overrides (ShadowBufferPool, SW BCn decode, no nullDescriptor) before running the suite.
+// Returns 0 on pass, nonzero on failure/error, and writes "peanuts-conformance/1" JSON to out_json_path when non-NULL/non-empty.
+__attribute__((visibility("default"))) int nxhost_conformance_run(const char *filter, const char *out_json_path,
+                                                                  int force_shadow, int force_bcn_fallback, int force_no_null_desc);

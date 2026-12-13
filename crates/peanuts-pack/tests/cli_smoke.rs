@@ -1,0 +1,161 @@
+// Peanuts Native Core v2 — Native Packer CLI Smoke Tests
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use archives::romfs::build_romfs;
+use archives::sarc::build_sarc;
+use archives::yaz0::compress_slice as yaz0_compress;
+use pnk_format::{build_pnk_zip, canonical_module_digest};
+use rewriter::build_uncompressed_nso;
+use shader_split::synth::{build_bnsh, build_nvn_ctl, build_nvn_gfx_code};
+use shader_split::ShaderStage;
+
+fn bin_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_peanuts-pack"))
+}
+
+fn make_test_pnk(version: &str, seed: &[u8]) -> Vec<u8> {
+    let rt = b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n";
+    let prof_sha = canonical_module_digest(&[("profile/runtime.toml", rt)]);
+    let seed_sha = canonical_module_digest(&[("seeds/vk_prewarm.bin", seed)]);
+    let kit_toml = format!(
+        "format = \"pnk/1\"\nid = \"peanuts/0100000000010000\"\ntitle_id = \"0100000000010000\"\n\
+        name = \"CliSmoke\"\nversion = \"{version}\"\n[abi]\ncore_api = 2\nmin_app = \"0.3.0\"\n\
+        profile_schema = 8\nshader_chain = 2\nengine_baseline = 4\n\
+        [game]\nprogram_id = \"0100000000010000\"\nengine = \"custom\"\n\
+        [capabilities]\nruntime_tuning = true\n\
+        [modules]\nprofile = {{ sha256 = \"{prof_sha}\", impact = \"play\" }}\n\
+        seeds = {{ sha256 = \"{seed_sha}\", impact = \"play\" }}\n"
+    );
+    build_pnk_zip(
+        kit_toml.as_bytes(),
+        None,
+        &[
+            ("profile/runtime.toml", rt, false),
+            ("seeds/vk_prewarm.bin", seed, false),
+        ],
+    )
+    .expect("build_pnk_zip")
+}
+
+#[test]
+fn cli_exercises_all_six_subcommands_and_error_exit_codes() {
+    let tmp = std::env::temp_dir().join(format!("peanuts_pack_cli_smoke_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let bin = bin_path();
+
+    // 1. split-shaders on synthetic RomFS image
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x1100_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 101);
+    let ps_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0101, &[0x2200_0001]);
+    let ps_ctl = build_nvn_ctl(ps_code.len() as u32, None, 0, 102);
+    let bnsh = build_bnsh(&[&[
+        (ShaderStage::Vs, &vs_ctl, &vs_code),
+        (ShaderStage::Ps, &ps_ctl, &ps_code),
+    ]]);
+    let szs = yaz0_compress(&build_sarc(&[("common.bnsh", &bnsh)]));
+    let romfs_path = tmp.join("test.romfs");
+    std::fs::write(&romfs_path, build_romfs(&[("Shader/common.szs", &szs)])).unwrap();
+
+    let split_out = tmp.join("split_out");
+    let split_res = Command::new(&bin)
+        .args(["split-shaders", romfs_path.to_str().unwrap(), split_out.to_str().unwrap(), "--mode", "romfs", "--json"])
+        .output()
+        .unwrap();
+    assert!(split_res.status.success(), "stderr: {}", String::from_utf8_lossy(&split_res.stderr));
+    let split_json: serde_json::Value = serde_json::from_slice(&split_res.stdout).unwrap();
+    assert_eq!(split_json["ok"], true);
+    assert_eq!(split_json["mode"], "romfs");
+    assert_eq!(split_json["unique_count"], 2);
+    assert!(split_out.join("shader_map.tsv").is_file());
+
+    // 2. extract-archive on synthetic RomFS + negative traversal rejection on SARC
+    let extract_out = tmp.join("extract_out");
+    let extract_res = Command::new(&bin)
+        .args(["extract-archive", romfs_path.to_str().unwrap(), extract_out.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(extract_res.status.success());
+    let extract_json: serde_json::Value = serde_json::from_slice(&extract_res.stdout).unwrap();
+    assert_eq!(extract_json["ok"], true);
+    assert_eq!(extract_json["format"], "romfs");
+    assert_eq!(extract_json["extracted_files"], 1);
+    assert!(extract_out.join("Shader/common.szs").is_file());
+
+    let evil_sarc = tmp.join("evil.sarc");
+    std::fs::write(&evil_sarc, build_sarc(&[("../escape.bin", b"BAD")])).unwrap();
+    let evil_res = Command::new(&bin)
+        .args(["extract-archive", evil_sarc.to_str().unwrap(), tmp.join("evil_out").to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(!evil_res.status.success());
+    let evil_json: serde_json::Value = serde_json::from_slice(&evil_res.stderr).unwrap();
+    assert_eq!(evil_json["ok"], false);
+    assert_eq!(evil_json["code"], "path_traversal");
+
+    // 3. rewrite-nso
+    let mut text = vec![0u8; 0x1000];
+    text[0..4].copy_from_slice(&0x1400_0002u32.to_le_bytes());
+    text[4..8].copy_from_slice(&0x1000u32.to_le_bytes());
+    text[0x100..0x104].copy_from_slice(&0xD400_0021u32.to_le_bytes());
+    text[0x104..0x108].copy_from_slice(&0xD65F_03C0u32.to_le_bytes());
+    let mut ro = vec![0u8; 0x1000];
+    ro[0..4].copy_from_slice(b"MOD0");
+    let nso_path = tmp.join("main.nso");
+    std::fs::write(&nso_path, build_uncompressed_nso(&text, &ro, &vec![0u8; 0x1000], 0, [0x44u8; 32])).unwrap();
+    let rewrite_out = tmp.join("rewrite_out");
+    let rewrite_res = Command::new(&bin)
+        .args(["rewrite-nso", nso_path.to_str().unwrap(), rewrite_out.to_str().unwrap(), "--module", "main", "--target", "android", "--json"])
+        .output()
+        .unwrap();
+    assert!(rewrite_res.status.success());
+    let rewrite_json: serde_json::Value = serde_json::from_slice(&rewrite_res.stdout).unwrap();
+    assert_eq!(rewrite_json["ok"], true);
+    assert_eq!(rewrite_json["patched_sha256"].as_str().unwrap().len(), 64);
+
+    // 4. probe-kit, compile-profile, diff-kit
+    let pnk_path = tmp.join("kit.pnk");
+    std::fs::write(&pnk_path, make_test_pnk("1.0.0", b"s1")).unwrap();
+    let probe_res = Command::new(&bin)
+        .args(["probe-kit", pnk_path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(probe_res.status.success());
+    let probe_json: serde_json::Value = serde_json::from_slice(&probe_res.stdout).unwrap();
+    assert_eq!(probe_json["ok"], true);
+    assert_eq!(probe_json["title_id"], "0100000000010000");
+
+    let rt_path = tmp.join("runtime.toml");
+    std::fs::write(
+        &rt_path,
+        b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n",
+    )
+    .unwrap();
+    let prof_bin = tmp.join("profile.bin");
+    let comp_res = Command::new(&bin)
+        .args(["compile-profile", rt_path.to_str().unwrap(), prof_bin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(comp_res.status.success());
+    assert!(String::from_utf8_lossy(&comp_res.stdout).contains("compile-profile ok"));
+    assert!(prof_bin.is_file());
+
+    let diff_res = Command::new(&bin)
+        .args(["diff-kit", pnk_path.to_str().unwrap(), tmp.join("not_installed").to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(diff_res.status.success());
+    let diff_json: serde_json::Value = serde_json::from_slice(&diff_res.stdout).unwrap();
+    assert_eq!(diff_json["action"], "fresh_install");
+
+    // 5. Usage error exit code == 2
+    let usage_res = Command::new(&bin).args(["unknown-cmd"]).output().unwrap();
+    assert_eq!(usage_res.status.code(), Some(2));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

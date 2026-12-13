@@ -202,7 +202,7 @@ class Portable(unittest.TestCase):
         source = (ROOT / 'packer/dmsh_build.py').read_text()
         assignment = next(n for n in ast.parse(source).body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'CODE_FP' for t in n.targets))
         self.assertIn('dmsh_atomic', {n.id for n in ast.walk(assignment) if isinstance(n, ast.Name)})
-        self.assertIn("'tools/dmsh_atomic.py'", (ROOT / 'packer/dmsh_chain.py').read_text())
+        self.assertIn("'packer/dmsh_atomic.py'", (ROOT / 'packer/dmsh_chain.py').read_text())
 
     def test_synthetic_inputs(self):
         for mode in range(4):

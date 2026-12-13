@@ -179,6 +179,9 @@ final class Native {
     /** Runs the synthetic conformance suite (nxhost_vk_conformance). 0 = passed, >0 = failure count, -1 = not in this host. */
     static native int conformance(Surface surface, String filter, String outPath);
 
+    /** Runs the standalone conformance suite with optional Mali simulation flags (nxhost_conformance_run). 0 = passed, nonzero = failure/error. */
+    static native int conformanceRun(String filter, String outJsonPath, boolean forceShadow, boolean forceBcnFallback, boolean forceNoNullDesc);
+
     /** The player a gamepad drives (0..7), -1 when it has none (yet). */
     static native int devicePlayer(int device);
 

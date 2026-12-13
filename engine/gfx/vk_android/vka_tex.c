@@ -8,6 +8,9 @@
 #include "vka.h"
 #include "vka_poolslot.h"
 #include "vka_hal.h"
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#endif
 #include "../nvn/nvn_mtl.h"
 #include "../tex/nvn_deswizzle.h"
 #include "../nvn/dmsh_abi_vk.h"
@@ -121,9 +124,26 @@ static VkFormatFeatureFlags feats(VkFormat f) {
     pthread_mutex_unlock(&mu);
     return p.optimalTilingFeatures;
 }
+static inline int tex_epoch_default(uint32_t gate_id) {
+    return vka_rt_cfg() ? vka_rt_epoch_active(gate_id) : 1;
+}
 static int fmt_of_slow(int nf, vka_fmt *o);
 // By NVN format, answered once (the draws ask for every target and texture view: ~3% of the replay thread in format lookups and the feature cache's lock)
 int vka_fmt_of(int nf, vka_fmt *o) {
+    if (vka_bcn_is_nvn(nf)) {
+        static _Atomic uint8_t bcn_st[2][16];
+        static vka_fmt bcn_memo[2][16];
+        const vka_hal_info_t *hal = vka_hal_get();
+        int fb = (hal->bcn_fallback || (hal->quirks & PN_QUIRK_NO_NATIVE_BCN)) ? 1 : 0;
+        int idx = nf - 0x41;
+        int k = atomic_load_explicit(&bcn_st[fb][idx], memory_order_acquire);
+        if (k == 1) { *o = bcn_memo[fb][idx]; return 1; }
+        if (k == 2) return 0;
+        vka_fmt f; int ok = fmt_of_slow(nf, &f);
+        if (ok) { bcn_memo[fb][idx] = f; *o = f; }
+        atomic_store_explicit(&bcn_st[fb][idx], ok ? 1 : 2, memory_order_release);
+        return ok;
+    }
     static _Atomic uint8_t st[512]; static vka_fmt memo[512];   // st: 0 unknown, 1 has a format (memo), 2 none
     if (nf >= 0 && nf < 512) {
         int k = atomic_load_explicit(&st[nf], memory_order_acquire);
@@ -140,7 +160,8 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
-    if (vka_bcn_is_nvn(nf) && (vka_hal_bcn_fallback() || e.vk == VK_FORMAT_UNDEFINED || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)))) {
+    const vka_hal_info_t *hal = vka_hal_get();
+    if (vka_bcn_is_nvn(nf) && (hal->bcn_fallback || (hal->quirks & PN_QUIRK_NO_NATIVE_BCN) || e.vk == VK_FORMAT_UNDEFINED || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)))) {
         VkFormat fvk = VK_FORMAT_UNDEFINED, fview = VK_FORMAT_UNDEFINED; uint8_t fsrgb = 0, fbpb = 0;
         if (vka_bcn_fallback_vkfmt(nf, &fvk, &fview, &fsrgb, &fbpb) && (feats(fvk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
             *o = (vka_fmt){fvk, fview, e.kind, fsrgb, fbpb, 1, 1};
@@ -1982,7 +2003,14 @@ static const char *const ir_name[IR_N] = {"held", "never used", "GPU not done", 
 // PEANUTS: DM_VK_IMG_GPU_ONCE (live, default 1 behind a default gate, env_switches.tsv): under memory pressure only a GPU-written image the game redraws may go (vktl_gpu_redrawn); 0 = any unused for VKTL_GPU_FRAMES, as before.
 // A level child's content is its parent's image, so the parent's writes count (a draw into the parent does not stamp the child). A GL texture's image (gl_ahb) keeps the age
 // rule: its content is GL's AHardwareBuffer, which outlives the import, so the image made again from it (img_create_gl) loses nothing
-static int gpu_once_guard(void) { return VKA_ENV("DM_VK_IMG_GPU_ONCE", 1) != 0; }
+static int gpu_once_guard(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    int def = tex_epoch_default(PnEpochGateId_VkImgGpuOnce);
+#else
+    int def = tex_epoch_default(4u);
+#endif
+    return VKA_ENV("DM_VK_IMG_GPU_ONCE", def) != 0;
+}
 static int gpu_allow(const vka_img *im, int guard) { const vka_img *w = im->par ? im->par : im; return vktl_gpu_allow(g_psi_shrink, guard && !im->gl_ahb, im->last_frame, w->wr_last, w->wr_run); }
 static _Thread_local int t_no_wr_stamp;   // PEANUTS: set around a vka_img_written that is not a GPU write of this frame (write_tex: a bindless slot written), so no redraw is counted
 static uint64_t g_gpu_ev_n, g_gpu_ev_b, g_gpu_once_b; static int g_gpu_once_n;   // PEANUTS: GPU-written images evicted (since start); drawn-once ones the last pressed prune kept (vka_tex_prune_locked)
@@ -3013,7 +3041,11 @@ static void linger_prune_locked(void) {
 }
 static int linger_keep(vka_img *im, const tex_t *t) {   // the texture object's reference, kept: 1
     static int on = -1; if (on < 0) on = VKA_ENV("DM_VK_TEX_LINGER", 1);
-    static int fresh = -1; if (fresh < 0) fresh = VKA_ENV("DM_VK_TEX_LINGER_FRESH", 1);   // PEANUTS: an image the replay has not drawn yet, used this frame (vka_linger.h, issue #1499)
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    static int fresh = -1; if (fresh < 0) fresh = VKA_ENV("DM_VK_TEX_LINGER_FRESH", tex_epoch_default(PnEpochGateId_VkTexLingerFresh));   // PEANUTS: an image the replay has not drawn yet, used this frame (vka_linger.h, issue #1499)
+#else
+    static int fresh = -1; if (fresh < 0) fresh = VKA_ENV("DM_VK_TEX_LINGER_FRESH", tex_epoch_default(3u));   // PEANUTS: an image the replay has not drawn yet, used this frame (vka_linger.h, issue #1499)
+#endif
     uint64_t vka_frame(void);
     if (!im || !vkln_keep(on, t->mem != NULL, im->gpu_owned, im->refs, im->linger != 0, fresh, im->mode == ST_ZERO, vka_frame(), im->last_frame)) return 0;
     linger_prune_locked();
@@ -3059,7 +3091,11 @@ static void img_dead_sweep_locked(uint64_t cur_frame) {
     static uint64_t next;
     if (cur_frame < next) return;
     next = cur_frame + 60;
-    int on = VKA_ENV("DM_VK_IMG_DEAD", 1);   // (live: VKA_ENV caches it per call site)
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    int on = VKA_ENV("DM_VK_IMG_DEAD", tex_epoch_default(PnEpochGateId_VkImgDead));   // (live: VKA_ENV caches it per call site)
+#else
+    int on = VKA_ENV("DM_VK_IMG_DEAD", tex_epoch_default(2u));   // (live: VKA_ENV caches it per call site)
+#endif
     static vka_img **dead; static int cap; int nd = 0, n1 = 0, n2 = 0; uint64_t b1 = 0, b2 = 0;
     if (cap < g_nlive) { vka_img **d = realloc(dead, (size_t)(g_nlive + 256) * sizeof *d); if (!d) return; dead = d; cap = g_nlive + 256; }
     uint64_t done_fence = vka_done();
@@ -5010,7 +5046,11 @@ int vka_tex_id_storage_pending(int id) {
 // composite bound a view in another format (unbound on a first run; RGBA8_UINT once that pair was learned: the selection bands drew black, then red). Tried once per image and
 // format (mark: the real pass, not make_images' dry one), so an image the remake refuses (held, a level child, the table full) does not end a pass at every draw. DM_VK_IMG_DECL_REMAKE=0: as before
 int vka_tex_id_decl_pending(int id, VkFormat decl, int mark) {
-    if (!decl || !VKA_ENV("DM_VK_IMG_DECL_REMAKE", 1)) return 0;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    if (!decl || !VKA_ENV("DM_VK_IMG_DECL_REMAKE", tex_epoch_default(PnEpochGateId_VkImgDeclRemake))) return 0;
+#else
+    if (!decl || !VKA_ENV("DM_VK_IMG_DECL_REMAKE", tex_epoch_default(1u))) return 0;
+#endif
     static struct { uint64_t serial; VkFormat f; } tried[64]; static int ntried;
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = treg_lookup(id);

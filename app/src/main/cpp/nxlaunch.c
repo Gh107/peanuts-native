@@ -37,6 +37,7 @@ void nxhost_env_changed(void);
 #pragma weak nxhost_vk_selftest
 #pragma weak nxhost_vk_hal_probe
 #pragma weak nxhost_vk_conformance
+#pragma weak nxhost_conformance_run
 #pragma weak nxhost_prewarm_progress   // PEANUTS: optional startup shader progress
 #pragma weak nxhost_prewarm_skip       // PEANUTS: Play anyway on the Preparing shaders screen
 void nxhost_prewarm_skip(void);
@@ -649,6 +650,24 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_conformance(JNIEnv *env, jcla
     fprintf(stderr, "[nxlaunch] graphics conformance returned %d\n", r);
     free(flt); free(out);
     if (w) ANativeWindow_release(w);
+    return r;
+}
+
+// Standalone Conformance APK entry point (nxhost_conformance_run): 0 = passed, nonzero = failed/error, -1 = not in this host
+JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_conformanceRun(
+    JNIEnv *env, jclass cls, jstring filter, jstring outJsonPath,
+    jboolean forceShadow, jboolean forceBcnFallback, jboolean forceNoNullDesc) {
+    (void)cls;
+    if (!nxhost_conformance_run) return -1;
+    char *flt = filter ? jstr(env, filter) : NULL;
+    char *out = outJsonPath ? jstr(env, outJsonPath) : NULL;
+    fprintf(stderr, "[nxlaunch] conformanceRun: filter=%s out=%s shadow=%d bcn=%d no_null=%d\n",
+            flt ? flt : "(all)", out ? out : "(stdout)",
+            forceShadow ? 1 : 0, forceBcnFallback ? 1 : 0, forceNoNullDesc ? 1 : 0);
+    int r = nxhost_conformance_run(flt, out, forceShadow ? 1 : 0, forceBcnFallback ? 1 : 0, forceNoNullDesc ? 1 : 0);
+    fprintf(stderr, "[nxlaunch] conformanceRun returned %d\n", r);
+    free(flt);
+    free(out);
     return r;
 }
 

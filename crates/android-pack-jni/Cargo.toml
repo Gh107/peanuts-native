@@ -12,12 +12,16 @@ name = "peanuts_pack"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+archives = { path = "../archives" }
 hex.workspace = true
 jni.workspace = true
 pnk.workspace = true
 pnk-format.workspace = true
 rewriter = { path = "../rewriter" }
 rt-config = { path = "../rt-config" }
+serde.workspace = true
+serde_json.workspace = true
+shader-split = { path = "../shader-split" }
 sha2.workspace = true
 
 [dev-dependencies]
