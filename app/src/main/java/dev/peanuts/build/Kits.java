@@ -46,6 +46,11 @@ import dev.peanuts.app.BuildConfig;
 public final class Kits {
     private Kits() {}
 
+    /** Entry prefix inside published build/mod kits (kept as dm/games/ for 0.2.0/0.2.1 kit compatibility). */
+    public static final String KIT_GAMES = "dm/games/";   // kit format
+    /** Folder prefix inside tools.zip and the unpacked tools directory. */
+    public static final String TOOLS_GAMES = "games/";
+
     /** The kits' release: fixed links on github.com, no API call (the releases API allows 60 calls an hour per address without a token) */
     static final String BASE = "https://github.com/igawa6/peanuts-native/releases/download/" + tag(BuildConfig.VERSION_NAME) + "/";
     /** Its page, for a player who brings a kit file from another device */
@@ -877,7 +882,7 @@ public final class Kits {
         String id = head.getOrDefault("title_id", "");
         if (!"1".equals(head.get("format")) || !id.matches("[0-9A-F]{16}")) return "it is not a build kit of a format this app knows";
         if (!manifest(c).containsKey(id) && !baked(c).containsKey(id)) return "this app version has no game " + id;
-        String dirPrefix = "games/" + id + "/", playPrefix = "profiles/" + id + ".";
+        String dirPrefix = KIT_GAMES + id + "/", playPrefix = "profiles/" + id + ".";
         for (String n : files.keySet()) {
             if (n.endsWith(".py") || n.endsWith(".pyc")) return "it holds code (" + n + ")";   // compiled code too, as an unsigned kit (unsignedInfo)
             if (!n.equals("kit.tsv") && !n.startsWith(dirPrefix) && !n.startsWith(playPrefix)) return "it holds a file of another game (" + n + ")";
@@ -1039,7 +1044,7 @@ public final class Kits {
         for (String l : new String(tsv, StandardCharsets.UTF_8).split("\n")) { int t = l.indexOf('\t'); if (t > 0 && !l.startsWith("file\t")) head.putIfAbsent(l.substring(0, t), l.substring(t + 1)); }
         String id = head.getOrDefault("title_id", "");
         if (!"1".equals(head.get("format")) || !id.matches("[0-9A-F]{16}")) throw new Refused("it is not a build kit of a format this app knows");
-        String dirPrefix = "games/" + id + "/", playPrefix = "profiles/" + id + ".";
+        String dirPrefix = KIT_GAMES + id + "/", playPrefix = "profiles/" + id + ".";
         java.util.Set<String> play = new java.util.HashSet<>(Arrays.asList(playPrefix + "profile.bin", playPrefix + "seed", playPrefix + "programs"));
         for (String n : files.keySet()) {
             if (n.contains("..") || n.startsWith("/") || n.contains("\\")) throw new Refused("it holds a file outside its folder (" + n + ")");
@@ -1207,7 +1212,7 @@ public final class Kits {
     }
 
     /** The key under which apkFiles gives the SHA-256 (hex) of the APK's patches.tsv of a game, when its profile has one: no kit path, it has a space */
-    static String tablesKey(String id) { return "games/" + id + "/patches.tsv sha256"; }
+    static String tablesKey(String id) { return KIT_GAMES + id + "/patches.tsv sha256"; }
 
     /** The SHA-256 of each game's patches.tsv a remote APK was built with (nxKits; a remote tools.zip carries no patches.tsv): "# patch tables", then title ID, SHA-256 */
     static final String BAKED_TABLES = "kits/patches-sha256.tsv";
@@ -1243,13 +1248,14 @@ public final class Kits {
     static Map<String, byte[]> apkFiles(Context c, String id) throws IOException {
         Map<String, byte[]> out = new HashMap<>();
         try (ZipInputStream z = new ZipInputStream(c.getAssets().open("pack/tools.zip"))) {
-            for (ZipEntry e; (e = z.getNextEntry()) != null; ) if (e.getName().equals("games/" + id + "/game.tsv")) { out.put(e.getName(), readAll(z)); break; }
+            String toolName = TOOLS_GAMES + id + "/game.tsv", kitName = KIT_GAMES + id + "/game.tsv";
+            for (ZipEntry e; (e = z.getNextEntry()) != null; ) if (e.getName().equals(toolName) || e.getName().equals(kitName)) { out.put(kitName, readAll(z)); break; }
         }
         for (String x : new String[] {"profile.bin", "seed", "programs"}) {
             try (InputStream in = c.getAssets().open("profiles/" + id + "." + x)) { out.put("profiles/" + id + "." + x, readAll(in)); }
             catch (FileNotFoundException e) { /* the game has none */ }
         }
-        if (!out.containsKey("games/" + id + "/game.tsv")) throw new IOException("no game.tsv of " + id + " in this APK");
+        if (!out.containsKey(KIT_GAMES + id + "/game.tsv")) throw new IOException("no game.tsv of " + id + " in this APK");
         String tables = ownTables(c, id);
         if (!tables.isEmpty()) out.put(tablesKey(id), tables.getBytes(StandardCharsets.UTF_8));
         return out;
@@ -1266,9 +1272,14 @@ public final class Kits {
     public static Map<String, byte[]> keyFiles(Context c, String titleId) {
         File f = remote() ? kit(c, titleId) : null;
         if (f == null) return null;
+        String kitPrefix = KIT_GAMES + titleId + "/", toolsPrefix = TOOLS_GAMES + titleId + "/";
         java.util.Set<String> want = new java.util.HashSet<>();
-        for (String n : KEY_FILES) want.add("games/" + titleId + "/" + n);
-        return entries(f, want);
+        for (String n : KEY_FILES) want.add(kitPrefix + n);
+        Map<String, byte[]> raw = entries(f, want);
+        if (raw == null) return null;
+        Map<String, byte[]> out = new HashMap<>();
+        for (Map.Entry<String, byte[]> e : raw.entrySet()) out.put(toolsPrefix + e.getKey().substring(kitPrefix.length()), e.getValue());
+        return out;
     }
 
     /** These entries of a kit file by name (one it lacks is not in the map), each of at most MAX_HELD bytes; null when it cannot be read */
@@ -1293,8 +1304,8 @@ public final class Kits {
         if (!remote()) return;
         File kit = kit(c, titleId);
         if (kit == null) throw new IOException("The build kit for this game is not on this phone. Build the game again, so it is downloaded.");
-        String prefix = "games/" + titleId + "/";
-        File dest = new File(repo, prefix), tmp = new File(repo, "games/" + titleId + ".kit");
+        String prefix = KIT_GAMES + titleId + "/";
+        File dest = new File(repo, TOOLS_GAMES + titleId + "/"), tmp = new File(repo, TOOLS_GAMES + titleId + ".kit");
         deleteTree(tmp);
         String top = tmp.getCanonicalPath() + File.separator;
         try (ZipInputStream z = new ZipInputStream(new FileInputStream(kit))) {
@@ -1356,7 +1367,7 @@ public final class Kits {
 
     /** A kit's keys of a build's two steps, {codeKey, kit.tsv's shader inputs digest (null without the row)}; null when the kit cannot be read */
     static String[] stepKeys(File kit, String titleId) {
-        String gd = "games/" + titleId + "/";
+        String gd = KIT_GAMES + titleId + "/";
         Map<String, byte[]> m = kit == null ? null : entries(kit, new java.util.HashSet<>(Arrays.asList("kit.tsv", gd + "game.tsv", gd + "patches.tsv")));
         if (m == null || !m.containsKey("kit.tsv") || !m.containsKey(gd + "game.tsv")) return null;
         return new String[] {codeKey(m, gd), rows(m.get("kit.tsv")).get(SHADER_INPUTS)};

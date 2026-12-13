@@ -231,7 +231,7 @@ public final class ModKits {
 
     /** The recipe in a kit's bytes, or an IOException that says what is wrong with the kit */
     static ModPort recipe(byte[] zip, Kit k) throws IOException {
-        String entry = "games/" + k.titleId + "/mod_ports/" + k.port + ".tsv";
+        String entry = Kits.KIT_GAMES + k.titleId + "/mod_ports/" + k.port + ".tsv";
         Map<String, byte[]> files = new HashMap<>();
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {

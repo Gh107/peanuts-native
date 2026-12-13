@@ -158,16 +158,18 @@ public final class ModPort {
 
     /** The recipes of a game in a zip that has them at games/&lt;title ID&gt;/mod_ports/ (a mod kit) */
     public static List<ModPort> load(InputStream toolsZip, String titleId) throws IOException {
-        String dir = "games/" + titleId.toUpperCase(Locale.ROOT) + "/mod_ports/";
+        String up = titleId.toUpperCase(Locale.ROOT);
+        String dir = "games/" + up + "/mod_ports/", kitDir = "dm/games/" + up + "/mod_ports/";   // kit format
         List<ModPort> out = new ArrayList<>();
         try (ZipInputStream z = new ZipInputStream(toolsZip)) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
                 String n = e.getName();
-                if (e.isDirectory() || !n.startsWith(dir) || !n.endsWith(".tsv") || n.indexOf('/', dir.length()) >= 0) continue;
+                String base = n.startsWith(dir) ? dir : n.startsWith(kitDir) ? kitDir : null;
+                if (e.isDirectory() || base == null || !n.endsWith(".tsv") || n.indexOf('/', base.length()) >= 0) continue;
                 BufferedReader r = new BufferedReader(new InputStreamReader(z, StandardCharsets.UTF_8));
                 StringBuilder b = new StringBuilder();
                 for (String line; (line = r.readLine()) != null; ) b.append(line).append('\n');
-                out.add(parse(n.substring(dir.length()), b.toString()));
+                out.add(parse(n.substring(base.length()), b.toString()));
             }
         }
         return out;
