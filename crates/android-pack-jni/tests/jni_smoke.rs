@@ -1,4 +1,4 @@
-use android_pack_jni::{pack_version, probe_kit_bytes, rewrite_nso_file};
+use peanuts_pack::{pack_version, probe_kit_bytes, rewrite_nso_file};
 use pnk_format::{build_pnk_zip, canonical_module_digest};
 use rewriter::build_uncompressed_nso;
 

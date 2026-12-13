@@ -144,8 +144,11 @@ fn spin_bt(w: u32, a: usize) -> usize {
     ((a as i64) + 4 * d) as usize
 }
 
+type SpinRmwMatch = (i8, i64, RegSet, Vec<(usize, u32)>);
+type EmitWordFn<'a> = dyn FnMut(u32, Option<&'static str>) + 'a;
+
 /// Checks `ld(a)xr wA,[xN]; add|sub wB,wA,#k; st(l)xr wS,wB,[xN]; cbnz wS, a`.
-fn spin_rmw(img: &[u8], a: usize) -> Option<(i8, i64, RegSet, Vec<(usize, u32)>)> {
+fn spin_rmw(img: &[u8], a: usize) -> Option<SpinRmwMatch> {
     if a + 16 > img.len() {
         return None;
     }
@@ -728,12 +731,12 @@ pub fn spin_rebranch(w: u32, pc: i64, tgt: i64) -> Result<u32, String> {
     }
     let off = tgt - pc;
     if (t & 0x7E) == 0x36 {
-        if !(-(1 << 15) <= off && off < (1 << 15) && (off & 3) == 0) {
+        if !((-(1 << 15)..(1 << 15)).contains(&off) && (off & 3) == 0) {
             return Err(format!("spin wait tbz out of range {pc:#x}"));
         }
         return Ok((w & !(0x3FFF << 5)) | ((((off >> 2) as u32) & 0x3FFF) << 5));
     }
-    if !(-(1 << 20) <= off && off < (1 << 20) && (off & 3) == 0) {
+    if !((-(1 << 20)..(1 << 20)).contains(&off) && (off & 3) == 0) {
         return Err(format!("spin wait branch out of range {pc:#x}"));
     }
     Ok((w & !(0x7_FFFF << 5)) | ((((off >> 2) as u32) & 0x7_FFFF) << 5))
@@ -758,8 +761,8 @@ pub fn emit_spin_pc(
 
 /// Emits the standard pause gate stub (`stp x29,x30,[sp,#-16]!; gate_call; blr x30; ret = here; ldp x29,x30,[sp],#16`).
 pub fn emit_pause_gate_words(
-    emit_word: &mut dyn FnMut(u32, Option<&'static str>),
-    emit_gate_call: &mut dyn FnMut(&mut dyn FnMut(u32, Option<&'static str>)),
+    emit_word: &mut EmitWordFn<'_>,
+    emit_gate_call: &mut dyn FnMut(&mut EmitWordFn<'_>),
 ) -> i64 {
     emit_word(enc_stp_pre(29, 30, 31, -16), None);
     emit_gate_call(emit_word);

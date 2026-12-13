@@ -27,6 +27,35 @@
 #define PN_EPOCH_CURRENT 4
 
 /**
+ * Compatibility status of a kit's `engine_baseline` against the app's `[F .. E]` window.
+ */
+enum PnBaselineWindowStatus
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * `baseline < PN_EPOCH_FLOOR`: kit relies on retired legacy paths and needs a silent kit update.
+     */
+    PnBaselineWindowStatus_BelowFloor = 0,
+    /**
+     * `PN_EPOCH_FLOOR <= baseline <= PN_EPOCH_CURRENT`: fully supported within the active window.
+     */
+    PnBaselineWindowStatus_InWindow = 1,
+    /**
+     * `baseline > PN_EPOCH_CURRENT`: kit targets a newer app version; active gates up to `E` apply.
+     */
+    PnBaselineWindowStatus_AboveCurrent = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnBaselineWindowStatus PnBaselineWindowStatus;
+#else
+typedef uint32_t PnBaselineWindowStatus;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * Numbered Epoch Gates across Vulkan, NVN, Host, and Packer.
  *
  * Discriminants `1..=63` map directly to bit positions in the `u64` holds mask.
@@ -94,35 +123,6 @@ enum PnEpochGateId
 typedef enum PnEpochGateId PnEpochGateId;
 #else
 typedef uint32_t PnEpochGateId;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
-/**
- * Compatibility status of a kit's `engine_baseline` against the app's `[F .. E]` window.
- */
-enum PnBaselineWindowStatus
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint32_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    /**
-     * `baseline < PN_EPOCH_FLOOR`: kit relies on retired legacy paths and needs a silent kit update.
-     */
-    PnBaselineWindowStatus_BelowFloor = 0,
-    /**
-     * `PN_EPOCH_FLOOR <= baseline <= PN_EPOCH_CURRENT`: fully supported within the active window.
-     */
-    PnBaselineWindowStatus_InWindow = 1,
-    /**
-     * `baseline > PN_EPOCH_CURRENT`: kit targets a newer app version; active gates up to `E` apply.
-     */
-    PnBaselineWindowStatus_AboveCurrent = 2,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnBaselineWindowStatus PnBaselineWindowStatus;
-#else
-typedef uint32_t PnBaselineWindowStatus;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -247,7 +247,8 @@ enum PnTexUploadTrackPolicy
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
     PnTexUploadTrackPolicy_Follow = 0,
-    PnTexUploadTrackPolicy_FlushAndDirty = 1,
+    PnTexUploadTrackPolicy_Flush = 1,
+    PnTexUploadTrackPolicy_FlushAndDirty = 2,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -808,7 +809,7 @@ typedef struct PnPacingPolicy {
     bool fps_limit_present;
     bool fps_hold;
     bool fps_decouple;
-    bool fps_elapsed_step;
+    bool fps_step_elapsed;
 } PnPacingPolicy;
 
 /**
@@ -961,8 +962,9 @@ extern "C" {
 
 /**
  * Resolves whether `gate_id` is active for `baseline` and `holds` bitmask under `PN_EPOCH_FLOOR`.
+ * Returns `false` if `gate_id` is not a valid `PnEpochGateId`.
  */
-bool pn_epoch_active(uint32_t baseline, PnEpochGateId gate_id, uint64_t holds);
+bool pn_epoch_active(uint32_t baseline, uint32_t gate_id, uint64_t holds);
 
 /**
  * Returns the current retired floor epoch `F`.
@@ -975,9 +977,9 @@ uint32_t pn_epoch_floor(void);
 uint32_t pn_epoch_current(void);
 
 /**
- * Returns the hold-mask bit for `gate_id`.
+ * Returns the hold-mask bit for `gate_id`, or `0` if `gate_id` is invalid.
  */
-uint64_t pn_epoch_hold_bit(PnEpochGateId gate_id);
+uint64_t pn_epoch_hold_bit(uint32_t gate_id);
 
 /**
  * Classifies `baseline` against `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]`.
@@ -991,12 +993,16 @@ PnBaselineWindowStatus pn_epoch_window_status(uint32_t baseline);
  *
  * `out` must be either null or a valid, writable, aligned pointer to `PnEpochGateInfo`.
  */
-bool pn_epoch_gate_info(PnEpochGateId gate_id, struct PnEpochGateInfo *out);
+bool pn_epoch_gate_info(uint32_t gate_id, struct PnEpochGateInfo *out);
 
 /**
- * Constructs default `PnLiveControls` with safe cool defaults.
+ * Initializes `out` in-place with safe cool default `PnLiveControls` (no-op if `out` is null).
+ *
+ * # Safety
+ *
+ * `out` must be either null or a valid, writable, aligned pointer to `PnLiveControls`.
  */
-struct PnLiveControls pn_live_controls_default(void);
+void pn_live_controls_init(struct PnLiveControls *out);
 
 /**
  * Reads `ctl->generation` atomically. Returns 0 if `ctl` is null.

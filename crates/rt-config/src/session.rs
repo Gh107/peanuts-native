@@ -1,5 +1,7 @@
 //! Per-launch user/session context (`PnLaunchSession`) that stays outside `.pnk` game kits.
 
+use std::panic::catch_unwind;
+
 /// Active console language handed to the guest (`nn::settings::LanguageCode`).
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +98,7 @@ impl Default for PnLaunchSession {
 }
 
 /// Constructs a default `PnLaunchSession` with offline/single-player defaults.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pn_launch_session_default() -> PnLaunchSession {
-    PnLaunchSession::default()
+    catch_unwind(PnLaunchSession::default).unwrap_or_default()
 }

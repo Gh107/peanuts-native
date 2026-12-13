@@ -4,6 +4,7 @@
 //! Frame Pacing (5), LSFG (5), Upscalers (11), Display/CRT/Overlay (8),
 //! DRS/Opmode (3), and Input/Motion/Rumble (9).
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::policy::PnOpModePolicy;
@@ -205,10 +206,21 @@ impl Default for PnLiveControls {
     }
 }
 
-/// Constructs default `PnLiveControls` with safe cool defaults.
-#[no_mangle]
-pub extern "C" fn pn_live_controls_default() -> PnLiveControls {
-    PnLiveControls::new()
+/// Initializes `out` in-place with safe cool default `PnLiveControls` (no-op if `out` is null).
+///
+/// # Safety
+///
+/// `out` must be either null or a valid, writable, aligned pointer to `PnLiveControls`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_live_controls_init(out: *mut PnLiveControls) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null() {
+            return;
+        }
+        unsafe {
+            out.write(PnLiveControls::new());
+        }
+    }));
 }
 
 /// Reads `ctl->generation` atomically. Returns 0 if `ctl` is null.
@@ -216,12 +228,15 @@ pub extern "C" fn pn_live_controls_default() -> PnLiveControls {
 /// # Safety
 ///
 /// `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_live_controls_generation(ctl: *const PnLiveControls) -> u32 {
-    if ctl.is_null() {
-        return 0;
-    }
-    (*ctl).generation()
+    catch_unwind(AssertUnwindSafe(|| {
+        if ctl.is_null() {
+            return 0;
+        }
+        unsafe { (*ctl).generation() }
+    }))
+    .unwrap_or(0)
 }
 
 /// Sets `ctl->fps_limit` atomically and bumps generation.
@@ -229,12 +244,16 @@ pub unsafe extern "C" fn pn_live_controls_generation(ctl: *const PnLiveControls)
 /// # Safety
 ///
 /// `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_live_controls_set_fps_limit(ctl: *mut PnLiveControls, fps: u32) {
-    if ctl.is_null() {
-        return;
-    }
-    (*ctl).set_fps_limit(fps);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if ctl.is_null() {
+            return;
+        }
+        unsafe {
+            (*ctl).set_fps_limit(fps);
+        }
+    }));
 }
 
 /// Reads `ctl->fps_limit` atomically. Returns 0 if `ctl` is null.
@@ -242,10 +261,13 @@ pub unsafe extern "C" fn pn_live_controls_set_fps_limit(ctl: *mut PnLiveControls
 /// # Safety
 ///
 /// `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_live_controls_get_fps_limit(ctl: *const PnLiveControls) -> u32 {
-    if ctl.is_null() {
-        return 0;
-    }
-    (*ctl).fps_limit()
+    catch_unwind(AssertUnwindSafe(|| {
+        if ctl.is_null() {
+            return 0;
+        }
+        unsafe { (*ctl).fps_limit() }
+    }))
+    .unwrap_or(0)
 }

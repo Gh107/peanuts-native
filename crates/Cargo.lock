@@ -437,7 +437,10 @@ dependencies = [
 
 [[package]]
 name = "rt-config"
-version = "0.1.0"
+version = "0.2.0-spike"
+dependencies = [
+ "pnk-profile",
+]
 
 [[package]]
 name = "rustc_version"

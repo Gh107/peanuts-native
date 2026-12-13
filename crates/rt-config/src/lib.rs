@@ -8,12 +8,12 @@ pub mod policy;
 pub mod session;
 
 pub use epochs::{
-    pn_epoch_active, pn_epoch_current, pn_epoch_floor, pn_epoch_gate_info, pn_epoch_hold_bit,
+    epoch_active, pn_epoch_active, pn_epoch_current, pn_epoch_floor, pn_epoch_gate_info, pn_epoch_hold_bit,
     pn_epoch_window_status, EPOCH_GATES, PN_EPOCH_CURRENT, PN_EPOCH_FLOOR, PnBaselineWindowStatus,
     PnEpochGateId, PnEpochGateInfo, PnEpochSubsystem,
 };
 pub use live::{
-    pn_live_controls_default, pn_live_controls_generation, pn_live_controls_get_fps_limit,
+    pn_live_controls_generation, pn_live_controls_get_fps_limit, pn_live_controls_init,
     pn_live_controls_set_fps_limit, PnLiveControls,
 };
 pub use parse::{pn_engine_config_from_env, PnConfigParseError};
@@ -79,48 +79,55 @@ mod tests {
         // Baseline 0: all epochs 1..4 inactive.
         for gate in EPOCH_GATES {
             assert!(
-                !pn_epoch_active(0, gate.id, 0),
+                !pn_epoch_active(0, gate.id as u32, 0),
                 "gate {:?} should be inactive at baseline 0",
                 gate.id
             );
         }
 
         // Baseline 1: only epoch 1 gate active.
-        assert!(pn_epoch_active(1, PnEpochGateId::VkImgDeclRemake, 0));
-        assert!(!pn_epoch_active(1, PnEpochGateId::VkImgDead, 0));
-        assert!(!pn_epoch_active(1, PnEpochGateId::VkImgGpuOnce, 0));
-        assert!(!pn_epoch_active(1, PnEpochGateId::NvnDropPoolFtOnFinalize, 0));
+        assert!(pn_epoch_active(1, PnEpochGateId::VkImgDeclRemake as u32, 0));
+        assert!(!pn_epoch_active(1, PnEpochGateId::VkImgDead as u32, 0));
+        assert!(!pn_epoch_active(1, PnEpochGateId::VkImgGpuOnce as u32, 0));
+        assert!(!pn_epoch_active(1, PnEpochGateId::NvnDropPoolFtOnFinalize as u32, 0));
 
         // Baseline 2: epochs 1 and 2 active, epoch 3 & 4 inactive.
-        assert!(pn_epoch_active(2, PnEpochGateId::VkImgDeclRemake, 0));
-        assert!(pn_epoch_active(2, PnEpochGateId::VkImgDead, 0));
-        assert!(pn_epoch_active(2, PnEpochGateId::VkTexLingerFresh, 0));
-        assert!(!pn_epoch_active(2, PnEpochGateId::VkImgGpuOnce, 0));
-        assert!(!pn_epoch_active(2, PnEpochGateId::PackerTargetedShaderSplit, 0));
+        assert!(pn_epoch_active(2, PnEpochGateId::VkImgDeclRemake as u32, 0));
+        assert!(pn_epoch_active(2, PnEpochGateId::VkImgDead as u32, 0));
+        assert!(pn_epoch_active(2, PnEpochGateId::VkTexLingerFresh as u32, 0));
+        assert!(!pn_epoch_active(2, PnEpochGateId::VkImgGpuOnce as u32, 0));
+        assert!(!pn_epoch_active(2, PnEpochGateId::PackerTargetedShaderSplit as u32, 0));
 
         // Baseline 3: epochs 1..3 active, epoch 4 inactive.
-        assert!(pn_epoch_active(3, PnEpochGateId::VkImgGpuOnce, 0));
-        assert!(!pn_epoch_active(3, PnEpochGateId::VkChunkBaseline600, 0));
-        assert!(!pn_epoch_active(3, PnEpochGateId::HostPowerAwareSpinFutex, 0));
+        assert!(pn_epoch_active(3, PnEpochGateId::VkImgGpuOnce as u32, 0));
+        assert!(!pn_epoch_active(3, PnEpochGateId::VkChunkBaseline600 as u32, 0));
+        assert!(!pn_epoch_active(3, PnEpochGateId::HostPowerAwareSpinFutex as u32, 0));
 
         // Baseline 4 (current): all Vulkan, NVN, Host, and Packer gates active.
         for gate in EPOCH_GATES {
             assert!(
-                pn_epoch_active(4, gate.id, 0),
+                pn_epoch_active(4, gate.id as u32, 0),
                 "gate {:?} should be active at baseline 4",
                 gate.id
             );
         }
 
         // Explicit hold disables only the held gate while keeping others active.
-        let hold_chunk = pn_epoch_hold_bit(PnEpochGateId::VkChunkBaseline600);
-        let hold_nvn = pn_epoch_hold_bit(PnEpochGateId::NvnDropPoolFtOnFinalize);
+        let hold_chunk = pn_epoch_hold_bit(PnEpochGateId::VkChunkBaseline600 as u32);
+        let hold_nvn = pn_epoch_hold_bit(PnEpochGateId::NvnDropPoolFtOnFinalize as u32);
         let holds = hold_chunk | hold_nvn;
-        assert!(!pn_epoch_active(4, PnEpochGateId::VkChunkBaseline600, holds));
-        assert!(!pn_epoch_active(4, PnEpochGateId::NvnDropPoolFtOnFinalize, holds));
-        assert!(pn_epoch_active(4, PnEpochGateId::VkUbwcEnabled, holds));
-        assert!(pn_epoch_active(4, PnEpochGateId::HostCoopZeroIdle, holds));
-        assert!(pn_epoch_active(4, PnEpochGateId::PackerRewriterSpinWait, holds));
+        assert!(!pn_epoch_active(4, PnEpochGateId::VkChunkBaseline600 as u32, holds));
+        assert!(!pn_epoch_active(4, PnEpochGateId::NvnDropPoolFtOnFinalize as u32, holds));
+        assert!(pn_epoch_active(4, PnEpochGateId::VkUbwcEnabled as u32, holds));
+        assert!(pn_epoch_active(4, PnEpochGateId::HostCoopZeroIdle as u32, holds));
+        assert!(pn_epoch_active(4, PnEpochGateId::PackerRewriterSpinWait as u32, holds));
+
+        // Invalid C integer gate IDs must never cause UB and must safely return false / 0.
+        assert!(!pn_epoch_active(4, 0, 0));
+        assert!(!pn_epoch_active(4, 999, 0));
+        assert!(!pn_epoch_active(4, u32::MAX, 0));
+        assert_eq!(pn_epoch_hold_bit(0), 0);
+        assert_eq!(pn_epoch_hold_bit(u32::MAX), 0);
 
         // Config builder reflects held chunk gate (drops back to 150) vs unheld (600).
         let cfg_held = pn_engine_config_for_baseline(4, hold_chunk);
@@ -182,11 +189,12 @@ mod tests {
             old_default: -1,
             retired: true,
         };
-        assert!(unsafe { pn_epoch_gate_info(PnEpochGateId::PackerTargetedShaderSplit, &mut info) });
+        assert!(unsafe { pn_epoch_gate_info(PnEpochGateId::PackerTargetedShaderSplit as u32, &mut info) });
         assert_eq!(info.subsystem, PnEpochSubsystem::Packer);
         assert_eq!(info.epoch, 4);
         assert!(!info.retired);
-        assert!(!unsafe { pn_epoch_gate_info(PnEpochGateId::VkImgDeclRemake, std::ptr::null_mut()) });
+        assert!(!unsafe { pn_epoch_gate_info(PnEpochGateId::VkImgDeclRemake as u32, std::ptr::null_mut()) });
+        assert!(!unsafe { pn_epoch_gate_info(9999, &mut info) });
     }
 
     #[test]
@@ -300,7 +308,10 @@ thermal_cap_30fps = true
 
     #[test]
     fn live_controls_41_fields_and_atomics() {
-        let mut ctl = pn_live_controls_default();
+        unsafe { pn_live_controls_init(std::ptr::null_mut()) };
+        let mut uninit = std::mem::MaybeUninit::<PnLiveControls>::uninit();
+        unsafe { pn_live_controls_init(uninit.as_mut_ptr()) };
+        let mut ctl = unsafe { uninit.assume_init() };
         assert_eq!(unsafe { pn_live_controls_generation(&ctl) }, 1);
         assert_eq!(ctl.fps_limit.load(Ordering::Relaxed), 0);
         assert!(!ctl.lsfg_enabled.load(Ordering::Relaxed));
@@ -392,6 +403,36 @@ thermal_cap_30fps = true
     }
 
     #[test]
+    fn schema_defaults_align_with_pnk_profile() {
+        let rt_default = pnk_profile::RuntimeProfile::default();
+        let cfg_from_default = PnEngineConfig::from_runtime_profile(&rt_default).unwrap();
+        let cfg_cool = PnEngineConfig::cool_baseline();
+
+        assert_eq!(cfg_from_default.memory.sys_resource, 0x1000_0000);
+        assert_eq!(cfg_cool.memory.sys_resource, 0x1000_0000);
+        assert_eq!(cfg_from_default.memory.address_space_bits, 36);
+        assert_eq!(cfg_cool.memory.address_space_bits, 36);
+        assert_eq!(cfg_from_default.pacing.present_interval, PnPresentIntervalPolicy::Game);
+        assert_eq!(cfg_cool.pacing.present_interval, PnPresentIntervalPolicy::Game);
+        assert_eq!(cfg_from_default.host.audio_clock, PnAudioClockPolicy::Frames);
+        assert_eq!(cfg_cool.host.audio_clock, PnAudioClockPolicy::Frames);
+        assert!(cfg_from_default.memory.alloc_big_align);
+        assert!(cfg_cool.memory.alloc_big_align);
+        assert!(!cfg_from_default.pacing.fps_step_elapsed);
+        assert!(!cfg_cool.pacing.fps_step_elapsed);
+        assert_eq!(cfg_from_default.display.op_mode, PnOpModePolicy::Auto);
+
+        let flush_toml = "format = \"pnk-runtime/1\"\n[pacing]\nfps_step_elapsed = true\n[display_defaults]\nop_mode = \"auto\"\n[policies.gpu]\ntex_upload_track = \"flush\"\n";
+        let cfg_flush = PnEngineConfig::from_runtime_toml(flush_toml).expect("flush runtime.toml");
+        assert_eq!(cfg_flush.gpu.tex_upload_track, PnTexUploadTrackPolicy::Flush);
+        assert_eq!(cfg_flush.display.op_mode, PnOpModePolicy::Auto);
+        assert!(cfg_flush.pacing.fps_step_elapsed);
+
+        let legacy_console = "format = \"pnk-runtime/1\"\n[display_defaults]\nop_mode = \"console\"\n";
+        assert!(PnEngineConfig::from_runtime_toml(legacy_console).is_err());
+    }
+
+    #[test]
     fn checked_in_header_matches_cbindgen() {
         let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let repo_root = crate_dir
@@ -405,8 +446,13 @@ thermal_cap_30fps = true
             header_path.display()
         );
 
-        let cbindgen_bin = find_cbindgen()
-            .expect("cbindgen binary must be installed in PATH or ~/.cargo/bin to verify header parity");
+        let Some(cbindgen_bin) = find_cbindgen() else {
+            if std::env::var("CI").is_ok() {
+                panic!("cbindgen binary must be installed in CI to verify header parity");
+            }
+            eprintln!("skipping checked_in_header_matches_cbindgen: cbindgen not found locally");
+            return;
+        };
         let output = Command::new(cbindgen_bin)
             .arg("--config")
             .arg(crate_dir.join("cbindgen.toml"))

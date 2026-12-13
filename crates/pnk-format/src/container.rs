@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crc32fast::Hasher as Crc32;
 use miniz_oxide::deflate::compress_to_vec;
-use miniz_oxide::inflate::decompress_to_vec;
+use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use sha2::{Digest, Sha256};
 
 use crate::error::PnkError;
@@ -247,28 +247,54 @@ fn read_checked_entry(
         return Err(PnkError::new("zip", format!("{}: stored entry size mismatch", entry.name)));
     }
     let single_limit = if is_manifest_or_tsv(&entry.name) { MAX_MANIFEST_BYTES } else { MAX_UNPACKED_BYTES };
-    if entry.uncomp_size as usize > single_limit {
+    let remaining = MAX_UNPACKED_BYTES.saturating_sub(*total_unpacked);
+    let limit = single_limit.min(remaining);
+    if (entry.uncomp_size as usize) > limit {
         return Err(PnkError::new(
             "size",
-            format!("{}: exceeds unpacked limit of {} bytes", entry.name, single_limit),
+            format!("{}: exceeds unpacked limit of {} bytes", entry.name, limit),
         ));
     }
 
     let lfh = entry.local_offset as usize;
-    if lfh + 30 > cd_end_limit || &data[lfh..lfh + 4] != b"PK\x03\x04" {
+    let lfh_hdr_end = lfh
+        .checked_add(30)
+        .ok_or_else(|| PnkError::new("zip", "local header overflow"))?;
+    if lfh_hdr_end > cd_end_limit || &data[lfh..lfh + 4] != b"PK\x03\x04" {
         return Err(PnkError::new("zip", format!("{}: invalid local file header", entry.name)));
     }
+    let lfh_ver_needed = le_u16(data, lfh + 4)?;
     let lfh_flags = le_u16(data, lfh + 6)?;
     let lfh_method = le_u16(data, lfh + 8)?;
     let lfh_name_len = le_u16(data, lfh + 26)? as usize;
     let lfh_extra_len = le_u16(data, lfh + 28)? as usize;
-    if lfh_method != entry.method || (lfh_flags & 0x01) != 0 {
+    if lfh_ver_needed > 63 {
+        return Err(PnkError::new(
+            "zip",
+            format!("{}: local header ZIP version {} > 63 unsupported", entry.name, lfh_ver_needed),
+        ));
+    }
+    if lfh_method != entry.method
+        || (lfh_flags & 0x01) != 0
+        || (lfh_flags & 0x20) != 0
+        || (lfh_flags & 0x40) != 0
+    {
         return Err(PnkError::new("zip", format!("{}: local header flags/method mismatch", entry.name)));
     }
-    let payload_start = lfh
-        .checked_add(30)
-        .and_then(|v| v.checked_add(lfh_name_len))
-        .and_then(|v| v.checked_add(lfh_extra_len))
+    let lfh_name_end = lfh_hdr_end
+        .checked_add(lfh_name_len)
+        .ok_or_else(|| PnkError::new("zip", "local header filename overflow"))?;
+    if lfh_name_end > cd_end_limit {
+        return Err(PnkError::new("zip", format!("{}: local header filename extends past data area", entry.name)));
+    }
+    if &data[lfh_hdr_end..lfh_name_end] != entry.name.as_bytes() {
+        return Err(PnkError::new(
+            "zip",
+            format!("{}: local header filename differs from central directory", entry.name),
+        ));
+    }
+    let payload_start = lfh_name_end
+        .checked_add(lfh_extra_len)
         .ok_or_else(|| PnkError::new("zip", "local header overflow"))?;
     let payload_end = payload_start
         .checked_add(entry.comp_size as usize)
@@ -287,7 +313,7 @@ fn read_checked_entry(
     let unpacked = if entry.method == 0 {
         raw.to_vec()
     } else {
-        decompress_to_vec(raw)
+        decompress_to_vec_with_limit(raw, limit)
             .map_err(|e| PnkError::new("zip", format!("{}: deflate decompression failed: {:?}", entry.name, e)))?
     };
     if unpacked.len() != entry.uncomp_size as usize {
@@ -353,6 +379,9 @@ pub fn open_container(data: &[u8]) -> Result<PnkContainer, PnkError> {
             if !is_valid_entry_path(&e.name, true) {
                 return Err(PnkError::new("path", format!("invalid directory path {:?}", e.name)));
             }
+            if e.comp_size != 0 || e.uncomp_size != 0 {
+                return Err(PnkError::new("zip", format!("directory entry {:?} must have zero size", e.name)));
+            }
             if !seen_dirs.insert(e.name.clone()) {
                 return Err(PnkError::new("zip", format!("duplicate directory entry {:?}", e.name)));
             }
@@ -367,6 +396,21 @@ pub fn open_container(data: &[u8]) -> Result<PnkContainer, PnkError> {
         }
         if entries.contains_key(&e.name) {
             return Err(PnkError::new("zip", format!("duplicate entry {:?}", e.name)));
+        }
+        if e.name == "kit.sig" {
+            let expected_sig_offset = occupied
+                .first()
+                .map(|&(_, end)| end)
+                .ok_or_else(|| PnkError::new("zip", "kit.toml must precede kit.sig"))?;
+            if (e.local_offset as usize) != expected_sig_offset {
+                return Err(PnkError::new(
+                    "zip",
+                    format!(
+                        "kit.sig local offset {} must immediately follow kit.toml end {}",
+                        e.local_offset, expected_sig_offset
+                    ),
+                ));
+            }
         }
         let bytes = read_checked_entry(data, cd_offset, e, &mut occupied, &mut total_unpacked)?;
         entries.insert(e.name.clone(), bytes);

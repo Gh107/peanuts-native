@@ -190,8 +190,10 @@ fn find_pattern_site(
     let Some(&base) = hits.first() else {
         return Err("pattern not found".into());
     };
-    let final_off = (base as i64) + offset;
-    if final_off < 0 || final_off as usize >= img.len() {
+    let final_off = (base as i64)
+        .checked_add(offset)
+        .ok_or_else(|| "pattern offset overflow".to_string())?;
+    if final_off < 0 || (final_off as usize) >= img.len() {
         return Err(format!("resolved offset {final_off:#x} out of bounds"));
     }
     Ok(final_off as usize)
@@ -248,17 +250,23 @@ fn lower_typed_op(patch: &TypedPatch, site_off: usize) -> Result<Vec<u8>, String
     Ok(out)
 }
 
+/// Module layout and filter context passed to [`apply_patch_ops`].
+#[derive(Debug, Clone, Copy)]
+pub struct PatchApplyContext<'a> {
+    pub text_end: usize,
+    pub ro_off: usize,
+    pub data_off: usize,
+    pub module_name: &'a str,
+    pub build_id_hex16: &'a str,
+    pub allow_raw_cuts: bool,
+}
+
 /// Applies `patch-ops/1` typed operations and `[[raw_cut]]`s with strict `expect` verification.
 /// Mismatched `expect` bytes cleanly skip the op and emit a diagnostic instead of patching blindly.
 pub fn apply_patch_ops(
     img: &mut [u8],
-    text_end: usize,
-    ro_off: usize,
-    data_off: usize,
-    module_name: &str,
-    build_id_hex16: &str,
+    ctx: &PatchApplyContext<'_>,
     manifest: &PatchManifest,
-    allow_raw_cuts: bool,
 ) -> (Vec<AppliedCut>, Vec<PatchDiagnostic>) {
     let mut applied = Vec::new();
     let mut diagnostics = Vec::new();
@@ -266,14 +274,17 @@ pub fn apply_patch_ops(
     let matches_build = |builds: &[String]| -> bool {
         builds.is_empty()
             || builds.iter().any(|b| {
-                b.eq_ignore_ascii_case(build_id_hex16)
-                    || (b.len() >= 16 && b[..16].eq_ignore_ascii_case(&build_id_hex16[..16]))
+                b.eq_ignore_ascii_case(ctx.build_id_hex16)
+                    || b.as_bytes()
+                        .get(..16)
+                        .zip(ctx.build_id_hex16.as_bytes().get(..16))
+                        .is_some_and(|(a, id)| a.eq_ignore_ascii_case(id))
             })
     };
 
     for (idx, op) in manifest.ops.iter().enumerate() {
         let pid = op.id.clone().unwrap_or_else(|| format!("op[{idx}]"));
-        if op.module != module_name || !matches_build(&op.builds) {
+        if op.module != ctx.module_name || !matches_build(&op.builds) {
             continue;
         }
         if matches!(op.op, TypedPatchOp::EngineRule { .. }) {
@@ -288,9 +299,16 @@ pub fn apply_patch_ops(
             continue;
         };
         let off = match site {
-            PatchSite::Offset(o) => *o as usize,
+            PatchSite::Offset(o) => match usize::try_from(*o) {
+                Ok(v) => v,
+                Err(_) => {
+                    diagnostics.push(PatchDiagnostic { patch_id: pid, reason: format!("site {o:#x} out of bounds") });
+                    continue;
+                }
+            },
             PatchSite::Pattern { find, offset, section } => {
-                match find_pattern_site(img, text_end, ro_off, data_off, find, *offset, section.as_deref()) {
+                match find_pattern_site(img, ctx.text_end, ctx.ro_off, ctx.data_off, find, *offset, section.as_deref())
+                {
                     Ok(o) => o,
                     Err(why) => {
                         diagnostics.push(PatchDiagnostic { patch_id: pid, reason: why });
@@ -299,7 +317,7 @@ pub fn apply_patch_ops(
                 }
             }
         };
-        if off + expect.len() > img.len() {
+        if off.checked_add(expect.len()).is_none_or(|end| end > img.len()) {
             diagnostics.push(PatchDiagnostic { patch_id: pid, reason: format!("site {off:#x} out of bounds") });
             continue;
         }
@@ -335,13 +353,13 @@ pub fn apply_patch_ops(
         }
     }
 
-    if allow_raw_cuts {
+    if ctx.allow_raw_cuts {
         for (idx, cut) in manifest.raw_cuts.iter().enumerate() {
             let pid = cut.id.clone().unwrap_or_else(|| format!("raw_cut[{idx}]"));
-            if cut.module != module_name || !matches_build(&cut.builds) {
+            if cut.module != ctx.module_name || !matches_build(&cut.builds) {
                 continue;
             }
-            if let Err(why) = apply_one_raw_cut(img, text_end, ro_off, data_off, cut, &mut applied) {
+            if let Err(why) = apply_one_raw_cut(img, ctx.text_end, ctx.ro_off, ctx.data_off, cut, &mut applied) {
                 diagnostics.push(PatchDiagnostic { patch_id: pid, reason: why });
             }
         }
@@ -359,12 +377,12 @@ fn apply_one_raw_cut(
     applied: &mut Vec<AppliedCut>,
 ) -> Result<(), String> {
     let off = match &cut.site {
-        PatchSite::Offset(o) => *o as usize,
+        PatchSite::Offset(o) => usize::try_from(*o).map_err(|_| format!("raw_cut site {o:#x} out of bounds"))?,
         PatchSite::Pattern { find, offset, section } => {
             find_pattern_site(img, text_end, ro_off, data_off, find, *offset, section.as_deref())?
         }
     };
-    if cut.bytes.len() != cut.expect.len() || off + cut.expect.len() > img.len() {
+    if cut.bytes.len() != cut.expect.len() || off.checked_add(cut.expect.len()).is_none_or(|end| end > img.len()) {
         return Err(format!("raw_cut length/bounds invalid at {off:#x}"));
     }
     if &img[off..off + cut.expect.len()] != cut.expect.as_slice() {

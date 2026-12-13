@@ -1,15 +1,20 @@
 //! Thin JNI bridge (`libpeanuts_pack.so`) exporting `nativeVersion`, `nativeProbeKit`, and `nativeRewriteNso`.
 
+use std::fmt::Write as _;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
+use pnk_format::container::MAX_ARCHIVE_BYTES;
 use pnk_format::{load as load_pnk, TrustPolicy};
 use rewriter::{load_module, rewrite_module, RewriteOptions, RewriteTarget};
 use sha2::{Digest, Sha256};
 
 pub const PACK_ENGINE_VERSION: &str = "peanuts-pack-rust/0.2.0-spike";
+pub const MAX_PNK_FILE_BYTES: u64 = MAX_ARCHIVE_BYTES as u64; // 64 MiB
+const MAX_NSO_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Pure-Rust implementation of `nativeVersion`.
 pub fn pack_version() -> &'static str {
@@ -33,6 +38,14 @@ pub fn probe_kit_bytes(pnk_bytes: &[u8]) -> Result<String, String> {
     ))
 }
 
+fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    if meta.len() > max_bytes {
+        return Err(format!("{} exceeds {} byte limit ({} bytes)", path.display(), max_bytes, meta.len()));
+    }
+    std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+}
+
 /// Pure-Rust implementation of `nativeRewriteNso`: rewrites an NSO/NRO file into `out_dir` and returns `patched.bin` SHA-256.
 pub fn rewrite_nso_file(
     nso_path: &Path,
@@ -45,7 +58,7 @@ pub fn rewrite_nso_file(
         "android" => RewriteTarget::Android,
         other => return Err(format!("unsupported target {other:?}; expected apple or android")),
     };
-    let raw = std::fs::read(nso_path).map_err(|e| format!("read {}: {e}", nso_path.display()))?;
+    let raw = read_bounded_file(nso_path, MAX_NSO_FILE_BYTES)?;
     let module = load_module(&raw, module_name).map_err(|e| e.to_string())?;
     let opts = RewriteOptions { module_name, target, ..Default::default() };
     let out = rewrite_module(&module, &opts).map_err(|e| e.to_string())?;
@@ -62,6 +75,9 @@ fn escape_json(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
@@ -84,7 +100,8 @@ pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeVersion(
     mut env: JNIEnv,
     _cls: JClass,
 ) -> jstring {
-    make_jstring(&mut env, pack_version())
+    catch_unwind(AssertUnwindSafe(|| make_jstring(&mut env, pack_version())))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -93,15 +110,19 @@ pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeProbeKit(
     _cls: JClass,
     pnk_path: JString,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let path = jstring_to_rust(&mut env, &pnk_path)?;
-        let bytes = std::fs::read(&path).map_err(|e| format!("read {path}: {e}"))?;
-        probe_kit_bytes(&bytes)
-    })();
-    match result {
-        Ok(json) => make_jstring(&mut env, &json),
-        Err(err) => make_jstring(&mut env, &format!("{{\"error\":\"{}\"}}", escape_json(&err))),
-    }
+    let mut panic_env = unsafe { env.unsafe_clone() };
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = (|| -> Result<String, String> {
+            let path = jstring_to_rust(&mut env, &pnk_path)?;
+            let bytes = read_bounded_file(Path::new(&path), MAX_PNK_FILE_BYTES)?;
+            probe_kit_bytes(&bytes)
+        })();
+        match result {
+            Ok(json) => make_jstring(&mut env, &json),
+            Err(err) => make_jstring(&mut env, &format!("{{\"error\":\"{}\"}}", escape_json(&err))),
+        }
+    }))
+    .unwrap_or_else(|_| make_jstring(&mut panic_env, "{\"error\":\"internal panic\"}"))
 }
 
 #[unsafe(no_mangle)]
@@ -113,16 +134,20 @@ pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeRewriteNso(
     module_name: JString,
     target: JString,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let nso = jstring_to_rust(&mut env, &nso_path)?;
-        let out = jstring_to_rust(&mut env, &out_dir)?;
-        let name = jstring_to_rust(&mut env, &module_name)?;
-        let tgt = jstring_to_rust(&mut env, &target)?;
-        let sha = rewrite_nso_file(Path::new(&nso), Path::new(&out), &name, &tgt)?;
-        Ok(format!("{{\"ok\":true,\"patched_sha256\":\"{sha}\"}}"))
-    })();
-    match result {
-        Ok(json) => make_jstring(&mut env, &json),
-        Err(err) => make_jstring(&mut env, &format!("{{\"ok\":false,\"error\":\"{}\"}}", escape_json(&err))),
-    }
+    let mut panic_env = unsafe { env.unsafe_clone() };
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = (|| -> Result<String, String> {
+            let nso = jstring_to_rust(&mut env, &nso_path)?;
+            let out = jstring_to_rust(&mut env, &out_dir)?;
+            let name = jstring_to_rust(&mut env, &module_name)?;
+            let tgt = jstring_to_rust(&mut env, &target)?;
+            let sha = rewrite_nso_file(Path::new(&nso), Path::new(&out), &name, &tgt)?;
+            Ok(format!("{{\"ok\":true,\"patched_sha256\":\"{sha}\"}}"))
+        })();
+        match result {
+            Ok(json) => make_jstring(&mut env, &json),
+            Err(err) => make_jstring(&mut env, &format!("{{\"ok\":false,\"error\":\"{}\"}}", escape_json(&err))),
+        }
+    }))
+    .unwrap_or_else(|_| make_jstring(&mut panic_env, "{\"ok\":false,\"error\":\"internal panic\"}"))
 }

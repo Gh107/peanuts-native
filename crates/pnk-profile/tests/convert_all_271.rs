@@ -67,7 +67,9 @@ fn converts_all_271_real_game_tsv_profiles_losslessly_and_compiles_profile_bin()
         println!("  {preset:22}: {cnt}");
     }
     println!("Row classification totals:");
+    println!("  meta (kit/launcher)   : {}", bucket_totals.get(&KeyBucket::Meta).copied().unwrap_or(0));
     println!("  runtime.toml (play)   : {}", bucket_totals.get(&KeyBucket::RuntimePlay).copied().unwrap_or(0));
+    println!("  content (content)     : {}", bucket_totals.get(&KeyBucket::Content).copied().unwrap_or(0));
     println!("  shaders/ (shaders)    : {}", bucket_totals.get(&KeyBucket::Shaders).copied().unwrap_or(0));
     println!("  patches/display (code): {}", bucket_totals.get(&KeyBucket::PatchesOrDisplay).copied().unwrap_or(0));
     println!("  dropped Apple-only    : {}", bucket_totals.get(&KeyBucket::DroppedApple).copied().unwrap_or(0));

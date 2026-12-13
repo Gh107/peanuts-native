@@ -42,7 +42,7 @@ fn rewrites_trinity_and_unity_tsb_patterns() {
     }
     let mut ro = vec![0u8; 0x1000];
     ro[0..4].copy_from_slice(b"MOD0");
-    ro[0x100..0x128].copy_from_slice(b"UnityGfxDeviceWorker\02018.4.23f1\0\0\0\0\0\0\0\0");
+    ro[0x100..0x128].copy_from_slice(b"UnityGfxDeviceWorker\x002018.4.23f1\0\0\0\0\0\0\0\0");
     text[4..8].copy_from_slice(&0x2000u32.to_le_bytes());
 
     let nso = build_uncompressed_nso(&text, &ro, &vec![0u8; 0x1000], 0, [0x77u8; 32]);

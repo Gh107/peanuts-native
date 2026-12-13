@@ -149,7 +149,7 @@ pub fn compile_profile_bin(profile: &RuntimeProfile, engine_baseline: u32) -> Ve
 
 /// Verifies and decodes a compiled `profile.bin` blob.
 pub fn verify_profile_bin(bytes: &[u8]) -> Result<CompiledProfileHeader, ProfileBinError> {
-    if bytes.len() < 90 || &bytes[..8] != &PROFILE_BIN_MAGIC {
+    if bytes.len() < 90 || bytes[..8] != PROFILE_BIN_MAGIC {
         return Err(ProfileBinError::BadHeader);
     }
     let (payload, trailer) = bytes.split_at(bytes.len() - 4);

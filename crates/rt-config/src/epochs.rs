@@ -1,5 +1,7 @@
 //! Universal Epoch Gate registry and baseline window resolution across Vulkan, NVN, Host, and Packer.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
 /// Floor epoch `F`: newest retired epoch whose legacy code path has been removed.
 /// Currently `0` (no gates retired yet in `peanuts-docs/reference/env_gates_retired.tsv`).
 pub const PN_EPOCH_FLOOR: u32 = 0;
@@ -50,6 +52,29 @@ pub enum PnEpochGateId {
     PackerTargetedShaderSplit = 12,
     /// Epoch 4 (Packer): low-power `dm_spin_wait` rewriter lowering.
     PackerRewriterSpinWait = 13,
+}
+
+impl TryFrom<u32> for PnEpochGateId {
+    type Error = ();
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::VkImgDeclRemake),
+            2 => Ok(Self::VkImgDead),
+            3 => Ok(Self::VkTexLingerFresh),
+            4 => Ok(Self::VkImgGpuOnce),
+            5 => Ok(Self::VkChunkBaseline600),
+            6 => Ok(Self::VkUbwcEnabled),
+            7 => Ok(Self::NvnDropPoolFtOnFinalize),
+            8 => Ok(Self::NvnAsyncCmdWorker),
+            9 => Ok(Self::HostPowerAwareSpinFutex),
+            10 => Ok(Self::HostCoopZeroIdle),
+            11 => Ok(Self::HostAudioOwnClock),
+            12 => Ok(Self::PackerTargetedShaderSplit),
+            13 => Ok(Self::PackerRewriterSpinWait),
+            _ => Err(()),
+        }
+    }
 }
 
 /// Compatibility status of a kit's `engine_baseline` against the app's `[F .. E]` window.
@@ -211,28 +236,41 @@ pub fn find_gate(gate_id: PnEpochGateId) -> Option<&'static PnEpochGateInfo> {
     EPOCH_GATES.iter().find(|g| g.id == gate_id)
 }
 
-/// Resolves whether `gate_id` is active for `baseline` and `holds` bitmask under `PN_EPOCH_FLOOR`.
-#[no_mangle]
-pub extern "C" fn pn_epoch_active(baseline: u32, gate_id: PnEpochGateId, holds: u64) -> bool {
+/// Safe Rust helper resolving whether `gate_id` is active under `PN_EPOCH_FLOOR`.
+#[inline]
+pub fn epoch_active(baseline: u32, gate_id: PnEpochGateId, holds: u64) -> bool {
     resolve_epoch_gate_with_floor(baseline, gate_id, holds, PN_EPOCH_FLOOR)
 }
 
+/// Resolves whether `gate_id` is active for `baseline` and `holds` bitmask under `PN_EPOCH_FLOOR`.
+/// Returns `false` if `gate_id` is not a valid `PnEpochGateId`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_epoch_active(baseline: u32, gate_id: u32, holds: u64) -> bool {
+    catch_unwind(|| {
+        let Ok(gate) = PnEpochGateId::try_from(gate_id) else {
+            return false;
+        };
+        resolve_epoch_gate_with_floor(baseline, gate, holds, PN_EPOCH_FLOOR)
+    })
+    .unwrap_or(false)
+}
+
 /// Returns the current retired floor epoch `F`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pn_epoch_floor() -> u32 {
-    PN_EPOCH_FLOOR
+    catch_unwind(|| PN_EPOCH_FLOOR).unwrap_or(PN_EPOCH_FLOOR)
 }
 
 /// Returns the highest supported epoch `E`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pn_epoch_current() -> u32 {
-    PN_EPOCH_CURRENT
+    catch_unwind(|| PN_EPOCH_CURRENT).unwrap_or(PN_EPOCH_CURRENT)
 }
 
-/// Returns the hold-mask bit for `gate_id`.
-#[no_mangle]
-pub extern "C" fn pn_epoch_hold_bit(gate_id: PnEpochGateId) -> u64 {
-    gate_hold_bit(gate_id)
+/// Returns the hold-mask bit for `gate_id`, or `0` if `gate_id` is invalid.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_epoch_hold_bit(gate_id: u32) -> u64 {
+    catch_unwind(|| PnEpochGateId::try_from(gate_id).map_or(0, gate_hold_bit)).unwrap_or(0)
 }
 
 /// Classifies `baseline` against an explicit `[floor .. current]` window.
@@ -252,9 +290,10 @@ pub const fn epoch_window_status_with_floor(
 }
 
 /// Classifies `baseline` against `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pn_epoch_window_status(baseline: u32) -> PnBaselineWindowStatus {
-    epoch_window_status_with_floor(baseline, PN_EPOCH_FLOOR, PN_EPOCH_CURRENT)
+    catch_unwind(|| epoch_window_status_with_floor(baseline, PN_EPOCH_FLOOR, PN_EPOCH_CURRENT))
+        .unwrap_or(PnBaselineWindowStatus::BelowFloor)
 }
 
 /// Copies gate metadata into `out`; returns `false` if `out` is null or the gate is unknown.
@@ -262,17 +301,22 @@ pub extern "C" fn pn_epoch_window_status(baseline: u32) -> PnBaselineWindowStatu
 /// # Safety
 ///
 /// `out` must be either null or a valid, writable, aligned pointer to `PnEpochGateInfo`.
-#[no_mangle]
-pub unsafe extern "C" fn pn_epoch_gate_info(
-    gate_id: PnEpochGateId,
-    out: *mut PnEpochGateInfo,
-) -> bool {
-    if out.is_null() {
-        return false;
-    }
-    let Some(info) = find_gate(gate_id) else {
-        return false;
-    };
-    *out = *info;
-    true
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_epoch_gate_info(gate_id: u32, out: *mut PnEpochGateInfo) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null() {
+            return false;
+        }
+        let Ok(gate) = PnEpochGateId::try_from(gate_id) else {
+            return false;
+        };
+        let Some(info) = find_gate(gate) else {
+            return false;
+        };
+        unsafe {
+            *out = *info;
+        }
+        true
+    }))
+    .unwrap_or(false)
 }

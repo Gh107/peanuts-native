@@ -148,12 +148,30 @@ fn parse_int_or_hex_i64(val: &Value) -> Option<i64> {
     }
 }
 
+fn parse_u64_or_hex(val: &Value) -> Option<u64> {
+    match val {
+        Value::Integer(n) => u64::try_from(*n).ok(),
+        Value::String(s) => {
+            let s = s.trim();
+            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                u64::from_str_radix(hex, 16).ok()
+            } else {
+                s.parse::<u64>().ok()
+            }
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn parse_site(val: &Value, scope: &str) -> Result<PatchSite, PnkError> {
-    if let Some(n) = parse_int_or_hex_i64(val) {
-        let off = u64::try_from(n).map_err(|_| {
-            PnkError::new(format!("schema:{scope}.site"), "site offset must be an unsigned 64-bit integer")
-        })?;
+    if let Some(off) = parse_u64_or_hex(val) {
         return Ok(PatchSite::Offset(off));
+    }
+    if val.is_integer() || val.is_str() {
+        return Err(PnkError::new(
+            format!("schema:{scope}.site"),
+            "site offset must be an unsigned 64-bit integer",
+        ));
     }
     let tbl = val.as_table().ok_or_else(|| {
         PnkError::new(format!("schema:{scope}.site"), "site must be an integer/hex offset or a pattern table")
@@ -254,6 +272,16 @@ fn parse_typed_op(t: &Table, scope: &str) -> Result<TypedPatch, PnkError> {
                 Some(n) if (1..=8).contains(&n) => n as u8,
                 _ => return Err(PnkError::new("schema:op.count", "nop count must be 1..=8")),
             };
+            if expect.len() != (count as usize) * 4 {
+                return Err(PnkError::new(
+                    "schema:op.expect",
+                    format!(
+                        "nop count={count} requires expect length {} bytes, got {}",
+                        (count as usize) * 4,
+                        expect.len()
+                    ),
+                ));
+            }
             (Some(site), Some(expect), TypedPatchOp::Nop { count })
         }
         "ret_const" => {
@@ -379,6 +407,18 @@ fn parse_raw_cut(t: &Table, scope: &str) -> Result<RawCut, PnkError> {
     let bytes_s = req_str(t, "bytes", scope)?;
     let bytes = parse_hex_bytes(bytes_s)
         .ok_or_else(|| PnkError::new(format!("schema:{scope}.bytes"), "invalid hex byte string in `bytes`"))?;
+    if bytes.len() % 4 != 0 {
+        return Err(PnkError::new(
+            format!("schema:{scope}.bytes"),
+            "raw_cut bytes length must be a multiple of 4 bytes",
+        ));
+    }
+    if bytes.len() != expect.len() {
+        return Err(PnkError::new(
+            format!("schema:{scope}.bytes"),
+            format!("raw_cut bytes length ({}) must match expect length ({})", bytes.len(), expect.len()),
+        ));
+    }
     let reason = req_str(t, "reason", scope)?.to_string();
     let when = opt_str(t, "when", scope)?.map(str::to_string);
     Ok(RawCut { id, module, builds, site, expect, bytes, reason, when })

@@ -62,7 +62,14 @@ fn uleb(img: &[u8], mut o: usize) -> Option<(u64, usize)> {
     loop {
         let b = *img.get(o)?;
         o += 1;
-        r |= ((b & 0x7F) as u64) << sh;
+        if sh >= 64 {
+            return None;
+        }
+        let bits = (b & 0x7F) as u64;
+        if sh == 63 && bits > 1 {
+            return None;
+        }
+        r |= bits << sh;
         sh += 7;
         if (b & 0x80) == 0 {
             return Some((r, o));
@@ -92,8 +99,10 @@ pub fn fde_table(img: &[u8]) -> Vec<(usize, usize)> {
     if nfde < 0 {
         return Vec::new();
     }
-    let mut out = Vec::with_capacity(nfde as usize);
-    for _ in 0..nfde {
+    let max_entries = img.len().saturating_sub(o) / 8;
+    let count = (nfde as usize).min(max_entries);
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
         let Some((a, sa)) = read_encoded(img, o, tenc, ehs) else { break };
         o += sa;
         let Some((f, sf)) = read_encoded(img, o, tenc, ehs) else { break };
@@ -176,7 +185,9 @@ pub fn fde_ranges(img: &[u8]) -> Vec<(usize, usize)> {
         let Some((st, s)) = read_encoded(img, f + 8, enc, ehs) else { continue };
         let Some((ln, _)) = read_encoded(img, f + 8 + s, enc & 0x0F, ehs) else { continue };
         if st >= 0 && ln > 0 {
-            out.push((st as usize, (st + ln) as usize));
+            if let Some(end) = st.checked_add(ln) {
+                out.push((st as usize, end as usize));
+            }
         }
     }
     out.sort_unstable();

@@ -21,5 +21,5 @@ pub use patches::{
 };
 pub use trust::{
     evaluate_capabilities, format_signature_line, key_id_hex, verify_kit_signature, CapabilityDecision,
-    KitVerification, SignatureState, TrustPolicy, TrustTier,
+    CapabilityGateState, KitVerification, SignatureState, TrustPolicy, TrustTier,
 };

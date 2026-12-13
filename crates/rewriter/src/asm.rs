@@ -14,7 +14,7 @@ pub const DMB_ISHLD: u32 = 0xD503_39BF;
 #[inline]
 pub fn enc_b(from: i64, to: i64) -> Result<u32, String> {
     let off = to - from;
-    if !( -(1 << 27) <= off && off < (1 << 27) && (off & 3) == 0 ) {
+    if !((-(1 << 27)..(1 << 27)).contains(&off) && (off & 3) == 0) {
         return Err(format!("B out of range: {from:#x} -> {to:#x}"));
     }
     Ok(0x1400_0000 | (((off >> 2) as u32) & 0x03FF_FFFF))
@@ -78,7 +78,7 @@ pub fn enc_mrs_tpidr(t: u32) -> u32 {
 #[inline]
 pub fn enc_adrp(dd: u32, pc: i64, target: i64) -> Result<u32, String> {
     let imm = ((target & !0xFFF) - (pc & !0xFFF)) >> 12;
-    if !(-(1 << 20) <= imm && imm < (1 << 20)) {
+    if !(-(1 << 20)..(1 << 20)).contains(&imm) {
         return Err(format!("ADRP out of range: {pc:#x} -> {target:#x}"));
     }
     let u = imm as u32;
@@ -113,7 +113,7 @@ pub fn enc_cmpr(n: u32, m: u32) -> u32 {
 #[inline]
 pub fn enc_beq(from: i64, to: i64) -> Result<u32, String> {
     let off = to - from;
-    if !(-(1 << 20) <= off && off < (1 << 20) && (off & 3) == 0) {
+    if !((-(1 << 20)..(1 << 20)).contains(&off) && (off & 3) == 0) {
         return Err(format!("BEQ out of range: {from:#x} -> {to:#x}"));
     }
     Ok(0x5400_0000 | ((((off >> 2) as u32) & 0x7_FFFF) << 5))

@@ -14,13 +14,26 @@
 #include "vka_fd_alias.h"
 #include "../../peanuts/peanuts_memory_probe.h"   // PEANUTS: probe actual guest-buffer remaps (#47)
 
-typedef struct { char *p; int n, at; } outbuf;
+typedef struct { char *p; int n, at, truncated; } outbuf;
 static void put(outbuf *o, const char *fmt, ...) {
-    if (o->at >= o->n - 1) return;
+    if (o->truncated || !o->p || o->n <= 0 || o->at >= o->n) {
+        o->truncated = 1;
+        return;
+    }
     va_list ap; va_start(ap, fmt);
     int w = vsnprintf(o->p + o->at, (size_t)(o->n - o->at), fmt, ap);
     va_end(ap);
-    if (w > 0) o->at = o->at + w < o->n - 1 ? o->at + w : o->n - 1;
+    if (w < 0) {
+        o->truncated = 1;
+        return;
+    }
+    if (w >= o->n - o->at) {
+        o->at = o->n - 1;
+        o->p[o->at] = 0;
+        o->truncated = 1;
+    } else {
+        o->at += w;
+    }
 }
 static void put_str(outbuf *o, const char *key, const char *s) {   // a driver string on one line: no newline or '=' trouble for the parser (it splits at the first '=')
     char c[512]; size_t i = 0;
@@ -145,11 +158,17 @@ static void probe_memory_impl(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, V
     if (vkDestroyDevice) vkDestroyDevice(dev, NULL);
 }
 
+static int has_dev_ext(const VkExtensionProperties *de, uint32_t nde, const char *name) {
+    if (!de) return 0;
+    for (uint32_t i = 0; i < nde; i++) if (!strcmp(de[i].extensionName, name)) return 1;
+    return 0;
+}
+
 // PEANUTS: a temporary device probes guest-buffer remaps, including advertised support (#47), and the exported-alias fallback.
 // Unadvertised placed maps remain supported (vka_dev.c vka_placed_probe: Qualcomm 512.863).
-static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int map2_ext, int fd_ext, int advertised, outbuf *o, int *fd_alias) {
+static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int v12, int bda_ext, int map2_ext, int fd_ext, int advertised, outbuf *o, int *fd_alias) {
     mem_probe_res res;
-    probe_memory_impl(gipa, inst, pd, 1, 1, map2_ext, fd_ext, advertised, 0, &res);
+    probe_memory_impl(gipa, inst, pd, v12, bda_ext, map2_ext, fd_ext, advertised, 0, &res);
     if (res.dev_err) { put(o, "memory.placedUsable=0\nmemory.placedProbe=%s\n", res.why_placed); return 0; }
     put(o, "placed.probe.map2Available=%d\n", res.map2_avail);
     put(o, "memory.placedUsable=%d\nmemory.placedProbe=%s\n", res.placed_ok, res.why_placed);
@@ -162,7 +181,7 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
 
 __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n) {
     if (!buf || n < 64) return -1;
-    outbuf o = {buf, n, 0}; buf[0] = 0;
+    outbuf o = {buf, n, 0, 0}; buf[0] = 0;
     void *lib = vka_driver_open();   // the custom driver when DM_VK_DRIVER names one (opened once per process: the replay gets the same library)
     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     PFN_vkGetInstanceProcAddr gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
@@ -195,10 +214,17 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
 
     // Extensions
     uint32_t nde = 0; vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, NULL);
-    VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
+    VkExtensionProperties *de = nde ? calloc(nde, sizeof *de) : NULL;
+    if (nde && !de) {
+        put(&o, "error=oom\n");
+        if (vkDestroyInstance) vkDestroyInstance(inst, NULL);
+        return o.truncated ? -1 : 1;
+    }
+    if (de && nde) vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
     int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0;
+    int bda_ext = de ? has_dev_ext(de, nde, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) : 0;
     for (size_t k = 0; k < sizeof k_exts / sizeof *k_exts; k++)
-        for (uint32_t i = 0; i < nde; i++) if (!strcmp(de[i].extensionName, k_exts[k])) {
+        for (uint32_t i = 0; de && i < nde; i++) if (!strcmp(de[i].extensionName, k_exts[k])) {
             put(&o, "ext.%s=1\n", k_exts[k]);
             if (!strcmp(k_exts[k], VK_EXT_MESH_SHADER_EXTENSION_NAME)) mesh = 1;
             if (!strcmp(k_exts[k], VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME)) placed = 1;
@@ -209,7 +235,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     put(&o, "ext.count=%u\n", nde);
     free(de);
     // Placed maps the driver has but does not advertise count as present (the replay uses them the same way: vka_dev.c)
-    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, map2_ext, fd_ext, placed, &o, &fd_alias);   // PEANUTS: probe advertised drivers too
+    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, v12, bda_ext, map2_ext, fd_ext, placed, &o, &fd_alias);   // PEANUTS: probe advertised drivers too
     int placed_hidden = !placed && placed_ok;   // PEANUTS
     if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
 
@@ -273,9 +299,17 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
 
     // Queues: the replay's one queue is the first family with graphics and compute (vka_dev.c); sparse binds go to the same queue
     uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, NULL);
-    VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp); vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
-    uint32_t qf = UINT32_MAX; for (uint32_t i = 0; i < nq && qf == UINT32_MAX; i++) if ((qp[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) qf = i;
-    int qsparse = qf < nq && (qp[qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
+    VkQueueFamilyProperties *qp = nq ? calloc(nq, sizeof *qp) : NULL;
+    if (nq && !qp) {
+        put(&o, "error=oom\n");
+        if (vkDestroyInstance) vkDestroyInstance(inst, NULL);
+        return o.truncated ? -1 : 1;
+    }
+    if (qp && nq) vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
+    uint32_t qf = UINT32_MAX;
+    for (uint32_t i = 0; qp && i < nq && qf == UINT32_MAX; i++)
+        if ((qp[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) qf = i;
+    int qsparse = qp && qf < nq && (qp[qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
     put(&o, "queue.graphicsCompute=%d\nqueue.sparseBinding=%d\n", qf != UINT32_MAX, qsparse);
     free(qp);
     // Sparse residency images as the replay takes them (vka_dev.c V.sparse_res): binding, 2D residency, the standard block shape, strict non-resident reads, on the queue
@@ -301,7 +335,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     uint64_t local = 0; for (uint32_t i = 0; i < mp.memoryHeapCount; i++) if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local += mp.memoryHeaps[i].size;
     put(&o, "memory.deviceLocalMiB=%llu\n", (unsigned long long)(local >> 20));
     vkDestroyInstance(inst, NULL);
-    return 0;
+    return o.truncated ? -1 : 0;
 }
 
 // ---------- Standalone HAL capability probe (nxhost_vk_hal_probe -> driver-profile.json) ----------
@@ -322,19 +356,14 @@ static void jput_esc(outbuf *o, const char *s) {
     put(o, "\"");
 }
 
-static int has_dev_ext(const VkExtensionProperties *de, uint32_t nde, const char *name) {
-    for (uint32_t i = 0; i < nde; i++) if (!strcmp(de[i].extensionName, name)) return 1;
-    return 0;
-}
-
 static const char *hal_select_backend(int driver_id, uint32_t vendor_id, uint32_t api_version) {
+    if (api_version < VK_API_VERSION_1_3) return "GenericFallback";
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) return "TurnipAdreno";
     if (driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) return "QualcommStock";
     if (driver_id == VK_DRIVER_ID_ARM_PROPRIETARY) return "MaliStock";
     if (driver_id == VK_DRIVER_ID_MESA_PANVK) return "MaliPanVk";
     if (driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY ||
         (driver_id == VK_DRIVER_ID_MESA_RADV && (vendor_id == 0x144d || vendor_id == 0x1002))) return "XclipseRadv";
-    if (api_version < VK_API_VERSION_1_3) return "GenericFallback";
     if (vendor_id == 0x13b5) return "MaliStock";
     if (vendor_id == 0x5143) return "QualcommStock";
     return "GenericFallback";
@@ -403,12 +432,13 @@ static void jput_fmt_group(outbuf *o, PFN_vkGetPhysicalDeviceFormatProperties fn
 
 __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, int cap) {
     if (!json_buf || cap < 64) return -1;
-    outbuf o = {json_buf, cap, 0}; json_buf[0] = 0;
+    outbuf o = {json_buf, cap, 0, 0}; json_buf[0] = 0;
     void *lib = vka_driver_open();
     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     PFN_vkGetInstanceProcAddr gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
     if (!gipa) {
         put(&o, "{\"format\": \"peanuts-hal-probe/1\", \"error\": \"no Vulkan library (libvulkan.so)\"}\n");
+        if (o.truncated) { snprintf(json_buf, (size_t)cap, "{\"format\":\"peanuts-hal-probe/1\",\"error\":\"truncated\"}\n"); return -1; }
         return 1;
     }
 #define G(f) PFN_##f f = (PFN_##f)gipa(NULL, #f);
@@ -419,6 +449,7 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     if (!vkCreateInstance) {
         put(&o, "{\"format\": \"peanuts-hal-probe/1\", \"vk_instance\": \"%u.%u.%u\", \"error\": \"no vkCreateInstance\"}\n",
             VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api));
+        if (o.truncated) { snprintf(json_buf, (size_t)cap, "{\"format\":\"peanuts-hal-probe/1\",\"error\":\"truncated\"}\n"); return -1; }
         return 1;
     }
     VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "peanuts hal probe", .pEngineName = "nxnative",
@@ -429,6 +460,7 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     if (r) {
         put(&o, "{\"format\": \"peanuts-hal-probe/1\", \"vk_instance\": \"%u.%u.%u\", \"error\": \"vkCreateInstance returned %d\"}\n",
             VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api), r);
+        if (o.truncated) { snprintf(json_buf, (size_t)cap, "{\"format\":\"peanuts-hal-probe/1\",\"error\":\"truncated\"}\n"); return -1; }
         return 1;
     }
 #define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
@@ -441,6 +473,7 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
         put(&o, "{\"format\": \"peanuts-hal-probe/1\", \"vk_instance\": \"%u.%u.%u\", \"error\": \"no Vulkan physical device\"}\n",
             VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api));
         if (vkDestroyInstance) vkDestroyInstance(inst, NULL);
+        if (o.truncated) { snprintf(json_buf, (size_t)cap, "{\"format\":\"peanuts-hal-probe/1\",\"error\":\"truncated\"}\n"); return -1; }
         return 1;
     }
 
@@ -451,7 +484,12 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
 
     uint32_t nde = 0;
     vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, NULL);
-    VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de);
+    VkExtensionProperties *de = nde ? calloc(nde, sizeof *de) : NULL;
+    if (nde && !de) {
+        put(&o, "{\"format\": \"peanuts-hal-probe/1\", \"error\": \"oom\"}\n");
+        if (vkDestroyInstance) vkDestroyInstance(inst, NULL);
+        return o.truncated ? -1 : 1;
+    }
     if (de && nde) vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
     int mesh_ext = de ? has_dev_ext(de, nde, VK_EXT_MESH_SHADER_EXTENSION_NAME) : 0;
     int placed_ext = de ? has_dev_ext(de, nde, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME) : 0;
@@ -518,10 +556,16 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
 
     // Queues & Memory properties
     uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, NULL);
-    VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp);
+    VkQueueFamilyProperties *qp = nq ? calloc(nq, sizeof *qp) : NULL;
+    if (nq && !qp) {
+        free(de);
+        put(&o, "{\"format\": \"peanuts-hal-probe/1\", \"error\": \"oom\"}\n");
+        if (vkDestroyInstance) vkDestroyInstance(inst, NULL);
+        return o.truncated ? -1 : 1;
+    }
     if (qp && nq) vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
     uint32_t qf = UINT32_MAX;
-    for (uint32_t i = 0; i < nq && qf == UINT32_MAX; i++)
+    for (uint32_t i = 0; qp && i < nq && qf == UINT32_MAX; i++)
         if ((qp[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) qf = i;
     int qsparse = qp && qf < nq && (qp[qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
     free(qp);
@@ -589,7 +633,7 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     // Full extension inventory
     put(&o, "  \"extension_count\": %u,\n", nde);
     put(&o, "  \"extensions\": [");
-    for (uint32_t i = 0; i < nde; i++) {
+    for (uint32_t i = 0; de && i < nde; i++) {
         jput_esc(&o, de[i].extensionName);
         if (i + 1 < nde) put(&o, ", ");
     }
@@ -717,6 +761,10 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     put(&o, "}\n");
 
     vkDestroyInstance(inst, NULL);
+    if (o.truncated) {
+        snprintf(json_buf, (size_t)cap, "{\"format\":\"peanuts-hal-probe/1\",\"error\":\"truncated\"}\n");
+        return -1;
+    }
     return 0;
 }
 #endif

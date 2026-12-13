@@ -9,7 +9,26 @@ use rewriter::asm::{enc_adrp, enc_blr, NOP, RET};
 use rewriter::{build_uncompressed_nso, load_module, rewrite_module, RewriteOptions, RewriteOutput, RewriteTarget};
 use sha2::{Digest, Sha256};
 
-pub const PYTHON_EXE: &str = r"D:\David\Development\OpenSource\devenv\py\Scripts\python.exe";
+/// Resolves the Python interpreter at runtime via `$PYTHON`, falling back to `python3` then `python` on `PATH`.
+pub fn resolve_python() -> Result<String, String> {
+    if let Ok(py) = std::env::var("PYTHON") {
+        let trimmed = py.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+    }
+    for cand in ["python3", "python"] {
+        if let Ok(out) = Command::new(cand)
+            .arg("--version")
+            .env("PYTHONUTF8", "1")
+            .output()
+            && out.status.success()
+        {
+            return Ok(cand.to_string());
+        }
+    }
+    Err("no working Python interpreter found (checked $PYTHON, python3, python on PATH)".to_string())
+}
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -102,7 +121,7 @@ pub fn fixture_core_rewrites() -> Vec<u8> {
     // fn1 at 0x100: svc + sysregs + sp_align
     let fn1 = 0x100u32;
     let i = (fn1 / 4) as usize;
-    w[i + 0] = 0xD53B_D060; // mrs x0, tpidrro_el0
+    w[i] = 0xD53B_D060; // mrs x0, tpidrro_el0
     w[i + 1] = 0xD53B_D041; // mrs x1, tpidr_el0
     w[i + 2] = 0xD51B_D042; // msr tpidr_el0, x2
     w[i + 3] = 0xD53B_E023; // mrs x3, cntpct_el0
@@ -118,7 +137,7 @@ pub fn fixture_core_rewrites() -> Vec<u8> {
     // fn2 at 0x200: x18 plain, sp, pre-index sp, cond, pcrel, blr
     let fn2 = 0x200u32;
     let j = (fn2 / 4) as usize;
-    w[j + 0] = 0xAA00_03F2; // mov x18, x0
+    w[j] = 0xAA00_03F2; // mov x18, x0
     w[j + 1] = 0xF940_0641; // ldr x1, [x18, #8]
     w[j + 2] = 0x9100_0652; // add x18, x18, #1
     w[j + 3] = 0xF900_0252; // str x18, [x18]
@@ -144,7 +163,7 @@ pub fn fixture_windows_and_spin() -> Vec<u8> {
     // fn1 at 0x100: acquire_lock_site (ldxr w8, [x0]; cbnz w8, -4; stxr w9, w10, [x0]; cbnz w9, -12)
     let fn1 = 0x100u32;
     let i = (fn1 / 4) as usize;
-    w[i + 0] = 0x885F_7C08; // ldxr w8, [x0]
+    w[i] = 0x885F_7C08; // ldxr w8, [x0]
     w[i + 1] = 0x35FF_FFE8; // cbnz w8, -4
     w[i + 2] = 0x8809_7C0A; // stxr w9, w10, [x0]
     w[i + 3] = 0x35FF_FFA9; // cbnz w9, -12
@@ -154,7 +173,7 @@ pub fn fixture_windows_and_spin() -> Vec<u8> {
     // fn2 at 0x200: exclusive window with x18 and out-of-window conditional branch
     let fn2 = 0x200u32;
     let j = (fn2 / 4) as usize;
-    w[j + 0] = 0xC85F_7C08; // ldxr x8, [x0]
+    w[j] = 0xC85F_7C08; // ldxr x8, [x0]
     w[j + 1] = 0xEB12_011F; // cmp x8, x18
     w[j + 2] = 0x5400_0081; // b.ne +16 (exits window to j+6)
     w[j + 3] = 0x9100_0512; // add x18, x8, #1
@@ -166,7 +185,7 @@ pub fn fixture_windows_and_spin() -> Vec<u8> {
     // fn3 at 0x300: plain spin-wait loop (ldr w8, [x0]; cmp w8, #0; b.eq -8; ret)
     let fn3 = 0x300u32;
     let k = (fn3 / 4) as usize;
-    w[k + 0] = 0xB940_0008; // ldr w8, [x0]
+    w[k] = 0xB940_0008; // ldr w8, [x0]
     w[k + 1] = 0x7100_011F; // cmp w8, #0
     w[k + 2] = 0x54FF_FFC0; // b.eq -8 (to k+0)
     w[k + 3] = RET;
@@ -175,7 +194,7 @@ pub fn fixture_windows_and_spin() -> Vec<u8> {
     // fn4 at 0x400: RMW spin-wait (ldxr w8,[x0]; add w8,w8,#1; stxr w9,w8,[x0]; cbnz w9,-12; ldr w10,[x1]; cmp w10,#0; ldaxr w8,[x0]; sub w8,w8,#1; stxr w9,w8,[x0]; cbnz w9,-12; b.eq fn4)
     let fn4 = 0x400u32;
     let m = (fn4 / 4) as usize;
-    w[m + 0] = 0x885F_7C08; // ldxr w8, [x0]
+    w[m] = 0x885F_7C08; // ldxr w8, [x0]
     w[m + 1] = 0x1100_0508; // add w8, w8, #1
     w[m + 2] = 0x8809_7C08; // stxr w9, w8, [x0]
     w[m + 3] = 0x35FF_FFA9; // cbnz w9, -12
@@ -203,7 +222,7 @@ pub fn fixture_jump_tables() -> Vec<u8> {
     let fn1 = 0x100u32;
     let i = (fn1 / 4) as usize;
     // adr x18, 0x120 (pc = 0x100, delta = +0x20 -> immlo=0, immhi=8 -> 0x1000_0112)
-    w[i + 0] = 0x1000_0112; // adr x18, 0x120
+    w[i] = 0x1000_0112; // adr x18, 0x120
     w[i + 1] = 0x3861_6800; // ldrb w0, [x0, x1]
     w[i + 2] = 0x8B00_0A52; // add x18, x18, x0, lsl #2
     w[i + 3] = 0xD61F_0240; // br x18
@@ -214,7 +233,7 @@ pub fn fixture_jump_tables() -> Vec<u8> {
     let fn2 = 0x200u32;
     let j = (fn2 / 4) as usize;
     let table_addr = 0x1200i64;
-    w[j + 0] = enc_adrp(1, (fn2 + 0) as i64, table_addr).unwrap(); // adrp x1, 0x1000
+    w[j] = enc_adrp(1, fn2 as i64, table_addr).unwrap(); // adrp x1, 0x1000
     w[j + 1] = 0x9108_0021; // add x1, x1, #0x200
     w[j + 2] = 0x7100_081F; // cmp w0, #2
     w[j + 3] = 0x5400_0088; // b.hi +16 (to j+7 = 0x21c)
@@ -246,7 +265,7 @@ pub fn fixture_benchmark_4mb() -> Vec<u8> {
     let mut fn_off = 0x100usize;
     while fn_off + stride * 4 <= total_words * 4 - 0x1000 {
         let i = fn_off / 4;
-        w[i + 0] = 0xD53B_D060; // mrs x0, tpidrro_el0
+        w[i] = 0xD53B_D060; // mrs x0, tpidrro_el0
         w[i + 1] = 0xAA00_03F2; // mov x18, x0
         w[i + 2] = 0xF940_0641; // ldr x1, [x18, #8]
         w[i + 3] = 0x9100_0652; // add x18, x18, #1
@@ -281,9 +300,10 @@ pub fn run_python_patch_nso(
     std::fs::create_dir_all(&out_dir).unwrap();
     std::fs::write(&nso_path, nso_bytes).unwrap();
 
+    let python = resolve_python().expect("Python interpreter missing");
     let script = repo_root.join("packer").join("patch_nso.py");
     let t0 = Instant::now();
-    let out = Command::new(PYTHON_EXE)
+    let out = Command::new(&python)
         .arg(&script)
         .arg(&nso_path)
         .arg(&out_dir)

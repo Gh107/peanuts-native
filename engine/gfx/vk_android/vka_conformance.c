@@ -8,6 +8,7 @@
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/dmsh_chain.h"
 #include "../nvn/dmsh_chain_vk.h"
+#include <android/api-level.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdarg.h>
@@ -32,6 +33,7 @@ typedef struct {
     double fps_avg;
     double cpu_frame_ms;
     double gpu_frame_ms;
+    double power_w_avg;
     double rss_delta_mb;
     double temp_delta_c;
     int has_rp_metrics;
@@ -85,12 +87,43 @@ static double conf_temp_c(void) {
     return 0.0;
 }
 
-static uint8_t *conf_rec(uint8_t *p, uint32_t op, const void *a, uint32_t n) {
-    op_hdr h = {op, (8 + n + 7) & ~7u};
+static int conf_read_long(const char *path, long long *out) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    long long v = 0;
+    int ok = fscanf(f, "%lld", &v) == 1;
+    fclose(f);
+    if (ok) *out = v;
+    return ok;
+}
+
+static double conf_power_w(void) {
+    long long p = 0, cur = 0, volt = 0;
+    if (conf_read_long("/sys/class/power_supply/battery/power_now", &p) && p != 0) {
+        return fabs((double)p) / 1e6;
+    }
+    if (conf_read_long("/sys/class/power_supply/battery/current_now", &cur) && cur != 0 &&
+        conf_read_long("/sys/class/power_supply/battery/voltage_now", &volt) && volt > 0) {
+        double ca = fabs((double)cur);
+        double va = (double)volt;
+        double amps = ca < 20000.0 ? ca / 1e3 : ca / 1e6;
+        double volts = va < 10000.0 ? va / 1e3 : va / 1e6;
+        return amps * volts;
+    }
+    return 0.0;
+}
+
+static uint8_t *conf_rec(uint8_t *p, const uint8_t *end, uint32_t op, const void *a, uint32_t n) {
+    if (!p || !end || p > end) return NULL;
+    if (n > UINT32_MAX - 15u) return NULL;
+    uint32_t sz = (8u + n + 7u) & ~7u;
+    if ((size_t)(end - p) < sz) return NULL;
+    op_hdr h = {op, sz};
     memcpy(p, &h, 8);
-    if (n) memcpy(p + 8, a, n);
-    memset(p + 8 + n, 0, h.size - 8 - n);
-    return p + h.size;
+    if (n && a) memcpy(p + 8, a, n);
+    else if (n) memset(p + 8, 0, n);
+    if (sz > 8u + n) memset(p + 8 + n, 0, sz - 8u - n);
+    return p + sz;
 }
 
 typedef struct {
@@ -112,8 +145,11 @@ static int conf_pool_create(conf_pool_t *p, size_t size, const char *why) {
     p->placed = vka_addr((uintptr_t)p->base, size, NULL, NULL, NULL);
     if (!p->placed) {
         mtl_pool_del(p->base);
+        munmap(p->anon, size);
+        p->anon = NULL;
+        p->base = NULL;
         uint8_t *m = vka_mem_mapped(size);
-        if (!m) { munmap(p->anon, size); p->anon = p->base = NULL; return 0; }
+        if (!m) return 0;
         p->base = m;
         p->mapped = 1;
         mtl_pool_add(p->base, size);
@@ -220,7 +256,7 @@ static int conf_ensure_progs(prog_t *gp_out, prog_t *cp_out, char *err, size_t e
     return 1;
 }
 
-static uint8_t *rec_tri_draw_state(uint8_t *p, prog_t *gp, const void *vbuf, const void *ubo, int tex_id, int samp_id, uint32_t w, uint32_t h) {
+static uint8_t *rec_tri_draw_state(uint8_t *p, const uint8_t *end, prog_t *gp, const void *vbuf, const void *ubo, int tex_id, int samp_id, uint32_t w, uint32_t h) {
     p_bind_program bp = {gp, 0x3};
     p_bind_state cs_ = {0}; cs_.kind = 1;
     color_st col = {0, NVN_LOGIC_OP_COPY, NVN_ALPHA_FUNC_GREATER};
@@ -235,16 +271,16 @@ static uint8_t *rec_tri_draw_state(uint8_t *p, prog_t *gp, const void *vbuf, con
     p_bind_handles th = {0}; th.stage = 1; th.first = 0; th.n = 1; th.h[0] = (uint64_t)tex_id | ((uint64_t)samp_id << 20);
     p_viewports vp = {0}; vp.first = 0; vp.n = 1; vp.v[0][2] = (float)w; vp.v[0][3] = (float)h; vp.v[0][5] = 1.0f;
     p_draw dr = {0}; dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
-    p = conf_rec(p, OP_BIND_PROGRAM, &bp, sizeof bp);
-    p = conf_rec(p, OP_BIND_VATTR, &va, sizeof va);
-    p = conf_rec(p, OP_BIND_VSTREAM, &vs, sizeof vs);
-    p = conf_rec(p, OP_BIND_VBUF, &vb, sizeof vb);
-    p = conf_rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col);
-    p = conf_rec(p, OP_ALPHA_REF, &ar, sizeof ar);
-    p = conf_rec(p, OP_BIND_UBO, &ub, sizeof ub);
-    p = conf_rec(p, OP_BIND_TEX, &th, sizeof th);
-    p = conf_rec(p, OP_VIEWPORTS, &vp, sizeof vp);
-    p = conf_rec(p, OP_DRAW, &dr, sizeof dr);
+    p = conf_rec(p, end, OP_BIND_PROGRAM, &bp, sizeof bp);
+    p = conf_rec(p, end, OP_BIND_VATTR, &va, sizeof va);
+    p = conf_rec(p, end, OP_BIND_VSTREAM, &vs, sizeof vs);
+    p = conf_rec(p, end, OP_BIND_VBUF, &vb, sizeof vb);
+    p = conf_rec(p, end, OP_BIND_STATE, &cs_, 4 + sizeof col);
+    p = conf_rec(p, end, OP_ALPHA_REF, &ar, sizeof ar);
+    p = conf_rec(p, end, OP_BIND_UBO, &ub, sizeof ub);
+    p = conf_rec(p, end, OP_BIND_TEX, &th, sizeof th);
+    p = conf_rec(p, end, OP_VIEWPORTS, &vp, sizeof vp);
+    p = conf_rec(p, end, OP_DRAW, &dr, sizeof dr);
     return p;
 }
 
@@ -281,7 +317,7 @@ static int json_extract_int(const char *json, const char *key, int def) {
     return atoi(c + 1);
 }
 
-static char g_hal_json[65536];
+static char g_hal_json[131072];
 static int g_hal_rc = -1;
 
 // ---------- Scenarios ----------
@@ -331,14 +367,20 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
     memset(clr_dst, 0, 4096);
 
     uint8_t cmd[512];
+    const uint8_t *cmd_end = cmd + sizeof cmd;
     uint64_t b2b1[3] = {(uint64_t)(uintptr_t)src, (uint64_t)(uintptr_t)dst, 4096};
     p_clear_buf cb = {(uint64_t)(uintptr_t)clr, 4096, 0xc0ffee42u, 0};
     uint64_t b2b2[3] = {(uint64_t)(uintptr_t)clr, (uint64_t)(uintptr_t)clr_dst, 4096};
     uint8_t *p = cmd;
-    p = conf_rec(p, OP_COPY_B2B, b2b1, sizeof b2b1);
-    p = conf_rec(p, OP_CLEAR_BUF, &cb, sizeof cb);
-    p = conf_rec(p, OP_COPY_B2B, b2b2, sizeof b2b2);
-    conf_rec(p, OP_END, NULL, 0);
+    p = conf_rec(p, cmd_end, OP_COPY_B2B, b2b1, sizeof b2b1);
+    p = conf_rec(p, cmd_end, OP_CLEAR_BUF, &cb, sizeof cb);
+    p = conf_rec(p, cmd_end, OP_COPY_B2B, b2b2, sizeof b2b2);
+    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
+    if (!p) {
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
+        return CONF_FAIL;
+    }
 
     uint64_t q = nvn_new_serial();
     mtl_queue_activate(q);
@@ -353,8 +395,14 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
 
     // Second pass: CPU write after GPU use -> GPU copy -> CPU readback
     for (uint32_t i = 0; i < 1024; i++) src[i] = 0x12345600u + i;
-    p = conf_rec(cmd, OP_COPY_B2B, b2b1, sizeof b2b1);
-    conf_rec(p, OP_END, NULL, 0);
+    p = conf_rec(cmd, cmd_end, OP_COPY_B2B, b2b1, sizeof b2b1);
+    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
+    if (!p) {
+        mtl_queue_forget(q);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
+        return CONF_FAIL;
+    }
     mtl_sub_begin(); mtl_exec(cmd);
     uint64_t f2 = mtl_sub_commit();
     int ok2 = mtl_wait(f2, 2000000000ull);
@@ -364,6 +412,7 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
     }
 
     const char *mode = V.placed ? "placed" : V.fd_alias ? "fd_alias" : "mapped_fallback";
+    mtl_queue_forget(q);
     conf_pool_destroy(&pool);
     if (!match1 || !match2) {
         snprintf(out->detail, sizeof out->detail, "mode=%s ok1=%d m1=%d ok2=%d m2=%d", mode, ok1, match1, ok2, match2);
@@ -459,6 +508,7 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
     mtl_reg_samp(6, &sp);
     if (!vka_samp_id_rec(6, VK_FORMAT_R8G8B8A8_UNORM)) {
+        vka_draw_force(0);
         mtl_tex_release(&ct); mtl_tex_release(&rt);
         mtl_prog_release(&gp); mtl_prog_release(&cp);
         conf_pool_destroy(&pool);
@@ -475,6 +525,7 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     memcpy(ubo, u, sizeof u);
 
     uint8_t cmd[4096];
+    const uint8_t *cmd_end = cmd + sizeof cmd;
     p_set_rt srt = {0}; srt.n = 1; srt.color[0] = &rt;
     p_scissor all = {0, 0, 1 << 16, 1 << 16};
     p_clear_color cc = {0, 0xf, {0.1f, 0.2f, 0.3f, 1.0f}};
@@ -482,13 +533,21 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     p_copy_b2t r_tri = r_bg; r_tri.src = (uintptr_t)rb + 16; r_tri.r.xoffset = 32; r_tri.r.yoffset = 32;
 
     uint8_t *p = cmd;
-    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
-    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
-    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
-    p = rec_tri_draw_state(p, &gp, vbuf, ubo, 400, 6, 64, 64);
-    p = conf_rec(p, OP_COPY_T2B, &r_bg, sizeof r_bg);
-    p = conf_rec(p, OP_COPY_T2B, &r_tri, sizeof r_tri);
-    conf_rec(p, OP_END, NULL, 0);
+    p = conf_rec(p, cmd_end, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, cmd_end, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, cmd_end, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec_tri_draw_state(p, cmd_end, &gp, vbuf, ubo, 400, 6, 64, 64);
+    p = conf_rec(p, cmd_end, OP_COPY_T2B, &r_bg, sizeof r_bg);
+    p = conf_rec(p, cmd_end, OP_COPY_T2B, &r_tri, sizeof r_tri);
+    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
+    if (!p) {
+        vka_draw_force(0);
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
+        return CONF_FAIL;
+    }
 
     uint64_t q = nvn_new_serial();
     mtl_queue_activate(q);
@@ -500,6 +559,8 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     memcpy(&px_tri, rb + 16, 4);
     uint32_t want_bg = rgba8_of(cc.rgba), want_tri = rgba8_of(CONF_TINT);
     if (!ok || px_bg != want_bg || px_tri != want_tri) {
+        vka_draw_force(0);
+        mtl_queue_forget(q);
         mtl_tex_release(&ct); mtl_tex_release(&rt);
         mtl_prog_release(&gp); mtl_prog_release(&cp);
         conf_pool_destroy(&pool);
@@ -513,6 +574,8 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     vka_fmt fmt_tmp;
     for (size_t i = 0; i < sizeof bcn_nvns / sizeof *bcn_nvns; i++) if (vka_fmt_of(bcn_nvns[i], &fmt_tmp)) bcn_ok++;
     if (bcn_ok < (int)(sizeof bcn_nvns / sizeof *bcn_nvns)) {
+        vka_draw_force(0);
+        mtl_queue_forget(q);
         mtl_tex_release(&ct); mtl_tex_release(&rt);
         mtl_prog_release(&gp); mtl_prog_release(&cp);
         conf_pool_destroy(&pool);
@@ -531,12 +594,21 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     mtl_reg_tex(401, &bc1, NULL);
 
     p = cmd;
-    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
-    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
-    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
-    p = rec_tri_draw_state(p, &gp, vbuf, ubo, 401, 6, 64, 64);
-    p = conf_rec(p, OP_COPY_T2B, &r_tri, sizeof r_tri);
-    conf_rec(p, OP_END, NULL, 0);
+    p = conf_rec(p, cmd_end, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, cmd_end, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, cmd_end, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec_tri_draw_state(p, cmd_end, &gp, vbuf, ubo, 401, 6, 64, 64);
+    p = conf_rec(p, cmd_end, OP_COPY_T2B, &r_tri, sizeof r_tri);
+    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
+    if (!p) {
+        vka_draw_force(0);
+        mtl_queue_forget(q);
+        mtl_tex_release(&bc1); mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
+        return CONF_FAIL;
+    }
     mtl_sub_begin(); mtl_exec(cmd);
     uint64_t f2 = mtl_sub_commit();
     ok = mtl_wait(f2, 2000000000ull);
@@ -547,6 +619,8 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
         int d = abs((int)((px_bc1 >> (8 * ch)) & 0xff) - (int)((want_tri >> (8 * ch)) & 0xff));
         if (d > max_diff) max_diff = d;
     }
+    vka_draw_force(0);
+    mtl_queue_forget(q);
     mtl_tex_release(&bc1); mtl_tex_release(&ct); mtl_tex_release(&rt);
     mtl_prog_release(&gp); mtl_prog_release(&cp);
     conf_pool_destroy(&pool);
@@ -568,62 +642,101 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
         snprintf(out->detail, sizeof out->detail, "pool alloc failed");
         return CONF_FAIL;
     }
+    enum { LINGER_SLOTS = 8 };
+    typedef struct {
+        tex_t rt0, rt1;
+        uint8_t cmd[1024];
+        uint64_t fence;
+        int active;
+    } rt_linger_slot_t;
+    rt_linger_slot_t *slots = calloc(LINGER_SLOTS, sizeof *slots);
+    if (!slots) {
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "oom rt linger slots");
+        return CONF_FAIL;
+    }
+
     uint8_t *rb = pool.base + (12u << 20);
     uint64_t q = nvn_new_serial();
     mtl_queue_activate(q);
 
     double rss0 = 0.0;
-    int bad = 0;
+    int bad = 0, overflow = 0;
     for (int it = 0; it < 200; it++) {
+        rt_linger_slot_t *s = &slots[it % LINGER_SLOTS];
+        if (s->active) {
+            if (!mtl_wait(s->fence, 2000000000ull)) bad++;
+            mtl_tex_release(&s->rt0);
+            mtl_tex_release(&s->rt1);
+            s->active = 0;
+        }
         if (it == 16) rss0 = conf_rss_mb();
         mtl_set_frame((uint64_t)(it + 1));
         uint32_t w0 = (it & 1) ? 256 : 192, h0 = (it & 2) ? 256 : 192;
-        tex_t rt0, rt1;
-        conf_make_tex2d(&rt0, pool.base, w0, h0, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
-        conf_make_tex2d(&rt1, pool.base + (4u << 20), 256, 256, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+        conf_make_tex2d(&s->rt0, pool.base, w0, h0, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+        conf_make_tex2d(&s->rt1, pool.base + (4u << 20), 256, 256, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
 
         float col0[4] = {(float)(it % 17) / 16.0f, 0.25f, 0.75f, 1.0f};
         float col1[4] = {0.125f, (float)(it % 13) / 12.0f, 0.5f, 1.0f};
-        p_set_rt srt0 = {0}; srt0.n = 1; srt0.color[0] = &rt0;
-        p_set_rt srt1 = {0}; srt1.n = 1; srt1.color[0] = &rt1;
+        p_set_rt srt0 = {0}; srt0.n = 1; srt0.color[0] = &s->rt0;
+        p_set_rt srt1 = {0}; srt1.n = 1; srt1.color[0] = &s->rt1;
         p_scissor all = {0, 0, 1 << 16, 1 << 16};
         p_clear_color cc0 = {0, 0xf, {col0[0], col0[1], col0[2], col0[3]}};
         p_clear_color cc1 = {0, 0xf, {col1[0], col1[1], col1[2], col1[3]}};
 
-        uint8_t cmd[1024];
-        uint8_t *p = cmd;
-        p = conf_rec(p, OP_SET_RT, &srt0, sizeof srt0);
-        p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
-        p = conf_rec(p, OP_CLEAR_COLOR, &cc0, sizeof cc0);
-        p = conf_rec(p, OP_SET_RT, &srt1, sizeof srt1);
-        p = conf_rec(p, OP_CLEAR_COLOR, &cc1, sizeof cc1);
+        const uint8_t *cmd_end = s->cmd + sizeof s->cmd;
+        uint8_t *p = s->cmd;
+        p = conf_rec(p, cmd_end, OP_SET_RT, &srt0, sizeof srt0);
+        p = conf_rec(p, cmd_end, OP_SCISSOR, &all, sizeof all);
+        p = conf_rec(p, cmd_end, OP_CLEAR_COLOR, &cc0, sizeof cc0);
+        p = conf_rec(p, cmd_end, OP_SET_RT, &srt1, sizeof srt1);
+        p = conf_rec(p, cmd_end, OP_CLEAR_COLOR, &cc1, sizeof cc1);
         int check_rb = (it % 25) == 24;
         if (check_rb) {
-            p_copy_b2t r0 = {0}; r0.src = (uintptr_t)rb; r0.tex = &rt0; r0.r = (NVNcopyRegion){8, 8, 0, 1, 1, 1};
-            p_copy_b2t r1 = {0}; r1.src = (uintptr_t)rb + 16; r1.tex = &rt1; r1.r = (NVNcopyRegion){8, 8, 0, 1, 1, 1};
-            p = conf_rec(p, OP_COPY_T2B, &r0, sizeof r0);
-            p = conf_rec(p, OP_COPY_T2B, &r1, sizeof r1);
+            p_copy_b2t r0 = {0}; r0.src = (uintptr_t)rb; r0.tex = &s->rt0; r0.r = (NVNcopyRegion){8, 8, 0, 1, 1, 1};
+            p_copy_b2t r1 = {0}; r1.src = (uintptr_t)rb + 16; r1.tex = &s->rt1; r1.r = (NVNcopyRegion){8, 8, 0, 1, 1, 1};
+            p = conf_rec(p, cmd_end, OP_COPY_T2B, &r0, sizeof r0);
+            p = conf_rec(p, cmd_end, OP_COPY_T2B, &r1, sizeof r1);
         }
-        conf_rec(p, OP_END, NULL, 0);
+        p = conf_rec(p, cmd_end, OP_END, NULL, 0);
+        if (!p) {
+            mtl_tex_release(&s->rt0);
+            mtl_tex_release(&s->rt1);
+            overflow = 1;
+            break;
+        }
 
-        mtl_sub_begin(); mtl_exec(cmd);
-        uint64_t f = mtl_sub_commit();
-        if (check_rb || (it & 15) == 15) {
-            if (!mtl_wait(f, 2000000000ull)) bad++;
-        }
+        mtl_sub_begin(); mtl_exec(s->cmd);
+        s->fence = mtl_sub_commit();
+        s->active = 1;
         if (check_rb) {
+            if (!mtl_wait(s->fence, 2000000000ull)) bad++;
             uint32_t g0 = 0, g1 = 0;
             memcpy(&g0, rb, 4); memcpy(&g1, rb + 16, 4);
             if (g0 != rgba8_of(col0) || g1 != rgba8_of(col1)) bad++;
+            mtl_tex_release(&s->rt0);
+            mtl_tex_release(&s->rt1);
+            s->active = 0;
         }
-        mtl_tex_release(&rt0);
-        mtl_tex_release(&rt1);
+    }
+    for (int i = 0; i < LINGER_SLOTS; i++) {
+        if (!slots[i].active) continue;
+        if (!mtl_wait(slots[i].fence, 2000000000ull)) bad++;
+        mtl_tex_release(&slots[i].rt0);
+        mtl_tex_release(&slots[i].rt1);
+        slots[i].active = 0;
     }
     mtl_finish();
+    mtl_queue_forget(q);
+    free(slots);
     double rss1 = conf_rss_mb();
     out->rss_delta_mb = rss1 - rss0;
     conf_pool_destroy(&pool);
 
+    if (overflow) {
+        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
+        return CONF_FAIL;
+    }
     if (bad || out->rss_delta_mb > 8.0) {
         snprintf(out->detail, sizeof out->detail, "200 rapid RT cycles bad=%d rss_delta=%.2f MiB", bad, out->rss_delta_mb);
         return CONF_FAIL;
@@ -663,7 +776,14 @@ static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
     mtl_reg_tex(402, &ct, NULL);
     samp_par sp = {0}; sp.minf = sp.magf = NVN_MIN_FILTER_LINEAR; sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
     mtl_reg_samp(7, &sp);
-    vka_samp_id_rec(7, VK_FORMAT_R8G8B8A8_UNORM);
+    if (!vka_samp_id_rec(7, VK_FORMAT_R8G8B8A8_UNORM)) {
+        vka_draw_force(0);
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "sampler registration failed");
+        return CONF_FAIL;
+    }
 
     static const float tri[3][2] = {{-0.8f, -0.8f}, {0.8f, -0.8f}, {0.0f, 0.8f}};
     for (int i = 0; i < 3; i++) { float v[4] = {tri[i][0], tri[i][1], 0.5f, 0.5f}; memcpy(vbuf + 16 * i, v, 16); }
@@ -671,6 +791,7 @@ static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
     memcpy(ubo, u, sizeof u);
 
     uint8_t cmd[8192];
+    const uint8_t *cmd_end = cmd + sizeof cmd;
     p_set_rt srt = {0}; srt.n = 1; srt.color[0] = &rt;
     p_scissor all = {0, 0, 1 << 16, 1 << 16};
     p_clear_color cc = {0, 0xf, {0.0f, 0.0f, 0.0f, 1.0f}};
@@ -678,15 +799,23 @@ static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
     p_copy_b2t r_out = {0}; r_out.src = (uintptr_t)rb; r_out.tex = &rt; r_out.r = (NVNcopyRegion){128, 128, 0, 1, 1, 1};
 
     uint8_t *p = cmd;
-    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
-    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
-    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = conf_rec(p, cmd_end, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, cmd_end, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, cmd_end, OP_CLEAR_COLOR, &cc, sizeof cc);
     for (int d = 0; d < 4; d++) {
-        p = rec_tri_draw_state(p, &gp, vbuf, ubo, 402, 7, 256, 256);
-        if (d < 3) p = conf_rec(p, OP_BARRIER, &bar_bits, sizeof bar_bits);
+        p = rec_tri_draw_state(p, cmd_end, &gp, vbuf, ubo, 402, 7, 256, 256);
+        if (d < 3) p = conf_rec(p, cmd_end, OP_BARRIER, &bar_bits, sizeof bar_bits);
     }
-    p = conf_rec(p, OP_COPY_T2B, &r_out, sizeof r_out);
-    conf_rec(p, OP_END, NULL, 0);
+    p = conf_rec(p, cmd_end, OP_COPY_T2B, &r_out, sizeof r_out);
+    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
+    if (!p) {
+        vka_draw_force(0);
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
+        return CONF_FAIL;
+    }
 
     uint64_t rp0, bf0, bs0, bk0, rp1, bf1, bs1, bk1;
     vka_rp_stats(&rp0, &bf0, &bs0, &bk0);
@@ -706,6 +835,8 @@ static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
     out->bar_kept_delta = bk1 - bk0;
     out->has_rp_metrics = 1;
 
+    vka_draw_force(0);
+    mtl_queue_forget(q);
     mtl_tex_release(&ct); mtl_tex_release(&rt);
     mtl_prog_release(&gp); mtl_prog_release(&cp);
     conf_pool_destroy(&pool);
@@ -752,7 +883,14 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     mtl_reg_tex(403, &ct, NULL);
     samp_par sp = {0}; sp.minf = sp.magf = NVN_MIN_FILTER_LINEAR; sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
     mtl_reg_samp(8, &sp);
-    vka_samp_id_rec(8, VK_FORMAT_R8G8B8A8_UNORM);
+    if (!vka_samp_id_rec(8, VK_FORMAT_R8G8B8A8_UNORM)) {
+        vka_draw_force(0);
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "sampler registration failed");
+        return CONF_FAIL;
+    }
 
     static const float tri[3][2] = {{-0.6f, -0.6f}, {0.6f, -0.6f}, {0.0f, 0.6f}};
     for (int i = 0; i < 3; i++) { float v[4] = {tri[i][0], tri[i][1], 0.5f, 0.5f}; memcpy(vbuf + 16 * i, v, 16); }
@@ -764,6 +902,7 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     size_t cmd_cap = 256u << 10;
     uint8_t *cmd = malloc(cmd_cap);
     if (!cmd) {
+        vka_draw_force(0);
         mtl_tex_release(&ct); mtl_tex_release(&rt);
         mtl_prog_release(&gp); mtl_prog_release(&cp);
         conf_pool_destroy(&pool);
@@ -776,13 +915,23 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     p_clear_color cc = {0, 0xf, {0.0f, 0.0f, 0.0f, 1.0f}};
     p_draw dr = {0}; dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
 
+    const uint8_t *cmd_end = cmd + cmd_cap;
     uint8_t *p = cmd;
-    p = conf_rec(p, OP_SET_RT, &srt, sizeof srt);
-    p = conf_rec(p, OP_SCISSOR, &all, sizeof all);
-    p = conf_rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
-    p = rec_tri_draw_state(p, &gp, vbuf, ubo, 403, 8, 256, 256);
-    for (int d = 1; d < DRAWS_PER_FRAME; d++) p = conf_rec(p, OP_DRAW, &dr, sizeof dr);
-    conf_rec(p, OP_END, NULL, 0);
+    p = conf_rec(p, cmd_end, OP_SET_RT, &srt, sizeof srt);
+    p = conf_rec(p, cmd_end, OP_SCISSOR, &all, sizeof all);
+    p = conf_rec(p, cmd_end, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec_tri_draw_state(p, cmd_end, &gp, vbuf, ubo, 403, 8, 256, 256);
+    for (int d = 1; d < DRAWS_PER_FRAME; d++) p = conf_rec(p, cmd_end, OP_DRAW, &dr, sizeof dr);
+    p = conf_rec(p, cmd_end, OP_END, NULL, 0);
+    if (!p) {
+        free(cmd);
+        vka_draw_force(0);
+        mtl_tex_release(&ct); mtl_tex_release(&rt);
+        mtl_prog_release(&gp); mtl_prog_release(&cp);
+        conf_pool_destroy(&pool);
+        snprintf(out->detail, sizeof out->detail, "command buffer overflow");
+        return CONF_FAIL;
+    }
 
     double target_sec = 3.0;
     const char *env_sec = getenv("DM_CONF_SOAK_SEC");
@@ -794,26 +943,41 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     uint64_t q = nvn_new_serial();
     mtl_queue_activate(q);
 
-    uint64_t t_start = 0, ops0 = 0, subs0 = 0, rec0 = 0;
-    double rss0 = 0.0, temp0 = conf_temp_c();
-    int frames = 0, timed_out = 0;
+    uint64_t t_start = 0, t_pw = 0, ops0 = 0, subs0 = 0, rec0 = 0;
+    double rss0 = 0.0, temp0 = conf_temp_c(), pw_sum = 0.0;
+    int frames = 0, timed_out = 0, pw_n = 0;
     for (;;) {
         mtl_set_frame((uint64_t)(frames + 1));
         if (frames == 5) {
             t_start = conf_mono_ns();
             vka_exec_counts(&ops0, &subs0, &rec0);
             rss0 = conf_rss_mb();
+            double pw = conf_power_w();
+            if (pw > 0.0) { pw_sum += pw; pw_n++; }
+            t_pw = t_start;
         }
         mtl_sub_begin(); mtl_exec(cmd);
         uint64_t f = mtl_sub_commit();
         if (!mtl_wait(f, 5000000000ull)) { timed_out = 1; break; }
         frames++;
-        if (frames >= min_frames && t_start) {
-            double el = (double)(conf_mono_ns() - t_start) / 1e9;
-            if (el >= target_sec) break;
+        if (frames >= 5 && t_start) {
+            uint64_t now = conf_mono_ns();
+            if (now - t_pw >= 200000000ull) {
+                double pw = conf_power_w();
+                if (pw > 0.0) { pw_sum += pw; pw_n++; }
+                t_pw = now;
+            }
+            if (frames >= min_frames) {
+                double el = (double)(now - t_start) / 1e9;
+                if (el >= target_sec) break;
+            }
         }
     }
     mtl_finish();
+    if (frames >= 5) {
+        double pw = conf_power_w();
+        if (pw > 0.0) { pw_sum += pw; pw_n++; }
+    }
     uint64_t ops1 = 0, subs1 = 0, rec1 = 0;
     vka_exec_counts(&ops1, &subs1, &rec1);
     double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;
@@ -823,11 +987,14 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     out->fps_avg = measured_frames / (elapsed_s > 0.0 ? elapsed_s : 0.001);
     out->cpu_frame_ms = measured_frames > 0 ? (double)(rec1 - rec0) / 1e6 / (double)measured_frames : 0.0;
     out->gpu_frame_ms = measured_frames > 0 ? (elapsed_s * 1000.0) / (double)measured_frames : 0.0;
+    out->power_w_avg = pw_n > 0 ? pw_sum / (double)pw_n : 0.0;
     out->rss_delta_mb = rss1 - rss0;
     out->temp_delta_c = (temp0 > 0.0 && temp1 > 0.0) ? (temp1 - temp0) : 0.0;
     out->has_perf_metrics = 1;
 
     free(cmd);
+    vka_draw_force(0);
+    mtl_queue_forget(q);
     mtl_tex_release(&ct); mtl_tex_release(&rt);
     mtl_prog_release(&gp); mtl_prog_release(&cp);
     conf_pool_destroy(&pool);
@@ -857,13 +1024,26 @@ static int filter_matches(const char *filter, const char *id) {
     return !strcmp(filter, id) || !strncmp(id, filter, n);
 }
 
-typedef struct { char *p; int n, at; } jbuf_t;
+typedef struct { char *p; int n, at, truncated; } jbuf_t;
 static void jput(jbuf_t *b, const char *fmt, ...) {
-    if (b->at >= b->n - 1) return;
+    if (b->truncated || !b->p || b->n <= 0 || b->at >= b->n) {
+        b->truncated = 1;
+        return;
+    }
     va_list ap; va_start(ap, fmt);
     int w = vsnprintf(b->p + b->at, (size_t)(b->n - b->at), fmt, ap);
     va_end(ap);
-    if (w > 0) b->at = b->at + w < b->n - 1 ? b->at + w : b->n - 1;
+    if (w < 0) {
+        b->truncated = 1;
+        return;
+    }
+    if (w >= b->n - b->at) {
+        b->at = b->n - 1;
+        b->p[b->at] = 0;
+        b->truncated = 1;
+    } else {
+        b->at += w;
+    }
 }
 static void jstr_esc(jbuf_t *b, const char *s) {
     jput(b, "\"");
@@ -928,75 +1108,111 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     json_extract_str(g_hal_json, "memory_strategy", memory_strategy, sizeof memory_strategy);
     int driver_id = json_extract_int(g_hal_json, "driver_id", 0);
 
-    int jcap = 131072;
-    char *jmem = malloc((size_t)jcap);
-    if (jmem) {
-        jbuf_t jb = {jmem, jcap, 0};
-        jput(&jb, "{\n");
-        jput(&jb, "  \"format\": \"peanuts-conformance/1\",\n");
-        jput(&jb, "  \"filter\": "); jstr_esc(&jb, filter ? filter : ""); jput(&jb, ",\n");
-        jput(&jb, "  \"device\": {\n");
-        jput(&jb, "    \"gpu_vendor\": "); jstr_esc(&jb, gpu_vendor); jput(&jb, ",\n");
-        jput(&jb, "    \"gpu_renderer\": "); jstr_esc(&jb, gpu_renderer); jput(&jb, ",\n");
-        jput(&jb, "    \"driver_name\": "); jstr_esc(&jb, driver_name); jput(&jb, ",\n");
-        jput(&jb, "    \"driver_version\": "); jstr_esc(&jb, driver_ver); jput(&jb, ",\n");
-        jput(&jb, "    \"driver_id\": %d,\n", driver_id);
-        jput(&jb, "    \"selected_backend\": "); jstr_esc(&jb, selected_backend); jput(&jb, ",\n");
-        jput(&jb, "    \"memory_strategy\": "); jstr_esc(&jb, memory_strategy); jput(&jb, "\n");
-        jput(&jb, "  },\n");
-        jput(&jb, "  \"driver_profile\": %s,\n", g_hal_json[0] == '{' ? g_hal_json : "{}");
-        jput(&jb, "  \"summary\": {\n");
-        jput(&jb, "    \"passed\": %d,\n", passed);
-        jput(&jb, "    \"failed\": %d,\n", failed);
-        jput(&jb, "    \"skipped\": %d,\n", skipped);
-        jput(&jb, "    \"duration_sec\": %.3f\n", total_sec);
-        jput(&jb, "  },\n");
-        if (has_perf) {
-            jput(&jb, "  \"perf_micro_soak\": {\n");
-            jput(&jb, "    \"fps_avg\": %.2f,\n", perf_summary.fps_avg);
-            jput(&jb, "    \"cpu_frame_ms\": %.3f,\n", perf_summary.cpu_frame_ms);
-            jput(&jb, "    \"gpu_frame_ms\": %.3f,\n", perf_summary.gpu_frame_ms);
-            jput(&jb, "    \"temp_delta_c\": %.2f,\n", perf_summary.temp_delta_c);
-            jput(&jb, "    \"rss_delta_mb\": %.3f\n", perf_summary.rss_delta_mb);
-            jput(&jb, "  },\n");
-        } else {
-            jput(&jb, "  \"perf_micro_soak\": null,\n");
-        }
-        jput(&jb, "  \"results\": [\n");
-        int first = 1;
-        for (size_t i = 0; i < nscen; i++) {
-            if (!ran[i]) continue;
-            const char *st = statuses[i] == CONF_PASS ? "PASS" : statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
-            jput(&jb, "%s    {\"id\": ", first ? "" : ",\n");
-            jstr_esc(&jb, k_scenarios[i].id);
-            jput(&jb, ", \"category\": "); jstr_esc(&jb, k_scenarios[i].category);
-            jput(&jb, ", \"status\": \"%s\", \"ms\": %.2f, \"detail\": ", st, durations[i]);
-            jstr_esc(&jb, results[i].detail);
-            if (results[i].has_rp_metrics) {
-                jput(&jb, ", \"rp_delta\": %llu, \"bar_full_delta\": %llu, \"bar_scoped_delta\": %llu, \"bar_kept_delta\": %llu",
-                     (unsigned long long)results[i].rp_delta, (unsigned long long)results[i].bar_full_delta,
-                     (unsigned long long)results[i].bar_scoped_delta, (unsigned long long)results[i].bar_kept_delta);
-            }
-            jput(&jb, "}");
-            first = 0;
-        }
-        jput(&jb, "\n  ]\n}\n");
-
-        if (json_out && *json_out) {
-            FILE *f = fopen(json_out, "wb");
-            if (f) {
-                fwrite(jmem, 1, (size_t)jb.at, f);
-                fclose(f);
-                VLOG("conformance: wrote report to %s (%d bytes)", json_out, jb.at);
-            } else {
-                VRED("conformance: cannot write report %s", json_out);
-            }
-        } else {
-            fwrite(jmem, 1, (size_t)jb.at, stdout);
-            fflush(stdout);
-        }
-        free(jmem);
+    const char *app_ver = getenv("DM_APP_VERSION");
+    if (!app_ver || !*app_ver) app_ver = getenv("NX_APP_VERSION");
+    if (!app_ver || !*app_ver) app_ver = "unknown";
+    char commit[64] = "";
+    plat_build_commit(commit, sizeof commit);
+    if (!*commit) {
+        const char *nc = getenv("NX_COMMIT");
+        if (nc && *nc) snprintf(commit, sizeof commit, "%s", nc);
+        else snprintf(commit, sizeof commit, "unknown");
     }
+    char dev_model[128] = "";
+    plat_device_model(dev_model, sizeof dev_model);
+    int android_api = android_get_device_api_level();
+
+    int jcap = 262144;
+    char *jmem = malloc((size_t)jcap);
+    if (!jmem) {
+        free(results); free(statuses); free(durations); free(ran);
+        return -1;
+    }
+    jbuf_t jb = {jmem, jcap, 0, 0};
+    jput(&jb, "{\n");
+    jput(&jb, "  \"format\": \"peanuts-conformance/1\",\n");
+    jput(&jb, "  \"app_version\": "); jstr_esc(&jb, app_ver); jput(&jb, ",\n");
+    jput(&jb, "  \"commit\": "); jstr_esc(&jb, commit); jput(&jb, ",\n");
+    jput(&jb, "  \"filter\": "); jstr_esc(&jb, filter ? filter : ""); jput(&jb, ",\n");
+    jput(&jb, "  \"device\": {\n");
+    jput(&jb, "    \"model\": "); jstr_esc(&jb, dev_model); jput(&jb, ",\n");
+    jput(&jb, "    \"android_api\": %d,\n", android_api);
+    jput(&jb, "    \"gpu_vendor\": "); jstr_esc(&jb, gpu_vendor); jput(&jb, ",\n");
+    jput(&jb, "    \"gpu_renderer\": "); jstr_esc(&jb, gpu_renderer); jput(&jb, ",\n");
+    jput(&jb, "    \"driver_name\": "); jstr_esc(&jb, driver_name); jput(&jb, ",\n");
+    jput(&jb, "    \"driver_version\": "); jstr_esc(&jb, driver_ver); jput(&jb, ",\n");
+    jput(&jb, "    \"driver_id\": %d,\n", driver_id);
+    jput(&jb, "    \"selected_backend\": "); jstr_esc(&jb, selected_backend); jput(&jb, ",\n");
+    jput(&jb, "    \"memory_strategy\": "); jstr_esc(&jb, memory_strategy); jput(&jb, "\n");
+    jput(&jb, "  },\n");
+    jput(&jb, "  \"driver_profile\": %s,\n", (g_hal_rc >= 0 && g_hal_json[0] == '{') ? g_hal_json : "{}");
+    jput(&jb, "  \"summary\": {\n");
+    jput(&jb, "    \"passed\": %d,\n", passed);
+    jput(&jb, "    \"failed\": %d,\n", failed);
+    jput(&jb, "    \"skipped\": %d,\n", skipped);
+    jput(&jb, "    \"duration_sec\": %.3f\n", total_sec);
+    jput(&jb, "  },\n");
+    if (has_perf) {
+        jput(&jb, "  \"perf_micro_soak\": {\n");
+        jput(&jb, "    \"fps_avg\": %.2f,\n", perf_summary.fps_avg);
+        jput(&jb, "    \"cpu_frame_ms\": %.3f,\n", perf_summary.cpu_frame_ms);
+        jput(&jb, "    \"gpu_frame_ms\": %.3f,\n", perf_summary.gpu_frame_ms);
+        jput(&jb, "    \"power_w_avg\": %.3f,\n", perf_summary.power_w_avg);
+        jput(&jb, "    \"temp_delta_c\": %.2f,\n", perf_summary.temp_delta_c);
+        jput(&jb, "    \"rss_delta_mb\": %.3f\n", perf_summary.rss_delta_mb);
+        jput(&jb, "  },\n");
+    } else {
+        jput(&jb, "  \"perf_micro_soak\": null,\n");
+    }
+    jput(&jb, "  \"results\": [\n");
+    int first = 1;
+    for (size_t i = 0; i < nscen; i++) {
+        if (!ran[i]) continue;
+        const char *st = statuses[i] == CONF_PASS ? "PASS" : statuses[i] == CONF_SKIP ? "SKIP" : "FAIL";
+        jput(&jb, "%s    {\"id\": ", first ? "" : ",\n");
+        jstr_esc(&jb, k_scenarios[i].id);
+        jput(&jb, ", \"category\": "); jstr_esc(&jb, k_scenarios[i].category);
+        jput(&jb, ", \"status\": \"%s\", \"ms\": %.2f, \"detail\": ", st, durations[i]);
+        jstr_esc(&jb, results[i].detail);
+        if (results[i].has_rp_metrics) {
+            jput(&jb, ", \"rp_delta\": %llu, \"bar_full_delta\": %llu, \"bar_scoped_delta\": %llu, \"bar_kept_delta\": %llu",
+                 (unsigned long long)results[i].rp_delta, (unsigned long long)results[i].bar_full_delta,
+                 (unsigned long long)results[i].bar_scoped_delta, (unsigned long long)results[i].bar_kept_delta);
+        }
+        jput(&jb, "}");
+        first = 0;
+    }
+    jput(&jb, "\n  ]\n}\n");
+
+    if (jb.truncated) {
+        VRED("conformance: JSON report truncated (capacity %d)", jcap);
+        free(jmem);
+        free(results); free(statuses); free(durations); free(ran);
+        return -1;
+    }
+
+    if (json_out && *json_out) {
+        FILE *f = fopen(json_out, "wb");
+        if (!f) {
+            VRED("conformance: cannot write report %s", json_out);
+            free(jmem);
+            free(results); free(statuses); free(durations); free(ran);
+            return -1;
+        }
+        size_t written = fwrite(jmem, 1, (size_t)jb.at, f);
+        int close_rc = fclose(f);
+        if (written != (size_t)jb.at || close_rc != 0) {
+            VRED("conformance: failed writing report %s", json_out);
+            free(jmem);
+            free(results); free(statuses); free(durations); free(ran);
+            return -1;
+        }
+        VLOG("conformance: wrote report to %s (%d bytes)", json_out, jb.at);
+    } else {
+        fwrite(jmem, 1, (size_t)jb.at, stdout);
+        fflush(stdout);
+    }
+    free(jmem);
 
     VLOG("conformance: summary passed=%d failed=%d skipped=%d duration=%.2fs", passed, failed, skipped, total_sec);
     free(results); free(statuses); free(durations); free(ran);

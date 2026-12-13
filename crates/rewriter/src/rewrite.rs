@@ -14,7 +14,7 @@ use crate::asm::{
 };
 use crate::eh_frame::{data_blocks, function_starts};
 use crate::nso::Module;
-use crate::patches::{apply_patch_ops, AppliedCut, ObsEntry, PatchDiagnostic, PatchError, PatchTables};
+use crate::patches::{apply_patch_ops, AppliedCut, ObsEntry, PatchApplyContext, PatchDiagnostic, PatchError, PatchTables};
 use crate::spin::{emit_spin_pc, find_all_spin_regions, spin_rebranch, SpinNodeKind, SpinRegion, SPIN_WIN};
 
 #[derive(Debug, Error)]
@@ -523,13 +523,16 @@ fn find_windows(img: &[u8], fa: usize, fb: usize) -> Vec<Vec<usize>> {
     out
 }
 
+type JumpTableMatch = (Option<(usize, usize)>, Option<Vec<usize>>, bool);
+type ScanChunkResult = (Vec<(usize, SiteKind)>, Vec<(usize, usize)>);
+
 fn try_resolve_jump_table(
     img: &[u8],
     fa: usize,
     fb: usize,
     j_idx: usize,
     addrs: &[usize],
-) -> Option<(Option<(usize, usize)>, Option<Vec<usize>>, bool)> {
+) -> Option<JumpTableMatch> {
     // 1. Byte/halfword form: adr x18, #L; ldrb/ldrh wIdx, ...; add x18, x18, xIdx, lsl #2; br x18
     let j_addr = addrs[j_idx];
     let ctx_start = j_idx.saturating_sub(16);
@@ -708,7 +711,7 @@ fn retry_block_for(
 /// Rewrites an NSO/NRO module identically to `patch_nso.py`.
 pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<RewriteOutput, RewriteError> {
     let bss = module.bss;
-    let near_patch_off = ((((module.image.len() + bss + 0x3FFF) & !0x3FFF) + 0x4000 + 0xFFFF) & !0xFFFF) as usize;
+    let near_patch_off = (((module.image.len() + bss + 0x3FFF) & !0x3FFF) + 0x4000 + 0xFFFF) & !0xFFFF;
     let far = near_patch_off > 0x700_0000;
     let big_text = far && module.text_end() + 0x200_0000 > 0x800_0000 - 0x10000;
     let two = big_text && module.text_end() > 0x800_0000 - 0x10000;
@@ -775,16 +778,15 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     }
 
     if let Some(manifest) = opts.patch_ops {
-        let (applied, diags) = apply_patch_ops(
-            &mut img,
+        let ctx = PatchApplyContext {
             text_end,
             ro_off,
             data_off,
-            opts.module_name,
-            &build_id,
-            manifest,
-            opts.allow_raw_cuts,
-        );
+            module_name: opts.module_name,
+            build_id_hex16: &build_id,
+            allow_raw_cuts: opts.allow_raw_cuts,
+        };
+        let (applied, diags) = apply_patch_ops(&mut img, &ctx, manifest);
         cuts.extend(applied);
         diagnostics.extend(diags);
     }
@@ -850,7 +852,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         }
     }
 
-    let chunk_results: Vec<(Vec<(usize, SiteKind)>, Vec<(usize, usize)>)> = chunks
+    let chunk_results: Vec<ScanChunkResult> = chunks
         .par_iter()
         .map(|&(lo, hi)| {
             let mut kl = Vec::new();

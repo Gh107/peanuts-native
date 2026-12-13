@@ -368,6 +368,7 @@ impl UpdateImpact {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDigest {
     pub sha256: String,
+    pub code_sha256: Option<String>,
     pub impact: UpdateImpact,
 }
 
@@ -493,10 +494,25 @@ fn parse_modules(doc: &Table) -> Result<BTreeMap<String, ModuleDigest>, PnkError
                 format!("{name}: sha256 must be 64 lower-case hex digits"),
             ));
         }
+        let code_sha256 = match opt_str(m, "code_sha256", &scope)? {
+            Some(s) => {
+                if !is_hex(s, 64, 64, true) {
+                    return Err(PnkError::new(
+                        "schema:modules.code_sha256",
+                        format!("{name}: code_sha256 must be 64 lower-case hex digits"),
+                    ));
+                }
+                Some(s.to_string())
+            }
+            None => None,
+        };
         let impact_str = req_str(m, "impact", &scope)?;
         let impact = UpdateImpact::parse(impact_str)
             .ok_or_else(|| PnkError::new("schema:modules.impact", format!("{name}: unknown impact {impact_str:?}")))?;
-        modules.insert(name.to_string(), ModuleDigest { sha256: sha256.to_string(), impact });
+        modules.insert(
+            name.to_string(),
+            ModuleDigest { sha256: sha256.to_string(), code_sha256, impact },
+        );
     }
     if !modules.contains_key("profile") {
         return Err(PnkError::new("schema:modules", "[modules] must include `profile`"));
@@ -657,6 +673,14 @@ pub struct DeviceReport {
     pub status: CompatStatus,
     pub fps_avg: Option<f64>,
     pub fps_p1: Option<f64>,
+    pub temp_c_avg: Option<f64>,
+    pub temp_c_peak: Option<f64>,
+    pub power_w_avg: Option<f64>,
+    pub cpu_frame_ms: Option<f64>,
+    pub gpu_frame_ms: Option<f64>,
+    pub ram_peak_mb: Option<f64>,
+    pub ram_drift_mb_per_min: Option<f64>,
+    pub render_passes_avg: Option<f64>,
     pub screen_shape: Option<String>,
     pub tested_on: Option<String>,
     pub notes: Option<String>,
@@ -775,6 +799,14 @@ pub fn parse_compat_report(bytes: &[u8]) -> Result<CompatReport, PnkError> {
                 status: st,
                 fps_avg: opt_f64(t, "fps_avg", "device_reports")?,
                 fps_p1: opt_f64(t, "fps_p1", "device_reports")?,
+                temp_c_avg: opt_f64(t, "temp_c_avg", "device_reports")?,
+                temp_c_peak: opt_f64(t, "temp_c_peak", "device_reports")?,
+                power_w_avg: opt_f64(t, "power_w_avg", "device_reports")?,
+                cpu_frame_ms: opt_f64(t, "cpu_frame_ms", "device_reports")?,
+                gpu_frame_ms: opt_f64(t, "gpu_frame_ms", "device_reports")?,
+                ram_peak_mb: opt_f64(t, "ram_peak_mb", "device_reports")?,
+                ram_drift_mb_per_min: opt_f64(t, "ram_drift_mb_per_min", "device_reports")?,
+                render_passes_avg: opt_f64(t, "render_passes_avg", "device_reports")?,
                 screen_shape: opt_str(t, "screen_shape", "device_reports")?.map(str::to_string),
                 tested_on: opt_str(t, "tested_on", "device_reports")?.map(str::to_string),
                 notes: opt_str(t, "notes", "device_reports")?.map(str::to_string),

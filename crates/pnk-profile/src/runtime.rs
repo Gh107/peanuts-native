@@ -8,20 +8,31 @@ use serde::{Deserialize, Serialize};
 /// Engine family / curated preset classification (`02-CORE-KIT-CONTRACT-AND-BASELINES.md`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineSpec {
+    #[serde(default = "default_family")]
     pub family: String,
+    #[serde(default = "default_preset")]
     pub preset: String,
+}
+
+fn default_family() -> String {
+    "custom".into()
+}
+fn default_preset() -> String {
+    "custom_v1".into()
 }
 
 impl Default for EngineSpec {
     fn default() -> Self {
-        Self { family: "custom".into(), preset: "custom_v1".into() }
+        Self { family: default_family(), preset: default_preset() }
     }
 }
 
 /// Horizon / game memory layout (`[memory]`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemorySpec {
+    #[serde(default = "default_mem_reserve")]
     pub mem_reserve: u64,
+    #[serde(default = "default_mem_alias")]
     pub mem_alias: u64,
     #[serde(default = "default_sys_resource")]
     pub sys_resource: u64,
@@ -31,16 +42,24 @@ pub struct MemorySpec {
     pub mem_stack: u64,
     #[serde(default = "default_mem_used")]
     pub mem_used: u64,
-    #[serde(default)]
+    #[serde(default = "default_address_space_bits")]
     pub address_space_bits: u8,
     #[serde(default)]
     pub stdalloc_cap: u64,
     #[serde(default = "default_true")]
     pub mem_map_limit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alloc_big_align: Option<bool>,
 }
 
+fn default_mem_reserve() -> u64 {
+    0x2000_0000
+}
+fn default_mem_alias() -> u64 {
+    0x1_0000_0000
+}
 fn default_sys_resource() -> u64 {
-    0x0200_0000
+    0x1000_0000
 }
 fn default_app_pool() -> u64 {
     0xCD50_0000
@@ -51,6 +70,9 @@ fn default_mem_stack() -> u64 {
 fn default_mem_used() -> u64 {
     0x0400_0000
 }
+fn default_address_space_bits() -> u8 {
+    36
+}
 fn default_true() -> bool {
     true
 }
@@ -58,15 +80,16 @@ fn default_true() -> bool {
 impl Default for MemorySpec {
     fn default() -> Self {
         Self {
-            mem_reserve: 0x2000_0000,
-            mem_alias: 0x1_0000_0000,
+            mem_reserve: default_mem_reserve(),
+            mem_alias: default_mem_alias(),
             sys_resource: default_sys_resource(),
             app_pool: default_app_pool(),
             mem_stack: default_mem_stack(),
             mem_used: default_mem_used(),
-            address_space_bits: 0,
+            address_space_bits: default_address_space_bits(),
             stdalloc_cap: 0,
             mem_map_limit: true,
+            alloc_big_align: None,
         }
     }
 }
@@ -130,6 +153,10 @@ pub struct DisplayDefaults {
     #[serde(default = "default_screen_mode")]
     pub screen_mode: String,
     #[serde(default)]
+    pub screen_mode_free: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_mode_handheld: Option<String>,
+    #[serde(default)]
     pub screen_mode_note: Option<String>,
     #[serde(default)]
     pub android_window: Option<String>,
@@ -144,7 +171,7 @@ pub struct DisplayDefaults {
 }
 
 fn default_op_mode() -> String {
-    "console".into()
+    "auto".into()
 }
 fn default_perf_mode() -> String {
     "follow".into()
@@ -159,6 +186,8 @@ impl Default for DisplayDefaults {
             op_mode: default_op_mode(),
             perf_mode: default_perf_mode(),
             screen_mode: default_screen_mode(),
+            screen_mode_free: false,
+            screen_mode_handheld: None,
             screen_mode_note: None,
             android_window: None,
             render_base: None,
@@ -210,6 +239,10 @@ pub struct GpuPolicies {
     pub fg_grid: bool,
     #[serde(default)]
     pub fg_compositor_rotate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_draws: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tex_residency_mb: Option<u32>,
 }
 
 fn default_std() -> String {
@@ -265,6 +298,8 @@ impl Default for GpuPolicies {
             sb_gw: false,
             fg_grid: false,
             fg_compositor_rotate: false,
+            chunk_draws: None,
+            tex_residency_mb: None,
         }
     }
 }
@@ -302,7 +337,7 @@ pub struct HostPolicies {
     pub spin_budget_us: u16,
     #[serde(default = "default_off")]
     pub core_preempt: String,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub alloc_big_align: bool,
     #[serde(default = "default_frames")]
     pub audio_clock: String,
@@ -330,7 +365,7 @@ impl Default for HostPolicies {
             thread_pacing: default_power_save(),
             spin_budget_us: default_spin_us(),
             core_preempt: default_off(),
-            alloc_big_align: false,
+            alloc_big_align: true,
             audio_clock: default_frames(),
             audio_feeder_ring: true,
             ikb_appear_delay: 0,
@@ -344,6 +379,8 @@ impl Default for HostPolicies {
 pub struct PowerPolicies {
     #[serde(default = "default_off")]
     pub gpu_floor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_floor_pct: Option<u8>,
     #[serde(default = "default_hint_only")]
     pub adpf: String,
     #[serde(default)]
@@ -356,7 +393,7 @@ fn default_hint_only() -> String {
 
 impl Default for PowerPolicies {
     fn default() -> Self {
-        Self { gpu_floor: default_off(), adpf: default_hint_only(), thermal_cap_30fps: false }
+        Self { gpu_floor: default_off(), gpu_floor_pct: None, adpf: default_hint_only(), thermal_cap_30fps: false }
     }
 }
 
@@ -436,12 +473,14 @@ fn default_restart() -> String {
 /// Launch / identity metadata kept in `play` scope (`[metadata]`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileMetadata {
-    pub title_id: String,
-    pub program_id: String,
-    pub name: String,
-    pub package: String,
     #[serde(default)]
-    pub modules: Vec<String>,
+    pub title_id: String,
+    #[serde(default)]
+    pub program_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub package: String,
     #[serde(default)]
     pub romfs_marker: String,
     #[serde(default)]
@@ -458,10 +497,6 @@ pub struct ProfileMetadata {
     pub game_env: Option<String>,
     #[serde(default)]
     pub fastboot_env: Option<String>,
-    #[serde(default)]
-    pub romfs_substitute: Option<String>,
-    #[serde(default)]
-    pub romfs_check: Vec<String>,
     #[serde(default)]
     pub cheats: Vec<String>,
     #[serde(default)]

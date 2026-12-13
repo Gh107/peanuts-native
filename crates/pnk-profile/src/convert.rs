@@ -20,10 +20,25 @@ pub enum ConvertError {
 /// Migration destination bucket for each `game.tsv` key (`02-CORE-KIT-CONTRACT-AND-BASELINES.md` §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KeyBucket {
+    Meta,
     RuntimePlay,
+    Content,
     Shaders,
     PatchesOrDisplay,
     DroppedApple,
+}
+
+/// Kit/launcher metadata separated out of `game.tsv` (`meta` impact).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MetaMigrationData {
+    pub modules: Vec<String>,
+    pub romfs_check: Vec<String>,
+}
+
+/// Content overlay rows separated out of `game.tsv` into `content/` (`content` impact).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContentMigrationData {
+    pub romfs_substitute: Vec<String>,
 }
 
 /// Shader-impact rows separated out of `game.tsv` into `shaders/` & `kit.toml` (`shaders` impact).
@@ -67,6 +82,8 @@ pub struct CodeDisplayMigrationData {
 pub struct ConvertedProfile {
     pub game_id: String,
     pub runtime: RuntimeProfile,
+    pub meta: MetaMigrationData,
+    pub content: ContentMigrationData,
     pub shaders: ShaderMigrationData,
     pub patches_or_display: CodeDisplayMigrationData,
     pub dropped_apple_keys: Vec<(String, String)>,
@@ -123,6 +140,12 @@ fn parse_recommend_rule(cols: &[String]) -> DriverRule {
         rule.set_option = Some(opt.to_string());
     } else if !action_raw.is_empty() {
         rule.set_policy = Some(action_raw.to_string());
+    }
+    if cols.len() > 2 {
+        let note = cols[2..].join(" ").trim().to_string();
+        if !note.is_empty() {
+            rule.note = Some(note);
+        }
     }
     rule
 }
@@ -195,7 +218,7 @@ fn detect_engine_family_and_preset(
         || marker.ends_with("data.unity3d") || marker.contains("streamingassets")
         || rows.iter().any(|(_, k, v)| k == "fps_lock" && v.iter().any(|c| c.contains("Unity")))
     {
-        if runtime.policies.host.core_preempt == "lock" || name_lc.contains("mystery dungeon") {
+        if runtime.policies.host.core_preempt == "timed_lock_20s" || name_lc.contains("mystery dungeon") {
             return ("unity_2018".into(), "unity_2018_v1".into());
         }
         return ("unity_modern".into(), "unity_modern_v1".into());
@@ -244,6 +267,8 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
     }
 
     let mut runtime = RuntimeProfile::default();
+    let mut meta = MetaMigrationData::default();
+    let mut content = ContentMigrationData::default();
     let mut shaders = ShaderMigrationData::default();
     let mut code_disp = CodeDisplayMigrationData::default();
     let mut dropped_apple = Vec::new();
@@ -275,8 +300,8 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 bump(KeyBucket::RuntimePlay);
             }
             "modules" => {
-                runtime.metadata.modules = first.split_whitespace().map(str::to_string).collect();
-                bump(KeyBucket::RuntimePlay);
+                meta.modules = first.split_whitespace().map(str::to_string).collect();
+                bump(KeyBucket::Meta);
             }
             "romfs_marker" => {
                 runtime.metadata.romfs_marker = joined;
@@ -315,12 +340,12 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 bump(KeyBucket::RuntimePlay);
             }
             "romfs_substitute" => {
-                runtime.metadata.romfs_substitute = Some(joined);
-                bump(KeyBucket::RuntimePlay);
+                content.romfs_substitute.push(joined);
+                bump(KeyBucket::Content);
             }
             "romfs_check" => {
-                runtime.metadata.romfs_check.push(joined);
-                bump(KeyBucket::RuntimePlay);
+                meta.romfs_check.push(joined);
+                bump(KeyBucket::Meta);
             }
             "cheats" => {
                 runtime.metadata.cheats.push(joined);
@@ -442,7 +467,10 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
 
             // --- Display Defaults (runtime.toml `play`) ---
             "op_mode" => {
-                runtime.display_defaults.op_mode = first.to_string();
+                runtime.display_defaults.op_mode = match first {
+                    "console" | "auto" | "" => "auto".into(),
+                    other => other.to_string(),
+                };
                 bump(KeyBucket::RuntimePlay);
             }
             "perf_mode" => {
@@ -451,20 +479,28 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
             }
             "screen_mode" => {
                 runtime.display_defaults.screen_mode = first.to_string();
+                if first == "free" {
+                    runtime.display_defaults.screen_mode_free = true;
+                }
                 if vals.len() > 1 {
                     runtime.display_defaults.screen_mode_note = Some(vals[1..].join(" "));
                 }
                 bump(KeyBucket::RuntimePlay);
             }
             "screen_mode_free" => {
-                if first == "1" {
+                let enabled = first == "1" || first == "on" || first == "true";
+                runtime.display_defaults.screen_mode_free = enabled;
+                if enabled && runtime.display_defaults.screen_mode == "default" {
                     runtime.display_defaults.screen_mode = "free".into();
                 }
                 bump(KeyBucket::RuntimePlay);
             }
             "screen_mode_handheld" => {
-                if first != "off" {
-                    runtime.display_defaults.screen_mode = first.to_string();
+                if !first.is_empty() && first != "off" && first != "0" {
+                    runtime.display_defaults.screen_mode_handheld = Some(first.to_string());
+                    if runtime.display_defaults.screen_mode == "default" {
+                        runtime.display_defaults.screen_mode = first.to_string();
+                    }
                 }
                 bump(KeyBucket::RuntimePlay);
             }
@@ -495,12 +531,8 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
 
             // --- Policies (runtime.toml `play`) ---
             "tex_flush_upload" => {
-                if first == "on" {
-                    runtime.policies.gpu.tex_upload_track = if runtime.policies.gpu.tex_upload_track == "dirty" {
-                        "flush_and_dirty".into()
-                    } else {
-                        "flush".into()
-                    };
+                if first == "on" && runtime.policies.gpu.tex_upload_track != "flush_and_dirty" {
+                    runtime.policies.gpu.tex_upload_track = "flush".into();
                 }
                 bump(KeyBucket::RuntimePlay);
             }
@@ -575,7 +607,7 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 bump(KeyBucket::RuntimePlay);
             }
             "alloc_big_align" => {
-                runtime.policies.host.alloc_big_align = first == "on";
+                runtime.policies.host.alloc_big_align = first != "off" && first != "0" && first != "false";
                 bump(KeyBucket::RuntimePlay);
             }
             "audio_clock" => {
@@ -747,6 +779,8 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
     Ok(ConvertedProfile {
         game_id: game_id.into(),
         runtime,
+        meta,
+        content,
         shaders,
         patches_or_display: code_disp,
         dropped_apple_keys: dropped_apple,

@@ -6,7 +6,9 @@ use crate::manifest::{
     parse_compat_report, parse_kit_manifest, BuildEntry, BuildStatus, CompatReport, KitManifest, ShaderResolutionMode,
 };
 use crate::patches::{parse_patches_with_capabilities, PatchManifest};
-use crate::trust::{evaluate_capabilities, verify_kit_signature, CapabilityDecision, KitVerification, TrustPolicy};
+use crate::trust::{
+    evaluate_capabilities, verify_kit_signature, CapabilityDecision, KitVerification, TrustPolicy, TrustTier,
+};
 
 /// Build resolution result for a player's `main` build ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,9 +41,11 @@ impl PnkKit {
         let needle = build_id.trim();
         let matched: Option<&BuildEntry> = self.manifest.builds.values().find(|b| {
             b.main.eq_ignore_ascii_case(needle)
-                || (needle.len() >= 16
-                    && b.main.len() >= 16
-                    && b.main[..16].eq_ignore_ascii_case(&needle[..16]))
+                || b.main
+                    .as_bytes()
+                    .get(..16)
+                    .zip(needle.as_bytes().get(..16))
+                    .is_some_and(|(a, n)| a.eq_ignore_ascii_case(n))
         });
         if let Some(b) = matched {
             ResolvedBuild::Matched {
@@ -84,7 +88,11 @@ fn verify_modules(container: &PnkContainer, manifest: &KitManifest) -> Result<()
     Ok(())
 }
 
-fn enforce_module_capabilities(container: &PnkContainer, manifest: &KitManifest) -> Result<(), PnkError> {
+fn enforce_module_capabilities(
+    container: &PnkContainer,
+    manifest: &KitManifest,
+    tier: TrustTier,
+) -> Result<(), PnkError> {
     let caps = &manifest.capabilities;
     if !caps.content_recipes && container.entries.keys().any(|k| k.starts_with("content/")) {
         return Err(PnkError::new("capability", "archive contains content/ but capabilities.content_recipes is false"));
@@ -95,6 +103,23 @@ fn enforce_module_capabilities(container: &PnkContainer, manifest: &KitManifest)
     if !caps.custom_readers && container.entries.keys().any(|k| k.starts_with("readers/")) {
         return Err(PnkError::new("capability", "archive contains readers/ but capabilities.custom_readers is false"));
     }
+    if !caps.anchors && container.get("profile/anchors.toml").is_some() {
+        return Err(PnkError::new(
+            "capability",
+            "archive contains profile/anchors.toml but capabilities.anchors is false",
+        ));
+    }
+    if tier != TrustTier::Official
+        && container
+            .entries
+            .keys()
+            .any(|k| k.starts_with("readers/") && k.to_ascii_lowercase().ends_with(".wasm"))
+    {
+        return Err(PnkError::new(
+            "capability",
+            "readers/*.wasm requires TrustTier::Official signature",
+        ));
+    }
     Ok(())
 }
 
@@ -104,7 +129,7 @@ pub fn load(data: &[u8], policy: &TrustPolicy) -> Result<PnkKit, PnkError> {
     let manifest = parse_kit_manifest(container.kit_toml())?;
     let verification = verify_kit_signature(container.kit_toml(), container.kit_sig(), &manifest.signers, policy)?;
     verify_modules(&container, &manifest)?;
-    enforce_module_capabilities(&container, &manifest)?;
+    enforce_module_capabilities(&container, &manifest, verification.tier)?;
 
     let compat = match container.compat_toml() {
         Some(bytes) => Some(parse_compat_report(bytes)?),

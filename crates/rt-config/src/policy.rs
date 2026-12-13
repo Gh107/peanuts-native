@@ -1,6 +1,8 @@
 //! Typed Core Policy enums, subsystem configs, and immutable `PnEngineConfig` snapshot.
 
-use crate::epochs::{pn_epoch_active, PnEpochGateId, PN_EPOCH_CURRENT};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use crate::epochs::{epoch_active, PnEpochGateId, PN_EPOCH_CURRENT};
 
 /// Real engine families identified across the 271-profile corpus.
 #[repr(u8)]
@@ -56,7 +58,8 @@ pub enum PnTexResidencyPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PnTexUploadTrackPolicy {
     Follow = 0,
-    FlushAndDirty = 1,
+    Flush = 1,
+    FlushAndDirty = 2,
 }
 
 /// Policy 3: Lingering texture lifetime policy (`[policies.gpu].tex_linger`).
@@ -232,7 +235,7 @@ pub struct PnPacingPolicy {
     pub fps_limit_present: bool,
     pub fps_hold: bool,
     pub fps_decouple: bool,
-    pub fps_elapsed_step: bool,
+    pub fps_step_elapsed: bool,
 }
 
 impl Default for PnPacingPolicy {
@@ -242,11 +245,11 @@ impl Default for PnPacingPolicy {
             fps_limit_max: 60,
             fps_limit_min: 0,
             fps_target: 0,
-            present_interval: PnPresentIntervalPolicy::Display,
+            present_interval: PnPresentIntervalPolicy::Game,
             fps_limit_present: false,
             fps_hold: true,
             fps_decouple: true,
-            fps_elapsed_step: false,
+            fps_step_elapsed: false,
         }
     }
 }
@@ -362,7 +365,7 @@ impl Default for PnHostPolicyConfig {
             spin_budget_us: 25,
             core_preempt: PnCorePreemptPolicy::Off,
             core_lock_secs: 20,
-            audio_clock: PnAudioClockPolicy::Own,
+            audio_clock: PnAudioClockPolicy::Frames,
             audio_feeder_ring: true,
             audren_wait: true,
             codec_thread: true,
@@ -477,41 +480,37 @@ impl PnEngineConfig {
         let b = self.baseline_epoch;
         let h = self.epoch_holds_mask;
 
-        self.gpu.img_decl_remake = pn_epoch_active(b, PnEpochGateId::VkImgDeclRemake, h);
-        self.gpu.img_dead_sweep = pn_epoch_active(b, PnEpochGateId::VkImgDead, h);
-        self.gpu.tex_linger = if pn_epoch_active(b, PnEpochGateId::VkTexLingerFresh, h) {
+        self.gpu.img_decl_remake = epoch_active(b, PnEpochGateId::VkImgDeclRemake, h);
+        self.gpu.img_dead_sweep = epoch_active(b, PnEpochGateId::VkImgDead, h);
+        self.gpu.tex_linger = if epoch_active(b, PnEpochGateId::VkTexLingerFresh, h) {
             PnTexLingerPolicy::FreshFrameRt
         } else {
             PnTexLingerPolicy::Off
         };
-        self.gpu.img_gpu_once = pn_epoch_active(b, PnEpochGateId::VkImgGpuOnce, h);
-        self.gpu.chunk_draws = if pn_epoch_active(b, PnEpochGateId::VkChunkBaseline600, h) {
+        self.gpu.img_gpu_once = epoch_active(b, PnEpochGateId::VkImgGpuOnce, h);
+        self.gpu.chunk_draws = if epoch_active(b, PnEpochGateId::VkChunkBaseline600, h) {
             600
         } else {
             150
         };
         self.gpu.chunk_pass_draws = self.gpu.chunk_draws;
-        self.gpu.ubwc_enabled = pn_epoch_active(b, PnEpochGateId::VkUbwcEnabled, h);
+        self.gpu.ubwc_enabled = epoch_active(b, PnEpochGateId::VkUbwcEnabled, h);
 
         self.nvn.drop_pool_ft_on_finalize =
-            pn_epoch_active(b, PnEpochGateId::NvnDropPoolFtOnFinalize, h);
-        self.nvn.replay_threading = if pn_epoch_active(b, PnEpochGateId::NvnAsyncCmdWorker, h) {
+            epoch_active(b, PnEpochGateId::NvnDropPoolFtOnFinalize, h);
+        self.nvn.replay_threading = if epoch_active(b, PnEpochGateId::NvnAsyncCmdWorker, h) {
             PnNvnReplayThreadingPolicy::Worker
         } else {
             PnNvnReplayThreadingPolicy::Inline
         };
 
-        self.host.thread_pacing = if pn_epoch_active(b, PnEpochGateId::HostPowerAwareSpinFutex, h)
+        self.host.thread_pacing = if epoch_active(b, PnEpochGateId::HostPowerAwareSpinFutex, h)
         {
             PnThreadPacingPolicy::PowerSave
         } else {
             PnThreadPacingPolicy::Balanced
         };
-        self.host.audio_clock = if pn_epoch_active(b, PnEpochGateId::HostAudioOwnClock, h) {
-            PnAudioClockPolicy::Own
-        } else {
-            PnAudioClockPolicy::Frames
-        };
+        self.host.audio_clock = PnAudioClockPolicy::Frames;
     }
 
     /// Returns `true` when all optional subsystems, power-wasting floors, and debug sinks are off.
@@ -543,15 +542,16 @@ impl Default for PnEngineConfig {
 }
 
 /// Returns the default cool `PnEngineConfig` at `PN_EPOCH_CURRENT`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pn_engine_config_default() -> PnEngineConfig {
-    PnEngineConfig::cool_baseline()
+    catch_unwind(PnEngineConfig::cool_baseline).unwrap_or_else(|_| PnEngineConfig::cool_baseline())
 }
 
 /// Returns a `PnEngineConfig` with policy defaults resolved for `(baseline, holds_mask)`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pn_engine_config_for_baseline(baseline: u32, holds_mask: u64) -> PnEngineConfig {
-    PnEngineConfig::with_baseline(baseline, holds_mask)
+    catch_unwind(|| PnEngineConfig::with_baseline(baseline, holds_mask))
+        .unwrap_or_else(|_| PnEngineConfig::cool_baseline())
 }
 
 /// Returns `true` if `cfg` is non-null and has zero-idle-cost defaults active.
@@ -559,10 +559,13 @@ pub extern "C" fn pn_engine_config_for_baseline(baseline: u32, holds_mask: u64) 
 /// # Safety
 ///
 /// `cfg` must be either null or a valid, aligned pointer to a `PnEngineConfig`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_engine_config_is_zero_idle_cost(cfg: *const PnEngineConfig) -> bool {
-    if cfg.is_null() {
-        return false;
-    }
-    (*cfg).is_zero_idle_cost()
+    catch_unwind(AssertUnwindSafe(|| {
+        if cfg.is_null() {
+            return false;
+        }
+        unsafe { (*cfg).is_zero_idle_cost() }
+    }))
+    .unwrap_or(false)
 }

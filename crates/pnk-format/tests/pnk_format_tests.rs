@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use ed25519_dalek::{Signer, SigningKey};
 use pnk_format::{
-    build_pnk_zip, canonical_module_digest, format_signature_line, key_id_hex, load, parse_patches_with_capabilities,
-    sha256_bytes, BaselineCompatibility, BaselineWindow, Capabilities, ResolvedBuild, SignatureState, TrustPolicy,
-    TrustTier, UpdateImpact,
+    build_pnk_zip, canonical_module_digest, evaluate_capabilities, format_signature_line, key_id_hex, load,
+    parse_compat_report, parse_patches, parse_patches_with_capabilities, sha256_bytes, verify_kit_signature,
+    BaselineCompatibility, BaselineWindow, Capabilities, CapabilityGateState, PatchSite, ResolvedBuild,
+    SignatureState, TrustPolicy, TrustTier, UpdateImpact,
 };
 
 fn build_sample_kit(
@@ -17,16 +18,14 @@ fn build_sample_kit(
     let profile_bytes = b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"nintendo_sead\"\npreset = \"nintendo_sead_v1\"\n";
     let patches_bytes = b"format = \"patch-ops/1\"\n[[op]]\nop = \"nop\"\nsite = \"0x100\"\nexpect = \"1F 20 03 D5\"\ncount = 1\n";
 
-    let mut profile_files: Vec<(&str, &[u8])> = vec![
-        ("profile/patches.toml", patches_bytes),
-        ("profile/runtime.toml", profile_bytes),
-    ];
-    profile_files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    let profile_sha = canonical_module_digest(&profile_files);
-
-    let mut module_lines = format!("profile = {{ sha256 = \"{profile_sha}\", impact = \"play\" }}\n");
-    // Group any extra entries by module
     let mut by_mod: std::collections::BTreeMap<&str, Vec<(&str, &[u8])>> = std::collections::BTreeMap::new();
+    by_mod.insert(
+        "profile",
+        vec![
+            ("profile/patches.toml", patches_bytes),
+            ("profile/runtime.toml", profile_bytes),
+        ],
+    );
     for &(path, bytes, _) in extra_entries {
         let m = if path == "compat.toml" {
             "compat"
@@ -35,6 +34,7 @@ fn build_sample_kit(
         };
         by_mod.entry(m).or_default().push((path, bytes));
     }
+    let mut module_lines = String::new();
     for (m, mut files) in by_mod {
         files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         let digest = canonical_module_digest(&files);
@@ -149,9 +149,7 @@ fn rejects_tampered_module_and_capability_violations_and_crlf() {
     let err = load(&zip_bytes, &TrustPolicy::default()).expect_err("typed_patches=false must reject [[op]]");
     assert_eq!(err.code, "capability");
 
-    let mut caps_struct = Capabilities::default();
-    caps_struct.typed_patches = true;
-    caps_struct.raw_code_cuts = false;
+    let caps_struct = Capabilities { typed_patches: true, raw_code_cuts: false, ..Default::default() };
     let raw_cut_toml = b"format = \"patch-ops/1\"\n[[raw_cut]]\nsite = \"0x100\"\nexpect = \"1F2003D5\"\nbytes = \"1F2003D5\"\nreason = \"test\"\n";
     let err2 = parse_patches_with_capabilities(raw_cut_toml, &caps_struct).expect_err("raw_code_cuts=false must reject");
     assert_eq!(err2.code, "capability");
@@ -190,4 +188,103 @@ fn rejects_revoked_signer_and_unlisted_archive_payload() {
     );
     let err2 = load(&bad_zip, &TrustPolicy::default()).expect_err("unlisted module must fail");
     assert_eq!(err2.code, "digest");
+}
+
+#[test]
+fn p0_6_security_and_trust_matrix_checks() {
+    // 1. profile/anchors.toml rejected when capabilities.anchors = false
+    let caps_no_anchors = "runtime_tuning = true\ntyped_patches = true\nanchors = false\n";
+    let zip_anchors = build_sample_kit(14, "", caps_no_anchors, &[("profile/anchors.toml", b"a = 1\n", false)], None);
+    let err = load(&zip_anchors, &TrustPolicy::default()).expect_err("anchors=false must reject profile/anchors.toml");
+    assert_eq!(err.code, "capability");
+
+    // 2. readers/*.wasm requires TrustTier::Official
+    let sk_creator = SigningKey::from_bytes(&[11u8; 32]);
+    let vk_creator = sk_creator.verifying_key().to_bytes();
+    let kid_creator = key_id_hex(&vk_creator);
+    let creator_policy = TrustPolicy {
+        official_keys: HashMap::new(),
+        trusted_creator_keys: HashMap::from([(kid_creator.clone(), vk_creator)]),
+        revoked_key_ids: HashSet::new(),
+    };
+    let caps_readers = "runtime_tuning = true\ntyped_patches = true\ncustom_readers = true\n";
+    let zip_wasm = build_sample_kit(
+        14,
+        "",
+        caps_readers,
+        &[("readers/custom.wasm", b"\0asm\x01\x00\x00\x00", false)],
+        Some(&sk_creator),
+    );
+    let err_wasm = load(&zip_wasm, &creator_policy).expect_err("wasm reader must require Official");
+    assert_eq!(err_wasm.code, "capability");
+
+    // 3. UTF-8 BOM on kit.sig rejected; unknown algo -> UnknownKey; uppercase key_id rejected
+    let kit_toml = b"format = \"pnk/1\"\n";
+    let bom_sig = b"\xEF\xBB\xBF# mncf-signature: ed25519 0123456789abcdef AAAA\n";
+    assert_eq!(
+        verify_kit_signature(kit_toml, Some(bom_sig), &[], &TrustPolicy::default())
+            .expect_err("BOM must fail")
+            .code,
+        "encoding"
+    );
+    let upper_kid = b"# mncf-signature: ed25519 0123456789ABCDEF AAAA\n";
+    assert_eq!(
+        verify_kit_signature(kit_toml, Some(upper_kid), &[], &TrustPolicy::default())
+            .expect_err("uppercase key_id must fail")
+            .code,
+        "signature"
+    );
+    let unknown_algo = b"# mncf-signature: ml-dsa-65 0123456789abcdef AAAA\n";
+    let ver = verify_kit_signature(kit_toml, Some(unknown_algo), &[], &TrustPolicy::default())
+        .expect("unknown algorithm should return UnknownKey");
+    assert_eq!(ver.state, SignatureState::UnknownKey);
+    assert_eq!(ver.tier, TrustTier::LocalUnsigned);
+
+    // 4. Tier 1 vs Tier 2 vs Tier 3 capability gate states
+    let all_caps = Capabilities {
+        runtime_tuning: true,
+        typed_patches: true,
+        raw_code_cuts: true,
+        content_recipes: true,
+        native_screen_fill: true,
+        custom_readers: true,
+        anchors: true,
+    };
+    let d1 = evaluate_capabilities(TrustTier::Official, &all_caps);
+    assert_eq!(d1.raw_code_cuts, CapabilityGateState::AutoAllowed);
+    assert_eq!(d1.custom_readers, CapabilityGateState::AutoAllowed);
+    assert!(d1.allow_wasm_readers);
+
+    let d2 = evaluate_capabilities(TrustTier::TrustedCreator, &all_caps);
+    assert_eq!(d2.runtime_tuning, CapabilityGateState::AutoAllowed);
+    assert_eq!(d2.raw_code_cuts, CapabilityGateState::NoticeRequired);
+    assert_eq!(d2.custom_readers, CapabilityGateState::NoticeRequired);
+    assert!(!d2.allow_wasm_readers);
+
+    let d3 = evaluate_capabilities(TrustTier::LocalUnsigned, &all_caps);
+    assert_eq!(d3.content_recipes, CapabilityGateState::AutoAllowed);
+    assert_eq!(d3.native_screen_fill, CapabilityGateState::AutoAllowed);
+    assert_eq!(d3.runtime_tuning, CapabilityGateState::NoticeRequired);
+    assert_eq!(d3.raw_code_cuts, CapabilityGateState::OptInOffByDefault);
+    assert_eq!(d3.custom_readers, CapabilityGateState::OptInOffByDefault);
+    assert!(!d3.allow_raw_code_cuts);
+    assert!(d3.raw_code_cuts_require_opt_in);
+
+    // 5. Patch validation: nop expect length, raw_cut % 4 and expect len, u64 site > i64::MAX
+    let bad_nop = b"format = \"patch-ops/1\"\n[[op]]\nop = \"nop\"\nsite = \"0x100\"\nexpect = \"1F 20 03 D5\"\ncount = 2\n";
+    assert_eq!(parse_patches(bad_nop).expect_err("nop count*4 mismatch").code, "schema:op.expect");
+    let bad_raw = b"format = \"patch-ops/1\"\n[[raw_cut]]\nsite = \"0x100\"\nexpect = \"1F2003D5\"\nbytes = \"1F20\"\nreason = \"x\"\n";
+    assert!(parse_patches(bad_raw).is_err());
+    let u64_site = b"format = \"patch-ops/1\"\n[[op]]\nop = \"nop\"\nsite = \"0x8000000000000004\"\nexpect = \"1F2003D5\"\ncount = 1\n";
+    let parsed_u64 = parse_patches(u64_site).expect("u64 > i64::MAX hex site must parse");
+    assert_eq!(parsed_u64.ops[0].site, Some(PatchSite::Offset(0x8000_0000_0000_0004)));
+
+    // 6. compat.toml thermal/perf telemetry + non-ASCII resolve_build safety
+    let compat_tel = b"format = \"pnk-compat/1\"\n[overall]\nstatus = \"playable\"\nconfidence = \"device-verified\"\n[[device_reports]]\ndevice = \"AYN Thor\"\ngame_version = \"1.0.2\"\nstatus = \"playable\"\ntemp_c_avg = 45.2\ntemp_c_peak = 47.6\npower_w_avg = 3.8\ncpu_frame_ms = 5.4\ngpu_frame_ms = 11.2\nram_peak_mb = 2840\nram_drift_mb_per_min = 0.0\nrender_passes_avg = 18.0\n";
+    let cr = parse_compat_report(compat_tel).expect("telemetry compat.toml");
+    assert_eq!(cr.device_reports[0].temp_c_avg, Some(45.2));
+    assert_eq!(cr.device_reports[0].ram_peak_mb, Some(2840.0));
+
+    let kit_loaded = load(&build_sample_kit(14, "", "runtime_tuning = true\ntyped_patches = true\n", &[], None), &TrustPolicy::default()).unwrap();
+    assert!(matches!(kit_loaded.resolve_build("üüüüüüüüü"), ResolvedBuild::UnlistedFallback { .. }));
 }

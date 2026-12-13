@@ -44,7 +44,11 @@ fn u32_le(d: &[u8], off: usize) -> Result<u32, NsoError> {
 
 /// Pure-Rust LZ4 raw block decompressor matching `lz4.block.decompress(src, uncompressed_size)`.
 pub fn lz4_block_decompress(src: &[u8], uncompressed_size: usize) -> Result<Vec<u8>, NsoError> {
-    let mut out = Vec::with_capacity(uncompressed_size);
+    if uncompressed_size > SIZE_MAX {
+        return Err(NsoError::Invalid("LZ4 uncompressed size exceeds SIZE_MAX".into()));
+    }
+    let init_cap = uncompressed_size.min(src.len().saturating_mul(LZ4_MAX_RATIO)).min(16 * 1024 * 1024);
+    let mut out = Vec::with_capacity(init_cap);
     let mut ip = 0usize;
 
     while ip < src.len() {
@@ -56,7 +60,9 @@ pub fn lz4_block_decompress(src: &[u8], uncompressed_size: usize) -> Result<Vec<
             loop {
                 let b = *src.get(ip).ok_or_else(|| NsoError::Invalid("LZ4 truncated literal length".into()))?;
                 ip += 1;
-                lit_len += b as usize;
+                lit_len = lit_len
+                    .checked_add(b as usize)
+                    .ok_or_else(|| NsoError::Invalid("LZ4 literal length overflow".into()))?;
                 if b != 255 {
                     break;
                 }
@@ -64,6 +70,13 @@ pub fn lz4_block_decompress(src: &[u8], uncompressed_size: usize) -> Result<Vec<
         }
         let lit_end = ip.checked_add(lit_len).ok_or_else(|| NsoError::Invalid("LZ4 literal overflow".into()))?;
         let lit = src.get(ip..lit_end).ok_or_else(|| NsoError::Invalid("LZ4 truncated literal bytes".into()))?;
+        let after_lit = out
+            .len()
+            .checked_add(lit_len)
+            .ok_or_else(|| NsoError::Invalid("LZ4 output overflow".into()))?;
+        if after_lit > uncompressed_size {
+            return Err(NsoError::Invalid("LZ4 literal exceeds expected uncompressed size".into()));
+        }
         out.extend_from_slice(lit);
         ip = lit_end;
 
@@ -83,14 +96,20 @@ pub fn lz4_block_decompress(src: &[u8], uncompressed_size: usize) -> Result<Vec<
             loop {
                 let b = *src.get(ip).ok_or_else(|| NsoError::Invalid("LZ4 truncated match length".into()))?;
                 ip += 1;
-                match_len += b as usize;
+                match_len = match_len
+                    .checked_add(b as usize)
+                    .ok_or_else(|| NsoError::Invalid("LZ4 match length overflow".into()))?;
                 if b != 255 {
                     break;
                 }
             }
         }
 
-        if out.len() + match_len > uncompressed_size {
+        let after_match = out
+            .len()
+            .checked_add(match_len)
+            .ok_or_else(|| NsoError::Invalid("LZ4 match output overflow".into()))?;
+        if after_match > uncompressed_size {
             return Err(NsoError::Invalid("LZ4 output exceeds expected uncompressed size".into()));
         }
         for _ in 0..match_len {
@@ -155,12 +174,19 @@ pub fn load_module(d: &[u8], name: &str) -> Result<Module, NsoError> {
             return Err(NsoError::Invalid(format!("{name}: text segment is at {:#x}, not 0", stored[0].1)));
         }
         for i in 1..3 {
-            if stored[i].1 < stored[i - 1].1 + stored[i - 1].2 {
+            let prev_end = stored[i - 1]
+                .1
+                .checked_add(stored[i - 1].2)
+                .ok_or_else(|| NsoError::Invalid(format!("{name}: {} segment end overflow", seg_names[i - 1])))?;
+            if stored[i].1 < prev_end {
                 return Err(NsoError::Invalid(format!("{name}: {} segment overlaps previous segment", seg_names[i])));
             }
         }
 
-        let end = stored[2].1 + stored[2].2;
+        let end = stored[2]
+            .1
+            .checked_add(stored[2].2)
+            .ok_or_else(|| NsoError::Invalid(format!("{name}: data segment end overflow")))?;
         if end > d.len().saturating_mul(LZ4_MAX_RATIO) {
             return Err(NsoError::Invalid(format!("{name}: segment span {end:#x} exceeds file budget")));
         }
@@ -209,14 +235,16 @@ pub fn load_module(d: &[u8], name: &str) -> Result<Module, NsoError> {
         }
         let mut stored = [(0usize, 0usize); 3];
         let mut at = 0usize;
-        for i in 0..3 {
+        for (i, slot) in stored.iter_mut().enumerate() {
             let o = u32_le(d, 0x20 + 8 * i)? as usize;
             let sz = u32_le(d, 0x24 + 8 * i)? as usize;
             if sz % PAGE != 0 || o != at {
                 return Err(NsoError::Invalid(format!("{name}: NRO segment {i} unaligned or non-contiguous")));
             }
-            stored[i] = (o, sz);
-            at += sz;
+            *slot = (o, sz);
+            at = at
+                .checked_add(sz)
+                .ok_or_else(|| NsoError::Invalid(format!("{name}: NRO segment size overflow")))?;
         }
         if at != size || size > d.len() {
             return Err(NsoError::Invalid(format!("{name}: NRO size mismatch")));

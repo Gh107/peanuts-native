@@ -6,7 +6,8 @@ pub mod runtime;
 
 pub use compiler::{compile_profile_bin, verify_profile_bin, CompiledProfileHeader, ProfileBinError};
 pub use convert::{
-    convert_game_tsv, CodeDisplayMigrationData, ConvertError, ConvertedProfile, KeyBucket, ShaderMigrationData,
+    convert_game_tsv, CodeDisplayMigrationData, ContentMigrationData, ConvertError, ConvertedProfile, KeyBucket,
+    MetaMigrationData, ShaderMigrationData,
 };
 pub use runtime::{
     parse_runtime_toml, serialize_runtime_toml, DisplayDefaults, DriverPredicate, DriverRule, EngineSpec,

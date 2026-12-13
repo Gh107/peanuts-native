@@ -8,7 +8,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::container::sha256_bytes;
 use crate::error::PnkError;
-use crate::manifest::Capabilities;
+use crate::manifest::{decode_strict_utf8_lf, Capabilities};
 
 const SIG_PREFIX: &str = "# mncf-signature: ";
 
@@ -46,13 +46,44 @@ pub struct KitVerification {
     pub verified_key_ids: Vec<String>,
 }
 
+/// Canonical capability gate states matching `02-trust-and-patch-ops.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapabilityGateState {
+    NotRequested,
+    AutoAllowed,
+    NoticeRequired,
+    OptInOffByDefault,
+}
+
+impl CapabilityGateState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotRequested => "not_requested",
+            Self::AutoAllowed => "auto_allowed",
+            Self::NoticeRequired => "notice_required",
+            Self::OptInOffByDefault => "opt_in_off_by_default",
+        }
+    }
+}
+
 /// Effective runtime capability policy derived from `TrustTier` and declared `[capabilities]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapabilityDecision {
+    pub runtime_tuning: CapabilityGateState,
+    pub typed_patches: CapabilityGateState,
+    pub raw_code_cuts: CapabilityGateState,
+    pub content_recipes: CapabilityGateState,
+    pub native_screen_fill: CapabilityGateState,
+    pub custom_readers: CapabilityGateState,
+    pub anchors: CapabilityGateState,
     pub allow_runtime_tuning: bool,
     pub allow_typed_patches: bool,
     pub allow_raw_code_cuts: bool,
     pub raw_code_cuts_require_opt_in: bool,
+    pub allow_content_recipes: bool,
+    pub allow_native_screen_fill: bool,
+    pub allow_custom_readers: bool,
+    pub allow_wasm_readers: bool,
     pub allow_anchors: bool,
 }
 
@@ -81,11 +112,7 @@ pub fn verify_kit_signature(
             verified_key_ids: Vec::new(),
         });
     };
-    if sig_bytes.contains(&b'\r') {
-        return Err(PnkError::new("encoding", "kit.sig: CR (0x0D) line endings are forbidden"));
-    }
-    let text = std::str::from_utf8(sig_bytes)
-        .map_err(|e| PnkError::new("encoding", format!("kit.sig: invalid UTF-8: {e}")))?;
+    let text = decode_strict_utf8_lf(sig_bytes, "kit.sig")?;
 
     let mut lines = Vec::new();
     for line in text.lines() {
@@ -113,19 +140,32 @@ pub fn verify_kit_signature(
             return Err(PnkError::new("signature", format!("malformed signature line: {line:?}")));
         };
         let parts: Vec<&str> = rest.split(' ').collect();
-        if parts.len() != 3 || parts[0] != "ed25519" || parts[1].len() != 16 || !parts[1].bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(PnkError::new("signature", format!("invalid ed25519 signature header: {line:?}")));
+        if parts.len() != 3 || parts[0].is_empty() {
+            return Err(PnkError::new("signature", format!("invalid signature header: {line:?}")));
         }
-        let key_id = parts[1].to_ascii_lowercase();
+        let is_lower_hex16 = parts[1].len() == 16
+            && parts[1]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !is_lower_hex16 {
+            return Err(PnkError::new(
+                "signature",
+                format!("key_id must be 16 lower-case hex digits: {line:?}"),
+            ));
+        }
+        let key_id = parts[1].to_string();
+        if policy.revoked_key_ids.contains(&key_id) {
+            any_revoked = true;
+        }
+        if parts[0] != "ed25519" {
+            // Unknown future signature algorithm; cannot verify with Ed25519 -> resolves to UnknownKey unless another line verifies.
+            continue;
+        }
         let raw_sig = STANDARD
             .decode(parts[2])
             .ok()
             .and_then(|v| <[u8; 64]>::try_from(v).ok())
             .ok_or_else(|| PnkError::new("signature", "invalid base64 Ed25519 signature"))?;
-
-        if policy.revoked_key_ids.contains(&key_id) {
-            any_revoked = true;
-        }
 
         let key_opt = policy
             .official_keys
@@ -173,21 +213,69 @@ pub fn verify_kit_signature(
     }
 }
 
+fn gate_if(requested: bool, when_true: CapabilityGateState) -> CapabilityGateState {
+    if requested {
+        when_true
+    } else {
+        CapabilityGateState::NotRequested
+    }
+}
+
 /// Evaluates runtime capability permissions for a verified trust tier.
 pub fn evaluate_capabilities(tier: TrustTier, caps: &Capabilities) -> CapabilityDecision {
     match tier {
-        TrustTier::Official | TrustTier::TrustedCreator => CapabilityDecision {
+        TrustTier::Official => CapabilityDecision {
+            runtime_tuning: gate_if(caps.runtime_tuning, CapabilityGateState::AutoAllowed),
+            typed_patches: gate_if(caps.typed_patches, CapabilityGateState::AutoAllowed),
+            raw_code_cuts: gate_if(caps.raw_code_cuts, CapabilityGateState::AutoAllowed),
+            content_recipes: gate_if(caps.content_recipes, CapabilityGateState::AutoAllowed),
+            native_screen_fill: gate_if(caps.native_screen_fill, CapabilityGateState::AutoAllowed),
+            custom_readers: gate_if(caps.custom_readers, CapabilityGateState::AutoAllowed),
+            anchors: gate_if(caps.anchors, CapabilityGateState::AutoAllowed),
             allow_runtime_tuning: caps.runtime_tuning,
             allow_typed_patches: caps.typed_patches,
             allow_raw_code_cuts: caps.raw_code_cuts,
             raw_code_cuts_require_opt_in: false,
+            allow_content_recipes: caps.content_recipes,
+            allow_native_screen_fill: caps.native_screen_fill,
+            allow_custom_readers: caps.custom_readers,
+            allow_wasm_readers: caps.custom_readers,
+            allow_anchors: caps.anchors,
+        },
+        TrustTier::TrustedCreator => CapabilityDecision {
+            runtime_tuning: gate_if(caps.runtime_tuning, CapabilityGateState::AutoAllowed),
+            typed_patches: gate_if(caps.typed_patches, CapabilityGateState::AutoAllowed),
+            raw_code_cuts: gate_if(caps.raw_code_cuts, CapabilityGateState::NoticeRequired),
+            content_recipes: gate_if(caps.content_recipes, CapabilityGateState::AutoAllowed),
+            native_screen_fill: gate_if(caps.native_screen_fill, CapabilityGateState::AutoAllowed),
+            custom_readers: gate_if(caps.custom_readers, CapabilityGateState::NoticeRequired),
+            anchors: gate_if(caps.anchors, CapabilityGateState::AutoAllowed),
+            allow_runtime_tuning: caps.runtime_tuning,
+            allow_typed_patches: caps.typed_patches,
+            allow_raw_code_cuts: caps.raw_code_cuts,
+            raw_code_cuts_require_opt_in: false,
+            allow_content_recipes: caps.content_recipes,
+            allow_native_screen_fill: caps.native_screen_fill,
+            allow_custom_readers: caps.custom_readers,
+            allow_wasm_readers: false,
             allow_anchors: caps.anchors,
         },
         TrustTier::LocalUnsigned => CapabilityDecision {
+            runtime_tuning: gate_if(caps.runtime_tuning, CapabilityGateState::NoticeRequired),
+            typed_patches: gate_if(caps.typed_patches, CapabilityGateState::NoticeRequired),
+            raw_code_cuts: gate_if(caps.raw_code_cuts, CapabilityGateState::OptInOffByDefault),
+            content_recipes: gate_if(caps.content_recipes, CapabilityGateState::AutoAllowed),
+            native_screen_fill: gate_if(caps.native_screen_fill, CapabilityGateState::AutoAllowed),
+            custom_readers: gate_if(caps.custom_readers, CapabilityGateState::OptInOffByDefault),
+            anchors: gate_if(caps.anchors, CapabilityGateState::NoticeRequired),
             allow_runtime_tuning: caps.runtime_tuning,
             allow_typed_patches: caps.typed_patches,
             allow_raw_code_cuts: false,
             raw_code_cuts_require_opt_in: caps.raw_code_cuts,
+            allow_content_recipes: caps.content_recipes,
+            allow_native_screen_fill: caps.native_screen_fill,
+            allow_custom_readers: false,
+            allow_wasm_readers: false,
             allow_anchors: caps.anchors,
         },
     }
