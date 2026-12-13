@@ -605,3 +605,7 @@ with its own manifest and index ([RELEASING.md](../project/RELEASING.md#build-ki
 
 Nothing is downloaded before the player allows it. After that, GitHub sees the phone's address and which kits it downloads. The manifest is
 the same file for everyone. Nothing is uploaded.
+
+## Portable `.pnk` build kits
+
+Portable `.pnk` archives (`format = "pnk/1"`, offset-0 stored `kit.toml`, `profile/runtime.toml` compiled to `profile.bin`, `patch-ops/1`, `compat.toml`, and 3-tier Ed25519 trust) share one parser, verifier, and `pnk-check` CLI via [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates) and are authored with Mistel Studio (`mistel-cli`, `mistel-cli mcp`). See [pnk-kits.md](pnk-kits.md) and [NEW-GAME.md](NEW-GAME.md#recommended-toolset-mistel-studio-cli-and-mcp).

@@ -156,11 +156,21 @@ To check a change to the replay layer on a frame without playing to it, or to te
 
 ## On-device diagnostics (Android)
 
-The test app (`dev.nxnative.android`) takes switches from `env.txt` in its files folder and logs each run to `files/logs/`; a crash leaves its report in logcat ([peanuts-docs/development/android/TESTING.md](../development/android/TESTING.md#diagnostic-switches)). Logs: [digest first](#players-issues-and-logs). Never touch the play app or a real save; run the system driver and Turnip (`DM_VK_DRIVER`).
+The test app (`dev.nxnative.android.test.peanuts`) takes switches from `env.txt` in its files folder and logs each run to `files/logs/`; a crash leaves its report in logcat ([peanuts-docs/development/android/TESTING.md](../development/android/TESTING.md#diagnostic-switches)). Logs: [digest first](#players-issues-and-logs) or run `mistel-cli recomp diagnose <log> [--logcat <file>] [--exit <file>] --json` (`recomp.diagnose`). Never touch the release app `dev.nxnative.android.peanuts` or a real save (always use a copied `DM_SAVE`), and run both the system driver and Turnip (`DM_VK_DRIVER`).
 
 ## Players' issues and logs
 
-`packer/log_digest.py <log>`, then the raw log only around named lines.
+Run `mistel-cli recomp diagnose <log> [--logcat <file>] [--exit <file>] [--tail <N>] --json` (`recomp.diagnose`) or `packer/log_digest.py <log>`, then read the raw log only around the named lines and match against [symptoms.md](symptoms.md).
+
+When debugging typed profile patches or porting offsets across a game update:
+
+```sh
+mistel-cli check-patches <project-dir> [--dump <dir>] --json
+mistel-cli recomp port-update --old <exefs-dir> --new <exefs-dir> --project <dir> [--version <ver>] [--dry-run] --json
+```
+
+- `check-patches` (`profile.check_patches`) validates `profile/patches.toml` (`patch-ops/1`) rules and verifies every `expect` byte sequence against an untouched local dump.
+- `recomp port-update` (`recomp.port_update`) ports offset sites across two ExeFS builds using `packer/nso.py` and `packer/nso_fnmap.py`, verifies rules against the new build, and emits a `[builds]` TOML snippet.
 
 ## On-device diagnostics (iOS)
 
