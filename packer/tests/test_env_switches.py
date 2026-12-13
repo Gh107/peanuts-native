@@ -26,15 +26,16 @@ class LedgerOptions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             (d / 'packer').mkdir(parents=True)
+            (d / 'engine').mkdir(parents=True)
             (d / 'packer/docs_patches.py').write_text("OPTION_LEDGER = [('0100000000010000', 'DM_ONLY_OPT', {}), ('0100000000020000', 'DM_BOTH_OPT', {})]\nX = 'DM_NOT_OPT'\n", encoding='utf-8')
-            (d / 'dm/host.c').write_text('read("DM_BOTH_OPT");\n', encoding='utf-8')
+            (d / 'engine/host.c').write_text('read("DM_BOTH_OPT");\n', encoding='utf-8')
             (d / 'docs').mkdir()
             (d / 'docs/note.md').write_text('`DM_ONLY_OPT` and `DM_GONE`\n', encoding='utf-8')
             with mock.patch.object(env_switches, 'REPO', d), \
-                    mock.patch.object(env_switches, 'tracked', lambda: ['packer/docs_patches.py', 'dm/host.c', 'docs/note.md']):
+                    mock.patch.object(env_switches, 'tracked', lambda: ['packer/docs_patches.py', 'engine/host.c', 'docs/note.md']):
                 self.assertEqual(env_switches.ledger_options(), {'DM_ONLY_OPT', 'DM_BOTH_OPT'}, 'read from the source, not imported')
                 reads, docs = env_switches.scan()
-        self.assertEqual(reads, {'DM_BOTH_OPT': {'dm/host.c'}, 'DM_NOT_OPT': {'packer/docs_patches.py'}}, 'only the option ledger\'s names lose docs_patches.py as a reader')
+        self.assertEqual(reads, {'DM_BOTH_OPT': {'engine/host.c'}, 'DM_NOT_OPT': {'packer/docs_patches.py'}}, 'only the option ledger\'s names lose docs_patches.py as a reader')
         self.assertEqual(set(docs), {'DM_GONE'}, 'a doc naming a profile option is not quoting a removed switch')
 
     def test_profile_options_of_the_repository(self):
