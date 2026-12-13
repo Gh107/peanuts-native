@@ -24,15 +24,15 @@ Capstone comes from pip: conda-forge's Capstone 5 finds its library only through
 
 ### The launcher and the window
 
-`scripts/bananative.command` (macOS) and `scripts/bananative.bat` (Windows, through `bananative.ps1`) make the environment ready without any of the above: they use `BANANATIVE_ENV`, the environment remembered in `.bananative-env` (not committed), an active conda environment or a micromamba / conda environment named `bananative*`, the first whose tools pass `scripts/bananative_env.py` (Python 3.14, Capstone 5, lz4, zbic, zstd, Tk, `spirv-val`, the translator under .NET 10). With none, they make one from `android/environment.yml` in `<folder>/bananative/` (asked once; micromamba is downloaded there when none is on PATH, and its package caches stay there); one of theirs that lacks a tool is remade. An environment made before zbic was in `android/environment.yml` (before 0.2.2) only needs it added: `<environment>/bin/python -m pip install zbic==1.0.1.post1` (Windows: `<environment>\python.exe -m pip install zbic==1.0.1.post1`). `android/environment.yml` carries the .NET runtime (conda-forge `dotnet-runtime`), so no system .NET is needed: the launchers and `bananative_env.apply()` set `DOTNET_ROOT` to the environment's.
+`scripts/peanuts-packer.command` (macOS) and `scripts/peanuts-packer.bat` (Windows, through `peanuts-packer.ps1`) make the environment ready without any of the above: they use `PEANUTS_ENV`, the environment remembered in `.peanuts-env` (not committed), an active conda environment or a micromamba / conda environment named `bananative*`, the first whose tools pass `scripts/packer_env.py` (Python 3.14, Capstone 5, lz4, zbic, zstd, Tk, `spirv-val`, the translator under .NET 10). With none, they make one from `android/environment.yml` in `<folder>/peanuts/` (asked once; micromamba is downloaded there when none is on PATH, and its package caches stay there); one of theirs that lacks a tool is remade. An environment made before zbic was in `android/environment.yml` (before 0.2.2) only needs it added: `<environment>/bin/python -m pip install zbic==1.0.1.post1` (Windows: `<environment>\python.exe -m pip install zbic==1.0.1.post1`). `android/environment.yml` carries the .NET runtime (conda-forge `dotnet-runtime`), so no system .NET is needed: the launchers and `packer_env.apply()` set `DOTNET_ROOT` to the environment's.
 
 | Command | What |
 |---|---|
-| `scripts/bananative.command` | the window, `scripts/pack_gui.py`: pick a `.nup` file or a dump folder, its versions and DLC, the tool check, **Prepare** with a progress bar (the rewrite, `shader_split.py`'s `progress:` lines, `vk_android_build.py`'s `progress` lines) and the log; **Stop** ends the packer and its subprocesses, and the next run resumes |
-| `scripts/bananative.command pack <game> [...]` | `pack_android.py` with the environment's Python and tools |
-| `scripts/bananative.command check` | the tool check |
-| `scripts/bananative.command setup [<folder>]` | make (or remake) the environment in `<folder>/bananative/` |
-| `scripts/bananative.command python [...]` | the environment's Python, set up as for the packer |
+| `scripts/peanuts-packer.command` | the window, `scripts/pack_gui.py`: pick a `.nup` file or a dump folder, its versions and DLC, the tool check, **Prepare** with a progress bar (the rewrite, `shader_split.py`'s `progress:` lines, `vk_android_build.py`'s `progress` lines) and the log; **Stop** ends the packer and its subprocesses, and the next run resumes |
+| `scripts/peanuts-packer.command pack <game> [...]` | `pack_android.py` with the environment's Python and tools |
+| `scripts/peanuts-packer.command check` | the tool check |
+| `scripts/peanuts-packer.command setup [<folder>]` | make (or remake) the environment in `<folder>/peanuts/` |
+| `scripts/peanuts-packer.command python [...]` | the environment's Python, set up as for the packer |
 
 The window runs `pack_android.py` as a subprocess with the options it shows (the first log line is the command), so both make the same pack. The Windows launcher and the window's Windows parts have not run on Windows yet.
 
@@ -59,11 +59,11 @@ Packs are made from the user's own dumps for the user's own phone: they never go
 
 ### Packing on Windows
 
-The packer runs on Windows (x64) as on the Mac, from a dump folder or a `.nup` file, and is made to write the Mac's pack byte for byte (the Windows paths were checked on the Mac; a run on Windows itself is still to come). `scripts\bananative.bat` makes the environment and opens the window ([The launcher and the window](#the-launcher-and-the-window)); by hand, with micromamba on the dump drive (conda-forge has Python 3.14, SPIRV-Tools and the .NET 10 runtime for win-64):
+The packer runs on Windows (x64) as on the Mac, from a dump folder or a `.nup` file, and is made to write the Mac's pack byte for byte (the Windows paths were checked on the Mac; a run on Windows itself is still to come). `scripts\peanuts-packer.bat` makes the environment and opens the window ([The launcher and the window](#the-launcher-and-the-window)); by hand, with micromamba on the dump drive (conda-forge has Python 3.14, SPIRV-Tools and the .NET 10 runtime for win-64):
 
 ```bat
-micromamba create -p <dump drive>\bananative-env -f android\environment.yml
-<dump drive>\bananative-env\python.exe scripts\pack_android.py <dump folder or .nup file>
+micromamba create -p <dump drive>\peanuts-env -f android\environment.yml
+<dump drive>\peanuts-env\python.exe scripts\pack_android.py <dump folder or .nup file>
 ```
 
 - **The checkout.** The rewrite key and the shader versions hash the repository's files byte for byte, so the checkout must hold the Mac's bytes: `.gitattributes` turns Git's line-end conversion off (Git for Windows converts to CR LF by default). A checkout made with the conversion on (before that line) needs a fresh clone.

@@ -28,9 +28,9 @@ A game with no profile in `dm/games` (the builder stops with `no profile for <id
 
 | | Packer environment | Importer (for `.nsp` / `.xci`) |
 |---|---|---|
-| macOS | `scripts/bananative.command setup` | `brew install cmake`, Xcode command line tools |
+| macOS | `scripts/peanuts-packer.command setup` | `brew install cmake`, Xcode command line tools |
 | Linux | Python 3.14 with the packages of `android/environment.yml`: see [Linux](#linux) below | cmake, gcc |
-| Windows | `scripts\bananative.bat setup` | cmake, MinGW-w64 GCC and zlib with its static library (MSYS2 UCRT64: `mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-zlib`) on PATH |
+| Windows | `scripts\peanuts-packer.bat setup` | cmake, MinGW-w64 GCC and zlib with its static library (MSYS2 UCRT64: `mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-zlib`) on PATH |
 
 On macOS and Linux the importer also needs zlib's headers (part of the Xcode command line tools; `zlib1g-dev` or `zlib-devel` on Linux).
 

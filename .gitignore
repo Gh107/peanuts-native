@@ -9,7 +9,9 @@ dm/games/*/cb_extent.tsv
 .coverage
 .coverage.*
 /coverage.json
-# The packer environment scripts/bananative.command / .bat uses (a local path)
+# The packer environment scripts/peanuts-packer.command / .bat uses (a local path)
+/.peanuts-env
+# Written before the rename (the packer scripts still read it)
 /.bananative-env
 
 # Internal notes: kept in the private repository only
