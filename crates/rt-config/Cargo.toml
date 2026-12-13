@@ -1,0 +1,6 @@
+[package]
+name = "rt-config"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Central typed EngineConfig, LiveControls, LaunchSession, and Universal Epoch Gates for Peanuts Native Core v2"
