@@ -16,6 +16,8 @@ UNITTEST_MODULES = [
     "tests/test_check_no_hotpath_env.py",
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
+    "tests/test_core_rt_fixes.py",
+    "tests/test_mali_hal_shadow.py",
     "packer/tests/test_android_readiness.py",
     "packer/tests/test_android_recommend.py",
 ]
@@ -25,11 +27,18 @@ LF_CHECK_ROOTS = [
     "engine/include/pn_engine_config.h",
     "engine/gfx/vk_android/vka_conformance.c",
     "engine/gfx/vk_android/vka_readiness.c",
+    "engine/gfx/vk_android/vka_hal.h",
+    "engine/gfx/vk_android/vka_hal.c",
+    "engine/gfx/vk_android/vka_shadow.c",
+    "engine/gfx/vk_android/vka_bcn_fallback.c",
     "app/host/nxconformance.c",
     "scripts/check_no_hotpath_env.py",
     "scripts/core_v2_gate.py",
     "tests/test_check_no_hotpath_env.py",
     "tests/test_conformance_hal.py",
+    "tests/test_pnk_importer.py",
+    "tests/test_core_rt_fixes.py",
+    "tests/test_mali_hal_shadow.py",
     ".github/workflows/core-v2.yml",
 ]
 
