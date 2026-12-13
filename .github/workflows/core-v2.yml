@@ -1,0 +1,73 @@
+name: core-v2
+
+on:
+  push:
+    branches: [core-v2, "core-v2-*"]
+  pull_request:
+    branches: [core-v2]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-v2-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  core-v2-gate:
+    name: Core v2 Rust, FFI, and Conformance Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Ensure Rust toolchain, clippy, and cbindgen
+        run: |
+          rustup component add clippy
+          if ! command -v cbindgen >/dev/null 2>&1; then
+            cargo install --locked cbindgen
+          fi
+      - name: Configure JDK 17 and Android SDK env
+        run: |
+          if [ -n "${JAVA_HOME_17_X64:-}" ]; then
+            echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          fi
+          if [ -z "${ANDROID_HOME:-}" ] && [ -d "/usr/local/lib/android/sdk" ]; then
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          fi
+      - name: Run unified Core v2 gate
+        run: python3 scripts/core_v2_gate.py
+      - name: Syntax-check C ABI & conformance files with Android NDK clang
+        run: |
+          NDK_ROOT=""
+          for d in "$ANDROID_HOME"/ndk/*; do
+            if [ -x "$d/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang" ]; then
+              NDK_ROOT="$d"
+            fi
+          done
+          if [ -z "$NDK_ROOT" ]; then
+            echo "Android NDK not found on runner; skipping NDK clang check"
+            exit 0
+          fi
+          CC31="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
+          CXX31="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
+          CC33="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang"
+          "$CC31" -x c -std=c11 -Wall -Wextra -Werror -fsyntax-only -I engine/include engine/include/pn_engine_config.h
+          "$CXX31" -x c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -I engine/include engine/include/pn_engine_config.h
+          "$CC33" -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers -fsyntax-only \
+            -I engine/gfx/vk_android -I engine/gfx/nvn/include -I third_party/vulkan-headers/include \
+            -I engine/host -I engine/host/tests/memory_profile \
+            engine/gfx/vk_android/vka_readiness.c engine/gfx/vk_android/vka_conformance.c
