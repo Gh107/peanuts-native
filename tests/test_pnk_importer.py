@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -321,6 +322,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 public final class PnkImporterJvmTest {
     private static void check(boolean cond, String msg) {
@@ -379,6 +382,21 @@ public final class PnkImporterJvmTest {
 
         String delFalseJson = t0Raw.replace("\"delegated_by_root\":null", "\"delegated_by_root\":false");
         check(!PnkImporter.parseProbeJson(delFalseJson).delegatedByRoot, "boolean false must set delegatedByRoot=false");
+
+        for (String falsy : new String[] {"\"\"", "\"   \"", "\"false\"", "\" FALSE \"", "\"0\"", "\" 0 \"", "\"null\"", "\" NULL \""}) {
+            String falsyJson = t0Raw
+                    .replace("\"delegated_by_root\":null", "\"delegated_by_root\":" + falsy)
+                    .replace("\"delegation_role\":null", "\"delegation_role\":\"stale_role\"");
+            PnkImporter.ProbeResult falsyRes = PnkImporter.parseProbeJson(falsyJson);
+            check(!falsyRes.delegatedByRoot && falsyRes.delegationRole == null,
+                    "falsy delegated_by_root " + falsy + " must clear both delegatedByRoot and delegationRole");
+        }
+        String trimmedRoleJson = t0Raw
+                .replace("\"delegated_by_root\":null", "\"delegated_by_root\":\" 10ba682c8ad13513 \"")
+                .replace("\"delegation_role\":null", "\"delegation_role\":\"  trusted_ci  \"");
+        PnkImporter.ProbeResult trimmedRole = PnkImporter.parseProbeJson(trimmedRoleJson);
+        check(trimmedRole.delegatedByRoot && "trusted_ci".equals(trimmedRole.delegationRole),
+                "delegation_role must be trimmed");
 
         PnkImporter.ProbeResult legacy21 = new PnkImporter.ProbeResult(
                 t0.id, t0.titleId, t0.name, t0.version, t0.summary, t0.authors, t0.license,
@@ -621,6 +639,92 @@ public final class PnkImporterJvmTest {
         check(PnkStore.remove(ctx, idA) && !kdA.exists(), "remove kit A");
         check(PnkStore.installedMeta(ctx, idA) == null, "removed kit meta is null");
 
+        // 12. Byte/ZIP sniffing: PnkStore.isRawProfileMagic & PnkStore.isPnkArchive.
+        File rawMagicFile = workDir.resolve("mystery_raw").toFile();
+        Files.write(rawMagicFile.toPath(), new byte[] {'P', 'N', 'R', 'P', 1, 0, 0, 0});
+        check(PnkStore.isRawProfileMagic(rawMagicFile), "isRawProfileMagic detects PNRP");
+        check(!PnkStore.isPnkArchive(rawMagicFile), "PNRP is not a .pnk archive");
+
+        File pnkZipFile = workDir.resolve("mystery_pnk").toFile();
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(pnkZipFile.toPath()))) {
+            zos.putNextEntry(new ZipEntry("kit.toml"));
+            zos.write("schema_version = 1\n".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        check(!PnkStore.isRawProfileMagic(pnkZipFile), ".pnk is not PNRP");
+        check(PnkStore.isPnkArchive(pnkZipFile), "isPnkArchive detects ZIP with kit.toml");
+
+        File plainZipFile = workDir.resolve("legacy_kit.bin").toFile();
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(plainZipFile.toPath()))) {
+            zos.putNextEntry(new ZipEntry("kit.tsv"));
+            zos.write("kit\n".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        check(!PnkStore.isPnkArchive(plainZipFile), "ZIP without kit.toml must not sniff as .pnk");
+
+        // 13. PnkStore.buildsColumnOf and overlayIndex col 4 population + placeForPack materialization & .py gates.
+        File kdC = PnkStore.kitDir(pnkRoot, idA);
+        File profDirC = new File(kdC, "profile");
+        File tablesDirC = new File(kdC, "tables");
+        File seedsDirC = new File(kdC, "seeds");
+        Files.createDirectories(profDirC.toPath());
+        Files.createDirectories(tablesDirC.toPath());
+        Files.createDirectories(seedsDirC.toPath());
+        Files.writeString(new File(profDirC, "game.tsv").toPath(),
+                "title_id\t0x" + idA + "\nname\tAlpha Game\nstatus\tplayable\n"
+                + "build\t0\t1.0.0\tmain=1111222233334444\n"
+                + "build\tv458752\t-\tmain=aaaabbbbccccdddd\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(new File(tablesDirC, "shader_map.tsv").toPath(), "s0\n", StandardCharsets.UTF_8);
+        Files.write(new File(seedsDirC, "vk_prewarm.bin").toPath(), new byte[] {9, 8, 7});
+        Files.write(new File(profDirC, "profile.bin").toPath(), new byte[] {'P', 'N', 'R', 'P', 1});
+        PnkStore.recordInstall(pnkRoot, probeA, instA);
+
+        String buildsCol = PnkStore.buildsColumnOf(kdC);
+        check("0 @1.0.0 main=1111222233334444;458752 main=aaaabbbbccccdddd".equals(buildsCol),
+                "buildsColumnOf format mismatch: " + buildsCol);
+        String overlayWithBuilds = PnkStore.overlayIndex(pnkRoot, String.join("\t", apkCols));
+        String[] overlayRows = overlayWithBuilds.split("\n", -1);
+        check(overlayRows.length == 3, "overlayWithBuilds rows");
+        String[] alphaWithBuilds = overlayRows[1].split("\t", -1);
+        check(buildsCol.equals(alphaWithBuilds[4]), "row[4] carries buildsColumnOf: " + alphaWithBuilds[4]);
+
+        // Pre-seed APK patches.py inside repo/games/<idA>/ and confirm placeForPack preserves it and copies tables/seeds/game.tsv.
+        File packRepo = workDir.resolve("pack_repo").toFile();
+        File apkGameDir = new File(packRepo, "games/" + idA);
+        Files.createDirectories(apkGameDir.toPath());
+        Files.writeString(new File(apkGameDir, "patches.py").toPath(), "# apk patches\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(apkGameDir, "stale.tsv").toPath(), "old\n", StandardCharsets.UTF_8);
+
+        PnkStore.placeForPack(pnkRoot, packRepo, idA);
+        check(new File(apkGameDir, "patches.py").isFile(), "APK patches.py must be preserved");
+        check(!new File(apkGameDir, "stale.tsv").exists(), "old table replaced by placeForPack");
+        check(new File(apkGameDir, "shader_map.tsv").isFile(), "tables/*.tsv copied to game root");
+        check(new File(apkGameDir, "vk_prewarm.bin").isFile(), "seeds/*.bin copied to game root");
+        check(new File(apkGameDir, "profile.bin").isFile(), "profile/*.bin copied to game root");
+        check(!new File(apkGameDir, ".installed.json").exists(), ".installed.json must not be copied to pack repo");
+        String placedGameTsv = Files.readString(new File(apkGameDir, "game.tsv").toPath(), StandardCharsets.UTF_8);
+        check(placedGameTsv.contains("modules\t"), "game.tsv without modules gets default modules row");
+
+        // Synthesized game.tsv for idB (no game.tsv in kit).
+        PnkStore.placeForPack(ctx, packRepo, idB);
+        File placedB = new File(packRepo, "games/" + idB);
+        String synthTsv = Files.readString(new File(placedB, "game.tsv").toPath(), StandardCharsets.UTF_8);
+        check(synthTsv.contains("title_id\t0x" + idB) && synthTsv.contains("modules\tmain"),
+                "synthesized game.tsv: " + synthTsv);
+
+        // Strict .py refusal inside kitDir must throw and leave apkGameDir untouched.
+        Files.writeString(new File(tablesDirC, "evil.py").toPath(), "print('pwn')\n", StandardCharsets.UTF_8);
+        boolean pyRejected = false;
+        try {
+            PnkStore.placeForPack(pnkRoot, packRepo, idA);
+        } catch (IOException expected) {
+            pyRejected = true;
+        }
+        check(pyRejected, "placeForPack must reject any .py inside kitDir");
+        check(new File(apkGameDir, "patches.py").isFile(), "existing pack repo preserved when .py rejected");
+        check(!new File(packRepo, "games/" + idA + ".pnk.tmp").exists(), "no .pnk.tmp left behind");
+
         System.out.println("ok");
     }
 }
@@ -634,6 +738,9 @@ class PnkImporterTests(unittest.TestCase):
         self.assertNotIn("AlertDialog.Builder", src)
         self.assertIn("allowTier2", src)
         self.assertIn("importer.installKit(", src)
+        self.assertIn("R.color.pn_on_leaf", src)
+        self.assertIn("setOnDismissListener", src)
+        self.assertIn("tier2Switch.setFocusable(false)", src)
 
         kit_import_src = KIT_IMPORT_UI_JAVA.read_text(encoding="utf-8")
         self.assertNotIn("AlertDialog.Builder", kit_import_src)
@@ -717,6 +824,19 @@ class PnkImporterTests(unittest.TestCase):
             )
             self.assertEqual(java_res.returncode, 0, java_res.stdout + java_res.stderr)
             self.assertEqual(java_res.stdout.strip(), "ok")
+
+            # Confirm games/game.py loads both materialized game.tsv files cleanly.
+            sys.path.insert(0, str(ROOT / "games"))
+            import game as game_mod
+            pack_games = d / "store_work/pack_repo/games"
+            ga = game_mod.Game(pack_games / "0100AAAA00001000")
+            self.assertEqual(ga.title_id, 0x0100AAAA00001000)
+            self.assertIn("main", ga.words("modules"))
+            self.assertEqual(ga.builds()["0"]["display"], "1.0.0")
+            gb = game_mod.Game(pack_games / "0100BBBB00002000")
+            self.assertEqual(gb.title_id, 0x0100BBBB00002000)
+            self.assertIn("main", gb.words("modules"))
+            self.assertEqual(gb.get("status"), "bring-up")
 
 
 if __name__ == "__main__":

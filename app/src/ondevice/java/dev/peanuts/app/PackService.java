@@ -696,6 +696,10 @@ public final class PackService extends Service {
         StorageScan.ReuseLock caches = StorageScan.reuseLock(getNoBackupFilesDir(), j.titleId(), true);   // PEANUTS: the game's build caches are this job's while it runs: Settings › Storage deletes them only before or after (issue #120)
         wake.acquire(7 * 3600_000L);
         try {
+            // PEANUTS: reload profile index in the :pack process when a .pnk kit was installed so Profile.missing and later steps see it
+            if (Profile.of(j.titleId()) == null || dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
+                Profile.reload();
+            }
             // A job of a game this app version does not include (a job.json an APK with its profile made: the launcher remembers it across installs): its steps would
             // run with no profile in tools.zip and stop at an error no one can act on. One sentence instead, and no Retry (the card shows none for FIX_NONE)
             String missing = Profile.missing(j.titleId(), j.name());
@@ -717,7 +721,9 @@ public final class PackService extends Service {
             j.state("running", null, null);
             save(j, true);
             RewriteBeside.stopLeftover(besidePid(j));   // PEANUTS: a rewrite an earlier packer process left running
-            if (dev.peanuts.build.Kits.remote()) {
+            if (dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
+                dev.peanuts.build.PnkStore.placeForPack(this, PackNative.repo(), j.titleId());
+            } else if (dev.peanuts.build.Kits.remote()) {
                 // PEANUTS: program n of a multi-program game (nextProgram, Ondevice.programDue) has a kit of its own, which the game's build gets with its own
                 // (BuildService.stepKit); one not on the phone yet (a build before that, a download that failed) is fetched here, else the job says why
                 if (j.program() > 0 && dev.peanuts.build.Kits.kit(this, j.titleId()) == null)

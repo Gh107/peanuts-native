@@ -394,18 +394,20 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
                 if (ids != null) { f.version = v; f.build = row.getKey(); f.buildIds.putAll(ids); break; }
             }
         }
-        if (f.version < 0 && anyBuild) {   // Try anyway: the newest version that has its code, its main.npdm and a RomFS, with its modules' own build IDs
+        if (f.version < 0 && (anyBuild || (builds.isEmpty() && prof.kitAdded))) {   // Try anyway, or a .pnk-added profile with no pinned build rows: newest version with code, main.npdm and RomFS
             Map<String, String> first = builds.isEmpty() ? Map.of() : builds.values().iterator().next();
             for (int i = have.size() - 1; i >= 0 && f.version < 0; i--) {
                 long v = have.get(i);
                 if (!exists(dump, v, "exefs/main.npdm") || !hasRomfs(dump, v)) continue;
-                Map<String, String> ids = new LinkedHashMap<>();
-                for (String m : first.keySet()) {
-                    try {
-                        BuildCheck.Mod mod = BuildCheck.mod(dump, String.valueOf(v), m);
-                        if (mod.exists()) ids.put(m, BuildCheck.nsoBuildId(mod.head(0x60), mod.label));
-                    } catch (IOException e) {
-                        // an unreadable module: the rewrite says so
+                Map<String, String> ids = first.isEmpty() ? probeAnyModules(dump, v) : new LinkedHashMap<>();
+                if (!first.isEmpty()) {
+                    for (String m : first.keySet()) {
+                        try {
+                            BuildCheck.Mod mod = BuildCheck.mod(dump, String.valueOf(v), m);
+                            if (mod.exists()) ids.put(m, BuildCheck.nsoBuildId(mod.head(0x60), mod.label));
+                        } catch (IOException e) {
+                            // an unreadable module: the rewrite says so
+                        }
                     }
                 }
                 if (!ids.containsKey("main")) continue;
@@ -527,6 +529,24 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
             }
         }
         return out;
+    }
+
+    private static Map<String, String> probeAnyModules(File dump, long v) {
+        Map<String, String> ids = new LinkedHashMap<>();
+        String[] candidates = {
+            "main", "sdk", "rtld",
+            "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4",
+            "subsdk5", "subsdk6", "subsdk7", "subsdk8", "subsdk9"
+        };
+        for (String m : candidates) {
+            try {
+                BuildCheck.Mod mod = BuildCheck.mod(dump, String.valueOf(v), m);
+                if (mod.exists()) ids.put(m, BuildCheck.nsoBuildId(mod.head(0x60), mod.label));
+            } catch (IOException e) {
+                // an unreadable module: the rewrite says so
+            }
+        }
+        return ids;
     }
 
     /** The program ID of a version's main.npdm (its own, else the base's) */

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Switch;
@@ -136,9 +137,10 @@ public final class PnkCapabilitySheet {
         final boolean requiresTier2 = probe.requiresTier2OptIn();
         final boolean[] tier2Confirmed = { !requiresTier2 };
         final Switch tier2Switch;
+        final LinearLayout optInRow;
         if (requiresTier2) {
             body.group(Sheet.heading(activity, "Local or unsigned confirmation"));
-            LinearLayout optInRow = PUi.row(activity);
+            optInRow = PUi.row(activity);
             optInRow.setPadding(PUi.dp(activity, 14), PUi.dp(activity, 10), PUi.dp(activity, 14), PUi.dp(activity, 10));
             optInRow.setMinimumHeight(PUi.dp(activity, 56));
             optInRow.setBackground(ThemeParts.pressable(
@@ -158,13 +160,18 @@ public final class PnkCapabilitySheet {
 
             tier2Switch = new Switch(activity);
             tier2Switch.setChecked(false);
+            tier2Switch.setFocusable(false);
+            tier2Switch.setClickable(false);
+            tier2Switch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             optInRow.addView(tier2Switch, PUi.wrap());
             optInRow.setClickable(true);
             optInRow.setFocusable(true);
+            optInRow.setContentDescription("Allow this local or unsigned kit, off");
             optInRow.setOnClickListener(v -> tier2Switch.toggle());
             body.under(optInRow);
         } else {
             tier2Switch = null;
+            optInRow = null;
         }
 
         final boolean[] acted = { false };
@@ -177,10 +184,14 @@ public final class PnkCapabilitySheet {
                     acted[0] = true;
                     if (callback != null) callback.onCancelled();
                 })
-                .setOnCancelListener(d -> {
-                    if (!acted[0] && callback != null) callback.onCancelled();
-                })
                 .create();
+
+        dialog.setOnDismissListener(d -> {
+            if (!acted[0] && callback != null) {
+                acted[0] = true;
+                callback.onCancelled();
+            }
+        });
 
         dialog.setOnShowListener(d -> {
             Button installBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
@@ -191,6 +202,9 @@ public final class PnkCapabilitySheet {
                 tier2Switch.setOnCheckedChangeListener((btn, checked) -> {
                     tier2Confirmed[0] = checked;
                     installBtn.setEnabled(checked);
+                    if (optInRow != null) {
+                        optInRow.setContentDescription("Allow this local or unsigned kit, " + (checked ? "on" : "off"));
+                    }
                 });
             }
             installBtn.setOnClickListener(Haptics.on(Haptics.Word.CLICK, v -> {
@@ -205,15 +219,19 @@ public final class PnkCapabilitySheet {
                     try {
                         PnkImporter.InstallResult res = importer.installKit(probe, pnkFile, destDir, allowTier2);
                         activity.runOnUiThread(() -> {
-                            if (activity.isFinishing() || activity.isDestroyed()) return;
-                            dialog.dismiss();
+                            boolean alive = !activity.isFinishing() && !activity.isDestroyed();
+                            if (alive && dialog.isShowing()) {
+                                dialog.dismiss();
+                            }
                             if (callback != null) callback.onInstalled(res);
                         });
                     } catch (PnkImporter.PnkException e) {
                         activity.runOnUiThread(() -> {
-                            if (activity.isFinishing() || activity.isDestroyed()) return;
-                            dialog.dismiss();
-                            Feel.refused(activity);
+                            boolean alive = !activity.isFinishing() && !activity.isDestroyed();
+                            if (alive) {
+                                if (dialog.isShowing()) dialog.dismiss();
+                                Feel.refused(activity);
+                            }
                             if (callback != null) callback.onFailed(e.code, e.getMessage());
                         });
                     }
@@ -231,7 +249,7 @@ public final class PnkCapabilitySheet {
         switch (tier) {
             case OFFICIAL:
                 bgRes = R.color.pn_leaf;
-                fgRes = R.color.pn_on_primary;
+                fgRes = R.color.pn_on_leaf;
                 break;
             case TRUSTED_CREATOR:
                 bgRes = R.color.pn_primary;

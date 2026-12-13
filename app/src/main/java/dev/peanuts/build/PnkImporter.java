@@ -566,9 +566,17 @@ public final class PnkImporter {
             boolean hasPatches = obj.optBoolean("has_patches", false);
             boolean hasAnchors = obj.optBoolean("has_anchors", false);
             String delegatedRaw = optNullableString(obj, "delegated_by_root");
-            boolean delegatedByRoot = obj.optBoolean("delegated_by_root", false)
-                    || (delegatedRaw != null && !"false".equalsIgnoreCase(delegatedRaw));
-            String delegationRole = optNullableString(obj, "delegation_role");
+            boolean delegatedByRoot = false;
+            if (delegatedRaw != null) {
+                String norm = delegatedRaw.trim();
+                delegatedByRoot = !norm.isEmpty()
+                        && !"false".equalsIgnoreCase(norm)
+                        && !"0".equals(norm)
+                        && !"null".equalsIgnoreCase(norm);
+            } else {
+                delegatedByRoot = obj.optBoolean("delegated_by_root", false);
+            }
+            String delegationRole = delegatedByRoot ? optNullableString(obj, "delegation_role") : null;
 
             return new ProbeResult(
                     id,
@@ -680,7 +688,9 @@ public final class PnkImporter {
     private static String optNullableString(JSONObject obj, String key) {
         if (!obj.has(key) || obj.isNull(key)) return null;
         String value = obj.optString(key, null);
-        return value == null || value.isEmpty() ? null : value;
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed) ? null : trimmed;
     }
 
     private static List<String> readStringList(JSONArray arr) throws JSONException {

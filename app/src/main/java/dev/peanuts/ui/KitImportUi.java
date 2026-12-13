@@ -3,13 +3,16 @@ package dev.peanuts.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.peanuts.build.Kits;
 import dev.peanuts.build.PnkImporter;
@@ -25,6 +28,8 @@ public final class KitImportUi {
 
     static final int REQ_KIT = 91;
     static final int REQ_PNK = 96;
+    private static final String PREFS = "pnk_import_ui";
+    private static final String KEY_PENDING_TITLE_ID = "pending_title_id";
     private static Runnable after;   // what a kit that was taken goes on with (the build card's: build the game)
     private static Runnable ended;   // the end of the pick, taken or not (an install that waits for it: ModKitGet)
     private static PendingPnk pendingPnk;
@@ -42,6 +47,8 @@ public final class KitImportUi {
     public static void pick(Activity a, Runnable afterTaken) { pick(a, afterTaken, null); }
 
     static void pick(Activity a, Runnable afterTaken, Runnable atEnd) {
+        pendingPnk = null;
+        clearPendingTitleId(a);
         ended = atEnd;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream"});
@@ -51,13 +58,17 @@ public final class KitImportUi {
 
     /** Opens the document picker for a `.pnk` kit file, optionally requiring a specific 16-hex {@code expectedTitleId}. */
     public static void pickPnk(Activity a, String expectedTitleId, Runnable afterInstalled) {
+        after = null;
+        ended = null;
         pendingPnk = new PendingPnk(expectedTitleId, afterInstalled);
+        savePendingTitleId(a, expectedTitleId);
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/octet-stream", "application/zip", "*/*"});
         try {
             a.startActivityForResult(i, REQ_PNK);
         } catch (android.content.ActivityNotFoundException e) {
             pendingPnk = null;
+            clearPendingTitleId(a);
             Toasts.makeText(a, "This device has no file picker.", Toast.LENGTH_LONG).show();
         }
     }
@@ -70,6 +81,8 @@ public final class KitImportUi {
         if (request == REQ_PNK) {
             PendingPnk req = pendingPnk;
             pendingPnk = null;
+            String persistedTitleId = takePendingTitleId(a);
+            String expectedTitleId = req != null && req.expectedTitleId != null ? req.expectedTitleId : persistedTitleId;
             if (result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
             Uri u = data.getData();
             String fileName = displayName(a, u);
@@ -81,7 +94,7 @@ public final class KitImportUi {
                     a,
                     u,
                     fileName,
-                    req != null ? req.expectedTitleId : null,
+                    expectedTitleId,
                     req != null ? req.afterInstalled : null,
                     null);
             return true;
@@ -99,16 +112,53 @@ public final class KitImportUi {
             handlePnkImport(a, u, file, null, then, KitImportUi::end);
             return true;
         }
+        boolean explicitZip = file != null && file.toLowerCase(Locale.ROOT).endsWith(".zip");
         new Thread(() -> {
             String error = null;
             Kits.Taken taken = null;
-            try (InputStream in = a.getContentResolver().openInputStream(u)) {
-                if (in == null) throw new IOException("This file could not be opened.");
-                taken = Kits.importFile(a, in);
-            } catch (IOException | SecurityException e) {
-                error = e.getMessage() == null ? "This file could not be read." : e.getMessage();
-            } catch (RuntimeException e) {   // a provider's or a broken file's own failure: said, never the end of the app
-                error = "This file could not be read.";
+            if (!explicitZip) {
+                Context app = a.getApplicationContext();
+                File staged = new File(PnkStore.stagingDir(app), "import-" + System.nanoTime() + ".tmp");
+                boolean handedOff = false;
+                try {
+                    try (InputStream in = a.getContentResolver().openInputStream(u)) {
+                        if (in == null) throw new IOException("This file could not be opened.");
+                        PnkStore.stageStream(in, staged, PnkStore.MAX_PNK_BYTES);
+                    }
+                    if (PnkStore.isRawProfileMagic(staged)) {
+                        PnkStore.deleteQuietly(staged);
+                        a.runOnUiThread(() -> {
+                            if (a.isFinishing() || a.isDestroyed()) { end(); return; }
+                            showRawProfileRejected(a, KitImportUi::end);
+                        });
+                        return;
+                    }
+                    if (PnkStore.isPnkArchive(staged)) {
+                        handedOff = true;
+                        probeAndShowStagedPnk(a, app, staged, file, null, then, KitImportUi::end);
+                        return;
+                    }
+                    try (InputStream in = new FileInputStream(staged)) {
+                        taken = Kits.importFile(a, in);
+                    }
+                } catch (IOException | SecurityException e) {
+                    android.util.Log.w("peanuts", "kit import failed: " + e);
+                    error = e.getMessage() == null ? "This file could not be read." : e.getMessage();
+                } catch (RuntimeException e) {   // a provider's or a broken file's own failure: said, never the end of the app
+                    android.util.Log.w("peanuts", "kit import failed: " + e);
+                    error = "This file could not be read.";
+                } finally {
+                    if (!handedOff) PnkStore.deleteQuietly(staged);
+                }
+            } else {
+                try (InputStream in = a.getContentResolver().openInputStream(u)) {
+                    if (in == null) throw new IOException("This file could not be opened.");
+                    taken = Kits.importFile(a, in);
+                } catch (IOException | SecurityException e) {
+                    error = e.getMessage() == null ? "This file could not be read." : e.getMessage();
+                } catch (RuntimeException e) {   // a provider's or a broken file's own failure: said, never the end of the app
+                    error = "This file could not be read.";
+                }
             }
             String why = error;
             boolean checked = taken != null && taken.checked;
@@ -150,6 +200,12 @@ public final class KitImportUi {
             Runnable afterInstalled,
             Runnable onDone) {
         Context app = a.getApplicationContext();
+        AtomicBoolean doneOnce = new AtomicBoolean(false);
+        Runnable finishOnce = () -> {
+            if (doneOnce.compareAndSet(false, true) && onDone != null) {
+                onDone.run();
+            }
+        };
         new Thread(() -> {
             File staged = new File(PnkStore.stagingDir(app), "import-" + System.nanoTime() + ".pnk");
             try {
@@ -157,112 +213,246 @@ public final class KitImportUi {
                     if (in == null) throw new IOException("This file could not be opened.");
                     PnkStore.stageStream(in, staged, PnkStore.MAX_PNK_BYTES);
                 }
-                PnkImporter importer = new PnkImporter();
-                PnkImporter.ProbeResult probe = importer.probeKit(staged);
-                if (expectedTitleId != null && !expectedTitleId.isEmpty()
-                        && !expectedTitleId.equalsIgnoreCase(probe.titleId)) {
-                    PnkStore.deleteQuietly(staged);
-                    String expectedUpper = expectedTitleId.toUpperCase(Locale.ROOT);
-                    String expectedName = Upstream.profiles().get(expectedUpper);
-                    if (expectedName == null) {
-                        String[] sg = Library.scannedGame(expectedUpper);
-                        if (sg != null && sg.length > 0 && !sg[0].isEmpty()) expectedName = sg[0];
-                    }
-                    String expectedLabel = expectedName != null && !expectedName.isEmpty()
-                            ? expectedName + " (" + expectedUpper + ")" : expectedUpper;
-                    a.runOnUiThread(() -> {
-                        if (a.isFinishing() || a.isDestroyed()) {
-                            if (onDone != null) onDone.run();
-                            return;
-                        }
-                        Feel.refused(a);
-                        new Sheet(a).setTitle("Wrong game kit")
-                                .setMessage("This kit is for " + probe.name + " (" + probe.titleId
-                                        + "), not " + expectedLabel + ".")
-                                .setPositiveButton("OK", null)
-                                .setOnDismissListener(d -> { if (onDone != null) onDone.run(); })
-                                .show();
-                    });
-                    return;
-                }
-                File destDir = PnkStore.kitDir(app, probe.titleId);
-                PnkImporter.DiffResult diff = null;
-                try {
-                    diff = importer.diffKitImpact(staged, destDir);
-                } catch (PnkImporter.PnkException ignored) {
-                    // Diff is advisory; allow install sheet even if prior metadata was unreadable.
-                }
-                final PnkImporter.DiffResult finalDiff = diff;
-                a.runOnUiThread(() -> {
-                    if (a.isFinishing() || a.isDestroyed()) {
-                        PnkStore.deleteQuietly(staged);
-                        if (onDone != null) onDone.run();
-                        return;
-                    }
-                    PnkCapabilitySheet.show(a, importer, staged, destDir, probe, finalDiff, new PnkCapabilitySheet.Callback() {
-                        @Override public void onInstalled(PnkImporter.InstallResult res) {
-                            new Thread(() -> {
-                                try {
-                                    PnkStore.recordInstall(app, probe, res);
-                                } catch (IOException e) {
-                                    android.util.Log.w("peanuts", "PnkStore.recordInstall failed: " + e);
-                                } finally {
-                                    PnkStore.deleteQuietly(staged);
-                                }
-                                Upstream.reloadProfiles();
-                                a.runOnUiThread(() -> {
-                                    if (a.isFinishing() || a.isDestroyed()) {
-                                        if (onDone != null) onDone.run();
-                                        return;
-                                    }
-                                    Library.kitsChanged();
-                                    Toasts.makeText(a, "Kit installed for " + probe.name, Toast.LENGTH_LONG).show();
-                                    Library.rescan(a, () -> {
-                                        if (!a.isFinishing() && !a.isDestroyed() && afterInstalled != null) {
-                                            afterInstalled.run();
-                                        }
-                                        if (onDone != null) onDone.run();
-                                    });
-                                });
-                            }, "pnk-finish").start();
-                        }
-
-                        @Override public void onFailed(String code, String message) {
-                            PnkStore.deleteQuietly(staged);
-                            String msg = message != null && !message.isEmpty()
-                                    ? message : "This kit file could not be installed.";
-                            new Sheet(a).setTitle("Kit file not used")
-                                    .setMessage(msg)
-                                    .setPositiveButton("OK", null)
-                                    .setOnDismissListener(d -> { if (onDone != null) onDone.run(); })
-                                    .show();
-                        }
-
-                        @Override public void onCancelled() {
-                            PnkStore.deleteQuietly(staged);
-                            if (onDone != null) onDone.run();
-                        }
-                    });
-                });
-            } catch (IOException | PnkImporter.PnkException | RuntimeException e) {
+            } catch (IOException | RuntimeException e) {
                 PnkStore.deleteQuietly(staged);
-                String rawMsg = e.getMessage();
-                String msg = rawMsg != null && !rawMsg.isEmpty()
-                        ? rawMsg : (fileName != null ? fileName + " could not be read as a .pnk kit." : "This file could not be read.");
+                android.util.Log.w("peanuts", "pnk stage failed: " + e);
+                String msg = userErrorMessage(null, e);
                 a.runOnUiThread(() -> {
                     if (a.isFinishing() || a.isDestroyed()) {
-                        if (onDone != null) onDone.run();
+                        finishOnce.run();
                         return;
                     }
                     Feel.refused(a);
                     new Sheet(a).setTitle("Kit file not used")
                             .setMessage(msg)
                             .setPositiveButton("OK", null)
-                            .setOnDismissListener(d -> { if (onDone != null) onDone.run(); })
+                            .setOnDismissListener(d -> finishOnce.run())
                             .show();
                 });
+                return;
             }
+            probeAndShowStagedPnk(a, app, staged, fileName, expectedTitleId, afterInstalled, finishOnce);
         }, "pnk-probe").start();
+    }
+
+    private static void probeAndShowStagedPnk(
+            Activity a,
+            Context app,
+            File staged,
+            String fileName,
+            String expectedTitleId,
+            Runnable afterInstalled,
+            Runnable onDone) {
+        AtomicBoolean doneOnce = new AtomicBoolean(false);
+        Runnable finishOnce = () -> {
+            if (doneOnce.compareAndSet(false, true) && onDone != null) {
+                onDone.run();
+            }
+        };
+        try {
+            if (PnkStore.isRawProfileMagic(staged)) {
+                PnkStore.deleteQuietly(staged);
+                a.runOnUiThread(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) {
+                        finishOnce.run();
+                        return;
+                    }
+                    showRawProfileRejected(a, finishOnce);
+                });
+                return;
+            }
+            PnkImporter importer = new PnkImporter();
+            PnkImporter.ProbeResult probe = importer.probeKit(staged);
+            if (expectedTitleId != null && !expectedTitleId.isEmpty()
+                    && !expectedTitleId.equalsIgnoreCase(probe.titleId)) {
+                PnkStore.deleteQuietly(staged);
+                String expectedUpper = expectedTitleId.toUpperCase(Locale.ROOT);
+                String expectedName = Upstream.profiles().get(expectedUpper);
+                if (expectedName == null) {
+                    String[] sg = Library.scannedGame(expectedUpper);
+                    if (sg != null && sg.length > 0 && !sg[0].isEmpty()) expectedName = sg[0];
+                }
+                String expectedLabel = expectedName != null && !expectedName.isEmpty()
+                        ? expectedName + " (" + expectedUpper + ")" : expectedUpper;
+                a.runOnUiThread(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) {
+                        finishOnce.run();
+                        return;
+                    }
+                    Feel.refused(a);
+                    new Sheet(a).setTitle("Wrong game kit")
+                            .setMessage("This kit is for " + probe.name + " (" + probe.titleId
+                                    + "), not " + expectedLabel + ".")
+                            .setPositiveButton("OK", null)
+                            .setOnDismissListener(d -> finishOnce.run())
+                            .show();
+                });
+                return;
+            }
+            File destDir = PnkStore.kitDir(app, probe.titleId);
+            PnkImporter.DiffResult diff = null;
+            try {
+                diff = importer.diffKitImpact(staged, destDir);
+            } catch (PnkImporter.PnkException ignored) {
+                // Diff is advisory; allow install sheet even if prior metadata was unreadable.
+            }
+            final PnkImporter.DiffResult finalDiff = diff;
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) {
+                    PnkStore.deleteQuietly(staged);
+                    finishOnce.run();
+                    return;
+                }
+                PnkCapabilitySheet.show(a, importer, staged, destDir, probe, finalDiff, new PnkCapabilitySheet.Callback() {
+                    @Override public void onInstalled(PnkImporter.InstallResult res) {
+                        new Thread(() -> {
+                            try {
+                                PnkStore.recordInstall(app, probe, res);
+                            } catch (IOException e) {
+                                android.util.Log.w("peanuts", "PnkStore.recordInstall failed: " + e);
+                            } finally {
+                                PnkStore.deleteQuietly(staged);
+                            }
+                            Upstream.reloadProfiles();
+                            a.runOnUiThread(() -> {
+                                if (a.isFinishing() || a.isDestroyed()) {
+                                    finishOnce.run();
+                                    return;
+                                }
+                                Library.kitsChanged();
+                                Toasts.makeText(a, "Kit installed for " + probe.name, Toast.LENGTH_LONG).show();
+                                Library.rescan(a, () -> {
+                                    if (!a.isFinishing() && !a.isDestroyed() && afterInstalled != null) {
+                                        afterInstalled.run();
+                                    }
+                                    finishOnce.run();
+                                });
+                            });
+                        }, "pnk-finish").start();
+                    }
+
+                    @Override public void onFailed(String code, String message) {
+                        PnkStore.deleteQuietly(staged);
+                        android.util.Log.w("peanuts", "pnk install failed [" + code + "]: " + message);
+                        if (a.isFinishing() || a.isDestroyed()) {
+                            finishOnce.run();
+                            return;
+                        }
+                        String msg = userErrorMessage(code != null ? code : "native_error", null);
+                        new Sheet(a).setTitle("Kit file not used")
+                                .setMessage(msg)
+                                .setPositiveButton("OK", null)
+                                .setOnDismissListener(d -> finishOnce.run())
+                                .show();
+                    }
+
+                    @Override public void onCancelled() {
+                        PnkStore.deleteQuietly(staged);
+                        finishOnce.run();
+                    }
+                });
+            });
+        } catch (PnkImporter.PnkException e) {
+            PnkStore.deleteQuietly(staged);
+            android.util.Log.w("peanuts", "pnk probe failed [" + e.code + "]: " + e.getMessage());
+            String msg = userErrorMessage(e.code, e);
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) {
+                    finishOnce.run();
+                    return;
+                }
+                Feel.refused(a);
+                new Sheet(a).setTitle("Kit file not used")
+                        .setMessage(msg)
+                        .setPositiveButton("OK", null)
+                        .setOnDismissListener(d -> finishOnce.run())
+                        .show();
+            });
+        } catch (RuntimeException e) {
+            PnkStore.deleteQuietly(staged);
+            android.util.Log.w("peanuts", "pnk probe failed (" + fileName + "): " + e);
+            String msg = userErrorMessage(null, e);
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) {
+                    finishOnce.run();
+                    return;
+                }
+                Feel.refused(a);
+                new Sheet(a).setTitle("Kit file not used")
+                        .setMessage(msg)
+                        .setPositiveButton("OK", null)
+                        .setOnDismissListener(d -> finishOnce.run())
+                        .show();
+            });
+        }
+    }
+
+    private static String userErrorMessage(String code, Throwable error) {
+        if (code != null) {
+            switch (code) {
+                case "native_unavailable":
+                    return "Kit verification is unavailable in this app build.";
+                case "tier_gate":
+                    return "Turn on the local or unsigned confirmation before installing this kit.";
+                case "size":
+                    return "This kit file is too large to import.";
+                case "io":
+                    return "This kit file could not be read.";
+                case "zip":
+                    return "This file is not a valid .pnk kit archive.";
+                case "manifest":
+                    return "This kit file is missing required details or has invalid entries.";
+                case "sig":
+                    return "This kit file's signature does not match its contents.";
+                case "revoked":
+                    return "The signing key for this kit has been revoked.";
+                case "expired":
+                    return "This kit's signature has expired.";
+                case "unknown_key":
+                    return "This kit was signed by an unrecognized key.";
+                case "baseline":
+                    return "This kit targets a different app baseline.";
+                case "json":
+                case "empty":
+                case "native_error":
+                    return "This kit file could not be verified.";
+                default:
+                    return "This kit file could not be used.";
+            }
+        }
+        if (error instanceof SecurityException) {
+            return "The app could not read the selected file.";
+        }
+        if (error instanceof IOException) {
+            return "This file could not be read or opened.";
+        }
+        return "This kit file could not be used.";
+    }
+
+    private static void savePendingTitleId(Context c, String titleId) {
+        if (c == null) return;
+        SharedPreferences.Editor ed = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        if (titleId != null && !titleId.trim().isEmpty()) {
+            ed.putString(KEY_PENDING_TITLE_ID, titleId.trim().toUpperCase(Locale.ROOT));
+        } else {
+            ed.remove(KEY_PENDING_TITLE_ID);
+        }
+        ed.apply();
+    }
+
+    private static void clearPendingTitleId(Context c) {
+        if (c == null) return;
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_PENDING_TITLE_ID).apply();
+    }
+
+    private static String takePendingTitleId(Context c) {
+        if (c == null) return null;
+        SharedPreferences prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String id = prefs.getString(KEY_PENDING_TITLE_ID, null);
+        if (id != null) {
+            prefs.edit().remove(KEY_PENDING_TITLE_ID).apply();
+        }
+        return id;
     }
 
     /**

@@ -315,10 +315,13 @@ final class LibraryScanner {
     static VersionState versionState(Context c, Title t) {
         Source up = update(c, t);
         if (fileGone(t.base) || fileGone(up)) return VersionState.FILE_GONE;
-        if (t.supportedBuilds.isEmpty()) return VersionState.UNKNOWN;   // no profile builds data (the reflective read failed, or game.tsv names none): never blocks Build
+        if (t.supportedBuilds.isEmpty()) return VersionState.UNKNOWN;   // no profile builds data (the reflective read failed, or game.tsv / .pnk names none): never blocks Build
         long v = up != null ? up.version : baseVersion(t);
         if (v < 0) return VersionState.UNKNOWN;   // a version not read (a plaintext NSP's snapshot): as GameSheet.chosenVersionState, never blocks Build
-        if (!t.supportedBuilds.containsKey(v)) return VersionState.UNSUPPORTED;
+        if (!t.supportedBuilds.containsKey(v)) {
+            if (c != null && dev.peanuts.build.PnkStore.installedMeta(c, t.titleId) != null) return VersionState.UNKNOWN;
+            return VersionState.UNSUPPORTED;
+        }
         return v == t.recommendedVersion ? VersionState.RECOMMENDED : VersionState.SUPPORTED_OTHER;
     }
 

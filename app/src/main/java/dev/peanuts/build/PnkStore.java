@@ -9,6 +9,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,6 +27,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * On-device storage and profile-index overlay for installed `.pnk` kits (`files/peanuts/pnk/<TITLE_ID>/`).
@@ -315,6 +320,177 @@ public final class PnkStore {
         return !dir.exists();
     }
 
+    /** Returns `true` when `file` starts with the raw profile binary magic `PNRP`. */
+    public static boolean isRawProfileMagic(File file) {
+        if (file == null || !file.isFile() || file.length() < 4) return false;
+        byte[] head = new byte[4];
+        try (InputStream in = new FileInputStream(file)) {
+            int off = 0;
+            while (off < 4) {
+                int r = in.read(head, off, 4 - off);
+                if (r < 0) return false;
+                off += r;
+            }
+            return head[0] == 'P' && head[1] == 'N' && head[2] == 'R' && head[3] == 'P';
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Returns `true` when `file` starts with ZIP local-header magic (`PK\\x03\\x04`) and contains
+     * a `kit.toml` entry in its archive directory stream. Inspects entry headers only.
+     */
+    public static boolean isPnkArchive(File file) {
+        if (file == null || !file.isFile() || file.length() < 4) return false;
+        byte[] head = new byte[4];
+        try (InputStream in = new FileInputStream(file)) {
+            int off = 0;
+            while (off < 4) {
+                int r = in.read(head, off, 4 - off);
+                if (r < 0) return false;
+                off += r;
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        if (head[0] != 0x50 || head[1] != 0x4B || head[2] != 0x03 || head[3] != 0x04) {
+            return false;
+        }
+        try (ZipInputStream zip = new ZipInputStream(new FileInputStream(file))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (!entry.isDirectory() && "kit.toml".equals(entry.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Extracts `Profile.parse()` column 4 (`builds`) from `<kitDir>/profile/game.tsv` or `<kitDir>/game.tsv`,
+     * matching `app/build.gradle`'s `<ver> [@<disp>] <mod>=<id>...` semicolon-separated format.
+     */
+    public static String buildsColumnOf(File kitDir) {
+        if (kitDir == null || !kitDir.isDirectory()) return "";
+        File gameTsv = firstReadableInside(kitDir, new File(kitDir, "profile/game.tsv"), new File(kitDir, "game.tsv"));
+        if (gameTsv == null) return "";
+        try {
+            String text = new String(Files.readAllBytes(gameTsv.toPath()), StandardCharsets.UTF_8);
+            List<String> rows = new ArrayList<>();
+            Pattern digits = Pattern.compile("\\d+");
+            for (String rawLine : text.split("\n", -1)) {
+                String line = rawLine.endsWith("\r") ? rawLine.substring(0, rawLine.length() - 1) : rawLine;
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+                String[] cols = line.split("\t", -1);
+                if (cols.length < 4 || !"build".equals(cols[0].trim())) continue;
+                Matcher vm = digits.matcher(cols[1].trim());
+                if (!vm.find()) continue;
+                String verDigits = vm.group();
+                StringBuilder entry = new StringBuilder(verDigits);
+                String disp = cols[2].trim();
+                if (disp.matches("\\d+(\\.\\d+)+")) {
+                    entry.append(" @").append(sanitizeBuildToken(disp));
+                }
+                int mods = 0;
+                for (int i = 3; i < cols.length; i++) {
+                    String tok = sanitizeBuildToken(cols[i]);
+                    if (!tok.isEmpty()) {
+                        entry.append(' ').append(tok);
+                        mods++;
+                    }
+                }
+                if (mods > 0) {
+                    rows.add(entry.toString());
+                }
+            }
+            return String.join(";", rows);
+        } catch (IOException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    /**
+     * Materializes an installed `.pnk` kit into `<repo>/games/<TITLE_ID>/` for the on-device packer.
+     * Enforces zero executable code (`.py`) inside `<pnkRoot>/<TITLE_ID>`, preserves any APK-shipped `.py`
+     * files already in `<repo>/games/<TITLE_ID>/`, copies allowed `.tsv`/`.bin`/`.toml` data files, and
+     * replaces `<repo>/games/<TITLE_ID>/` cleanly through a confined staging directory.
+     */
+    public static void placeForPack(File pnkRoot, File repo, String titleId) throws IOException {
+        Objects.requireNonNull(pnkRoot, "pnkRoot");
+        Objects.requireNonNull(repo, "repo");
+        String id = requireTitleId(titleId);
+        InstalledKit meta = installedMeta(pnkRoot, id);
+        if (meta == null) {
+            throw new IOException("No installed .pnk kit metadata found for " + id);
+        }
+        File kit = kitDir(pnkRoot, id);
+        if (!kit.isDirectory()) {
+            throw new IOException("Installed .pnk kit directory is missing for " + id);
+        }
+        rejectPythonFiles(kit, kit);
+
+        File gamesRoot = new File(repo, "games");
+        Files.createDirectories(gamesRoot.toPath());
+        File dest = confinedChild(gamesRoot, id);
+        File tmp = confinedChild(gamesRoot, id + ".pnk.tmp");
+        File backup = confinedChild(gamesRoot, id + ".pnk.bak");
+        deleteQuietly(tmp);
+        deleteQuietly(backup);
+        Files.createDirectories(tmp.toPath());
+
+        boolean moved = false;
+        try {
+            File srcGameTsv = firstReadableInside(kit, new File(kit, "profile/game.tsv"), new File(kit, "game.tsv"));
+            File outGameTsv = confinedChild(tmp, "game.tsv");
+            if (srcGameTsv != null) {
+                copyGameTsvEnsuringModules(srcGameTsv, outGameTsv);
+            } else {
+                writeSynthesizedGameTsv(outGameTsv, meta);
+            }
+
+            copyAllowedPackDir(kit, new File(kit, "tables"), tmp);
+            copyAllowedPackDir(kit, new File(kit, "seeds"), tmp);
+            copyAllowedPackDir(kit, new File(kit, "profile"), tmp);
+
+            if (dest.isDirectory()) {
+                File[] apkPy = dest.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".py"));
+                if (apkPy != null) {
+                    for (File py : apkPy) {
+                        if (py.isFile()) {
+                            Files.copy(py.toPath(), confinedChild(tmp, py.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        }
+                    }
+                }
+            }
+
+            if (dest.exists()) {
+                moveReplacing(dest, backup);
+            }
+            try {
+                moveReplacing(tmp, dest);
+                moved = true;
+            } catch (IOException e) {
+                if (backup.exists() && !dest.exists()) {
+                    try {
+                        moveReplacing(backup, dest);
+                    } catch (IOException ignored) {
+                    }
+                }
+                throw e;
+            }
+            deleteQuietly(backup);
+        } finally {
+            if (!moved) {
+                deleteQuietly(tmp);
+            }
+        }
+    }
+
     /** Deletes a file or directory tree quietly without throwing. */
     public static void deleteQuietly(File file) {
         if (file == null || !file.exists()) return;
@@ -358,6 +534,7 @@ public final class PnkStore {
             row[0] = kit.titleId;
             row[1] = sanitizeField(kit.name, kit.titleId);
             row[2] = "0";
+            row[4] = buildsColumnOf(kitDir(pnkRoot, kit.titleId));
             row[6] = "playable".equalsIgnoreCase(kit.compatStatus) ? "playable" : "bring-up";
             if (CODE_COLUMN < width) {
                 row[CODE_COLUMN] = "";
@@ -407,7 +584,113 @@ public final class PnkStore {
         return remove(dir(c), titleId);
     }
 
+    public static void placeForPack(Context c, File repo, String titleId) throws IOException {
+        placeForPack(dir(c), repo, titleId);
+    }
+
     // ---- Internal helpers ----
+
+    private static final String DEFAULT_PACK_MODULES =
+            "main rtld sdk subsdk0 subsdk1 subsdk2 subsdk3 subsdk4 subsdk5 subsdk6 subsdk7 subsdk8 subsdk9";
+
+    private static File confinedChild(File root, String name) throws IOException {
+        File child = new File(root, name);
+        String rootCanon = root.getCanonicalPath();
+        String childCanon = child.getCanonicalPath();
+        String prefix = rootCanon.endsWith(File.separator) ? rootCanon : rootCanon + File.separator;
+        if (!childCanon.startsWith(prefix)) {
+            throw new IOException("Path escapes target directory: " + name);
+        }
+        return child;
+    }
+
+    private static File firstReadableInside(File dir, File... candidates) {
+        for (File candidate : candidates) {
+            if (isReadableInside(dir, candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static void rejectPythonFiles(File root, File node) throws IOException {
+        File[] children = node.listFiles();
+        if (children == null) return;
+        String rootCanon = root.getCanonicalPath();
+        String prefix = rootCanon.endsWith(File.separator) ? rootCanon : rootCanon + File.separator;
+        for (File child : children) {
+            String childCanon = child.getCanonicalPath();
+            if (!childCanon.startsWith(prefix)) {
+                throw new IOException("Kit path escapes kit directory: " + child.getName());
+            }
+            if (child.isDirectory()) {
+                rejectPythonFiles(root, child);
+            } else if (child.getName().toLowerCase(Locale.ROOT).endsWith(".py")) {
+                throw new IOException("Installed kit holds unsupported script file: " + child.getName());
+            }
+        }
+    }
+
+    private static void copyAllowedPackDir(File kitRoot, File srcDir, File tmpDest) throws IOException {
+        if (!srcDir.isDirectory()) return;
+        String kitCanon = kitRoot.getCanonicalPath();
+        String kitPrefix = kitCanon.endsWith(File.separator) ? kitCanon : kitCanon + File.separator;
+        if (!srcDir.getCanonicalPath().startsWith(kitPrefix)) {
+            throw new IOException("Kit subdirectory escapes kit directory: " + srcDir.getName());
+        }
+        File[] children = srcDir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                copyAllowedPackDir(kitRoot, child, tmpDest);
+                continue;
+            }
+            String name = child.getName();
+            if (INSTALLED_META.equals(name) || "game.tsv".equalsIgnoreCase(name)) continue;
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (!(lower.endsWith(".tsv") || lower.endsWith(".bin") || lower.endsWith(".toml"))) continue;
+            if (!isReadableInside(kitRoot, child)) continue;
+            Files.copy(child.toPath(), confinedChild(tmpDest, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void copyGameTsvEnsuringModules(File srcGameTsv, File destGameTsv) throws IOException {
+        String text = new String(Files.readAllBytes(srcGameTsv.toPath()), StandardCharsets.UTF_8);
+        boolean hasModules = false;
+        StringBuilder out = new StringBuilder();
+        for (String rawLine : text.split("\n", -1)) {
+            String line = rawLine.endsWith("\r") ? rawLine.substring(0, rawLine.length() - 1) : rawLine;
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
+                String[] cols = line.split("\t", -1);
+                if (cols.length >= 2 && "modules".equals(cols[0].trim()) && !cols[1].trim().isEmpty()) {
+                    hasModules = true;
+                }
+            }
+            if (out.length() > 0) out.append('\n');
+            out.append(line);
+        }
+        if (!hasModules) {
+            if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append('\n');
+            out.append("modules\t").append(DEFAULT_PACK_MODULES).append('\n');
+        } else if (out.length() == 0 || out.charAt(out.length() - 1) != '\n') {
+            out.append('\n');
+        }
+        Files.write(destGameTsv.toPath(), out.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeSynthesizedGameTsv(File destGameTsv, InstalledKit meta) throws IOException {
+        String status = "playable".equalsIgnoreCase(meta.compatStatus) ? "playable" : "bring-up";
+        String name = sanitizeField(meta.name, meta.titleId);
+        String content = "title_id\t0x" + meta.titleId + "\n"
+                + "name\t" + name + "\n"
+                + "status\t" + status + "\n"
+                + "modules\t" + DEFAULT_PACK_MODULES + "\n";
+        Files.write(destGameTsv.toPath(), content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sanitizeBuildToken(String raw) {
+        if (raw == null) return "";
+        return raw.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ').replace(';', ' ').trim();
+    }
 
     private static void moveReplacing(File src, File dest) throws IOException {
         try {
