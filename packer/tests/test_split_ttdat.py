@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dm.tools.tests.test_split_gzip import REPO, fz, ss
+from packer.tests.test_split_gzip import REPO, fz, ss
 
 sys.path.insert(0, str(REPO / 'packer'))
 import ttdat  # noqa: E402

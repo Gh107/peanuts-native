@@ -3,7 +3,7 @@
 import struct
 import unittest
 
-from dm.tools.tests.test_split_gzip import fz, ss
+from packer.tests.test_split_gzip import fz, ss
 
 
 def member(stage, ctl, code):
