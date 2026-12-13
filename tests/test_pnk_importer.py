@@ -1,4 +1,4 @@
-"""Unit and live Rust->Java contract tests for PackNative, PnkImporter, and PnkCapabilitySheet."""
+"""Unit and live Rust->Java contract tests for PnkNative, PnkImporter, and PnkCapabilitySheet."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACK_NATIVE_JAVA = ROOT / "app/src/ondevice/java/dev/peanuts/app/PackNative.java"
+PNK_NATIVE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkNative.java"
 PNK_IMPORTER_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkImporter.java"
 PNK_SHEET_JAVA = ROOT / "app/src/main/java/dev/peanuts/ui/PnkCapabilitySheet.java"
 
@@ -281,8 +281,6 @@ public class JSONArray {
 
 JVM_TEST_JAVA = r"""package dev.peanuts.build;
 
-import dev.peanuts.app.PackNative;
-
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -301,8 +299,8 @@ public final class PnkImporterJvmTest {
     public static void main(String[] args) throws Exception {
         Path opsDir = Path.of(args[0]);
 
-        // 1. PackNative safely returns structured JSON error when native library is absent.
-        String unavailable = PackNative.probeKit("missing.pnk");
+        // 1. PnkNative safely returns structured JSON error when native library is absent.
+        String unavailable = PnkNative.probeKit("missing.pnk");
         try {
             PnkImporter.parseProbeJson(unavailable);
             throw new AssertionError("Expected native_unavailable error");
@@ -469,7 +467,7 @@ class PnkImporterTests(unittest.TestCase):
                 json_pkg / "JsonParser.java",
                 json_pkg / "JSONObject.java",
                 json_pkg / "JSONArray.java",
-                PACK_NATIVE_JAVA,
+                PNK_NATIVE_JAVA,
                 PNK_IMPORTER_JAVA,
                 test_file,
             ]

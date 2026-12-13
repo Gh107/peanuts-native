@@ -179,12 +179,12 @@ fn run_json_op(mut panic_env: JNIEnv, f: impl FnOnce() -> Result<String, PnkErro
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeVersion(mut env: JNIEnv, _cls: JClass) -> jstring {
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeVersion(mut env: JNIEnv, _cls: JClass) -> jstring {
     catch_unwind(AssertUnwindSafe(|| make_jstring(&mut env, pack_version()))).unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeProbeKit(
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeProbeKit(
     mut env: JNIEnv,
     _cls: JClass,
     pnk_path: JString,
@@ -197,7 +197,7 @@ pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeProbeKit(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeInstallKit(
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeInstallKit(
     mut env: JNIEnv,
     _cls: JClass,
     pnk_path: JString,
@@ -218,7 +218,7 @@ pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeInstallKit(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeCompileProfile(
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeCompileProfile(
     mut env: JNIEnv,
     _cls: JClass,
     runtime_toml_path: JString,
@@ -233,7 +233,7 @@ pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeCompileProfile(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeDiffKitImpact(
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeDiffKitImpact(
     mut env: JNIEnv,
     _cls: JClass,
     pnk_path: JString,
@@ -248,7 +248,7 @@ pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeDiffKitImpact(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_peanuts_app_PackNative_nativeRewriteNso(
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewriteNso(
     mut env: JNIEnv,
     _cls: JClass,
     nso_path: JString,

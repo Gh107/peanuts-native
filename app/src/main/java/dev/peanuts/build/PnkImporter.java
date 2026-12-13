@@ -13,10 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import dev.peanuts.app.PackNative;
-
 /**
- * Typed Java facade over {@link PackNative} for probing, diffing, installing, and compiling `.pnk` v1 kits.
+ * Typed Java facade over {@link PnkNative} for probing, diffing, installing, and compiling `.pnk` v1 kits.
  * All container, signature, digest, capability, and `profile.bin` logic executes in Rust (`pnk::ops`);
  * this class strictly parses the returned JSON contracts and enforces Tier-2 opt-in checks before install.
  */
@@ -32,19 +30,19 @@ public final class PnkImporter {
 
     public static final Backend NATIVE_BACKEND = new Backend() {
         @Override public String probeKit(String pnkPath) {
-            return PackNative.probeKit(pnkPath);
+            return PnkNative.probeKit(pnkPath);
         }
 
         @Override public String installKit(String pnkPath, String destDir, boolean allowTier2) {
-            return PackNative.installKit(pnkPath, destDir, allowTier2);
+            return PnkNative.installKit(pnkPath, destDir, allowTier2);
         }
 
         @Override public String compileProfile(String runtimeTomlPath, String outProfileBinPath) {
-            return PackNative.compileProfile(runtimeTomlPath, outProfileBinPath);
+            return PnkNative.compileProfile(runtimeTomlPath, outProfileBinPath);
         }
 
         @Override public String diffKitImpact(String pnkPath, String currentPackDir) {
-            return PackNative.diffKitImpact(pnkPath, currentPackDir);
+            return PnkNative.diffKitImpact(pnkPath, currentPackDir);
         }
     };
 

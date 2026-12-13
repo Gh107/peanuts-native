@@ -12,7 +12,7 @@ This Cargo workspace is the shared Rust foundation for Peanuts Native Core v2: m
 | `pnk-profile` | Canonical `profile/runtime.toml` (`pnk-runtime/1`) parser, lossless `games/<id>/game.tsv` converter, on-device `profile.bin` compiler (< 10 ms) | Single TOML source of truth across packer & runtime |
 | `rewriter` | Multi-threaded ARM64 instruction rewriter (`svc`, `tpidr*`, `x18`, `ldxr`/`stxr`, jump tables, spin-wait, `patches.tsv` + `patch-ops/1`) | Replaces `packer/patch_nso.py` stage by stage |
 | `golden` | Byte-for-byte SHA-256 equivalence & timing harness comparing legacy Python vs. Rust crates | Hard parity gate before any Python tool is retired |
-| `android-pack-jni` | `cdylib` (`libpeanuts_pack.so`) JNI bridge exporting `PackNative` to Android `:pack` | Eliminates Python/Scudo OOM & speeds up Prepare |
+| `android-pack-jni` | `cdylib` (`libpeanuts_pack.so`) JNI bridge exporting `PnkNative` (`dev.peanuts.build`) | Eliminates Python/Scudo OOM & speeds up Prepare |
 | `rt-config` | Central immutable `PnEngineConfig`, atomic `PnLiveControls` (41 quick-menu controls), `PnLaunchSession`, Universal Epoch Gates, `cbindgen` C/C++ header (`engine/include/pn_engine_config.h`) | Eliminates hot-path `getenv()` / `VKA_ENV` sprawl |
 
 ### Planned Next Crates (Follow the Same Strict Boundaries)
