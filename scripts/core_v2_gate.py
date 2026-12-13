@@ -18,6 +18,7 @@ UNITTEST_MODULES = [
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
     "tests/test_rust_pack_bridge.py",
+    "tests/test_packservice_rust_cutover.py",
     "tests/test_core_rt_fixes.py",
     "tests/test_mali_hal_shadow.py",
     "tests/test_framegen_ui.py",
@@ -56,6 +57,8 @@ LF_CHECK_ROOTS = [
     "app/src/main/java/dev/peanuts/build/PnkNative.java",
     "app/src/main/java/dev/peanuts/build/PnkImporter.java",
     "app/src/main/java/dev/peanuts/build/RustPackBridge.java",
+    "app/src/main/java/dev/peanuts/build/RustPackCutover.java",
+    "app/src/ondevice/java/dev/peanuts/app/PackService.java",
     "app/src/main/java/dev/peanuts/ui/FrameGenSheet.java",
     "scripts/check_no_hotpath_env.py",
     "scripts/check_no_new_c_subsystems.py",
@@ -66,12 +69,13 @@ LF_CHECK_ROOTS = [
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
     "tests/test_rust_pack_bridge.py",
-    "tests/test_rust_pack_bridge.py",
+    "tests/test_packservice_rust_cutover.py",
     "tests/test_core_rt_fixes.py",
     "tests/test_mali_hal_shadow.py",
     "tests/test_framegen_ui.py",
     "tests/test_conformance_apk.py",
     ".github/workflows/core-v2.yml",
+    ".github/workflows/conformance-apk.yml",
 ]
 
 

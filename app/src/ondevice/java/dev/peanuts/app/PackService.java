@@ -1,3 +1,8 @@
+// Peanuts Native Core v2 — On-Device Pack Service
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native on-device packer by igawa6.
+
 package dev.peanuts.app;
 
 import android.app.ActivityManager;   // PEANUTS: the previous pack process exit
@@ -34,6 +39,8 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import dev.peanuts.build.BuildMemory;   // PEANUTS
+import dev.peanuts.build.RustPackBridge;
+import dev.peanuts.build.RustPackCutover;
 import java.util.List;
 import java.util.Locale;
 import java.util.LinkedHashMap;   // PEANUTS: builds waiting for a short tool
@@ -1480,7 +1487,11 @@ public final class PackService extends Service {
         try {
             if (autoReason != null || stopReason != null) return "interrupted";
             if (checking && (afterCheck != null || dev.peanuts.build.ReuseCheck.gameRunning(this))) return "interrupted";   // PEANUTS: a job or a game came while the check got ready (the interrupt reaches only a running tool)
-            code = engine.run(tool, argv, log.getPath());
+            if (s.equals("split")) {
+                code = runSplitWithRustCutover(j, dump, upRomfs, upMain, split, tool, argv, log);
+            } else {
+                code = engine.run(tool, argv, log.getPath());
+            }
         } finally {
             inTool = false;
             tail.finish();
@@ -1509,6 +1520,95 @@ public final class PackService extends Service {
         long t = j.stepTotal(i);
         j.stepProgress(s, t > 0 ? t : 1, t > 0 ? t : 1, "");
         return null;
+    }
+
+    /**
+     * Core v2: attempts the `split` step via {@link RustPackCutover} ({@code libpeanuts_pack.so})
+     * and falls back cleanly to CPython {@code packer/shader_split.py} whenever ineligible,
+     * unavailable, failing, empty, or differing from the profile's {@code shader_map.tsv}.
+     */
+    private int runSplitWithRustCutover(
+            Job j, File dump, String upRomfs, String upMain, File split,
+            String tool, String[] argv, File log) throws IOException {
+        boolean hasExtraAddons = false;
+        File splitIn = null;
+        String splitMode = "auto";
+        if (dev.peanuts.build.NspDirect.isDirect(dump)) {
+            hasExtraAddons = !dev.peanuts.build.NspDirect.pythonAocPaths(dump).isEmpty();
+        } else if (Nup.isNup(dump)) {
+            try {
+                if (!Nup.open(dump).of(Nup.ADDON).isEmpty() || !Nup.companions(dump).isEmpty()) {
+                    hasExtraAddons = true;
+                }
+            } catch (IOException ignored) {
+                hasExtraAddons = true;
+            }
+            Nup.Ref romfsRef = Nup.parse(upRomfs);
+            Nup.Ref mainRef = Nup.parse(upMain);
+            if (!hasExtraAddons && romfsRef != null && mainRef != null
+                    && romfsRef.path.equals(mainRef.path)
+                    && java.util.Objects.equals(romfsRef.selector, mainRef.selector)) {
+                splitIn = new File(romfsRef.path);
+                splitMode = romfsRef.selector != null ? "nup:" + romfsRef.selector : "nup";
+            }
+        } else {
+            String[] dlc = new File(dump, "dlc").list();
+            if (dlc != null && dlc.length > 0) {
+                hasExtraAddons = true;
+            } else {
+                File romfsDir = new File(upRomfs);
+                File mainFile = new File(upMain);
+                File romfsRoot = romfsDir.getParentFile();
+                File exefsDir = mainFile.getParentFile();
+                File mainRoot = exefsDir != null ? exefsDir.getParentFile() : null;
+                if (romfsRoot != null && romfsRoot.equals(mainRoot) && romfsDir.isDirectory()) {
+                    splitIn = romfsRoot;
+                    splitMode = "directory";
+                }
+            }
+        }
+        final Map<String, String> envSnapshot;
+        synchronized (PackEngine.ENV) {
+            envSnapshot = new LinkedHashMap<>(PackEngine.ENV);
+        }
+        RustPackCutover.Outcome outcome = RustPackCutover.trySplit(
+                new RustPackBridge(),
+                splitIn,
+                split,
+                splitMode,
+                envSnapshot,
+                hasExtraAddons,
+                engine.simulated(),
+                j.tryAnyway(),
+                line -> stepLog(j, line));
+        if (outcome.usedRust) {
+            if (!j.tryAnyway() && !engine.simulated() && !splitOutputMatchesProfile(j, split)) {
+                stepLog(j, "[rust-pack] fallback: split output does not match profile shader_map.tsv; running CPython shader_split.py");
+                Outputs.begin(split);
+                return engine.run(tool, argv, log.getPath());
+            }
+            stepLog(j, "split: Rust shader-split succeeded in " + outcome.result.elapsedMs + " ms (shaders="
+                    + outcome.result.shaderCount + ", unique=" + outcome.result.uniqueCount
+                    + ", mode=" + outcome.result.mode + ")");
+            return 0;
+        }
+        Outputs.begin(split);
+        stepLog(j, "split: falling back to CPython shader_split.py (" + outcome.reason + ")");
+        return engine.run(tool, argv, log.getPath());
+    }
+
+    /** Quietly checks whether Rust `split` output satisfies the profile's `shader_map.tsv` without mutating `failure`. */
+    private boolean splitOutputMatchesProfile(Job j, File split) {
+        try {
+            File want = new File(PackNative.repo(), "games/" + j.titleId() + "/shader_map.tsv");
+            if (!want.isFile()) return true;
+            File have = new File(split, "shader_map.tsv");
+            if (tableRows(Files.readAllBytes(want.toPath())).equals(tableRows(Files.readAllBytes(have.toPath())))) return true;
+            if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return true;
+            return dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null;
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            return false;
+        }
     }
 
     /** The steps that finished in this run of the job (work()): a step whose outputs are already gone again is not run a third time */
