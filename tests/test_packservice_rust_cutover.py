@@ -242,7 +242,7 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         self.assertIn('-PnxLabel="Peanuts Conformance"', wf)
         self.assertIn("-PnxVersion=0.2.1", wf)
         self.assertIn("app/out/nxnative-android-conformance.apk", wf)
-        self.assertIn("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f4aef577fa", wf)
+        self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", wf)
         for pinned_line in (
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
