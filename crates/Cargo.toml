@@ -6,6 +6,7 @@ members = [
     "rewriter",
     "golden",
     "android-pack-jni",
+    "rt-config",
 ]
 
 [workspace.package]
