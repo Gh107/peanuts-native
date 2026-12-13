@@ -28,6 +28,9 @@ TRACK_B_C_FILES = (
     "vka_shadow.c",
     "vka_ctl.c",
     "vka_framegen.c",
+    "vka_dev.c",
+    "vka_present.c",
+    "vka_pso.c",
     "vka_tex.c",
     "vka_draw.c",
 )
@@ -124,9 +127,14 @@ class HalRtMigrationTests(unittest.TestCase):
             "engine/gfx/vk_android/vka_rt_config.c",
             "engine/gfx/vk_android/vka_shadow.c",
             "engine/gfx/vk_android/vka_bcn_fallback.c",
+            "engine/gfx/vk_android/vka_dev.c",
+            "engine/gfx/vk_android/vka_present.c",
+            "engine/gfx/vk_android/vka_pso.c",
+            "engine/gfx/vk_android/vka_draw.c",
+            "engine/gfx/vk_android/vka_tex.c",
         ):
             self.assertIn(required, migrated)
-        self.assertGreaterEqual(len(migrated), 11)
+        self.assertGreaterEqual(len(migrated), 16)
 
         res = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "check_no_hotpath_env.py")],
@@ -138,7 +146,7 @@ class HalRtMigrationTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         m = re.search(r"ok \((\d+) file\(s\) checked\)", res.stdout)
         self.assertIsNotNone(m, f"unexpected lint output: {res.stdout!r}")
-        self.assertGreaterEqual(int(m.group(1)), 11)
+        self.assertGreaterEqual(int(m.group(1)), 16)
 
     @unittest.skipUnless(NDK_CLANG.is_file(), "Android NDK clang required")
     def test_ndk_syntax_only_rust_on_and_off(self) -> None:

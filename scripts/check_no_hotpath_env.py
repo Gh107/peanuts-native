@@ -35,6 +35,11 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/gfx/vk_android/vka_gl.c",
     "engine/gfx/vk_android/vka_rcgpu.c",
     "engine/gfx/vk_android/vka_spvpatch.c",
+    "engine/gfx/vk_android/vka_dev.c",
+    "engine/gfx/vk_android/vka_present.c",
+    "engine/gfx/vk_android/vka_pso.c",
+    "engine/gfx/vk_android/vka_draw.c",
+    "engine/gfx/vk_android/vka_tex.c",
 )
 
 ALLOWED_PREFIXES: tuple[str, ...] = ("crates/rt-config/",)
