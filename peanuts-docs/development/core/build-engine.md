@@ -44,7 +44,7 @@ Moving extraction, shader splitting, SPIR-V pass transformation, and NSO instruc
 
 `crates/archives` provides bounded streaming readers without adding unnecessary third-party native dependencies:
 
-- **Switch containers**: `Yaz0Reader`, `Pfs0Reader`, `RomFsReader`, `NupReader`, `SarcReader`, and `BoundedReader` enforce strict entry counts, depth limits, path-traversal sanitization, and explicit decompressed byte caps.
+- **Switch containers**: `Yaz0Reader`, `Pfs0Reader`, `RomFsReader`, `NupReader`, `SarcReader`, and `BoundedReader` enforce strict entry counts, depth limits, path-traversal sanitization, and explicit decompressed byte caps. Streaming readers scan `UnityFS`, Unreal `.pak`, and `SARC` containers directly from `.nup` / RomFS via `BufReader<BoundedReader<...>>` and skip oversized non-shader media / `.tfc` blobs before hitting mobile allocator limits.
 - **Unreal Engine `.pak` and `.ushaderbytecode` (`uepak.rs`)**: `UePakReader` streams v4, v8, and v11 `.pak` files (`UE_PAK_DELETED_LOCATION` tombstone handling, Stored/Zlib/LZ4 block codecs, FIPS-197 `aes256` ECB decryption with `extract_arm64_split_aes_keys` / `find_aes_key_windows`, `city64` hashing) and `ShaderCodeArchiveV2Reader` parses `.ushaderbytecode` v2 maps with bounded block scratch buffers (`DEFAULT_MAX_PAK_ENTRIES`, `DEFAULT_MAX_PAK_BLOCK_SIZE`, `DEFAULT_MAX_PAK_ENTRY_BYTES`, `DEFAULT_MAX_PAK_INDEX_BYTES`).
 - **Unity `UnityFS` and `SerializedFile` (`unityfs.rs`)**: `UnityFsReader` streams format 6, 7, and 8 bundles with LZ4, LZ4HC, and pure-Rust raw LZMA1 (`lzma_raw.rs`, checked against `DEFAULT_MAX_DICT_SIZE` and `DEFAULT_MAX_OUTPUT_SIZE`). `SerializedFile` handles versions 17 through 22, decoding `CLASS_SHADER` (`48`) and `CLASS_TEXT_ASSET` (`49`) assets with overflow-checked offset math and upfront allocation limits.
 
@@ -80,7 +80,7 @@ All integer-to-`usize` conversions in container readers validate ranges prior to
 
 Both mobile and desktop workflows share the exact same operations:
 
-- **Android JNI (`dev.peanuts.build.PnkNative` in `crates/android-pack-jni`)**: exports `nativeVersion`, `nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`, `nativeRewriteNso`, `nativeSplitShaders`, `nativeExtractArchive`, `nativeSpvPassesRun`, and `nativeInspectContainer` inside `libpeanuts_pack.so`. `PackService` routes operations through `RustPackCutover` (`PN_RUST_SPLIT`, `PN_RUST_REWRITE`), falling back to CPython only for unmigrated rules.
+- **Android JNI (`dev.peanuts.build.PnkNative` in `crates/android-pack-jni`)**: exports `nativeVersion`, `nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`, `nativeRewriteNso`, `nativeSplitShaders`, `nativeExtractArchive`, `nativeSpvPassesRun`, and `nativeInspectContainer` inside `libpeanuts_pack.so`. `PackService` routes operations through `RustPackCutover` (`PN_RUST_SPLIT`, `PN_RUST_REWRITE`), fast-skipping unsupported container profiles (`#UE3@`, `.cmp#`, `.arc#`, `#SNVN@`, `.cpk@`, `.ttarch`, `.xnb`, or empty/runtime-only `shader_map.tsv`) before CPython + `ooz` runs so UE3 `.nup` titles (such as Batman: Arkham Asylum) should avoid wasted scan passes. `packer/romfs.py` also resolves `../engine/peanuts` cleanly for direct NSP/XCI splits.
 - **Host CLI (`crates/peanuts-pack`)**: provides `split-shaders`, `extract-archive`, `rewrite-nso`, `probe-kit`, `compile-profile`, `diff-kit`, `spv-pass`, `inspect-uepak`, and `inspect-unityfs` subcommands with `--json` structured output.
 
 ## Golden parity and verified benchmarks

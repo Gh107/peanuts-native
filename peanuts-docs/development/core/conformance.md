@@ -5,7 +5,7 @@ The Standalone Conformance Suite provides a repeatable, game-free verification h
 ```text
   +----------------------------+      +------------------------------------+
   | Shell / ADB Runner         |      | Standalone Android APK             |
-  | app/host/nxconformance.c   |      | dev.nxnative.android.conformance   |
+  | app/host/nxconformance.c   |      | dev.peanuts.android.conformance    |
   | (--filter, --out)          |      | (ConformanceActivity.java)         |
   +-------------+--------------+      +-----------------+------------------+
                 |                                       |
@@ -16,9 +16,9 @@ The Standalone Conformance Suite provides a repeatable, game-free verification h
                                     |
                                     v
   +------------------------------------------------------------------------+
-  | engine/gfx/vk_android/vka_conformance.c (8 synthetic scenarios)        |
-  | hal.probe | mem.alias | mem.leak_10k | tex.rgba_bcn | tex.rt_linger |  |
-  | rg.coalesce | perf.soak | fg.chain_smoke                               |
+  | engine/gfx/vk_android/vka_conformance.c (9 synthetic scenarios)        |
+  | hal.probe | hal.adaptive | mem.alias | mem.leak_10k | tex.rgba_bcn |   |
+  | tex.rt_linger | rg.coalesce | perf.soak | fg.chain_smoke               |
   +---------------------------------+--------------------------------------+
                                     |
                                     v
@@ -33,20 +33,20 @@ Testing runtime changes only through commercial Switch games introduces severe n
 ## Distribution and build targets
 
 - **Native binary (`app/host/nxconformance.c`)**: standalone native runner linked against `libnxhost` supporting `--filter` and `--out` JSON output over adb or Linux shells
-- **Standalone Android APK (`dev.nxnative.android.conformance`)**: minimal Android wrapper defined in `app/src/conformance/AndroidManifest.xml` hosting `dev.peanuts.app.ConformanceActivity`, built with:
+- **Standalone Android APK (`dev.peanuts.android.conformance`)**: minimal Android wrapper defined in `app/src/conformance/AndroidManifest.xml` hosting `dev.peanuts.app.ConformanceActivity`, built with:
 
 ```sh
-./gradlew assembleRelease -PnxApp=conformance -PnxGenericHost=true -PnxPackEngine=fake -PnxLabel="Peanuts Conformance" -PnxVersion=0.2.1
+./gradlew apk -PnxApp=conformance -PnxGenericHost=true -PnxPackEngine=fake -PnxLabel="Peanuts Conformance" -PnxVersion="$(tr -d '\r\n' < ../VERSION)"
 ```
 
-This produces `app/out/nxnative-android-conformance.apk` (`20,505,525 B` verified on commit `31c9beddd`) and runs automatically in `.github/workflows/conformance-apk.yml` to publish downloadable CI artifacts.
+This produces `app/out/nxnative-android-conformance.apk` (`24,012,189 B` packaged for `core-0.1.2` at commit `b1a76da6d0a9`) and runs automatically in `.github/workflows/conformance-apk.yml` to publish downloadable CI artifacts verified by `scripts/check-apk-holes.py` and `aapt2`.
 
 ## Execution modes and workflow
 
 `ConformanceActivity` exposes two execution modes alongside live telemetry and one-tap JSON sharing:
 
-- **Standard Mode**: executes all 8 probes using the device's native Vulkan driver and HAL classification (`TurnipAdreno`, `QualcommStock`, `MaliStock`, `MaliPanVk`, `XclipseRadv`, or `GenericFallback`)
-- **Simulated Mali Mode**: forces `ShadowBufferPool` (`forceShadow=true`), Rust BC1 to BC7 software texture decoding (`forceBcnFallback=true`), and the 1x1 dummy descriptor fallback (`forceNoNullDesc=true`) on any Vulkan device so Mali fallback paths can be regression-tested on Snapdragon hardware
+- **Standard Mode**: executes all 9 probes using the device's native Vulkan driver and HAL classification (`TurnipAdreno`, `QualcommStock`, `MaliStock`, `MaliPanVk`, `XclipseRadv`, or `GenericFallback`)
+- **Simulated Mali Mode**: forces `ShadowBufferPool` v2 (`forceShadow=true`), Rust BC1 to BC7 software texture decoding (`forceBcnFallback=true`), and the 1x1 dummy descriptor fallback (`forceNoNullDesc=true`) on any Vulkan device so Mali fallback paths can be regression-tested on Snapdragon hardware
 - **Run Conformance Suite**: runs all scenarios sequentially and displays pass/fallback/fail statuses, timings, memory deltas, and perf micro-soak numbers
 - **Share conformance-report.json**: exports `conformance-report.json` through `LogProvider` and Android's share sheet
 
@@ -66,13 +66,14 @@ Reports emit privacy-safe `peanuts-conformance/2` JSON (containing zero keys, du
 
 Keeping `simulated` and `path` per scenario prevents simulated Adreno fallback passes from being miscounted as real Mali hardware passes in community compatibility matrices.
 
-## The 8 conformance scenarios
+## The 9 conformance scenarios
 
-`engine/gfx/vk_android/vka_conformance.c` (`k_scenarios[]`) runs 8 deterministic synthetic scenarios:
+`engine/gfx/vk_android/vka_conformance.c` (`k_scenarios[]`) runs 9 deterministic synthetic scenarios:
 
 | Scenario ID | Version | Category | What it probes |
 |---|---|---|---|
 | `hal.probe` | `1` | `hal` | Vulkan device enumeration, `PnGpuBackend` classification, `PN_QUIRK_*` flags, and Vulkan 1.2/1.3 capabilities |
+| `hal.adaptive` | `1` | `hal` | Per-format `bcn_native_mask`, RAM tier (`LowMem` / `MidRange` / `HighEnd`), image cache / staging / worker budgets, and live thermal/memory flow stepping (`65 -> 55 -> 42 -> pause`) |
 | `mem.alias` | `1` | `memory` | Guest memory aliasing (`PlacedMap`, `ExportedAlias`, or `ShadowBufferPool`) CPU/GPU coherency and readback |
 | `mem.leak_10k` | `1` | `memory` | 10,000 allocation/free cycles checking for descriptor, allocator, or RSS memory leaks |
 | `tex.rgba_bcn` | `1` | `textures` | RGBA8 upload/draw/readback plus BC1 to BC7 software decoding (`crates/rt-gpu-hal`) or native sampling |
@@ -83,13 +84,13 @@ Keeping `simulated` and `path` per scenario prevents simulated Adreno fallback p
 
 ## Device verification baseline
 
-Checked on an AYN Thor (QCS8550 / Adreno 740, Android 13):
+Checked on an AYN Thor (QCS8550 / Adreno 740, Android 13, `core-0.1.2` release APK):
 
 | Configuration | Result | Measured Performance & Telemetry | Date / Commit |
 |---|---|---|---|
-| Qualcomm Stock (`ExportedAlias`) | 8/8 PASS (0 fallback) | `3.555 s`, `421.73 FPS`, `1.25 / 2.371 ms` CPU/GPU, `4.163 W`, `+0.973 MiB` RSS | 2026-12-14 (`31c9beddd`) |
-| Simulated Mali (`ShadowBufferPool` + Rust BCn + DummyDesc) | 8/8 PASS (7 fallback) | `3.288 s`, `418.37 FPS`, `1.26 / 2.39 ms` CPU/GPU, `3.827 W`, `+0.500 MiB` RSS | 2026-12-14 (`31c9beddd`) |
-| Turnip T30 | 8/8 PASS | Open-source Turnip Mesa driver baseline | 2026-12-13 |
+| Qualcomm Stock (`ExportedAlias`, `bcn_mask=0x7f`) | 9/9 PASS (0 fallback) | `3.642 s`, `334.34 FPS`, `1.975 / 2.991 ms` CPU/GPU, `0.574 W`, `+1.461 MiB` RSS | 2026-12-14 (`b1a76da6d0a9`) |
+| Simulated Mali (`ShadowBufferPool` v2 + Rust BCn + DummyDesc, `bcn_mask=0x00`) | 9/9 PASS (7 fallback) | `3.391 s`, `333.33 FPS`, `2.019 / 3.000 ms` CPU/GPU, `rss_delta=+0.086 MiB` | 2026-12-14 (`b1a76da6d0a9`) |
+| Turnip T30 (baseline round) | 8/8 PASS | Open-source Turnip Mesa driver baseline | 2026-12-13 |
 
 Real ARM Mali phones and handhelds should match the Simulated Mali results and are awaiting community `conformance-report.json` submissions. See [TESTING.md](../android/TESTING.md) and [frame-generation.md](frame-generation.md) for general Android test workflows and frame-generation probe details.
 

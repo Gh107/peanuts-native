@@ -53,15 +53,22 @@ Isolating capability classification (`pn_hal_evaluate`) and fallback paths insid
 
 `PnHalProbeInput` also exposes conformance simulation overrides (`force_shadow`, `force_bcn_fallback`, `force_no_null_desc`) so any Vulkan device can exercise non-UMA and fallback paths deterministically.
 
-## `ShadowBufferPool` non-UMA fallback (`vka_shadow.c`)
+## `ShadowBufferPool` v2 non-UMA fallback (`vka_shadow.c`)
 
 When neither `VK_EXT_map_memory_placed` (`PnMemStrategy_PlacedMap`) nor host file-descriptor aliasing (`PnMemStrategy_ExportedAlias`) is available, guest CPU memory cannot be mapped directly into fixed GPU virtual addresses.
 
-`PnMemStrategy_ShadowBufferPool` resolves this cleanly:
+`PnMemStrategy_ShadowBufferPool` (`vka_shadow.c` + `nvn_dirty.c`) resolves this cleanly:
 
 - Allocates coherent host-visible staging `VkBuffer` slabs paired with device-local resources
-- Synchronizes CPU guest memory ranges across explicit upload boundaries (`mem.alias` conformance test validates readback integrity)
+- Replaces full-slab `memcmp` scans with `nvn_dirty` write-protect tracking, invalidates retired `dirty_span` ranges before fast-path evaluation or re-protection, and applies 256 KiB hot-chunk hysteresis so high-churn guest ranges avoid repeated fault storms (should eliminate the 116+ ms/frame CPU stalls observed on stock Mali and Samsung SPAL drivers)
+- Logs periodic `ShadowBufferPool` efficiency telemetry (`fast_skips %`, `pages_copied`, `hot_chunks`) during gameplay
 - Supports conformance override forcing (`DM_VK_FORCE_SHADOW=1` / `forceShadow=true`) so Snapdragon devices can verify exact non-UMA staging behavior
+
+## True per-format BCn probing, RAM tier ceilings, and RADV startup (`vka_hal.c`, `vka_tex.c`, `vka_dev.c`)
+
+- **Per-format BC1 to BC7 capability probing**: `pn_hal_evaluate` probes each `BC1` through `BC7` compressed format individually into `bcn_native_mask` rather than gating everything behind coarse `textureCompressionBC`. Proprietary drivers with partial hardware BCn support (such as Samsung Xclipse SPAL exposing `BC1` to `BC3` at `mask=0x07`) should use hardware sampling for supported formats and invoke the Rust BCn decoder only for missing formats.
+- **Low-memory startup & image cache ceiling (`vka_texlimit.h`, `vka_tex.c`)**: startup staging and pool budgets scale down safely when `MemAvailable` is tight, and the Adaptive-HAL image cache ceiling drives `vka_tex` eviction (`LowMem` 512 MiB, `MidRange` 768 MiB normal / 512 MiB under pressure, `HighEnd` uncapped normal / 1024 MiB under pressure) while protecting the active 8-frame `ws_bytes` working set and honoring manual `DM_VK_IMG_LIMIT_MB`.
+- **Mesa RADV startup timeline probe**: `vka_dev.c` skips the blocking 2-second host-event timeline probe on Mesa RADV (`XclipseRadv`), avoiding the boot delay and false timeout reports on Xclipse RADV.
 
 ## Rust BC1 to BC7 software texture decoder (`bcn.rs`)
 
@@ -75,10 +82,10 @@ Mobile GPUs on stock Mali and some PowerVR drivers expose ASTC/ETC2 but cannot s
 
 Older SoC BSPs often report Vulkan API `1.2.x` in the loader while still exposing promoted KHR/EXT extensions needed by the replay backend. `engine/gfx/vk_android/vka_dev.c` accepts Vulkan `1.2` devices alongside `VK_API_1_3` when the required promoted extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related device features) are advertised.
 
-## Verification status on Mali
+## Verification status on Mali and Xclipse
 
-The HAL classification logic, `ShadowBufferPool`, Rust BCn software decoder, Vulkan 1.2 fallback, and dummy-descriptor path were verified in Simulated Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via [conformance.md](conformance.md) on an AYN Thor (Android 13) at commit `31c9beddd` on 2026-12-14, passing 8/8 scenarios (`QualcommStock` 8/8 PASS, `Simulated Mali` 8/8 PASS, `max_diff=0/255` on software BC1 decode).
+The HAL classification logic, `ShadowBufferPool` v2, per-format BCn capability probing, Adaptive-HAL image cache ceiling, live thermal/RAM LSFG pacing, Rust BCn software decoder, Vulkan 1.2 fallback, and dummy-descriptor path were verified in both Standard and Simulated Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via [conformance.md](conformance.md) on an AYN Thor (Android 13) at commit `b1a76da6d0a9` (`core-0.1.2`), passing **9/9 scenarios** (`QualcommStock` 9/9 PASS at `334.34 FPS`, `Simulated Mali` 9/9 PASS at `333.33 FPS`, `max_diff=0/255` on software BC1 decode).
 
-Real ARM Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically under these fallback paths and is awaiting community device verification through `conformance-report.json` submissions. See [gpu-drivers.md](../../players/faq/gpu-drivers.md) and [rendering.md](../../reference/rendering.md) for driver diagnostics.
+Real ARM Mali (`MaliStock`, `MaliPanVk`) and Samsung Xclipse (`940` SPAL and Mesa RADV) hardware should benefit from `ShadowBufferPool` v2, partial hardware BC1 to BC3 support, and memory-tier cache limits, pending community device verification through `core-0.1.2` `conformance-report.json` and playtest logs. See [gpu-drivers.md](../../players/faq/gpu-drivers.md) and [rendering.md](../../reference/rendering.md) for driver diagnostics.
 
 The Multi-GPU HAL and Mali groundwork were designed and built by [davdxpx](https://github.com/davdxpx), building on upstream Vulkan runtime work by [igawa6](https://github.com/igawa6).

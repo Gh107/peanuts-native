@@ -6,7 +6,8 @@ Peanuts Native is built around a modular Rust core workspace under `crates/`, a 
 +-----------------------------------------------------------------------------+
 | 1. Android App Shell (dev.peanuts.* plain-Java modules)                     |
 |    - GameActivity, Library, PackService (RustPackCutover), ConformanceActivity|
-|    - PnkImporter, PnkStore, PnkCapabilitySheet, FrameGenSheet               |
+|    - PnkImporter, PnkStore, PnkCapabilitySheet, FrameGenSheet,              |
+|      CompanionDisplayController                                             |
 +--------------------------------------+--------------------------------------+
                                        | Direct JNI (PnkNative) + Native
                                        v
@@ -51,13 +52,13 @@ Peanuts Native eliminates those failure modes through six engineering invariants
 | Chapter | Focus |
 |---|---|
 | [README.md](README.md) | Overview, engineering invariants, workspace crates, `cbindgen` ABIs, and CI guardrails |
-| [build-engine.md](build-engine.md) | Rust build engine (`archives`, `shader-split`, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`) and golden benchmarks |
+| [build-engine.md](build-engine.md) | Rust build engine (`archives`, `shader-split` fast-skip, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`) and golden benchmarks |
 | [runtime-config.md](runtime-config.md) | `PnEngineConfig`, atomic `PnLiveControls`, `PnConfigStrTable`, Universal Epoch Gates, and hot-path `getenv()` enforcement |
-| [thermals-and-efficiency.md](thermals-and-efficiency.md) | Tile-GPU efficiency, `PN_GPU_FLOOR_BEAT=0` clock discipline, epoch thermal gates, and zero-idle power pacing |
-| [gpu-hal.md](gpu-hal.md) | Multi-backend Vulkan HAL (`crates/rt-gpu-hal`), quirk flags, `ShadowBufferPool`, Rust BC1 to BC7 decoder, and Vulkan 1.2 fallback |
-| [frame-generation.md](frame-generation.md) | Lossless Scaling (`crates/rt-framegen`), 1x1 dummy descriptor fallback, `lslab` memory pooling, `VkPipelineCache`, AFBC layouts, and `FrameGenSheet` |
-| [companion-and-extensions.md](companion-and-extensions.md) | Modular `PnCoreHostApi` extension ABI (`crates/rt-companion`), declarative `.pnk` anchors, and static Java dispatch |
-| [conformance.md](conformance.md) | Standalone `nxconformance` binary, Conformance APK (`dev.nxnative.android.conformance`), `peanuts-conformance/2` telemetry, and 8 synthetic hardware probes |
+| [thermals-and-efficiency.md](thermals-and-efficiency.md) | Tile-GPU efficiency, `PN_GPU_FLOOR_BEAT=0` clock discipline, live 5-second thermal/RAM scaling, epoch gates, and zero-idle power pacing |
+| [gpu-hal.md](gpu-hal.md) | Multi-backend Vulkan HAL (`crates/rt-gpu-hal`), per-format `bcn_native_mask`, image cache RAM ceilings, `ShadowBufferPool` v2 (`nvn_dirty` write-protect), and Vulkan 1.2 fallback |
+| [frame-generation.md](frame-generation.md) | Lossless Scaling (`crates/rt-framegen`), 1x1 dummy descriptor fallback, `lslab` memory pooling, live thermal flow scaling, `VkPipelineCache`, AFBC layouts, and `FrameGenSheet` |
+| [companion-and-extensions.md](companion-and-extensions.md) | Modular `PnCoreHostApi` extension ABI (`crates/rt-companion`), declarative `.pnk` anchors, `CompanionDisplayController`, and static Java dispatch |
+| [conformance.md](conformance.md) | Standalone `nxconformance` binary, Conformance APK (`dev.peanuts.android.conformance`), `peanuts-conformance/2` telemetry, and 9 synthetic hardware probes |
 
 Related build-kit documentation lives in [pnk-kits.md](../pnk-kits.md).
 
@@ -132,13 +133,28 @@ Each runtime crate publishes a checked C99 header in `engine/include/` so C runt
 - [engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h): `PnPeStatus`, `PnLsfgReadiness`, `PnFgPacer`, `pn_fg_validate_pe_bytes`, `pn_fg_extract_pe_shaders`, `pn_fg_load_lossless_dll`, `pn_fg_evaluate_readiness`, `pn_fg_plan_lsfg_chain`
 - [engine/include/pn_core_host_api.h](../../../engine/include/pn_core_host_api.h): `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`), `PnRuntimeExtension`, `PnCompanionStatus`, `pn_companion_is_active`, `pn_companion_tick_zero_idle`
 
-## CI guardrails and automated enforcement
+## CI/CD pipelines and architecture guardrails
 
-Architectural invariants are checked automatically on every change through `cargo test --locked`, `cargo clippy -D warnings`, NDK `clang -fsyntax-only` checks on C/ABI headers, and dedicated Python ratchets (verified at commit `31c9beddd` on 2026-12-14):
+Architectural invariants and core purity (zero game-specific hacks inside shared runtime code) are checked automatically across focused GitHub Actions workflows and Python ratchets (verified at commit `b1a76da6d0a9` / `core-0.1.2`):
 
-- `scripts/check_no_new_c_subsystems.py`: verifies against `scripts/c_subsystem_baseline.json` that no unapproved C or C++ source files are added under `engine/` or `app/host/` (433 baseline sources checked, 0 unexpected)
-- `scripts/check_no_hotpath_env.py`: forbids raw `getenv()`, `std::env::var*`, and `VKA_ENV*` lookups inside `crates/rt-*` (outside `crates/rt-config`) and all 39 migrated C runtime files listed in `MIGRATED_C_FILES` (51 files total, 0 violations)
-- `scripts/check_no_internal_reflection.py`: forbids internal `Class.forName` lookups across `dev.peanuts.*` and `dev.nxnative.*` Java sources (598 Java files scanned, 0 violations)
+| Workflow | Responsibility | Enforced checks |
+|---|---|---|
+| `.github/workflows/policy.yml` | Policy & Architecture Guards | `check_core_purity.py` (layer boundary, per-game core branches, anti-ratchet baselines, LF line endings), `check_game_ids.py --new`, `check_copyright_headers.py`, `check_no_hotpath_env.py`, `check_no_new_c_subsystems.py`, `check_no_internal_reflection.py`, `check-publish.sh` |
+| `.github/workflows/rust-core.yml` | Core Engine & Rust Workspace | `cargo test --locked`, `cargo clippy --all-targets -D warnings`, PR `rustfmt` diff check, `rust_core_gate.py`, native C host test (`t_android_texlimit.c`), Android NDK clang syntax checks |
+| `.github/workflows/conformance-apk.yml` | Android Conformance APK | Standalone `dev.peanuts.android.conformance` build verified via `check-apk-holes.py` and `aapt2` |
+| `.github/workflows/docs.yml` | Docs & Switch Reference | `packer/tests/test_docs.py` and `scripts/docs_style.py` |
+| `.github/workflows/game-lane.yml` | Games & Kits Lane | `pr_ready.py`, per-game `check-profiles.sh`, `kits.py equivalence`, `game-lane` labeling and author review requests |
+| `.github/workflows/protected-files.yml` | Governance & Protected Paths | Enforces `.github/CODEOWNERS` over workflows, `LICENSE`, `VERSION`, signing keys, baselines, and guard scripts (`@igawa6` and `@davdxpx` only) |
+| `.github/workflows/release-preview.yml` | Preview Release Builder | Manual `workflow_dispatch` builder for tagged Conformance preview APKs and verified `SHA256SUMS.txt` bundles |
+
+Key local guardrails runnable directly via `python3 scripts/rust_core_gate.py`:
+
+- `scripts/check_core_purity.py`: blocks mixing `games/` profile changes with `crates/` or `engine/` core edits in one PR without maintainer override, catches per-game branches in core code, prevents baseline/allowlist growth, and enforces LF line endings
+- `scripts/check_game_ids.py --new`: scans shared code (`crates/`, shared `engine/`, `packer/`, `scripts/`, `app/src/main/`) so zero new game title IDs or build IDs enter core logic
+- `scripts/check_copyright_headers.py`: enforces maintainer-only copyright headers (`davdxpx` / `igawa6`) on changed files
+- `scripts/check_no_new_c_subsystems.py`: verifies against `scripts/c_subsystem_baseline.json` that no unapproved C or C++ source files are added under `engine/` or `app/host/`
+- `scripts/check_no_hotpath_env.py`: forbids raw `getenv()`, `std::env::var*`, and `VKA_ENV*` lookups inside `crates/rt-*` (outside `crates/rt-config`) and migrated C runtime files
+- `scripts/check_no_internal_reflection.py`: forbids internal `Class.forName` lookups across `dev.peanuts.*` and `dev.nxnative.*` Java sources
 - `scripts/docs_style.py`: enforces UTF-8/LF line endings and typography rules across `peanuts-docs/**/*.md`
 
 ## Authorship and licensing
