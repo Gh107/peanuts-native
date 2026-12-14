@@ -280,10 +280,10 @@ class CtlTest(unittest.TestCase):
         row = next(l for l in (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8').splitlines() if l.startswith('| `screen`'))
         for p in pages: self.assertIn(f'`{p}`', row)
         main = (REPO / 'app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
-        for decl in ('private boolean advancedOpen;', 'private void closeAdvanced() {', 'private void page(boolean settings) {', 'private Game settingsGame;', 'private boolean resumed, settingsPage;'):
+        for decl in ('public boolean advancedOpen;', 'public void closeAdvanced() {', 'public void page(boolean settings) {', 'public Game settingsGame;', 'public boolean settingsPage;'):
             self.assertIn(decl, main, 'upstream changed what dev.peanuts.ctl.Up reads by name')
         page = up[up.index('static void page('):]; page = page[:page.index('\n    }')]
-        self.assertLess(page.index('closeAdvanced'), page.index('"page"'), 'Up.page closes the Advanced page first')
+        self.assertLess(page.index('closeAdvanced'), page.index('.page(settings)'), 'Up.page closes the Advanced page first')
 
     def test_refusals(self):
         self.assertEqual(self.request(), 'bad bad_args')
@@ -424,10 +424,10 @@ class CtlTest(unittest.TestCase):
         self.assertIn('Up.fillable(app, id)', body)
         self.assertLess(body.index('Up.fillable(app, id)'), body.index('Up.apply('), 'Fill is refused before anything is stored')
         self.assertIn('Up.fillUntested(id)', body)
-        for call in ('"pinThreadsDefault"', '"pinThreads"', '"hold60"', '"select"', '"choice"', '"setDisplay"', 'bottomScreenInGames(c, false)', 'bottomScreenGamesPage(c,',
+        for call in ('Prefs.pinThreadsDefault(', 'Prefs.pinThreads(', 'Prefs.hold60(', 'GpuDriver.select(', 'GpuDriver.choice(', 'GameSettings.setDisplay(', 'bottomScreenInGames(c, false)', 'bottomScreenGamesPage(c,',
                      'PeanutsPrefs.menuLayoutPick(c, (Integer) ch.value)', 'Settings.MENU_LAYOUTS.get(dev.peanuts.PeanutsPrefs.menuLayout(c))'):
             self.assertIn(call, up)
-        self.assertIn('prefsBool("steps", titleId)', up)
+        self.assertIn('Prefs.steps(titleId)', up)
         disp = gs[gs.index('private static void display('):]; disp = disp[:disp.index('\n    }')]
         self.assertIn('setDisplay(a, g, w)', disp)   # PEANUTS: the opened card's Fill (#701 review)
         self.assertNotIn('Prefs.stretch(a, g.titleId, w == 1)', disp, 'the dialog stores through setDisplay')

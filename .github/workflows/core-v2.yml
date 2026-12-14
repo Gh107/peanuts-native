@@ -33,14 +33,28 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/target
+          key: ${{ runner.os }}-cargo-core-v2-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-core-v2-
       - name: Install Python dependencies for golden rewriter parity
         run: python -m pip install capstone lz4
-      - name: Ensure Rust toolchain, clippy, and cbindgen
+      - name: Ensure Rust toolchain, clippy, rustfmt, and cbindgen
         run: |
-          rustup component add clippy
+          rustup component add clippy rustfmt
           if ! command -v cbindgen >/dev/null 2>&1; then
             cargo install --locked cbindgen
           fi
+      - name: Check Rust formatting (rustfmt edition 2024)
+        run: cargo fmt --manifest-path crates/Cargo.toml -p spv-passes -- --check
       - name: Configure JDK 17 and Android SDK env
         run: |
           if [ -n "${JAVA_HOME_17_X64:-}" ]; then
@@ -67,9 +81,16 @@ jobs:
           CC31="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
           CXX31="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
           CC33="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang"
-          "$CC31" -x c -std=c11 -Wall -Wextra -Werror -fsyntax-only -I engine/include engine/include/pn_engine_config.h
-          "$CXX31" -x c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -I engine/include engine/include/pn_engine_config.h
-          "$CC33" -D_GNU_SOURCE -Wall -Wextra -Wno-missing-field-initializers -fsyntax-only \
-            -I engine/gfx/vk_android -I engine/gfx/nvn/include -I third_party/vulkan-headers/include \
-            -I engine/host -I engine/host/tests/memory_profile \
-            engine/gfx/vk_android/vka_readiness.c engine/gfx/vk_android/vka_conformance.c
+          "$CC31" -x c -std=c11 -Wall -Wextra -Werror -fsyntax-only -I engine/include \
+            engine/include/pn_engine_config.h engine/include/pn_gpu_hal.h \
+            engine/include/pn_framegen.h engine/include/pn_core_host_api.h
+          "$CXX31" -x c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -I engine/include \
+            engine/include/pn_engine_config.h engine/include/pn_gpu_hal.h \
+            engine/include/pn_framegen.h engine/include/pn_core_host_api.h
+          "$CC33" -D_GNU_SOURCE -D__ANDROID__ -Wall -Wextra -Wno-missing-field-initializers \
+            -Wno-unused-function -fsyntax-only \
+            -I engine/include -I engine/gfx/vk_android -I engine/gfx/nvn/include \
+            -I third_party/vulkan-headers/include -I engine/host -I engine/host/tests/memory_profile \
+            engine/gfx/vk_android/vka_readiness.c engine/gfx/vk_android/vka_conformance.c \
+            engine/gfx/vk_android/vka_hal.c engine/gfx/vk_android/vka_rt_config.c \
+            engine/gfx/vk_android/vka_shadow.c engine/gfx/vk_android/vka_bcn_fallback.c
