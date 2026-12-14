@@ -6,16 +6,21 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rt_gpu_hal::{
-    backend_name_str, bcn_format_info, decode_surface, evaluate_hal, is_bcn_nvn_format,
-    lsfg_defaults_for_backend, mem_strategy_name_str, pn_bcn_decode_surface, pn_bcn_format_info,
-    pn_bcn_is_nvn_format, pn_hal_backend_name, pn_hal_classify_backend, pn_hal_evaluate,
-    pn_hal_lsfg_defaults, pn_hal_mem_strategy_name, PnBcnFormatInfo, PnBcnTargetFormat,
-    PnGpuBackend, PnHalProbeInput, PnHalProfile, PnMemStrategy, PN_QUIRK_HOST_SIGNALED_TIMELINE,
-    PN_QUIRK_NO_NATIVE_BCN, PN_QUIRK_NO_NULL_DESCRIPTOR, PN_QUIRK_NO_PLACED_MEMORY,
+    adapt_init, adapt_step, backend_name_str, bcn_format_info, bcn_needs_fallback, bcn_nvn_bit,
+    decode_surface, evaluate_hal, is_bcn_nvn_format, lsfg_defaults_for_backend,
+    mem_strategy_name_str, pn_bcn_decode_surface, pn_bcn_format_info, pn_bcn_is_nvn_format,
+    pn_hal_adapt_init, pn_hal_adapt_step, pn_hal_backend_name, pn_hal_bcn_needs_fallback,
+    pn_hal_bcn_nvn_bit, pn_hal_classify_backend, pn_hal_evaluate, pn_hal_lsfg_defaults,
+    pn_hal_mem_strategy_name, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnBcnFormatInfo,
+    PnBcnTargetFormat, PnDeviceTier, PnGpuBackend, PnHalProbeInput, PnHalProfile, PnMemPressure,
+    PnMemStrategy, PnThermalLevel, PN_BCN_MASK_ALL, PN_BCN_MASK_NONE,
+    PN_QUIRK_HOST_SIGNALED_TIMELINE, PN_QUIRK_NO_D24_S8, PN_QUIRK_NO_NATIVE_BCN,
+    PN_QUIRK_NO_NULL_DESCRIPTOR, PN_QUIRK_NO_PLACED_MEMORY, PN_QUIRK_NO_SPARSE_BINDING,
     PN_QUIRK_PREFER_AFBC_READONLY, PN_QUIRK_SCALED_VERTEX_CVT, PN_QUIRK_SLOW_DYNAMIC_PIPELINE,
-    VK_API_1_3, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_PANVK, VK_DRIVER_ID_MESA_RADV,
-    VK_DRIVER_ID_MESA_TURNIP, VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
-    VK_VENDOR_AMD, VK_VENDOR_ARM, VK_VENDOR_QUALCOMM, VK_VENDOR_SAMSUNG,
+    PN_QUIRK_SMALL_PUSH_CONSTANTS, VK_API_1_3, VK_DRIVER_ID_ARM_PROPRIETARY,
+    VK_DRIVER_ID_MESA_PANVK, VK_DRIVER_ID_MESA_RADV, VK_DRIVER_ID_MESA_TURNIP,
+    VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_SAMSUNG_PROPRIETARY, VK_VENDOR_AMD,
+    VK_VENDOR_ARM, VK_VENDOR_QUALCOMM, VK_VENDOR_SAMSUNG,
 };
 
 fn find_cbindgen() -> Option<PathBuf> {
@@ -203,12 +208,20 @@ fn hal_evaluate_quirks_and_lsfg_defaults_per_backend() {
         bcn_native: false,
         bcn_fallback: false,
         lsfg_defaults: lsfg_defaults_for_backend(PnGpuBackend::GenericFallback, true, false),
+        bcn_native_mask: PN_BCN_MASK_NONE,
+        device_tier: PnDeviceTier::MidRange,
+        tex_cache_budget_mb: 0,
+        staging_budget_mb: 0,
+        packer_recommended_workers: 0,
+        packer_mem_budget_mb: 0,
     };
     assert!(unsafe { pn_hal_evaluate(&forced_in, &mut ffi_out) });
     assert!(!unsafe { pn_hal_evaluate(core::ptr::null(), &mut ffi_out) });
     assert!(!unsafe { pn_hal_evaluate(&forced_in, core::ptr::null_mut()) });
     assert_eq!(ffi_out.mem_strategy, PnMemStrategy::ShadowBufferPool);
     assert!(ffi_out.bcn_fallback);
+    assert!(!ffi_out.bcn_native);
+    assert_eq!(ffi_out.bcn_native_mask, PN_BCN_MASK_NONE);
     assert!(ffi_out.lsfg_defaults.use_dummy_descriptor);
     assert_eq!(
         pn_hal_lsfg_defaults(PnGpuBackend::MaliPanVk, false, false).recommended_flow_pct,
@@ -218,6 +231,228 @@ fn hal_evaluate_quirks_and_lsfg_defaults_per_backend() {
         pn_hal_lsfg_defaults(PnGpuBackend::XclipseRadv, true, false).recommended_flow_pct,
         65
     );
+}
+
+#[test]
+fn per_format_bcn_mask_scaled_vertex_quirks_and_device_tiers() {
+    assert_eq!(bcn_nvn_bit(0x40), 0);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x41), 1 << 0);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x42), 1 << 0);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x45), 1 << 0);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x46), 1 << 0);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x43), 1 << 1);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x47), 1 << 1);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x44), 1 << 2);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x48), 1 << 2);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x49), 1 << 3);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x4A), 1 << 3);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x4B), 1 << 4);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x4C), 1 << 4);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x4F), 1 << 5);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x50), 1 << 5);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x4D), 1 << 6);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x4E), 1 << 6);
+    assert_eq!(pn_hal_bcn_nvn_bit(0x51), 0);
+
+    // Partial native BCn (BC1..BC3 native, BC4..BC7 fallback).
+    let xclipse_partial = PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
+        vendor_id: VK_VENDOR_SAMSUNG,
+        bcn_native_mask: 0x07,
+        bcn_mask_probed: true,
+        scaled_vertex_probed: true,
+        scaled_vertex_missing: 0,
+        has_d24_s8: false,
+        has_sparse_binding: false,
+        max_push_constants_size: 128,
+        ram_total_mb: 4096,
+        ..Default::default()
+    };
+    let xp = evaluate_hal(&xclipse_partial);
+    assert!(xp.bcn_native);
+    assert!(xp.bcn_fallback);
+    assert_eq!(xp.bcn_native_mask, 0x07);
+    assert_ne!(xp.quirks & PN_QUIRK_NO_NATIVE_BCN, 0);
+    assert_ne!(xp.quirks & PN_QUIRK_NO_D24_S8, 0);
+    assert_ne!(xp.quirks & PN_QUIRK_SMALL_PUSH_CONSTANTS, 0);
+    assert_ne!(xp.quirks & PN_QUIRK_NO_SPARSE_BINDING, 0);
+    assert_eq!(xp.quirks & PN_QUIRK_SCALED_VERTEX_CVT, 0);
+    assert!(!bcn_needs_fallback(xp.bcn_native_mask, 0x42));
+    assert!(!pn_hal_bcn_needs_fallback(xp.bcn_native_mask, 0x48));
+    assert!(pn_hal_bcn_needs_fallback(xp.bcn_native_mask, 0x49));
+    assert!(pn_hal_bcn_needs_fallback(xp.bcn_native_mask, 0x4D));
+    assert!(pn_hal_bcn_needs_fallback(xp.bcn_native_mask, 0x50));
+    assert!(!pn_hal_bcn_needs_fallback(xp.bcn_native_mask, 0x25));
+
+    // LowMem tier budgets.
+    assert_eq!(xp.device_tier, PnDeviceTier::LowMem);
+    assert_eq!(xp.tex_cache_budget_mb, 256);
+    assert_eq!(xp.staging_budget_mb, 32);
+    assert_eq!(xp.packer_recommended_workers, 1);
+    assert_eq!(xp.packer_mem_budget_mb, 768);
+
+    // Probed Qualcomm Stock with 0 missing scaled vertex formats clears PN_QUIRK_SCALED_VERTEX_CVT.
+    let qcom_probed_ok = PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        vendor_id: VK_VENDOR_QUALCOMM,
+        scaled_vertex_probed: true,
+        scaled_vertex_missing: 0,
+        ram_total_mb: 0, // fallback to 8192 -> MidRange
+        ..Default::default()
+    };
+    let qok = evaluate_hal(&qcom_probed_ok);
+    assert_eq!(qok.quirks & PN_QUIRK_SCALED_VERTEX_CVT, 0);
+    assert_eq!(qok.bcn_native_mask, PN_BCN_MASK_ALL);
+    assert_eq!(qok.device_tier, PnDeviceTier::MidRange);
+    assert_eq!(qok.tex_cache_budget_mb, 512);
+    assert_eq!(qok.staging_budget_mb, 64);
+    assert_eq!(qok.packer_recommended_workers, 2);
+    assert_eq!(qok.packer_mem_budget_mb, 1536);
+
+    // Probed device with missing scaled vertex formats and 12 GB RAM -> HighEnd.
+    let high_end = PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_MESA_TURNIP,
+        vendor_id: VK_VENDOR_QUALCOMM,
+        scaled_vertex_probed: true,
+        scaled_vertex_missing: 2,
+        ram_total_mb: 12288,
+        ..Default::default()
+    };
+    let hi = evaluate_hal(&high_end);
+    assert_ne!(hi.quirks & PN_QUIRK_SCALED_VERTEX_CVT, 0);
+    assert_eq!(hi.device_tier, PnDeviceTier::HighEnd);
+    assert_eq!(hi.tex_cache_budget_mb, 1024);
+    assert_eq!(hi.staging_budget_mb, 96);
+    assert_eq!(hi.packer_recommended_workers, 4);
+    assert_eq!(hi.packer_mem_budget_mb, 3072);
+}
+
+#[test]
+fn adaptive_controller_escalation_and_hysteresis() {
+    let mut state = adapt_init(80);
+    let cool_sample = PnAdaptiveSample {
+        temp_c_tenths: 500,
+        android_thermal_status: 0,
+        avail_ram_mb: 3000,
+        total_ram_mb: 8192,
+        frame_ms_tenths: 166,
+        target_frame_ms_tenths: 166,
+    };
+    let adv0 = adapt_step(&mut state, &cool_sample);
+    assert_eq!(adv0.thermal_level, PnThermalLevel::Cool);
+    assert_eq!(adv0.mem_pressure, PnMemPressure::Normal);
+    assert_eq!(adv0.lsfg_flow_pct, 80);
+    assert_eq!(adv0.staging_burst_pct, 100);
+    assert_eq!(adv0.cache_trim_level, 0);
+    assert_eq!(adv0.gpu_floor_cap_pct, 100);
+    assert!(!adv0.pause_lsfg);
+
+    // Immediate escalation to Hot (76.0 C) and Tight memory (700 MB <= 768 MB).
+    let hot_tight = PnAdaptiveSample {
+        temp_c_tenths: 760,
+        android_thermal_status: 0,
+        avail_ram_mb: 700,
+        total_ram_mb: 8192,
+        frame_ms_tenths: 200,
+        target_frame_ms_tenths: 166,
+    };
+    let adv1 = adapt_step(&mut state, &hot_tight);
+    assert_eq!(adv1.thermal_level, PnThermalLevel::Hot);
+    assert_eq!(adv1.mem_pressure, PnMemPressure::Tight);
+    assert_eq!(adv1.lsfg_flow_pct, 80 * 65 / 100);
+    assert_eq!(adv1.staging_burst_pct, 50);
+    assert_eq!(adv1.cache_trim_level, 1);
+    assert_eq!(adv1.gpu_floor_cap_pct, 40);
+    assert!(!adv1.pause_lsfg);
+
+    // Immediate escalation to Critical via Android thermal status 4 and Critical RAM (350 MB).
+    let crit_sample = PnAdaptiveSample {
+        temp_c_tenths: 760,
+        android_thermal_status: 4,
+        avail_ram_mb: 350,
+        total_ram_mb: 8192,
+        frame_ms_tenths: 250,
+        target_frame_ms_tenths: 166,
+    };
+    let adv2 = adapt_step(&mut state, &crit_sample);
+    assert_eq!(adv2.thermal_level, PnThermalLevel::Critical);
+    assert_eq!(adv2.mem_pressure, PnMemPressure::Critical);
+    assert!(adv2.pause_lsfg);
+    assert_eq!(adv2.lsfg_flow_pct, 0);
+    assert_eq!(adv2.staging_burst_pct, 25);
+    assert_eq!(adv2.cache_trim_level, 2);
+    assert_eq!(adv2.gpu_floor_cap_pct, 0);
+
+    // Insufficient hysteresis (82.0 C is > 85.0 - 4.0 = 81.0 C; 600 MB < 384 + 327 = 711 MB): no step-down.
+    let no_hyst = PnAdaptiveSample {
+        temp_c_tenths: 820,
+        android_thermal_status: 0,
+        avail_ram_mb: 600,
+        total_ram_mb: 8192,
+        frame_ms_tenths: 166,
+        target_frame_ms_tenths: 166,
+    };
+    for _ in 0..4 {
+        let a = adapt_step(&mut state, &no_hyst);
+        assert_eq!(a.thermal_level, PnThermalLevel::Critical);
+        assert_eq!(a.mem_pressure, PnMemPressure::Critical);
+    }
+
+    // Clear hysteresis (50.0 C, status=0, 2000 MB): 2 ticks hold, 3rd tick steps down 1 level.
+    for _ in 0..2 {
+        let a = adapt_step(&mut state, &cool_sample);
+        assert_eq!(a.thermal_level, PnThermalLevel::Critical);
+        assert_eq!(a.mem_pressure, PnMemPressure::Critical);
+    }
+    let step1 = adapt_step(&mut state, &cool_sample);
+    assert_eq!(step1.thermal_level, PnThermalLevel::Hot);
+    assert_eq!(step1.mem_pressure, PnMemPressure::Tight);
+    assert!(!step1.pause_lsfg);
+
+    // 3 more ticks step down Hot -> Warm and Tight -> Normal.
+    for _ in 0..2 {
+        let a = adapt_step(&mut state, &cool_sample);
+        assert_eq!(a.thermal_level, PnThermalLevel::Hot);
+        assert_eq!(a.mem_pressure, PnMemPressure::Tight);
+    }
+    let step2 = adapt_step(&mut state, &cool_sample);
+    assert_eq!(step2.thermal_level, PnThermalLevel::Warm);
+    assert_eq!(step2.mem_pressure, PnMemPressure::Normal);
+    assert_eq!(step2.lsfg_flow_pct, 80 * 85 / 100);
+    assert_eq!(step2.gpu_floor_cap_pct, 75);
+
+    // 3 more ticks step down Warm -> Cool.
+    for _ in 0..3 {
+        adapt_step(&mut state, &cool_sample);
+    }
+    assert_eq!(state.thermal_level, PnThermalLevel::Cool);
+    assert_eq!(state.mem_pressure, PnMemPressure::Normal);
+
+    // FFI safety and roundtrip.
+    let mut ffi_state = PnAdaptiveState {
+        thermal_level: PnThermalLevel::Critical,
+        mem_pressure: PnMemPressure::Critical,
+        base_flow_pct: 0,
+        consecutive_cool_ticks: 9,
+        consecutive_relief_ticks: 9,
+    };
+    let mut ffi_adv = PnAdaptiveAdvice {
+        thermal_level: PnThermalLevel::Cool,
+        mem_pressure: PnMemPressure::Normal,
+        lsfg_flow_pct: 0,
+        staging_burst_pct: 0,
+        cache_trim_level: 0,
+        gpu_floor_cap_pct: 0,
+        pause_lsfg: false,
+    };
+    unsafe { pn_hal_adapt_init(&mut ffi_state, 65) };
+    assert_eq!(ffi_state.thermal_level, PnThermalLevel::Cool);
+    assert_eq!(ffi_state.base_flow_pct, 65);
+    assert!(unsafe { pn_hal_adapt_step(&mut ffi_state, &cool_sample, &mut ffi_adv) });
+    assert_eq!(ffi_adv.lsfg_flow_pct, 65);
+    assert!(!unsafe { pn_hal_adapt_step(core::ptr::null_mut(), &cool_sample, &mut ffi_adv) });
+    assert!(!unsafe { pn_hal_adapt_step(&mut ffi_state, core::ptr::null(), &mut ffi_adv) });
+    assert!(!unsafe { pn_hal_adapt_step(&mut ffi_state, &cool_sample, core::ptr::null_mut()) });
 }
 
 #[test]

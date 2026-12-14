@@ -185,8 +185,7 @@ int vka_fmt_of(int nf, vka_fmt *o) {
     if (vka_bcn_is_nvn(nf)) {
         static _Atomic uint8_t bcn_st[2][16];
         static vka_fmt bcn_memo[2][16];
-        const vka_hal_info_t *hal = vka_hal_get();
-        int fb = (hal->bcn_fallback || (hal->quirks & PN_QUIRK_NO_NATIVE_BCN)) ? 1 : 0;
+        int fb = (vka_hal_bcn_needs_fallback(nf) || ((vka_hal_quirks() & PN_QUIRK_NO_NATIVE_BCN) && !vka_hal_bcn_native())) ? 1 : 0;
         int idx = nf - 0x41;
         int k = atomic_load_explicit(&bcn_st[fb][idx], memory_order_acquire);
         if (k == 1) { *o = bcn_memo[fb][idx]; return 1; }
@@ -212,8 +211,9 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
-    const vka_hal_info_t *hal = vka_hal_get();
-    if (vka_bcn_is_nvn(nf) && (hal->bcn_fallback || (hal->quirks & PN_QUIRK_NO_NATIVE_BCN) || e.vk == VK_FORMAT_UNDEFINED || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)))) {
+    const VkFormatFeatureFlags bcn_req = VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    int bcn_fb_need = vka_hal_bcn_needs_fallback(nf) || ((vka_hal_quirks() & PN_QUIRK_NO_NATIVE_BCN) && !vka_hal_bcn_native());
+    if (vka_bcn_is_nvn(nf) && (bcn_fb_need || e.vk == VK_FORMAT_UNDEFINED || (feats(e.vk) & bcn_req) != bcn_req)) {
         VkFormat fvk = VK_FORMAT_UNDEFINED, fview = VK_FORMAT_UNDEFINED; uint8_t fsrgb = 0, fbpb = 0;
         if (vka_bcn_fallback_vkfmt(nf, &fvk, &fview, &fsrgb, &fbpb) && (feats(fvk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
             *o = (vka_fmt){fvk, fview, e.kind, fsrgb, fbpb, 1, 1};

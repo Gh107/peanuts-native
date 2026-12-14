@@ -122,7 +122,8 @@ class HalRtMigrationTests(unittest.TestCase):
         tex_c = (VKA_DIR / "vka_tex.c").read_text(encoding="utf-8")
         draw_c = (VKA_DIR / "vka_draw.c").read_text(encoding="utf-8")
 
-        self.assertIn("vka_hal_get()", tex_c)
+        self.assertIn("vka_hal_bcn_needs_fallback(", tex_c)
+        self.assertIn("vka_hal_quirks()", tex_c)
         self.assertIn("PN_QUIRK_NO_NATIVE_BCN", tex_c)
         self.assertIn("vka_rt_cfg()", tex_c)
         self.assertIn("vka_rt_epoch_active(", tex_c)

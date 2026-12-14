@@ -90,6 +90,22 @@ uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropert
 
 static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name) { for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1; return 0; }
 
+static uint32_t read_ram_total_mb(void) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 8192u;
+    char line[256];
+    uint32_t mb = 8192u;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long kb = 0;
+        if (sscanf(line, "MemTotal: %lu kB", &kb) == 1 && kb > 0ul) {
+            mb = (uint32_t)((kb + 512ul) / 1024ul);
+            break;
+        }
+    }
+    fclose(f);
+    return mb ? mb : 8192u;
+}
+
 static void *completion_main(void *arg);
 static void tl_host_init(void);   // "Host-signalled timelines" below
 // ---------- The host's floating-point environment (vka_fpenv.h) ----------
@@ -421,17 +437,25 @@ static int init_once(void) {
     int has_tl = f12.timelineSemaphore || (x_tl && f_tl.timelineSemaphore);
     int has_dr = dev_v13 ? f13.dynamicRendering : (x_dr && f_dr.dynamicRendering);
     if (!has_tl || !has_dr) { VRED("the device lacks timeline semaphores (%d) or dynamic rendering (%d)", has_tl, has_dr); return 0; }
-    int bcn_native = (int)f2.features.textureCompressionBC;
-    if (bcn_native) {
-        static const VkFormat bcn_req[] = {
+    uint8_t bcn_mask = 0u;
+    if (f2.features.textureCompressionBC) {
+        static const VkFormat bcn_req[7] = {
             VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK,
             VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK,
         };
+        const VkFormatFeatureFlags bcn_feats = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
         for (size_t i = 0; i < sizeof bcn_req / sizeof *bcn_req; i++) {
             VkFormatProperties fp;
             vk.vkGetPhysicalDeviceFormatProperties(V.pd, bcn_req[i], &fp);
-            if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) { bcn_native = 0; break; }
+            if ((fp.optimalTilingFeatures & bcn_feats) == bcn_feats) bcn_mask |= (uint8_t)(1u << i);
         }
+    }
+    int bcn_native = bcn_mask != 0u;
+    int has_d24_s8 = 0;
+    {
+        VkFormatProperties fp_d24;
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_D24_UNORM_S8_UINT, &fp_d24);
+        has_d24_s8 = (fp_d24.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
     }
     fxfb.geometryStreams = VK_FALSE; V.xfb = x_xfb && fxfb.transformFeedback;   // PEANUTS: transform feedback (vka_tf.c): captures of stream 0 only
     V.fb_loop = x_fbl && ffbl.attachmentFeedbackLoopLayout && ffbd.attachmentFeedbackLoopDynamicState;   // PEANUTS: feedback loops (vka_draw.c)
@@ -592,10 +616,11 @@ static int init_once(void) {
 #else
     int vsc = -1;
 #endif
-    V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+    int scaled_missing = 0;
     {   static const VkFormat sc[] = {VK_FORMAT_R8G8_USCALED, VK_FORMAT_R8G8B8A8_USCALED, VK_FORMAT_R16G16_SSCALED, VK_FORMAT_R16G16_USCALED, VK_FORMAT_R16G16B16A16_SSCALED, VK_FORMAT_R16G16B16A16_USCALED};
-        int no = 0; for (unsigned i = 0; i < sizeof sc / sizeof *sc; i++) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, sc[i], &fp); no += !(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT); }
-        VLOG("scaled vertex formats: the driver lists %d of %u without VERTEX_BUFFER; %s (DM_VK_VIN_SCALED_CVT=%d: the other way)", no, (unsigned)(sizeof sc / sizeof *sc),
+        for (unsigned i = 0; i < sizeof sc / sizeof *sc; i++) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, sc[i], &fp); scaled_missing += !(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT); }
+        V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : ((scaled_missing > 0) || (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && V.qcom_old));
+        VLOG("scaled vertex formats: the driver lists %d of %u without VERTEX_BUFFER; %s (DM_VK_VIN_SCALED_CVT=%d: the other way)", scaled_missing, (unsigned)(sizeof sc / sizeof *sc),
              V.vin_scaled_cvt ? "fetched as integers and converted in the vertex shader" : "used as they are", !V.vin_scaled_cvt); }   // (the value that turns it the other way)
     auto_log(&(vka_auto_in){.driver_id = V.driver_id, .qcom_old = V.qcom_old, .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
@@ -640,7 +665,26 @@ static int init_once(void) {
          V.push_desc ? "yes" : "no", V.max_push, V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no", V.idx8 ? "yes" : "no", V.divisor ? "yes" : "no", V.logic_op ? "yes" : "no",
          V.dual_src ? "yes" : "no", V.geom ? "yes" : "no", V.tess ? "yes" : "no", (unsigned long long)V.ub_align, (unsigned long long)V.ub_range, (unsigned long long)V.sb_align, V.subgroup_size, V.subgroup_min, V.subgroup_max);
     void vka_driver_notes(void); vka_driver_notes();   // what driver_open did before the log was open (the Turnip UBWC hint)
-    vka_hal_init(V.driver_id, V.props.vendorID, V.props.apiVersion, V.placed, V.fd_alias, bcn_native);
+    vka_hal_caps_in_t hal_caps = {
+        .driver_id = V.driver_id,
+        .vendor_id = V.props.vendorID,
+        .device_id = V.props.deviceID,
+        .api_version = V.props.apiVersion,
+        .placed = V.placed,
+        .fd_alias = V.fd_alias,
+        .bcn_native = bcn_native,
+        .bcn_native_mask = bcn_mask,
+        .bcn_mask_probed = 1,
+        .scaled_vertex_missing = (uint8_t)(scaled_missing > 255 ? 255 : scaled_missing),
+        .scaled_vertex_probed = 1,
+        .has_d24_s8 = has_d24_s8,
+        .has_sampler_minmax = V.minmax,
+        .has_sparse_binding = (int)f2.features.sparseBinding,
+        .max_push_constants_size = V.props.limits.maxPushConstantsSize,
+        .subgroup_size = V.subgroup_size,
+        .ram_total_mb = read_ram_total_mb(),
+    };
+    vka_hal_init_caps(&hal_caps);
     vka_shadow_init();
     if (vka_hal_mem_strategy() != VKA_MEM_SHADOW && !V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");

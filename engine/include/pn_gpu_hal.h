@@ -8,21 +8,6 @@
 #include <stdbool.h>
 
 /**
- * Vulkan driver IDs matching `VkDriverId`.
- */
-#define VK_DRIVER_ID_MESA_RADV 3
-
-#define VK_DRIVER_ID_QUALCOMM_PROPRIETARY 8
-
-#define VK_DRIVER_ID_ARM_PROPRIETARY 9
-
-#define VK_DRIVER_ID_MESA_TURNIP 18
-
-#define VK_DRIVER_ID_MESA_PANVK 20
-
-#define VK_DRIVER_ID_SAMSUNG_PROPRIETARY 21
-
-/**
  * PCI / Vulkan vendor IDs used when driver ID is unknown or zero.
  */
 #define VK_VENDOR_AMD 4098
@@ -79,6 +64,66 @@
  * Display / driver reports a 60 Hz panel cap or constrained refresh window.
  */
 #define PN_QUIRK_PANEL_REFRESH_CAP (1 << 7)
+
+/**
+ * Driver lacks `VK_FORMAT_D24_UNORM_S8_UINT` depth-stencil attachment support.
+ */
+#define PN_QUIRK_NO_D24_S8 (1 << 8)
+
+/**
+ * Driver reports `maxPushConstantsSize` below 256 bytes.
+ */
+#define PN_QUIRK_SMALL_PUSH_CONSTANTS (1 << 9)
+
+/**
+ * Driver lacks `sparseBinding` feature support.
+ */
+#define PN_QUIRK_NO_SPARSE_BINDING (1 << 10)
+
+/**
+ * Bitmask covering all 7 BCn format families (bits 0..6 = BC1..BC7).
+ */
+#define PN_BCN_MASK_ALL 127
+
+/**
+ * Bitmask indicating no native BCn format support.
+ */
+#define PN_BCN_MASK_NONE 0
+
+enum PnThermalLevel
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnThermalLevel_Cool = 0,
+    PnThermalLevel_Warm = 1,
+    PnThermalLevel_Hot = 2,
+    PnThermalLevel_Critical = 3,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnThermalLevel PnThermalLevel;
+#else
+typedef uint8_t PnThermalLevel;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum PnMemPressure
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnMemPressure_Normal = 0,
+    PnMemPressure_Tight = 1,
+    PnMemPressure_Critical = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnMemPressure PnMemPressure;
+#else
+typedef uint8_t PnMemPressure;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
 
 enum PnBcnTargetFormat
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -138,6 +183,68 @@ typedef uint8_t PnMemStrategy;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+enum PnDeviceTier
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnDeviceTier_LowMem = 0,
+    PnDeviceTier_MidRange = 1,
+    PnDeviceTier_HighEnd = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnDeviceTier PnDeviceTier;
+#else
+typedef uint8_t PnDeviceTier;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+typedef struct PnAdaptiveState {
+    PnThermalLevel thermal_level;
+    PnMemPressure mem_pressure;
+    uint32_t base_flow_pct;
+    uint8_t consecutive_cool_ticks;
+    uint8_t consecutive_relief_ticks;
+} PnAdaptiveState;
+
+typedef struct PnAdaptiveSample {
+    /**
+     * SoC / GPU temperature in tenths of degrees Celsius (`<= 0` means unavailable).
+     */
+    int32_t temp_c_tenths;
+    /**
+     * Android `PowerManager` thermal status (`0=none, 1=light, 2=moderate, 3=severe, 4=critical, 5=emergency`).
+     */
+    uint8_t android_thermal_status;
+    /**
+     * Available RAM in MiB (`0` means unknown).
+     */
+    uint32_t avail_ram_mb;
+    /**
+     * Total RAM in MiB (`0` means unknown).
+     */
+    uint32_t total_ram_mb;
+    /**
+     * Observed frame time in tenths of milliseconds.
+     */
+    uint32_t frame_ms_tenths;
+    /**
+     * Target frame time in tenths of milliseconds.
+     */
+    uint32_t target_frame_ms_tenths;
+} PnAdaptiveSample;
+
+typedef struct PnAdaptiveAdvice {
+    PnThermalLevel thermal_level;
+    PnMemPressure mem_pressure;
+    uint32_t lsfg_flow_pct;
+    uint32_t staging_burst_pct;
+    uint8_t cache_trim_level;
+    uint32_t gpu_floor_cap_pct;
+    bool pause_lsfg;
+} PnAdaptiveAdvice;
+
 typedef struct PnBcnFormatInfo {
     PnBcnTargetFormat target_format;
     uint8_t bytes_per_pixel;
@@ -166,6 +273,16 @@ typedef struct PnHalProbeInput {
     bool force_shadow;
     bool force_bcn_fallback;
     bool force_no_null_desc;
+    uint8_t bcn_native_mask;
+    bool bcn_mask_probed;
+    uint8_t scaled_vertex_missing;
+    bool scaled_vertex_probed;
+    bool has_d24_s8;
+    bool has_sampler_minmax;
+    bool has_sparse_binding;
+    uint32_t max_push_constants_size;
+    uint32_t subgroup_size;
+    uint32_t ram_total_mb;
 } PnHalProbeInput;
 
 typedef struct PnHalProfile {
@@ -175,11 +292,35 @@ typedef struct PnHalProfile {
     bool bcn_native;
     bool bcn_fallback;
     struct PnLsfgDefaults lsfg_defaults;
+    uint8_t bcn_native_mask;
+    PnDeviceTier device_tier;
+    uint32_t tex_cache_budget_mb;
+    uint32_t staging_budget_mb;
+    uint32_t packer_recommended_workers;
+    uint32_t packer_mem_budget_mb;
 } PnHalProfile;
 
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Initializes an adaptive thermal and memory-pressure controller state.
+ *
+ * # Safety
+ * `state` must be a valid, aligned, writable pointer when non-null.
+ */
+void pn_hal_adapt_init(struct PnAdaptiveState *state, uint32_t base_flow_pct);
+
+/**
+ * Advances the adaptive controller by one telemetry sample and writes advice to `out`.
+ *
+ * # Safety
+ * `state`, `sample`, and `out` must be valid, aligned, non-null pointers when returning `true`.
+ */
+bool pn_hal_adapt_step(struct PnAdaptiveState *state,
+                       const struct PnAdaptiveSample *sample,
+                       struct PnAdaptiveAdvice *out);
 
 bool pn_bcn_is_nvn_format(int32_t nvn_format);
 
@@ -226,6 +367,10 @@ bool pn_hal_evaluate(const struct PnHalProbeInput *input, struct PnHalProfile *o
 const char *pn_hal_backend_name(PnGpuBackend backend);
 
 const char *pn_hal_mem_strategy_name(PnMemStrategy strategy);
+
+uint8_t pn_hal_bcn_nvn_bit(int32_t nvn_format);
+
+bool pn_hal_bcn_needs_fallback(uint8_t effective_mask, int32_t nvn_format);
 
 #ifdef __cplusplus
 }  // extern "C"
