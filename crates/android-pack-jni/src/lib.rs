@@ -913,6 +913,18 @@ fn parse_nup_subtree_name(s: &str) -> Option<NupSubtree> {
     }
 }
 
+fn nup_dlc_index(addon_tid: u64, app_tid: u64) -> Option<u64> {
+    const TITLE_NUMBER_MASK: u64 = 0x00FF_FFFF_FFFF_FFFF;
+    let addon_num = addon_tid & TITLE_NUMBER_MASK;
+    let app_base = (app_tid & TITLE_NUMBER_MASK) & !0xFFF;
+    let idx = addon_num.checked_sub(app_base)?.checked_sub(0x1000)?;
+    if (1..=2000).contains(&idx) {
+        Some(idx)
+    } else {
+        None
+    }
+}
+
 fn scan_nup_input(
     input_path: &Path,
     selector: &str,
@@ -928,21 +940,53 @@ fn scan_nup_input(
         .select_package(selector)
         .map_err(|e| PnkError::new("archive", format!("select NUP package {selector:?}: {e}")))?
         .clone();
-    for &st in subtrees {
-        scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
-            .map_err(|e| PnkError::new("split", e.to_string()))?;
-    }
-    if include_addons {
-        let mut addons: BTreeMap<u64, NupPackage> = BTreeMap::new();
-        for p in nup.packages() {
-            if p.kind == NupPackageKind::Addon {
-                let idx = p.title_id & 0xfff;
-                if addons.get(&idx).is_none_or(|cur| p.version > cur.version) {
-                    addons.insert(idx, p.clone());
-                }
+    if pkg.kind == NupPackageKind::Addon {
+        let idx = nup
+            .packages()
+            .iter()
+            .find(|p| matches!(p.kind, NupPackageKind::Base | NupPackageKind::Update))
+            .and_then(|app_pkg| nup_dlc_index(pkg.title_id, app_pkg.title_id))
+            .unwrap_or(pkg.title_id & 0xfff);
+        let pfx = format!("/aoc/{idx}");
+        for &st in subtrees {
+            if st == NupSubtree::Romfs {
+                scan_nup_subtree_prefixed(
+                    &mut nup,
+                    &pkg,
+                    st,
+                    Some(&pfx),
+                    collector,
+                    DEFAULT_MAX_BLOB_BYTES,
+                )
+                .map_err(|e| PnkError::new("split", e.to_string()))?;
+            } else {
+                scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
+                    .map_err(|e| PnkError::new("split", e.to_string()))?;
             }
         }
-        for (idx, addon_pkg) in &addons {
+    } else {
+        for &st in subtrees {
+            scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
+                .map_err(|e| PnkError::new("split", e.to_string()))?;
+        }
+    }
+    if include_addons && !matches!(pkg.kind, NupPackageKind::Addon | NupPackageKind::AddonUpdate) {
+        let mut by_tid: BTreeMap<u64, NupPackage> = BTreeMap::new();
+        for p in nup.packages() {
+            if p.kind == NupPackageKind::Addon
+                && p.romfs_dir != archives::nup::NUP_NONE
+                && by_tid.get(&p.title_id).is_none_or(|cur| p.version > cur.version)
+            {
+                by_tid.insert(p.title_id, p.clone());
+            }
+        }
+        let mut addons: BTreeMap<(u64, u64), NupPackage> = BTreeMap::new();
+        for addon_pkg in by_tid.into_values() {
+            if let Some(idx) = nup_dlc_index(addon_pkg.title_id, pkg.title_id) {
+                addons.insert((idx, addon_pkg.title_id), addon_pkg);
+            }
+        }
+        for ((idx, _), addon_pkg) in &addons {
             let pfx = format!("/aoc/{idx}");
             scan_nup_subtree_prefixed(
                 &mut nup,

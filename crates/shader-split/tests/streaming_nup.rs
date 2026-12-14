@@ -5,6 +5,8 @@
 
 use std::io::Cursor;
 
+use sha2::{Digest, Sha256};
+
 use archives::nup::{build_nup, NupBuildPackage, NupPackageKind, NupReader, NupSubtree};
 use archives::pfs0::{build_pfs0, Pfs0Reader};
 use archives::romfs::{build_romfs, RomFsReader};
@@ -370,4 +372,41 @@ fn nup_subtree_prefixed_tags_addon_sources() {
     assert!(sources.iter().any(|s| s.starts_with("/aoc/8/Shader/AddonOnly.dksh#")));
     assert!(sources.iter().any(|s| s.starts_with("/Shader/Shared.dksh#")));
     assert!(!sources.iter().any(|s| s.starts_with("/aoc/8/Shader/Shared.dksh")));
+}
+
+#[test]
+fn nup_zstd_entry_fails_closed_for_cpython_fallback() {
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x9999_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 610);
+    let dksh = build_glslc_single(&vs_ctl, &vs_code);
+
+    let mut nup_img = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0004_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Shader/Compressed.dksh", &dksh)],
+    }]);
+
+    let toc_offset = u64::from_le_bytes(nup_img[8..16].try_into().unwrap()) as usize;
+    let toc_size = u64::from_le_bytes(nup_img[16..24].try_into().unwrap()) as usize;
+    let npk = u32::from_le_bytes(nup_img[toc_offset + 4..toc_offset + 8].try_into().unwrap()) as usize;
+    let nd = u64::from_le_bytes(nup_img[toc_offset + 8..toc_offset + 16].try_into().unwrap()) as usize;
+    let nf = u64::from_le_bytes(nup_img[toc_offset + 16..toc_offset + 24].try_into().unwrap()) as usize;
+    assert_eq!(nf, 1);
+
+    // Flip file record #0 codec byte (offset 64 inside 0x50-byte record) from Raw (0) to Zstd (1).
+    let file_rec = toc_offset + 0x30 + npk * 0x40 + nd * 0x18;
+    nup_img[file_rec + 64] = 1;
+
+    let toc_sha: [u8; 32] = Sha256::digest(&nup_img[toc_offset..toc_offset + toc_size]).into();
+    nup_img[24..56].copy_from_slice(&toc_sha);
+
+    let mut nup = NupReader::open(Cursor::new(&nup_img)).unwrap();
+    let pkg = nup.select_package("base").unwrap().clone();
+    let mut collector = ShaderCollector::new(SplitConfig::default());
+    let err = scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut collector, SMALL_MAX_BLOB)
+        .unwrap_err();
+    assert!(matches!(err, SplitError::MalformedContainer { ref reason, .. } if reason.contains("codec")));
 }
