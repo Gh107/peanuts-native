@@ -1,0 +1,2 @@
+scenario_id	version	expect	issue	note
+tex.rgba_bcn	1	SKIP	-	known SKIP fixture

@@ -1,0 +1,2 @@
+scenario_id	version	expect	issue	note
+rg.coalesce	1	FAIL	https://example.invalid/conformance/rg-coalesce	known device failure fixture

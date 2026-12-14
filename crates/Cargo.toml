@@ -12,6 +12,7 @@ members = [
     "rt-gpu-hal",
     "rt-framegen",
     "rt-companion",
+    "conformance",
 ]
 
 [workspace.package]

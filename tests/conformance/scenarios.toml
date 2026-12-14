@@ -1,0 +1,84 @@
+schema = "peanuts-testlab-scenarios/1"
+
+# Off-device mirror of the on-device limits in engine/gfx/vk_android/vka_conformance.c.
+# `source` names the C function that currently enforces the same limits; the tests
+# check that both stay in agreement. Budget rule grammar:
+#   metric (required), any of min/max/eq (inclusive), optional `when` = all listed
+#   metrics equal the given values, else the rule is not applied. A row whose
+#   status is SKIP is never budget-judged.
+
+[scenario."hal.probe"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_hal_probe"
+budgets = []
+
+[scenario."hal.adaptive"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_hal_adaptive"
+budgets = []
+
+[scenario."mem.alias"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_mem_alias"
+budgets = [
+  { metric = "pass1_ok", eq = 1 },
+  { metric = "pass2_ok", eq = 1 },
+]
+
+[scenario."mem.leak_10k"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_mem_leak_10k"
+budgets = [
+  { metric = "rss_delta_mb", max = 4.0 },
+  { metric = "placed_delta_b", max = 0 },
+]
+
+[scenario."tex.rgba_bcn"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_tex_rgba_bcn"
+budgets = [
+  { metric = "rgba8_ok", eq = 1 },
+  { metric = "bc1_max_diff", max = 2 },
+]
+
+[scenario."tex.rt_linger"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_tex_rt_linger"
+budgets = [
+  { metric = "bad_count", eq = 0 },
+  { metric = "rss_delta_mb", max = 8.0 },
+]
+
+[scenario."rg.coalesce"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_rg_coalesce"
+budgets = [
+  { metric = "rp_delta", eq = 1 },
+  { metric = "bar_kept_delta", eq = 3, when = { bar_keep_on = 1 } },
+  { metric = "pixel_ok", eq = 1 },
+]
+
+[scenario."perf.soak"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_perf_soak"
+budgets = [
+  { metric = "timed_out", eq = 0 },
+  { metric = "slope_rss_mb", max = 2.0 },
+  { metric = "rss_delta_mb", max = 12.0 },
+]
+tracked = [
+  { metric = "fps_avg", better = "higher", regress_pct = 10 },
+  { metric = "cpu_frame_ms", better = "lower", regress_pct = 15 },
+]
+
+[scenario."fg.chain_smoke"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_fg_chain_smoke"
+budgets = [
+  { metric = "rebuild_fail", eq = 0 },
+  { metric = "pcache_hits", eq = 22 },
+  { metric = "slabs", min = 1, max = 8 },
+  { metric = "dummy_ok", eq = 1 },
+  { metric = "slope_rss_mb", max = 2.0 },
+  { metric = "rss_delta_mb", max = 12.0 },
+]
