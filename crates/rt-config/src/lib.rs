@@ -1,6 +1,7 @@
 //! `rt-config`: Single startup configuration boundary, atomic live controls, launch session,
 //! and Universal Epoch Gate resolution for Peanuts Native.
 
+pub mod env_store;
 pub mod epochs;
 pub mod live;
 pub mod parse;
@@ -9,6 +10,7 @@ pub mod session;
 pub mod strings;
 pub mod vulkan;
 
+pub use env_store::{pn_rt_env_get, pn_rt_env_init, pn_rt_env_refresh, pn_rt_env_set_override};
 pub use epochs::{
     epoch_active, pn_epoch_active, pn_epoch_current, pn_epoch_floor, pn_epoch_gate_info, pn_epoch_hold_bit,
     pn_epoch_window_status, EPOCH_GATES, PN_EPOCH_CURRENT, PN_EPOCH_FLOOR, PnBaselineWindowStatus,

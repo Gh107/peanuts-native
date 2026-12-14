@@ -29,6 +29,9 @@ static void ctl_sync_live_all(void);
 // The launcher's environment set (nxlaunch.c, after its setenv lines): a switch read before it (the present thread starts with the window, before the game's environment:
 // DM_VK_FSR was read as unset and FSR stayed off until a live change) is read again at its next call
 __attribute__((visibility("default"))) void nxhost_env_changed(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    pn_rt_env_refresh();
+#endif
     atomic_fetch_add(&vka_env_gen, 1);
     ctl_sync_live_all();
 }
@@ -366,6 +369,7 @@ static void apply(void) {
         struct PnLiveControls *live = vka_rt_live();
         if (live && n > 0) {
             for (int i = 0; i < n; i++) {
+                pn_rt_env_set_override(p[i].key, p[i].val[0] ? p[i].val : NULL);
                 ctl_sync_live_key(live, p[i].key, p[i].val[0] ? p[i].val : NULL);
             }
             atomic_fetch_add_explicit(&live->generation, 1u, memory_order_acq_rel);
