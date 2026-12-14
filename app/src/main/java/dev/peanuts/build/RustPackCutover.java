@@ -4,6 +4,7 @@
 
 package dev.peanuts.build;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -152,11 +153,6 @@ public final class RustPackCutover {
         return decideSplit(splitIn, explicitMode, envOverrides, hasExtraAddons, false, false);
     }
 
-    /**
-     * Evaluates whether the `split` step is eligible to execute in Rust (`libpeanuts_pack.so`).
-     * Disabled when {@code PN_RUST_SPLIT=0}, when {@code simulated} is true, when add-ons or Python-only
-     * flags are active, or when {@code splitIn} is missing or not a supported directory/`.nup`/`.romfs`/`.pfs0`/`.nsp`.
-     */
     public static Decision decideSplit(
             File splitIn,
             String explicitMode,
@@ -164,6 +160,94 @@ public final class RustPackCutover {
             boolean hasExtraAddons,
             boolean simulated,
             boolean tryAnyway) {
+        return decideSplit(splitIn, explicitMode, envOverrides, hasExtraAddons, simulated, tryAnyway, null);
+    }
+
+    /**
+     * Inspects a game's checked-in {@code shader_map.tsv} and returns a human-readable skip reason
+     * when it references container formats not yet handled by {@code crates/shader-split}
+     * (e.g. UE3 {@code #UE3@}, HAL {@code .cmp#}, {@code .arc#}, {@code #SNVN@}, {@code .cpk@},
+     * {@code .ttarch}, {@code .xnb}, or runtime-only/empty maps), or {@code null} if supported.
+     */
+    public static String unsupportedProfileSplitReason(File profileShaderMap) {
+        if (profileShaderMap == null || !profileShaderMap.isFile()) {
+            return null;
+        }
+        try (BufferedReader br = Files.newBufferedReader(profileShaderMap.toPath(), StandardCharsets.UTF_8)) {
+            int srcIdx = -1;
+            int dataRows = 0;
+            String raw;
+            while ((raw = br.readLine()) != null) {
+                if (raw.isEmpty() || raw.charAt(0) == '#') {
+                    continue;
+                }
+                String[] cols = raw.split("\t", -1);
+                if (srcIdx < 0) {
+                    srcIdx = cols.length >= 5 ? 4 : -1;
+                    for (int i = 0; i < cols.length; i++) {
+                        if ("source".equals(cols[i].trim())) {
+                            srcIdx = i;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                dataRows++;
+                if (srcIdx >= 0 && srcIdx < cols.length) {
+                    String src = cols[srcIdx].trim();
+                    String lower = src.toLowerCase(Locale.ROOT);
+                    if (src.contains("#UE3@")) {
+                        return "profile shader_map.tsv uses UE3/Oodle sources (#UE3@) not yet supported by Rust shader-split";
+                    }
+                    if (lower.contains(".cmp#")) {
+                        return "profile shader_map.tsv uses HAL .cmp sources not yet supported by Rust shader-split";
+                    }
+                    if (lower.contains(".arc#")) {
+                        return "profile shader_map.tsv uses .arc container sources not yet supported by Rust shader-split";
+                    }
+                    if (src.contains("#SNVN@")) {
+                        return "profile shader_map.tsv uses #SNVN@ sources not yet supported by Rust shader-split";
+                    }
+                    if (lower.contains(".cpk@")) {
+                        return "profile shader_map.tsv uses CRI .cpk sources not yet supported by Rust shader-split";
+                    }
+                    if (lower.contains(".ttarch")) {
+                        return "profile shader_map.tsv uses .ttarch sources not yet supported by Rust shader-split";
+                    }
+                    if (lower.contains(".xnb")) {
+                        return "profile shader_map.tsv uses .xnb sources not yet supported by Rust shader-split";
+                    }
+                    if ("runtime".equals(lower) || lower.startsWith("runtime:") || lower.startsWith("runtime ")) {
+                        return "profile shader_map.tsv has runtime-only shaders";
+                    }
+                }
+                if (dataRows >= 512) {
+                    break;
+                }
+            }
+            if (dataRows == 0) {
+                return "profile shader_map.tsv lists no RomFS shaders";
+            }
+            return null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Evaluates whether the `split` step is eligible to execute in Rust (`libpeanuts_pack.so`).
+     * Disabled when {@code PN_RUST_SPLIT=0}, when {@code simulated} is true, when add-ons, Python-only
+     * flags, or unsupported {@code profileShaderMap} container sources are active, or when {@code splitIn}
+     * is missing or not a supported directory/`.nup`/`.romfs`/`.pfs0`/`.nsp`.
+     */
+    public static Decision decideSplit(
+            File splitIn,
+            String explicitMode,
+            Map<String, String> envOverrides,
+            boolean hasExtraAddons,
+            boolean simulated,
+            boolean tryAnyway,
+            File profileShaderMap) {
         if (simulated) {
             return Decision.deny("simulated pack engine");
         }
@@ -180,6 +264,12 @@ public final class RustPackCutover {
                 if (v != null && !v.trim().isEmpty()) {
                     return Decision.deny("Python-only flag " + key + " is set");
                 }
+            }
+        }
+        if (!tryAnyway && profileShaderMap != null) {
+            String profileDeny = unsupportedProfileSplitReason(profileShaderMap);
+            if (profileDeny != null) {
+                return Decision.deny(profileDeny);
             }
         }
         if (splitIn == null) {
@@ -255,6 +345,19 @@ public final class RustPackCutover {
         return trySplit(bridge, input, outDir, mode, envOverrides, false, false, false, sink);
     }
 
+    public static Outcome trySplit(
+            RustPackBridge bridge,
+            File input,
+            File outDir,
+            String mode,
+            Map<String, String> envOverrides,
+            boolean hasExtraAddons,
+            boolean simulated,
+            boolean tryAnyway,
+            LogSink sink) {
+        return trySplit(bridge, input, outDir, mode, envOverrides, hasExtraAddons, simulated, tryAnyway, null, sink);
+    }
+
     /**
      * Attempts streaming shader split via {@link RustPackBridge#splitShaders(File, File, String)}.
      * Appends `[rust-pack] ...` diagnostic lines to {@code sink}. Never leaves partial or corrupt outputs
@@ -269,9 +372,11 @@ public final class RustPackCutover {
             boolean hasExtraAddons,
             boolean simulated,
             boolean tryAnyway,
+            File profileShaderMap,
             LogSink sink) {
         Objects.requireNonNull(bridge, "bridge");
-        Decision decision = decideSplit(input, mode, envOverrides, hasExtraAddons, simulated, tryAnyway);
+        Decision decision = decideSplit(
+                input, mode, envOverrides, hasExtraAddons, simulated, tryAnyway, profileShaderMap);
         if (!decision.eligible) {
             emit(sink, "[rust-pack] fallback: " + decision.reason);
             return Outcome.fallback("ineligible", decision.reason);
