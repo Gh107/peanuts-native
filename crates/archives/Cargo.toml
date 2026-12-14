@@ -1,0 +1,13 @@
+[package]
+name = "archives"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
+description = "Streaming, bounded-memory Nintendo Switch archive and compression readers (Yaz0, PFS0, RomFS, NUP, SARC)"
+
+[dependencies]
+miniz_oxide.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

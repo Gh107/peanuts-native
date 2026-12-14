@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "archives",
     "rt-config",
     "rt-gpu-hal",
     "rt-framegen",
