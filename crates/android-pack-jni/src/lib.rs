@@ -55,6 +55,13 @@ pub use spv_passes::ffi::{
     spvn_why,
 };
 
+/// The allocator of everything this crate and the CLI that links it allocate on Android. scudo, bionic's malloc, takes a lock
+/// and atomics per allocation shared by a few threads; the rewriter's parallel passes make millions of small allocations, so
+/// most of a large module's time went there (Thor: Smash main 36.1 s, 9.3 s with mimalloc; same bytes out).
+#[cfg(target_os = "android")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub const PACK_ENGINE_VERSION: &str = "peanuts-pack-rust/0.2.1";
 const MAX_NSO_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_SPV_FILE_BYTES: u64 = 256 * 1024 * 1024;
