@@ -178,6 +178,21 @@ pub fn rewrite_nso_file_with(
     match_json: Option<&Path>,
     game_tsv: Option<&Path>,
 ) -> Result<String, PnkError> {
+    rewrite_nso_file_with_variant(nso_path, out_dir, module_name, target_str, patches_tsv, match_json, game_tsv, None)
+}
+
+/// [`rewrite_nso_file_with`] with an optional patch variant (`DM_PATCH_VARIANT`).
+#[allow(clippy::too_many_arguments)]
+pub fn rewrite_nso_file_with_variant(
+    nso_path: &Path,
+    out_dir: &Path,
+    module_name: &str,
+    target_str: &str,
+    patches_tsv: &[&Path],
+    match_json: Option<&Path>,
+    game_tsv: Option<&Path>,
+    variant: Option<&str>,
+) -> Result<String, PnkError> {
     let target = match target_str {
         "apple" => RewriteTarget::Apple,
         "android" => RewriteTarget::Android,
@@ -212,19 +227,12 @@ pub fn rewrite_nso_file_with(
     let tables = if patches_tsv.is_empty() {
         None
     } else {
-        // one table: the first file's rows, then each further file's without its format row
-        let mut text = String::new();
-        for (k, p) in patches_tsv.iter().enumerate() {
-            let s = fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?;
-            for line in s.lines() {
-                if k > 0 && line.split('\t').next() == Some("format") {
-                    continue;
-                }
-                text.push_str(line);
-                text.push('\n');
-            }
+        let mut merged = rewriter::PatchTables::default();
+        for p in patches_tsv {
+            let parsed = rewriter::parse_patches_tsv_file(p).map_err(|e| PnkError::new("patches", e.to_string()))?;
+            merged.merge(parsed).map_err(|e| PnkError::new("patches", e.to_string()))?;
         }
-        Some(rewriter::parse_patches_tsv(text.as_bytes()).map_err(|e| PnkError::new("patches", e.to_string()))?)
+        Some(merged)
     };
     let builds = match game_tsv {
         Some(p) => Some(rewriter::parse_game_tsv_builds(
@@ -245,6 +253,7 @@ pub fn rewrite_nso_file_with(
         patch_tables: tables.as_ref(),
         match_rules: rules.as_ref(),
         profile_builds: builds.as_deref(),
+        variant,
         ..Default::default()
     };
     let out = rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
