@@ -7,6 +7,20 @@
 #include "vka_hal.h"
 #include <string.h>
 
+#ifdef TESTLAB_INJECT_BCN
+// Testlab injection: corrupt the low three bits of the first decoded channel so
+// any path using the software BCn fallback decodes slightly wrong texels.
+static void testlab_inject_bcn_corrupt(uint8_t *dst, uint32_t w, uint32_t h, uint32_t d,
+                                       size_t dst_row_bytes, size_t bpp) {
+    if (!dst || !w || !h || !d || !dst_row_bytes || !bpp) return;
+    for (uint32_t z = 0; z < d; z++)
+        for (uint32_t y = 0; y < h; y++) {
+            uint8_t *row = dst + ((size_t)z * h + y) * dst_row_bytes;
+            for (uint32_t x = 0; x < w; x++) row[(size_t)x * bpp] ^= 0x07;
+        }
+}
+#endif
+
 #if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
 #include "../../include/pn_gpu_hal.h"
 
@@ -66,8 +80,12 @@ int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d,
     if ((size_t)d > SIZE_MAX / (size_t)h || ((size_t)d * (size_t)h) > SIZE_MAX / d_stride) return 0;
     size_t src_len = (size_t)d * ny * s_stride;
     size_t dst_len = (size_t)d * (size_t)h * d_stride;
-    return pn_bcn_decode_surface(nf, w, h, d, src, (uintptr_t)src_len, (uintptr_t)src_row_bytes,
-                                 dst, (uintptr_t)dst_len, (uintptr_t)dst_row_bytes) ? 1 : 0;
+    int ok = pn_bcn_decode_surface(nf, w, h, d, src, (uintptr_t)src_len, (uintptr_t)src_row_bytes,
+                                   dst, (uintptr_t)dst_len, (uintptr_t)dst_row_bytes) ? 1 : 0;
+#ifdef TESTLAB_INJECT_BCN
+    if (ok) testlab_inject_bcn_corrupt(dst, w, h, d, d_stride, info.bytes_per_pixel);
+#endif
+    return ok;
 }
 
 #else
@@ -885,6 +903,9 @@ int vka_bcn_fallback_decode(int nf, uint32_t w, uint32_t h, uint32_t d,
     }
     (void)f32_to_f16;
     (void)f16_to_f32;
+#ifdef TESTLAB_INJECT_BCN
+    testlab_inject_bcn_corrupt(dst, w, h, d, dst_row_bytes, px_bytes);
+#endif
     return 1;
 }
 

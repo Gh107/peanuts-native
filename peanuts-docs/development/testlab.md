@@ -42,7 +42,10 @@ can be omitted. `--repeat N` runs the suite N times back to back and combines th
 default is 3, and `--repeat 1` is a quick check whose tracked-metric regression is `REGRESSION?` with exit 2.
 
 `--sim-mali` sets the `DM_VK_FORCE_SHADOW`, `DM_VK_FORCE_BCN_FALLBACK` and `DM_VK_FORCE_NO_NULL_DESC` flags.
-`--filter <prefix>` runs only the matching scenarios. `--match-baseline-state` sets the device `performance_mode` to
+`--filter <prefix>` runs only the matching scenarios. `--inject <name>` builds with a compile-time
+`TESTLAB_INJECT_<NAME>` injection (`leak`, `slow` or `bcn`) in `build/testlab/android-inject-<name>`, writes
+`injected=<name>` into the report sidecar and labels verdicts `[injected=<name>]`; an injected report cannot be used
+as a baseline and `--save-baseline` with `--inject` is refused. `--match-baseline-state` sets the device `performance_mode` to
 the value in the baseline sidecar for the run and restores the original value afterwards. `--save-baseline` copies
 the report and its state sidecar to `tests/conformance/baselines/<device_key>.json` only when the run exits 0.
 Reports are written under `build/testlab/reports/` and logs under `build/testlab/logs/`.
@@ -62,3 +65,8 @@ simulated runs in separate tables and an `injected` column.
 `tests/testlab/certified.tsv` lists the certified device keys, models, GPUs, drivers, RAM, owners, performance modes
 and notes. `python3 scripts/testlab.py run --level 0` validates its rows together with `scenarios.toml`,
 `tests/conformance/known/` and the host-known files.
+
+## Adding a scenario
+
+To add a conformance scenario, declare its budgets, record a known failure, refresh a device baseline, or prove a
+scenario catches a bug with a compile-time injection, follow [add-a-scenario.md](add-a-scenario.md).

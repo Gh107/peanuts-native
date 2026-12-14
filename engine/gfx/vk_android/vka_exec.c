@@ -856,6 +856,11 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     VkResult r = vk.vkEndCommandBuffer(g_cb);
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
+#ifdef TESTLAB_INJECT_SLOW
+    // Testlab injection: a fixed 6 ms CPU busy-wait per submitted command buffer so
+    // perf.soak fps_avg drops well past its tracked tolerance on every CPU cluster.
+    { uint64_t until = now_ns() + 6000000ull; while (now_ns() < until) { } }
+#endif
     vka_tex_gw_commit(fence);
     if (vka_shadow_commit(fence) && signal) {
         pop *np = realloc(ops, (size_t)(n + 1) * sizeof *np);
