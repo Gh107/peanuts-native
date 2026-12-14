@@ -354,7 +354,7 @@ def read_kit(path):
 
 
 def kit_tsv(g, files, hashes=None, shaders=True):
-    """kit.tsv as nxKits writes it for these files (every entry but kit.tsv), with the build digest (games/), the play digest (profiles/) and the shader
+    """kit.tsv as nxKits writes it for these files (every entry but kit.tsv), with the build digest (dm/games/ kit format), the play digest (profiles/) and the shader
     inputs digest (shader_inputs). hashes: the files' SHA-256s, their own when None; shaders=False: without the shader inputs row, which the files decide (kit_digest)"""
     names = sorted(files)
     hashes = hashes or {n: sha(files[n]) for n in names}
@@ -533,7 +533,7 @@ REWRITER_DIR = Path(__file__).resolve().parents[1] / 'packer'   # this checkout'
 
 
 def table_problems(g, files):
-    """The kit's patch tables (games/<g>/patches.tsv: data, a kit carries them; a fix may change them) read with the rewriter's own strict reader
+    """The kit's patch tables (dm/games/<g>/patches.tsv: data, a kit carries them; a fix may change them) read with the rewriter's own strict reader
     (nso_match.read_patch_table) against the kit's game.tsv and the files its rows name, as the phone's packer reads them after Kits.place: what it refuses,
     and each named file the kit lacks, [] for none or a good one"""
     prefix = f'{KIT_GAMES}{g}/'

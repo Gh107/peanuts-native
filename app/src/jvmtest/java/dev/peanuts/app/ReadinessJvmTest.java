@@ -120,7 +120,8 @@ public final class ReadinessJvmTest {
 
         // Game settings' state chip: the driver in a few words from the kept facts, the GPU's name from GLES's renderer string
         check("Qualcomm 842.44".equals(Readiness.driverWord(Readiness.facts("driver.id=8\ndriver.version=0x8034a02c"))), "Qualcomm's driver version as its build string shows it");
-        check("Turnip 26.1.0".equals(Readiness.driverWord(Readiness.facts("driver.id=13\ndriver.version=0x6801000"))), "Turnip's Mesa version");
+        check("Turnip 26.1.0".equals(Readiness.driverWord(Readiness.facts("driver.id=18\ndriver.version=0x6801000"))), "Turnip's Mesa version (VK_DRIVER_ID_MESA_TURNIP = 18)");
+        check(Readiness.driverWord(Readiness.facts("driver.id=13\ndriver.version=0x6801000")) == null, "LLVMpipe (13) is not Turnip");
         check(Readiness.driverWord(Readiness.facts("driver.id=9\ndriver.version=0x1")) == null && Readiness.driverWord(Readiness.facts("")) == null, "another driver, or none known");
         check("Adreno 840".equals(Readiness.gpuName("Adreno (TM) 840")) && Readiness.gpuName(" ") == null && Readiness.gpuName(null) == null, "the GPU's name");
 

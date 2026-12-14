@@ -233,6 +233,7 @@ public final class NspDirectJvmTest {
         check(items.size() == 3, "DumpLayout.contents lists base, update, dlc");
 
         // 3. RomfsCheck via DumpLayout.Direct -> NspDirect.readRomfsFile (using test Reader hook)
+        DumpLayout.setDirectRomfsReader(NspDirect::readRomfsFile);
         NspDirect.setReaderForTest((spec, rel, max) -> {
             if (spec.equals(wantSpec) && "System/RegionLangMask.txt".equals(rel)) {
                 return "l1\nl2\nl3\n11112222333344445555666677778888\n".getBytes(StandardCharsets.UTF_8);
