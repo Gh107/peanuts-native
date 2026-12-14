@@ -47,7 +47,11 @@ class ConformanceHalWiringTests(unittest.TestCase):
         for sid in ('hal.probe', 'hal.adaptive', 'mem.alias', 'mem.leak_10k', 'tex.rgba_bcn', 'tex.rt_linger', 'rg.coalesce', 'perf.soak'):
             self.assertIn(f'"{sid}"', c)
         cli = (ROOT / 'app/host/nxconformance.c').read_text(encoding='utf-8')
-        self.assertIn('nxhost_vk_conformance(', cli)
+        self.assertIn('nxhost_conformance_run(', cli)
+        self.assertIn('nxhost_env_get(', cli)
+        self.assertNotIn('getenv(', cli)
+        for flag in ('DM_VK_FORCE_SHADOW', 'DM_VK_FORCE_BCN_FALLBACK', 'DM_VK_FORCE_NO_NULL_DESC'):
+            self.assertIn(flag, cli)
         cmake = (ROOT / 'app/host/CMakeLists.txt').read_text(encoding='utf-8')
         self.assertIn('add_executable(nxconformance EXCLUDE_FROM_ALL nxconformance.c)', cmake)
         self.assertIn('target_link_libraries(nxconformance PRIVATE nxhost)', cmake)
