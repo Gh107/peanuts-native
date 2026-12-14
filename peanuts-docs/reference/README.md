@@ -30,3 +30,5 @@ Also in this folder:
 | [settings.md](settings.md) | nxnative's settings screen before a game starts, setting by setting |
 | [nxnative.md](nxnative.md) | Upstream nxnative's README (Mac, iPhone, iPad), kept with its tools, credits and licence; with [playing.md](playing.md) |
 | [geometry-metal-research.md](geometry-metal-research.md) | Geometry shaders on Metal 4: the research and the compute path |
+
+Core architecture guides live in [development/core/](../development/core/README.md): see [gpu-hal.md](../development/core/gpu-hal.md), [frame-generation.md](../development/core/frame-generation.md), [conformance.md](../development/core/conformance.md), [runtime-config.md](../development/core/runtime-config.md), and [pnk-kits.md](../development/pnk-kits.md).

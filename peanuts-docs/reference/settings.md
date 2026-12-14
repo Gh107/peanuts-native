@@ -236,3 +236,7 @@ A line like `DM_PRESENT_SNAP=0` in `Documents/env.txt` (in the Files app, under 
 | Performance HUD | `DM_METAL_HUD` | `1`, `0` |
 
 `DM_LAUNCHER=0` skips the settings screen; the choices you saved there still apply. `DM_SAVED_CHOICES=0` starts with the tested defaults and keeps your saved choices for later.
+
+## Runtime configuration (`crates/rt-config`)
+
+On Android builds, startup environment settings and live UI toggles flow through `PnEngineConfig`, atomic `PnLiveControls` (`engine/include/pn_engine_config.h`), and Universal Epoch Gates rather than repeated hot-path `getenv()` scans. See [runtime-config.md](../development/core/runtime-config.md).
