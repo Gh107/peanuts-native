@@ -229,10 +229,10 @@ pub const fn tex_cache_cap_mb(
     mem_avail_mb: u32,
     pressed: bool,
 ) -> u32 {
-    let tight = pressed || (mem_avail_mb > 0 && mem_avail_mb < 1536);
     match device_tier {
         PnDeviceTier::LowMem => 512,
         PnDeviceTier::MidRange => {
+            let tight = pressed || (mem_avail_mb > 0 && mem_avail_mb < 1024);
             if tight {
                 if tex_cache_budget_mb > 512 && tex_cache_budget_mb < 640 {
                     tex_cache_budget_mb
@@ -246,6 +246,7 @@ pub const fn tex_cache_cap_mb(
             }
         }
         PnDeviceTier::HighEnd => {
+            let tight = pressed || (mem_avail_mb > 0 && mem_avail_mb < 1536);
             if tight {
                 if tex_cache_budget_mb > 1024 {
                     tex_cache_budget_mb

@@ -507,15 +507,16 @@ uint64_t vka_hal_tex_cache_cap_bytes(uint64_t mem_avail_bytes, int pressed) {
                                               pressed != 0);
 #else
     uint32_t cap_mb = 0u;
-    int tight = pressed || (avail_mb > 0u && avail_mb < 1536u);
     uint8_t tier = g_hal_info.device_tier;
     uint32_t budget = g_hal_info.tex_cache_budget_mb;
     if (tier == VKA_TIER_LOW_MEM) {
         cap_mb = 512u;
     } else if (tier == VKA_TIER_MID_RANGE) {
+        int tight = pressed || (avail_mb > 0u && avail_mb < 1024u);
         if (tight) cap_mb = (budget > 512u && budget < 640u) ? budget : 512u;
         else cap_mb = budget > 768u ? budget : 768u;
     } else {
+        int tight = pressed || (avail_mb > 0u && avail_mb < 1536u);
         if (tight) cap_mb = budget > 1024u ? budget : 1024u;
     }
 #endif
