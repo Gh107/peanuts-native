@@ -662,10 +662,11 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
     uint64_t d_um_kept = um_kept1 >= um_kept0 ? um_kept1 - um_kept0 : 0;
     out->rss_delta_mb = drift;
     int placed_leaked = placed1 > placed0;
+    int64_t placed_delta = (int64_t)placed1 - (int64_t)placed0;
     snprintf(out->detail, sizeof out->detail,
-             "10,000 cycles rss_delta=%.2f MiB (anon=%.2f file=%.2f shmem=%.2f) placed_delta=%llu B um_kept=%llu/%llu",
+             "10,000 cycles rss_delta=%.2f MiB (anon=%.2f file=%.2f shmem=%.2f) placed_delta=%lld B um_kept=%llu/%llu",
              drift, d_anon, d_file, d_shmem,
-             (unsigned long long)(placed1 - placed0),
+             (long long)placed_delta,
              (unsigned long long)d_um_kept, (unsigned long long)d_um_n);
     if (placed_leaked || drift > 4.0) {
         return CONF_FAIL;

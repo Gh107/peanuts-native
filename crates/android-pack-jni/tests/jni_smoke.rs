@@ -911,5 +911,65 @@ fn jni_split_scans_embedded_nup_addons_and_prefers_base_sources() {
     let vs: serde_json::Value = serde_json::from_str(&json_sub).unwrap();
     assert_eq!(vs["unique_count"], 1);
 
+    // Explicit nup:addon/<tid> selector scans only the selected add-on tagged with /aoc/<idx>.
+    let out_addon = tmp.join("split_addon_only");
+    let json_addon = split_shaders_to_dir(&nup_path, &out_addon, "nup:addon/0100000000051002")
+        .expect("split explicit addon");
+    let va: serde_json::Value = serde_json::from_str(&json_addon).unwrap();
+    assert_eq!(va["unique_count"], 1);
+    let addon_map = std::fs::read_to_string(out_addon.join("shader_map.tsv")).unwrap();
+    assert!(addon_map.contains("\t/aoc/2/Shader/Dlc2.dksh"));
+    assert!(!addon_map.contains("UpdateShared"));
+    assert!(!addon_map.contains("NewDlc1"));
+
+    // Update TID (0x...0800) with a foreign add-on sharing low 12 bits (0x001) ignores the foreign add-on.
+    let foreign_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x9900_0005]);
+    let foreign_ctl = build_nvn_ctl(foreign_code.len() as u32, None, 0, 705);
+    let foreign_dksh = build_glslc_single(&foreign_ctl, &foreign_code);
+    let nup_tid_bytes = build_nup(&[
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_0000,
+            version: 0,
+            kind: NupPackageKind::Base,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/UpdateShared.dksh", &shared_dksh)],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_0800,
+            version: 65536,
+            kind: NupPackageKind::Update,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/UpdateShared.dksh", &shared_dksh)],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_9999_0000_1001,
+            version: 131072,
+            kind: NupPackageKind::Addon,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/Foreign.dksh", &foreign_dksh)],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_1001,
+            version: 65536,
+            kind: NupPackageKind::Addon,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/NewDlc1.dksh", &new_addon_dksh)],
+        },
+    ]);
+    let nup_tid_path = tmp.join("tid_filter.nup");
+    std::fs::write(&nup_tid_path, &nup_tid_bytes).unwrap();
+    let out_tid = tmp.join("split_tid_filter");
+    let json_tid = split_shaders_to_dir(&nup_tid_path, &out_tid, "nup:update/65536")
+        .expect("split update with foreign addon");
+    let vt: serde_json::Value = serde_json::from_str(&json_tid).unwrap();
+    assert_eq!(vt["unique_count"], 2);
+    let tid_map = std::fs::read_to_string(out_tid.join("shader_map.tsv")).unwrap();
+    assert!(tid_map.contains("\t/aoc/1/Shader/NewDlc1.dksh"));
+    assert!(!tid_map.contains("Foreign"));
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
