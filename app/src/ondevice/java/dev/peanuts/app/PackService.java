@@ -1589,6 +1589,7 @@ public final class PackService extends Service {
         synchronized (PackEngine.ENV) {
             envSnapshot = new LinkedHashMap<>(PackEngine.ENV);
         }
+        File profileMap = new File(PackNative.repo(), "games/" + j.titleId() + "/shader_map.tsv");
         RustPackCutover.Outcome outcome = RustPackCutover.trySplit(
                 new RustPackBridge(),
                 splitIn,
@@ -1598,6 +1599,7 @@ public final class PackService extends Service {
                 hasExtraAddons,
                 engine.simulated(),
                 j.tryAnyway(),
+                profileMap,
                 line -> stepLog(j, line));
         if (outcome.usedRust) {
             if (!j.tryAnyway() && !engine.simulated() && !splitOutputMatchesProfile(j, split)) {
