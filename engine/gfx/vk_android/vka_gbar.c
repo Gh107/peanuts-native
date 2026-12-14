@@ -10,6 +10,13 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_gbar.h"
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define GBAR_LIVE_BOOL(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (int)(def); })
+#else
+#define GBAR_LIVE_BOOL(field, def) ((int)(def))
+#endif
 #include <stdio.h>
 
 _Static_assert(VKGB_STAGE_COMPUTE == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT && VKGB_STAGE_ALL == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT && VKGB_ACC_SHADER_WRITE == VK_ACCESS_SHADER_WRITE_BIT
@@ -82,7 +89,7 @@ void vka_gbar_settle(VkCommandBuffer cb) { pre(cb, VKGB_C_WORK); }
 // A game barrier outside a draw pass (vka_exec.c OP_BARRIER): 1 = taken, 0 = the caller records the full barrier
 int vka_gbar_game(VkCommandBuffer cb, uint32_t bits) {
     if (!cb || cb != atomic_load_explicit(&g_tcb, memory_order_relaxed) || vka_rp_is_open()) { GS.full++; return 0; }
-    if (!vkgb_game(&G, bits, VKA_ENV("DM_VK_BAR_NARROW", 1) != 0, &GS)) return 0;
+    if (!vkgb_game(&G, bits, GBAR_LIVE_BOOL(bar_narrow, 1) != 0, &GS)) return 0;
     // The dispatches before it need no barrier of the host's after them ("Dispatch order"): this one is recorded before any other work
     { extern uint64_t vka_disp_cleared; VkCommandBuffer p = cb; if (atomic_compare_exchange_strong(&vka_disp_pend, &p, VK_NULL_HANDLE)) vka_disp_cleared++; }
     return 1;
