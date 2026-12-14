@@ -5,6 +5,7 @@
 #if defined(__ANDROID__) || defined(VKA_HAL_HOST_TEST)
 #include "vka_hal.h"
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,6 +58,27 @@ static vka_hal_caps_in_t g_init_caps = {
     .subgroup_size = 64u,
     .ram_total_mb = 8192u,
 };
+static uint32_t g_init_ram_avail_mb = 0u;
+
+static uint32_t read_ram_available_mb(void) {
+#if defined(__ANDROID__)
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0u;
+    char line[256];
+    uint32_t mb = 0u;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long kb = 0;
+        if (sscanf(line, "MemAvailable: %lu kB", &kb) == 1 && kb > 0ul) {
+            mb = (uint32_t)((kb + 512ul) / 1024ul);
+            break;
+        }
+    }
+    fclose(f);
+    return mb;
+#else
+    return 0u;
+#endif
+}
 static vka_hal_info_t g_hal_info = {
     .backend = VKA_BACKEND_GENERIC_FALLBACK,
     .mem_strategy = VKA_MEM_SHADOW,
@@ -223,6 +245,7 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
         .max_push_constants_size = caps->max_push_constants_size,
         .subgroup_size = caps->subgroup_size,
         .ram_total_mb = caps->ram_total_mb,
+        .ram_available_mb = g_init_ram_avail_mb,
     };
     struct PnHalProfile prof = {0};
     if (!pn_hal_evaluate(&in, &prof)) {
@@ -281,12 +304,20 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
 
     uint32_t ram_mb = caps->ram_total_mb ? caps->ram_total_mb : 8192u;
     uint8_t tier = VKA_TIER_MID_RANGE;
+    if (ram_mb <= 4096u) tier = VKA_TIER_LOW_MEM;
+    else if (ram_mb > 8192u) tier = VKA_TIER_HIGH_END;
+
+    uint8_t budget_tier = tier;
+    if (g_init_ram_avail_mb > 0u && g_init_ram_avail_mb < 1536u) {
+        budget_tier = VKA_TIER_LOW_MEM;
+    } else if (g_init_ram_avail_mb > 0u && g_init_ram_avail_mb < 2560u && tier == VKA_TIER_HIGH_END) {
+        budget_tier = VKA_TIER_MID_RANGE;
+    }
+
     uint32_t tex_mb = 512u, stg_mb = 64u, workers = 2u, pmem_mb = 1536u;
-    if (ram_mb <= 4096u) {
-        tier = VKA_TIER_LOW_MEM;
+    if (budget_tier == VKA_TIER_LOW_MEM) {
         tex_mb = 256u; stg_mb = 32u; workers = 1u; pmem_mb = 768u;
-    } else if (ram_mb > 8192u) {
-        tier = VKA_TIER_HIGH_END;
+    } else if (budget_tier == VKA_TIER_HIGH_END) {
         tex_mb = 1024u; stg_mb = 96u; workers = 4u; pmem_mb = 3072u;
     }
 
@@ -325,6 +356,7 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
 void vka_hal_init_caps(const vka_hal_caps_in_t *caps) {
     if (!caps) return;
     g_init_caps = *caps;
+    g_init_ram_avail_mb = read_ram_available_mb();
 
     int force_shadow = 0;
     int force_bcn_fb = 0;
@@ -336,7 +368,7 @@ void vka_hal_init_caps(const vka_hal_caps_in_t *caps) {
     atomic_store_explicit(&g_hal_inited, 1, memory_order_release);
 
 #if defined(__ANDROID__)
-    VLOG("hal: backend=%s memory=%s bcn=%s (mask=%#x) tier=%u quirks=%#x flow=%u%%",
+    VLOG("hal: backend=%s memory=%s bcn=%s (mask=%#x) tier=%u avail=%uMB budgets=%u/%u/%uMB workers=%u quirks=%#x flow=%u%%",
          vka_hal_backend_name(),
          vka_hal_mem_name(),
          force_bcn_fb ? "software-forced"
@@ -344,6 +376,11 @@ void vka_hal_init_caps(const vka_hal_caps_in_t *caps) {
                          : g_hal_info.bcn_native_mask == VKA_BCN_MASK_ALL ? "native" : "partial"),
          (unsigned)g_hal_info.bcn_native_mask,
          (unsigned)g_hal_info.device_tier,
+         g_init_ram_avail_mb,
+         g_hal_info.tex_cache_budget_mb,
+         g_hal_info.staging_budget_mb,
+         g_hal_info.packer_mem_budget_mb,
+         g_hal_info.packer_recommended_workers,
          vka_hal_quirks(),
          vka_hal_recommended_flow_pct());
 #endif

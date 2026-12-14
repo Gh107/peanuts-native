@@ -102,6 +102,7 @@ pub struct PnHalProbeInput {
     pub max_push_constants_size: u32,
     pub subgroup_size: u32,
     pub ram_total_mb: u32,
+    pub ram_available_mb: u32,
 }
 
 impl Default for PnHalProbeInput {
@@ -128,6 +129,7 @@ impl Default for PnHalProbeInput {
             max_push_constants_size: 256,
             subgroup_size: 64,
             ram_total_mb: 8192,
+            ram_available_mb: 0,
         }
     }
 }
@@ -304,18 +306,34 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
     } else {
         input.ram_total_mb
     };
+    let device_tier = if ram_mb <= 4096 {
+        PnDeviceTier::LowMem
+    } else if ram_mb <= 8192 {
+        PnDeviceTier::MidRange
+    } else {
+        PnDeviceTier::HighEnd
+    };
+    // Clamp startup cache/staging/worker budgets downward when MemAvailable is tight
+    // (e.g. 12 GB device launched with <2.5 GB free) while preserving hardware device_tier.
+    let budget_tier = if input.ram_available_mb > 0 && input.ram_available_mb < 1536 {
+        PnDeviceTier::LowMem
+    } else if input.ram_available_mb > 0
+        && input.ram_available_mb < 2560
+        && device_tier == PnDeviceTier::HighEnd
+    {
+        PnDeviceTier::MidRange
+    } else {
+        device_tier
+    };
     let (
-        device_tier,
         tex_cache_budget_mb,
         staging_budget_mb,
         packer_recommended_workers,
         packer_mem_budget_mb,
-    ) = if ram_mb <= 4096 {
-        (PnDeviceTier::LowMem, 256, 32, 1, 768)
-    } else if ram_mb <= 8192 {
-        (PnDeviceTier::MidRange, 512, 64, 2, 1536)
-    } else {
-        (PnDeviceTier::HighEnd, 1024, 96, 4, 3072)
+    ) = match budget_tier {
+        PnDeviceTier::LowMem => (256, 32, 1, 768),
+        PnDeviceTier::MidRange => (512, 64, 2, 1536),
+        PnDeviceTier::HighEnd => (1024, 96, 4, 3072),
     };
 
     PnHalProfile {

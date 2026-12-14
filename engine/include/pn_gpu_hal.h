@@ -283,6 +283,7 @@ typedef struct PnHalProbeInput {
     uint32_t max_push_constants_size;
     uint32_t subgroup_size;
     uint32_t ram_total_mb;
+    uint32_t ram_available_mb;
 } PnHalProbeInput;
 
 typedef struct PnHalProfile {

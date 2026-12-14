@@ -328,6 +328,92 @@ fn per_format_bcn_mask_scaled_vertex_quirks_and_device_tiers() {
 }
 
 #[test]
+fn xclipse_partial_bcn_without_coarse_feature_and_startup_mem_available_budgeting() {
+    // Samsung Xclipse 940 SPAL reports textureCompressionBC=false (has_bcn_native=false),
+    // yet format properties report BC1..BC3 native (bcn_native_mask=0x07, bcn_mask_probed=true).
+    let xclipse_spal = PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
+        vendor_id: VK_VENDOR_SAMSUNG,
+        has_bcn_native: false,
+        bcn_native_mask: 0x07,
+        bcn_mask_probed: true,
+        ram_total_mb: 12288,
+        ram_available_mb: 6400,
+        ..Default::default()
+    };
+    let sp = evaluate_hal(&xclipse_spal);
+    assert!(sp.bcn_native);
+    assert!(sp.bcn_fallback);
+    assert_eq!(sp.bcn_native_mask, 0x07);
+    assert!(!bcn_needs_fallback(sp.bcn_native_mask, 0x42)); // BC1 native
+    assert!(!bcn_needs_fallback(sp.bcn_native_mask, 0x43)); // BC2 native
+    assert!(!bcn_needs_fallback(sp.bcn_native_mask, 0x44)); // BC3 native
+    assert!(bcn_needs_fallback(sp.bcn_native_mask, 0x49)); // BC4 sw fallback
+    assert!(bcn_needs_fallback(sp.bcn_native_mask, 0x4B)); // BC5 sw fallback
+    assert!(bcn_needs_fallback(sp.bcn_native_mask, 0x50)); // BC6H sw fallback
+    assert!(bcn_needs_fallback(sp.bcn_native_mask, 0x4D)); // BC7 sw fallback
+    assert_eq!(sp.device_tier, PnDeviceTier::HighEnd);
+    assert_eq!(sp.tex_cache_budget_mb, 1024);
+    assert_eq!(sp.staging_budget_mb, 96);
+    assert_eq!(sp.packer_recommended_workers, 4);
+    assert_eq!(sp.packer_mem_budget_mb, 3072);
+
+    // 12 GB device launched with only 1.98 GB MemAvailable (2027 MB < 2560 MB):
+    // keeps hardware HighEnd tier while clamping startup budgets to MidRange (512 / 64 / 2 / 1536).
+    let xiaomi_tight = PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        vendor_id: VK_VENDOR_QUALCOMM,
+        ram_total_mb: 12288,
+        ram_available_mb: 2027,
+        ..Default::default()
+    };
+    let xt = evaluate_hal(&xiaomi_tight);
+    assert_eq!(xt.device_tier, PnDeviceTier::HighEnd);
+    assert_eq!(xt.tex_cache_budget_mb, 512);
+    assert_eq!(xt.staging_budget_mb, 64);
+    assert_eq!(xt.packer_recommended_workers, 2);
+    assert_eq!(xt.packer_mem_budget_mb, 1536);
+
+    // 12 GB device launched under severe memory pressure (< 1536 MB MemAvailable):
+    // keeps hardware HighEnd tier while clamping startup budgets to LowMem (256 / 32 / 1 / 768).
+    let severe_press = PnHalProbeInput {
+        ram_total_mb: 12288,
+        ram_available_mb: 1200,
+        ..Default::default()
+    };
+    let sv = evaluate_hal(&severe_press);
+    assert_eq!(sv.device_tier, PnDeviceTier::HighEnd);
+    assert_eq!(sv.tex_cache_budget_mb, 256);
+    assert_eq!(sv.staging_budget_mb, 32);
+    assert_eq!(sv.packer_recommended_workers, 1);
+    assert_eq!(sv.packer_mem_budget_mb, 768);
+
+    // 8 GB MidRange device with 1200 MB free clamps down to LowMem startup budgets.
+    let mid_press = evaluate_hal(&PnHalProbeInput {
+        ram_total_mb: 8192,
+        ram_available_mb: 1200,
+        ..Default::default()
+    });
+    assert_eq!(mid_press.device_tier, PnDeviceTier::MidRange);
+    assert_eq!(mid_press.tex_cache_budget_mb, 256);
+    assert_eq!(mid_press.staging_budget_mb, 32);
+    assert_eq!(mid_press.packer_recommended_workers, 1);
+    assert_eq!(mid_press.packer_mem_budget_mb, 768);
+
+    // 4 GB LowMem device with 2000 MB free stays LowMem (never scales up to MidRange).
+    let low_stay = evaluate_hal(&PnHalProbeInput {
+        ram_total_mb: 4096,
+        ram_available_mb: 2000,
+        ..Default::default()
+    });
+    assert_eq!(low_stay.device_tier, PnDeviceTier::LowMem);
+    assert_eq!(low_stay.tex_cache_budget_mb, 256);
+    assert_eq!(low_stay.staging_budget_mb, 32);
+    assert_eq!(low_stay.packer_recommended_workers, 1);
+    assert_eq!(low_stay.packer_mem_budget_mb, 768);
+}
+
+#[test]
 fn adaptive_controller_escalation_and_hysteresis() {
     let mut state = adapt_init(80);
     let cool_sample = PnAdaptiveSample {
