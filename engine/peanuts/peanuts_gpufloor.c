@@ -50,7 +50,7 @@ static int g_state;   // 0 not set up, 1 ready, -1 off (switched off, or set-up 
 static int g_fd = -1; static unsigned g_ctx, g_buf_id; static uint64_t g_buf_va; static uint64_t g_last_ns, g_beats, g_fail;
 
 static int setup(void) {
-    if (!env_int("PN_GPU_FLOOR_BEAT", 1)) { PLOG("GPU clock floor beat: off (PN_GPU_FLOOR_BEAT=0)"); return -1; }
+    if (!env_int("PN_GPU_FLOOR_BEAT", 0)) { PLOG("GPU clock floor beat: off (PN_GPU_FLOOR_BEAT=0)"); return -1; }
     g_fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
     if (g_fd < 0) { PLOG("GPU clock floor beat: /dev/kgsl-3d0 not opened (%d): off", errno); return -1; }
     struct pn_kgsl_drawctxt_create c = {PN_CTX_NO_GMEM_ALLOC | PN_CTX_PREAMBLE | PN_PWR_CONSTRAINT, 0};
