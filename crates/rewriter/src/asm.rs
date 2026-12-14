@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+
 //! AArch64 encoders (`nso_asm.py`) and self-contained instruction decoder/classifier
 //! matching `patch_nso.py` and `rwspin.c`.
 
@@ -1227,4 +1230,146 @@ fn decode_simd_fp(w: u32, d: &mut DecodedInsn) {
         d.reads = RegSet::vr((w >> 5) & 31);
         d.writes = RegSet::vr(w & 31);
     }
+}
+
+// ---- Moving code: instruction relocator matching packer/nso_asm.py ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelocClass {
+    B,
+    Bl,
+    Adrp,
+    Adr,
+    BCond,
+    Cbz,
+    Tbz,
+}
+
+/// How `relocate` moves `w`, or `None` if `w` does not read the PC (`nso_asm.py reloc_class`).
+pub fn reloc_class(w: u32) -> Result<Option<RelocClass>, String> {
+    if (w & 0x7C00_0000) == 0x1400_0000 {
+        return Ok(Some(if (w >> 31) != 0 { RelocClass::Bl } else { RelocClass::B }));
+    }
+    if (w & 0x9F00_0000) == 0x9000_0000 {
+        return Ok(Some(RelocClass::Adrp));
+    }
+    if (w & 0x9F00_0000) == 0x1000_0000 {
+        if (w & 31) == 31 {
+            return Err(format!("{w:08x}: adr xzr (adrp + add would write sp)"));
+        }
+        return Ok(Some(RelocClass::Adr));
+    }
+    if (w & 0xFF00_0000) == 0x5400_0000 {
+        if (w & 0x10) != 0 {
+            return Err(format!("{w:08x}: bc.cond is not moved"));
+        }
+        if (w & 0xF) >= 0xE {
+            return Err(format!("{w:08x}: b.al / b.nv has no inverse condition"));
+        }
+        return Ok(Some(RelocClass::BCond));
+    }
+    if (w & 0x7E00_0000) == 0x3400_0000 {
+        return Ok(Some(RelocClass::Cbz));
+    }
+    if (w & 0x7E00_0000) == 0x3600_0000 {
+        return Ok(Some(RelocClass::Tbz));
+    }
+    if (w & 0x3B00_0000) == 0x1800_0000 {
+        return Err(format!("{w:08x}: a load or prefetch from a literal is not moved"));
+    }
+    if (w & 0x7E00_0000) == 0x7400_0000 {
+        return Err(format!("{w:08x}: a compare-and-branch extension instruction is not moved"));
+    }
+    Ok(None)
+}
+
+/// Number of 32-bit words `relocate` emits for `w` (`nso_asm.py reloc_width`).
+pub fn reloc_width(w: u32) -> Result<usize, String> {
+    Ok(match reloc_class(w)? {
+        Some(RelocClass::Adr | RelocClass::BCond | RelocClass::Cbz | RelocClass::Tbz) => 2,
+        _ => 1,
+    })
+}
+
+/// Target address of PC-relative `w` at `old`, or `None` (`nso_asm.py reloc_target`).
+pub fn reloc_target(w: u32, old: i64) -> Result<Option<i64>, String> {
+    let Some(k) = reloc_class(w)? else { return Ok(None) };
+    Ok(Some(match k {
+        RelocClass::B | RelocClass::Bl => old + sign_extend(w & 0x3FF_FFFF, 26) * 4,
+        RelocClass::Adrp => (old & !0xFFF) + (sign_extend((((w >> 5) & 0x7FFFF) << 2) | ((w >> 29) & 3), 21) << 12),
+        RelocClass::Adr => old + sign_extend((((w >> 5) & 0x7FFFF) << 2) | ((w >> 29) & 3), 21),
+        RelocClass::BCond | RelocClass::Cbz => old + sign_extend((w >> 5) & 0x7FFFF, 19) * 4,
+        RelocClass::Tbz => old + sign_extend((w >> 5) & 0x3FFF, 14) * 4,
+    }))
+}
+
+/// Re-encodes `w` from `old` to `new` (`nso_asm.py relocate`).
+pub fn relocate(
+    w: u32,
+    old: i64,
+    new: i64,
+    moved: &std::collections::HashMap<i64, i64>,
+) -> Result<Vec<u32>, String> {
+    let Some(k) = reloc_class(w)? else {
+        return Ok(vec![w]);
+    };
+    let t = reloc_target(w, old)?.unwrap();
+    if k == RelocClass::Adrp {
+        if moved.keys().any(|&a| t <= a && a < t + 0x1000) {
+            return Err(format!("{old:#x}: adrp of page {t:#x}, which holds moved code"));
+        }
+        return enc_adrp(w & 31, new, t)
+            .map(|ins| vec![ins])
+            .map_err(|_| format!("{old:#x}: {w:08x} at {new:#x} cannot reach {t:#x}"));
+    }
+    let t = moved.get(&t).copied().unwrap_or(t);
+    match k {
+        RelocClass::B | RelocClass::Bl => enc_b(new, t)
+            .map(|ins| vec![ins | (w & 0x8000_0000)])
+            .map_err(|_| format!("{old:#x}: {w:08x} at {new:#x} cannot reach {t:#x}")),
+        RelocClass::Adr => {
+            let p = enc_adrp(w & 31, new, t)
+                .map_err(|_| format!("{old:#x}: {w:08x} at {new:#x} cannot reach {t:#x}"))?;
+            Ok(vec![p, enc_addi(w & 31, w & 31, (t & 0xFFF) as u32, 0)])
+        }
+        RelocClass::BCond | RelocClass::Cbz | RelocClass::Tbz => {
+            let bits = if k == RelocClass::Tbz { 14 } else { 19 };
+            let inverse = w ^ if k == RelocClass::BCond { 1 } else { 0x0100_0000 };
+            let mask = ((1u32 << bits) - 1) << 5;
+            let br = enc_b(new + 4, t)
+                .map_err(|_| format!("{old:#x}: {w:08x} at {new:#x} cannot reach {t:#x}"))?;
+            Ok(vec![(inverse & !mask) | (2 << 5), br])
+        }
+        RelocClass::Adrp => unreachable!(),
+    }
+}
+
+/// Validates a relocated helper block (`nso_asm.py reloc_check`).
+pub fn reloc_check(words: &[(i64, u32)]) -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, &(old, w)) in words.iter().enumerate() {
+        if (old & 3) != 0 {
+            return Err(format!("{old:#x}: not a multiple of 4"));
+        }
+        if !seen.insert(old) {
+            return Err(format!("{old:#x}: repeated"));
+        }
+        reloc_class(w)?;
+        let contiguous = i + 1 < words.len() && words[i + 1].0 == old + 4;
+        let ends_flow = (w & 0xFC00_0000) == 0x1400_0000 || matches!(w & 0xFFFF_FC1F, 0xD61F_0000 | 0xD65F_0000);
+        if !contiguous && !ends_flow {
+            return Err(format!("{old:#x}: {w:08x} can fall through, and the word after it in the block is not the one at {:#x}", old + 4));
+        }
+    }
+    Ok(())
+}
+
+/// Computes `{old_addr: new_addr}` for a relocated helper block (`nso_asm.py reloc_layout`).
+pub fn reloc_layout(words: &[(i64, u32)], mut start: i64) -> Result<std::collections::HashMap<i64, i64>, String> {
+    let mut out = std::collections::HashMap::with_capacity(words.len());
+    for &(old, w) in words {
+        out.insert(old, start);
+        start += 4 * (reloc_width(w)? as i64);
+    }
+    Ok(out)
 }

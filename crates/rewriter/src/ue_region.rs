@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+
 //! Unreal Engine 4 / 5's engine address region in main (`packer/ue_region.py`), found by the engine's own code without a build ID: observation
 //! gate OBS_UE_REGION goes on the store of the region's size right before nninitStartup reserves it, the size register in the gate number's upper
 //! bits; the host gives the region what the alias region has room for. The chain, each link unique or nothing is gated, as the Python documents it.
@@ -102,7 +105,7 @@ fn size_store(img: &[u8], call: usize, start: usize) -> Result<(usize, u32, Opti
 }
 
 /// `plt_stubs(img, text_end, name)`: offsets of the PLT stubs of the import name.
-fn plt_stubs(img: &[u8], text_end: usize, name: &str) -> BTreeSet<usize> {
+pub(crate) fn plt_stubs(img: &[u8], text_end: usize, name: &str) -> BTreeSet<usize> {
     let slots = (|| -> Option<BTreeSet<u64>> {
         let u32_at = |p: usize| img.get(p..p + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
         let u64_at = |p: usize| img.get(p..p + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
