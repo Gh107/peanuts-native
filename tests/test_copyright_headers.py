@@ -80,6 +80,24 @@ class CopyrightHeaderGuardTests(unittest.TestCase):
         )
         self.assertEqual(len(guard.scan_diff_text(diff_three_way, pr_author="davdxpx")), 1)
 
+        diff_piggyback = _make_diff(
+            "crates/rt-config/src/example.rs",
+            "// Copyright (C) 2026 davdxpx and SomeoneElse",
+        )
+        self.assertEqual(len(guard.scan_diff_text(diff_piggyback, pr_author="davdxpx")), 1)
+
+        diff_spdx = _make_diff(
+            "crates/rt-config/src/example.rs",
+            "// SPDX-FileCopyrightText: 2026 SennNova",
+        )
+        self.assertEqual(len(guard.scan_diff_text(diff_spdx, pr_author="SennNova")), 1)
+
+        diff_symbol = _make_diff(
+            "crates/rt-config/src/example.rs",
+            "// © 2026 SennNova",
+        )
+        self.assertEqual(len(guard.scan_diff_text(diff_symbol, pr_author="SennNova")), 1)
+
     def test_third_party_notice_files_are_skipped(self) -> None:
         diff = _make_diff(
             "third_party/example/lib.c",

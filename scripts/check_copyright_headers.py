@@ -20,8 +20,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 ALLOWED_AUTHORS = frozenset({"davdxpx", "igawa6"})
-ALLOWED_HOLDER_RE = re.compile(r"(?i)\b(?:davdxpx|igawa6)\b")
-COPYRIGHT_LINE_RE = re.compile(r"(?i)\bcopyright\s*(?:\(c\)|©|\d{4})")
+COPYRIGHT_LINE_RE = re.compile(
+    r"(?i)(?:\bSPDX-FileCopyrightText\b|\bcopyright\s*(?:\(c\)|©|\d{4}|:|\bby\b)|©\s*\d{4})"
+)
+STRICT_MAINTAINER_LINE_RE = re.compile(
+    r"(?i)^\s*(?://|#|/\*|\*+|;|--)?\s*"
+    r"(?:SPDX-FileCopyrightText:\s*)?"
+    r"(?:Copyright\s*(?:\(C\)|©)|©)\s*"
+    r"(?:\d{4}(?:\s*[-,–]\s*\d{4})*\s+)?"
+    r"(?:davdxpx(?:\s+(?:(?:and|&|,)\s+)?igawa6)?|igawa6(?:\s+(?:(?:and|&|,)\s+)?davdxpx)?)\s*\.?\s*(?:\*/)?\s*$"
+)
 COMBINED_THREE_WAY_RE = re.compile(
     r"(?i)igawa6\s*,\s*davdxpx\s+and\s+peanuts\s+native\s+contributors"
 )
@@ -129,7 +137,7 @@ def validate_copyright_line(
             f"combined attribution in LICENSE/NOTICE only): {line.strip()}"
         )
 
-    if not ALLOWED_HOLDER_RE.search(line):
+    if not STRICT_MAINTAINER_LINE_RE.match(line):
         return (
             f"{rel_posix}:{lineno}: unauthorized Copyright holder (only davdxpx / "
             f"igawa6 are permitted): {line.strip()}"
