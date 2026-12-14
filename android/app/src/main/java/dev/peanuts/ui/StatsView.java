@@ -158,7 +158,7 @@ public final class StatsView extends FrameLayout {
             Configuration cf = new Configuration(base.getResources().getConfiguration());
             cf.uiMode = (cf.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) | Configuration.UI_MODE_NIGHT_YES;
             c = base.createConfigurationContext(cf);
-            Themes.apply(c);   // bn_* read theme attributes (Themes): this night context needs the chosen theme's colours too, else they resolve to magenta
+            Themes.apply(c);   // pn_* read theme attributes (Themes): this night context needs the chosen theme's colours too, else they resolve to magenta
         }
         boolean was = running;
         if (graph != null) graph.live(false);
@@ -175,25 +175,25 @@ public final class StatsView extends FrameLayout {
 
         // three steps that read apart at a glance: the banana (a frame on pace, the brand), orange (slow, warm), red (bad). Amber was too near the banana: a slow
         // frame in the graph looked like a good one
-        int cardBg = PUi.col(c, R.color.bn_card);
+        int cardBg = PUi.col(c, R.color.pn_card);
         // the cards, not the page: Paper, Frost and a light custom theme keep light cards on the black page too (they have no dark colours), so they get
         // the theme's ink and the darker group colours (tone) there as well
         dark = Color.luminance(cardBg) < 0.5f;
         warnYellow = dark ? 0xFFFF9F1A : 0xFFB25E00;
         warnRed = dark ? 0xFFFF5A4E : 0xFFC62828;
         good = dark ? 0xFF4CAF50 : 0xFF2E7D32;
-        // the app theme's colours (bn_*, Themes), as the launcher's pages: the page its ground (black: black), the cards its cards
-        pageBg = PUi.col(c, R.color.bn_bg);
-        edge = PUi.col(c, R.color.bn_card_stroke);
-        text = PUi.col(c, R.color.bn_text);
-        text2 = PUi.col(c, R.color.bn_text_2);
+        // the app theme's colours (pn_*, Themes), as the launcher's pages: the page its ground (black: black), the cards its cards
+        pageBg = PUi.col(c, R.color.pn_bg);
+        edge = PUi.col(c, R.color.pn_card_stroke);
+        text = PUi.col(c, R.color.pn_text);
+        text2 = PUi.col(c, R.color.pn_text_2);
         tileBg = blend(cardBg, text, 0.06f);   // the graph and Full's tiles a step off their card
         track = blend(cardBg, text, 0.12f);    // pills and meters: a step further
         labelCol = dimLabels ? blend(text2, cardBg, 0.35f) : text2;   // the words that never change, a step quieter than the numbers
         // the meters in the top screen panel's yellow (its sliders); orange and red mean a warning (warnYellow, warnRed); the 1% low line
         // keeps the frame times' blue
-        cFps = tone(FrameStats.LABEL_FPS); banana = PUi.col(c, R.color.bn_banana);
-        accent = PUi.col(c, R.color.bn_accent);   // words in the theme's colour, as the launcher's: the banana on a dark card, a deep gold that reads on cream
+        cFps = tone(FrameStats.LABEL_FPS); banana = PUi.col(c, R.color.pn_primary);
+        accent = PUi.col(c, R.color.pn_accent);   // words in the theme's colour, as the launcher's: the banana on a dark card, a deep gold that reads on cream
         cGpu = cCpu = cSoc = cBat = cMem = banana;   // the theme's banana
         setBackgroundColor(black ? Color.BLACK : Color.TRANSPARENT);   // GameScreen's theme background (Backdrop) shows through, as on the launcher's pages; still while the game runs
 
@@ -220,7 +220,7 @@ public final class StatsView extends FrameLayout {
         // the bento's game card a third of the page with an 88 dp cover (the rest: the frame rate and the tiles, no empty room in them), Full's header a small cover
         int coverDp = side ? 88 : stacked ? 96 : 44;
         tile = PUi.tile(c, "?", coverDp);
-        name = PUi.text(c, "", stacked ? 20 : 17, R.color.bn_text, 500);
+        name = PUi.text(c, "", stacked ? 20 : 17, R.color.pn_text, 500);
         name.setTextColor(text);
         if (simple) name.setMaxLines(2); else name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -257,7 +257,7 @@ public final class StatsView extends FrameLayout {
         // the frame rate and its target; ON PACE beside it (on the right, or next to it in Simple)
         LinearLayout big = PUi.row(c);
         big.setGravity(simple ? Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL : Gravity.BOTTOM);
-        TextView fpsView = PUi.text(c, "--", side ? 72 : stacked ? 100 : 52, R.color.bn_accent, 500);   // Simple: 72 sp, so "120" and FPS fit the Thor's 160 dp card
+        TextView fpsView = PUi.text(c, "--", side ? 72 : stacked ? 100 : 52, R.color.pn_accent, 500);   // Simple: 72 sp, so "120" and FPS fit the Thor's 160 dp card
         fpsView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, side ? 72 : stacked ? 100 : 52);   // dp, not sp: the number keeps its size with a larger system font
         fpsView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));   // medium, as the top screen panel
         fpsView.setIncludeFontPadding(false);
@@ -270,7 +270,7 @@ public final class StatsView extends FrameLayout {
         LinearLayout capPill = pill(c, null, null);
         capPill.setGravity(Gravity.CENTER_VERTICAL);
         capPill.setPadding(PUi.dp(c, 10), PUi.dp(c, 4), PUi.dp(c, 10), PUi.dp(c, 4));
-        target = PUi.text(c, "", 15, R.color.bn_text_2, 400);
+        target = PUi.text(c, "", 15, R.color.pn_text_2, 400);
         target.setTextColor(text2);
         target.setTypeface(Typeface.DEFAULT);
         target.setTextColor(labelCol);
@@ -285,7 +285,7 @@ public final class StatsView extends FrameLayout {
         capPill.setOnClickListener(v -> openControl(v, CAP));
         fgPill = pill(c, null, null);
         fgPill.setPadding(PUi.dp(c, 10), PUi.dp(c, 4), PUi.dp(c, 10), PUi.dp(c, 4));
-        fgText = PUi.text(c, "", 15, R.color.bn_text_2, 400);
+        fgText = PUi.text(c, "", 15, R.color.pn_text_2, 400);
         fgText.setIncludeFontPadding(false);
         fgPill.addView(fgText);
         fgPill.setVisibility(View.GONE);
@@ -293,7 +293,7 @@ public final class StatsView extends FrameLayout {
         fpsGame = label(c, "");
         fpsGame.setVisibility(View.GONE);
         // Simple: the pill on a line of its own under the frame rate, centred (beside a 100 sp number it was squeezed to a letter a line)
-        TextView paceView = PUi.text(c, "", 20, R.color.bn_text, 500);
+        TextView paceView = PUi.text(c, "", 20, R.color.pn_text, 500);
         paceView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));   // medium, as the top screen panel
         paceView.setIncludeFontPadding(false);
         pace = new Num(paceView, v -> Math.round(v) + "%", "\u2014", 3f);
@@ -360,7 +360,7 @@ public final class StatsView extends FrameLayout {
         if (shown.contains(StatsConfig.GRAPH)) {
             gbox = column(c);
             gbox.addView(graph, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(c, 66)));
-            graphNote = PUi.text(c, "", 11, R.color.bn_text_2, 400);
+            graphNote = PUi.text(c, "", 11, R.color.pn_text_2, 400);
             graphNote.setSingleLine(true);
             graphNote.setTextColor(labelCol);
             PUi.add(gbox, graphNote, 3, PUi.wrap());
@@ -382,7 +382,7 @@ public final class StatsView extends FrameLayout {
         watts = new Num(vBat, v -> unit((wasCharging ? "+" : "") + String.format(Locale.ROOT, "%.1f", v), "W"), "\u2014", 0.5f);
         vRam = tileView(c, StatsConfig.RAM, "Game RAM", cMem, mRam);
         Meter none = new Meter(c);
-        vRun = tileView(c, StatsConfig.RUN, "This run", PUi.col(c, R.color.bn_banana), none);
+        vRun = tileView(c, StatsConfig.RUN, "This run", PUi.col(c, R.color.pn_primary), none);
         none.setVisibility(View.INVISIBLE);   // no meter, but its room: the clock lines up with its neighbours
         List<String> shownTiles = StatsConfig.tiles(shown, device.hasGpu(), device.cpuKHz() > 0);
         List<String> gridTiles = new java.util.ArrayList<>(shownTiles);
@@ -928,7 +928,7 @@ public final class StatsView extends FrameLayout {
             box.setPadding(p, p, p, p);
             box.setBackground(PUi.round(tileBg, PUi.dp(c, 16), track, PUi.dp(c, 1)));
             box.addView(section(c, g[1]));
-            TextView t = PUi.text(c, g[2], 15, R.color.bn_text, 400);
+            TextView t = PUi.text(c, g[2], 15, R.color.pn_text, 400);
             t.setTextColor(text);
             PUi.add(box, t, 8);
             scrim.addView(box, new FrameLayout.LayoutParams(Math.min(PUi.dp(c, 360), getWidth() - 2 * PUi.dp(c, 24)), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -1082,7 +1082,7 @@ public final class StatsView extends FrameLayout {
         PUi.add(col, section(c, "Screen"), 16);
         // name left, value right, as PanelPolish makes a slider's label, but in the theme's words: its row (valued) is the dark panel's light grey
         LinearLayout brow = PUi.row(c);
-        TextView bn = PUi.text(c, "Brightness", 16, R.color.bn_text, 400), bl = PUi.text(c, PeanutsPrefs.statsBrightness(getContext()) + " %", 16, R.color.bn_text, 400);
+        TextView bn = PUi.text(c, "Brightness", 16, R.color.pn_text, 400), bl = PUi.text(c, PeanutsPrefs.statsBrightness(getContext()) + " %", 16, R.color.pn_text, 400);
         bn.setTextColor(text);
         bl.setTextColor(text);
         bl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -1121,10 +1121,10 @@ public final class StatsView extends FrameLayout {
         LinearLayout gr = PUi.row(c);
         gr.setGravity(Gravity.CENTER_VERTICAL);
         gr.setMinimumHeight(PUi.dp(c, 44));
-        TextView gn = PUi.text(c, "Guide", 16, R.color.bn_text, 400);
+        TextView gn = PUi.text(c, "Guide", 16, R.color.pn_text, 400);
         gn.setTextColor(text);
         gr.addView(gn, PUi.weight());
-        TextView chev = PUi.text(c, "›", 20, R.color.bn_text_2, 400);
+        TextView chev = PUi.text(c, "›", 20, R.color.pn_text_2, 400);
         chev.setTextColor(text2);
         gr.addView(chev, PUi.wrap());
         gr.setOnClickListener(v -> { Haptics.play(v, Haptics.Word.CLICK); sv.setVisibility(View.GONE); guide.setVisibility(View.VISIBLE); });
@@ -1152,7 +1152,7 @@ public final class StatsView extends FrameLayout {
         if (bs != null && dark) close.setImageDrawable(bs); else close.setColorFilter(text);
         close.setBackground(PUi.round(tileBg, PUi.dp(c, 12), 0, 0));
         head.addView(close, new LinearLayout.LayoutParams(PUi.dp(c, 44), PUi.dp(c, 44)));
-        TextView t = PUi.text(c, title, 22, R.color.bn_text, 400);
+        TextView t = PUi.text(c, title, 22, R.color.pn_text, 400);
         t.setTextColor(text);
         LinearLayout.LayoutParams tl = PUi.weight();
         tl.leftMargin = PUi.dp(c, 14);
@@ -1173,7 +1173,7 @@ public final class StatsView extends FrameLayout {
         for (int i = 0; i < GUIDE.length; i++) {
             if (i % 2 == 0) { row = PUi.row(c); row.setBaselineAligned(false); PUi.add(col, row, i == 0 ? 16 : 12); }   // not baseline aligned: both columns start at the top
             LinearLayout cell = column(c);
-            TextView n = PUi.text(c, GUIDE[i][1], 15, R.color.bn_text, 500);
+            TextView n = PUi.text(c, GUIDE[i][1], 15, R.color.pn_text, 500);
             n.setTextColor(text);
             cell.addView(n);
             TextView b = PUi.small(c, GUIDE[i][3]);
@@ -1194,7 +1194,7 @@ public final class StatsView extends FrameLayout {
 
     /** A section head, as the top screen panel's (PanelPolish: CONTROLLERS): bold capitals in the theme's accent, spaced */
     private TextView section(Context c, String s) {
-        TextView t = PUi.text(c, s, 12, R.color.bn_text_2, 700);
+        TextView t = PUi.text(c, s, 12, R.color.pn_text_2, 700);
         t.setTextColor(accent);
         t.setAllCaps(true);
         t.setLetterSpacing(0.08f);
@@ -1263,7 +1263,7 @@ public final class StatsView extends FrameLayout {
         int p = bigTiles ? 14 : 8;   // Simple's tiles: larger, to read at a glance
         t.setPadding(PUi.dp(c, p), PUi.dp(c, p + 1), PUi.dp(c, p), PUi.dp(c, p));
         if (bigTiles) t.setBackground(PUi.round(tileBg, PUi.dp(c, 10), 0, 0));   // Full: flat on their card, no card in a card
-        TextView v = PUi.text(c, "—", bigTiles ? 28 : 16, R.color.bn_text, 500);   // Simple: a step under the frame rate, which leads
+        TextView v = PUi.text(c, "—", bigTiles ? 28 : 16, R.color.pn_text, 500);   // Simple: a step under the frame rate, which leads
         if (bigTiles) v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 28);   // dp, not sp: as the frame rate
         v.setTextColor(text);
         v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));   // medium, as the top screen panel
@@ -1322,7 +1322,7 @@ public final class StatsView extends FrameLayout {
             case StatsConfig.SOC: icon = "temp"; title = "Temp"; col = cSoc; break;
             case StatsConfig.BAT: icon = "battery"; title = "Power"; col = cBat; break;
             case StatsConfig.RAM: icon = "storage"; title = "RAM"; col = cMem; break;
-            case StatsConfig.RUN: icon = "clock"; title = "Time"; col = PUi.col(c, R.color.bn_banana); break;
+            case StatsConfig.RUN: icon = "clock"; title = "Time"; col = PUi.col(c, R.color.pn_primary); break;
             default: return;   // not one of Simple's: as it is
         }
         View value = t.getChildAt(0), line = t.getChildAt(1), meter = t.getChildCount() > 2 ? t.getChildAt(2) : null;
@@ -1381,7 +1381,7 @@ public final class StatsView extends FrameLayout {
     }
 
     private TextView label(Context c, String s) {
-        TextView l = PUi.text(c, s, 11, R.color.bn_text_2, 400);
+        TextView l = PUi.text(c, s, 11, R.color.pn_text_2, 400);
         l.setSingleLine(true);
         l.setTextColor(labelCol);
         return l;
@@ -1397,7 +1397,7 @@ public final class StatsView extends FrameLayout {
     }
 
     private TextView pillText(Context c, String s) {
-        TextView t = PUi.text(c, s, 11, R.color.bn_text_2, 400);
+        TextView t = PUi.text(c, s, 11, R.color.pn_text_2, 400);
         t.setSingleLine(true);
         t.setTextColor(text2);   // the pills change, so not dimmed with the fixed labels
         return t;
@@ -1550,7 +1550,7 @@ public final class StatsView extends FrameLayout {
 
         Graph(Context c) {
             super(c);
-            normal = PUi.col(c, R.color.bn_accent);
+            normal = PUi.col(c, R.color.pn_accent);
             line.setColor(text2);
             line.setAlpha(150);
             line.setStyle(Paint.Style.STROKE);

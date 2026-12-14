@@ -29,18 +29,18 @@ public final class Strip {
     private Strip() {}
 
     /** On a card: the track is the card's stroke colour */
-    public static ProgressBar card(Context c) { return of(c, PUi.col(c, R.color.bn_card_stroke), false); }
+    public static ProgressBar card(Context c) { return of(c, PUi.col(c, R.color.pn_card_stroke), false); }
 
     public static ProgressBar of(Context c, int track, boolean indeterminate) {
         ProgressBar p = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
         p.setIndeterminate(indeterminate);
-        Drawable fill = ThemeParts.surface(c, ThemeParts.Part.PROGRESS, PUi.col(c, R.color.bn_banana_deep), PUi.dp(c, 3), 0, 0);   // a theme's parts: a lit bead of glass
+        Drawable fill = ThemeParts.surface(c, ThemeParts.Part.PROGRESS, PUi.col(c, R.color.pn_primary_deep), PUi.dp(c, 3), 0, 0);   // a theme's parts: a lit bead of glass
         boolean winter = Themes.WINTER.equals(Themes.current(c));   // Winter's bar is a candy cane
         LayerDrawable ld = new LayerDrawable(new Drawable[] {ThemeParts.surface(c, ThemeParts.Part.PILL, track, PUi.dp(c, 3), 0, 0), winter ? Winter.cane(c) : new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL)});
         ld.setId(0, android.R.id.background);
         ld.setId(1, android.R.id.progress);
         p.setProgressDrawable(ld);
-        p.setIndeterminateDrawable(new Sweep(track, winter ? 0xFFFFF4E6 : PUi.col(c, R.color.bn_banana_deep), PUi.dp(c, 6)));
+        p.setIndeterminateDrawable(new Sweep(track, winter ? 0xFFFFF4E6 : PUi.col(c, R.color.pn_primary_deep), PUi.dp(c, 6)));
         p.setMinHeight(PUi.dp(c, 6));
         p.setMaxHeight(PUi.dp(c, 6));
         return p;

@@ -112,7 +112,7 @@ final class FriendsPage {
         Log.i(TAG, "friends: " + r.outcome);
         LinearLayout card = PUi.card(a);
         boolean scope = r.outcome == NextendoAccount.Outcome.NOT_GRANTED, signIn = scope || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;
-        if (scope) card.addView(PUi.text(a, NextendoText.NEEDS_SIGN_IN, 17, R.color.bn_text, 700));
+        if (scope) card.addView(PUi.text(a, NextendoText.NEEDS_SIGN_IN, 17, R.color.pn_text, 700));
         String text = scope ? NextendoText.NEEDS_SIGN_IN_TEXT : signIn ? NextendoText.SIGN_IN_RAN_OUT : NextendoText.trouble(r.outcome.name(), r.code(), NextendoText.TROUBLE_LIST);
         PUi.add(card, PUi.body(a, text), scope ? 6 : 0);
         boolean running = signIn && OnlineAccount.signingIn(uid);   // the sign-in this button started: its Cancel, as on the account's row
@@ -141,7 +141,7 @@ final class FriendsPage {
                 ic.setImageDrawable(dev.peanuts.ui.Icons.get(c, icons[i], dev.peanuts.ui.Icons.Ink.NORMAL));
                 ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 r.addView(ic, new LinearLayout.LayoutParams(PUi.dp(c, 24), PUi.dp(c, 24)));
-                TextView t = PUi.text(c, words[i], 16, R.color.bn_text, 500);
+                TextView t = PUi.text(c, words[i], 16, R.color.pn_text, 500);
                 LinearLayout.LayoutParams tl = PUi.weight();
                 tl.leftMargin = PUi.dp(c, 16);
                 r.addView(t, tl);
@@ -344,17 +344,17 @@ final class FriendsPage {
         r.setMinimumHeight(PUi.dp(c, 56));
         r.setPadding(PUi.dp(c, 12), PUi.dp(c, 6), PUi.dp(c, 12), PUi.dp(c, 6));
         String n = x.shown();
-        TextView face = PUi.text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), 16, R.color.bn_text, 800);
+        TextView face = PUi.text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT), 16, R.color.pn_text, 800);
         face.setGravity(Gravity.CENTER);
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(PUi.col(c, R.color.bn_tint));
+        dot.setColor(PUi.col(c, R.color.pn_tint));
         face.setBackground(dot);
         face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         r.addView(face, new LinearLayout.LayoutParams(PUi.dp(c, 38), PUi.dp(c, 38)));
         LinearLayout words = new LinearLayout(c);
         words.setOrientation(LinearLayout.VERTICAL);
-        TextView name = PUi.text(c, n, 16, R.color.bn_text, 600);
+        TextView name = PUi.text(c, n, 16, R.color.pn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (x.favorite) {   // a favorite: the star left of the name

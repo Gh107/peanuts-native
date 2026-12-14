@@ -57,7 +57,7 @@ final class LetterRail extends View {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(PUi.dp(c, 28), h > 0 ? h : letters.size() * rowH, Gravity.END | Gravity.TOP);
         lp.topMargin = topPx + Math.max(0, (frame.getHeight() - topPx - bottomPx - lp.height) / 2);
         lp.rightMargin = PUi.dp(c, 2);
-        r.setBackground(PUi.round((PUi.col(c, R.color.bn_card) & 0x00FFFFFF) | 0xB0000000, PUi.dp(c, 14), 0, 0));
+        r.setBackground(PUi.round((PUi.col(c, R.color.pn_card) & 0x00FFFFFF) | 0xB0000000, PUi.dp(c, 14), 0, 0));
         r.setElevation(PUi.dp(c, 3));
         frame.addView(r, lp);
     }
@@ -67,7 +67,7 @@ final class LetterRail extends View {
         if (n == 0) return;
         float row = getHeight() / (float) n;
         for (int i = 0; i < n; i++) {
-            ink.setColor(PUi.col(getContext(), i == on ? R.color.bn_accent : R.color.bn_text_2));
+            ink.setColor(PUi.col(getContext(), i == on ? R.color.pn_accent : R.color.pn_text_2));
             float y = row * i + row / 2f - (ink.descent() + ink.ascent()) / 2f;
             c.drawText(letters.get(i), getWidth() / 2f, y, ink);
         }
@@ -113,9 +113,9 @@ final class LetterRail extends View {
             b.setGravity(Gravity.CENTER);
             b.setTypeface(PUi.face(800));
             b.setTextSize(40);
-            b.setTextColor(PUi.col(c, R.color.bn_accent));
+            b.setTextColor(PUi.col(c, R.color.pn_accent));
             int s = PUi.dp(c, 88);
-            b.setBackground(PUi.round(PUi.col(c, R.color.bn_card), s / 2f, PUi.col(c, R.color.bn_card_stroke), Math.max(1, PUi.dp(c, 1))));
+            b.setBackground(PUi.round(PUi.col(c, R.color.pn_card), s / 2f, PUi.col(c, R.color.pn_card_stroke), Math.max(1, PUi.dp(c, 1))));
             b.setElevation(PUi.dp(c, 8));
             b.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             frame.addView(b, new FrameLayout.LayoutParams(s, s, Gravity.CENTER));

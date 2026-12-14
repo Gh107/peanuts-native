@@ -92,7 +92,7 @@ class Library(unittest.TestCase):
         bar = (UI / 'HomeBar.java').read_text(encoding='utf-8')
         self.assertIn('setShowDividers(SHOW_DIVIDER_MIDDLE);', bar, 'LinearLayout draws no divider at a gone child: no gap where a button went')
         self.assertIn('setDividerDrawable(line);', bar, 'a thin line between every two buttons')
-        self.assertIn('ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0)', bar, "the theme's pill, in the squares' tint")
+        self.assertIn('ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.pn_tint), PUi.dp(c, 999), 0, 0)', bar, "the theme's pill, in the squares' tint")
         self.assertIn('ThemeParts.pressable(c, ThemeParts.Part.BUTTON, Color.TRANSPARENT', bar, "each button presses in the theme's look")
         item = bar[bar.index('Item(Context c, View content'):bar.index('/** Its icon or face')]
         self.assertIn('setFocusable(true);', item, 'a focus stop for a controller')
@@ -114,7 +114,7 @@ class Library(unittest.TestCase):
         tool = method(self.src, 'private static View tool(Activity a, boolean dock, int icon, String label, String description, View.OnClickListener l) {')
         self.assertIn('ThemeParts.pressable(a, ThemeParts.Part.BUTTON, Color.TRANSPARENT', tool, "the dock's buttons have no squares of their own")
         pill = method(self.src, 'private View continuePill(Row r) {')
-        self.assertIn('ThemeParts.pressable(a, ThemeParts.Part.PILL, PUi.col(a, R.color.bn_tint)', pill, "Continue is the theme's pill, as the bar")
+        self.assertIn('ThemeParts.pressable(a, ThemeParts.Part.PILL, PUi.col(a, R.color.pn_tint)', pill, "Continue is the theme's pill, as the bar")
         self.assertIn('Math.max(220, widthDp() * 2 / 5)', pill, "the game's whole name where the tabs leave room")
         profile = (REPO / 'android/app/src/main/java/dev/peanuts/users/ProfileButton.java').read_text(encoding='utf-8')
         self.assertIn('item.content(UserFace.box(', profile, 'the face in the bar\'s cell')
@@ -162,17 +162,17 @@ class Library(unittest.TestCase):
     def test_marks_on_a_letter_cover(self):
         """A cover without its picture is PUi.tile's letter on banana yellow, the yellow marks' own colour: the pill, Build needed and a new update keep an edge there"""
         pui = (UI / 'PUi.java').read_text(encoding='utf-8')
-        self.assertIn('t.setBackground(ThemeParts.cover(c, round(col(c, R.color.bn_banana), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16)));',
+        self.assertIn('t.setBackground(ThemeParts.cover(c, round(col(c, R.color.pn_primary), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16)));',
                       method(pui, 'public static TextView tile('),
                       'the letter tile is banana yellow: if that changes, so does the reason for the edge')
         cover = method(self.src, 'private Cover cover(Row r, int coverDp, int padDp, boolean marks) {')
         self.assertLess(cover.index('k.letter = bm == null;'), cover.index('mark(k, '), 'known before the mark is made')
         mark = method(self.src, 'private View mark(Cover k, int markDp) {')
-        self.assertIn('int edge = k.letter ? R.color.bn_on_banana : 0;', mark)
+        self.assertIn('int edge = k.letter ? R.color.pn_on_primary : 0;', mark)
         self.assertIn('new CoverMarks.BuildPill(a, markDp, k.ownBuild ? Math.max(0, b.percent) : -1, k.letter);', mark)
-        self.assertIn('round(markDp, R.color.bn_banana, edge, "update", R.color.bn_on_banana)', mark, 'a new update')
-        self.assertIn('round(markDp, R.color.bn_banana, edge, "build", R.color.bn_on_banana)', mark, 'Build needed')
-        self.assertNotIn('round(markDp, R.color.bn_banana, 0,', mark, 'no yellow mark without the edge on a letter tile')
+        self.assertIn('round(markDp, R.color.pn_primary, edge, "update", R.color.pn_on_primary)', mark, 'a new update')
+        self.assertIn('round(markDp, R.color.pn_primary, edge, "build", R.color.pn_on_primary)', mark, 'Build needed')
+        self.assertNotIn('round(markDp, R.color.pn_primary, 0,', mark, 'no yellow mark without the edge on a letter tile')
         marks = (UI / 'CoverMarks.java').read_text(encoding='utf-8')
         pill = marks[marks.index('static final class BuildPill'):marks.index('// ---- The NO SUPPORT tape ----')]
         self.assertIn('BuildPill(Context c, int markDp, int percent, boolean edged) {', pill)

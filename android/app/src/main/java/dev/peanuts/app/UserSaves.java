@@ -289,7 +289,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
             c.setTag(w.uid);
             c.setContentDescription(w.name + (sel ? ", picked" : ""));
             c.addView(dev.peanuts.users.UserFace.box(a, w.name, dev.peanuts.users.UserPictures.of(a.getFilesDir(), w.uid, w.index), 56, 14, false));
-            TextView name = Ui.text(a, w.name, 14, R.color.bn_text, 600);
+            TextView name = Ui.text(a, w.name, 14, R.color.pn_text, 600);
             name.setMaxLines(2);   // a long name, or "Removed user" and the start of its ID, on two lines
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             name.setGravity(Gravity.CENTER);
@@ -323,7 +323,7 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
-        return Ui.round(Ui.col(c, R.color.bn_card), Ui.dp(c, 18), Ui.col(c, on ? R.color.bn_banana : R.color.bn_card_stroke), Ui.dp(c, on ? 2 : 1));
+        return Ui.round(Ui.col(c, R.color.pn_card), Ui.dp(c, 18), Ui.col(c, on ? R.color.pn_primary : R.color.pn_card_stroke), Ui.dp(c, on ? 2 : 1));
     }
 
     /** The files and bytes under a folder: {files, bytes} */

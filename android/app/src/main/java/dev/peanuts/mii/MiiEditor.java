@@ -152,7 +152,7 @@ public final class MiiEditor extends Activity {
         dev.peanuts.app.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
+        root.setBackgroundColor(PUi.col(this, R.color.pn_bg));
         frame = new FrameLayout(this);
         root.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         FrameLayout inline = new FrameLayout(this);   // Bottom's place on one screen, kept empty: the Mii is in the page there
@@ -265,7 +265,7 @@ public final class MiiEditor extends Activity {
     /** The live Mii on its rounded tint, turned by touch or the right stick; a note in its place while the firmware's parts are missing */
     private View stage(Context c) {
         FrameLayout stage = new FrameLayout(c);
-        stage.setBackground(PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 18), 0, 0));
+        stage.setBackground(PUi.round(PUi.col(c, R.color.pn_tint), PUi.dp(c, 18), 0, 0));
         stage.setClipToOutline(true);
         if (parts) {
             preview = new MiiView(c);
@@ -550,14 +550,14 @@ public final class MiiEditor extends Activity {
      */
     private View tile(Group g, int k) {
         FrameLayout f = new FrameLayout(this);
-        f.setBackground(PUi.round(PUi.col(this, R.color.bn_card), dp(14), PUi.col(this, R.color.bn_card_stroke), dp(1)));
+        f.setBackground(PUi.round(PUi.col(this, R.color.pn_card), dp(14), PUi.col(this, R.color.pn_card_stroke), dp(1)));
         f.setClipToOutline(true);
         f.setFocusable(true);
         f.setClickable(true);
         f.setContentDescription((g.label != null ? g.label : TABS[tab].name) + " " + (k + 1));
         f.setOnClickListener(Feel.row(v -> { group = g.field; change(g.field, k, true); count(); }));
         if (!parts) {
-            TextView n = PUi.text(this, String.valueOf(k + 1), 15, R.color.bn_text_2, 600);
+            TextView n = PUi.text(this, String.valueOf(k + 1), 15, R.color.pn_text_2, 600);
             n.setGravity(Gravity.CENTER);
             f.addView(n, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
@@ -578,7 +578,7 @@ public final class MiiEditor extends Activity {
             });
         }
         View ring = new View(this);
-        ring.setBackground(PUi.round(0, dp(14), PUi.col(this, R.color.bn_banana), dp(2)));
+        ring.setBackground(PUi.round(0, dp(14), PUi.col(this, R.color.pn_primary), dp(2)));
         ring.setVisibility(m.get(g.field) == k ? View.VISIBLE : View.INVISIBLE);
         f.addView(ring, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         picks.add(new Pick(ring, g.field, k, 0));
@@ -777,7 +777,7 @@ public final class MiiEditor extends Activity {
     }
 
     private static android.graphics.drawable.Drawable swatchBg(Context c, int rgb, boolean on) {
-        return PUi.ripple(c, PUi.round(rgb, PUi.dp(c, 11), PUi.col(c, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(c, on ? 3 : 1)));
+        return PUi.ripple(c, PUi.round(rgb, PUi.dp(c, 11), PUi.col(c, on ? R.color.pn_primary : R.color.pn_card_stroke), PUi.dp(c, on ? 3 : 1)));
     }
 
     // ---- Size and place ----
@@ -833,8 +833,8 @@ public final class MiiEditor extends Activity {
         MiiStore.Field fd = MiiStore.field(field);
         LinearLayout r = PUi.row(this);
         r.setPadding(0, dp(8), 0, 0);
-        r.addView(PUi.text(this, label, 14, R.color.bn_text, 600), new LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView value = PUi.text(this, "", 14, R.color.bn_text_2, 700);
+        r.addView(PUi.text(this, label, 14, R.color.pn_text, 600), new LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView value = PUi.text(this, "", 14, R.color.pn_text_2, 700);
         value.setGravity(Gravity.CENTER);
         Runnable show = () -> value.setText((m.get(field) - fd.min + 1) + " of " + (fd.max - fd.min + 1));
         show.run();
@@ -854,7 +854,7 @@ public final class MiiEditor extends Activity {
     @SuppressLint("ClickableViewAccessibility")
     private View pad(Context c, String across, String down) {
         FrameLayout f = new FrameLayout(c);
-        f.setBackground(PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 16), PUi.col(c, R.color.bn_card_stroke), PUi.dp(c, 1)));
+        f.setBackground(PUi.round(PUi.col(c, R.color.pn_tint), PUi.dp(c, 16), PUi.col(c, R.color.pn_card_stroke), PUi.dp(c, 1)));
         TextView t = PUi.small(c, across != null && down != null ? "Drag up and down to move it, sideways to space it" : across != null ? "Drag sideways to move it" : "Drag up and down to move it");
         t.setGravity(Gravity.CENTER);
         f.addView(t, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));

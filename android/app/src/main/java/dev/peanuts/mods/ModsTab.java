@@ -682,8 +682,8 @@ public final class ModsTab {
 
     // ---- Details ----
 
-    /** The app's dialog sheet (Theme.Banana.Dialog: its card and yellow text buttons) also in the game's process, whose own theme is the system's */
-    private static AlertDialog.Builder dialog(Activity a) { return new dev.peanuts.ui.Sheet(a, R.style.Theme_Banana_Dialog); }
+    /** The app's dialog sheet (Theme.Peanuts.Dialog: its card and yellow text buttons) also in the game's process, whose own theme is the system's */
+    private static AlertDialog.Builder dialog(Activity a) { return new dev.peanuts.ui.Sheet(a, R.style.Theme_Peanuts_Dialog); }
 
     /** Y or a long press: what the cheat does, why it is not possible when it is not, its source and its code */
     static void details(Shown s, Bind b) {

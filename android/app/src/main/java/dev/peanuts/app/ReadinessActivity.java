@@ -64,14 +64,14 @@ public final class ReadinessActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(Ui.col(this, R.color.bn_bg));
+        frame.setBackgroundColor(Ui.col(this, R.color.pn_bg));
         setContentView(frame);
         LinearLayout content = Ui.page(this, frame, 640);   // the same gutter, width and header as the launcher's pages
         content.addView(Ui.header(this, Ui.back(this, v -> leave()), "Readiness check", null));
         // The verdict: a mark, one line, the counts; then Run again and the report. Each check below shows its details on a tap (failures and warnings open)
         LinearLayout top = Ui.add(content, Ui.card(this), 16);
         LinearLayout vr = Ui.row(this);
-        mark = Ui.text(this, "…", 26, R.color.bn_on_banana, 900);
+        mark = Ui.text(this, "…", 26, R.color.pn_on_primary, 900);
         mark.setGravity(android.view.Gravity.CENTER);
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         vr.addView(mark, new LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)));
@@ -221,8 +221,8 @@ public final class ReadinessActivity extends Activity {
     /** The verdict's mark: ✓ on leaf green, ! on banana, ✕ on red-orange; … while checking */
     private void setMark(int level) {
         mark.setText(level == 0 ? "✓" : level == 1 ? "!" : level == 2 ? "✕" : "…");
-        int fill = level == 0 ? R.color.bn_leaf : level == 2 ? R.color.bn_danger : R.color.bn_banana;
-        mark.setTextColor(Ui.col(this, level == 0 ? R.color.bn_on_leaf : level == 2 ? R.color.bn_card : R.color.bn_on_banana));
+        int fill = level == 0 ? R.color.pn_leaf : level == 2 ? R.color.pn_danger : R.color.pn_primary;
+        mark.setTextColor(Ui.col(this, level == 0 ? R.color.pn_on_leaf : level == 2 ? R.color.pn_card : R.color.pn_on_primary));
         mark.setBackground(Ui.round(Ui.col(this, fill), Ui.dp(this, 999), 0, 0));
     }
 
@@ -232,18 +232,18 @@ public final class ReadinessActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
-        box.setBackground(Ui.ripple(this, Ui.round(bad ? Ui.col(this, x.status == Readiness.Status.FAIL ? R.color.bn_danger_tint : R.color.bn_warn_tint) : android.graphics.Color.TRANSPARENT,
+        box.setBackground(Ui.ripple(this, Ui.round(bad ? Ui.col(this, x.status == Readiness.Status.FAIL ? R.color.pn_danger_tint : R.color.pn_warn_tint) : android.graphics.Color.TRANSPARENT,
                 Ui.dp(this, 16), 0, 0)));
         LinearLayout top = Ui.row(this);
         String m = x.status == Readiness.Status.PASS ? "✓" : x.status == Readiness.Status.WARNING ? "!" : x.status == Readiness.Status.FAIL ? "✕" : "i";
-        TextView st = Ui.text(this, m, 15, x.status == Readiness.Status.FAIL ? R.color.bn_danger : x.status == Readiness.Status.PASS ? R.color.bn_leaf : R.color.bn_text_2, 900);
+        TextView st = Ui.text(this, m, 15, x.status == Readiness.Status.FAIL ? R.color.pn_danger : x.status == Readiness.Status.PASS ? R.color.pn_leaf : R.color.pn_text_2, 900);
         st.setGravity(android.view.Gravity.CENTER);
         top.addView(st, new LinearLayout.LayoutParams(Ui.dp(this, 24), ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView t = Ui.text(this, x.title, 15, R.color.bn_text, 600);
+        TextView t = Ui.text(this, x.title, 15, R.color.pn_text, 600);
         t.setPadding(Ui.dp(this, 8), 0, 0, 0);
         top.addView(t, Ui.weight());
         android.widget.ImageView chev = new android.widget.ImageView(this);   // turned down when closed, up when open
-        chev.setImageDrawable(Ui.icon(this, R.drawable.ic_chevron, R.color.bn_text_2));
+        chev.setImageDrawable(Ui.icon(this, R.drawable.ic_chevron, R.color.pn_text_2));
         chev.setRotation(open0 ? -90 : 90);
         chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         top.addView(chev, new LinearLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20)));

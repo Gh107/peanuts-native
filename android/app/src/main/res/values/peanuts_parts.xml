@@ -13,7 +13,7 @@
         <item name="android:alertDialogTheme">@style/PeanutsParts.Dialog</item>
         <item name="android:windowAnimationStyle">@style/PeanutsParts.Pages</item>
     </style>
-    <!-- Every look without parts: the platform's widgets and Banana's dialog, as Theme.Banana has them (values-night: the dark ones). Put on the
+    <!-- Every look without parts: the platform's widgets and Banana's dialog, as Theme.Peanuts has them (values-night: the dark ones). Put on the
          application's theme only, when a theme without parts is chosen after one with them (a style put on a theme cannot be taken off); activities
          start from a fresh theme and never get it -->
     <style name="PeanutsParts.Built" parent="">
@@ -22,7 +22,7 @@
         <item name="android:checkboxStyle">@android:style/Widget.Material.Light.CompoundButton.CheckBox</item>
         <item name="android:radioButtonStyle">@android:style/Widget.Material.Light.CompoundButton.RadioButton</item>
         <item name="android:editTextStyle">@android:style/Widget.Material.Light.EditText</item>
-        <item name="android:alertDialogTheme">@style/Theme.Banana.Dialog</item>
+        <item name="android:alertDialogTheme">@style/Theme.Peanuts.Dialog</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
     </style>
     <!-- Glass: the same widgets (they read nothing behind them); the panels are what differ -->
@@ -58,7 +58,7 @@
         <item name="android:background">@drawable/pn_parts_field</item>
     </style>
     <!-- A dialog of glass: what is behind it blurred where the device blurs behind windows, a little more of the page blurred under its dim -->
-    <style name="PeanutsParts.Dialog" parent="@style/Theme.Banana.Dialog">
+    <style name="PeanutsParts.Dialog" parent="@style/Theme.Peanuts.Dialog">
         <item name="android:windowBackground">@drawable/pn_parts_dialog</item>
         <item name="android:windowBackgroundBlurRadius">28dp</item>
         <item name="android:windowBlurBehindEnabled">true</item>

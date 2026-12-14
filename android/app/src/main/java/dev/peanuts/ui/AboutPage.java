@@ -96,9 +96,9 @@ final class AboutPage {
         LinearLayout names = new LinearLayout(a);
         names.setOrientation(LinearLayout.VERTICAL);
         names.setPadding(PUi.dp(a, 14), 0, 0, 0);
-        names.addView(PUi.text(a, "Peanuts Native", 24, R.color.bn_text, 800));
+        names.addView(PUi.text(a, "Peanuts Native", 24, R.color.pn_text, 800));
         String id = dev.peanuts.app.BuildConfig.NX_PEANUTS_ID;
-        if (!id.isEmpty()) PUi.add(names, PUi.text(a, id, 15, R.color.bn_text_2, 600), 2);
+        if (!id.isEmpty()) PUi.add(names, PUi.text(a, id, 15, R.color.pn_text_2, 600), 2);
         top.addView(names, PUi.weight());
         info.addView(top);
         if (buildTag != null && buildTag.length() > 0 && !buildTag.toString().equals(id)) {   // which build this is, to copy into a report (every log starts with it)
@@ -140,15 +140,15 @@ final class AboutPage {
         FrameLayout disc = new FrameLayout(a);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(PUi.col(a, R.color.bn_tint));
+        g.setColor(PUi.col(a, R.color.pn_tint));
         disc.setBackground(g);
         disc.addView(new CrackedPeanut(a), new FrameLayout.LayoutParams(PUi.dp(a, 112), PUi.dp(a, 112), Gravity.CENTER));
         card.addView(disc, new LinearLayout.LayoutParams(PUi.dp(a, 120), PUi.dp(a, 120)));
-        TextView count = PUi.text(a, number(Cracked.total(a)), 30, R.color.bn_text, 800);
+        TextView count = PUi.text(a, number(Cracked.total(a)), 30, R.color.pn_text, 800);
         count.setFontFeatureSettings("tnum");
         count.setGravity(Gravity.CENTER);
         PUi.add(card, count, 6, PUi.wrap());
-        TextView label = PUi.text(a, "Peanuts cracked", 15, R.color.bn_text, 700);
+        TextView label = PUi.text(a, "Peanuts cracked", 15, R.color.pn_text, 700);
         label.setGravity(Gravity.CENTER);
         PUi.add(card, label, 0, PUi.wrap());
         card.setContentDescription(number(Cracked.total(a)) + " peanuts cracked");
@@ -208,9 +208,9 @@ final class AboutPage {
     private static View searchField(Activity a, LinearLayout results, boolean wide) {
         LinearLayout f = PUi.row(a);
         f.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 4), 0);
-        f.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 999), 0, 0));
+        f.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 999), 0, 0));
         ImageView glass = new ImageView(a);
-        glass.setImageDrawable(PUi.icon(a, R.drawable.ic_search, R.color.bn_accent));
+        glass.setImageDrawable(PUi.icon(a, R.drawable.ic_search, R.color.pn_accent));
         glass.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         f.addView(glass, new LinearLayout.LayoutParams(PUi.dp(a, 22), PUi.dp(a, 22)));
         EditText e = new EditText(a);
@@ -220,18 +220,18 @@ final class AboutPage {
         e.setSingleLine(true);
         e.setBackground(null);
         e.setTextSize(16);
-        e.setTextColor(PUi.col(a, R.color.bn_text));
-        e.setHintTextColor(PUi.col(a, R.color.bn_text_2));
+        e.setTextColor(PUi.col(a, R.color.pn_text));
+        e.setHintTextColor(PUi.col(a, R.color.pn_text_2));
         e.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         e.setPadding(PUi.dp(a, 10), 0, PUi.dp(a, 6), 0);
         e.setContentDescription("Search the games");
         f.addView(e, new LinearLayout.LayoutParams(0, PUi.dp(a, 48), 1));
         ImageView x = new ImageView(a);
-        x.setImageDrawable(CoverMarks.icon(a, "close", PUi.col(a, R.color.bn_text)));
+        x.setImageDrawable(CoverMarks.icon(a, "close", PUi.col(a, R.color.pn_text)));
         x.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         x.setPadding(PUi.dp(a, 10), PUi.dp(a, 10), PUi.dp(a, 10), PUi.dp(a, 10));
         x.setContentDescription("Clear the search");
-        x.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 999), 0, 0)));
+        x.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 999), 0, 0)));
         x.setOnClickListener(Haptics.on(Haptics.Word.CLICK, v -> e.setText("")));
         x.setVisibility(query.isEmpty() ? View.INVISIBLE : View.VISIBLE);
         f.addView(x, new LinearLayout.LayoutParams(PUi.dp(a, 40), PUi.dp(a, 40)));
@@ -325,7 +325,7 @@ final class AboutPage {
     }
 
     private static TextView filterChip(Activity a, String label, int count) {
-        TextView t = PUi.text(a, label + "  " + count, 14, R.color.bn_text, 700);
+        TextView t = PUi.text(a, label + "  " + count, 14, R.color.pn_text, 700);
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setMinHeight(PUi.dp(a, 40));
         t.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 14), 0);
@@ -336,8 +336,8 @@ final class AboutPage {
     }
 
     private static void styleChip(Activity a, TextView t, boolean on) {
-        t.setBackground(on ? PUi.round(PUi.col(a, R.color.bn_banana), PUi.dp(a, 14), 0, 0) : PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 14), 0, 0)));
-        t.setTextColor(PUi.col(a, on ? R.color.bn_on_banana : R.color.bn_text));
+        t.setBackground(on ? PUi.round(PUi.col(a, R.color.pn_primary), PUi.dp(a, 14), 0, 0) : PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 14), 0, 0)));
+        t.setTextColor(PUi.col(a, on ? R.color.pn_on_primary : R.color.pn_text));
         t.setSelected(on);
     }
 
@@ -378,35 +378,35 @@ final class AboutPage {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, 10), 0, 0, 0);
-        TextView name = PUi.text(a, g.name, 14, R.color.bn_text, 600);
+        TextView name = PUi.text(a, g.name, 14, R.color.pn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(name);
         Flow line = new Flow(a, PUi.dp(a, 6));
         String versions = g.versionsLine();
         if (!versions.isEmpty()) {
-            TextView v = PUi.text(a, versions, 12, R.color.bn_text_2, 400);
+            TextView v = PUi.text(a, versions, 12, R.color.pn_text_2, 400);
             v.setFontFeatureSettings("tnum");
             line.addView(v);
         }
         String tag = g.isNew ? "New in " + GameCatalog.appVersion : g.companion ? "Companion" : null;
         if (tag != null) {
-            TextView t = PUi.text(a, tag, 11, R.color.bn_text_2, 600);
+            TextView t = PUi.text(a, tag, 11, R.color.pn_text_2, 600);
             t.setSingleLine(true);
-            t.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 999), 0, 0));
+            t.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 999), 0, 0));
             t.setPadding(PUi.dp(a, 8), PUi.dp(a, 2), PUi.dp(a, 8), PUi.dp(a, 2));
             line.addView(t);
         }
-        if (mine != null) line.addView(PUi.status(a, "In your library", R.color.bn_leaf));
+        if (mine != null) line.addView(PUi.status(a, "In your library", R.color.pn_leaf));
         if (line.getChildCount() > 0) PUi.add(col, line, 3);
         String why = why(s);
         if (why != null) {
-            TextView w = PUi.text(a, why, 12, R.color.bn_accent, 600);
+            TextView w = PUi.text(a, why, 12, R.color.pn_accent, 600);
             w.setMaxLines(3);
             PUi.add(col, w, 3);
         }
         card.addView(col, PUi.weight());
-        card.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 20), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1))));
+        card.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1))));
         card.setClickable(true);
         card.setFocusable(true);
         card.setContentDescription(g.name + (why == null ? "" : ", " + why));
@@ -562,11 +562,11 @@ final class AboutPage {
     static View person(Activity a, String name) {
         LinearLayout v = PUi.row(a);
         v.setPadding(PUi.dp(a, 4), PUi.dp(a, 4), PUi.dp(a, 12), PUi.dp(a, 4));
-        v.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 999), 0, 0)));
+        v.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 999), 0, 0)));
         TextView i = initial(a, name, 28, 999);
-        i.setBackground(PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 999), 0, 0));
+        i.setBackground(PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 999), 0, 0));
         v.addView(i);
-        TextView n = PUi.text(a, name, 13, R.color.bn_text, 600);
+        TextView n = PUi.text(a, name, 13, R.color.pn_text, 600);
         LinearLayout.LayoutParams lp = PUi.wrap();
         lp.setMarginStart(PUi.dp(a, 8));
         v.addView(n, lp);
@@ -578,10 +578,10 @@ final class AboutPage {
     }
 
     private static TextView initial(Activity a, String name, int sizeDp, int radiusDp) {
-        TextView t = PUi.text(a, name.substring(0, 1).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.44f, R.color.bn_accent, 800);
+        TextView t = PUi.text(a, name.substring(0, 1).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.44f, R.color.pn_accent, 800);
         t.setGravity(Gravity.CENTER);
         t.setIncludeFontPadding(false);
-        t.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, radiusDp), 0, 0));
+        t.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, radiusDp), 0, 0));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         t.setLayoutParams(new LinearLayout.LayoutParams(PUi.dp(a, sizeDp), PUi.dp(a, sizeDp)));
         return t;
@@ -630,13 +630,13 @@ final class AboutPage {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, lead != null ? 12 : 4), 0, PUi.dp(a, 8), 0);
-        col.addView(PUi.text(a, title, 15, R.color.bn_text, 600));
+        col.addView(PUi.text(a, title, 15, R.color.pn_text, 600));
         if (line != null && !line.isEmpty()) col.addView(PUi.small(a, line));
         r.addView(col, PUi.weight());
         if (pill != null) {
-            TextView t = PUi.text(a, pill, 11, R.color.bn_accent, 600);
+            TextView t = PUi.text(a, pill, 11, R.color.pn_accent, 600);
             t.setSingleLine(true);
-            t.setBackground(PUi.round(Color.TRANSPARENT, PUi.dp(a, 999), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+            t.setBackground(PUi.round(Color.TRANSPARENT, PUi.dp(a, 999), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
             t.setPadding(PUi.dp(a, 8), PUi.dp(a, 3), PUi.dp(a, 8), PUi.dp(a, 3));
             LinearLayout.LayoutParams pp = PUi.wrap();
             pp.setMarginEnd(PUi.dp(a, 8));

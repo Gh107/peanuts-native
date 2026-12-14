@@ -47,20 +47,20 @@ public final class OnlineAccount {
         LinearLayout card = PUi.card(a);
         LinearLayout top = PUi.row(a);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView tile = PUi.text(a, "", 17, R.color.bn_text, 400);
+        TextView tile = PUi.text(a, "", 17, R.color.pn_text, 400);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(dev.peanuts.ui.ThemeParts.surface(a, dev.peanuts.ui.ThemeParts.Part.TILE, PUi.col(a, R.color.bn_tint), PUi.dp(a, 11), 0, 0));
+        tile.setBackground(dev.peanuts.ui.ThemeParts.surface(a, dev.peanuts.ui.ThemeParts.Part.TILE, PUi.col(a, R.color.pn_tint), PUi.dp(a, 11), 0, 0));
         tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         dev.peanuts.ui.Icons.tile(tile, "globe");
         top.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 4), 0);
-        words.addView(PUi.text(a, NextendoText.ROW, 15, R.color.bn_text, 600));
+        words.addView(PUi.text(a, NextendoText.ROW, 15, R.color.pn_text, 600));
         State s = state(a, u.uid);
         TextView line = PUi.small(a, s.line);
         words.addView(line);
-        if (s.second != null) PUi.add(words, PUi.text(a, s.second, 13, R.color.bn_danger, 400), 2);
+        if (s.second != null) PUi.add(words, PUi.text(a, s.second, 13, R.color.pn_danger, 400), 2);
         top.addView(words, PUi.weight());
         card.addView(top, PUi.fill());
         View action;
@@ -80,7 +80,7 @@ public final class OnlineAccount {
         } else if (s.connected) {   // the whole row opens the account's page, where its settings and Disconnect are
             action = null;
             android.widget.ImageView chevron = new android.widget.ImageView(a);
-            chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_text_2));
+            chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
             chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             top.addView(chevron, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
             card.setFocusable(true);
@@ -110,7 +110,7 @@ public final class OnlineAccount {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(PUi.dp(a, 60));
         r.setPadding(PUi.dp(a, 14), PUi.dp(a, 6), PUi.dp(a, 8), PUi.dp(a, 6));
-        r.setBackground(dev.peanuts.ui.ThemeParts.pressable(a, dev.peanuts.ui.ThemeParts.Part.BUTTON, PUi.col(a, R.color.bn_tint), PUi.dp(a, 14), 0, 0));   // as the box's tonal buttons
+        r.setBackground(dev.peanuts.ui.ThemeParts.pressable(a, dev.peanuts.ui.ThemeParts.Part.BUTTON, PUi.col(a, R.color.pn_tint), PUi.dp(a, 14), 0, 0));   // as the box's tonal buttons
         ImageView icon = new ImageView(a);
         icon.setImageDrawable(dev.peanuts.ui.Icons.get(a, "peanuts_online", dev.peanuts.ui.Icons.Ink.NORMAL));
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -118,9 +118,9 @@ public final class OnlineAccount {
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
-        words.addView(PUi.text(a, NextendoText.PEANUTS_ONLINE, 15, R.color.bn_text, 600));
+        words.addView(PUi.text(a, NextendoText.PEANUTS_ONLINE, 15, R.color.pn_text, 600));
         words.addView(PUi.small(a, NextendoText.NOT_CONNECTED.equals(s.line) ? NextendoText.NOT_CONNECTED_SHORT : s.line));   // Connect beside it says the rest
-        if (s.second != null) PUi.add(words, PUi.text(a, s.second, 13, R.color.bn_danger, 400), 2);
+        if (s.second != null) PUi.add(words, PUi.text(a, s.second, 13, R.color.pn_danger, 400), 2);
         r.addView(words, PUi.weight());
         String spoken = s.second != null ? s.line + " " + s.second : s.line;
         if (u.uid.equals(signingIn)) {
@@ -135,7 +135,7 @@ public final class OnlineAccount {
             r.setContentDescription(NextendoText.rowSpoken(s.line, null));
         } else if (s.connected) {
             ImageView chevron = new ImageView(a);
-            chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_text_2));
+            chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
             chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             r.addView(chevron, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
             r.setFocusable(true);

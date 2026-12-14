@@ -1,5 +1,5 @@
 """Home while nobody uses it (dev.peanuts.ui.Ambient; on the JVM with android/app/src/jvmtest's AmbientJvmTest, skipped without a JDK): the drifting
-background on both screens (BananaBackgroundView, Classic's peanuts and the moving themes) and the glass that follows it (Glass.watch) drew a frame many
+background on both screens (PeanutBackgroundView, Classic's peanuts and the moving themes) and the glass that follows it (Glass.watch) drew a frame many
 times a second forever. Home's two backgrounds now stand still 15 s after the last touch, key, stick or focus change and move again on the next input,
 from where they stopped; they still stop while Home is paused (a game runs) and under reduced motion. The checks below read the sources: what must stay
 wired for that."""
@@ -44,7 +44,7 @@ class Ambient(unittest.TestCase):
         self.assertIn('public static final long IDLE_MS = 15_000L;', src)
 
     def test_background_stops_when_idle(self):
-        v = read(BANANA / 'BananaBackgroundView.java')
+        v = read(BANANA / 'PeanutBackgroundView.java')
         running = method(v, 'private boolean running() {')
         self.assertIn('dev.peanuts.ui.Backdrop.moves(this)', running, 'reduced motion and still themes stay still')
         self.assertIn('(!idleStops || dev.peanuts.ui.Ambient.awake(SystemClock.uptimeMillis()))', running)

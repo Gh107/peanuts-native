@@ -21,7 +21,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.BuildConfig;
 import dev.peanuts.app.R;
 import dev.peanuts.update.Offer;
@@ -85,7 +85,7 @@ public final class UpdatePage extends Activity {
         if (source == null) { finish(); return; }   // Android made the app again on this page: Home asks the sources first
         getWindow().setDecorFitsSystemWindows(false);
         frame = new FrameLayout(this);
-        frame.setBackgroundColor(PUi.col(this, R.color.bn_bg));
+        frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
         setContentView(frame);
         try { build(); }
         catch (RuntimeException | LinkageError e) {   // the page comes at a start: nothing in it may close the app
@@ -146,7 +146,7 @@ public final class UpdatePage extends Activity {
     private void build() {
         wide = !notesOnly && getResources().getConfiguration().screenWidthDp >= 600;   // the changelog is one column as wide as the window allows
         frame.removeAllViews();
-        frame.addView(new BananaBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         shown = null;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -197,9 +197,9 @@ public final class UpdatePage extends Activity {
             root.addView(notesScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             if (!notesOnly) {
                 View line = new View(this);
-                line.setBackgroundColor(PUi.col(this, R.color.bn_card_stroke));
+                line.setBackgroundColor(PUi.col(this, R.color.pn_card_stroke));
                 root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(this, 1)));
-                state.setBackgroundColor(PUi.col(this, R.color.bn_bg));
+                state.setBackgroundColor(PUi.col(this, R.color.pn_bg));
                 root.addView(state, PUi.fill());
             }
         }
@@ -240,9 +240,9 @@ public final class UpdatePage extends Activity {
 
     /** The version on offer is a beta: what that means, and why it is here */
     private View beta() {
-        LinearLayout c = PUi.inner(this, R.color.bn_warn_tint);
+        LinearLayout c = PUi.inner(this, R.color.pn_warn_tint);
         c.setPadding(PUi.dp(this, 14), PUi.dp(this, 12), PUi.dp(this, 14), PUi.dp(this, 12));
-        c.addView(PUi.text(this, "Beta", 15, R.color.bn_text, 700));
+        c.addView(PUi.text(this, "Beta", 15, R.color.pn_text, 700));
         PUi.add(c, PUi.small(this, "A pre-release: it becomes a full release after about a day without problems, and until then it may still have a fault. "
                 + "You get it because Beta updates is on in Settings, App."), 4);
         c.setFocusable(false);
@@ -369,7 +369,7 @@ public final class UpdatePage extends Activity {
     }
 
     private void progress() {
-        if (wide) { percent = PUi.text(this, "", 34, R.color.bn_text, 700); PUi.add(state, percent, 8); }
+        if (wide) { percent = PUi.text(this, "", 34, R.color.pn_text, 700); PUi.add(state, percent, 8); }
         bar = Strip.card(this);
         bar.setMax(1000);
         PUi.add(state, bar, 8);

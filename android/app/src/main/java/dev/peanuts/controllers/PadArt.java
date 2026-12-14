@@ -462,7 +462,7 @@ public final class PadArt {
 
     // ---- The app's theme ----
 
-    /** Night (a black controller) on a dark ground, day (a white one) on a light one: the theme's own ground (bn_bg), so Paper and Liquid frost stay
+    /** Night (a black controller) on a dark ground, day (a white one) on a light one: the theme's own ground (pn_bg), so Paper and Liquid frost stay
      * light, Black and Monochrome dark, Custom follows its ground, Classic follows Android's dark mode */
     public static boolean night(int ground) {
         return 0.299 * (ground >> 16 & 0xFF) + 0.587 * (ground >> 8 & 0xFF) + 0.114 * (ground & 0xFF) < 128;
@@ -470,8 +470,8 @@ public final class PadArt {
 
     /**
      * The colours for one theme of the app: the controller's own from the asset (black at night, white by day), the light from the theme's yellow
-     * (bn_banana at night, the deeper bn_banana_deep by day, as the design has it), its rim, its sides and its glow made from that yellow, the ink on
-     * it bn_on_banana. With Classic's colours this gives the design's yellows.
+     * (pn_primary at night, the deeper pn_primary_deep by day, as the design has it), its rim, its sides and its glow made from that yellow, the ink on
+     * it pn_on_primary. With Classic's colours this gives the design's yellows.
      */
     public int[] palette(boolean night, int banana, int bananaDeep, int onBanana) {
         int[] c = colours[night ? 0 : 1].clone();

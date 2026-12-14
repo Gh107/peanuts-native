@@ -25,9 +25,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Pop-ups in the launcher (Home, Settings, a game's page): Peanuts' own look instead of the in-game grey. One pill like the dock's bar (bn_card, a
- * bn_card_stroke hairline, a 6 dp shadow): the kind's mark (information pi_info in bn_accent, done the covers' Ready mark, a warning pi_warning in
- * bn_danger) and the text at 15 sp in bn_text, a second line under it at 13 sp in bn_text_2. A second pop-up does not stack: it joins the same shape
+ * Pop-ups in the launcher (Home, Settings, a game's page): Peanuts' own look instead of the in-game grey. One pill like the dock's bar (pn_card, a
+ * pn_card_stroke hairline, a 6 dp shadow): the kind's mark (information pi_info in pn_accent, done the covers' Ready mark, a warning pi_warning in
+ * pn_danger) and the text at 15 sp in pn_text, a second line under it at 13 sp in pn_text_2. A second pop-up does not stack: it joins the same shape
  * as a row above the first, the shape grows into a card with the same 24 dp corners and a hairline between the rows, and it shrinks back into the pill
  * as rows go. Always at the top center under the status bar, as wide as its widest row (on a phone at most the window less 16 dp each side, else at
  * most 520 dp). At most as many rows as fit in 28 % of the window's height and as Pop-ups at once allows; the others wait. Pop-up size scales it all
@@ -107,11 +107,11 @@ final class PopupPills {
         if (pill == null) {   // the first one: the pill itself comes in
             pill = new LinearLayout(a);
             pill.setOrientation(LinearLayout.VERTICAL);
-            GradientDrawable line = PUi.round(PUi.col(a, R.color.bn_card_stroke), 0, 0, 0);
+            GradientDrawable line = PUi.round(PUi.col(a, R.color.pn_card_stroke), 0, 0, 0);
             line.setSize(0, Math.max(1, dp(1)));
             pill.setDividerDrawable(line);
             pill.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
-            pill.setBackground(PUi.round(PUi.col(a, R.color.bn_card), dp(24), PUi.col(a, R.color.bn_card_stroke), Math.max(1, PUi.dp(a, 1))));
+            pill.setBackground(PUi.round(PUi.col(a, R.color.pn_card), dp(24), PUi.col(a, R.color.pn_card_stroke), Math.max(1, PUi.dp(a, 1))));
             pill.setElevation(PUi.dp(a, 6));
             pill.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             pill.addView(r);
@@ -148,11 +148,11 @@ final class PopupPills {
         words.setOrientation(LinearLayout.VERTICAL);
         words.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         int room = room();
-        TextView title = PUi.text(a, "", 15 * s, R.color.bn_text, 500);
+        TextView title = PUi.text(a, "", 15 * s, R.color.pn_text, 500);
         title.setMaxWidth(room);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        TextView line = PUi.text(a, "", 13 * s, R.color.bn_text_2, 400);
+        TextView line = PUi.text(a, "", 13 * s, R.color.pn_text_2, 400);
         line.setMaxWidth(room);
         line.setSingleLine(true);
         line.setEllipsize(TextUtils.TruncateAt.END);
@@ -174,12 +174,12 @@ final class PopupPills {
         View mark;
         boolean done = it.kind == PopupQueue.Kind.SUCCESS;
         if (done) {   // the covers' Ready mark
-            mark = CoverMarks.round(a, Math.round(22 * s), PUi.col(a, R.color.bn_leaf), 0, "check", PUi.col(a, R.color.bn_on_leaf));
+            mark = CoverMarks.round(a, Math.round(22 * s), PUi.col(a, R.color.pn_leaf), 0, "check", PUi.col(a, R.color.pn_on_leaf));
             mark.setElevation(0);
         } else {
             ImageView i = new ImageView(a);
             i.setImageDrawable(CoverMarks.icon(a, it.kind == PopupQueue.Kind.INFO ? "info" : "warning",
-                    PUi.col(a, it.kind == PopupQueue.Kind.INFO ? R.color.bn_accent : R.color.bn_danger)));
+                    PUi.col(a, it.kind == PopupQueue.Kind.INFO ? R.color.pn_accent : R.color.pn_danger)));
             mark = i;
         }
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

@@ -341,10 +341,10 @@ public final class CheatsPage {
         LinearLayout titles = new LinearLayout(a);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
-        TextView t = PUi.text(a, "Mods & Cheats", 22, R.color.bn_text, 800);
+        TextView t = PUi.text(a, "Mods & Cheats", 22, R.color.pn_text, 800);
         t.setAccessibilityHeading(true);
         titles.addView(t);
-        TextView sub = PUi.text(a, PUi.joined(g.name, m.version), 13, R.color.bn_text_2, 400);
+        TextView sub = PUi.text(a, PUi.joined(g.name, m.version), 13, R.color.pn_text_2, 400);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(sub);
@@ -408,10 +408,10 @@ public final class CheatsPage {
         LinearLayout titles = new LinearLayout(a);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(own ? PUi.dp(a, 14) : 0, 0, PUi.dp(a, 8), 0);
-        TextView t = PUi.text(a, entry == null ? "Get mods" : entry, own ? 22 : 18, R.color.bn_text, 800);
+        TextView t = PUi.text(a, entry == null ? "Get mods" : entry, own ? 22 : 18, R.color.pn_text, 800);
         t.setAccessibilityHeading(true);
         titles.addView(t);
-        TextView sub = PUi.text(a, PUi.joined(entry == null ? null : "Get mods", g.name, version), 13, R.color.bn_text_2, 400);
+        TextView sub = PUi.text(a, PUi.joined(entry == null ? null : "Get mods", g.name, version), 13, R.color.pn_text_2, 400);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(sub);
@@ -458,7 +458,7 @@ public final class CheatsPage {
             lp.topMargin = Math.max(0, lp.topMargin - pad);
             next.setLayoutParams(lp);
         }
-        android.graphics.drawable.ColorDrawable bg = new android.graphics.drawable.ColorDrawable(PUi.col(c, R.color.bn_bg) | 0xFF000000);
+        android.graphics.drawable.ColorDrawable bg = new android.graphics.drawable.ColorDrawable(PUi.col(c, R.color.pn_bg) | 0xFF000000);
         bg.setAlpha(0);
         top.setBackground(bg);
         top.setOutlineProvider(null);   // no shadow: rows go under it, no line between
@@ -638,7 +638,7 @@ public final class CheatsPage {
         row.setFocusable(true);
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView t = PUi.text(a, c.name, 15, R.color.bn_text, 600);
+        TextView t = PUi.text(a, c.name, 15, R.color.pn_text, 600);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(t);
@@ -705,7 +705,7 @@ public final class CheatsPage {
         String made = moved ? m.versionOf(b.movedFrom) : null;
         if (moved && c.reason == null) box.note("Made for " + made + ". Its place was found again in " + m.versionWords() + " by the code around it, and the code there is the code it was made for.");
         if (!c.lines.isEmpty()) {
-            TextView code = PUi.text(a, String.join("\n", c.lines), 13, R.color.bn_text_2, 400);
+            TextView code = PUi.text(a, String.join("\n", c.lines), 13, R.color.pn_text_2, 400);
             code.setTypeface(Typeface.MONOSPACE);
             code.setTextIsSelectable(true);
             box.group(code);
@@ -809,7 +809,7 @@ public final class CheatsPage {
         ViewGroup.LayoutParams lp = tile.getLayoutParams();
         lp.width = lp.height = PUi.dp(c, 36);
         tile.setLayoutParams(lp);
-        tile.setBackground(PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 11), 0, 0));
+        tile.setBackground(PUi.round(PUi.col(c, R.color.pn_tint), PUi.dp(c, 11), 0, 0));
         r.setPadding(PUi.dp(c, 10), PUi.dp(c, 7), PUi.dp(c, 10), PUi.dp(c, 7));
         r.setMinimumHeight(PUi.dp(c, 52));
         r.setFocusable(true);
@@ -825,8 +825,8 @@ public final class CheatsPage {
         TextView t = PUi.chip(c, s);
         t.setSingleLine(true);
         if (strong) {
-            t.setBackground(PUi.round(PUi.col(c, R.color.bn_banana), PUi.dp(c, 999), 0, 0));
-            t.setTextColor(PUi.col(c, R.color.bn_on_banana));
+            t.setBackground(PUi.round(PUi.col(c, R.color.pn_primary), PUi.dp(c, 999), 0, 0));
+            t.setTextColor(PUi.col(c, R.color.pn_on_primary));
         }
         return t;
     }
@@ -895,7 +895,7 @@ public final class CheatsPage {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(PUi.dp(c, 22), PUi.dp(c, 20), PUi.dp(c, 22), PUi.dp(c, 20));
-        TextView name = PUi.text(c, ch.name, 24, R.color.bn_text, 800);
+        TextView name = PUi.text(c, ch.name, 24, R.color.pn_text, 800);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         box.addView(name);
@@ -904,10 +904,10 @@ public final class CheatsPage {
         if (ch.holdLabel() != null) chips.addView(chip(c, ch.holdLabel(), true), chipLp(c));
         if (ch.switchable()) chips.addView(chip(c, on ? "On" : "Works at once", false), chipLp(c));
         PUi.add(box, chips, 12);
-        TextView d = PUi.text(c, CheatFile.describe(ch), 16, R.color.bn_text, 400);
+        TextView d = PUi.text(c, CheatFile.describe(ch), 16, R.color.pn_text, 400);
         d.setLineSpacing(0, 1.2f);
         PUi.add(box, d, 12);
-        PUi.add(box, PUi.text(c, fromLine + ".", 14, R.color.bn_text_2, 400), 10);
+        PUi.add(box, PUi.text(c, fromLine + ".", 14, R.color.pn_text_2, 400), 10);
         LinearLayout keys = PUi.row(c);
         if (ch.switchable()) keys.addView(key(c, "A", on ? "Turn off" : "Turn on"));
         keys.addView(key(c, "Y", "Details"));
@@ -919,12 +919,12 @@ public final class CheatsPage {
     private static View key(Context c, String k, String what) {
         LinearLayout l = PUi.row(c);
         l.setPadding(0, 0, PUi.dp(c, 18), 0);
-        TextView g = PUi.text(c, k, 12, R.color.bn_text, 700);
+        TextView g = PUi.text(c, k, 12, R.color.pn_text, 700);
         g.setGravity(Gravity.CENTER);
         g.setIncludeFontPadding(false);
-        g.setBackground(PUi.round(PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0));
+        g.setBackground(PUi.round(PUi.col(c, R.color.pn_tint), PUi.dp(c, 999), 0, 0));
         l.addView(g, new LinearLayout.LayoutParams(PUi.dp(c, 22), PUi.dp(c, 22)));
-        TextView t = PUi.text(c, what, 14, R.color.bn_text_2, 400);
+        TextView t = PUi.text(c, what, 14, R.color.pn_text_2, 400);
         t.setPadding(PUi.dp(c, 6), 0, 0, 0);
         l.addView(t);
         return l;

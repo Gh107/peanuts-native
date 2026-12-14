@@ -95,7 +95,7 @@ class Sources(unittest.TestCase):
             self.assertIn(call, bridge, f'the tab reaches {call} through CheatsBridge (Native is package-private)')
         tab = (MODS / 'ModsTab.java').read_text(encoding='utf-8')
         self.assertIn('CheatStatus.parse(CheatsBridge.status())', tab, "the chips come from the host's status")
-        self.assertIn('R.style.Theme_Banana_Dialog', tab, "the tab's dialogs are the app's sheet, also in the game's process")
+        self.assertIn('R.style.Theme_Peanuts_Dialog', tab, "the tab's dialogs are the app's sheet, also in the game's process")
         self.assertIn('dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(c);', tab, "the details' text starts under the sheet's title, in the sheet's column")
         sections = (APP / 'main/java/dev/peanuts/ui/SettingsSections.java').read_text(encoding='utf-8')
         app = sections[sections.index('new Section("app"'):sections.index('new Section("help"')]

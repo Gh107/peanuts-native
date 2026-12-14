@@ -95,10 +95,10 @@ class Wiring(unittest.TestCase):
         pills = read(UI / 'PopupPills.java')
         self.assertIn('a instanceof dev.peanuts.app.GameActivity', p, 'the in-game look only over the game')
         self.assertIn('PopupPills.at(a, ', p)
-        for x in ('R.color.bn_card), dp(24), PUi.col(a, R.color.bn_card_stroke)', 'setElevation(PUi.dp(a, 6))', 'R.color.bn_text, 500', 'R.color.bn_text_2, 400'):
+        for x in ('R.color.pn_card), dp(24), PUi.col(a, R.color.pn_card_stroke)', 'setElevation(PUi.dp(a, 6))', 'R.color.pn_text, 500', 'R.color.pn_text_2, 400'):
             self.assertIn(x, pills, "the dock's bar: " + x)
-        self.assertIn('"check", PUi.col(a, R.color.bn_on_leaf)', pills, "done is the covers' Ready mark")
-        self.assertIn('R.color.bn_accent : R.color.bn_danger', pills, 'information in the accent, a warning in danger')
+        self.assertIn('"check", PUi.col(a, R.color.pn_on_leaf)', pills, "done is the covers' Ready mark")
+        self.assertIn('R.color.pn_accent : R.color.pn_danger', pills, 'information in the accent, a warning in danger')
         self.assertIn('q.next(SystemClock.uptimeMillis(), max, i -> false)', pills, 'every pop-up joins the shape, none shows alone')
         self.assertIn('pill.addView(r, 0)', pills, 'the newest on top, the shape grows')
         self.assertIn('tall * 0.28f / dp(48)', pills, 'at most as many rows as fit in 28 % of the window')

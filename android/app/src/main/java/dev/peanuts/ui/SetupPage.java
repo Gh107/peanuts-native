@@ -195,8 +195,8 @@ final class SetupPage {
         tile = new FrameLayout(a);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(PUi.col(a, R.color.bn_tint));
-        g.setStroke(PUi.dp(a, 1), PUi.col(a, R.color.bn_card_stroke));
+        g.setColor(PUi.col(a, R.color.pn_tint));
+        g.setStroke(PUi.dp(a, 1), PUi.col(a, R.color.pn_card_stroke));
         tile.setBackground(g);
         tile.setClipChildren(false);
         if (peanut != null && peanut.getParent() instanceof ViewGroup) ((ViewGroup) peanut.getParent()).removeView(peanut);
@@ -393,10 +393,10 @@ final class SetupPage {
         }
         head.addView(PUi.section(a, over));
         PUi.add(page, head, s == Step.WELCOME || wide ? 0 : 14);
-        TextView q = PUi.text(a, question(a, s), s == Step.WELCOME ? 34 : 28, R.color.bn_text, 800);
+        TextView q = PUi.text(a, question(a, s), s == Step.WELCOME ? 34 : 28, R.color.pn_text, 800);
         q.setAccessibilityHeading(true);
         PUi.add(page, q, 4);
-        PUi.add(page, PUi.text(a, line(a, s, st), 15, R.color.bn_text_2, 400), 8);
+        PUi.add(page, PUi.text(a, line(a, s, st), 15, R.color.pn_text_2, 400), 8);
         LinearLayout body = new LinearLayout(a);
         body.setOrientation(LinearLayout.VERTICAL);
         PUi.add(page, body, 16, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -423,7 +423,7 @@ final class SetupPage {
         PUi.add(page, row, 14, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (s == Step.DONE && wide) page.addView(new View(a), 0, new LinearLayout.LayoutParams(1, 0, 1));   // the end's words in the middle, as the welcome's
         if (s == Step.WELCOME) {
-            TextView foot = PUi.text(a, "Keys, firmware and folders stay on this device.", 12, R.color.bn_text_2, 400);
+            TextView foot = PUi.text(a, "Keys, firmware and folders stay on this device.", 12, R.color.pn_text_2, 400);
             if (!wide) foot.setGravity(Gravity.CENTER);
             PUi.add(page, foot, 12, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             if (wide) page.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 1));
@@ -469,7 +469,7 @@ final class SetupPage {
             buttons.add(primary = next(a, Step.ACCESS));
             return;
         }
-        body.addView(PUi.text(a, "Android opens its page for this app: turn the switch on, then come back here.", 13, R.color.bn_text_2, 400));
+        body.addView(PUi.text(a, "Android opens its page for this app: turn the switch on, then come back here.", 13, R.color.pn_text_2, 400));
         buttons.add(primary = main(a, "Allow access", "lock", v -> LibrarySettings.openAccessSettings(a)));
     }
 
@@ -496,17 +496,17 @@ final class SetupPage {
         if (reading) {
             LinearLayout card = new LinearLayout(a);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 20), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+            card.setBackground(PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
             card.setPadding(PUi.dp(a, 16), PUi.dp(a, 14), PUi.dp(a, 16), PUi.dp(a, 16));
             LinearLayout head = PUi.row(a);
             head.setGravity(Gravity.CENTER_VERTICAL);
             head.addView(icon(a, "driver", 22));
-            TextView t = PUi.text(a, name, 16, R.color.bn_text, 700);
+            TextView t = PUi.text(a, name, 16, R.color.pn_text, 700);
             LinearLayout.LayoutParams tl = PUi.weight();
             tl.setMarginStart(PUi.dp(a, 10));
             head.addView(t, tl);
             card.addView(head);
-            PUi.add(card, Strip.of(a, PUi.col(a, R.color.bn_card_stroke), true), 12, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            PUi.add(card, Strip.of(a, PUi.col(a, R.color.pn_card_stroke), true), 12, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             body.addView(card);
             buttons.add(primary = quiet(a, "Later", v -> later(a, "firmware_later", Step.FIRMWARE)));
             return;
@@ -606,14 +606,14 @@ final class SetupPage {
         covering = true;
         ViewGroup decor = (ViewGroup) a.getWindow().getDecorView();
         FrameLayout cover = new FrameLayout(a);
-        cover.setBackgroundColor(PUi.col(a, R.color.bn_bg));
+        cover.setBackgroundColor(PUi.col(a, R.color.pn_bg));
         cover.setClickable(true);
         cover.setFocusable(true);
         LinearLayout mid = new LinearLayout(a);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.CENTER_HORIZONTAL);
         mid.addView(new CrackingPeanut(a), new LinearLayout.LayoutParams(PUi.dp(a, 180), PUi.dp(a, 180)));
-        TextView t = PUi.text(a, "Setting up Peanuts Native", 20, R.color.bn_text, 700);
+        TextView t = PUi.text(a, "Setting up Peanuts Native", 20, R.color.pn_text, 700);
         t.setPadding(0, PUi.dp(a, 12), 0, 0);
         mid.addView(t, PUi.wrap());
         cover.addView(mid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -732,12 +732,12 @@ final class SetupPage {
         c.setPadding(PUi.dp(a, 12), PUi.dp(a, 6), PUi.dp(a, 16), PUi.dp(a, 6));
         int fill, ink;
         switch (kind) {
-            case ADD: fill = PUi.col(a, R.color.bn_tint); ink = PUi.col(a, R.color.bn_accent); break;
-            case DONE: fill = PUi.col(a, R.color.bn_leaf); ink = PUi.col(a, R.color.bn_on_leaf); break;
-            case WARN: fill = PUi.col(a, R.color.bn_danger_tint); ink = PUi.col(a, R.color.bn_danger); break;
-            default: fill = PUi.col(a, R.color.bn_card); ink = PUi.col(a, R.color.bn_text);
+            case ADD: fill = PUi.col(a, R.color.pn_tint); ink = PUi.col(a, R.color.pn_accent); break;
+            case DONE: fill = PUi.col(a, R.color.pn_leaf); ink = PUi.col(a, R.color.pn_on_leaf); break;
+            case WARN: fill = PUi.col(a, R.color.pn_danger_tint); ink = PUi.col(a, R.color.pn_danger); break;
+            default: fill = PUi.col(a, R.color.pn_card); ink = PUi.col(a, R.color.pn_text);
         }
-        GradientDrawable bg = PUi.round(fill, PUi.dp(a, 22), kind == Chip.NORMAL ? PUi.col(a, R.color.bn_card_stroke) : 0, kind == Chip.NORMAL ? PUi.dp(a, 1) : 0);
+        GradientDrawable bg = PUi.round(fill, PUi.dp(a, 22), kind == Chip.NORMAL ? PUi.col(a, R.color.pn_card_stroke) : 0, kind == Chip.NORMAL ? PUi.dp(a, 1) : 0);
         c.setBackground(l == null ? bg : PUi.ripple(a, bg));
         ImageView ic = new ImageView(a);
         ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -745,13 +745,13 @@ final class SetupPage {
         if (d != null && kind != Chip.NORMAL) { d = d.mutate(); d.setTint(ink); }
         ic.setImageDrawable(d);
         c.addView(ic, new LinearLayout.LayoutParams(PUi.dp(a, 18), PUi.dp(a, 18)));
-        TextView t = PUi.text(a, text, 14, R.color.bn_text, kind == Chip.NORMAL ? 600 : 700);
+        TextView t = PUi.text(a, text, 14, R.color.pn_text, kind == Chip.NORMAL ? 600 : 700);
         t.setTextColor(ink);
         LinearLayout.LayoutParams tl = PUi.wrap();
         tl.setMarginStart(PUi.dp(a, 8));
         c.addView(t, tl);
         if (count != null) {
-            TextView n = PUi.text(a, count, 14, R.color.bn_text_2, 500);
+            TextView n = PUi.text(a, count, 14, R.color.pn_text_2, 500);
             LinearLayout.LayoutParams nl = PUi.wrap();
             nl.setMarginStart(PUi.dp(a, 8));
             c.addView(n, nl);
@@ -769,15 +769,15 @@ final class SetupPage {
         LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(PUi.dp(a, 16), PUi.dp(a, 16), PUi.dp(a, 16), PUi.dp(a, 16));
-        c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 20), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1))));
-        TextView tile = PUi.text(a, "", 18, R.color.bn_text, 400);
+        c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 20), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1))));
+        TextView tile = PUi.text(a, "", 18, R.color.pn_text, 400);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 14), 0, 0));
+        tile.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 14), 0, 0));
         tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         Icons.tile(tile, icon);
         c.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 44), PUi.dp(a, 44)));
-        PUi.add(c, PUi.text(a, title, 16, R.color.bn_text, 700), 10);
-        PUi.add(c, PUi.text(a, line, 13, R.color.bn_text_2, 400), 2);
+        PUi.add(c, PUi.text(a, title, 16, R.color.pn_text, 700), 10);
+        PUi.add(c, PUi.text(a, line, 13, R.color.pn_text_2, 400), 2);
         c.setFocusable(true);
         c.setClickable(true);
         c.setContentDescription(title + ", " + line);
@@ -795,11 +795,11 @@ final class SetupPage {
         c.setBackground(PUi.ripple(a, PUi.round(Color.TRANSPARENT, PUi.dp(a, 12), 0, 0)));
         ImageView ic = new ImageView(a);
         Drawable d = Icons.get(a, icon, Icons.Ink.NORMAL);
-        if (d != null) { d = d.mutate(); d.setTint(PUi.col(a, R.color.bn_accent)); }
+        if (d != null) { d = d.mutate(); d.setTint(PUi.col(a, R.color.pn_accent)); }
         ic.setImageDrawable(d);
         ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         c.addView(ic, new LinearLayout.LayoutParams(PUi.dp(a, 18), PUi.dp(a, 18)));
-        TextView t = PUi.text(a, text, 14, R.color.bn_accent, 700);
+        TextView t = PUi.text(a, text, 14, R.color.pn_accent, 700);
         LinearLayout.LayoutParams tl = PUi.wrap();
         tl.setMarginStart(PUi.dp(a, 8));
         c.addView(t, tl);

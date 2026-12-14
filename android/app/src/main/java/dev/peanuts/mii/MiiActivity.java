@@ -48,7 +48,7 @@ public final class MiiActivity extends Activity {
         wide = getResources().getConfiguration().screenWidthDp >= 600;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
+        root.setBackgroundColor(PUi.col(this, R.color.pn_bg));
         frame = new FrameLayout(this);
         root.addView(frame, new LinearLayout.LayoutParams(wide ? 0 : ViewGroup.LayoutParams.MATCH_PARENT, wide ? ViewGroup.LayoutParams.MATCH_PARENT : 0, 1));
         FrameLayout inline = new FrameLayout(this);
@@ -92,7 +92,7 @@ public final class MiiActivity extends Activity {
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
-        return PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(c, on ? 2 : 1));
+        return PUi.round(PUi.col(c, R.color.pn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.pn_primary : R.color.pn_card_stroke), PUi.dp(c, on ? 2 : 1));
     }
 
     /** A Mii's card: its face on the band of its favourite colour's dark tone, its name */
@@ -107,7 +107,7 @@ public final class MiiActivity extends Activity {
         c.setClickable(true);
         c.setContentDescription(m.name);
         c.addView(face(this, m, 118, 14, true));
-        TextView t = PUi.text(this, m.name, 14, R.color.bn_text, 600);
+        TextView t = PUi.text(this, m.name, 14, R.color.pn_text, 600);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setGravity(Gravity.CENTER);
@@ -130,7 +130,7 @@ public final class MiiActivity extends Activity {
         f.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (MiiGl.available(c)) MiiGl.get(c).picture(m, PUi.dp(c, heightDp), 0, b -> { if (b != null) { img.setImageBitmap(b); Feel.appeared(img); } });
         else {
-            TextView l = PUi.text(c, m.name.isEmpty() ? "?" : m.name.substring(0, m.name.offsetByCodePoints(0, 1)), heightDp * 0.4f, R.color.bn_text, 800);
+            TextView l = PUi.text(c, m.name.isEmpty() ? "?" : m.name.substring(0, m.name.offsetByCodePoints(0, 1)), heightDp * 0.4f, R.color.pn_text, 800);
             l.setTextColor(0xE6FFF1D2);
             l.setGravity(Gravity.CENTER);
             f.addView(l, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -150,14 +150,14 @@ public final class MiiActivity extends Activity {
         c.setGravity(Gravity.CENTER);
         c.setMinimumHeight(PUi.dp(this, 158));
         GradientDrawable d = PUi.round(0, PUi.dp(this, 18), 0, 0);
-        d.setStroke(PUi.dp(this, 1.5f), PUi.col(this, R.color.bn_text_2), PUi.dp(this, 6), PUi.dp(this, 4));
+        d.setStroke(PUi.dp(this, 1.5f), PUi.col(this, R.color.pn_text_2), PUi.dp(this, 6), PUi.dp(this, 4));
         c.setBackground(PUi.ripple(this, d));
         c.setFocusable(true);
         c.setClickable(true);
         ImageView plus = new ImageView(this);
-        plus.setImageDrawable(PUi.icon(this, R.drawable.ic_add, R.color.bn_text_2));
+        plus.setImageDrawable(PUi.icon(this, R.drawable.ic_add, R.color.pn_text_2));
         c.addView(plus, new LinearLayout.LayoutParams(PUi.dp(this, 26), PUi.dp(this, 26)));
-        TextView t = PUi.text(this, "New Mii", 13, R.color.bn_text_2, 600);
+        TextView t = PUi.text(this, "New Mii", 13, R.color.pn_text_2, 600);
         t.setPadding(0, PUi.dp(this, 6), 0, 0);
         c.addView(t, PUi.wrap());
         c.setOnClickListener(Feel.button(v -> MiiEditor.edit(this, EDIT, null)));
@@ -171,18 +171,18 @@ public final class MiiActivity extends Activity {
         c.setGravity(Gravity.CENTER);
         c.setMinimumHeight(PUi.dp(this, 158));
         GradientDrawable d = PUi.round(0, PUi.dp(this, 18), 0, 0);
-        d.setStroke(PUi.dp(this, 1.5f), PUi.col(this, R.color.bn_text_2), PUi.dp(this, 6), PUi.dp(this, 4));
+        d.setStroke(PUi.dp(this, 1.5f), PUi.col(this, R.color.pn_text_2), PUi.dp(this, 6), PUi.dp(this, 4));
         c.setBackground(PUi.ripple(this, d));
         c.setFocusable(true);
         c.setClickable(true);
         ImageView icon = new ImageView(this);
         android.graphics.drawable.Drawable dl = dev.peanuts.ui.Icons.get(this, "download", dev.peanuts.ui.Icons.Ink.QUIET);
-        icon.setImageDrawable(dl != null ? dl : PUi.icon(this, R.drawable.ic_add, R.color.bn_text_2));
+        icon.setImageDrawable(dl != null ? dl : PUi.icon(this, R.drawable.ic_add, R.color.pn_text_2));
         c.addView(icon, new LinearLayout.LayoutParams(PUi.dp(this, 26), PUi.dp(this, 26)));
-        TextView t = PUi.text(this, "Import Miis", 13, R.color.bn_text_2, 600);
+        TextView t = PUi.text(this, "Import Miis", 13, R.color.pn_text_2, 600);
         t.setPadding(0, PUi.dp(this, 6), 0, 0);
         c.addView(t, PUi.wrap());
-        TextView from = PUi.text(this, "From Eden, yuzu or Ryujinx", 11, R.color.bn_text_2, 400);
+        TextView from = PUi.text(this, "From Eden, yuzu or Ryujinx", 11, R.color.pn_text_2, 400);
         from.setGravity(Gravity.CENTER);
         from.setPadding(PUi.dp(this, 6), PUi.dp(this, 2), PUi.dp(this, 6), 0);
         c.addView(from, PUi.wrap());
@@ -279,7 +279,7 @@ public final class MiiActivity extends Activity {
         LinearLayout text = new LinearLayout(c);
         text.setOrientation(LinearLayout.VERTICAL);
         text.setPadding(PUi.dp(c, 14), 0, 0, 0);
-        TextView n = PUi.text(c, m.name, 26, R.color.bn_text, 800);
+        TextView n = PUi.text(c, m.name, 26, R.color.pn_text, 800);
         n.setSingleLine(true);
         n.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text.addView(n);

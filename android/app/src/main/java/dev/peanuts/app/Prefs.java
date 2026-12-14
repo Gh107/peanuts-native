@@ -21,9 +21,9 @@ final class Prefs {
     static boolean overlay(Context c) { return of(c).getBoolean("overlay", true); }
     static void overlay(Context c, boolean on) { of(c).edit().putBoolean("overlay", on).commit(); }
 
-    /** The bananas popped on the launcher's background (BananaBackgroundView), all time; shown in Settings › About */
-    static long bananasPopped(Context c) { return of(c).getLong("bananas_popped", 0); }
-    static long addBananaPopped(Context c) { long n = bananasPopped(c) + 1; of(c).edit().putLong("bananas_popped", n).commit(); return n; }
+    /** The bananas popped on the launcher's background (PeanutBackgroundView), all time; shown in Settings › About */
+    static long peanutsPopped(Context c) { return of(c).getLong("bananas_popped", 0); }
+    static long addBananaPopped(Context c) { long n = peanutsPopped(c) + 1; of(c).edit().putLong("bananas_popped", n).commit(); return n; }
 
     /** One item of the overlay (Overlay.ITEMS); all on by default, shown only while the overlay is on */
     static boolean overlayItem(Context c, String key) { return of(c).getBoolean("overlay_" + key, true); }

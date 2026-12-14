@@ -35,7 +35,7 @@ import android.widget.TextView;
 import java.util.Calendar;
 import java.util.Locale;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.BuildConfig;
 import dev.peanuts.app.R;
 
@@ -48,7 +48,7 @@ public final class BottomPanel extends Presentation {
     private static final float DIM = 0.5f;
 
     private FrameLayout root, stage;
-    private BananaBackgroundView bg;
+    private PeanutBackgroundView bg;
     private View scrim, hint;
     private boolean dimmed, active = true, pad = true;
     private Button settingsBtn;
@@ -98,7 +98,7 @@ public final class BottomPanel extends Presentation {
 
     @SuppressWarnings("deprecation")   // getRealMetrics
     BottomPanel(Activity owner, Display display) {
-        super(owner, display, R.style.Theme_Banana);
+        super(owner, display, R.style.Theme_Peanuts);
         android.util.DisplayMetrics m = new android.util.DisplayMetrics();
         display.getRealMetrics(m);
         madeW = m.widthPixels; madeH = m.heightPixels; madeDpi = m.densityDpi;
@@ -111,11 +111,11 @@ public final class BottomPanel extends Presentation {
         Themes.apply(getContext());   // the chosen theme: a presentation's context starts from the display's, not the activity's
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);   // the controller stays on top
         getWindow().setDecorFitsSystemWindows(false);                            // no black band for system bars
-        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.bn_bg)));
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PUi.col(getContext(), R.color.pn_bg)));
         Context c = getContext();
         root = new FrameLayout(c);
-        root.setBackgroundColor(PUi.col(c, R.color.bn_bg));
-        bg = new BananaBackgroundView(c);
+        root.setBackgroundColor(PUi.col(c, R.color.pn_bg));
+        bg = new PeanutBackgroundView(c);
         bg.stopWhenIdle();   // stands still with Home's while nobody uses the app (Ambient)
         bg.setOnPop(() -> { bg.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); BottomScreen.popped(); });   // counted as on the top screen
         root.addView(bg, fill());
@@ -136,7 +136,7 @@ public final class BottomPanel extends Presentation {
 
     @Override protected void onStart() { super.onStart(); setActive(active); }
 
-    /** A tap where no card, button or bar is pops the peanut under it, as on the top screen (MainActivity.bananaTaps). Never takes the touch */
+    /** A tap where no card, button or bar is pops the peanut under it, as on the top screen (MainActivity.peanutTaps). Never takes the touch */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         Ambient.poke(android.os.SystemClock.uptimeMillis());   // a touch here moves both screens' backgrounds again
         if (bg != null && root != null) {
@@ -289,7 +289,7 @@ public final class BottomPanel extends Presentation {
         PUi.add(col, t, 16, PUi.wrap());
         String id = BuildConfig.NX_PEANUTS_ID;
         if (id != null && !id.isEmpty()) {
-            TextView v = PUi.text(c, id, 13, R.color.bn_text_2, 600);
+            TextView v = PUi.text(c, id, 13, R.color.pn_text_2, 600);
             v.setGravity(Gravity.CENTER);
             PUi.add(col, v, 4, PUi.wrap());
         }
@@ -306,13 +306,13 @@ public final class BottomPanel extends Presentation {
         top.addView(cardTile);
         LinearLayout info = column(c);
         info.setPadding(PUi.dp(c, 16), 0, 0, 0);
-        cardName = PUi.text(c, "", wide ? 26 : 22, R.color.bn_text, 800);
+        cardName = PUi.text(c, "", wide ? 26 : 22, R.color.pn_text, 800);
         cardName.setMaxLines(wide ? 3 : 2);
         cardName.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(cardName);
         cardMark = PUi.row(c);
         PUi.add(info, cardMark, 8);
-        cardState = PUi.text(c, "", 14, R.color.bn_text, 600);
+        cardState = PUi.text(c, "", 14, R.color.pn_text, 600);
         cardLine1Row = PUi.row(c);
         cardBadge = companionBadge(c);
         cardLine1Row.addView(cardBadge);
@@ -359,18 +359,18 @@ public final class BottomPanel extends Presentation {
         exCard.setPadding(p, p, p, p);
         LinearLayout top = PUi.row(c);
         FrameLayout box = new FrameLayout(c);
-        box.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, PUi.col(c, R.color.bn_tint), PUi.dp(c, 14), 0, 0));
+        box.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, PUi.col(c, R.color.pn_tint), PUi.dp(c, 14), 0, 0));
         exIcon = new ImageView(c);
         exIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         box.addView(exIcon, new FrameLayout.LayoutParams(PUi.dp(c, 28), PUi.dp(c, 28), Gravity.CENTER));
         top.addView(box, new LinearLayout.LayoutParams(PUi.dp(c, 48), PUi.dp(c, 48)));
         LinearLayout info = column(c);
         info.setPadding(PUi.dp(c, 12), 0, 0, 0);
-        exTitle = PUi.text(c, "", 18, R.color.bn_text, 700);
+        exTitle = PUi.text(c, "", 18, R.color.pn_text, 700);
         exTitle.setMaxLines(2);
         exTitle.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(exTitle);
-        exPlace = PUi.text(c, "", 13, R.color.bn_text_2, 400);
+        exPlace = PUi.text(c, "", 13, R.color.pn_text_2, 400);
         info.addView(exPlace);
         top.addView(info, PUi.weight());
         exCard.addView(top);
@@ -384,11 +384,11 @@ public final class BottomPanel extends Presentation {
             e.flip.run();
         });
         PUi.add(exCard, exSwitch, 12);
-        exNowBox = PUi.inner(c, R.color.bn_tint);
+        exNowBox = PUi.inner(c, R.color.pn_tint);
         int q = PUi.dp(c, 12);
         exNowBox.setPadding(q, PUi.dp(c, 10), q, PUi.dp(c, 10));
-        exNowBox.addView(PUi.text(c, "Now", 12, R.color.bn_text_2, 700));
-        exNow = PUi.text(c, "", 15, R.color.bn_text, 600);
+        exNowBox.addView(PUi.text(c, "Now", 12, R.color.pn_text_2, 700));
+        exNow = PUi.text(c, "", 15, R.color.pn_text, 600);
         exNow.setMaxLines(4);
         exNow.setEllipsize(TextUtils.TruncateAt.END);
         PUi.add(exNowBox, exNow, 2);
@@ -425,7 +425,7 @@ public final class BottomPanel extends Presentation {
             exKeys.addView(g, gp);
             joined = k.length < 2 || k[1].isEmpty();
             if (!joined) {
-                TextView t = PUi.text(c, k[1], 14, R.color.bn_accent, 600);
+                TextView t = PUi.text(c, k[1], 14, R.color.pn_accent, 600);
                 t.setSingleLine(true);
                 LinearLayout.LayoutParams tp = PUi.wrap();
                 tp.setMarginStart(PUi.dp(c, 6));
@@ -442,26 +442,26 @@ public final class BottomPanel extends Presentation {
         FrameLayout disc = new FrameLayout(c);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        g.setColor(PUi.col(c, R.color.bn_card));
-        g.setStroke(PUi.dp(c, 1), PUi.col(c, R.color.bn_card_stroke));
+        g.setColor(PUi.col(c, R.color.pn_card));
+        g.setStroke(PUi.dp(c, 1), PUi.col(c, R.color.pn_card_stroke));
         disc.setBackground(g);
         disc.addView(new CrackedPeanut(c), new FrameLayout.LayoutParams(PUi.dp(c, 160), PUi.dp(c, 160), Gravity.CENTER));
         col.addView(disc, new LinearLayout.LayoutParams(PUi.dp(c, 168), PUi.dp(c, 168)));
-        crCount = PUi.text(c, "", 32, R.color.bn_text, 800);
+        crCount = PUi.text(c, "", 32, R.color.pn_text, 800);
         crCount.setFontFeatureSettings("tnum");
         crCount.setGravity(Gravity.CENTER);
         PUi.add(col, crCount, 10, PUi.wrap());
         LinearLayout next = column(c);
         LinearLayout labels = PUi.row(c);
-        labels.addView(PUi.text(c, "Next", 13, R.color.bn_text_2, 600), PUi.weight());
-        crNext = PUi.text(c, "", 13, R.color.bn_text_2, 600);
+        labels.addView(PUi.text(c, "Next", 13, R.color.pn_text_2, 600), PUi.weight());
+        crNext = PUi.text(c, "", 13, R.color.pn_text_2, 600);
         crNext.setFontFeatureSettings("tnum");
         labels.addView(crNext, PUi.wrap());
         next.addView(labels, PUi.fill());
         FrameLayout track = new FrameLayout(c);
-        track.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0));
+        track.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.pn_tint), PUi.dp(c, 999), 0, 0));
         crFill = new View(c);
-        crFill.setBackground(ThemeParts.surface(c, ThemeParts.Part.PROGRESS, PUi.col(c, R.color.bn_banana), PUi.dp(c, 999), 0, 0));
+        crFill.setBackground(ThemeParts.surface(c, ThemeParts.Part.PROGRESS, PUi.col(c, R.color.pn_primary), PUi.dp(c, 999), 0, 0));
         crFill.setPivotX(0f);
         track.addView(crFill, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         track.setClipToOutline(true);
@@ -487,17 +487,17 @@ public final class BottomPanel extends Presentation {
         crChips.removeAllViews();
         for (long m : CrackedCount.around(n)) {
             boolean reached = m <= n;
-            TextView t = PUi.text(c, AboutPage.number(m), 12, R.color.bn_text_2, 600);
+            TextView t = PUi.text(c, AboutPage.number(m), 12, R.color.pn_text_2, 600);
             t.setGravity(Gravity.CENTER_VERTICAL);
             t.setPadding(PUi.dp(c, reached ? 8 : 10), PUi.dp(c, 5), PUi.dp(c, 10), PUi.dp(c, 5));
-            android.graphics.drawable.GradientDrawable bg = PUi.round(reached ? PUi.col(c, R.color.bn_tint) : android.graphics.Color.TRANSPARENT, PUi.dp(c, 999), 0, 0);
-            if (!reached) bg.setStroke(PUi.dp(c, 1), PUi.col(c, R.color.bn_card_stroke), PUi.dp(c, 4), PUi.dp(c, 3));
+            android.graphics.drawable.GradientDrawable bg = PUi.round(reached ? PUi.col(c, R.color.pn_tint) : android.graphics.Color.TRANSPARENT, PUi.dp(c, 999), 0, 0);
+            if (!reached) bg.setStroke(PUi.dp(c, 1), PUi.col(c, R.color.pn_card_stroke), PUi.dp(c, 4), PUi.dp(c, 3));
             t.setBackground(bg);
             if (reached) {
                 Drawable ok = Icons.get(c, "check", Icons.Ink.NORMAL);
                 if (ok != null) ok = ok.mutate();
                 if (ok != null) {
-                    ok.setTint(PUi.col(c, R.color.bn_accent));
+                    ok.setTint(PUi.col(c, R.color.pn_accent));
                     int s = PUi.dp(c, 14);
                     ok.setBounds(0, 0, s, s);
                     t.setCompoundDrawablesRelative(ok, null, null, null);
@@ -531,11 +531,11 @@ public final class BottomPanel extends Presentation {
         top.addView(buildTile);
         LinearLayout info = column(c);
         info.setPadding(PUi.dp(c, 14), 0, 0, 0);
-        buildName = PUi.text(c, "", 17, R.color.bn_text, 700);
+        buildName = PUi.text(c, "", 17, R.color.pn_text, 700);
         buildName.setMaxLines(2);
         buildName.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(buildName);
-        buildStatus = PUi.text(c, "", 13, R.color.bn_accent, 600);
+        buildStatus = PUi.text(c, "", 13, R.color.pn_accent, 600);
         PUi.add(info, buildStatus, 2);
         top.addView(info, PUi.weight());
         card.addView(top);
@@ -559,7 +559,7 @@ public final class BottomPanel extends Presentation {
     private static PUi.Action keyButton(Context c, String key, String label, View.OnClickListener l) {
         PUi.Action b = PUi.action(c, 0, label, PUi.Kind.TONAL, l);
         b.setMinimumHeight(PUi.dp(c, 48));
-        b.setBackground(ThemeParts.pressable(c, ThemeParts.Part.BUTTON, PUi.col(c, R.color.bn_tint), PUi.dp(c, 14), 0, 0));
+        b.setBackground(ThemeParts.pressable(c, ThemeParts.Part.BUTTON, PUi.col(c, R.color.pn_tint), PUi.dp(c, 14), 0, 0));
         b.label.setTextSize(15);
         b.label.setTypeface(PUi.face(600));
         setKey(b, key);
@@ -573,7 +573,7 @@ public final class BottomPanel extends Presentation {
         Context c = b.getContext();
         boolean primary = b.kind == PUi.Kind.PRIMARY;
         Drawable d = null;
-        if (key != null) d = new KeyGlyph(c, key, PUi.col(c, primary ? R.color.bn_on_banana : R.color.bn_text), PUi.col(c, primary ? R.color.bn_banana : R.color.bn_tint));
+        if (key != null) d = new KeyGlyph(c, key, PUi.col(c, primary ? R.color.pn_on_primary : R.color.pn_text), PUi.col(c, primary ? R.color.pn_primary : R.color.pn_tint));
         else if (iconRes != 0) { d = c.getDrawable(iconRes).mutate(); d.setTint(b.label.getCurrentTextColor()); }
         b.icon.setImageDrawable(d);
         b.icon.setVisibility(d == null ? View.GONE : View.VISIBLE);
@@ -711,7 +711,7 @@ public final class BottomPanel extends Presentation {
         boolean fresh = shownBuild == null || page != BUILD;
         shownBuild = b;
         swap(buildStatus, b.step);
-        buildStatus.setTextColor(PUi.col(c, b.failed ? R.color.bn_danger : R.color.bn_accent));
+        buildStatus.setTextColor(PUi.col(c, b.failed ? R.color.pn_danger : R.color.pn_accent));
         buildBody.setText(b.body);
         buildBar.setVisibility(b.failed ? View.GONE : View.VISIBLE);
         buildBar.setIndeterminate(b.indeterminate);
@@ -782,12 +782,12 @@ public final class BottomPanel extends Presentation {
         if (!row) for (CharSequence[] r : e.rows) {
             LinearLayout l = column(c);
             l.setPadding(0, PUi.dp(c, 8), 0, 0);
-            TextView t = PUi.text(c, r[0], 14, R.color.bn_text, 600);
+            TextView t = PUi.text(c, r[0], 14, R.color.pn_text, 600);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             l.addView(t);
             if (r.length > 1 && r[1] != null && r[1].length() > 0) {
-                TextView v = PUi.text(c, r[1], 13, R.color.bn_text_2, 400);
+                TextView v = PUi.text(c, r[1], 13, R.color.pn_text_2, 400);
                 v.setSingleLine(true);
                 v.setEllipsize(TextUtils.TruncateAt.END);
                 l.addView(v);
@@ -904,10 +904,10 @@ public final class BottomPanel extends Presentation {
         cardMark.removeAllViews();
         if (cardState.getParent() != null) ((ViewGroup) cardState.getParent()).removeView(cardState);
         if (k.kind == BottomScreen.Card.K_READY) {
-            TextView ok = PUi.text(c, "✓", 12, R.color.bn_on_leaf, 700);
+            TextView ok = PUi.text(c, "✓", 12, R.color.pn_on_leaf, 700);
             ok.setGravity(Gravity.CENTER);
             ok.setIncludeFontPadding(false);
-            ok.setBackground(PUi.round(PUi.col(c, R.color.bn_leaf), PUi.dp(c, 999), 0, 0));
+            ok.setBackground(PUi.round(PUi.col(c, R.color.pn_leaf), PUi.dp(c, 999), 0, 0));
             ok.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             cardMark.addView(ok, new LinearLayout.LayoutParams(PUi.dp(c, 22), PUi.dp(c, 22)));
             cardState.setText(k.state);
@@ -915,16 +915,16 @@ public final class BottomPanel extends Presentation {
             lp.leftMargin = PUi.dp(c, 8);
             cardMark.addView(cardState, lp);
         } else if (k.queued) {   // waits in the build queue (issue #348): the cover's quiet pill
-            TextView pill = PUi.text(c, k.state, 12, R.color.bn_text_2, 700);
+            TextView pill = PUi.text(c, k.state, 12, R.color.pn_text_2, 700);
             pill.setSingleLine(true);
-            pill.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.bn_card), PUi.dp(c, 999), PUi.col(c, R.color.bn_card_stroke), Math.max(1, PUi.dp(c, 1))));
+            pill.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.pn_card), PUi.dp(c, 999), PUi.col(c, R.color.pn_card_stroke), Math.max(1, PUi.dp(c, 1))));
             pill.setPadding(PUi.dp(c, 10), PUi.dp(c, 5), PUi.dp(c, 10), PUi.dp(c, 5));
             cardMark.addView(pill, PUi.wrap());
         } else {
             boolean danger = k.kind == BottomScreen.Card.K_NO_PROFILE || !"Build needed".equals(k.state);
-            TextView pill = PUi.text(c, k.state, 12, danger ? R.color.bn_danger : R.color.bn_on_banana, 700);
+            TextView pill = PUi.text(c, k.state, 12, danger ? R.color.pn_danger : R.color.pn_on_primary, 700);
             pill.setSingleLine(true);
-            pill.setBackground(ThemeParts.surface(c, danger ? ThemeParts.Part.PILL : ThemeParts.Part.PRIMARY, PUi.col(c, danger ? R.color.bn_danger_tint : R.color.bn_banana), PUi.dp(c, 999), 0, 0));
+            pill.setBackground(ThemeParts.surface(c, danger ? ThemeParts.Part.PILL : ThemeParts.Part.PRIMARY, PUi.col(c, danger ? R.color.pn_danger_tint : R.color.pn_primary), PUi.dp(c, 999), 0, 0));
             pill.setPadding(PUi.dp(c, 10), PUi.dp(c, 5), PUi.dp(c, 10), PUi.dp(c, 5));
             cardMark.addView(pill, PUi.wrap());
         }
@@ -953,14 +953,14 @@ public final class BottomPanel extends Presentation {
             LinearLayout t = column(c);
             t.setGravity(Gravity.CENTER_HORIZONTAL);
             t.setPadding(PUi.dp(c, 6), PUi.dp(c, 10), PUi.dp(c, 6), PUi.dp(c, 9));
-            t.setBackground(PUi.round(PUi.col(c, R.color.bn_bg), PUi.dp(c, 10), 0, 0));
-            TextView v = PUi.text(c, "", 18, i == 0 ? R.color.bn_accent : R.color.bn_text, 700);
+            t.setBackground(PUi.round(PUi.col(c, R.color.pn_bg), PUi.dp(c, 10), 0, 0));
+            TextView v = PUi.text(c, "", 18, i == 0 ? R.color.pn_accent : R.color.pn_text, 700);
             v.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             v.setSingleLine(true);
             v.setGravity(Gravity.CENTER);
             statValue[i] = v;
             t.addView(v);
-            TextView l = PUi.text(c, labels[i], 11, R.color.bn_text_2, 600);
+            TextView l = PUi.text(c, labels[i], 11, R.color.pn_text_2, 600);
             l.setLetterSpacing(0.08f);
             l.setSingleLine(true);
             l.setGravity(Gravity.CENTER);
@@ -1005,11 +1005,11 @@ public final class BottomPanel extends Presentation {
     private static View companionBadge(Context c) {
         LinearLayout v = column(c);
         v.setGravity(Gravity.CENTER);
-        v.setBackground(PUi.round(PUi.col(c, R.color.bn_leaf), PUi.dp(c, 6), 0, 0));
+        v.setBackground(PUi.round(PUi.col(c, R.color.pn_leaf), PUi.dp(c, 6), 0, 0));
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         for (int i = 0; i < 2; i++) {
             View s = new View(c);
-            s.setBackground(PUi.round(PUi.col(c, R.color.bn_on_leaf), PUi.dp(c, 1), 0, 0));
+            s.setBackground(PUi.round(PUi.col(c, R.color.pn_on_leaf), PUi.dp(c, 1), 0, 0));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(PUi.dp(c, 12), PUi.dp(c, 5));
             if (i > 0) lp.topMargin = PUi.dp(c, 2);
             v.addView(s, lp);

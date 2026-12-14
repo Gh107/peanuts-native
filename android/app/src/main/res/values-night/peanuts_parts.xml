@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Every look without parts: the platform's widgets and Banana's dialog, as Theme.Banana has them (here, at night: the dark ones). Put on the
+    <!-- Every look without parts: the platform's widgets and Banana's dialog, as Theme.Peanuts has them (here, at night: the dark ones). Put on the
          application's theme only, when a theme without parts is chosen after one with them (a style put on a theme cannot be taken off); activities
          start from a fresh theme and never get it -->
     <style name="PeanutsParts.Built" parent="">
@@ -9,7 +9,7 @@
         <item name="android:checkboxStyle">@android:style/Widget.Material.CompoundButton.CheckBox</item>
         <item name="android:radioButtonStyle">@android:style/Widget.Material.CompoundButton.RadioButton</item>
         <item name="android:editTextStyle">@android:style/Widget.Material.EditText</item>
-        <item name="android:alertDialogTheme">@style/Theme.Banana.Dialog</item>
+        <item name="android:alertDialogTheme">@style/Theme.Peanuts.Dialog</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
     </style>
 </resources>

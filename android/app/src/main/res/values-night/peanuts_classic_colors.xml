@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Classic: copies of upstream's bn_* night set (main/res/values-night/colors.xml), which the theme colour lists replace. tests/test_themes.py checks that they stay equal -->
+    <!-- Classic: copies of upstream's pn_* night set (main/res/values-night/colors.xml), which the theme colour lists replace. tests/test_themes.py checks that they stay equal -->
     <color name="pn_classic_bg">#FF17120C</color>
     <color name="pn_classic_card">#FF241C14</color>
     <color name="pn_classic_card_stroke">#FF3A2E20</color>
     <color name="pn_classic_tint">#FF3A2D17</color>
-    <color name="pn_classic_banana">#FFFFD43B</color>
-    <color name="pn_classic_banana_deep">#FFF2B705</color>
-    <color name="pn_classic_on_banana">#FF3B2611</color>
+    <color name="pn_classic_primary">#FFFFD43B</color>
+    <color name="pn_classic_primary_deep">#FFF2B705</color>
+    <color name="pn_classic_on_primary">#FF3B2611</color>
     <color name="pn_classic_text">#FFFFF1D2</color>
     <color name="pn_classic_text_2">#FFCDB48C</color>
     <color name="pn_classic_accent">#FFFFD43B</color>

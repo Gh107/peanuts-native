@@ -35,7 +35,7 @@ public final class HomeBar extends LinearLayout {
         setGravity(Gravity.CENTER_VERTICAL);
         int e = PUi.dp(c, EDGE);
         setPadding(e, e, e, e);
-        setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0));
+        setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, R.color.pn_tint), PUi.dp(c, 999), 0, 0));
         lines(this, LINE_INSET - EDGE);
     }
 
@@ -43,7 +43,7 @@ public final class HomeBar extends LinearLayout {
     static void lines(LinearLayout row, int insetDp) {
         Context c = row.getContext();
         GradientDrawable line = new GradientDrawable();   // the text's colour, faint: seen on the dark themes and on Paper alike
-        line.setColor((PUi.col(c, R.color.bn_text) & 0x00FFFFFF) | 0x33000000);
+        line.setColor((PUi.col(c, R.color.pn_text) & 0x00FFFFFF) | 0x33000000);
         line.setSize(Math.max(1, PUi.dp(c, LINE)), 1);
         row.setDividerDrawable(line);
         row.setDividerPadding(PUi.dp(c, insetDp));
@@ -97,7 +97,7 @@ public final class HomeBar extends LinearLayout {
             setOnLongClickListener(v -> { say(v); return true; });   // View's own long press (choose a view) replaces this
             setOnFocusChangeListener((v, has) -> { if (has && !v.isInTouchMode()) say(v); });
             put(content);
-            word = PUi.text(c, "", 13, R.color.bn_accent, 700);
+            word = PUi.text(c, "", 13, R.color.pn_accent, 700);
             word.setSingleLine(true);
             word.setEllipsize(TextUtils.TruncateAt.END);
             word.setMaxWidth(PUi.dp(c, 120));
@@ -126,7 +126,7 @@ public final class HomeBar extends LinearLayout {
     public static Item item(Context c, int iconRes, CharSequence name, CharSequence description, Drawable key, View.OnClickListener l) {
         ImageView i = new ImageView(c);
         i.setScaleType(ImageView.ScaleType.CENTER);
-        i.setImageDrawable(keyed(c, PUi.icon(c, iconRes, R.color.bn_text), key));
+        i.setImageDrawable(keyed(c, PUi.icon(c, iconRes, R.color.pn_text), key));
         return new Item(c, i, name, description, l);
     }
 

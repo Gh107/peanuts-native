@@ -1,8 +1,8 @@
 """The bottom screen's peanuts pop when tapped, and count, as the top screen's do.
 
-The launcher's page on the second display (dev.peanuts.ui.BottomPanel) draws upstream's BananaBackgroundView under its pages, but nothing routed a tap to
+The launcher's page on the second display (dev.peanuts.ui.BottomPanel) draws upstream's PeanutBackgroundView under its pages, but nothing routed a tap to
 its popAt: tapping the peanuts there did nothing. The tap test (dev.peanuts.ui.BackgroundTap: a press on the background that moves no more than the slop and
-lifts before a long press, as MainActivity.bananaTaps) runs on the JVM; javac compiles it with android/app/src/jvmtest's BackgroundTapJvmTest. Skipped
+lifts before a long press, as MainActivity.peanutTaps) runs on the JVM; javac compiles it with android/app/src/jvmtest's BackgroundTapJvmTest. Skipped
 without a JDK. The rest reads the sources: the panel feeds every touch to it without taking any, pops the peanut under a tap, and the pop is counted through
 MainActivity's own counter (Prefs.addBananaPopped and Settings' line), with upstream's pop animation and counter left as they are."""
 import re
@@ -63,7 +63,7 @@ class Panel(unittest.TestCase):
 
     def test_upstream_pop_unchanged(self):
         # package 2 replaces the pop and the counter: this fix leaves both as upstream has them
-        view = read(MAIN / 'BananaBackgroundView.java')
+        view = read(MAIN / 'PeanutBackgroundView.java')
         self.assertIn('private static final long POP_MS = 260, RESPAWN_MS = 5000, GROW_MS = 380;', view)
         self.assertIn('static long addBananaPopped(Context c)', read(MAIN / 'Prefs.java'))
         self.assertIn('"Peanuts cracked: "', read(MAIN / 'MainActivity.java'))   # upstream's Settings card says what Peanuts' About says (2026-11-24)

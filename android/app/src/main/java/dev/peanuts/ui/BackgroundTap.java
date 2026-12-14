@@ -1,7 +1,7 @@
 package dev.peanuts.ui;
 
 /**
- * A tap on a page's background, as MainActivity.bananaTaps tells one on the top screen: a press that starts where nothing else is, moves no further than the
+ * A tap on a page's background, as MainActivity.peanutTaps tells one on the top screen: a press that starts where nothing else is, moves no further than the
  * touch slop and lifts before a long press. No Android types (BackgroundTapJvmTest).
  */
 final class BackgroundTap {

@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Peanuts cracked (CrackedCount's rules) kept in the app's preferences: the taps on the background are upstream's own counter (Prefs.bananasPopped, read
+ * Peanuts cracked (CrackedCount's rules) kept in the app's preferences: the taps on the background are upstream's own counter (Prefs.peanutsPopped, read
  * here), the points of builds, shaders, play time and firsts are Peanuts' ("peanuts" preferences, one line). About and the second display listen for
  * changes. Every call runs in the launcher's process.
  */

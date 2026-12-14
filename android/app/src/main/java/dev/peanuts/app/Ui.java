@@ -28,7 +28,7 @@ import dev.peanuts.ui.ThemeParts;
 
 /**
  * The launcher's building blocks, in code like the rest of the launcher (no layouts, no AndroidX), in the banana palette (res/values/colors.xml, values-night for dark
- * mode; themes.xml's Theme.Banana). One small design system so every screen looks the same:
+ * mode; themes.xml's Theme.Peanuts). One small design system so every screen looks the same:
  * <ul>
  * <li>Type: page title 24 sp heavy, heading 18 sp bold, body 15 sp, small 13 sp, section label 12 sp caps; buttons 15 sp semibold, one line.</li>
  * <li>Shapes: cards 20 dp corners with a hairline edge; buttons and icon buttons 14 dp corners (a card's big action 16 dp).</li>
@@ -86,27 +86,27 @@ final class Ui {
     }
 
     static TextView title(Context c, CharSequence s) {
-        TextView t = text(c, s, 24, R.color.bn_text, 800);
+        TextView t = text(c, s, 24, R.color.pn_text, 800);
         t.setLetterSpacing(-0.01f);
         t.setMaxLines(2);   // a long title wraps (two lines) rather than ends in an ellipsis
         t.setEllipsize(TextUtils.TruncateAt.END);
         return t;
     }
-    static TextView heading(Context c, CharSequence s) { return text(c, s, 18, R.color.bn_text, 700); }
-    static TextView body(Context c, CharSequence s) { return text(c, s, 15, R.color.bn_text, 400); }
-    static TextView small(Context c, CharSequence s) { return text(c, s, 13, R.color.bn_text_2, 400); }
+    static TextView heading(Context c, CharSequence s) { return text(c, s, 18, R.color.pn_text, 700); }
+    static TextView body(Context c, CharSequence s) { return text(c, s, 15, R.color.pn_text, 400); }
+    static TextView small(Context c, CharSequence s) { return text(c, s, 13, R.color.pn_text_2, 400); }
 
     /** A rounded little label (the build tag, a step) */
     static TextView chip(Context c, CharSequence s) {
-        TextView t = text(c, s, 12, R.color.bn_text_2, 600);
-        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.bn_tint), dp(c, 999), 0, 0));
+        TextView t = text(c, s, 12, R.color.pn_text_2, 600);
+        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.pn_tint), dp(c, 999), 0, 0));
         t.setPadding(dp(c, 10), dp(c, 5), dp(c, 10), dp(c, 5));
         return t;
     }
 
     /** A group's label above its card (the settings page, a sheet) */
     static TextView section(Context c, CharSequence s) {
-        TextView t = text(c, s, 12, R.color.bn_text_2, 700);
+        TextView t = text(c, s, 12, R.color.pn_text_2, 700);
         t.setAllCaps(true);
         t.setLetterSpacing(0.08f);
         t.setPadding(dp(c, 4), 0, 0, 0);
@@ -190,8 +190,8 @@ final class Ui {
 
     /** A small warning chip ("! Pack from other tools") whose tap shows the whole sentence in a small dialog */
     static TextView warnChip(Activity a, CharSequence s, CharSequence title, CharSequence message) {
-        TextView t = text(a, "!  " + s, 12, R.color.bn_text, 600);
-        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, col(a, R.color.bn_warn_tint), dp(a, 999), 0, 0));
+        TextView t = text(a, "!  " + s, 12, R.color.pn_text, 600);
+        t.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, col(a, R.color.pn_warn_tint), dp(a, 999), 0, 0));
         t.setPadding(dp(a, 10), dp(a, 5), dp(a, 12), dp(a, 5));
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -203,10 +203,10 @@ final class Ui {
     /** A game's tile: the first letter of its name on banana yellow, rounded */
     static TextView tile(Context c, String name, int sizeDp) {
         String n = name == null ? "" : name.trim();
-        TextView t = text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.4f, R.color.bn_on_banana, 800);
+        TextView t = text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.4f, R.color.pn_on_primary, 800);
         t.setGravity(Gravity.CENTER);
         t.setIncludeFontPadding(false);
-        t.setBackground(ThemeParts.cover(c, round(col(c, R.color.bn_banana), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16)));
+        t.setBackground(ThemeParts.cover(c, round(col(c, R.color.pn_primary), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16)));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         t.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         return t;
@@ -215,7 +215,7 @@ final class Ui {
     /** Shows a picture (the game's icon) in a tile made by tile(), in place of its letter and with the same rounded corners. Pass null to get the letter back */
     static void tileIcon(TextView t, android.graphics.Bitmap b) {
         Context c = t.getContext();
-        if (b == null) { t.setTextColor(col(c, R.color.bn_on_banana)); t.setBackground(ThemeParts.cover(c, round(col(c, R.color.bn_banana), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16))); return; }
+        if (b == null) { t.setTextColor(col(c, R.color.pn_on_primary)); t.setBackground(ThemeParts.cover(c, round(col(c, R.color.pn_primary), ThemeParts.radius(c, ThemeParts.Part.COVER, dp(c, 16)), 0, 0), dp(c, 16))); return; }
         android.graphics.drawable.Drawable d = new android.graphics.drawable.BitmapDrawable(c.getResources(), b);
         t.setBackground(ThemeParts.cover(c, d, dp(c, 16)));
         t.setTextColor(android.graphics.Color.TRANSPARENT);   // only hidden, so the letter is still there if the tile is reused for another game
@@ -231,7 +231,7 @@ final class Ui {
     static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, col(c, R.color.bn_card), dp(c, 20), col(c, R.color.bn_card_stroke), dp(c, 1)));
+        l.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, col(c, R.color.pn_card), dp(c, 20), col(c, R.color.pn_card_stroke), dp(c, 1)));
         int p = dp(c, 18);
         l.setPadding(p, p, p, p);
         return l;
@@ -278,7 +278,7 @@ final class Ui {
     /** A thin line between a sheet's groups */
     static View divider(Context c) {
         View v = new View(c);
-        v.setBackgroundColor(col(c, R.color.bn_card_stroke));
+        v.setBackgroundColor(col(c, R.color.pn_card_stroke));
         v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 1)));
         return v;
     }
@@ -298,7 +298,7 @@ final class Ui {
         // consumes the insets, so the listener below never ran and the column had no gutter and no width limit (cards from edge to edge on Android 13)
         a.getWindow().setDecorFitsSystemWindows(false);
         View scrim = new View(a);
-        ThemeParts.paint(scrim, ThemeParts.Part.TOPBAR, (col(a, R.color.bn_bg) & 0x00FFFFFF) | 0xEE000000);
+        ThemeParts.paint(scrim, ThemeParts.Part.TOPBAR, (col(a, R.color.pn_bg) & 0x00FFFFFF) | 0xEE000000);
         ScrollView scroll = new ScrollView(a);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
@@ -350,7 +350,7 @@ final class Ui {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(pad, 0, dp(c, 8), 0);
             col.addView(t);
-            TextView s = text(c, subtitle, 11, R.color.bn_accent, 600);
+            TextView s = text(c, subtitle, 11, R.color.pn_accent, 600);
             s.setMaxLines(3);   // the build tag and its commit wrap rather than end in an ellipsis
             s.setEllipsize(TextUtils.TruncateAt.END);
             s.setTextIsSelectable(true);
@@ -370,7 +370,7 @@ final class Ui {
      */
     static void focusCard(Context c, LinearLayout card, View.OnClickListener l) {
         android.graphics.drawable.StateListDrawable s = new android.graphics.drawable.StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, ThemeParts.surface(c, ThemeParts.Part.CARD, col(c, R.color.bn_card), dp(c, 20), col(c, R.color.bn_accent), dp(c, 2.5f)));
+        s.addState(new int[]{android.R.attr.state_focused}, ThemeParts.surface(c, ThemeParts.Part.CARD, col(c, R.color.pn_card), dp(c, 20), col(c, R.color.pn_accent), dp(c, 2.5f)));
         s.addState(new int[]{}, card.getBackground());
         card.setBackground(s);
         card.setFocusable(true);
@@ -381,7 +381,7 @@ final class Ui {
     /** A state line as a pill (the tint, a hairline edge), like the state chip of the settings pages; the words and their color are set by status() */
     static TextView pill(TextView t) {
         Context c = t.getContext();
-        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.bn_tint), dp(c, 999), col(c, R.color.bn_card_stroke), dp(c, 1)));
+        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.pn_tint), dp(c, 999), col(c, R.color.pn_card_stroke), dp(c, 1)));
         t.setPadding(dp(c, 10), dp(c, 4), dp(c, 12), dp(c, 4));
         return t;
     }
@@ -399,10 +399,10 @@ final class Ui {
     private static void style(Context c, View b, Kind k, float radiusDp) {
         int fill, stroke = 0;
         switch (k) {
-            case PRIMARY: fill = col(c, R.color.bn_banana); break;
-            case TONAL: fill = col(c, R.color.bn_tint); break;
-            case SOFT: fill = Color.TRANSPARENT; stroke = col(c, R.color.bn_card_stroke); break;
-            case DANGER: fill = col(c, R.color.bn_danger_tint); break;
+            case PRIMARY: fill = col(c, R.color.pn_primary); break;
+            case TONAL: fill = col(c, R.color.pn_tint); break;
+            case SOFT: fill = Color.TRANSPARENT; stroke = col(c, R.color.pn_card_stroke); break;
+            case DANGER: fill = col(c, R.color.pn_danger_tint); break;
             default: fill = Color.TRANSPARENT; break;
         }
         b.setBackground(ThemeParts.pressable(c, k == Kind.PRIMARY ? ThemeParts.Part.PRIMARY : ThemeParts.Part.BUTTON, fill, dp(c, radiusDp), stroke, stroke != 0 ? dp(c, 1.5f) : 0));
@@ -410,10 +410,10 @@ final class Ui {
 
     private static int textColor(Kind k) {
         switch (k) {
-            case PRIMARY: return R.color.bn_on_banana;
-            case DANGER: return R.color.bn_danger;
-            case QUIET: return R.color.bn_accent;
-            default: return R.color.bn_text;
+            case PRIMARY: return R.color.pn_on_primary;
+            case DANGER: return R.color.pn_danger;
+            case QUIET: return R.color.pn_accent;
+            default: return R.color.pn_text;
         }
     }
 
@@ -493,7 +493,7 @@ final class Ui {
     /** A square icon button, 44 dp, 14 dp corners (a page's back and settings buttons, a card's ⋯) */
     static ImageView iconButton(Context c, int drawable, String description, Kind k, View.OnClickListener l) {
         ImageView v = new ImageView(c);
-        v.setImageDrawable(icon(c, drawable, R.color.bn_text));
+        v.setImageDrawable(icon(c, drawable, R.color.pn_text));
         v.setScaleType(ImageView.ScaleType.CENTER);
         style(c, v, k, 14);
         v.setContentDescription(description);
@@ -522,7 +522,7 @@ final class Ui {
     /** The banana with a face in a leaf-green circle (Home's header) */
     static ImageView badge(Context c, int sizeDp) {
         ImageView v = new ImageView(c);
-        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_banana_happy), -0.16f));   // the banana fills more of the circle
+        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_peanut_happy), -0.16f));   // the banana fills more of the circle
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(0xFF1E5B3A);
@@ -535,8 +535,8 @@ final class Ui {
 
     static ProgressBar progress(Context c) {
         ProgressBar bar = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setProgressTintList(ColorStateList.valueOf(col(c, R.color.bn_banana_deep)));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(col(c, R.color.bn_card_stroke)));
+        bar.setProgressTintList(ColorStateList.valueOf(col(c, R.color.pn_primary_deep)));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(col(c, R.color.pn_card_stroke)));
         bar.setScaleY(1.6f);
         return bar;
     }
@@ -561,16 +561,16 @@ final class Ui {
             view.setMinimumHeight(dp(c, 52));
             view.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, Color.TRANSPARENT, dp(c, 12), 0, 0));
             view.setOnClickListener(dev.peanuts.ui.Feel.row(l));   // PEANUTS: a row's tap ticks and dips (dev.peanuts.ui.Feel; null stays null)
-            tile = text(c, emoji, 17, R.color.bn_text, 400);
+            tile = text(c, emoji, 17, R.color.pn_text, 400);
             tile.setGravity(Gravity.CENTER);
             tile.setIncludeFontPadding(false);
-            tile.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, col(c, R.color.bn_tint), dp(c, 11), 0, 0));
+            tile.setBackground(ThemeParts.surface(c, ThemeParts.Part.TILE, col(c, R.color.pn_tint), dp(c, 11), 0, 0));
             tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             view.addView(tile, new LinearLayout.LayoutParams(dp(c, 36), dp(c, 36)));
             LinearLayout col = new LinearLayout(c);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(dp(c, 12), 0, dp(c, 8), 0);
-            this.title = text(c, title, 15, R.color.bn_text, 600);
+            this.title = text(c, title, 15, R.color.pn_text, 600);
             this.title.setMaxLines(3);   // one line at the normal font scale (titles are kept short); a large font scale wraps it rather than cut it
             this.title.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(this.title);
@@ -581,7 +581,7 @@ final class Ui {
             LinearLayout.LayoutParams vp = fill();
             vp.topMargin = dp(c, 1);
             col.addView(value, vp);
-            status = text(c, "", 12, R.color.bn_danger, 600);
+            status = text(c, "", 12, R.color.pn_danger, 600);
             status.setMaxLines(2);
             status.setVisibility(View.GONE);   // shown by status(…)
             LinearLayout.LayoutParams sp = fill();
@@ -614,7 +614,7 @@ final class Ui {
 
         Setting chevron(Context c) {
             ImageView ch = new ImageView(c);
-            ch.setImageDrawable(icon(c, R.drawable.ic_chevron, R.color.bn_text_2));
+            ch.setImageDrawable(icon(c, R.drawable.ic_chevron, R.color.pn_text_2));
             ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             view.addView(ch, new LinearLayout.LayoutParams(dp(c, 20), dp(c, 20)));
             return this;
@@ -677,13 +677,13 @@ final class Ui {
         Segmented(Context c, String[] labels, int sel, java.util.function.IntConsumer pick) {
             super(c);
             setOrientation(HORIZONTAL);
-            setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.bn_tint), dp(c, 14), col(c, R.color.bn_card_stroke), dp(c, 1)));
+            setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.pn_tint), dp(c, 14), col(c, R.color.pn_card_stroke), dp(c, 1)));
             int p = dp(c, 3);
             setPadding(p, p, p, p);
             items = new TextView[labels.length];
             for (int k = 0; k < labels.length; k++) {
                 int i = k;
-                TextView t = text(c, labels[k], 14, R.color.bn_text, 700);
+                TextView t = text(c, labels[k], 14, R.color.pn_text, 700);
                 t.setGravity(Gravity.CENTER);
                 t.setSingleLine(true);
                 t.setEllipsize(TextUtils.TruncateAt.END);
@@ -703,11 +703,11 @@ final class Ui {
             Context c = getContext();
             for (int i = 0; i < items.length; i++) {
                 boolean on = i == k;
-                items[i].setBackground(on && !ThemeParts.slides(c) ? ThemeParts.surface(c, ThemeParts.Part.PRIMARY, col(c, R.color.bn_banana), dp(c, 11), 0, 0) : ThemeParts.pressable(c, ThemeParts.Part.ROW, Color.TRANSPARENT, dp(c, 11), 0, 0));
-                items[i].setTextColor(col(c, on ? R.color.bn_on_banana : R.color.bn_text_2));
+                items[i].setBackground(on && !ThemeParts.slides(c) ? ThemeParts.surface(c, ThemeParts.Part.PRIMARY, col(c, R.color.pn_primary), dp(c, 11), 0, 0) : ThemeParts.pressable(c, ThemeParts.Part.ROW, Color.TRANSPARENT, dp(c, 11), 0, 0));
+                items[i].setTextColor(col(c, on ? R.color.pn_on_primary : R.color.pn_text_2));
                 items[i].setSelected(on);
             }
-            ThemeParts.slide(this, items[k], ThemeParts.Part.PRIMARY, col(c, R.color.bn_banana), dp(c, 11));
+            ThemeParts.slide(this, items[k], ThemeParts.Part.PRIMARY, col(c, R.color.pn_primary), dp(c, 11));
         }
     }
 
@@ -727,18 +727,18 @@ final class Ui {
             boolean on = k == sel;
             LinearLayout tab = new LinearLayout(c);
             tab.setOrientation(LinearLayout.VERTICAL);
-            TextView t = text(c, labels[k], 15, on ? R.color.bn_accent : R.color.bn_text_2, on ? 700 : 600);
+            TextView t = text(c, labels[k], 15, on ? R.color.pn_accent : R.color.pn_text_2, on ? 700 : 600);
             t.setSingleLine(true);
             t.setGravity(Gravity.CENTER);
             t.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 8));
             tab.addView(t);
             View bar = new View(c);
-            bar.setBackground(ThemeParts.surface(c, ThemeParts.Part.TAB, col(c, R.color.bn_accent), dp(c, 2), 0, 0));
+            bar.setBackground(ThemeParts.surface(c, ThemeParts.Part.TAB, col(c, R.color.pn_accent), dp(c, 2), 0, 0));
             bar.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
             LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 3));
             bl.leftMargin = bl.rightMargin = dp(c, 8);
             tab.addView(bar, bl);
-            tab.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, on ? ThemeParts.selected(c, col(c, R.color.bn_tint)) : Color.TRANSPARENT, dp(c, 10), 0, 0));
+            tab.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, on ? ThemeParts.selected(c, col(c, R.color.pn_tint)) : Color.TRANSPARENT, dp(c, 10), 0, 0));
             tab.setClickable(true);
             tab.setFocusable(true);
             tab.setSelected(on);
@@ -754,13 +754,13 @@ final class Ui {
 
     /** One entry of a page's side rail (wide screens: the sections of Game settings): an emoji and a label, the current one on the tint in the accent */
     static TextView navItem(Context c, String emoji, CharSequence label, boolean selected, View.OnClickListener l) {
-        TextView t = text(c, emoji + "   " + label, 15, selected ? R.color.bn_accent : R.color.bn_text, selected ? 700 : 600);
+        TextView t = text(c, emoji + "   " + label, 15, selected ? R.color.pn_accent : R.color.pn_text, selected ? 700 : 600);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setMinHeight(dp(c, 46));
         t.setPadding(dp(c, 14), 0, dp(c, 12), 0);
-        t.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, selected ? col(c, R.color.bn_tint) : Color.TRANSPARENT, dp(c, 12), 0, 0));
+        t.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, selected ? col(c, R.color.pn_tint) : Color.TRANSPARENT, dp(c, 12), 0, 0));
         t.setClickable(true);
         t.setFocusable(true);
         t.setSelected(selected);
@@ -771,10 +771,10 @@ final class Ui {
 
     /** A page's state chip under its header ("Adreno 840 · Qualcomm 842.44"): a leaf dot and the words, on the tint */
     static TextView statusChip(Context c, CharSequence s) {
-        TextView t = text(c, "", 12, R.color.bn_text, 600);
+        TextView t = text(c, "", 12, R.color.pn_text, 600);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.bn_tint), dp(c, 999), col(c, R.color.bn_card_stroke), dp(c, 1)));
+        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.pn_tint), dp(c, 999), col(c, R.color.pn_card_stroke), dp(c, 1)));
         t.setPadding(dp(c, 10), dp(c, 5), dp(c, 12), dp(c, 5));
         statusChip(t, s);
         return t;
@@ -783,22 +783,22 @@ final class Ui {
     /** A state chip's words again (they become known later) */
     static void statusChip(TextView t, CharSequence s) {
         android.text.SpannableString sp = new android.text.SpannableString("●  " + s);
-        sp.setSpan(new android.text.style.ForegroundColorSpan(col(t.getContext(), R.color.bn_leaf)), 0, 1, 0);
+        sp.setSpan(new android.text.style.ForegroundColorSpan(col(t.getContext(), R.color.pn_leaf)), 0, 1, 0);
         t.setText(sp);
         t.setContentDescription(s);
     }
 
     /** A small rounded tag (a row's "Recommended" or "Changed"): the accent on the tint, or with warn the danger colour on the warning tint; both read in light and dark */
     static TextView tag(Context c, CharSequence s, boolean warn) {
-        TextView t = text(c, s, 11, R.color.bn_accent, 700);
+        TextView t = text(c, s, 11, R.color.pn_accent, 700);
         t.setSingleLine(true);
         t.setPadding(dp(c, 8), dp(c, 2), dp(c, 8), dp(c, 2));
         styleTag(c, t, warn);
         return t;
     }
     private static void styleTag(Context c, TextView t, boolean warn) {
-        t.setTextColor(col(c, warn ? R.color.bn_danger : R.color.bn_accent));
-        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, warn ? R.color.bn_warn_tint : R.color.bn_tint), dp(c, 999), 0, 0));
+        t.setTextColor(col(c, warn ? R.color.pn_danger : R.color.pn_accent));
+        t.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, warn ? R.color.pn_warn_tint : R.color.pn_tint), dp(c, 999), 0, 0));
     }
 
     // ---- Dialogs ----
@@ -817,7 +817,7 @@ final class Ui {
                 .setPositiveButton(yes, (x, w) -> r.run()).setNegativeButton("Cancel", null).create();
         d.setOnShowListener(x -> {
             Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (b != null) b.setTextColor(col(a, R.color.bn_danger));
+            if (b != null) b.setTextColor(col(a, R.color.pn_danger));
             Button n = d.getButton(AlertDialog.BUTTON_NEGATIVE);
             if (n != null) n.requestFocus();
         });

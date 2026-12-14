@@ -1,5 +1,5 @@
-"""Themes (Settings › App › Look › Theme, dev.peanuts.ui.Themes): every one of Banana's bn_* colours is a theme colour list in the Peanuts overlay,
-every theme sets every colour, Classic keeps Banana's two sets, text stays readable on every theme, and BananaBackgroundView keeps its
+"""Themes (Settings › App › Look › Theme, dev.peanuts.ui.Themes): every one of Banana's pn_* colours is a theme colour list in the Peanuts overlay,
+every theme sets every colour, Classic keeps Banana's two sets, text stays readable on every theme, and PeanutBackgroundView keeps its
 three Backdrop lines."""
 import math
 import re
@@ -15,13 +15,13 @@ MAIN_RES = APP / 'main/res'
 RES = APP / 'main/res'
 THEMES_XML = RES / 'values/peanuts_themes.xml'
 THEMES_JAVA = APP / 'main/java/dev/peanuts/ui/Themes.java'
-BACKGROUND = APP / 'main/java/dev/peanuts/app/BananaBackgroundView.java'
+BACKGROUND = APP / 'main/java/dev/peanuts/app/PeanutBackgroundView.java'
 CLASSIC = re.compile(r'<color name="pn_classic_([a-z0-9_]+)">(#[0-9A-Fa-f]{8})</color>')
 
 
 def upstream(night=False):
-    """Banana's bn_* colours, as Classic keeps them since main's own copies went with the overlay's merge"""
-    return {'bn_' + n: v for n, v in CLASSIC.findall((RES / ('values-night' if night else 'values') / 'peanuts_classic_colors.xml').read_text(encoding='utf-8'))}
+    """Banana's pn_* colours, as Classic keeps them since main's own copies went with the overlay's merge"""
+    return {'pn_' + n: v for n, v in CLASSIC.findall((RES / ('values-night' if night else 'values') / 'peanuts_classic_colors.xml').read_text(encoding='utf-8'))}
 
 
 def attr_of(name):
@@ -72,20 +72,20 @@ class ThemeColours(unittest.TestCase):
             self.assertEqual(set(items), attrs, name)
 
     def test_classic_is_upstream(self):
-        """The drift check: Classic's copies are upstream's bn_* values, day and night (re-copy them when upstream changes a colour)"""
+        """The drift check: Classic's copies are upstream's pn_* values, day and night (re-copy them when upstream changes a colour)"""
         for night in (False, True):
             up = upstream(night)
-            self.assertEqual({'bn_' + k: v for k, v in classic(night).items()}, up, 'night' if night else 'day')
+            self.assertEqual({'pn_' + k: v for k, v in classic(night).items()}, up, 'night' if night else 'day')
         for k, v in styles()['Classic'].items():
             self.assertTrue(v.startswith('@color/pn_classic_'), k)
 
     def test_theme_banana_sets_classic(self):
-        """Theme.Banana (so the window Android draws before the app runs resolves the colour lists) sets Classic's colours, and is the only one"""
+        """Theme.Peanuts (so the window Android draws before the app runs resolves the colour lists) sets Classic's colours, and is the only one"""
         item = re.compile(r'<item name="([^"]+)">([^<]+)</item>')
-        style = re.compile(r'<style name="Theme\.Banana" parent="([^"]+)">(.*?)</style>', re.S)
+        style = re.compile(r'<style name="Theme\.Peanuts" parent="([^"]+)">(.*?)</style>', re.S)
         for q in ('', '-night'):
             self.assertIsNone(style.search((MAIN_RES / ('values%s/themes.xml' % q)).read_text(encoding='utf-8')), q)
-            ours = style.search((RES / ('values%s/peanuts_theme_banana.xml' % q)).read_text(encoding='utf-8'))
+            ours = style.search((RES / ('values%s/peanuts_theme.xml' % q)).read_text(encoding='utf-8'))
             mine = dict(item.findall(ours.group(2)))
             self.assertEqual({k: v for k, v in mine.items() if k.startswith('pn')}, {attr_of(n): '@color/pn_classic_' + n[3:] for n in upstream()}, q)
 
@@ -106,13 +106,13 @@ class Readable(unittest.TestCase):
     """Text 4.5 : 1 on the ground and on cards, the button's text on the button, the focus 3 : 1, the ready and danger marks 3 : 1"""
 
     def check(self, name, c):
-        need = [('text', 'bg', 4.5), ('text_2', 'bg', 4.5), ('text', 'card', 4.5), ('text_2', 'card', 4.5), ('on_banana', 'banana', 4.5),
+        need = [('text', 'bg', 4.5), ('text_2', 'bg', 4.5), ('text', 'card', 4.5), ('text_2', 'card', 4.5), ('on_primary', 'primary', 4.5),
                 ('text', 'tint', 4.5), ('accent', 'bg', 3), ('accent', 'card', 3), ('leaf', 'card', 3), ('danger', 'card', 3)]
         for a, b, least in need:
             self.assertGreaterEqual(round(contrast(c[a], c[b]), 2), least, '%s: %s on %s' % (name, a, b))
 
     def test_every_theme(self):
-        back = {attr_of('bn_' + k): k for k in classic(False)}
+        back = {attr_of('pn_' + k): k for k in classic(False)}
         for name, items in styles().items():
             if name == 'Classic':
                 continue
@@ -195,10 +195,10 @@ class Custom(unittest.TestCase):
         self.assertEqual([grounds[n.capitalize()]['pnText2'] for n in names], java_ints(self.JAVA, 'GROUND_QUIET'))
         acc = java_strings(self.JAVA, 'ACCENTS')
         self.assertEqual(sorted(accents), sorted([a.capitalize() + v for a in acc for v in ('Dark', 'Light')]))
-        self.assertEqual([accents[a.capitalize() + 'Dark']['pnBanana'] for a in acc], java_ints(self.JAVA, 'ACCENT_COLOURS'))
+        self.assertEqual([accents[a.capitalize() + 'Dark']['pnPrimary'] for a in acc], java_ints(self.JAVA, 'ACCENT_COLOURS'))
 
     def test_every_pair_is_readable(self):
-        back = {attr_of('bn_' + k): k for k in classic(False)}
+        back = {attr_of('pn_' + k): k for k in classic(False)}
         for g, gi in layered('PeanutsGround').items():
             for a, ai in layered('PeanutsAccent').items():
                 if (g == 'Light') != a.endswith('Light'):
@@ -430,7 +430,7 @@ class Parts(unittest.TestCase):
         self.assertIn('static boolean springs(Context c) {\n        Look l = look(c);\n        return !l.built && l.feel == Feel.SPRING;', java)
         self.assertIn('public static boolean slides(Context c) { return springs(c); }', java)
         self.assertIn('        if (!slides(c)) return;\n        Slide.to(group, chosen, made(c, look(c), p, fill, radiusPx, 0, 0));', java)
-        picked = 'items[i].setBackground(on && !ThemeParts.slides(c) ? ThemeParts.surface(c, ThemeParts.Part.PRIMARY, col(c, R.color.bn_banana), dp(c, 11), 0, 0) : '
+        picked = 'items[i].setBackground(on && !ThemeParts.slides(c) ? ThemeParts.surface(c, ThemeParts.Part.PRIMARY, col(c, R.color.pn_primary), dp(c, 11), 0, 0) : '
         self.assertIn(picked, self.src('Ui.java', True))
         self.assertIn(picked, self.src('PUi.java'))
         self.assertIn('l.setBackground(on && !ThemeParts.slides(a) ? ThemeParts.surface(a, ThemeParts.Part.PRIMARY, ', self.src('SettingsPage.java'))

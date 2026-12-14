@@ -23,7 +23,7 @@ import android.widget.TextView;
 
 import java.io.File;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 import dev.peanuts.smooth.Smooth;
 import dev.peanuts.smooth.SmoothItems;
@@ -55,7 +55,7 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
 
     private final Activity a;
     private final View ground;   // the screen's colour and the drifting background (Home's layer fades it in over Home)
-    private final BananaBackgroundView back;
+    private final PeanutBackgroundView back;
     private final View peanut;
     private final LinearLayout col;
     private final ImageView img;   // the cover, null without one
@@ -155,8 +155,8 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
         setFocusable(NOT_FOCUSABLE);   // but no focus stop of its own: the focus highlight would grey the whole screen, and the card's buttons take the pad
         setDefaultFocusHighlightEnabled(false);
         FrameLayout g = new FrameLayout(act);
-        g.setBackgroundColor(PUi.col(act, R.color.bn_bg));
-        back = new BananaBackgroundView(act);
+        g.setBackgroundColor(PUi.col(act, R.color.pn_bg));
+        back = new PeanutBackgroundView(act);
         BackgroundFlow.clock(back);   // on the clock: Home's layer and the game's start screen drift as one
         g.addView(back, new LayoutParams(-1, -1));
         back.setRunning(Motion.on());
@@ -189,7 +189,7 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
             art.addView(img, ip);
         } else img = null;
         peanut = new Shell(act);
-        peanut.setBackground(PUi.round(PUi.col(act, R.color.bn_card), nut / 2f, PUi.col(act, R.color.bn_banana_deep), PUi.dp(act, 3)));
+        peanut.setBackground(PUi.round(PUi.col(act, R.color.pn_card), nut / 2f, PUi.col(act, R.color.pn_primary_deep), PUi.dp(act, 3)));
         peanut.setElevation(PUi.dp(act, 10));
         peanut.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         art.addView(peanut, new LayoutParams(nut, nut, icon != null ? Gravity.BOTTOM | Gravity.END : Gravity.CENTER));
@@ -200,7 +200,7 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
         } else letter = null;
         col.addView(art, new LinearLayout.LayoutParams(-2, -2));
         if (name != null && !name.isEmpty() && !"null".equals(name)) {
-            title = PUi.text(act, name, 22, R.color.bn_text, 700);
+            title = PUi.text(act, name, 22, R.color.pn_text, 700);
             title.setGravity(Gravity.CENTER);
             title.setMaxLines(2);
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(PUi.dp(act, 420), -2);
@@ -339,7 +339,7 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
         if (card != null) return;
         card = PUi.card(a);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView t = PUi.text(a, afterFirstFrame ? "The game stopped" : "The game stopped while starting", 18, R.color.bn_text, 700);
+        TextView t = PUi.text(a, afterFirstFrame ? "The game stopped" : "The game stopped while starting", 18, R.color.pn_text, 700);
         t.setGravity(Gravity.CENTER);
         card.addView(t, PUi.wrap());
         TextView l = PUi.small(a, "Share log sends what happened, so it can be looked into.");
@@ -363,7 +363,7 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
     private static void focusLook(View b) {
         Context c = b.getContext();
         android.graphics.drawable.GradientDrawable outer = new android.graphics.drawable.GradientDrawable();
-        outer.setColor((c.getColor(R.color.bn_accent) & 0x00FFFFFF) | 0x26000000);
+        outer.setColor((c.getColor(R.color.pn_accent) & 0x00FFFFFF) | 0x26000000);
         outer.setStroke(PUi.dp(c, 3), 0xFFFFFFFF);
         outer.setCornerRadius(PUi.dp(c, 14));
         android.graphics.drawable.GradientDrawable inner = new android.graphics.drawable.GradientDrawable();

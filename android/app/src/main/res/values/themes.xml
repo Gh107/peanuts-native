@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- PEANUTS: Add mod (dev.peanuts.mods.ModShareActivity): only its dialogs show, over the app that shared the file -->
-    <style name="Theme.Banana.Share">
+    <style name="Theme.Peanuts.Share">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">false</item>
@@ -9,17 +9,17 @@
     </style>
 
     <!-- Dialogs: a rounded cream card; buttons in the deep gold accent -->
-    <style name="Theme.Banana.Dialog" parent="android:Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorAccent">@color/bn_accent</item>
-        <item name="android:colorControlActivated">@color/bn_accent</item>
-        <item name="android:colorBackground">@color/bn_card</item>
-        <item name="android:textColorPrimary">@color/bn_text</item>
-        <item name="android:textColorSecondary">@color/bn_text_2</item>
-        <item name="android:windowBackground">@drawable/bn_dialog_bg</item>
-        <item name="android:buttonBarButtonStyle">@style/Banana.DialogButton</item>
+    <style name="Theme.Peanuts.Dialog" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/pn_accent</item>
+        <item name="android:colorControlActivated">@color/pn_accent</item>
+        <item name="android:colorBackground">@color/pn_card</item>
+        <item name="android:textColorPrimary">@color/pn_text</item>
+        <item name="android:textColorSecondary">@color/pn_text_2</item>
+        <item name="android:windowBackground">@drawable/pn_dialog_bg</item>
+        <item name="android:buttonBarButtonStyle">@style/Peanuts.DialogButton</item>
     </style>
 
-    <style name="Banana.DialogButton" parent="android:Widget.Material.Light.Button.Borderless.Colored">
+    <style name="Peanuts.DialogButton" parent="android:Widget.Material.Light.Button.Borderless.Colored">
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textSize">15sp</item>

@@ -111,7 +111,7 @@ public final class GamePictures {
         android.view.ViewGroup.LayoutParams lp = tile.getLayoutParams();
         lp.width = lp.height = PUi.dp(c, 36);
         tile.setLayoutParams(lp);
-        tile.setBackground(PUi.round(PUi.col(c, dev.peanuts.app.R.color.bn_tint), PUi.dp(c, 11), 0, 0));
+        tile.setBackground(PUi.round(PUi.col(c, dev.peanuts.app.R.color.pn_tint), PUi.dp(c, 11), 0, 0));
         r.setPadding(PUi.dp(c, 10), PUi.dp(c, 7), PUi.dp(c, 10), PUi.dp(c, 7));
         r.setMinimumHeight(PUi.dp(c, 52));
         r.setFocusable(true);

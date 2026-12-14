@@ -223,8 +223,8 @@ final class Folders {
 
     /** One folder: a soft card with its name, its path (selectable) and its buttons */
     private static void row(MainActivity a, dev.peanuts.ui.Sheet.Body box, String title, String value, String b1, View.OnClickListener l1, String b2, View.OnClickListener l2) {
-        LinearLayout c = Ui.inner(a, R.color.bn_tint);
-        c.addView(Ui.text(a, title, 16, R.color.bn_text, 700));
+        LinearLayout c = Ui.inner(a, R.color.pn_tint);
+        c.addView(Ui.text(a, title, 16, R.color.pn_text, 700));
         TextView v = Ui.small(a, value);
         v.setTextIsSelectable(true);
         Ui.add(c, v, 4);

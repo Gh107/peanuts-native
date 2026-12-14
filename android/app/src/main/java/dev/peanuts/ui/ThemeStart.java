@@ -9,7 +9,7 @@ import android.net.Uri;
 
 /**
  * Puts the chosen theme on a process before its first activity (Themes.start). A provider is made before the application's onCreate, in the process
- * it is declared for, so it needs no line in upstream's NxApp: one entry per process whose screens read bn_* (the launcher's, the readiness check's,
+ * it is declared for, so it needs no line in upstream's NxApp: one entry per process whose screens read pn_* (the launcher's, the readiness check's,
  * the game's: its start cover and the second screen's pages). It serves nothing.
  */
 public class ThemeStart extends ContentProvider {

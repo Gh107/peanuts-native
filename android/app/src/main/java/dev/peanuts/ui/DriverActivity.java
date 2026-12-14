@@ -20,7 +20,7 @@ import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.TextView;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 
 import org.json.JSONArray;
@@ -121,8 +121,8 @@ public final class DriverActivity extends Activity {
         gameTitleId = getIntent().getStringExtra("title_id");
         gameName = getIntent().getStringExtra("game_name");
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(PUi.col(this, R.color.bn_bg));
-        frame.addView(new BananaBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
+        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         content = PUi.page(this, frame, 760);
         ((View) content.getParent()).setFocusable(false);   // past a long text the page scrolls on; as the focus itself it would grey out whole
@@ -237,7 +237,7 @@ public final class DriverActivity extends Activity {
             bar.setIndeterminate(true);
             PUi.add(content, bar, 12);
         } else if (fileResult != null) {
-            PUi.add(content, PUi.status(this, fileResult, fileFailed ? R.color.bn_danger : R.color.bn_leaf), 12);
+            PUi.add(content, PUi.status(this, fileResult, fileFailed ? R.color.pn_danger : R.color.pn_leaf), 12);
         }
         if (focus != null) { View f = focus; f.post(f::requestFocus); focusSource = null; }
     }
@@ -264,7 +264,7 @@ public final class DriverActivity extends Activity {
         if (s.length() > 0) s.append('\n');
         int from = s.length();
         s.append(problem);
-        s.setSpan(new android.text.style.ForegroundColorSpan(getColor(R.color.bn_danger)), from, s.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new android.text.style.ForegroundColorSpan(getColor(R.color.pn_danger)), from, s.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return s;
     }
 
@@ -413,7 +413,7 @@ public final class DriverActivity extends Activity {
             LinearLayout head = PUi.row(this);
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            col.addView(PUi.text(this, r.title, 17, R.color.bn_text, 700));
+            col.addView(PUi.text(this, r.title, 17, R.color.pn_text, 700));
             col.addView(PUi.small(this, when + ", " + r.assets.size() + " files."));
             head.addView(col, PUi.weight());
             if (toggle != null) head.addView(toggle);
@@ -432,14 +432,14 @@ public final class DriverActivity extends Activity {
         LinearLayout top = PUi.row(this);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(title != null ? PUi.text(this, title, 17, R.color.bn_text, 700) : PUi.text(this, a.name, 15, R.color.bn_text, 600));
+        col.addView(title != null ? PUi.text(this, title, 17, R.color.pn_text, 700) : PUi.text(this, a.name, 15, R.color.pn_text, 600));
         String gpus = DriverMatch.words(a.gpus);
         boolean other = DriverMatch.otherGpu(a.gpus, phone);
         col.addView(PUi.small(this, (when != null ? when + ", " : "") + mb(a.size) + (gpus.isEmpty() ? "." : ", for " + gpus + ".")));
         boolean installed = from.containsKey(a.url);
         boolean mine = job != null && job.url.equals(a.url);
-        if (other) PUi.add(col, PUi.status(this, "Not made for this phone's " + DriverPort.gpu(), R.color.bn_danger), 2);
-        else if (installed && !(mine && job.finished)) PUi.add(col, PUi.status(this, "Installed from this file", R.color.bn_leaf), 2);   // else the install's own line says it
+        if (other) PUi.add(col, PUi.status(this, "Not made for this phone's " + DriverPort.gpu(), R.color.pn_danger), 2);
+        else if (installed && !(mine && job.finished)) PUi.add(col, PUi.status(this, "Installed from this file", R.color.pn_leaf), 2);   // else the install's own line says it
         top.addView(col, PUi.weight());
         Button b = PUi.button(this, installed ? "Install again" : "Install", other || installed ? PUi.Kind.TONAL : PUi.Kind.PRIMARY, v -> {
             if (!other) { download(a); return; }
@@ -458,7 +458,7 @@ public final class DriverActivity extends Activity {
                 PUi.add(box, jobText, 4);
                 progress();
             } else {
-                PUi.add(box, PUi.status(this, job.result, job.failed ? R.color.bn_danger : R.color.bn_leaf), 8);
+                PUi.add(box, PUi.status(this, job.result, job.failed ? R.color.pn_danger : R.color.pn_leaf), 8);
             }
         }
         return box;
@@ -607,7 +607,7 @@ public final class DriverActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(this, 6), 0, PUi.dp(this, 8), 0);
-        col.addView(PUi.text(this, title, 16, R.color.bn_text, 600));
+        col.addView(PUi.text(this, title, 16, R.color.pn_text, 600));
         if (line != null && line.length() > 0) col.addView(PUi.small(this, line));
         r.addView(col, PUi.weight());
         return r;
@@ -615,7 +615,7 @@ public final class DriverActivity extends Activity {
 
     private View chevron() {
         android.widget.ImageView ch = new android.widget.ImageView(this);
-        ch.setImageDrawable(PUi.icon(this, R.drawable.ic_chevron, R.color.bn_text_2));
+        ch.setImageDrawable(PUi.icon(this, R.drawable.ic_chevron, R.color.pn_text_2));
         ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ch.setLayoutParams(new LinearLayout.LayoutParams(PUi.dp(this, 20), PUi.dp(this, 20)));
         return ch;

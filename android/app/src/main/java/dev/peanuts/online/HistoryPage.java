@@ -65,7 +65,7 @@ final class HistoryPage {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(PUi.dp(c, 52));
         r.setPadding(PUi.dp(c, 14), PUi.dp(c, 6), PUi.dp(c, 14), PUi.dp(c, 6));
-        TextView n = PUi.text(c, name, 16, R.color.bn_text, 600);
+        TextView n = PUi.text(c, name, 16, R.color.pn_text, 600);
         n.setSingleLine(true);
         n.setEllipsize(android.text.TextUtils.TruncateAt.END);
         r.addView(n);

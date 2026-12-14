@@ -142,7 +142,7 @@ public final class UsersPage {
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
-        return PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(c, on ? 2 : 1));
+        return PUi.round(PUi.col(c, R.color.pn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.pn_primary : R.color.pn_card_stroke), PUi.dp(c, on ? 2 : 1));
     }
 
     private View card(UsersPort.User u, int index) {
@@ -155,7 +155,7 @@ public final class UsersPage {
         c.setClickable(true);
         c.setContentDescription(u.name);
         c.addView(UserFace.box(a, u.name, UserPictures.of(a.getFilesDir(), u.uid, index), 84, 14, true));
-        TextView name = PUi.text(a, u.name, 15, R.color.bn_text, 600);
+        TextView name = PUi.text(a, u.name, 15, R.color.pn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setPadding(PUi.dp(a, 4), PUi.dp(a, 6), PUi.dp(a, 4), 0);
@@ -175,14 +175,14 @@ public final class UsersPage {
         c.setGravity(Gravity.CENTER);
         c.setMinimumHeight(PUi.dp(a, 136));
         GradientDrawable d = PUi.round(0, PUi.dp(a, 18), 0, 0);
-        d.setStroke(PUi.dp(a, 1.5f), PUi.col(a, R.color.bn_text_2), PUi.dp(a, 6), PUi.dp(a, 4));
+        d.setStroke(PUi.dp(a, 1.5f), PUi.col(a, R.color.pn_text_2), PUi.dp(a, 6), PUi.dp(a, 4));
         c.setBackground(PUi.ripple(a, d));
         c.setFocusable(true);
         c.setClickable(true);
         ImageView plus = new ImageView(a);
-        plus.setImageDrawable(PUi.icon(a, R.drawable.ic_add, R.color.bn_text_2));
+        plus.setImageDrawable(PUi.icon(a, R.drawable.ic_add, R.color.pn_text_2));
         c.addView(plus, new LinearLayout.LayoutParams(PUi.dp(a, 26), PUi.dp(a, 26)));
-        TextView t = PUi.text(a, "Add a user", 13, R.color.bn_text_2, 600);
+        TextView t = PUi.text(a, "Add a user", 13, R.color.pn_text_2, 600);
         t.setPadding(0, PUi.dp(a, 6), 0, 0);
         c.addView(t, PUi.wrap());
         c.setOnClickListener(Feel.button(v -> addUser()));
@@ -212,7 +212,7 @@ public final class UsersPage {
             if (open) {   // the chosen user: their row and box in one ringed part
                 LinearLayout part = new LinearLayout(a);
                 part.setOrientation(LinearLayout.VERTICAL);
-                part.setBackground(PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 16), PUi.col(a, R.color.bn_banana), PUi.dp(a, 2)));   // the card's own colour: the tonal buttons keep their tint
+                part.setBackground(PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 16), PUi.col(a, R.color.pn_primary), PUi.dp(a, 2)));   // the card's own colour: the tonal buttons keep their tint
                 part.setPadding(0, 0, 0, PUi.dp(a, 10));
                 part.addView(row);
                 View box = box(u);
@@ -247,14 +247,14 @@ public final class UsersPage {
         LinearLayout text = new LinearLayout(a);
         text.setOrientation(LinearLayout.VERTICAL);
         text.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
-        TextView name = PUi.text(a, u.name, open ? 18 : 16, R.color.bn_text, 600);
+        TextView name = PUi.text(a, u.name, open ? 18 : 16, R.color.pn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text.addView(name);
         text.addView(PUi.small(a, meta(u)));
         r.addView(text, PUi.weight());
         ImageView chevron = new ImageView(a);
-        chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_text_2));
+        chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.pn_text_2));
         chevron.setRotation(open ? -90 : 90);
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         r.addView(chevron, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
@@ -325,7 +325,7 @@ public final class UsersPage {
         who.setOrientation(LinearLayout.VERTICAL);
         who.setGravity(Gravity.CENTER_HORIZONTAL);
         who.addView(UserFace.box(c, u.name, UserPictures.of(a.getFilesDir(), u.uid, users.indexOf(u)), 160, 22, false));
-        TextView name = PUi.text(c, u.name, 26, R.color.bn_text, 800);
+        TextView name = PUi.text(c, u.name, 26, R.color.pn_text, 800);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER);
@@ -450,7 +450,7 @@ public final class UsersPage {
         f.setContentDescription("Name");
         dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(a);
         TextView label = PUi.section(a, "Name");
-        label.setTextColor(PUi.col(a, R.color.bn_accent));
+        label.setTextColor(PUi.col(a, R.color.pn_accent));
         label.setPadding(0, 0, 0, 0);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);   // the field says it
         box.group(label);
@@ -458,7 +458,7 @@ public final class UsersPage {
         if (line == null) {
             TextView count = PUi.small(a, NameHint.count(initial));
             count.setGravity(Gravity.END);
-            Runnable tint = () -> count.setTextColor(PUi.col(a, NameHint.over(f.getText().toString()) ? R.color.bn_danger : R.color.bn_text_2));
+            Runnable tint = () -> count.setTextColor(PUi.col(a, NameHint.over(f.getText().toString()) ? R.color.pn_danger : R.color.pn_text_2));
             tint.run();
             f.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int st, int c, int n) { }

@@ -31,7 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 import dev.peanuts.build.KitNotes;
 import dev.peanuts.build.Kits;
@@ -85,7 +85,7 @@ public final class GameCatalogPage extends Activity {
         if (game == null) { finish(); return; }
         getWindow().setDecorFitsSystemWindows(false);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(PUi.col(this, R.color.bn_bg));
+        frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
         setContentView(frame);
         try { build(frame); }
         catch (RuntimeException | LinkageError e) {   // a page of reading: nothing in it may close the app
@@ -139,7 +139,7 @@ public final class GameCatalogPage extends Activity {
         boolean wide = getResources().getConfiguration().screenWidthDp >= GamePage.WIDE_DP;
         mine = GameCatalog.owned(game.titleId);
         state = GameCatalog.state(game.titleId);
-        frame.addView(new BananaBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(this);
@@ -209,7 +209,7 @@ public final class GameCatalogPage extends Activity {
     }
 
     private TextView name(float sp) {
-        TextView t = PUi.text(this, game.name, sp, R.color.bn_text, 800);
+        TextView t = PUi.text(this, game.name, sp, R.color.pn_text, 800);
         t.setMaxLines(3);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setAccessibilityHeading(true);
@@ -231,7 +231,7 @@ public final class GameCatalogPage extends Activity {
         String s = state;
         if (s == null) return PUi.small(this, "Not in your library");
         boolean ready = s.equals("Ready");
-        TextView t = PUi.status(this, "In your library, " + s.toLowerCase(Locale.ROOT), ready ? R.color.bn_leaf : s.equals("Build needed") ? R.color.bn_text_2 : R.color.bn_danger);
+        TextView t = PUi.status(this, "In your library, " + s.toLowerCase(Locale.ROOT), ready ? R.color.pn_leaf : s.equals("Build needed") ? R.color.pn_text_2 : R.color.pn_danger);
         t.setMaxLines(2);
         return t;
     }
@@ -243,7 +243,7 @@ public final class GameCatalogPage extends Activity {
         File kept = new File(dev.peanuts.PeanutsPrefs.iconsDir(this), game.titleId + ".png");
         ImageView v = new ImageView(this);
         v.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        v.setBackground(PUi.round(PUi.col(this, R.color.bn_tint), PUi.dp(this, 16), 0, 0));
+        v.setBackground(PUi.round(PUi.col(this, R.color.pn_tint), PUi.dp(this, 16), 0, 0));
         v.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View x, Outline o) { o.setRoundRect(0, 0, x.getWidth(), x.getHeight(), PUi.dp(x.getContext(), 16)); }
         });
@@ -294,8 +294,8 @@ public final class GameCatalogPage extends Activity {
             first = false;
         }
         if ("Wrong version".equals(state)) {   // the files are a version this app does not build
-            LinearLayout w = PUi.inner(this, R.color.bn_warn_tint);
-            w.addView(PUi.text(this, "Your files have an update this app does not build", 15, R.color.bn_text, 700));
+            LinearLayout w = PUi.inner(this, R.color.pn_warn_tint);
+            w.addView(PUi.text(this, "Your files have an update this app does not build", 15, R.color.pn_text, 700));
             PUi.add(w, PUi.body(this, "Dump update " + GameCatalog.or(game.updates()) + " (title ID " + game.updateId() + ") and add it, then build again."), 4);
             LinearLayout.LayoutParams lp = PUi.fill();
             if (wide) lp.bottomMargin = PUi.dp(this, 10); else lp.topMargin = PUi.dp(this, 14);
@@ -385,7 +385,7 @@ public final class GameCatalogPage extends Activity {
             LinearLayout r = new LinearLayout(this);
             r.setOrientation(LinearLayout.VERTICAL);
             r.setPadding(PUi.dp(this, 10), PUi.dp(this, 8), PUi.dp(this, 10), PUi.dp(this, 8));
-            r.addView(PUi.text(this, s.rows.get(i)[0], 15, R.color.bn_text, 600));
+            r.addView(PUi.text(this, s.rows.get(i)[0], 15, R.color.pn_text, 600));
             CharSequence line = s.rows.get(i)[1];
             if (line != null && line.length() > 0) PUi.add(r, PUi.small(this, line), 2);
             c.addView(r, PUi.fill());

@@ -1,9 +1,9 @@
 package dev.peanuts.ui;
 
 /**
- * Home's background motion while nobody uses the app. The drifting background (BananaBackgroundView: Classic's peanuts and the moving themes) and the glass
+ * Home's background motion while nobody uses the app. The drifting background (PeanutBackgroundView: Classic's peanuts and the moving themes) and the glass
  * that follows it (Glass.watch) draw a frame many times a second; on Home with nothing happening that kept the app drawing forever. The backgrounds Home
- * gates (MainActivity's and the bottom screen's, BananaBackgroundView.stopWhenIdle) move while someone uses the app and stand still {@link #IDLE_MS} after
+ * gates (MainActivity's and the bottom screen's, PeanutBackgroundView.stopWhenIdle) move while someone uses the app and stand still {@link #IDLE_MS} after
  * the last touch, key, stick or focus change; the next input starts them again where they stopped, not where the clock got to meanwhile ({@link #clock}).
  * Pure Java: the callers pass the time (SystemClock.uptimeMillis), so AmbientJvmTest runs it on the JVM.
  */

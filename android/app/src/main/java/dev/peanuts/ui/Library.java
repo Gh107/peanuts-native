@@ -254,8 +254,8 @@ public final class Library {
                 if (inFront && Motion.on() && tile != null && seen) {
                     // the building cover is on screen: its pill shrinks back to the green check and the cover pops, and the rescan that moves it among the
                     // Ready games waits until that was seen
-                    if (coverWords != null) { coverWords.setText("Ready"); coverWords.setTextColor(PUi.col(a, R.color.bn_leaf)); }
-                    if (factsBuild != null) { factsBuild.setText("Ready"); factsBuild.setTextColor(PUi.col(a, R.color.bn_leaf)); }
+                    if (coverWords != null) { coverWords.setText("Ready"); coverWords.setTextColor(PUi.col(a, R.color.pn_leaf)); }
+                    if (factsBuild != null) { factsBuild.setText("Ready"); factsBuild.setTextColor(PUi.col(a, R.color.pn_leaf)); }
                     if (pill != null) { pill.percent(100); pill.finish(() -> Motion.pop(tile)); } else Motion.pop(tile);
                     UI.postDelayed(() -> { if (build == b) build = null; companions.clear(); if (current == Library.this) scan(); }, 400);
                 } else {
@@ -340,7 +340,7 @@ public final class Library {
         column.setMinimumWidth(PUi.dp(a, HEADER_CELL));
         column.addView(PUi.iconButton(a, iconRes, description, PUi.Kind.TONAL, action));
 
-        TextView caption = PUi.text(a, label, 10, R.color.bn_accent, 700);
+        TextView caption = PUi.text(a, label, 10, R.color.pn_accent, 700);
         caption.setSingleLine(true);
         caption.setEllipsize(TextUtils.TruncateAt.END);
         caption.setGravity(Gravity.CENTER);
@@ -400,7 +400,7 @@ public final class Library {
             findCaption.setText(findText.isEmpty() ? "Find" : findText);
             if (!dock) findCaption.setVisibility(findText.isEmpty() ? View.GONE : View.VISIBLE);   // the bar: Find's words beside its icon while it filters
             press(find).setContentDescription(findText.isEmpty() ? "Find a game" : "Find: " + findText);
-            Drawable d = CoverMarks.icon(a, HomeViews.ICONS[homeView], PUi.col(a, R.color.bn_text));
+            Drawable d = CoverMarks.icon(a, HomeViews.ICONS[homeView], PUi.col(a, R.color.pn_text));
             if (d != null) viewIcon.setImageDrawable(d);
             press(view).setContentDescription("View: " + HomeViews.NAMES[homeView] + ". Press for the next view, hold to choose");
         }
@@ -1465,7 +1465,7 @@ public final class Library {
         if (chipsOn[ALL]) chip(chipRow, "All " + all, ALL);
         if (building > 0) {
             SpannableString s = new SpannableString("Building " + building);
-            if (filter != BUILDING) s.setSpan(new ForegroundColorSpan(PUi.col(a, R.color.bn_banana)), 9, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // the count in banana: something runs
+            if (filter != BUILDING) s.setSpan(new ForegroundColorSpan(PUi.col(a, R.color.pn_primary)), 9, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);   // the count in banana: something runs
             chip(chipRow, s, BUILDING);
         }
         if (chipsOn[READY]) chip(chipRow, "Ready " + ready, READY);
@@ -1734,8 +1734,8 @@ public final class Library {
         p.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 30), PUi.dp(a, 30)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(PUi.text(a, "Continue", 11, R.color.bn_accent, 800));
-        TextView n = PUi.text(a, r.name(), 14, R.color.bn_text, 700);
+        words.addView(PUi.text(a, "Continue", 11, R.color.pn_accent, 800));
+        TextView n = PUi.text(a, r.name(), 14, R.color.pn_text, 700);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
         n.setMaxWidth(PUi.dp(a, Math.max(220, widthDp() * 2 / 5)));   // a game's whole name where the tabs leave room (220 dp cut the Thor's short)
@@ -1743,8 +1743,8 @@ public final class Library {
         LinearLayout.LayoutParams wl = PUi.wrap();
         wl.leftMargin = PUi.dp(a, 10);
         p.addView(words, wl);
-        p.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, PUi.col(a, R.color.bn_tint), PUi.dp(a, 21), 0, 0));   // the theme's pill, as Home's bar
-        focusRing(p, PUi.col(a, R.color.bn_tint));
+        p.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, PUi.col(a, R.color.pn_tint), PUi.dp(a, 21), 0, 0));   // the theme's pill, as Home's bar
+        focusRing(p, PUi.col(a, R.color.pn_tint));
         p.setFocusable(true);
         p.setClickable(true);
         p.setContentDescription("Continue " + r.name());
@@ -1760,11 +1760,11 @@ public final class Library {
         LinearLayout c = PUi.row(a);
         c.setGravity(Gravity.CENTER_VERTICAL);
         c.setPadding(PUi.dp(a, 14), PUi.dp(a, 4), PUi.dp(a, 6), PUi.dp(a, 4));
-        c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_warn_tint), PUi.dp(a, 20), 0, 0)));
+        c.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_warn_tint), PUi.dp(a, 20), 0, 0)));
         c.setFocusable(true);
         c.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> LibrarySettings.openAccessSettings(a)));
         c.setContentDescription("Allow file access: dump folders need it, .nup files do not. Opens Android's settings");
-        focusRing(c, PUi.col(a, R.color.bn_warn_tint));
+        focusRing(c, PUi.col(a, R.color.pn_warn_tint));
         track(c, "access", null);
         Drawable icon = Icons.get(a, "lock", Icons.Ink.NORMAL);   // null in a build without the Peanuts icons
         if (icon != null) {
@@ -1774,19 +1774,19 @@ public final class Library {
             ll.setMarginEnd(PUi.dp(a, 10));
             c.addView(lock, ll);
         }
-        TextView title = PUi.text(a, "Allow file access", 15, R.color.bn_text, 800);
+        TextView title = PUi.text(a, "Allow file access", 15, R.color.pn_text, 800);
         title.setSingleLine(true);
         c.addView(title, PUi.wrap());
         if (widthDp() >= 600) {   // a phone upright has room for the words alone
-            TextView why = PUi.text(a, "Dump folders need it, .nup files do not.", 13, R.color.bn_text_2, 500);
+            TextView why = PUi.text(a, "Dump folders need it, .nup files do not.", 13, R.color.pn_text_2, 500);
             why.setSingleLine(true);
             why.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams wl = PUi.weight();
             wl.setMarginStart(PUi.dp(a, 12));
             c.addView(why, wl);
         } else c.addView(PUi.spacer(a));
-        TextView allow = PUi.text(a, "Allow", 14, R.color.bn_on_banana, 800);
-        allow.setBackground(PUi.round(PUi.col(a, R.color.bn_banana), PUi.dp(a, 999), 0, 0));
+        TextView allow = PUi.text(a, "Allow", 14, R.color.pn_on_primary, 800);
+        allow.setBackground(PUi.round(PUi.col(a, R.color.pn_primary), PUi.dp(a, 999), 0, 0));
         allow.setPadding(PUi.dp(a, 16), PUi.dp(a, 6), PUi.dp(a, 16), PUi.dp(a, 6));
         LinearLayout.LayoutParams al = PUi.wrap();
         al.setMarginStart(PUi.dp(a, 10));
@@ -1812,26 +1812,26 @@ public final class Library {
         c.setGravity(Gravity.CENTER_VERTICAL);
         int pad = PUi.dp(a, 12);
         c.setPadding(pad, pad, pad, pad);
-        c.setBackground(PUi.round(PUi.col(a, R.color.bn_tint), PUi.dp(a, 20), 0, 0));
+        c.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 20), 0, 0));
         TextView tile = PUi.tile(a, r.name(), 64);
         Bitmap bm = icons.get(r.id());
         if (bm != null) PUi.tileIcon(tile, bm);
         c.addView(tile, new LinearLayout.LayoutParams(PUi.dp(a, 64), PUi.dp(a, 64)));
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(PUi.text(a, "Continue", 12, R.color.bn_accent, 800));
-        TextView n = PUi.text(a, r.name(), 17, R.color.bn_text, 800);
+        words.addView(PUi.text(a, "Continue", 12, R.color.pn_accent, 800));
+        TextView n = PUi.text(a, r.name(), 17, R.color.pn_text, 800);
         n.setMaxLines(2);
         n.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(n);
         dev.peanuts.launch.PlayLedger.Entry e = play(r.id());
-        if (e != null) words.addView(PUi.text(a, HomeViews.playLine(e.ms, e.lastRun)[0] + " played", 13, R.color.bn_text_2, 500));
+        if (e != null) words.addView(PUi.text(a, HomeViews.playLine(e.ms, e.lastRun)[0] + " played", 13, R.color.pn_text_2, 500));
         LinearLayout.LayoutParams wl = PUi.weight();
         wl.leftMargin = PUi.dp(a, 12);
         wl.rightMargin = PUi.dp(a, 8);
         c.addView(words, wl);
         Button go = PUi.button(a, "Play", PUi.Kind.PRIMARY, v -> { Haptics.play(v, Haptics.Word.HEAVY); Motion.press(tile); play(r); });
-        go.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_play, R.color.bn_on_banana), null, null, null);
+        go.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_play, R.color.pn_on_primary), null, null, null);
         go.setCompoundDrawablePadding(PUi.dp(a, 6));
         c.addView(go, PUi.wrap());
         track(go, "continue", null);
@@ -1851,12 +1851,12 @@ public final class Library {
         boolean on = filter == which;
         LinearLayout tab = new LinearLayout(a);
         tab.setOrientation(LinearLayout.VERTICAL);
-        TextView t = PUi.text(a, label, 16, on ? R.color.bn_accent : R.color.bn_text_2, on ? 700 : 600);
+        TextView t = PUi.text(a, label, 16, on ? R.color.pn_accent : R.color.pn_text_2, on ? 700 : 600);
         t.setSingleLine(true);
         t.setPadding(PUi.dp(a, 6), PUi.dp(a, 10), PUi.dp(a, 6), PUi.dp(a, 6));
         tab.addView(t);
         View bar = new View(a);
-        bar.setBackground(PUi.round(PUi.col(a, R.color.bn_accent), PUi.dp(a, 2), 0, 0));
+        bar.setBackground(PUi.round(PUi.col(a, R.color.pn_accent), PUi.dp(a, 2), 0, 0));
         bar.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(a, 3));
         bl.leftMargin = bl.rightMargin = PUi.dp(a, 6);
@@ -1887,7 +1887,7 @@ public final class Library {
     /** The covers' focus ring on a filter-row button, at its edge; a filled button's fill steps inside it */
     private void focusRing(View v, int fill) {
         int r = PUi.dp(a, 14), w = PUi.dp(a, 3), gap = PUi.dp(a, 2);
-        LayerDrawable focused = new LayerDrawable(new Drawable[] {PUi.round(Color.TRANSPARENT, r, PUi.col(a, R.color.bn_banana), w),
+        LayerDrawable focused = new LayerDrawable(new Drawable[] {PUi.round(Color.TRANSPARENT, r, PUi.col(a, R.color.pn_primary), w),
                 PUi.round(fill, r - w - gap, 0, 0)});
         focused.setLayerInset(1, w + gap, w + gap, w + gap, w + gap);   // layer insets, not an InsetDrawable: those would become the button's padding
         StateListDrawable s = new StateListDrawable();
@@ -2139,7 +2139,7 @@ public final class Library {
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(PUi.dp(a, cover), PUi.dp(a, cover));
         tp.gravity = Gravity.CENTER_HORIZONTAL;
         paneBox.addView(tile, tp);
-        TextView n = PUi.text(a, k.name, 22, R.color.bn_text, 800);
+        TextView n = PUi.text(a, k.name, 22, R.color.pn_text, 800);
         n.setMaxLines(3);
         n.setEllipsize(TextUtils.TruncateAt.END);
         PUi.add(paneBox, n, 14);
@@ -2276,8 +2276,8 @@ public final class Library {
         String buildWords = fileGone ? "File gone" : wrongVersion ? "Wrong version" : "Build needed";
         k.state = k.building ? (k.stopped || k.queueStopped ? "Build stopped" : k.queued ? queuedWords(k.qi) : PUi.joined("Building", k.ownBuild ? b.percent + " %" : "in progress"))
                 : st == READY ? "Ready" : st == BUILD ? buildWords : a.getString(R.string.not_supported_yet);
-        k.stateColor = k.building ? (k.stopped || k.queueStopped ? R.color.bn_danger : k.queued ? R.color.bn_text_2 : R.color.bn_accent)
-                : st == READY ? R.color.bn_text : st == BUILD ? (fileGone || wrongVersion ? R.color.bn_danger : R.color.bn_accent) : R.color.bn_danger;   // Ready reads by its green check
+        k.stateColor = k.building ? (k.stopped || k.queueStopped ? R.color.pn_danger : k.queued ? R.color.pn_text_2 : R.color.pn_accent)
+                : st == READY ? R.color.pn_text : st == BUILD ? (fileGone || wrongVersion ? R.color.pn_danger : R.color.pn_accent) : R.color.pn_danger;   // Ready reads by its green check
         // a newer update or new add-ons beside a built game's .nup (issue #120): the cover says so, and a tap asks before it takes them in ("Not now" asks no more for these)
         k.found = !k.building && st == READY ? found(r) : null;
         k.askFound = k.found != null && !k.found.key().equals(PeanutsPrefs.foundSeen(a, r.id()));
@@ -2342,18 +2342,18 @@ public final class Library {
     private View mark(Cover k, int markDp) {
         Build b = build;
         int st = k.r.status();
-        int edge = k.letter ? R.color.bn_on_banana : 0;
+        int edge = k.letter ? R.color.pn_on_primary : 0;
         View m;
         if (k.queued) m = CoverMarks.queued(a, markDp, BuildPipeline.queueNow() == null ? 0 : BuildPipeline.queueNow().place(k.qi));
-        else if (k.stopped || k.queueStopped) m = round(markDp, R.color.bn_danger_tint, R.color.bn_danger, "stop", R.color.bn_danger);
+        else if (k.stopped || k.queueStopped) m = round(markDp, R.color.pn_danger_tint, R.color.pn_danger, "stop", R.color.pn_danger);
         else if (k.building) {
             CoverMarks.BuildPill pill = new CoverMarks.BuildPill(a, markDp, k.ownBuild ? Math.max(0, b.percent) : -1, k.letter);
             if (k.ownBuild) { coverPill = pill; if (pillGrown != b.id) { pillGrown = b.id; pill.grow(); } }   // it grows from the round mark once, when the build starts
             m = pill;
-        } else if (st == READY && k.found != null) m = k.askFound ? round(markDp, R.color.bn_banana, edge, "update", R.color.bn_on_banana) : round(markDp, R.color.bn_tint, 0, "update", R.color.bn_accent);
-        else if (st == READY && k.kitFix) m = round(markDp, R.color.bn_banana, edge, "update", R.color.bn_on_banana);   // a newer build kit: a tap asks, as an update's (askKitFix)
+        } else if (st == READY && k.found != null) m = k.askFound ? round(markDp, R.color.pn_primary, edge, "update", R.color.pn_on_primary) : round(markDp, R.color.pn_tint, 0, "update", R.color.pn_accent);
+        else if (st == READY && k.kitFix) m = round(markDp, R.color.pn_primary, edge, "update", R.color.pn_on_primary);   // a newer build kit: a tap asks, as an update's (askKitFix)
         else if (st == READY) {
-            m = round(markDp, R.color.bn_leaf, 0, "check", R.color.bn_on_leaf);
+            m = round(markDp, R.color.pn_leaf, 0, "check", R.color.pn_on_leaf);
             if (popReady != null && popReady.equalsIgnoreCase(k.r.id())) {   // its build ended a moment ago, in front of the user: the check is new
                 if (android.os.SystemClock.uptimeMillis() - popReadyAt < 60_000L) {
                     if (Motion.on()) { m.setAlpha(0f); crackFor = k; crackMark = m; }   // cover() cracks the peanut first
@@ -2363,9 +2363,9 @@ public final class Library {
             }
         } else if (st == BUILD) {
             LibraryScanner.VersionState vs = k.r.title != null ? k.r.title.versionState : k.r.directMissing() ? LibraryScanner.VersionState.FILE_GONE : LibraryScanner.VersionState.UNKNOWN;
-            if (vs == LibraryScanner.VersionState.FILE_GONE) m = round(markDp, R.color.bn_danger_tint, R.color.bn_danger, "folder", R.color.bn_danger);
-            else if (vs == LibraryScanner.VersionState.UNSUPPORTED) m = round(markDp, R.color.bn_danger_tint, R.color.bn_danger, "layers", R.color.bn_danger);
-            else m = round(markDp, R.color.bn_banana, edge, "build", R.color.bn_on_banana);
+            if (vs == LibraryScanner.VersionState.FILE_GONE) m = round(markDp, R.color.pn_danger_tint, R.color.pn_danger, "folder", R.color.pn_danger);
+            else if (vs == LibraryScanner.VersionState.UNSUPPORTED) m = round(markDp, R.color.pn_danger_tint, R.color.pn_danger, "layers", R.color.pn_danger);
+            else m = round(markDp, R.color.pn_primary, edge, "build", R.color.pn_on_primary);
         } else return null;
         FrameLayout.LayoutParams lp = CoverMarks.place(a, markDp);
         if (m instanceof ImageView) lp.width = PUi.dp(a, markDp);
@@ -2485,13 +2485,13 @@ public final class Library {
         StateListDrawable ring = new StateListDrawable();
         float ringR = ThemeParts.radius(a, ThemeParts.Part.COVER, PUi.dp(a, 20));
         if (!ThemeParts.glides(a))   // a gliding ring (a theme's parts) shows the controller's place itself
-            ring.addState(new int[] {android.R.attr.state_focused}, PUi.round(Color.TRANSPARENT, ringR, PUi.col(a, R.color.bn_banana), PUi.dp(a, 3)));
-        ring.addState(new int[] {android.R.attr.state_activated}, PUi.round(Color.TRANSPARENT, ringR, PUi.col(a, R.color.bn_banana), PUi.dp(a, 3)));   // split: the pane's game
+            ring.addState(new int[] {android.R.attr.state_focused}, PUi.round(Color.TRANSPARENT, ringR, PUi.col(a, R.color.pn_primary), PUi.dp(a, 3)));
+        ring.addState(new int[] {android.R.attr.state_activated}, PUi.round(Color.TRANSPARENT, ringR, PUi.col(a, R.color.pn_primary), PUi.dp(a, 3)));   // split: the pane's game
         ring.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
         RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(ThemeParts.press(a)), null, new InsetDrawable(PUi.round(Color.BLACK, ThemeParts.radius(a, ThemeParts.Part.COVER, PUi.dp(a, 16)), 0, 0), p4));
         cover.setForeground(new LayerDrawable(new Drawable[] {ripple, ring}));
 
-        int nameColor = !k.building && r.status() == NO_PROFILE ? R.color.bn_text_2 : R.color.bn_text;
+        int nameColor = !k.building && r.status() == NO_PROFILE ? R.color.pn_text_2 : R.color.pn_text;
         TextView n = null;
         if (named) {
             n = PUi.text(a, k.name, 14, nameColor, 600);
@@ -2504,7 +2504,7 @@ public final class Library {
         TextView nameView = n;
         String key = "cover:" + r.id();
         cover.setOnFocusChangeListener((v, f) -> {
-            if (nameView != null) nameView.setTextColor(PUi.col(a, f ? R.color.bn_banana : nameColor));   // at once: a colour animation would redraw the text every frame
+            if (nameView != null) nameView.setTextColor(PUi.col(a, f ? R.color.pn_primary : nameColor));   // at once: a colour animation would redraw the text every frame
             noteFocus(key, f);
             Motion.focus(tile, f, restoring);
             if (f) { chosenId = r.id(); bottom(r, k.tap, k.hold); if (split) fillPane(k, true); }
@@ -2559,8 +2559,8 @@ public final class Library {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(PUi.dp(a, phone ? 70 : 64));
         row.setPadding(PUi.dp(a, 9), PUi.dp(a, 8), PUi.dp(a, 16), PUi.dp(a, 8));
-        row.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 18), PUi.col(a, R.color.bn_card_stroke), Math.max(1, PUi.dp(a, 1)))));
-        focusRing(row, PUi.col(a, R.color.bn_card));
+        row.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 18), PUi.col(a, R.color.pn_card_stroke), Math.max(1, PUi.dp(a, 1)))));
+        focusRing(row, PUi.col(a, R.color.pn_card));
         row.setClickable(true);
         row.setFocusable(true);
         row.setHapticFeedbackEnabled(Haptics.enabled());
@@ -2572,14 +2572,14 @@ public final class Library {
         LinearLayout words = new LinearLayout(a);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 10), 0);
-        TextView n = PUi.text(a, k.name, 16, !k.building && r.status() == NO_PROFILE ? R.color.bn_text_2 : R.color.bn_text, 600);
+        TextView n = PUi.text(a, k.name, 16, !k.building && r.status() == NO_PROFILE ? R.color.pn_text_2 : R.color.pn_text, 600);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(n);
         LinearLayout line = PUi.row(a);
         line.setGravity(Gravity.CENTER_VERTICAL);
         if (!k.building && r.status() == READY && k.found == null) {
-            ImageView ok = round(16, R.color.bn_leaf, 0, "check", R.color.bn_on_leaf);
+            ImageView ok = round(16, R.color.pn_leaf, 0, "check", R.color.pn_on_leaf);
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(PUi.dp(a, 16), PUi.dp(a, 16));
             olp.rightMargin = PUi.dp(a, 6);
             ok.setLayoutParams(olp);
@@ -2600,7 +2600,7 @@ public final class Library {
         long ms = e == null ? 0 : e.ms;
         LinearLayout time = PUi.row(a);
         time.setGravity(Gravity.CENTER_VERTICAL);
-        Drawable clock = CoverMarks.icon(a, "clock", PUi.col(a, R.color.bn_text_2));
+        Drawable clock = CoverMarks.icon(a, "clock", PUi.col(a, R.color.pn_text_2));
         if (clock != null) {
             ImageView c = new ImageView(a);
             c.setImageDrawable(clock);
@@ -2608,7 +2608,7 @@ public final class Library {
             clp.rightMargin = PUi.dp(a, 6);
             time.addView(c, clp);
         }
-        TextView t = PUi.text(a, HomeViews.playShort(ms), 14, ms > 0 ? R.color.bn_text : R.color.bn_text_2, ms > 0 ? 600 : 400);
+        TextView t = PUi.text(a, HomeViews.playShort(ms), 14, ms > 0 ? R.color.pn_text : R.color.pn_text_2, ms > 0 ? 600 : 400);
         t.setSingleLine(true);
         if (ms <= 0) time.setAlpha(0.75f);
         time.addView(t);
@@ -2798,7 +2798,7 @@ public final class Library {
 
     /** The key bar's hairline at its top, across the page as a console's footer */
     private Drawable keyBarLine() {
-        int c = (PUi.col(a, R.color.bn_text_2) & 0x00FFFFFF) | 0x40000000;
+        int c = (PUi.col(a, R.color.pn_text_2) & 0x00FFFFFF) | 0x40000000;
         GradientDrawable line = new GradientDrawable();
         line.setColor(c);
         android.graphics.drawable.LayerDrawable d = new android.graphics.drawable.LayerDrawable(new Drawable[] {line});
@@ -2816,7 +2816,7 @@ public final class Library {
         ImageView g = new ImageView(a);
         g.setImageDrawable(BottomScreen.keyGlyph(a, key, 22));
         h.addView(g, new LinearLayout.LayoutParams(PUi.dp(a, 22), PUi.dp(a, 22)));
-        TextView t = PUi.text(a, word, 15, R.color.bn_text, 600);
+        TextView t = PUi.text(a, word, 15, R.color.pn_text, 600);
         t.setSingleLine(true);
         LinearLayout.LayoutParams tl = PUi.wrap();
         tl.leftMargin = PUi.dp(a, 8);
@@ -2854,7 +2854,7 @@ public final class Library {
             keyHint("A", p, primary, k.plays);
             keyHint("Y", q, second, false);
         }
-        TextView n = PUi.text(a, k.name, upright ? 24 : dual ? 18 : 21, R.color.bn_text, 800);
+        TextView n = PUi.text(a, k.name, upright ? 24 : dual ? 18 : 21, R.color.pn_text, 800);
         n.setMaxLines(upright ? 2 : 1);   // a wide screen's stage keeps its height whatever the name
         n.setEllipsize(TextUtils.TruncateAt.END);
         n.setGravity(along);
@@ -2865,7 +2865,7 @@ public final class Library {
         line.setGravity(Gravity.CENTER_VERTICAL | along);
         int st = k.r.status();
         if (!k.building && st == READY && k.found == null) {
-            ImageView ok = round(20, R.color.bn_leaf, 0, "check", R.color.bn_on_leaf);
+            ImageView ok = round(20, R.color.pn_leaf, 0, "check", R.color.pn_on_leaf);
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20));
             olp.rightMargin = PUi.dp(a, 8);
             ok.setElevation(0);
@@ -2879,7 +2879,7 @@ public final class Library {
         dev.peanuts.launch.PlayLedger.Entry e = playTimes.get(k.r.id().toUpperCase(Locale.ROOT));
         if (!k.building && st == READY && k.r.game != null) {
             long last = e != null && e.last > 0 ? e.last : k.r.used();
-            TextView when = PUi.text(a, HomeViews.played(last, System.currentTimeMillis()), 15, R.color.bn_text_2, 400);
+            TextView when = PUi.text(a, HomeViews.played(last, System.currentTimeMillis()), 15, R.color.pn_text_2, 400);
             when.setSingleLine(true);
             LinearLayout.LayoutParams wl = PUi.wrap();
             wl.leftMargin = PUi.dp(a, 12);
@@ -2952,10 +2952,10 @@ public final class Library {
             if (i == 2) sb.append("    ");
             int from = sb.length();
             sb.append(pl[i]);
-            sb.setSpan(new ForegroundColorSpan(PUi.col(a, i % 2 == 0 ? R.color.bn_text : R.color.bn_text_2)), from, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ForegroundColorSpan(PUi.col(a, i % 2 == 0 ? R.color.pn_text : R.color.pn_text_2)), from, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (i % 2 == 0) sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), from, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        return PUi.text(a, sb, 15, R.color.bn_text_2, 400);
+        return PUi.text(a, sb, 15, R.color.pn_text_2, 400);
     }
 
     /** The small covers beside the large one; where the facts stand beside it (Row on one wide screen) they leave those facts two lines of room above them */
@@ -2973,7 +2973,7 @@ public final class Library {
         Button b;
         if (key != null) {
             b = PUi.button(a, label, PUi.Kind.QUIET, l);
-            b.setTextColor(PUi.col(a, R.color.bn_text));
+            b.setTextColor(PUi.col(a, R.color.pn_text));
             b.setTextSize(17);
             b.setCompoundDrawablesRelativeWithIntrinsicBounds(BottomScreen.keyGlyph(a, key, 26), null, null, null);
             b.setCompoundDrawablePadding(PUi.dp(a, 8));
@@ -2981,7 +2981,7 @@ public final class Library {
             PUi.Kind kind = first ? PUi.Kind.PRIMARY : PUi.Kind.TONAL;
             b = PUi.button(a, label, kind, l);
             if (icon != 0) {
-                b.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, icon, first ? R.color.bn_on_banana : R.color.bn_text), null, null, null);
+                b.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, icon, first ? R.color.pn_on_primary : R.color.pn_text), null, null, null);
                 b.setCompoundDrawablePadding(PUi.dp(a, 8));
             }
         }
@@ -3051,7 +3051,7 @@ public final class Library {
             render();
         });
         clear.setOnKeyListener(shoulders);
-        focusRing(clear, PUi.col(a, R.color.bn_tint));
+        focusRing(clear, PUi.col(a, R.color.pn_tint));
         track(clear, "find_clear", null);
         int supported = AboutPage.matches(a, find);   // games this app builds that the player has not added: Settings › About › Games finds them
         if (supported == 0) PUi.add(c, clear, 12, PUi.wrap());
@@ -3066,7 +3066,7 @@ public final class Library {
                 if (BottomScreen.toSettings()) SettingsPage.go(a, "About");
             });
             show.setOnKeyListener(shoulders);
-            focusRing(show, PUi.col(a, R.color.bn_tint));
+            focusRing(show, PUi.col(a, R.color.pn_tint));
             track(show, "find_games", null);
             LinearLayout two = PUi.row(a);
             two.addView(clear, PUi.wrap());
@@ -3132,7 +3132,7 @@ public final class Library {
             rb.setText(HomeViews.NAMES[i]);
             rb.setMinHeight(PUi.dp(a, 48));
             rb.setTag(i);
-            Drawable d = CoverMarks.icon(a, HomeViews.ICONS[i], PUi.col(a, R.color.bn_text));
+            Drawable d = CoverMarks.icon(a, HomeViews.ICONS[i], PUi.col(a, R.color.pn_text));
             if (d != null) { rb.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, d, null); rb.setCompoundDrawablePadding(PUi.dp(a, 12)); }
             g.addView(rb, new android.widget.RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             if (i == cur) rb.setChecked(true);
@@ -3307,12 +3307,12 @@ public final class Library {
         LinearLayout v = new LinearLayout(a);
         v.setOrientation(LinearLayout.VERTICAL);
         v.setGravity(Gravity.CENTER);
-        v.setBackground(PUi.round(PUi.col(a, R.color.bn_leaf), PUi.dp(a, 6), 0, 0));
+        v.setBackground(PUi.round(PUi.col(a, R.color.pn_leaf), PUi.dp(a, 6), 0, 0));
         v.setElevation(PUi.dp(a, 1));
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         for (int i = 0; i < 2; i++) {
             View s = new View(a);
-            s.setBackground(PUi.round(PUi.col(a, R.color.bn_on_leaf), PUi.dp(a, 1), 0, 0));
+            s.setBackground(PUi.round(PUi.col(a, R.color.pn_on_leaf), PUi.dp(a, 1), 0, 0));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(PUi.dp(a, 12), PUi.dp(a, 5));
             if (i > 0) lp.topMargin = PUi.dp(a, 2);
             v.addView(s, lp);
@@ -3543,13 +3543,13 @@ public final class Library {
         LinearLayout info = new LinearLayout(a);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 4), 0);
-        TextView n = PUi.text(a, name, 17, R.color.bn_text, 700);
+        TextView n = PUi.text(a, name, 17, R.color.pn_text, 700);
         n.setMaxLines(2);
         n.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(n);
         CharSequence about = t == null ? "" : PUi.joined(t.versionText(), t.base != null ? t.base.publisher : null);
         if (about.length() > 0) info.addView(PUi.small(a, about));
-        buildStatus = PUi.status(a, "", R.color.bn_accent);
+        buildStatus = PUi.status(a, "", R.color.pn_accent);
         buildStatus.setPadding(0, PUi.dp(a, 2), 0, 0);
         info.addView(buildStatus);
         top.addView(info, PUi.weight());
@@ -3634,7 +3634,7 @@ public final class Library {
         }
         if (!b.failed && docked()) {   // a phone upright has no Screens off in its header: it is here
             Button off = PUi.button(a, "Screens off", PUi.Kind.QUIET, Haptics.on(Haptics.Word.CLICK, v -> ScreensOff.show(a)));
-            off.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_screens_off, R.color.bn_accent), null, null, null);
+            off.setCompoundDrawablesRelativeWithIntrinsicBounds(PUi.icon(a, R.drawable.ic_screens_off, R.color.pn_accent), null, null, null);
             off.setCompoundDrawablePadding(PUi.dp(a, 6));
             PUi.add(c, off, 8, PUi.wrap());
         }
@@ -3666,10 +3666,10 @@ public final class Library {
         for (TextView w : new TextView[] {coverWords, factsBuild}) {
             if (w == null) continue;
             w.setText(b.failed ? "Build stopped" : PUi.joined("Building", b.percent + " %"));
-            w.setTextColor(PUi.col(a, b.failed ? R.color.bn_danger : R.color.bn_accent));
+            w.setTextColor(PUi.col(a, b.failed ? R.color.pn_danger : R.color.pn_accent));
         }
         if (buildStatus == null) return;
-        PUi.status(buildStatus, stepWords(b), b.failed ? R.color.bn_danger : b.step.equals("done") ? R.color.bn_leaf : R.color.bn_accent);
+        PUi.status(buildStatus, stepWords(b), b.failed ? R.color.pn_danger : b.step.equals("done") ? R.color.pn_leaf : R.color.pn_accent);
         if (buildGoOn != null) buildGoOn.setVisibility(!b.failed && BuildPipeline.goOnOffered(b.titleId) ? View.VISIBLE : View.GONE);   // #803
         if (b.failed) {
             String first = b.error.split("\n")[0].trim();

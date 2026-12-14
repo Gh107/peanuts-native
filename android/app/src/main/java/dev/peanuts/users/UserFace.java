@@ -35,7 +35,7 @@ public final class UserFace {
         f.setClipToOutline(true);
         f.setLayoutParams(new ViewGroup.LayoutParams(wide ? ViewGroup.LayoutParams.MATCH_PARENT : PUi.dp(c, sizeDp), PUi.dp(c, sizeDp)));
         String n = name == null ? "" : name.trim();
-        TextView letter = PUi.text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.42f, R.color.bn_text, 800);
+        TextView letter = PUi.text(c, n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT), sizeDp * 0.42f, R.color.pn_text, 800);
         letter.setTextColor(0xE6FFF1D2);   // the backgrounds are dark in both themes: a light letter on them
         letter.setGravity(Gravity.CENTER);
         letter.setIncludeFontPadding(false);

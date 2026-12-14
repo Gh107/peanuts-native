@@ -14,7 +14,7 @@ import android.widget.FrameLayout;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 import dev.peanuts.ui.BackgroundFlow;
 import dev.peanuts.ui.PUi;
@@ -126,9 +126,9 @@ public final class Bottom implements DisplayManager.DisplayListener {
     /** The window on the second screen: the app's background, its peanuts, the page's content over them; it never takes the controller */
     private static final class Panel extends Presentation {
         private FrameLayout stage;
-        private BananaBackgroundView bg;
+        private PeanutBackgroundView bg;
 
-        Panel(Activity owner, Display d) { super(owner, d, R.style.Theme_Banana); }
+        Panel(Activity owner, Display d) { super(owner, d, R.style.Theme_Peanuts); }
 
         @Override protected void onCreate(Bundle saved) {
             super.onCreate(saved);
@@ -137,8 +137,8 @@ public final class Bottom implements DisplayManager.DisplayListener {
             getWindow().setDecorFitsSystemWindows(false);
             Context c = getContext();
             FrameLayout root = new FrameLayout(c);
-            root.setBackgroundColor(PUi.col(c, R.color.bn_bg));
-            bg = new BananaBackgroundView(c);
+            root.setBackgroundColor(PUi.col(c, R.color.pn_bg));
+            bg = new PeanutBackgroundView(c);
             root.addView(bg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             stage = new FrameLayout(c);
             root.addView(stage, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));

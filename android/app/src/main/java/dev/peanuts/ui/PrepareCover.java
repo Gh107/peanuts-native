@@ -1,6 +1,6 @@
 package dev.peanuts.ui;
 
-import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
 
 import android.animation.ValueAnimator;
@@ -32,7 +32,7 @@ public final class PrepareCover extends FrameLayout {
     private final Peanut peanut;
     private final ProgressBar bar;
     private final TextView count;
-    private final BananaBackgroundView back;
+    private final PeanutBackgroundView back;
 
     private boolean skipped, closed;
 
@@ -40,8 +40,8 @@ public final class PrepareCover extends FrameLayout {
     public PrepareCover(Activity a, String titleId, String name, String driver, Runnable playAnyway, Runnable close) {
         super(a);
         setClickable(true);   // nothing under it takes a touch
-        setBackgroundColor(PUi.col(a, R.color.bn_bg));
-        back = new BananaBackgroundView(a);
+        setBackgroundColor(PUi.col(a, R.color.pn_bg));
+        back = new PeanutBackgroundView(a);
         addView(back, new LayoutParams(-1, -1));
         back.setRunning(true);
 
@@ -69,29 +69,29 @@ public final class PrepareCover extends FrameLayout {
         }
         peanut = new Peanut(a);
         // on a round card of its own, so it reads on any cover
-        peanut.setBackground(PUi.round(PUi.col(a, R.color.bn_card), nut / 2f, PUi.col(a, R.color.bn_banana_deep), PUi.dp(a, 3)));
+        peanut.setBackground(PUi.round(PUi.col(a, R.color.pn_card), nut / 2f, PUi.col(a, R.color.pn_primary_deep), PUi.dp(a, 3)));
         peanut.setElevation(PUi.dp(a, 10));
         art.addView(peanut, new LayoutParams(nut, nut, icon != null ? Gravity.BOTTOM | Gravity.END : Gravity.CENTER));
         col.addView(art, new LinearLayout.LayoutParams(-2, -2));
 
         if (name != null && !name.isEmpty() && !"null".equals(name)) {
-            TextView title = PUi.text(a, name, 22, R.color.bn_text, 700);
+            TextView title = PUi.text(a, name, 22, R.color.pn_text, 700);
             title.setGravity(Gravity.CENTER);
             title.setMaxLines(2);
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(PUi.dp(a, 420), -2);
             tp.topMargin = PUi.dp(a, 18);
             col.addView(title, tp);
         }
-        bar = Strip.of(a, PUi.col(a, R.color.bn_card_stroke), false);
+        bar = Strip.of(a, PUi.col(a, R.color.pn_card_stroke), false);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(PUi.dp(a, 340), -2);
         bp.topMargin = PUi.dp(a, 16);
         col.addView(bar, bp);
-        count = PUi.text(a, "Preparing shaders", 15, R.color.bn_text, 500);
+        count = PUi.text(a, "Preparing shaders", 15, R.color.pn_text, 500);
         count.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
         cp.topMargin = PUi.dp(a, 10);
         col.addView(count, cp);
-        TextView drv = PUi.text(a, driver == null ? "For the system's graphics driver" : "For the graphics driver " + driver, 14, R.color.bn_text_2, 500);
+        TextView drv = PUi.text(a, driver == null ? "For the system's graphics driver" : "For the graphics driver " + driver, 14, R.color.pn_text_2, 500);
         drv.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
         dp.topMargin = PUi.dp(a, 6);
@@ -151,7 +151,7 @@ public final class PrepareCover extends FrameLayout {
     }
 
     /**
-     * The app's peanut (PeanutArt: the shell of res/drawable/ic_banana.xml of the peanuts source set, 108 units across) split along its seam: a crack runs down it
+     * The app's peanut (PeanutArt: the shell of res/drawable/ic_peanut.xml of the peanuts source set, 108 units across) split along its seam: a crack runs down it
      * over the first two fifths of the progress, then the halves swing apart about the foot and show the two kernels. It rocks a little all the while, so the
      * screen is seen to be alive between two counts (still when the system's animations are off).
      */

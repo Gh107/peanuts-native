@@ -214,7 +214,7 @@ public final class Glass {
 
         RingPaint(Context c) {
             d = dp(c);
-            accent = c.getColor(R.color.bn_accent);
+            accent = c.getColor(R.color.pn_accent);
             for (Paint p : new Paint[] {glow, tube, inner, fleck}) p.setStyle(Paint.Style.STROKE);
             tube.setStrokeWidth(3f * d);
             inner.setStrokeWidth(Math.max(1f, 1.2f * d));
@@ -379,7 +379,7 @@ public final class Glass {
             ctx = c;
             d = dp(c);
             pad = 30f * d;   // the rim reads from as far out as it bends
-            int card = Color.alpha(fill) == 0 ? c.getColor(R.color.bn_card) : fill;
+            int card = Color.alpha(fill) == 0 ? c.getColor(R.color.pn_card) : fill;
             tint = alpha(card, READ);
             fallback = alpha(card, READ_FALLBACK);
             color(fallback);

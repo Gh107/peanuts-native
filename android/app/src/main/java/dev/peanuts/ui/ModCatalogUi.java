@@ -99,7 +99,7 @@ public final class ModCatalogUi {
         top.addView(PUi.tile(a, e.name, 56));
         LinearLayout col = column(a);
         col.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 10), 0);
-        col.addView(PUi.text(a, e.name, 16, R.color.bn_text, 700));
+        col.addView(PUi.text(a, e.name, 16, R.color.pn_text, 700));
         PUi.add(col, PUi.small(a, byLine(e)), 2);
         PUi.add(col, chips(a, g, e), 8, PUi.wrap());
         top.addView(col, PUi.weight());
@@ -115,7 +115,7 @@ public final class ModCatalogUi {
         top.addView(PUi.tile(a, e.name, 72));
         LinearLayout col = column(a);
         col.setPadding(PUi.dp(a, 16), 0, 0, 0);
-        TextView t = PUi.text(a, e.name, 22, R.color.bn_text, 800);
+        TextView t = PUi.text(a, e.name, 22, R.color.pn_text, 800);
         col.addView(t);
         PUi.add(col, PUi.small(a, byLine(e)), 2);
         PUi.add(col, chips(a, g, e), 8, PUi.wrap());
@@ -160,8 +160,8 @@ public final class ModCatalogUi {
         if (s == null) s = newest(e);
         if (s != null) {
             TextView c = PUi.chip(a, state(s));
-            if (s.state.equals("works") || s.state.equals("port")) { c.setBackground(PUi.round(PUi.col(a, R.color.bn_leaf), PUi.dp(a, 999), 0, 0)); c.setTextColor(PUi.col(a, R.color.bn_on_leaf)); }
-            else if (s.state.equals("broken")) c.setBackground(PUi.round(PUi.col(a, R.color.bn_danger_tint), PUi.dp(a, 999), 0, 0));
+            if (s.state.equals("works") || s.state.equals("port")) { c.setBackground(PUi.round(PUi.col(a, R.color.pn_leaf), PUi.dp(a, 999), 0, 0)); c.setTextColor(PUi.col(a, R.color.pn_on_leaf)); }
+            else if (s.state.equals("broken")) c.setBackground(PUi.round(PUi.col(a, R.color.pn_danger_tint), PUi.dp(a, 999), 0, 0));
             r.addView(c, PUi.wrap());
         }
         if (installed(g.modsDir, e)) {

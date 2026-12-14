@@ -68,7 +68,7 @@ final class HomeDock extends FrameLayout {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER);
         bar.setPadding(PUi.dp(c, 18), PUi.dp(c, 8), PUi.dp(c, 18), PUi.dp(c, 6));
-        bar.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, PUi.col(c, R.color.bn_card), PUi.dp(c, 26), PUi.col(c, R.color.bn_card_stroke), Math.max(1, PUi.dp(c, 1))));
+        bar.setBackground(ThemeParts.surface(c, ThemeParts.Part.CARD, PUi.col(c, R.color.pn_card), PUi.dp(c, 26), PUi.col(c, R.color.pn_card_stroke), Math.max(1, PUi.dp(c, 1))));
         bar.setElevation(PUi.dp(c, 6));
         HomeBar.lines(bar, 14);   // as Home's bar at the top: one capsule, a thin line between two buttons
         addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
@@ -77,10 +77,10 @@ final class HomeDock extends FrameLayout {
         field.setOrientation(LinearLayout.HORIZONTAL);
         field.setGravity(Gravity.CENTER_VERTICAL);
         field.setPadding(PUi.dp(c, 18), PUi.dp(c, 4), PUi.dp(c, 6), PUi.dp(c, 4));
-        field.setBackground(ThemeParts.surface(c, ThemeParts.Part.FIELD, PUi.col(c, R.color.bn_card), PUi.dp(c, 28), PUi.col(c, R.color.bn_banana), PUi.dp(c, 2)));
+        field.setBackground(ThemeParts.surface(c, ThemeParts.Part.FIELD, PUi.col(c, R.color.pn_card), PUi.dp(c, 28), PUi.col(c, R.color.pn_primary), PUi.dp(c, 2)));
         field.setElevation(PUi.dp(c, 6));
         ImageView glass = new ImageView(c);
-        glass.setImageDrawable(PUi.icon(c, R.drawable.ic_search, R.color.bn_accent));
+        glass.setImageDrawable(PUi.icon(c, R.drawable.ic_search, R.color.pn_accent));
         glass.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         field.addView(glass, new LinearLayout.LayoutParams(PUi.dp(c, 24), PUi.dp(c, 24)));
         edit = new EditText(c);
@@ -88,20 +88,20 @@ final class HomeDock extends FrameLayout {
         edit.setSingleLine(true);
         edit.setBackground(null);
         edit.setTextSize(17);
-        edit.setTextColor(PUi.col(c, R.color.bn_text));
-        edit.setHintTextColor(PUi.col(c, R.color.bn_text_2));
+        edit.setTextColor(PUi.col(c, R.color.pn_text));
+        edit.setHintTextColor(PUi.col(c, R.color.pn_text_2));
         edit.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         edit.setPadding(PUi.dp(c, 12), 0, PUi.dp(c, 8), 0);
         LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(0, PUi.dp(c, 52), 1);
         field.addView(edit, ep);
         ImageView x = new ImageView(c);   // the x: empties the field, and closes it when it is empty
-        x.setImageDrawable(CoverMarks.icon(c, "close", PUi.col(c, R.color.bn_text)));
+        x.setImageDrawable(CoverMarks.icon(c, "close", PUi.col(c, R.color.pn_text)));
         x.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         x.setPadding(PUi.dp(c, 11), PUi.dp(c, 11), PUi.dp(c, 11), PUi.dp(c, 11));
         x.setContentDescription("Clear");
         x.setClickable(true);
         x.setFocusable(true);
-        x.setBackground(ThemeParts.pressable(c, ThemeParts.Part.BUTTON, PUi.col(c, R.color.bn_tint), PUi.dp(c, 999), 0, 0));
+        x.setBackground(ThemeParts.pressable(c, ThemeParts.Part.BUTTON, PUi.col(c, R.color.pn_tint), PUi.dp(c, 999), 0, 0));
         x.setOnClickListener(Haptics.on(Haptics.Word.CLICK, v -> { if (edit.getText().length() > 0) edit.setText(""); else close(); }));
         field.addView(x, new LinearLayout.LayoutParams(PUi.dp(c, 44), PUi.dp(c, 44)));
         field.setVisibility(GONE);
@@ -199,7 +199,7 @@ final class HomeDock extends FrameLayout {
         if (frame == null || inPage == null || copy == null) return;
         Context c = getContext();
         pinned = new FrameLayout(c);
-        pinned.setBackgroundColor((PUi.col(c, R.color.bn_bg) & 0x00FFFFFF) | 0xF2000000);
+        pinned.setBackgroundColor((PUi.col(c, R.color.pn_bg) & 0x00FFFFFF) | 0xF2000000);
         int side = watched != null ? watched.getPaddingLeft() : PUi.dp(c, 20);
         pinned.setPadding(side - PUi.dp(c, 4), 0, side, PUi.dp(c, 2));
         pinned.setElevation(PUi.dp(c, 3));
@@ -275,9 +275,9 @@ final class HomeDock extends FrameLayout {
         Context c = frame.getContext();
         View old = frame.findViewWithTag(TAG + ".toast");
         if (old != null) frame.removeView(old);
-        TextView t = PUi.text(c, text, 15, R.color.bn_on_banana, 700);
+        TextView t = PUi.text(c, text, 15, R.color.pn_on_primary, 700);
         t.setTag(TAG + ".toast");
-        t.setBackground(PUi.round(PUi.col(c, R.color.bn_banana), PUi.dp(c, 999), 0, 0));
+        t.setBackground(PUi.round(PUi.col(c, R.color.pn_primary), PUi.dp(c, 999), 0, 0));
         t.setPadding(PUi.dp(c, 16), PUi.dp(c, 8), PUi.dp(c, 16), PUi.dp(c, 8));
         t.setElevation(PUi.dp(c, 4));
         t.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -325,7 +325,7 @@ final class HomeDock extends FrameLayout {
             b.setOrientation(LinearLayout.HORIZONTAL);
             b.setGravity(Gravity.CENTER_VERTICAL);
             b.setPadding(PUi.dp(c, 20), PUi.dp(c, 10), PUi.dp(c, 20), PUi.dp(c, 10));
-            b.setBackground(PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 22), PUi.col(c, R.color.bn_card_stroke), Math.max(1, PUi.dp(c, 1))));
+            b.setBackground(PUi.round(PUi.col(c, R.color.pn_card), PUi.dp(c, 22), PUi.col(c, R.color.pn_card_stroke), Math.max(1, PUi.dp(c, 1))));
             b.setElevation(PUi.dp(c, 5));
             b.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
@@ -346,7 +346,7 @@ final class HomeDock extends FrameLayout {
         boolean narrow = c.getResources().getConfiguration().screenWidthDp < 600;
         b.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         b.setGravity(narrow ? Gravity.START : Gravity.CENTER_VERTICAL);
-        TextView n = PUi.text(c, name, 17, R.color.bn_text, 700);
+        TextView n = PUi.text(c, name, 17, R.color.pn_text, 700);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
         b.addView(n, narrow ? PUi.fill() : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -359,7 +359,7 @@ final class HomeDock extends FrameLayout {
             b.addView(rest, rl);
         }
         if (state != null) {
-            TextView s = PUi.text(c, state, 14, R.color.bn_text_2, 600);
+            TextView s = PUi.text(c, state, 14, R.color.pn_text_2, 600);
             s.setSingleLine(true);
             s.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams sl = narrow ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1) : PUi.wrap();
@@ -367,7 +367,7 @@ final class HomeDock extends FrameLayout {
             rest.addView(s, sl);
         }
         if (keys != null) {
-            TextView k = PUi.text(c, keys, 14, R.color.bn_accent, 700);
+            TextView k = PUi.text(c, keys, 14, R.color.pn_accent, 700);
             k.setSingleLine(true);
             LinearLayout.LayoutParams kl = PUi.wrap(); kl.leftMargin = PUi.dp(c, 16);
             rest.addView(k, kl);

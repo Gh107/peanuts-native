@@ -53,7 +53,7 @@ public final class StartView extends FrameLayout implements Choreographer.FrameC
         art.setClipChildren(false);
         ring = new View(c);
         float corner = ThemeParts.radius(c, ThemeParts.Part.COVER, PUi.dp(c, 16)) + gap;   // the frame's corners round the cover's, in every theme and look
-        ring.setBackground(PUi.round(Color.TRANSPARENT, corner, PUi.col(c, R.color.bn_banana), PUi.dp(c, 2)));
+        ring.setBackground(PUi.round(Color.TRANSPARENT, corner, PUi.col(c, R.color.pn_primary), PUi.dp(c, 2)));
         ring.setAlpha(0f);
         art.addView(ring, new FrameLayout.LayoutParams(PUi.dp(c, size) + 2 * gap, PUi.dp(c, size) + 2 * gap, Gravity.CENTER));
         tile = PUi.tile(c, "?", size);
@@ -63,12 +63,12 @@ public final class StartView extends FrameLayout implements Choreographer.FrameC
         info = new LinearLayout(c);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setGravity(Gravity.CENTER_HORIZONTAL);
-        name = PUi.text(c, "", wide ? 26 : 22, R.color.bn_text, 800);
+        name = PUi.text(c, "", wide ? 26 : 22, R.color.pn_text, 800);
         name.setGravity(Gravity.CENTER);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(name, PUi.wrap());
-        status = PUi.text(c, "", 14, R.color.bn_text_2, 600);
+        status = PUi.text(c, "", 14, R.color.pn_text_2, 600);
         status.setGravity(Gravity.CENTER);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         PUi.add(info, status, 6, PUi.wrap());
@@ -138,8 +138,8 @@ public final class StartView extends FrameLayout implements Choreographer.FrameC
 
         Sweep(Context c) {
             super(c);
-            track.setColor(PUi.col(c, R.color.bn_tint));
-            light.setColor(PUi.col(c, R.color.bn_banana));
+            track.setColor(PUi.col(c, R.color.pn_tint));
+            light.setColor(PUi.col(c, R.color.pn_primary));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 

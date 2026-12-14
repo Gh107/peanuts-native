@@ -167,9 +167,9 @@ public final class AmiiboPage {
         e.setHint("Search all amiibo");
         e.setText(query);
         e.setTextSize(15);
-        e.setTextColor(PUi.col(a, R.color.bn_text));
-        e.setHintTextColor(PUi.col(a, R.color.bn_text_2));
-        e.setBackground(PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 14), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        e.setTextColor(PUi.col(a, R.color.pn_text));
+        e.setHintTextColor(PUi.col(a, R.color.pn_text_2));
+        e.setBackground(PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 14), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         e.setPadding(PUi.dp(a, 14), PUi.dp(a, 10), PUi.dp(a, 14), PUi.dp(a, 10));
         android.graphics.drawable.Drawable mag = Icons.get(a, "search", Icons.Ink.QUIET);
         if (mag != null) { mag.setBounds(0, 0, PUi.dp(a, 20), PUi.dp(a, 20)); e.setCompoundDrawablesRelative(mag, null, null, null); e.setCompoundDrawablePadding(PUi.dp(a, 10)); }
@@ -225,14 +225,14 @@ public final class AmiiboPage {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         Square card = new Square(a);
-        card.setBackground(PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 18), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        card.setBackground(PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 18), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         card.setFocusable(true);
         card.setClickable(true);
         card.setContentDescription(x.title() + (key != null ? ", yours" : ""));
         card.setOnClickListener(Feel.row(v -> open.run()));
         picture(a, card, x.id, PUi.dp(a, 150));
         col.addView(card, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView name = PUi.text(a, x.title(), 13, R.color.bn_text_2, 500);
+        TextView name = PUi.text(a, x.title(), 13, R.color.pn_text_2, 500);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER);
@@ -278,7 +278,7 @@ public final class AmiiboPage {
         LinearLayout top = PUi.row(a);
         top.setGravity(Gravity.TOP);
         Square pic = new Square(a);
-        pic.setBackground(PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 22), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1)));
+        pic.setBackground(PUi.round(PUi.col(a, R.color.pn_card), PUi.dp(a, 22), PUi.col(a, R.color.pn_card_stroke), PUi.dp(a, 1)));
         picture(a, pic, id, PUi.dp(a, 320));
         top.addView(pic, new LinearLayout.LayoutParams(PUi.dp(a, wide ? 180 : 130), ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout info = new LinearLayout(a);
@@ -286,7 +286,7 @@ public final class AmiiboPage {
         LinearLayout.LayoutParams ilp = PUi.weight();
         ilp.setMarginStart(PUi.dp(a, 18));
         top.addView(info, ilp);
-        TextView name = PUi.text(a, x.title(), 22, R.color.bn_text, 800);
+        TextView name = PUi.text(a, x.title(), 22, R.color.pn_text, 800);
         name.setAccessibilityHeading(true);
         info.addView(name);
         LinearLayout chips = PUi.row(a);
@@ -339,7 +339,7 @@ public final class AmiiboPage {
             wrap.setOrientation(LinearLayout.VERTICAL);
             PUi.add(body, wrap, 8);
             TextView list = PUi.body(a, String.join(", ", others) + ".");
-            list.setTextColor(PUi.col(a, R.color.bn_text_2));
+            list.setTextColor(PUi.col(a, R.color.pn_text_2));
             wrap.addView(list);
         }
         if (own != null) {

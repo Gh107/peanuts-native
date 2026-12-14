@@ -69,7 +69,7 @@ public final class Toasts {
         Window w = d.getWindow();
         if (w == null) { Toast.makeText(a, text, ms > 2000 ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show(); return; }
         w.requestFeature(Window.FEATURE_NO_TITLE);
-        TextView t = PUi.text(a, text, 15, R.color.bn_text, 600);
+        TextView t = PUi.text(a, text, 15, R.color.pn_text, 600);
         t.setMaxLines(3);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setGravity(Gravity.CENTER);
@@ -79,7 +79,7 @@ public final class Toasts {
         boolean blur = blurs(a);
         float r = ThemeParts.radius(a, ThemeParts.Part.CARD, PUi.dp(a, 22));
         // the window's own background: its outline's corners are the blur's (DecorView reads them), so the blurred screen ends at the note's edge
-        w.setBackgroundDrawable(new Glass.Frost(a, (PUi.col(a, R.color.bn_card) & 0x00FFFFFF) | (blur ? 0x99000000 : 0xF0000000), r, 0, 0, true));
+        w.setBackgroundDrawable(new Glass.Frost(a, (PUi.col(a, R.color.pn_card) & 0x00FFFFFF) | (blur ? 0x99000000 : 0xF0000000), r, 0, 0, true));
         if (blur) w.setBackgroundBlurRadius(PUi.dp(a, 24));
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
