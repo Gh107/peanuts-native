@@ -1,6 +1,6 @@
-# Runtime Configuration, Epoch Gates, and Zero-Idle Companion ABI
+# Runtime Configuration and Universal Epoch Gates
 
-Peanuts Native consolidates startup policy parsing, live UI controls, cross-subsystem compatibility gates, power pacing, companion extension hosting, and static Java dispatch behind `crates/rt-config`, `crates/rt-companion`, and CI static-analysis ratchets.
+Peanuts Native consolidates startup policy parsing, typed runtime structs, live UI controls, string table lookups, and cross-subsystem compatibility gates behind `crates/rt-config` and [engine/include/pn_engine_config.h](../../../engine/include/pn_engine_config.h), enforced by CI static-analysis ratchets.
 
 ```text
   Startup Env / .pnk profile.bin / User Prefs
@@ -8,40 +8,36 @@ Peanuts Native consolidates startup policy parsing, live UI controls, cross-subs
                       v  (parsed once at launch)
   +-------------------------------------------------------------------+
   | crates/rt-config (engine/include/pn_engine_config.h)              |
-  | - PnEngineConfig (immutable startup configuration)                |
+  | - PnEngineConfig (immutable startup configuration + 8 sub-structs)|
   | - PnEpochGateId (1..13 across Vulkan, Nvn, Host, Packer)          |
-  | - PnLiveControls (120-byte atomic struct + generation counter)    |
+  | - PnLiveControls (120-byte atomic struct + 210 live keys)         |
+  | - PnConfigStrTable (46 pre-cached string slots)                   |
   +-------------------+-------------------------------+---------------+
                       |                               |
           O(1) read   |                               | live UI toggle
                       v                               v (vka_ctl.c)
         Hot Draw / Audio / Host Loops          Atomic UI Control Sync
         (zero getenv / VKA_ENV scans)          (replaces env re-scan)
-
-  Companion / Mod Host Startup
-                      |
-                      v
-  +-------------------------------------------------------------------+
-  | crates/rt-companion (engine/include/pn_core_host_api.h)           |
-  | - PnCoreHostApi (versioned C host callback table)                 |
-  | - PnRuntimeExtension (up to 32 extensions)                        |
-  | - pn_companion_is_active() == 0 -> zero tick work, zero threads   |
-  +-------------------------------------------------------------------+
 ```
 
 ## Design rationale
 
-Evaluating raw environment strings inside high-frequency render, texture, and audio paths wastes CPU cycles, breaks compiler constant folding, and couples unrelated subsystems through global strings. Similarly, spawning companion worker threads unconditionally or polling runtime state when no extension is loaded creates steady idle overhead across every session.
+Evaluating raw environment strings inside high-frequency render, texture, and audio paths wastes CPU cycles, prevents compiler constant folding, and couples unrelated subsystems through global process state. Consolidating configuration resolution into process startup and a single typed C99 ABI eliminates scattered `getenv()` calls while keeping live controls thread-safe and lock-free.
 
-Moving configuration parsing to process startup, updating live settings through an atomic C struct, gating behavior changes behind numbered cross-subsystem epochs, and guarding companion hooks behind an explicit extension table keeps hot paths predictable and idle features at zero cost.
+## Typed startup config (`PnEngineConfig`) and Vulkan sub-structs
 
-## Atomic `PnEngineConfig` and `PnLiveControls` (`crates/rt-config`)
+`crates/rt-config` publishes [engine/include/pn_engine_config.h](../../../engine/include/pn_engine_config.h), bridged into `engine/gfx/vk_android/` by `vka_rt_config.c`:
 
-`crates/rt-config` publishes [engine/include/pn_engine_config.h](../../../engine/include/pn_engine_config.h), bridged into `engine/gfx/vk_android/` by `vka_rt_config.c` and `vka_ctl.c`:
+- **Single startup parse (`pn_engine_config_from_env`)**: resolves engine family (`PnEngineFamily`), 15 typed policy enums (`policies.rs`), active-feature flags (`PnActiveFeatures`), power/thermal policies (`PnPowerPolicyConfig`), and `.pnk` baseline overrides once at initialization.
+- **Typed Vulkan domain sub-structs (`vulkan.rs`)**: `PnVulkanDevConfig`, `PnPresentConfig`, `PnPsoConfig`, `PnDrawConfig`, `PnTexConfig`, `PnExecConfig`, `PnMemConfig`, and `PnShaderConfig` replace raw string/integer env reads across device setup, command execution, memory aliasing, pipeline caching, draw replay, shader translation, and presentation.
+- **Pre-cached string table (`PnConfigStrTable`)**: `CONFIG_STR_COUNT = 46` (`PnConfigStrId`) resolves file paths, dump names, and debug filters once at startup (`pn_rt_config_str`, `pn_rt_config_str_or`, `pn_rt_config_live_str`, `pn_rt_config_set_live_str`).
+- **Pre-init non-latching helpers**: seven dedicated FFI helpers (`pn_rt_config_fd_alias_env`, `pn_rt_config_force_no_null_desc_env`, `pn_rt_config_hal_force_flags_env`, `pn_rt_config_lsfg_env`, `pn_rt_config_red_repeat_env`, `pn_rt_config_selftest_frames_env`, `pn_rt_config_thermal_cap_env`) handle isolated early-init and diagnostic queries cleanly without raw `getenv()` in hot code.
 
-- **Single startup parse (`PnEngineConfig`)**: `pn_engine_config_from_env()` resolves startup options and `.pnk` policy overrides once before render or audio loops begin execution.
-- **120-byte atomic `PnLiveControls`**: live in-game toggles (upscaler, sharpness, CRT mode, dynamic resolution limits, frame generation multiplier/target/flow, HUD overlay switches, spin budget, and audio sync) sit in aligned `PN_ATOMIC(uint32_t)` / `PN_ATOMIC(bool)` fields paired with a monotonic `generation` counter synced by `vka_ctl.c`.
-- **Hot-path env guardrail (`scripts/check_no_hotpath_env.py`)**: fails CI if raw `getenv()`, `std::env::var*`, or `VKA_ENV*` calls appear inside `crates/rt-*` (outside `crates/rt-config`) or any migrated C file registered in `MIGRATED_C_FILES`.
+## Atomic `PnLiveControls` (`vka_ctl.c`)
+
+Live in-game settings (upscaler mode, sharpness, CRT mode, dynamic resolution limits, frame generation multiplier/target/flow, HUD overlay switches, spin budget, GPU floor beat, and audio sync) sit in the aligned 120-byte `PnLiveControls` struct using `PN_ATOMIC(uint32_t)` and `PN_ATOMIC(bool)` fields paired with a monotonic `generation` counter.
+
+`vka_ctl.c` synchronizes UI updates across **210 registered keys** (`ALL_LIVE_KEYS`) via `pn_live_controls_apply_kv` and updates the typed 64-bit debug mask (`PN_DBG_*`, covering diagnostic flags from `PN_DBG_BOOT_PROF` to `PN_DBG_PARTLOG`) without locking draw threads.
 
 ## Universal Epoch Gates
 
@@ -65,20 +61,12 @@ Rather than inventing ad-hoc boolean flags for behavioral changes, compatibility
 
 A `.pnk` kit declares its tested `engine_baseline` plus optional per-gate `engine_holds` bitmasks (`u64`), evaluated in O(1) time by `pn_epoch_active(baseline, gate_id, holds_mask)`.
 
-## GPU clock floor discipline (`PN_GPU_FLOOR_BEAT`)
+## Hot-path `getenv()` guardrail (`check_no_hotpath_env.py`)
 
-`engine/peanuts/peanuts_gpufloor.c` sets the default clock-floor heartbeat `PN_GPU_FLOOR_BEAT` to `0` via `vka_rt_config_gpu_floor_beat_default()`, enabling periodic GPU floor beats only when explicit `FixedPct` clock-floor pacing is selected. Leaving light scenes and menus unpinned avoids unnecessary SoC power draw and sustained heat buildup.
+`scripts/check_no_hotpath_env.py` scans all Rust runtime crates under `crates/rt-*` (outside `crates/rt-config`) and every migrated C/H source registered in `MIGRATED_C_FILES`, failing CI on any raw `getenv()`, `secure_getenv()`, `std::env::var*`, or `VKA_ENV*` call.
 
-## Zero-idle companion extension ABI (`crates/rt-companion`)
+As of commit `31c9beddd` (2026-12-14), **39 Vulkan C/H files** (covering device setup, presentation, pipeline compilation, draw replay, texture management, execution, encoders, barriers, profiling, memory/sparse/tbuf/imgmem/fd-alias, shaders, diagnostics, frame generation, HAL, upscalers, workers, and guest glue) and **12 Rust crates** (`51` files total) are locked with zero violations. Only intentional bootstrap or standalone CLI boundaries remain outside `MIGRATED_C_FILES` (`vka_ctl.c`, `vka_driver.c`, `vka_conformance.c`, `vka_replay.c`).
 
-`crates/rt-companion` publishes `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`) and `PnRuntimeExtension` (`PN_COMPANION_MAX_EXTENSIONS = 32`) in [engine/include/pn_core_host_api.h](../../../engine/include/pn_core_host_api.h):
+For thermal discipline built on `PnEngineConfig`, see [thermals-and-efficiency.md](thermals-and-efficiency.md). For modular companion hosting and static Java dispatch, see [companion-and-extensions.md](companion-and-extensions.md).
 
-- **Explicit host callback table**: `mem_read`, `mem_write`, `log_line`, `frame_count`, `battery_pct`, and `romfs_exists` give companions and runtime extensions audited read/write access without touching private core symbols.
-- **Strict zero-idle guard**: `engine/peanuts/peanuts.c` and `peanuts_services.c` check `pn_companion_is_active()` before ticking (`pn_companion_tick_zero_idle`). When no companion or extension is registered, zero worker threads are spawned and zero per-frame tick work runs.
-- **Declarative `.pnk` anchors**: `crates/rt-companion` parses `anchors.toml` definitions (`MAX_ANCHOR_NAME_LEN = 64`, `MAX_POINTER_CHAIN_LEN = 8`, `MAX_ANCHOR_OFFSET = 1 GiB`) under strict bounds checking.
-
-## Static Java dispatch without internal reflection
-
-`scripts/check_no_internal_reflection.py` scans all Java sources under `dev.peanuts.*` and `dev.nxnative.*` (outside isolated fixture stubs) and forbids internal `Class.forName` lookups, enforcing compile-time typed dispatch across launcher, build service, UI, and settings packages.
-
-Central engine configuration, epoch gates, and companion ABI design were built by [davdxpx](https://github.com/davdxpx), building on upstream runtime and companion work by [igawa6](https://github.com/igawa6).
+Central engine configuration and epoch gate architecture were designed and built by [davdxpx](https://github.com/davdxpx), building on upstream runtime and control work by [igawa6](https://github.com/igawa6).

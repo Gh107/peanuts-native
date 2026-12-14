@@ -8,8 +8,8 @@
                          v
   +-------------------------------------------------------------------+
   |  crates/rt-gpu-hal  (engine/include/pn_gpu_hal.h + vka_hal.c)     |
-  |  - Probes Vulkan 1.2 / 1.3 driver ID, vendor ID, extensions       |
-  |  - Assigns PnGpuBackend + PN_QUIRK_* bitmask                      |
+  |  - Evaluates PnHalProbeInput (driver_id, vendor_id, extensions)   |
+  |  - Assigns PnGpuBackend + PN_QUIRK_* bitmask -> PnHalProfile      |
   +----------------+------------------------+-------------------------+
                    |                        |
        +-----------+-----------+            +-----------+-------------+
@@ -23,13 +23,13 @@
 
 Adreno GPUs running Mesa Turnip expose desktop-like Vulkan features (`VK_EXT_map_memory_placed`, native BC1 to BC7 sampling, `VK_EXT_robustness2` `nullDescriptor`, and Vulkan 1.3 core promotion) that stock ARM Mali, PowerVR, and older proprietary drivers frequently omit. Coupling replay paths directly to those assumptions blocked non-Turnip GPUs and risked breaking Turnip fast paths whenever driver workarounds were added globally.
 
-Isolating capability classification and fallback paths inside `crates/rt-gpu-hal` keeps zero-overhead fast paths intact on Turnip while allowing `MaliStock`, `MaliPanVk`, `QualcommStock`, `XclipseRadv`, and `GenericFallback` to select compatible strategies cleanly at device setup.
+Isolating capability classification (`pn_hal_evaluate`) and fallback paths inside `crates/rt-gpu-hal` keeps zero-overhead fast paths intact on Turnip while allowing `MaliStock`, `MaliPanVk`, `QualcommStock`, `XclipseRadv`, and `GenericFallback` to select compatible strategies cleanly at device initialization.
 
 ## Backends and quirk matrix
 
-`PnGpuBackend` classifies the active Vulkan physical device into five explicit profiles plus `GenericFallback`:
+`pn_hal_classify_backend` evaluates `VkDriverId` (`VK_DRIVER_ID_MESA_TURNIP = 18`, `VK_DRIVER_ID_QUALCOMM_PROPRIETARY = 8`, `VK_DRIVER_ID_ARM_PROPRIETARY = 9`, `VK_DRIVER_ID_MESA_PANVK = 20`, `VK_DRIVER_ID_MESA_RADV = 3`, `VK_DRIVER_ID_SAMSUNG_PROPRIETARY = 21`) and vendor fallbacks (`VK_VENDOR_QUALCOMM`, `VK_VENDOR_ARM`, `VK_VENDOR_AMD`, `VK_VENDOR_SAMSUNG`) into six profiles:
 
-| Backend (`PnGpuBackend`) | Driver ID / target hardware | Default memory strategy | Key quirks & LSFG preset |
+| Backend (`PnGpuBackend`) | Driver ID / target hardware | Default memory strategy | Key quirks & LSFG defaults |
 |---|---|---|---|
 | `TurnipAdreno` | `VK_DRIVER_ID_MESA_TURNIP` (18), Qualcomm Adreno | `PlacedMap` / `ExportedAlias` | None on current Turnip; LSFG default 75% flow, async compute on |
 | `QualcommStock` | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (8), Adreno stock | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline & LSFG defaults (65% flow, async compute off) |
@@ -40,7 +40,7 @@ Isolating capability classification and fallback paths inside `crates/rt-gpu-hal
 
 ### Full `PN_QUIRK_*` bitmask
 
-| Flag | Bit | Runtime meaning |
+| Flag | Value | Runtime meaning |
 |---|---|---|
 | `PN_QUIRK_NO_NULL_DESCRIPTOR` | `1 << 0` | Driver omits `VK_EXT_robustness2` `nullDescriptor`; frame generation binds a 1x1 dummy `VkImageView` |
 | `PN_QUIRK_SLOW_DYNAMIC_PIPELINE` | `1 << 1` | Driver has high synchronous shader compile latency; favor prewarmed `VkPipelineCache` reuse |
@@ -49,13 +49,15 @@ Isolating capability classification and fallback paths inside `crates/rt-gpu-hal
 | `PN_QUIRK_NO_NATIVE_BCN` | `1 << 4` | Driver omits native hardware BC1 to BC7 block-compressed textures; route via Rust BCn fallback |
 | `PN_QUIRK_NO_PLACED_MEMORY` | `1 << 5` | Driver lacks `VK_EXT_map_memory_placed`; route guest memory mapping to `ExportedAlias` or `ShadowBufferPool` |
 | `PN_QUIRK_SCALED_VERTEX_CVT` | `1 << 6` | Driver omits `USCALED` / `SSCALED` vertex formats; enable shader vertex conversion |
-| `PN_QUIRK_PANEL_REFRESH_CAP` | `1 << 7` | Panel or driver caps refresh rate; clamp frame pacer accordingly |
+| `PN_QUIRK_PANEL_REFRESH_CAP` | `1 << 7` | Panel or driver reports a 60 Hz cap or constrained refresh window; clamp frame pacer accordingly |
+
+`PnHalProbeInput` also exposes conformance simulation overrides (`force_shadow`, `force_bcn_fallback`, `force_no_null_desc`) so any Vulkan device can exercise non-UMA and fallback paths deterministically.
 
 ## `ShadowBufferPool` non-UMA fallback (`vka_shadow.c`)
 
-When neither `VK_EXT_map_memory_placed` (`PlacedMap`) nor host file-descriptor aliasing (`ExportedAlias`) is available, guest CPU memory cannot be mapped directly into fixed GPU virtual addresses.
+When neither `VK_EXT_map_memory_placed` (`PnMemStrategy_PlacedMap`) nor host file-descriptor aliasing (`PnMemStrategy_ExportedAlias`) is available, guest CPU memory cannot be mapped directly into fixed GPU virtual addresses.
 
-`PnMemStrategy::ShadowBufferPool` resolves this cleanly:
+`PnMemStrategy_ShadowBufferPool` resolves this cleanly:
 
 - Allocates coherent host-visible staging `VkBuffer` slabs paired with device-local resources
 - Synchronizes CPU guest memory ranges across explicit upload boundaries (`mem.alias` conformance test validates readback integrity)
@@ -63,19 +65,19 @@ When neither `VK_EXT_map_memory_placed` (`PlacedMap`) nor host file-descriptor a
 
 ## Rust BC1 to BC7 software texture decoder (`bcn.rs`)
 
-Mobile GPUs on stock Mali and some PowerVR drivers expose ASTC/ETC2 but cannot sample Switch BC1 through BC7 textures natively in hardware. `crates/rt-gpu-hal/src/bcn.rs` implements a deterministic software decoder compiled into the engine through `engine/gfx/vk_android/vka_bcn_fallback.c`:
+Mobile GPUs on stock Mali and some PowerVR drivers expose ASTC/ETC2 but cannot sample Switch BC1 through BC7 textures natively in hardware. `crates/rt-gpu-hal/src/bcn.rs` implements a deterministic software decoder (`decode_bc1_block` through `decode_bc7_block`) compiled into the engine through `engine/gfx/vk_android/vka_bcn_fallback.c`:
 
 - **`pn_bcn_is_nvn_format`**: checks whether an NVN texture format maps to a supported BC1 to BC7 compressed block layout
-- **`pn_bcn_format_info`**: returns block width/height, bytes per compressed block, and target decompressed Vulkan format (`PnBcnTargetFormat`: `Rgba8Unorm`, `Rgba8Srgb`, `R8Unorm`, `R8Snorm`, `Rg8Unorm`, `Rg8Snorm`, `Rgba16Sfloat`)
+- **`pn_bcn_format_info`**: populates `PnBcnFormatInfo` (`target_format`, `bytes_per_pixel`, `block_bytes`, `is_srgb`) with uncompressed Vulkan target format (`PnBcnTargetFormat`: `Rgba8Unorm`, `Rgba8Srgb`, `R8Unorm`, `R8Snorm`, `Rg8Unorm`, `Rg8Snorm`, `Rgba16Sfloat`)
 - **`pn_bcn_decode_surface`**: decodes 2D surfaces and mip levels into uncompressed texel buffers prior to Vulkan staging, validated pixel-exact (`max_diff = 0/255` on BC1) in the `tex.rgba_bcn` conformance scenario
 
 ## Vulkan 1.2 device fallback (`vka_dev.c`)
 
-Older SoC BSPs often report Vulkan API `1.2.x` in the loader while still exposing promoted KHR/EXT extensions needed by the replay backend. `engine/gfx/vk_android/vka_dev.c` accepts Vulkan `1.2` devices when the required promoted extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related device features) are advertised.
+Older SoC BSPs often report Vulkan API `1.2.x` in the loader while still exposing promoted KHR/EXT extensions needed by the replay backend. `engine/gfx/vk_android/vka_dev.c` accepts Vulkan `1.2` devices alongside `VK_API_1_3` when the required promoted extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related device features) are advertised.
 
 ## Verification status on Mali
 
-The HAL classification logic, `ShadowBufferPool`, Rust BCn software decoder, Vulkan 1.2 fallback, and dummy-descriptor path were verified in Simulated Stock-Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via [conformance.md](conformance.md) on an AYN Thor (Android 13) on 2026-12-13, passing 8/8 scenarios (`max_diff=0/255` on software BC1 decode).
+The HAL classification logic, `ShadowBufferPool`, Rust BCn software decoder, Vulkan 1.2 fallback, and dummy-descriptor path were verified in Simulated Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via [conformance.md](conformance.md) on an AYN Thor (Android 13) at commit `31c9beddd` on 2026-12-14, passing 8/8 scenarios (`QualcommStock` 8/8 PASS, `Simulated Mali` 8/8 PASS, `max_diff=0/255` on software BC1 decode).
 
 Real ARM Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically under these fallback paths and is awaiting community device verification through `conformance-report.json` submissions. See [gpu-drivers.md](../../players/faq/gpu-drivers.md) and [rendering.md](../../reference/rendering.md) for driver diagnostics.
 

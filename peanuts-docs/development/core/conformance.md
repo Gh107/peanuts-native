@@ -39,7 +39,7 @@ Testing runtime changes only through commercial Switch games introduces severe n
 ./gradlew assembleRelease -PnxApp=conformance -PnxGenericHost=true -PnxPackEngine=fake -PnxLabel="Peanuts Conformance" -PnxVersion=0.2.1
 ```
 
-This produces `app/out/nxnative-android-conformance.apk` and runs automatically in `.github/workflows/conformance-apk.yml` to publish downloadable CI artifacts.
+This produces `app/out/nxnative-android-conformance.apk` (`20,505,525 B` verified on commit `31c9beddd`) and runs automatically in `.github/workflows/conformance-apk.yml` to publish downloadable CI artifacts.
 
 ## Execution modes and workflow
 
@@ -59,7 +59,7 @@ Reports emit privacy-safe `peanuts-conformance/2` JSON (containing zero keys, du
 | Top level | `format` (`"peanuts-conformance/2"`), `app_version`, `commit`, `filter`, `platform` (`"android"`), `arch`, `vulkan_impl` (`"native"` / `"mesa:turnip"` / `"mesa:panvk"` / `"mesa:radv"`) |
 | `device` | `model`, `soc`, `android_api`, `gpu_vendor`, `gpu_renderer`, `driver_name`, `driver_version`, `driver_id`, `selected_backend`, `memory_strategy`, `ram_total_mb`, `ram_available_start_mb`, `swap_total_mb`, `memory_class_mb`, `large_memory_class_mb`, `low_ram_device`, `thermal_status_start`, `battery_pct`, `charging`, `refresh_hz` |
 | `simulation` | `force_shadow`, `force_bcn_fallback`, `force_no_null_desc`, `bcn_fallback_active` |
-| `driver_profile` | Full embedded `peanuts-hal-probe/1` capability & quirk profile captured prior to device init |
+| `driver_profile` | Full embedded `peanuts-hal-probe/1` capability and quirk profile captured prior to device init |
 | `summary` | `passed` (includes `PASS` and `PASS-FALLBACK`), `passed_fallback`, `failed`, `skipped`, `duration_sec` |
 | `perf_micro_soak` | `fps_avg`, `cpu_frame_ms`, `gpu_frame_ms`, `power_w_avg`, `temp_delta_c`, `rss_delta_mb` |
 | `results[]` | `id`, `version`, `category`, `status` (`PASS` / `PASS-FALLBACK` / `FAIL` / `SKIP`), `path` (`native` / `placed` / `aliased` / `shadow` / `bcn_transcode` / `dummy_desc`), `simulated` (`true`/`false`), `ms`, `rss_peak_mb`, `mem_available_end_mb`, `detail`, and optional `rp_delta` / barrier deltas |
@@ -83,14 +83,14 @@ Keeping `simulated` and `path` per scenario prevents simulated Adreno fallback p
 
 ## Device verification baseline
 
-Checked on an AYN Thor (Android 13) on 2026-12-13 across all three driver and fallback configurations:
+Checked on an AYN Thor (QCS8550 / Adreno 740, Android 13):
 
-| Configuration | Result | Notes |
-|---|---|---|
-| Qualcomm Stock | 8/8 PASS | Native proprietary Adreno driver |
-| Turnip T30 | 8/8 PASS | Open-source Turnip Mesa driver |
-| Simulated Stock-Mali | 8/8 PASS | Exercises `ShadowBufferPool`, Rust BCn software decode (`max_diff=0/255`), and 1x1 dummy descriptor fallback |
+| Configuration | Result | Measured Performance & Telemetry | Date / Commit |
+|---|---|---|---|
+| Qualcomm Stock (`ExportedAlias`) | 8/8 PASS (0 fallback) | `3.555 s`, `421.73 FPS`, `1.25 / 2.371 ms` CPU/GPU, `4.163 W`, `+0.973 MiB` RSS | 2026-12-14 (`31c9beddd`) |
+| Simulated Mali (`ShadowBufferPool` + Rust BCn + DummyDesc) | 8/8 PASS (7 fallback) | `3.288 s`, `418.37 FPS`, `1.26 / 2.39 ms` CPU/GPU, `3.827 W`, `+0.500 MiB` RSS | 2026-12-14 (`31c9beddd`) |
+| Turnip T30 | 8/8 PASS | Open-source Turnip Mesa driver baseline | 2026-12-13 |
 
-Real ARM Mali phones and handhelds should match the Simulated Stock-Mali results and are awaiting community `conformance-report.json` submissions. See [TESTING.md](../android/TESTING.md) and [frame-generation.md](frame-generation.md) for general Android test workflows and frame-generation probe details.
+Real ARM Mali phones and handhelds should match the Simulated Mali results and are awaiting community `conformance-report.json` submissions. See [TESTING.md](../android/TESTING.md) and [frame-generation.md](frame-generation.md) for general Android test workflows and frame-generation probe details.
 
 The Standalone Conformance Suite was designed and built by [davdxpx](https://github.com/davdxpx).
