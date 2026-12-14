@@ -31,6 +31,39 @@ typedef enum {
     CONF_PASS_FALLBACK = 3,
 } conf_status_t;
 
+#define CM_PASS1_OK          (1ull << 0)
+#define CM_PASS2_OK          (1ull << 1)
+#define CM_CYCLES            (1ull << 2)
+#define CM_RSS_DELTA_MB      (1ull << 3)
+#define CM_PLACED_DELTA_B    (1ull << 4)
+#define CM_RGBA8_OK          (1ull << 5)
+#define CM_BCN_NATIVE_COUNT  (1ull << 6)
+#define CM_BCN_SW_FALLBACK   (1ull << 7)
+#define CM_BC1_MAX_DIFF      (1ull << 8)
+#define CM_ITERATIONS        (1ull << 9)
+#define CM_BAD_COUNT         (1ull << 10)
+#define CM_RP_DELTA          (1ull << 11)
+#define CM_BAR_FULL_DELTA    (1ull << 12)
+#define CM_BAR_SCOPED_DELTA  (1ull << 13)
+#define CM_BAR_KEPT_DELTA    (1ull << 14)
+#define CM_BAR_KEEP_ON       (1ull << 15)
+#define CM_PIXEL_OK          (1ull << 16)
+#define CM_FRAMES            (1ull << 17)
+#define CM_FPS_AVG           (1ull << 18)
+#define CM_CPU_FRAME_MS      (1ull << 19)
+#define CM_GPU_FRAME_MS      (1ull << 20)
+#define CM_POWER_W_AVG       (1ull << 21)
+#define CM_TEMP_DELTA_C      (1ull << 22)
+#define CM_WARMUP_RSS_MB     (1ull << 23)
+#define CM_PLATEAU_RSS_MB    (1ull << 24)
+#define CM_SLOPE_RSS_MB      (1ull << 25)
+#define CM_TIMED_OUT         (1ull << 26)
+#define CM_NATIVE_TESTED     (1ull << 27)
+#define CM_DUMMY_OK          (1ull << 28)
+#define CM_SLABS             (1ull << 29)
+#define CM_PCACHE_HITS       (1ull << 30)
+#define CM_REBUILD_FAIL      (1ull << 31)
+
 typedef struct {
     uint64_t rp_delta;
     uint64_t bar_full_delta;
@@ -43,10 +76,33 @@ typedef struct {
     double rss_delta_mb;
     double rss_peak_mb;
     double temp_delta_c;
+    double warmup_rss_mb;
+    double plateau_rss_mb;
+    double slope_rss_mb;
+    long long placed_delta_b;
     long mem_available_end_mb;
+    uint64_t metrics_mask;
     int has_rp_metrics;
     int has_perf_metrics;
     int simulated;
+    int pass1_ok;
+    int pass2_ok;
+    int cycles;
+    int rgba8_ok;
+    int bcn_native_count;
+    int bcn_sw_fallback;
+    int bc1_max_diff;
+    int iterations;
+    int bad_count;
+    int bar_keep_on;
+    int pixel_ok;
+    int frames;
+    int timed_out;
+    int native_tested;
+    int dummy_ok;
+    int slabs;
+    int pcache_hits;
+    int rebuild_fail;
     char path[32];
     char detail[256];
 } conf_res_t;
@@ -583,6 +639,8 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
     for (uint32_t i = 0; i < 1024 && match1; i++) {
         if (dst[i] != (0x5eed0000u ^ i) || clr_dst[i] != 0xc0ffee42u) match1 = 0;
     }
+    out->pass1_ok = match1 ? 1 : 0;
+    out->metrics_mask |= CM_PASS1_OK;
 
     // Second pass: CPU write after GPU use -> GPU copy -> CPU readback
     for (uint32_t i = 0; i < 1024; i++) src[i] = 0x12345600u + i;
@@ -601,6 +659,8 @@ static conf_status_t run_mem_alias(ANativeWindow *w, conf_res_t *out) {
     for (uint32_t i = 0; i < 1024 && match2; i++) {
         if (dst[i] != (0x12345600u + i)) match2 = 0;
     }
+    out->pass2_ok = match2 ? 1 : 0;
+    out->metrics_mask |= CM_PASS2_OK;
 
     const char *mode = vka_shadow_on() ? "shadow_pool" : V.placed ? "placed" : V.fd_alias ? "fd_alias" : "mapped_fallback";
     mtl_queue_forget(q);
@@ -639,7 +699,8 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
     uint64_t um_n0 = 0, um_kept0 = 0;
     vka_mem_unmap_stats(&um_n0, &um_kept0);
 
-    for (int i = 0; i < 10000; i++) {
+    enum { LEAK_CYCLES = 10000 };
+    for (int i = 0; i < LEAK_CYCLES; i++) {
         mtl_pool_add(mem, sz);
         if ((i & 127) == 0) mtl_pool_need(mem, sz, "mem.leak_10k");
         tex_t tx; conf_make_tex2d(&tx, mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
@@ -661,6 +722,9 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
     uint64_t d_um_n = um_n1 >= um_n0 ? um_n1 - um_n0 : 0;
     uint64_t d_um_kept = um_kept1 >= um_kept0 ? um_kept1 - um_kept0 : 0;
     out->rss_delta_mb = drift;
+    out->cycles = LEAK_CYCLES;
+    out->placed_delta_b = (long long)placed1 - (long long)placed0;
+    out->metrics_mask |= CM_CYCLES | CM_RSS_DELTA_MB | CM_PLACED_DELTA_B;
     int placed_leaked = placed1 > placed0;
     int64_t placed_delta = (int64_t)placed1 - (int64_t)placed0;
     snprintf(out->detail, sizeof out->detail,
@@ -765,7 +829,10 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     uint32_t want_bg = rgba8_of(cc.rgba), want_tri = rgba8_of(CONF_TINT);
     int bg_diff = rgba8_max_diff(px_bg, want_bg);
     int tri_diff = rgba8_max_diff(px_tri, want_tri);
-    if (!ok || bg_diff > 1 || tri_diff > 1) {
+    int rgba8_ok = ok && bg_diff <= 1 && tri_diff <= 1;
+    out->rgba8_ok = rgba8_ok ? 1 : 0;
+    out->metrics_mask |= CM_RGBA8_OK;
+    if (!rgba8_ok) {
         vka_draw_force(0);
         mtl_queue_forget(q);
         mtl_tex_release(&ct); mtl_tex_release(&rt);
@@ -785,6 +852,9 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
             if (!vka_hal_bcn_needs_fallback(bcn_nvns[i])) bcn_native_cnt++;
         }
     }
+    out->bcn_native_count = bcn_native_cnt;
+    out->bcn_sw_fallback = vka_hal_bcn_fallback() ? 1 : 0;
+    out->metrics_mask |= CM_BCN_NATIVE_COUNT | CM_BCN_SW_FALLBACK;
     int bc1_ok = vka_fmt_of(0x42, &fmt_tmp);
     int bc1_native = bc1_ok && !vka_hal_bcn_needs_fallback(0x42);
     if (bcn_ok == 0 || !bc1_ok || (bcn_ok < (int)(sizeof bcn_nvns / sizeof *bcn_nvns) && !bc1_native)) {
@@ -833,6 +903,8 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
         int d = abs((int)((px_bc1 >> (8 * ch)) & 0xff) - (int)((want_tri >> (8 * ch)) & 0xff));
         if (d > max_diff) max_diff = d;
     }
+    out->bc1_max_diff = max_diff;
+    out->metrics_mask |= CM_BC1_MAX_DIFF;
     vka_draw_force(0);
     mtl_queue_forget(q);
     mtl_tex_release(&bc1); mtl_tex_release(&ct); mtl_tex_release(&rt);
@@ -882,7 +954,8 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
     mtl_queue_activate(q);
 
     double rss0 = 0.0;
-    int bad = 0, overflow = 0;
+    int rss0_sampled = 0;
+    int bad = 0, overflow = 0, iterations = 0;
     for (int it = 0; it < 200; it++) {
         rt_linger_slot_t *s = &slots[it % LINGER_SLOTS];
         if (s->active) {
@@ -891,7 +964,7 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
             mtl_tex_release(&s->rt1);
             s->active = 0;
         }
-        if (it == 16) rss0 = conf_rss_mb();
+        if (it == 16) { rss0 = conf_rss_mb(); rss0_sampled = 1; }
         mtl_set_frame((uint64_t)(it + 1));
         uint32_t w0 = (it & 1) ? 256 : 192, h0 = (it & 2) ? 256 : 192;
         conf_make_tex2d(&s->rt0, pool.base, w0, h0, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
@@ -939,6 +1012,7 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
             mtl_tex_release(&s->rt1);
             s->active = 0;
         }
+        iterations++;
     }
     for (int i = 0; i < LINGER_SLOTS; i++) {
         if (!slots[i].active) continue;
@@ -952,6 +1026,10 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
     free(slots);
     double rss1 = conf_rss_mb();
     out->rss_delta_mb = rss1 - rss0;
+    out->iterations = iterations;
+    out->bad_count = bad;
+    out->metrics_mask |= CM_ITERATIONS | CM_BAD_COUNT;
+    if (rss0_sampled) out->metrics_mask |= CM_RSS_DELTA_MB;
     conf_pool_destroy(&pool);
 
     if (overflow) {
@@ -1055,6 +1133,9 @@ static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
     out->bar_scoped_delta = bs1 - bs0;
     out->bar_kept_delta = bk1 - bk0;
     out->has_rp_metrics = 1;
+    out->pixel_ok = (ok && got == want) ? 1 : 0;
+    out->metrics_mask |= CM_RP_DELTA | CM_BAR_FULL_DELTA | CM_BAR_SCOPED_DELTA |
+                         CM_BAR_KEPT_DELTA | CM_PIXEL_OK;
 
     vka_draw_force(0);
     mtl_queue_forget(q);
@@ -1063,6 +1144,8 @@ static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
     conf_pool_destroy(&pool);
 
     int bar_keep_on = VKA_ENV("DM_VK_BAR_KEEP", 1);
+    out->bar_keep_on = bar_keep_on ? 1 : 0;
+    out->metrics_mask |= CM_BAR_KEEP_ON;
     if (!ok || got != want || out->rp_delta != 1 || (bar_keep_on && out->bar_kept_delta != 3)) {
         snprintf(out->detail, sizeof out->detail, "ok=%d px=%08x(want %08x) rp=%llu bar_kept=%llu(keep=%d)",
                  ok, got, want, (unsigned long long)out->rp_delta, (unsigned long long)out->bar_kept_delta, bar_keep_on);
@@ -1220,6 +1303,26 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     out->rss_delta_mb = rss1 - base_rss;
     out->temp_delta_c = (temp0 > 0.0 && temp1 > 0.0) ? (temp1 - temp0) : 0.0;
     out->has_perf_metrics = 1;
+    out->frames = measured_frames;
+    out->warmup_rss_mb = warmup_rss;
+    out->plateau_rss_mb = plateau_rss;
+    out->slope_rss_mb = slope_rss;
+    out->timed_out = timed_out ? 1 : 0;
+    int measured_phase = frames > WARMUP_FRAMES && t_start != 0;
+    int base_rss_sampled = base_rss > 0.0;
+    int rss1_sampled = rss1 > 0.0;
+    int mid_sampled = mid_taken && rss_mid > 0.0;
+    uint64_t mm = CM_TIMED_OUT;
+    if (measured_phase) {
+        mm |= CM_FRAMES | CM_FPS_AVG | CM_CPU_FRAME_MS | CM_GPU_FRAME_MS;
+        if (rss0 > 0.0 && rss_pre > 0.0) mm |= CM_WARMUP_RSS_MB;
+        if (mid_sampled && base_rss_sampled) mm |= CM_PLATEAU_RSS_MB;
+        if (mid_sampled && rss1_sampled) mm |= CM_SLOPE_RSS_MB;
+    }
+    if (base_rss_sampled && rss1_sampled) mm |= CM_RSS_DELTA_MB;
+    if (temp0 > 0.0 && temp1 > 0.0) mm |= CM_TEMP_DELTA_C;
+    if (pw_n > 0) mm |= CM_POWER_W_AVG;
+    out->metrics_mask |= mm;
 
     free(cmd);
     vka_draw_force(0);
@@ -1359,6 +1462,8 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
     }
 
     int native_tested = 0;
+    out->native_tested = 0;
+    out->metrics_mask |= CM_NATIVE_TESTED;
     if (!g_conf_force_no_null_desc && V.null_desc) {
         lsfg_chain_destroy_cache();
         lsfg_chain_set_force_dummy(0);
@@ -1396,6 +1501,7 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
             return CONF_FAIL;
         }
         native_tested = 1;
+        out->native_tested = 1;
     }
 
     lsfg_chain_destroy_cache();
@@ -1422,6 +1528,9 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
     int dummy_ok = lsfg_chain_dummy_active(c);
     int slabs = lsfg_chain_slab_count(c);
     int cold_hits = lsfg_chain_pcache_hits(c);
+    out->dummy_ok = dummy_ok ? 1 : 0;
+    out->slabs = slabs;
+    out->metrics_mask |= CM_DUMMY_OK | CM_SLABS;
 
     VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     VkResult r = vk.vkBeginCommandBuffer(cb, &cbi);
@@ -1452,9 +1561,10 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
 
     int rebuild_fail = 0, pcache_hits = 0;
     double base_rss = 0.0, mid_rss = 0.0;
+    int base_rss_sampled = 0, mid_rss_sampled = 0;
     for (int it = 0; it < 22; it++) {
-        if (it == 2) base_rss = conf_rss_mb();
-        if (it == 12) mid_rss = conf_rss_mb();
+        if (it == 2) { base_rss = conf_rss_mb(); base_rss_sampled = 1; }
+        if (it == 12) { mid_rss = conf_rss_mb(); mid_rss_sampled = 1; }
         VkExtent2D e = (it & 1) ? (VkExtent2D){96, 54} : (VkExtent2D){64, 64};
         if (!fg_smoke_outs_alloc(&outs, e)) { rebuild_fail++; break; }
         lsfg_chain *rc = lsfg_chain_new(&mods, e, 0.5f, outs.img, outs.view);
@@ -1473,6 +1583,13 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
     double slope_rss = end_rss - mid_rss;
     double rss_delta = end_rss - base_rss;
     out->rss_delta_mb = rss_delta;
+    out->plateau_rss_mb = plateau_rss;
+    out->slope_rss_mb = slope_rss;
+    out->pcache_hits = pcache_hits;
+    out->rebuild_fail = rebuild_fail;
+    out->metrics_mask |= CM_PCACHE_HITS | CM_REBUILD_FAIL;
+    if (base_rss_sampled) out->metrics_mask |= CM_RSS_DELTA_MB;
+    if (base_rss_sampled && mid_rss_sampled) out->metrics_mask |= CM_PLATEAU_RSS_MB | CM_SLOPE_RSS_MB;
 
     lsfg_chain_set_force_dummy(g_conf_force_no_null_desc ? 1 : -1);
     lsfg_chain_destroy_cache();
@@ -1663,6 +1780,60 @@ static void jstr_esc(jbuf_t *b, const char *s) {
         }
     }
     jput(b, "\"");
+}
+
+#define JM_ITEM(b, first, ...) do { if (!(first)) jput((b), ", "); (first) = 0; jput((b), __VA_ARGS__); } while (0)
+
+static void jmetrics(jbuf_t *b, const char *id, const conf_res_t *r) {
+    uint64_t m = r->metrics_mask;
+    int first = 1;
+    jput(b, ", \"metrics\": {");
+    if (!strcmp(id, "mem.alias")) {
+        if (m & CM_PASS1_OK) JM_ITEM(b, first, "\"pass1_ok\": %d", r->pass1_ok);
+        if (m & CM_PASS2_OK) JM_ITEM(b, first, "\"pass2_ok\": %d", r->pass2_ok);
+    } else if (!strcmp(id, "mem.leak_10k")) {
+        if (m & CM_CYCLES) JM_ITEM(b, first, "\"cycles\": %d", r->cycles);
+        if (m & CM_RSS_DELTA_MB) JM_ITEM(b, first, "\"rss_delta_mb\": %.3f", r->rss_delta_mb);
+        if (m & CM_PLACED_DELTA_B) JM_ITEM(b, first, "\"placed_delta_b\": %lld", r->placed_delta_b);
+    } else if (!strcmp(id, "tex.rgba_bcn")) {
+        if (m & CM_RGBA8_OK) JM_ITEM(b, first, "\"rgba8_ok\": %d", r->rgba8_ok);
+        if (m & CM_BCN_NATIVE_COUNT) JM_ITEM(b, first, "\"bcn_native_count\": %d", r->bcn_native_count);
+        if (m & CM_BCN_SW_FALLBACK) JM_ITEM(b, first, "\"bcn_sw_fallback\": %d", r->bcn_sw_fallback);
+        if (m & CM_BC1_MAX_DIFF) JM_ITEM(b, first, "\"bc1_max_diff\": %d", r->bc1_max_diff);
+    } else if (!strcmp(id, "tex.rt_linger")) {
+        if (m & CM_ITERATIONS) JM_ITEM(b, first, "\"iterations\": %d", r->iterations);
+        if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);
+        if (m & CM_RSS_DELTA_MB) JM_ITEM(b, first, "\"rss_delta_mb\": %.3f", r->rss_delta_mb);
+    } else if (!strcmp(id, "rg.coalesce")) {
+        if (m & CM_RP_DELTA) JM_ITEM(b, first, "\"rp_delta\": %llu", (unsigned long long)r->rp_delta);
+        if (m & CM_BAR_FULL_DELTA) JM_ITEM(b, first, "\"bar_full_delta\": %llu", (unsigned long long)r->bar_full_delta);
+        if (m & CM_BAR_SCOPED_DELTA) JM_ITEM(b, first, "\"bar_scoped_delta\": %llu", (unsigned long long)r->bar_scoped_delta);
+        if (m & CM_BAR_KEPT_DELTA) JM_ITEM(b, first, "\"bar_kept_delta\": %llu", (unsigned long long)r->bar_kept_delta);
+        if (m & CM_BAR_KEEP_ON) JM_ITEM(b, first, "\"bar_keep_on\": %d", r->bar_keep_on);
+        if (m & CM_PIXEL_OK) JM_ITEM(b, first, "\"pixel_ok\": %d", r->pixel_ok);
+    } else if (!strcmp(id, "perf.soak")) {
+        if (m & CM_FRAMES) JM_ITEM(b, first, "\"frames\": %d", r->frames);
+        if (m & CM_FPS_AVG) JM_ITEM(b, first, "\"fps_avg\": %.2f", r->fps_avg);
+        if (m & CM_CPU_FRAME_MS) JM_ITEM(b, first, "\"cpu_frame_ms\": %.3f", r->cpu_frame_ms);
+        if (m & CM_GPU_FRAME_MS) JM_ITEM(b, first, "\"gpu_frame_ms\": %.3f", r->gpu_frame_ms);
+        if (m & CM_POWER_W_AVG) JM_ITEM(b, first, "\"power_w_avg\": %.3f", r->power_w_avg);
+        if (m & CM_TEMP_DELTA_C) JM_ITEM(b, first, "\"temp_delta_c\": %.2f", r->temp_delta_c);
+        if (m & CM_RSS_DELTA_MB) JM_ITEM(b, first, "\"rss_delta_mb\": %.3f", r->rss_delta_mb);
+        if (m & CM_WARMUP_RSS_MB) JM_ITEM(b, first, "\"warmup_rss_mb\": %.3f", r->warmup_rss_mb);
+        if (m & CM_PLATEAU_RSS_MB) JM_ITEM(b, first, "\"plateau_rss_mb\": %.3f", r->plateau_rss_mb);
+        if (m & CM_SLOPE_RSS_MB) JM_ITEM(b, first, "\"slope_rss_mb\": %.3f", r->slope_rss_mb);
+        if (m & CM_TIMED_OUT) JM_ITEM(b, first, "\"timed_out\": %d", r->timed_out);
+    } else if (!strcmp(id, "fg.chain_smoke")) {
+        if (m & CM_NATIVE_TESTED) JM_ITEM(b, first, "\"native_tested\": %d", r->native_tested);
+        if (m & CM_DUMMY_OK) JM_ITEM(b, first, "\"dummy_ok\": %d", r->dummy_ok);
+        if (m & CM_SLABS) JM_ITEM(b, first, "\"slabs\": %d", r->slabs);
+        if (m & CM_PCACHE_HITS) JM_ITEM(b, first, "\"pcache_hits\": %d", r->pcache_hits);
+        if (m & CM_REBUILD_FAIL) JM_ITEM(b, first, "\"rebuild_fail\": %d", r->rebuild_fail);
+        if (m & CM_RSS_DELTA_MB) JM_ITEM(b, first, "\"rss_delta_mb\": %.3f", r->rss_delta_mb);
+        if (m & CM_PLATEAU_RSS_MB) JM_ITEM(b, first, "\"plateau_rss_mb\": %.3f", r->plateau_rss_mb);
+        if (m & CM_SLOPE_RSS_MB) JM_ITEM(b, first, "\"slope_rss_mb\": %.3f", r->slope_rss_mb);
+    }
+    jput(b, "}");
 }
 
 __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *w, const char *filter, const char *json_out) {
@@ -1872,6 +2043,7 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
                  (unsigned long long)results[i].rp_delta, (unsigned long long)results[i].bar_full_delta,
                  (unsigned long long)results[i].bar_scoped_delta, (unsigned long long)results[i].bar_kept_delta);
         }
+        jmetrics(&jb, k_scenarios[i].id, &results[i]);
         jput(&jb, "}");
         first = 0;
     }
