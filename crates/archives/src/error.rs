@@ -70,9 +70,12 @@ pub enum ArchiveError {
     },
 
     #[error("{format}: unsupported codec {codec}")]
-    UnsupportedCodec {
+    UnsupportedCodec { format: &'static str, codec: u8 },
+
+    #[error("{format}: unsupported compression method '{method}'")]
+    UnsupportedCompression {
         format: &'static str,
-        codec: u8,
+        method: String,
     },
 
     #[error("path not found: {path}")]
