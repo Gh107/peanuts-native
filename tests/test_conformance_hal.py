@@ -44,7 +44,7 @@ class ConformanceHalWiringTests(unittest.TestCase):
         for field in ('\\"ram_total_mb\\"', '\\"ram_available_start_mb\\"', '\\"memory_class_mb\\"',
                       '\\"thermal_status_start\\"', '\\"passed_fallback\\"', '\\"mem_available_end_mb\\"'):
             self.assertIn(field, c)
-        for sid in ('hal.probe', 'mem.alias', 'mem.leak_10k', 'tex.rgba_bcn', 'tex.rt_linger', 'rg.coalesce', 'perf.soak'):
+        for sid in ('hal.probe', 'hal.adaptive', 'mem.alias', 'mem.leak_10k', 'tex.rgba_bcn', 'tex.rt_linger', 'rg.coalesce', 'perf.soak'):
             self.assertIn(f'"{sid}"', c)
         cli = (ROOT / 'app/host/nxconformance.c').read_text(encoding='utf-8')
         self.assertIn('nxhost_vk_conformance(', cli)
