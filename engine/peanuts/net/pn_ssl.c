@@ -15,6 +15,7 @@
 // Crossing's hosting, error 2219-1028).
 #include "pn_net.h"
 #include "pn_trust.h"
+#include "../../include/pn_rt_env.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -41,7 +42,7 @@
 enum { IO_BLOCKING = 1, IO_NONBLOCKING = 2 };
 enum { OPT_DO_NOT_CLOSE_SOCKET = 0, OPT_GET_SERVER_CERT_CHAIN = 1, OPT_SKIP_DEFAULT_VERIFY = 2, OPT_ENABLE_ALPN = 3 };
 enum { EV_READ = 1, EV_WRITE = 2, EV_EXCEPT = 4 };
-static int trace_on(void) { static _Atomic int v = -1; int x = atomic_load(&v); if (x < 0) { const char *e = getenv("PN_NET_TRACE"); x = e && e[0] == '1'; atomic_store(&v, x); } return x; }
+static int trace_on(void) { static _Atomic int v = -1; int x = atomic_load(&v); if (x < 0) { const char *e = pn_env_get("PN_NET_TRACE"); x = e && e[0] == '1'; atomic_store(&v, x); } return x; }
 static __thread void *t_ra;   // the game's call site (set by every entry below)
 static const char *where(void) {
     static __thread char b[48]; module_t *m = t_ra ? module_of(t_ra) : NULL;
