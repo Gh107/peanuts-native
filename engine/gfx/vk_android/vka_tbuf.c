@@ -14,6 +14,14 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG && defined(__ANDROID__)
+#include "../../include/pn_engine_config.h"
+#define TBUF_LIVE_I32(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (int)atomic_load_explicit(&l_->field, memory_order_relaxed) : (int)(def); })
+#define TBUF_LIVE_BOOL(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (int)(def); })
+#else
+#define TBUF_LIVE_I32(field, def) ((int)(def))
+#define TBUF_LIVE_BOOL(field, def) ((int)(def))
+#endif
 
 uint64_t vka_frame(void);
 void vka_mem_describe(uint64_t addr, char *out, size_t n);   // (vka_mem.c, diagnostics)
@@ -42,7 +50,7 @@ static tview g_v[NVIEW]; static int g_nv; static uint32_t g_vgen;
 static void destroy_view(void *a) { vk.vkDestroyBufferView(V.dev, (VkBufferView)a, NULL); }
 static void retire_view(VkBufferView v) { if (v) vka_after(vka_fence_last(), destroy_view, (void *)v); }
 // DM_VK_TBUF (live; A/B): 1 (default) binds buffer textures as above, 2 leaves the storage texel buffers unbound (shaders read buffer textures but write none), 0 binds none (as before)
-static int tbuf_mode(void) { return VKA_ENV("DM_VK_TBUF", 1); }
+static int tbuf_mode(void) { return TBUF_LIVE_I32(tbuf_mode, 1); }
 VkBufferView vka_tbuf_view(int id, int writes) {
     int mode = tbuf_mode(); if (!mode || (writes && mode == 2)) return VK_NULL_HANDLE;
     tb_t t; if (!tb_of(id, &t)) return VK_NULL_HANDLE;
@@ -121,7 +129,7 @@ static timg *img_make(const tb_t *t, int is2d) {   // (g_mu held)
     int mut = t->f.vk != t->f.view;   // PEANUTS: #503
     VkFormat fls[2] = {t->f.vk, t->f.view};
     VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = 2, .pViewFormats = fls};
-    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = mut && VKA_ENV("DM_VK_UBWC", 1) ? &fli : NULL,
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = mut && TBUF_LIVE_BOOL(ubwc, 1) ? &fli : NULL,
                             .flags = mut ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0, .imageType = is2d ? VK_IMAGE_TYPE_2D : VK_IMAGE_TYPE_1D,
                             .format = t->f.vk, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};

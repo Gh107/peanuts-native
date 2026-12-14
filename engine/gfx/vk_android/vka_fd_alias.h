@@ -54,7 +54,13 @@ fail:
     vka_fd_destroy(f, dev, out); return r;
 }
 
-static int vka_fd_enabled(void) { const char *e = getenv("DM_VK_FD_ALIAS"); return !e || strcmp(e, "0"); }
+static int vka_fd_enabled(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG && defined(__ANDROID__)
+    return vka_rt_fd_alias_enabled();
+#else
+    return 1;
+#endif
+}
 
 static int vka_fd_probe(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int bda, char *why, size_t whyn) {
     const size_t n = 65536; vka_fd_memory m; VkResult r = vka_fd_create(f, pd, dev, mp, n, bda, &m);
