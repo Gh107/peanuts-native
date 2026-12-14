@@ -1,0 +1,15 @@
+[package]
+name = "rt-companion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Core v2 PnCoreHostApi v1 ABI, zero-idle RuntimeExtension registry, and .pnk anchors.toml parser"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
