@@ -19,11 +19,11 @@ import java.util.Map;
  * game (GameList: an add through {@link #put} replaces the entries of the same file or the same title and build; {@link #collapse} merges duplicates an older
  * version left).
  */
-final class Game implements GameList.View {
-    final String titleId, name, gameDir, packDir;
-    final long used;   // when Play last started it (ms), 0: never
+public final class Game implements GameList.View {
+    public final String titleId, name, gameDir, packDir;
+    public final long used;   // when Play last started it (ms), 0: never
 
-    Game(String titleId, String name, String gameDir, String packDir) { this(titleId, name, gameDir, packDir, 0); }
+    public Game(String titleId, String name, String gameDir, String packDir) { this(titleId, name, gameDir, packDir, 0); }
 
     Game(String titleId, String name, String gameDir, String packDir, long used) {
         this.titleId = titleId;
@@ -43,13 +43,13 @@ final class Game implements GameList.View {
         return o;
     }
 
-    static Game fromJson(JSONObject o) throws JSONException {
+    public static Game fromJson(JSONObject o) throws JSONException {
         return new Game(o.getString("title_id"), o.getString("name"), o.getString("game"), o.getString("pack"), o.optLong("used", 0));
     }
 
     private static SharedPreferences prefs(Context c) { return Prefs.open(c, "games"); }
 
-    static List<Game> load(Context c) {
+    public static List<Game> load(Context c) {
         List<Game> out = new ArrayList<>();
         synchronized (Game.class) {
             try {
@@ -62,7 +62,7 @@ final class Game implements GameList.View {
         return out;
     }
 
-    static void save(Context c, List<Game> games) {
+    public static void save(Context c, List<Game> games) {
         JSONArray a = new JSONArray();
         try {
             for (Game g : games) a.put(g.toJson());
@@ -120,7 +120,7 @@ final class Game implements GameList.View {
         }
     }
 
-    static Game put(Context c, Game g) { return put(c, g, null); }
+    public static Game put(Context c, Game g) { return put(c, g, null); }
 
     /** The entry was just started: it is the one played last (the entry kept when duplicates are merged) */
     static void touch(Context c, Game g) {
@@ -172,7 +172,7 @@ final class Game implements GameList.View {
      * A build of an untested version (Try anyway) or with another version's RomFS is built too: Play starts it after its question (MainActivity.launch's rule),
      * so the game page and the Frontend folder count it as built, as the cover does (#2530)
      */
-    static boolean ready(Game g) {
+    public static boolean ready(Game g) {
         try {
             Pack p = Pack.read(new File(g.packDir));
             if (!p.titleId.equalsIgnoreCase(g.titleId) || p.unfinishedModule() != null) return false;

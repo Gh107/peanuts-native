@@ -17,21 +17,21 @@ import java.util.Map;
  * rows, Profile.buildMap), checked by the NSO build IDs of the version's modules; then the free space beside it. Reads a few headers only; a refusal says why in
  * a sentence the user can act on.
  */
-final class DumpCheck {
+public final class DumpCheck {
     /** Free space the job needs beyond the dump (ONDEVICE.md "Storage": a peak of about 1.5 GB, with the library briefly twice) */
     static final long NEED_BYTES = 2048L << 20;
 
-    static final class Result {
-        File dump, work;
-        String titleId, error;
-        long version;               // the update's version (updates/<version>)
-        long build = -1;            // the profile's build (its build row's version) the version's code is: another number when the dump keeps that build under another version
-        Map<String, String> buildIds = new LinkedHashMap<>();   // module → its NSO build ID (32 hex digits)
-        int dlc;
-        long free;
-        boolean otherBuild;   // refused only for its build (DumpLayout.Found.otherBuild): Try anyway can prepare it
-        boolean untested;     // checked with Try anyway: a build the profile does not list
-        String detail = "";   // the technical part of error, for Details
+    public static final class Result {
+        public File dump, work;
+        public String titleId, error;
+        public long version;               // the update's version (updates/<version>)
+        public long build = -1;            // the profile's build (its build row's version) the version's code is: another number when the dump keeps that build under another version
+        public Map<String, String> buildIds = new LinkedHashMap<>();   // module → its NSO build ID (32 hex digits)
+        public int dlc;
+        public long free;
+        public boolean otherBuild;   // refused only for its build (DumpLayout.Found.otherBuild): Try anyway can prepare it
+        public boolean untested;     // checked with Try anyway: a build the profile does not list
+        public String detail = "";   // the technical part of error, for Details
 
         boolean ok() { return error == null; }
     }
@@ -50,7 +50,7 @@ final class DumpCheck {
      * PEANUTS: program n &gt; 0 of a .nup (NUP.md, Programs) as a job's game: its program ID (the application's title ID + n), the version of its newest package
      * (0 for its base) and its own work folder; an error when the .nup has no package of it or this app has no profile for it
      */
-    static Result checkProgram(File dump, int n, boolean needFree) {
+    public static Result checkProgram(File dump, int n, boolean needFree) {
         Result r = new Result();
         r.dump = dump;
         try {
@@ -78,13 +78,13 @@ final class DumpCheck {
     }
 
     /** The work folder a dump's job uses: <dump>/../<title ID>-work (the Mac's layout; the pack goes to its android-pack) */
-    static File workOf(File dump, String titleId) {
+    public static File workOf(File dump, String titleId) {
         File parent = dump.getAbsoluteFile().getParentFile();
         return new File(parent != null ? parent : dump, titleId + "-work");
     }
 
     /** needFree: check the free space too (a fresh job; a resumed one has written most of what it needs already); anyBuild: Try anyway (DumpLayout.find) */
-    static Result check(File dump, boolean needFree, boolean anyBuild) {
+    public static Result check(File dump, boolean needFree, boolean anyBuild) {
         Result r = new Result();
         r.dump = dump;
         r.error = check(r, needFree, anyBuild);

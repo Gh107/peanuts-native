@@ -38,10 +38,10 @@ import dev.peanuts.ui.ThemeParts;
  * emoji tiles.</li>
  * </ul>
  */
-final class Ui {
+public final class Ui {
     private Ui() {}
 
-    enum Kind { PRIMARY, TONAL, SOFT, DANGER, QUIET }   // SOFT: an outlined button for use on a tinted surface
+    public enum Kind { PRIMARY, TONAL, SOFT, DANGER, QUIET }   // SOFT: an outlined button for use on a tinted surface
 
     static final int GAP = 12, SECTION_GAP = 24;
 
@@ -105,7 +105,7 @@ final class Ui {
     }
 
     /** A group's label above its card (the settings page, a sheet) */
-    static TextView section(Context c, CharSequence s) {
+    public static TextView section(Context c, CharSequence s) {
         TextView t = text(c, s, 12, R.color.pn_text_2, 700);
         t.setAllCaps(true);
         t.setLetterSpacing(0.08f);
@@ -421,7 +421,7 @@ final class Ui {
      * A button: 48 dp high, 14 dp corners, one line (labels are kept short; the button grows to fit its label, and a half-width one ellipsizes rather than wraps).
      * PRIMARY banana yellow, TONAL the soft tint, SOFT an outline, DANGER red-orange on its tint, QUIET text only in the accent. Disabled ones fade
      */
-    static Button button(Context c, CharSequence s, Kind k, View.OnClickListener l) {
+    public static Button button(Context c, CharSequence s, Kind k, View.OnClickListener l) {
         Button b = new Button(c) {
             @Override public void setEnabled(boolean on) { super.setEnabled(on); setAlpha(on ? 1f : 0.42f); }
         };
@@ -548,14 +548,14 @@ final class Ui {
      * state does, says(…)), a short status line when the setting needs something (status(…): "Needs Prepare again: …"), its tags on a line of their own (so they never
      * squeeze the text), a muted note, and a chevron (or a switch); the whole row is the touch target (a switch row's tap flips the switch). Compact: 52 dp high, 36 dp tiles
      */
-    static final class Setting {
-        final LinearLayout view;
+    public static final class Setting {
+        public final LinearLayout view;
         final TextView title, value, status, tag, badge, note;   // tag: Recommended / Changed (Ui.tag); badge: a fixed label such as Experimental; note: a muted line under them
         final TextView tile;
         private final LinearLayout tags;   // the line of the badge and the tag
         Switch toggle;
 
-        Setting(Context c, String emoji, String title, View.OnClickListener l) {
+        public Setting(Context c, String emoji, String title, View.OnClickListener l) {
             view = row(c);
             view.setPadding(dp(c, 10), dp(c, 7), dp(c, 10), dp(c, 7));
             view.setMinimumHeight(dp(c, 52));
@@ -612,7 +612,7 @@ final class Ui {
             tags.setVisibility(tag.getVisibility() == View.VISIBLE || badge.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
         }
 
-        Setting chevron(Context c) {
+        public Setting chevron(Context c) {
             ImageView ch = new ImageView(c);
             ch.setImageDrawable(icon(c, R.drawable.ic_chevron, R.color.pn_text_2));
             ch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -621,7 +621,7 @@ final class Ui {
         }
 
         /** A switch at the end; a tap anywhere on a row without its own action flips it (when it is enabled) */
-        Setting toggle(Context c, boolean on, android.widget.CompoundButton.OnCheckedChangeListener l) {
+        public Setting toggle(Context c, boolean on, android.widget.CompoundButton.OnCheckedChangeListener l) {
             toggle = new Switch(c);
             toggle.setChecked(on);
             toggle.setOnCheckedChangeListener((b, x) -> { dev.peanuts.ui.Feel.toggled(b, x); if (l != null) l.onCheckedChanged(b, x); says(); });   // the value line follows the switch (says)   // PEANUTS: Feel.toggled, a switch's haptic
@@ -630,7 +630,7 @@ final class Ui {
             return this;
         }
 
-        Setting value(CharSequence s) { value.setText(s); value.setVisibility(s == null || s.length() == 0 ? View.GONE : View.VISIBLE); return this; }
+        public Setting value(CharSequence s) { value.setText(s); value.setVisibility(s == null || s.length() == 0 ? View.GONE : View.VISIBLE); return this; }
         /** What the setting needs before it works, in a short line of its own under the value (null: none), so the value still says what the setting does */
         Setting status(CharSequence s) { status.setText(s); status.setVisibility(s == null || s.length() == 0 ? View.GONE : View.VISIBLE); return this; }
         /** The tag on the tags' line (null: none); warn picks the warning tint (Ui.tag) */
@@ -670,11 +670,11 @@ final class Ui {
     }
 
     /** A choice of a few words side by side in one rounded track (Recommended | Custom): the picked one on banana yellow. pick gets the index when the player picks another */
-    static final class Segmented extends LinearLayout {
+    public static final class Segmented extends LinearLayout {
         private final TextView[] items;
         private int selected;
 
-        Segmented(Context c, String[] labels, int sel, java.util.function.IntConsumer pick) {
+        public Segmented(Context c, String[] labels, int sel, java.util.function.IntConsumer pick) {
             super(c);
             setOrientation(HORIZONTAL);
             setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, col(c, R.color.pn_tint), dp(c, 14), col(c, R.color.pn_card_stroke), dp(c, 1)));
@@ -715,7 +715,7 @@ final class Ui {
      * A page's tabs under its header (a game's page: Performance, Saves, Storage): the words in a row that scrolls sideways when they do not fit, the current
      * one in the accent over a short bar, a hairline under them all. pick gets the index when the player picks another
      */
-    static LinearLayout tabs(Context c, String[] labels, int sel, java.util.function.IntConsumer pick) {
+    public static LinearLayout tabs(Context c, String[] labels, int sel, java.util.function.IntConsumer pick) {
         LinearLayout out = new LinearLayout(c);
         out.setOrientation(LinearLayout.VERTICAL);
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(c);

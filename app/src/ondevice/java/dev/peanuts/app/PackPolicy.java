@@ -16,7 +16,7 @@ import java.util.Locale;
  * reports SEVERE on a cool handheld (GitHub #38) no longer holds the job. CRITICAL or worse still pauses (until SEVERE or better): there the system itself is about
  * to throttle hard or shut down. The battery pause has no override.
  */
-final class PackPolicy {
+public final class PackPolicy {
     private PackPolicy() {}
 
     /** PowerManager.THERMAL_STATUS_* (API 29) */
@@ -48,7 +48,7 @@ final class PackPolicy {
     }
 
     /** PEANUTS: the same, hotMs: how long the heat pause has been below SEVERE (COOL_MS, #803) */
-    static String reason(int batteryPct, boolean charging, int thermal, String was, boolean heatOverride, long hotMs) {
+    public static String reason(int batteryPct, boolean charging, int thermal, String was, boolean heatOverride, long hotMs) {
         if (batteryPct < BATTERY_MIN && !charging) return "battery";
         boolean hot = "thermal".equals(was);
         if (heatOverride ? thermal >= CRITICAL || hot && thermal > SEVERE
@@ -57,7 +57,7 @@ final class PackPolicy {
     }
 
     /** Whether Go on anyway applies to this wait: a heat pause that the override lifts (not one at CRITICAL or worse) */
-    static boolean canOverride(String reason, int thermal) { return "thermal".equals(reason) && thermal < CRITICAL; }
+    public static boolean canOverride(String reason, int thermal) { return "thermal".equals(reason) && thermal < CRITICAL; }
 
     static String thermalName(int s) {
         switch (s) {

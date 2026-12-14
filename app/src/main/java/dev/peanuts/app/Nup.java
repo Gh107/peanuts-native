@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  * access: PickedNup), a descriptor from the {@link #opener} the app installs. Such a file has a stand-in path in app storage that names it wherever a path
  * names a game; nothing exists at that path.
  */
-final class Nup {
+public final class Nup {
     // PEANUTS: #639: the control.nacp record's SupportedLanguageFlag (Nacp.languages, kept here so Nup builds without Nacp); 0 when the record is too short
     private static int nacpLanguages(byte[] b, int at, int len) { return len < 0x3030 || at < 0 || at + 0x3030 > b.length ? 0 : (b[at + 0x302C] & 0xff) | (b[at + 0x302D] & 0xff) << 8 | (b[at + 0x302E] & 0xff) << 16 | (b[at + 0x302F] & 0xff) << 24; }
 
@@ -50,9 +50,9 @@ final class Nup {
     }
 
     /** One package record */
-    static final class Pkg {
-        final int index, kind, flags;
-        final long titleId, version, rootDir, exefsDir, romfsDir;
+    public static final class Pkg {
+        public final int index, kind, flags;
+        public final long titleId, version, rootDir, exefsDir, romfsDir;
         long metaOffset, metaSize;   // where its meta block is (icon, name, version...), 0 if it has none
 
         Pkg(int index, long titleId, long rootDir, long exefsDir, long romfsDir, long version, int kind, int flags) {
@@ -83,8 +83,8 @@ final class Nup {
     }
 
     /** A directory or a file of the TOC */
-    static final class Node {
-        final boolean dir;
+    public static final class Node {
+        public final boolean dir;
         final long index;   // into dirs[] or files[]
         final String name;
         final long size, extentOffset, extentSize, firstChild, childCount;
@@ -167,7 +167,7 @@ final class Nup {
     /** Its source's key when it was read: what changes when the file does (BuildCheck's cache) */
     final String identity;
     final long fileSize, tocOffset, tocSize, blobOffset, dirCount, fileCount, poolOff, poolSize;
-    final List<Pkg> packages;
+    public final List<Pkg> packages;
     private final long offDir, offFile, offKids;
     private byte[] synth;   // an NSP's TOC (Nsp.build); null for a .nup, whose TOC is read from the file
 
@@ -238,7 +238,7 @@ final class Nup {
     private static final Map<String, Nup> cache = new LinkedHashMap<>(16, 0.75f, true);   // least recently used first: an NSP's companions are opened beside it
 
     /** The .nup checked (superblock, TOC SHA-256); cached by path (or picked document), size and time, so a card's checks do not hash the TOC again */
-    static Nup open(File f) throws IOException {
+    public static Nup open(File f) throws IOException {
         Nup n;
         String key;
         try (Source src = source(f)) {
@@ -257,7 +257,7 @@ final class Nup {
     }
 
     /** Only the superblock and the package records, TOC not hashed: quick, for the UI's "is it a dump" (never for what is read from it) */
-    static Nup peek(File f) throws IOException {
+    public static Nup peek(File f) throws IOException {
         if (f.getName().endsWith(EXT_NSP)) return open(f);   // an NSP's TOC is made from it: kept, as open keeps it
         try (Source src = source(f)) {
             return read(f, src, false);
@@ -513,7 +513,7 @@ final class Nup {
     }
 
     /** A file's bytes: max &lt; 0 all of them (checked against its SHA-256), else at least its first max bytes (fewer when it is shorter) */
-    byte[] read(Node f, long max) throws IOException {
+    public byte[] read(Node f, long max) throws IOException {
         if (f.dir) throw new IOException(f.name + " is a directory");
         if (f.size == 0) return new byte[0];
         if (f.extentSize > Integer.MAX_VALUE - 16 || (max < 0 && f.size > Integer.MAX_VALUE - 16)) throw new IOException(f.name + " is too large to read into memory");
@@ -600,8 +600,8 @@ final class Nup {
 
     static final int META_MAX = 8 << 20;
     /** The parts of a meta block the cards use. The icon is the image file's bytes (a JPEG or PNG, 256x256 like on the console). Anything missing is null */
-    static final class Meta {
-        byte[] icon;
+    public static final class Meta {
+        public byte[] icon;
         String version, title, publisher;
         int languages;   // the control.nacp record's (type 2) SupportedLanguageFlag, 0 without one   // PEANUTS: #639
 
@@ -662,7 +662,7 @@ final class Nup {
      * The game's details as the cards show them. The icon, title and publisher come from the base package (or the first package if there's no base, as the spec
      * says), the version from the newest update (or the base). If one package lacks something, the other one is used.
      */
-    Meta gameMeta() throws IOException {
+    public Meta gameMeta() throws IOException {
         Pkg app = null, upd = null;
         for (Pkg p : packages) {
             if (p.program() != 0) continue;   // PEANUTS: the game's card is program 0's

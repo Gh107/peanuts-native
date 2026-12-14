@@ -6,7 +6,7 @@ import java.io.File;
  * The pure part of Copy into the app (GameCopy): where a picked dump or .nup goes in app storage, which names may be written there, and whether it fits.
  * No Android classes, so the JVM test (CopyPlanJvmTest) checks it.
  */
-final class CopyPlan {
+public final class CopyPlan {
     private CopyPlan() {}
 
     /** Space kept free on the volume after a copy (the packer's work files, the pack, the saves and the system need room too) */
@@ -23,7 +23,7 @@ final class CopyPlan {
     }
 
     /** Whether path lies inside app storage at all (the app reads it without All files access) */
-    static boolean inApp(File appRoot, String path) {
+    public static boolean inApp(File appRoot, String path) {
         if (path == null) return false;
         String r = appRoot.getAbsolutePath() + File.separator, p = new File(path).getAbsolutePath();
         return p.startsWith(r);

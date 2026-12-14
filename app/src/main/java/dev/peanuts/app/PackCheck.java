@@ -28,7 +28,7 @@ import java.util.zip.ZipInputStream;
  *     usually runs; the card says so and Prepare again brings the code up to date (the shaders are kept).</li>
  * </ul>
  */
-final class PackCheck {
+public final class PackCheck {
     private PackCheck() {}
 
     /** A module of the pack's version in a game (BuildCheck.mod) */
@@ -38,7 +38,7 @@ final class PackCheck {
      * null when the pack's code can be started with the game folder, else why not: a module whose rewrite did not finish (no key file: Pack.unfinishedModule),
      * a job rewriting this pack's code now or stopped while it did (the job beside the dump, or the one the launcher shows), or code of another game build (build)
      */
-    static String blocking(Context c, Pack p, File game) {
+    public static String blocking(Context c, Pack p, File game) {
         String m = p.unfinishedModule();
         if (m != null) return "The pack's game code is unfinished (" + m + ".android.key is missing: an update of the pack was stopped part way). Prepare again finishes it (a few minutes; shaders are kept).";
         Job j = rewriting(c, p.dir, game, p.titleId);
@@ -65,7 +65,7 @@ final class PackCheck {
     static String build(Pack p, File game) { return BuildCheck.build(p, game).message; }
 
     /** null when the pack has this APK's shader library, else why not */
-    static String shaders(File packDir, String titleId) { return Pack.libraryProblem(packDir, titleId); }
+    public static String shaders(File packDir, String titleId) { return Pack.libraryProblem(packDir, titleId); }
 
     // ---- The rewriter's key (slow: off the main thread) ----
 
@@ -77,7 +77,7 @@ final class PackCheck {
      * True when every module's &lt;module&gt;.android.key in the pack is the key this APK's rewriter makes from the folder's module, false when one differs,
      * null when it cannot be told (no tools in this APK, or no key file). Cached by the files' sizes and times, in memory and across launches (Verdict, stored per pack with the APK's install time; only true or false).
      */
-    static Boolean code(Context c, Pack p, File game) {
+    public static Boolean code(Context c, Pack p, File game) {
         String[] mods = p.modules;
         String gv = p.gameVersion(game);   // the dump's version with the pack's build (BuildCheck.build)
         StringBuilder id = new StringBuilder(p.dir.getPath()).append('|').append(game.getPath());

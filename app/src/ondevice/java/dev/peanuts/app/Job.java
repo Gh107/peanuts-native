@@ -27,7 +27,7 @@ import java.util.Locale;
  * </pre>
  * A "running" job whose service is gone (the process was killed, the phone rebooted) is resumed by the service (START_STICKY) or the launcher's Resume.
  */
-final class Job {
+public final class Job {
     static final int FORMAT = 2;   // 2: the shaders step writes the library too (vk_android_build.py's result cache); 1 had a library step of its own
     static final String[] STEPS = {"identify", "rewrite", "split", "shaders", "pack"};
     static final String[] STEP_TEXT = {"Checking the game files", "Converting the game's code", "Finding the shaders", "Making shaders for this phone", "Finishing up"};   // PEANUTS: build text in the player's words (0.1.8)
@@ -42,21 +42,21 @@ final class Job {
      */
     private static final int[][] USES = {null, {PACK}, null, {PACK}, null};
 
-    final File file;
-    private JSONObject o;
+    public final File file;
+    public JSONObject o;
 
     private Job(File file, JSONObject o) {
         this.file = file;
         this.o = o;
     }
 
-    static File fileOf(File work) { return new File(new File(work, "ondevice"), "job.json"); }
+    public static File fileOf(File work) { return new File(new File(work, "ondevice"), "job.json"); }
 
     /**
      * A new job for a checked dump; not written yet. pack: where its pack goes, the app's packs/&lt;title ID&gt; (AppStorage.pack); the working files stay in the
      * dump's work folder (&lt;dump&gt;/../&lt;id&gt;-work/ondevice)
      */
-    static Job create(DumpCheck.Result r, File appPack) throws JSONException {
+    public static Job create(DumpCheck.Result r, File appPack) throws JSONException {
         JSONObject o = new JSONObject().put("format", FORMAT).put("title_id", r.titleId).put("name", Profile.of(r.titleId) != null ? Profile.of(r.titleId).name : r.titleId).put("version", r.version)
                 .put("dump", r.dump.getPath()).put("work", r.work.getPath()).put("apk", apk()).put("state", "pending").put("reason", "").put("error", "")
                 .put("step", STEPS[0]).put("created", System.currentTimeMillis()).put("try_anyway", r.untested);
@@ -75,7 +75,7 @@ final class Job {
      * (rewrite and pack; the shader library in the pack is kept), the shaders (split, shaders, pack; the code is kept), or both. The simulated engine never writes
      * into a real pack: its rebuild goes to ondevice/fake-pack.
      */
-    static Job adopt(DumpCheck.Result r, File packDir, boolean code, boolean shaders) throws JSONException {
+    public static Job adopt(DumpCheck.Result r, File packDir, boolean code, boolean shaders) throws JSONException {
         Job j = create(r, packDir);
         boolean fake = "fake".equals(BuildConfig.NX_PACK_ENGINE);
         boolean ready = !code && !shaders;
@@ -96,7 +96,7 @@ final class Job {
     // build's own shaders - a normal (unmodded) job never has mod_args set and never calls reuseShaders, so this is additive only.
     /** The rewrite step's extra argv for a modded build (pack_android.py --modules/--mod-exefs/--mod-patches), one token per line; "" for a normal job.
      *  PackService's "rewrite" case appends this (split on "\n") to its own argv when non-empty. */
-    synchronized String modArgs() { return o.optString("mod_args", ""); }
+    public synchronized String modArgs() { return o.optString("mod_args", ""); }
 
     /** PEANUTS: program n &gt; 0 of a .nup's multi-program application (NUP.md, Programs: pack_android.py --program n), 0 for the game's own build */
     synchronized int program() { return o.optInt("program", 0); }
@@ -108,18 +108,21 @@ final class Job {
         return j;
     }
 
-    synchronized void modArgs(String joinedArgv) throws JSONException { o.put("mod_args", joinedArgv); }
+    /** PEANUTS: sets program n &gt; 0 on this job */
+    public synchronized void setProgram(int n) throws JSONException { o.put("program", n); }
+
+    public synchronized void modArgs(String joinedArgv) throws JSONException { o.put("mod_args", joinedArgv); }
 
     /** Skips split/shaders for this job (marks both done) and points its shader cache at the normal pack's own library, the same shape as adopt()'s
      *  "shaders already current" case above - a code mod never changes shaders, so the variant build always reuses the normal pack's, never retranslates. */
-    synchronized void reuseShaders(File normalPackShaders) throws JSONException {
+    public synchronized void reuseShaders(File normalPackShaders) throws JSONException {
         o.put("shader_cache", normalPackShaders.getPath());
         stepState("split", "done");
         stepState("shaders", "done");
     }
     // PEANUTS end
 
-    static Job read(File f) throws IOException {
+    public static Job read(File f) throws IOException {
         try {
             JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
             if (o.optInt("format") != FORMAT) throw new IOException(f + ": job format " + o.optInt("format") + ", this app writes " + FORMAT);
@@ -206,7 +209,7 @@ final class Job {
         if ("done".equals(state())) o.put("state", "paused").put("reason", "apk");
     }
 
-    synchronized void save() throws IOException {
+    public synchronized void save() throws IOException {
         try {
             o.put("updated", System.currentTimeMillis());
         } catch (JSONException e) {
@@ -226,18 +229,18 @@ final class Job {
 
     synchronized String json() { return o.toString(); }
 
-    synchronized String state() { return o.optString("state"); }
-    synchronized String reason() { return o.optString("reason"); }
+    public synchronized String state() { return o.optString("state"); }
+    public synchronized String reason() { return o.optString("reason"); }
     synchronized String error() { return o.optString("error"); }
-    synchronized String name() { return o.optString("name"); }
-    synchronized String titleId() { return o.optString("title_id"); }
-    synchronized long version() { return o.optLong("version"); }
+    public synchronized String name() { return o.optString("name"); }
+    public synchronized String titleId() { return o.optString("title_id"); }
+    public synchronized long version() { return o.optLong("version"); }
     synchronized int packPid() { return o.optInt("pack_pid"); }   // PEANUTS: 0 for jobs saved before the worker PID was recorded
-    synchronized long updated() { return o.optLong("updated"); }
-    synchronized long created() { return o.optLong("created"); }
-    synchronized File dump() { return new File(o.optString("dump")); }
+    public synchronized long updated() { return o.optLong("updated"); }
+    public synchronized long created() { return o.optLong("created"); }
+    public synchronized File dump() { return new File(o.optString("dump")); }
     synchronized File work() { return new File(o.optString("work")); }
-    synchronized File pack() { return new File(o.optString("pack")); }
+    public synchronized File pack() { return new File(o.optString("pack")); }
     /** The folder of shader libraries (v-<V>/) the pack step copies from: the job's own build (ondevice/lib), or the pack's shaders/ when only the code is redone */
     synchronized File shaderCache() { String s = o.optString("shader_cache", ""); return s.isEmpty() ? new File(dir(), "lib") : new File(s); }
 
@@ -263,7 +266,7 @@ final class Job {
     /** The pack folder this job took over as it was (Job.adopt), "" when the job makes its own */
     synchronized String adopted() { return o.optString("adopted", ""); }
 
-    synchronized void state(String state, String reason, String error) {
+    public synchronized void state(String state, String reason, String error) {
         try {
             o.put("state", state).put("reason", reason == null ? "" : reason).put("error", error == null ? "" : error);
             if ("running".equals(state)) o.put("pack_pid", android.os.Process.myPid());   // PEANUTS: only PackService marks a job running
@@ -321,7 +324,7 @@ final class Job {
     }
 
     /** What a failed job's card offers (PrepareText.FIX_*): an older job, which had no "fix", gets Retry */
-    synchronized String fix() { return o.optString("fix", PrepareText.FIX_RETRY); }
+    public synchronized String fix() { return o.optString("fix", PrepareText.FIX_RETRY); }
 
     // PEANUTS: a concise diagnostic for the foreground card. Notifications still use statusText.
     synchronized String failureSummary() {
@@ -329,7 +332,7 @@ final class Job {
     }
 
     /** Details of a failed job: the technical part of why (an older job's whole message), and the game, version and folders */
-    synchronized String errorDetail() {
+    public synchronized String errorDetail() {
         String d = "failed".equals(state()) ? PrepareText.failedDetail(error(), o.optString("error_detail"), o.has("fix")) : "";
         return (d.isEmpty() ? "" : d + "\n\n") + "Game: " + name() + " (" + titleId() + "), " + Profile.versionName(version()) + (tryAnyway() ? ", built with Try anyway" : "")   // PEANUTS: build text in the player's words (0.1.8)
                 + "\nGame files: " + dump() + "\nBuild: " + pack() + "\nWorking files: " + dir() + "\nLogs: " + new File(dir(), "logs");
@@ -339,9 +342,9 @@ final class Job {
      * Try anyway (the player's choice, after a warning): a dump of a build the profile does not list is prepared from its newest version, the split's shaders need
      * not be the profile's list byte for byte (vk_android_build.py still finds each shader by its key), and the library may lack shaders that did not translate
      */
-    synchronized boolean tryAnyway() { return o.optBoolean("try_anyway", false); }
+    public synchronized boolean tryAnyway() { return o.optBoolean("try_anyway", false); }
 
-    synchronized void tryAnyway(boolean on) {
+    public synchronized void tryAnyway(boolean on) {
         try {
             o.put("try_anyway", on);
         } catch (JSONException e) {
@@ -570,7 +573,7 @@ final class Job {
     }
 
     /** 0..1 over all steps, each by its weight and its own count */
-    synchronized double overall() {
+    public synchronized double overall() {
         double sum = 0, all = 0;
         for (int i = 0; i < STEPS.length; i++) {
             all += WEIGHT[i];
@@ -607,10 +610,10 @@ final class Job {
     }
 
     /** Seconds left for the shaders step, -1 while unknown */
-    synchronized long shadersEta() { return "running".equals(state()) ? step(STEPS[SHADERS]).optLong("eta", -1) : -1; }
+    public synchronized long shadersEta() { return "running".equals(state()) ? step(STEPS[SHADERS]).optLong("eta", -1) : -1; }
 
     /** "about 12 min left", "about 1 h 05 min left", "under a minute left"; "" while unknown */
-    static String etaText(long s) {
+    public static String etaText(long s) {
         if (s < 0) return "";
         if (s < 60) return "under a minute left";
         long m = (s + 59) / 60;
@@ -678,7 +681,7 @@ final class Job {
     }
 
     /** One line for the screen and the notification: what the job is doing or why it stopped */
-    synchronized String statusText(boolean serviceAlive) {
+    public synchronized String statusText(boolean serviceAlive) {
         String s = state();
         String step = ", step " + (current() + 1) + " of " + STEPS.length;   // PEANUTS: build text in the player's words (0.1.8)
         switch (s) {
@@ -737,12 +740,12 @@ final class Job {
     static void deleteTree(File f) { Outputs.deleteTree(f); }
 
     /** The job the launcher shows (the last started), remembered across processes */
-    static File remembered(Context c) {
+    public static File remembered(Context c) {
         String p = Prefs.open(c, "ondevice").getString("job", null);
         return p == null ? null : new File(p);
     }
 
-    static void remember(Context c, File jobFile) {
+    public static void remember(Context c, File jobFile) {
         Prefs.open(c, "ondevice").edit().putString("job", jobFile == null ? null : jobFile.getPath()).commit();
     }
 }

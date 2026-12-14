@@ -15,6 +15,14 @@ import java.util.Map;
  * the base's (an update overrides the base, part by part). No Android classes: GameListJvmTest runs it on the Mac.
  */
 public final class DumpLayout {   // PEANUTS: the library previews the same snapshot as Prepare.
+    public interface DirectRomfsReader {
+        byte[] readFile(String romfs, String path, int maxBytes) throws IOException;
+    }
+
+    private static volatile DirectRomfsReader directRomfsReader;
+
+    public static void setDirectRomfsReader(DirectRomfsReader reader) { directRomfsReader = reader; }
+
     private DumpLayout() {}
 
     /** The versions a dump holds (each with its own exefs/main), lowest first; the base is version 0. A one-version folder (exefs/ at its top) has none: it needs a pack made elsewhere */
@@ -299,11 +307,11 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
     }
 
     /** What {@link #find} found: the game and the version Prepare starts from with its modules' build IDs, or why there is none (error, a sentence) */
-    static final class Found {
-        String titleId, error;
+    public static final class Found {
+        public String titleId, error;
         long version = -1;
         long build = -1;   // the profile's build row (its version key) whose build IDs the version's modules have: another number than version when the dump keeps that code under another version
-        final Map<String, String> buildIds = new LinkedHashMap<>();   // module → its NSO build ID (64 hex digits)
+        public final Map<String, String> buildIds = new LinkedHashMap<>();   // module → its NSO build ID (64 hex digits)
         int dlc;
         boolean otherBuild;   // refused only because no version is one of the profile's builds: Try anyway (find with anyBuild) can prepare it untested
         boolean untested;     // found with anyBuild: the newest version, of a build the profile does not list
@@ -333,7 +341,7 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
      * main.npdm and a RomFS is taken (untested), with its modules' own build IDs. The rewriter then applies only what holds for any build (build-gated cuts and the
      * host's fixed addresses check the build ID), and the shaders are found by key
      */
-    static Found find(File dump, boolean anyBuild) {
+    public static Found find(File dump, boolean anyBuild) {
         Found f = new Found();
         f.error = find(f, dump, anyBuild);
         return f;
@@ -394,18 +402,20 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
                 if (ids != null) { f.version = v; f.build = row.getKey(); f.buildIds.putAll(ids); break; }
             }
         }
-        if (f.version < 0 && anyBuild) {   // Try anyway: the newest version that has its code, its main.npdm and a RomFS, with its modules' own build IDs
+        if (f.version < 0 && (anyBuild || (builds.isEmpty() && prof.kitAdded))) {   // Try anyway, or a .pnk-added profile with no pinned build rows: newest version with code, main.npdm and RomFS
             Map<String, String> first = builds.isEmpty() ? Map.of() : builds.values().iterator().next();
             for (int i = have.size() - 1; i >= 0 && f.version < 0; i--) {
                 long v = have.get(i);
                 if (!exists(dump, v, "exefs/main.npdm") || !hasRomfs(dump, v)) continue;
-                Map<String, String> ids = new LinkedHashMap<>();
-                for (String m : first.keySet()) {
-                    try {
-                        BuildCheck.Mod mod = BuildCheck.mod(dump, String.valueOf(v), m);
-                        if (mod.exists()) ids.put(m, BuildCheck.nsoBuildId(mod.head(0x60), mod.label));
-                    } catch (IOException e) {
-                        // an unreadable module: the rewrite says so
+                Map<String, String> ids = first.isEmpty() ? probeAnyModules(dump, v) : new LinkedHashMap<>();
+                if (!first.isEmpty()) {
+                    for (String m : first.keySet()) {
+                        try {
+                            BuildCheck.Mod mod = BuildCheck.mod(dump, String.valueOf(v), m);
+                            if (mod.exists()) ids.put(m, BuildCheck.nsoBuildId(mod.head(0x60), mod.label));
+                        } catch (IOException e) {
+                            // an unreadable module: the rewrite says so
+                        }
                     }
                 }
                 if (!ids.containsKey("main")) continue;
@@ -529,6 +539,24 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
         return out;
     }
 
+    private static Map<String, String> probeAnyModules(File dump, long v) {
+        Map<String, String> ids = new LinkedHashMap<>();
+        String[] candidates = {
+            "main", "sdk", "rtld",
+            "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4",
+            "subsdk5", "subsdk6", "subsdk7", "subsdk8", "subsdk9"
+        };
+        for (String m : candidates) {
+            try {
+                BuildCheck.Mod mod = BuildCheck.mod(dump, String.valueOf(v), m);
+                if (mod.exists()) ids.put(m, BuildCheck.nsoBuildId(mod.head(0x60), mod.label));
+            } catch (IOException e) {
+                // an unreadable module: the rewrite says so
+            }
+        }
+        return ids;
+    }
+
     /** The program ID of a version's main.npdm (its own, else the base's) */
     static String npdmTitle(File dump, long v) throws IOException {
         if (!Nup.isNup(dump)) return Pack.programId(new File(path(dump, v, "exefs/main.npdm")));
@@ -596,16 +624,9 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
         static boolean filesExist(File dir) { try { return read(dir).missing().isEmpty(); } catch (IOException | RuntimeException e) { return false; } }
         static List<File> missing(File dir) { try { return read(dir).missing(); } catch (IOException | RuntimeException e) { return List.of(new File(dir, MANIFEST)); } }
         static byte[] readFile(String romfs, String path, int maxBytes) throws IOException {
-            try {
-                Class<?> k = Class.forName("dev.peanuts.build.NspDirect");
-                return (byte[]) k.getMethod("readRomfsFile", String.class, String.class, int.class).invoke(null, romfs, path, maxBytes);
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                Throwable c = e.getCause();
-                if (c instanceof IOException) throw (IOException) c;
-                throw new IOException(String.valueOf(c), c);
-            } catch (ReflectiveOperationException e) {
-                throw new IOException("direct NSP reader unavailable: " + e.getMessage(), e);
-            }
+            DirectRomfsReader reader = directRomfsReader;
+            if (reader == null) throw new IOException("direct NSP reader unavailable");
+            return reader.readFile(romfs, path, maxBytes);
         }
     }
     // PEANUTS end
