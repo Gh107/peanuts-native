@@ -1,75 +1,315 @@
 # Lossless Scaling Frame Generation (`crates/rt-framegen`)
 
-Lossless Scaling frame generation integrates `crates/rt-framegen` via [engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h), bridging into `engine/gfx/vk_android/vka_framegen.c`, `lsfg/lsfg_dll.c`, `lsfg/lsfg_chain.c`, `lsfg/lsfg_pacer.c`, and the Android UI controller `dev.peanuts.ui.FrameGenSheet`.
+Lossless Scaling frame generation pairs the safe Rust policy, parsing, slab-planning, and pacing crate `crates/rt-framegen` ([engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h)) with the Vulkan compute pipeline in `engine/gfx/vk_android/vka_framegen.c`, `lsfg/lsfg_dll.c`, `lsfg/lsfg_chain.c`, `lsfg/lsfg_pacer.c`, live thermal feedback in `vka_perf.c` and `vka_hal.c`, and the Android controller `dev.peanuts.ui.FrameGenSheet`.
 
 ```text
   User Lossless.dll bytes
              |
              v
-  +-------------------------------------------------------------------+
-  | crates/rt-framegen PE32/PE32+ Validator & SPIR-V Extractor        |
-  | (pn_fg_validate_pe_bytes / pn_fg_extract_pe_shaders)              |
-  | Bounds-checks PE headers, sections, resources -> 25 SPIR-V modules|
-  +---------------------------------+---------------------------------+
-                                    |
-                                    v
-  +-------------------------------------------------------------------+
-  | SlabPlanner & lsfg_chain.c                                        |
-  | - MAX_SLABS = 16 x 16 MiB lslab pool (bounded RSS on res change)  |
-  | - Persistent VkPipelineCache (lsfg_chain_pcache_hits)             |
-  | - SHADER_READ_ONLY_OPTIMAL transitions + scoped barriers (AFBC)   |
-  | - Shared 1x1 dummy VkImageView when nullDescriptor is absent      |
-  +---------------------------------+---------------------------------+
-                                    |
-                                    v
-  +-------------------------------------------------------------------+
-  | PnFgPacer (pn_fg_pacer_step)                                      |
-  | Closed-loop cadence control (Fixed multiplier or Target FPS)      |
-  +-------------------------------------------------------------------+
+  +------------------------------------------------------------------------+
+  | crates/rt-framegen::lossless_pe                                        |
+  | pn_fg_validate_pe_bytes / pn_fg_load_lossless_dll                      |
+  | Bounds-checked PE32/PE32+ + RT_RCDATA walk -> 25 SPIR-V modules        |
+  +-----------------------------------+------------------------------------+
+                                      |
+                                      v
+  +------------------------------------------------------------------------+
+  | Readiness & HAL Policy                                                 |
+  | - pn_fg_evaluate_readiness(): float16, storage formats, linear filter  |
+  | - PnLsfgReadiness_ReadyDummyDescFallback when nullDescriptor absent    |
+  | - pn_hal_lsfg_defaults(): backend-tuned flow (50% / 65% / 75%)         |
+  +-----------------------------------+------------------------------------+
+                                      |
+                                      v
+  +------------------------------------------------------------------------+
+  | lsfg_chain.c + SlabPlanner (crates/rt-framegen::slab)                  |
+  | - 1x1 zeroed dummy VkImageView (c->dummy) for null descriptor slots    |
+  | - MAX_SLABS = 16 x 16 MiB lslab pool + persistent VkPipelineCache      |
+  | - SHADER_READ_ONLY_OPTIMAL transitions + scoped lbar image barriers    |
+  +-----------------------------------+------------------------------------+
+                                      |
+                                      v
+  +------------------------------------------------------------------------+
+  | PnFgPacer + Live 5s Thermal/RAM Flow Scaling                           |
+  | - vka_perf.c -> pn_hal_adapt_step() -> 65 -> 55 -> 42 -> pause         |
+  | - pn_fg_pacer_step(): closed-loop cadence, backpressure & Hz snapping  |
+  +------------------------------------------------------------------------+
 ```
 
-## Design rationale
+## Design rationale: five legacy bottlenecks eliminated
 
-Earlier mobile frame generation hit five structural bottlenecks: drivers lacking `VK_EXT_robustness2` `nullDescriptor` (such as stock ARM Mali drivers) were rejected unconditionally in `vka_framegen.c`, dynamic resolution switches repeatedly freed and reallocated large optical-flow buffers, rebuilds suffered pipeline compilation hitches, `VK_IMAGE_LAYOUT_GENERAL` with global barriers disabled ARM Frame Buffer Compression (AFBC), and PE shader extraction relied on manual C pointer arithmetic over user-provided DLL files.
+Auditing the original C frame-generation path (`vka_framegen.c` and `lsfg/lsfg_chain.c`) exposed five structural bottlenecks that disabled frame generation on Mali GPUs and caused hitches and excessive bandwidth on mobile devices:
 
-Moving PE parsing, slab planning (`pn_fg_plan_lsfg_chain`), readiness classification (`pn_fg_evaluate_readiness`), and frame pacing (`pn_fg_pacer_step`) into `crates/rt-framegen` fixes all five issues simultaneously while preserving a clean C99 boundary for the Vulkan command recorder.
+| Legacy Bottleneck | Root Cause | Redesigned Solution |
+|---|---|---|
+| 1. Hard `VK_EXT_robustness2` `nullDescriptor` gate | `device_ok()` rejected any GPU where `!V.null_desc`, disabling LSFG (`F.state = -1`) on stock Mali drivers | `pn_fg_evaluate_readiness` allows `!has_null_descriptor` via `ReadyDummyDescFallback`; `lsfg_chain.c` binds a shared 1x1 zeroed `VkImageView` |
+| 2. Up to 192 individual `vkAllocateMemory` calls | Every intermediate flow/alpha/beta/gamma/delta image (`MAX_IMAGES = 192`) allocated its own `VkDeviceMemory` handle, thrashing Android DMA-buf heaps | `lsfg_chain.c` suballocates from up to `MAX_SLABS = 16` pooled `16 MiB` `lslab` allocations (`LSFG_SLAB_BYTES`); `SlabPlanner` models lifetime aliasing across all 80 DAG passes |
+| 3. `327 ms` present-thread compile hitches | `lsfg_chain_new()` compiled all 25 compute pipelines with `VK_NULL_HANDLE` cache on every dynamic resolution change (`VkExtent2D`) | Shared thread-safe `VkPipelineCache` (`pcache_obtain` / `g_pcache`) persisted across chain rebuilds (`lsfg_chain_pcache_hits`) plus `vka_gate_host_stall` guard |
+| 4. Permanent `VK_IMAGE_LAYOUT_GENERAL` and global barriers | Keeping every image in `GENERAL` disabled ARM Frame Buffer Compression (AFBC) and Adreno UBWC; full barriers stalled unrelated stages | Sampled inputs omit `STORAGE_BIT` and transition to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` via batched `lbar` `VkImageMemoryBarrier`s |
+| 5. Raw C PE pointer math, `getenv()` coupling, legacy UI | `lsfg_dll.c` parsed user PE resources with unchecked C offsets, `vka_framegen.c` read raw env vars, and UI lacked HAL diagnostics | Safe Rust PE32/PE32+ parser (`lossless_pe.rs`), `PnEngineConfig` / `PnLiveControls` (`rt-config`), and `FrameGenSheet.java` |
 
-## 1x1 dummy descriptor fallback for `nullDescriptor`
+## C99 / Rust ABI reference (`engine/include/pn_framegen.h`)
 
-When `VK_EXT_robustness2` `nullDescriptor` is absent or `DM_VK_FORCE_NO_NULL_DESC=1` (`pn_rt_config_force_no_null_desc_env`) is set, `vka_framegen.c` no longer rejects the GPU:
+`crates/rt-framegen` exposes four cleanly decoupled modules over `cbindgen`:
 
-- `pn_fg_evaluate_readiness` reports `PnLsfgReadiness_ReadyDummyDescFallback` with `uses_dummy_descriptor = true` and `can_run = true`, aligned with `PN_QUIRK_NO_NULL_DESCRIPTOR` from `crates/rt-gpu-hal`.
-- `lsfg_chain.c` allocates one shared 1x1 zeroed `VkImage` and `VkImageView` (`dummy_active`) and binds it wherever Lossless Scaling descriptors previously expected a null image descriptor.
-- On real Mali hardware lacking `nullDescriptor`, frame generation should initialize and run cleanly through this path without hitting legacy driver refusal; real Mali silicon testing is still pending community verification.
+| Module | Exported Types | Exported Functions |
+|---|---|---|
+| `lossless_pe.rs` | `PnPeStatus`, `PnLsfgShaderModule`, `PnLsfgShaderArchive` | `pn_fg_validate_pe_bytes`, `pn_fg_validate_lossless_dll`, `pn_fg_extract_pe_shaders`, `pn_fg_load_lossless_dll`, `pn_fg_free_lossless_modules`, `pn_fg_free_shader_archive`, `pn_fg_pe_status_name` |
+| `readiness.rs` | `PnLsfgReadiness`, `PnLsfgReadinessInput`, `PnLsfgReadinessReport` | `pn_fg_evaluate_readiness`, `pn_fg_readiness_name` |
+| `slab.rs` | `PnSlabFormatClass`, `PnSlabImageSpec`, `PnSlabPlacement`, `PnSlabPlanSummary` | `pn_fg_plan_lsfg_chain` |
+| `pacer.rs` | `PnFgPacer`, `PnFgPaceInput`, `PnFgPaceOutput` | `pn_fg_pacer_init`, `pn_fg_pacer_reset`, `pn_fg_pacer_step` |
 
-## `lslab` memory pooling, `VkPipelineCache`, and AFBC-friendly layouts
+```c
+typedef struct PnLsfgReadinessInput {
+    bool     build_enabled;
+    bool     shader_float16;
+    bool     storage_extended_formats;
+    bool     storage_write_without_format;
+    bool     storage_r8;
+    bool     storage_rgba8;
+    bool     storage_rgba16f;
+    bool     linear_filter_r8;
+    bool     linear_filter_rgba8;
+    bool     linear_filter_rgba16f;
+    bool     has_null_descriptor;
+    bool     force_no_null_desc;
+    uint32_t panel_max_hz;
+} PnLsfgReadinessInput;
 
-Three graphics optimizations keep frame generation stable and bandwidth-efficient across dynamic-resolution titles:
+typedef struct PnSlabPlanSummary {
+    uint32_t slab_count;
+    uint64_t slab_sizes[3];
+    uint32_t total_images;
+    uint64_t unaliased_bytes;
+    uint64_t aliased_bytes;
+    uint64_t saved_bytes;
+    float    allocation_reduction_pct;
+} PnSlabPlanSummary;
 
-- **Pooled `lslab` allocations (`pn_fg_plan_lsfg_chain`)**: optical-flow, motion-vector (`PnSlabFormatClass`: `Rgba8`, `FlowR8`, `MotionRgba16f`), and synthesis intermediates suballocate from up to `MAX_SLABS = 16` pooled `16 MiB` device slabs (`LSFG_SLAB_BYTES`). During dynamic resolution changes, `PnSlabPlanSummary` tracks lifetime aliasing so allocations reuse pooled slabs rather than churning driver heaps (`fg.chain_smoke` enforces `<= 4.0 MiB` RSS delta across 22 rebuilds).
-- **Persistent `VkPipelineCache`**: `pcache_obtain` keeps a persistent pipeline cache alive across chain rebuilds and records hits (`lsfg_chain_pcache_hits`) to eliminate shader recompilation stalls.
-- **AFBC-friendly shader-read transitions**: `lsfg_chain_prepare_input` transitions sampled inputs to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` using scoped `VkImageMemoryBarrier`s instead of keeping textures in `VK_IMAGE_LAYOUT_GENERAL` with full-pipeline stalls, so tile-GPU compression (AFBC on Mali, UBWC on Adreno) should remain intact across passes.
+typedef struct PnFgPaceInput {
+    uintptr_t capacity;
+    int32_t   multiplier;
+    int32_t   target_rate;
+    double    period_s;
+    uint64_t  refresh_ns;
+    double    now_s;
+    double    acq_s;
+    double    game_wait_s;
+} PnFgPaceInput;
 
-## Safe Rust PE32/PE32+ `Lossless.dll` loader and closed-loop pacer
+typedef struct PnFgPaceOutput {
+    bool      warm;
+    uintptr_t ng;
+    bool      capped;
+    bool      throttled;
+    double    interval_s;
+    double    hold_s;
+} PnFgPaceOutput;
 
-- **Bounds-checked PE parsing**: `pn_fg_validate_pe_bytes`, `pn_fg_extract_pe_shaders`, `pn_fg_validate_lossless_dll`, `pn_fg_load_lossless_dll`, and `pn_fg_free_lossless_modules` validate DOS/COFF headers, section bounds, and resource directories in safe Rust, returning typed `PnPeStatus` codes (`Ok`, `NotInstalled`, `Unreadable`, `NotPe`, `MissingShaders`, `TranslationFailed`) before extracting `PN_LSFG_NMODULES` (`25`) performance-mode SPIR-V modules into `PnLsfgShaderArchive`.
-- **Mali `Lossless.dll` expectation**: loading and executing `Lossless.dll` on real ARM Mali devices should work via the dummy descriptor fallback and AFBC-friendly barrier chain, pending community device reports.
-- **Live thermal and memory-pressure adaptive loop (`vka_perf.c`, `vka_hal.c`, `vka_framegen.c`)**: a 5-second gameplay tick feeds live thermal severity and available-memory pressure into `pn_hal_adapt_step`, dynamically scaling optical-flow quality (`65 -> 55 -> 42`) and cleanly pausing frame generation under Critical pressure without tearing down the LSFG swapchain.
-- **Closed-loop cadence (`PnFgPacer`)**: `pn_fg_pacer_step` takes `PnFgPaceInput` (`capacity`, `multiplier`, `target_rate`, `period_s`, `refresh_ns`, `now_s`, `acq_s`, `game_wait_s`) and emits `PnFgPaceOutput` (`warm`, `ng`, `capped`, `throttled`, `interval_s`, `hold_s`), adapting generated cadence to active panel refresh limits without runaway pacing drift (`PN_LSFG_MAX_GENERATIONS = 3`).
+typedef struct PnLsfgShaderModule {
+    uint32_t  id;
+    uint32_t  nwords;
+    uint32_t *words;
+} PnLsfgShaderModule;
 
-## Redesigned Frame Generation UI (`FrameGenSheet`)
+typedef struct PnLsfgShaderArchive {
+    uint32_t                  count;
+    struct PnLsfgShaderModule modules[PN_LSFG_NMODULES];
+} PnLsfgShaderArchive;
 
-`dev.peanuts.ui.FrameGenSheet` presents HAL readiness, mode selection, flow quality, and DLL state inside unified `Sheet` / `PUi` cards driven by backend-aware defaults (`pn_hal_lsfg_defaults`):
+typedef struct PnSlabPlacement {
+    uint32_t id;
+    uint32_t slab_index;
+    uint64_t offset;
+    uint64_t size;
+    uint32_t first_pass;
+    uint32_t last_pass;
+    bool     persistent;
+} PnSlabPlacement;
+```
 
-- **Status and GPU readiness**: shows live backend readiness (`Ready` vs dummy descriptor fallback or missing capability)
-- **Frame generation**: master toggle and **Mode** selector (**Fixed multiplier** or **Target FPS**)
-- **Multiplier**: **2x**, **3x**, or **4x** (defaults active for fixed-multiplier mode)
-- **Target frame rate**: **60**, **90**, or **120** (for target-FPS mode)
-- **Flow quality**: **25%**, **50%**, **75%**, or **100%** (pre-selected by HAL backend: `50%` Mali/Generic, `65%` Qualcomm Stock/Xclipse RADV, `75%` Turnip)
-- **Lossless.dll source**: import and verification status with **Pick Lossless.dll**, closing via **Done**
+### Live configuration and launcher control surface (`vka_framegen.c`)
 
-## Automated smoke probe (`fg.chain_smoke`)
+`vka_framegen.c` never queries `getenv()` inside the per-frame path. Startup switches (`DM_LSFG`, `DM_LSFG_MULT`, `DM_LSFG_TARGET`, `DM_LSFG_FLOW`, `DM_LSFG_DLL`, `DM_VK_FORCE_NO_NULL_DESC`) are snapshotted once through `vka_rt_lsfg_env()`, `vka_rt_force_no_null_desc()`, and `vka_rt_str(PnConfigStrId_LsfgDll)`, while live in-game changes read atomic fields of `PnLiveControls` (`FG_LIVE_BOOL(fg_refresh_cap, 1)`, `FG_LIVE_U32(lsfg_min_fps, 30u)`, `FG_LIVE_I32(lsfg_dump, 0)`) and the UI exports `nxhost_framegen_enabled()`, `nxhost_framegen_set(on, multiplier, target_rate, flow_pct)`, and `nxhost_framegen_status(buf, n)` (`g_state`: `0` off, `1` generating, `2` on/waiting or paused, `-1` unavailable).
 
-The `fg.chain_smoke` scenario in [conformance.md](conformance.md) validates the 1x1 dummy descriptor fallback, `lslab` suballocation, and `VkPipelineCache` reuse across 22 resolution rebuilds on-device without requiring `Lossless.dll` or any game dump. On an AYN Thor (Android 13, `core-0.1.2`, commit `b1a76da6d0a9`), Simulated Mali passed `fg.chain_smoke` (`22/22` pipeline cache hits, `0.00 MiB` RSS delta) inside a full **9/9 PASS** conformance run (`333.33 FPS`). Live thermal/RAM adaptive scaling should match on Mali and Xclipse hardware, pending device playtests. For player setup steps, see [Settings-Performance.md](../../players/Settings-Performance.md).
+## Safe Rust PE32/PE32+ validator and 25-module SPIR-V extractor
 
-Lossless Scaling frame generation was designed and built by [davdxpx](https://github.com/davdxpx), building on upstream frame generation work by [igawa6](https://github.com/igawa6) and lsfg-vk.
+`crates/rt-framegen/src/lossless_pe.rs` replaces raw C pointer arithmetic over user-supplied `Lossless.dll` binaries with bounds-checked slice parsing and `checked_add`/`checked_mul` arithmetic across every header and resource table offset.
+
+### Extraction and binding-renumbering pipeline
+
+1. **PE header validation (`collect_rcdata`)**: Verifies the DOS magic (`0x5A4D`), reads `e_lfanew` at offset `0x3C`, checks the PE signature (`0x00004550`), selects PE32 (`0x010B`, data directory offset `96`) or PE32+ (`0x020B`, data directory offset `112`), and parses up to `MAX_SECTIONS = 96` section headers (`SECTION_HEADER_SIZE = 40`) for RVA-to-file-offset translation (`rva_to_off`).
+2. **Resource directory walk**: Locates `RESOURCE_DATA_DIRECTORY_INDEX` (`2`), filters `RESOURCE_TYPE_RCDATA` (`10`) up to `MAX_DIR_ENTRIES = 4096` and `MAX_LANG_ENTRIES = 64`, and validates every resource leaf `(rva, size)` against section bounds before slicing.
+3. **25 performance-mode SPIR-V modules**: Looks up each ID in `required_shader_ids()` (`PN_LSFG_NMODULES = 25`: `255` mipmaps, `256` generate, and `280` through `302` for alpha, beta, gamma, and delta passes) at resource ID `id + PN_LSFG_NATIVE_FP16_OFFSET` (`id + 49`), confirming byte length (`>= 20`, 4-byte aligned) and SPIR-V magic `0x07230203`.
+4. **Deterministic binding renumbering (`renumber_spirv_bindings`)**: Scans SPIR-V instructions prior to `OpFunction` (`54`), collects `OpDecorate` `DescriptorSet` (`34`) and `Binding` (`33`) pairs (capped at `MAX_DECORATIONS = 256`), sorts slots by `(set, binding, lit_idx)`, and rewrites sequential bindings `0..N-1` so `lsfg_chain.c` descriptor set layouts match the `lbind` tables directly.
+
+### `PnPeStatus` codes
+
+| Variant | Value | Player Diagnostic (`pn_fg_pe_status_name`) |
+|---|---|---|
+| `PnPeStatus_Ok` | `0` | `"ok"` |
+| `PnPeStatus_NotInstalled` | `1` | `"no Lossless.dll"` |
+| `PnPeStatus_Unreadable` | `2` | `"Lossless.dll cannot be read"` |
+| `PnPeStatus_NotPe` | `3` | `"not a Windows DLL (PE image)"` |
+| `PnPeStatus_MissingShaders` | `4` | `"the DLL lacks the frame generation shaders (another Lossless Scaling version?)"` |
+| `PnPeStatus_TranslationFailed` | `5` | `"a shader could not be taken over"` |
+
+## GPU readiness and 1x1 dummy `VkImageView` fallback
+
+In `crates/rt-framegen/src/readiness.rs`, `pn_fg_evaluate_readiness` checks only the capabilities actually required by the compute shaders, decoupling `VK_EXT_robustness2` `nullDescriptor` from device eligibility:
+
+- **Hard requirements**: `build_enabled` (`NX_LSFG`), `shaderFloat16`, `shaderStorageImageExtendedFormats`, `shaderStorageImageWriteWithoutFormat`, and both `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` and `VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT` on all three chain formats (`VK_FORMAT_R8G8B8A8_UNORM`, `VK_FORMAT_R8_UNORM`, `VK_FORMAT_R16G16B16A16_SFLOAT`). Missing any of these returns `DisabledBuild` (`5`), `MissingFloat16` (`2`), `MissingStorageFormat` (`3`), or `MissingLinearFilter` (`4`).
+- **Dummy descriptor fallback (`ReadyDummyDescFallback`)**: When `!has_null_descriptor` or `force_no_null_desc` (`DM_VK_FORCE_NO_NULL_DESC=1`), `evaluate_readiness` returns `PnLsfgReadiness_ReadyDummyDescFallback` (`1`, `can_run = true`, `uses_dummy_descriptor = true`), matching `PN_QUIRK_NO_NULL_DESCRIPTOR` in `crates/rt-gpu-hal`.
+
+Inside `lsfg_chain_new()` (`engine/gfx/vk_android/lsfg/lsfg_chain.c`):
+
+1. When `dummy_mode_active()` is true, `c->dummy` is created as a `1x1` `VK_FORMAT_R8G8B8A8_UNORM` image (`SAMPLED | STORAGE | TRANSFER_SRC | TRANSFER_DST`), cleared once to `{0.0f, 0.0f, 0.0f, 0.0f}` in `GENERAL`, and transitioned to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`.
+2. In the descriptor writer (`w_image`), whenever a sampled or storage slot receives `VK_NULL_HANDLE` (such as `prev = NULL` on the coarsest `gamma[0]` pass or initial `delta` history inputs), `w_image` substitutes `w->c->dummy->view` automatically.
+
+Real ARM Mali hardware lacking `nullDescriptor` should initialize and run frame generation cleanly through this 1x1 dummy descriptor fallback, pending community `Lossless.dll` playtest logs.
+
+## LSFG compute pipeline and shader binding layout
+
+Each game frame triggers `lsfg_chain_shared` once (when `warm` is true), followed by `lsfg_chain_generate` for each generated frame `0..ng-1` (`LSFG_GENERATION_SLOTS` indexed via `gen_slot(count, gen)`):
+
+| Stage | Shader IDs | Descriptor Layout (`S_UBO`, `S_SMP`, `S_TEX`, `S_STO`) | Execution Grid & Output |
+|---|---|---|---|
+| **Mipmaps** | `255` (`LSFG_SH_MIPMAPS`) | `1 UBO, 1 SMP, 1 TEX, 7 STO` | `groups(flow_ext, 6)` -> 7 `FlowR8` mip levels (`mip[0..6]`) |
+| **Alpha (4 stages x 7 levels)** | `290`, `291`, `292`, `293` | Stage 0-1: `1 SMP, 1 TEX, 1 STO`; Stage 2: `1 SMP, 1 TEX, 2 STO`; Stage 3: `1 SMP, 2 TEX, 2 STO` | `groups(ext, 3)` -> `HIST = 3` persistent temporal pairs (`out[3][2]`) |
+| **Beta (5 stages on `alpha[0]`)** | `298`, `299`, `300`, `301`, `302` | Stage 0: `1 SMP, 6 TEX, 2 STO`; Stages 1-3: `1 SMP, 2 TEX, 2 STO`; Stage 4: `1 UBO, 1 SMP, 2 TEX, 6 STO` | `groups(e, 3)` (0-3) / `groups(e, 5)` (4) -> 6 `FlowR8` pyramid priors (`beta_out[0..5]`) |
+| **Gamma (5 stages x 7 levels)** | `280`, `282`, `283`, `284`, `285` | Stage 0: `1 UBO, 2 SMP, 5 TEX, 3 STO`; Stage 4: `1 UBO, 2 SMP, 4 TEX, 1 STO` | Coarsest to finest (`groups(e, 3)`) -> `MotionRgba16f` `gamma[i].out` |
+| **Delta (10 stages x 3 finest)** | `280`, `286..289`, `281`, `294..297` | Combines `alpha` history + `pg`/`p1`/`p2` + `beta_out[level]` | `groups(e, 3)` -> `MotionRgba16f` `delta[di].out1`, `out2` |
+| **Generate** | `256` (`LSFG_SH_GENERATE`) | `1 UBO, 2 SMP, 5 TEX, 1 STO` | `groups(out_ext, 4)` -> synthesizes `F.out_view[gen]` at `slot_timestamp(slot)` |
+
+Constant blocks (`lconst`, 48 bytes verified by `_Static_assert`) pack `input_offset[2]`, `first_iter`, `first_iter_s`, `advanced_color_kind`, `hdr_support`, `resolution_inv_scale` (`1.0f / flow_scale`), `timestamp`, and `ui_threshold = 0.5f` into a single host-coherent uniform buffer (`MAX_UBO = 48`), deduplicated by `(ts, fi, fis)`.
+
+## Lifetime-aliased memory slabs (`SlabPlanner` and `lslab`)
+
+### Compute DAG liveness model (`crates/rt-framegen/src/slab.rs`)
+
+The LSFG performance chain executes across pass indices `0` through `80` (`END_PASS = 80`) over three format classes (`PnSlabFormatClass`):
+
+| Format Class | Bytes / Pixel | Vulkan Format | Role in LSFG Chain |
+|---|---|---|---|
+| `PnSlabFormatClass_Rgba8` (`0`) | `4` | `VK_FORMAT_R8G8B8A8_UNORM` | Ping-pong inputs, alpha `t1/t2/t3/out`, beta `t1/t2`, gamma/delta `t1/t2` |
+| `PnSlabFormatClass_FlowR8` (`1`) | `1` | `VK_FORMAT_R8_UNORM` | 7 mipmap flow levels (`mip[0..6]`), 6 `beta_out[0..5]` levels |
+| `PnSlabFormatClass_MotionRgba16f` (`2`) | `8` | `VK_FORMAT_R16G16B16A16_SFLOAT` | 7 `gamma[0..6].out` targets, 3x2 `delta[0..2].out1/out2` motion fields |
+
+`SlabPlanner::build_lsfg_specs` assigns exact `[first_pass, last_pass]` lifetimes:
+
+- **Pass `0` (frame upload)**: Ping-pong input frames (`frames[0..1]`) and `alpha` temporal history (`HIST = 3` x `2` per level) are marked `persistent = true` across `0..80`.
+- **Pass `1` (mipmaps)**: `7` `FlowR8` mip levels (`1..2`).
+- **Passes `2..5` (alpha)**: Transient `t1`, `t2`, `t3[2]` per level (`2..3`, `3..4`, `4..5`).
+- **Passes `6..10` (beta)**: `beta_t1[2]` (`6..9`), `beta_t2[2]` (`7..10`), and `beta_out[0..5]` (`10..79`).
+- **Passes `11..45` (gamma, 7 levels, coarsest first)**: Transient `t1[3]` / `t2[2]` and `MotionRgba16f` `out` (`g_base + 4` to `g_base + 10` or `80`).
+- **Passes `46..79` (delta, 3 finest levels, `FIRST_DELTA_LEVEL = 4`)**: Transient `t1[3]` / `t2[2]` and `MotionRgba16f` `out1` / `out2` (`d_base + 4/9` to `d_base + 16` or `80`).
+- **Pass `80` (generate)**: Final interpolation into `F.out[0..ng-1]`.
+
+`SlabPlanner::plan` places persistent history buffers first, then packs non-overlapping transient allocations into first-fit offset gaps inside one slab per format class, returning `PnSlabPlanSummary` (`slab_count`, `slab_sizes[3]`, `total_images`, `unaliased_bytes`, `aliased_bytes`, `saved_bytes`, `allocation_reduction_pct`) through `pn_fg_plan_lsfg_chain`.
+
+### Pooled `lslab` allocation and persistent `VkPipelineCache` (`lsfg_chain.c`)
+
+At runtime in `lsfg_chain.c`, `slab_bind()` packs images into pooled `16 MiB` (`LSFG_SLAB_BYTES`) `VkDeviceMemory` slabs (`MAX_SLABS = 16`), matching each image's `memoryTypeBits` and `alignment` rather than calling `vkAllocateMemory` up to `192` times. Combined with `pcache_obtain()`, which caches a single `VkPipelineCache` (`g_pcache` protected by `g_pcache_mu`) across extent rebuilds, dynamic resolution changes avoid both DMA-buf exhaustion and shader recompilation hitches.
+
+### Present-thread submission ring and format-alias guard (`vka_framegen.c`)
+
+`vka_fg_frame()` integrates safely with `vka_present.c` through four guards:
+
+1. **`NFG = 3` ring buffer**: Uses three rotating command buffers and signaled fences (`F.fr[k]`), waiting on `F.fr[k].fence` before reusing the slot and holding `F.fr[k].held` (`vka_img *`) until GPU completion so window textures are never freed mid-copy.
+2. **Timeline semaphore synchronization**: Submits on `V.q` under `V.qmu`, waiting on the frame's `V.tl` timeline value (`fence`) at `VK_PIPELINE_STAGE_ALL_COMMANDS_BIT`, with `out_new()` outputs tagged at serial `0xF6000000 + i`.
+3. **`vka_gate_host_stall(1 / 0)`**: Brackets `rebuild_now()` on the present thread so GPU timeout gates pause their watchdog clock while a chain rebuild runs, preventing false queue-hang bans.
+4. **`own_fmt()` aliasing guard**: Detects when a game's RGBA8 window texture shares a differently formatted image (such as an `A2B10G10R10` render target) and issues `vkCmdCopyImage` instead of a format-reinterpreting `vkCmdBlitImage`. For diagnostics, `DM_LSFG_DUMP=<n>` (`fg_dump()`) captures chain intermediates and generated outputs as PNGs into `vka_ctl_dir()`.
+
+## AFBC and UBWC friendly `SHADER_READ_ONLY_OPTIMAL` barriers
+
+Tile-based mobile GPUs rely on lossless framebuffer compression (AFBC on ARM Mali, UBWC on Qualcomm Adreno) to cut external DRAM bandwidth. Leaving images permanently in `VK_IMAGE_LAYOUT_GENERAL` with `STORAGE_BIT` set forces drivers to decompress every sample.
+
+```text
+  lsfg_chain_prepare_input()
+    frames[idx]: SHADER_READ_ONLY_OPTIMAL ---> TRANSFER_DST_OPTIMAL (blit/copy)
+                                                    |
+  lsfg_chain_shared()                               v
+    frames[idx]: --------------------------> SHADER_READ_ONLY_OPTIMAL
+    mip[0..6]:   SHADER_READ_ONLY_OPTIMAL -> GENERAL (mip_pass) -> SHADER_READ_ONLY_OPTIMAL
+    alpha[l]:    t1 -> t2 -> t3[2] -> out[h][2] (producer->RO, consumer->GENERAL)
+    beta[0..4]:  alpha[0].out[h] (RO) -> beta_t1/t2 -> beta_out[0..5] (RO)
+                                                    |
+  lsfg_chain_generate(gen = 0..ng-1)                v
+    gamma[0..6]: t1/t2/out (scoped RO/GENERAL per level)
+    delta[0..2]: t1/t2/out1/out2 (finest 3 levels, scoped RO/GENERAL)
+    gen_pass:    reads frames[0..1], gamma[6].out, delta[2].out1/out2 (all RO)
+                 writes F.out_view[gen] (GENERAL) -> vka_present.c
+```
+
+`lsfg_chain.c` preserves tile compression across the compute graph:
+
+1. **Sampled-only input frames**: `c->frames[0]` and `c->frames[1]` are created without `VK_IMAGE_USAGE_STORAGE_BIT` (`TRANSFER_SRC | TRANSFER_DST | SAMPLED`), allowing drivers to keep AFBC/UBWC enabled on copied game frames.
+2. **Scoped `lbar` barrier batching**: `lsfg_chain.c` batches up to `LBAR_MAX = 32` `VkImageMemoryBarrier` structs per `vkCmdPipelineBarrier` call using `VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT` (or `TRANSFER_BIT -> COMPUTE_SHADER_BIT` after input copy/blit) instead of `VK_PIPELINE_STAGE_ALL_COMMANDS_BIT` full-pipeline stalls.
+3. **Producer-consumer layout transitions**:
+   - `bar_to_ro()` transitions completed producer images from `GENERAL` (write access `VK_ACCESS_SHADER_WRITE_BIT` or `TRANSFER_WRITE_BIT`) into `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` with `VK_ACCESS_SHADER_READ_BIT`, skipping redundant barriers when an image is already read-only.
+   - `bar_to_gen()` transitions only active destination storage images to `VK_IMAGE_LAYOUT_GENERAL` with `VK_ACCESS_SHADER_WRITE_BIT`.
+   - At chain creation, all `c->imgs[]` and `c->dummy` initialize to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` so unwritten history slots match descriptor expectations immediately.
+
+## Redesigned Android UI (`dev.peanuts.ui.FrameGenSheet`)
+
+`app/src/main/java/dev/peanuts/ui/FrameGenSheet.java` replaces legacy `RadioGroup`/`CheckBox` controls with a structured modal `Sheet` built on `PUi` cards and segmented pills. Both offline pre-launch settings and the in-game quick menu share the same `FrameGenSheet.State` and `FrameGenSheet.Actions` callbacks:
+
+| UI Card / Section | Widget / Control | Bound State / Behavior |
+|---|---|---|
+| **Status and GPU readiness** | `PUi.status` badge (`READY`, `READY_DUMMY_FALLBACK`, `MISSING_DLL`, `UNAVAILABLE`, `DISABLED_BUILD`) + `ReadinessReport` detail text | Evaluates `shaderFloat16`, `storageExtended`, `storageFormatsOk`, `hasNullDescriptor`, and `panelMaxHz <= 60` |
+| **Frame generation toggle** | Material `Switch` (`toggle`) + pressable row | Enables/disables LSFG and collapses/expands child controls (`syncVisibility`) |
+| **Mode selector** | `Sheet.tabs` (`Fixed multiplier`, `Target FPS`) | Switches `targetRate` between `0` (multiplier mode) and `60`/`90`/`120` |
+| **Multiplier / Target FPS** | `Sheet.tabs` (`2x`, `3x`, `4x` or `60`, `90`, `120`) | Clamped via `clampMultiplier()` (`MULTS`) or `TARGET_CHOICES` |
+| **Flow quality** | `Sheet.tabs` (`25%`, `50%`, `75%`, `100%`) | Pre-populated by `pn_hal_lsfg_defaults()`: `50%` Mali/Generic, `65%` Qualcomm Stock/Xclipse, `75%` Turnip |
+| **Lossless.dll source** | Summary copy + tonal **Pick Lossless.dll** button + **Done** button | Dismisses sheet cleanly to launch file picker (`onPickDll`) or commits settings (`onDone`) |
+
+## Live 5-second thermal/RAM flow scaling and closed-loop `PnFgPacer`
+
+### Adaptive flow scaling (`vka_perf.c -> vka_hal.c -> vka_framegen.c`)
+
+When `g_flow == 0` (Auto), `vka_fg_frame()` reads `vka_hal_live_lsfg_flow_pct()` and `vka_hal_live_lsfg_paused()` on every frame. Every 5 seconds, `vka_perf.c` invokes `vka_hal_live_adapt_tick()`, which runs `pn_hal_adapt_step()` (`crates/rt-gpu-hal/src/adaptive.rs`):
+
+- Under `Cool`, `lsfg_flow_pct` remains at the HAL backend's base (`75%` Turnip, `65%` Qualcomm Stock / Xclipse RADV, `50%` Mali / Generic).
+- Under `Warm` (`>= 65.0 C` or Android thermal status `1..2`), flow scales to `85%` of base (for example, `65% -> 55%`).
+- Under `Hot` (`>= 75.0 C` or Android thermal status `3`), flow scales to `65%` of base (`65% -> 42%`).
+- Under `Critical` (`>= 85.0 C`, Android thermal status `>= 4`, or critical RAM pressure), `pause_lsfg = true`: `vka_fg_frame()` resets `F.warm_streak = 0`, marks `g_state = 2` (`"paused (thermal or memory pressure)"`), and passes native frames through **without tearing down `F.chain` or the swapchain**, allowing instant resumption once the 3-tick hysteresis cooldown completes.
+
+### Closed-loop `PnFgPacer` (`crates/rt-framegen/src/pacer.rs`)
+
+`pn_fg_pacer_step` ports the closed-loop frame-generation cadence controller to safe Rust behind `PnFgPacer`, `PnFgPaceInput`, and `PnFgPaceOutput`:
+
+| Mechanism | Verified Constants (`pacer.rs`) | Runtime Behavior |
+|---|---|---|
+| **Interval smoothing & burst guard** | `INTERVAL_SMOOTHING = 0.25`, `BURST_CADENCE_RATIO = 3.0`, `BURST_TARGET_RATIO = 2.0`, `MINIMUM_BASE_RATE = 10.0`, `STABILIZATION_DURATION = 1.0` | Ignores transient <5-frame bursts; resets cadence for 1.0 s if frame rate drops below 10 FPS |
+| **Target FPS probing & backoff** | `PROBE_THROUGHPUT_TOLERANCE = 0.95`, `PROBE_BASE_COLLAPSE_RATIO = 0.70`, `PROBE_MARGINAL_GAIN = 1.15`, `TARGET_SATISFIED_RATIO = 0.95`, `UNLOADED_BASE_RETENTION = 0.75`, `MAX_PROBE_FAILURES = 4`, `PROBE_DURATION = 1.0`, `DEFICIT_DURATION = 1.0`, `PROBE_STEP_DELAY = 0.25` | Probes up to `PN_LSFG_MAX_GENERATIONS = 3` (`4x`) after 1.0 s deficit; backs off by `5 s, 15 s, 30 s, 60 s` if generation collapses base FPS |
+| **FIFO backpressure breaking** | `acq_thresh = 0.5 * refresh`, `game_wait_s < 0.002` | Strips `acq_s` from `raw_iv` and clamps against `2 * refresh` when swapchain acquisition stalls |
+| **Warmup & refresh snapping** | `frame_count + 1 >= 2`, `warm_streak >= 2`, `[-0.02, +0.15]` refresh tolerance | Suppresses output during initial 2-frame history warmup; snaps `hold_s` to `refresh_ns` multiples; 2.0 s hysteresis on `F.out_period` lengthening |
+
+## Conformance verification (`fg.chain_smoke`) and failure diagnosis
+
+The `fg.chain_smoke` scenario in `engine/gfx/vk_android/vka_conformance.c` synthesizes a 25-module compute graph (`k_nop_comp_spv`) and verifies both the native `nullDescriptor` path and the forced 1x1 dummy descriptor fallback (`lsfg_chain_set_force_dummy(1)`) across **22 consecutive alternating extent rebuilds** (`64x64` and `96x54`), enforcing `1 <= slabs <= 8`, `pcache_hits == 22/22`, `slope_rss <= 2.0 MiB`, and `rss_delta <= 12.0 MiB` without requiring a `Lossless.dll` file.
+
+Verified at commit `b1a76da6d0a9` (`core-0.1.2`):
+
+| Device / Driver | Mode | `fg.chain_smoke` & Suite Result | Observed Framegen Telemetry |
+|---|---|---|---|
+| AYN Thor (`QCS8550`, Adreno 740, API 33) | Standard | `9/9 PASS` (`3.642 s`) | Native + dummy fallback verified; `ExportedAlias`, `334.34 FPS` soak |
+| AYN Thor (`QCS8550`, Adreno 740, API 33) | Simulated Mali | `9/9 PASS` (`3.391 s`) | `22/22` pcache hits, `0.00 MiB` rebuild RSS delta, `0.086 MiB` suite RSS delta |
+| Samsung Galaxy S24 FE (`SM-S731B`, SPAL `25.3.3`, API 37) | Standard & Simulated Mali | `9/9 PASS` (`3.408 s` / `3.407 s`) | `fg.chain_smoke` passed on both native and forced dummy-descriptor paths |
+| Poco F6 (`Xiaomi 24069PC21G`, `SM8635`, Adreno 735, API 34) | Standard & Simulated Mali | `9/9 PASS` (`3.592 s` / `3.578 s`) | `fg.chain_smoke` passed (`-0.172 MiB` / `+0.020 MiB` suite RSS delta) |
+| Infinix Note 60 Pro (`SM7635`, Adreno 810, API 36) | Standard & Simulated Mali | `9/9 PASS` (`4.049 s` / `3.651 s`) | `fg.chain_smoke` passed under `thermal_status_start=moderate` |
+
+Loading and executing a user `Lossless.dll` on real ARM Mali (`MaliStock`, `MaliPanVk`) and PowerVR devices should succeed via `ReadyDummyDescFallback`, `lslab` pooling, and AFBC-friendly `SHADER_READ_ONLY_OPTIMAL` transitions, pending community device playtest reports.
+
+| Failure / Diagnostic Signal | Subsystem Cause | Check / Mitigation |
+|---|---|---|
+| `MissingShaders` / `"lacks the frame generation shaders"` | `Lossless.dll` missing FP16 RCDATA IDs `255`, `256`, `280..302` (`+49`) | Verify desktop Lossless Scaling version matches expected performance shaders |
+| `g_state = 2`, `"the display runs at 60 Hz"` | Panel refresh equals game period (`n < 1.9` in `PnFgPacer`) | Expected behavior on 60 Hz panel at 60 FPS; use 30 FPS lock or 120 Hz mode |
+| `g_state = 2`, `"paused (thermal or memory pressure)"` | `pn_hal_adapt_step` entered `Critical` thermal (`>= 85 C`) or RAM threshold | Automatic safety pause; resumes after 3 consecutive cool/relief ticks |
+| Blue/violet corrupted generated frames only | Window texture aliases a different underlying image format | Handled by `own_fmt()` `vkCmdCopyImage` check in `vka_framegen.c` |
+
+See [conformance.md](conformance.md), [gpu-hal.md](gpu-hal.md), [thermals-and-efficiency.md](thermals-and-efficiency.md), and [Settings-Performance.md](../../players/Settings-Performance.md).
+
+## Authorship and credits
+
+The `crates/rt-framegen` architecture, safe Rust PE32/PE32+ shader extractor, `SlabPlanner`, `Readiness` evaluator, AFBC-friendly `lsfg_chain.c` barrier overhaul, `fg.chain_smoke` conformance probe, and `FrameGenSheet` UI were designed and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**), building on upstream Lossless Scaling frame generation and pacer work by [igawa6](https://github.com/igawa6), Eden, and `lsfg-vk`.
