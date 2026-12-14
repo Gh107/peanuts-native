@@ -4,7 +4,7 @@ Usage:
   testlab.py doctor
   testlab.py run --level {0,1}
   testlab.py run --device [<serial>] [--sim-mali] [--save-baseline] [--filter <prefix>]
-                     [--repeat N (default 3)] [--match-baseline-state]
+                     [--repeat N (default 3)] [--match-baseline-state] [--inject <name>]
   testlab.py compare <report.json> [--baseline <report.json>]
                      [--scenarios tests/conformance/scenarios.toml]
                      [--known-dir tests/conformance/known] [--json] [--single-run]
@@ -28,6 +28,9 @@ Per scenario, the first matching verdict wins:
               listed as SKIP in known)
   NOT-RUN     declared in scenarios.toml but absent from a report whose filter is set;
               it does not affect the exit code
+
+Injected reports (--inject NAME) label rows and counts with [injected=NAME] and
+cannot be used as baselines.
 
 Exit codes: 0 no NEW-FAIL/NEW-SKIP/REGRESSION, 1 at least one (NEW-FAIL takes precedence over
 REGRESSION?), 2 input problem or REGRESSION?.
@@ -54,6 +57,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise InputError("--repeat requires --device")
         if getattr(args, "match_baseline_state", False):
             raise InputError("--match-baseline-state requires --device")
+        if getattr(args, "inject", ""):
+            raise InputError("--inject requires --device")
         return cmd_run_level(args)
     return cmd_run_device(args)
 
@@ -132,6 +137,12 @@ def build_parser() -> argparse.ArgumentParser:
             "set performance_mode to the baseline sidecar value for the run and "
             "restore the original value afterwards"
         ),
+    )
+    run.add_argument(
+        "--inject",
+        default="",
+        metavar="NAME",
+        help="build with a compile-time TESTLAB_INJECT_<NAME> regression injection (leak, slow, bcn)",
     )
     return parser
 

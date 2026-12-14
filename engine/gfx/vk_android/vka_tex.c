@@ -3166,6 +3166,20 @@ void mtl_tex_init(const tex_t *t) {
     pthread_mutex_unlock(&g_tmu);
 }
 void mtl_tex_release(tex_t *t) {
+#ifdef TESTLAB_INJECT_LEAK
+    // Testlab injection: skip releasing one texture in every 64 releases and retain
+    // 64 KiB of its backing, so the 10,000-cycle leak check grows past its RSS budget.
+    static _Atomic uint64_t testlab_leak_n;
+    if ((atomic_fetch_add(&testlab_leak_n, 1) + 1) % 64 == 0) {
+        static volatile uintptr_t testlab_leak_sink;
+        void *held = malloc(64u << 10);
+        if (held) {
+            memset(held, 0xa5, 64u << 10);
+            testlab_leak_sink = (uintptr_t)held;
+        }
+        return;
+    }
+#endif
     pthread_mutex_lock(&g_tmu);
     if (!vto_release(&g_tex_own, t->serial, t, tex_obj_holds)) {
         static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;
