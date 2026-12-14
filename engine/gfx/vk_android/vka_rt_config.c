@@ -95,7 +95,8 @@ int vka_rt_force_no_null_desc(void) {
 }
 
 void vka_rt_lsfg_env(int *enabled, int *mult, int *target, int *flow) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE) &&
+        atomic_load_explicit(&g_pn_live.generation, memory_order_acquire) > 2u) {
         if (enabled) *enabled = atomic_load_explicit(&g_pn_live.lsfg_enabled, memory_order_acquire) ? 1 : 0;
         if (mult) *mult = (int)atomic_load_explicit(&g_pn_live.lsfg_mult, memory_order_acquire);
         if (target) *target = (int)atomic_load_explicit(&g_pn_live.lsfg_target, memory_order_acquire);

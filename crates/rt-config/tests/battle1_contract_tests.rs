@@ -1671,6 +1671,20 @@ fn pre_init_non_latching_env_helpers_work() {
     assert!(shadow);
     assert!(bcn);
 
+    // Verify DM_VK_EVENT_GATE=0 disables event gating (maps to event_wait = 2 unless event_wait = 0)
+    let mut gate_off = PnEngineConfig::cool_baseline();
+    let gate_map = HashMap::from([("DM_VK_EVENT_GATE".to_owned(), "0".to_owned())]);
+    gate_off.apply_env_with(|k| gate_map.get(k).cloned());
+    assert_eq!(gate_off.dev.event_wait, 2);
+
+    let mut wait_zero = PnEngineConfig::cool_baseline();
+    let wait_zero_map = HashMap::from([
+        ("DM_VK_EVENT_WAIT".to_owned(), "0".to_owned()),
+        ("DM_VK_EVENT_GATE".to_owned(), "0".to_owned()),
+    ]);
+    wait_zero.apply_env_with(|k| wait_zero_map.get(k).cloned());
+    assert_eq!(wait_zero.dev.event_wait, 0);
+
     unsafe {
         for (k, v) in saved {
             match v {

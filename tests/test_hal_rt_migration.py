@@ -26,13 +26,34 @@ TRACK_B_C_FILES = (
     "vka_hal.c",
     "vka_bcn_fallback.c",
     "vka_shadow.c",
+    "vka_rt_config.c",
     "vka_ctl.c",
     "vka_framegen.c",
+    "lsfg/lsfg_chain.c",
     "vka_dev.c",
     "vka_present.c",
     "vka_pso.c",
     "vka_tex.c",
     "vka_draw.c",
+    "vka_exec.c",
+    "vka_enc.c",
+    "vka_gbar.c",
+    "vka_gprof.c",
+    "vka_memu.c",
+    "vka_mem.c",
+    "vka_imgmem.c",
+    "vka_sparse.c",
+    "vka_tbuf.c",
+    "vka_shader.c",
+    "vka_shlib.c",
+    "vka_selftest.c",
+    "vka_capture.c",
+    "vka_nanscan.c",
+    "vka_perf.c",
+    "vka_worker.c",
+    "vka_fsr3.c",
+    "vka_dlss.c",
+    "vka_guest.c",
 )
 
 
@@ -132,9 +153,15 @@ class HalRtMigrationTests(unittest.TestCase):
             "engine/gfx/vk_android/vka_pso.c",
             "engine/gfx/vk_android/vka_draw.c",
             "engine/gfx/vk_android/vka_tex.c",
+            "engine/gfx/vk_android/vka_exec.c",
+            "engine/gfx/vk_android/vka_mem.c",
+            "engine/gfx/vk_android/vka_shader.c",
+            "engine/gfx/vk_android/vka_hal.c",
+            "engine/gfx/vk_android/vka_framegen.c",
+            "engine/gfx/vk_android/vka_worker.c",
         ):
             self.assertIn(required, migrated)
-        self.assertGreaterEqual(len(migrated), 16)
+        self.assertGreaterEqual(len(migrated), 39)
 
         res = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "check_no_hotpath_env.py")],
@@ -146,7 +173,7 @@ class HalRtMigrationTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         m = re.search(r"ok \((\d+) file\(s\) checked\)", res.stdout)
         self.assertIsNotNone(m, f"unexpected lint output: {res.stdout!r}")
-        self.assertGreaterEqual(int(m.group(1)), 16)
+        self.assertGreaterEqual(int(m.group(1)), 39)
 
     @unittest.skipUnless(NDK_CLANG.is_file(), "Android NDK clang required")
     def test_ndk_syntax_only_rust_on_and_off(self) -> None:

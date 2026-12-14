@@ -504,6 +504,12 @@ impl PnEngineConfig {
         {
             self.dev.event_wait = i;
         }
+        if self.dev.event_wait != 0
+            && let Some(v) = get_nonempty("DM_VK_EVENT_GATE")
+            && !parse_c_bool(&v).unwrap_or(true)
+        {
+            self.dev.event_wait = 2;
+        }
         if let Some(v) = get_nonempty("DM_VK_MEMLOG") {
             self.dev.memlog_mb = parse_c_u32(&v).unwrap_or(0);
         }
