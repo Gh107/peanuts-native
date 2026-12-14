@@ -163,6 +163,39 @@ public final class RustPackCutoverJvmTest {
         check(RustPackCutover.isValidShaderMap(liveOutDir.resolve("shader_map.tsv").toFile()), "shader_map.tsv must be valid");
         check(okLogs.stream().anyMatch(l -> l.contains("[rust-pack] shader-split ok:")), "missing ok summary log");
 
+        // 7. rewritePack decision & cleanup checks
+        Path gameDir = tmp.resolve("ops/fixture_game");
+        Path packNup = tmp.resolve("ops/fixture_pack.nup");
+        check(RustPackCutover.decideRewritePack(
+                packNup.toString() + "#update/65536", gameDir.toFile(), "", "", null, false, false, false).eligible,
+                ".nup#selector rewritePack must be eligible");
+        Map<String, String> rewriteOptOut = new LinkedHashMap<>();
+        rewriteOptOut.put("PN_RUST_REWRITE", "0");
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "", "", rewriteOptOut, false, false, false).eligible,
+                "PN_RUST_REWRITE=0 must disable rewritePack");
+
+        Path packErrOut = tmp.resolve("pack_err_out");
+        Files.createDirectories(packErrOut);
+        Files.writeString(packErrOut.resolve("main.patched.bin"), "corrupt", StandardCharsets.UTF_8);
+        Files.writeString(packErrOut.resolve("sdk.android.key"), "stale", StandardCharsets.UTF_8);
+        RustPackBridge packErrBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { return ""; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String rewritePack(String d, String o, String g, String s, String m, String v) {
+                return "{\"ok\":false,\"code\":\"patches\",\"error\":\"bad patch\"}";
+            }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        RustPackCutover.Outcome packErrOutcome = RustPackCutover.tryRewritePack(
+                packErrBridge, packNup.toString() + "#update/65536", packErrOut.toFile(), gameDir.toFile(),
+                null, "main,sdk", "", null, false, false, false, null);
+        check(!packErrOutcome.usedRust && packErrOutcome.fellBack, "rewritePack !ok must fall back");
+        check("patches".equals(packErrOutcome.errorCode), "expected patches code");
+        check(!Files.exists(packErrOut.resolve("main.patched.bin")), "partial main.patched.bin must be cleaned");
+        check(!Files.exists(packErrOut.resolve("sdk.android.key")), "stale sdk.android.key must be cleaned");
+
         System.out.println("cutover_ok");
     }
 }
@@ -205,6 +238,10 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         self.assertIn("runSplitWithRustCutover(", src)
         self.assertIn("splitOutputMatchesProfile(", src)
         self.assertIn("RustPackCutover.trySplit(", src)
+        self.assertIn("runRewriteWithRustCutover(", src)
+        self.assertIn("RustPackCutover.tryRewritePack(", src)
+        self.assertIn("hasNrrFilesInNup(", src)
+        self.assertIn("writeRustRewriteKeys(", src)
         self.assertIn('engine.run(tool, argv, log.getPath())', src)
         self.assertIn("j.tryAnyway()", src)
         self.assertIn("falling back to CPython shader_split.py", src)
