@@ -21,7 +21,7 @@ fn usage() -> &'static str {
 Usage:
   peanuts-pack split-shaders <input_path> <out_dir> [--mode <auto|dir|romfs|pfs0|nup|nso|uepak|ushaderbytecode|unityfs|file>] [--json]
   peanuts-pack extract-archive <archive_path> <out_dir> [--filter <pattern>] [--json]
-  peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--patches <tsv>] [--match-rules <json>] [--json]
+  peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--patches <tsv>]... [--match-rules <json>] [--game-tsv <game.tsv>] [--json]
   peanuts-pack probe-kit <pnk_path> [--json]
   peanuts-pack compile-profile <runtime_toml> <out_profile_bin> [--baseline <u32>] [--json]
   peanuts-pack diff-kit <pnk_path> <current_pack_dir> [--json]
@@ -158,7 +158,8 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut module_opt: Option<&str> = None;
     let mut target_opt: Option<&str> = None;
-    let mut patches_opt: Option<&str> = None;
+    let mut patches: Vec<&Path> = Vec::new();
+    let mut game_opt: Option<&str> = None;
     let mut rules_opt: Option<&str> = None;
     let mut i = 0usize;
     while i < args.len() {
@@ -179,11 +180,15 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
             }
             "--patches" => {
                 i += 1;
-                patches_opt = Some(args.get(i).ok_or_else(|| PnkError::new("usage", "--patches requires a value"))?.as_str());
+                patches.push(Path::new(args.get(i).ok_or_else(|| PnkError::new("usage", "--patches requires a value"))?.as_str()));
             }
             "--match-rules" => {
                 i += 1;
                 rules_opt = Some(args.get(i).ok_or_else(|| PnkError::new("usage", "--match-rules requires a value"))?.as_str());
+            }
+            "--game-tsv" => {
+                i += 1;
+                game_opt = Some(args.get(i).ok_or_else(|| PnkError::new("usage", "--game-tsv requires a value"))?.as_str());
             }
             opt if opt.starts_with("--") => {
                 return Err(PnkError::new("usage", format!("unknown option {opt}")));
@@ -212,8 +217,9 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
         Path::new(positionals[1]),
         module_name,
         target,
-        patches_opt.map(Path::new),
+        &patches,
         rules_opt.map(Path::new),
+        game_opt.map(Path::new),
     )?;
     let json = serde_json::json!({
         "ok": true,

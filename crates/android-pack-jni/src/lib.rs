@@ -163,18 +163,20 @@ pub fn rewrite_nso_file(
     module_name: &str,
     target_str: &str,
 ) -> Result<String, PnkError> {
-    rewrite_nso_file_with(nso_path, out_dir, module_name, target_str, None, None)
+    rewrite_nso_file_with(nso_path, out_dir, module_name, target_str, &[], None, None)
 }
 
-/// `rewrite_nso_file` with the rewriter's data: a patch table (`sdk_patches.tsv` or a profile's `patches.tsv`: registered cuts by build ID) and
-/// function-match rules as JSON (`packer/match_rules_json.py`: `{module: [rule, ...]}`), tried for a build the table has no cuts for.
+/// `rewrite_nso_file` with the rewriter's data: patch tables (`sdk_patches.tsv` and a profile's `patches.tsv`: registered cuts by build ID; read
+/// as one table, as patch_nso.py with DM_GAME reads both), function-match rules as JSON (`packer/match_rules_json.py`: `{module: [rule, ...]}`),
+/// tried for a build the tables have no cuts for, and the profile's `game.tsv` (its build rows: `parse_game_tsv_builds`).
 pub fn rewrite_nso_file_with(
     nso_path: &Path,
     out_dir: &Path,
     module_name: &str,
     target_str: &str,
-    patches_tsv: Option<&Path>,
+    patches_tsv: &[&Path],
     match_json: Option<&Path>,
+    game_tsv: Option<&Path>,
 ) -> Result<String, PnkError> {
     let target = match target_str {
         "apple" => RewriteTarget::Apple,
@@ -207,11 +209,27 @@ pub fn rewrite_nso_file_with(
     let raw = fs::read(nso_path)
         .map_err(|e| PnkError::new("io", format!("rewrite_nso ({}): {e}", nso_path.display())))?;
     let module = load_module(&raw, module_name).map_err(|e| PnkError::new("nso", e.to_string()))?;
-    let tables = match patches_tsv {
-        Some(p) => Some(
-            rewriter::parse_patches_tsv(&fs::read(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?)
-                .map_err(|e| PnkError::new("patches", format!("{}: {e}", p.display())))?,
-        ),
+    let tables = if patches_tsv.is_empty() {
+        None
+    } else {
+        // one table: the first file's rows, then each further file's without its format row
+        let mut text = String::new();
+        for (k, p) in patches_tsv.iter().enumerate() {
+            let s = fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?;
+            for line in s.lines() {
+                if k > 0 && line.split('\t').next() == Some("format") {
+                    continue;
+                }
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        Some(rewriter::parse_patches_tsv(text.as_bytes()).map_err(|e| PnkError::new("patches", e.to_string()))?)
+    };
+    let builds = match game_tsv {
+        Some(p) => Some(rewriter::parse_game_tsv_builds(
+            &fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?,
+        )),
         None => None,
     };
     let rules = match match_json {
@@ -226,6 +244,7 @@ pub fn rewrite_nso_file_with(
         target,
         patch_tables: tables.as_ref(),
         match_rules: rules.as_ref(),
+        profile_builds: builds.as_deref(),
         ..Default::default()
     };
     let out = rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;

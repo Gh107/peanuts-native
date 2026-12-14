@@ -51,6 +51,9 @@ pub struct RewriteOptions<'a> {
     pub front_override: Option<usize>,
     /// Function-matched cuts by module name (`MATCH_CUTS`, e.g. sdk_patches.py's SDK-wide rules), tried when the build has no registered cuts.
     pub match_rules: Option<&'a BTreeMap<String, Vec<crate::nso_match::MatchRule>>>,
+    /// The game profile's `game.tsv` build rows (`parse_game_tsv_builds`; patch_nso.py with DM_GAME): a build of this module listed there writes no
+    /// `<name>.match.tsv`, and the table lists the module's listed builds that have cuts.
+    pub profile_builds: Option<&'a [crate::patches::ProfileBuild]>,
 }
 
 impl<'a> Default for RewriteOptions<'a> {
@@ -63,6 +66,7 @@ impl<'a> Default for RewriteOptions<'a> {
             allow_raw_cuts: false,
             front_override: None,
             match_rules: None,
+            profile_builds: None,
         }
     }
 }
@@ -550,24 +554,39 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     let mut match_tsv: Option<String> = None;
     let registered = opts.patch_tables.map(|t| t.cuts.contains_key(&build_id)).unwrap_or(false);
     if !registered {
+        let mut outcomes = Vec::new();
         if let Some(rs) = opts.match_rules.and_then(|m| m.get(opts.module_name)) {
-            let mut outcomes = Vec::new();
             let got = crate::nso_match::resolve(&img, text_end, rs, &mut outcomes).map_err(RewriteError::Internal)?;
             cuts.extend(got);
-            if !outcomes.is_empty() {
-                let mut t = format!(
-                    "# {} {build_id}: not a registered build. registered: build ID, display version, cuts; patch (the game profile's) or sdk (SDK-wide): name, cut offsets or -, implementation or why not\n",
-                    opts.module_name
-                );
-                for (name, offs, why) in &outcomes {
-                    let o = match offs {
-                        Some(v) if !v.is_empty() => v.iter().map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(","),
-                        _ => "-".to_string(),
-                    };
-                    t.push_str(&format!("sdk\t{name}\t{o}\t{why}\n"));
+        }
+        // the profile's build rows: this module's builds the game was brought up on (own), and those of them with cuts (known), in row order
+        let mut own = BTreeSet::new();
+        let mut known: Vec<(String, String, usize)> = Vec::new();
+        for row in opts.profile_builds.unwrap_or(&[]) {
+            if let Some(bid) = row.modules.get(opts.module_name) {
+                own.insert(bid.clone());
+                let n = opts.patch_tables.and_then(|t| t.cuts.get(bid)).map(|c| c.len()).unwrap_or(0);
+                if *bid != build_id && n > 0 {
+                    known.push((bid.clone(), row.display.clone(), n));
                 }
-                match_tsv = Some(t);
             }
+        }
+        if !own.contains(&build_id) && (!known.is_empty() || !outcomes.is_empty()) {
+            let mut t = format!(
+                "# {} {build_id}: not a registered build. registered: build ID, display version, cuts; patch (the game profile's) or sdk (SDK-wide): name, cut offsets or -, implementation or why not\n",
+                opts.module_name
+            );
+            for (bid, disp, n) in &known {
+                t.push_str(&format!("registered\t{bid}\t{disp}\t{n}\n"));
+            }
+            for (name, offs, why) in &outcomes {
+                let o = match offs {
+                    Some(v) if !v.is_empty() => v.iter().map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(","),
+                    _ => "-".to_string(),
+                };
+                t.push_str(&format!("sdk\t{name}\t{o}\t{why}\n"));
+            }
+            match_tsv = Some(t);
         }
     }
 

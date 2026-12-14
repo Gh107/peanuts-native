@@ -51,6 +51,35 @@ pub struct PatchTables {
     pub rule_counts: BTreeMap<String, usize>,
 }
 
+/// One `build` row of a game profile's `game.tsv` (`build<TAB><version><TAB><display><TAB><module>=<build ID>...`): the builds of each module the
+/// game was brought up on. patch_nso.py reads them for a module whose build has no cuts: a build listed there writes no `<name>.match.tsv`, and
+/// the table lists the listed builds of the module that have cuts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileBuild {
+    pub display: String,
+    pub modules: BTreeMap<String, String>,
+}
+
+/// The `build` rows of a `game.tsv` as patch_nso.py reads them: each line split at tabs, each cell stripped, rows with more than 3 cells;
+/// `module=build ID` cells from the fourth on (the last one of a module wins, as Python's dict does).
+pub fn parse_game_tsv_builds(text: &str) -> Vec<ProfileBuild> {
+    let mut out = Vec::new();
+    for row in text.lines() {
+        let c: Vec<&str> = row.split('\t').map(|x| x.trim()).collect();
+        if c[0] != "build" || c.len() <= 3 {
+            continue;
+        }
+        let mut modules = BTreeMap::new();
+        for cell in &c[3..] {
+            if let Some((k, v)) = cell.split_once('=') {
+                modules.insert(k.to_string(), v.to_string());
+            }
+        }
+        out.push(ProfileBuild { display: c[2].to_string(), modules });
+    }
+    out
+}
+
 fn parse_0x_hex(s: &str) -> Option<usize> {
     let h = s.strip_prefix("0x")?;
     usize::from_str_radix(h, 16).ok()

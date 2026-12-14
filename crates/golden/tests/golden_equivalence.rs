@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use golden::{
@@ -220,5 +221,83 @@ fn golden_parity_ue_region() {
         verify_fixture_parity(name, &nso, RewriteTarget::Android);
         verify_fixture_parity(name, &nso, RewriteTarget::Apple);
         assert_eq!(obs_ids(&nso), vec![gate], "[{name}] engine region gate");
+    }
+}
+
+/// Every `<name>.*` file `patch_nso.py` writes for `nso` as module `name` with the profile `game` (DM_GAME), and every one the Rust rewriter writes
+/// with that profile's data: sdk_patches.tsv and the profile's patches.tsv as one table, sdk_patches.MATCH_CUTS, the profile's game.tsv build rows.
+fn profile_outputs(nso: &[u8], name: &str, game: &str) -> (BTreeMap<String, Vec<u8>>, BTreeMap<String, Vec<u8>>) {
+    let repo = repo_root();
+    let python = resolve_python().expect("Python interpreter missing");
+    let tmp = std::env::temp_dir().join(format!("peanuts_golden_profile_{name}_{}_{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (py_out, rs_out) = (tmp.join("py"), tmp.join("rs"));
+    std::fs::create_dir_all(&py_out).unwrap();
+    std::fs::create_dir_all(&rs_out).unwrap();
+    let path = tmp.join(format!("{name}.nso"));
+    std::fs::write(&path, nso).unwrap();
+    let out = std::process::Command::new(&python)
+        .arg(repo.join("packer/patch_nso.py"))
+        .arg(&path)
+        .arg(&py_out)
+        .arg(name)
+        .args(["--target", "android"])
+        .env("PYTHONUTF8", "1")
+        .env("DM_GAME", game)
+        .env("DM_REWRITE_J", "1")
+        .env("DM_REWRITE_NATIVE", "0")
+        .output()
+        .expect("run patch_nso.py");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let rules = std::process::Command::new(&python).arg(repo.join("packer/match_rules_json.py")).output().expect("run match_rules_json.py");
+    assert!(rules.status.success(), "{}", String::from_utf8_lossy(&rules.stderr));
+    let rules = rewriter::nso_match::parse_rules_json(&String::from_utf8_lossy(&rules.stdout)).unwrap();
+    let mut table = std::fs::read_to_string(repo.join("packer/sdk_patches.tsv")).unwrap();
+    if let Ok(p) = std::fs::read_to_string(repo.join(format!("games/{game}/patches.tsv"))) {
+        table.extend(p.lines().filter(|l| l.split('\t').next() != Some("format")).map(|l| format!("{l}\n")));
+    }
+    let tables = rewriter::parse_patches_tsv(table.as_bytes()).unwrap();
+    let builds = rewriter::parse_game_tsv_builds(&std::fs::read_to_string(repo.join(format!("games/{game}/game.tsv"))).unwrap());
+    let module = load_module(nso, name).unwrap();
+    let opts = rewriter::RewriteOptions {
+        module_name: name,
+        target: RewriteTarget::Android,
+        patch_tables: Some(&tables),
+        match_rules: Some(&rules),
+        profile_builds: Some(&builds),
+        ..Default::default()
+    };
+    rewriter::rewrite_module(&module, &opts).unwrap().write_to_dir(&rs_out, name).unwrap();
+    let read = |d: &std::path::Path| -> BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(&format!("{name}.")))
+            .map(|n| (n.clone(), std::fs::read(d.join(&n)).unwrap()))
+            .collect()
+    };
+    let got = (read(&py_out), read(&rs_out));
+    let _ = std::fs::remove_dir_all(&tmp);
+    got
+}
+
+#[test]
+fn golden_parity_profile_build_rows_match_tsv() {
+    // patch_nso.py with a profile (DM_GAME) writes <name>.match.tsv only for a build its game.tsv does not list: Age of Calamity's profile lists its
+    // sdk build, so that build gets no sdk.match.tsv, and any other build of sdk gets one. Same fixture code; only the build ID in its header differs
+    let game = "01002B00111A2000";
+    let listed = rewriter::parse_game_tsv_builds(&std::fs::read_to_string(repo_root().join(format!("games/{game}/game.tsv"))).unwrap())
+        .iter()
+        .find_map(|b| b.modules.get("sdk").cloned())
+        .expect("a build row with an sdk build");
+    for (bid, want_match) in [(listed.clone(), false), ("0123456789abcdef0123456789abcdef".to_string(), true)] {
+        let mut nso = golden::fixture_sdk_symbol_gates();
+        nso[0x40..0x50].copy_from_slice(&(0..16).map(|i| u8::from_str_radix(&bid[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>());
+        let (py, rs) = profile_outputs(&nso, "sdk", game);
+        assert_eq!(py.contains_key("sdk.match.tsv"), want_match, "[{bid}] python's sdk.match.tsv");
+        assert_eq!(py.keys().collect::<Vec<_>>(), rs.keys().collect::<Vec<_>>(), "[{bid}] files written");
+        for (n, b) in &py {
+            assert!(rs[n] == *b, "[{bid}] {n} differs:\n=== python\n{}\n=== rust\n{}", String::from_utf8_lossy(b), String::from_utf8_lossy(&rs[n]));
+        }
     }
 }
