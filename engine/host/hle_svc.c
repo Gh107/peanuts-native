@@ -1,6 +1,7 @@
 // Horizon kernel system calls (triggered by the SDK runtime once the SDK is loaded). Only what the P1 boot chain needs is implemented: memory layout + heap + query + debug output + timing.
 // Register convention: inputs w1.. / outputs w0=Result, x1=value (GetInfo / SetHeapSize), consistent with the public Horizon ABI.
 #include "dm.h"
+#include "../include/pn_rt_env.h"
 #include <sys/mman.h>
 #include "plat/plat_guestmap.h"
 #include "guest_layout.h"
@@ -66,7 +67,7 @@ static void mem_init_once(void) {
     // The alias region's size (guest_layout.h): the Switch's 64 GB for a game whose profile states a 39-bit address space (address_space 39), reserved without commit, else the
     // profile's; DM_ALIAS_SIZE=<bytes> sets it for one run (a Switch-sized one on the Mac for the NSP script's heap check, or the profile's size again for an A/B run). The heap and
     // stacks stay as they are; the block grows with it
-    const char *as = getenv("DM_ALIAS_SIZE");
+    const char *as = pn_env_get("DM_ALIAS_SIZE");
     guest_alias_t ga = guest_alias(RESERVE, DM_GAME_MEM_ALIAS, DM_GAME_ADDRESS_SPACE, PLAT_IOS, as, pg);
     if (ga.from == GL_BAD_ENV) die("DM_ALIAS_SIZE %s: at least 256 MB, in whole host pages", as);
     size_t alias = (size_t)ga.alias;
@@ -91,14 +92,14 @@ static void mem_init_once(void) {
             ga.from == GL_ENV ? "DM_ALIAS_SIZE" : "the Switch's for a 39-bit address space, the profile's address_space", DM_GAME_MEM_ALIAS / 1073741824.0,
             g_heap_cap / 1073741824.0, g_stack_cap / 1073741824.0);
     dm_gfx_guest_region(g_heap, g_heap_cap, "heap"); dm_gfx_guest_region(g_alias, g_alias_cap, "alias");
-    int mlf; g_ml = map_limit_mode(DM_GAME_MEM_MAP_LIMIT, getenv("DM_MEM_MAP_LIMIT"), PLAT_IOS, &mlf); g_ml_pool = map_limit_pool(g_ml, DM_GAME_APP_POOL);
+    int mlf; g_ml = map_limit_mode(DM_GAME_MEM_MAP_LIMIT, pn_env_get("DM_MEM_MAP_LIMIT"), PLAT_IOS, &mlf); g_ml_pool = map_limit_pool(g_ml, DM_GAME_APP_POOL);
     if (g_ml_pool != DM_GAME_APP_POOL || mlf != ML_FROM_HOST)
         LOG("[mem] map limit %s (%s): %.2f GB%s", g_ml == ML_OFF ? "off" : g_ml == ML_PROFILE ? "at the profile's pool" : "at the Switch's pool", mlf == ML_FROM_ENV ? "DM_MEM_MAP_LIMIT" :
             mlf == ML_FROM_PROFILE ? "the profile's mem_map_limit off" : "the host's default", (g_ml ? g_ml_pool : DM_GAME_APP_POOL) / 1073741824.0,
             g_ml_pool != DM_GAME_APP_POOL ? "; the profile's app_pool is the total GetInfo reports" : "");
-    const char *aw = getenv("DM_ALIAS_WINDOWS");
+    const char *aw = pn_env_get("DM_ALIAS_WINDOWS");
     if (aw && atoi(aw) > 0) { pthread_t th; if (!pthread_create(&th, NULL, alias_windows_thread, (void *)(uintptr_t)atoi(aw))) pthread_detach(th); }
-    const char *rf = getenv("DM_REGIONS");
+    const char *rf = pn_env_get("DM_REGIONS");
     if (rf && *rf) { pthread_t th; if (!pthread_create(&th, NULL, regions_thread, (void *)rf)) pthread_detach(th); }
 }
 static void mem_init(void) {
@@ -139,7 +140,7 @@ static _Atomic uint64_t g_rep_total;   // 0 until the first read
 static uint64_t reported_total(void) {
     uint64_t t = atomic_load(&g_rep_total);
     if (t) return t;
-    const char *e = getenv("DM_APP_POOL_MB"); long long mb = e && *e ? atoll(e) : 0;
+    const char *e = pn_env_get("DM_APP_POOL_MB"); long long mb = e && *e ? atoll(e) : 0;
     uint64_t low = mb > 0 ? (uint64_t)mb << 20 : 0, exp = 0;
     t = low && low < APP_POOL ? low : APP_POOL;
     if (atomic_compare_exchange_strong(&g_rep_total, &exp, t) && mb > 0)   // no switch: no line
@@ -993,7 +994,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         case I_SysResTotal: v = DM_GAME_SYS_RESOURCE; break; case I_SysResUsed: v = DM_GAME_SYS_RESOURCE ? 0x400000 : 0; break;
         case I_DebuggerAttached: v = 0; break;
         case I_RandomEntropy: { uint64_t dm_entropy64(void); v = dm_entropy64(); break; }   // a deterministic stream when DM_DETCLOCK is on (hle_os.c)
-        case I_ProgramId: { static uint64_t pid; if (!pid) { const char *e = getenv("DM_PROGRAM_ID"); pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID; } v = pid; break; }   // default from the game profile's program_id; DM_PROGRAM_ID=hex overrides
+        case I_ProgramId: { static uint64_t pid; if (!pid) { const char *e = pn_env_get("DM_PROGRAM_ID"); pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID; } v = pid; break; }   // default from the game profile's program_id; DM_PROGRAM_ID=hex overrides
         case I_IsApplication: v = 1; break;
         // nn::os::GetFreeThreadCount (SDK 11+): the thread resource limit less the threads alive, as the kernel answers it (Atmosphère kern_svc_info.cpp). pm gives an application a limit of
         // 96 threads (pm_spec.cpp BaseApplicationThreads; a boost raises it to 256). Monster Train 2's Unity 2022.3 player creates a thread only when this is at least 1: the 0 it got here
@@ -1030,7 +1031,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     case 0x07: {   // PEANUTS: ExitProcess. Program N (1-15) of a multi-program application goes back to program 0, as leaving it on the console does (SONIC X SHADOW
         // GENERATIONS: Sonic Generations' "Return to Game Select" exits its process); the front end starts program 0 (hle_oe.c dm_program_return). Program 0, or
         // a front end that cannot start another program: as before (the SVC returns and the SDK aborts)
-        const char *e = getenv("DM_PROGRAM_ID"); uint64_t pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID;
+        const char *e = pn_env_get("DM_PROGRAM_ID"); uint64_t pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID;
         int dm_program_return(int index); int idx = (int)(pid & 0xF);
         if (idx > 0 && !(pid & 0xFF0) && dm_program_return(0)) for (;;) sleep(1);
         if (!g_seen[num & 0xff]) { g_seen[num & 0xff] = 1; LOG("SVC %#x x0=%#llx x1=%#llx x2=%#llx (placeholder returns success)", num, regs[0], regs[1], regs[2]); }

@@ -1,9 +1,10 @@
 // Host front end (Mac: front_mac.m; iOS: dm/ios separately implements the same-named interface).
 #pragma once
 #include <stdlib.h>
+#include "../include/pn_rt_env.h"
 // Metal reads HUD switches when the first device is made. Called before host preload and again after the launcher applies its settings; explicit environment values win.
 static inline void front_hud_env(void) {
-    const char *e = getenv("DM_METAL_HUD");
+    const char *e = pn_env_get("DM_METAL_HUD");
     if (!e || !atoi(e)) return;
     setenv("MTL_HUD_ENABLED", "1", 0);
     // Spatial scaling has no temporal exposure: showing that HUD metric makes the MetalFX rows flicker.

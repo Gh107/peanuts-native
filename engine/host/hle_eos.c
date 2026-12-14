@@ -4,6 +4,7 @@
 // defines is a named stub, and with the stand-in on that stub answers from here. nn::ro's side (LoadModule of the SDK succeeding without loading it, LookupModuleSymbol giving the
 // same stubs) is in hle_ro.c. One log line names each stood-in call, with its answer, the first time it is called; the first completions a Tick calls are logged too
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include "eos_standin.h"
 
 static pthread_mutex_t g_eos_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -11,7 +12,7 @@ static eos_state g_eos;
 
 int eos_standin_on(void) {
     static int env = -2, logged;
-    if (env == -2) { const char *e = getenv("DM_EOS_STANDIN"); env = e && *e ? atoi(e) == 1 : -1; }
+    if (env == -2) { const char *e = pn_env_get("DM_EOS_STANDIN"); env = e && *e ? atoi(e) == 1 : -1; }
     int on = env >= 0 ? env : eos_sdk_in_modules();
     if (!logged) {
         logged = 1;

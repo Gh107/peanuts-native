@@ -1,5 +1,6 @@
 // The host side of local wireless over IP (hle_coop.h): the one co-op node of the process and the glue the nn::ldn / nn::socket hooks share.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include "dm.h"
 #include "hle_coop.h"
 #include "../peanuts/peanuts_local.h"   // PEANUTS: pn_local_ipv4_at, the devices' own addresses out of the co-op log lines
@@ -37,7 +38,7 @@ static const char *c_build(void *u) { (void)u; return dm_main_build(); }
 // PEANUTS(upstream-candidate): the gameplay mods of this start as the launcher fingerprints them (DM_COOP_MODS=<16 hex digits>: its RomFS mods, code mods and cheats); 0, "none",
 // when the line is missing or not 16 hex digits. Peers compare it at the join and refuse another value
 static uint64_t c_mods(void *u, char *what, size_t n) {
-    (void)u; const char *e = getenv("DM_COOP_MODS");
+    (void)u; const char *e = pn_env_get("DM_COOP_MODS");
     uint64_t v = e && strlen(e) == 16 && strspn(e, "0123456789abcdefABCDEF") == 16 ? strtoull(e, NULL, 16) : 0;
     if (what && n) snprintf(what, n, "%s", v ? "DM_COOP_MODS" : "");
     return v;
@@ -45,7 +46,7 @@ static uint64_t c_mods(void *u, char *what, size_t n) {
 
 // DM_COOP unset, empty, "off" or "0": no node and no log line, so a run without it is the run it was before. The adapter does not echo the value; the dependency's diagnostics can contain addresses and room codes, so redact logs before sharing
 static void node_make(void) {
-    const char *e = getenv("DM_COOP");
+    const char *e = pn_env_get("DM_COOP");
     if (!e || !*e || !strcmp(e, "off") || !strcmp(e, "0")) return;
     coop_hooks h; memset(&h, 0, sizeof h);
     h.log = c_log; h.sleep_ns = c_sleep; h.on_state = c_state; h.build = c_build; h.mods = c_mods;

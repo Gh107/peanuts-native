@@ -6,6 +6,7 @@
 // the Switch's common colour indices (hair 1, eyes 8, mouth 19, glasses 8), a create ID of UUID version 4 (fixed for each default Mii, fresh for a random one) and the nickname "no name";
 // every field is within CharInfoRaw::Verify's ranges (SDK 4.4.0 sdk+0x1b68c8), so CharInfoAccessor::IsValid accepts it.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <sys/stat.h>
 
 uint64_t dm_entropy64(void);
@@ -109,7 +110,7 @@ static int mii_ok(const mii_charinfo *c) {
 static pthread_once_t g_mii_once = PTHREAD_ONCE_INIT;
 static void mii_db_load(void) {
     int n_ok = 0;
-    const char *path = getenv("DM_MII_DB"); if (!path || !*path) { g_mii_db_n = 0; return; }
+    const char *path = pn_env_get("DM_MII_DB"); if (!path || !*path) { g_mii_db_n = 0; return; }
     FILE *f = fopen(path, "rb"); if (!f) { if (errno != ENOENT) LOG("[RED] mii: cannot open DM_MII_DB %s: %s", path, strerror(errno)); g_mii_db_n = 0; return; }   // no file yet: no Miis of the player's
     uint8_t h[12]; uint32_t n = 0;
     if (fread(h, 1, 12, f) == 12 && !memcmp(h, "PNMII1\0\0", 8)) {

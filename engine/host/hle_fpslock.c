@@ -6,6 +6,7 @@
 // present interval, rhi.SyncInterval (nvn.SyncInterval in UE 4.18's Switch RHI: DRAGON QUEST XI S). Each is a TAutoConsoleVariable whose +0x10 points to its value, the game thread's
 // copy then the render thread's. The games' configs set the limit to 30 and the interval to 2 (their notes name the .ini files)
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
@@ -106,7 +107,7 @@ static int fpslocker_effective(int fps) { return g_fpw_main ? fpw_effective_cap(
 static int fpslocker_tick(void) {
     static int state,logged;
     if (!state) {
-        state=-1;const char *e=getenv("DM_FPSLOCKER");
+        state=-1;const char *e=pn_env_get("DM_FPSLOCKER");
         if (!e || !*e) return dm_fpslocker_plan_active();
         for (int i=0;i<g_nmod;i++) if (!strcmp(g_mod[i].name,"main")) {
             int n=fpw_parse(e,g_mod[i].build_id,&g_fpw);
@@ -141,12 +142,12 @@ static void dynamic_resolution_tick(void) {
     if (state < 0) {
         state = 0;
         for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
-            int n = dfl_parse(getenv("DM_DRS_FLOOR_ROWS"), g_mod[i].build_id, &row);
+            int n = dfl_parse(pn_env_get("DM_DRS_FLOOR_ROWS"), g_mod[i].build_id, &row);
             if (n < 0) LOG("[RED] main: DM_DRS_FLOOR_ROWS: a malformed dynamic-resolution floor row (drs_floor); none applied");
             if (n > 0) base = g_mod[i].base;
         }
         if (!base) return;
-        const char *e=getenv("DM_DYNAMIC_RESOLUTION");
+        const char *e=pn_env_get("DM_DYNAMIC_RESOLUTION");
         if (e && strcmp(e,"0") && strcmp(e,"1")) LOG("[RED] DM_DYNAMIC_RESOLUTION=%s: must be 0 or 1; keeping full resolution",e);
         dynamic=e && !strcmp(e,"1");
         if (dynamic) {
@@ -288,7 +289,7 @@ __attribute__((weak)) int dm_mods_ready = 1;
 static void lock_found(void) { if (__atomic_load_n(&dm_mods_ready, __ATOMIC_ACQUIRE)) pthread_once(&g_found, lock_find); }
 static void lock_find(void) {
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
-        int nl = fpl_parse(getenv("DM_FPS_LOCK_ROWS"), g_mod[i].build_id, &g_fpl);   // the profile's rows of this build, in the profile's order
+        int nl = fpl_parse(pn_env_get("DM_FPS_LOCK_ROWS"), g_mod[i].build_id, &g_fpl);   // the profile's rows of this build, in the profile's order
         if (nl < 0) LOG("[RED] main: DM_FPS_LOCK_ROWS: a malformed engine frame-limit row (fps_lock); none applied");
         for (int k = 0; k < nl; k++) {
             const struct fpl_row *P = &g_fpl.row[k];
@@ -328,7 +329,7 @@ void dm_fps_step_fold(void);   // below: the frame limit folded into the frame s
 int dm_fps_target(void) {
     int t = atomic_load(&g_target);
     if (t >= 0) return t;
-    const char *e = getenv("DM_FPS_TARGET"); t = e ? atoi(e) : DM_GAME_FPS_TARGET;
+    const char *e = pn_env_get("DM_FPS_TARGET"); t = e ? atoi(e) : DM_GAME_FPS_TARGET;
     if (!target_ok(t)) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 15, 20, 30, 40, 45 or 60; leaving the game's frame limit", e); t = 0; }
     int was = -1;
     if (atomic_compare_exchange_strong(&g_target, &was, t)) g_target_src = e ? "DM_FPS_TARGET" : "game profile fps_target";
@@ -426,7 +427,7 @@ __attribute__((visibility("default"))) void nxhost_fps_decouple_set(int on) {
 static int sead_rate_on(void) {
     int v = atomic_load(&g_decouple);
     if (v >= 0) return v;
-    const char *e = getenv("DM_FPS_DECOUPLE"); int was = -1;
+    const char *e = pn_env_get("DM_FPS_DECOUPLE"); int was = -1;
     v = !e || atoi(e) != 0;
     if (atomic_compare_exchange_strong(&g_decouple, &was, v)) { g_decouple_src = e ? "DM_FPS_DECOUPLE" : "default"; if (!v) LOG("main: frame rate decoupling off (DM_FPS_DECOUPLE=0)"); }
     return atomic_load(&g_decouple);
@@ -468,7 +469,7 @@ static int limit_raw(void);
 // on, the measured rate is the step whatever the limit, so the limit does not matter
 static int g_sead_display = -1;   // the unit tests reset it
 static int sead_pin_wanted(int decoupled) {
-    if (g_sead_display < 0) { const char *m = getenv("DM_PRESENT_INTERVAL"); g_sead_display = m ? !strcmp(m, "display") : DM_GAME_PRESENT_DISPLAY; }
+    if (g_sead_display < 0) { const char *m = pn_env_get("DM_PRESENT_INTERVAL"); g_sead_display = m ? !strcmp(m, "display") : DM_GAME_PRESENT_DISPLAY; }
     if (!g_sead_display || dm_fps_target() != 0) return 0;
     int l = limit_raw();
     return decoupled || l == 0 || l >= 60;
@@ -560,7 +561,7 @@ static _Atomic int g_fps_limit = -1; static _Atomic uint32_t g_fps_limit_gen; st
 void dm_fps_step_fold(void);
 __attribute__((visibility("default"))) void nxhost_fps_limit_set(int fps) { atomic_store(&g_fps_limit, fps > 0 ? fps : 0); atomic_fetch_add(&g_fps_limit_gen, 1); g_fps_limit_src = "the launcher's in-game panel"; LOG("main: frame limit %d fps%s", fps, fps > 0 ? "" : " (none)"); dm_fps_step_fold(); }   // PEANUTS(upstream-candidate)
 static int fps_limit_start(void) {
-    const char *e = getenv("DM_FPS_LIMIT"); int l = e ? atoi(e) : PLAT_ANDROID ? DM_GAME_FPS_LIMIT : 0;
+    const char *e = pn_env_get("DM_FPS_LIMIT"); int l = e ? atoi(e) : PLAT_ANDROID ? DM_GAME_FPS_LIMIT : 0;
     if (l < 0) l = 0;
     int was = -1;
     if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOG("main: frame limit %d fps (%s)", l, g_fps_limit_src); }
@@ -673,7 +674,7 @@ __attribute__((visibility("default"))) void nxhost_fps_hold60_set(int on) { atom
 static int hold60_on(void) {
     int v = atomic_load(&g_hold60);
     if (v >= 0) return v;
-    const char *e = getenv("DM_FPS_HOLD60"); int was = -1; v = e && atoi(e) > 0;
+    const char *e = pn_env_get("DM_FPS_HOLD60"); int was = -1; v = e && atoi(e) > 0;
     if (atomic_compare_exchange_strong(&g_hold60, &was, v) && v) LOG("main: hold 60 fps on (DM_FPS_HOLD60=1): one framework step a frame where the game's own mode would drop to 30 fps");
     return atomic_load(&g_hold60);
 }

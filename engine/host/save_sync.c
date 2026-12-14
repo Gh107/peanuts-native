@@ -5,6 +5,7 @@
 //   end     "DMSYNCE\n", then the end of the file (a file cut off anywhere is refused)
 // The hash runs over each entry's first 16 header bytes (not the date), its path, its guest name and its contents, in the order walk() visits them.
 #include "save_sync.h"
+#include "../include/pn_rt_env.h"
 #include "plat/plat.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -324,7 +325,7 @@ static int backup_dir(const char *save, const char *side, char *out, size_t n) {
 
 // DM_SAVE_SYNC → <folder>/<title ID>/save.dmsync; 0 when sync is off
 static int cloud_file(const char *title, char *out, size_t n) {
-    const char *v = getenv("DM_SAVE_SYNC"); char dir[PATH_MAX], id[24];
+    const char *v = pn_env_get("DM_SAVE_SYNC"); char dir[PATH_MAX], id[24];
     if (!v || !*v || !strcmp(v, "0")) return 0;
     if (!strcmp(v, "icloud")) {
         SLOG("off: DM_SAVE_SYNC=icloud is the Mac's iCloud Drive folder; on this device, choose the folder in the launcher (Cloud saves)");

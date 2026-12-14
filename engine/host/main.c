@@ -47,9 +47,9 @@ static void guest_main(void) {
 struct dm_flags g_flag;
 uint64_t g_t0_ns;
 static void flags_init(void) {
-    g_flag.thr = !!getenv("DM_THR"); g_flag.svc = !!getenv("DM_SVC"); g_flag.fs = !!getenv("DM_FS");
-    g_flag.dbg = !!getenv("DM_DBG"); g_flag.imports = !!getenv("DM_IMPORTS");
-    g_flag.bootprof = !!getenv("DM_BOOTPROF");
+    g_flag.thr = !!pn_env_get("DM_THR"); g_flag.svc = !!pn_env_get("DM_SVC"); g_flag.fs = !!pn_env_get("DM_FS");
+    g_flag.dbg = !!pn_env_get("DM_DBG"); g_flag.imports = !!pn_env_get("DM_IMPORTS");
+    g_flag.bootprof = !!pn_env_get("DM_BOOTPROF");
 }
 
 // Zero point of the boot timeline = process creation time (p_starttime from sysctl KERN_PROC_PID, wall clock) converted to the now_ns monotonic time base; same definition on Mac / iOS
@@ -66,7 +66,7 @@ static void *keyrace_thread(void *unused);
 // DM_FASTBOOT=1 (test runs): sets the profile's fastboot_env switches (KEY=VALUE, separated by spaces), the scripted input and markers that take a run to its test scene as fast as the
 // game allows, without overriding a switch the environment (or env.txt) already sets. One line in env.txt instead of a list of presses each agent copies
 static void fastboot_apply(void) {
-    const char *e = getenv("DM_FASTBOOT"); if (!e || !strcmp(e, "0")) return;
+    const char *e = pn_env_get("DM_FASTBOOT"); if (!e || !strcmp(e, "0")) return;
     if (!*DM_GAME_FASTBOOT_ENV) { LOG("[RED] DM_FASTBOOT: the game profile has no fastboot_env"); return; }
     char *s = strdup(DM_GAME_FASTBOOT_ENV), *save = NULL; if (!s) return;
     for (char *kv = strtok_r(s, " ", &save); kv; kv = strtok_r(NULL, " ", &save)) {
@@ -83,12 +83,12 @@ static void host_preload(int argc, char **argv) {
 #ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host (-PnxGenericHost=true): load the title's profile before anything below reads
     // DM_GAME_* (a profile/schema mismatch is a hard stop, never a silent default). DM_PROFILE_PATH is set by the launcher (GameActivity/PackService) beside DM_ROMFS;
     // DM_PROFILE_SEED (optional) is the same title's vk_prewarm.bin copy, "" when it has none.
-    { const char *pp = getenv("DM_PROFILE_PATH");
+    { const char *pp = pn_env_get("DM_PROFILE_PATH");
       if (!pp || !*pp) die("[RED] DM_RUNTIME_PROFILE build with no DM_PROFILE_PATH: the generic host has no game profile to load");
       const char *err = profile_rt_load(pp);
       if (err) die("[RED] profile: %s (%s)", err, pp);
       { char ov[256]; profile_rt_env_overrides(ov, sizeof ov); if (*ov) LOG("profile: environment overrides %s", ov); }
-      const char *sw = profile_rt_load_seed(getenv("DM_PROFILE_SEED"));
+      const char *sw = profile_rt_load_seed(pn_env_get("DM_PROFILE_SEED"));
       if (sw) LOG("[RED] %s", sw);
     }
 #endif
@@ -99,7 +99,7 @@ static void host_preload(int argc, char **argv) {
     // Time zone: the game converts absolute time to local time along two paths, both ending in the host libc -- nn::time::ToCalendarTime (hle_time.c, localtime_r) and the guest libc's
     // localtime_r / mktime (hle_table.c wires them straight to the host). So only when the host follows the system time zone do the original game's screens (chronicle discovery time etc.) show this machine's time.
     // Only deterministic comparison (DM_FIXED_TIME) pins it to UTC: the same replay must convert to the same calendar time on this machine (UTC+8) and on the second Mac (UTC+9)
-    if (getenv("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);
+    if (pn_env_get("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);
     // Open file limit: the soft limit starts at 256 on iOS (and in a default macOS shell), while the game's file handles, the RomFS archives, save transactions and Metal caches share it. Raise it to 4096 (as far as the hard limit allows)
     struct rlimit rl; if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 4096) {
         rlim_t was = rl.rlim_cur; rl.rlim_cur = rl.rlim_max < 4096 ? rl.rlim_max : 4096;
@@ -110,7 +110,7 @@ static void host_preload(int argc, char **argv) {
         char cs[64] = "not recorded"; plat_build_commit(cs, sizeof cs);
         LOG("build: commit %s, shader chain %s, profile %s", cs, DMSH_CHAIN, DM_GAME_ID);
     }
-    const char *race = getenv("DM_TEST_KEYRACE");
+    const char *race = pn_env_get("DM_TEST_KEYRACE");
     if (race && *race) {
         g_race_want = (unsigned)strtoul(race, NULL, 10);
         if (g_race_want > 512) g_race_want = 512;
@@ -130,7 +130,7 @@ static void host_preload(int argc, char **argv) {
         for (char *t = strtok(s, " "); t && g_argc < 63; t = strtok(NULL, " ")) g_argv[g_argc++] = t;
         LOG("game arguments from the game profile: %s", DM_GAME_ARGS);
     }
-    const char *add = getenv("DM_GAME_ARGS_ADD");   // run-time arguments after those (the Android launcher's engine settings, profile key scene_arg; game_args.h)
+    const char *add = pn_env_get("DM_GAME_ARGS_ADD");   // run-time arguments after those (the Android launcher's engine settings, profile key scene_arg; game_args.h)
     if (add && *add) { g_argc = game_args_add(g_argv, g_argc, 63, strdup(add)); LOG("game arguments added: %s", add); }
     static char pm[512];   // an Android pack names the modules it was made with (pack.tsv "modules"): a game whose registered builds have different module sets loads those of its dump's build
     if (!n) n = pack_modules(argv[1], pm, sizeof pm, names, DM_GAME_NMOD);
@@ -170,7 +170,7 @@ void dm_host_preload_start(int argc, char **argv) {
     if (pthread_create(&g_pre.th, &a, preload_thread, NULL)) die("dm_host_preload_start: cannot start the thread");
 }
 int main(int argc, char **argv) {
-    if (getenv("DM_PRELOAD")) dm_host_preload_start(argc, argv);   // Exercise the early-start path on Mac (on iOS it is called from the App's main())
+    if (pn_env_get("DM_PRELOAD")) dm_host_preload_start(argc, argv);   // Exercise the early-start path on Mac (on iOS it is called from the App's main())
     if (atomic_load(&g_pre.started)) {
         pthread_join(g_pre.th, NULL);
         int same = argc == g_pre.argc; for (int i = 0; same && i < argc; i++) same = !strcmp(argv[i], g_pre.argv[i]);

@@ -2,6 +2,7 @@
 // Layout follows the public Horizon ABI: PosixTime = int64 seconds; CalendarTime = {s16 year, s8 month/day/hour/minute/second};
 // CalendarAdditionalInfo = {u32 day of week, u32 day of year, char time zone name[8], u32 DST, s32 UTC offset in seconds}.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <stdatomic.h>
 #include <time.h>
 
@@ -11,7 +12,7 @@ typedef struct { uint32_t wday, yday; char tzname[8]; uint32_t dst; int32_t offs
 // DM_FIXED_TIME=seconds (for deterministic comparison): the user clock always returns this value (and main.c pins the host time zone to UTC)
 static int64_t fixed_time(void) {
     static int64_t v = -2;
-    if (v == -2) { const char *e = getenv("DM_FIXED_TIME"); v = e ? strtoll(e, 0, 0) : -1;
+    if (v == -2) { const char *e = pn_env_get("DM_FIXED_TIME"); v = e ? strtoll(e, 0, 0) : -1;
                    if (v >= 0) LOG("DM_FIXED_TIME=%lld: the user clock returns a fixed value", (long long)v); }
     return v;
 }
@@ -51,7 +52,7 @@ static int uc_mode = -1; static int64_t uc_arg;   // -1 host clock, 0 offset (DM
 // PEANUTS: set once under pthread_once, so a thread that comes second never reads the mode before its offset (issue #329)
 static void user_clock_init(void) {
     int64_t now_ns = host_rt_ns();   // PEANUTS: the anchored real-time clock (PR #365)
-    const char *of = getenv("DM_TIME_OFFSET"), *t = getenv("DM_TIME");
+    const char *of = pn_env_get("DM_TIME_OFFSET"), *t = pn_env_get("DM_TIME");
     int mode = -1; int64_t arg = 0;   // PEANUTS
     if (of && *of) { mode = 0; arg = (int64_t)strtoll(of, NULL, 0); LOG("DM_TIME_OFFSET=%lld: the user clock runs %+lld s off the host clock", (long long)arg, (long long)arg); }
     else if (t && *t) {

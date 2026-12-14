@@ -15,6 +15,7 @@
 // a pool without its mode, and a submission event returned rather than written out. Its player can take pictures the GPU route: GetDecoderImagePoolNativeImageHandle's handle goes through
 // nvnNativeImage to an RGBA texture (hle_nvn.c "Native images"), so a pool whose handle was asked for keeps each picture as RGBA in the pool's own memory, which the texture is made over
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -164,7 +165,7 @@ static void pool_native_write(cv_pool *p, uint32_t i, const vpx_image_t *im, int
 // itself. Every 5 s of a stream one line: the decode time a packet (p50 / p95 / max), how evenly the game takes pictures (the gap between the first properties reads of two
 // fills, and how many gaps passed 1.5 times the median: the visible stutter), the game's reads that found no picture yet (the decoder behind), the decoded pictures waiting
 // for a released buffer (the decoder ahead) and the packets refused for it. Ocarina of Time's AV1 opening (dav1d on the CPU, Galaxy S25) stuttered while the renderer held 60 fps
-static int cv_stat_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_CODEC_STATS"); on = e && *e && *e != '0'; } return on; }
+static int cv_stat_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_CODEC_STATS"); on = e && *e && *e != '0'; } return on; }
 static int cv_fcmp(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
 static void cv_pct(float *v, uint32_t n, float *p50, float *p95, float *mx) {
     if (!n) { *p50 = *p95 = *mx = 0; return; }
@@ -517,7 +518,7 @@ static vpx_image_t *av1_to_i420(const mav1_picture *p) {   // the decoder's NV12
 // stream once, on the packet it ended, and drops the packets the player still sends until Stop / Flush. It is not what the console does (the player did not send the end of stream
 // and keeps feeding the file), so a player that checks its frames can abort on it. On by default, with an end of stream made for every later packet as well, it aborted Donkey Kong
 // Bananza at its second guide movie (main+0xe1ae94, peanuts-docs/reference/movies.md "A movie ended by the host aborts the player")
-static int cv_skip_mode(void) { const char *s = getenv("DM_MOVIE_SKIP"); return !s ? 0 : !strcmp(s, "all") ? 2 : !strcmp(s, "1") ? 1 : 0; }
+static int cv_skip_mode(void) { const char *s = pn_env_get("DM_MOVIE_SKIP"); return !s ? 0 : !strcmp(s, "all") ? 2 : !strcmp(s, "1") ? 1 : 0; }
 // One packet's pictures, at most cap of them, into pic / pts. Touches only the codec state: the decode thread runs it without the decoder lock (Stop / Flush and Finalize
 // wait for it to finish, cv_qwait); the synchronous path holds the lock
 // Frame-parallel dav1d's pictures (mav1_send / mav1_flush): copied, converted to RGBA here on the decode thread, at most cap of them
@@ -572,7 +573,7 @@ static void cv_deliver(cv_dec *d, vpx_image_t **pic, const int64_t *pts, int n, 
 // movie player's: Ocarina of Time's AV1 opening (dav1d, Galaxy S25 at 2 GHz) took 47 ms a packet at the median and up to 234 ms, and while the player sat in Submit it took
 // none of the 8 pictures already waiting: the gaps between its pictures reached 241-395 ms, each as long as the slowest decode before it (DM_CODEC_STATS). Now Submit copies the
 // packet and returns; this thread decodes it, while its pictures have room (CV_HOLD), and hands them to released buffers. The packets queue apart: up to CV_QMAX (drain, cv_load)
-static int cv_thread_on(void) { const char *e = getenv("DM_CODEC_THREAD"); return !(e && *e == '0'); }   // read at each Initialize (t_codec_video.c takes both paths)
+static int cv_thread_on(void) { const char *e = pn_env_get("DM_CODEC_THREAD"); return !(e && *e == '0'); }   // read at each Initialize (t_codec_video.c takes both paths)
 static void cv_qdrop(cv_dec *d) {   // packets not yet taken by the decode thread; decoder lock held
     for (cv_pkt *p = d->q, *nx; p; p = nx) { nx = p->next; free(p); d->nq--; }
     d->q = NULL; d->qtail = &d->q;
