@@ -1750,31 +1750,17 @@ public final class MainActivity extends Activity {
 
     private void shareLog() { shareLog((String) null); }
 
-    /** The newest log of a game (titleId), or of any run (null) */
+    /** The newest runtime bundle of a game (titleId), or of any run (null) */
     private void shareLog(String titleId) {
-        File log = LogProvider.newest(this, titleId);
-        if (log == null) { error(titleId == null ? "No log yet." : "No log of this game yet."); return; }
-        shareLog(log);
+        dev.peanuts.ui.BuildLogUi.shareRuntime(this, titleId, null, null, null);   // PEANUTS
     }
 
     /** One log file */
     void shareLog(File log) { shareLog(log, null); }
 
-    /** One log file, with its digest beside it when there is one (ExitWatch's notice: the log of the run that ended and LogDigest's text of it) */
+    /** One log file, with its digest beside it when there is one (ExitWatch's notice), exported via the centralized runtime ZIP bundler */
     void shareLog(File log, File digest) {
-        Uri uri = LogProvider.uri(log);
-        Intent send;
-        if (digest == null) send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri);
-        else {
-            Uri du = LogProvider.uri(digest);
-            send = new Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain").putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(List.of(uri, du)));
-        }
-        send.putExtra(Intent.EXTRA_SUBJECT, "nxnative log " + log.getName());
-        ClipData clip = ClipData.newRawUri(log.getName(), uri);
-        if (digest != null) clip.addItem(new ClipData.Item(LogProvider.uri(digest)));
-        send.setClipData(clip);
-        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(Intent.createChooser(send, "Share " + log.getName()));
+        dev.peanuts.ui.BuildLogUi.shareRuntime(this, log == null ? null : dev.peanuts.build.BuildLogBundle.titleIdFromLogName(log.getName()), null, log, digest);   // PEANUTS
     }
 
     /** A web page (a rule's doc from ExitWatch's notice) in the phone's browser */
