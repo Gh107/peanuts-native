@@ -112,7 +112,7 @@ def is_image(path):
 
 # PEANUTS begin: direct NSP/XCI RomFS via <dir>/nsp-direct.tsv:<romfs|aoc/N>[/<subpath>] (engine/peanuts/nsp_romfs.py)
 def _nsp_resolve(path):
-    pdir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'peanuts')
+    pdir = _os.path.normpath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'engine', 'peanuts'))
     if pdir not in sys.path: sys.path.insert(0, pdir)
     import nsp_romfs
     return nsp_romfs.resolve(path, _fd_ranges)
