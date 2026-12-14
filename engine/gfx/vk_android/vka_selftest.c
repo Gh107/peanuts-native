@@ -15,6 +15,10 @@
 #include <string.h>
 #include <sys/mman.h>
 
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#endif
+
 void mtl_pso_line(char *out, size_t n);   // vka_pso.c
 static uint8_t *rec(uint8_t *p, uint32_t op, const void *a, uint32_t n) {
     op_hdr h = {op, (8 + n + 7) & ~7u}; memcpy(p, &h, 8); if (n) memcpy(p + 8, a, n); memset(p + 8 + n, 0, h.size - 8 - n); return p + h.size;
@@ -226,7 +230,11 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     mtl_present_flush(); mtl_finish();
     bad += streamed_mip_test(cmd, rb + 64);   // PEANUTS(upstream-candidate)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
-    const char *gl = getenv("DM_VK_SHLIB");
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const char *gl = vka_rt_str(PnConfigStrId_Shlib);
+#else
+    const char *gl = NULL;
+#endif
     if (gl && *gl) {
         static vka_shlib G; char e2[256];
         if (!vka_shlib_open(&G, gl, DMSH_CHAIN, DMSH_VK_CHAIN, NULL, NULL, e2, sizeof e2)) { VRED("selftest: shader library %s refused: %s", gl, e2); bad++; }
