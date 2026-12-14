@@ -131,14 +131,14 @@ jobs:
             -PnxVersion="$NX_VERSION"
       - name: Verify Conformance APK structure and badging
         run: |
-          python3 scripts/check-apk-holes.py app/out/nxnative-android-conformance.apk
+          python3 scripts/check-apk-holes.py app/out/peanuts-native-conformance.apk
           AAPT2="$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -n 1)"
           if [ -x "$AAPT2" ]; then
-            "$AAPT2" dump badging app/out/nxnative-android-conformance.apk | grep -E '^(package:|application-label:)'
+            "$AAPT2" dump badging app/out/peanuts-native-conformance.apk | grep -E '^(package:|application-label:)'
           fi
       - name: Upload Conformance APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nxnative-android-conformance
-          path: app/out/nxnative-android-conformance.apk
+          name: peanuts-native-conformance
+          path: app/out/peanuts-native-conformance.apk
           if-no-files-found: error
