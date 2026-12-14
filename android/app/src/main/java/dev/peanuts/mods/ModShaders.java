@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * The shaders a files mod brings (peanuts-docs/development/android/SHADERS.md "Shaders a mod brings"). A mod with models of its own brings shaders the game's library does not have, and
  * the host left their draws out. Each mod with files gets a library of those shaders, made by {@link #TOOL} in the packer (PackService MSG_MOD_SHADERS) into
  * &lt;mod&gt;/shaders/v-&lt;DMSH_VK_CHAIN&gt;/, or the answer "none" there when its files hold no new one; it goes with the mod. A start passes the libraries of the mods
- * it takes files from as {@link #ENV} (vka_shader.c searches them after the game's). Plain Java, so it is tested on the JVM alone (peanuts/tests/test_mod_shaders_java.py)
+ * it takes files from as {@link #ENV} (vka_shader.c searches them after the game's). Plain Java, so it is tested on the JVM alone (tests/test_mod_shaders_java.py)
  */
 public final class ModShaders {
     private ModShaders() {}

@@ -7,7 +7,7 @@ Run on Android only from this profile ([Tested on Android](#tested-on-android)).
 ## Status
 
 - **Android (AYN Odin 2, 2026-12-03):** plays at 60 fps on Qualcomm's driver 512.676 and on Turnip T30, from a new save through the opening and Blockrock to getting the wrench. Turnip: 13.6 minutes of play, p50 16.66 ms, 0.01 % dropped, 976 MiB peak; Qualcomm: 1.8 minutes, to the first save point. No crash. Game speed 0.99 (0.98 to 1.00) from the game's play-time clock. On 2026-12-09 (a newer test app): Turnip 27.0.0-R2 18.9 minutes played to Settlement 17 and a 30.6-minute idle soak, Qualcomm 15.2 minutes from a new game with no input after it, all at 60 fps with no crash. Details in [Tested on Android](#tested-on-android).
-- **Smoke route** ([`smoke.tsv`](smoke.tsv)): an empty save, Down, A, A for New Game on Standard Mode, then the opening to Robin in her house, under the player's control from about 50 s. Run on the Odin 2 (Turnip T30) with `peanuts/scripts/device_smoke.py`: PASS.
+- **Smoke route** ([`smoke.tsv`](smoke.tsv)): an empty save, Down, A, A for New Game on Standard Mode, then the opening to Robin in her house, under the player's control from about 50 s. Run on the Odin 2 (Turnip T30) with `scripts/device_smoke.py`: PASS.
 
 ## Shaders
 
@@ -51,4 +51,4 @@ The base game (`v0`) is not listed: the update is the package build. Every Andro
 - **Android, not checked.** Qualcomm's driver in play past the first save point (1.8 minutes played; the 15-minute run had no input); the game past getting the wrench (later areas, bosses, checkpoint reload after a death); the base game without the update; Turnip or Qualcomm's driver on any other device; phones with less than 11.0 GiB `totalMem`; a run killed by Android and resumed; the touchscreen and remapped controls; the other languages.
 - Mac and iPhone: not built or run from this profile.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

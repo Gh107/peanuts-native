@@ -1,4 +1,4 @@
-// PEANUTS: the builds that ended (BuildHistory) and the time a build takes here (BuildTime) on the JVM; peanuts/tests/test_builds_page.py runs it
+// PEANUTS: the builds that ended (BuildHistory) and the time a build takes here (BuildTime) on the JVM; tests/test_builds_page.py runs it
 package dev.peanuts.build;
 
 import java.io.File;

@@ -1,4 +1,4 @@
-// PEANUTS: new file. Two saves of one game compared when the saves folder changes (SaveCompare), on the JVM, run by peanuts/tests/test_save_folder.py with SaveStore.
+// PEANUTS: new file. Two saves of one game compared when the saves folder changes (SaveCompare), on the JVM, run by tests/test_save_folder.py with SaveStore.
 package dev.nxnative.android;
 
 import java.io.File;

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds nxpack_worker (pack_worker.c) into an on-device packer stage: <stage>/python/bin/nxpack_worker (and the modules _nxaes and _nxyaz0 into its lib-dynload, below), which build.gradle's python.zip then carries and PackNative
-# unpacks with the Python home (<filesDir>/pack/<version>/python/bin/nxpack_worker). Run after android/ondevice/build.sh (peanuts/scripts/ondevice-stage.sh does).
+# unpacks with the Python home (<filesDir>/pack/<version>/python/bin/nxpack_worker). Run after android/ondevice/build.sh (scripts/ondevice-stage.sh does).
 # Usage: build.sh <stage dir> <python include dir>   (the include dir: <work dir>/py/prefix/include/python3.14 of the stage's build, the official Android CPython's headers)
 #   ANDROID_NDK_HOME names the NDK. Linked against <stage>/lib/libpython3.14.so; the rpath $ORIGIN/../../lib is for adb shell tests of the stage itself (on the phone,
 #   LD_LIBRARY_PATH names the APK's lib folder: PackService).

@@ -8,7 +8,7 @@ import java.io.File;
  * and the same DMSH_CHAIN, since the tool refuses a library of another translator front half) upgrades itself in seconds at the next start, so it gets a quiet
  * line. One of REMAKE_FROM or newer that it does not take still plays while its shaders are made again once (an Update shaders or a Rebuild), so it gets a
  * plain line that says so. An older one only plays, without the graphics fixes since, so it gets a warning that points to Rebuild. A version the table does
- * not know (another test build) says nothing. BuiltWithJvmTest, run by peanuts/tests/test_built_with.py
+ * not know (another test build) says nothing. BuiltWithJvmTest, run by tests/test_built_with.py
  */
 public final class BuiltWith {
     private BuiltWith() {}

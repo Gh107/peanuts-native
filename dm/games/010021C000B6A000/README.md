@@ -6,7 +6,7 @@ Nicalis' *The Binding of Isaac: Afterbirth+* with the *Repentance* DLC (`010021C
 
 ## Status
 
-Plays (2026-11-30, AYN Thor, Turnip 27.0.0-R2): intro, title menu, character select, a new run, the first rooms with movement and attacks, sound. 59-60 fps in the menus, about 50-57 in rooms (GPU about 2 ms a frame; the long frames wait on the swapchain acquire). Packed on the PC from update 1.7.9b with the Repentance DLC: every module rewritten (main, subsdk0, subsdk1, sdk and the two NROs), 43 shaders from a device capture, all valid for `spirv-val`. On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+Plays (2026-11-30, AYN Thor, Turnip 27.0.0-R2): intro, title menu, character select, a new run, the first rooms with movement and attacks, sound. 59-60 fps in the menus, about 50-57 in rooms (GPU about 2 ms a frame; the long frames wait on the swapchain acquire). Packed on the PC from update 1.7.9b with the Repentance DLC: every module rewritten (main, subsdk0, subsdk1, sdk and the two NROs), 43 shaders from a device capture, all valid for `spirv-val`. On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Frame rate
 

@@ -9,7 +9,7 @@ import java.util.List;
  * line under its title and groups, and in each group the rows by their title as Settings builds them (upstream's MainActivity.buildSettings and
  * LibrarySettings.add), each with the Peanuts icon of its tile. SettingsPage puts the rows Settings built into these places. A row this table does not
  * know (upstream added one) goes to the section of the heading it was built under, in a group "More", so nothing is lost after an update.
- * Plain Java, no Android: peanuts/tests/test_settings_sections.py runs SettingsSectionsJvmTest on it.
+ * Plain Java, no Android: tests/test_settings_sections.py runs SettingsSectionsJvmTest on it.
  */
 public final class SettingsSections {
     private SettingsSections() {}

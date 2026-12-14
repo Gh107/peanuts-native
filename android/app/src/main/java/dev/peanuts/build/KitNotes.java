@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 
 /**
  * A kit's versions and what each changed, the same for build kits ({@link Kits}) and mod kits ({@link ModKits}): numbers as 1.2.0, and note rows of a kind, a text for
- * players and the GitHub names of who made it (peanuts-docs/development/BUILD-KITS.md, "The versions"; written by peanuts/scripts/kits.py).
+ * players and the GitHub names of who made it (peanuts-docs/development/BUILD-KITS.md, "The versions"; written by scripts/kits.py).
  */
 public final class KitNotes {
     private KitNotes() {}

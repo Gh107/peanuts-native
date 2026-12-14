@@ -1,4 +1,4 @@
-# Written by peanuts/scripts/issue_forms.py: change that script, then run it.
+# Written by scripts/issue_forms.py: change that script, then run it.
 name: "Core fix request"
 description: "A game works only with a profile key or option (for example core_preempt). Ask for the fix in the core so every game gets it"
 labels: ["host-gap"]

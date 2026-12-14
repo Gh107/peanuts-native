@@ -47,4 +47,4 @@ Time-based, so display pacing (method A, [FPS-METHODS.md](../../../peanuts-docs/
 - `nvnWindowBuilderGetPresentInterval` is not implemented in the host (`[RED]` once a boot, not fatal).
 - Ten minutes of play past the first scene (the run above stopped at 7.7 on heat, its second half on a tutorial page), a prewarm seed (124 pipeline keys from the first run: a cold start prepared 1,792 programs in 43.8 s and made the 124 ahead on four threads; not in the repository).
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK); the owner waived the ten-minute run (7.7 minutes observed, no crash). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK); the owner waived the ten-minute run (7.7 minutes observed, no crash). <!-- PEANUTS: on the 0.2.0 release list -->

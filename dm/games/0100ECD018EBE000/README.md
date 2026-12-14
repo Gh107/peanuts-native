@@ -118,7 +118,7 @@ General host changes first needed here; each applies to every game:
 - **`nn::settings::GetAvailableLanguageCodes`** (`hle_sdk16.c`): [Available language codes and their count](../../../peanuts-docs/reference/services.md#available-language-codes-and-their-count).
 - **The host's StandardAllocator cap** (`hle_svc.c`, the `stdalloc_cap` key): [StandardAllocators over 12 to 62 GB of address space](../../../peanuts-docs/reference/memory.md#standardallocators-over-12-to-62-gb-of-address-space).
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

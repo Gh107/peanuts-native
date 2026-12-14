@@ -10,8 +10,8 @@
 // The format: big-endian size at +4, the data at +16 in groups of a header byte and 8 operations, high bit first: 1 = one literal byte; 0 = a back-reference
 // of 2 bytes {length high nibble, 12-bit distance} (distance + 1); length 0 reads one more byte + 0x12, else + 2. A copy that overlaps itself repeats its
 // period. The last operation may reach past the size: what lies past it is not kept.
-// Build: dm/peanuts/pack_worker/build.sh (into <stage>/python/lib/python3.14/lib-dynload, as _nxaes); peanuts/scripts/peanuts_build.py builds it for the PC
-// builder's Python (peanuts/.build/pymod); dm/tools/tests/test_split_yaz0.py builds it for the tests.
+// Build: dm/peanuts/pack_worker/build.sh (into <stage>/python/lib/python3.14/lib-dynload, as _nxaes); scripts/peanuts_build.py builds it for the PC
+// builder's Python (.build/pymod); dm/tools/tests/test_split_yaz0.py builds it for the tests.
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <stdint.h>

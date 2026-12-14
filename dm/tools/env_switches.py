@@ -74,7 +74,7 @@ def scan():
 def ledger_options():
     """the DM_* names of the profile option rows in dm/tools/docs_patches.py OPTION_LEDGER (each is a game.tsv `option` row: the launcher passes it to that game,
     and the game's own option_patch rows, not the host, may be all that uses it). Read from the source, not imported: game.py imports this module, so an import
-    here would put docs_patches.py into shader_split.py's scan digest (peanuts/tests/test_split_digest_closure.py)"""
+    here would put docs_patches.py into shader_split.py's scan digest (tests/test_split_digest_closure.py)"""
     p = REPO / LEDGER
     if not p.is_file(): return set()
     out = set()

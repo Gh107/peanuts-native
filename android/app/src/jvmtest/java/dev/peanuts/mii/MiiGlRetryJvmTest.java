@@ -4,7 +4,7 @@ package dev.peanuts.mii;
 import java.io.File;
 import java.nio.file.Files;
 
-/** MiiGlRetry on the JVM (peanuts/tests/test_mii_gl.py): a failed start waits, and tries again once the firmware's Mii files change or the wait is over */
+/** MiiGlRetry on the JVM (tests/test_mii_gl.py): a failed start waits, and tries again once the firmware's Mii files change or the wait is over */
 public final class MiiGlRetryJvmTest {
     static int fails;
     static void check(boolean ok, String what) { if (!ok) { fails++; System.out.println("FAIL " + what); } }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Classic: copies of upstream's bn_* day set (main/res/values/colors.xml), which the theme colour lists replace. peanuts/tests/test_themes.py checks that they stay equal -->
+    <!-- Classic: copies of upstream's bn_* day set (main/res/values/colors.xml), which the theme colour lists replace. tests/test_themes.py checks that they stay equal -->
     <color name="pn_classic_bg">#FFFFF6E0</color>
     <color name="pn_classic_card">#FFFFFDF6</color>
     <color name="pn_classic_card_stroke">#FFF1DFAE</color>

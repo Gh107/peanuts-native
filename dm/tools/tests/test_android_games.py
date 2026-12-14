@@ -1,4 +1,4 @@
-"""The games an APK carries by default: android/app/gradle.properties' nxGames is every game supported on Android (PEANUTS: peanuts/release-titles.txt, Switch 1 only)
+"""The games an APK carries by default: android/app/gradle.properties' nxGames is every game supported on Android (PEANUTS: release/release-titles.txt, Switch 1 only)
 (upstream: the profiles whose readiness.tsv has a status row), so a build made without -PnxGames never lacks one (a player's card once said "Could not prepare" for a game the APK did not have).
 Each listed game has what build.gradle reads of it: game.tsv with build rows, and shader_map.tsv for Prepare's shaders."""
 import unittest
@@ -15,7 +15,7 @@ def default_games():
 
 
 def release_titles():   # PEANUTS: Switch 1 games only (owner, 2026-11-26): nxGames is the release list, not upstream's readiness rows
-    return set((REPO / 'peanuts/release-titles.txt').read_text(encoding='utf-8').split())
+    return set((REPO / 'release/release-titles.txt').read_text(encoding='utf-8').split())
 
 
 class Games(unittest.TestCase):
@@ -23,7 +23,7 @@ class Games(unittest.TestCase):
         games = default_games()
         self.assertTrue(games, 'gradle.properties has no nxGames row')
         self.assertEqual(len(games), len(set(games)), 'a game twice in nxGames')
-        self.assertEqual(set(games), release_titles(), 'nxGames must be peanuts/release-titles.txt')   # PEANUTS begin: Switch 1 only
+        self.assertEqual(set(games), release_titles(), 'nxGames must be release/release-titles.txt')   # PEANUTS begin: Switch 1 only
         self.assertEqual(games[0], '01007EF00011E000', 'the first (the default game, the self-test\'s host) stays Breath of the Wild')
         self.assertFalse([g for g in games if not g.startswith('01')], 'a Switch 2 title ID in nxGames (Peanuts Native is Switch 1 only)')   # PEANUTS end
 

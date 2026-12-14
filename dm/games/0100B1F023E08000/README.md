@@ -7,7 +7,7 @@ Run on Android only from this profile ([Tested on Android](#tested-on-android)).
 ## Status
 
 - **Android (AYN Odin 2, 2026-12-03):** plays at 60 fps on Turnip T30 through the first three levels in Barcelona: about 16 minutes, p50 16.69 ms, 0.02 % dropped, 795 MiB peak, no crash, no `[RED]` line. On 2026-12-09 (a newer test app): Turnip 27.0.0-R2 22.2 minutes played, Qualcomm 512.676 15 minutes played and a 54.4-minute idle soak, all at 60 fps with no crash. Game speed not measured. Details in [Tested on Android](#tested-on-android).
-- **Smoke route** ([`smoke.tsv`](smoke.tsv)): an empty save, Play, then the Barcelona map into the first level, the taxi at its first stop. Run on the Odin 2 (Turnip T30) with `peanuts/scripts/device_smoke.py`: CHANGED on the p95 frame time only, within the device's own spread with the same APK on both sides; every run reached the level.
+- **Smoke route** ([`smoke.tsv`](smoke.tsv)): an empty save, Play, then the Barcelona map into the first level, the taxi at its first stop. Run on the Odin 2 (Turnip T30) with `scripts/device_smoke.py`: CHANGED on the p95 frame time only, within the device's own spread with the same APK on both sides; every run reached the level.
 
 ## What it needs
 
@@ -65,4 +65,4 @@ The base game (`v0`) is not listed: the update is the package build and holds th
 - **Android, not checked.** The game past the first three Barcelona levels; a player's import and Prepare on the phone; the base game without the update; Turnip or Qualcomm's driver on any other device; phones with less than 11.0 GiB `totalMem`; a run killed by Android and resumed; the touchscreen and remapped controls; the other languages.
 - Mac and iPhone: not built or run from this profile.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

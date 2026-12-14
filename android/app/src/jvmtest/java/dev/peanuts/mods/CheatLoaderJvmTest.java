@@ -14,7 +14,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * The cheat loader of the game page (SPEC-mod-menu.md, Package B) on the JVM, driven by peanuts/tests/test_cheat_loader.py. args[0]: an empty folder; args[1]
+ * The cheat loader of the game page (SPEC-mod-menu.md, Package B) on the JVM, driven by tests/test_cheat_loader.py. args[0]: an empty folder; args[1]
  * (optional): a real cheat file to read as a smoke test (never part of the repository). Prints "ok" or throws. Covers the parse (groups, masters, credits,
  * restore entries, kinds and hold buttons), the import's layouts and its choice of build, the sources and the merged file, and the check data beside each
  * file: recorded from a made-up pack's main, a game update with the code moved, a place not found, a place the rewriter changed, a cheat kept to its version.

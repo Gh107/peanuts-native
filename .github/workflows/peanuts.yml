@@ -1,4 +1,4 @@
-# PEANUTS: the fork's own checks, on a GitHub-hosted Linux runner: the tests under peanuts/tests and the profile and runtime-version checks. Banana Native's workflows beside this one need its Mac runner and its lint baseline; here they run only when the repository variable
+# PEANUTS: the fork's own checks, on a GitHub-hosted Linux runner: the tests under tests and the profile and runtime-version checks. Banana Native's workflows beside this one need its Mac runner and its lint baseline; here they run only when the repository variable
 # UPSTREAM_CI is 'true' (see each job's `if`).
 name: peanuts
 
@@ -36,10 +36,10 @@ jobs:
           cache-dependency-path: .github/requirements/lint.txt
       - name: Install the packages the tools import
         run: python -m pip install -r .github/requirements/lint.txt
-      - name: Tests (peanuts/tests)
+      - name: Tests (tests)
         run: |
           fail=0
-          for t in peanuts/tests/test_*.py; do
+          for t in tests/test_*.py; do
             echo "::group::$t"
             python "$t" || fail=1
             echo "::endgroup::"
@@ -53,16 +53,16 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/nximport" --output-on-failure
       - name: Profiles, runtime profile and runtime version
         run: |
-          sh peanuts/scripts/check-profiles.sh
-          sh peanuts/scripts/check-runtime-profile.sh
-          sh peanuts/scripts/check-runtime-version.sh
+          sh scripts/check-profiles.sh
+          sh scripts/check-runtime-profile.sh
+          sh scripts/check-runtime-version.sh
       # How deep each game reaches into shared code, and game IDs added to shared code (peanuts-docs/project/ARCHITECTURE.md): printed, not blocking
       - name: Modular levels and game IDs in shared code (non-blocking)
         run: |
-          python peanuts/scripts/game_levels.py || echo "::warning::game_levels.py failed (see above)"
-          python peanuts/scripts/check_game_ids.py --warn || echo "::warning::check_game_ids.py failed (see above)"
+          python scripts/game_levels.py || echo "::warning::game_levels.py failed (see above)"
+          python scripts/check_game_ids.py --warn || echo "::warning::check_game_ids.py failed (see above)"
 
-  # PEANUTS: what a pull request to dev or a dev-0.1.x line makes fail (peanuts/scripts/pr_checks.sh): the tool tests (dm/tools/tests, which
+  # PEANUTS: what a pull request to dev or a dev-0.1.x line makes fail (scripts/pr_checks.sh): the tool tests (dm/tools/tests, which
   # tests.yml runs only with UPSTREAM_CI), the catalog, issue-form, docs-index, switch-table and profile checks, each at the
   # pull request's head and at its merge-base; only a failure the head adds fails the job (the base already fails some tool tests). Then the publishing
   # rules (PEANUTS: check-publish.sh: no AI attribution in its commits, no private data in the files it changes).
@@ -84,4 +84,4 @@ jobs:
       - name: Install the packages the tools import
         run: python -m pip install -r .github/requirements/lint.txt
       - name: Checks, the pull request's head against its merge-base
-        run: sh peanuts/scripts/pr_checks.sh "origin/${{ github.base_ref }}"
+        run: sh scripts/pr_checks.sh "origin/${{ github.base_ref }}"

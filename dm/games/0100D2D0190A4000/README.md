@@ -3,7 +3,7 @@
 <!-- PEANUTS -->
 Update **1.70 (`v655360`)**, SDK 14.3.0: the US release, under its own title ID. CyberConnect2's NUCC engine on NVN with a Scaleform UI drawn with OpenGL ES through EGL, as in the EU release ([01005A20190A6000](../01005A20190A6000/README.md)), whose note covers the game, its keys, its shaders and the fixes it needed. Modules `main`, `subsdk0` and `sdk`. `main` (`48ece454…`) is the EU 1.70's build, and so are `subsdk0` and `sdk` (below).
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. It was only booted unattended here: about 3 minutes of the tutorial fight on Turnip (Testing, below); the EU release's runs are in [its note](../01005A20190A6000/README.md#status). <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. It was only booted unattended here: about 3 minutes of the tutorial fight on Turnip (Testing, below); the EU release's runs are in [its note](../01005A20190A6000/README.md#status). <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## What it needs
 

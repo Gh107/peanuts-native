@@ -38,4 +38,4 @@ Playable on Turnip: boots to the title screen, plays the opening movie, and runs
 - The game's command-memory callback never registers its out-of-memory handler slot (+0xd0). That null-handler case is covered by #1905 for every game, so the profile sets no key for it; the first-match-frame path with #1905 is not yet shown on a device.
 - Audio: 4 underruns in the first 2,000 callbacks (16 ms zero-padded), none after.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). Use Turnip: Qualcomm's own driver crashed after about 14 minutes. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). Use Turnip: Qualcomm's own driver crashed after about 14 minutes. <!-- PEANUTS: on the 0.2.0 release list -->

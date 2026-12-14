@@ -35,7 +35,7 @@ The full file split scanned 589 RomFS files and found zero NVN shaders. A fresh 
 
 The NPDM declares zero system resource memory. The default 64 MiB used-memory report led the SDK to request a `0xc9400000` heap. The host counted 82 MiB of loaded modules, so the heap request exceeded the application pool and the game aborted during startup at `main+0x7723f8`. Setting `mem_used 0x5200000` reports the measured module footprint and let the game complete startup with the original pool. The address-space split is the survey's estimate.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

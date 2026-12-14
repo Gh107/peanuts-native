@@ -1,4 +1,4 @@
-// PEANUTS: the app's update (ApkDownload, ApkCheck, Problem) on the JVM (peanuts/tests/test_app_update.py); prints "ok <n>" or throws
+// PEANUTS: the app's update (ApkDownload, ApkCheck, Problem) on the JVM (tests/test_app_update.py); prints "ok <n>" or throws
 package dev.peanuts.update;
 
 import java.io.ByteArrayInputStream;

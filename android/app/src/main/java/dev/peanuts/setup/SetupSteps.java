@@ -9,7 +9,7 @@ import java.util.List;
  * also take the update and DLC folders) and the end. What makes a step done, which a player may leave for later, where the setup goes on, and how far the
  * peanut has cracked: whole on the welcome, a quarter for each step done that the player has reached, open at the end. File access and a game folder are
  * needed to finish: keys and firmware are needed before the first build, which asks for them then. Plain Java (no android.*):
- * peanuts/tests/test_setup_steps.py runs SetupStepsJvmTest on it.
+ * tests/test_setup_steps.py runs SetupStepsJvmTest on it.
  */
 public final class SetupSteps {
     private SetupSteps() {}

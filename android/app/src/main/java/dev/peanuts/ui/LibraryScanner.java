@@ -49,7 +49,7 @@ import java.util.regex.Pattern;
  * exposed by {@code Profile} today, so {@link Title#recommendedVersion} is an approximation — the highest version in the profile's build list — not the real
  * package line. Verified true for all 131 profiles as of the phase-2 review. A round-2 runtime guard for this was removed (found in review: it never
  * actually ran, and even fixed would have decompressed assets/pack/tools.zip once per title on the phone for a check that only needs to run once); the
- * check now lives in {@code peanuts/scripts/check-profiles.sh}, a build-time script, zero runtime cost.
+ * check now lives in {@code scripts/check-profiles.sh}, a build-time script, zero runtime cost.
  */
 final class LibraryScanner {
     static final int BASE = 0, UPDATE = 1, DLC = 2;

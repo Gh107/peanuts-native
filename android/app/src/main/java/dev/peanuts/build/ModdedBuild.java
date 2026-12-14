@@ -17,7 +17,7 @@ import dev.peanuts.mods.ModStore;
  * the game runs never take effect on this host — main is read-only once rewritten and {@code svcSetProcessMemoryPermission} is not implemented;
  * a mod whose branches are in its files already, an IPS patch of main and a module they go to, is another matter and works: dm/tools/xmod.py). Kept free of {@code android.*} so it is
  * exercised on the JVM alone, the same pattern as {@link ModBuild} and {@code dev.peanuts.mods.ModStore} (javac/java tests, {@code
- * peanuts/tests/test_modded_build.py}). The actual job wiring (creating/resuming the variant's {@code Job}, starting {@code PackService}) is
+ * tests/test_modded_build.py}). The actual job wiring (creating/resuming the variant's {@code Job}, starting {@code PackService}) is
  * {@code Prepare.runModded}, which this class's static methods feed.
  */
 public final class ModdedBuild {

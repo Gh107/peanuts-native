@@ -19,7 +19,7 @@ public final class BuildConfig {
 '''
 
 
-FIX = REPO / 'peanuts/tests/fixtures/profiles'   # PEANUTS: Ocarina of Time's and Star Fox's rows, fixtures (their Switch 2 profiles are not carried); no Switch 1
+FIX = REPO / 'tests/fixtures/profiles'   # PEANUTS: Ocarina of Time's and Star Fox's rows, fixtures (their Switch 2 profiles are not carried); no Switch 1
 OOT, STARFOX = str(FIX / 'ocarina'), str(FIX / 'star-fox')   # profile has scene_scale or scene_arg rows (PEANUTS)
 
 

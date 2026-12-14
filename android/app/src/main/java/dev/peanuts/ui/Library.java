@@ -2413,7 +2413,7 @@ public final class Library {
     }
 
     /**
-     * Where Home's parts are now, in the page frame's pixels (the control port's status, home.layout; peanuts/scripts/home_layout.py checks it on
+     * Where Home's parts are now, in the page frame's pixels (the control port's status, home.layout; scripts/home_layout.py checks it on
      * emulators: the header never cut, nothing scrolls in Row and Carousel, no cover under the tabs, everything inside the window, at any type size)
      */
     Map<String, Object> layout() {

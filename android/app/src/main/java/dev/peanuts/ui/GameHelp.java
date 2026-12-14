@@ -7,7 +7,7 @@ import java.util.Map;
 /**
  * What each row of a game's page does, for the bottom screen's explanation of the row the focus is on (GamePage; the game's page in areas). Keyed by the
  * row's title as upstream builds it (GameAreas has the same titles). For this game only: a value set on the page wins over Settings for this game.
- * Plain Java, no Android: peanuts/tests/test_game_page.py runs GameHelpJvmTest on it.
+ * Plain Java, no Android: tests/test_game_page.py runs GameHelpJvmTest on it.
  */
 public final class GameHelp {
     private GameHelp() {}

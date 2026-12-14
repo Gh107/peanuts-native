@@ -12,7 +12,7 @@ import java.util.Random;
 import java.util.zip.Deflater;
 
 /**
- * MiiParts, Tegra and MiiLook on the JVM (peanuts/tests/test_mii_parts.py). The texture and shape files are made here in the firmware's layout (no firmware
+ * MiiParts, Tegra and MiiLook on the JVM (tests/test_mii_parts.py). The texture and shape files are made here in the firmware's layout (no firmware
  * file is ever part of the repository): parts in block-linear and in row order, an absent part, a part outside the file, a mesh with an index past its vertices.
  */
 public final class MiiPartsJvmTest {

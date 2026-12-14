@@ -1,4 +1,4 @@
-// PEANUTS: Smooth Experience's items and Developer view's words on the JVM (peanuts/tests/test_smooth_experience.py); prints "ok <n>" or throws
+// PEANUTS: Smooth Experience's items and Developer view's words on the JVM (tests/test_smooth_experience.py); prints "ok <n>" or throws
 package dev.peanuts.smooth;
 
 public final class SmoothJvmTest {

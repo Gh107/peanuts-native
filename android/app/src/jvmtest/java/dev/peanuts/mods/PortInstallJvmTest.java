@@ -1,5 +1,5 @@
 // PEANUTS begin: a Peanuts file as a whole (mod kits), so every hunk of it is marked.
-// A port's installed mod changed to another version of its kit (PortInstall), driven by peanuts/tests/test_mod_kits.py: args[0] holds mod/ (a mod's download), game/
+// A port's installed mod changed to another version of its kit (PortInstall), driven by tests/test_mod_kits.py: args[0] holds mod/ (a mod's download), game/
 // (the game's files), v1.tsv and v2.tsv (two versions of its recipe). What an update leaves must be what a fresh install of that version is, going back the same;
 // a stop before the decision leaves the version before, a stop at any step after it ends in the new one; an update that cannot be made changes nothing
 package dev.peanuts.mods;

@@ -88,7 +88,7 @@ either module (`finish_with(S, …)`, `spv_of`).
   (`spvn_source`); one of other sources is not used. Without a library (no compiler) the Python runs, with the same output.
 - **Checked (2026-11-28, Linux PC):** every pass step by step on 13,169 translated modules (every 4th of Yoshi's Crafted World's, every 3rd of Trails in the Sky 1st
   Chapter's, every 8th of Hyrule Warriors: Age of Calamity's): the same result and bytes after every step, no fallback; `dm/tools/tests/test_vk_android_spvn.py` does
-  the same on fixtures from those builds (`peanuts/tests/fixtures/spvn`). Full builds:
+  the same on fixtures from those builds (`tests/fixtures/spvn`). Full builds:
 
 Full builds on Linux (32 threads, other jobs running; `DMSH_VK_ZSTD_LEVEL=6`, spirv-val as a program; finish's thread time from the `post-passes:` line, the old
 tree's measured the same way). `dmsh_vk.lib`, `index.json` and `_vk_build.json` are byte-identical to the Python's in every row (and with `DMSH_VK_SPVN=0` for

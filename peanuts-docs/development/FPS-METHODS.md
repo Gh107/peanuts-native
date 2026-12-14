@@ -5,7 +5,7 @@ Every game with FPS support uses one or more of these methods. For a new game, f
 Refresh the example list from the live profiles before choosing (it changes as games are added):
 
 ```sh
-sh peanuts/scripts/fps-survey.sh
+sh scripts/fps-survey.sh
 ```
 
 ## How to pick (try in this order: cheapest and most general first)

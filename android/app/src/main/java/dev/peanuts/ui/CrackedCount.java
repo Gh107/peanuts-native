@@ -13,7 +13,7 @@ import java.util.Set;
  * <li>5 for every hour played, the minutes carried from session to session.</li>
  * <li>10 for a game's first start, 5 for the player's first own Mii.</li>
  * </ul>
- * Plain Java, no Android: Cracked keeps the state in the app's preferences, peanuts/tests/test_peanuts_cracked.py runs CrackedCountJvmTest on it.
+ * Plain Java, no Android: Cracked keeps the state in the app's preferences, tests/test_peanuts_cracked.py runs CrackedCountJvmTest on it.
  */
 public final class CrackedCount {
     private CrackedCount() {}

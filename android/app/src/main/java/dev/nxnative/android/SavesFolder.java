@@ -1,5 +1,5 @@
 package dev.nxnative.android;
-// Settings › Library › Saves folder: the rules DefaultSaves acts on, without Android classes, so SavesFolderJvmTest (peanuts/tests/test_save_folder.py)
+// Settings › Library › Saves folder: the rules DefaultSaves acts on, without Android classes, so SavesFolderJvmTest (tests/test_save_folder.py)
 // runs them on the JVM with SaveStore, SaveMigrate and UserSaveDirs: which save a game plays, when the folder is out of reach, and the checked copy.
 
 import java.io.File;

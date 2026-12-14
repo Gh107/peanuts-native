@@ -5,7 +5,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
-/** NextendoText on the JVM (peanuts/tests/test_users_online.py): every string against the UI text rules, and the sign-in's failure lines */
+/** NextendoText on the JVM (tests/test_users_online.py): every string against the UI text rules, and the sign-in's failure lines */
 public final class NextendoTextJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 

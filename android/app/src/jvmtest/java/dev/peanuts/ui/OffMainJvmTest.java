@@ -1,4 +1,4 @@
-// PEANUTS: OffMain on the JVM (peanuts/tests/test_share_log_choice.py); prints "ok <n>" or throws
+// PEANUTS: OffMain on the JVM (tests/test_share_log_choice.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.ArrayDeque;

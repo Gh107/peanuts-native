@@ -38,8 +38,8 @@ Keep every game file and everything made from it outside the repository, beside 
 ## 1. The `.nup`
 
 ```sh
-peanuts/.build/nximport/nximport_cli --keys <prod.keys> nup "<work dir>/<Name> [<TITLE ID>][v<version>].nup" <title id in lower case> <base .nsp> [<update .nsp> ...]
-peanuts/.build/nximport/nximport_cli --keys <prod.keys> icon <base .nsp> <title id in lower case> "<work dir>/<Name> [<TITLE ID>][v<version>].png"
+.build/nximport/nximport_cli --keys <prod.keys> nup "<work dir>/<Name> [<TITLE ID>][v<version>].nup" <title id in lower case> <base .nsp> [<update .nsp> ...]
+.build/nximport/nximport_cli --keys <prod.keys> icon <base .nsp> <title id in lower case> "<work dir>/<Name> [<TITLE ID>][v<version>].png"
 ```
 
 The second line writes the title's icon beside the `.nup`, under the same name with `.png`. A `.nup` holds no icon: the library shows the PNG beside it, and [step 7](#7-test-on-the-device)'s `push-pack.py` copies it to the device with the `.nup`. Without it the game's cover is its first letter. `peanuts_build.py` writes this PNG itself.
@@ -53,7 +53,7 @@ The second line writes the title's icon beside the `.nup`, under the same name w
 The survey and the shader split read a dump folder, not a `.nup`:
 
 ```sh
-python peanuts/scripts/nup-extract.py "<work dir>/<Name>.nup" "<work dir>/dump"
+python scripts/nup-extract.py "<work dir>/<Name>.nup" "<work dir>/dump"
 python scripts/build_ipa_from_nsp.py "<work dir>/dump" --survey-only
 ```
 
@@ -62,7 +62,7 @@ Read `<work dir>/dump/<TITLE ID>_survey/survey.md`: modules and build IDs, SDK, 
 **When the dump does not fit on the disk.** A dump is as large as the `.nup`, on top of it, and a `.nup` with an update can be much larger than the game's files (Diablo III: 17.9 GB of `.nsp` files, a 29.9 GiB `.nup`; the importer prints the total in its first progress lines, so stop it there if it will not fit). The survey reads little of the RomFS: each file's path, its size and its first 32 bytes, and the NRO files whole. `--heads` makes a folder with exactly that, a few MB plus the code modules:
 
 ```sh
-python peanuts/scripts/nup-extract.py "<work dir>/<Name>.nup" "<work dir>/heads" --heads
+python scripts/nup-extract.py "<work dir>/<Name>.nup" "<work dir>/heads" --heads
 python scripts/build_ipa_from_nsp.py "<work dir>/heads" --survey-only
 ```
 
@@ -118,7 +118,7 @@ Then:
 - In `game.tsv`, set `name` (the game's name), `ipa`, the `build` row's display version (the `?` after `v<version>`) and `shader_note`. Replace the header comments with what the profile is. Leave the shader keys and the tables as the tools wrote them: their bytes are in the shader library's stamp.
 - Write the note, `dm/games/<TITLE ID>/README.md`: Status, Tested on, Builds and Open, then shaders, memory and what was found on this game. Add its row to the games table in `dm/games/README.md`.
 - Write its smoke route, `dm/games/<TITLE ID>/smoke.tsv`, from your run in [step 7](#7-test-on-the-device): the save it starts from, the presses that reach play, and the frame the game has presented by a given second ([CONTRIBUTING.md, The smoke route](../../CONTRIBUTING.md#the-smoke-route)), or a video of the run with its log for the maintainers to write it from.
-- Check: `python dm/tools/tests/test_docs.py` (every profile has a note and a row) and `bash peanuts/scripts/check-profiles.sh`. Once the profile is committed, `python peanuts/scripts/pr_ready.py` checks every rule a new profile meets ([CONTRIBUTING.md, The profile rules](../../CONTRIBUTING.md#the-profile-rules)) and says how to fix what it finds.
+- Check: `python dm/tools/tests/test_docs.py` (every profile has a note and a row) and `bash scripts/check-profiles.sh`. Once the profile is committed, `python scripts/pr_ready.py` checks every rule a new profile meets ([CONTRIBUTING.md, The profile rules](../../CONTRIBUTING.md#the-profile-rules)) and says how to fix what it finds.
 - A key that makes the game work rather than better is a core problem. The ledger in `dm/tools/docs_patches.py` marks most of them
   `goal: host` (for example `core_preempt`). `gpu_timestamps segment` is the host's default, so a new profile needs no row for it. Keep the key in your profile
   for now, and open a "Core fix request" issue if none exists for it yet (ARCHITECTURE.md). `tex_flush_upload` and `tex_dirty_upload` are not
@@ -145,12 +145,12 @@ export JAVA_HOME=<JDK 21> PATH=<env>/bin:$JAVA_HOME/bin:$PATH ANDROID_HOME=<Andr
 adb install -r out/nxnative-android-peanuts.apk          # dev.nxnative.android.peanutstest
 ```
 
-`-PnxPackEngine=fake` leaves out the on-device packer, which needs its own stage (`peanuts/scripts/ondevice-stage.sh`). The pack comes from step 5 instead. Add the other games you want in the same app to `-PnxGames` (comma-separated).
+`-PnxPackEngine=fake` leaves out the on-device packer, which needs its own stage (`scripts/ondevice-stage.sh`). The pack comes from step 5 instead. Add the other games you want in the same app to `-PnxGames` (comma-separated).
 
 ## 7. Test on the device
 
 ```sh
-python peanuts/scripts/push-pack.py "<work dir>/<TITLE ID>-work/android-pack" --game "<work dir>/<Name>.nup" --dest "/sdcard/Peanut Roms/<Name>"
+python scripts/push-pack.py "<work dir>/<TITLE ID>-work/android-pack" --game "<work dir>/<Name>.nup" --dest "/sdcard/Peanut Roms/<Name>"
 ```
 
 In the test app:
@@ -168,8 +168,8 @@ In the test app:
 ## 8. The pull request
 
 - Revert the local `build.gradle` line. A pull request brings source only: no pack, APK, `.nup`, log with game data, or key.
-- Run the checks ([CONTRIBUTING.md](../../CONTRIBUTING.md#testing)): `peanuts/scripts/pr_ready.py` (nothing to fix), `dm/tools/tests/test_docs.py`, `test_android_games.py`, `test_android_gamefonts.py`, `test_android_gamelist.py`, `peanuts/tests/*.py`, `dm/peanuts/profile/gen_runtime_profile.py check-all`, `peanuts/scripts/check-profiles.sh`, then `peanuts/scripts/check-publish.sh origin/dev`.
-- The Supported games tables of `README.md` and `peanuts-docs/project/README.github.md` list the games of `peanuts/release-titles.txt`, the release's games. The maintainer adds a game to that list after our own device runs, never the pull request. They and the issue forms follow it on main by themselves (`.github/workflows/catalog.yml`), so never edit the tables by hand. If the profile's name is in capitals, give the game's row in `peanuts/games.tsv` the name players know.
+- Run the checks ([CONTRIBUTING.md](../../CONTRIBUTING.md#testing)): `scripts/pr_ready.py` (nothing to fix), `dm/tools/tests/test_docs.py`, `test_android_games.py`, `test_android_gamefonts.py`, `test_android_gamelist.py`, `tests/*.py`, `dm/peanuts/profile/gen_runtime_profile.py check-all`, `scripts/check-profiles.sh`, then `scripts/check-publish.sh origin/dev`.
+- The Supported games tables of `README.md` and `peanuts-docs/project/README.github.md` list the games of `release/release-titles.txt`, the release's games. The maintainer adds a game to that list after our own device runs, never the pull request. They and the issue forms follow it on main by themselves (`.github/workflows/catalog.yml`), so never edit the tables by hand. If the profile's name is in capitals, give the game's row in `release/games.tsv` the name players know.
 - Attached: the keys files of each driver's run (no `vk_prewarm.bin`). In the profile: `shader_files.tsv`, with the full and targeted split times and that their tables match. In the note's Status: the frame times and game speed per cap.
 - Only the game's own files: an engine change goes in its own pull request first. The one exception is a maintainer's migration, which moves a game's special case out of shared code into its profile in one change, with the label `migration` and an `Identical output:` line as proof ([CONTRIBUTING.md, Migrations](../../CONTRIBUTING.md#migrations)).
 - Open it with the game form (add `?template=game.md` to the compare page's address). The description says what ran on which device and driver, the build ID from the log, the companion's state, and what was not tested (known issues).

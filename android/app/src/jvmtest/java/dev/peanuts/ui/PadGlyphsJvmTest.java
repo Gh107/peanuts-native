@@ -1,4 +1,4 @@
-// PEANUTS: PadGlyphs on the JVM (peanuts/tests/test_home_more.py); prints "ok <n>" or exits 1 naming the first case that differs
+// PEANUTS: PadGlyphs on the JVM (tests/test_home_more.py); prints "ok <n>" or exits 1 naming the first case that differs
 package dev.peanuts.ui;
 
 /** Which glyphs a pad's face buttons wear */

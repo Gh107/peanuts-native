@@ -108,7 +108,7 @@ slowly over both screens (a turn in about 70 to 110 s), thin lines of light flow
 something to bend; pearl primary buttons and a sky-blue focus. It drifts a few dp a second, so it draws 30 frames a second, and its pools are
 painted once a frame at a quarter of a pixel per dp (soft enough to look the same) for both screens and every glass card together. The tint in the middle of its glass (`Glass.READ`) is chosen so text and quiet text
 keep 4.5 : 1 over the brightest point the moving field reaches under a card, with the brightest line under every word, on a Thor's two screens, a
-phone held upright and a tablet (`peanuts/tests/test_themes.py`).
+phone held upright and a tablet (`tests/test_themes.py`).
 
 ## Custom
 

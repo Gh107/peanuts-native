@@ -49,7 +49,7 @@ General host changes first needed here; each applies to every game:
 <!-- PEANUTS begin: Android results (#846) -->
 ## Android (POCO Pad X1, 2026-11-27)
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. It is still little tested on Android: the run below is one phone, and the 60 fps mode is experimental.
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. It is still little tested on Android: the run below is one phone, and the 60 fps mode is experimental.
 
 - 1.2.0 (`v131072`), built on Android: the shaders translated, and two chapters were played at 30 fps without a crash or a visible drawing fault on a POCO Pad X1 (Snapdragon 7+ Gen 3, 8 GB, Android 16).
 - The run used a patched Turnip build that is not part of the app ("Gen8 V39-patched"), RAM Saver and background pipelines on, frame generation off, and three switches in the game's environment: `DM_VK_ENC_BATCH=8192`, `DM_VK_ENC_TAIL=32768`, `DM_VK_ENC_SPIN=100`. With them the game stayed close to 30 fps; no frame-time numbers were recorded.

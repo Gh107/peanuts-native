@@ -36,7 +36,7 @@ The display version is 1.6.2, `v589824`; the profile's `build`, `package` and `s
 
 - Nothing beyond the profile: the game needed no host change.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

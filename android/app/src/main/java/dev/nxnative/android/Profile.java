@@ -90,7 +90,7 @@ final class Profile {
     // PEANUTS: game.tsv aspect_plan rows (build.gradle aspectPlanOf): "<main build>,<kind>,m0x<offset>,<expected word>", ';' between them.
     // The host's loader makes the game's own 16:9 number the picture's shape (dm/host/aspect_plan.h); exact main build only.
     String aspectPlan = "";
-    boolean aspectUntested;   // the profile has aspect_plan rows that peanuts/aspect-tested.tsv does not list: candidates from a scan of the game's code, not run on a device; Fill says so
+    boolean aspectUntested;   // the profile has aspect_plan rows that release/aspect-tested.tsv does not list: candidates from a scan of the game's code, not run on a device; Fill says so
     // PEANUTS: Display › Fill for a pack whose main build is mainBuild (null: not known): the host's camera patch (aspect rows) holds for every build, aspect_plan
     // rows only for the builds they name, as the game's start passes them (GameActivity). Rows for another build offered Fill that then kept 16:9 (issue #362)
     boolean fillable(String mainBuild) { return !cameraAspects.isEmpty() || (!aspectPlan.isEmpty() && aspectPlanMatches(mainBuild)); }
@@ -545,7 +545,7 @@ final class Profile {
             p.elapsedFrameStep = c.length > 37 && c[37].equals("1"); // PEANUTS: Optional trailing field for older profile tables.
             p.ownedByDefault = c.length > 38 && c[38].equals("1");   // PEANUTS: fps_owned_default
             p.aspectPlan = c.length > 39 ? c[39] : "";   // PEANUTS: aspect_plan
-            p.aspectUntested = c.length > 40 && c[40].equals("1");   // PEANUTS: aspect_plan rows not in peanuts/aspect-tested.tsv
+            p.aspectUntested = c.length > 40 && c[40].equals("1");   // PEANUTS: aspect_plan rows not in release/aspect-tested.tsv
             try { p.fpsTarget = c.length > 41 && !c[41].isEmpty() ? Math.max(0, Integer.parseInt(c[41])) : 0; } catch (NumberFormatException e) { p.fpsTarget = 0; }   // PEANUTS: fps_target
             p.fpsRates = c.length > 42 ? c[42] : "";   // PEANUTS: the rates the engine rows hold beyond 60, 30, 20 and 15
             p.thermalCap = c.length > 43 && c[43].equals("1");   // PEANUTS: thermal_cap

@@ -1,4 +1,4 @@
-// PEANUTS: PlacePick on the JVM (peanuts/tests/test_page_place.py); prints "ok <n>" or throws
+// PEANUTS: PlacePick on the JVM (tests/test_page_place.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.Arrays;

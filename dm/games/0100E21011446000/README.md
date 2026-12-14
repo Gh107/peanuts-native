@@ -28,4 +28,4 @@ Visuals show black briefly only on first visit while pipelines compile on a cold
 - **Retire `ikb_appear_delay 25`:** remove once the host models the inline keyboard's appear states by default (#2440) and Monster Hunter Stories 2 names a character without it.
 - Not tested on Qualcomm `512.800+` drivers or builds other than `v589824` (`1.5.2`).
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

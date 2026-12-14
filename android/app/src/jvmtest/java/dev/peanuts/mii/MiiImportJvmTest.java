@@ -12,7 +12,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * MiiImport on the JVM (peanuts/tests/test_mii_import.py): a Mii database in the console's layout, a zip of an emulator's user data that holds it, one
+ * MiiImport on the JVM (tests/test_mii_import.py): a Mii database in the console's layout, a zip of an emulator's user data that holds it, one
  * StoreData, one CharInfo, what is not a Mii file, and which found Miis an import adds. The test packs its own StoreData (the CoreData words as the console's
  * nn::mii lays them out), so every field and its bit position is checked against the reader.
  */

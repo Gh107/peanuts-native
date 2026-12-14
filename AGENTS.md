@@ -26,7 +26,7 @@ upstream edit rows are needed for new changes. Leave the `PEANUTS` comments alre
   for one title's own code goes in that title's profile (`dm/games/<title ID>/patches.tsv` rows, or `patches.py` for code, gated by build ID), never
   as a per-title branch in shared code.
 - A profile change and an engine change never share a pull request: the engine change lands first, off by default or
-  behind a switch, and the profile that takes it stacks on it. `peanuts/scripts/pr_ready.py` runs the profile rules
+  behind a switch, and the profile that takes it stacks on it. `scripts/pr_ready.py` runs the profile rules
   (`CONTRIBUTING.md`, "The profile rules"), the kit notes of a change among them.
 - **The shader chain is one chain.** `dm/gfx/tools/dmsh_*.py` and `dm/gfx/tools/vk_android_*.py` are not
   independent of each other (`DMSH_VK_CHAIN` covers `DMSH_CHAIN`). Never touch any file in either without the full
@@ -100,8 +100,8 @@ upstream edit rows are needed for new changes. Leave the `PEANUTS` comments alre
   an AI tool or vendor, and never commit as an AI identity. The commit author is the owner's identity only.
 - **No private data:** no LAN or adb addresses, home or mount paths, work-folder paths, or personal e-mails in any
   committed file or message; use placeholders (`<work dir>`, `<device ip>`).
-- `sh peanuts/scripts/check-publish.sh` must print "clean" before any push.
-- Run `sh peanuts/scripts/install-hooks.sh` once in every clone (worktrees share its hooks): the `commit-msg` and `pre-push` hooks then refuse an AI trailer and run `check-publish.sh` on every push, so the rules above are checked, not only read. `CLAUDE.md` at the root links to this file and `CLAUDE.md` here to the `AGENTS.md` beside it, for agents that read only that name; the repository-wide notes are in `AGENTS.md` at the root. A Windows checkout with `core.symlinks=false` gets a one-line text file holding the target path instead of the link: open that path yourself.
+- `sh scripts/check-publish.sh` must print "clean" before any push.
+- Run `sh scripts/install-hooks.sh` once in every clone (worktrees share its hooks): the `commit-msg` and `pre-push` hooks then refuse an AI trailer and run `check-publish.sh` on every push, so the rules above are checked, not only read. `CLAUDE.md` at the root links to this file and `CLAUDE.md` here to the `AGENTS.md` beside it, for agents that read only that name; the repository-wide notes are in `AGENTS.md` at the root. A Windows checkout with `core.symlinks=false` gets a one-line text file holding the target path instead of the link: open that path yourself.
 
 ## Where findings go
 

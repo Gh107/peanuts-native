@@ -1,6 +1,6 @@
 package dev.peanuts.online;
 
-/** PEANUTS: OnlineEnv.launcherOnly, on the JVM (peanuts/tests/test_online_env.py) */
+/** PEANUTS: OnlineEnv.launcherOnly, on the JVM (tests/test_online_env.py) */
 public final class OnlineEnvJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 

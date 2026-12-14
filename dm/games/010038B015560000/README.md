@@ -79,4 +79,4 @@ General host changes first needed here; each applies to every game:
 
 - No source gives an iPhone measurement (frame rate, footprint); development.md says only "playable on an iPhone".
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

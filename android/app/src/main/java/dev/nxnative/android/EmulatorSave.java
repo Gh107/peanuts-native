@@ -5,7 +5,7 @@ package dev.nxnative.android;
 // the folder named by this game's title ID, one for each user of the emulator that has one, and SaveUi restores from the one found (or the one the player picks).
 // A picked folder is read through the provider and copied into the app before it is restored from, so scan() first lists it where it is (Node: no file is
 // read) and says whether this game's folders alone need copying: an emulator's whole folder holds every game's save and may hold its firmware too.
-// No Android classes: peanuts/tests/test_emulator_save.py runs EmulatorSaveJvmTest on the JVM.
+// No Android classes: tests/test_emulator_save.py runs EmulatorSaveJvmTest on the JVM.
 
 import java.io.File;
 import java.io.IOException;

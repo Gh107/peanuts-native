@@ -6,7 +6,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** PEANUTS: what a build takes in from the game's files (FileChoice, issue #867), on the JVM: peanuts/tests/test_file_choice.py runs it */
+/** PEANUTS: what a build takes in from the game's files (FileChoice, issue #867), on the JVM: tests/test_file_choice.py runs it */
 public final class FileChoiceJvmTest {
     private static final String D1 = "0100152000023001", D2 = "0100152000023002";
 

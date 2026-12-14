@@ -44,7 +44,7 @@ game's data leaves the others'.
 ## What the app keeps
 
 - `res/raw/amiibo_db.tsv` (peanuts source set): every amiibo of [AmiiboAPI](https://github.com/N3evin/AmiiboAPI) (MIT, Copyright (c) 2017 Nevin Vu)
-  with its name, series and type, and what each does in which Switch game, offline. `peanuts/scripts/amiibo-db.py` makes it from a pinned commit.
+  with its name, series and type, and what each does in which Switch game, offline. `scripts/amiibo-db.py` makes it from a pinned commit.
 - `files/amiibo/own/<ID>-<UID>/`: one of the player's amiibo. `tag.txt` (ID, UID, from a file or the list), `placed.tsv` (per game: how often, when
   last), and what the host writes: `area-<access ID>.bin` with the game's title ID beside it (`.title`) and `common.txt` (writes, last written).
 - `files/amiibo/games.txt`: games seen initializing nfp while amiibo was on for them, so their page shows the amiibo area though AmiiboAPI does not

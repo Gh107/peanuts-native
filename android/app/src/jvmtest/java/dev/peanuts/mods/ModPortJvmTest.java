@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * ModPort's formats on the JVM, driven by peanuts/tests/test_mod_importer.py (PortFormats). args[0]: an empty folder. Prints "ok" or throws. The files are made up
+ * ModPort's formats on the JVM, driven by tests/test_mod_importer.py (PortFormats). args[0]: an empty folder. Prints "ok" or throws. The files are made up
  * here in the layouts the game's own have (an MSBT with hash buckets, a BNTX with its string table, name dictionary and relocation table, a BFLAN with a
  * texture pattern curve), never game data: written back unchanged they must come out byte for byte, and what is added must read back.
  */

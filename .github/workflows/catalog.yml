@@ -1,20 +1,20 @@
-# PEANUTS: keeps the game catalog (peanuts/games.json), the Supported games table (README.md, peanuts-docs/project/README.github.md) and the issue forms
+# PEANUTS: keeps the game catalog (release/games.json), the Supported games table (README.md, peanuts-docs/project/README.github.md) and the issue forms
 # (.github/ISSUE_TEMPLATE/<n>_*.yml) up to date. On a push to main that changes what they are made from (the shipped games, a profile,
-# peanuts/games.tsv, the app version, or the two scripts), and once a day for new companion releases, it runs peanuts/scripts/games_catalog.py
-# --refresh and peanuts/scripts/issue_forms.py and commits what changed, so adding or removing a game or a companion needs no step by hand.
+# release/games.tsv, the app version, or the two scripts), and once a day for new companion releases, it runs scripts/games_catalog.py
+# --refresh and scripts/issue_forms.py and commits what changed, so adding or removing a game or a companion needs no step by hand.
 name: catalog
 
 on:
   push:
     branches: [main]
     paths:
-      - peanuts/release-titles.txt
-      - peanuts/VERSION
-      - peanuts/games.tsv
+      - release/release-titles.txt
+      - VERSION
+      - release/games.tsv
       - 'dm/games/*/game.tsv'
       - 'dm/games/*/README.md'   # PEANUTS: the catalog's note field
-      - peanuts/scripts/games_catalog.py
-      - peanuts/scripts/issue_forms.py
+      - scripts/games_catalog.py
+      - scripts/issue_forms.py
   schedule:
     - cron: '23 3 * * *'   # companions are released in eden-duo-companions, which pushes nothing here
   workflow_dispatch:
@@ -49,12 +49,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}   # reads eden-duo-companions' releases without the anonymous rate limit
         run: |
-          python peanuts/scripts/games_catalog.py --refresh
-          python peanuts/scripts/issue_forms.py
+          python scripts/games_catalog.py --refresh
+          python scripts/issue_forms.py
       - name: Commit what changed
         run: |
           # staged first: git diff alone does not see a file that is new
-          git add peanuts/games.json android/app/src/peanuts/res/raw/peanuts_games.json peanuts/games.tsv README.md peanuts-docs/project/README.github.md .github/ISSUE_TEMPLATE   # PEANUTS: and the app's copy of the catalog (About › Games)
+          git add release/games.json android/app/src/peanuts/res/raw/peanuts_games.json release/games.tsv README.md peanuts-docs/project/README.github.md .github/ISSUE_TEMPLATE   # PEANUTS: and the app's copy of the catalog (About › Games)
           if git diff --cached --quiet; then
             echo "catalog and forms are up to date"
             exit 0

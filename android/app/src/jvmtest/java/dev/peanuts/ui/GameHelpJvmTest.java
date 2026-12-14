@@ -1,4 +1,4 @@
-// PEANUTS: GameHelp on the JVM (peanuts/tests/test_game_page.py); prints "ok <n>" or throws
+// PEANUTS: GameHelp on the JVM (tests/test_game_page.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 public final class GameHelpJvmTest {

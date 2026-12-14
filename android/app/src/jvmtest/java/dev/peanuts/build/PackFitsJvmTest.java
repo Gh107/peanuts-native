@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * PackFits on the JVM (peanuts/tests/test_pack_fits.py runs it; one argument, a scratch folder; prints "ok" or throws): an answer read back with its stamp
+ * PackFits on the JVM (tests/test_pack_fits.py runs it; one argument, a scratch folder; prints "ok" or throws): an answer read back with its stamp
  * (also by a new store over the same file: a new start), none with another stamp or none, forgotten, a damaged file or one without the header ignored and
  * written anew; the stamps (tree, game, file) change with a file's size, time, a new or a gone file, and not with nothing; a folder above the cap or a game
  * that is neither file nor folder gives none.

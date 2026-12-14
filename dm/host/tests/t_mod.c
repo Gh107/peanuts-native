@@ -79,7 +79,7 @@ int main(void) {
     present[OBS_UE_REGION] = 1;
     dm_mod_load(); assert(!is_open(lib) && !is_open(dbfz) && !attached[35] && !attached[36] && !attached[37]); host_answers(dir);
     present[OBS_UE_REGION] = 0;
-    // the library's two gates (35 and 36, peanuts/obs-gates.tsv), the first already served by a part of the host: that one stays the host's
+    // the library's two gates (35 and 36, release/obs-gates.tsv), the first already served by a part of the host: that one stays the host's
     present[35] = present[36] = 1; attached[35] = builtin;
     dm_mod_load();
     assert(is_open(lib) && !is_open(dbfz) && attached[35] == builtin && attached[36] && attached[36] != builtin && !attached[37] && !vka_vertex_hook);

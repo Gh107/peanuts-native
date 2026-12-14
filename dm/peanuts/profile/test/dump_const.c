@@ -1,4 +1,4 @@
-// PEANUTS: equivalence test, PC side A (peanuts/scripts/check-runtime-profile.sh). Built once per title against that title's compile-time
+// PEANUTS: equivalence test, PC side A (scripts/check-runtime-profile.sh). Built once per title against that title's compile-time
 // game_profile.h (dm/games/game.py header <id>), the exact header every per-title Android host compiles today. Prints every DM_GAME_* field in a
 // fixed text form; dump_runtime.c (built once, not per title) prints the same fields read from the runtime profile.bin the generic host would load.
 // A byte-for-byte diff of the two outputs, run over every dm/games/* profile, is the "for all 131 profiles, compare field by field" equivalence gate.

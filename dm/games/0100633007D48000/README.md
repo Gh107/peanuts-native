@@ -53,7 +53,7 @@ Sound played correctly on the Odin 2 (heard by the tester). Input was the Odin 2
 
 **Frame rate.** The game asks for 60 fps and held it on both devices and all three runs; the profile offers no cap. The game has no on-screen timer and the host has no game-speed line for it, so game speed is not measured (see Open).
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 **Frame rate on an AYN Thor** (Turnip 27.0.0-R2, 120 Hz panel, 2026-11-30): the profile offers caps 30 to 120 (`present_interval display`, `fps_limit 60`, `fps_limit_max 120`, `fps_limit_min 30`). Each cap a new game from the prologue to King's Pass: 30 ran 29.9 fps (p50 33.4 ms), 60 ran 59.3 (16.9 ms), 120 ran 118.5 (8.4 ms); through the app, Game owned keeps the game's own interval and held 60 fps (the launcher passes `DM_PRESENT_INTERVAL=game`; an earlier 118.5 fps reading came from a test override, not the app). Game speed: the slot-to-King's-Pass time was the same at 30, 60 and 120 (105 to 107 s) and a timed walk covered the same distance, so the game keeps its speed; at 20 the opening cinematic took 23 % longer, so caps start at 30. <!-- PEANUTS -->
 

@@ -3,7 +3,7 @@
 Every doc of Peanuts Native lives in `peanuts-docs/`, in one of its sections. This page says where a page goes, how it
 is written, and what a pull request that changes docs needs. CI checks the rules marked **(CI)** on every pull
 request: `dm/tools/tests/test_docs.py` the layout, the indexes and the links, and the scripts named at the other
-rules. `peanuts/scripts/pr_ready.py` runs the checks of a pull request's own lines before it is opened.
+rules. `scripts/pr_ready.py` runs the checks of a pull request's own lines before it is opened.
 
 ## Where a page goes
 
@@ -35,12 +35,12 @@ rules. `peanuts/scripts/pr_ready.py` runs the checks of a pull request's own lin
 - No decision log, no questions to the maintainer, no to-do lists. "Not offered, and why" is fine.
 - No personal names: say "the maintainer". GitHub handles appear in credits only. A feature's own README may end with
   one credit line, "<Feature> was designed and built by <handle>."
-- No local paths, device serials, addresses or e-mail addresses (`peanuts/scripts/check-publish.sh`). **(CI)**
-- No pointers to design canvases or other pages a reader cannot open (`peanuts/tests/test_no_canvas_pointers.py`). **(CI)**
+- No local paths, device serials, addresses or e-mail addresses (`scripts/check-publish.sh`). **(CI)**
+- No pointers to design canvases or other pages a reader cannot open (`tests/test_no_canvas_pointers.py`). **(CI)**
 - The words the app shows are in **bold**, as the app writes them. A path through menus uses ›: Settings › App ›
   **Theme**.
 - Add no em dash, en dash or bullet character; use a colon, a comma or a new sentence. A middle dot appears only
-  inside a label the app shows. **(CI, on what a pull request adds: `peanuts/scripts/docs_style.py`)**
+  inside a label the app shows. **(CI, on what a pull request adds: `scripts/docs_style.py`)**
 - Link to repository files with relative links, and to a heading by its GitHub anchor. Every relative link and anchor
   resolves. **(CI)**
 
@@ -52,23 +52,13 @@ These are written by a script from their sources. Change the source, then run th
 |---|---|---|
 | `agents/symptoms.md` | the entries of `reference/*.md` | `python3 dm/tools/docs_symptoms.py` |
 | `agents/game-patches.md` | the patch files, host tables and profiles | `python3 dm/tools/docs_patches.py` |
-| `project/CONTRIBUTORS.md`, the contributors in `README.md` and `project/README.github.md` | `peanuts/contributors.tsv` | `python3 peanuts/scripts/credits.py` |
-| the Supported games tables in `README.md` and `project/README.github.md` | `peanuts/games.tsv` | `python3 peanuts/scripts/games_catalog.py` |
+| `project/CONTRIBUTORS.md`, the contributors in `README.md` and `project/README.github.md` | `release/contributors.tsv` | `python3 scripts/credits.py` |
+| the Supported games tables in `README.md` and `project/README.github.md` | `release/games.tsv` | `python3 scripts/games_catalog.py` |
 | the gallery in `reference/nxnative.md` | `images/gallery.tsv` | `python3 dm/tools/docs_gallery.py` |
 | the fix table in `players/troubleshooting/start-and-crashes.md` | `dm/tools/advanced_fix.tsv` | `python3 dm/tools/advanced_fix.py --write` |
 
 ## A pull request that changes docs
 
 - A change to what the app or the code does changes its page in the same pull request.
-- Moving or renaming a page updates every link to it in the same pull request. The old path gets no stub, except
-  the paths installed apps open (below).
-- Run `python3 -m unittest dm/tools/tests/test_docs.py` and `python3 peanuts/scripts/pr_ready.py`.
-
-## Paths installed apps open
-
-Released apps open these paths on `main`. Each keeps a one-line page that links the moved page, until no app that
-opens it is in use:
-
-| Old path | Opened by | Now |
-|---|---|---|
-| `peanuts/docs/FAQ.md` | the **Questions and answers** row and button, 0.1.1 to 0.1.11 (`MainActivity.WIKI_URL`) | [players/faq/](players/faq/README.md) |
+- Moving or renaming a page updates every link to it in the same pull request. The old path gets no stub.
+- Run `python3 -m unittest dm/tools/tests/test_docs.py` and `python3 scripts/pr_ready.py`.

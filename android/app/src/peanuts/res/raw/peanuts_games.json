@@ -1,5 +1,5 @@
 {
-  "about": "Written by peanuts/scripts/games_catalog.py from peanuts/release-titles.txt, dm/games/<title ID>/game.tsv and peanuts/games.tsv. Do not edit by hand.",
+  "about": "Written by scripts/games_catalog.py from release/release-titles.txt, dm/games/<title ID>/game.tsv and release/games.tsv. Do not edit by hand.",
   "app_version": "0.2.1",
   "readme_order": [
     "01006BB00C6F0000",

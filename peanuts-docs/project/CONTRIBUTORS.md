@@ -1,7 +1,7 @@
 # Contributors
 
-<!-- Written by peanuts/scripts/credits.py from peanuts/contributors.tsv and the game catalog. To add someone, or something: a row in
-contributors.tsv, then run the script. A game needs no row, its contributor is in peanuts/games.tsv. -->
+<!-- Written by scripts/credits.py from release/contributors.tsv and the game catalog. To add someone, or something: a row in
+contributors.tsv, then run the script. A game needs no row, its contributor is in release/games.tsv. -->
 
 Everyone who brought code, games and tools to Peanuts Native, with what they made. The README has the same list under
 [Credits](../../README.md#credits-and-license). What they made is also listed [by feature](#features).

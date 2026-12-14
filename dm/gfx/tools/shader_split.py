@@ -3618,7 +3618,7 @@ def ungzip(d, label):
     return out
 
 
-# PEANUTS begin: Yaz0 in C (dm/peanuts/pack_worker/nxyaz0.c) where this Python has the module: the phone's Python home (lib-dynload), the PC builder's peanuts/.build/pymod
+# PEANUTS begin: Yaz0 in C (dm/peanuts/pack_worker/nxyaz0.c) where this Python has the module: the phone's Python home (lib-dynload), the PC builder's .build/pymod
 try: import _nxyaz0
 except ImportError: _nxyaz0 = None
 # PEANUTS end
@@ -5005,7 +5005,7 @@ _CLOSURE = {}
 def import_closure(start, folders):
     """The Python files of folders that start imports, directly or through each other: every import statement (inside functions too) and __import__ with a
     literal name, resolved by file name in each folder (every match, so a name in two folders counts both). A module loaded by path or by a name built at
-    run time is not followed (none is in the split today; peanuts/tests/test_split_digest_closure.py fails on a new one). A file that cannot be read or
+    run time is not followed (none is in the split today; tests/test_split_digest_closure.py fails on a new one). A file that cannot be read or
     parsed makes it every module of the folders, the wider digest of before"""
     import ast
     key = (start, tuple(folders))

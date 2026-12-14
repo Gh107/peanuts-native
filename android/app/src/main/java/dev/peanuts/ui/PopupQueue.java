@@ -13,7 +13,7 @@ import java.util.function.ToDoubleFunction;
  * Each stays its time plus the time of its two moves. A pop-up with a key takes the place of the one with the same key, on screen or waiting: its text,
  * and its time starts again. A held pop-up stays until {@link #end} or until a timed one with its key takes its place, and goes by itself after HOLD_MS
  * at the latest. Only small pop-ups stack (one line): a big one (two lines) shows alone, it comes in over the ones on screen and the next one comes in
- * over it; a held one it covered comes back once the screen is free. Plain Java, no Android: peanuts/tests/test_popups.py runs PopupQueueJvmTest on it.
+ * over it; a held one it covered comes back once the screen is free. Plain Java, no Android: tests/test_popups.py runs PopupQueueJvmTest on it.
  */
 public final class PopupQueue {
     public static final int MOVE_MS = 330, ON_SCREEN = 4, WAITING = 32, HOLD_MS = 60_000;

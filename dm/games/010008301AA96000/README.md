@@ -21,4 +21,4 @@ Started from the NSP script's provisional profile (survey on Linux, so the heap 
 - Split result: `shaders: 5883 (compute 154, geometry 2, pixel 5532, vertex 195)`, about 30 s on the PC from the `.nup`. The blob has no vertex–pixel pair table, so `shader_pairs.tsv` is empty.
 - Targeted split (`DM_SPLIT_TARGETED=1`, `shader_files.tsv` from a full split with `DM_SPLIT_FILES`): 1 of the 54,867 RomFS files, 5.4 s, against 44.8 s for the full split; the four tables and the package are byte for byte the same.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->

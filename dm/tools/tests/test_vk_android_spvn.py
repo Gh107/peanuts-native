@@ -1,5 +1,5 @@
 """PEANUTS: the native post-passes (vk_android_spvn.py, libdmsh_spvn from vk_android_spv_native/spvn.c) write the same modules as vk_android_spv.py. Real translated
-modules (peanuts/tests/fixtures/spvn: Yoshi's Crafted World, Trails in the Sky 1st Chapter, Hyrule Warriors: Age of Calamity; every stage the builds have and the
+modules (tests/fixtures/spvn: Yoshi's Crafted World, Trails in the Sky 1st Chapter, Hyrule Warriors: Age of Calamity; every stage the builds have and the
 rewrites that fire on them) go through finish()'s steps with both, and every step's result and the module's bytes after it must be equal; the steps the library
 does not make raise Fallback (finish() then makes the shader with the Python), and DMSH_VK_SPVN=0 turns the library off."""
 import os
@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'dm/gfx/tools'))
 import vk_android_spv as spv  # noqa: E402
 import vk_android_spvn as spvn  # noqa: E402
 
-FIXTURES = ROOT / 'peanuts/tests/fixtures/spvn'
+FIXTURES = ROOT / 'tests/fixtures/spvn'
 
 
 def steps(S, data, stage):

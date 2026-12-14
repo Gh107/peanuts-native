@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * Home beyond Sort (Library): the "New" mark until a game's first start, and the jump to the next letter (ZL/ZR, the letter rail). Plain Java, no
- * Android, so android/app/src/jvmtest's HomeOrderJvmTest checks it (peanuts/tests/test_home_more.py).
+ * Android, so android/app/src/jvmtest's HomeOrderJvmTest checks it (tests/test_home_more.py).
  */
 final class HomeOrder {
     private HomeOrder() {}

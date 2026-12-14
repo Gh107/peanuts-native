@@ -1374,7 +1374,7 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 
 ## Choice or repair
 
-Each profile row that sets a host switch for its game, and each patch of a profile's code, is the player's choice or an enhancement, or a **repair**: it works around a problem of the host, the graphics replay, the translator or the rewriter, and is debt until the core work in its last column lands (peanuts-docs/project/ARCHITECTURE.md, P2 and P3). A patch may also be **compat**: it works around the game's own defect, which no host work retires; its evidence does not depend on the host, and it is listed apart. From `OPTION_LEDGER` and `PATCH_LEDGER` in `docs_patches.py`; `peanuts/scripts/game_levels.py` counts them.
+Each profile row that sets a host switch for its game, and each patch of a profile's code, is the player's choice or an enhancement, or a **repair**: it works around a problem of the host, the graphics replay, the translator or the rewriter, and is debt until the core work in its last column lands (peanuts-docs/project/ARCHITECTURE.md, P2 and P3). A patch may also be **compat**: it works around the game's own defect, which no host work retires; its evidence does not depend on the host, and it is listed apart. From `OPTION_LEDGER` and `PATCH_LEDGER` in `docs_patches.py`; `scripts/game_levels.py` counts them.
 
 ### Option rows: 12 choice, 4 repair
 

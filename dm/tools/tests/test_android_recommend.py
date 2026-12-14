@@ -18,8 +18,8 @@ SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/RecommendJvmTest.java'
 FACTS = REPO / 'android/app/src/jvmtest/honor-pnm-n49.readiness.txt'
 GRADLE = REPO / 'android/app/build.gradle'
-FE = str(REPO / 'peanuts/tests/fixtures/profiles/fortunes-weave')   # PEANUTS: Fire Emblem Fortune's Weave's and Ocarina of Time's rows, fixtures (their
-OOT = str(REPO / 'peanuts/tests/fixtures/profiles/ocarina')   # Switch 2 profiles are not carried); its rows: the driver on Qualcomm's own driver, the preset and vegetation on any Adreno (the no-stored-facts case)
+FE = str(REPO / 'tests/fixtures/profiles/fortunes-weave')   # PEANUTS: Fire Emblem Fortune's Weave's and Ocarina of Time's rows, fixtures (their
+OOT = str(REPO / 'tests/fixtures/profiles/ocarina')   # Switch 2 profiles are not carried); its rows: the driver on Qualcomm's own driver, the preset and vegetation on any Adreno (the no-stored-facts case)
 STUB = '''package dev.nxnative.android;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";

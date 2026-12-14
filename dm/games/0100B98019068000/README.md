@@ -44,7 +44,7 @@ The only `[RED]` line in each run is `vk: DrawTexture (op 51) is not on Vulkan y
 
 - **`mem_used` for a game that sizes its heap from the used memory** (the crash above): the NSP script writes it after the rewrite on the Mac; on Android only, it has to be set by hand from `profile_guess.py` `mem_used`.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

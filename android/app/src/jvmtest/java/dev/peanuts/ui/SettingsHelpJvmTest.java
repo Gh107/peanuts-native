@@ -1,4 +1,4 @@
-// PEANUTS: SettingsHelp on the JVM (peanuts/tests/test_settings_explain.py); prints "ok <n>" or throws
+// PEANUTS: SettingsHelp on the JVM (tests/test_settings_explain.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import java.util.Set;

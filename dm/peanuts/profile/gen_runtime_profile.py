@@ -19,7 +19,7 @@
 #                                                          key in game.py, one SCALAR row and one LAYOUT row here (appended at the end), then `c-regions --write`)
 #        gen_runtime_profile.py check-all                        (every dm/games/* profile: the build guard - fails if header() emits a macro this script
 #                                                                  does not know, so an upstream addition is never silently wrong; see
-#                                                                  peanuts/scripts/check-runtime-profile.sh, which also builds and runs the equivalence test)
+#                                                                  scripts/check-runtime-profile.sh, which also builds and runs the equivalence test)
 import re, struct, sys, zlib
 from pathlib import Path
 
@@ -404,7 +404,7 @@ def build_profile_bytes(g, modules_override=None):
 
 # --- generated C regions --------------------------------------------------------------------------------------------------------------------------
 # One source for four C files (SCALAR + LAYOUT above; the notes/casts/array declarations below are the only per-field extras). Each file holds one
-# region between a BEGIN and an END marker line; `c-regions --write` rewrites the regions, `--check` (and peanuts/tests/test_runtime_profile_regions.py)
+# region between a BEGIN and an END marker line; `c-regions --write` rewrites the regions, `--check` (and tests/test_runtime_profile_regions.py)
 # fails when a file differs from what the tables generate. Everything outside the markers is hand-written and untouched.
 
 # Field comments carried into profile_rt.h (struct field) and game_profile_generic.h (the #define) for the field.

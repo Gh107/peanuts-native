@@ -3,7 +3,7 @@ package dev.peanuts.ui;
 /**
  * What About › Credits and Licenses list, with where each opens (its GitHub page or its notice). The README's credits are the source: the makers of the
  * three projects Peanuts Native stands on, up to ten of its contributors, and the notices of android/NOTICE.md and
- * dm/third_party/README.md for the parts the app carries. peanuts/tests/test_peanuts_cracked.py checks the contributors against peanuts/contributors.tsv.
+ * dm/third_party/README.md for the parts the app carries. tests/test_peanuts_cracked.py checks the contributors against release/contributors.tsv.
  */
 final class AboutData {
     private AboutData() {}
@@ -20,8 +20,8 @@ final class AboutData {
             {"seedds", "nxnative", "https://github.com/seedds"},
     };
 
-    /** The contributors named on the page, ten at most, from peanuts/contributors.tsv; "Everyone on GitHub" has the rest */
-    static final String[] CONTRIBUTED = {"davdxpx", "intermission88", "tapionallanaire", "g0giberry", "rossmessing", "zeedif", "Alliance-Sky", "Sed-El"};   // PEANUTS: peanuts/contributors.tsv
+    /** The contributors named on the page, ten at most, from release/contributors.tsv; "Everyone on GitHub" has the rest */
+    static final String[] CONTRIBUTED = {"davdxpx", "intermission88", "tapionallanaire", "g0giberry", "rossmessing", "zeedif", "Alliance-Sky", "Sed-El"};   // PEANUTS: release/contributors.tsv
 
     /** Built on: name, what it is, its license, its page */
     static final String[][] BUILT_ON = {

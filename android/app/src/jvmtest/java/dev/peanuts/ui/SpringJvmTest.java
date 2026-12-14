@@ -1,4 +1,4 @@
-// The theme's spring on the JVM (peanuts/tests/test_themes.py): its ends, its overshoot, and that it settles; prints "ok <n>" or throws
+// The theme's spring on the JVM (tests/test_themes.py): its ends, its overshoot, and that it settles; prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 public final class SpringJvmTest {

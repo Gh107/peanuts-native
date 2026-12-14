@@ -11,7 +11,7 @@ import dev.peanuts.mods.ModStore;
  * Plain-Java logic for a "Build with mods" run (DESIGN-MODS.md "ExeFS binary patch"/"Code injection"): composing the module list and deciding which
  * mod, if any, supplies each module's bytes for a title's modded variant build (its own pack, {@code ModStore.variantId}, never the normal pack). Kept
  * free of {@code android.*} and of any native pack-engine call so it is exercised on the JVM alone (the same pattern as {@link RuntimeShaderMap} and
- * {@code dev.peanuts.mods.ModStore}: {@code peanuts/tests/test_mod_build.py}). The actual file work for one module —
+ * {@code dev.peanuts.mods.ModStore}: {@code tests/test_mod_build.py}). The actual file work for one module —
  * {@code dm/tools/patch_ips.py} (an enabled mod's {@code exefs_patches/<build id>.ips(32)}, by build ID, before the rewrite) then
  * {@code dm/tools/patch_nso.py --target android} (the usual ARM64 rewrite, exactly as the normal pack's own modules go through it) — is the packer's:
  * {@code scripts/pack_android.py --modules/--mod-exefs/--mod-patches}, which the phone's PackService runs with the arguments {@link ModdedBuild#rewriteArgv}

@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The games this app version includes: the game catalog (peanuts/games.json, written by peanuts/scripts/games_catalog.py and copied into the app as the raw
+ * The games this app version includes: the game catalog (release/games.json, written by scripts/games_catalog.py and copied into the app as the raw
  * resource peanuts_games), read once a process. Settings › About › Games lists and searches it (GameSearch), and each game's page (GameCatalogPage) says what
  * to dump for it from here.
  */

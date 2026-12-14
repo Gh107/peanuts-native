@@ -1,5 +1,5 @@
 package dev.nxnative.android;
-// PEANUTS: new file. EmulatorSave on the JVM (peanuts/tests/test_emulator_save.py): this game's save found inside a Switch emulator's save folder (issue #375)
+// PEANUTS: new file. EmulatorSave on the JVM (tests/test_emulator_save.py): this game's save found inside a Switch emulator's save folder (issue #375)
 
 import java.io.File;
 import java.io.FileOutputStream;

@@ -37,7 +37,7 @@ The display version is 1.3.2, `v589824`; the profile's `build`, `package` and `s
 - **Memory.** `mem_reserve 0x340000000` and `mem_alias 0x318000000`: 8 GB more alias region than the survey guessed. Without it the game's Unity allocator was refused (`AllocateAddressRegion` 0x1803) and it crashed before its first frame.
 - **Play statistics.** At boot the game asks `nn::pdm::QueryApplicationPlayStatistics` (the overload without a user) about the earlier PICROSS S titles, for a bonus tied to their saves. The SDK's own call read a null pdm session (`SIGSEGV`, `QueryApplicationPlayStatistics+0xb4`); `dm/host/hle_offline.c` now answers that every one was never played, so the bonus is never given.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

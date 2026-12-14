@@ -175,7 +175,7 @@ bytes), the key and the SHA-256 of `patched.bin` (`no_backup/reuse/<title ID>/re
 and `patched.bin` are the recorded ones: the current key is written (`<module>: kept, its build and its part of the profile are unchanged ...` in `rewrite.log`),
 as upstream does for an equivalent rewriter (`rewriter_equiv`). The launcher's own key check then finds the current key. Whenever the profile's `patches.py` has
 anything for the module's build, the whole file counts, as in the key. No record, another part, another `patched.bin`, a mod's cross-module layout: rewritten.
-Tests: `peanuts/tests/test_rewrite_reuse.py`. On an AYN Thor (ACNH 3.0.3, 2026-11-19): after a full build, an app whose profile gained a
+Tests: `tests/test_rewrite_reuse.py`. On an AYN Thor (ACNH 3.0.3, 2026-11-19): after a full build, an app whose profile gained a
 `build` row (another main, the same sdk and subsdk0) kept `subsdk0` and `sdk` (10.5 s and 20.5 s of the full build) and rewrote `main`, whose
 own builds' rows changed; Prepare took 3 min 37 s. The kept `sdk.patched.bin` is byte for byte (SHA-256) the one a build from nothing makes with that
 profile.
@@ -299,14 +299,14 @@ full check later, so the sample is another one at every split (the log names the
 against the profile's.
 
 Archive ranges (several files, ranges planned over the whole archive), files without a hash (a plaintext NSP, a folder dump) and the Unity second pass are scanned
-as before. Tests: `peanuts/tests/test_split_reuse.py` (`shader_split.py` run on a `.nup` made by `dm/tools/nup_pack.py`: a second split keeps every file but the
+as before. Tests: `tests/test_split_reuse.py` (`shader_split.py` run on a `.nup` made by `dm/tools/nup_pack.py`: a second split keeps every file but the
 ones it checks and makes the same outputs byte for byte, a changed and a new file are scanned, kept results that differ are caught, `PN_REUSE=0`, the stem rule,
 what the Next Level Games reader opens).
 
 On ACNH the targeted, direct split reads only 93 files at their recorded containers: kept, they take 1 s in place of 9 s. A profile of the rest put 72 % of the
 split in `romfs.walk`, which the split runs three times over the RomFS: each entry's `is_dir` was a stat of its whole path, which a `.nup` resolved from its root
 (103,400 files). `dm/tools/romfs.py` `walk` now goes by the image's nodes (the same names in the same order, `topdown` and a caller's pruning as before;
-`peanuts/tests/test_romfs_walk.py`; an upstream candidate). With both, the split takes 12 s from nothing in place of 56 s, and 6 s with its files kept in place
+`tests/test_romfs_walk.py`; an upstream candidate). With both, the split takes 12 s from nothing in place of 56 s, and 6 s with its files kept in place
 of 58 s.
 
 ## Not done yet
@@ -336,7 +336,7 @@ of 58 s.
 These ran on 0.1.4, before a review's changes (the profile's own `pso_pairs.tsv` for "same inputs", the sample by class, the paired pixel shaders a build
 makes). The code as it is, on 0.1.5 (`DMSH_VK_CHAIN` `dfebef5d68a9`, the 0.1.5 release's translator), 2026-11-19:
 
-| Run (`peanuts/scripts/incremental-check.py`) | Import | Rewrite | Split | Shaders | Pack | Whole build | Byte for byte as the full build |
+| Run (`scripts/incremental-check.py`) | Import | Rewrite | Split | Shaders | Pack | Whole build | Byte for byte as the full build |
 |---|---|---|---|---|---|---|---|
 | Full build | 25 s | 3 min 26 s | 56 s | 2 min 33 s (9,766 translated) | 6 s | 7 min 31 s | |
 | Import again | 29 s | not run | 58 s | 19 s (9,564 kept, 202 translated to check them, 202 of 202 equal) | 6 s | 1 min 59 s | library and modules: yes |
@@ -374,7 +374,7 @@ phone warm from builds just before it); the copies add no time that shows (the r
 
 ## Checking it on a phone
 
-`peanuts/scripts/incremental-check.py` runs the scenarios above on a phone through adb and the control interface (`peanuts-docs/development/CONTROL.md`) and compares the
+`scripts/incremental-check.py` runs the scenarios above on a phone through adb and the control interface (`peanuts-docs/development/CONTROL.md`) and compares the
 outputs byte for byte: `full` (the reference), `again` (Import again), `new-folder` (a Build in another, empty Build folder with the app's build caches
 kept: the kept library copy), `dlc-later` (copies of the base and the update in the check's folder, a build from
 them, then the DLC added and Import again). It drives only a development build installed beside the player's app (`-PnxAppId`, debuggable, the real packer:
@@ -383,22 +383,22 @@ an error), and deletes its folder unless `--keep`. It picks the phone once at th
 comparison held.
 
 ```sh
-python3 peanuts/scripts/incremental-check.py --package dev.nxnative.android.<suffix> --title 01006F8002326000 --out report.json
+python3 scripts/incremental-check.py --package dev.nxnative.android.<suffix> --title 01006F8002326000 --out report.json
 ```
 
 ## Tests
 
-`peanuts/tests/test_shader_reuse.py` `FullCheck` (due only after a build that kept shaders, a library that is a full translation, a wrong kept shader the sample missed is found and replaced in the pack, the pack replaced since, a stopped check goes on, a library another build replaced; a check dropped for an app update, another translator, a library of another version or one gone leaves no record or kept copy, and the next build translates every shader; a stop while a check is dropped leaves it due; the check's folder counts in the cap, a check without room is dropped the same way, one makes room from the games built longest ago, what a stopped check left counts toward its room, and a build keeps no shader whose check could not follow). `CheckDueJvmTest` (through `peanuts/tests/test_reuse_check.py`): a check its job cannot make, one that failed three times and one whose process ended three times are dropped with the records and the kept copy; `test_reuse_check.py` also checks that `CheckDue` names them as `shader_reuse.py` does. `peanuts/tests/test_update_found.py` (UpdateFound on the JVM: nothing new, a newer update the profile knows, one it does not, an older one, a first update, new add-ons, both, what "Not now" remembers; the cover's wiring). `peanuts/tests/test_build_reuse.py` (the ready message: the last run of each step's log, only the steps this build ran, a failed check, the words the tools print). `peanuts/tests/test_shader_reuse.py`: a first build, a rebuild with the same inputs (only the sample translated), a profile that gains shaders, a changed fact
+`tests/test_shader_reuse.py` `FullCheck` (due only after a build that kept shaders, a library that is a full translation, a wrong kept shader the sample missed is found and replaced in the pack, the pack replaced since, a stopped check goes on, a library another build replaced; a check dropped for an app update, another translator, a library of another version or one gone leaves no record or kept copy, and the next build translates every shader; a stop while a check is dropped leaves it due; the check's folder counts in the cap, a check without room is dropped the same way, one makes room from the games built longest ago, what a stopped check left counts toward its room, and a build keeps no shader whose check could not follow). `CheckDueJvmTest` (through `tests/test_reuse_check.py`): a check its job cannot make, one that failed three times and one whose process ended three times are dropped with the records and the kept copy; `test_reuse_check.py` also checks that `CheckDue` names them as `shader_reuse.py` does. `tests/test_update_found.py` (UpdateFound on the JVM: nothing new, a newer update the profile knows, one it does not, an older one, a first update, new add-ons, both, what "Not now" remembers; the cover's wiring). `tests/test_build_reuse.py` (the ready message: the last run of each step's log, only the steps this build ran, a failed check, the words the tools print). `tests/test_shader_reuse.py`: a first build, a rebuild with the same inputs (only the sample translated), a profile that gains shaders, a changed fact
 and a new pair (exactly those and the vertex shaders they pad are translated), pairs that change in the split's `pso_pairs.tsv` (translated, not kept by the same
 inputs), an add-on's pixel shaders built after a build without them (they and the vertex shaders they pad are translated), the same inputs without a record (nothing kept unless the profile has its own `pso_pairs.tsv`), a change the rule does not see (caught by the check,
 then a full translation), one sample shader the new library lacks (the same; `check` counts a missing or unreadable entry as one), no record, `PN_REUSE=0`, a stop before the check, too few to check, a library of another version, the sample's classes; the kept copy (a build keeps one and puts the environment back, a build
 whose pack's library is gone keeps from it, it and the pack's count once, a damaged one is skipped, only this version's, every game's under the cap with the
 oldest going first, this game's split results before them, none above the cap or when storage is low); a record other keep rules wrote keeps nothing, nor one
 of other translation options; each
-build's library equals a full build's. `peanuts/tests/test_rewrite_reuse.py`: a new version row keeps an unchanged `sdk`, a new main build rewrites `main`, patches for
+build's library equals a full build's. `tests/test_rewrite_reuse.py`: a new version row keeps an unchanged `sdk`, a new main build rewrites `main`, patches for
 the build (in the profile or in another profile's `patches.py`) and `MATCH_CUTS` of the module rewrite it, its bytes, its `patched.bin` and the `fps_decouple`
 rows count, no record, another key, `PN_REUSE=0` (nor a record or a copy written), a copy under the cap of every game's copies, a record other keep rules
 wrote; `BuildSrc`: after a keep and after a restore `build_src.sha256` is the one `patch_nso.py` writes, byte for byte (the rewriter run on a small module,
-skipped without Capstone 5). `peanuts/tests/test_split_reuse.py`: past the cap this game's kept results go. `peanuts/tests/test_rewrite_forks.py` `Worker`: a tool that asks
+skipped without Capstone 5). `tests/test_split_reuse.py`: past the cap this game's kept results go. `tests/test_rewrite_forks.py` `Worker`: a tool that asks
 for a rerun (#177's second pass) runs again with its variables, one that asks again for the same fails. `StorageScanJvmTest`: a game's build caches are
 not deleted while a build holds their lock.

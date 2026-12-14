@@ -6,7 +6,7 @@ import java.io.File;
  * One version's folder: a dump folder with exefs/ and romfs/ at its top instead of in base/ or updates/&lt;version&gt;/ (a game extracted on a PC, GitHub issue
  * #370). The library lists it (dev.peanuts.ui.LibraryWalk), but upstream's Prepare starts only from base/ or updates/ (DumpLayout.versions) and refuses it
  * with "Pick the dump folder above it, the one with base/", which does not help when there is none. Prepare says this instead: the files go into a folder
- * named base, and Build then finds their build by the build IDs, also an update's whole code (DumpLayout.find). No Android classes: peanuts/tests runs it.
+ * named base, and Build then finds their build by the build IDs, also an update's whole code (DumpLayout.find). No Android classes: tests runs it.
  */
 public final class VersionFolder {
     private VersionFolder() {}

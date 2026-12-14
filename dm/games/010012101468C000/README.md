@@ -71,7 +71,7 @@ General host and tool changes first needed here; each applies to every game:
 - **Interface arrays cover one location per element** (Android: `io_locations` in the shader build, and `vk_android_spv.py` `split_input_arrays` for vertex inputs the replay retypes; moves the library version): [Rendering](#rendering), [Android](#android-ayn-thor).
 <!-- PEANUTS end -->
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Open
 

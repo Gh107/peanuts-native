@@ -16,7 +16,7 @@ import java.util.List;
  * Upstream's Advanced page for Settings' search (SettingsSearch, SettingsPage): its rows that match a query, by its own search
  * (AdvancedTable.visible: every word in a row's name, label, "try this if" line or fix words; the player's rows, no developer ones), and the page opened
  * with that query typed into its search field (MainActivity.openAdvanced). By reflection: these are package-private in dev.nxnative.android. Nothing is
- * found when they change; peanuts/tests/test_settings_search.py checks the names against upstream's source.
+ * found when they change; tests/test_settings_search.py checks the names against upstream's source.
  */
 final class AdvancedPort {
     private AdvancedPort() {}

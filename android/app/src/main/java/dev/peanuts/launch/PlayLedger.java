@@ -5,7 +5,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The play-time ledger's file format and arithmetic, with no Android class (peanuts/tests/test_play_time.py drives it on the JVM). One line per title:
+ * The play-time ledger's file format and arithmetic, with no Android class (tests/test_play_time.py drives it on the JVM). One line per title:
  * {@code <title ID>\t<milliseconds played>\t<last played, epoch ms>\t<the last session's milliseconds>} (the fourth column is optional: a line written before it
  * reads 0); a line that does not parse is skipped, so a damaged file loses only that line.
  */

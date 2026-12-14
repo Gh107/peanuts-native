@@ -52,4 +52,4 @@ The game holds 30 fps on the Switch. FPSLocker Warehouse's 1.1.0 row (`C8CDBFD62
 - Qualcomm's driver; the dynamic-resolution timing rows of the Warehouse file; prewarm seed.
 - `unorm_tie_rtne` ([#1679](https://github.com/igawa6/peanuts-native/pull/1679), Sonic Frontiers) looks not needed: Space Colony ARK lit right out of direct light without it; not checked in other stages.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

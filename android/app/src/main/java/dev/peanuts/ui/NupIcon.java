@@ -14,7 +14,7 @@ import java.util.Set;
  * A game's icon kept with its .nup, where it outlives the app's own copy (files/icons/&lt;title ID&gt;.png, which Clear data and an uninstall empty), so a game
  * whose NSP or XCI is gone still has its cover (issue #158). Two places, which {@link LibraryScanner#icon} reads in this order:
  * <ul>
- * <li>the PNG beside the .nup, "&lt;the .nup's name without .nup&gt;.png": the PC builder's (peanuts/scripts/peanuts_build.py), and the one {@link #keep} writes
+ * <li>the PNG beside the .nup, "&lt;the .nup's name without .nup&gt;.png": the PC builder's (scripts/peanuts_build.py), and the one {@link #keep} writes
  *     for a .nup that carries no icon of its own (one the importer made before #158, or another tool's without a meta block);</li>
  * <li>the icon inside the .nup, in its base package's meta block (SPEC §5, type 3): the importer writes it since #158 (dm/peanuts/import/nximport.c pkg_meta), the
  *     nup packer and scripts/nup_meta.py do too. Read by upstream's own reader, Nup.peek(f).gameMeta(), through reflection as {@link Upstream} reads Nup.</li>

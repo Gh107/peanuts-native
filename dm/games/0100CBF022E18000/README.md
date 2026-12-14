@@ -37,4 +37,4 @@ AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, 14.9 GiB RAM, Android 13 / SDK 33):
 - **Other updates**: Only update 1.03 (`v196608`) is registered.
 - **Untranslated shaders**: 5 of 59,667 shaders did not translate offline (none hit during Quick Play gameplay).
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- PEANUTS: on the 0.2.0 release list -->

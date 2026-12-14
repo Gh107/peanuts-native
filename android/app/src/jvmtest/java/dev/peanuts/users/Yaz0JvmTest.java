@@ -7,7 +7,7 @@ import java.util.Arrays;
 import java.util.Random;
 
 /**
- * Yaz0 on the JVM (peanuts/tests/test_users_page.py): data packed here (a small encoder of the test's own: literals, short and long back references, ones that
+ * Yaz0 on the JVM (tests/test_users_page.py): data packed here (a small encoder of the test's own: literals, short and long back references, ones that
  * overlap what they copy) comes back as it was, and what a broken or hostile file holds is refused: not Yaz0, a size past the limit, a reference before the
  * start, an input that ends early. A reference running past the end stops there; nothing is written past the size the header gives.
  */

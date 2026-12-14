@@ -17,7 +17,7 @@ its refusals), `play`, `game` (`ctl`, `stop`), and the refusals of `build` (a ga
 while a game runs, and an unknown command. `build` and `job` pause and resume were run on an earlier
 version. Not run on a device: `prepare`, a `reimport` that goes through, `screens_off` during a build,
 `job` `retry` and `try_anyway`. Which commands and arguments are taken or refused, and the JSON that is
-written, are covered by PC tests (`peanuts/tests/test_ctl.py`).
+written, are covered by PC tests (`tests/test_ctl.py`).
 
 ```
 adb shell am start -n <package>/dev.peanuts.ctl.Command -e cmd <name> [-e <argument> <value> ...] [-e id <token>]

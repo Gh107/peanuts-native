@@ -1,5 +1,5 @@
 # The amiibo of AmiiboAPI (https://github.com/N3evin/AmiiboAPI, MIT, Copyright (c) 2017 Nevin Vu), commit 6115745c56ff762ce212ced6fbad9ea195d659b3
-# made by peanuts/scripts/amiibo-db.py; A: ID, name. S: amiibo series. G: game series. T: type. N: a game's name. W: a use. U: Switch title ID, use, keeps data, IDs
+# made by scripts/amiibo-db.py; A: ID, name. S: amiibo series. G: game series. T: type. N: a game's name. W: a use. U: Switch title ID, use, keeps data, IDs
 S	00	Super Smash Bros.
 S	01	Super Mario Bros.
 S	02	Chibi-Robo!

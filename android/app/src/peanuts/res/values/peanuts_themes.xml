@@ -249,7 +249,7 @@
 
     <!-- Custom (dev.peanuts.ui.CustomTheme) is two styles put on one after the other: a ground (the page, the cards, the text, Ready and the warnings) and
          an accent (the buttons and the focus), each accent in a version for the dark grounds and one for Light. Every pair keeps the app's contrast
-         (peanuts/tests/test_themes.py checks all of them) -->
+         (tests/test_themes.py checks all of them) -->
     <style name="PeanutsGround.Charcoal" parent="">
         <item name="pnBg">#FF0E0D0C</item>
         <item name="pnCard">#FF191714</item>

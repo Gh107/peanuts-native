@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 # PEANUTS: resolve a source-built translator when the inherited desktop binaries predate the lock.
-sys.path.insert(0, str(ROOT / 'peanuts/scripts'))
+sys.path.insert(0, str(ROOT / 'scripts'))
 import prepare_pc_translator
 
 

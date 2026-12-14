@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Peanuts: upstream's Theme.Banana (main/res/values/themes.xml) item for item, plus Classic's theme colours, so the bn_* colour lists
-         of the themes resolve where no theme was put on yet (the window Android draws before the app runs). peanuts/tests/test_themes.py
+         of the themes resolve where no theme was put on yet (the window Android draws before the app runs). tests/test_themes.py
          checks that the other items stay upstream's: re-copy them when upstream changes its theme -->
     <style name="Theme.Banana" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:colorPrimary">@color/bn_banana</item>

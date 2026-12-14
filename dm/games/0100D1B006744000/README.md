@@ -6,7 +6,7 @@ Base game 1.0.0 (`v0`). SDK 3.5.3 (`NintendoSdk_nnSdk-3_5_3-Release`, SdkAddon 3
 
 ## Status
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. The 12 GB run that Open asks for is still welcome. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. The 12 GB run that Open asks for is still welcome. <!-- PEANUTS: on the 0.1.10 release list -->
 
 **Plays on Android (Turnip).** Continuous `14.9 min` (`892.65 s`, `34,365` frames) fresh-cache session on `SM-X800` (Handheld mode, `DM_RES_SCALE=0.75`, LSFG off) with `0` crashes, `0` failed pipelines, and `0` audio underruns (`236,000` callbacks); memory footprint `1,414 / 1,591 / 1,799 MiB` peak (`1,096 MiB` peak GPU memory):
 

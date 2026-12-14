@@ -1,4 +1,4 @@
-# Written by peanuts/scripts/issue_forms.py: change that script, then run it.
+# Written by scripts/issue_forms.py: change that script, then run it.
 name: "Desktop builder problem"
 description: "Building a game on a computer (BUILDER.md) or another tool of the repository fails"
 labels: ["bug"]
@@ -47,7 +47,7 @@ body:
     attributes:
       label: "Command"
       description: "The command line as you ran it."
-      placeholder: "peanuts/scripts/peanuts-build.sh \"Game.nsp\" \"Game-update.nsp\" --push"
+      placeholder: "scripts/peanuts-build.sh \"Game.nsp\" \"Game-update.nsp\" --push"
     validations:
       required: true
   - type: input

@@ -34,7 +34,7 @@ typedef struct dm_mod_host {
     uint64_t (*guest_x18)(void);                                           // the guest's x18 at a gate (the rewriter keeps it in the thread's slot)
     void (*pad_raw)(uint32_t *npad, uint64_t *buttons, int32_t axes[4]);   // player 1's controller as read last
     int (*aoc_usable)(int index);                                          // add-on content index is there and opens
-    // An observation gate's handler, by its name and its pinned number (peanuts/obs-gates.tsv): 0, or -1 when the number is out of range or already served
+    // An observation gate's handler, by its name and its pinned number (release/obs-gates.tsv): 0, or -1 when the number is out of range or already served
     int (*gate)(const char *name, int number, void (*fn)(uint64_t *regs, int param));
     int (*hooks)(const dm_mod_hooks_t *hooks);                             // 0, or -1 when the host has no room for another library's hooks
     // Appended in ABI 1 (a library built before them checks the smaller size it knows and never reads them; one that uses them checks size covers them):

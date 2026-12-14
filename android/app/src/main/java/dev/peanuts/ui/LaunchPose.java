@@ -5,7 +5,7 @@ package dev.peanuts.ui;
  * time since the game was started. Home's layer (LaunchLift) and the start screen in the game's process (StartCover) ask it with the same time
  * (SystemClock.uptimeMillis, the same in every process), so the switch between their windows shows no step, whenever it comes. The cover lifts out of its
  * place (Motion's FOCUS), then grows into the start screen's place (EMPHASIS); the peanut and the name rise in as it settles (ENTER). Under reduced motion
- * nothing moves: everything is at its place and fades in. No Android class: the JVM test drives it (peanuts/tests/test_launch_lift.py).
+ * nothing moves: everything is at its place and fades in. No Android class: the JVM test drives it (tests/test_launch_lift.py).
  */
 final class LaunchPose {
     static final int LIFT_MS = 130, GROW_MS = 320, GROUND_MS = 180, MARK_AT = 330, MARK_MS = 180, LETTER_AT = 270, END_MS = 510;

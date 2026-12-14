@@ -583,7 +583,7 @@ def read_tags(res):
 def drop_stale(res, deps, wanted, out, kept):
     """The results folder is the title's (PackService Outputs.results) and stays until a job is done: a job that did not finish leaves its results to the next
     job of the title, which may have other split pairs or absences (an add-on imported since), and the tool would take them (a review found this before it
-    was published; Leftover in peanuts/tests/test_shader_reuse.py). Before the tool runs (kept this run's, out its output folder), deleted:
+    was published; Leftover in tests/test_shader_reuse.py). Before the tool runs (kept this run's, out its output folder), deleted:
     - every result, unless this run is a Resume of the run that wrote the tags (the same output folder: the same job) with the same translator (its sources
       are not in vk_android_build.py's result key, nor in DMSH_VK_CHAIN): another job's translations are not this one's to take, the sample's least, which
       the check must translate now (TAGS missing: an earlier app's run, or one that did not go by these rules);
@@ -857,7 +857,7 @@ def reuse(argv):
         if kept:
             # unchecked with the kept shaders: each vertex shader paired with a kept pixel shader, which this run translates padded with the kept entry's inputs
             # (vk_android_build.py translate_keys reads them from it); its result is keyed without them, so a failed check or a stop before it would leave it
-            # for the run after (a review found this before it was published; Padding in peanuts/tests/test_shader_reuse.py)
+            # for the run after (a review found this before it was published; Padding in tests/test_shader_reuse.py)
             unchecked = set(kept) | {v for v, ps in deps.pairs.items() if any(p in kept for p in ps)}
             tmp = os.path.join(res, MARK + '.tmp'); Path(tmp).write_text(json.dumps(sorted(unchecked))); os.replace(tmp, os.path.join(res, MARK))
         code = run_build(argv, {'DM_GAME': str(prof)} if prof else {})

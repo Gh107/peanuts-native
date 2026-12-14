@@ -47,4 +47,4 @@ The 7.0.0 update's large NCZ has 157,670 ranges, past the importer's limit of 65
 - A match, Qualcomm's driver, prewarm seed.
 - The importer's NCZ range limit.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

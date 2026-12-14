@@ -18,7 +18,7 @@ package dev.peanuts.build;
  * <p>
  * Parts done before this run (a resumed build) count with their planned time, so the bar goes on near where it stopped. Each part's own percent
  * ({@link #stepPercent}) and the seconds it ran ({@link #seconds}) are there for a page that lists the steps. No Android classes:
- * BuildPercentJvmTest runs it on a plain JVM (peanuts/tests/test_build_percent.py). Synchronized: the import and the capture report from threads of their own.
+ * BuildPercentJvmTest runs it on a plain JVM (tests/test_build_percent.py). Synchronized: the import and the capture report from threads of their own.
  */
 final class BuildPercent {
     /** The parts of a build. 1-5 are Prepare's steps in its order (Prepare.STEPS, job.json's "steps"), capture the run-time shaders (RuntimeShaders) */

@@ -5,7 +5,7 @@ import dev.peanuts.online.OnlineStatus.Reason;
 
 import java.util.Arrays;
 
-/** OnlineRun.decide on the JVM (peanuts/tests/test_play_mode.py): Nextendo's status first, then the start's mods */
+/** OnlineRun.decide on the JVM (tests/test_play_mode.py): Nextendo's status first, then the start's mods */
 public final class OnlineRunJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
     private static final long H = 3600_000L;

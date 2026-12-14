@@ -1,0 +1,4 @@
+# Game IDs that shared code names today (scripts/check_game_ids.py). This list only shrinks: each row is a game
+# that a profile key or a profile row should describe instead (peanuts-docs/project/ARCHITECTURE.md). path	id	kind
+dm/tools/android_replay.py	040074A01BF12000	title
+scripts/dropped.py	0400486024DEC000	title

@@ -1,4 +1,4 @@
-// PEANUTS: Presses on the JVM (peanuts/tests/test_game_page.py); prints "ok <n>" or throws
+// PEANUTS: Presses on the JVM (tests/test_game_page.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 import static dev.peanuts.ui.Presses.ACTION_DOWN;

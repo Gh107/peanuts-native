@@ -1,4 +1,4 @@
-// The saves folder's rules (SavesFolder) on the JVM, run by peanuts/tests/test_save_folder.py with SaveStore, SaveMigrate and UserSaveDirs.
+// The saves folder's rules (SavesFolder) on the JVM, run by tests/test_save_folder.py with SaveStore, SaveMigrate and UserSaveDirs.
 package dev.nxnative.android;
 
 import java.io.File;

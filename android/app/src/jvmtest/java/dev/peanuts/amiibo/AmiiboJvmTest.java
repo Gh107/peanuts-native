@@ -16,7 +16,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * The amiibo store without Android (peanuts/tests/test_amiibo.py): the app's table (AmiiboAPI's, from the repository), what a dump tells without keys,
+ * The amiibo store without Android (tests/test_amiibo.py): the app's table (AmiiboAPI's, from the repository), what a dump tells without keys,
  * imports of files and ZIP packs, the player's amiibo with the games' data the host writes, and the description the host's stand reads.
  * The dumps are made here, with made-up IDs and UIDs: no amiibo data of any kind is in the test.
  * args: the table (res/raw/amiibo_db.tsv), a work folder.

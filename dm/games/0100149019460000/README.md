@@ -6,7 +6,7 @@
 
 ## Status
 
-Provisional (2026-11-30). Packed on the PC from update 1.4.0 with the four chapter DLC: all three modules rewritten, all 35,537 shaders translated and valid for `spirv-val`. On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+Provisional (2026-11-30). Packed on the PC from update 1.4.0 with the four chapter DLC: all three modules rewritten, all 35,537 shaders translated and valid for `spirv-val`. On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 AYN Thor (Turnip 27.0.0-R2, 2026-11-30): boots with the survey's memory keys (62 GB engine region in the 64 GB alias region, footprint up to 3.6 GB), all four DLC mounted, title, New Game, difficulty select, the opening movie (subsdk0 movie decoder) and free walking in the station; 59.2-59.8 fps almost throughout (dips to 37-38 on two loads), GPU busy p50 5-10 ms; audio at 48 kHz with underruns at the start only; no crash in 3 runs; autosaves written and resumed with Continue; a relaunch reads the pipeline cache and starts without a prepare. The profile offers frame rate caps from 20 to 120 fps (see [Frame rate](#frame-rate)).
 

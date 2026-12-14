@@ -1,4 +1,4 @@
-// PEANUTS: LaunchPose on the JVM (peanuts/tests/test_launch_lift.py); prints "ok <n>" or throws
+// PEANUTS: LaunchPose on the JVM (tests/test_launch_lift.py); prints "ok <n>" or throws
 package dev.peanuts.ui;
 
 /**

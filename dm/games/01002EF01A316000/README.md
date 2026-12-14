@@ -8,7 +8,7 @@ Blobfish's *Brotato* (Godot 3.6.1 with its own NVN renderer, SDK `20.5.17`, NVN)
 
 Provisional (2026-11-30). Made for Android from the survey and `profile_guess.py`, PC-split and packed from update 1.1.14.5a (`v786432`): 139 shaders, 115 from `main` and 24 from `boot.hvp`. On the AYN Odin 2 it plays at 60 fps on Turnip T30 and on Qualcomm's driver 512.676, with no crash, no missing shader and nothing seen wrong: Turnip 15.2 minutes to wave 8, Qualcomm 2.4 minutes, 3 waves. Host game speed 0.992 to 0.998. Qualcomm's lowest fps report, 43.0, is one 313 ms frame 16 s in, before the first wave, while the game wrote its settings and save files and two pipelines were made in the background. On 2026-12-09 (a newer test app): Turnip 27.0.0-R2 10.8 minutes played to about wave 10, 60 fps, host game speed 0.997; Qualcomm 23.6 minutes, the smoke route into wave 1 and then no input, 60 fps, host game speed 1.000. Details in [Tested on](#tested-on).
 
-- **Smoke route** ([`smoke.tsv`](smoke.tsv)): an empty save, Start, Well-Rounded and the SMG (fixed picks, not Random) into wave 1, which the SMG holds with no input until "Wave completed". Run on the Odin 2 (Turnip T30) with `peanuts/scripts/device_smoke.py`: PASS.
+- **Smoke route** ([`smoke.tsv`](smoke.tsv)): an empty save, Start, Well-Rounded and the SMG (fixed picks, not Random) into wave 1, which the SMG holds with no input until "Wave completed". Run on the Odin 2 (Turnip T30) with `scripts/device_smoke.py`: PASS.
 
 The library needs shader draw parameters (`library_caps.py`: 54 vertex modules use `DrawParameters`).
 
@@ -47,4 +47,4 @@ The RomFS is two Blobfish `.hvp` archives, `boot.hvp` (2 MB, 747 files) and `dat
 - Saves across a relaunch not checked.
 - A run killed by Android and resumed; the touchscreen in play; devices other than the Odin 2: not checked.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

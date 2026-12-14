@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The gate numbers of the game's patches.py rows, pinned in peanuts/obs-gates.tsv: a pack keeps the numbers it was rewritten with
+// The gate numbers of the game's patches.py rows, pinned in release/obs-gates.tsv: a pack keeps the numbers it was rewritten with
 enum { OBS_MK8_CUPS = 35, OBS_MK8_HUD = 36 };
 
 extern const dm_mod_host_t *ctgp_host;   // mod_ctgp.c (the tests give their own)

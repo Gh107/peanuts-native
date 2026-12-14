@@ -112,4 +112,4 @@ In event dialogue, hold X to fast-forward; A advances and confirms the default a
 - Later areas in both games and combat on the Mac. Ten shader records carry the translator's unresolved `imageBuffer` handle-source diagnostic; those paths were not played.
 - Unsigned iPhone build and user-run iPhone validation.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). Use Turnip: on Qualcomm's own driver (676.53) the picture is overexposed at 60 fps. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). Use Turnip: on Qualcomm's own driver (676.53) the picture is overexposed at 60 fps. <!-- PEANUTS: on the 0.2.0 release list -->

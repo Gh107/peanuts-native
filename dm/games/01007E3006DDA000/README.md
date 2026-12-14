@@ -11,7 +11,7 @@ Update 4.0.0a (v393216) on base 1.0.0. SDK 4.4.1. HAL Laboratory's own engine on
 
 All three caps were measured on Turnip 27.0.0-R2, and 30 and 20 on Qualcomm's driver too (Frame rate). Not run on the Mac.
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
 ## Tested on
 

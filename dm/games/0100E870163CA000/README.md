@@ -73,4 +73,4 @@ No `patches.py` and no `shader_key_skip`: no shader was missing from the library
 - The app's own import and Prepare of the NSP (the runs used a pack made on a PC from the same tree).
 - `pso_manifest.tsv` and a prewarm seed (the runs' pipeline keys).
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->

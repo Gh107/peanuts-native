@@ -8,7 +8,7 @@ import java.util.Map;
  * What each row of Settings does and its app default, for the bottom screen's explanation of the row the focus is on (SettingsPage, BottomPanel's
  * explanation page). Keyed by the row's title as Settings builds it (SettingsSections has the same titles). The default is the words the row's value
  * shows on a fresh install; null for a row that opens a page or does something (Rescan, Share log), and for a default that depends on the device.
- * Plain Java, no Android: peanuts/tests/test_settings_explain.py runs SettingsHelpJvmTest on it.
+ * Plain Java, no Android: tests/test_settings_explain.py runs SettingsHelpJvmTest on it.
  */
 public final class SettingsHelp {
     private SettingsHelp() {}

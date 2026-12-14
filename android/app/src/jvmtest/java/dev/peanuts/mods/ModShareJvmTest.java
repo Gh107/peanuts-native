@@ -4,7 +4,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** Add mod's rules (ModShare): what a shared file is, and which game a mod's zip is for. Prints "ok" (peanuts/tests/test_mod_share.py) */
+/** Add mod's rules (ModShare): what a shared file is, and which game a mod's zip is for. Prints "ok" (tests/test_mod_share.py) */
 public final class ModShareJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 

@@ -2,7 +2,7 @@
 package dev.peanuts.mii;
 
 /**
- * MiiLook on the JVM (peanuts/tests/test_mii_parts.py): the colour tables and their lookups, how each part is coloured, and where the face parts sit on the face
+ * MiiLook on the JVM (tests/test_mii_parts.py): the colour tables and their lookups, how each part is coloured, and where the face parts sit on the face
  * texture: mirrored halves, sizes and turns that follow the Mii's values, the layout scaling with the texture's size. The table values are vee's (MIT or
  * Apache-2.0); the test checks known ones and the rules, not every number again.
  */
