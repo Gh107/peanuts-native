@@ -23,6 +23,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#endif
+
 enum { NBATCH = 16, MAXR = 1024, NKEY = 8, MAXSPLIT = 256 };
 typedef struct { uint32_t nan, inf, first, pad, nz[4], mx[4]; } res_t;   // nz, mx: per channel, texels with |c| > 1/1024 and the largest |c| (float bits)
 typedef struct { uint64_t frame, serial; uint32_t pass, fmt, w, h, lv, layer, d0, ndraws, nkeys; uint64_t vs[NKEY], fs[NKEY]; int bind, tid; uint32_t dz; uint64_t stats; } rec_t;   // stats: DM_VK_TEX_STATS's fragment shader (0: a NaN scan)
@@ -32,22 +36,34 @@ static VkPipeline g_pipe, g_pipe3, g_fetch; static VkPipelineLayout g_lay; stati
 static uint32_t g_pass; static uint64_t g_pvs[NKEY], g_pfs[NKEY]; static uint32_t g_pn, g_pdraws, g_d0;   // g_pdraws: draws of the game's pass so far, g_d0: the segment's first
 static uint64_t g_probe, g_from_frame; static uint32_t g_big; static int g_split, g_nsplit; static uint32_t g_step = 64, g_from, g_to = UINT32_MAX; static uint64_t g_only;
 static _Atomic int g_lines; static int g_maxl = 200;
-static uint32_t g_ts_gen = UINT32_MAX; static uint64_t g_ts_keys[NKEY], g_ts_last[NKEY]; static int g_ts_n; static _Atomic int g_ts_lines;   // DM_VK_TEX_STATS (replay thread)
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+static uint32_t g_ts_gen = UINT32_MAX; static uint64_t g_ts_keys[NKEY], g_ts_last[NKEY]; static int g_ts_n;
+#endif
+static _Atomic int g_ts_lines;   // DM_VK_TEX_STATS (replay thread)
 static struct { uint64_t fs; int bind, tid; } g_ts_seen[512]; static int g_ts_nseen;   // DM_VK_TEX_STATS: descriptions logged
 
 int vka_nan_on(void) {
     static int v = -1; if (v >= 0) return v;
-    const char *e = getenv("DM_VK_NANSCAN"); v = e && atoi(e) > 0 && V.push_desc ? atoi(e) : 0;
-    if (v >= 2) {
-        const char *s = getenv("DM_VK_NANSCAN_STEP"), *r = getenv("DM_VK_NANSCAN_DRAWS"); if (s && atoi(s) > 0) g_step = (uint32_t)atoi(s);
-        const char *o = getenv("DM_VK_NANSCAN_SERIAL"); if (o) g_only = strtoull(o, NULL, 10);
-        if (r) { char *x; g_from = (uint32_t)strtoul(r, &x, 10); if (*x == '-') g_to = (uint32_t)strtoul(x + 1, NULL, 10); }
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const struct PnEngineConfig *cfg = vka_rt_cfg();
+    int lvl = cfg ? cfg->exec.nanscan_level : 0;
+    v = lvl > 0 && V.push_desc ? lvl : 0;
+    if (v >= 2 && cfg) {
+        if (cfg->exec.nanscan_step > 0) g_step = cfg->exec.nanscan_step;
+        g_only = cfg->exec.nanscan_serial;
+        g_from = cfg->exec.nanscan_draws_from;
+        g_to = cfg->exec.nanscan_draws_to;
         VLOG("DM_VK_NANSCAN=2: passes split every %u draws in draws %u-%u of a pass%s, at most %d splits a submission", g_step, g_from, g_to, g_only ? " into DM_VK_NANSCAN_SERIAL" : "", MAXSPLIT);
     } else if (v) VLOG("DM_VK_NANSCAN: every pass's float attachments are scanned for NaN / infinite texels");
-    float bf = (float)VKA_ENV_OPT("DM_VK_NANSCAN", "big", 0);   // finite texels above this count as infinite: values out of a shader's range
+    uint32_t big_bits = cfg ? cfg->exec.nanscan_big_bits : 0;
+    float bf = 0.0f; memcpy(&bf, &big_bits, sizeof bf);   // finite texels above this count as infinite: values out of a shader's range
     if (v && bf > 0) { memcpy(&g_big, &bf, 4); VLOG("DM_VK_NANSCAN big=: texels above %g count as infinite", bf); }
-    { int ml = (int)VKA_ENV_OPT("DM_VK_NANSCAN", "lines", 0); if (ml > 0) g_maxl = ml; }   // the lines logged in all (default 200)
-    double ff = VKA_ENV_OPT("DM_VK_NANSCAN", "from", -1); if (v && ff >= 0) { g_from_frame = (uint64_t)ff; VLOG("DM_VK_NANSCAN from=: scans from frame %llu", (unsigned long long)g_from_frame); }
+    { int ml = cfg ? cfg->exec.nanscan_lines : 0; if (ml > 0) g_maxl = ml; }   // the lines logged in all (default 200)
+    int64_t ff = cfg ? cfg->exec.nanscan_from_frame : -1;
+    if (v && ff >= 0) { g_from_frame = (uint64_t)ff; VLOG("DM_VK_NANSCAN from=: scans from frame %llu", (unsigned long long)g_from_frame); }
+#else
+    v = 0;
+#endif
     return v;
 }
 // DM_VK_NANSCAN=2, after a draw: 1 = end the Vulkan pass now for a scan (the game's pass goes on)
@@ -154,16 +170,27 @@ static int scan_one(VkCommandBuffer cb, batch_t *b, vka_img *im, uint32_t lv, ui
 // (every level and layer, outside the pass): which input holds NaN / infinite texels. 1 = this draw is one (the caller ends the pass and calls vka_nan_inputs)
 int vka_nan_probe(uint64_t fs) {
     static uint64_t last = ~0ull; static int init; uint64_t key = g_probe;
-    if (!init) { init = 1; const char *e = getenv("DM_VK_NANSCAN_FS"); if (e) g_probe = key = strtoull(e, NULL, 16); }
+    if (!init) {
+        init = 1;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+        const struct PnEngineConfig *cfg = vka_rt_cfg();
+        if (cfg) g_probe = key = cfg->exec.nanscan_fs;
+#endif
+    }
     if (!key || fs != key || last == vka_frame()) return 0;
     last = vka_frame(); return 1;
 }
 // DM_VK_TEX_STATS: 1 = set (its keys parsed again after each live change)
 int vka_texstats_on(void) {
-    uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    struct PnLiveControls *live = vka_rt_live();
+    if (!live) return 0;
+    uint32_t g = atomic_load_explicit(&live->generation, memory_order_acquire);
     if (g != g_ts_gen) {
-        g_ts_gen = g; char b[256]; int n = 0;
-        if (vka_env_str("DM_VK_TEX_STATS", b, sizeof b)) for (const char *q = b; *q && n < NKEY;) { char *e; unsigned long long k = strtoull(q, &e, 16); if (e == q) break; g_ts_keys[n++] = k; q = *e == ',' ? e + 1 : e; }
+        g_ts_gen = g;
+        uint32_t cnt = atomic_load_explicit(&live->tex_stats_count, memory_order_acquire);
+        int n = (int)(cnt < (uint32_t)NKEY ? cnt : (uint32_t)NKEY);
+        for (int i = 0; i < n; i++) g_ts_keys[i] = atomic_load_explicit(&live->tex_stats_keys[i], memory_order_relaxed);
         static uint64_t prev[NKEY]; static int nprev = -1; int changed = n != nprev; for (int i = 0; !changed && i < n; i++) changed = prev[i] != g_ts_keys[i];
         if (changed) {
             memcpy(prev, g_ts_keys, sizeof prev); nprev = n; atomic_store(&g_ts_lines, 0); memset(g_ts_last, 0xff, sizeof g_ts_last); g_ts_nseen = 0;
@@ -172,20 +199,36 @@ int vka_texstats_on(void) {
         g_ts_n = n;
     }
     return g_ts_n > 0 && V.push_desc;
+#else
+    return 0;
+#endif
 }
 // DM_VK_TEX_STATS: 1 = this draw's fragment shader is one, its first draw this frame, and lines are left (the caller ends the pass and calls vka_nan_inputs)
 int vka_texstats_probe(uint64_t fs) {
-    if (!vka_texstats_on() || vka_enc_on() || atomic_load(&g_ts_lines) >= VKA_ENV("DM_VK_TEX_STATS_LINES", 200)) return 0;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    struct PnLiveControls *live = vka_rt_live();
+    int lim = live ? atomic_load_explicit(&live->tex_stats_lines, memory_order_relaxed) : 200;
+    if (!vka_texstats_on() || vka_enc_on() || atomic_load(&g_ts_lines) >= lim) return 0;
+    uint32_t max_draws = live ? atomic_load_explicit(&live->tex_stats_draws, memory_order_relaxed) : 1u;
     static uint32_t ndr[NKEY];   // DM_VK_TEX_STATS_DRAWS (live, default 1): draws of this fragment shader scanned this frame so far
     for (int i = 0; i < g_ts_n; i++) if (g_ts_keys[i] == fs) {
         if (g_ts_last[i] != vka_frame()) { g_ts_last[i] = vka_frame(); ndr[i] = 0; }
-        if (ndr[i] >= (uint32_t)VKA_ENV("DM_VK_TEX_STATS_DRAWS", 1)) return 0;
+        if (ndr[i] >= max_draws) return 0;
         ndr[i]++; return 1;
     }
+#else
+    (void)fs;
+#endif
     return 0;
 }
 int vka_texstats_room(void) {   // counts a line only while below the limit, so a larger DM_VK_TEX_STATS_LINES set later gives room again
-    int lim = VKA_ENV("DM_VK_TEX_STATS_LINES", 200), n = atomic_load(&g_ts_lines);
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    struct PnLiveControls *live = vka_rt_live();
+    int lim = live ? atomic_load_explicit(&live->tex_stats_lines, memory_order_relaxed) : 200;
+#else
+    int lim = 200;
+#endif
+    int n = atomic_load(&g_ts_lines);
     while (n < lim) if (atomic_compare_exchange_weak(&g_ts_lines, &n, n + 1)) return 1;
     return 0;
 }

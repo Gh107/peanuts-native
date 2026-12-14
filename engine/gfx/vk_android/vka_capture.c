@@ -21,6 +21,10 @@
 #include <sys/stat.h>
 #include <zlib.h>
 
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#endif
+
 #ifndef MIN
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -203,7 +207,12 @@ void vcap_iface(const prog_t *p, uint64_t out[6]) {
     }
 }
 void vcap_shlib_path(char *out, size_t n) {
-    const char *e = getenv("DM_VK_SHLIB"), *l = vka_shader_lib_path();
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const char *e = vka_rt_str(PnConfigStrId_Shlib);
+#else
+    const char *e = NULL;
+#endif
+    const char *l = vka_shader_lib_path();
     if (l && *l) snprintf(out, n, "%s", l);   // the one loaded: an older library of the same ABI while the update runs
     else if (e && *e) snprintf(out, n, "%s", e);
     else { const char *dir = dm_module_dir(); snprintf(out, n, "%s/shaders/" DMSH_VK_DIR_PREFIX "%s/" DMSH_VK_LIB_FILE, dir && *dir ? dir : ".", DMSH_VK_CHAIN); }
@@ -234,7 +243,12 @@ static char g_cap_where[96]; static const uint8_t *g_cap_where_base, *g_cap_orig
 static int nvn_cap_enabled(void) {
     if (g_cap_frame >= 0) return (g_cap_frame > 0 || g_cap_at_s > 0) && !g_cap_done;
     g_cap_frame = 0;
-    const char *e = getenv("DM_NVN_CAPTURE"); int f = 0, n = 0, used = 0; double s = 0;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const char *e = vka_rt_str(PnConfigStrId_NvnCapture);
+#else
+    const char *e = NULL;
+#endif
+    int f = 0, n = 0, used = 0; double s = 0;
     if (!e || !*e) return 0;
     if (e[0] == '@') { if (sscanf(e + 1, "%lf:%d:%n", &s, &n, &used) >= 2 && used && s > 0) used++; else used = 0; }
     else if (sscanf(e, "%d:%d:%n", &f, &n, &used) < 2 || f < 1) used = 0;
@@ -469,7 +483,11 @@ extern char **environ;
 static void cap_head(void) {
     cap_buf h = {0}; char line[2048], lib[1024];
 #define KV(...) do { int n_ = snprintf(line, sizeof line, __VA_ARGS__); cap_buf_put(&h, line, (size_t)MIN(n_, (int)sizeof line - 1)); } while (0)
-    const char *commit = getenv("DM_BUILD_COMMIT"), *tmp = getenv("DM_TEMP"), *pc = getenv("DM_VK_PCACHE");
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const char *commit = vka_rt_str(PnConfigStrId_BuildCommit), *tmp = vka_rt_str(PnConfigStrId_Temp), *pc = vka_rt_str(PnConfigStrId_Pcache);
+#else
+    const char *commit = NULL, *tmp = NULL, *pc = NULL;
+#endif
     vcap_shlib_path(lib, sizeof lib);
     KV("format\t%u\n", CAP_VERSION); KV("backend\tvulkan\n"); KV("iface\t%d\n", VCAP_IFACE); KV("chain\t%s\n", DMSH_CHAIN); KV("vk_chain\t%s\n", DMSH_VK_CHAIN);
     KV("commit\t%s\n", commit && *commit ? commit : "unknown"); KV("title\t%s\n", DM_GAME_ID); KV("build\t%s\n", dm_main_build());

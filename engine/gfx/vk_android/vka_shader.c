@@ -23,6 +23,33 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define SHADER_CFG_GET(field, def) ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->shader.field : (def); })
+#else
+#define SHADER_CFG_GET(field, def) (def)
+#endif
+
+enum {
+    SHADER_STR_SHLIB_MODS,
+    SHADER_STR_SHLIB,
+    SHADER_STR_NVN_SHDUMP,
+};
+
+static inline const char *shader_str(int which) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    switch (which) {
+    case SHADER_STR_SHLIB_MODS: return vka_rt_str(PnConfigStrId_ShlibMods);
+    case SHADER_STR_SHLIB: return vka_rt_str(PnConfigStrId_Shlib);
+    case SHADER_STR_NVN_SHDUMP: return vka_rt_str(PnConfigStrId_NvnShdump);
+    default: return NULL;
+    }
+#else
+    (void)which;
+    return NULL;
+#endif
+}
+
 static vka_shlib g_lib; static int g_lib_state;   // 0 not tried, 1 loaded, -1 none
 static char g_lib_path[1024];                       // the library loaded (vka_shader_lib_path)
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -44,14 +71,15 @@ static const uint32_t g_stage_bit[8] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_ST
 static void sg_plan(unsigned sg) {
     static const char *const nm[8] = {"vertex", "tess control", "tess evaluation", "geometry", "fragment", "compute", "task", "mesh"};
 #define SG_OK(n) (sg == 64 ? ((n) == 32 || (n) == 64) : (n) == sg)
-    unsigned pin = 0; int pm = VKA_ENV("DM_VK_SUBGROUP_PIN", V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY); uint32_t pin_stages = pm == 1 ? V.subgroup_req_stages : V.subgroup_req_stages & (uint32_t)pm;   // PEANUTS: pm 0 on Qualcomm's driver
+    unsigned pin = 0; int pm_cfg = SHADER_CFG_GET(subgroup_pin, -1); int pm = pm_cfg >= 0 ? pm_cfg : (V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY); uint32_t pin_stages = pm == 1 ? V.subgroup_req_stages : V.subgroup_req_stages & (uint32_t)pm;   // PEANUTS: pm 0 on Qualcomm's driver
     if (V.subgroup_min != V.subgroup_max && pin_stages)
         for (unsigned c = sg; c >= 32 && !pin; c /= 2) if (SG_OK(c) && c >= V.subgroup_min && c <= V.subgroup_max) pin = c;
     // Turnip's geometry stage computes subgroup operations wrong at a pinned 64 (T30, Mesa 26.3: DKB's terrain culling GS 5d537f7630ec3671 left the cave walls black; one-lane
     // subgroups there drew them right, with every other stage pinned). Eden leaves geometry out of Turnip's subgroup stages too. DM_VK_SUBGROUP_GS (restart): 0 = the geometry
     // stage runs one-lane subgroups, 1 = as the device reports; default 0 on VK_DRIVER_ID_MESA_TURNIP, 1 on other drivers
     uint32_t stages = V.subgroup_stages;
-    if (!VKA_ENV("DM_VK_SUBGROUP_GS", V.driver_id != VK_DRIVER_ID_MESA_TURNIP)) stages &= ~(uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT;
+    int sgs_cfg = SHADER_CFG_GET(subgroup_gs, -1);
+    if (!(sgs_cfg >= 0 ? sgs_cfg : (V.driver_id != VK_DRIVER_ID_MESA_TURNIP))) stages &= ~(uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT;
     char q[256]; size_t qn = 0; q[0] = 0; int one_new = 0;
     for (int i = 0; i < 8; i++) {
         if (i >= DMSH_VK_STAGE_TS && !V.mesh) continue;
@@ -77,8 +105,8 @@ uint32_t vka_shader_sg_pin(int stage) { return stage >= 0 && stage < 8 ? g_sg_pi
 // base module instead (cs_variant): the rewrite makes SubgroupSize 1 and the lane 0 but leaves SubgroupId, so every invocation of a subgroup would share one slot
 static int g_shuffle_lds = -1;
 static void shuffle_plan(void) {
-    const char *ev = getenv("DM_VK_SHUFFLE_LDS");
-    int want = ev && *ev ? atoi(ev) != 0 : V.driver_id == VK_DRIVER_ID_MESA_TURNIP;
+    int sl_cfg = SHADER_CFG_GET(shuffle_lds, -1);
+    int want = sl_cfg >= 0 ? (sl_cfg != 0) : (V.driver_id == VK_DRIVER_ID_MESA_TURNIP);
     int fits = V.props.limits.maxComputeSharedMemorySize >= DMSH_VK_SHARED_MAX;
     g_shuffle_lds = want && fits;
     VLOG("compute subgroup shuffles: %s", g_shuffle_lds ? "through workgroup memory where the library has the module (DM_VK_SHUFFLE_LDS=0: the instruction)"
@@ -88,7 +116,7 @@ static void shuffle_plan(void) {
 // 0 = neither (the shuffle module is rewritten like any other)
 static int g_one_lane_base = -1;
 static int one_lane_base(void) {
-    if (g_one_lane_base < 0) { const char *ev = getenv("DM_VK_ONE_LANE_BASE"); g_one_lane_base = !(ev && *ev && !atoi(ev)); }
+    if (g_one_lane_base < 0) g_one_lane_base = SHADER_CFG_GET(one_lane_base, true) ? 1 : 0;
     return g_one_lane_base;
 }
 static int one_lane_forced(uint64_t key);
@@ -122,7 +150,7 @@ unsigned vka_shader_lib_differs(void) { return g_lib_state > 0 ? g_lib.differs :
 #define VKA_MOD_LIBS 8
 static vka_shlib g_mlib[VKA_MOD_LIBS]; static unsigned g_nmlib;
 static void mod_libs_load(void) {
-    const char *env = getenv("DM_VK_SHLIB_MODS"); char *list = env && *env ? strdup(env) : NULL, *save = NULL;
+    const char *env = shader_str(SHADER_STR_SHLIB_MODS); char *list = env && *env ? strdup(env) : NULL, *save = NULL;
     for (char *p = list ? strtok_r(list, ":", &save) : NULL; p; p = strtok_r(NULL, ":", &save)) {
         char err[256] = ""; vka_shlib *L = &g_mlib[g_nmlib];
         if (g_nmlib == VKA_MOD_LIBS) { VRED("mod shader library %s left out: only %d are read", p, VKA_MOD_LIBS); continue; }
@@ -146,7 +174,7 @@ static const dmsh_vk_entry *lib_find(uint64_t key, const vka_shlib **L) {
 static int lib_load(void) {
     if (g_lib_state) return g_lib_state > 0;
     g_lib_state = -1;
-    char path[1024], err[256]; const char *e = getenv("DM_VK_SHLIB"); const char *dir = dm_module_dir(); dir = dir && *dir ? dir : ".";
+    char path[1024], err[256]; const char *e = shader_str(SHADER_STR_SHLIB); const char *dir = dm_module_dir(); dir = dir && *dir ? dir : ".";
     if (e && *e) snprintf(path, sizeof path, "%s", e);
     else snprintf(path, sizeof path, "%s/shaders/" DMSH_VK_DIR_PREFIX "%s/" DMSH_VK_LIB_FILE, dir, DMSH_VK_CHAIN);
     int have = !access(path, R_OK) && vka_shlib_open(&g_lib, path, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_ABI, err, sizeof err);
@@ -198,8 +226,7 @@ static int lib_load(void) {
          g_lib.size / 1e6, DMSH_CHAIN, DMSH_VK_CHAIN, inputs, sg, sa ? sa : 1);
     g_lib_state = 1;
     mod_libs_load();   // PEANUTS: the mods' own shaders (above)
-    const char *ck = getenv("DM_VK_SHLIB_CHECK");
-    if (ck && atoi(ck)) vka_shlib_check_all(&g_lib);
+    if (SHADER_CFG_GET(shlib_check, false)) vka_shlib_check_all(&g_lib);
     return 1;
 }
 // The library played as one number: FNV-1a of its header (chains, game, profile inputs, table sizes, blob size, ABI), which every rebuild or shader update changes. 0 = none
@@ -319,7 +346,7 @@ static VkResult VKAPI_CALL csm_addr64(VkDevice d, const VkShaderModuleCreateInfo
 }
 void vka_shader_addr64_hook(int has_int64) {
     // DM_VK_I64_ADDR_LOWER (restart): 1 rewrites with any device (a test on one that has shaderInt64), 0 never; unset: only without shaderInt64
-    int sw = VKA_ENV("DM_VK_I64_ADDR_LOWER", -1), on = vka_spv_addr64_wanted(sw, has_int64);
+    int sw = SHADER_CFG_GET(i64_addr_lower, -1), on = vka_spv_addr64_wanted(sw, has_int64);
     g_addr64_reason = sw >= 0 ? "DM_VK_I64_ADDR_LOWER=1" : "the device lacks shaderInt64";
     VLOG("64-bit integers in shaders: the device %s shaderInt64; address-only ones %s", has_int64 ? "has" : "lacks", on ? "rewritten to 32-bit words" : "kept");
     if (!on || !vk.vkCreateShaderModule || vk.vkCreateShaderModule == csm_addr64) return;
@@ -385,7 +412,7 @@ static const char *dyn_refusal(const vka_shlib *L, const dmsh_vk_entry *e, const
         if (b[i].kind == DMSH_VK_KIND_DRVCB && b[i].reg == 2 && b[i].set == DMSH_VK_SET_DRAW) c2 = b[i].binding;
     }
     if (!nd) return NULL;
-    int mode = VKA_ENV("DM_VK_TEX_DYN", -1);
+    int mode = SHADER_CFG_GET(tex_dyn, -1);
     if (mode == 0) return "dynamic texture handles (DM_VK_TEX_DYN=0)";
     if (mode == 1) return NULL;
     const dmsh_vk_module *m = vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
@@ -436,12 +463,15 @@ static const char *refusal(const vka_shlib *L, const dmsh_vk_entry *e) {
 // are off, those keys only); 1,<key>[,<key>...] = both
 static uint64_t g_one_env[16]; static int g_one_nenv, g_one_mode;   // g_one_mode: 0 = the profile's keys by driver, 1 = on, -1 = off
 static void one_lane_env(void) {
-    const char *q = getenv("DM_VK_ONE_LANE");
-    if (q && !strcmp(q, "0")) g_one_mode = -1;
-    else {
-        if (q && q[0] == '1' && (!q[1] || q[1] == ',')) g_one_mode = 1, q += q[1] ? 2 : 1;
-        for (; q && *q && g_one_nenv < 16;) { char *e; uint64_t v = strtoull(q, &e, 16); if (e == q) break; if (v) g_one_env[g_one_nenv++] = v; q = *e ? e + 1 : e; }
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const struct PnEngineConfig *cfg = vka_rt_cfg();
+    if (cfg) {
+        g_one_mode = cfg->shader.one_lane_mode;
+        uint32_t nk = cfg->shader.one_lane_nkeys;
+        if (nk > 16) nk = 16;
+        for (uint32_t i = 0; i < nk; i++) g_one_env[g_one_nenv++] = cfg->shader.one_lane_keys[i];
     }
+#endif
     int on = g_one_mode > 0 || (!g_one_mode && V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
     if (DM_GAME_NSUBGROUP_ONE_LANE) VLOG("profile subgroup_one_lane (%d shader key%s): %s%s", DM_GAME_NSUBGROUP_ONE_LANE, DM_GAME_NSUBGROUP_ONE_LANE == 1 ? "" : "s",
                                          g_one_mode < 0 ? "off (DM_VK_ONE_LANE=0)" : g_one_mode > 0 ? "on (DM_VK_ONE_LANE=1)" : on ? "on (Qualcomm's driver; DM_VK_ONE_LANE=0: off)" : "off (this driver; DM_VK_ONE_LANE=1: on)",
@@ -482,7 +512,8 @@ static void single_lane(uint64_t key, int stage, uint32_t **w, size_t *nb) {
 // once per shader for the first few
 static void gs_fill(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     if (stage != DMSH_VK_STAGE_GS) return;
-    if (!VKA_ENV("DM_VK_GS_FILL", V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY)) return;
+    int gf = SHADER_CFG_GET(gs_fill, -1);
+    if (!(gf >= 0 ? gf : (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY))) return;
     size_t on = 0; char e[256] = ""; uint32_t *o = vka_spv_gs_fill(*w, *nb / 4, &on, e, sizeof e);
     if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("geometry shader %016llx: not made to emit a primitive when it emits none: %s", (unsigned long long)key, e); } return; }
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("geometry shader %016llx: emits a degenerate primitive where it would emit none (DM_VK_GS_FILL)", (unsigned long long)key);
@@ -493,7 +524,8 @@ static void gs_fill(uint64_t key, int stage, uint32_t **w, size_t *nb) {
 // fragment stage runs the library's subgroup operations (not one lane) and the device has quad operations. Logged once per shader for the first few
 static void quad_shfl(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     if (stage != DMSH_VK_STAGE_FS || !V.subgroup_quad || runs_one_lane(key, stage)) return;
-    if (!VKA_ENV("DM_VK_QUAD_SHFL", V.driver_id == VK_DRIVER_ID_MESA_TURNIP)) return;
+    int qs = SHADER_CFG_GET(quad_shfl, -1);
+    if (!(qs >= 0 ? qs : (V.driver_id == VK_DRIVER_ID_MESA_TURNIP))) return;
     size_t on = 0; int sites = 0; char e[200] = ""; uint32_t *o = vka_spv_quad_shfl(*w, *nb / 4, &on, &sites, e, sizeof e);
     if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("pixel shader %016llx: warp shuffles inside a quad not made quad operations: %s", (unsigned long long)key, e); } return; }
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: %d warp shuffle%s inside a quad made quad operations (DM_VK_QUAD_SHFL)", (unsigned long long)key, sites, sites == 1 ? "" : "s");
@@ -533,7 +565,7 @@ static int tabpool_plan(const vka_shlib *L, const dmsh_vk_entry *e, vka_tabpool 
     return n;
 }
 static const tp_ent *tabpool_of(const vka_shlib *L, const dmsh_vk_entry *e) {
-    static int env = -1; if (env < 0) { const char *q = getenv("DM_VK_TABLE_POOL"); env = !(q && q[0] == '0'); }
+    static int env = -1; if (env < 0) env = SHADER_CFG_GET(table_pool, true) ? 1 : 0;
     if (!env || !e) return NULL;
     static _Thread_local tp_ent tl;   // PEANUTS: what callers read: a copy made under the lock (a later entry's realloc moves g_tp)
     pthread_mutex_lock(&g_tpmu);
@@ -589,7 +621,7 @@ typedef struct {
 static csimg_ent *g_ci; static size_t g_nci, g_cicap; static pthread_mutex_t g_cimu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_ci_on, g_ci_sites;
 static const csimg_ent *csimg_of(const vka_shlib *L, const dmsh_vk_entry *e) {
-    static int env = -1; if (env < 0) { const char *q = getenv("DM_VK_CS_IMG_UBO"); env = !(q && q[0] == '0'); }
+    static int env = -1; if (env < 0) env = SHADER_CFG_GET(cs_img_ubo, true) ? 1 : 0;
     if (!env || !e || e->stage != DMSH_VK_STAGE_CS) return NULL;
     static _Thread_local csimg_ent tl;
     pthread_mutex_lock(&g_cimu);
@@ -1067,13 +1099,14 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         if (!why && !m) why = "no base module";
         memset(s->fcomp, 0xf, sizeof s->fcomp);
         if (m && V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
-        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
+        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && SHADER_CFG_GET(fout_comps, true) ? s->fcomp : NULL, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
         if (m && !why && vka_rs_on() && s->mods[DMSH_VK_MOD_BASE]) rs_scan(s, L, s->e, m);   // PEANUTS: DM_RES_SCALE: its use of the translator's scale code (above)
         // PEANUTS: the formats its shader images declare (vka_imgdecl.h), when it has any. Not on Qualcomm's driver (512.676, Adreno 740): an R32_UINT / R32G32_UINT view
         // puts that format in the image's format list, the driver then makes the image without UBWC, and Kirby Star Allies' G-buffer, drawn uncompressed, came out in five
         // vertical strips (DM_VK_UBWC=0 gives the same strips with no such view); the declared format's views stay off there (peanuts-docs/reference/rendering.md)
         // A compute shader's formats are read there too: img_retype (vka_draw.c) tells a raw access from a formatted one by them (vka_imgdecl.h vkid_float_rule)
-        s->idecl_views = (uint8_t)(VKA_ENV("DM_VK_IMG_DECL", V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY) != 0);
+        int idv = SHADER_CFG_GET(img_decl, -1);
+        s->idecl_views = (uint8_t)((idv >= 0 ? idv : (V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY)) != 0);
         if (m && !why && (s->idecl_views || e->stage == DMSH_VK_STAGE_CS)) {
             int img = 0; for (uint32_t k = 0; k < s->e->bind_count; k++) img |= s->b[k].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             size_t nb = 0; char e3[96]; uint32_t *w = img ? vka_shlib_spirv(L, m, &nb, e3, sizeof e3) : NULL;
@@ -1082,7 +1115,7 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
                                if (k == 1 || !(k & (k - 1))) VLOG("shader images in their declared format: %llu shaders declare one (this one %016llx, %d image%s; DM_VK_IMG_DECL=0 off)",
                                                                   (unsigned long long)k, (unsigned long long)key, nd, nd == 1 ? "" : "s"); } }
         }
-        if (!why && e->stage == DMSH_VK_STAGE_GS && VKA_ENV("DM_VK_GS_CLAIM", 1)) {   // memory writes: made once per primitive (vka_spv_gs_claim)
+        if (!why && e->stage == DMSH_VK_STAGE_GS && SHADER_CFG_GET(gs_claim, true)) {   // memory writes: made once per primitive (vka_spv_gs_claim)
             char e2[256] = ""; s->gs_fx = gs_words(s, NULL, NULL, e2, sizeof e2);
             if (s->gs_fx < 0) VRED("geometry shader %016llx: memory writes not put under a claim (%s): drawn as it is, its writes repeated by the device's runs of each primitive", (unsigned long long)key, e2);
             else if (s->gs_fx) VLOG("geometry shader %016llx: %d memory writes, made by one run per primitive (a claim word per primitive at set 0 binding %d)", (unsigned long long)key, s->gs_fx, VKA_GS_CLAIM_BINDING);
@@ -1262,7 +1295,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
             if (atomic_fetch_add(&n, 1) < 32)
                 VRED("shader %016llx (program stage %u) is not in the shader library", (unsigned long long)key, i);
             static const char *shd; static int shd_init;
-            if (!shd_init) { shd = getenv("DM_NVN_SHDUMP"); shd_init = 1; if (shd && *shd) mkdir(shd, 0777); }
+            if (!shd_init) { shd = shader_str(SHADER_STR_NVN_SHDUMP); shd_init = 1; if (shd && *shd) mkdir(shd, 0777); }
             if (shd && p->sd[i].control) {
                 char path[1024]; FILE *f; uint32_t ncode = 0, nctl = 0;
                 nvn_ctl_lens(p->sd[i].control, &nctl, &ncode);
