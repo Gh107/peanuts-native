@@ -8,7 +8,7 @@ import android.view.Surface;
  * libnxhost_&lt;title ID&gt;.so, with its profile compiled in, and its own shim libnxlaunch_&lt;title ID&gt;.so; the JNI names are the same in each).
  * Each call does nothing (false, -1) in a host without that entry point.
  */
-final class Native {
+public final class Native {
     private static String loaded;
 
     private Native() {}
@@ -16,25 +16,44 @@ final class Native {
     /** Loads the host of a game this APK runs (Profile). Throws IllegalStateException with a sentence for the user when it has none, or another game's is loaded */
     static synchronized void load(String titleId) {
         if (titleId.equals(loaded)) return;
-        if (loaded != null) throw new IllegalStateException("this process runs the host of " + loaded + ", not " + titleId);
+        if (loaded != null && !(BuildConfig.NX_GENERIC_HOST && "*".equals(loaded)))
+            throw new IllegalStateException("this process runs the host of " + loaded + ", not " + titleId);
         String why = Profile.missing(titleId, null);
         if (why != null) throw new IllegalStateException(why);
-        try {
-            // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so for every title instead of a pair per title;
-            // the title's own data comes from its profile.bin at start (DM_PROFILE_PATH, engine/host/main.c host_preload), not from which library got loaded.
-            if (BuildConfig.NX_GENERIC_HOST) { System.loadLibrary("nxhost"); System.loadLibrary("nxlaunch"); }
-            else { System.loadLibrary("nxhost_" + titleId); System.loadLibrary("nxlaunch_" + titleId); }
-        } catch (UnsatisfiedLinkError e) {
-            throw new IllegalStateException("The host of " + titleId + " cannot be loaded: " + e.getMessage());
+        if (!"*".equals(loaded)) {
+            try {
+                // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so for every title instead of a pair per title;
+                // the title's own data comes from its profile.bin at start (DM_PROFILE_PATH, engine/host/main.c host_preload), not from which library got loaded.
+                if (BuildConfig.NX_GENERIC_HOST) { System.loadLibrary("nxhost"); System.loadLibrary("nxlaunch"); }
+                else { System.loadLibrary("nxhost_" + titleId); System.loadLibrary("nxlaunch_" + titleId); }
+            } catch (UnsatisfiedLinkError e) {
+                throw new IllegalStateException("The host of " + titleId + " cannot be loaded: " + e.getMessage());
+            }
         }
         loaded = titleId;
+    }
+
+    /** Loads the game-agnostic host library directly in generic-host builds without requiring Profile entries; falls back to the first profile in per-game builds. */
+    static synchronized void loadStandalone() {
+        if (loaded != null) return;
+        if (BuildConfig.NX_GENERIC_HOST) {
+            try {
+                System.loadLibrary("nxhost");
+                System.loadLibrary("nxlaunch");
+            } catch (UnsatisfiedLinkError e) {
+                throw new IllegalStateException("The host cannot be loaded: " + e.getMessage());
+            }
+            loaded = "*";
+            return;
+        }
+        load(Profile.first().titleId);
     }
 
     /** Starts nxhost_main(args) on a thread with an 8 MB stack after setting env (KEY=VALUE) and sending stdout / stderr to logPath. 0 = started. */
     static native int start(String[] args, String[] env, String logPath, String cwd);
 
     /** A launcher line in the host's log. */
-    static native void note(String line);
+    public static native void note(String line);
 
     /** PEANUTS: a Nextendo game token renewed during the run, for the host's next sign-in (engine/peanuts/net/pn_account.c); nothing in a host without online play. */
     static native void nextendoToken(String token);
@@ -150,6 +169,18 @@ final class Native {
     static native int selftest(Surface surface, int frames);
     /** PEANUTS: the environment the selftest's Vulkan device is made under (KEY=VALUE: the picked GPU driver), set and logged before {@link #selftest} */
     static native void selftestEnv(String[] env);
+
+    /** Standalone HAL capability probe ("peanuts-hal-probe/1" JSON, nxhost_vk_hal_probe) without initializing replay; null if unavailable. */
+    static native String halProbe(String[] env);
+
+    /** Whether this host has nxhost_vk_conformance. */
+    static native boolean hasConformance();
+
+    /** Runs the synthetic conformance suite (nxhost_vk_conformance). 0 = passed, >0 = failure count, -1 = not in this host. */
+    static native int conformance(Surface surface, String filter, String outPath);
+
+    /** Runs the standalone conformance suite with optional Mali simulation flags (nxhost_conformance_run). 0 = passed, nonzero = failure/error. */
+    static native int conformanceRun(String filter, String outJsonPath, boolean forceShadow, boolean forceBcnFallback, boolean forceNoNullDesc);
 
     /** The player a gamepad drives (0..7), -1 when it has none (yet). */
     static native int devicePlayer(int device);

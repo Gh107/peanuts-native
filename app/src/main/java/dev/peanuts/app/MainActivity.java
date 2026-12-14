@@ -51,10 +51,11 @@ public final class MainActivity extends Activity {
     private PeanutBackgroundView bananas;   // the drifting bananas behind the screen
     private TextView poppedText;   // Settings › About: "Bananas Popped: n" (null when Settings is not shown)
     private Ui.Setting overlayRow, resRow, capRow, upsRow, sharpRow, drsRow, lsfgRow, gpuRow, updateRow, timeRow;
-    private boolean resumed, settingsPage;
-    private boolean advancedOpen;   // the Advanced page (AdvancedPage) is open over Settings or a game's page
+    private boolean resumed;
+    public boolean settingsPage;
+    public boolean advancedOpen;   // the Advanced page (AdvancedPage) is open over Settings or a game's page
     private String advancedTitleId, advancedName;   // its game (null: Settings' page for every game)
-    private Game settingsGame;   // the game whose settings page shows (GameSettings), else null
+    public Game settingsGame;   // the game whose settings page shows (GameSettings), else null
     private dev.peanuts.ui.PagePlace libraryPlace;   // PEANUTS: touch scroll of the library under a game page
     private String libraryCover;   // controller focus returns to this game, even if its cover moved
     private boolean merged;   // the list's duplicates were merged (Game.collapse) since this activity started
@@ -112,7 +113,7 @@ public final class MainActivity extends Activity {
 
     /** Home ↔ Settings */
     /** The Advanced page in place of the current one (AdvancedPage); Back returns to it */
-    void openAdvanced(String titleId, String name) {
+    public void openAdvanced(String titleId, String name) {
         advancedOpen = true;
         advancedTitleId = titleId;
         advancedName = name;
@@ -120,14 +121,14 @@ public final class MainActivity extends Activity {
         build();
     }
 
-    private void closeAdvanced() {
+    public void closeAdvanced() {
         advancedOpen = false;
         build();
         dev.peanuts.ui.PagePlace.uncover(pageScroll());   // PEANUTS: the page back where it was when Advanced opened
         if (resumed) onResumeViews();
     }
 
-    private void page(boolean settings) {
+    public void page(boolean settings) {
         advancedOpen = false;
         if (settingsPage == settings && settingsGame == null) return;
         boolean backFromGame = !settings && settingsGame != null;
@@ -205,7 +206,7 @@ public final class MainActivity extends Activity {
     private static void awake() { dev.peanuts.ui.Ambient.poke(android.os.SystemClock.uptimeMillis()); }
 
     /** The game's page at its top (another tab) */
-    void gameSettingsTop() { if (settingsGame != null) dev.peanuts.ui.Feel.tab(pageRoot(), 2, this::build); }   // PEANUTS: was build(); a tab's tap and L1 / R1 click, and what is under the header and the tabs (children 0 and 1, GameSettings.build) enters
+    public void gameSettingsTop() { if (settingsGame != null) dev.peanuts.ui.Feel.tab(pageRoot(), 2, this::build); }   // PEANUTS: was build(); a tab's tap and L1 / R1 click, and what is under the header and the tabs (children 0 and 1, GameSettings.build) enters
 
     /** The page's ScrollView (Ui.page: the first view above the bananas) */
     private android.widget.ScrollView pageScroll() {
@@ -503,7 +504,7 @@ public final class MainActivity extends Activity {
         sharpRow.value(GameUpscaler.sharpName(GameUpscaler.sharp(this)));
         sharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_FSR ? View.VISIBLE : View.GONE);
         drsRow.value(Prefs.DRS_NAMES[Prefs.drs(this)]);
-        lsfgRow.value(!BuildConfig.NX_LSFG ? "Not in this build" : Lsfg.on(this) ? "On · " + Lsfg.multiplier(this) + "x" + (Lsfg.find(this) == null ? " · Lossless.dll missing" : "") : "Off");
+        lsfgRow.value(dev.peanuts.ui.FrameGenSheet.summaryText(Lsfg.state(this)));
         GpuDriver.Info d = GpuDriver.selected(this);
         gpuRow.value(d == null ? "System" : d.label());
         timeRow.value(TimeOfDay.label(this));
@@ -1014,7 +1015,7 @@ public final class MainActivity extends Activity {
     }
 
     /** A game in app storage (Copy into the app, GameCopy) or a .nup picked in place (PickedNup: its stand-in path is in app storage) is read without All files access */
-    boolean needAccess(File game) { return (game == null || !CopyPlan.inApp(AppStorage.root(this), game.getPath())) && needAccess(); }
+    public boolean needAccess(File game) { return (game == null || !CopyPlan.inApp(AppStorage.root(this), game.getPath())) && needAccess(); }
 
     /** Whether Home's access card is worth showing: no game yet, or one that is read where it is by its path */
     private boolean listNeedsAccess() {
@@ -1180,6 +1181,7 @@ public final class MainActivity extends Activity {
         if (request == PICK_DLL) {
             String err = Lsfg.install(this, data.getData());
             dev.peanuts.ui.Toasts.makeText(this, err == null ? "Lossless.dll installed" : "Lossless.dll not installed: " + err, Toast.LENGTH_LONG).show();
+            refreshSettings();
             return;
         }
         String path = PathUtil.treeToPath(data.getData());
@@ -1462,7 +1464,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null).show();
     }
 
-    void launch(Game card) {
+    public void launch(Game card) {
         final Game asked = card;   // PEANUTS: the card as asked for, before its edition switch: what Play without mods starts again (modsNotReady)
         dev.peanuts.play.PlayMode.launching(this, card.titleId);   // PEANUTS: the device's player ID for Peanuts Local, made in the launcher before any start, and a fresh Nextendo game token (PlayMode)
         if (needAccess(new File(card.gameDir))) return;
@@ -1728,15 +1730,17 @@ public final class MainActivity extends Activity {
 
     /** Frame generation's settings and the Lossless.dll found (or a manual pick when it is in none of the known places) */
     private void frameGen() {
-        dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(this);
-        File dll = Lsfg.find(this);
-        Lsfg.rows(this, box, Lsfg.note + (dll != null ? "" : ". Put it in Documents/Emulation/bios or Switch2, or pick it."), null, () -> {});
-        box.group(Ui.small(this, "Ported from Eden (GPL-3.0-or-later). Lossless.dll is yours; it is never part of the app."));
-        Ui.sheet(this, "Frame generation", box).setPositiveButton("Done", null).setOnDismissListener(d -> refreshSettings())
-                .setNeutralButton("Pick Lossless.dll", (d, w) -> {
-                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                    startActivityForResult(i, PICK_DLL);
-                }).show();
+        dev.peanuts.ui.FrameGenSheet.show(this, Lsfg.state(this), new dev.peanuts.ui.FrameGenSheet.Actions() {
+            @Override public void onToggle(boolean enabled) { Lsfg.on(MainActivity.this, null, enabled); }
+            @Override public void onMultiplierChanged(int multiplier) { Lsfg.setMultiplier(MainActivity.this, multiplier); }
+            @Override public void onTargetRateChanged(int targetRate) { Lsfg.setTarget(MainActivity.this, targetRate); }
+            @Override public void onFlowChanged(int flowPercent) { Lsfg.setFlow(MainActivity.this, flowPercent); }
+            @Override public void onPickDll() {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                startActivityForResult(i, PICK_DLL);
+            }
+            @Override public void onDone() { refreshSettings(); }
+        });
     }
 
     private void shareLog() { shareLog((String) null); }
