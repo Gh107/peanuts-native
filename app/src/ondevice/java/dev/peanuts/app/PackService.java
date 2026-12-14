@@ -1554,11 +1554,7 @@ public final class PackService extends Service {
         if (dev.peanuts.build.NspDirect.isDirect(dump)) {
             hasExtraAddons = !dev.peanuts.build.NspDirect.pythonAocPaths(dump).isEmpty();
         } else if (Nup.isNup(dump)) {
-            try {
-                if (!Nup.open(dump).of(Nup.ADDON).isEmpty() || !Nup.companions(dump).isEmpty()) {
-                    hasExtraAddons = true;
-                }
-            } catch (IOException ignored) {
+            if (!Nup.companions(dump).isEmpty()) {
                 hasExtraAddons = true;
             }
             Nup.Ref romfsRef = Nup.parse(upRomfs);

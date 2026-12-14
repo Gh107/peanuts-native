@@ -22,8 +22,8 @@ use shader_split::synth::{
     build_bnsh, build_glslc_single, build_nvn_ctl, build_nvn_gfx_code,
 };
 use shader_split::{
-    scan_nup_subtree, scan_pfs0, scan_switch_romfs, ShaderCollector, ShaderStage, SplitConfig,
-    SplitError,
+    scan_nup_subtree, scan_nup_subtree_prefixed, scan_pfs0, scan_switch_romfs, ShaderCollector,
+    ShaderStage, SplitConfig, SplitError,
 };
 
 const SMALL_MAX_BLOB: usize = 64 * 1024;
@@ -306,4 +306,68 @@ fn oversized_unknown_blob_fails_closed_across_containers() {
     let mut c_pfs = ShaderCollector::new(SplitConfig::default());
     let err_pfs = scan_pfs0(&mut pfs0, "main", &mut c_pfs, SMALL_MAX_BLOB);
     assert!(matches!(err_pfs, Err(SplitError::MalformedContainer { .. })));
+}
+
+#[test]
+fn nup_subtree_prefixed_tags_addon_sources() {
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x8888_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 601);
+    let addon_dksh = build_glslc_single(&vs_ctl, &vs_code);
+
+    let ps_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x8888_0002]);
+    let ps_ctl = build_nvn_ctl(ps_code.len() as u32, None, 0, 602);
+    let shared_dksh = build_glslc_single(&ps_ctl, &ps_code);
+
+    let nup_img = build_nup(&[
+        NupBuildPackage {
+            title_id: 0x0100_0000_0004_0000,
+            version: 0,
+            kind: NupPackageKind::Base,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/Shared.dksh", &shared_dksh)],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_0000_0004_1008,
+            version: 0,
+            kind: NupPackageKind::Addon,
+            flags: 0,
+            exefs: &[],
+            romfs: &[
+                ("Shader/AddonOnly.dksh", &addon_dksh),
+                ("Shader/Shared.dksh", &shared_dksh),
+            ],
+        },
+    ]);
+
+    let mut nup = NupReader::open(Cursor::new(&nup_img)).unwrap();
+    let base_pkg = nup.select_package("base").unwrap().clone();
+    let addon_pkg = nup
+        .packages()
+        .iter()
+        .find(|p| p.kind == NupPackageKind::Addon)
+        .unwrap()
+        .clone();
+
+    let mut collector = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &base_pkg, NupSubtree::Romfs, &mut collector, SMALL_MAX_BLOB).unwrap();
+    scan_nup_subtree_prefixed(
+        &mut nup,
+        &addon_pkg,
+        NupSubtree::Romfs,
+        Some("/aoc/8"),
+        &mut collector,
+        SMALL_MAX_BLOB,
+    )
+    .unwrap();
+
+    assert_eq!(collector.unique_count(), 2);
+    let sources: Vec<&str> = collector
+        .unique_shaders()
+        .values()
+        .map(|s| s.source.as_str())
+        .collect();
+    assert!(sources.iter().any(|s| s.starts_with("/aoc/8/Shader/AddonOnly.dksh#")));
+    assert!(sources.iter().any(|s| s.starts_with("/Shader/Shared.dksh#")));
+    assert!(!sources.iter().any(|s| s.starts_with("/aoc/8/Shader/Shared.dksh")));
 }

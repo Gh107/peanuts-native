@@ -819,3 +819,97 @@ fn jni_crate_rewrite_pack_multimodule_nup_patches_and_variants() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn jni_split_scans_embedded_nup_addons_and_prefers_base_sources() {
+    let tmp = std::env::temp_dir().join("peanuts_jni_smoke_nup_addons");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let shared_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x9900_0001]);
+    let shared_ctl = build_nvn_ctl(shared_code.len() as u32, None, 0, 701);
+    let shared_dksh = build_glslc_single(&shared_ctl, &shared_code);
+
+    let old_addon_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x9900_0002]);
+    let old_addon_ctl = build_nvn_ctl(old_addon_code.len() as u32, None, 0, 702);
+    let old_addon_dksh = build_glslc_single(&old_addon_ctl, &old_addon_code);
+
+    let new_addon_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x9900_0003]);
+    let new_addon_ctl = build_nvn_ctl(new_addon_code.len() as u32, None, 0, 703);
+    let new_addon_dksh = build_glslc_single(&new_addon_ctl, &new_addon_code);
+
+    let second_addon_code = build_nvn_cs_code(&[0x9900_0004]);
+    let second_addon_ctl = build_nvn_ctl(second_addon_code.len() as u32, Some([4, 4, 1]), 0, 704);
+    let second_addon_dksh = build_glslc_single(&second_addon_ctl, &second_addon_code);
+
+    let nup_bytes = build_nup(&[
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_0000,
+            version: 0,
+            kind: NupPackageKind::Base,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/UpdateShared.dksh", &shared_dksh)],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_0000,
+            version: 65536,
+            kind: NupPackageKind::Update,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/UpdateShared.dksh", &shared_dksh)],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_1001,
+            version: 0,
+            kind: NupPackageKind::Addon,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/OldDlc1.dksh", &old_addon_dksh)],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_1001,
+            version: 65536,
+            kind: NupPackageKind::Addon,
+            flags: 0,
+            exefs: &[],
+            romfs: &[
+                ("Shader/NewDlc1.dksh", &new_addon_dksh),
+                ("Shader/UpdateShared.dksh", &shared_dksh),
+            ],
+        },
+        NupBuildPackage {
+            title_id: 0x0100_0000_0005_1002,
+            version: 0,
+            kind: NupPackageKind::Addon,
+            flags: 0,
+            exefs: &[],
+            romfs: &[("Shader/Dlc2.dksh", &second_addon_dksh)],
+        },
+    ]);
+
+    let nup_path = tmp.join("game.nup");
+    std::fs::write(&nup_path, &nup_bytes).unwrap();
+
+    let out_dir = tmp.join("split_full");
+    let json = split_shaders_to_dir(&nup_path, &out_dir, "nup:update/65536").expect("split nup with addons");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["unique_count"], 3);
+
+    let map_tsv = std::fs::read_to_string(out_dir.join("shader_map.tsv")).unwrap();
+    assert!(map_tsv.contains("\t/Shader/UpdateShared.dksh"));
+    assert!(!map_tsv.contains("\t/aoc/1/Shader/UpdateShared.dksh"));
+    assert!(map_tsv.contains("\t/aoc/1/Shader/NewDlc1.dksh"));
+    assert!(!map_tsv.contains("OldDlc1"));
+    assert!(map_tsv.contains("\t/aoc/2/Shader/Dlc2.dksh"));
+
+    // Single-subtree mode (nup:<sel>@romfs) keeps add-ons excluded.
+    let out_sub = tmp.join("split_sub");
+    let json_sub =
+        split_shaders_to_dir(&nup_path, &out_sub, "nup:update/65536@romfs").expect("split subtree only");
+    let vs: serde_json::Value = serde_json::from_str(&json_sub).unwrap();
+    assert_eq!(vs["unique_count"], 1);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
