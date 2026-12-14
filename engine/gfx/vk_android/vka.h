@@ -21,7 +21,20 @@
 #define VRED(...) LOG("[RED] vk: " __VA_ARGS__)
 // PEANUTS: DM_VK_RED_REPEAT=<n> prints each VRED_ONCE site up to n times (default 1, as before): a failure that recurs later in a run, after its first
 // print, was silent (Mario Kart 8 Deluxe's black attract race, issue #6, printed nothing while it was black)
-static inline int vka_red_repeat(void) { static int n = -1; if (n < 0) { const char *e = getenv("DM_VK_RED_REPEAT"); n = e && atoi(e) > 0 ? atoi(e) : 1; } return n; }
+#if defined(__ANDROID__)
+int vka_rt_red_repeat(void);
+static inline int vka_red_repeat(void) {
+    static _Atomic int n = -1;
+    int v = atomic_load_explicit(&n, memory_order_relaxed);
+    if (v < 0) {
+        v = vka_rt_red_repeat();
+        atomic_store_explicit(&n, v, memory_order_relaxed);
+    }
+    return v;
+}
+#else
+static inline int vka_red_repeat(void) { return 1; }
+#endif
 #define VRED_ONCE(...) do { static _Atomic int once_; if (atomic_fetch_add(&once_, 1) < vka_red_repeat()) VRED(__VA_ARGS__); } while (0)   // PEANUTS: repeat (above)
 
 #define VKA_GLOBAL_FNS(X) X(vkCreateInstance) X(vkEnumerateInstanceExtensionProperties) X(vkEnumerateInstanceLayerProperties) X(vkEnumerateInstanceVersion)
@@ -794,6 +807,7 @@ void vka_nan_commit(uint64_t fence);
 int vka_tex_csa_probe(const int *tids, const uint8_t *dims, const uint8_t *rws, int nb, VkCommandBuffer cb, vka_csa_bind *out);   // PEANUTS: compute storage image alias copy
 VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t *used_slots, VkFormat *actual);   // PEANUTS: compute storage image alias copy
 void vka_draw_stats(uint64_t *draws, uint64_t *skipped, uint64_t *dispatches, uint64_t *pipelines);
+void vka_rp_stats(uint64_t *rp, uint64_t *bar_full, uint64_t *bar_scoped, uint64_t *bar_kept);
 void vka_draw_run_break(void);   // an instanced run (DM_VK_INSTANCE) is not extended past this point (an occlusion query boundary)
 void vka_oq_draw(void);          // vka_exec.c Occlusion queries: a draw about to be recorded in the open pass (begins a query while counting)
 void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded inside it: its query ends
@@ -818,4 +832,24 @@ enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period);   // PEANUTS(upstream-candidate): acq_s, game_wait_s
 uint64_t vka_refresh_ns(void);   // vka_present.c: the panel's refresh period in ns from display timing, 0 when not known (present thread)
+#if defined(__ANDROID__)
+struct PnEngineConfig;
+struct PnLiveControls;
+void vka_rt_config_init(uint32_t baseline, uint64_t holds_mask);
+int vka_rt_config_gpu_floor_beat_default(void);
+const struct PnEngineConfig *vka_rt_cfg(void);
+struct PnLiveControls *vka_rt_live(void);
+int vka_rt_epoch_active(uint32_t gate_id);
+const char *vka_rt_str(uint32_t id);
+const char *vka_rt_str_or(uint32_t id, const char *fallback);
+size_t vka_rt_live_str(uint32_t id, char *out, size_t cap);
+int vka_rt_auto_key_set(const char *key);
+int vka_rt_selftest_frames(void);
+uint64_t vka_rt_debug_flags(void);
+int vka_rt_force_no_null_desc(void);
+void vka_rt_lsfg_env(int *enabled, int *mult, int *target, int *flow);
+void vka_rt_hal_force_flags(int *force_shadow, int *force_bcn_fallback);
+int vka_rt_fd_alias_enabled(void);
+int vka_rt_thermal_cap(void);
+#endif
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)
