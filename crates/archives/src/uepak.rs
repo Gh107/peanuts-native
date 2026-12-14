@@ -835,7 +835,7 @@ impl<R: Read + Seek> UePakReader<R> {
                 claimed: reader.raw_size(),
                 limit: usize::MAX as u64,
             })?;
-        let mut out = Vec::with_capacity(cap);
+        let mut out = Vec::with_capacity(cap.min(1 << 20));
         reader.write_all_to(&mut out, max_bytes)?;
         Ok(out)
     }
@@ -1137,6 +1137,15 @@ fn validate_pak_entry(
     }
 
     if matches!(entry.compression, UePakCompressionMethod::None) {
+        if entry.raw_size > entry.stored_size {
+            return Err(ArchiveError::CorruptData {
+                format: PAK_FORMAT,
+                detail: format!(
+                    "uncompressed entry '{path}' raw_size ({}) exceeds stored_size ({})",
+                    entry.raw_size, entry.stored_size
+                ),
+            });
+        }
         let data_start = entry
             .blocks
             .first()

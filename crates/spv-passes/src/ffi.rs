@@ -155,11 +155,19 @@ pub unsafe extern "C" fn spvn_call(
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: `m` is valid and `a` (if `na > 0`) has `na` elements.
         let handle = unsafe { &mut *m };
+        let mut aligned_tmp = Vec::new();
         let args = if na == 0 {
             &[]
-        } else {
-            // SAFETY: checked non-null and bounded.
+        } else if a.is_aligned() {
+            // SAFETY: checked non-null, aligned, and bounded.
             unsafe { slice::from_raw_parts(a, na) }
+        } else {
+            aligned_tmp.reserve_exact(na);
+            for i in 0..na {
+                // SAFETY: caller guarantees `a` points to `na` readable `i64`s.
+                aligned_tmp.push(unsafe { std::ptr::read_unaligned(a.add(i)) });
+            }
+            &aligned_tmp[..]
         };
         handle.clear_why();
         match handle.module.call_pass(pass, args) {

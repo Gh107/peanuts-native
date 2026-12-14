@@ -411,7 +411,7 @@ impl LzmaDecoder {
         let effective_dict = (props.dict_size as usize).max(MIN_DICT_ALLOC);
         let alloc_dict = match uncompressed_size {
             Some(0) => 1,
-            Some(u) if (u as usize) < effective_dict => (u as usize).max(MIN_DICT_ALLOC),
+            Some(u) if u < effective_dict as u64 => (u as usize).max(MIN_DICT_ALLOC),
             _ => effective_dict,
         };
         let num_lit_states = 1usize << (props.lc + props.lp);

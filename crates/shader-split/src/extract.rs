@@ -939,7 +939,10 @@ pub fn extract_ue_inline_shaders(
                 continue;
             }
             let n = u32_le(d, j - 4).unwrap_or(0) as usize;
-            if n < 8 || j + n + 4 > d.len() {
+            let Some(end) = j.checked_add(n).and_then(|v| v.checked_add(4)) else {
+                continue;
+            };
+            if n < 8 || end > d.len() {
                 continue;
             }
             let raw_len = u32_le(d, j + n).unwrap_or(0) as usize;

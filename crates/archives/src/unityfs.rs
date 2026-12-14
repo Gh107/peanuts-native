@@ -231,7 +231,7 @@ impl<R: Read + Seek> UnityFsReader<R> {
             });
         }
 
-        let initial_len = (file_len as usize).min(4096);
+        let initial_len = file_len.min(4096) as usize;
         let mut hdr = vec![0u8; initial_len];
         read_exact_at(&mut reader, 0, &mut hdr)?;
 
@@ -258,7 +258,7 @@ impl<R: Read + Seek> UnityFsReader<R> {
                 break (pv, ev, p2);
             }
             let cur_len = hdr.len();
-            let max_len = (file_len as usize).min(MAX_HEADER_BYTES);
+            let max_len = file_len.min(MAX_HEADER_BYTES as u64) as usize;
             if cur_len >= max_len {
                 let (_, p1) = parse_cstr(&hdr, 12, "UnityFS")?;
                 let (_, p2) = parse_cstr(&hdr, p1, "UnityFS")?;
@@ -2300,7 +2300,7 @@ impl SerializedFile {
             });
         }
 
-        let mut types = Vec::with_capacity(type_count as usize);
+        let mut types = Vec::with_capacity((type_count as usize).min(c.remaining() / 23));
         for _ in 0..type_count {
             let class_id = c.read_i32(FMT)?;
             let is_stripped = c.read_u8(FMT)?;

@@ -716,3 +716,42 @@ fn shader_code_archive_v2_roundtrip_and_adversarial() {
         })
     ));
 }
+
+#[test]
+fn uepak_rejects_uncompressed_entry_with_inflated_raw_size() {
+    let payload = b"HELLO_WORLD_1234";
+    let mut pak = build_uepak_v4(
+        "../../../",
+        &[UePakBuildEntry {
+            path: "uncompressed.bin",
+            data: payload,
+            compression: UePakBuildCompression::None,
+            encrypted: false,
+            block_size: 4096,
+        }],
+        false,
+        None,
+    )
+    .unwrap();
+
+    // Mutate raw_size (16i64) in v4 index while keeping stored_size = 16 -> 512 MiB
+    let mut mutated = false;
+    let needle = (payload.len() as i64).to_le_bytes();
+    for pos in pak.len().saturating_sub(160)..pak.len().saturating_sub(0x2d + 24) {
+        if pak[pos..pos + 8] == needle && pak[pos + 8..pos + 16] == needle {
+            pak[pos + 8..pos + 16].copy_from_slice(&((512i64) << 20).to_le_bytes());
+            mutated = true;
+            break;
+        }
+    }
+    assert!(mutated);
+
+    let mut reader = UePakReader::open(Cursor::new(&pak)).unwrap();
+    assert!(matches!(
+        reader.read_entry_bounded("uncompressed.bin", 1u64 << 30),
+        Err(ArchiveError::CorruptData {
+            format: "UEPak",
+            ..
+        })
+    ));
+}

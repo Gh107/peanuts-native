@@ -505,10 +505,20 @@ impl SpvModule {
     }
 
     pub fn strip_arrays(&self, mut t: u32) -> Result<(u32, u64), SpvError> {
+        const MAX_ARRAY_DEPTH: usize = 256;
         let mut count = 1u64;
+        let mut depth = 0usize;
         while let Some(o) = self.op_of(t) {
             if o != OP_TYPE_ARRAY && o != OP_TYPE_RUNTIME_ARRAY {
                 break;
+            }
+            depth += 1;
+            if depth > MAX_ARRAY_DEPTH {
+                return Err(SpvError::fallback(
+                    "strip_arrays",
+                    line!(),
+                    "cyclic or overly nested array type",
+                ));
             }
             let x = &self.index.types[&t];
             if o == OP_TYPE_RUNTIME_ARRAY {

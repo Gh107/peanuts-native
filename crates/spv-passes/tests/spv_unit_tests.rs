@@ -605,3 +605,31 @@ fn exercises_all_39_pass_ids_cleanly() {
     assert!(m.call_pass(P_NINS, &[]).unwrap() > 10);
     assert_eq!(m.call_pass(P_IO_LOCATIONS, &[1]).unwrap(), 1);
 }
+
+#[test]
+fn cyclic_array_types_fail_safely_and_unaligned_ffi_args_work() {
+    let mut b = SpvBuilder::new();
+    b.cap(1);
+    b.memory_model();
+    let cyclic = b.id();
+    b.push(29, &[cyclic, cyclic]); // OpTypeRuntimeArray %cyclic %cyclic (cyclic self-ref)
+    let bytes = b.build();
+
+    let m = SpvModule::parse(&bytes).expect("parse cyclic module");
+    assert!(matches!(
+        m.strip_arrays(cyclic),
+        Err(SpvError::Fallback { .. })
+    ));
+
+    // Exercise misaligned `i64` arg buffer safely through `spvn_call` (`P_INS_WORDS` on ins 0).
+    let handle = unsafe { spvn_new(bytes.as_ptr(), bytes.len()) };
+    assert!(!handle.is_null());
+    let mut unaligned = [0u8; 24];
+    unaligned[1..9].copy_from_slice(&0i64.to_le_bytes());
+    let misaligned_ptr = unsafe { unaligned.as_ptr().add(1).cast::<i64>() };
+    assert_eq!(
+        unsafe { spvn_call(handle, P_INS_WORDS, misaligned_ptr, 1) },
+        2
+    );
+    unsafe { spvn_free(handle) };
+}
