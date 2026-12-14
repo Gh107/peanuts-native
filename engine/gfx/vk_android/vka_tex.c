@@ -3111,17 +3111,19 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
         uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1, z = is3d ? (im->depth >> lv ? im->depth >> lv : 1) : 1;
         uint32_t bx = (w + f->bw - 1) / f->bw, by = (h + f->bh - 1) / f->bh;
         size_t pitch = (size_t)bx * f->bpb, piece = pitch * by * z;
-        size_t stride = !linear ? pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, pitch);
-        if (stride < pitch) {
-            VRED_ONCE("texture serial %llu: linear upload stride %zu is smaller than row size %zu", (unsigned long long)t->serial, stride, pitch);
+        uint32_t sbx = bcn_fb ? (w + (uint32_t)sbw - 1) / (uint32_t)sbw : bx;
+        uint32_t sby = bcn_fb ? (h + (uint32_t)sbh - 1) / (uint32_t)sbh : by;
+        size_t spitch = bcn_fb ? (size_t)sbx * (size_t)sbpb : pitch;
+        size_t stride = !linear ? spitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, spitch);
+        if (stride < spitch) {
+            VRED_ONCE("texture serial %llu: linear upload stride %zu is smaller than row size %zu", (unsigned long long)t->serial, stride, spitch);
             free(part);
             return;
         }
         for (uint32_t ly = 0; ly < (linear ? 1 : im->layers); ly++) {
             vka_span s; if (!vka_scratch(piece, 16, &s)) { free(part); return; }
             if (bcn_fb) {
-                uint32_t sbx = (w + (uint32_t)sbw - 1) / (uint32_t)sbw, sby = (h + (uint32_t)sbh - 1) / (uint32_t)sbh;
-                size_t spitch = (size_t)sbx * (size_t)sbpb, spiece = spitch * sby * z;
+                size_t spiece = spitch * sby * z;
                 if (spiece > part_cap) { uint8_t *np = realloc(part, spiece); if (!np) { free(part); return; } part = np; part_cap = spiece; }
                 if (linear) { size_t st = im->d.stride ? im->d.stride : d->stride ? d->stride : spitch; for (uint32_t y = 0; y < sby; y++) memcpy(part + y * spitch, src + y * st, spitch); }
                 else if (nvn_deswizzle(d, lv + im->base, ly, src, part, spitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(part); return; }

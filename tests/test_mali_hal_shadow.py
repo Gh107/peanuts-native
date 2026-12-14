@@ -143,6 +143,8 @@ class TestMaliHalShadow(unittest.TestCase):
             "vka_bcn_fallback_vkfmt(",
             "vka_bcn_fallback_decode(",
             "vka_shadow_note_write(",
+            "nvn_tex_linear_stride(d, &t->L, spitch)",
+            "if (stride < spitch)",
         ):
             self.assertIn(sym, tex_src)
 
