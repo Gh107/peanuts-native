@@ -70,10 +70,10 @@ class Page(unittest.TestCase):
     def test_picture_matches_where_the_code_puts_things(self):
         """The companion's show() closes Peanuts' page on the second screen once it is up (also on a TV), so the picture says Android there; the black screen
         of Play on the TV is the built-in one; a clip-on screen is the one Android lists as on a cable"""
-        companion = (ROOT / 'app/src/main/java/dev/peanuts/Companion.java').read_text(encoding='utf-8')
-        show = body(companion, 'private static void show(Activity game, String gameName, DisplayManager dm) {')
+        companion = (ROOT / 'app/src/main/java/dev/peanuts/CompanionDisplayController.java').read_text(encoding='utf-8')
+        show = body(companion, 'private void show() {')
         self.assertRegex(show, r'shown\.show\(\);[^}]*wanted = -1;\s+GameScreen\.closeSoon\(\);')
-        self.assertIn('listenerDm.getDisplay(Display.DEFAULT_DISPLAY)', body(companion, 'private static void cover(Activity game) {'))
+        self.assertIn('listenerDm.getDisplay(Display.DEFAULT_DISPLAY)', body(companion, 'private void cover() {'))
         self.assertNotRegex(read('DeviceScreens.java'), r'"(Stats|Cover)"')
         screens = (ROOT / 'app/src/main/java/dev/peanuts/Screens.java').read_text(encoding='utf-8')
         self.assertIn('type(d) == ScreenRole.EXTERNAL', body(screens, 'public static boolean clipOn(Context c) {'))
