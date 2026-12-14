@@ -44,6 +44,8 @@ typedef struct dm_mod_host {
     int (*vertex_hook)(dm_mod_vertex_hook_t fn);
     // The calling thread's viewport request for the draw being recorded: call it from the vertex hook, once for a draw it changes
     dm_mod_vp_adjust_t *(*vp_adjust)(void);
+    // Single-boundary environment snapshot lookup (returns NULL when unset).
+    const char *(*env_get)(const char *key);
 } dm_mod_host_t;
 
 // What a mod library exports (default visibility): the gate numbers it serves, ending with 0, read before anything of the library runs; and its init, called

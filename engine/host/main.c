@@ -3,6 +3,7 @@
 #include "front.h"
 #include "pack_modules.h"
 #include "game_args.h"
+#include "pn_rt_env.h"
 #include "../gfx/nvn/dmsh_chain.h"
 #include <stdatomic.h>
 #include <sys/resource.h>
@@ -71,12 +72,14 @@ static void fastboot_apply(void) {
     for (char *kv = strtok_r(s, " ", &save); kv; kv = strtok_r(NULL, " ", &save)) {
         char *eq = strchr(kv, '='); if (!eq) continue; *eq = 0;
         if (!strncmp(kv, "PN_ONLINE", 9) || !strncmp(kv, "PN_NEXTENDO_", 12)) { LOG("[RED] DM_FASTBOOT: %s: online play's keys are the launcher's, not taken", kv); continue; }   // PEANUTS (dev.peanuts.online.OnlineEnv)
-        int had = getenv(kv) != NULL; if (!had) setenv(kv, eq + 1, 0);
-        LOG("DM_FASTBOOT: %s=%s%s", kv, had ? getenv(kv) : eq + 1, had ? " (set by the environment, kept)" : "");
+        int had = pn_env_get(kv) != NULL;
+        if (!had) { setenv(kv, eq + 1, 0); pn_env_set_override(kv, eq + 1); }
+        LOG("DM_FASTBOOT: %s=%s%s", kv, had ? pn_env_get(kv) : eq + 1, had ? " (set by the environment, kept)" : "");
     }
     free(s);
 }
 static void host_preload(int argc, char **argv) {
+    pn_env_refresh();
 #ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host (-PnxGenericHost=true): load the title's profile before anything below reads
     // DM_GAME_* (a profile/schema mismatch is a hard stop, never a silent default). DM_PROFILE_PATH is set by the launcher (GameActivity/PackService) beside DM_ROMFS;
     // DM_PROFILE_SEED (optional) is the same title's vk_prewarm.bin copy, "" when it has none.

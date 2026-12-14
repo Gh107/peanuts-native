@@ -12,6 +12,7 @@ static struct PnEngineConfig g_pn_cfg;
 static struct PnLiveControls g_pn_live;
 
 void vka_rt_config_init(uint32_t baseline, uint64_t holds_mask) {
+    pn_rt_env_init();
     pthread_mutex_lock(&g_rt_mu);
     if (!__atomic_load_n(&g_rt_init, __ATOMIC_RELAXED)) {
         g_pn_cfg = pn_engine_config_from_env(baseline, holds_mask);

@@ -2586,6 +2586,38 @@ extern "C" {
 #endif // __cplusplus
 
 /**
+ * Initializes the single-boundary process environment snapshot if not yet initialized.
+ */
+void pn_rt_env_init(void);
+
+/**
+ * Re-reads the process environment into the snapshot store while keeping earlier pointers valid
+ * and preserving explicit runtime overrides.
+ */
+void pn_rt_env_refresh(void);
+
+/**
+ * Returns a NUL-terminated pointer to the snapshot value for `key`, or `NULL` if unset.
+ *
+ * The returned pointer stays valid for the lifetime of the process and must never be freed.
+ *
+ * # Safety
+ *
+ * `key` must be either null or a valid, NUL-terminated UTF-8 string pointer.
+ */
+const char *pn_rt_env_get(const char *key);
+
+/**
+ * Sets or clears (`val == NULL`) an explicit override for `key` inside the snapshot store.
+ *
+ * # Safety
+ *
+ * `key` must be null or a valid NUL-terminated C string; `val` must be null or a valid
+ * NUL-terminated C string.
+ */
+void pn_rt_env_set_override(const char *key, const char *val);
+
+/**
  * Resolves whether `gate_id` is active for `baseline` and `holds` bitmask under `PN_EPOCH_FLOOR`.
  * Returns `false` if `gate_id` is not a valid `PnEpochGateId`.
  */

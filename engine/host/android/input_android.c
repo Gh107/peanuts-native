@@ -7,6 +7,7 @@
 #include "../pad_join.h"
 #include "input_android.h"
 #include "pad_motion.h"
+#include "pn_rt_env.h"
 #include <android/looper.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -275,7 +276,7 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
 static int g_env_ready, g_touch_log = -1;   // under g_mu
 static int touch_log(void) { if (!g_env_ready) return 0; if (g_touch_log < 0) g_touch_log = getenv("DM_TOUCH_LOG") != NULL; return g_touch_log; }
 static int g_feel_said, g_layout_said;   // under g_mu: logged since the last change
-void nxhost_input_env_changed(void) { pthread_mutex_lock(&g_mu); g_env_ready = 1; g_touch_log = -1; g_layout_said = 0; pthread_mutex_unlock(&g_mu); }
+void nxhost_input_env_changed(void) { pn_env_refresh(); pthread_mutex_lock(&g_mu); g_env_ready = 1; g_touch_log = -1; g_layout_said = 0; pthread_mutex_unlock(&g_mu); }
 static void log_said(void) {   // under g_mu
     static const char *const how[3] = {"finger point", "contact area", "both"};
     const nxin_touch *t = &g_touch;
