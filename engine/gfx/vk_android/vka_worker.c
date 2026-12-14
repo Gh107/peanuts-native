@@ -25,6 +25,25 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define WRK_CFG_BOOL(field, def) \
+    ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (c_->field ? 1 : 0) : (def); })
+#define WRK_CFG_I32(field, def) \
+    ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->field : (def); })
+#define WRK_CFG_U32(field, def) \
+    ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->field : (def); })
+#define WRK_LIVE_BOOL(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
+#define WRK_LIVE_U32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
+#else
+#define WRK_CFG_BOOL(field, def) (def)
+#define WRK_CFG_I32(field, def) (def)
+#define WRK_CFG_U32(field, def) (def)
+#define WRK_LIVE_BOOL(field, def) (def)
+#define WRK_LIVE_U32(field, def) (def)
+#endif
 uint64_t vka_frame(void);
 void vka_exec_sub_frame(uint64_t f);
 void vka_rp_gate(uint64_t g, VkEvent ev);   // vka_exec.c
@@ -54,7 +73,7 @@ static int g_on = -1, g_frames = 1, g_up;
 static job_t g_cur; static int g_cur_cap, g_in_sub; static uint64_t g_pend_serial; static int g_pend_origin;
 
 int vka_worker_on(void) {
-    if (g_on < 0) { const char *e = getenv("DM_VK_WORKER"); g_on = !e || atoi(e); e = getenv("DM_VK_WORKER_FRAMES"); g_frames = e && atoi(e) > 0 ? atoi(e) : 1; }
+    if (g_on < 0) { g_on = WRK_CFG_BOOL(dev.worker_enabled, 1); int wf = (int)WRK_CFG_U32(dev.worker_frames, 1u); g_frames = wf > 0 ? wf : 1; }
     return g_on;
 }
 // Core placement experiments (live, CPU masks as decimal numbers, 0 = leave as is: 192 = cpus 6-7): DM_VK_AFF_REPLAY for this thread, DM_VK_AFF_ALL for every thread of the process (read at each job)
@@ -67,7 +86,7 @@ static void aff_set(pid_t tid, unsigned mask) {
 }
 static void aff_check(void) {
     static unsigned r_was, a_was;
-    unsigned r = (unsigned)VKA_ENV("DM_VK_AFF_REPLAY", 0), a = (unsigned)VKA_ENV("DM_VK_AFF_ALL", 0);
+    unsigned r = WRK_LIVE_U32(aff_replay, 0u), a = WRK_LIVE_U32(aff_all, 0u);
     if (a != a_was) { a_was = a; if (a) { DIR *d = opendir("/proc/self/task"); struct dirent *e; int n = 0;
             while (d && (e = readdir(d))) if (e->d_name[0] != '.') { aff_set((pid_t)atoi(e->d_name), a); n++; }
             if (d) closedir(d); VLOG("DM_VK_AFF_ALL=%#x: %d threads", a, n); } }
@@ -104,9 +123,9 @@ static void qs_publish(void) { atomic_store(&g_park_min, qs_park_min(&g_qs)); }
 typedef struct { uint64_t t, q, f, x; uint32_t a, b, c, d; const volatile void *w; uint8_t kind; } qt_t;
 static qt_t *g_qt; static uint32_t g_qtn; static uint64_t g_qti; static pthread_mutex_t g_qtmu = PTHREAD_MUTEX_INITIALIZER; static pthread_once_t g_qt_once = PTHREAD_ONCE_INIT;
 static void qt_init(void) {
-    const char *e = getenv("DM_VK_QS_TRACE"); long n = e && *e ? atol(e) : 512;
-    if (n > 65536) n = 65536;
-    if (n > 0 && (g_qt = calloc((size_t)n, sizeof *g_qt))) g_qtn = (uint32_t)n;
+    uint32_t n = WRK_CFG_U32(dev.qs_trace, 512u);
+    if (n > 65536u) n = 65536u;
+    if (n > 0u && (g_qt = calloc((size_t)n, sizeof *g_qt))) g_qtn = n;
 }
 int vka_qtrace_on(void) { pthread_once(&g_qt_once, qt_init); return g_qtn > 0; }
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w) {
@@ -214,10 +233,11 @@ static int qs_gate_cb(void *c, qs_sub *s, volatile uint32_t *w, uint32_t mode, u
 }
 static int qs_on(void) {
     if (g_qs_on < 0) {
-        const char *e = getenv("DM_VK_EVENT_WAIT"); g_qs_on = e ? atoi(e) != 0 : 1;   // on unless DM_VK_EVENT_WAIT=0
+        int ew = WRK_CFG_I32(dev.event_wait, 1);
+        g_qs_on = ew != 0;   // on unless DM_VK_EVENT_WAIT=0
         g_qs.run = qs_run_cb; g_qs.done = qs_done_cb; g_qs.now = qs_now_cb; g_qs.timeout = qs_timeout_cb; g_qs.park_ns = 200ull * 1000000ull;
-        e = getenv("DM_VK_EVENT_LOG"); g_evlog = e ? atoi(e) : 0; if (g_evlog > 0 || vka_qtrace_on()) g_qs.note = qs_note_cb;
-        e = getenv("DM_VK_EVENT_GATE"); { const char *w = getenv("DM_VK_EVENT_WAIT"); g_gate_on = (!e || atoi(e)) && !(w && atoi(w) == 2); }
+        g_evlog = WRK_CFG_I32(dev.event_log, 0); if (g_evlog > 0 || vka_qtrace_on()) g_qs.note = qs_note_cb;
+        g_gate_on = (ew != 2);
         // DM_VK_EVENT_GATE=0: the old name of DM_VK_EVENT_WAIT=2
         if (g_gate_on) g_qs.gate = qs_gate_cb;
         VLOG("GPU waits across NVN queues: %s%s", g_qs_on ? "a wait parks its queue until its producer is replayed (DM_VK_EVENT_WAIT=0: every wait passes)" : "every wait passes (DM_VK_EVENT_WAIT=0)",
@@ -439,7 +459,7 @@ void mtl_event_cpu_signal(void) { if (g_up <= 0) return; vka_gate_poll(); pthrea
 uint64_t mtl_present(const tex_t *t, double period_s, const int crop[4]) {
     if (!up()) { uint64_t f = vka_fp_host(NULL), r = vka_present_inline(t, period_s, crop); vka_fp_back(f); return r; }
     job_t j = {J_PRESENT}; j.ticket = vka_present_reserve(); j.t = *t; j.period = period_s; j.has_crop = crop != NULL; if (crop) memcpy(j.crop, crop, sizeof j.crop);
-    j.pin = VKA_ENV("DM_VK_PRESENT_BY_STORAGE", 1) ? vka_tex_acquire_tex(t) : NULL;   // PEANUTS(upstream-candidate): the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)
+    j.pin = WRK_LIVE_BOOL(present_by_storage, 1) ? vka_tex_acquire_tex(t) : NULL;   // PEANUTS(upstream-candidate): the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)
     push(&j);
     return j.ticket;
 }
