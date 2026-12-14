@@ -63,6 +63,19 @@ public final class PnkNative {
     /** Extracts a Switch archive (Yaz0, PFS0, RomFS, NUP, SARC) streamingly with path-traversal guards (JSON). */
     public static native String nativeExtractArchive(String archivePath, String outDir, String filter);
 
+    /** Verifies an Ed25519-signed `.pnk` feed manifest and diffs it against installed kits and engine epochs (JSON). */
+    public static native String nativeVerifyAndFilterFeed(
+            String feedJson,
+            String sigHex,
+            String pubkeyHex,
+            String installedJson);
+
+    /** Plans a deterministic streaming overlay over a directory or Switch container without disk extraction (JSON). */
+    public static native String nativePlanStreamingOverlay(
+            String pnkPath,
+            String inputPath,
+            String specJson);
+
     public static String version() {
         if (!load()) return null;
         try {
@@ -151,6 +164,35 @@ public final class PnkNative {
         if (!load()) return unavailableJson();
         try {
             return nativeExtractArchive(archivePath, outDir, filter == null ? "" : filter);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String verifyAndFilterFeed(
+            String feedJson,
+            String sigHex,
+            String pubkeyHex,
+            String installedJson) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeVerifyAndFilterFeed(
+                    feedJson == null ? "" : feedJson,
+                    sigHex == null ? "" : sigHex,
+                    pubkeyHex == null ? "" : pubkeyHex,
+                    installedJson == null ? "[]" : installedJson);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String planStreamingOverlay(String pnkPath, String inputPath, String specJson) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativePlanStreamingOverlay(
+                    pnkPath == null ? "" : pnkPath,
+                    inputPath == null ? "" : inputPath,
+                    specJson == null ? "" : specJson);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();
         }
