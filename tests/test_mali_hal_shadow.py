@@ -83,9 +83,15 @@ class TestMaliHalShadow(unittest.TestCase):
             "VKA_MEM_FD_ALIAS",
             "VKA_MEM_SHADOW",
             "vka_hal_init",
+            "vka_hal_init_caps",
             "vka_hal_backend",
             "vka_hal_mem_strategy",
             "vka_hal_bcn_fallback",
+            "vka_hal_bcn_mask",
+            "vka_hal_bcn_needs_fallback",
+            "vka_hal_device_tier",
+            "vka_hal_adapt_init",
+            "vka_hal_adapt_step",
             "vka_hal_backend_name",
             "vka_hal_mem_name",
         ):
@@ -109,7 +115,9 @@ class TestMaliHalShadow(unittest.TestCase):
         self.assertIn("VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME", dev_src)
         self.assertIn("vkCmdBeginRenderingKHR", dev_src)
         self.assertIn("vkWaitSemaphoresKHR", dev_src)
-        self.assertIn("vka_hal_init(", dev_src)
+        self.assertIn("vka_hal_init_caps(", dev_src)
+        self.assertIn("VK_FORMAT_D24_UNORM_S8_UINT", dev_src)
+        self.assertIn("/proc/meminfo", dev_src)
         self.assertIn("vka_shadow_init(", dev_src)
         self.assertIn("vka_hal_mem_strategy() != VKA_MEM_SHADOW", dev_src)
 
@@ -142,6 +150,7 @@ class TestMaliHalShadow(unittest.TestCase):
             "vka_bcn_is_nvn(",
             "vka_bcn_fallback_vkfmt(",
             "vka_bcn_fallback_decode(",
+            "vka_hal_bcn_needs_fallback(",
             "vka_shadow_note_write(",
             "nvn_tex_linear_stride(d, &t->L, spitch)",
             "if (stride < spitch)",
@@ -241,6 +250,75 @@ int main(void) {
     vka_hal_reapply_overrides(0, 0);
     assert(vka_hal_mem_strategy() == VKA_MEM_PLACED);
     assert(vka_hal_bcn_fallback() == 0);
+
+    /* 1b. Per-format BCn mask, capability quirks, and device tiers */
+    vka_hal_caps_in_t caps = {
+        .driver_id = 21,
+        .vendor_id = 0x144du,
+        .api_version = (1u << 22) | (3u << 12),
+        .placed = 1,
+        .bcn_native = 1,
+        .bcn_native_mask = 0x07u,
+        .bcn_mask_probed = 1,
+        .scaled_vertex_missing = 0u,
+        .scaled_vertex_probed = 1,
+        .has_d24_s8 = 0,
+        .has_sampler_minmax = 1,
+        .has_sparse_binding = 0,
+        .max_push_constants_size = 128u,
+        .subgroup_size = 64u,
+        .ram_total_mb = 4096u,
+    };
+    vka_hal_init_caps(&caps);
+    assert(vka_hal_backend() == VKA_BACKEND_XCLIPSE);
+    assert(vka_hal_bcn_native() == 1);
+    assert(vka_hal_bcn_fallback() == 1);
+    assert(vka_hal_bcn_mask() == 0x07u);
+    assert(vka_hal_bcn_needs_fallback(0x42) == 0);
+    assert(vka_hal_bcn_needs_fallback(0x48) == 0);
+    assert(vka_hal_bcn_needs_fallback(0x49) == 1);
+    assert(vka_hal_bcn_needs_fallback(0x4D) == 1);
+    assert(vka_hal_bcn_needs_fallback(0x50) == 1);
+    assert(vka_hal_bcn_needs_fallback(0x25) == 0);
+    assert((vka_hal_quirks() & PN_QUIRK_NO_D24_S8) != 0);
+    assert((vka_hal_quirks() & PN_QUIRK_SMALL_PUSH_CONSTANTS) != 0);
+    assert((vka_hal_quirks() & PN_QUIRK_NO_SPARSE_BINDING) != 0);
+    assert((vka_hal_quirks() & PN_QUIRK_SCALED_VERTEX_CVT) == 0);
+    assert(vka_hal_device_tier() == VKA_TIER_LOW_MEM);
+    assert(vka_hal_get()->tex_cache_budget_mb == 256u);
+    assert(vka_hal_get()->staging_budget_mb == 32u);
+    assert(vka_hal_get()->packer_recommended_workers == 1u);
+    assert(vka_hal_get()->packer_mem_budget_mb == 768u);
+
+    vka_hal_reapply_overrides(1, 1);
+    assert(vka_hal_bcn_mask() == 0u);
+    assert(vka_hal_bcn_needs_fallback(0x42) == 1);
+    vka_hal_reapply_overrides(0, 0);
+    assert(vka_hal_bcn_mask() == 0x07u);
+    assert(vka_hal_bcn_needs_fallback(0x42) == 0);
+    assert(vka_hal_bcn_needs_fallback(0x4D) == 1);
+
+    /* 1c. Adaptive thermal & memory-pressure controller */
+    vka_adapt_state_t ast;
+    vka_adapt_advice_t adv;
+    vka_hal_adapt_init(&ast, 80u);
+    vka_adapt_sample_t cool = {500, 0u, 3000u, 8192u, 166u, 166u};
+    assert(vka_hal_adapt_step(&ast, &cool, &adv) == 1);
+    assert(adv.thermal_level == VKA_THERMAL_COOL && adv.lsfg_flow_pct == 80u && adv.pause_lsfg == 0);
+
+    vka_adapt_sample_t crit = {860, 4u, 350u, 8192u, 250u, 166u};
+    assert(vka_hal_adapt_step(&ast, &crit, &adv) == 1);
+    assert(adv.thermal_level == VKA_THERMAL_CRITICAL && adv.mem_pressure == VKA_MEM_PRESSURE_CRITICAL);
+    assert(adv.pause_lsfg == 1 && adv.lsfg_flow_pct == 0u && adv.staging_burst_pct == 25u);
+    assert(adv.cache_trim_level == 2u && adv.gpu_floor_cap_pct == 0u);
+
+    for (int i = 0; i < 2; i++) {
+        assert(vka_hal_adapt_step(&ast, &cool, &adv) == 1);
+        assert(adv.thermal_level == VKA_THERMAL_CRITICAL && adv.mem_pressure == VKA_MEM_PRESSURE_CRITICAL);
+    }
+    assert(vka_hal_adapt_step(&ast, &cool, &adv) == 1);
+    assert(adv.thermal_level == VKA_THERMAL_HOT && adv.mem_pressure == VKA_MEM_PRESSURE_TIGHT);
+    assert(adv.lsfg_flow_pct == (80u * 65u) / 100u && adv.gpu_floor_cap_pct == 40u);
 
     /* 2. BC1 solid white exactness (conformance tex.rgba_bcn pattern) */
     uint8_t bc1_white[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00};

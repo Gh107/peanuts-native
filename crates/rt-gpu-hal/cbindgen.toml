@@ -10,6 +10,8 @@ style = "both"
 
 [export]
 include = [
+    "PN_BCN_MASK_ALL",
+    "PN_BCN_MASK_NONE",
     "PN_QUIRK_NONE",
     "PN_QUIRK_NO_NULL_DESCRIPTOR",
     "PN_QUIRK_SLOW_DYNAMIC_PIPELINE",
@@ -19,13 +21,30 @@ include = [
     "PN_QUIRK_NO_PLACED_MEMORY",
     "PN_QUIRK_SCALED_VERTEX_CVT",
     "PN_QUIRK_PANEL_REFRESH_CAP",
+    "PN_QUIRK_NO_D24_S8",
+    "PN_QUIRK_SMALL_PUSH_CONSTANTS",
+    "PN_QUIRK_NO_SPARSE_BINDING",
     "PnGpuBackend",
     "PnMemStrategy",
+    "PnDeviceTier",
+    "PnThermalLevel",
+    "PnMemPressure",
     "PnBcnTargetFormat",
     "PnBcnFormatInfo",
     "PnHalProbeInput",
     "PnLsfgDefaults",
     "PnHalProfile",
+    "PnAdaptiveSample",
+    "PnAdaptiveState",
+    "PnAdaptiveAdvice",
+]
+exclude = [
+    "VK_DRIVER_ID_MESA_RADV",
+    "VK_DRIVER_ID_QUALCOMM_PROPRIETARY",
+    "VK_DRIVER_ID_ARM_PROPRIETARY",
+    "VK_DRIVER_ID_MESA_TURNIP",
+    "VK_DRIVER_ID_MESA_PANVK",
+    "VK_DRIVER_ID_SAMSUNG_PROPRIETARY",
 ]
 
 [enum]
