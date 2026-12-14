@@ -60,17 +60,105 @@ static const struct { const char *name; VkFormat f; } k_sparse_fmt[] = {
 typedef struct {
     int placed_ok;
     int fd_alias;
+    int shadow_pool;
     int map2_avail;
     int dev_err;
     char why_placed[160];
     char why_fd[160];
+    char why_shadow[160];
 } mem_probe_res;
+
+static int peanuts_shadow_probe(const vka_fns *f, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp,
+                                uint32_t pref_type, int bda, char *why, size_t whyn) {
+    if (!f->vkCreateBuffer || !f->vkDestroyBuffer || !f->vkGetBufferMemoryRequirements ||
+        !f->vkAllocateMemory || !f->vkFreeMemory || !f->vkBindBufferMemory ||
+        !f->vkMapMemory || !f->vkUnmapMemory) {
+        snprintf(why, whyn, "missing buffer/memory entry points");
+        return 0;
+    }
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    void *mapped = NULL;
+    int ok = 0;
+    VkResult r = VK_SUCCESS;
+    const char *phase = "create buffer";
+    const VkDeviceSize probe_bytes = 65536;
+    VkBufferCreateInfo bi = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = probe_bytes,
+        .usage = vka_guest_usage(bda),
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    if ((r = f->vkCreateBuffer(dev, &bi, NULL, &buf))) goto done;
+
+    VkMemoryRequirements mr = {0};
+    f->vkGetBufferMemoryRequirements(dev, buf, &mr);
+
+    uint32_t mtype = UINT32_MAX;
+    const VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    if (pref_type != UINT32_MAX && ((mr.memoryTypeBits >> pref_type) & 1u)) {
+        mtype = pref_type;
+    } else {
+        const VkMemoryPropertyFlags want[] = {
+            hv | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+            hv | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+            hv,
+        };
+        for (size_t w = 0; w < sizeof want / sizeof *want && mtype == UINT32_MAX; w++) {
+            for (uint32_t i = 0; i < mp->memoryTypeCount && mtype == UINT32_MAX; i++) {
+                if (((mr.memoryTypeBits >> i) & 1u) && (mp->memoryTypes[i].propertyFlags & want[w]) == want[w]) {
+                    mtype = i;
+                }
+            }
+        }
+    }
+    phase = "memory type";
+    if (mtype == UINT32_MAX) {
+        r = VK_ERROR_FEATURE_NOT_PRESENT;
+        goto done;
+    }
+
+    VkMemoryAllocateFlagsInfo af = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+        .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
+    };
+    VkMemoryAllocateInfo ai = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .pNext = bda ? &af : NULL,
+        .allocationSize = mr.size,
+        .memoryTypeIndex = mtype,
+    };
+    phase = "allocate";
+    if ((r = f->vkAllocateMemory(dev, &ai, NULL, &mem))) goto done;
+    phase = "bind buffer";
+    if ((r = f->vkBindBufferMemory(dev, buf, mem, 0))) goto done;
+    phase = "map";
+    if ((r = f->vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, &mapped)) || !mapped) goto done;
+
+    volatile uint64_t *w = (volatile uint64_t *)mapped;
+    size_t last = (size_t)(probe_bytes / sizeof *w) - 1u;
+    const uint64_t sentinel_lo = 0x504e534841444f57ull;
+    const uint64_t sentinel_hi = 0x574f444148534e50ull;
+    w[0] = sentinel_lo;
+    w[last] = sentinel_hi;
+    phase = "verify";
+    ok = (w[0] == sentinel_lo && w[last] == sentinel_hi);
+
+done:
+    if (mapped) f->vkUnmapMemory(dev, mem);
+    if (buf) f->vkDestroyBuffer(dev, buf, NULL);
+    if (mem) f->vkFreeMemory(dev, mem, NULL);
+    if (ok) snprintf(why, whyn, "coherent host-visible slab probe ok (64 KiB, type %u)", mtype);
+    else snprintf(why, whyn, "failed shadow buffer probe (%s, %d)", phase, r);
+    return ok;
+}
 
 static void probe_memory_impl(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd,
                               int v12, int bda_ext, int map2_ext, int fd_ext, int advertised, int always_probe_fd, mem_probe_res *res) {
     memset(res, 0, sizeof *res);
     snprintf(res->why_placed, sizeof res->why_placed, "placed probe not run");
     snprintf(res->why_fd, sizeof res->why_fd, "fd alias probe not run");
+    snprintf(res->why_shadow, sizeof res->why_shadow, "shadow pool probe not run");
 #define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
     I(vkCreateDevice) I(vkGetDeviceProcAddr) I(vkGetPhysicalDeviceMemoryProperties)
     I(vkGetPhysicalDeviceFeatures2)
@@ -155,6 +243,9 @@ static void probe_memory_impl(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, V
 #undef FD_LOAD
         res->fd_alias = vka_fd_probe(&f, pd, dev, &mp, bda.bufferDeviceAddress, res->why_fd, sizeof res->why_fd);
     }
+    if (!res->placed_ok && !res->fd_alias) {
+        res->shadow_pool = peanuts_shadow_probe(&probe, dev, &mp, type, bda.bufferDeviceAddress, res->why_shadow, sizeof res->why_shadow);
+    }
     if (vkDestroyDevice) vkDestroyDevice(dev, NULL);
 }
 
@@ -175,6 +266,9 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
     if (!res.placed_ok && fd_ext && vka_fd_enabled()) {
         *fd_alias = res.fd_alias;
         put(o, "memory.fdAlias=%d\nmemory.fdAliasProbe=%s\n", *fd_alias, res.why_fd);
+    }
+    if (!res.placed_ok && !*fd_alias) {
+        put(o, "memory.shadowPool=%d\nmemory.shadowPoolProbe=%s\n", res.shadow_pool, res.why_shadow);
     }
     return res.placed_ok;
 }
