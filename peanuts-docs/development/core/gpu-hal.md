@@ -266,7 +266,7 @@ This hybrid routing enables Samsung Galaxy S24 FE SPAL (`bcn_mask = 0x07`) to sa
 During texture cache pruning in `vka_tex.c`, `vka_hal_tex_cache_cap_bytes(in.mem_avail, pressed)` calls `pn_hal_tex_cache_cap_mb` and populates `vktl_in.hal_cap_bytes` (unless manually overridden by `DM_VK_IMG_LIMIT_MB`):
 
 - `LowMem`: `512` MiB ceiling.
-- `MidRange`: `768` MiB ceiling in normal state (or `tex_cache_budget_mb` if larger), dropping to `512` MiB when `pressed` or `mem_avail < 1536` MiB.
+- `MidRange`: `768` MiB ceiling in normal state (or `tex_cache_budget_mb` if larger), dropping to `512` MiB when `pressed` or `mem_avail < 1024` MiB.
 - `HighEnd`: uncapped (`0`) in normal state (deferring to `VK_EXT_memory_budget` and `vktl_limit`), dropping to `1024` MiB when `pressed` or `mem_avail < 1536` MiB.
 
 Inside `vktl_limit()` (`vka_texlimit.h`), `hal_cap_bytes` integrates cleanly with Linux PSI pressure (`VKTL_PSI_HOLD = 10.0%`, `VKTL_PSI_EASE = 3.0%`, `VKTL_PSI_SHRINK = 25.0%`, `VKTL_PSI_STEP = 8`) and always protects `VKTL_FLOOR` (`512` MiB) and `in->ws_bytes` (the active `VKTL_WS_FRAMES = 8` working set). GPU-owned textures stay protected until `VKTL_GPU_FRAMES = 120` unused frames and are only evicted under shrink pressure if `vktl_gpu_redrawn` (`VKTL_REDRAW_FRAMES = 4`, `VKTL_REDRAW_RUN = 3`) confirms the game redraws them rather than baking them once at load time.
