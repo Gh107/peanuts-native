@@ -16,6 +16,12 @@
 #include "vka_zshare.h"
 #include "vka_imgfam.h"   // image families (vka_imem_bind_fam)
 #include <stdlib.h>
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define IMEM_LIVE_BOOL(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
+#else
+#define IMEM_LIVE_BOOL(field, def) (def)
+#endif
 
 #define UNIT 256ull
 #define BLOCK (64ull << 20)
@@ -28,7 +34,7 @@ static struct { uint64_t blocks, runs, run_bytes, req_bytes, ded, ded_bytes, fre
 
 // Shared memory for the image (it fits a block): 1, or 0 (a dedicated allocation)
 static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) {
-    if (!VKA_ENV("DM_VK_IMGMEM", 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc
+    if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc
         || !vk.vkGetImageMemoryRequirements2) return 0;
     VkMemoryDedicatedRequirements dr = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
     VkMemoryRequirements2 r2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dr};

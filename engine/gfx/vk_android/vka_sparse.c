@@ -16,6 +16,9 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include <stdlib.h>
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#endif
 
 #define TILE 65536u
 #define BLOCK_TILES 1024u                     // 64 MiB tile blocks
@@ -47,7 +50,18 @@ static int grow(void **p, uint32_t *cap, uint32_t n, size_t sz) {
     uint32_t c = *cap ? *cap * 2 : 256; void *q = realloc(*p, (size_t)c * sz); if (!q) return 0; *p = q; *cap = c; return 1;
 }
 
-int vks_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_SPARSE_RES"); on = V.sparse_res && !(e && atoi(e) == 0); } return on; }
+int vks_on(void) {
+    static int on = -1;
+    if (on < 0) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+        const struct PnEngineConfig *cfg = vka_rt_cfg();
+        on = V.sparse_res && (cfg ? (cfg->tex.sparse_res ? 1 : 0) : 1);
+#else
+        on = V.sparse_res;
+#endif
+    }
+    return on;
+}
 
 // Sparse address space (sparseAddressSpaceSize: 4095 MiB on the Adreno 840, less than Mario Kart World's arrays span at full size), taken by each image's virtual size
 int vks_va_take(uint64_t n) {
