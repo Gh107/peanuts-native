@@ -29,6 +29,7 @@ from .paths import (
     DEFAULT_KNOWN_DIR,
     DEFAULT_SCENARIOS,
     DEVICE_STAGE,
+    INJECTIONS,
     LOG_DIR,
     REPO,
     REPORT_DIR,
@@ -129,6 +130,29 @@ def device_run_shell_command(
         "rc=$?; echo __TESTLAB_RC__=$rc"
     )
 
+
+def normalize_injection(value: str | None) -> str:
+    """Return a validated injection name, or "" when no injection was requested."""
+    name = (value or "").strip().lower()
+    if not name:
+        return ""
+    if name not in INJECTIONS:
+        raise InputError(
+            f"unknown injection {name!r}; expected one of: {', '.join(INJECTIONS)}"
+        )
+    return name
+
+
+def injection_define(name: str) -> str:
+    return f"TESTLAB_INJECT_{name.upper()}=1"
+
+
+def injection_build_dir(repo: Path, name: str) -> Path:
+    if name:
+        return repo / "build" / "testlab" / f"android-inject-{name}"
+    return repo / "build" / "testlab" / "android"
+
+
 def _app_version(repo: Path = REPO) -> str:
     version_file = repo / "VERSION"
     try:
@@ -142,7 +166,9 @@ def build_device_cli(
     env: dict[str, str],
     *,
     build_dir: Path | None = None,
+    inject: str = "",
 ) -> tuple[bool, Path | None, Path | None, str]:
+    inject = normalize_injection(inject)
     sdk, ndk = find_android_sdk(env)
     if sdk is None or ndk is None:
         raise EnvironmentProblem("Android SDK/NDK not found; run `testlab.py doctor`")
@@ -207,7 +233,7 @@ def build_device_cli(
     if missing:
         return False, None, None, f"rust static lib missing: {missing[0]}"
 
-    build_dir = build_dir or repo / "build" / "testlab" / "android"
+    build_dir = build_dir or injection_build_dir(repo, inject)
     build_dir.parent.mkdir(parents=True, exist_ok=True)
     generator = "Ninja" if _find_executable("ninja", env) else "Unix Makefiles"
     configure = [
@@ -228,6 +254,7 @@ def build_device_cli(
         f"-DPN_RT_GPU_HAL_LIB={libs['rt_gpu_hal']}",
         f"-DPN_RT_FRAMEGEN_LIB={libs['rt_framegen']}",
         f"-DPN_RT_COMPANION_LIB={libs['rt_companion']}",
+        f"-DTESTLAB_INJECT={inject}",
     ]
     _write_log(log_path, "\n=== cmake configure ===\n")
     proc = _run_logged(configure, log_path, env=env, cwd=repo, timeout=600)
@@ -331,6 +358,9 @@ def cmd_run_device(args: argparse.Namespace) -> int:
     if repeat < 1:
         raise InputError("--repeat must be at least 1")
     match_baseline_state = bool(getattr(args, "match_baseline_state", False))
+    inject = normalize_injection(getattr(args, "inject", ""))
+    if inject and args.save_baseline:
+        raise InputError("--save-baseline cannot be used with --inject")
     if args.filter and args.save_baseline:
         raise InputError("--filter and --save-baseline cannot be used together")
     env = dict(os.environ)
@@ -346,7 +376,8 @@ def cmd_run_device(args: argparse.Namespace) -> int:
     _write_log(build_log, "# device build\n", append=False)
     _write_log(
         run_log,
-        f"# device {serial} sim_mali={args.sim_mali} filter={args.filter!r} repeat={repeat}\n",
+        f"# device {serial} sim_mali={args.sim_mali} filter={args.filter!r} "
+        f"repeat={repeat} inject={inject or 'none'}\n",
         append=False,
     )
 
@@ -420,7 +451,7 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                     )
 
         ok, nxconformance, libnxhost, note = build_device_cli(
-            REPO, build_log, env
+            REPO, build_log, env, inject=inject
         )
         if not ok:
             from .host import HostVerdict, format_host_run
@@ -562,6 +593,8 @@ def cmd_run_device(args: argparse.Namespace) -> int:
         if repeat > 1:
             state_doc["runs"] = states
         state_doc["end_state"] = end_state
+        if inject:
+            state_doc["injected"] = inject
         write_state_sidecar(report_path, state_doc)
 
         _key, baseline_path = device_baseline(report_infos[0], DEFAULT_BASELINES_DIR)
@@ -634,6 +667,7 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                 state_warn=state_warn,
                 spread_lines=spread_lines,
                 warnings=warnings,
+                injected=inject,
             )
         )
         return exit_code_value
