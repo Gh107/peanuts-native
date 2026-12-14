@@ -148,6 +148,18 @@ final class Readiness {
                 out.add(new Check(r.title, Status.PASS, "Guest-address memory is available through a tested exported-memory alias (memory.fdAlias=1).", null));
                 continue;
             }
+            boolean placedReq = r.fact.equals("ext.VK_EXT_map_memory_placed") || r.fact.equals("feature.memoryMapPlaced") || r.fact.equals("ext.VK_KHR_map_memory2");
+            boolean placedBroken = (r.fact.equals("feature.memoryMapPlaced") || r.fact.equals("ext.VK_EXT_map_memory_placed")) && "0".equals(facts.get("memory.placedUsable"));
+            boolean nativeOk = have != null && compare(have, r.min) >= 0 && !placedBroken;
+            if ("1".equals(facts.get("memory.shadowPool")) && compare("1", r.min) >= 0 && placedReq && !nativeOk) {
+                if (!seen.contains("shadowPool " + r.title)) {
+                    seen.add("shadowPool " + r.title);
+                    out.add(new Check(r.title, Status.WARNING,
+                            "Guest-address memory uses the tested shadow buffer pool fallback (memory.shadowPool=1); games launch with extra CPU-to-GPU copy overhead.",
+                            null, r.fact));
+                }
+                continue;
+            }
             // PEANUTS begin: advertised placed maps that fail a real guest-buffer remap are unusable (#47).
             if (r.fact.equals("feature.memoryMapPlaced") && "0".equals(facts.get("memory.placedUsable"))) {
                 out.add(new Check(r.title, Status.FAIL, "The driver reports placed memory maps, but its guest-buffer remap test failed. " + facts.get("memory.placedProbe"), "driver", r.fact));

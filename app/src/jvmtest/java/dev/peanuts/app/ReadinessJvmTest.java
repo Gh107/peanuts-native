@@ -64,6 +64,22 @@ public final class ReadinessJvmTest {
         check(Readiness.any(brokenMaps, Readiness.Status.FAIL) && brokenMaps.stream().anyMatch(c -> c.status == Readiness.Status.FAIL && c.message.contains("remap test failed")), "advertised but unusable maps fail");
         List<Readiness.Check> aliasMaps = Readiness.evaluate(Readiness.merge(all + "memory.placedUsable=0\nmemory.fdAlias=1\n", 14.66, 36), rows);
         check(!Readiness.any(aliasMaps, Readiness.Status.FAIL), "tested exported alias rescues failed placed maps");
+        String nonPlacedMali = all.replace("ext.VK_EXT_map_memory_placed=1\nfeature.memoryMapPlaced=1\n", "");
+        List<Readiness.Check> shadowMali = Readiness.evaluate(Readiness.merge(nonPlacedMali + "memory.placedUsable=0\nmemory.shadowPool=1\n", 14.66, 36), rows);
+        check(!Readiness.any(shadowMali, Readiness.Status.FAIL)
+                && find(shadowMali, "Memory map 2") != null && find(shadowMali, "Memory map 2").status == Readiness.Status.PASS
+                && Readiness.of(shadowMali, Readiness.Status.WARNING).stream().filter(c -> c.title.equals("Placed memory maps") && c.message.contains("memory.shadowPool=1")).count() == 1
+                && Readiness.summary("0123456789ABCDEF", Readiness.merge(nonPlacedMali + "memory.placedUsable=0\nmemory.shadowPool=1\n", 14.66, 36), shadowMali).contains(": WARN;"),
+                "shadowPool rescues non-placed Mali cleanly with one warning: " + shadowMali);
+        String noMap2NoPlaced = nonPlacedMali.replace("ext.VK_KHR_map_memory2=1\n", "");
+        List<Readiness.Check> shadowNoMap2 = Readiness.evaluate(Readiness.merge(noMap2NoPlaced + "memory.placedUsable=0\nmemory.shadowPool=1\n", 14.66, 36), rows);
+        check(!Readiness.any(shadowNoMap2, Readiness.Status.FAIL) && Readiness.any(shadowNoMap2, Readiness.Status.WARNING), "shadowPool rescues missing map_memory2 + placed");
+        List<Readiness.Check> shadowBrokenPlaced = Readiness.evaluate(Readiness.merge(all + "memory.placedUsable=0\nmemory.shadowPool=1\n", 14.66, 36), rows);
+        check(!Readiness.any(shadowBrokenPlaced, Readiness.Status.FAIL)
+                && Readiness.of(shadowBrokenPlaced, Readiness.Status.WARNING).stream().filter(c -> c.title.equals("Placed memory maps")).count() == 1,
+                "shadowPool rescues broken advertised placed maps cleanly: " + shadowBrokenPlaced);
+        List<Readiness.Check> shadowOffFails = Readiness.evaluate(Readiness.merge(nonPlacedMali + "memory.placedUsable=0\nmemory.shadowPool=0\n", 14.66, 36), rows);
+        check(Readiness.any(shadowOffFails, Readiness.Status.FAIL) && find(shadowOffFails, "Placed memory maps").status == Readiness.Status.FAIL, "memory.shadowPool=0 still fails");
         // PEANUTS end
         check(Readiness.summary("0123456789ABCDEF", f, l).startsWith("[readiness] 0123456789ABCDEF: PASS; Test GPU, Vulkan 1.4.295; driver Test driver (v1 = one), driver ID 8"), "summary " + Readiness.summary("0123456789ABCDEF", f, l));
 
