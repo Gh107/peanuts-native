@@ -35,3 +35,5 @@ __attribute__((visibility("default"))) int nxhost_main(int argc, char **argv) {
     if (!mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE)) LOG("[RED] heap pointer tagging could not be turned off: guest code sees tagged pointers");
     return main(argc, argv);
 }
+// Environment lookup for standalone tools linked against libnxhost (app/host/nxconformance.c): the rt-config snapshot when librt_config is linked, getenv otherwise
+__attribute__((visibility("default"))) const char *nxhost_env_get(const char *key) { return pn_env_get(key); }
