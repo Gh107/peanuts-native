@@ -55,7 +55,7 @@ class HostDefault(unittest.TestCase):
         for f in ('engine/gfx/vk_android/vka_exec.c',):
             src = (ROOT / f).read_text()
             self.assertIn('#include', src)
-            self.assertIn('nvn_gpu_ts_segment(getenv("DM_NVN_GPU_TS"), DM_GAME_GPU_TS_SEGMENT', src, f)
+            self.assertIn('nvn_gpu_ts_segment(vka_rt_str(PnConfigStrId_NvnGpuTs), DM_GAME_GPU_TS_SEGMENT', src, f)
             self.assertNotIn('!strcmp(e, "segment") : DM_GAME_GPU_TS_SEGMENT', src, f)
 
     def test_rule(self):   # the pure header compiled and run: no row, no switch = segment
