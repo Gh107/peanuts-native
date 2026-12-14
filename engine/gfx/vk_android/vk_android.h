@@ -47,3 +47,13 @@ __attribute__((visibility("default"))) int nxhost_overlay_state(void);
 // (DM_VK_DRIVER, read at the first call in the process: set it before). Its own instance, no device; callable before nxhost_main. 0 = facts written, 1 = an "error=" line
 // says why the facts stop there, -1 = no buffer
 __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n);
+// Standalone HAL capability probe (vka_readiness.c): emits privacy-safe JSON ("format": "peanuts-hal-probe/1") without calling vka_init(), so Vulkan 1.1/1.2 and
+// non-placed devices still emit a complete driver profile. 0 = JSON written, 1 = error JSON written, -1 = invalid buffer
+__attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, int cap);
+// Standalone synthetic conformance suite (vka_conformance.c): runs registered scenarios (filtered by id/prefix when filter is non-NULL/non-empty), optionally writes
+// "peanuts-conformance/2" JSON (embedding driver_profile) to json_out. 0 = zero failures (skips allowed), >0 = failure count, -1 = error
+__attribute__((visibility("default"))) int nxhost_vk_conformance(struct ANativeWindow *w, const char *filter, const char *json_out);
+// Standalone Conformance APK entry point (vka_conformance.c): applies simulation overrides (ShadowBufferPool, SW BCn decode, no nullDescriptor) before running the suite.
+// Returns 0 on pass, nonzero on failure/error, and writes "peanuts-conformance/2" JSON to out_json_path when non-NULL/non-empty.
+__attribute__((visibility("default"))) int nxhost_conformance_run(const char *filter, const char *out_json_path,
+                                                                  int force_shadow, int force_bcn_fallback, int force_no_null_desc);
