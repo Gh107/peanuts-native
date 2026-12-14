@@ -1,0 +1,117 @@
+name: conformance-apk
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - 'engine/gfx/vk_android/vka_conformance.c'
+      - 'engine/gfx/vk_android/vka_hal.*'
+      - 'engine/gfx/vk_android/vka_shadow.c'
+      - 'engine/gfx/vk_android/vka_bcn_fallback.c'
+      - 'engine/gfx/vk_android/vka_framegen.c'
+      - 'engine/gfx/vk_android/vka_*.c'
+      - 'engine/gfx/vk_android/vka*.h'
+      - 'engine/gfx/vk_android/lsfg/**'
+      - 'app/src/conformance/**'
+      - 'app/src/main/java/dev/peanuts/app/ConformanceActivity.java'
+      - 'crates/rt-config/**'
+      - 'crates/rt-gpu-hal/**'
+      - 'crates/rt-framegen/**'
+      - 'crates/spv-passes/**'
+      - 'crates/archives/**'
+      - '.github/workflows/conformance-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  conformance-apk:
+    name: Build Standalone Conformance APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/target
+          key: ${{ runner.os }}-cargo-conformance-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-conformance-
+      - name: Cache Gradle packages and wrapper
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-conformance-${{ hashFiles('app/**/*.gradle*', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-conformance-
+      - name: Install Rust aarch64-linux-android target and cbindgen
+        run: |
+          rustup target add aarch64-linux-android
+          if ! command -v cbindgen >/dev/null 2>&1; then
+            cargo install --locked cbindgen
+          fi
+      - name: Configure JDK 17 and Android SDK / NDK
+        run: |
+          if [ -n "${JAVA_HOME_17_X64:-}" ]; then
+            echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          fi
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for cand in "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"; do
+            if [ -x "$cand" ]; then
+              SDKMANAGER="$cand"
+              break
+            fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+              "platforms;android-36" \
+              "build-tools;35.0.0" \
+              "cmake;3.22.1" \
+              "ndk;28.2.13676358"
+          fi
+      - name: Build standalone Conformance APK
+        working-directory: app
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon apk \
+            -PnxApp=conformance \
+            -PnxGenericHost=true \
+            -PnxPackEngine=fake \
+            -PnxLabel="Peanuts Conformance" \
+            -PnxVersion=0.2.1
+      - name: Upload Conformance APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nxnative-android-conformance
+          path: app/out/nxnative-android-conformance.apk
+          if-no-files-found: error
