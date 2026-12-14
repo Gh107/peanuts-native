@@ -212,11 +212,11 @@ Escalation is immediate whenever a 5-second sample crosses into a higher severit
 
 `vka_tex.c` pairs Linux Pressure Stall Information (`/proc/pressure/memory` `some avg10`) with Adaptive-HAL device-tier ceilings (`vka_hal_tex_cache_cap_bytes` -> `pn_hal_tex_cache_cap_mb`) inside `engine/gfx/vk_android/vka_texlimit.h`:
 
-| `PnDeviceTier` | Normal cache cap (`hal_cap_bytes`) | Pressure cap (`pressed` or `MemAvailable < 1536 MiB`) | Protected floor & working set |
+| `PnDeviceTier` | Normal cache cap (`hal_cap_bytes`) | Pressure cap (`pressed` or `MemAvailable` clamp) | Protected floor & working set |
 |---|---|---|---|
-| `LowMem` | `512 MiB` | `512 MiB` | `max(ws_bytes, VKTL_FLOOR)` (`512 MiB`) |
-| `MidRange` | `768 MiB` (or `tex_cache_budget_mb` if higher) | `512 MiB` (`512..640 MiB` budget band) | `max(ws_bytes, VKTL_FLOOR)` (`512 MiB`) |
-| `HighEnd` | Uncapped (`0`, governed by `MemAvailable` + heap budget) | `1024 MiB` (or `tex_cache_budget_mb` if higher) | `max(ws_bytes, VKTL_FLOOR)` (`512 MiB`) |
+| `LowMem` | `512 MiB` | `512 MiB` (`< 1024 MiB` or `pressed`) | `max(ws_bytes, VKTL_FLOOR)` (`512 MiB`) |
+| `MidRange` | `768 MiB` (or `tex_cache_budget_mb` if higher) | `512 MiB` (`< 1024 MiB` or `pressed`, `512..640 MiB` budget band) | `max(ws_bytes, VKTL_FLOOR)` (`512 MiB`) |
+| `HighEnd` | Uncapped (`0`, governed by `MemAvailable` + heap budget) | `1024 MiB` (`< 1536 MiB` or `pressed`, or `tex_cache_budget_mb` if higher) | `max(ws_bytes, VKTL_FLOOR)` (`512 MiB`) |
 
 Key eviction invariants enforced in `vka_texlimit.h`:
 
