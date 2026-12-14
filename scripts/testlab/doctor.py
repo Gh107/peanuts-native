@@ -19,6 +19,7 @@ from .paths import (
     PREFERRED_PLATFORM,
     REPO,
 )
+from .state import capture_device_state, format_device_state
 from .util import _display_path, _find_executable, _first_line, _run_capture
 
 
@@ -383,6 +384,7 @@ def adb_capability(
     for device in devices:
         serial = device["serial"]
         model = device.get("model", "").replace("_", " ")
+        state_note = ""
         if device["state"] == "device":
             try:
                 mp = run(
@@ -395,8 +397,10 @@ def adb_capability(
                     model = prop_model
             except (OSError, subprocess.TimeoutExpired):
                 pass
+            state = capture_device_state(adb, serial, env, run)
+            state_note = f"; state: {format_device_state(state)}"
         model = model or "unknown model"
-        shown.append(f"{serial} ({model}, {device['state']})")
+        shown.append(f"{serial} ({model}, {device['state']}){state_note}")
     return Capability("adb", "OK", f"{version}; devices: " + ", ".join(shown))
 
 def doctor_capabilities(

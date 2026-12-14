@@ -104,7 +104,7 @@ The project lives at `github.com/igawa6/peanuts-native`. Pull requests go to `de
 
 ## Running the tests
 
-See [Testlab](peanuts-docs/development/testlab.md) for doctor, the host test levels and conformance report judging.
+See [Testlab](peanuts-docs/development/testlab.md) for doctor, host and device test runs, and conformance report judging.
 
 ## Pull requests and commits
 

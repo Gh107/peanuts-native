@@ -3,10 +3,13 @@
 Usage:
   testlab.py doctor
   testlab.py run --level {0,1}
+  testlab.py run --device [<serial>] [--sim-mali] [--save-baseline] [--filter <prefix>]
+                     [--repeat N (default 3)] [--match-baseline-state]
   testlab.py compare <report.json> [--baseline <report.json>]
                      [--scenarios tests/conformance/scenarios.toml]
                      [--known-dir tests/conformance/known] [--json] [--single-run]
   testlab.py rejudge <report.json> ... [--scenarios ...] [--known-dir ...] [--json] [--single-run]
+  testlab.py matrix <reports or dirs...> [--scenarios ...]
 
 Per scenario, the first matching verdict wins:
   KNOWN       fails (FAIL status, broken/missing budget) and listed in known with expect=FAIL
@@ -35,11 +38,24 @@ from __future__ import annotations
 import argparse
 import sys
 
+from .device import cmd_run_device
 from .doctor import cmd_doctor
 from .errors import EnvironmentProblem, InputError
 from .host import cmd_run_level
 from .judge_client import cmd_compare, cmd_rejudge
+from .matrix import cmd_matrix
 from .paths import DEFAULT_KNOWN_DIR, DEFAULT_SCENARIOS
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    if args.level is not None:
+        raw_repeat = getattr(args, "repeat", None)
+        if raw_repeat is not None and int(raw_repeat) != 1:
+            raise InputError("--repeat requires --device")
+        if getattr(args, "match_baseline_state", False):
+            raise InputError("--match-baseline-state requires --device")
+        return cmd_run_level(args)
+    return cmd_run_device(args)
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
@@ -76,10 +92,47 @@ def build_parser() -> argparse.ArgumentParser:
     rejudge.add_argument("reports", nargs="+", metavar="report.json")
     _add_common(rejudge)
 
+    matrix = sub.add_parser("matrix", help="render a markdown matrix of saved reports")
+    matrix.add_argument("paths", nargs="+", metavar="report-or-dir")
+    matrix.add_argument(
+        "--scenarios",
+        help=f"scenarios TOML (default: {DEFAULT_SCENARIOS})",
+    )
+
     sub.add_parser("doctor", help="report available tools and devices")
 
-    run = sub.add_parser("run", help="run the host test levels")
-    run.add_argument("--level", type=int, choices=(0, 1), required=True, help="host test level (0 fast, 1 full)")
+    run = sub.add_parser("run", help="run host levels or the on-device conformance suite")
+    group = run.add_mutually_exclusive_group(required=True)
+    group.add_argument("--level", type=int, choices=(0, 1), help="host test level (0 fast, 1 full)")
+    group.add_argument(
+        "--device",
+        nargs="?",
+        const="",
+        metavar="SERIAL",
+        help="run the conformance suite on an adb device (serial optional if one device)",
+    )
+    run.add_argument("--sim-mali", action="store_true", help="set DM_VK_FORCE_* for simulated Mali mode")
+    run.add_argument(
+        "--save-baseline",
+        action="store_true",
+        help="copy a clean device report to tests/conformance/baselines/<device_key>.json",
+    )
+    run.add_argument("--filter", default="", help="pass a scenario id/prefix filter to nxconformance")
+    run.add_argument(
+        "--repeat",
+        type=int,
+        default=None,
+        metavar="N",
+        help="run the device suite N times back-to-back and take medians (default 3)",
+    )
+    run.add_argument(
+        "--match-baseline-state",
+        action="store_true",
+        help=(
+            "set performance_mode to the baseline sidecar value for the run and "
+            "restore the original value afterwards"
+        ),
+    )
     return parser
 
 
@@ -92,7 +145,9 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_rejudge(args)
         if args.command == "doctor":
             return cmd_doctor(args)
-        return cmd_run_level(args)
+        if args.command == "matrix":
+            return cmd_matrix(args)
+        return cmd_run(args)
     except (InputError, EnvironmentProblem) as exc:
         print(f"testlab: {exc}", file=sys.stderr)
         return 2

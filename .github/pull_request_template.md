@@ -21,9 +21,10 @@ Check the single primary layer this PR belongs to (do not mix `games/` profiles 
 
 ## Conformance evidence
 
-<!-- Encouraged for engine, HAL and conformance changes: run `python3 scripts/testlab.py run --level 0` (add `--level 1` for the full local suite), or judge a saved `peanuts-conformance/2` report with `python3 scripts/testlab.py compare <report.json>` or `rejudge <report.json>`. Paste the final counts line and attach the report JSON where relevant. -->
+<!-- Encouraged for engine, HAL and conformance changes: run `python3 scripts/testlab.py run --level 0` (add `--level 1` for the full local suite). For fallback or device-path changes, run `python3 scripts/testlab.py run --device <serial>` (add `--sim-mali` for the simulated Mali path); device runs default to `--repeat 3` (medians and spread), and `--repeat 1` is a quick check whose tracked-metric regression is `REGRESSION?` exit 2 and must be confirmed with `--repeat 3`. Paste the final counts line and attach the report JSON from build/testlab/reports/. -->
 - `run --level` counts: <!-- counts: KNOWN=... NEW-FAIL=... ... -->
-- Report verdict: <!-- attached or pasted -->
+- `run --device` counts: <!-- counts: KNOWN=... NEW-FAIL=... ... -->
+- Report JSON: <!-- attached -->
 
 ## Architecture Checklist
 
