@@ -1,5 +1,6 @@
 // Probes DM_PROBE: when the debugger needs a system authorization prompt on the Mac, use this to print registers and a backtrace at a guest address.
 #include "dm.h"
+#include "../include/pn_rt_env.h"
 #include <math.h>
 #include <signal.h>
 #include <dlfcn.h>
@@ -24,9 +25,9 @@ static struct { uint64_t at; uint32_t *slot; unsigned hits, seen; char name[40];
 static struct { int init, words, raw; long lay[5], frame_vt; const char *want; } g_hw = { .lay = { 0, 0x28, 0x30, 0xb0, 0xc8 } };
 static void probe_heapcfg(void) {
     if (g_hw.init) return; g_hw.init = 1;
-    const char *e = getenv("DM_PROBE_HEAP"); if (e) sscanf(e, "%lx,%lx,%lx,%lx,%lx", &g_hw.lay[0], &g_hw.lay[1], &g_hw.lay[2], &g_hw.lay[3], &g_hw.lay[4]);
-    e = getenv("DM_PROBE_HEAPFRAME"); g_hw.frame_vt = e ? strtol(e, 0, 16) : -1;
-    g_hw.want = getenv("DM_PROBE_HEAPNAME");
+    const char *e = pn_env_get("DM_PROBE_HEAP"); if (e) sscanf(e, "%lx,%lx,%lx,%lx,%lx", &g_hw.lay[0], &g_hw.lay[1], &g_hw.lay[2], &g_hw.lay[3], &g_hw.lay[4]);
+    e = pn_env_get("DM_PROBE_HEAPFRAME"); g_hw.frame_vt = e ? strtol(e, 0, 16) : -1;
+    g_hw.want = pn_env_get("DM_PROBE_HEAPNAME");
 }
 static int rd64(uint64_t a, uint64_t *v) { return !plat_mem_read(a, v, 8); }
 static void probe_word(uint64_t v) {   // A word as module+offset when it points into a module (a vtable names the object)
@@ -92,12 +93,12 @@ static void probe_str(uint64_t p) {
 }
 // DM_PROBE_DUMP=module:offset:length[:file]: on the first hit of any probe, write that range of guest memory to a file (default run/platform/probe_dump.bin)
 static void probe_dump_once(void) {
-    static int done; const char *e = getenv("DM_PROBE_DUMP"); if (done || !e) return; done = 1;
+    static int done; const char *e = pn_env_get("DM_PROBE_DUMP"); if (done || !e) return; done = 1;
     char spec[512]; strlcpy(spec, e, sizeof spec);
     char *mod = strtok(spec, ":"), *o = strtok(NULL, ":"), *n = strtok(NULL, ":"), *f = strtok(NULL, ":");
     module_t *m = NULL; for (int i = 0; i < g_nmod; i++) if (mod && !strcmp(g_mod[i].name, mod)) m = &g_mod[i];
     if (!m || !o || !n) { LOG("DM_PROBE_DUMP format: module:offset:length[:file]"); return; }
-    char def[512]; snprintf(def, sizeof def, "%s%s/run/platform/probe_dump.bin", getenv("DM_ROOT") ?: getenv("HOME"), getenv("DM_ROOT") ? "" : "/dm-work");
+    char def[512]; snprintf(def, sizeof def, "%s%s/run/platform/probe_dump.bin", pn_env_get("DM_ROOT") ?: pn_env_get("HOME"), pn_env_get("DM_ROOT") ? "" : "/dm-work");
     FILE *fp = fopen(f ? f : def, "wb"); if (!fp) return;
     fwrite(m->base + strtoull(o, 0, 16), 1, strtoull(n, 0, 16), fp); fclose(fp);
     LOG("probe dump %s+%s length %s → %s", mod, o, n, f ? f : def);
@@ -377,7 +378,7 @@ static void *poll_run(void *p) {
     return NULL;
 }
 static void watch_install(void) {
-    { const char *e = getenv("DM_PROBE_POLL");
+    { const char *e = pn_env_get("DM_PROBE_POLL");
       if (e) { char *end; g_poll = strtoull(e, &end, 16); g_plen = *end == '+' ? strtoull(end + 1, &end, 16) : 4;
                if (*end == '=') { g_pwant = 1; g_pval = strtoull(end + 1, 0, 16); }
                if (!g_poll || !g_plen || g_plen > 8) die("DM_PROBE_POLL format: <address>[+<length up to 8>][=<value>] (hex)");
@@ -385,7 +386,7 @@ static void watch_install(void) {
     watch_start();
 }
 static void watch_start(void) {   // DM_PROBE_WATCH at start, or later through the live control (probe_live)
-    const char *e = getenv("DM_PROBE_WATCH"); if (!e) return;
+    const char *e = pn_env_get("DM_PROBE_WATCH"); if (!e) return;
     char *end; uint64_t want = strtoull(e, &end, 16);
     if (g_wat) {   // a new address through the live control: the old page writable again, the arming thread takes the new one
         if (want == g_wat) return;
@@ -407,13 +408,13 @@ static void watch_start(void) {   // DM_PROBE_WATCH at start, or later through t
 // A thread looks at the live control's generation (vka_ctl.c: an "env KEY=VALUE" line in DM_CTL, tools/nxctl.sh env) five times a second and, when it moved,
 // reads DM_PROBE_LIVE and DM_PROBE_WATCH again
 extern _Atomic uint32_t vka_env_gen __attribute__((weak));
-static int devtools_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_DEVTOOLS"); on = e && atoi(e) > 0; } return on; }
+static int devtools_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_DEVTOOLS"); on = e && atoi(e) > 0; } return on; }
 static module_t *main_mod(void) { for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) return &g_mod[i]; return NULL; }
 // DM_PROBE_LIVE=<hex offset>[?xN=<hex>][,...] (into main): each new offset gets a printing probe while the game runs, no restart (at most 6 printed hits each unless
 // DM_PROBE_LIMIT says otherwise). The same rules as DM_PROBE: function entries, never a PC-relative instruction
 static void probe_live(void) {
     watch_start();
-    module_t *m = main_mod(); const char *e = getenv("DM_PROBE_LIVE"); if (!e || !m) return;
+    module_t *m = main_mod(); const char *e = pn_env_get("DM_PROBE_LIVE"); if (!e || !m) return;
     if (!g_probe_limit) g_probe_limit = 6;
     char spec[512]; strlcpy(spec, e, sizeof spec);
     for (char *t = strtok(spec, ","); t; t = strtok(NULL, ",")) {
@@ -477,12 +478,12 @@ int nxhost_fps(float *out, int n) __attribute__((weak));   // the measured frame
 int nxhost_fps_limit_get(void) __attribute__((weak));   // a frame limiter's cap where the host has one
 static int drs_cap(void) {   // the frame rate the dynamic resolution aims at: the limiter's cap, else the frame rate cap (DM_FPS_TARGET; 0 or unset: the game's 60)
     int c = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
-    if (c <= 0) { const char *e = getenv("DM_FPS_LIMIT"); if (!e || atoi(e) <= 0) e = getenv("DM_FPS_TARGET"); c = e ? atoi(e) : 0; }
+    if (c <= 0) { const char *e = pn_env_get("DM_FPS_LIMIT"); if (!e || atoi(e) <= 0) e = pn_env_get("DM_FPS_TARGET"); c = e ? atoi(e) : 0; }
     return c > 0 && c <= 60 ? c : 60;
 }
 static void drs_clamp(ucontext_t *uc) {
     if (&vka_env_gen) { static uint32_t gen; uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
-        if (g != gen) { gen = g; const char *e = getenv("DM_DRS"); int a = 0, b = 0; if (e) sscanf(e, "%d,%d", &a, &b);
+        if (g != gen) { gen = g; const char *e = pn_env_get("DM_DRS"); int a = 0, b = 0; if (e) sscanf(e, "%d,%d", &a, &b);
             if (a < 10 || b < a) a = b = 0; if (b > 100) b = 100; uint32_t w = a > 0 ? (uint32_t)a << 16 | (uint32_t)b : 0;
             if (e && w != atomic_load(&g_drs_want)) atomic_store(&g_drs_want, w); } }   // the range chosen, else the game's own (its picks went to rate 1.0 for 0.6 s every few seconds: full size the GPU could not hold)
     uint32_t w = atomic_load(&g_drs_want); float lo, hi;
@@ -566,17 +567,17 @@ static void drs_install(void) {
     probe_add(m, rows[r].params, -1, drs_hit); g_probe[g_nprobe - 1].once = 1;
     g_drs_pick = rows[r].pick; g_drs_budget = rows[r].budget; g_drs_preset = rows[r].preset;
     g_drs_mod = m;
-    const char *e = getenv("DM_DRS"); int lo = 0, hi = 0; if (e) sscanf(e, "%d,%d", &lo, &hi);
+    const char *e = pn_env_get("DM_DRS"); int lo = 0, hi = 0; if (e) sscanf(e, "%d,%d", &lo, &hi);
     nxhost_drs_set(lo, hi);   // (also the game's own: its range clamps the controller's own picks)
 }
 void probe_install(void) {
     drs_install();
     crash_set_trap_hook(probe_hit);
-    const char *every = getenv("DM_PROBE_EVERY");
+    const char *every = pn_env_get("DM_PROBE_EVERY");
     if (every) g_probe_every = (unsigned)strtoul(every, NULL, 10);
-    const char *limit = getenv("DM_PROBE_LIMIT");
+    const char *limit = pn_env_get("DM_PROBE_LIMIT");
     if (limit) g_probe_limit = (unsigned)strtoul(limit, NULL, 10);
-    const char *e = getenv("DM_PROBE");
+    const char *e = pn_env_get("DM_PROBE");
     if (e) {
         char spec[512]; strlcpy(spec, e, sizeof spec);
         for (char *t = strtok(spec, ","); t; t = strtok(NULL, ",")) {

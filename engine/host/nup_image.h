@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "../include/pn_rt_env.h"
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -221,8 +222,8 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     pthread_mutex_init(&aux->lock, NULL); pthread_cond_init(&aux->cv, NULL);
     if (nz && !(aux->z = calloc((size_t)nz, sizeof *aux->z))) { e = ENOMEM; NUP_BAD("out of memory"); }
     m->n = n; m->names = (const char *)m->e + n * sizeof(img_ent); aux->nz = nz;
-    { const char *mb = getenv("DM_NUP_CACHE_MB"); aux->budget = (uint64_t)(mb && *mb ? atoll(mb) : 128) << 20; }
-    { const char *mb = getenv("DM_NUP_DISK_MB"); aux->disk_min = (uint64_t)((mb && *mb ? strtod(mb, NULL) : 64) * 1048576.0); }   // (a fraction of a MiB: the unit test)
+    { const char *mb = pn_env_get("DM_NUP_CACHE_MB"); aux->budget = (uint64_t)(mb && *mb ? atoll(mb) : 128) << 20; }
+    { const char *mb = pn_env_get("DM_NUP_DISK_MB"); aux->disk_min = (uint64_t)((mb && *mb ? strtod(mb, NULL) : 64) * 1048576.0); }   // (a fraction of a MiB: the unit test)
     { const char *b = strrchr(file, '/'); snprintf(aux->what, sizeof aux->what, "%s package %s", b ? b + 1 : file, sel[0] ? sel : "(newest)"); }
     m->aux = aux; m->aux_free = nup_aux_free;
     { char *np = (char *)m->names; uint64_t at = 0, k = 1, zi = 0, qh = 0, qt = 0;
@@ -272,7 +273,7 @@ static void nup_z_trim(nup_aux *a) {
 // A large file: its frame decompressed by streaming (8 MiB at a time) into an unlinked temporary file, mapped read-only. NULL when there is no
 // temporary file (the caller falls back to memory) or the frame is bad (*bad set, the reason in why)
 static uint8_t *nup_z_disk(int fd, const nup_z *z, int *bad, char *why, size_t wn) {
-    const char *td = getenv("TMPDIR"); char path[512];
+    const char *td = pn_env_get("TMPDIR"); char path[512];
     snprintf(path, sizeof path, "%s/nup-XXXXXX", td && *td ? td : "/tmp");
     int t = mkstemp(path); if (t < 0) { LOG("[RED] fs NUP: no temporary file in %s (errno %d): a %llu MiB compressed file is decompressed into memory", td && *td ? td : "/tmp", errno, (unsigned long long)(z->size >> 20)); return NULL; }
     unlink(path);

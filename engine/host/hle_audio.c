@@ -3,6 +3,7 @@
 //       iOS defaults to real audio output (the product must have sound), tests that want silence set DM_AUDIO=0 explicitly; Mac defaults to the silent sink (replay / gate checks are silent), DM_AUDIO=1 for real audio output.
 // The contents of AudioOut / AudioOutBuffer / AudioOutParameter are read and written only through the interfaces below; the host defines its own internal layout and only writes the front part of the structs (AudioOut: the SDK's own fields, au_info).
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <aaudio/AAudio.h>
 #include "android/av_android.h"
 typedef struct aa_out *au_t; typedef int32_t au_status_t;   // an AAudio stream per output (below), in the AudioUnit's place
@@ -235,7 +236,7 @@ static aaudio_data_callback_result_t aa_render(AAudioStream *s, void *ctx, void 
             d += (size_t)n * o->ch; left -= n;
         }
     }
-    { static int mute = -1; if (mute < 0) { const char *e = getenv("DM_AUDIO_MUTE"); mute = e && atoi(e); }
+    { static int mute = -1; if (mute < 0) { const char *e = pn_env_get("DM_AUDIO_MUTE"); mute = e && atoi(e); }
       if (mute) memset(data, 0, (size_t)frames * fb); }
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
@@ -282,12 +283,12 @@ static aaudio_result_t aa_open(struct aa_out *o) {
     }
     int32_t burst = AAudioStream_getFramesPerBurst(o->s), want = 4 * burst;
     {   // PEANUTS: the ring (see struct aa_out)
-        const char *fe = getenv("DM_AUDIO_FEED"); int feed = fe ? atoi(fe) != 0 : !o->a->host_out && burst >= (int32_t)((int64_t)FEED_MIN_BURST * o->rate / RATE);
+        const char *fe = pn_env_get("DM_AUDIO_FEED"); int feed = fe ? atoi(fe) != 0 : !o->a->host_out && burst >= (int32_t)((int64_t)FEED_MIN_BURST * o->rate / RATE);
         // (not the audio renderer's own output by default: games pace on its consumption, and Metroid Dread's cutscenes stalled behind the ring, 2026-11-14)
         if (feed && o->ch <= FEED_MAXCH && (o->ring = malloc((size_t)FEED_RING * 2 * o->ch))) o->target = (uint32_t)((int64_t)burst * RATE / o->rate) + RATE / 200;
     }
     if (want < o->rate / 100) want = o->rate / 100;
-    const char *e = getenv("DM_DBG_AU_FRAMES"); if (e && atoi(e) > 0) want = atoi(e);
+    const char *e = pn_env_get("DM_DBG_AU_FRAMES"); if (e && atoi(e) > 0) want = atoi(e);
     int32_t got = AAudioStream_setBufferSizeInFrames(o->s, want);
     LOG("audio #%d AAudio stream: %d Hz, %d channels, burst %d frames, buffer %d frames (asked %d), %s, %s, device %d", o->a->id, o->rate, o->ch, burst, got, want,
         AAudioStream_getPerformanceMode(o->s) == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY ? "low latency" : "not low latency",
@@ -351,7 +352,7 @@ static void backend_stop(aout *a) {
     if (a->backend == BK_AU) { au_stop(a->au); a->backend = BK_NONE; }
     else if (a->backend == BK_NULL) null_stop(a);
 }
-static int real_audio(void) { const char *e = getenv("DM_AUDIO"); return e ? atoi(e) != 0 : 1; }   // as iOS: the product has sound, DM_AUDIO=0 for the silent sink
+static int real_audio(void) { const char *e = pn_env_get("DM_AUDIO"); return e ? atoi(e) != 0 : 1; }   // as iOS: the product has sound, DM_AUDIO=0 for the silent sink
 // Start the AudioUnit of an output whose backend is BK_NONE (callers hold g_aos_lock). When the device refuses (the session is held by a call, or is being reset), the silent sink stands in and the watchdog retries
 static void au_go(aout *a, uint64_t now) {
     au_status_t st = a->au ? au_start(a->au) : -1;
@@ -371,7 +372,7 @@ enum { WD_TICK_MS = 50, WD_STALL_MS = 200 };
 static uint64_t wd_stall_ns(void) {
     static uint64_t ns;
     if (!ns) {
-        const char *e = getenv("DM_AUDIO_STALL_MS");
+        const char *e = pn_env_get("DM_AUDIO_STALL_MS");
         int ms = e ? atoi(e) : 0;
         if (ms <= 0) ms = 3000;
         ns = (uint64_t)ms * 1000000ull;
@@ -577,7 +578,7 @@ HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBuff
     aout *a = ao(g);
     // Diagnostic switch DM_AUDIO_DUMP=<file>: every PCM block the game appends is written out as is (16-bit, 48 kHz, channel count per the OpenAudioOut log, usually 6). Used to judge "did a given sound play or not":
     // cross-correlate the original game's audio against it (this is how the tier-one drop sound was verified). The file is opened only when the variable is set; when unset this costs only one extra cached check
-    { static FILE *df; static int on = -1; if (on < 0) { const char *e = getenv("DM_AUDIO_DUMP"); on = e != NULL; if (on && !(df = fopen(e, "wb"))) LOG("[RED] DM_AUDIO_DUMP cannot open %s", e); }
+    { static FILE *df; static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_AUDIO_DUMP"); on = e != NULL; if (on && !(df = fopen(e, "wb"))) LOG("[RED] DM_AUDIO_DUMP cannot open %s", e); }
       if (df && b && b->ptr && b->size) fwrite(b->ptr, 1, (size_t)b->size, df); }
     pthread_mutex_lock(&a->m);
     uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_relaxed);

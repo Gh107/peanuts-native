@@ -3,6 +3,7 @@
 // Basis: both are implementations of nn::codec::IOpusDecoder, with the 10 vtable slots identical one by one in order and signature (destructor×2, GetWorkBufferSize, IsInitialized,
 // Initialize, Finalize, GetSampleRate, GetChannelCount, Reset, DecodeInterleaved); the game allocates 0x40 bytes and the software object is 0x30 bytes.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <stdatomic.h>   // PEANUTS: (the init log count)
 
 HLE_FORCE("_ZN2nn5codec19HardwareOpusDecoderC1Ei", "hwopus service; replaced by the SDK software OpusDecoder (same IOpusDecoder virtual interface)",
@@ -32,7 +33,7 @@ static int popus_game(const void *f) { module_t *m = f ? module_of(f) : NULL; re
 static int popus_on(void) {
     static _Atomic int on = -1; int v = atomic_load(&on); if (v >= 0) return v;
     g_po.size = guest_sym("opus_decoder_get_size"); g_po.init = guest_sym("opus_decoder_init"); g_po.dec = guest_sym("opus_decode"); g_po.ctl = guest_sym("opus_decoder_ctl");
-    const char *e = getenv("DM_OPUS_SDK"); int game = popus_game(g_po.size) && popus_game(g_po.init) && popus_game(g_po.dec) && popus_game(g_po.ctl);
+    const char *e = pn_env_get("DM_OPUS_SDK"); int game = popus_game(g_po.size) && popus_game(g_po.init) && popus_game(g_po.dec) && popus_game(g_po.ctl);
     v = game && !(e && atoi(e));
     if (atomic_exchange(&on, v) < 0) {
         module_t *m = g_po.dec ? module_of(g_po.dec) : NULL;
@@ -106,7 +107,7 @@ HLE_FORCE_BIG("_ZN2nn5codec33DecodeOpusInterleavedWithHardwareEPNS0_23HardwareOp
         static _Atomic uint64_t bw[5], n, bad, smp; static const char *nm[5] = {"narrowband", "mediumband", "wideband", "superwideband", "fullband"};
         if (in && in_size > 8) { unsigned c = ((const uint8_t *)in)[8] >> 3; int k = c < 12 ? c / 4 : c < 16 ? 3 + (c >= 14) : c < 20 ? 0 : c < 24 ? 2 : c < 28 ? 3 : 4; atomic_fetch_add(&bw[k], 1); }
         if (r) atomic_fetch_add(&bad, 1); else if (samples) atomic_fetch_add(&smp, (uint64_t)*samples);
-        { static FILE *df; static int on = -1; if (on < 0) { const char *e = getenv("DM_OPUS_DUMP"); on = e && (df = fopen(e, "wb")); }   // PEANUTS: DM_OPUS_DUMP=<file>: each decode as "OPKT", decoder, rate, channels, packet bytes, samples, 0 (32-bit each), the packet, the PCM
+        { static FILE *df; static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_OPUS_DUMP"); on = e && (df = fopen(e, "wb")); }   // PEANUTS: DM_OPUS_DUMP=<file>: each decode as "OPKT", decoder, rate, channels, packet bytes, samples, 0 (32-bit each), the packet, the PCM
           if (df && !r && samples && out) { int32_t h[5] = {h_codec_HwOpusRate(hw), h_codec_HwOpusCh(hw), (int32_t)in_size, *samples, 0}; uint64_t id = (uint64_t)(uintptr_t)hw;
               fwrite("OPKT", 1, 4, df); fwrite(&id, 8, 1, df); fwrite(h, 4, 5, df); fwrite(in, 1, in_size, df); fwrite(out, 2, (size_t)*samples * (size_t)h[1], df); } }
         if (atomic_fetch_add(&n, 1) % 2000 == 1999) LOG("codec: Opus packets %llu: %s %llu, %s %llu, %s %llu, %s %llu, %s %llu; failed %llu; %llu samples a channel out", (unsigned long long)atomic_load(&n),

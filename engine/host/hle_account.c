@@ -6,6 +6,7 @@
 // The user selector (ShowUserSelector) asks the front end (front_user_select: the Android launcher's picker); without one it takes the preselected user, as before.
 // Online accounts (network service account / Nintendo Account authorization / tokens) are out of scope and uniformly return RES_FAIL; the async context's completion event fires immediately.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include "front.h"
 
 typedef struct { uint64_t v[2]; } Uid;                 // nn::account::Uid, 16 bytes
@@ -34,7 +35,7 @@ static int uid_parse(const char *s, Uid *out) {   // 32 hex digits → the Uid (
 }
 static void uid_hex(const Uid *u, char out[33]) { snprintf(out, 33, "%016llx%016llx", (unsigned long long)u->v[0], (unsigned long long)u->v[1]); }
 static void users_load(void) {
-    const char *e = getenv("DM_USERS");
+    const char *e = pn_env_get("DM_USERS");
     for (const char *p = e; p && *p && g_nusers < USERS_MAX; ) {
         const char *end = strchr(p, ','); size_t len = end ? (size_t)(end - p) : strlen(p);
         user_t u; memset(&u, 0, sizeof u);
@@ -53,7 +54,7 @@ static void users_load(void) {
         g_users[0].uid = k_uid; strncpy(g_users[0].name, "Player", 32); g_nusers = 1;
     }
     for (int k = 0; k < g_nusers; k++) if (!g_users[k].name[0]) snprintf(g_users[k].name, sizeof g_users[k].name, "Player %d", k + 1);
-    const char *d = getenv("DM_USER"); Uid du;
+    const char *d = pn_env_get("DM_USER"); Uid du;
     if (d && *d && uid_parse(d, &du)) {
         for (int k = 0; k < g_nusers; k++) if (uid_eq(&g_users[k].uid, &du)) g_def = k;
         if (!uid_eq(&g_users[g_def].uid, &du)) LOG("[RED] account: DM_USER %s is none of the %d users: the first starts", d, g_nusers);
@@ -274,7 +275,7 @@ static const char *user_image_why(const uint8_t *b, size_t n) {
     return "a JPEG with no frame header";
 }
 static int user_image(const Uid *uid, void *buf, uint64_t cap, uint64_t *n) {
-    const char *d = getenv("DM_USER_IMAGES");
+    const char *d = pn_env_get("DM_USER_IMAGES");
     if (!d || !*d || !uid || user_index(uid) < 0) return -1;
     char h[33], p[1100]; uid_hex(uid, h);
     snprintf(p, sizeof p, "%s/%s.jpg", d, h);

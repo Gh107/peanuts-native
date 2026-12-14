@@ -4,6 +4,7 @@
 // MediaCodec reorders by itself and its pictures come in presentation order, so no reorder queue is needed: a picture is handed out as soon as the decoder gives it. The decoder is
 // asynchronous inside: mavc_decode waits briefly for a picture while none is held, and a flush sends end-of-stream and drains. A new SPS / PPS makes a new decoder, as on Apple
 #include "../dm.h"
+#include "../../include/pn_rt_env.h"
 #include "../hle_movie_avc.h"
 #include "../movie_vui.h"   // PEANUTS(upstream-candidate): mavc_colour
 #include "../android/av_android.h"
@@ -33,7 +34,7 @@ struct mavc {
 enum { RM_NONE, RM_HOLD, RM_BOUND };
 #define HOLD_BYTES_MAX (48u << 20)   // packets held while measuring, at most: past it the stream keeps the decoder's default
 // DM_AVC_REORDER_AUTO=0: no stream is measured, the decoder gets the stream's SPS as before
-static int reorder_auto(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_AVC_REORDER_AUTO"); v = !(e && e[0] == '0'); } return v; }
+static int reorder_auto(void) { static int v = -1; if (v < 0) { const char *e = pn_env_get("DM_AVC_REORDER_AUTO"); v = !(e && e[0] == '0'); } return v; }
 #ifndef DM_GAME_AVC_LOW_LATENCY   // PEANUTS: a hand-written test profile; the profile's avc_low_latency (game.py), on unless a game.tsv turns it off
 #define DM_GAME_AVC_LOW_LATENCY 1
 #endif

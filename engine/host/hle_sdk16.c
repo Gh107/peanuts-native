@@ -1,6 +1,7 @@
 // System service interfaces used by games on newer SDKs (16.x): oe / time / pl (shared font) / vi vsync / diag.
 // On the real device all of these go through Horizon system services (IPC); the host gives values directly or makes them "unavailable".
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -109,7 +110,7 @@ static const char *font_unusable(const font_t *f) {
 }
 // The first of: the switch env (taken as the player's choice, not checked), $DM_FONT_DIR/file, then each of fallback's paths (separated by ':') that opens and is usable (font_unusable)
 static font_t font_first(const char *env, const char *file, const char *fallback) {
-    char buf[1024], fb[1024]; const char *dir = getenv("DM_FONT_DIR"), *c[2] = {env ? getenv(env) : NULL, NULL};
+    char buf[1024], fb[1024]; const char *dir = pn_env_get("DM_FONT_DIR"), *c[2] = {env ? pn_env_get(env) : NULL, NULL};
     if (dir && *dir) { snprintf(buf, sizeof buf, "%s/%s", dir, file); c[1] = buf; }
     snprintf(fb, sizeof fb, "%s", fallback ? fallback : "");
     char *save = NULL, *next = strtok_r(fb, ":", &save);
@@ -155,12 +156,12 @@ static font_t font_resolve(int t) {
     font_t f = {0}; int fallback = 0;
     if (t == 0) f = font_first("DM_SHARED_FONT", FONT_TYPE[0].file, SYSTEM_FONT);
     else if (t == 5) f = font_first("DM_SHARED_FONT_EXT", FONT_TYPE[5].file, NULL);
-    else if (!getenv("DM_SHARED_FONT") || !*getenv("DM_SHARED_FONT")) f = font_first(NULL, FONT_TYPE[t].file, FONT_TYPE[t].sys);
+    else if (!pn_env_get("DM_SHARED_FONT") || !*pn_env_get("DM_SHARED_FONT")) f = font_first(NULL, FONT_TYPE[t].file, FONT_TYPE[t].sys);
     // PEANUTS begin: with DM_SHARED_FONT set (the app sets it to the firmware's standard font) the Chinese and Korean types got that font, which has only the
     // characters Japanese shares: the rest drew as "?" (Pokemon Shield in Chinese). The firmware's own fonts for these types, when they lie beside the standard
     // one (the importer writes cjk_sc.ttf, cjk_sc_ext.ttf, cjk_tc.ttf, cjk_kr.ttf there), come first
     if (!f.p && t >= 1 && t <= 4) {
-        const char *sf = getenv("DM_SHARED_FONT"), *sl = sf ? strrchr(sf, '/') : NULL;
+        const char *sf = pn_env_get("DM_SHARED_FONT"), *sl = sf ? strrchr(sf, '/') : NULL;
         const char *cand[2] = {t == 2 ? "cjk_sc_ext.ttf" : FONT_TYPE[t].file, t == 2 ? FONT_TYPE[t].file : NULL};
         for (int i = 0; sl && i < 2 && !f.p; i++) {
             char p[1024];
@@ -410,7 +411,7 @@ __attribute__((weak)) int mtl_link_wait_vsync(uint64_t *seen, uint64_t timeout_n
 static void *vsync_thread(void *arg) {
     vsync_event_t *v = arg;
     dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);   // the game paces frames on this event
-    const char *e = getenv("DM_VSYNC_HZ"); double hz = e ? atof(e) : 60.0; if (hz <= 0) hz = 60.0;
+    const char *e = pn_env_get("DM_VSYNC_HZ"); double hz = e ? atof(e) : 60.0; if (hz <= 0) hz = 60.0;
     uint64_t period = (uint64_t)(1e9 / hz), next = now_ns() + period, seen = 0;
     for (;;) {
         if (!e && mtl_link_wait_vsync(&seen, 2 * period)) { if (!vsync_tick(v)) break; next = now_ns() + period; continue; }

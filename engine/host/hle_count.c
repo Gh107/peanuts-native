@@ -4,6 +4,7 @@
 // Touches only x16 / x17, which may be clobbered between calls; arguments and return values pass through unchanged. Stubs are written in a writable page and sealed read-only executable when loading ends (hlecount_seal).
 // svc is counted separately by number (the hle_svc.c dispatch entry calls hlecount_svc). Unavailable on iOS (code written at runtime cannot execute).
 #include "dm.h"
+#include "../include/pn_rt_env.h"
 #include <stdatomic.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -11,7 +12,7 @@
 static struct { const char *kind, *name; void *fn; _Atomic uint64_t n; } g_hc[HC_MAX];
 static unsigned g_nhc; static uint32_t *g_hcode; static int g_hon = -1, g_hsealed; static const char *g_hpath;
 static _Atomic uint64_t g_hsvc[256];
-static int hc_on(void) { if (g_hon < 0) { g_hpath = getenv("DM_HLECOUNT"); g_hon = g_hpath != NULL; } return g_hon; }
+static int hc_on(void) { if (g_hon < 0) { g_hpath = pn_env_get("DM_HLECOUNT"); g_hon = g_hpath != NULL; } return g_hon; }
 static void hc_write_to(const char *suffix) {
     char pth[1024]; int n = snprintf(pth, sizeof pth, g_hpath, (int)getpid());   // %d in the path is replaced with the process id (parallel runs each write their own copy)
     if (suffix && n > 0 && n < (int)sizeof pth) snprintf(pth + n, sizeof pth - (size_t)n, "%s", suffix);
@@ -56,7 +57,7 @@ void hlecount_seal(void) {
     g_hsealed = 1;
     plat_icache_invalidate(g_hcode, HC_MAX * 48);
     LOG("DM_HLECOUNT: %u counting stubs sealed", g_nhc);
-    const char *at = getenv("DM_HLECOUNT_AT"); pthread_t th;
+    const char *at = pn_env_get("DM_HLECOUNT_AT"); pthread_t th;
     if (at && *at && !pthread_create(&th, NULL, hc_at_main, strdup(at))) pthread_detach(th);
 }
 void hlecount_svc(int num) { if (g_hon > 0 && num >= 0 && num < 256) atomic_fetch_add(&g_hsvc[num], 1); }

@@ -15,6 +15,7 @@
 // Command list format (SDK 16): header +0x04 command count, +0x08 mix buffer address, +0x10 buffer count, +0x14 samples per frame, +0x18 sample rate, commands from +0x20;
 //   each command +0x00 magic 0xcafebabe, +0x04 enabled, +0x05 command ID (DeviceSink = 0x13), +0x06 size; DeviceSink +0x128 upsampler buffer, +0x130 input count, +0x134 input indices (s16).
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -135,7 +136,7 @@ static int ar_effects(const uint8_t *p) {
 // DM_AUDREN_WAIT set (1 or 0, the way a held update gets its frame) holds every renderer, as before this rule. Read once, at the first open or update
 static int ar_holds(const ar_t *a) {
     static int every = -1;
-    if (every < 0) every = getenv("DM_AUDREN_WAIT") != NULL;
+    if (every < 0) every = pn_env_get("DM_AUDREN_WAIT") != NULL;
     return every || a->effects != 0;
 }
 static void cq_popped(ar_t *a) { pthread_mutex_lock(&a->cq_mu); pthread_cond_broadcast(&a->cq_cv); pthread_mutex_unlock(&a->cq_mu); }
@@ -661,7 +662,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
     // of the sounding blocks were exact copies of the block 20 ms before (crackle); Animal Crossing: New Horizons the same
     int hold = ar_holds(a);
     if (hold && a->updated && r == a->last_r) {   // PEANUTS: a->
-        static int wait_on = -1; if (wait_on < 0) { const char *e = getenv("DM_AUDREN_WAIT"); wait_on = !e || atoi(e); }
+        static int wait_on = -1; if (wait_on < 0) { const char *e = pn_env_get("DM_AUDREN_WAIT"); wait_on = !e || atoi(e); }
         if (wait_on && atomic_load(&a->cq_tail) == atomic_load(&a->cq_head)) {   // (no queued frame: the render thread renders its next one itself)   PEANUTS: a->
             struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 15000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
             pthread_mutex_lock(&a->cq_mu);   // PEANUTS: a->, to the end of this wait
@@ -698,7 +699,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
         if (t - atomic_load(&a->cq_head) < CQ) { render_lock(); render_once(a, sys, a->cq[t % CQ], &a->cq_n[t % CQ]); atomic_store(&a->cq_tail, t + 1); render_unlock(); }
         else render_once(a, sys, NULL, NULL);   // still full (the output stopped): render anyway, output discarded   (PEANUTS: a, in the two lines)
     }
-    static int tr = -1; if (tr < 0) tr = getenv("DM_AUDREN_TRACE") != NULL;
+    static int tr = -1; if (tr < 0) tr = pn_env_get("DM_AUDREN_TRACE") != NULL;
     if (tr && u < 200) LOG("audren update #%llu t=%.3f ms, %llu frames rendered since the last update", (unsigned long long)u, now_ns() / 1e6, (unsigned long long)(atomic_load(&a->renders) - (a->updated ? a->last_r : 0)));   // PEANUTS: a->
     Result res = orig(sys, o, on, p, pn, in, inn);
     a->last_r = atomic_load(&a->renders); a->updated = 1;   // PEANUTS: a->

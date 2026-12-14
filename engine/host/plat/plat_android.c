@@ -4,6 +4,7 @@
 #define _GNU_SOURCE   // process_vm_readv, pipe2 (the Android build defines it for every file)
 #endif
 #include "../dm.h"
+#include "../../include/pn_rt_env.h"
 #include <dirent.h>
 #include <ftw.h>
 #include <fcntl.h>
@@ -128,7 +129,7 @@ static void *reserve_at(uint64_t at, size_t size) {
     return p;
 }
 void *plat_mem_reserve(size_t size) {
-    const char *e = getenv("DM_GUEST_BASE");
+    const char *e = pn_env_get("DM_GUEST_BASE");
     uint64_t want = e && *e ? strtoull(e, NULL, 16) : 0x4000000000ull, step = 0x1000000000ull;   // then the next 64 GiB boundaries up, then the ones below
     void *p = NULL; uint64_t at = 0;
     if (want & (GUEST_ALIGN - 1)) die("DM_GUEST_BASE %s is not 2 MiB-aligned", e);
@@ -934,7 +935,7 @@ void plat_device_model(char *out, size_t n) {
     __system_property_get("ro.product.manufacturer", b); __system_property_get("ro.product.model", m);
     snprintf(out, n, "%s%s%s", b, *b && *m ? " " : "", m);
 }
-void plat_build_commit(char *out, size_t n) { const char *c = getenv("DM_BUILD_COMMIT"); if (c && *c) snprintf(out, n, "%s", c); }   // the launcher passes the commit Gradle stamped into the APK (BuildConfig.NX_COMMIT)
+void plat_build_commit(char *out, size_t n) { const char *c = pn_env_get("DM_BUILD_COMMIT"); if (c && *c) snprintf(out, n, "%s", c); }   // the launcher passes the commit Gradle stamped into the APK (BuildConfig.NX_COMMIT)
 
 // ---- SHA-256 (FIPS 180-4) ----
 typedef struct { uint32_t h[8]; uint64_t len; uint8_t buf[64]; unsigned nbuf; } sha_state;

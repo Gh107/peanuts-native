@@ -10,6 +10,7 @@
 // Semantics follow the public Horizon kernel behavior (KConditionVariable / KAddressArbiter / KSynchronization of Atmosphère mesosphère).
 // All waits hang on one global lock G, with one condition variable per thread; correctness first, performance to be measured later.
 #include "dm.h"
+#include "../include/pn_rt_env.h"
 #include <errno.h>
 #include <sched.h>
 #include <signal.h>
@@ -129,7 +130,7 @@ static struct { pthread_mutex_t m; pthread_cond_t c; uint64_t next, serving; str
     {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0}, {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0},
     {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0}, {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0}};
 static uint64_t g_core_lock_end;   // the lock applies until then (DM_CORE_LOCK_SECS from the main thread's start, default 20; 0 = for good): Xenoblade's heap race is at boot, and the lock's waits cost 2-3 hitches of 70-100 ms in 5 min of play
-static int core_preempt_env(void) { const char *e = getenv("DM_CORE_PREEMPT"); if (!e) return -1; return !strcmp(e, "lock") ? 2 : atoi(e); }   // DM_CORE_PREEMPT: 0 off, 1 the peer check, 2 or lock the core lock; -1 unset (the profile's core_preempt)
+static int core_preempt_env(void) { const char *e = pn_env_get("DM_CORE_PREEMPT"); if (!e) return -1; return !strcmp(e, "lock") ? 2 : atoi(e); }   // DM_CORE_PREEMPT: 0 off, 1 the peer check, 2 or lock the core lock; -1 unset (the profile's core_preempt)
 static int core_lock_on(void) { if (g_core_lock < 0) { int v = core_preempt_env(); g_core_lock = v >= 0 ? v == 2 : DM_GAME_CORE_PREEMPT == 2; } return g_core_lock; }   // the profile's core_preempt lock, DM_CORE_PREEMPT overrides
 static void core_lock_take(struct thr *t);
 static void core_lock_give(struct thr *t);
@@ -594,7 +595,7 @@ static void lock_acquire_for(thr_t *t, uint64_t addr, uint32_t tag) {
 __attribute__((weak)) uint64_t peanuts_lock_spin_ns(void) {   // (t_lockspin overrides it)
     static _Atomic int us = -1;
     int v = atomic_load_explicit(&us, memory_order_relaxed);
-    if (v < 0) { const char *e = getenv("PN_LOCK_SPIN"); v = e && *e ? atoi(e) : 0; v = v < 0 ? 0 : v > 200 ? 200 : v;
+    if (v < 0) { const char *e = pn_env_get("PN_LOCK_SPIN"); v = e && *e ? atoi(e) : 0; v = v < 0 ? 0 : v > 200 ? 200 : v;
                  int was = -1; if (atomic_compare_exchange_strong(&us, &was, v) && v) LOG("ArbitrateLock spin: up to %d µs while the owner runs (PN_LOCK_SPIN)", v); }
     return (uint64_t)v * 1000;
 }
@@ -609,7 +610,7 @@ void peanuts_lock_spin_counts(uint64_t out[LS_N]) { for (int i = 0; i < LS_N; i+
 static int lock_spin_stats(uint64_t spin) {
     static _Atomic int set = -1;
     int v = atomic_load_explicit(&set, memory_order_relaxed);
-    if (v < 0) { v = getenv("PN_LOCK_SPIN") != NULL; atomic_store(&set, v); }
+    if (v < 0) { v = pn_env_get("PN_LOCK_SPIN") != NULL; atomic_store(&set, v); }
     return v || spin;
 }
 static void lock_spin_report(uint64_t now) {
@@ -693,7 +694,7 @@ void guest_gate_stack(int own_stack);   // thread.c: the thread's gate slot and 
 // above that utility; DM_QOS_EDGES=e1,e2 moves them (default 44,59). Read once in svc_thread_main_init, before any other guest thread exists
 static int g_qos_map, g_qos_e1 = 44, g_qos_e2 = 59;
 static void qos_map_init(void) {
-    const char *e = getenv("DM_QOS_MAP"), *d = getenv("DM_QOS_EDGES"); g_qos_map = e && atoi(e);
+    const char *e = pn_env_get("DM_QOS_MAP"), *d = pn_env_get("DM_QOS_EDGES"); g_qos_map = e && atoi(e);
     if (d) sscanf(d, "%d,%d", &g_qos_e1, &g_qos_e2);
     if (g_qos_map) LOG("DM_QOS_MAP=1: guest threads get QoS by priority (≤%d interactive, ≤%d user-initiated, the rest utility)", g_qos_e1, g_qos_e2);
 }
@@ -1044,7 +1045,7 @@ static void *hitch_main(void *arg) {
     return NULL;
 }
 static void hitch_init(void) {
-    const char *e = getenv("DM_HITCH_DUMP"); if (!e || atoi(e) <= 0) return;
+    const char *e = pn_env_get("DM_HITCH_DUMP"); if (!e || atoi(e) <= 0) return;
     pthread_t th; pthread_create(&th, NULL, hitch_main, (void *)e); pthread_detach(th);
     LOG("DM_HITCH_DUMP=%s: the guest threads are logged when no frame is presented for that many ms", e);
 }
@@ -1054,9 +1055,9 @@ uint32_t svc_thread_main_init(void) {
     qos_map_init();
     { int v = core_preempt_env(); g_core_preempt = v >= 0 ? v == 1 : DM_GAME_CORE_PREEMPT == 1; }   // PEANUTS: 2 (core_preempt lock) is the core lock, not core_preempt
 #ifdef __ANDROID__
-    { const char *e = getenv("DM_MAIN_HANDOFF_NOTIFY"); g_main_handoff_notify = e ? atoi(e) != 0 : 1; }   // PEANUTS: default on Android (avoids 50 us nanosleep timer-slack stalls in dm_yield_to_core_peers)
+    { const char *e = pn_env_get("DM_MAIN_HANDOFF_NOTIFY"); g_main_handoff_notify = e ? atoi(e) != 0 : 1; }   // PEANUTS: default on Android (avoids 50 us nanosleep timer-slack stalls in dm_yield_to_core_peers)
 #else
-    { const char *e = getenv("DM_MAIN_HANDOFF_NOTIFY"); g_main_handoff_notify = e && atoi(e); }   // PEANUTS
+    { const char *e = pn_env_get("DM_MAIN_HANDOFF_NOTIFY"); g_main_handoff_notify = e && atoi(e); }   // PEANUTS
 #endif
     if (g_main_handoff_notify) {
         wait_cv_init(&g_main_handoff_cv);
@@ -1076,7 +1077,7 @@ uint32_t svc_thread_main_init(void) {
     pthread_setspecific(g_keythr, t);
     t->clk = -1; core_lock_take(t);   // PEANUTS: core lock
     if (core_lock_on()) {
-        const char *w = getenv("DM_CORE_LOCK_SECS"); long secs = w ? atol(w) : 20; g_core_lock_end = secs > 0 ? now_ns() + (uint64_t)secs * 1000000000ull : 0;
+        const char *w = pn_env_get("DM_CORE_LOCK_SECS"); long secs = w ? atol(w) : 20; g_core_lock_end = secs > 0 ? now_ns() + (uint64_t)secs * 1000000000ull : 0;
         LOG("DM_CORE_PREEMPT=lock: the guest threads of one core take turns, as on Horizon (a core's lock held in guest code, given up at SVCs; preempted by a higher priority)"); }
     guest_thread_set_id(t->id);   // main.c ran guest_thread_init before this, and no guest code has run yet
     plat_thread_set_name("0x1001 main thread");
@@ -1406,7 +1407,7 @@ static int svc_thread_impl(int num, uint64_t *regs);
 static struct { int init, gate_off, pace_off; long long poll_us; char backoff[32]; } g_spincfg = { .poll_us = -1 };
 static void spin_env(void) {
     if (g_spincfg.init) return;
-    const char *e = getenv("DM_SPIN"); if (!e) { g_spincfg.init = 1; return; }
+    const char *e = pn_env_get("DM_SPIN"); if (!e) { g_spincfg.init = 1; return; }
     char spec[128]; strlcpy(spec, e, sizeof spec); char *sv = NULL;
     for (char *t = strtok_r(spec, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
         if (!strcmp(t, "0")) g_spincfg.gate_off = 1;

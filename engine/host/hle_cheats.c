@@ -56,6 +56,7 @@
 //   DM_CHEATS_ON=<n>,…      cheats turned on by name at launch (the menu's own toggle states stay what they were)
 //   DM_CHEATS_DEBUG=1       log every applied write (cheat name, where, value)
 #include "dm.h"
+#include "../include/pn_rt_env.h"
 #include "dm_input.h"   // dm_cheats_keys, the key mask the type-8 conditional reads
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -1843,11 +1844,11 @@ static void folder_flags(void) {
 // Read the switches, find the game's file and load it (load_all starts the idle apply thread when it has cheats). Called after load_modules
 // (main.c host_preload): the build ID to pick the file by comes from the modules them
 void dm_cheats_init(void) {
-    atomic_store(&g_dbg, !!getenv("DM_CHEATS_DEBUG"));
-    const char *e = getenv("DM_CHEATS_ANY_BUILD"); g_any = e && *e && atoi(e) != 0;
-    e = getenv("DM_CHEATS");
+    atomic_store(&g_dbg, !!pn_env_get("DM_CHEATS_DEBUG"));
+    const char *e = pn_env_get("DM_CHEATS_ANY_BUILD"); g_any = e && *e && atoi(e) != 0;
+    e = pn_env_get("DM_CHEATS");
     if (e && *e) snprintf(g_dir, sizeof g_dir, "%s", e);
-    else { e = getenv("DM_ROOT"); if (e && *e) snprintf(g_dir, sizeof g_dir, "%s/cheats", e); }
+    else { e = pn_env_get("DM_ROOT"); if (e && *e) snprintf(g_dir, sizeof g_dir, "%s/cheats", e); }
     snprintf(g_tid, sizeof g_tid, "%016llX", (unsigned long long)DM_GAME_PROGRAM_ID);
     // g_build: the main NSO's first 16 hex digits, upper case like the menu and the brief state them; the candidate
     // match itself is case-insensitive (name_is_build lower-cases both sides)
@@ -1856,7 +1857,7 @@ void dm_cheats_init(void) {
         for (int k = 0; k < 16; k++) g_build[k] = (char)toupper((unsigned char)bid[k]);
         g_build[16] = 0;
     }
-    e = getenv("DM_CHEATS_ON");
+    e = pn_env_get("DM_CHEATS_ON");
     if (e && *e) {   // one-off names turned on at launch, split on ','; the saves' own <build>.enabled states stay too
         char *dup = strdup(e), *s = dup;
         while (s && g_non < 16) {

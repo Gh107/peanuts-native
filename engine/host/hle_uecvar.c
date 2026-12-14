@@ -2,6 +2,7 @@
 // The rewriter finds each TAutoConsoleVariable the host may write in main (packer/ue_cvar.py: its static constructor's registration, in any Unreal 4 / 5 build) and names it in main's
 // fixups (UE_CVAR:<name>); the object holds at +0x10 the pointer to the variable's value, the game thread's copy, then the render thread's. Called on every present (hle_nvn.c)
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 
 static int rd(uint64_t a, void *out, size_t n) { return a >= 0x1000 && !plat_mem_read(a, out, n); }
 
@@ -21,7 +22,7 @@ void dm_ue_cvar_tick(void) {
     if (!state) return;
     if (state < 0) {
         state = 0;
-        const char *e = getenv("DM_UE_TEXTURE_POOL");
+        const char *e = pn_env_get("DM_UE_TEXTURE_POOL");
         target = e ? atoi(e) : DM_GAME_UE_TEXTURE_POOL; src = e ? "DM_UE_TEXTURE_POOL" : "game profile ue_texture_pool";
         if (target <= 0) { if (DM_GAME_UE_TEXTURE_POOL) LOG("main: Unreal r.Streaming.PoolSize left as the game sets it (%s)", e ? src : "iOS without DM_UE_TEXTURE_POOL"); return; }
         obj_off = dm_ue_cvar("r.Streaming.PoolSize");

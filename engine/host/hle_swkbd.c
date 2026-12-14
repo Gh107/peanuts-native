@@ -10,6 +10,7 @@
 // A game that sets isUseUtf8 = 1 after MakePreset reads the result back as a C string; UTF-16 output is supported as well per the original convention.
 // No window and DM_KBD unset: return as cancel (no popup, no hang). DM_KBD="text": no popup, return that text directly as OK (windowless testing / lockstep comparison).
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <stddef.h>
 #include <unistd.h>
 #include "front.h"
@@ -155,13 +156,13 @@ Result swkbd_show(void *out, const void *arg_, swkbd_input_fn input) {
     const uint8_t *work; memcpy(&work, arg + g_swkbd_layout.work, 8);   // PEANUTS: the SDK's offset
     if (ilen > 0 && work) swkbd_u16_to_u8((const uint16_t *)(work + ioff), (size_t)ilen, init, sizeof init);
 
-    const char *script = getenv("DM_KBD");
+    const char *script = pn_env_get("DM_KBD");
     // The guest clock keeps running while the keyboard is up, as on the Switch: the applet blocks the calling thread and the game's other threads go on in real time. d2r-mobile froze it here
     // (monsters should not attack while the player typed), which left the threads that wait on the clock spinning: Octopath Traveler 0's sound stuttered and the input box lagged on an iPhone
     // (5,035 wakeups a second while the box was up, about 1,800 otherwise; 7,936 on the Mac with the box held 8 s). The iOS input box froze it a second time around its own wait (front_ios.m),
     // which kept the stutter until that went too. The inline keyboard below still freezes it: there the host's input box blocks a game that on hardware keeps running and steps by real time (Monster Hunter Rise)
     // Test switch DM_TEST_SWKBD_HOLD_MS=<ms> (with DM_KBD): the keyboard stays up that long before DM_KBD's text is returned, the way a player types into the input box (for reproducing on the Mac what the game's other threads do meanwhile)
-    static int hold = -1; if (hold < 0) { const char *h = getenv("DM_TEST_SWKBD_HOLD_MS"); hold = h ? atoi(h) : 0; }
+    static int hold = -1; if (hold < 0) { const char *h = pn_env_get("DM_TEST_SWKBD_HOLD_MS"); hold = h ? atoi(h) : 0; }
     if (script && hold > 0) usleep((useconds_t)hold * 1000);
     // PEANUTS begin: the box comes back while the game's text check refuses the text
     const char *shown_sub = sub;
@@ -183,7 +184,7 @@ Result swkbd_show(void *out, const void *arg_, swkbd_input_fn input) {
     // PEANUTS end
     g_swkbd_numeric_max = -1;   // the numeric box mark applies to this one time only (set by dm_textinput.c before bringing up the keyboard)
     if (g_swkbd_name_panel && g_swkbd_unfilter && g_swkbd_unfilter()) LOG("swkbd: naming panel -- turned off the game's ASCII input filter on the returned string (Chinese names allowed, see hle_charname.c)");
-    { const char *lag = getenv("DM_TEST_SWKBD_LAG_MS"); if (lag) usleep((useconds_t)atoi(lag) * 1000); }   // test: slow down "keyboard handed back → the game's thread gets the result" to verify that auto-accept does not jump the gun   // front end path cleanup (dm_cursor.c): auto-accept after the name is typed on the naming page
+    { const char *lag = pn_env_get("DM_TEST_SWKBD_LAG_MS"); if (lag) usleep((useconds_t)atoi(lag) * 1000); }   // test: slow down "keyboard handed back → the game's thread gets the result" to verify that auto-accept does not jump the gun   // front end path cleanup (dm_cursor.c): auto-accept after the name is typed on the naming page
     return RES_OK;
 }
 
@@ -276,7 +277,7 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard6AppearERKNS0_9AppearArgE", "inline keybo
 #ifdef DM_GAME_IKB_APPEAR_DELAY
     if (DM_GAME_IKB_APPEAR_DELAY > 1) delay = DM_GAME_IKB_APPEAR_DELAY;
 #endif
-    const char *env_delay = getenv("DM_SWKBD_INLINE_DELAY");
+    const char *env_delay = pn_env_get("DM_SWKBD_INLINE_DELAY");
     if (env_delay && *env_delay) {
         int d = atoi(env_delay);
         delay = d < 1 ? 1 : d > 120 ? 120 : d;
@@ -307,7 +308,7 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame upda
     if (!ask) return i >= 0 ? g_ikb[i].state : 0;
     char text[502 * 3 + 1]; int r = 0;
     if (enter || enter_u8) {   // PEANUTS: accept UTF-8 enter callback; as swkbd_show, DM_KBD answers without a box and the guest clock stands still while the box is up
-        const char *script = getenv("DM_KBD");
+        const char *script = pn_env_get("DM_KBD");
         if (script) { snprintf(text, sizeof text, "%s", script); r = 1; }
         else { guest_clock_freeze_for(2, 1); r = front_text_input("", "", "", "", max, text, sizeof text); guest_clock_freeze_for(2, 0); }
     }
