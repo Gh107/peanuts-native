@@ -2,9 +2,9 @@ name: rust-core
 
 on:
   push:
-    branches: [dev, core-v2]
+    branches: [dev, core-v2, core-0.1.0]
   pull_request:
-    branches: [dev, core-v2]
+    branches: [dev, core-v2, core-0.1.0]
   workflow_dispatch:
 
 permissions:
