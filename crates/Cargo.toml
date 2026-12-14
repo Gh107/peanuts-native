@@ -4,6 +4,7 @@ members = [
     "rt-config",
     "rt-gpu-hal",
     "rt-framegen",
+    "rt-companion",
 ]
 
 [workspace.package]
