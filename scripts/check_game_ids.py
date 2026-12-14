@@ -18,11 +18,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = 'release/game-ids-allowlist.tsv'
-SHARED = re.compile(r'^((?:engine/(?:host|gfx|peanuts)|packer)/|scripts/|scripts/|app/src/main/)')
-NOT_SHARED = re.compile(r'(^|/)(tests?|fuzz|third_party|rewriter_equiv)/|(^|/)test_[^/]*$|Test\.(java|kt)$|_test\.(c|cc|cpp)$'
-                        r'|^games/|^packer/ios_metal\.py$|\.(m|mm|metal)$'
-                        r'|^packer/docs_patches\.py$')   # docs_patches.py: the ledger's prose cites builds it documents
-CODE = re.compile(r'\.(c|h|cc|cpp|hpp|py|java|kt|sh|gradle|cmake)$|(^|/)CMakeLists\.txt$')
+SHARED = re.compile(r'^(crates/|engine/(?:host|gfx|peanuts|include|sanitizers)/|packer/|scripts/|app/src/main/)')
+NOT_SHARED = re.compile(r'(^|/)(tests?|fuzz|third_party|rewriter_equiv|examples)/|(^|/)test_[^/]*$|Test\.(java|kt)$|_test\.(c|cc|cpp)$'
+                        r'|^crates/golden/|^games/|^packer/ios_metal\.py$|\.(m|mm|metal)$'
+                        r'|^packer/docs_patches\.py$|^scripts/repo_move\.py$')   # docs_patches.py and repo_move.py cite paths they document or migrate
+CODE = re.compile(r'\.(c|h|cc|cpp|hpp|rs|py|java|kt|sh|gradle|cmake)$|(^|/)CMakeLists\.txt$')
 TITLE = re.compile(r'(?<![0-9A-Fa-f])0[14]00[0-9A-Fa-f]{12}(?![0-9A-Fa-f])')
 SYSTEM = re.compile(r'(?i)^01000000000[0-9a-f]{5}$')   # firmware and system titles: not games
 BUILD_ROW = re.compile(r'\bmain=([0-9a-f]{32})\b')

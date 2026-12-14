@@ -53,6 +53,6 @@ See [pnk-kits.md](../pnk-kits.md) for the `.pnk` container trust model and packa
 
 In the Android app (`app/src/main/java` and `app/src/ondevice/java`), cross-module orchestration between launcher cards, `.pnk` kit import (`PnkImporter`, `PnkStore`), `FrameGenSheet`, and `PackService` uses typed Java interfaces rather than internal reflection.
 
-`scripts/check_no_internal_reflection.py` strips comments, resolves string literal concatenations and String constants, and fails CI if any `Class.forName(...)` call targets `dev.peanuts.*` or `dev.nxnative.*` (while permitting standard Android/Java framework lookups). Verified across **598 Java files** with 0 violations at commit `31c9beddd` (2026-12-14).
+`scripts/check_no_internal_reflection.py` strips comments, resolves string literal concatenations and String constants, and fails CI if any `Class.forName(...)` call targets `dev.peanuts.*` or `dev.nxnative.*` (while permitting standard Android/Java framework lookups). Companion display lifecycle management sits cleanly inside the Activity-scoped `CompanionDisplayController`, preserving `brightnessObserver` across pause/resume transitions and passing the host `Activity` directly to `Companion.stop` and `Companion.away`.
 
-The companion host ABI, `.pnk` anchor parser, and static Java dispatch guardrails were designed and built by [davdxpx](https://github.com/davdxpx), building on upstream companion and Android app work by [igawa6](https://github.com/igawa6).
+The companion host ABI, `.pnk` anchor parser, display lifecycle controller, and static Java dispatch guardrails were designed and built by [davdxpx](https://github.com/davdxpx), building on upstream companion and Android app work by [igawa6](https://github.com/igawa6).

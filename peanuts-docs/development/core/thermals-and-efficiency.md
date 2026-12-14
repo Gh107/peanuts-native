@@ -47,12 +47,20 @@ Native ARM64 execution gives Peanuts Native a structural wattage advantage over 
 
 When frame generation is active, `SlabPlanner` bounds intermediate buffers inside `MAX_SLABS = 16` pooled slabs (`LSFG_SLAB_BYTES = 16 MiB`), `VkPipelineCache` preserves compiled compute pipelines across resolution changes, and `lsfg_chain_prepare_input` transitions sampled inputs to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` via scoped barriers so Adreno UBWC and Mali AFBC stay active ([frame-generation.md](frame-generation.md)).
 
+### Live thermal and memory-pressure scaling (`vka_perf.c`, `vka_hal.c`, `vka_tex.c`)
+
+To avoid sustained thermal throttling and allocator thrashing during long sessions, `vka_perf.c` emits a 5-second telemetry tick that drives `pn_hal_adapt_step`:
+
+- Scales LSFG optical-flow budget down smoothly (`65 -> 55 -> 42`) and pauses frame generation on Critical thermal/RAM pressure without destroying swapchain state ([frame-generation.md](frame-generation.md))
+- Applies Adaptive-HAL image cache ceilings (`LowMem` 512 MiB, `MidRange` 768 MiB normal / 512 MiB under pressure, `HighEnd` uncapped normal / 1024 MiB under pressure) inside `vka_texlimit.h` / `vka_tex.c`, protecting the active 8-frame `ws_bytes` working set
+
 ## Measured device verification
 
 - **Controlled GPU clock-floor bisect (AYN Thor, Android 13)**: setting `PN_GPU_FLOOR_BEAT=0` on Super Mario Odyssey reduced sustained battery power draw from `3.65 W` down to `2.58 to 2.71 W` while maintaining `59.8 FPS` steady pacing.
-- **Conformance `perf.soak` power and RSS telemetry (`peanuts-conformance/2`, AYN Thor, commit `31c9beddd`, 2026-12-14)**:
-  - `QualcommStock` (`ExportedAlias`): `8/8 PASS`, `421.73 FPS`, `1.25 / 2.371 ms` CPU/GPU, `4.163 W` average power, `+0.973 MiB` RSS delta.
-  - `Simulated Mali` (`ShadowBufferPool` + Rust BCn + DummyDesc): `8/8 PASS`, `418.37 FPS`, `1.26 / 2.39 ms` CPU/GPU, `3.827 W` average power, `+0.500 MiB` RSS delta.
+- **Conformance `perf.soak` power and RSS telemetry (`peanuts-conformance/2`, AYN Thor, `core-0.1.2` commit `b1a76da6d0a9`, 2026-12-14)**:
+  - `QualcommStock` (`ExportedAlias`, `bcn_mask=0x7f`): `9/9 PASS`, `334.34 FPS`, `1.975 / 2.991 ms` CPU/GPU, `0.574 W` average power, `+1.461 MiB` RSS delta.
+  - `Simulated Mali` (`ShadowBufferPool` v2 + Rust BCn + DummyDesc, `bcn_mask=0x00`): `9/9 PASS`, `333.33 FPS`, `2.019 / 3.000 ms` CPU/GPU, `+0.086 MiB` RSS delta.
+- Live image cache ceilings and `ShadowBufferPool` v2 write-protect pacing should similarly curb RSS bloat and CPU stalls on 7 to 8 GB Mali and Xclipse devices, pending community playtest confirmation.
 
 See [conformance.md](conformance.md) for full `peanuts-conformance/2` thermal and power telemetry fields.
 

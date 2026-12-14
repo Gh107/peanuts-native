@@ -1,0 +1,82 @@
+name: Policy & Architecture Guards
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+    branches: [main, dev, core-v2]
+  push:
+    branches: [main, dev, core-v2]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: policy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  policy-guards:
+    name: Architecture Purity, Copyright, and Hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Enforce maintainer-only copyright headers (davdxpx / igawa6)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python3 scripts/check_copyright_headers.py \
+              --base "${{ github.event.pull_request.base.sha }}" \
+              --pr-author "${{ github.event.pull_request.user.login }}"
+          else
+            python3 scripts/check_copyright_headers.py
+          fi
+      - name: Enforce zero game IDs in shared core and packer code
+        run: python3 scripts/check_game_ids.py --new
+      - name: Enforce core purity, anti-ratchet baselines, and LF line endings
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python3 scripts/check_core_purity.py \
+              --base "$BASE_SHA" \
+              --pr-author "$PR_AUTHOR" \
+              --labels "$PR_LABELS" \
+              --summary-file "$GITHUB_STEP_SUMMARY"
+          else
+            python3 scripts/check_core_purity.py --check-tree
+          fi
+      - name: Enforce zero hot-path getenv/VKA_ENV calls
+        run: python3 scripts/check_no_hotpath_env.py
+      - name: Enforce no new C subsystems outside Rust crates
+        run: python3 scripts/check_no_new_c_subsystems.py
+      - name: Enforce static Java dispatch (no internal reflection)
+        run: python3 scripts/check_no_internal_reflection.py
+      - name: Syntax-check guard scripts
+        run: python3 -m py_compile scripts/check_*.py scripts/rust_core_gate.py
+      - name: Run policy guardrail unit tests
+        run: |
+          python3 -m unittest -v \
+            tests/test_copyright_headers.py \
+            tests/test_core_purity.py \
+            tests/test_check_no_hotpath_env.py \
+            tests/test_no_new_c_subsystems.py \
+            tests/test_no_internal_reflection.py \
+            tests/test_protected_files.py
+      - name: Enforce publish hygiene on pull requests
+        if: github.event_name == 'pull_request'
+        run: sh scripts/check-publish.sh "${{ github.event.pull_request.base.sha }}..HEAD"

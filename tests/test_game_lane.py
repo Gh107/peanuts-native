@@ -23,7 +23,7 @@ NOTES = f'# kit notes\tformat 1\nversion\t1.0.1\t2026-12-01\t0.1.10\nfixed\tA fi
 GH = '''#!/bin/sh
 case "$*" in
   *pulls/7/files*) cat files ;;
-  *contents/peanuts/kits/games/*ref=base) [ -f notes ] && cat notes || { echo "gh: HTTP 404" >&2; exit 1; } ;;
+  *contents/kits/games/*ref=base) [ -f notes ] && cat notes || { echo "gh: HTTP 404" >&2; exit 1; } ;;
   *"issues/7/labels --jq"*) cat labels ;;
   "api repos/o/r/labels/game-lane") [ -f label ] || exit 1 ;;
   *) echo "$*" >> calls ;;
