@@ -20,7 +20,20 @@
 #define VRED(...) LOG("[RED] vk: " __VA_ARGS__)
 // PEANUTS: DM_VK_RED_REPEAT=<n> prints each VRED_ONCE site up to n times (default 1, as before): a failure that recurs later in a run, after its first
 // print, was silent (Mario Kart 8 Deluxe's black attract race, issue #6, printed nothing while it was black)
-static inline int vka_red_repeat(void) { static int n = -1; if (n < 0) { const char *e = getenv("DM_VK_RED_REPEAT"); n = e && atoi(e) > 0 ? atoi(e) : 1; } return n; }
+#if defined(__ANDROID__)
+int vka_rt_red_repeat(void);
+static inline int vka_red_repeat(void) {
+    static _Atomic int n = -1;
+    int v = atomic_load_explicit(&n, memory_order_relaxed);
+    if (v < 0) {
+        v = vka_rt_red_repeat();
+        atomic_store_explicit(&n, v, memory_order_relaxed);
+    }
+    return v;
+}
+#else
+static inline int vka_red_repeat(void) { return 1; }
+#endif
 #define VRED_ONCE(...) do { static _Atomic int once_; if (atomic_fetch_add(&once_, 1) < vka_red_repeat()) VRED(__VA_ARGS__); } while (0)   // PEANUTS: repeat (above)
 
 #define VKA_GLOBAL_FNS(X) X(vkCreateInstance) X(vkEnumerateInstanceExtensionProperties) X(vkEnumerateInstanceLayerProperties) X(vkEnumerateInstanceVersion)
@@ -828,5 +841,10 @@ size_t vka_rt_live_str(uint32_t id, char *out, size_t cap);
 int vka_rt_auto_key_set(const char *key);
 int vka_rt_selftest_frames(void);
 uint64_t vka_rt_debug_flags(void);
+int vka_rt_force_no_null_desc(void);
+void vka_rt_lsfg_env(int *enabled, int *mult, int *target, int *flow);
+void vka_rt_hal_force_flags(int *force_shadow, int *force_bcn_fallback);
+int vka_rt_fd_alias_enabled(void);
+int vka_rt_thermal_cap(void);
 #endif
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)

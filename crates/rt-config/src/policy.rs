@@ -3,7 +3,10 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::epochs::{epoch_active, PnEpochGateId, PN_EPOCH_CURRENT};
-use crate::vulkan::{PnDrawConfig, PnPresentConfig, PnPsoConfig, PnTexConfig, PnVulkanDevConfig};
+use crate::vulkan::{
+    PnDrawConfig, PnExecConfig, PnMemConfig, PnPresentConfig, PnPsoConfig, PnShaderConfig,
+    PnTexConfig, PnVulkanDevConfig,
+};
 
 /// Real engine families identified across the 271-profile corpus.
 #[repr(u8)]
@@ -451,6 +454,9 @@ pub struct PnEngineConfig {
     pub pso: PnPsoConfig,
     pub draw: PnDrawConfig,
     pub tex: PnTexConfig,
+    pub exec: PnExecConfig,
+    pub mem: PnMemConfig,
+    pub shader: PnShaderConfig,
 }
 
 impl PnEngineConfig {
@@ -474,6 +480,9 @@ impl PnEngineConfig {
             pso: PnPsoConfig::default(),
             draw: PnDrawConfig::default(),
             tex: PnTexConfig::default(),
+            exec: PnExecConfig::default(),
+            mem: PnMemConfig::default(),
+            shader: PnShaderConfig::default(),
         };
         cfg.apply_epoch_gates();
         cfg

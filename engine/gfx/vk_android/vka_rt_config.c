@@ -79,6 +79,63 @@ uint64_t vka_rt_debug_flags(void) {
     return (g_pn_cfg.debug.flags & ~PN_DBG_LIVE_MASK)
          | atomic_load_explicit(&g_pn_live.debug_flags, memory_order_relaxed);
 }
+
+int vka_rt_red_repeat(void) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+        return g_pn_cfg.dev.red_repeat;
+    }
+    return (int)pn_rt_config_red_repeat_env();
+}
+
+int vka_rt_force_no_null_desc(void) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+        return atomic_load_explicit(&g_pn_live.force_no_null_desc, memory_order_acquire) ? 1 : 0;
+    }
+    return pn_rt_config_force_no_null_desc_env() ? 1 : 0;
+}
+
+void vka_rt_lsfg_env(int *enabled, int *mult, int *target, int *flow) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+        if (enabled) *enabled = atomic_load_explicit(&g_pn_live.lsfg_enabled, memory_order_acquire) ? 1 : 0;
+        if (mult) *mult = (int)atomic_load_explicit(&g_pn_live.lsfg_mult, memory_order_acquire);
+        if (target) *target = (int)atomic_load_explicit(&g_pn_live.lsfg_target, memory_order_acquire);
+        if (flow) *flow = (int)atomic_load_explicit(&g_pn_live.lsfg_flow_pct, memory_order_acquire);
+        return;
+    }
+    bool en = false;
+    int32_t m = 2, t = 0, f = 0;
+    pn_rt_config_lsfg_env(&en, &m, &t, &f);
+    if (enabled) *enabled = en ? 1 : 0;
+    if (mult) *mult = (int)m;
+    if (target) *target = (int)t;
+    if (flow) *flow = (int)f;
+}
+
+void vka_rt_hal_force_flags(int *force_shadow, int *force_bcn_fallback) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+        if (force_shadow) *force_shadow = g_pn_cfg.dev.force_shadow ? 1 : 0;
+        if (force_bcn_fallback) *force_bcn_fallback = g_pn_cfg.dev.force_bcn_fallback ? 1 : 0;
+        return;
+    }
+    bool shadow = false, bcn = false;
+    pn_rt_config_hal_force_flags_env(&shadow, &bcn);
+    if (force_shadow) *force_shadow = shadow ? 1 : 0;
+    if (force_bcn_fallback) *force_bcn_fallback = bcn ? 1 : 0;
+}
+
+int vka_rt_fd_alias_enabled(void) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+        return g_pn_cfg.mem.fd_alias ? 1 : 0;
+    }
+    return pn_rt_config_fd_alias_env() ? 1 : 0;
+}
+
+int vka_rt_thermal_cap(void) {
+    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
+        return g_pn_cfg.power.thermal_cap_30fps ? 1 : 0;
+    }
+    return pn_rt_config_thermal_cap_env() ? 1 : 0;
+}
 #else
 void vka_rt_config_init(uint32_t baseline, uint64_t holds_mask) {
     (void)baseline;
@@ -128,6 +185,34 @@ int vka_rt_selftest_frames(void) {
 }
 
 uint64_t vka_rt_debug_flags(void) {
+    return 0;
+}
+
+int vka_rt_red_repeat(void) {
+    return 1;
+}
+
+int vka_rt_force_no_null_desc(void) {
+    return 0;
+}
+
+void vka_rt_lsfg_env(int *enabled, int *mult, int *target, int *flow) {
+    if (enabled) *enabled = 0;
+    if (mult) *mult = 2;
+    if (target) *target = 0;
+    if (flow) *flow = 0;
+}
+
+void vka_rt_hal_force_flags(int *force_shadow, int *force_bcn_fallback) {
+    if (force_shadow) *force_shadow = 0;
+    if (force_bcn_fallback) *force_bcn_fallback = 0;
+}
+
+int vka_rt_fd_alias_enabled(void) {
+    return 1;
+}
+
+int vka_rt_thermal_cap(void) {
     return 0;
 }
 #endif

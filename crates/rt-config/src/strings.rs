@@ -44,9 +44,25 @@ pub enum PnConfigStrId {
     Prewarm = 27,
     Driver = 28,
     Ctl = 29,
+    NvnGpuTs = 30,
+    PlaceJoinMb = 31,
+    MemFilebackKinds = 32,
+    TmpDir = 33,
+    ShlibMods = 34,
+    Shlib = 35,
+    ShlibCheck = 36,
+    NvnShdump = 37,
+    SpvOverride = 38,
+    NvnCapture = 39,
+    BuildCommit = 40,
+    TexStats = 41,
+    LsfgDll = 42,
+    Fsr3Out = 43,
+    GuestVulkan = 44,
+    OneLane = 45,
 }
 
-pub const CONFIG_STR_COUNT: usize = 30;
+pub const CONFIG_STR_COUNT: usize = 46;
 
 impl PnConfigStrId {
     pub const ALL: [Self; CONFIG_STR_COUNT] = [
@@ -80,6 +96,22 @@ impl PnConfigStrId {
         Self::Prewarm,
         Self::Driver,
         Self::Ctl,
+        Self::NvnGpuTs,
+        Self::PlaceJoinMb,
+        Self::MemFilebackKinds,
+        Self::TmpDir,
+        Self::ShlibMods,
+        Self::Shlib,
+        Self::ShlibCheck,
+        Self::NvnShdump,
+        Self::SpvOverride,
+        Self::NvnCapture,
+        Self::BuildCommit,
+        Self::TexStats,
+        Self::LsfgDll,
+        Self::Fsr3Out,
+        Self::GuestVulkan,
+        Self::OneLane,
     ];
 
     /// Canonical environment variable name for this string ID.
@@ -116,7 +148,44 @@ impl PnConfigStrId {
             Self::Prewarm => "DM_VK_PREWARM",
             Self::Driver => "DM_VK_DRIVER",
             Self::Ctl => "DM_CTL",
+            Self::NvnGpuTs => "DM_NVN_GPU_TS",
+            Self::PlaceJoinMb => "DM_VK_PLACE_JOIN_MB",
+            Self::MemFilebackKinds => "DM_MEM_FILEBACK_KINDS",
+            Self::TmpDir => "TMPDIR",
+            Self::ShlibMods => "DM_VK_SHLIB_MODS",
+            Self::Shlib => "DM_VK_SHLIB",
+            Self::ShlibCheck => "DM_VK_SHLIB_CHECK",
+            Self::NvnShdump => "DM_NVN_SHDUMP",
+            Self::SpvOverride => "DM_VK_SPV_OVERRIDE",
+            Self::NvnCapture => "DM_NVN_CAPTURE",
+            Self::BuildCommit => "DM_BUILD_COMMIT",
+            Self::TexStats => "DM_VK_TEX_STATS",
+            Self::LsfgDll => "DM_LSFG_DLL",
+            Self::Fsr3Out => "DM_VK_FSR3_OUT",
+            Self::GuestVulkan => "DM_GUEST_VULKAN",
+            Self::OneLane => "DM_VK_ONE_LANE",
         }
+    }
+
+    pub const fn is_live(self) -> bool {
+        matches!(
+            self,
+            Self::DrawSkipKey
+                | Self::BindLog
+                | Self::DispatchSkipKey
+                | Self::TexStatsTable
+                | Self::Bisect
+                | Self::SkipFs
+                | Self::DispatchSkip
+                | Self::NanscanDump
+                | Self::RtLog
+                | Self::PictureAspect
+                | Self::NdsrInput
+                | Self::GpuFloorVia
+                | Self::PlaceJoinMb
+                | Self::TexStats
+                | Self::Fsr3Out
+        )
     }
 
     #[inline]

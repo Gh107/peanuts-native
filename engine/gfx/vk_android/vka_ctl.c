@@ -187,7 +187,15 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
     } else if (!strcmp(key, "DM_VK_GSR2_CLARITY")) {
         atomic_store_explicit(&live->gsr2_clarity, ctl_parse_u32(val, 2u), memory_order_release);
     } else if (!strcmp(key, "DM_VK_DLSS")) {
-        atomic_store_explicit(&live->dlss_enabled, ctl_parse_bool(val, false), memory_order_release);
+        bool on = ctl_parse_bool(val, false);
+        int32_t mode = 3;
+        if (val && *val) {
+            if (!strcasecmp(val, "true") || !strcasecmp(val, "on") || !strcasecmp(val, "yes")) mode = 1;
+            else if (!strcasecmp(val, "false") || !strcasecmp(val, "off") || !strcasecmp(val, "no")) mode = 0;
+            else mode = (int32_t)strtod(val, NULL);
+        }
+        atomic_store_explicit(&live->dlss_enabled, on, memory_order_release);
+        atomic_store_explicit(&live->dlss_mode, mode, memory_order_release);
     } else if (!strcmp(key, "DM_VK_DLSS_SHARP")) {
         atomic_store_explicit(&live->dlss_sharp, ctl_parse_u32(val, 15u), memory_order_release);
     } else if (!strcmp(key, "DM_VK_PRESENT_NEAREST")) {
@@ -275,6 +283,9 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
             {"DM_VK_PICTURE_ASPECT", PnConfigStrId_PictureAspect},
             {"DM_VK_NDSR_INPUT", PnConfigStrId_NdsrInput},
             {"DM_VK_GPU_FLOOR_VIA", PnConfigStrId_GpuFloorVia},
+            {"DM_VK_PLACE_JOIN_MB", PnConfigStrId_PlaceJoinMb},
+            {"DM_VK_TEX_STATS", PnConfigStrId_TexStats},
+            {"DM_VK_FSR3_OUT", PnConfigStrId_Fsr3Out},
         };
         for (size_t i = 0; i < sizeof k_live_str_map / sizeof k_live_str_map[0]; i++) {
             if (!strcmp(key, k_live_str_map[i].name)) {
@@ -318,6 +329,9 @@ static void ctl_sync_live_all(void) {
         {"DM_VK_PICTURE_ASPECT", PnConfigStrId_PictureAspect},
         {"DM_VK_NDSR_INPUT", PnConfigStrId_NdsrInput},
         {"DM_VK_GPU_FLOOR_VIA", PnConfigStrId_GpuFloorVia},
+        {"DM_VK_PLACE_JOIN_MB", PnConfigStrId_PlaceJoinMb},
+        {"DM_VK_TEX_STATS", PnConfigStrId_TexStats},
+        {"DM_VK_FSR3_OUT", PnConfigStrId_Fsr3Out},
     };
     for (size_t i = 0; i < sizeof k_all_live_strs / sizeof k_all_live_strs[0]; i++) {
         int set = str_get(k_all_live_strs[i].name, buf, sizeof buf);

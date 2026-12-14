@@ -20,14 +20,17 @@ use crate::strings::refresh_strings_from_env;
 use crate::vulkan::{
     AUTO_ENV_KEYS, PN_DBG_BIND_LOG, PN_DBG_BISECT, PN_DBG_BOOT_PROF, PN_DBG_COMPILE_TRACE,
     PN_DBG_DISPATCH_LOG, PN_DBG_DISPATCH_SKIP, PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DISP_OBJ,
-    PN_DBG_DONE_LAST, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX, PN_DBG_FS_LOG, PN_DBG_GMEM_REACH,
-    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR,
-    PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN, PN_DBG_NANSCAN_DUMP, PN_DBG_PEEK_DUMP,
-    PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_RANGE_WATCH, PN_DBG_RT_LOG,
-    PN_DBG_SAMP_LOG, PN_DBG_SB_PEEK, PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SHARE_MISS,
-    PN_DBG_SKIP_FS, PN_DBG_STATS_OVERLAY, PN_DBG_TBUF_LOG, PN_DBG_TEST_HANG, PN_DBG_TEX_PEEK,
-    PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_UB_PEEK, PN_DBG_VK_VALIDATE, PN_DBG_XP_TS,
-    PN_DBG_ZEROLOG, PN_DBG_ZLOG, auto_env_key_bit,
+    PN_DBG_DONE_LAST, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX, PN_DBG_EVENT_LOG, PN_DBG_FS_LOG,
+    PN_DBG_GMEM_REACH, PN_DBG_GPL_PROBE, PN_DBG_GPUPROF, PN_DBG_GPUPROF_LIST,
+    PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR, PN_DBG_LSFG_DUMP,
+    PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN, PN_DBG_NANSCAN_DUMP,
+    PN_DBG_NVN_CAPTURE, PN_DBG_NVN_SHDUMP, PN_DBG_PARTLOG, PN_DBG_PEEK_DUMP,
+    PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_RANGE_WATCH, PN_DBG_RC_LOG,
+    PN_DBG_RT_LOG, PN_DBG_SAMP_LOG, PN_DBG_SB_PEEK, PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS,
+    PN_DBG_SHARE_MISS, PN_DBG_SHLIB_CHECK, PN_DBG_SKIP_FS, PN_DBG_STATS_OVERLAY, PN_DBG_SYNCLOG,
+    PN_DBG_TBUF_LOG, PN_DBG_TEST_HANG, PN_DBG_TEX_PEEK, PN_DBG_TEX_STATS,
+    PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_TS_LOG, PN_DBG_UB_PEEK, PN_DBG_VK_VALIDATE,
+    PN_DBG_XP_TS, PN_DBG_ZEROLOG, PN_DBG_ZLOG, auto_env_key_bit,
 };
 
 /// Error returned when parsing or validating a `profile/runtime.toml` payload fails.
@@ -103,6 +106,82 @@ pub(crate) fn parse_c_i32(s: &str) -> Option<i32> {
         .ok()
         .filter(|v| v.is_finite())
         .map(|v| v as i32)
+}
+
+/// Parses a `VKA_ENV`-compatible signed 64-bit integer (`first_token`).
+pub(crate) fn parse_c_i64(s: &str) -> Option<i64> {
+    let tok = first_token(s)?;
+    if let Some(b) = parse_bool_str(tok) {
+        return Some(i64::from(b));
+    }
+    if let Some(hex) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X"))
+        && let Ok(u) = u64::from_str_radix(hex, 16)
+    {
+        return Some(u as i64);
+    }
+    if let Ok(i) = tok.parse::<i64>() {
+        return Some(i);
+    }
+    tok.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v as i64)
+}
+
+/// Parses `DM_VK_NANSCAN_DRAWS=<from>[-<to>]` matching `strtoul` semantics in `vka_nanscan.c`.
+fn parse_nanscan_draws(s: &str) -> (u32, u32) {
+    let s = s.trim();
+    let digits_len = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let from = if digits_len > 0 {
+        s[..digits_len].parse::<u32>().unwrap_or(u32::MAX)
+    } else {
+        0
+    };
+    let rest = &s[digits_len..];
+    let to = if let Some(after_dash) = rest.strip_prefix('-') {
+        let to_len = after_dash.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if to_len > 0 {
+            after_dash[..to_len].parse::<u32>().unwrap_or(u32::MAX)
+        } else {
+            0
+        }
+    } else {
+        u32::MAX
+    };
+    (from, to)
+}
+
+/// Parses `DM_VK_ONE_LANE` mode (`0` -> `-1`, `1[,...]` -> `1`, else `0`) and up to 16 hex shader keys.
+fn parse_one_lane(v: &str, keys: &mut [u64; 16]) -> (i32, u32) {
+    if v == "0" {
+        return (-1, 0);
+    }
+    let (mode, rest) = if v == "1" {
+        (1, "")
+    } else if let Some(after) = v.strip_prefix("1,") {
+        (1, after)
+    } else {
+        (0, v)
+    };
+    if rest.is_empty() {
+        return (mode, 0);
+    }
+    let mut n = 0usize;
+    for part in rest.split(',') {
+        if n >= keys.len() {
+            break;
+        }
+        let tok = part.trim();
+        let hex = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")).unwrap_or(tok);
+        let Ok(k) = u64::from_str_radix(hex, 16) else {
+            break;
+        };
+        if k != 0 {
+            keys[n] = k;
+            n += 1;
+        }
+    }
+    (mode, n as u32)
 }
 
 /// Parses a `VKA_ENV`-compatible non-negative `u32` (negative values clamp to `0`, matching `vka_ctl.c`).
@@ -431,6 +510,48 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_GPU_FLOOR_KGSL") {
             self.dev.gpu_floor_kgsl = parse_c_bool(&v).unwrap_or(true);
         }
+        if let Some(v) = get_nonempty("DM_THERMAL_CAP") {
+            self.power.thermal_cap_30fps = v != "0";
+        }
+        if let Some(v) = get_nonempty("DM_VK_RED_REPEAT")
+            && let Some(i) = parse_c_i32(&v)
+            && i > 0
+        {
+            self.dev.red_repeat = i;
+        }
+        if let Some(v) = get_nonempty("DM_LONGFRAME_THREADS") {
+            self.dev.longframe_threads_ms = parse_c_u32(&v).unwrap_or(0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_WORKER") {
+            self.dev.worker_enabled = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_WORKER_FRAMES")
+            && let Some(i) = parse_c_i32(&v)
+            && i > 0
+        {
+            self.dev.worker_frames = i as u32;
+        }
+        if let Some(v) = get_nonempty("DM_VK_QS_TRACE") {
+            self.dev.qs_trace = parse_c_u32(&v).unwrap_or(0).min(65536);
+        }
+        if let Some(v) = get_nonempty("DM_VK_EVENT_LOG") {
+            self.dev.event_log = parse_c_i32(&v).unwrap_or(0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_FORCE_SHADOW") {
+            self.dev.force_shadow = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_FORCE_BCN_FALLBACK") {
+            self.dev.force_bcn_fallback = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_FORCE_NO_NULL_DESC") {
+            self.dev.force_no_null_desc = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_ADPF") {
+            self.dev.adpf_enabled = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_ADPF_PIPELINE") {
+            self.dev.adpf_pipeline = parse_c_bool(&v).unwrap_or(false);
+        }
 
         // ---- PnPresentConfig (`vka_present.c`) ----
         if let Some(v) = get_nonempty("NXHOST_VK_SELFTEST")
@@ -676,6 +797,180 @@ impl PnEngineConfig {
             self.tex.sparse_res = parse_c_bool(&v).unwrap_or(true);
         }
 
+        // ---- PnExecConfig (`vka_exec.c`, `vka_nanscan.c`) ----
+        if let Some(v) = get_nonempty("DM_VK_OCCLUSION") {
+            self.exec.occlusion = parse_c_bool(&v).unwrap_or(true);
+        } else if let Some(v) = get_nonempty("DM_VK_NO_OCCLUSION") {
+            self.exec.occlusion = !parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SKIP_WARN")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.exec.skip_warn_pct = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_TS_LOG")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.exec.ts_log = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_RC_LOG")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.exec.rc_log_lines = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_NANSCAN") {
+            let level = parse_c_i32(&v).unwrap_or(0).max(0);
+            self.exec.nanscan_level = level;
+            if level > 0 {
+                self.debug.nanscan = true;
+            }
+            if let Some(bf) = parse_opt_f32(&v, "big")
+                && bf > 0.0
+            {
+                self.exec.nanscan_big_bits = bf.to_bits();
+            }
+            if let Some(ml) = parse_opt_i32(&v, "lines")
+                && ml > 0
+            {
+                self.exec.nanscan_lines = ml;
+            }
+            if let Some(ff) = parse_opt_f32(&v, "from")
+                && ff >= 0.0
+            {
+                self.exec.nanscan_from_frame = ff as i64;
+            }
+        }
+        if let Some(v) = get_nonempty("DM_VK_NANSCAN_SERIAL")
+            && let Ok(serial) = v.parse::<u64>()
+        {
+            self.exec.nanscan_serial = serial;
+        }
+        if let Some(v) = get_nonempty("DM_VK_NANSCAN_FS") {
+            let hex = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")).unwrap_or(&v);
+            if let Ok(key) = u64::from_str_radix(hex, 16) {
+                self.exec.nanscan_fs = key;
+            }
+        }
+        if let Some(v) = get_nonempty("DM_VK_NANSCAN_STEP")
+            && let Some(i) = parse_c_i32(&v)
+            && i > 0
+        {
+            self.exec.nanscan_step = i as u32;
+        }
+        if let Some(v) = get_nonempty("DM_VK_NANSCAN_DRAWS") {
+            let (from, to) = parse_nanscan_draws(&v);
+            self.exec.nanscan_draws_from = from;
+            self.exec.nanscan_draws_to = to;
+        }
+
+        // ---- PnMemConfig (`vka_mem.c`, `vka_fd_alias.h`) ----
+        if let Some(v) = get_nonempty("DM_VK_PLACED") {
+            self.mem.placed = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PREFAULT") {
+            self.mem.prefault = v != "0";
+        }
+        if let Some(v) = get_nonempty("DM_VK_RELEASE_PART") {
+            self.mem.release_part = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_DEFER_FREE") {
+            self.mem.defer_free = parse_c_bool(&v).unwrap_or(false);
+        }
+        if let Some(v) = get_nonempty("DM_VK_LC_GLOBAL") {
+            self.mem.lc_global = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_PLACE_PART_MB")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.mem.place_part_mb = u;
+        }
+        if let Some(v) = get_nonempty("DM_VK_VWIN") {
+            self.mem.vwin = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_FD_ALIAS") {
+            self.mem.fd_alias = v != "0";
+        }
+        if let Some(v) = get_nonempty("DM_VK_GIVEBACK_ASYNC")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.mem.giveback_async = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_MEM_FILEBACK")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.mem.mem_fileback = i32::from(i > 0);
+        }
+        if let Some(v) = get_nonempty("DM_MEM_FILEBACK_RAM_GB")
+            && let Some(i) = parse_c_i64(&v)
+        {
+            self.mem.mem_fileback_ram_gb = i;
+        }
+
+        // ---- PnShaderConfig (`vka_shader.c`) ----
+        if let Some(v) = get_nonempty("DM_VK_SUBGROUP_PIN")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.subgroup_pin = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_SUBGROUP_GS")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.subgroup_gs = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SHUFFLE_LDS")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.shuffle_lds = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_ONE_LANE_BASE") {
+            self.shader.one_lane_base = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_SHLIB_CHECK") {
+            self.shader.shlib_check = parse_c_i32(&v).is_some_and(|i| i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_I64_ADDR_LOWER")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.i64_addr_lower = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_TABLE_POOL") {
+            self.shader.table_pool = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_TEX_DYN")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.tex_dyn = i;
+        }
+        if let Some(v) = get_nonempty("DM_VK_CS_IMG_UBO") {
+            self.shader.cs_img_ubo = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_ONE_LANE") {
+            let (mode, nkeys) = parse_one_lane(&v, &mut self.shader.one_lane_keys);
+            self.shader.one_lane_mode = mode;
+            self.shader.one_lane_nkeys = nkeys;
+        }
+        if let Some(v) = get_nonempty("DM_VK_FOUT_COMPS") {
+            self.shader.fout_comps = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_GS_CLAIM") {
+            self.shader.gs_claim = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_GS_FILL")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.gs_fill = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_QUAD_SHFL")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.quad_shfl = i32::from(i != 0);
+        }
+        if let Some(v) = get_nonempty("DM_VK_IMG_DECL")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.shader.img_decl = i32::from(i != 0);
+        }
+
         // ---- Populate PnDebugConfig bitmask (`flags` + `any_active`) ----
         let mut flags = 0u64;
         if self.debug.boot_prof {
@@ -818,6 +1113,45 @@ impl PnEngineConfig {
         }
         if get_nonempty("DM_VK_MEMLOG").and_then(|v| parse_opt_f32(&v, "img")).is_some_and(|s| s > 0.0) {
             flags |= PN_DBG_MEMLOG_IMG;
+        }
+        if get_nonempty("DM_VK_PARTLOG").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_PARTLOG;
+        }
+        if get_nonempty("DM_VK_SYNCLOG").and_then(|v| parse_c_i32(&v)).is_some_and(|n| n > 0) {
+            flags |= PN_DBG_SYNCLOG;
+        }
+        if self.exec.rc_log_lines > 0 {
+            flags |= PN_DBG_RC_LOG;
+        }
+        if self.exec.ts_log > 0 {
+            flags |= PN_DBG_TS_LOG;
+        }
+        if self.dev.event_log > 0 {
+            flags |= PN_DBG_EVENT_LOG;
+        }
+        if get_nonempty("DM_VK_GPUPROF").and_then(|v| parse_c_i32(&v)).is_some_and(|n| n > 0) {
+            flags |= PN_DBG_GPUPROF;
+        }
+        if get_nonempty("DM_VK_GPUPROF_LIST").and_then(|v| parse_c_bool(&v)) == Some(true) {
+            flags |= PN_DBG_GPUPROF_LIST;
+        }
+        if get_nonempty("DM_LSFG_DUMP").and_then(|v| parse_c_i32(&v)).is_some_and(|n| n > 0) {
+            flags |= PN_DBG_LSFG_DUMP;
+        }
+        if get_nonempty("DM_VK_TEX_STATS").is_some_and(|v| {
+            let mut keys = [0u64; 8];
+            parse_hex_list(&v, &mut keys) > 0
+        }) {
+            flags |= PN_DBG_TEX_STATS;
+        }
+        if self.shader.shlib_check {
+            flags |= PN_DBG_SHLIB_CHECK;
+        }
+        if get_nonempty("DM_NVN_SHDUMP").is_some() {
+            flags |= PN_DBG_NVN_SHDUMP;
+        }
+        if get_nonempty("DM_NVN_CAPTURE").is_some() {
+            flags |= PN_DBG_NVN_CAPTURE;
         }
 
         self.debug.flags = flags;
@@ -1038,18 +1372,117 @@ pub extern "C" fn pn_engine_config_from_env(baseline: u32, holds_mask: u64) -> P
     .unwrap_or_else(|_| PnEngineConfig::cool_baseline())
 }
 
+#[inline]
+fn env_nonempty(key: &str) -> Option<String> {
+    env::var(key).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
 /// Reads `NXHOST_VK_SELFTEST` directly from the process environment without latching global config.
 /// Used by early Android surface creation (`nxhost_set_window`) before `profile_rt_load()` runs.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_config_selftest_frames_env() -> i32 {
     catch_unwind(|| {
-        env::var("NXHOST_VK_SELFTEST")
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
+        env_nonempty("NXHOST_VK_SELFTEST")
             .and_then(|s| parse_c_i32(&s))
             .unwrap_or(0)
             .max(0)
     })
     .unwrap_or(0)
+}
+
+/// Reads `DM_VK_RED_REPEAT` without latching global config (used by `vka_red_repeat()` in `vka.h`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_config_red_repeat_env() -> i32 {
+    catch_unwind(|| {
+        env_nonempty("DM_VK_RED_REPEAT")
+            .and_then(|s| parse_c_i32(&s))
+            .filter(|&i| i > 0)
+            .unwrap_or(1)
+    })
+    .unwrap_or(1)
+}
+
+/// Reads `DM_VK_FORCE_NO_NULL_DESC` without latching global config (used by `vka_framegen.c` & `lsfg_chain.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_config_force_no_null_desc_env() -> bool {
+    catch_unwind(|| {
+        env_nonempty("DM_VK_FORCE_NO_NULL_DESC")
+            .and_then(|s| parse_c_bool(&s))
+            .unwrap_or(false)
+    })
+    .unwrap_or(false)
+}
+
+/// Reads `DM_LSFG`, `DM_LSFG_MULT`, `DM_LSFG_TARGET`, and `DM_LSFG_FLOW` without latching global config.
+///
+/// # Safety
+///
+/// Each non-null output pointer must be valid and aligned for its type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rt_config_lsfg_env(
+    enabled: *mut bool,
+    mult: *mut i32,
+    target: *mut i32,
+    flow: *mut i32,
+) {
+    let _ = catch_unwind(|| {
+        let on = env_nonempty("DM_LSFG").and_then(|s| parse_c_bool(&s)).unwrap_or(false);
+        let m = env_nonempty("DM_LSFG_MULT").and_then(|s| parse_c_i32(&s)).unwrap_or(2);
+        let t = env_nonempty("DM_LSFG_TARGET").and_then(|s| parse_c_i32(&s)).unwrap_or(0);
+        let f = env_nonempty("DM_LSFG_FLOW").and_then(|s| parse_c_i32(&s)).unwrap_or(0);
+        unsafe {
+            if !enabled.is_null() {
+                *enabled = on;
+            }
+            if !mult.is_null() {
+                *mult = m;
+            }
+            if !target.is_null() {
+                *target = t;
+            }
+            if !flow.is_null() {
+                *flow = f;
+            }
+        }
+    });
+}
+
+/// Reads `DM_VK_FORCE_SHADOW` and `DM_VK_FORCE_BCN_FALLBACK` without latching global config (`vka_hal.c`).
+///
+/// # Safety
+///
+/// Each non-null output pointer must be valid and aligned for `bool`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rt_config_hal_force_flags_env(
+    force_shadow: *mut bool,
+    force_bcn_fallback: *mut bool,
+) {
+    let _ = catch_unwind(|| {
+        let shadow = env_nonempty("DM_VK_FORCE_SHADOW")
+            .and_then(|s| parse_c_bool(&s))
+            .unwrap_or(false);
+        let bcn = env_nonempty("DM_VK_FORCE_BCN_FALLBACK")
+            .and_then(|s| parse_c_bool(&s))
+            .unwrap_or(false);
+        unsafe {
+            if !force_shadow.is_null() {
+                *force_shadow = shadow;
+            }
+            if !force_bcn_fallback.is_null() {
+                *force_bcn_fallback = bcn;
+            }
+        }
+    });
+}
+
+/// Reads `DM_VK_FD_ALIAS` without latching global config (used by `vka_readiness.c` / `vka_fd_alias.h`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_config_fd_alias_env() -> bool {
+    catch_unwind(|| env_nonempty("DM_VK_FD_ALIAS").is_none_or(|s| s != "0")).unwrap_or(true)
+}
+
+/// Reads `DM_THERMAL_CAP` without latching global config (used by `vka_perf.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_config_thermal_cap_env() -> bool {
+    catch_unwind(|| env_nonempty("DM_THERMAL_CAP").is_some_and(|s| s != "0")).unwrap_or(false)
 }

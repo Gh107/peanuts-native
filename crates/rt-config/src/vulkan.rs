@@ -54,6 +54,18 @@ pub const PN_DBG_POOL_SLOT_BIND: u64 = 0x0100_0000_0000;
 pub const PN_DBG_EAGER_TEX: u64 = 0x0200_0000_0000;
 pub const PN_DBG_TEX_STATS_TABLE: u64 = 0x0400_0000_0000;
 pub const PN_DBG_MEMLOG_IMG: u64 = 0x0800_0000_0000;
+pub const PN_DBG_PARTLOG: u64 = 0x1000_0000_0000;
+pub const PN_DBG_SYNCLOG: u64 = 0x2000_0000_0000;
+pub const PN_DBG_RC_LOG: u64 = 0x4000_0000_0000;
+pub const PN_DBG_TS_LOG: u64 = 0x8000_0000_0000;
+pub const PN_DBG_EVENT_LOG: u64 = 0x0001_0000_0000_0000;
+pub const PN_DBG_GPUPROF: u64 = 0x0002_0000_0000_0000;
+pub const PN_DBG_GPUPROF_LIST: u64 = 0x0004_0000_0000_0000;
+pub const PN_DBG_LSFG_DUMP: u64 = 0x0008_0000_0000_0000;
+pub const PN_DBG_TEX_STATS: u64 = 0x0010_0000_0000_0000;
+pub const PN_DBG_SHLIB_CHECK: u64 = 0x0020_0000_0000_0000;
+pub const PN_DBG_NVN_SHDUMP: u64 = 0x0040_0000_0000_0000;
+pub const PN_DBG_NVN_CAPTURE: u64 = 0x0080_0000_0000_0000;
 
 pub const PN_DBG_DRAW_MASK: u64 = PN_DBG_RT_LOG
     | PN_DBG_ZLOG
@@ -122,7 +134,13 @@ pub const PN_DBG_LIVE_MASK: u64 = PN_DBG_PRESENT_TRACE
     | PN_DBG_DRAW_SKIP_KEY
     | PN_DBG_BIND_LOG
     | PN_DBG_DISPATCH_SKIP_KEY
-    | PN_DBG_TEX_STATS_TABLE;
+    | PN_DBG_TEX_STATS_TABLE
+    | PN_DBG_PARTLOG
+    | PN_DBG_SYNCLOG
+    | PN_DBG_GPUPROF
+    | PN_DBG_GPUPROF_LIST
+    | PN_DBG_LSFG_DUMP
+    | PN_DBG_TEX_STATS;
 
 /// Ordered list of the 22 `vka_auto.h` keys whose env presence is recorded in `PnVulkanDevConfig::auto_env_set_mask`.
 pub const AUTO_ENV_KEYS: [&str; 22] = [
@@ -183,6 +201,16 @@ pub struct PnVulkanDevConfig {
     pub memlog_mb: u32,
     /// Bitmask of `AUTO_ENV_KEYS` explicitly non-empty in the startup environment.
     pub auto_env_set_mask: u32,
+    /// `DM_VK_RED_REPEAT`: repeat count per `VRED_ONCE` site (default `1`).
+    pub red_repeat: i32,
+    /// `DM_LONGFRAME_THREADS`: thread-sampler polling period in ms (default `250`, `0` = off).
+    pub longframe_threads_ms: u32,
+    /// `DM_VK_WORKER_FRAMES`: max frames game runs ahead of replay worker (default `1`).
+    pub worker_frames: u32,
+    /// `DM_VK_QS_TRACE`: queue-scheduler ring size in events (default `512`, max `65536`, `0` = off).
+    pub qs_trace: u32,
+    /// `DM_VK_EVENT_LOG`: max GPU-wait park/release log lines (default `0`).
+    pub event_log: i32,
     /// `DM_VK_VALIDATE`: enable Khronos validation layer if installed (default `false`).
     pub validate: bool,
     /// `DM_VK_GUEST_FPCR`: keep guest FPCR instead of setting host FPCR 0 (default `false`).
@@ -209,6 +237,18 @@ pub struct PnVulkanDevConfig {
     pub gate_event: bool,
     /// `DM_VK_GPU_FLOOR_KGSL`: allow KGSL power constraint floor (default `true`).
     pub gpu_floor_kgsl: bool,
+    /// `DM_VK_FORCE_SHADOW`: force shadow buffer pool strategy in HAL (default `false`).
+    pub force_shadow: bool,
+    /// `DM_VK_FORCE_BCN_FALLBACK`: force software BCn decoding in HAL (default `false`).
+    pub force_bcn_fallback: bool,
+    /// `DM_VK_FORCE_NO_NULL_DESC`: force 1x1 dummy descriptor fallback in LSFG (default `false`).
+    pub force_no_null_desc: bool,
+    /// `DM_VK_ADPF`: enable Android ADPF performance hint session (default `true`).
+    pub adpf_enabled: bool,
+    /// `DM_VK_ADPF_PIPELINE`: mark ADPF session as graphics pipeline (default `true`).
+    pub adpf_pipeline: bool,
+    /// `DM_VK_WORKER`: enable async command replay worker thread (default `true`).
+    pub worker_enabled: bool,
 }
 
 impl Default for PnVulkanDevConfig {
@@ -223,6 +263,11 @@ impl Default for PnVulkanDevConfig {
             event_wait: 1,
             memlog_mb: 512,
             auto_env_set_mask: 0,
+            red_repeat: 1,
+            longframe_threads_ms: 250,
+            worker_frames: 1,
+            qs_trace: 512,
+            event_log: 0,
             validate: false,
             guest_fpcr: false,
             compile_trace: false,
@@ -236,6 +281,12 @@ impl Default for PnVulkanDevConfig {
             gpl: true,
             gate_event: true,
             gpu_floor_kgsl: true,
+            force_shadow: false,
+            force_bcn_fallback: false,
+            force_no_null_desc: false,
+            adpf_enabled: true,
+            adpf_pipeline: true,
+            worker_enabled: true,
         }
     }
 }
@@ -492,6 +543,168 @@ impl Default for PnTexConfig {
             pool_fb: true,
             share_miss: false,
             sparse_res: true,
+        }
+    }
+}
+
+/// Startup command-execution & NaN-scanner configuration (`vka_exec.c`, `vka_nanscan.c`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PnExecConfig {
+    /// `DM_VK_NANSCAN_SERIAL`: target image serial for `DM_VK_NANSCAN=2` (`0` = any).
+    pub nanscan_serial: u64,
+    /// `DM_VK_NANSCAN_FS`: fragment shader key to probe sampled inputs (`0` = off).
+    pub nanscan_fs: u64,
+    /// `DM_VK_NANSCAN` `from=` option: first frame to scan (`-1` = from frame 0).
+    pub nanscan_from_frame: i64,
+    /// `DM_VK_SKIP_WARN`: device-skip percentage threshold before warning (`5`, `0` = off).
+    pub skip_warn_pct: i32,
+    /// `DM_VK_TS_LOG`: submissions of timestamp report diagnostics to log (default `0`).
+    pub ts_log: i32,
+    /// `DM_VK_RC_LOG`: render-condition diagnostic log line limit (default `0`).
+    pub rc_log_lines: i32,
+    /// `DM_VK_NANSCAN`: NaN scanner mode (`0` = off, `1` = pass scan, `2` = split & probe).
+    pub nanscan_level: i32,
+    /// `DM_VK_NANSCAN` `big=` option: IEEE-754 f32 bits for finite-overflow threshold (default `0.0`).
+    pub nanscan_big_bits: u32,
+    /// `DM_VK_NANSCAN` `lines=` option: max lines logged (`0` = default `200`).
+    pub nanscan_lines: i32,
+    /// `DM_VK_NANSCAN_STEP`: draws per split under `DM_VK_NANSCAN=2` (default `64`).
+    pub nanscan_step: u32,
+    /// `DM_VK_NANSCAN_DRAWS`: inclusive start draw index in pass (default `0`).
+    pub nanscan_draws_from: u32,
+    /// `DM_VK_NANSCAN_DRAWS`: inclusive end draw index in pass (default `u32::MAX`).
+    pub nanscan_draws_to: u32,
+    /// `DM_VK_OCCLUSION` / `!DM_VK_NO_OCCLUSION`: count samples-passed queries on GPU (default `true`).
+    pub occlusion: bool,
+}
+
+impl Default for PnExecConfig {
+    fn default() -> Self {
+        Self {
+            nanscan_serial: 0,
+            nanscan_fs: 0,
+            nanscan_from_frame: -1,
+            skip_warn_pct: 5,
+            ts_log: 0,
+            rc_log_lines: 0,
+            nanscan_level: 0,
+            nanscan_big_bits: 0.0f32.to_bits(),
+            nanscan_lines: 0,
+            nanscan_step: 64,
+            nanscan_draws_from: 0,
+            nanscan_draws_to: u32::MAX,
+            occlusion: true,
+        }
+    }
+}
+
+/// Startup placed-memory & fileback configuration (`vka_mem.c`, `vka_fd_alias.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PnMemConfig {
+    /// `DM_MEM_FILEBACK_RAM_GB`: RAM ceiling in GiB for auto shader fileback (default `9`).
+    pub mem_fileback_ram_gb: i64,
+    /// `DM_VK_PLACE_PART_MB`: minimum pool size in MiB for partial placement (default `1024`, `0` = whole).
+    pub place_part_mb: u32,
+    /// `DM_VK_GIVEBACK_ASYNC`: `-1` = profile `DM_GAME_POOL_GIVEBACK_ASYNC`, `0` = sync, `1` = async.
+    pub giveback_async: i32,
+    /// `DM_MEM_FILEBACK`: `-1` = auto (RAM/kinds/profile), `0` = off, `1` = on.
+    pub mem_fileback: i32,
+    /// `DM_VK_PLACED`: place guest memory pools on GPU (default `true`).
+    pub placed: bool,
+    /// `DM_VK_PREFAULT`: prefault newly placed maps before dirty tracking splits them (default `true`).
+    pub prefault: bool,
+    /// `DM_VK_RELEASE_PART`: track holes inside placed segments on partial release (default `true`).
+    pub release_part: bool,
+    /// `DM_VK_DEFER_FREE`: defer `vkFreeMemory` on unplace until GPU passes fence (default `false`).
+    pub defer_free: bool,
+    /// `DM_VK_LC_GLOBAL`: use non-TLS lookup cache on recording thread (default `true`).
+    pub lc_global: bool,
+    /// `DM_VK_VWIN`: use sparse buffer windows for contiguous virtual-pool buffers (default `true`).
+    pub vwin: bool,
+    /// `DM_VK_FD_ALIAS`: allow exported-fd CPU alias fallback when placed maps unavailable (default `true`).
+    pub fd_alias: bool,
+}
+
+impl Default for PnMemConfig {
+    fn default() -> Self {
+        Self {
+            mem_fileback_ram_gb: 9,
+            place_part_mb: 1024,
+            giveback_async: -1,
+            mem_fileback: -1,
+            placed: true,
+            prefault: true,
+            release_part: true,
+            defer_free: false,
+            lc_global: true,
+            vwin: true,
+            fd_alias: true,
+        }
+    }
+}
+
+/// Startup shader-library & SPIR-V rewrite configuration (`vka_shader.c`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PnShaderConfig {
+    /// `DM_VK_ONE_LANE`: up to 16 explicit hex shader keys forced to one-lane subgroups.
+    pub one_lane_keys: [u64; 16],
+    /// `DM_VK_SUBGROUP_PIN`: `-1` = auto (`driver != QCOM`), `0` = off, `1` = all, else stage mask.
+    pub subgroup_pin: i32,
+    /// `DM_VK_SUBGROUP_GS`: `-1` = auto (`driver != Turnip`), `0` = off, `1` = on.
+    pub subgroup_gs: i32,
+    /// `DM_VK_SHUFFLE_LDS`: `-1` = auto (`driver == Turnip`), `0` = off, `1` = on.
+    pub shuffle_lds: i32,
+    /// `DM_VK_I64_ADDR_LOWER`: `-1` = auto (`!has_int64`), `0` = keep, `1` = lower to 32-bit.
+    pub i64_addr_lower: i32,
+    /// `DM_VK_TEX_DYN`: `-1` = prove c2 source, `0` = refuse all, `1` = allow all.
+    pub tex_dyn: i32,
+    /// `DM_VK_ONE_LANE`: `0` = profile/driver default, `1` = force profile keys on, `-1` = off.
+    pub one_lane_mode: i32,
+    /// Number of valid entries in `one_lane_keys` (`0..=16`).
+    pub one_lane_nkeys: u32,
+    /// `DM_VK_GS_FILL`: `-1` = auto (`driver == QCOM`), `0` = off, `1` = on.
+    pub gs_fill: i32,
+    /// `DM_VK_QUAD_SHFL`: `-1` = auto (`driver == Turnip`), `0` = off, `1` = on.
+    pub quad_shfl: i32,
+    /// `DM_VK_IMG_DECL`: `-1` = auto (`driver != QCOM`), `0` = off, `1` = on.
+    pub img_decl: i32,
+    /// `DM_VK_ONE_LANE_BASE`: use base module for one-lane compute shaders (default `true`).
+    pub one_lane_base: bool,
+    /// `DM_VK_SHLIB_CHECK`: compile-check every shader in library at load (default `false`).
+    pub shlib_check: bool,
+    /// `DM_VK_TABLE_POOL`: rewrite uniform-table texture arrays to pool set (default `true`).
+    pub table_pool: bool,
+    /// `DM_VK_CS_IMG_UBO`: rewrite compute UBO_PTR storage image arrays to scalar `IMG_UBO` (default `true`).
+    pub cs_img_ubo: bool,
+    /// `DM_VK_FOUT_COMPS`: track fragment output component masks (default `true`).
+    pub fout_comps: bool,
+    /// `DM_VK_GS_CLAIM`: wrap geometry shader memory writes in per-primitive claim (default `true`).
+    pub gs_claim: bool,
+}
+
+impl Default for PnShaderConfig {
+    fn default() -> Self {
+        Self {
+            one_lane_keys: [0; 16],
+            subgroup_pin: -1,
+            subgroup_gs: -1,
+            shuffle_lds: -1,
+            i64_addr_lower: -1,
+            tex_dyn: -1,
+            one_lane_mode: 0,
+            one_lane_nkeys: 0,
+            gs_fill: -1,
+            quad_shfl: -1,
+            img_decl: -1,
+            one_lane_base: true,
+            shlib_check: false,
+            table_pool: true,
+            cs_img_ubo: true,
+            fout_comps: true,
+            gs_claim: true,
         }
     }
 }

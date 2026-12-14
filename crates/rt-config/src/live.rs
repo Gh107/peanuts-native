@@ -16,10 +16,11 @@ use crate::policy::PnOpModePolicy;
 use crate::vulkan::{
     PN_DBG_BIND_LOG, PN_DBG_BISECT, PN_DBG_DISPATCH_LOG, PN_DBG_DISPATCH_SKIP,
     PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DONE_LAST, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX,
-    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_MEMLOG_IMG, PN_DBG_NANSCAN_DUMP,
+    PN_DBG_GPL_PROBE, PN_DBG_GPUPROF, PN_DBG_GPUPROF_LIST, PN_DBG_GPU_FLOOR_LOG,
+    PN_DBG_LSFG_DUMP, PN_DBG_MEMLOG_IMG, PN_DBG_NANSCAN_DUMP, PN_DBG_PARTLOG,
     PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG,
-    PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SKIP_FS, PN_DBG_TBUF_LOG,
-    PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
+    PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SKIP_FS, PN_DBG_SYNCLOG, PN_DBG_TBUF_LOG,
+    PN_DBG_TEX_STATS, PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
 };
 
 /// Lock-free atomic state shared between the Android quick-menu JNI bridge, `vka_ctl.c`, and render/host threads.
@@ -28,7 +29,7 @@ use crate::vulkan::{
 #[repr(C)]
 #[derive(Debug)]
 pub struct PnLiveControls {
-    // ---- 64-bit atomic controls (14 fields) ----
+    // ---- 64-bit atomic controls (22 fields) ----
     /// Bitmask of currently active live `PN_DBG_*` diagnostic flags.
     pub debug_flags: AtomicU64,
     /// `DM_VK_LOG_FROM`: first frame at which log diagnostics emit (default `0`).
@@ -43,8 +44,10 @@ pub struct PnLiveControls {
     pub dispatch_skip_to: AtomicU64,
     /// `DM_VK_SKIP_FS`: up to 8 fragment shader keys to skip.
     pub skip_fs_keys: [AtomicU64; 8],
+    /// `DM_VK_TEX_STATS`: up to 8 fragment shader keys to inspect sampled textures.
+    pub tex_stats_keys: [AtomicU64; 8],
 
-    // ---- 32-bit atomic controls (87 fields: generation + 24 quick-menu + 62 Vulkan live controls) ----
+    // ---- 32-bit atomic controls (131 fields: generation + 24 quick-menu + 106 Vulkan live controls) ----
     /// Monotonic generation bumped when any control updates, replacing `vka_env_gen`.
     pub generation: AtomicU32,
 
@@ -221,8 +224,96 @@ pub struct PnLiveControls {
     pub img_dead: AtomicI32,
     /// `DM_VK_RAW32`: `-1` = profile `DM_GAME_IMAGE_RAW32`, `0` = off, `1` = on.
     pub raw32: AtomicI32,
+    /// `DM_VK_DLSS`: integer upscaler mode (`0` = off, `1..=3` = mode, default `3`).
+    pub dlss_mode: AtomicI32,
+    /// `DM_VK_REPLAY_NICE`: replay thread POSIX nice value (`-20..=19`, default `-8`).
+    pub replay_nice: AtomicI32,
+    /// `DM_VK_CHUNK`: draws per submission chunk in `vka_exec.c` (default `150`, `0` = off).
+    pub chunk_draws: AtomicI32,
+    /// `DM_VK_CHUNK_PASS`: draws per in-pass chunk split in `vka_exec.c` (default `150`, `0` = off).
+    pub chunk_pass_draws: AtomicI32,
+    /// `DM_VK_SYNCLOG`: remaining sync diagnostic wait events to log (default `0`).
+    pub synclog: AtomicI32,
+    /// `DM_VK_MESH_EMU_MB`: compute mesh-emulation arena cap in MiB (default `256`).
+    pub mesh_emu_mb: AtomicU32,
+    /// `DM_VK_ENC_BATCH`: command encoder flush batch size in bytes (default `4096`).
+    pub enc_batch: AtomicU32,
+    /// `DM_VK_ENC_SPIN`: command encoder WFE spin duration in us (default `200`).
+    pub enc_spin_us: AtomicU32,
+    /// `DM_VK_ENC_TAIL`: encoder consumer tail update interval in bytes (default `16384`).
+    pub enc_tail_every: AtomicU32,
+    /// `DM_VK_GPUPROF`: profile every Nth frame (`0` = off).
+    pub gpuprof_every: AtomicI32,
+    /// `DM_VK_GPUPROF_SPLIT`: per-draw pass split stride in profiled frame (`0` = off).
+    pub gpuprof_split: AtomicI32,
+    /// `DM_VK_PLACE_JOIN_MB`: `-1` = measured cap, `0` = joins off, `1..=2048` = MiB cap.
+    pub place_join_mb: AtomicI32,
+    /// `DM_VK_COALESCE_PCT`: vm.max_map_count % threshold for segment coalescing (default `40`).
+    pub coalesce_pct: AtomicI32,
+    /// `DM_VK_MAPS`: memory map monitor (`0` = off, `1` = monitor+compact, `2` = monitor only).
+    pub maps_mode: AtomicI32,
+    /// `DM_VK_MAPS_HIST`: vm.max_map_count % threshold to log outside-guest map histogram (default `40`).
+    pub maps_hist_pct: AtomicI32,
+    /// `DM_VK_MAPS_BUDGET`: vm.max_map_count % budget triggering compaction (default `75`).
+    pub maps_budget_pct: AtomicI32,
+    /// `DM_VK_TEX_STATS`: number of valid fragment keys in `tex_stats_keys` (`0..=8`).
+    pub tex_stats_count: AtomicU32,
+    /// `DM_VK_TEX_STATS_LINES`: max tex-stats lines logged per value (default `200`).
+    pub tex_stats_lines: AtomicI32,
+    /// `DM_VK_TEX_STATS_DRAWS`: max matching draws scanned per frame (default `1`).
+    pub tex_stats_draws: AtomicU32,
+    /// `DM_LSFG_DUMP`: frames to dump from LSFG chain (`0` = off).
+    pub lsfg_dump: AtomicI32,
+    /// `DM_VK_ADPF_SPAN`: `-1` = auto (`vka_floor_adpf() ? 100 : 0`), `0..=100` = explicit %.
+    pub adpf_span_pct: AtomicI32,
+    /// `DM_VK_AFF_REPLAY`: CPU affinity bitmask for replay worker (`0` = unchanged).
+    pub aff_replay: AtomicU32,
+    /// `DM_VK_AFF_ALL`: CPU affinity bitmask for all threads (`0` = unchanged).
+    pub aff_all: AtomicU32,
+    /// `DM_VK_FSR3_WAVE`: `-1` = auto (`Turnip`), `0` = off, `1` = on.
+    pub fsr3_wave: AtomicI32,
+    /// `DM_VK_FSR3_OUT`: explicit FSR3 output width (`0` = automatic).
+    pub fsr3_out_w: AtomicU32,
+    /// `DM_VK_FSR3_OUT`: explicit FSR3 output height (`0` = automatic).
+    pub fsr3_out_h: AtomicU32,
+    /// `DM_VK_UPSCALE_DEBUG` `jx=` sign multiplier (default `1`).
+    pub upscale_debug_jx: AtomicI32,
+    /// `DM_VK_UPSCALE_DEBUG` `jy=` sign multiplier (default `1`).
+    pub upscale_debug_jy: AtomicI32,
+    /// `DM_VK_UPSCALE_DEBUG` `mx=` sign multiplier (default `1`).
+    pub upscale_debug_mx: AtomicI32,
+    /// `DM_VK_UPSCALE_DEBUG` `my=` sign multiplier (default `1`).
+    pub upscale_debug_my: AtomicI32,
+    /// `DM_VK_UPSCALE_DEBUG` `mv=` sign multiplier (default `1`).
+    pub upscale_debug_mv: AtomicI32,
+    /// `DM_VK_UPSCALE_DEBUG` `unjitter=` scale factor (default `1`).
+    pub upscale_debug_unjitter: AtomicI32,
+    /// `DM_VK_UPSCALE_DEBUG` `reset=` force history reset flag (default `0`).
+    pub upscale_debug_reset: AtomicI32,
+    /// `DM_VK_GSR2_TUNE`: `-1` = auto preset by resolution ratio, else `0..=7`.
+    pub gsr2_tune: AtomicI32,
+    /// `DM_VK_GSR2_OVR` `vrej=` IEEE-754 f32 bits (`NaN` = unchanged).
+    pub gsr2_ovr_vrej_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `vlo=` IEEE-754 f32 bits (`NaN` = unchanged).
+    pub gsr2_ovr_vlo_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `vk=` IEEE-754 f32 bits (`NaN` = unchanged).
+    pub gsr2_ovr_vk_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `sfcap=` IEEE-754 f32 bits (`NaN` = unchanged).
+    pub gsr2_ovr_sfcap_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `mvnear=` IEEE-754 f32 bits (`NaN` = unchanged).
+    pub gsr2_ovr_mvnear_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `boxmotw=` IEEE-754 f32 bits (`NaN` = unchanged).
+    pub gsr2_ovr_boxmotw_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `bsmov=` IEEE-754 f32 bits (`NaN` = unchanged).
+    pub gsr2_ovr_bsmov_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `kfov=` IEEE-754 f32 bits (default `1.0`).
+    pub gsr2_ovr_kfov_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `minlerp=` IEEE-754 f32 bits (default `0.3`).
+    pub gsr2_ovr_minlerp_bits: AtomicU32,
+    /// `DM_VK_GSR2_OVR` `hmin=` IEEE-754 f32 bits (default `0.1`).
+    pub gsr2_ovr_hmin_bits: AtomicU32,
 
-    // ---- Boolean atomic controls (86 fields: 17 quick-menu + 69 Vulkan live controls) ----
+    // ---- Boolean atomic controls (101 fields: 17 quick-menu + 84 Vulkan live controls) ----
     /// `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
     pub fps_hold: AtomicBool,
     /// `DM_FPS_HOLD60`: hold fixed-step frameworks at one step per frame at 60 fps.
@@ -396,6 +487,36 @@ pub struct PnLiveControls {
     pub gw_sort_keep: AtomicBool,
     /// `DM_VK_ROWS`: upload only dirty row span on tracked linear 2D textures (default `true`).
     pub rows: AtomicBool,
+    /// `DM_VK_STATS`: log replay statistics every 300 frames (default `true`).
+    pub vk_stats: AtomicBool,
+    /// `DM_VK_OQ_SPLIT_PASS`: split render pass on occlusion query boundaries (default `false`).
+    pub oq_split_pass: AtomicBool,
+    /// `DM_VK_PARTLOG`: log submission part timings and depth state (default `false`).
+    pub partlog: AtomicBool,
+    /// `DM_VK_PASS_CLEARS`: coalesce guest clears inside active render passes (default `true`).
+    pub pass_clears: AtomicBool,
+    /// `DM_VK_RC_QUERY_MEM`: read non-timestamp report counters from guest memory (default `false`).
+    pub rc_query_mem: AtomicBool,
+    /// `DM_VK_MESH_EMU_BAR`: continue mesh-emu look-ahead across intra-pass game barriers (default `true`).
+    pub mesh_emu_bar: AtomicBool,
+    /// `DM_VK_ENC`: record Vulkan command calls on dedicated encoder thread (default `true`).
+    pub enc_enabled: AtomicBool,
+    /// `DM_VK_BAR_NARROW`: narrow compute-to-compute game barriers outside passes (default `true`).
+    pub bar_narrow: AtomicBool,
+    /// `DM_VK_GPUPROF_LIST`: list all timestamped steps in order inside `DM_VK_GPUPROF` (default `false`).
+    pub gpuprof_list: AtomicBool,
+    /// `DM_VK_MAPS` `cache=` option: cache map text parses across monitor ticks (default `true`).
+    pub maps_cache: AtomicBool,
+    /// `DM_VK_UNPLACE_REMAP`: experimental double-map probe on unplace free (default `false`).
+    pub unplace_remap: AtomicBool,
+    /// `DM_VK_IMGMEM`: suballocate non-dedicated images inside pooled device blocks (default `true`).
+    pub imgmem: AtomicBool,
+    /// `DM_VK_FORCE_NO_NULL_DESC`: force 1x1 dummy descriptor fallback in LSFG (default `false`).
+    pub force_no_null_desc: AtomicBool,
+    /// `DM_VK_FG_REFRESH_CAP`: cap LSFG target rate to reported display refresh (default `true`).
+    pub fg_refresh_cap: AtomicBool,
+    /// `DM_VK_ADPF_GPU`: include GPU work duration in ADPF frame reports (default `true`).
+    pub adpf_gpu: AtomicBool,
 }
 
 impl PnLiveControls {
@@ -409,6 +530,7 @@ impl PnLiveControls {
             dispatch_skip_from: AtomicU64::new(0),
             dispatch_skip_to: AtomicU64::new(u64::MAX),
             skip_fs_keys: [const { AtomicU64::new(0) }; 8],
+            tex_stats_keys: [const { AtomicU64::new(0) }; 8],
 
             generation: AtomicU32::new(1),
             // Frame Pacing (5)
@@ -522,6 +644,50 @@ impl PnLiveControls {
             nanscan_dump_w: AtomicU32::new(0),
             img_dead: AtomicI32::new(-1),
             raw32: AtomicI32::new(-1),
+            dlss_mode: AtomicI32::new(3),
+            replay_nice: AtomicI32::new(-8),
+            chunk_draws: AtomicI32::new(150),
+            chunk_pass_draws: AtomicI32::new(150),
+            synclog: AtomicI32::new(0),
+            mesh_emu_mb: AtomicU32::new(256),
+            enc_batch: AtomicU32::new(4096),
+            enc_spin_us: AtomicU32::new(200),
+            enc_tail_every: AtomicU32::new(16384),
+            gpuprof_every: AtomicI32::new(0),
+            gpuprof_split: AtomicI32::new(0),
+            place_join_mb: AtomicI32::new(-1),
+            coalesce_pct: AtomicI32::new(40),
+            maps_mode: AtomicI32::new(1),
+            maps_hist_pct: AtomicI32::new(40),
+            maps_budget_pct: AtomicI32::new(75),
+            tex_stats_count: AtomicU32::new(0),
+            tex_stats_lines: AtomicI32::new(200),
+            tex_stats_draws: AtomicU32::new(1),
+            lsfg_dump: AtomicI32::new(0),
+            adpf_span_pct: AtomicI32::new(-1),
+            aff_replay: AtomicU32::new(0),
+            aff_all: AtomicU32::new(0),
+            fsr3_wave: AtomicI32::new(-1),
+            fsr3_out_w: AtomicU32::new(0),
+            fsr3_out_h: AtomicU32::new(0),
+            upscale_debug_jx: AtomicI32::new(1),
+            upscale_debug_jy: AtomicI32::new(1),
+            upscale_debug_mx: AtomicI32::new(1),
+            upscale_debug_my: AtomicI32::new(1),
+            upscale_debug_mv: AtomicI32::new(1),
+            upscale_debug_unjitter: AtomicI32::new(1),
+            upscale_debug_reset: AtomicI32::new(0),
+            gsr2_tune: AtomicI32::new(-1),
+            gsr2_ovr_vrej_bits: AtomicU32::new(f32::NAN.to_bits()),
+            gsr2_ovr_vlo_bits: AtomicU32::new(f32::NAN.to_bits()),
+            gsr2_ovr_vk_bits: AtomicU32::new(f32::NAN.to_bits()),
+            gsr2_ovr_sfcap_bits: AtomicU32::new(f32::NAN.to_bits()),
+            gsr2_ovr_mvnear_bits: AtomicU32::new(f32::NAN.to_bits()),
+            gsr2_ovr_boxmotw_bits: AtomicU32::new(f32::NAN.to_bits()),
+            gsr2_ovr_bsmov_bits: AtomicU32::new(f32::NAN.to_bits()),
+            gsr2_ovr_kfov_bits: AtomicU32::new(1.0f32.to_bits()),
+            gsr2_ovr_minlerp_bits: AtomicU32::new(0.3f32.to_bits()),
+            gsr2_ovr_hmin_bits: AtomicU32::new(0.1f32.to_bits()),
 
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
@@ -592,6 +758,21 @@ impl PnLiveControls {
             pool_slot_bind: AtomicBool::new(false),
             gw_sort_keep: AtomicBool::new(true),
             rows: AtomicBool::new(true),
+            vk_stats: AtomicBool::new(true),
+            oq_split_pass: AtomicBool::new(false),
+            partlog: AtomicBool::new(false),
+            pass_clears: AtomicBool::new(true),
+            rc_query_mem: AtomicBool::new(false),
+            mesh_emu_bar: AtomicBool::new(true),
+            enc_enabled: AtomicBool::new(true),
+            bar_narrow: AtomicBool::new(true),
+            gpuprof_list: AtomicBool::new(false),
+            maps_cache: AtomicBool::new(true),
+            unplace_remap: AtomicBool::new(false),
+            imgmem: AtomicBool::new(true),
+            force_no_null_desc: AtomicBool::new(false),
+            fg_refresh_cap: AtomicBool::new(true),
+            adpf_gpu: AtomicBool::new(true),
         }
     }
 
@@ -715,6 +896,7 @@ impl PnLiveControls {
             }
             "DM_VK_DLSS" => {
                 self.dlss_enabled.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.dlss_mode.store(v.and_then(parse_c_i32).unwrap_or(3), Ordering::Release);
             }
             "DM_VK_DLSS_SHARP" => {
                 self.dlss_sharp.store(v.and_then(parse_c_u32).unwrap_or(15), Ordering::Release);
@@ -1336,6 +1518,183 @@ impl PnLiveControls {
             "DM_VK_TEX_STATS_TABLE" => {
                 self.set_dbg_flag(PN_DBG_TEX_STATS_TABLE, v.is_some());
             }
+            "DM_VK_STATS" => {
+                self.vk_stats.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_OQ_SPLIT_PASS" => {
+                self.oq_split_pass.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
+            "DM_VK_REPLAY_NICE" => {
+                let want = v.and_then(parse_c_i32).unwrap_or(-8);
+                let nice = if !(-20..=19).contains(&want) { -8 } else { want };
+                self.replay_nice.store(nice, Ordering::Release);
+            }
+            "DM_VK_CHUNK" => {
+                self.chunk_draws.store(v.and_then(parse_c_i32).unwrap_or(150), Ordering::Release);
+            }
+            "DM_VK_CHUNK_PASS" => {
+                self.chunk_pass_draws.store(v.and_then(parse_c_i32).unwrap_or(150), Ordering::Release);
+            }
+            "DM_VK_PARTLOG" => {
+                let on = v.and_then(parse_c_bool).unwrap_or(false);
+                self.partlog.store(on, Ordering::Release);
+                self.set_dbg_flag(PN_DBG_PARTLOG, on);
+            }
+            "DM_VK_SYNCLOG" => {
+                let n = v.and_then(parse_c_i32).unwrap_or(0);
+                self.synclog.store(n, Ordering::Release);
+                self.set_dbg_flag(PN_DBG_SYNCLOG, n > 0);
+            }
+            "DM_VK_PASS_CLEARS" => {
+                self.pass_clears.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_RC_QUERY_MEM" => {
+                self.rc_query_mem.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
+            "DM_VK_MESH_EMU_MB" => {
+                self.mesh_emu_mb.store(v.and_then(parse_c_u32).unwrap_or(256), Ordering::Release);
+            }
+            "DM_VK_MESH_EMU_BAR" => {
+                self.mesh_emu_bar.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_ENC" => {
+                self.enc_enabled.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_ENC_BATCH" => {
+                let bt = v.and_then(parse_c_i32).unwrap_or(4096).clamp(0, 1 << 20) as u32;
+                self.enc_batch.store(bt, Ordering::Release);
+            }
+            "DM_VK_ENC_SPIN" => {
+                let us = v.and_then(parse_c_i32).unwrap_or(200).clamp(0, 100_000) as u32;
+                self.enc_spin_us.store(us, Ordering::Release);
+            }
+            "DM_VK_ENC_TAIL" => {
+                let tb = v.and_then(parse_c_i32).unwrap_or(16384).clamp(0, 1 << 20) as u32;
+                self.enc_tail_every.store(tb, Ordering::Release);
+            }
+            "DM_VK_BAR_NARROW" => {
+                self.bar_narrow.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_GPUPROF" => {
+                let every = v.and_then(parse_c_i32).unwrap_or(0);
+                self.gpuprof_every.store(every, Ordering::Release);
+                self.set_dbg_flag(PN_DBG_GPUPROF, every > 0);
+            }
+            "DM_VK_GPUPROF_LIST" => {
+                let on = v.and_then(parse_c_bool).unwrap_or(false);
+                self.gpuprof_list.store(on, Ordering::Release);
+                self.set_dbg_flag(PN_DBG_GPUPROF_LIST, on);
+            }
+            "DM_VK_GPUPROF_SPLIT" => {
+                self.gpuprof_split.store(v.and_then(parse_c_i32).unwrap_or(0).max(0), Ordering::Release);
+            }
+            "DM_VK_PLACE_JOIN_MB" => {
+                let mb = v.and_then(parse_c_i32).map(|m| if m < 0 { -1 } else { m.min(2048) }).unwrap_or(-1);
+                self.place_join_mb.store(mb, Ordering::Release);
+            }
+            "DM_VK_COALESCE_PCT" => {
+                self.coalesce_pct.store(v.and_then(parse_c_i32).unwrap_or(40), Ordering::Release);
+            }
+            "DM_VK_MAPS" => {
+                self.maps_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
+                let cache = v.and_then(|s| parse_opt_f32(s, "cache")).is_none_or(|c| c != 0.0);
+                self.maps_cache.store(cache, Ordering::Release);
+            }
+            "DM_VK_MAPS_HIST" => {
+                self.maps_hist_pct.store(v.and_then(parse_c_i32).unwrap_or(40), Ordering::Release);
+            }
+            "DM_VK_MAPS_BUDGET" => {
+                self.maps_budget_pct.store(v.and_then(parse_c_i32).unwrap_or(75), Ordering::Release);
+            }
+            "DM_VK_UNPLACE_REMAP" => {
+                self.unplace_remap.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
+            "DM_VK_IMGMEM" => {
+                self.imgmem.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_TEX_STATS" => {
+                let mut keys = [0u64; 8];
+                let count = v.map(|s| parse_hex_list(s, &mut keys)).unwrap_or(0);
+                for (slot, val) in self.tex_stats_keys.iter().zip(keys.iter()) {
+                    slot.store(*val, Ordering::Release);
+                }
+                self.tex_stats_count.store(count as u32, Ordering::Release);
+                self.set_dbg_flag(PN_DBG_TEX_STATS, count > 0);
+            }
+            "DM_VK_TEX_STATS_LINES" => {
+                self.tex_stats_lines.store(v.and_then(parse_c_i32).unwrap_or(200), Ordering::Release);
+            }
+            "DM_VK_TEX_STATS_DRAWS" => {
+                self.tex_stats_draws.store(v.and_then(parse_c_u32).unwrap_or(1), Ordering::Release);
+            }
+            "DM_VK_FORCE_NO_NULL_DESC" => {
+                self.force_no_null_desc.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+            }
+            "DM_LSFG_DUMP" => {
+                let n = v.and_then(parse_c_i32).unwrap_or(0);
+                self.lsfg_dump.store(n, Ordering::Release);
+                self.set_dbg_flag(PN_DBG_LSFG_DUMP, n > 0);
+            }
+            "DM_VK_FG_REFRESH_CAP" => {
+                self.fg_refresh_cap.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_ADPF_GPU" => {
+                self.adpf_gpu.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_ADPF_SPAN" => {
+                let pct = v.and_then(parse_c_i32).map(|p| if p < 0 { -1 } else { p.clamp(0, 100) }).unwrap_or(-1);
+                self.adpf_span_pct.store(pct, Ordering::Release);
+            }
+            "DM_VK_AFF_REPLAY" => {
+                self.aff_replay.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+            }
+            "DM_VK_AFF_ALL" => {
+                self.aff_all.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+            }
+            "DM_VK_FSR3_WAVE" => {
+                let wave = v.and_then(parse_c_i32).map(|i| i32::from(i != 0)).unwrap_or(-1);
+                self.fsr3_wave.store(wave, Ordering::Release);
+            }
+            "DM_VK_FSR3_OUT" => {
+                let (w, h) = v
+                    .and_then(|s| s.split_once('x').or_else(|| s.split_once('X')))
+                    .and_then(|(a, b)| {
+                        let w = a.trim().parse::<u32>().ok()?;
+                        let h = b.trim().parse::<u32>().ok()?;
+                        Some((w, h))
+                    })
+                    .unwrap_or((0, 0));
+                self.fsr3_out_w.store(w, Ordering::Release);
+                self.fsr3_out_h.store(h, Ordering::Release);
+            }
+            "DM_VK_UPSCALE_DEBUG" => {
+                let opt_i = |opt, def| v.and_then(|s| parse_opt_f32(s, opt)).map(|f| f as i32).unwrap_or(def);
+                self.upscale_debug_jx.store(opt_i("jx", 1), Ordering::Release);
+                self.upscale_debug_jy.store(opt_i("jy", 1), Ordering::Release);
+                self.upscale_debug_mx.store(opt_i("mx", 1), Ordering::Release);
+                self.upscale_debug_my.store(opt_i("my", 1), Ordering::Release);
+                self.upscale_debug_mv.store(opt_i("mv", 1), Ordering::Release);
+                self.upscale_debug_unjitter.store(opt_i("unjitter", 1), Ordering::Release);
+                self.upscale_debug_reset.store(opt_i("reset", 0), Ordering::Release);
+            }
+            "DM_VK_GSR2_TUNE" => {
+                self.gsr2_tune.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+            }
+            "DM_VK_GSR2_OVR" => {
+                let opt_bits = |opt, def: f32| {
+                    v.and_then(|s| parse_opt_f32(s, opt)).unwrap_or(def).to_bits()
+                };
+                self.gsr2_ovr_vrej_bits.store(opt_bits("vrej", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_vlo_bits.store(opt_bits("vlo", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_vk_bits.store(opt_bits("vk", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_sfcap_bits.store(opt_bits("sfcap", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_mvnear_bits.store(opt_bits("mvnear", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_boxmotw_bits.store(opt_bits("boxmotw", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_bsmov_bits.store(opt_bits("bsmov", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_kfov_bits.store(opt_bits("kfov", 1.0), Ordering::Release);
+                self.gsr2_ovr_minlerp_bits.store(opt_bits("minlerp", 0.3), Ordering::Release);
+                self.gsr2_ovr_hmin_bits.store(opt_bits("hmin", 0.1), Ordering::Release);
+            }
             _ => return false,
         }
         true
@@ -1540,6 +1899,47 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_BIND_LOG",
     "DM_VK_DISPATCH_SKIP_KEY",
     "DM_VK_TEX_STATS_TABLE",
+    "DM_VK_STATS",
+    "DM_VK_OQ_SPLIT_PASS",
+    "DM_VK_REPLAY_NICE",
+    "DM_VK_CHUNK",
+    "DM_VK_CHUNK_PASS",
+    "DM_VK_PARTLOG",
+    "DM_VK_SYNCLOG",
+    "DM_VK_PASS_CLEARS",
+    "DM_VK_RC_QUERY_MEM",
+    "DM_VK_MESH_EMU_MB",
+    "DM_VK_MESH_EMU_BAR",
+    "DM_VK_ENC",
+    "DM_VK_ENC_BATCH",
+    "DM_VK_ENC_SPIN",
+    "DM_VK_ENC_TAIL",
+    "DM_VK_BAR_NARROW",
+    "DM_VK_GPUPROF",
+    "DM_VK_GPUPROF_LIST",
+    "DM_VK_GPUPROF_SPLIT",
+    "DM_VK_PLACE_JOIN_MB",
+    "DM_VK_COALESCE_PCT",
+    "DM_VK_MAPS",
+    "DM_VK_MAPS_HIST",
+    "DM_VK_MAPS_BUDGET",
+    "DM_VK_UNPLACE_REMAP",
+    "DM_VK_IMGMEM",
+    "DM_VK_TEX_STATS",
+    "DM_VK_TEX_STATS_LINES",
+    "DM_VK_TEX_STATS_DRAWS",
+    "DM_VK_FORCE_NO_NULL_DESC",
+    "DM_LSFG_DUMP",
+    "DM_VK_FG_REFRESH_CAP",
+    "DM_VK_ADPF_GPU",
+    "DM_VK_ADPF_SPAN",
+    "DM_VK_AFF_REPLAY",
+    "DM_VK_AFF_ALL",
+    "DM_VK_FSR3_WAVE",
+    "DM_VK_FSR3_OUT",
+    "DM_VK_UPSCALE_DEBUG",
+    "DM_VK_GSR2_TUNE",
+    "DM_VK_GSR2_OVR",
 ];
 
 /// Initializes `out` in-place with safe cool default `PnLiveControls` (no-op if `out` is null).
