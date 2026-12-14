@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -360,6 +360,153 @@ static conf_status_t run_hal_probe(ANativeWindow *w, conf_res_t *out) {
     return CONF_PASS;
 }
 
+static int ensure_vka(conf_res_t *out);
+
+static conf_status_t run_hal_adaptive(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+
+    const vka_hal_info_t *hal = vka_hal_get();
+    if (!hal || !hal->inited) {
+        snprintf(out->detail, sizeof out->detail, "vka_hal_get() not initialized after vka_init()");
+        return CONF_FAIL;
+    }
+
+    uint8_t tier = vka_hal_device_tier();
+    const char *tier_name = (tier == VKA_TIER_LOW_MEM) ? "low"
+                          : (tier == VKA_TIER_MID_RANGE) ? "mid"
+                          : (tier == VKA_TIER_HIGH_END) ? "high" : "unknown";
+    if (tier != hal->device_tier || tier > VKA_TIER_HIGH_END ||
+        hal->tex_cache_budget_mb == 0u || hal->staging_budget_mb == 0u ||
+        hal->packer_recommended_workers == 0u || hal->packer_mem_budget_mb == 0u) {
+        snprintf(out->detail, sizeof out->detail,
+                 "invalid HAL tier/budgets: tier=%u/%u tex=%u stg=%u workers=%u pmem=%u",
+                 (unsigned)tier, (unsigned)hal->device_tier,
+                 hal->tex_cache_budget_mb, hal->staging_budget_mb,
+                 hal->packer_recommended_workers, hal->packer_mem_budget_mb);
+        return CONF_FAIL;
+    }
+
+    uint8_t mask = vka_hal_bcn_mask();
+    if (mask != hal->bcn_native_mask || (g_conf_force_bcn_fallback && mask != 0u) ||
+        vka_hal_bcn_fallback() != (mask != VKA_BCN_MASK_ALL) ||
+        vka_hal_bcn_native() != (mask != 0u)) {
+        snprintf(out->detail, sizeof out->detail,
+                 "bcn_mask mismatch: mask=0x%02x info=0x%02x force_fb=%d fb=%d nat=%d",
+                 (unsigned)mask, (unsigned)hal->bcn_native_mask, g_conf_force_bcn_fallback,
+                 vka_hal_bcn_fallback(), vka_hal_bcn_native());
+        return CONF_FAIL;
+    }
+    static const struct { int nvn; uint8_t bit; } k_bcn_bits[] = {
+        {0x42, 0x01u}, {0x43, 0x02u}, {0x44, 0x04u},
+        {0x49, 0x08u}, {0x4B, 0x10u}, {0x50, 0x20u}, {0x4D, 0x40u},
+    };
+    for (size_t i = 0; i < sizeof k_bcn_bits / sizeof *k_bcn_bits; i++) {
+        int expect_fb = ((mask & k_bcn_bits[i].bit) == 0u) ? 1 : 0;
+        if (vka_hal_bcn_needs_fallback(k_bcn_bits[i].nvn) != expect_fb) {
+            snprintf(out->detail, sizeof out->detail,
+                     "per-format BCn mismatch: nvn=0x%02x mask=0x%02x expect_fb=%d",
+                     k_bcn_bits[i].nvn, (unsigned)mask, expect_fb);
+            return CONF_FAIL;
+        }
+    }
+    if (vka_hal_bcn_needs_fallback(NVN_FORMAT_RGBA8) != 0) {
+        snprintf(out->detail, sizeof out->detail, "non-BCn format flagged for BCn fallback");
+        return CONF_FAIL;
+    }
+
+    uint32_t base_flow = hal->recommended_flow_pct ? hal->recommended_flow_pct : 60u;
+    if (base_flow > 100u) base_flow = 100u;
+    vka_adapt_state_t st;
+    vka_hal_adapt_init(&st, base_flow);
+
+    // Step 1: Cool + Normal
+    vka_adapt_sample_t s1 = {420, 0, 3500u, 8000u, 166u, 166u};
+    vka_adapt_advice_t a1 = {0};
+    if (!vka_hal_adapt_step(&st, &s1, &a1) ||
+        a1.thermal_level != VKA_THERMAL_COOL || a1.mem_pressure != VKA_MEM_PRESSURE_NORMAL ||
+        a1.pause_lsfg != 0 || a1.lsfg_flow_pct != base_flow || a1.staging_burst_pct != 100u) {
+        snprintf(out->detail, sizeof out->detail,
+                 "adapt step1 cool failed: th=%u mem=%u pause=%d flow=%u stg=%u",
+                 (unsigned)a1.thermal_level, (unsigned)a1.mem_pressure,
+                 a1.pause_lsfg, a1.lsfg_flow_pct, a1.staging_burst_pct);
+        return CONF_FAIL;
+    }
+
+    // Step 2: Warm (85% flow, <= 75% staging burst)
+    vka_adapt_sample_t s2 = {660, 1, 3500u, 8000u, 166u, 166u};
+    vka_adapt_advice_t a2 = {0};
+    if (!vka_hal_adapt_step(&st, &s2, &a2) ||
+        a2.thermal_level != VKA_THERMAL_WARM || a2.lsfg_flow_pct >= base_flow ||
+        a2.staging_burst_pct > 75u) {
+        snprintf(out->detail, sizeof out->detail,
+                 "adapt step2 warm failed: th=%u flow=%u(base=%u) stg=%u",
+                 (unsigned)a2.thermal_level, a2.lsfg_flow_pct, base_flow, a2.staging_burst_pct);
+        return CONF_FAIL;
+    }
+
+    // Step 3: Hot + MemTight
+    vka_adapt_sample_t s3 = {760, 3, 650u, 8000u, 200u, 166u};
+    vka_adapt_advice_t a3 = {0};
+    if (!vka_hal_adapt_step(&st, &s3, &a3) ||
+        a3.thermal_level != VKA_THERMAL_HOT || a3.mem_pressure != VKA_MEM_PRESSURE_TIGHT ||
+        a3.lsfg_flow_pct >= a2.lsfg_flow_pct || a3.cache_trim_level < 1u) {
+        snprintf(out->detail, sizeof out->detail,
+                 "adapt step3 hot+tight failed: th=%u mem=%u flow=%u(warm=%u) trim=%u",
+                 (unsigned)a3.thermal_level, (unsigned)a3.mem_pressure,
+                 a3.lsfg_flow_pct, a2.lsfg_flow_pct, (unsigned)a3.cache_trim_level);
+        return CONF_FAIL;
+    }
+
+    // Step 4: Critical
+    vka_adapt_sample_t s4 = {860, 4, 300u, 8000u, 250u, 166u};
+    vka_adapt_advice_t a4 = {0};
+    if (!vka_hal_adapt_step(&st, &s4, &a4) ||
+        a4.thermal_level != VKA_THERMAL_CRITICAL || a4.mem_pressure != VKA_MEM_PRESSURE_CRITICAL ||
+        a4.pause_lsfg == 0 || a4.gpu_floor_cap_pct != 0u) {
+        snprintf(out->detail, sizeof out->detail,
+                 "adapt step4 critical failed: th=%u mem=%u pause=%d cap=%u",
+                 (unsigned)a4.thermal_level, (unsigned)a4.mem_pressure,
+                 a4.pause_lsfg, a4.gpu_floor_cap_pct);
+        return CONF_FAIL;
+    }
+
+    // Step 5: Hysteresis hold (82.5C > 85.0C - 4.0C = 81.0C; single tick cannot drop Critical)
+    vka_adapt_sample_t s5 = {825, 0, 2000u, 8000u, 166u, 166u};
+    vka_adapt_advice_t a5 = {0};
+    if (!vka_hal_adapt_step(&st, &s5, &a5) || a5.thermal_level != VKA_THERMAL_CRITICAL) {
+        snprintf(out->detail, sizeof out->detail,
+                 "adapt step5 hysteresis hold failed: th=%u (expected critical)",
+                 (unsigned)a5.thermal_level);
+        return CONF_FAIL;
+    }
+
+    // Step 6: 3 cool-down ticks must step down cleanly from Critical
+    vka_adapt_sample_t s6 = {420, 0, 4000u, 8000u, 166u, 166u};
+    vka_adapt_advice_t a6 = {0};
+    for (int t = 0; t < 3; t++) {
+        if (!vka_hal_adapt_step(&st, &s6, &a6)) {
+            snprintf(out->detail, sizeof out->detail, "adapt step6 tick %d failed", t);
+            return CONF_FAIL;
+        }
+    }
+    if (a6.thermal_level >= VKA_THERMAL_CRITICAL || a6.mem_pressure >= VKA_MEM_PRESSURE_CRITICAL) {
+        snprintf(out->detail, sizeof out->detail,
+                 "adapt step6 cooldown failed: th=%u mem=%u",
+                 (unsigned)a6.thermal_level, (unsigned)a6.mem_pressure);
+        return CONF_FAIL;
+    }
+
+    snprintf(out->path, sizeof out->path, "native");
+    out->simulated = 0;
+    snprintf(out->detail, sizeof out->detail,
+             "tier=%s bcn_mask=0x%02x quirks=%#x tex_cache=%uMB staging=%uMB workers=%u flow=%u->%u->%u->pause(ok)",
+             tier_name, (unsigned)mask, hal->quirks, hal->tex_cache_budget_mb,
+             hal->staging_budget_mb, hal->packer_recommended_workers,
+             a1.lsfg_flow_pct, a2.lsfg_flow_pct, a3.lsfg_flow_pct);
+    return CONF_PASS;
+}
+
 static int ensure_vka(conf_res_t *out) {
     if (vka_init()) return 1;
     snprintf(out->detail, sizeof out->detail, "vka_init() unavailable on this Vulkan tier/driver");
@@ -654,8 +801,8 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
                  vka_hal_bcn_fallback(), ok, px_bc1, want_tri, max_diff);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "rgba8 %s + BC1-BC7 7/7 supported (sw_fallback=%d BC1 max_diff=%d/255)",
-             (bg_diff == 0 && tri_diff == 0) ? "exact" : "+/-1lsb", vka_hal_bcn_fallback(), max_diff);
+    snprintf(out->detail, sizeof out->detail, "rgba8 %s + BC1-BC7 7/7 supported (bcn_mask=0x%02x sw_fallback=%d BC1 max_diff=%d/255)",
+             (bg_diff == 0 && tri_diff == 0) ? "exact" : "+/-1lsb", (unsigned)vka_hal_bcn_mask(), vka_hal_bcn_fallback(), max_diff);
     return CONF_PASS;
 }
 
@@ -1417,6 +1564,7 @@ static const char *conf_platform_arch(void) {
 
 static const conf_scenario_t k_scenarios[] = {
     {"hal.probe",     1, "hal",         "Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits", run_hal_probe},
+    {"hal.adaptive",  1, "hal",         "Adaptive HAL device tier, per-format BCn mask, and thermal/memory hysteresis",          run_hal_adaptive},
     {"mem.alias",     1, "memory",      "Placed/ExportedAlias/Mapped guest pool CPU<->GPU coherency and readback",              run_mem_alias},
     {"mem.leak_10k",  1, "memory",      "10,000-cycle pool & texture alloc/free RSS and placed-memory leak check",               run_mem_leak_10k},
     {"tex.rgba_bcn",  1, "textures",    "RGBA8 exact upload/draw/readback + BC1-BC7 capability & transcode/native draw check",   run_tex_rgba_bcn},
