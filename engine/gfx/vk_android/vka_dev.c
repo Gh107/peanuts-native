@@ -780,6 +780,11 @@ static void tl_host_init(void) {
     int th_cfg = -1;
 #endif
     double ms = 0;
+    if (th_cfg < 0 && V.driver_id == VK_DRIVER_ID_MESA_RADV) {
+        V.tl_host = 0;
+        VLOG("timelines: skipped host-event probe on Mesa RADV: the GPU signals the timelines (DM_VK_TL_HOST=1: host-signalled)");
+        return;
+    }
     int probed = th_cfg < 0, waits = probed ? tl_zero_query_waits(&ms) : 0;
     V.tl_host = probed ? waits : (th_cfg != 0);
     pthread_t th;
