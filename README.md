@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/release-0.2.1-brightgreen"> <!-- PEANUTS -->
+  <img alt="status" src="https://img.shields.io/badge/release-0.2.1-brightgreen">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%2013%2B-green">
 </p>
@@ -17,9 +17,9 @@
 > [!NOTE]
 > Peanuts Native is in development. The current release is on the [releases page](https://github.com/igawa6/peanuts-native/releases). It is not affiliated with Nintendo.
 
-## Contents <!-- PEANUTS -->
+## Contents
 
-[Supported games](#supported-games) | [Features](#features) | [What you need](#what-you-need) | [Getting started](#getting-started) | [Settings](#settings-worth-knowing) | [Companions](#companions) | [FAQ](#faq) | [Contributing](#contributing) | [Credits](#credits-and-license) <!-- PEANUTS -->
+[Supported games](#supported-games) | [Features](#features) | [What you need](#what-you-need) | [Getting started](#getting-started) | [Settings](#settings-worth-knowing) | [Companions](#companions) | [FAQ](#faq) | [Contributing](#contributing) | [Credits](#credits-and-license)
 
 ## What it is
 
@@ -242,11 +242,11 @@ Peanuts Native 0.2.1 includes 197 games. The Companion column shows whether a ga
 
 0.2.1 was checked on an AYN Thor (Adreno 740): the update from 0.2.0 kept every build kit and the games' history. Super Mario Odyssey and Mario Kart 8 Deluxe were played at 60 fps, and CTGP Deluxe showed its 16 extra cups. The on-screen controller's floating stick started under the thumb, its cross D-pad held up and a diagonal, and a button kept its own color and opacity. Home's compact bar and the Saves folder worked.
 
-## Features <!-- PEANUTS -->
+## Features
 
-What Peanuts Native has beyond running a game, and who made it. Everyone's work is under [Credits](#credits-and-license). <!-- PEANUTS: the features table -->
+What Peanuts Native has beyond running a game, and who made it. Everyone's work is under [Credits](#credits-and-license).
 
-<details> <!-- PEANUTS: folded -->
+<details>
 <summary><b>All features and who made them</b></summary>
 
 <!-- PEANUTS begin: the features, written by scripts/credits.py from release/contributors.tsv. Edit that file, not this part -->
@@ -319,7 +319,7 @@ What Peanuts Native has beyond running a game, and who made it. Everyone's work 
 
 <!-- PEANUTS end: the features -->
 
-</details> <!-- PEANUTS: folded -->
+</details>
 
 ## What you need
 
@@ -330,10 +330,10 @@ What Peanuts Native has beyond running a game, and who made it. Everyone's work 
   when the game runs fine on your phone). A Turnip Vulkan driver is
   recommended; the app can download one.
 - Android 12 (experimental): the app installs and opens, and the library, settings, imports and saves work, but games
-  need Android 13. Starting a game says so. <!-- PEANUTS: Android 12 support (app only) -->
+  need Android 13. Starting a game says so.
 - Free storage for the game and its build. Plan for the size of the game plus a few GB.
 - Your own `prod.keys`, your own firmware dump (a folder or a `.zip`) and your own game dump (NSP, XCI, either compressed
-  as NSZ or XCZ, or a dump folder), with its update. <!-- PEANUTS: .nsz and .xcz (issue #149) -->
+  as NSZ or XCZ, or a dump folder), with its update.
 
 ## Your keys and games
 
@@ -362,20 +362,20 @@ After an app update, rebuilding every game is strongly recommended: hold the cov
 - **Resolution scale** (first version): 0.5x to 2x of the size the game draws at. Not every effect follows it.
 - **Mods & Cheats**: hold the cover, then **Mods & Cheats**. Add cheats or mods from a file, zip or folder; each one
   has its own switch, also in the in-game panel's **Mods** tab. A mod that changes the game's code gets its own build,
-  and **Play** waits for it, so a modded save never opens without its mod. <!-- PEANUTS: issue #514 -->
+  and **Play** waits for it, so a modded save never opens without its mod.
 - **Saves**: back up, restore, import and **Delete save data** on the game's **Saves** tab.
 - **Saves folder**: Settings › Library › Add folder › **Saves** puts every game's save in one folder you pick, each in a
   folder named after its title ID (`0100…`), so a sync app such as Syncthing can reach them. Your saves are copied there first
   (nothing is deleted), and a game with a different save in each place asks which one to keep. **Turn off** copies them back
   the same way. A game with its own save folder (its **Folders**) keeps that one. Needs All files access. Beside each save the app
   keeps working files that a sync app should leave out: `*.lock`, `*.work`, `*.new`, `*.re`, `*.restore`, `*.restore-set`, `*.old`,
-  `*.pend1`, `*.pend2` and `.*.copying` (in Syncthing, the folder's Ignore Patterns). <!-- PEANUTS -->
+  `*.pend1`, `*.pend2` and `.*.copying` (in Syncthing, the folder's Ignore Patterns).
 
 A game can also be built on a computer and copied to the device. On Windows and Linux,
 [Peanuts Native Builder](https://github.com/davdxpx/peanuts-native-builder), the official Peanuts Native Builder, does it
 in one window: drop the game on it, and it builds the game and copies it to the device over USB. Get it from its
 [latest release](https://github.com/davdxpx/peanuts-native-builder/releases/latest). On macOS a script does the
-same: see [BUILDER.md](peanuts-docs/development/BUILDER.md). <!-- PEANUTS: builder paragraph trimmed -->
+same: see [BUILDER.md](peanuts-docs/development/BUILDER.md).
 
 ## Companions
 
@@ -408,8 +408,19 @@ More questions and troubleshooting: [Questions and answers](peanuts-docs/players
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a game, fixing a bug and testing on a device. Run
-`sh scripts/install-hooks.sh` once after cloning.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a game, fixing a bug and testing on a device;
+[AGENTS.md](AGENTS.md) is the short version for coding agents. Run `sh scripts/install-hooks.sh` once after cloning.
+
+| Folder | What it holds |
+|---|---|
+| `android/app` | the Android app: its core in `dev.peanuts.app`, one package per feature beside it |
+| `dm/` | the engine: the host, NVN on Vulkan and the shader chain, the companion runtime and importer, the tools, and each game's profile in `dm/games/<title ID>/` |
+| `kits/` | the notes of every build kit and mod kit |
+| `release/` | the lists a release is made from: games, release titles, contributors |
+| `scripts/`, `tests/` | every script a person runs, and the repository's tests |
+| `peanuts-docs/` | every doc, for players and for developers ([the index](peanuts-docs/README.md)) |
+
+`dm/` stays in place for now so existing shader caches remain valid; the next layout step splits `dm/` into dedicated product folders and introduces the Rust `crates/` workspace alongside modular `.pnk` build kits.
 
 ## Credits and license
 
@@ -421,11 +432,11 @@ Some fixes are adapted from [nx2android](https://github.com/shirai91/nx2android)
 library of [Mistel](https://github.com/davdxpx/mistel) by davdxpx and the Mistel contributors (MIT). Miis are drawn with
 [vee](https://github.com/j0lol/vee) and [bcdec](https://github.com/iOrange/bcdec) (both MIT). Animal Crossing: New
 Horizons' 60 fps choice uses [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) v1.4.5 by tmouh
-(CC BY-NC 4.0). Frame generation is ported from Eden and lsfg-vk. <!-- PEANUTS: credits trimmed 2026-12-01 -->
+(CC BY-NC 4.0). Frame generation is ported from Eden and lsfg-vk.
 
-### Contributors <!-- PEANUTS -->
+### Contributors
 
-Everyone who brought code, games and tools to Peanuts Native, with what they made. The pull requests are named for the larger contributions. Thank you all. <!-- PEANUTS: the credits by person -->
+Everyone who brought code, games and tools to Peanuts Native, with what they made. The pull requests are named for the larger contributions. Thank you all.
 
 <!-- PEANUTS begin: the contributors, written by scripts/credits.py from release/contributors.tsv. Edit that file, not this part -->
 
@@ -1239,7 +1250,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 <!-- PEANUTS end: the contributors -->
 
-### License <!-- PEANUTS -->
+### License
 
 The project is licensed GPL-3.0-or-later. Bundled components keep their own licenses: see `android/NOTICE.md` and
 `dm/third_party/README.md`.
