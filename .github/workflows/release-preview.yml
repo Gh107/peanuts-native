@@ -1,0 +1,143 @@
+name: Preview Release Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. core-0.1.3)
+        required: true
+        type: string
+      version:
+        description: App versionName (e.g. 0.3.0-core.1.3)
+        required: true
+        default: '0.3.0-core.1.3'
+        type: string
+      version_code:
+        description: Android versionCode
+        required: true
+        default: '300003'
+        type: string
+      create_draft_release:
+        description: Create a GitHub draft prerelease (maintainers only)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-preview:
+    name: Build & Verify Conformance Preview APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      CI: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/target
+          key: ${{ runner.os }}-cargo-preview-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-preview-
+      - name: Cache Gradle packages and wrapper
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-preview-${{ hashFiles('app/**/*.gradle*', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-preview-
+      - name: Install Rust aarch64-linux-android target and cbindgen
+        run: |
+          rustup target add aarch64-linux-android
+          if ! command -v cbindgen >/dev/null 2>&1; then
+            cargo install --locked cbindgen
+          fi
+      - name: Configure JDK 17 and Android SDK / NDK
+        run: |
+          if [ -n "${JAVA_HOME_17_X64:-}" ]; then
+            echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          fi
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for cand in "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"; do
+            if [ -x "$cand" ]; then
+              SDKMANAGER="$cand"
+              break
+            fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+              "platforms;android-36" \
+              "build-tools;36.0.0" \
+              "cmake;3.22.1" \
+              "ndk;28.2.13676358"
+          fi
+      - name: Build Conformance Preview APK
+        working-directory: app
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon apk \
+            -PnxApp=conformance \
+            -PnxGenericHost=true \
+            -PnxPackEngine=fake \
+            -PnxLabel="Peanuts Conformance" \
+            -PnxVersion="${{ inputs.version }}" \
+            -PnxVersionCode="${{ inputs.version_code }}"
+      - name: Verify APK integrity and write SHA256SUMS.txt
+        run: |
+          mkdir -p out-release
+          APK="out-release/peanuts-native-conformance-${{ inputs.tag }}.apk"
+          cp app/out/nxnative-android-conformance.apk "$APK"
+          python3 scripts/check-apk-holes.py "$APK"
+          AAPT2="$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -n 1)"
+          if [ -x "$AAPT2" ]; then
+            "$AAPT2" dump badging "$APK" | grep -E '^(package:|application-label:)'
+          fi
+          (cd out-release && sha256sum "$(basename "$APK")" > SHA256SUMS.txt)
+          cat out-release/SHA256SUMS.txt
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-release-${{ inputs.tag }}
+          path: out-release/*
+          if-no-files-found: error
+      - name: Create GitHub draft prerelease (maintainers only)
+        if: inputs.create_draft_release && (github.actor == 'davdxpx' || github.actor == 'igawa6')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.tag }}" \
+            --draft --prerelease \
+            --title "Peanuts Native Core (${{ inputs.tag }})" \
+            --notes "Draft preview build from commit ${GITHUB_SHA}." \
+            out-release/*

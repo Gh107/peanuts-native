@@ -2,9 +2,23 @@
 # request that touches it. To protect one more file or folder, add a line: /path/to/file or /path/to/folder/, then the accounts, each with an @.
 # No wildcards and no teams (test_protected_files.py checks every line). When two lines match a file, the later one counts, as on GitHub.
 
-# What protects the rest
+# Governance and CI definitions
 /.github/CODEOWNERS @igawa6 @davdxpx
-/.github/workflows/protected-files.yml @igawa6 @davdxpx
+/.github/workflows/ @igawa6 @davdxpx
 
-# The key every remote APK trusts a kits release with (peanuts-docs/development/BUILD-KITS.md, Signing)
+# License, release version, and signing key
+/LICENSE @igawa6 @davdxpx
+/VERSION @igawa6 @davdxpx
 /kits/signing-key.pub @igawa6 @davdxpx
+
+# Architecture guardrails and ratchet baselines
+/release/game-ids-allowlist.tsv @igawa6 @davdxpx
+/scripts/c_subsystem_baseline.json @igawa6 @davdxpx
+/packer/lint_python_baseline.tsv @igawa6 @davdxpx
+/scripts/check_copyright_headers.py @igawa6 @davdxpx
+/scripts/check_core_purity.py @igawa6 @davdxpx
+/scripts/check_game_ids.py @igawa6 @davdxpx
+/scripts/check_no_hotpath_env.py @igawa6 @davdxpx
+/scripts/check_no_new_c_subsystems.py @igawa6 @davdxpx
+/scripts/check_no_internal_reflection.py @igawa6 @davdxpx
+/scripts/rust_core_gate.py @igawa6 @davdxpx

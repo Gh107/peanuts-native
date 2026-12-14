@@ -8,7 +8,7 @@
 #   to review it in a comment that mentions them: GitHub requests reviews only from accounts with access to the repository, and a mention reaches
 #   every account. Nothing of the pull request is checked out or run: its file names and patches come from the API, the kit notes from its base
 #   branch, game_lane.py from the default branch, whose copy of this file pull_request_target runs. Values reach the scripts as environment variables.
-name: game-lane
+name: Games & Kits Lane
 
 on:
   pull_request:
