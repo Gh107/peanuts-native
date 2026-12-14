@@ -48,6 +48,15 @@ public final class PnkNative {
     /** Rewrites one NSO/NRO executable module natively in Rust (JSON). */
     public static native String nativeRewriteNso(String nsoPath, String outDir, String moduleName, String target);
 
+    /** Rewrites all selected modules from an `exefs/` directory or `.nup` (`path` or `path#selector`) natively in Rust (JSON). */
+    public static native String nativeRewritePack(
+            String dumpPath,
+            String outPackDir,
+            String gameDir,
+            String sdkPatchesTsvPath,
+            String modulesCsv,
+            String variant);
+
     /** Splits and deduplicates shaders from a directory, RomFS, PFS0/NSP, or NUP container (JSON). */
     public static native String nativeSplitShaders(String inputPath, String outDir, String mode);
 
@@ -103,6 +112,27 @@ public final class PnkNative {
         if (!load()) return unavailableJson();
         try {
             return nativeRewriteNso(nsoPath, outDir, moduleName, target);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String rewritePack(
+            String dumpPath,
+            String outPackDir,
+            String gameDir,
+            String sdkPatchesTsvPath,
+            String modulesCsv,
+            String variant) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeRewritePack(
+                    dumpPath,
+                    outPackDir,
+                    gameDir,
+                    sdkPatchesTsvPath == null ? "" : sdkPatchesTsvPath,
+                    modulesCsv == null ? "" : modulesCsv,
+                    variant == null ? "" : variant);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();
         }

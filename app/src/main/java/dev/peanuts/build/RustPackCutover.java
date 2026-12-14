@@ -11,9 +11,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -45,6 +47,10 @@ public final class RustPackCutover {
             "DM_PATCH_VARIANT"
     )));
 
+    private static final Set<String> PYTHON_ONLY_REWRITE_PACK_ENV_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "DM_NUP_FD"
+    )));
+
     private static final String[] REWRITE_OUTPUT_SUFFIXES = new String[] {
             ".patched.bin",
             ".fixups.tsv",
@@ -54,6 +60,7 @@ public final class RustPackCutover {
             ".obs.tsv",
             ".changed.tsv",
             ".orig.bin",
+            ".match.tsv",
             ".android.key"
     };
 
@@ -86,7 +93,7 @@ public final class RustPackCutover {
         }
     }
 
-    /** Result of attempting a Rust `shader-split` or `rewrite-nso` cutover. */
+    /** Result of attempting a Rust `shader-split`, `rewrite-nso`, or `rewrite-pack` cutover. */
     public static final class Outcome {
         public final boolean usedRust;
         public final boolean fellBack;
@@ -94,6 +101,7 @@ public final class RustPackCutover {
         public final String reason;
         public final RustPackBridge.SplitResult result;
         public final RustPackBridge.RewriteResult rewriteResult;
+        public final RustPackBridge.RewritePackResult rewritePackResult;
 
         private Outcome(
                 boolean usedRust,
@@ -101,25 +109,31 @@ public final class RustPackCutover {
                 String errorCode,
                 String reason,
                 RustPackBridge.SplitResult result,
-                RustPackBridge.RewriteResult rewriteResult) {
+                RustPackBridge.RewriteResult rewriteResult,
+                RustPackBridge.RewritePackResult rewritePackResult) {
             this.usedRust = usedRust;
             this.fellBack = fellBack;
             this.errorCode = errorCode == null ? "" : errorCode;
             this.reason = reason == null ? "" : reason;
             this.result = result;
             this.rewriteResult = rewriteResult;
+            this.rewritePackResult = rewritePackResult;
         }
 
         public static Outcome success(RustPackBridge.SplitResult result, String reason) {
-            return new Outcome(true, false, "", reason, result, null);
+            return new Outcome(true, false, "", reason, result, null, null);
         }
 
         public static Outcome success(RustPackBridge.RewriteResult rewriteResult, String reason) {
-            return new Outcome(true, false, "", reason, null, rewriteResult);
+            return new Outcome(true, false, "", reason, null, rewriteResult, null);
+        }
+
+        public static Outcome success(RustPackBridge.RewritePackResult rewritePackResult, String reason) {
+            return new Outcome(true, false, "", reason, null, null, rewritePackResult);
         }
 
         public static Outcome fallback(String errorCode, String reason) {
-            return new Outcome(false, true, errorCode, reason, null, null);
+            return new Outcome(false, true, errorCode, reason, null, null, null);
         }
     }
 
@@ -505,6 +519,303 @@ public final class RustPackCutover {
                 actualSha);
         emit(sink, "[rust-pack] rewriteNso ok: " + summary);
         return Outcome.success(result, summary);
+    }
+
+    /**
+     * Evaluates whether a multi-module / `.nup` / `patches.tsv` / `sdk_patches.tsv` pack rewrite
+     * is eligible to execute natively in Rust (`libpeanuts_pack.so`).
+     */
+    public static Decision decideRewritePack(
+            String dumpSpec,
+            File gameDir,
+            String modulesCsv,
+            String variant,
+            Map<String, String> envOverrides,
+            boolean hasModOverlays,
+            boolean simulated,
+            boolean requiresPython) {
+        if (simulated) {
+            return Decision.deny("simulated pack engine");
+        }
+        String optOut = resolveEnv(ENV_RUST_REWRITE, envOverrides);
+        if (isDisabledValue(optOut)) {
+            return Decision.deny("disabled by " + ENV_RUST_REWRITE + "=" + optOut.trim());
+        }
+        if (hasModOverlays) {
+            return Decision.deny("mod-exefs/mod-patches overlays require CPython pack_android.py");
+        }
+        if (requiresPython) {
+            return Decision.deny("profile or dump requires CPython pack_android.py");
+        }
+        if (envOverrides != null) {
+            for (String key : PYTHON_ONLY_REWRITE_PACK_ENV_KEYS) {
+                String v = envOverrides.get(key);
+                if (v != null && !v.trim().isEmpty()) {
+                    return Decision.deny("Python-only flag " + key + " is set");
+                }
+            }
+        }
+        if (gameDir == null || !new File(gameDir, "game.tsv").isFile()) {
+            return Decision.deny("missing game.tsv in gameDir");
+        }
+        if (new File(gameDir, "patches.py").isFile()) {
+            return Decision.deny("patches.py requires CPython pack_android.py");
+        }
+        String cleanDump = dumpSpec == null ? "" : dumpSpec.trim();
+        if (cleanDump.isEmpty()) {
+            return Decision.deny("rewrite pack dump path is empty");
+        }
+        if (!isValidPackDumpSpec(cleanDump)) {
+            return Decision.deny("unsupported or missing rewrite pack dump: " + cleanDump);
+        }
+        String cleanMods = modulesCsv == null ? "" : modulesCsv.trim();
+        if (!cleanMods.isEmpty()) {
+            boolean any = false;
+            for (String part : cleanMods.split(",")) {
+                String m = part.trim();
+                if (m.isEmpty()) continue;
+                if (!isValidSingleModuleName(m)) {
+                    return Decision.deny("invalid module name: " + m);
+                }
+                any = true;
+            }
+            if (!any) {
+                return Decision.deny("empty modules list");
+            }
+        }
+        String effectiveVar = variant == null ? "" : variant.trim();
+        if (effectiveVar.isEmpty()) {
+            String envVar = resolveEnv("DM_PATCH_VARIANT", envOverrides);
+            if (envVar != null) effectiveVar = envVar.trim();
+        }
+        if (!effectiveVar.isEmpty() && !isAsciiAlnum(effectiveVar)) {
+            return Decision.deny("invalid variant name: " + effectiveVar);
+        }
+        return Decision.allow("android", "eligible native pack rewrite");
+    }
+
+    public static Outcome tryRewritePack(
+            RustPackBridge bridge,
+            String dumpSpec,
+            File outPackDir,
+            File gameDir,
+            File sdkPatchesTsv,
+            String modulesCsv,
+            String variant,
+            Map<String, String> envOverrides,
+            boolean hasModOverlays,
+            boolean simulated,
+            boolean requiresPython,
+            LogSink sink) {
+        Objects.requireNonNull(bridge, "bridge");
+        Decision decision = decideRewritePack(
+                dumpSpec,
+                gameDir,
+                modulesCsv,
+                variant,
+                envOverrides,
+                hasModOverlays,
+                simulated,
+                requiresPython);
+        if (!decision.eligible) {
+            emit(sink, "[rust-pack] fallback: " + decision.reason);
+            return Outcome.fallback("ineligible", decision.reason);
+        }
+        if (outPackDir == null) {
+            emit(sink, "[rust-pack] fallback (rewrite_arg): outPackDir is null");
+            return Outcome.fallback("rewrite_arg", "outPackDir is null");
+        }
+
+        String cleanDump = dumpSpec.trim();
+        String cleanMods = modulesCsv == null ? "" : modulesCsv.trim();
+        String resolvedVar = variant == null ? "" : variant.trim();
+        if (resolvedVar.isEmpty()) {
+            String envVar = resolveEnv("DM_PATCH_VARIANT", envOverrides);
+            if (envVar != null) resolvedVar = envVar.trim();
+        }
+        emit(sink, "[rust-pack] rewritePack start: dump=" + cleanDump
+                + " game=" + gameDir.getPath()
+                + " sdkPatches=" + (sdkPatchesTsv != null ? sdkPatchesTsv.getPath() : "")
+                + " modules=" + cleanMods
+                + " variant=" + resolvedVar
+                + " out=" + outPackDir.getPath());
+
+        final RustPackBridge.RewritePackResult result;
+        try {
+            result = bridge.rewritePack(cleanDump, outPackDir, gameDir, sdkPatchesTsv, cleanMods, resolvedVar);
+        } catch (RustPackBridge.PackBridgeException e) {
+            cleanRewritePackOutputs(outPackDir, gameDir, cleanMods, null, resolvedVar);
+            String msg = e.getMessage() == null ? e.code : e.getMessage();
+            emit(sink, "[rust-pack] fallback (" + e.code + "): " + msg);
+            return Outcome.fallback(e.code, e.code + ": " + msg);
+        } catch (RuntimeException e) {
+            cleanRewritePackOutputs(outPackDir, gameDir, cleanMods, null, resolvedVar);
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            emit(sink, "[rust-pack] fallback (runtime_error): " + msg);
+            return Outcome.fallback("runtime_error", msg);
+        }
+
+        if (result == null || result.modulesCount <= 0 || result.modules.size() != result.modulesCount) {
+            cleanRewritePackOutputs(outPackDir, gameDir, cleanMods, result, resolvedVar);
+            String why = "invalid module count returned by rewritePack";
+            emit(sink, "[rust-pack] fallback (invalid_output): " + why);
+            return Outcome.fallback("invalid_output", why);
+        }
+
+        String validationError = validateRewritePackOutputs(outPackDir, result.modules, false);
+        if (validationError == null && !result.variants.isEmpty()) {
+            validationError = validateRewritePackOutputs(outPackDir, result.variants, true);
+        }
+        if (validationError != null) {
+            cleanRewritePackOutputs(outPackDir, gameDir, cleanMods, result, resolvedVar);
+            emit(sink, "[rust-pack] fallback (invalid_output): " + validationError);
+            return Outcome.fallback("invalid_output", validationError);
+        }
+
+        String summary = String.format(
+                Locale.ROOT,
+                "modules=%d variants=%d elapsed=%dms",
+                result.modulesCount,
+                result.variants.size(),
+                result.totalElapsedMs);
+        emit(sink, "[rust-pack] rewritePack ok: " + summary);
+        return Outcome.success(result, summary);
+    }
+
+    private static String validateRewritePackOutputs(
+            File outPackDir,
+            List<RustPackBridge.RewritePackModuleResult> entries,
+            boolean isVariantList) {
+        for (RustPackBridge.RewritePackModuleResult m : entries) {
+            if (!isValidSingleModuleName(m.name) || !isHex64(m.patchedSha256)) {
+                return "invalid module summary in rewritePack result: " + m.name;
+            }
+            File dir = outPackDir;
+            if (isVariantList) {
+                if (m.variant == null || m.variant.isEmpty() || !isAsciiAlnum(m.variant)) {
+                    return "invalid variant name in rewritePack result: " + m.variant;
+                }
+                dir = new File(outPackDir, m.variant);
+            }
+            File patchedBin = new File(dir, m.name + ".patched.bin");
+            if (!patchedBin.isFile() || patchedBin.length() <= 0) {
+                return "missing or empty " + patchedBin.getPath();
+            }
+            if (!new File(dir, m.name + ".fixups.tsv").isFile()
+                    || !new File(dir, m.name + ".gates.tsv").isFile()) {
+                return "missing fixups/gates table for " + m.name;
+            }
+            String actualSha = sha256Hex(patchedBin);
+            if (actualSha == null || !actualSha.equalsIgnoreCase(m.patchedSha256)) {
+                return "SHA-256 mismatch for " + patchedBin.getPath()
+                        + " (expected=" + m.patchedSha256 + ", actual=" + actualSha + ")";
+            }
+        }
+        return null;
+    }
+
+    /** Removes partial/stale rewrite outputs across base and variant directories inside {@code outPackDir}. */
+    public static void cleanRewritePackOutputs(
+            File outPackDir,
+            File gameDir,
+            String modulesCsv,
+            RustPackBridge.RewritePackResult result,
+            String explicitVariant) {
+        if (outPackDir == null || !outPackDir.isDirectory()) {
+            return;
+        }
+        Set<String> mods = new LinkedHashSet<>();
+        if (modulesCsv != null && !modulesCsv.trim().isEmpty()) {
+            for (String p : modulesCsv.split(",")) {
+                String m = p.trim();
+                if (isValidSingleModuleName(m)) mods.add(m);
+            }
+        }
+        if (result != null) {
+            for (RustPackBridge.RewritePackModuleResult m : result.modules) {
+                if (isValidSingleModuleName(m.name)) mods.add(m.name);
+            }
+            for (RustPackBridge.RewritePackModuleResult m : result.variants) {
+                if (isValidSingleModuleName(m.name)) mods.add(m.name);
+            }
+        }
+        Set<String> variants = new LinkedHashSet<>();
+        if (explicitVariant != null && !explicitVariant.trim().isEmpty() && isAsciiAlnum(explicitVariant.trim())) {
+            variants.add(explicitVariant.trim());
+        }
+        if (result != null) {
+            for (RustPackBridge.RewritePackModuleResult m : result.variants) {
+                if (m.variant != null && isAsciiAlnum(m.variant)) variants.add(m.variant);
+            }
+        }
+        if (gameDir != null) {
+            File gt = new File(gameDir, "game.tsv");
+            if (gt.isFile()) {
+                try {
+                    for (String raw : Files.readAllLines(gt.toPath(), StandardCharsets.UTF_8)) {
+                        String trimmed = raw.trim();
+                        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+                        String[] cols = raw.split("\t", -1);
+                        if ("modules".equals(cols[0].trim())) {
+                            for (int i = 1; i < cols.length; i++) {
+                                for (String tok : cols[i].trim().split("\\s+")) {
+                                    if (isValidSingleModuleName(tok)) mods.add(tok);
+                                }
+                            }
+                        } else if ("variant".equals(cols[0].trim()) && cols.length >= 2) {
+                            String v = cols[1].trim();
+                            if (isAsciiAlnum(v)) variants.add(v);
+                            if (cols.length >= 3 && !cols[2].trim().isEmpty()) {
+                                for (String tok : cols[2].trim().replace(',', ' ').split("\\s+")) {
+                                    if (isValidSingleModuleName(tok)) mods.add(tok);
+                                }
+                            }
+                        }
+                    }
+                } catch (IOException ignored) { /* best-effort cleanup */ }
+            }
+        }
+        for (String m : mods) {
+            cleanRewriteOutputs(outPackDir, m);
+        }
+        for (String v : variants) {
+            File vDir = new File(outPackDir, v);
+            if (vDir.isDirectory()) {
+                for (String m : mods) {
+                    cleanRewriteOutputs(vDir, m);
+                }
+                String[] rem = vDir.list();
+                if (rem != null && rem.length == 0) {
+                    vDir.delete();
+                }
+            }
+        }
+    }
+
+    private static boolean isValidPackDumpSpec(String spec) {
+        File direct = new File(spec);
+        if (direct.isDirectory()) {
+            return true;
+        }
+        if (direct.isFile()) {
+            return direct.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
+        }
+        int hash = spec.lastIndexOf('#');
+        if (hash > 0 && hash < spec.length() - 1) {
+            File nup = new File(spec.substring(0, hash));
+            return nup.isFile() && nup.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
+        }
+        return false;
+    }
+
+    private static boolean isAsciiAlnum(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+            if (!ok) return false;
+        }
+        return true;
     }
 
     /** Removes partial/stale rewrite outputs for {@code moduleName} inside {@code outDir}. */
