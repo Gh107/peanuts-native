@@ -42,10 +42,15 @@ public final class GenericProfile {
         File override = packDir == null ? null : new File(packDir, "profile.bin");
         boolean kept = plays(c, titleId, packDir);
         File[] kit = kept ? null : kitPlay(c, titleId, dir);   // PEANUTS: a game a build kit added (Kits.overlay), before its pack keeps the kit's: the APK has no play files of it
+        File pnkProfile = PnkStore.profileBinOf(c, titleId);
         File profile;
         if (override != null && override.isFile()) {
             try (InputStream in = new FileInputStream(override)) {
                 profile = install(in, new File(dir, titleId + ".mod.profile.bin"), 0);
+            }
+        } else if (pnkProfile != null && pnkProfile.isFile()) {
+            try (InputStream in = new FileInputStream(pnkProfile)) {
+                profile = install(in, new File(dir, titleId + ".pnk.profile.bin"), 0);
             }
         } else if (kept) {   // a remote build's own, from its build kit (a fix of the play files replaces it)
             profile = Kits.kept(packDir, Kits.PROFILE);

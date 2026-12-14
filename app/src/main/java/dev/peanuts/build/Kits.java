@@ -46,7 +46,7 @@ import dev.peanuts.app.BuildConfig;
 public final class Kits {
     private Kits() {}
 
-    /** Entry prefix inside published build/mod kits (kept as games/ for 0.2.0/0.2.1 kit compatibility). */
+    /** Entry prefix inside published build/mod kits (kept as dm/games/ for 0.2.0/0.2.1 kit compatibility). */
     public static final String KIT_GAMES = "dm/games/";   // kit format
     /** Folder prefix inside tools.zip and the unpacked tools directory. */
     public static final String TOOLS_GAMES = "games/";
@@ -202,14 +202,17 @@ public final class Kits {
      * again without them when the merged table cannot be parsed, so an unsigned kit's row never costs the signed ones
      */
     public static String index(String apkTable, boolean unsignedToo) {
-        if (!remote() || app == null) return apkTable;
+        if (app == null) return apkTable;
         String t = apkTable;
-        File f = new File(dir(app), INDEX);
-        if (f.isFile()) {
-            try { t = overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME, NOT_ADDED::put); }
-            catch (IOException e) { t = apkTable; }
+        if (remote()) {
+            File f = new File(dir(app), INDEX);
+            if (f.isFile()) {
+                try { t = overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME, NOT_ADDED::put); }
+                catch (IOException e) { t = apkTable; }
+            }
+            if (unsignedToo) t = unsignedRows(app, t, apkTable, NOT_ADDED::put);
         }
-        return unsignedToo ? unsignedRows(app, t, apkTable, NOT_ADDED::put) : t;
+        return PnkStore.overlayIndex(PnkStore.dir(app), t);
     }
 
     /** Games the index in hand names and does not add (addProblem), with why: Profile.missing says it to the player */
@@ -1110,14 +1113,16 @@ public final class Kits {
         return false;
     }
 
+    private static volatile java.util.function.Predicate<String> rowParser;
+
+    public static void setRowParser(java.util.function.Predicate<String> parser) { rowParser = parser; }
+
     /** Whether the launcher's own reader (Profile.parse) takes the row as one game; true where it is not there to ask (the JVM tests of this class) */
     static boolean rowParses(String row) {
-        try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("parse", String.class);
-            m.setAccessible(true);
-            return ((List<?>) m.invoke(null, row)).size() == 1;
-        } catch (ClassNotFoundException e) { return true; }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError e) { return false; }
+        java.util.function.Predicate<String> p = rowParser;
+        if (p == null) return true;
+        try { return p.test(row); }
+        catch (RuntimeException | LinkageError e) { return false; }
     }
 
     /**

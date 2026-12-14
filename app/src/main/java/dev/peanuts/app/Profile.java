@@ -19,16 +19,16 @@ import java.util.Map;
  * A game without a profile here cannot run in this APK (its host has no profile for it): the launcher says so instead of starting it.
  * No Android classes: the JVM test (app/src/jvmtest) runs it on the Mac.
  */
-final class Profile {
-    final String titleId, name, shaderInputs, builds, reqs, status;
-    final int shaderTotal;
+public final class Profile {
+    public final String titleId, name, shaderInputs, builds, reqs, status;
+    public final int shaderTotal;
     String delta = "";   // the shader delta manifest's "from" rows: "version=shaders to translate", ',' between them (ShaderLibs.toTranslate)
     String stamp = "";   // its "stamp" rows: "version:old SHA-256:new SHA-256", ';' between them (ShaderLibs.restamp)
     String resolution = "";   // what Game resolution sets (build.gradle resolutionOf): "window" (window_fn rows), "scale:<choice>=<scale>/<console|handheld>,…" or "" (nothing: not offered)
     String gpuTs = "segment";   // game.tsv gpu_timestamps (build.gradle gpuTsOf; without a row the host's default, segment): "segment" or "submission", what the host does without DM_NVN_GPU_TS (Game settings › GPU timing)
     String window = "";   // game.tsv android_window (build.gradle windowOf): the default Game resolution when the player chose none (Prefs.gameWindow), "" for the main screen's
     boolean vegetationDetail;
-    List<Option> options = Collections.emptyList();
+    public List<Option> options = Collections.emptyList();
     List<OptionGroup> optionGroups = Collections.emptyList();   // PEANUTS: game.tsv option_group rows (build.gradle optionGroupsOf): options shown as one radio choice
     String scenes = "";   // game.tsv scene_scale rows with a scene_scale_palette, then scene_arg rows (build.gradle sceneOf): "name|label|scale|mode" or "name|label|scale|arg|arguments", ';' between them; Game settings › Resolution › Advanced › 3D scene (SceneRes.presets)
     String presets = "";   // game.tsv res_preset rows with their windows' scene_output rows (build.gradle presetsOf): "id|label|window|mode|height|outW|outH|measured", ';' between them; Game settings › Resolution (ResPresets)
@@ -44,7 +44,7 @@ final class Profile {
     String drsFloors = "";   // game.tsv drs_floor rows (build.gradle drsFloorOf): a native dynamic resolution's verified floor, passed as DM_DRS_FLOOR_ROWS at every start (hle_fpslock.c)
     String fpsLocks = "";   // PEANUTS: game.tsv fps_lock rows (build.gradle fpsLockOf): the engine frame-limit rows the host sets to the frame rate cap, passed as DM_FPS_LOCK_ROWS at every start (hle_fpslock.c)
     int fpsLimitMin = 20;   // checked lower bound for timing correction plans
-    int fpsLimitMax = 60;   // launcher-only opt-in to higher caps; does not change the runtime profile ABI
+    public int fpsLimitMax = 60;   // launcher-only opt-in to higher caps; does not change the runtime profile ABI
     int fpsTarget;   // PEANUTS: game.tsv fps_target (build.gradle fpsTargetOf), 0 without one: the host's default target, which a game without a frame limit starts at until the player picks a cap (Prefs.fpsCap)
     boolean thermalCap;   // PEANUTS: game.tsv thermal_cap 1: the launcher passes DM_THERMAL_CAP=1 (rates above 30 hold 30 while the phone is hot; hle_nvn.c thermal_capped)
     private String threadTuning = "";   // PEANUTS: semicolon-separated model and main Build ID pairs from android_thread_tuning.
@@ -53,20 +53,20 @@ final class Profile {
     boolean screenModeFree;   // screen_mode_free 1: op_mode handheld for speed only, the player may choose the mode
     String screenModeHandheld = "";   // screen_mode_handheld: "always", "low_ram" (a phone of 12 GB or less without a built-in gamepad) or "" (the profile's op_mode)
     String screenModeNote = "";   // screen_mode_note: the sentence under the Console mode row, "" without one
-    boolean firmwareFonts;   // needs_firmware_fonts 1: the game stops at boot with Android's fallback font
+    public boolean firmwareFonts;   // needs_firmware_fonts 1: the game stops at boot with Android's fallback font
     String fpsRates = "";   // PEANUTS: "40,45" when every Android build's main has an engine row of a rate kind (game.tsv fps_lock, build.gradle fpsRatesOf): the host holds every rate whatever the build, known before a run without a pack (FrameRateCaps.startRates)
     boolean drs;   // game.tsv has drs_ctl rows (build.gradle drsOf): the host can steer the game's dynamic resolution (Prefs.drsGame)
     String recommend = "";   // game.tsv recommend rows (build.gradle recommendOf): "<match>|<setting>=<value> …", ';' between them; the recommended settings per phone (Recommend, Prefs.recommended)
     String skipLayers = "";   // game.tsv skip_layers (build.gradle skipLayersOf): pixel shader keys whose draws the Speedhack setting drops (Prefs.skipLayersGame), "" = not offered
     String presetFrom = "";   // game.tsv res_preset_from rows (build.gradle presetFromOf): "<old id>=<id>", ';' between them; a stored Resolution that the profile no longer has takes the id it maps to (ResPresets.mapStored)
-    boolean cheats;   // game.tsv has cheats rows (build.gradle; Prepare puts the files into the pack): Game settings › Cheats and the in-game panel's Cheats section (Cheats.java)
+    public boolean cheats;   // game.tsv has cheats rows (build.gradle; Prepare puts the files into the pack): Game settings › Cheats and the in-game panel's Cheats section (Cheats.java)
     boolean handheld;   // PEANUTS: game.tsv op_mode handheld (build.gradle opModeOf); ScreenMode reads it only for a game a build kit added (kitAdded), the APK's games keep BuildConfig.NX_PEANUTS_HANDHELD
     boolean code;   // PEANUTS: the profile has a patches.py (build.gradle codeOf): such a game comes only with an APK (Kits.overlay refuses a kit row that would add it)
     boolean kitAdded;   // PEANUTS: a game of the build kit index that the APK's own table (BuildConfig.NX_PROFILES) lacks (Kits.overlay, all)
-    String onlinePlay = "";   // game.tsv online_play (build.gradle onlinePlayOf): "tested ...", another word (offered, not tested yet) or "" (no online play); read by dev.peanuts.online.Nextendo
-    String localPlay = "";   // PEANUTS: game.tsv local_play (build.gradle localPlayOf): "0", "tested <hints>" or "<hints>", "" without the row; read by dev.peanuts.local.LdnGames
-    boolean linkPlay;   // game.tsv link_play 1: offer the opt-in phone-to-PC join settings (LinkPlay); absent means no row.
-    String cameraAspects = "";   // game.tsv aspect rows (build.gradle aspectsOf): "21:9,4:3", ',' between them; picture shapes the host's own 3D camera patch follows, with no module variant (Game settings › Aspect ratio)
+    public String onlinePlay = "";   // game.tsv online_play (build.gradle onlinePlayOf): "tested ...", another word (offered, not tested yet) or "" (no online play); read by dev.peanuts.online.Nextendo
+    public String localPlay = "";   // PEANUTS: game.tsv local_play (build.gradle localPlayOf): "0", "tested <hints>" or "<hints>", "" without the row; read by dev.peanuts.local.LdnGames
+    public boolean linkPlay;   // game.tsv link_play 1: offer the opt-in phone-to-PC join settings (LinkPlay); absent means no row.
+    public String cameraAspects = "";   // game.tsv aspect rows (build.gradle aspectsOf): "21:9,4:3", ',' between them; picture shapes the host's own 3D camera patch follows, with no module variant (Game settings › Aspect ratio)
     String variants = "";   // game.tsv variant rows (build.gradle variantsOf): "<name>=<label>", ',' between them; a native 4:3 mod is "43=4:3" (Game settings › Aspect ratio)
 
     // PEANUTS: Leave present-only rates opt-in: fps_limit_present with no fps_limit starts at 60 fps (30 without 60: FrameRateCaps.defaultLimit; Game owned before 0.1.8) and offers the frame limits up to fps_limit_max (60 without one).
@@ -89,8 +89,8 @@ final class Profile {
     }
     // PEANUTS: game.tsv aspect_plan rows (build.gradle aspectPlanOf): "<main build>,<kind>,m0x<offset>,<expected word>", ';' between them.
     // The host's loader makes the game's own 16:9 number the picture's shape (engine/host/aspect_plan.h); exact main build only.
-    String aspectPlan = "";
-    boolean aspectUntested;   // the profile has aspect_plan rows that release/aspect-tested.tsv does not list: candidates from a scan of the game's code, not run on a device; Fill says so
+    public String aspectPlan = "";
+    public boolean aspectUntested;   // the profile has aspect_plan rows that release/aspect-tested.tsv does not list: candidates from a scan of the game's code, not run on a device; Fill says so
     // PEANUTS: Display › Fill for a pack whose main build is mainBuild (null: not known): the host's camera patch (aspect rows) holds for every build, aspect_plan
     // rows only for the builds they name, as the game's start passes them (GameActivity). Rows for another build offered Fill that then kept 16:9 (issue #362)
     boolean fillable(String mainBuild) { return !cameraAspects.isEmpty() || (!aspectPlan.isEmpty() && aspectPlanMatches(mainBuild)); }
@@ -504,7 +504,7 @@ final class Profile {
     }
 
     /** The profiles of a BuildConfig.NX_PROFILES table; a malformed line is skipped */
-    static List<Profile> parse(String table) {
+    public static List<Profile> parse(String table) {
         List<Profile> out = new ArrayList<>();
         for (String line : table.split("\n")) {
             String[] c = line.split("\t", -1);
@@ -575,6 +575,9 @@ final class Profile {
         return all;
     }
 
+    /** Clears the cached profile list so newly installed `.pnk` kits take effect without an app restart. */
+    public static synchronized void reload() { all = null; }
+
     // PEANUTS begin: which of the merged table's games the APK's own table lacks (a build kit added it: Kits.overlay). The APK's table is read here on purpose,
     // as the one list of what this APK itself carries; everything else reads the merged table (all)
     static List<Profile> kitAdded(List<Profile> merged, String apkTable) {
@@ -591,24 +594,41 @@ final class Profile {
     }
     // PEANUTS end
 
-    // PEANUTS begin: the build kit index (dev.peanuts.build.Kits.index), called by name so Profile compiles without Peanuts' classes (its JVM tests)
+    /** Bridge for dev.peanuts.build.Kits without adding a compile-time dependency for standalone Profile JVM tests */
+    public interface KitBridge {
+        String index(String table, boolean unsignedToo);
+        String notAdded(String titleId);
+    }
+
+    private static volatile KitBridge kitBridge;
+
+    public static synchronized void setKitBridge(KitBridge bridge) {
+        if (kitBridge != bridge) {
+            kitBridge = bridge;
+            all = null;
+        }
+    }
+
+    // PEANUTS begin: the build kit index (dev.peanuts.build.Kits.index), wired at process startup so Profile compiles without Peanuts' classes (its JVM tests)
     private static String kitIndex(String table) {
+        KitBridge kb = kitBridge;
+        if (kb == null) return table;
         try {
-            String t = (String) Class.forName("dev.peanuts.build.Kits").getMethod("index", String.class).invoke(null, table);
+            String t = kb.index(table, true);
             parse(t);   // a fetched row this parser cannot take: the APK's own table, so a damaged index never stops the app's start
             return t;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError e) {
             try {   // without the games unsigned kits add: a row of one never costs the signed index's rows
-                String t = (String) Class.forName("dev.peanuts.build.Kits").getMethod("index", String.class, boolean.class).invoke(null, table, false);
+                String t = kb.index(table, false);
                 parse(t);
                 return t;
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError e2) { return table; }
+            } catch (RuntimeException | LinkageError e2) { return table; }
         }
     }
     // PEANUTS end
 
     /** This APK's profile of a title ID, null when it has none */
-    static Profile of(String titleId) {
+    public static Profile of(String titleId) {
         for (Profile p : all()) if (p.titleId.equals(titleId)) return p;
         return null;
     }
@@ -621,7 +641,7 @@ final class Profile {
      * so the sentence says what to get and no button offers Prepare or Retry. name: the game's name when known (a pack's, a job's), else null. The title IDs this app
      * runs are in Settings › About
      */
-    static String missing(String titleId, String name) {
+    public static String missing(String titleId, String name) {
         if (of(titleId) != null) return null;
         Profile other = null;
         for (Profile p : otherPrograms(titleId)) {
@@ -635,10 +655,12 @@ final class Profile {
         return notIncluded(titleId, name);
     }
 
-    // PEANUTS: dev.peanuts.build.Kits.notAdded by name, as kitIndex
+    // PEANUTS: dev.peanuts.build.Kits.notAdded via KitBridge
     private static String kitNotAdded(String titleId) {
-        try { return (String) Class.forName("dev.peanuts.build.Kits").getMethod("notAdded", String.class).invoke(null, titleId); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError e) { return null; }
+        KitBridge kb = kitBridge;
+        if (kb == null) return null;
+        try { return kb.notAdded(titleId); }
+        catch (RuntimeException | LinkageError e) { return null; }
     }
 
     /** missing's sentence for a title this APK has no profile of, whatever else it has (a dump that holds the other program says only this: DumpLayout.find) */
@@ -659,7 +681,7 @@ final class Profile {
      * its own platform byte (Super Mario Bros. Wonder - Nintendo Switch 2 Edition, 040015100B514001, is program 1 of 010015100B514000). Empty for none, and for a
      * title ID that is not a game's own program 0
      */
-    static List<Profile> otherPrograms(String titleId) {
+    public static List<Profile> otherPrograms(String titleId) {
         List<Profile> out = new ArrayList<>();
         long app;
         try { app = Long.parseUnsignedLong(titleId, 16); } catch (NumberFormatException e) { return out; }
@@ -706,7 +728,7 @@ final class Profile {
     }
 
     /** The display version game.tsv's build row gives a build ("1.8.0"), null when it gives none */
-    String display(long v) {
+    public String display(long v) {
         for (String b : builds.split(";")) {
             String[] c = b.trim().split(" ");
             if (c.length > 1 && c[0].equals(String.valueOf(v))) for (String t : c) if (t.startsWith("@")) return t.substring(1);
@@ -715,7 +737,7 @@ final class Profile {
     }
 
     /** The profile's builds: version → module → build ID (the first 16 bytes, lower case, as game.tsv writes them) */
-    Map<Long, Map<String, String>> buildMap() {
+    public Map<Long, Map<String, String>> buildMap() {
         Map<Long, Map<String, String>> out = new LinkedHashMap<>();
         for (String b : builds.split(";")) {
             String[] c = b.trim().split(" ");
