@@ -102,6 +102,10 @@ The project lives at `github.com/igawa6/peanuts-native`. Pull requests go to `de
   <pc offset>`, from the exact build that wrote the log. The companion and `engine/peanuts` are linked into the host.
 - Say what ran, on which device and driver, with numbers for speed, memory or heat, and what was not checked.
 
+## Running the tests
+
+See [Testlab](peanuts-docs/development/testlab.md) for doctor, the host test levels and conformance report judging.
+
 ## Pull requests and commits
 
 - One concern per branch, based on `dev` and rebased on it, never merged in. Open an issue first for a change over

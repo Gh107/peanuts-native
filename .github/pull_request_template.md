@@ -19,6 +19,12 @@ Check the single primary layer this PR belongs to (do not mix `games/` profiles 
 - Hardware tested on (device, GPU, driver):
 - Changes not yet verified on target hardware are stated explicitly with "should".
 
+## Conformance evidence
+
+<!-- Encouraged for engine, HAL and conformance changes: run `python3 scripts/testlab.py run --level 0` (add `--level 1` for the full local suite), or judge a saved `peanuts-conformance/2` report with `python3 scripts/testlab.py compare <report.json>` or `rejudge <report.json>`. Paste the final counts line and attach the report JSON where relevant. -->
+- `run --level` counts: <!-- counts: KNOWN=... NEW-FAIL=... ... -->
+- Report verdict: <!-- attached or pasted -->
+
 ## Architecture Checklist
 
 - [ ] Zero game title IDs, build IDs, or per-game branches added to `crates/` or shared `engine/` code
