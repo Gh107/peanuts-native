@@ -1,91 +1,330 @@
 # Multi-GPU Hardware Abstraction Layer (`crates/rt-gpu-hal`)
 
-`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, hardware quirk flags, and software block-compressed texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h), bridged into `engine/gfx/vk_android/` through `vka_hal.c`, `vka_shadow.c`, and `vka_bcn_fallback.c`.
+`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_tex.c`, `vka_texlimit.h`, and `vka_perf.c`.
 
 ```text
-  Switch NVN Guest Texture / Memory / Feature Request
-                         |
-                         v
+  Vulkan Physical Device + /proc/meminfo
+                    |
+                    v
   +-------------------------------------------------------------------+
-  |  crates/rt-gpu-hal  (engine/include/pn_gpu_hal.h + vka_hal.c)     |
-  |  - Evaluates PnHalProbeInput (driver_id, vendor_id, extensions)   |
-  |  - Assigns PnGpuBackend + PN_QUIRK_* bitmask -> PnHalProfile      |
-  +----------------+------------------------+-------------------------+
-                   |                        |
-       +-----------+-----------+            +-----------+-------------+
-       v                       v                        v             v
-  PlacedMap /            ShadowBufferPool       Native BCn       Rust BC1-BC7
-  ExportedAlias          (vka_shadow.c)         Sampling         SW Decoder
-  (Turnip/QCOM/PanVK)    (Mali Stock / Gen.)                     (vka_bcn_fallback.c)
+  |  vka_dev.c capability probe -> PnHalProbeInput                    |
+  |  (driver_id, vendor_id, placed, fd_alias, bcn_native_mask[0..6],  |
+  |   scaled_vertex_missing, D24S8, push size, subgroup, RAM)         |
+  +---------------------------------+---------------------------------+
+                                    |  pn_hal_evaluate()
+                                    v
+  +-------------------------------------------------------------------+
+  |  crates/rt-gpu-hal -> PnHalProfile (vka_hal.c atomic snapshot)    |
+  |  - PnGpuBackend (TurnipAdreno | QualcommStock | MaliStock |       |
+  |                  MaliPanVk | XclipseRadv | GenericFallback)       |
+  |  - PnMemStrategy + PN_QUIRK_* bitmask + PnDeviceTier budgets      |
+  |  - PnLsfgDefaults (flow %, mult, dummy view, async compute)       |
+  +--------+------------------------+------------------------+--------+
+           |                        |                        |
+           v                        v                        v
+  Memory Aliasing           Texture Pipeline          Runtime & Thermal
+  - PlacedMap               - Hardware BCn bits       - vka_texlimit.h cap
+  - ExportedAlias           - Rust bcn.rs decode      - pn_hal_adapt_step
+  - ShadowBufferPool          for missing formats       (5s vka_perf.c tick)
+    (vka_shadow.c +
+     nvn_dirty.c)
 ```
 
-## Design rationale
+## Design rationale and legacy failure modes
 
-Adreno GPUs running Mesa Turnip expose desktop-like Vulkan features (`VK_EXT_map_memory_placed`, native BC1 to BC7 sampling, `VK_EXT_robustness2` `nullDescriptor`, and Vulkan 1.3 core promotion) that stock ARM Mali, PowerVR, and older proprietary drivers frequently omit. Coupling replay paths directly to those assumptions blocked non-Turnip GPUs and risked breaking Turnip fast paths whenever driver workarounds were added globally.
+Prior to `crates/rt-gpu-hal`, Vulkan replay code in `engine/gfx/vk_android/` assumed Mesa Turnip on Qualcomm Adreno everywhere: `VK_EXT_map_memory_placed` for zero-copy guest pool mapping, full hardware BC1 through BC7 sampling, `VK_EXT_robustness2` `nullDescriptor`, `USCALED`/`SSCALED` vertex attribute formats, and unthrottled host-event timeline probes. Whenever a driver workaround entered shared C code, it risked slowing Turnip fast paths or leaving other GPU vendors broken:
 
-Isolating capability classification (`pn_hal_evaluate`) and fallback paths inside `crates/rt-gpu-hal` keeps zero-overhead fast paths intact on Turnip while allowing `MaliStock`, `MaliPanVk`, `QualcommStock`, `XclipseRadv`, and `GenericFallback` to select compatible strategies cleanly at device initialization.
+- **Non-UMA and non-placed driver stalls**: Proprietary ARM Mali, Samsung Xclipse SPAL, and drivers without `VK_EXT_map_memory_placed` or `fd_alias` must detect guest writes without shared GPU virtual mappings. Full-slab `memcmp` scans caused `116+ ms` per-frame CPU stalls on Samsung SPAL and ARM Mali drivers.
+- **All-or-nothing BCn gating**: Checking only `VkPhysicalDeviceFeatures.textureCompressionBC` treats partial hardware support as zero support. Samsung Xclipse 940 SPAL (`25.3.3`) reports `textureCompressionBC = false` because `BC4` through `BC7` are absent, even though `BC1` through `BC3` (`mask = 0x07`) work natively in hardware.
+- **Hardcoded Qualcomm scaled-vertex assumptions**: Older Qualcomm proprietary drivers (pre-`512.800`, such as Adreno 740 `512.676.53`) omit `USCALED`/`SSCALED` vertex buffer support, whereas newer Adreno 810 drivers expose all six formats natively.
+- **Unbounded image cache growth on 6 to 8 GB devices**: Without a RAM-tier ceiling and startup `MemAvailable` clamp, mid-range devices accumulated over `1.5 GiB` of cached textures before `lmkd` pressure or severe stuttering set in.
+- **RADV timeline probe delay**: Running a blocking 2-second host-event timeline probe on Mesa RADV (`VK_DRIVER_ID_MESA_RADV`) added startup stalls and false timeout diagnostics even though RADV signals timeline semaphores natively on the GPU.
 
-## Backends and quirk matrix
+Centralizing classification and policy evaluation in `crates/rt-gpu-hal` guarantees zero overhead on `TurnipAdreno` while routing fallback strategies cleanly for `QualcommStock`, `MaliStock`, `MaliPanVk`, `XclipseRadv`, and `GenericFallback`.
 
-`pn_hal_classify_backend` evaluates `VkDriverId` (`VK_DRIVER_ID_MESA_TURNIP = 18`, `VK_DRIVER_ID_QUALCOMM_PROPRIETARY = 8`, `VK_DRIVER_ID_ARM_PROPRIETARY = 9`, `VK_DRIVER_ID_MESA_PANVK = 20`, `VK_DRIVER_ID_MESA_RADV = 3`, `VK_DRIVER_ID_SAMSUNG_PROPRIETARY = 21`) and vendor fallbacks (`VK_VENDOR_QUALCOMM`, `VK_VENDOR_ARM`, `VK_VENDOR_AMD`, `VK_VENDOR_SAMSUNG`) into six profiles:
+## Backend classification (`PnGpuBackend`)
 
-| Backend (`PnGpuBackend`) | Driver ID / target hardware | Default memory strategy | Key quirks & LSFG defaults |
-|---|---|---|---|
-| `TurnipAdreno` | `VK_DRIVER_ID_MESA_TURNIP` (18), Qualcomm Adreno | `PlacedMap` / `ExportedAlias` | None on current Turnip; LSFG default 75% flow, async compute on |
-| `QualcommStock` | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (8), Adreno stock | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline & LSFG defaults (65% flow, async compute off) |
-| `MaliPanVk` | `VK_DRIVER_ID_MESA_PANVK` (20), ARM Mali on PanVK | `PlacedMap` / `ShadowBufferPool` | `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_NO_NATIVE_BCN` (when omitted); LSFG 50% flow, async on |
-| `MaliStock` | `VK_DRIVER_ID_ARM_PROPRIETARY` (9), ARM Mali proprietary | `ShadowBufferPool` | `PN_QUIRK_NO_NULL_DESCRIPTOR`, `PN_QUIRK_NO_PLACED_MEMORY`, `PN_QUIRK_NO_NATIVE_BCN`, `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_HOST_SIGNALED_TIMELINE`; LSFG 50% flow, async off |
-| `XclipseRadv` | `VK_DRIVER_ID_MESA_RADV` (3) on Samsung Xclipse | `PlacedMap` / `ExportedAlias` | Driver-probed quirk flags; LSFG 65% flow, async compute on |
-| `GenericFallback` | PowerVR and unrecognized Vulkan 1.2+ GPUs | `ShadowBufferPool` | Safe conservative fallback (50% flow, async compute off) |
+`pn_hal_classify_backend(driver_id, vendor_id, api_version)` inspects `VkPhysicalDeviceDriverProperties.driverID` first and falls back to `VkPhysicalDeviceProperties.vendorID` when `driverID` is zero or unrecognized:
 
-### Full `PN_QUIRK_*` bitmask
+| Backend (`PnGpuBackend`) | Driver ID / Vendor Match | Default Memory Strategy | `PN_QUIRK_*` Baseline | LSFG Defaults |
+|---|---|---|---|---|
+| `TurnipAdreno` (`0`) | `VK_DRIVER_ID_MESA_TURNIP` (`18`) | `PlacedMap` | `HOST_SIGNALED_TIMELINE`, `PREFER_AFBC_READONLY` | `75%` flow, async compute on |
+| `QualcommStock` (`1`) | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (`8`) or vendor `0x5143` | `ExportedAlias` or `PlacedMap` | `SLOW_DYNAMIC_PIPELINE`, `PREFER_AFBC_READONLY`, conditional `SCALED_VERTEX_CVT` | `65%` flow, async compute off |
+| `MaliStock` (`2`) | `VK_DRIVER_ID_ARM_PROPRIETARY` (`9`) or vendor `0x13b5` | `ShadowBufferPool` | `SLOW_DYNAMIC_PIPELINE`, `PREFER_AFBC_READONLY`, plus probed capability quirks | `50%` flow, async compute off |
+| `MaliPanVk` (`3`) | `VK_DRIVER_ID_MESA_PANVK` (`20`) | `PlacedMap` or `ShadowBufferPool` | `PREFER_AFBC_READONLY`, plus probed capability quirks | `50%` flow, async compute on |
+| `XclipseRadv` (`4`) | `VK_DRIVER_ID_SAMSUNG_PROPRIETARY` (`21`) or `VK_DRIVER_ID_MESA_RADV` (`3`) with vendor `0x144d`/`0x1002` | `PlacedMap` (RADV) / `ShadowBufferPool` (SPAL) | `PREFER_AFBC_READONLY`, plus probed capability quirks | `65%` flow, async compute on |
+| `GenericFallback` (`5`) | PowerVR and unrecognized Vulkan 1.2+ GPUs | `ShadowBufferPool` | `SLOW_DYNAMIC_PIPELINE`, `PREFER_AFBC_READONLY`, plus probed quirks | `50%` flow, async compute off |
 
-| Flag | Value | Runtime meaning |
+`VK_DRIVER_ID_SAMSUNG_PROPRIETARY` (`21`) maps into `XclipseRadv` so both Samsung SPAL (`25.3.3`) and open-source Mesa RADV on Xclipse share the AMD/RDNA-family HAL bucket while receiving distinct per-format BCn masks, memory strategies, and timeline probe handling from capability inputs.
+
+## Capability probing, C99 contract, and `PN_QUIRK_*` bitmask
+
+During device initialization (`vka_dev.c`), the engine constructs a `vka_hal_caps_in_t` struct, populates `PnHalProbeInput`, and invokes `pn_hal_evaluate(&in, &prof)`. In conformance and host unit tests, the same evaluation runs deterministically with optional override flags (`force_shadow`, `force_bcn_fallback`, `force_no_null_desc`).
+
+### `PnHalProbeInput` and `PnHalProfile` contract
+
+```c
+typedef struct PnHalProbeInput {
+    int32_t  driver_id;
+    uint32_t vendor_id;
+    uint32_t device_id;
+    uint32_t api_version;
+    bool     has_placed;
+    bool     has_fd_alias;
+    bool     has_bcn_native;
+    bool     has_null_descriptor;
+    bool     force_shadow;
+    bool     force_bcn_fallback;
+    bool     force_no_null_desc;
+    uint8_t  bcn_native_mask;
+    bool     bcn_mask_probed;
+    uint8_t  scaled_vertex_missing;
+    bool     scaled_vertex_probed;
+    bool     has_d24_s8;
+    bool     has_sampler_minmax;
+    bool     has_sparse_binding;
+    uint32_t max_push_constants_size;
+    uint32_t subgroup_size;
+    uint32_t ram_total_mb;
+    uint32_t ram_available_mb;
+} PnHalProbeInput;
+
+typedef struct PnHalProfile {
+    PnGpuBackend   backend;
+    PnMemStrategy  mem_strategy;
+    uint32_t       quirks;
+    bool           bcn_native;
+    bool           bcn_fallback;
+    PnLsfgDefaults lsfg_defaults;
+    uint8_t        bcn_native_mask;
+    PnDeviceTier   device_tier;
+    uint32_t       tex_cache_budget_mb;
+    uint32_t       staging_budget_mb;
+    uint32_t       packer_recommended_workers;
+    uint32_t       packer_mem_budget_mb;
+} PnHalProfile;
+```
+
+| Struct | Key Fields | Ownership / Purpose |
 |---|---|---|
-| `PN_QUIRK_NO_NULL_DESCRIPTOR` | `1 << 0` | Driver omits `VK_EXT_robustness2` `nullDescriptor`; frame generation binds a 1x1 dummy `VkImageView` |
-| `PN_QUIRK_SLOW_DYNAMIC_PIPELINE` | `1 << 1` | Driver has high synchronous shader compile latency; favor prewarmed `VkPipelineCache` reuse |
-| `PN_QUIRK_HOST_SIGNALED_TIMELINE` | `1 << 2` | Driver benefits from host-signaled timeline semaphores (e.g., KGSL emulated timelines) |
-| `PN_QUIRK_PREFER_AFBC_READONLY` | `1 << 3` | Prefer `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` and scoped barriers over `GENERAL` to keep AFBC/UBWC active |
-| `PN_QUIRK_NO_NATIVE_BCN` | `1 << 4` | Driver omits native hardware BC1 to BC7 block-compressed textures; route via Rust BCn fallback |
-| `PN_QUIRK_NO_PLACED_MEMORY` | `1 << 5` | Driver lacks `VK_EXT_map_memory_placed`; route guest memory mapping to `ExportedAlias` or `ShadowBufferPool` |
-| `PN_QUIRK_SCALED_VERTEX_CVT` | `1 << 6` | Driver omits `USCALED` / `SSCALED` vertex formats; enable shader vertex conversion |
-| `PN_QUIRK_PANEL_REFRESH_CAP` | `1 << 7` | Panel or driver reports a 60 Hz cap or constrained refresh window; clamp frame pacer accordingly |
+| `PnHalProbeInput` | `driver_id`, `vendor_id`, `device_id`, `api_version`, `has_placed`, `has_fd_alias`, `has_bcn_native`, `has_null_descriptor`, `force_shadow`, `force_bcn_fallback`, `force_no_null_desc`, `bcn_native_mask`, `bcn_mask_probed`, `scaled_vertex_missing`, `scaled_vertex_probed`, `has_d24_s8`, `has_sampler_minmax`, `has_sparse_binding`, `max_push_constants_size`, `subgroup_size`, `ram_total_mb`, `ram_available_mb` | Constructed once in `vka_hal_init_caps()` from Vulkan device probe and `/proc/meminfo` |
+| `PnHalProfile` | `backend`, `mem_strategy`, `quirks`, `bcn_native`, `bcn_fallback`, `lsfg_defaults`, `bcn_native_mask`, `device_tier`, `tex_cache_budget_mb`, `staging_budget_mb`, `packer_recommended_workers`, `packer_mem_budget_mb` | Computed by `pn_hal_evaluate()` (`hal.rs`) and published atomically by `vka_hal.c` |
+| `PnLsfgDefaults` | `recommended_flow_pct`, `recommended_mult`, `use_dummy_descriptor`, `prefer_async_compute`, `prefer_slab_aliasing`, `prefer_afbc_readonly_layouts` | Shared by `vka_framegen.c` and Android `FrameGenSheet` defaults |
 
-`PnHalProbeInput` also exposes conformance simulation overrides (`force_shadow`, `force_bcn_fallback`, `force_no_null_desc`) so any Vulkan device can exercise non-UMA and fallback paths deterministically.
+When `vka_hal_init_caps()` logs initialization (`VLOG`), it records the evaluated profile in one deterministic line for device telemetry and bug triage:
 
-## `ShadowBufferPool` v2 non-UMA fallback (`vka_shadow.c`)
+```text
+hal: backend=XclipseRadv memory=ShadowBufferPool bcn=partial (mask=0x7) tier=1 avail=2840MB budgets=512/64/1536MB workers=2 quirks=0x2a flow=65%
+```
 
-When neither `VK_EXT_map_memory_placed` (`PnMemStrategy_PlacedMap`) nor host file-descriptor aliasing (`PnMemStrategy_ExportedAlias`) is available, guest CPU memory cannot be mapped directly into fixed GPU virtual addresses.
+### Complete `PN_QUIRK_*` bitmask
 
-`PnMemStrategy_ShadowBufferPool` (`vka_shadow.c` + `nvn_dirty.c`) resolves this cleanly:
+| Constant | Bit | Value | Trigger Condition | Runtime Effect |
+|---|---|---|---|---|
+| `PN_QUIRK_NONE` | - | `0` | Default clean mask | No driver workarounds active |
+| `PN_QUIRK_NO_NULL_DESCRIPTOR` | `0` | `1 << 0` | `!has_null_descriptor \|\| force_no_null_desc` | LSFG binds shared 1x1 zeroed dummy `VkImageView` |
+| `PN_QUIRK_SLOW_DYNAMIC_PIPELINE` | `1` | `1 << 1` | `QualcommStock`, `MaliStock`, `GenericFallback` | Favors persistent `VkPipelineCache` reuse |
+| `PN_QUIRK_HOST_SIGNALED_TIMELINE` | `2` | `1 << 2` | `TurnipAdreno` | Supports host-signaled timeline path when needed |
+| `PN_QUIRK_PREFER_AFBC_READONLY` | `3` | `1 << 3` | All mobile backends | Transitions sampled inputs to `SHADER_READ_ONLY_OPTIMAL` |
+| `PN_QUIRK_NO_NATIVE_BCN` | `4` | `1 << 4` | `effective_bcn_mask != 0x7F` | Routes missing BCn formats to `crates/rt-gpu-hal/src/bcn.rs` |
+| `PN_QUIRK_NO_PLACED_MEMORY` | `5` | `1 << 5` | `!has_placed` | Prevents placed-map assumptions; routes to `ExportedAlias` or `ShadowBufferPool` |
+| `PN_QUIRK_SCALED_VERTEX_CVT` | `6` | `1 << 6` | `scaled_vertex_missing > 0` (or unprobed `QualcommStock`) | Converts `USCALED`/`SSCALED` vertex attributes in shader |
+| `PN_QUIRK_PANEL_REFRESH_CAP` | `7` | `1 << 7` | Display / driver 60 Hz panel cap | Clamps frame-generation pacer ceiling |
+| `PN_QUIRK_NO_D24_S8` | `8` | `1 << 8` | `!has_d24_s8` | Routes `X8_D24_UNORM_PACK32` to `VK_FORMAT_D32_SFLOAT` |
+| `PN_QUIRK_SMALL_PUSH_CONSTANTS` | `9` | `1 << 9` | `0 < max_push_constants_size < 256` | Signals constrained push-constant budget |
+| `PN_QUIRK_NO_SPARSE_BINDING` | `10` | `1 << 10` | `!has_sparse_binding` | Disables sparse residency expectations |
 
-- Allocates coherent host-visible staging `VkBuffer` slabs paired with device-local resources
-- Replaces full-slab `memcmp` scans with `nvn_dirty` write-protect tracking, invalidates retired `dirty_span` ranges before fast-path evaluation or re-protection, and applies 256 KiB hot-chunk hysteresis so high-churn guest ranges avoid repeated fault storms (should eliminate the 116+ ms/frame CPU stalls observed on stock Mali and Samsung SPAL drivers)
-- Logs periodic `ShadowBufferPool` efficiency telemetry (`fast_skips %`, `pages_copied`, `hot_chunks`) during gameplay
-- Supports conformance override forcing (`DM_VK_FORCE_SHADOW=1` / `forceShadow=true`) so Snapdragon devices can verify exact non-UMA staging behavior
+### Atomic snapshot and lock-free hot-path queries (`vka_hal.c`)
 
-## True per-format BCn probing, RAM tier ceilings, and RADV startup (`vka_hal.c`, `vka_tex.c`, `vka_dev.c`)
+Once `vka_hal_init_caps()` completes evaluation, `evaluate_and_store()` publishes all hot-path scalars into C11 atomics (`memory_order_release`) so draw, texture, and frame-generation threads read HAL state with `memory_order_acquire` and zero mutex contention:
 
-- **Per-format BC1 to BC7 capability probing**: `pn_hal_evaluate` probes each `BC1` through `BC7` compressed format individually into `bcn_native_mask` rather than gating everything behind coarse `textureCompressionBC`. Proprietary drivers with partial hardware BCn support (such as Samsung Xclipse SPAL exposing `BC1` to `BC3` at `mask=0x07`) should use hardware sampling for supported formats and invoke the Rust BCn decoder only for missing formats.
-- **Low-memory startup & image cache ceiling (`vka_texlimit.h`, `vka_tex.c`)**: startup staging and pool budgets scale down safely when `MemAvailable` is tight, and the Adaptive-HAL image cache ceiling drives `vka_tex` eviction (`LowMem` 512 MiB, `MidRange` 768 MiB normal / 512 MiB under pressure, `HighEnd` uncapped normal / 1024 MiB under pressure) while protecting the active 8-frame `ws_bytes` working set and honoring manual `DM_VK_IMG_LIMIT_MB`.
-- **Mesa RADV startup timeline probe**: `vka_dev.c` skips the blocking 2-second host-event timeline probe on Mesa RADV (`XclipseRadv`), avoiding the boot delay and false timeout reports on Xclipse RADV.
+- `vka_hal_backend()` / `vka_hal_backend_name()`
+- `vka_hal_mem_strategy()` / `vka_hal_mem_name()`
+- `vka_hal_quirks()`, `vka_hal_bcn_native()`, `vka_hal_bcn_fallback()`, `vka_hal_bcn_mask()`
+- `vka_hal_bcn_needs_fallback(int nvn_format)`
+- `vka_hal_device_tier()`, `vka_hal_tex_cache_cap_bytes(mem_avail_bytes, pressed)`
+- `vka_hal_reapply_overrides(force_shadow, force_bcn_fallback)` for runtime conformance mode switching without re-creating `VkDevice`
 
-## Rust BC1 to BC7 software texture decoder (`bcn.rs`)
+### Dynamic `USCALED` / `SSCALED` vertex format probing (`vka_dev.c`)
 
-Mobile GPUs on stock Mali and some PowerVR drivers expose ASTC/ETC2 but cannot sample Switch BC1 through BC7 textures natively in hardware. `crates/rt-gpu-hal/src/bcn.rs` implements a deterministic software decoder (`decode_bc1_block` through `decode_bc7_block`) compiled into the engine through `engine/gfx/vk_android/vka_bcn_fallback.c`:
+Legacy driver checks forced `PN_QUIRK_SCALED_VERTEX_CVT` unconditionally on `QualcommStock` because pre-`512.800` Qualcomm drivers (such as Adreno 740 `512.676.53`) omitted scaled vertex buffer formats, breaking Scaleform menus and HUD geometry. On newer Qualcomm proprietary drivers such as Adreno 810 (`SM7635`, Android API 36), all six Switch scaled vertex formats are supported in hardware.
 
-- **`pn_bcn_is_nvn_format`**: checks whether an NVN texture format maps to a supported BC1 to BC7 compressed block layout
-- **`pn_bcn_format_info`**: populates `PnBcnFormatInfo` (`target_format`, `bytes_per_pixel`, `block_bytes`, `is_srgb`) with uncompressed Vulkan target format (`PnBcnTargetFormat`: `Rgba8Unorm`, `Rgba8Srgb`, `R8Unorm`, `R8Snorm`, `Rg8Unorm`, `Rg8Snorm`, `Rgba16Sfloat`)
-- **`pn_bcn_decode_surface`**: decodes 2D surfaces and mip levels into uncompressed texel buffers prior to Vulkan staging, validated pixel-exact (`max_diff = 0/255` on BC1) in the `tex.rgba_bcn` conformance scenario
+`vka_dev.c` probes `vkGetPhysicalDeviceFormatProperties` directly for `VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT` across the six formats:
 
-## Vulkan 1.2 device fallback (`vka_dev.c`)
+1. `VK_FORMAT_R8G8_USCALED`
+2. `VK_FORMAT_R8G8B8A8_USCALED`
+3. `VK_FORMAT_R16G16_SSCALED`
+4. `VK_FORMAT_R16G16_USCALED`
+5. `VK_FORMAT_R16G16B16A16_SSCALED`
+6. `VK_FORMAT_R16G16B16A16_USCALED`
 
-Older SoC BSPs often report Vulkan API `1.2.x` in the loader while still exposing promoted KHR/EXT extensions needed by the replay backend. `engine/gfx/vk_android/vka_dev.c` accepts Vulkan `1.2` devices alongside `VK_API_1_3` when the required promoted extensions (`VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, and related device features) are advertised.
+It passes `scaled_vertex_probed = true` and `scaled_vertex_missing = count` into `PnHalProbeInput`. In `hal.rs`, `QualcommStock` only sets `PN_QUIRK_SCALED_VERTEX_CVT` when `!input.scaled_vertex_probed` or `input.scaled_vertex_missing > 0`. On Infinix Note 60 Pro (Adreno 810), `scaled_vertex_missing_count=0` clears bit `6` automatically (`quirks=0x2a`: `SLOW_DYNAMIC_PIPELINE | PREFER_AFBC_READONLY | NO_PLACED_MEMORY`), whereas drivers reporting missing scaled formats retain shader conversion automatically (`DM_VK_VIN_SCALED_CVT` remains available as an explicit override).
 
-## Verification status on Mali and Xclipse
+## Guest memory aliasing and `ShadowBufferPool`
 
-The HAL classification logic, `ShadowBufferPool` v2, per-format BCn capability probing, Adaptive-HAL image cache ceiling, live thermal/RAM LSFG pacing, Rust BCn software decoder, Vulkan 1.2 fallback, and dummy-descriptor path were verified in both Standard and Simulated Mali mode (`forceShadow=true`, `forceBcnFallback=true`, `forceNoNullDesc=true`) via [conformance.md](conformance.md) on an AYN Thor (Android 13) at commit `b1a76da6d0a9` (`core-0.1.2`), passing **9/9 scenarios** (`QualcommStock` 9/9 PASS at `334.34 FPS`, `Simulated Mali` 9/9 PASS at `333.33 FPS`, `max_diff=0/255` on software BC1 decode).
+Switch NVN games allocate textures, vertex buffers, and command data inside guest-mapped memory pools and alias resources at arbitrary offsets. `pn_hal_evaluate` selects one of three `PnMemStrategy` paths in strict precedence:
 
-Real ARM Mali (`MaliStock`, `MaliPanVk`) and Samsung Xclipse (`940` SPAL and Mesa RADV) hardware should benefit from `ShadowBufferPool` v2, partial hardware BC1 to BC3 support, and memory-tier cache limits, pending community device verification through `core-0.1.2` `conformance-report.json` and playtest logs. See [gpu-drivers.md](../../players/faq/gpu-drivers.md) and [rendering.md](../../reference/rendering.md) for driver diagnostics.
+1. **`PnMemStrategy_PlacedMap` (`0`)**: Selected when `has_placed` is verified by `peanuts_placed_probe()`, which executes a real `vkMapMemory2KHR` remap at a reserved virtual address (catching drivers like PanVK that advertise `VK_EXT_map_memory_placed` yet reject guest pool remaps). Also detects drivers with unadvertised `vkMapMemory2` placed support (`vka_placed_probe()`).
+2. **`PnMemStrategy_ExportedAlias` (`1`)**: Selected when `has_placed` is false and `vka_fd_probe()` succeeds using `VK_KHR_external_memory_fd` (`ExportedAlias`, standard on modern `QualcommStock` devices such as AYN Thor, Poco F6, and Infinix Note 60 Pro).
+3. **`PnMemStrategy_ShadowBufferPool` (`2`)**: Selected when neither placed mapping nor FD aliasing is usable, or when `force_shadow` (`DM_VK_FORCE_SHADOW=1`) is active for conformance testing.
 
-The Multi-GPU HAL and Mali groundwork were designed and built by [davdxpx](https://github.com/davdxpx), building on upstream Vulkan runtime work by [igawa6](https://github.com/igawa6).
+### `ShadowBufferPool` architecture (`vka_shadow.c` + `nvn_dirty.c`)
+
+`vka_shadow.c` mirrors guest memory ranges into coherent host-visible Vulkan `VkBuffer` slabs (`sh_slab_t`) backed by `VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT` (preferring `V.guest_type` or `HOST_CACHED_BIT` when available, with optional `VkBufferDeviceAddress` support when `V.bda` is set).
+
+Each `sh_slab_t` partitions `[lo, hi)` into fixed `256 KiB` chunks (`SH_CHUNK_PAGES = 64` x `4 KiB` pages, `SH_CHUNK_SHIFT = 6`, `SH_CHUNK_BYTES = 262144`). Each `sh_chunk_t` maintains:
+
+| Field | Role in `vka_shadow.c` |
+|---|---|
+| `stamp` | `nvn_dirty_now()` generation timestamp recorded when the chunk was last protected/synced |
+| `sync_epoch` | `g_sub_epoch` of the last submission that evaluated this chunk |
+| `active_mask` / `synced_mask` | 64-bit per-page masks tracking which 4 KiB pages are active vs already mirrored |
+| `max_gpu_fence` | Highest GPU submission fence referencing pages inside this chunk |
+| `hot_streak` / `clean_streak` | Consecutive dirty-submission and clean-check counters driving hysteresis |
+| `hot` / `prot_ok` | Mode bit (`0` = write-protected COLD chunk; `1` = unprotected HOT chunk) |
+
+To avoid scanning tens of megabytes of guest RAM on every GPU submission, `vka_shadow.c` integrates page-level write-protect dirty tracking from `engine/gfx/nvn/nvn_dirty.c`:
+
+```text
+  sh_slab_t [lo .. hi)
+  +-- divided into 256 KiB chunks (SH_CHUNK_PAGES = 64 x 4 KiB pages)
+  |
+  +-- Per submission (vka_shadow_begin_sub increments g_sub_epoch):
+      1. Validate dirty_span handle against nvn_dirty_span(lo, hi - lo).
+         If the pool was retired/recreated, clear stale dirty_span and reset all_prot = 0.
+      2. If chunk is COLD and prot_ok:
+         Query nvn_dirty_since_span(dirty_span, chunk_addr, chunk_len, chunk.stamp).
+         If clean -> fast-skip entire 256 KiB chunk in O(1), reset hot_streak = 0.
+      3. If chunk was written:
+         Increment hot_streak on new submissions.
+         If hot_streak < SH_HOT_THRESH (4):
+           Copy only dirty byte bounds [d_lo, d_hi) from nvn_dirty_bounds_since(),
+           re-protect chunk with nvn_dirty_protect(), advance stamp.
+         If hot_streak >= SH_HOT_THRESH (4):
+           Promote chunk to HOT (n_hot++). Stop calling nvn_dirty_protect() to
+           prevent SIGSEGV fault storms on high-churn staging/uniform buffers.
+      4. Cool-down hysteresis:
+         After SH_COOL_THRESH (60) clean checks, demote HOT chunks back to COLD
+         and restore write-protection.
+```
+
+Four implementation details make `ShadowBufferPool` safe and fast under heavy game churn:
+
+- **Retired `dirty_span` invalidation**: Before evaluating fast-skip masks or calling `nvn_dirty_protect()`, `vka_shadow.c` re-checks `nvn_dirty_span((const void *)s->lo, (size_t)(s->hi - s->lo))` once per `g_sub_epoch` (`span_check_epoch`). If an underlying NVN pool was destroyed and unmapped, stale `dirty_span` pointers are cleared immediately instead of dereferencing retired tracking slots.
+- **256 KiB hot-chunk hysteresis**: Uniform rings and dynamic vertex buffers change every frame. Repeatedly `mprotect`-ing and faulting on them causes `SIGSEGV` storms in `nvn_dirty`. Promoting a chunk after `SH_HOT_THRESH = 4` consecutive dirty submissions eliminates fault overhead while `SH_COOL_THRESH = 60` restores protection once a buffer goes idle.
+- **Safe unmapped-page copies**: `copy_guest_to_shadow` and `copy_shadow_to_guest` check `dm_guest_unmapped()` and split page-by-page across `4096`-byte boundaries via `dm_guest_read_mapped()` if any guest sub-range is unmapped, preventing host `SIGSEGV` during partial pool reads or GPU-to-CPU write-backs.
+- **Periodic efficiency telemetry (`vka_perf.c`)**: Every 5-second performance tick when `vka_shadow_on()` is active, `vka_perf.c` queries `vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks)` and logs `shadow pool (...): slabs=... syncs=... fast_skips=... (...%) pages_copied=... hot_chunks=...`.
+
+On Samsung Galaxy S24 FE (`SM-S731B`, Exynos 2400 Xclipse 940, SPAL `25.3.3`), `ShadowBufferPool` eliminated the `116+ ms` CPU stalls observed with full-slab scanning during *Batman: Arkham Asylum* gameplay.
+
+## Per-format `bcn_native_mask` probing and Rust `bcn.rs`
+
+Nintendo Switch games rely heavily on `BC1` through `BC7` block-compressed textures (`NVNformat` `0x41` through `0x50`). Rather than checking the single coarse `VkPhysicalDeviceFeatures.textureCompressionBC` flag, `vka_dev.c` probes each of the seven BCn families individually via `vkGetPhysicalDeviceFormatProperties` for `VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT`:
+
+| Bit | Mask | Probed Vulkan Format | Covered NVN Formats (`bcn_nvn_bit`) | Software Target (`PnBcnTargetFormat`) |
+|---|---|---|---|---|
+| `0` | `0x01` | `VK_FORMAT_BC1_RGBA_UNORM_BLOCK` | `0x41`, `0x42`, `0x45`, `0x46` (`BC1` RGB/RGBA/sRGB) | `Rgba8Unorm` / `Rgba8Srgb` (`4` Bpp, `8` B/block) |
+| `1` | `0x02` | `VK_FORMAT_BC2_UNORM_BLOCK` | `0x43`, `0x47` (`BC2` UNORM/sRGB) | `Rgba8Unorm` / `Rgba8Srgb` (`4` Bpp, `16` B/block) |
+| `2` | `0x04` | `VK_FORMAT_BC3_UNORM_BLOCK` | `0x44`, `0x48` (`BC3` UNORM/sRGB) | `Rgba8Unorm` / `Rgba8Srgb` (`4` Bpp, `16` B/block) |
+| `3` | `0x08` | `VK_FORMAT_BC4_UNORM_BLOCK` | `0x49`, `0x4A` (`BC4` UNORM/SNORM) | `R8Unorm` / `R8Snorm` (`1` Bpp, `8` B/block) |
+| `4` | `0x10` | `VK_FORMAT_BC5_UNORM_BLOCK` | `0x4B`, `0x4C` (`BC5` UNORM/SNORM) | `Rg8Unorm` / `Rg8Snorm` (`2` Bpp, `16` B/block) |
+| `5` | `0x20` | `VK_FORMAT_BC6H_UFLOAT_BLOCK` | `0x4F`, `0x50` (`BC6H` SF16/UF16) | `Rgba16Sfloat` (`8` Bpp, `16` B/block) |
+| `6` | `0x40` | `VK_FORMAT_BC7_UNORM_BLOCK` | `0x4D`, `0x4E` (`BC7` UNORM/sRGB) | `Rgba8Unorm` / `Rgba8Srgb` (`4` Bpp, `16` B/block) |
+
+When `evaluate_hal` runs:
+
+- `bcn_native = (effective_bcn_mask != 0)`
+- `bcn_fallback = (effective_bcn_mask != PN_BCN_MASK_ALL)` (`0x7F`)
+- `vka_hal_bcn_needs_fallback(nvn_format)` delegates to `pn_hal_bcn_needs_fallback(mask, nvn_format)`, returning `true` only when `bcn_nvn_bit(nvn_format)` is non-zero and missing from `effective_bcn_mask`.
+
+### Rust software decoder (`crates/rt-gpu-hal/src/bcn.rs`) and `vka_tex.c` routing
+
+In `vka_tex.c`, format resolution caches `[2][16]` atomic entries (`bcn_st[fb][nf - 0x41]`, `bcn_memo`) keyed by whether `vka_hal_bcn_needs_fallback(nf)` is set. Formats natively supported in `bcn_native_mask` stay compressed on the GPU, while missing formats route through `vka_bcn_fallback.c` into `crates/rt-gpu-hal/src/bcn.rs`:
+
+- **`pn_bcn_is_nvn_format(nvn_format)`**: True for `0x41 <= nvn_format <= 0x50`.
+- **`pn_bcn_format_info(nvn_format, &info)`**: Returns uncompressed `PnBcnTargetFormat`, `bytes_per_pixel`, `block_bytes` (`8` or `16`), and `is_srgb`.
+- **`pn_bcn_decode_surface(...)`**: Iterates `depth` slices over `4x4` texel blocks (`div_ceil(width, 4)` by `div_ceil(height, 4)`), validating `src_len` and `dst_len` with checked multiplication before decoding `BC1` (565 interpolation + 1-bit punchthrough alpha), `BC2`, `BC3`, `BC4` (unsigned/signed 8-level palettes), `BC5` (dual-channel `RG8`), `BC6H` (all 14 valid modes with signed/unsigned unquantization and `0x3C00` 1.0 alpha), and `BC7` (modes `0` through `7` via `BC7_MODES`, `BC7_PART2`/`BC7_PART3`, anchor indices, p-bits, and channel rotation).
+
+This hybrid routing enables Samsung Galaxy S24 FE SPAL (`bcn_mask = 0x07`) to sample `BC1` through `BC3` directly in hardware while decoding only `BC4` through `BC7` in software. In `tex.rgba_bcn` conformance checks, software `BC1` decode achieves `max_diff = 0/255`.
+
+## Adaptive-HAL RAM tiering, cache ceilings, and thermal control
+
+`crates/rt-gpu-hal` manages both startup resource budgets and dynamic runtime adaptation across `hal.rs`, `adaptive.rs`, and `engine/gfx/vk_android/vka_texlimit.h`.
+
+### Startup device tier and `MemAvailable` clamp
+
+`evaluate_hal` classifies physical `ram_total_mb` into `PnDeviceTier`, then computes an effective `budget_tier` clamped by `ram_available_mb` (`/proc/meminfo` `MemAvailable`) so a high-RAM device launched under heavy background memory pressure does not over-allocate staging or packer memory:
+
+| Hardware `PnDeviceTier` | `ram_total_mb` | Effective `budget_tier` Clamp | `tex_cache_budget_mb` | `staging_budget_mb` | `packer_recommended_workers` | `packer_mem_budget_mb` |
+|---|---|---|---|---|---|---|
+| `LowMem` (`0`) | `<= 4096` MiB | Always `LowMem` | `256` MiB | `32` MiB | `1` | `768` MiB |
+| `MidRange` (`1`) | `4097` to `8192` MiB | `LowMem` if `avail < 1536` MiB | `512` MiB (`256` clamped) | `64` MiB (`32` clamped) | `2` (`1` clamped) | `1536` MiB (`768` clamped) |
+| `HighEnd` (`2`) | `> 8192` MiB | `MidRange` if `avail < 2560` MiB; `LowMem` if `avail < 1536` MiB | `1024` MiB (clamped down) | `96` MiB (clamped down) | `4` (clamped down) | `3072` MiB (clamped down) |
+
+### Image cache ceiling and PSI eviction (`vka_texlimit.h` + `pn_hal_tex_cache_cap_mb`)
+
+During texture cache pruning in `vka_tex.c`, `vka_hal_tex_cache_cap_bytes(in.mem_avail, pressed)` calls `pn_hal_tex_cache_cap_mb` and populates `vktl_in.hal_cap_bytes` (unless manually overridden by `DM_VK_IMG_LIMIT_MB`):
+
+- `LowMem`: `512` MiB ceiling.
+- `MidRange`: `768` MiB ceiling in normal state (or `tex_cache_budget_mb` if larger), dropping to `512` MiB when `pressed` or `mem_avail < 1536` MiB.
+- `HighEnd`: uncapped (`0`) in normal state (deferring to `VK_EXT_memory_budget` and `vktl_limit`), dropping to `1024` MiB when `pressed` or `mem_avail < 1536` MiB.
+
+Inside `vktl_limit()` (`vka_texlimit.h`), `hal_cap_bytes` integrates cleanly with Linux PSI pressure (`VKTL_PSI_HOLD = 10.0%`, `VKTL_PSI_EASE = 3.0%`, `VKTL_PSI_SHRINK = 25.0%`, `VKTL_PSI_STEP = 8`) and always protects `VKTL_FLOOR` (`512` MiB) and `in->ws_bytes` (the active `VKTL_WS_FRAMES = 8` working set). GPU-owned textures stay protected until `VKTL_GPU_FRAMES = 120` unused frames and are only evicted under shrink pressure if `vktl_gpu_redrawn` (`VKTL_REDRAW_FRAMES = 4`, `VKTL_REDRAW_RUN = 3`) confirms the game redraws them rather than baking them once at load time.
+
+### Live 5-second thermal and memory-pressure controller (`adaptive.rs`)
+
+Every 5 seconds, `vka_perf.c` calls `vka_hal_live_adapt_tick(th, frame_t10, target_t10)`, feeding Android `PowerManager` thermal status (`0..5`) and live `/proc/meminfo` `MemAvailable` into `pn_hal_adapt_step`:
+
+| `PnThermalLevel` | Enter Threshold (Temp or Android Status) | Step-Down Hysteresis (3 consecutive ticks) | `lsfg_flow_pct` Scaling | `staging_burst_pct` | `gpu_floor_cap_pct` |
+|---|---|---|---|---|---|
+| `Cool` (`0`) | `< 65.0 C` and status `0` | - | `100%` of `base_flow_pct` | `100%` (or `75%` if `Tight`) | `100%` |
+| `Warm` (`1`) | `>= 65.0 C` or status `1..2` | `<= 61.0 C` and status `0` | `85%` of `base_flow_pct` | `75%` | `75%` |
+| `Hot` (`2`) | `>= 75.0 C` or status `3` | `<= 71.0 C` and status `< 3` | `65%` of `base_flow_pct` | `50%` | `40%` |
+| `Critical` (`3`) | `>= 85.0 C` or status `>= 4` | `<= 81.0 C` and status `< 4` | `0%` (`pause_lsfg = true`) | `25%` | `0%` |
+
+Memory pressure (`PnMemPressure`) computes `tight_enter = max(8% * total, 768 MiB)`, `crit_enter = max(4% * total, 384 MiB)`, and `margin = max(4% * total, 250 MiB)`, setting `cache_trim_level` (`0`, `1`, `2`) and pausing LSFG under `Critical` RAM exhaustion.
+
+## Mesa RADV timeline probe skip and Vulkan 1.2 fallback (`vka_dev.c`)
+
+Two targeted device-bootstrap fixes in `engine/gfx/vk_android/vka_dev.c` broaden compatibility across Mesa RADV and older SoC BSPs:
+
+1. **Mesa RADV timeline probe skip (`tl_host_init`)**: When `cfg->dev.tl_host < 0` (auto) and `V.driver_id == VK_DRIVER_ID_MESA_RADV`, `tl_host_init()` immediately sets `V.tl_host = 0` and logs `timelines: skipped host-event probe on Mesa RADV: the GPU signals the timelines`, bypassing the 2-second `tl_zero_query_waits` timeout probe on Samsung Xclipse RADV.
+2. **Vulkan 1.2 compatibility tier**: `vka_dev.c` accepts devices reporting `VK_API_VERSION_1_2` (`dev_v13 == 0`) whenever the required promoted KHR/EXT extensions are exposed: `VK_KHR_dynamic_rendering` (plus `VK_KHR_create_renderpass2` and `VK_KHR_depth_stencil_resolve`), `VK_KHR_synchronization2`, `VK_KHR_timeline_semaphore`, `VK_EXT_extended_dynamic_state`, `VK_EXT_extended_dynamic_state2`, `VK_EXT_pipeline_creation_cache_control`, and `VK_EXT_subgroup_size_control`. Device entry points resolve dynamically between core 1.3 and `KHR`/`EXT` suffixes.
+
+## Multi-SoC hardware verification and gameplay proof
+
+All conformance runs below were verified at commit `b1a76da6d0a9` (`core-0.1.2`):
+
+| Device / SoC / Driver | Mode | Conformance | `PnMemStrategy` | `bcn_native_mask` / Tier | Key Observed Metrics |
+|---|---|---|---|---|---|
+| AYN Thor (`QCS8550`, Adreno 740, API 33) | Standard | `9/9 PASS` | `ExportedAlias` | `0x7f` | `3.642 s`, `334.34 FPS`, CPU `1.975 ms`, GPU `2.991 ms`, `0.574 W`, `rss_delta=+1.461 MiB` |
+| AYN Thor (`QCS8550`, Adreno 740, API 33) | Simulated Mali | `9/9 PASS` | `ShadowBufferPool` | `0x00` | `3.391 s`, `333.33 FPS`, CPU `2.019 ms`, GPU `3.000 ms`, `rss_delta=+0.086 MiB`, `22/22` pcache hits (`0.00 MiB`) |
+| Samsung Galaxy S24 FE (`SM-S731B`, Exynos 2400 `s5e9945`, Xclipse 940, SPAL `25.3.3` driver_id `21`, API 37, `7204 MB`) | Standard | `9/9 PASS` | `ShadowBufferPool` | `0x07`, `tier=mid`, `tex_cache=512MB` | `3.408 s`, `254.20 FPS`, `1.927 / 3.934 ms`, `rss_delta=-0.012 MiB` |
+| Samsung Galaxy S24 FE (`SM-S731B`, SPAL `25.3.3`, API 37) | Simulated Mali | `9/9 PASS` | `ShadowBufferPool` | `0x00` | `3.407 s`, `248.71 FPS`, `rss_delta=+0.172 MiB` |
+| Poco F6 (`Xiaomi 24069PC21G`, `SM8635`, Adreno 735, API 34, `11321 MB`) | Standard | `9/9 PASS` | `ExportedAlias` | `0x7f`, `tier=high`, `tex_cache=1024MB` | `3.592 s`, `254.06 FPS`, `rss_delta=-0.172 MiB` |
+| Poco F6 (`SM8635`, Adreno 735, API 34) | Simulated Mali | `9/9 PASS` | `ShadowBufferPool` | `0x00` | `3.578 s`, `246.22 FPS`, `rss_delta=+0.020 MiB` |
+| Infinix Note 60 Pro (`INFINIX X6878`, `SM7635`, Adreno 810, API 36, `7391 MB`, `thermal_status_start=moderate`) | Standard | `9/9 PASS` | `ExportedAlias` | `0x7f`, `tier=mid`, `tex_cache=512MB` | `4.049 s`, `368.04 FPS`, `1.450 / 2.717 ms`, `quirks=0x2a`, `scaled_vertex_missing_count=0` |
+| Infinix Note 60 Pro (`SM7635`, Adreno 810, API 36) | Simulated Mali | `9/9 PASS` | `ShadowBufferPool` | `0x00` | `3.651 s`, `111.07 FPS`, `rss_delta=+0.262 MiB` |
+
+Real commercial gameplay verification on Samsung Galaxy S24 FE (`SM-S731B`, *Batman: Arkham Asylum*):
+
+- **Samsung SPAL `25.3.3`**: `0 [RED]` lines, `bcn=partial (mask=0x7)`, `ShadowBufferPool`, `30.2 to 58.9 FPS` (overlay `32 FPS`, `31.5 ms` frame, `15.4 ms` GPU, `2.9 W`, `0.8 GB` game RAM), `243 MiB` images (`652`) compared to previous `116+ ms` stalls and `>1.5 GiB` image memory bloat.
+- **Mesa RADV 27.0**: `0 [RED]` lines, `skipped host-event probe on Mesa RADV`, `PlacedMap`, `bcn=native (mask=0x7f)`, `26.3 to 59.7 FPS`, `249 MiB` images (`653`).
+
+Real ARM Mali (`MaliStock`, `MaliPanVk`) and PowerVR devices should achieve equivalent stability via `ShadowBufferPool`, Rust `BC1` to `BC7` decoding, and RAM-tier cache limits, pending community `conformance-report.json` submissions and gameplay logs.
+
+## Failure diagnosis guide
+
+| Observed Symptom | Likely HAL Cause | Diagnostic Check / Resolution |
+|---|---|---|
+| Severe `100+ ms` CPU frame spikes on non-placed driver | `ShadowBufferPool` fallback or disabled `nvn_dirty` write-protect | Check `shadow pool` telemetry in `vka_perf.c` for `fast_skips %` and `hot_chunks` |
+| Black or missing UI/Scaleform shapes on Qualcomm Stock | Driver omits `USCALED`/`SSCALED` vertex buffer formats | Inspect `scaled_vertex_missing_count` in `hal.probe` or set `DM_VK_VIN_SCALED_CVT=1` |
+| Missing `BC4`-`BC7` normal/HDR maps on partial BCn driver | Driver rejected coarse `textureCompressionBC` or omitted upper BCn bits | Verify `bcn_native_mask` in `hal:` init log (`mask=0x07` routes `BC4`-`BC7` to `bcn.rs`) |
+| 2-second boot stall or timeline timeout warning on RADV | Host-event timeline probe triggered unnecessarily | Confirm `V.driver_id == 3` (`VK_DRIVER_ID_MESA_RADV`) skips `tl_zero_query_waits` |
+| `lmkd` kill or >1.5 GiB image heap bloat on 6-8 GB phone | Uncapped texture cache exceeding `MemAvailable` | Check `hal:` `tier=` / `tex_cache=` line and `hal-adapt:` `mem_pressure=` transitions |
+
+See [conformance.md](conformance.md), [frame-generation.md](frame-generation.md), [thermals-and-efficiency.md](thermals-and-efficiency.md), [gpu-drivers.md](../../players/faq/gpu-drivers.md), and [rendering.md](../../reference/rendering.md) for related diagnostics.
+
+## Authorship and credits
+
+The Multi-GPU Hardware Abstraction Layer (`crates/rt-gpu-hal`), `ShadowBufferPool` dirty-page architecture, per-format BCn probing, Adaptive-HAL tiering, and conformance verification were designed and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**), building on upstream Vulkan runtime, memory-limit, and decoder foundations by [igawa6](https://github.com/igawa6).

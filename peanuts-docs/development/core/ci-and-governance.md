@@ -1,0 +1,305 @@
+# CI Architecture Guardrails, Strangler-Fig Migration, and Governance
+
+Architectural rules written only in documentation decay rapidly under daily contributor volume. Peanuts Native therefore treats CI as the repository's architecture immune system: every subsystem boundary, layer separation rule, configuration invariant, copyright notice, and file-hygiene constraint is enforced mechanically on every pull request and push through focused GitHub Actions workflows and Python ratchets.
+
+```text
+  Pull Request / Local Commit
+         |
+         +--> [Local Gate] python3 scripts/rust_core_gate.py
+         |      cargo test --locked | cargo clippy -D warnings | 6 guard scripts |
+         |      18 unittest modules | LF-only check | check-publish.sh
+         |
+         +--> [GitHub API Guards (no PR checkout)]
+         |      protected-files.yml (.github/CODEOWNERS from base branch)
+         |      game-lane.yml       (single-game detection + kit-notes review ping)
+         |
+         +--> [Code & Policy Workflows]
+                policy.yml          (purity, game IDs, copyright, hot-path env,
+                                     no new C subsystems, no internal reflection)
+                rust-core.yml       (Rust workspace, cbindgen NDK clang C11/C++17)
+                conformance-apk.yml (standalone conformance APK + check-apk-holes)
+                docs.yml            (Markdown links/anchors + docs_style.py)
+                peanuts.yml         (tests/, importer ctest, profiles, pr_checks.sh)
+```
+
+## Strangler-Fig migration discipline
+
+Peanuts Native transitions from monolithic C and Python subsystems into the Rust `crates/` workspace without stalling `dev` or breaking active titles. Migration follows four strict Strangler-Fig rules:
+
+1. **Carve typed C99 seams before porting:** New Rust runtime crates (`rt-config`, `rt-gpu-hal`, `rt-framegen`, `rt-companion`) publish deterministic headers via `cbindgen` into `engine/include/` (`pn_engine_config.h`, `pn_gpu_hal.h`, `pn_framegen.h`, `pn_core_host_api.h`). Headers are never hand-edited.
+2. **Panic-safe, single-owner FFI:** Every `extern "C"` entry point wraps execution in `std::panic::catch_unwind` and converts failures into explicit C error enums or safe fallback values. Ownership never crosses language boundaries ambiguously: resources created in Rust are freed exclusively by Rust.
+3. **Prove parity before retiring legacy code:** Build-engine replacements must pass `crates/golden` SHA-256 byte-for-byte parity against the Python reference pipeline ([build-engine.md](build-engine.md)). Runtime replacements must pass `vka_conformance` synthetic scenarios ([conformance.md](conformance.md)) plus real-device FPS, thermal, and RAM verification.
+4. **Delete superseded C files rather than maintaining two paths:** Once a subsystem replacement is verified, the retired legacy C file is removed from `scripts/c_subsystem_baseline.json`, shrinking the C baseline monotonically (`scripts/check_no_new_c_subsystems.py`).
+
+### Migration tracks and exit bars
+
+| Migration Stage | Target Crates / Boundaries | Mandatory Exit Bar |
+|---|---|---|
+| **Build Engine & `.pnk` Foundation** | `archives`, `shader-split`, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`, `davdxpx/pnk-crates` | 100% SHA-256 parity in `crates/golden`; zero Scudo OOMs on large UE/Unity titles; on-device `profile.bin` compile |
+| **Control Plane & Epochs** | `rt-config`, `vka_rt_config.c`, `vka_ctl.c` | Zero `getenv()` / `VKA_ENV` in `MIGRATED_C_FILES` and `crates/rt-*`; 271/271 `game.tsv` -> `runtime.toml` -> `PnEngineConfig` tests passing |
+| **Multi-GPU HAL & Frame Generation** | `rt-gpu-hal`, `rt-framegen`, `vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `lsfg/*` | 9/9 PASS on `nxconformance` Standard and Simulated Mali modes; `fg.chain_smoke <= 4.0 MiB` RSS delta; `PN_GPU_FLOOR_BEAT=0` verified |
+| **Host, Companion & App Shell** | `rt-companion`, `CompanionDisplayController`, `PnkImporter`, `PnkStore`, `PnkCapabilitySheet` | Zero internal `Class.forName` reflection; `pn_companion_is_active() == 0` zero-idle verified; static Java dispatch |
+
+To track profile coupling across the 271-title corpus, `scripts/game_levels.py` prints each title's depth (`L0` data-only including `patches.tsv`, `L1` repair `goal: host` key or repair option in `docs_patches.py`, `L2` profile Python code in `patches.py`, `L3` game named in shared code), driving `L3` to zero and shrinking `L1` as root-cause fixes land.
+
+## Complete CI workflow matrix and internals
+
+Eleven workflows under `.github/workflows/` partition verification across fast policy checks, Rust/NDK compilation, Android APK packaging, profile validation, documentation checks, and nightly fuzzing:
+
+| Workflow | Triggers | Scope & Internal Mechanics |
+|---|---|---|
+| `policy.yml` | PR (`opened`, `reopened`, `synchronize`, `edited`, `labeled`, `unlabeled`) & push to `main`, `dev`, integration branches | Runs `check_copyright_headers.py`, `check_game_ids.py --new`, `check_core_purity.py` (writing a scope table to `GITHUB_STEP_SUMMARY`), `check_no_hotpath_env.py`, `check_no_new_c_subsystems.py`, `check_no_internal_reflection.py`, `py_compile`, 6 guardrail `unittest` suites, and `scripts/check-publish.sh` on PR diffs |
+| `rust-core.yml` | PR & push to `main`, `dev`, integration branches | Job `copyright-guard` validates maintainer headers first. Job `rust-core-gate` checks `cargo fmt --edition 2024 --check` on `spv-passes` and changed `crates/**/*.rs`, runs `scripts/rust_core_gate.py`, compiles and executes `engine/host/tests/t_android_texlimit.c` with `gcc -std=c11 -Wall -Wextra -Werror`, and runs Android NDK `aarch64-linux-android31-clang` C11 / `clang++` C++17 syntax checks over all four `engine/include/pn_*.h` headers plus `aarch64-linux-android33-clang` checks over `vka_readiness.c`, `vka_conformance.c`, `vka_hal.c`, `vka_rt_config.c`, `vka_shadow.c`, and `vka_bcn_fallback.c` |
+| `conformance-apk.yml` | Path-filtered PR & push (`vka_conformance.c`, `vka_hal.*`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_framegen.c`, `lsfg/**`, `app/src/conformance/**`, `ConformanceActivity.java`, `rt-config`, `rt-gpu-hal`, `rt-framegen`, `spv-passes`, `archives`) | Builds `app/out/nxnative-android-conformance.apk` with `aarch64-linux-android` + `cbindgen` (`-PnxApp=conformance -PnxGenericHost=true -PnxPackEngine=fake -PnxLabel="Peanuts Conformance"`), verifies package integrity via `scripts/check-apk-holes.py` and `aapt2 dump badging`, and uploads `nxnative-android-conformance` |
+| `peanuts.yml` | PR & push (`main`) | Job `checks` executes all `tests/test_*.py`, builds and runs `ctest` on `engine/peanuts/import` (including `ncz_test`), runs `check-profiles.sh`, `check-runtime-profile.sh`, `check-runtime-version.sh`, `game_levels.py`, and `check_game_ids.py --new`. Job `pr-checks` runs `scripts/pr_checks.sh` comparing PR head against merge-base on `dev` and `dev-0.1*` PRs |
+| `game-lane.yml` | PR touching `games/**`, `kits/games/**`, `kits/mods/**`; `pull_request_target` on PR events | Job `rules` (`pull_request`, read-only token) runs `scripts/pr_ready.py --base`, per-game `check-profiles.sh`, `scripts/kits.py equivalence --only`, and `packer/tests/test_docs.py`. Job `lane` (`pull_request_target`, zero checkout of PR code) inspects up to 300 changed files via GitHub API, applies the `game-lane` label when only one game's files changed, and mentions authors from `kits/games/<id>.tsv` |
+| `docs.yml` | Path-filtered PR & push (`peanuts-docs/**`, `CONTRIBUTING.md`, `README.md`, `engine/**`, `crates/**`, `games/**`, `docs_style.py`, `test_docs.py`) | Runs `python3 packer/tests/test_docs.py` (every relative link, GitHub heading anchor, symlink resolution, and doc index) and `python3 scripts/docs_style.py <base> HEAD` on PRs |
+| `protected-files.yml` | `pull_request_target` & `pull_request` | Reads `.github/CODEOWNERS` exclusively from the base branch via GitHub API (`contents/.github/CODEOWNERS`), checks changed and renamed filenames (up to 3,000 files), fails if an unlisted login touches a protected path, and closes unauthorized PRs on `pull_request_target` |
+| `catalog.yml` | Push to `main` on catalog inputs; daily cron (`23 3 * * *`); manual dispatch | On `igawa6/peanuts-native`, runs `scripts/games_catalog.py --refresh` and `scripts/issue_forms.py`, committing updates to `release/games.json`, `app/src/main/res/raw/peanuts_games.json`, `release/games.tsv`, `README.md`, `peanuts-docs/project/README.github.md`, and `.github/ISSUE_TEMPLATE` |
+| `fuzz.yml` | Nightly cron (`17 3 * * *`); manual dispatch | Runs `atheris` (libFuzzer) harnesses (`packer/fuzz/fuzz_*.py`) over synthetic in-code seeds against `packer/fuzz/known.tsv`; discoveries enter `packer/fuzz/corpus` and replay on every PR via `packer/tests/test_fuzz_corpus.py` |
+| `lint-python.yml` | Path-filtered PR & push (`**.py`, `pyproject.toml`, `lint.txt`, `lint_python_baseline.tsv`) | Guarded by `vars.UPSTREAM_CI == 'true'`; runs `ruff` and `pyright` against `packer/lint_python_baseline.tsv` so findings never grow above base |
+| `release-preview.yml` | Manual `workflow_dispatch` (`tag`, `version`, `version_code`, `create_draft_release`) | Builds tagged Conformance Preview APKs (`peanuts-native-conformance-<tag>.apk`), verifies with `check-apk-holes.py` and `aapt2`, writes `SHA256SUMS.txt`, uploads bundle artifacts, and restricts draft prerelease creation to `davdxpx` or `igawa6` |
+
+### Security isolation for `pull_request_target` workflows
+
+Two workflows (`protected-files.yml` and `game-lane.yml`'s `lane` job) run on `pull_request_target` so they can label or close pull requests without exposing repository secrets to untrusted fork code:
+
+- `protected-files.yml` never checks out the PR branch at all; it queries `.github/CODEOWNERS` from `ref="$BASE"` and compares changed/previous paths returned by `repos/$REPO/pulls/$PR/files`.
+- `game-lane.yml` `lane` checks out only `scripts/game_lane.py` from the default branch via sparse checkout, fetches changed file lists from the GitHub API, and reads `kits/games/<game>.tsv` from `$BASE`.
+
+### Android SDK, NDK, and toolchain pinning
+
+`conformance-apk.yml` and `release-preview.yml` pin exact Android build components (`platforms;android-36`, `build-tools;36.0.0`, `cmake;3.22.1`, `ndk;28.2.13676358`, JDK 17, Rust `aarch64-linux-android` target, and `cbindgen`), while `policy.yml` and `rust-core.yml` run with `PYTHONUTF8="1"` on Python `3.12` (`ubuntu-24.04`) and `peanuts.yml` / `game-lane.yml` run on Python `3.14` with `.github/requirements/lint.txt`. Every GitHub Action across `.github/workflows/` is pinned to an immutable commit SHA.
+
+### Fuzzing, catalog synchronization, and preview releases
+
+Three supporting workflows maintain parser hardening, catalog consistency, and signed preview distribution without slowing down normal pull requests:
+
+- **Nightly parser fuzzing (`fuzz.yml`):** Executes `packer/fuzz/fuzz_*.py` harnesses under `atheris` (libFuzzer) for a configurable duration (`60 s` default) using synthetic in-code seeds only (never game dumps). Known issues recorded in `packer/fuzz/known.tsv` are skipped; new crashes, hangs, or oversized allocations fail the nightly run and upload `fuzz-findings` artifacts for 30 days. Confirmed inputs are added to `packer/fuzz/corpus` and replayed on every PR via `packer/tests/test_fuzz_corpus.py`.
+- **Catalog and issue-form sync (`catalog.yml`):** Runs on `igawa6/peanuts-native` when `release/release-titles.txt`, `VERSION`, `release/games.tsv`, `games/*/game.tsv`, `games/*/README.md`, `scripts/games_catalog.py`, or `scripts/issue_forms.py` change on `main` (and daily at `23 3 * * *` UTC to pick up new companion releases). Regenerates `release/games.json`, `app/src/main/res/raw/peanuts_games.json`, `release/games.tsv`, `README.md`, `peanuts-docs/project/README.github.md`, and `.github/ISSUE_TEMPLATE`, keeping `About > Games` and issue forms synchronized without manual edits.
+- **Preview release builds (`release-preview.yml`):** Triggered manually via `workflow_dispatch` with explicit `tag`, `version`, `version_code`, and `create_draft_release`. Compiles `peanuts-native-conformance-<tag>.apk`, validates package structure via `check-apk-holes.py` and `aapt2`, generates `SHA256SUMS.txt`, uploads `preview-release-<tag>`, and gates GitHub draft prerelease creation strictly to `davdxpx` or `igawa6`.
+
+### Step-by-step execution of `policy.yml` and `rust-core.yml`
+
+`policy.yml` (`Policy & Architecture Guards`) executes ten sequential checks inside `ubuntu-24.04` (`timeout-minutes: 5`, `contents: read`):
+
+1. `check_copyright_headers.py` (with `--base` and `--pr-author` on PRs; full tree on push).
+2. `check_game_ids.py --new`.
+3. `check_core_purity.py` (`--base "$BASE_SHA" --pr-author "$PR_AUTHOR" --labels "$PR_LABELS" --summary-file "$GITHUB_STEP_SUMMARY"` on PRs; `--check-tree` on push).
+4. `check_no_hotpath_env.py`.
+5. `check_no_new_c_subsystems.py`.
+6. `check_no_internal_reflection.py`.
+7. `python3 -m py_compile scripts/check_*.py scripts/rust_core_gate.py`.
+8. Unit tests for all six guardrails (`tests/test_copyright_headers.py`, `test_core_purity.py`, `test_check_no_hotpath_env.py`, `test_no_new_c_subsystems.py`, `test_no_internal_reflection.py`, `test_protected_files.py`).
+9. `sh scripts/check-publish.sh "${{ github.event.pull_request.base.sha }}..HEAD"` (on pull requests).
+
+`rust-core.yml` (`Core Engine & Rust Workspace`) gates `rust-core-gate` (`timeout-minutes: 20`) behind `copyright-guard`:
+
+1. Installs `capstone` and `lz4` Python packages for `crates/golden` rewriter parity tests.
+2. Ensures `clippy`, `rustfmt`, and `cbindgen` are present; runs `cargo fmt --manifest-path crates/Cargo.toml -p spv-passes -- --check` and `--edition 2024 --check` on changed `crates/**/*.rs` files in PRs.
+3. Runs `python3 scripts/rust_core_gate.py` (Rust tests, Clippy `-D warnings`, guardrails, 18 unit tests, LF check).
+4. Compiles and executes `engine/host/tests/t_android_texlimit.c` natively with `gcc -std=c11 -Wall -Wextra -Werror -D_GNU_SOURCE`.
+5. Runs Android NDK `aarch64-linux-android31-clang` (`-x c -std=c11 -Wall -Wextra -Werror -fsyntax-only`) and `clang++` (`-x c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only`) across all four `engine/include/pn_*.h` headers, plus `aarch64-linux-android33-clang` syntax checks across `vka_readiness.c`, `vka_conformance.c`, `vka_hal.c`, `vka_rt_config.c`, `vka_shadow.c`, and `vka_bcn_fallback.c`.
+
+## Exact guardrail script specifications
+
+Every architectural invariant maps to a deterministic Python check under `scripts/` backed by unit tests in `tests/`.
+
+### `scripts/check_core_purity.py`
+
+Checks PR diffs (`--base ... --head ...`) and full repository trees (`--check-tree`) across five rules:
+
+1. **Layer classification (`classify_layer`):** Every modified path maps to one of seven layers:
+
+| Layer | Matched Repository Paths |
+|---|---|
+| `core` | `crates/`, `engine/` |
+| `packer` | `packer/` |
+| `app` | `app/` |
+| `games` | `games/`, `kits/games/`, `kits/mods/` |
+| `docs` | `peanuts-docs/`, `*.md` |
+| `ci` | `.github/`, `scripts/check_*.py`, `scripts/rust_core_gate.py` |
+| `other` | Any path outside the six layers above |
+
+2. **Layer boundary rule:** Mixing `games` profile edits with `core` (`crates/` or `engine/`) edits in the same pull request fails unless the PR author is in `MAINTAINERS` (`davdxpx`, `igawa6`) or a maintainer explicitly applies the `core-and-profile` label.
+3. **Per-game branch heuristic (`scan_added_core_lines`):** Scans added lines in `(crates|engine)/.*\.(rs|c|h|cc|cpp|hpp)$` (excluding `tests?/`, `examples?/`, `third_party/`, `fuzz/`, `test_*`, `*_test.rs`, `crates/golden/`, and `engine/mods/`) after stripping `//` and `/* */` comments (`strip_c_rust_comment`). Fails if code introduces:
+   - Any 16-hex Switch title ID (`(?<![0-9A-Fa-f])0[14]00[0-9A-Fa-f]{12}(?![0-9A-Fa-f])`) except firmware/system titles (`01000000000[0-9a-f]{5}`).
+   - Explicit comparisons against `title_id` or `game_id` (`strcmp`, `strncmp`, `==`, `!=` against string or `0x0100...`/`0x0400...` literals).
+   - `DM_GAME_*` per-game macro tokens (`\bDM_GAME_[A-Za-z0-9_]+`) in added diff lines.
+4. **Anti-ratchet baseline guard:** Compares entry counts before and after the PR for three protected baseline files:
+   - `release/game-ids-allowlist.tsv` (active non-comment line count)
+   - `scripts/c_subsystem_baseline.json` (length of `"files"` array)
+   - `packer/lint_python_baseline.tsv` (sum of finding counts)
+   Baseline counts may only shrink or stay equal unless a maintainer in `MAINTAINERS` applies the `baseline-update` label.
+5. **LF hygiene and PR scope summary:** Rejects `\r` bytes in added/modified non-Windows files (allowing `.bat`, `.ps1`, `.cmd`, and binary formats listed in `BINARY_EXTS`) and across `crates`, `scripts`, `.github`, and `peanuts-docs` (`LF_TREE_ROOTS`) in `--check-tree`. Emits a layer/LOC Markdown table to `--summary-file` (`GITHUB_STEP_SUMMARY`) and warns when a PR spans more than 3 layers or adds more than 1,500 lines.
+
+Local invocations:
+
+```sh
+python3 scripts/check_core_purity.py --check-tree
+python3 scripts/check_core_purity.py --base origin/dev --head HEAD
+```
+
+### `scripts/check_game_ids.py --new`
+
+Enforces [ARCHITECTURE.md](../../project/ARCHITECTURE.md#rules) Rule P5 across shared decision code:
+
+- **Target scope (`SHARED` minus `NOT_SHARED`):** Scans `crates/`, `engine/{host,gfx,peanuts,include,sanitizers}/`, `packer/`, `scripts/`, and `app/src/main/` across `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.rs`, `.py`, `.java`, `.kt`, `.sh`, `.gradle`, `.cmake`, and `CMakeLists.txt` (excluding tests, `fuzz/`, `third_party/`, `rewriter_equiv/`, `examples/`, `crates/golden/`, `games/`, `packer/ios_metal.py`, `packer/docs_patches.py`, and `scripts/repo_move.py`).
+- **Detection:** Extracts all `main=<32-hex build ID>` tokens from `games/*/game.tsv`, strips comments (`Stripper` handling both `#`/`"""` Python and `//`/`/* */` C/Rust/Java syntax), and flags any non-system 16-hex title ID (`0100...` / `0400...`) or 16-to-32-hex build ID prefix not already recorded in `release/game-ids-allowlist.tsv`.
+- **CLI modes:** `--new` (fail on non-allowlisted IDs), `--paths A B` (targeted files), `--warn` (emit GitHub `::warning` / `::notice` annotations without failing), and `--write-allowlist` (maintainer-only allowlist refresh when retiring entries).
+
+### `scripts/check_copyright_headers.py`
+
+Enforces maintainer-only copyright attribution across repository sources and PR diffs:
+
+- **Allowed holders (`ALLOWED_AUTHORS`):** Only `davdxpx` and `igawa6` may hold or add `Copyright` or `SPDX-FileCopyrightText` lines in repository source files (`.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.rs`, `.java`, `.kt`, `.py`, `.sh`, `.gradle`) under `crates`, `app/src/main/java`, `app/src/ondevice/java`, `app/src/jvmtest`, `scripts`, `tests`, `packer`, and `engine/{include,peanuts,host,gfx}`.
+- **Format & PR enforcement:** Rejects non-maintainer PR authors who add or modify copyright lines (even in `LICENSE`/`NOTICE`), rejects combined three-way contributor strings in per-file headers (`COMBINED_THREE_WAY_RE`, keeping combined attribution in `LICENSE` / `NOTICE` only), and checks the first 25 lines of every scanned tree file.
+- **Third-party exemptions (`SKIP_EXACT` and `SKIP_PREFIXES`):** Vendored and inherited components (`third_party/`, `packer/spirv_cross_bin/`, `app/src/main/assets/licenses/`, `engine/gfx/vk_android/{gsr2,sgsr,lsfg}/`, `engine/peanuts/rt/{mods,shim}/`, `vka_memu*`, `nvn.h`, `nvn_tex.c`, `vka_exec.c`, `vka_fileback.h`, `vka_present_sgsr.h`, `fpslocker_rows.h`) retain their upstream notices untouched in tree scans, while non-maintainer PRs still cannot inject new `Copyright` lines outside `third_party/` and `packer/spirv_cross_bin/`.
+- **Standard file headers for new or refactored core modules:**
+
+```c
+// Peanuts Native - <Short Subsystem Title>
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+```
+
+Refactored or ported upstream subsystems include the upstream credit line:
+
+```c
+// Peanuts Native - <Short Subsystem Title>
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Based on upstream Peanuts Native <subsystem> by igawa6.
+```
+
+### `scripts/check_no_hotpath_env.py`
+
+Enforces the single-configuration-boundary rule ([runtime-config.md](runtime-config.md)):
+
+- **Scope:** Scans every `.rs` file in `crates/rt-*` (exempting `crates/rt-config/` exclusively) plus every C/C++/header file registered in `MIGRATED_C_FILES` (39 Vulkan C/H files spanning `vka_hal`, `vka_rt_config`, `vka_shadow`, `vka_bcn_fallback`, `lsfg_*`, `vka_bind`, `vka_fps`, `vka_gl`, `vka_rcgpu`, `vka_spvpatch`, `vka_dev`, `vka_present`, `vka_pso`, `vka_draw`, `vka_tex`, `vka_exec`, `vka_enc`, `vka_gbar`, `vka_gprof`, `vka_memu`, `vka_mem`, `vka_imgmem`, `vka_sparse`, `vka_tbuf`, `vka_fd_alias.h`, `vka_shader`, `vka_shlib`, `vka_selftest`, `vka_capture`, `vka_nanscan`, `vka_framegen`, `vka_perf`, `vka_worker`, `vka_fsr3`, `vka_dlss`, `vka_guest`). Only intentional bootstrap and standalone CLI entry points (`vka_ctl.c`, `vka_driver.c`, `vka_conformance.c`, `vka_replay.c`) stay outside `MIGRATED_C_FILES`.
+- **Forbidden patterns (`FORBIDDEN_PATTERNS`):** Strips comments and string literals (`CodeStripper`) and fails on any match of:
+  - `getenv()` or `secure_getenv()` (`\b(?:secure_)?getenv\s*\(`)
+  - `std::env::var` (`\b(?:std::)?env::(?:var|var_os|vars|vars_os)\b`)
+  - `VKA_ENV` (`\b(?:VKA_ENV(?:F|_OPT|_STR)?|vka_env_(?:slow|opt_slow|str))\s*\(`)
+- **CLI flags:** `--paths <files>` (targeted PR check), `--manifest <file>`, and `--list-migrated`.
+
+### `scripts/check_no_new_c_subsystems.py`
+
+Enforces the Strangler-Fig migration direction:
+
+- Scans `.c`, `.cc`, `.cxx`, and `.cpp` files under `DEFAULT_ROOTS` (`engine/`, `app/host/`) and compares the sorted list against `scripts/c_subsystem_baseline.json`.
+- Any unapproved new C/C++ file fails CI; new runtime or packer subsystems must live in Rust under `crates/` and expose `cbindgen` C99 headers in `engine/include/pn_*.h`. Only maintainers update the shrinking baseline via `--update-baseline`.
+
+### `scripts/check_no_internal_reflection.py`
+
+Enforces compile-time Java dispatch ([companion-and-extensions.md](companion-and-extensions.md)):
+
+- Scans all `.java` files under `app/src/main/java` and `app/src/ondevice/java`, stripping `//` and `/* */` comments (`strip_comments_keep_lines`), folding string literal concatenations (`_fold_string_concats`), and resolving local `String` constants (`_extract_string_constants`).
+- Permits explicit Android/Java framework reflection (`android.*`, `androidx.*`, `dalvik.*`, `java.*`, `javax.*`), and fails on any `Class.forName(...)` targeting `dev.peanuts.*` or `dev.nxnative.*` (or unresolved reflection inside files referencing internal prefixes).
+
+Local check:
+
+```sh
+python3 scripts/check_no_new_c_subsystems.py
+python3 scripts/check_no_internal_reflection.py
+```
+
+### `scripts/rust_core_gate.py`
+
+The unified local and CI verification command (`python3 scripts/rust_core_gate.py [--offline] [--check-publish <BASE_REF>]`):
+
+| Step | Action Executed |
+|---|---|
+| `1` | `cargo test --manifest-path crates/Cargo.toml --workspace --locked` |
+| `2` | `cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets -- -D warnings` |
+| `3` - `3f` | `check_no_hotpath_env.py`, `check_no_new_c_subsystems.py`, `check_no_internal_reflection.py`, `check_copyright_headers.py`, `check_game_ids.py --new`, `check_core_purity.py --check-tree` |
+| `4` | `python3 -m unittest -v` across all 18 core Python and JVM test suites (`test_check_no_hotpath_env`, `test_no_new_c_subsystems`, `test_no_internal_reflection`, `test_copyright_headers`, `test_core_purity`, `test_conformance_hal`, `test_pnk_importer`, `test_rust_pack_bridge`, `test_packservice_rust_cutover`, `test_core_rt_fixes`, `test_mali_hal_shadow`, `test_hal_rt_migration`, `test_framegen_ui`, `test_conformance_apk`, `test_ctl`, `test_wp20_companion_and_rewrite`, `test_android_readiness`, `test_android_recommend`) |
+| `5` | `check_lf_only()` verifying zero CR (`\r`) bytes across `LF_CHECK_ROOTS` (`crates/`, `engine/include/pn_*.h`, migrated C files, `app/` core Java/C sources, `scripts/`, `tests/`, `.github/workflows/`, `CODEOWNERS`, `pull_request_template.md`) |
+| `6` | Optional `scripts/check-publish.sh <BASE_REF>` |
+
+## `.github/CODEOWNERS` governance and protected paths
+
+[CODEOWNERS](../../../.github/CODEOWNERS) protects CI workflows, signing keys, licensing, release version files, ratchet baselines, and all guardrail scripts so a pull request cannot weaken its own checks. `.github/workflows/protected-files.yml` evaluates `.github/CODEOWNERS` directly from the base branch (validated by `tests/test_protected_files.py`: no wildcards, no team names, last matching path wins):
+
+| Protected Path | Authorized Maintainers |
+|---|---|
+| `/.github/CODEOWNERS`, `/.github/workflows/` | `@igawa6 @davdxpx` |
+| `/LICENSE`, `/VERSION`, `/kits/signing-key.pub` | `@igawa6 @davdxpx` |
+| `/release/game-ids-allowlist.tsv`, `/scripts/c_subsystem_baseline.json`, `/packer/lint_python_baseline.tsv` | `@igawa6 @davdxpx` |
+| `/scripts/check_copyright_headers.py`, `/scripts/check_core_purity.py`, `/scripts/check_game_ids.py`, `/scripts/check_no_hotpath_env.py`, `/scripts/check_no_new_c_subsystems.py`, `/scripts/check_no_internal_reflection.py`, `/scripts/rust_core_gate.py` | `@igawa6 @davdxpx` |
+
+Any pull request from an unlisted account that touches or renames a protected path fails immediately and is closed on `pull_request_target` with a list of the protected paths touched.
+
+### Maintainer-only pull request labels and explicit overrides
+
+Because GitHub restricts label assignment to repository maintainers with write permissions, several policy workflows rely on explicit labels as auditable architectural sign-offs:
+
+| Label | Applied By | Effect on CI Guardrails |
+|---|---|---|
+| `core-and-profile` | Maintainers (`davdxpx` / `igawa6`) | Permits a single PR to touch both `games/` profiles and `crates/` or `engine/` core code in `check_core_purity.py` |
+| `baseline-update` | Maintainers (`davdxpx` / `igawa6`) | Permits updating anti-ratchet baselines (`release/game-ids-allowlist.tsv`, `scripts/c_subsystem_baseline.json`, `packer/lint_python_baseline.tsv`) when paired with `CODEOWNERS` authorization |
+| `migration` | Maintainers | Paired with an `"Identical output:"` body line, converts `pr_ready.py` split-rule and kit-notes checks into informational notes during maintainer-led profile migrations (`game-lane.yml`) |
+| `game-lane` | `game-lane.yml` (`game_lane.py`) | Marks a PR that modifies strictly one game's files (`games/`, `kits/games/`, `kits/mods/`) and routes it to daily kit-fix batching |
+
+## Commit hygiene, stacked PRs, and documentation rules
+
+### Pull request workflow and `pr_ready.py` verification
+
+Every contributor pull request follows `.github/pull_request_template.md` and `CONTRIBUTING.md`:
+
+- **Branching and stacked PRs:** Normal feature and profile PRs target `dev` (rebased onto `dev`, never merging `dev` into the branch). Large cross-layer work splits into single-layer stacked PRs declaring `Depends on: #<n>` in the pull request body (`scripts/pr_ready.py`, `.github/pull_request_template.md`).
+- **PR template requirements:** Contributors check the single primary layer (`Core runtime / GPU HAL / Rust crates`, `Android app / UI / build bridge`, `Packer tools / pipeline`, `Game profile`, or `Documentation / CI / scripts`), list exact hardware tested (device, SoC, GPU, driver), use `"should"` for unmeasured hardware behavior, and confirm all four Architecture Checklist boxes (zero game/build IDs in shared code, zero hot-path `getenv()`, new subsystems in `crates/`, maintainer-only copyright headers, LF endings, zero external tool attribution).
+- **Versioned seams (P4 in [ARCHITECTURE.md](../../project/ARCHITECTURE.md#rules)):**
+  - `pack.tsv` stays at `format 1`; new facts use optional rows.
+  - Edits to Python rewriter files (`packer/patch_nso.py` and `REWRITER`) either attach a byte-identical `packer/rewriter_equiv/` copy verified by `packer/tests/test_rewriter_equiv.py` or explicitly declare `"Rewrite output: changes (<what>)"` in the PR body.
+  - Observation gate numbers in `release/obs-gates.tsv` are strictly append-only (`tests/test_obs_gates.py`), never renumbered or reused.
+  - Shader chain changes (`packer/dmsh_*.py`, `vk_android_*.py`) require regenerating `dmsh_chain.lock`, `dmsh_chain.h`, and `dmsh_chain_vk.h` via `tool_lock.py`, `dmsh_chain.py --header`, and `vk_android_build.py --header` by maintainers, plus a shader impact report (`scripts/vk_impact.py`, `pr_ready.py --impact`).
+
+### Game-lane PR isolation (`game-lane.yml`)
+
+Single-game profile PRs follow a dedicated fast lane:
+
+1. Modify only `games/<title ID>/`, the game's row in `games/README.md`, and `kits/games/<title ID>.tsv` (no engine, launcher, or shared table edits; no binaries such as `vk_prewarm.bin`; no files over 10 MB).
+2. Pass `python3 scripts/pr_ready.py`, `sh scripts/check-profiles.sh <title ID>`, `python3 scripts/kits.py equivalence --only <title ID>`, `python3 packer/docs_patches.py`, and `python3 engine/peanuts/profile/gen_runtime_profile.py check-all`.
+3. Attach Tier A (named device, driver, full log, gameplay notes) or Tier B (10+ min Adreno Turnip gameplay with measured frame times, 10 s game-clock verification, peak RAM, and `.keys` files) evidence.
+
+### Publish hygiene (`scripts/check-publish.sh`)
+
+`scripts/check-publish.sh <since-ref>..HEAD` enforces two hard release gates before code reaches GitHub:
+
+- **Rule 1 (Zero external tool attribution):** Inspects commit author/committer metadata and commit message bodies (`%an`, `%ae`, `%cn`, `%ce`, `%B`) and fails on any external tool/vendor identity or `Co-Authored-By`, `Signed-off-by`, `Generated with`, or `Assisted-by` attribution trailer.
+- **Rule 2 (Zero private data):** Scans changed non-third-party files (`git diff --diff-filter=d`) for private LAN IP ranges, local workstation home or mount paths, `adb` wireless TCP ports, or personal email addresses.
+
+### Documentation verification (`docs_style.py` and `test_docs.py`)
+
+`docs.yml` runs two verification tools on every documentation pull request:
+
+- **`scripts/docs_style.py <base> HEAD`:** Inspects added vs removed Markdown diff hunks under `peanuts-docs/` (skipping script-generated pages `symptoms.md`, `game-patches.md`, `CONTRIBUTORS.md`, `nxnative.md`) and fails if any Unicode em dash (`U+2014`), en dash (`U+2013`), or bullet character (`U+2022`) is added. Use ASCII hyphens `-`, colons `:`, commas, or `"to"` instead.
+- **`packer/tests/test_docs.py`:** Validates that every relative Markdown file link and GitHub heading `#anchor` resolves across the entire repository (following symlinks from their own directory), verifies generated indexes (`symptoms.md`, `game-patches.md`, `nxnative.md`), and enforces `games/<id>/README.md` + `games/README.md` coverage.
+
+## Quick troubleshooting for common CI failures
+
+| CI Failure / Script | Root Cause | Exact Fix |
+|---|---|---|
+| `check_core_purity.py` layer boundary error | PR edits both `games/` and `crates/` or `engine/` | Split into stacked PRs (`Depends on: #<n>`) or request maintainer `core-and-profile` label |
+| `check_game_ids.py --new` failure | Switch title ID or build ID added inside `crates/` or shared `engine/` | Move per-game tuning into `.pnk` `runtime.toml` / `patches.toml` or `games/<title ID>/` |
+| `check_no_hotpath_env.py` failure | `getenv()` or `VKA_ENV*` added inside `crates/rt-*` or `MIGRATED_C_FILES` | Add typed field to `PnEngineConfig` / `PnLiveControls` in `crates/rt-config` and regenerate `pn_engine_config.h` |
+| `check_no_new_c_subsystems.py` failure | New `.c`/`.cpp` file created under `engine/` or `app/host/` | Implement new subsystem under `crates/` and expose via `cbindgen` in `engine/include/` |
+| `check_no_internal_reflection.py` failure | `Class.forName("dev.peanuts...")` or `"dev.nxnative..."` in Java | Replace with direct static Java method or callback interface |
+| `check_copyright_headers.py` failure | Non-maintainer modified a copyright header or used combined text | Leave existing headers intact; keep per-file headers strictly to maintainer format |
+| `docs_style.py` / `test_docs.py` failure | Added em/en dash or bullet, CRLF, or broken relative link/anchor | Replace dashes with `-`, `:`, or `,`; normalize to LF; verify target heading slug |
+
+## `GPL-3.0-only` and upstream MIT licensing boundaries
+
+Peanuts Native maintains explicit license boundaries across its inherited base and newly designed Rust core:
+
+| Component / Layer | License | Boundary Details |
+|---|---|---|
+| Upstream base (`nxnative` / `Swap2-Native`) | `MIT` | Preserved in [LICENSE](../../../LICENSE) and retained on unmodified MIT files |
+| Rust Core Workspace (`crates/`) & `davdxpx/pnk-crates` | `GPL-3.0-only` | Declared in [crates/Cargo.toml](../../../crates/Cargo.toml) (`license = "GPL-3.0-only"`, `Copyright (C) 2026 davdxpx`), enforced per-file by `check_copyright_headers.py` |
+| GPL runtime & translator modules (`lsfg`, `libdmsh_xlate.so`, `vka_memu.c`, `ooz`) | `GPL-3.0-or-later` | Detailed in [app/NOTICE.md](../../../app/NOTICE.md); linking these and `crates/` makes the distributed Android APK and `libnxhost.so` a GPL-3.0 work as a whole |
+| Third-party attributions | Upstream notices | Isolated under `third_party/`, `NOTICE`, `THIRD_PARTY_NOTICES*`, and [app/NOTICE.md](../../../app/NOTICE.md) |
+
+## Authorship and governance attribution
+
+The Strangler-Fig Rust migration discipline, CI purity and anti-ratchet guardrails, `CODEOWNERS` governance model, and conformance release workflows were designed and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**), integrating upstream profile lane checks, fuzzing, catalog generation, and repository guardrails established by [igawa6](https://github.com/igawa6).
