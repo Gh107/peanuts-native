@@ -246,9 +246,9 @@ Three FFI safety rules apply across every header:
 | `tests/` | Unit, JNI, conformance APK, HAL, `ctl`, and guardrail test suites |
 | `peanuts-docs/` | Player, multiplayer, development, reference, and project documentation ([docs index](../../README.md)) |
 
-## Verified 4-SoC multi-GPU hardware baseline matrix (`core-0.1.2`)
+## Verified multi-GPU hardware baseline matrix and validation ledger
 
-The standalone Conformance APK (`dev.peanuts.android.conformance`, built from commit `b1a76da6d0a9` / tag `core-0.1.2`) executes 9 deterministic synthetic scenarios (`hal.probe`, `hal.adaptive`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`) without proprietary game dumps. Real ARM Mali (`MaliStock`, `MaliPanVk`) and PowerVR gameplay runs are awaiting community verification and should match the Simulated Mali fallback behavior proved across all four tested SoCs:
+The standalone Conformance APK (`dev.peanuts.android.conformance`) executes 9 deterministic synthetic scenarios (`hal.probe`, `hal.adaptive`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`) without proprietary game dumps. Across `core-0.1.0` through `core-0.1.2`, **32 Conformance JSON reports**, **17 playtest/diagnostic logs**, and **5 on-device build bundles** verified real Qualcomm Adreno, ARM Mali, and Samsung Xclipse silicon alongside Simulated Mali stress mode. Full wave timelines, device breakdowns, and real-game playtest logs are recorded in [validation/README.md](validation/README.md).
 
 | Device / SoC / GPU | Driver / Mode | Conformance Result | Key Verified Metrics & Real Gameplay Observations |
 |---|---|---|---|
@@ -274,11 +274,11 @@ Checked on Windows (`cargo test --manifest-path crates/Cargo.toml --release --of
 | `unityfs` (512 KiB / 8 blocks LZMA1) | `1.763 ms` | `1.303 ms` (in-proc) | Byte-exact vs Python `lzma` + SerializedFile v17/v22 |
 | `shader-split` E2E (`pfs0`/`romfs`/`yaz0`/`shader_split`) | - | - | 3/3 PASS, exact parity |
 
-## Core architecture handbook: 10-chapter index
+## Core architecture handbook: 11-chapter index
 
 | # | Chapter | Focus |
 |---|---|---|
-| 1 | [README.md](README.md) | Historical diagnosis, 4-layer architecture, 6 invariants, 15-crate map, `cbindgen` ABIs, and 4-SoC baselines |
+| 1 | [README.md](README.md) | Historical diagnosis, 4-layer architecture, 6 invariants, 15-crate map, `cbindgen` ABIs, and hardware baselines |
 | 2 | [core-kit-contract.md](core-kit-contract.md) | Core-to-Kit contract, `.pnk` bundle anatomy, `profile/runtime.toml`, `patch-ops/1`, `profile.bin`, `pnk-crates`, and 3-tier Ed25519 trust |
 | 3 | [runtime-config.md](runtime-config.md) | `PnEngineConfig`, atomic `PnLiveControls` (210 keys), `PnConfigStrTable` (46 slots), Universal Epoch Gates (`1..13`), and hot-path `getenv()` elimination |
 | 4 | [thermals-and-efficiency.md](thermals-and-efficiency.md) | Tile-GPU efficiency, `PN_GPU_FLOOR_BEAT=0` clock discipline, live 5-second thermal/RAM scaling, and zero-idle power pacing |
@@ -288,6 +288,7 @@ Checked on Windows (`cargo test --manifest-path crates/Cargo.toml --release --of
 | 8 | [companion-and-extensions.md](companion-and-extensions.md) | Modular `PnCoreHostApi` extension ABI (`crates/rt-companion`), declarative `.pnk` anchors, `CompanionDisplayController`, and static Java dispatch |
 | 9 | [conformance.md](conformance.md) | Standalone `nxconformance` binary, Conformance APK (`dev.peanuts.android.conformance`), `peanuts-conformance/2` telemetry, and 9 synthetic probes |
 | 10 | [ci-and-governance.md](ci-and-governance.md) | Strangler-Fig migration discipline, 11-workflow CI matrix, policy/purity/ID/copyright/reflection guardrails, `CODEOWNERS`, and `GPL-3.0-only` licensing |
+| 11 | [validation/README.md](validation/README.md) | Multi-GPU field-testing ledger (`core-0.1.0` to `core-0.1.3`), wave timeline, Adreno/Mali/Xclipse reports, and real-game playtest/build logs |
 
 Related kit specifications live in [pnk-kits.md](../pnk-kits.md) and [BUILD-KITS.md](../BUILD-KITS.md).
 

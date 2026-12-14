@@ -1,0 +1,50 @@
+# Qualcomm Adreno Hardware Validation Ledger
+
+Qualcomm Adreno GPUs span both `QualcommStock` (`VK_DRIVER_ID_QUALCOMM_PROPRIETARY`, `driver_id = 8`) and Mesa Turnip (`TurnipAdreno`, `driver_id = 18`). Conformance testing covered **six distinct Adreno generations** (`Adreno 720`, `735`, `740`, `750`, `810`, `830`, `840`), paired with Odin 3 `SM8750` ABBA smoke baselines.
+
+## Device conformance summary (Standard and Simulated Mali)
+
+| Device | SoC / API / Hz | GPU & Driver Build | Wave | Mode | Result | `bcn_mask` | `mem_strategy` | `perf.soak` FPS (CPU / GPU ms) | `mem.leak_10k` RSS Delta |
+|---|---|---|---|---|---:|---|---|---|---|
+| `samsung SM-S948B` | `SM8850` / API 37 / `120 Hz` | Adreno 840 (`0x8034a013`, ID 8) | `0.1.2` | Std | **8/9 PASS** (1 fail) | `0x7f` | `PlacedMap` | **1394.77** (`0.52 / 0.72 ms`) | `+5.03 MiB` (`placed_delta=0 B`, `+12.8 C` soak) |
+| `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.0` | Std | `7/9` (`rt_linger` fail) | `0x7f` | `ExportedAlias` | **306.12** (`1.36 / 3.27 ms`) | `+0.20 MiB` (`0 B`) |
+| `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.0` | SimMali | `7/9` (`rt_linger` fail) | fallback | `ShadowBufferPool` | **301.37** (`1.37 / 3.32 ms`) | `0.00 MiB` (`0 B`) |
+| `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.1` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **426.05** (`0.90 / 2.35 ms`) | `-0.45 MiB` (`0 B`) |
+| `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.1` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **285.29** (`1.44 / 3.51 ms`) | `0.00 MiB` (`0 B`) |
+| `Infinix X6878` | `SM7635` / API 36 / `90 Hz` | Adreno 810 (`0x8032004a`, ID 8) | `0.1.0` | Std | `7/9` (`rt_linger` fail) | `0x7f` | `ExportedAlias` | **132.92** (`3.22 / 7.52 ms`) | `+0.13 MiB` (`0 B`) |
+| `Infinix X6878` | `SM7635` / API 36 / `90 Hz` | Adreno 810 (`0x8032004a`, ID 8) | `0.1.0` | SimMali | `7/9` (`rt_linger` fail) | fallback | `ShadowBufferPool` | **145.01** (`3.10 / 6.90 ms`) | `0.00 MiB` (`0 B`) |
+| `Infinix X6878` | `SM7635` / API 36 / `90 Hz` | Adreno 810 (`0x8032004a`, ID 8) | `0.1.1` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **379.84** (`1.46 / 2.63 ms`) | `-0.32 MiB` (`0 B`) |
+| `Infinix X6878` | `SM7635` / API 36 / `90 Hz` | Adreno 810 (`0x8032004a`, ID 8) | `0.1.1` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **110.27** (`3.62 / 9.07 ms`) | `0.00 MiB` (`0 B`) |
+| `Infinix X6878` | `SM7635` / API 36 / `90 Hz` | Adreno 810 (`0x8032004a`, ID 8) | `0.1.2` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **368.04** (`1.45 / 2.72 ms`) | `-0.35 MiB` (`0 B`) |
+| `Infinix X6878` | `SM7635` / API 36 / `90 Hz` | Adreno 810 (`0x8032004a`, ID 8) | `0.1.2` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **111.07** (`3.26 / 9.00 ms`) | `0.00 MiB` (`0 B`) |
+| `OnePlus CPH2691` | `SM8650` / API 37 / `120 Hz` | Adreno 750 (`0x802fa031`, ID 8) | `0.1.1` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **235.01** (`2.89 / 4.26 ms`) | `-2.00 MiB` (`0 B`) |
+| `OnePlus CPH2691` | `SM8650` / API 37 / `120 Hz` | Adreno 750 (`0x802fa031`, ID 8) | `0.1.1` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **215.86** (`2.97 / 4.63 ms`) | `0.00 MiB` (`0 B`) |
+| **AYN Thor** | `QCS8550` | Adreno 740, Stock | `0.1.2` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **334.34** (`1.98 / 2.99 ms`) | `+1.461 MiB` |
+| **AYN Thor** | `QCS8550` | Adreno 740, Stock | `0.1.2` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **333.33** (`2.02 / 3.00 ms`) | `+0.086 MiB` |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.1` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **249.34** (`2.22 / 4.01 ms`) | `-0.24 MiB` (`0 B`) |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.1` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **251.18** (`2.23 / 3.98 ms`) | `0.00 MiB` (`0 B`) |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.2` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **254.06** (`2.20 / 3.94 ms`) | `+0.20 MiB` (`0 B`) |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.2` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **246.22** (`2.28 / 4.06 ms`) | `+0.14 MiB` (`0 B`) |
+| `vivo V2404` | `SM7550` / API 36 / `60 Hz` | Adreno 720 (`0x802a4001`, ID 8) | `0.1.0` | Std | **8/8 PASS** | `0x7f` | `ExportedAlias` | **194.54** (`2.20 / 5.14 ms`) | `0.00 MiB` (`0 B`) |
+
+## Key engineering observations across Adreno devices
+
+### Adreno 840 (`SM8850`) `PlacedMap` and `mem.leak_10k` behavior (`core-0.1.2`)
+
+On `samsung SM-S948B` (`Android 17` / API 37, `3660 / 11084 MiB` RAM), the stock Qualcomm driver `0x8034a013` now exposes `VK_EXT_map_memory_placed` natively, selecting `QualcommStock` + `PlacedMap` (`quirks=0x0a`, `bcn_mask=0x7f`, `tier=high`, `tex_cache=1024 MiB`, `staging=96 MiB`, `workers=4`). Eight of nine conformance scenarios passed, with `perf.soak` hitting **1394.77 FPS** (`0.519 ms` CPU / `0.717 ms` GPU, `+12.8 C` thermal rise across `4185` frames).
+
+`mem.leak_10k` reported `placed_delta=0 B` yet total RSS grew `+5.03 MiB` (exceeding the `4.00 MiB` pass ceiling). Because `VkDeviceMemory` placed allocations balanced at `0 B`, commit `f5b0a0ec6` added `/proc/self/smaps_rollup` breakdown (`anon`, `file`, `shmem`) plus `vkUnmapMemory` retention counters (`um_kept / um_n`) directly into `mem.leak_10k` so `core-0.1.3` separates kernel/driver ashmem retention from guest mapping leaks. Commit `vka_conformance` signed delta formatting further protects against unsigned underflow when deferred frees drop `placed1 < placed0`.
+
+### Adreno 735 (`SM8635`) Stock prewarm threshold vs Turnip
+
+In Poco F6 field playtests ([playtests-and-builds.md](playtests-and-builds.md)), comparing Stock Qualcomm `Vulkan 1.3.128` (`512.762.18`, `af856151b0`) against `Turnip-Peanuts-A6xx-A7xx-2648b2059f` highlighted a real driver boundary:
+
+1. `QualcommStock` automatically disables background pipeline prewarm (`DM_VK_PREWARM=0`, `prewarm: off`) on driver versions below `512.800`, keeping all `285` recorded pipeline keys from compiling ahead of gameplay on *Sonic x Shadow Generations* so the main thread skipped draws while compiling `231` pipelines asynchronously.
+2. `TurnipAdreno` (`Mesa 27.0.0-devel`, Vulkan `1.4.367`) enabled `PlacedMap` (`quirks=0x0c`), prewarmed `33` pipelines ahead in `0.0 s`, and shifted the thermal/power ceiling cleanly until CPU thermal throttling (`throttle red`: big/prime cores dropped from `2803 / 3014 MHz` to `1401 / 1324 MHz`).
+
+### Odin 3 (`SM8750`) and AYN Thor (`QCS8550`) ABBA baseline telemetry
+
+Automated smoke harness upgrades in PR #14 (`393e89f82`, [device_smoke.py](../../../../scripts/device_smoke.py)) captured power, thermal, RSS, and p99 frame baselines on both devices:
+
+- **AYN Thor (`QCS8550`, Adreno 740):** Disabling periodic KGSL clock-floor beats (`PN_GPU_FLOOR_BEAT=0`) dropped *Super Mario Odyssey* average wattage from **`3.65 W`** to **`2.58 to 2.71 W`** at **`59.8 FPS`**, matching early `v0.1.5-1` thermals.
+- **Odin 3 (`SM8750`) Cascade Kingdom ABBA comparison:** `core-v2` tracked flat against `v0.2.1-1`, whereas the earlier `v0.1.5-1` to `v0.2.1-1` upstream drift had added **`+456 MiB` peak RSS** (`2,335 -> 2,791 MiB`), **`+29` full barriers/frame** (`86 -> 116`), and **`+5` render passes/frame** (`54 -> 59`).
