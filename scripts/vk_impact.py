@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a change to the shader translator does to the games you have (CONTRIBUTING.md, "The shader chain"): each game's Android shader library built at
 the merge base of <base> and <head> and at <head>, and its entries compared by the entry hash a phone's delta update keeps an entry by
-(dm/gfx/tools/vk_android_delta.py, peanuts-docs/development/android/SHADERS.md#delta-updates). It prints how many entries change per game and in which stage, and writes those
+(packer/vk_android_delta.py, peanuts-docs/development/android/SHADERS.md#delta-updates). It prints how many entries change per game and in which stage, and writes those
 counts (no hashes, no game data) to <work>/reports/<merge base>..<head>.tsv, which `pr_ready.py --impact --vk-work <work>` and
 `regress.py impact --vk-work <work>` show. It never refuses a change.
 
@@ -12,7 +12,7 @@ its scripts/pack_android.py does: the split, then vk_android_build.py through vk
 it has one. Both revisions build into <work>/games/<title ID>/, where the split's package and the build's results are shared while the tools that make them
 are the same: a revision that changes no chain file reuses every result. Game files and what is made from them stay in <work>: keep it outside the repository.
   --every N    every Nth shader of the game's set and the pixel shaders paired with them: a sample, faster; the counts are the sample's
-  --publish    after a full build, dm/games/<title ID>/vk_delta.tsv of this checkout from <head>'s library (vk_android_build.py --publish-delta, which wants
+  --publish    after a full build, games/<title ID>/vk_delta.tsv of this checkout from <head>'s library (vk_android_build.py --publish-delta, which wants
                <head>'s tools to be this checkout's), with a from row for the merge base's: the run that counts the changes writes the manifest too
 Each revision's scripts/pack_android.py runs this file's build steps, so the merge base must have them (0.1.9 and later do).
 Needs what the shaders step needs: Python 3.14 (zstd) with lz4, the .NET 10 runtime, and spirv-val (or SPIRV_VAL naming SPIRV-Tools' shared library).
@@ -23,7 +23,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 # what can change a game's library: the translator and the chain's tools (DMSH_CHAIN, DMSH_VK_CHAIN: ios_metal.py is in its files, so it moves every library's
 # version), the ABI headers, and the split that makes its package. It holds every file pr_ready.py's chain guardrail counts (test_vk_impact checks it)
-CHAIN = re.compile(r'^(dm/gfx/tools/(dmsh_|vk_android_|shader_split)|dm/gfx/nvn/dmsh_|dm/third_party/ryujinx/|dm/tools/(romfs|nup)\.py$|dm/ios/tools/ios_metal\.py$)')
+CHAIN = re.compile(r'^(packer/(dmsh_|vk_android_|shader_split)|engine/gfx/nvn/dmsh_|third_party/ryujinx/|packer/(romfs|nup)\.py$|packer/ios_metal\.py$)')
 TREE_PARTS = ('scripts', 'dm', 'scripts')
 REPORT_HEAD = '# vk_impact.py: the Android shader library entries of the games built here, merge base against head (counts only)'
 
@@ -60,7 +60,7 @@ def tree(work, sha):
 def package_key(sha, gid):
     """What makes a game's shader package (shader_split.py and what it imports, game.py, and the profile, whose map decides which files the split reads):
     revisions with the same share it"""
-    return hashlib.sha256(git('rev-parse', f'{sha}:dm/gfx/tools', f'{sha}:dm/tools', f'{sha}:dm/games/game.py', f'{sha}:dm/games/{gid}').encode()).hexdigest()[:12]
+    return hashlib.sha256(git('rev-parse', f'{sha}:packer', f'{sha}:games/game.py', f'{sha}:games/{gid}').encode()).hexdigest()[:12]
 
 
 def in_tree(t, game_path, gwork, key, every, jobs, tag):
@@ -164,15 +164,15 @@ def impact_lines(work, base, head, paths, cwd=None):
     out = [f'shader impact of the translator (vk_impact.py, library v-{vb} against v-{vh}): {changed} of {len(rows)} local game(s) change', '',
            '| game | title ID | kind | route | entries changed | stages | new | gone | no longer built | sample |', '|---|---|---|---|---|---|---|---|---|---|']
     for g, (every, c) in sorted(rows.items()):
-        name = next((l.split('\t')[1] for l in show(f'dm/games/{g}/game.tsv').stdout.splitlines() if l.startswith('name\t') and '\t' in l), g)
-        st = show(f'dm/games/{g}/smoke.tsv')
+        name = next((l.split('\t')[1] for l in show(f'games/{g}/game.tsv').stdout.splitlines() if l.startswith('name\t') and '\t' in l), g)
+        st = show(f'games/{g}/smoke.tsv')
         kind = smoke_route(st.stdout if st.returncode == 0 else None)
         route = kind == 'yes'
         if route and (c['changed'] or c['failing']): routes.append(g)
         cells = [name.replace('|', '\\|'), g, 'release' if g in release else 'source-built', kind, f'{c["changed"]} of {c["entries"]}',
                  ', '.join(f'{s} {v}' for s, v in c['stages'].items()) or '-', c['new'], c['gone'], c['failing'], f'every {every}th' if every > 1 else 'all']
         out.append('| ' + ' | '.join(map(str, cells)) + ' |')
-    if routes: out += ['', f'run their routes: {", ".join(routes)} (dm/games/<id>/smoke.tsv; scripts/regress.py check --games {",".join(routes)})']
+    if routes: out += ['', f'run their routes: {", ".join(routes)} (games/<id>/smoke.tsv; scripts/regress.py check --games {",".join(routes)})']
     return out
 
 
@@ -193,7 +193,7 @@ def main(argv):
     if work == REPO or REPO in work.parents: ap.error('--work must be outside the repository: it holds what is made from your games')
     base, _, head = a.range.partition('..')
     mb, h = revs(base, head or 'HEAD')
-    sys.path.insert(0, str(REPO / 'scripts')); sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+    sys.path.insert(0, str(REPO / 'scripts')); sys.path.insert(0, str(REPO / 'packer'))
     import pack_dump, vk_android_delta as delta
     trees = {mb: tree(work, mb), h: tree(work, h)}
     rows, versions = {}, ['', '']
@@ -211,12 +211,12 @@ def main(argv):
             info.append(json.loads((gwork / f'{tag}.json').read_text()))
             versions[i] = info[-1]['version']
         old, new = (delta.parse_manifest((gwork / f'{sha[:12]}-{a.every}.tsv').read_text()) for sha in (mb, h))
-        rows[gid] = (a.every, compare(old, new, stages_of((trees[h] / 'dm/games' / gid / 'shader_map.tsv').read_text(encoding='utf-8'))))
+        rows[gid] = (a.every, compare(old, new, stages_of((trees[h] / 'games' / gid / 'shader_map.tsv').read_text(encoding='utf-8'))))
         c = rows[gid][1]
         print(f'vk_impact: {gid}: {c["changed"]} of {c["entries"]} entries change {c["stages"]}, {c["new"]} new, {c["gone"]} gone, {c["failing"]} no longer built', flush=True)
         if a.publish:
             older = [info[0]['lib']] if info[0]['version'] != info[1]['version'] else []
-            r = subprocess.run([sys.executable, str(REPO / 'dm/gfx/tools/vk_android_win.py'), '--publish-delta', info[1]['lib'], *older], env=dict(os.environ, DM_GAME=gid))   # LF on Windows too
+            r = subprocess.run([sys.executable, str(REPO / 'packer/vk_android_win.py'), '--publish-delta', info[1]['lib'], *older], env=dict(os.environ, DM_GAME=gid))   # LF on Windows too
             if r.returncode: return r.returncode
     rp = report_path(work, mb, h)
     write_report(rp, mb, h, versions, rows)

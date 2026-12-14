@@ -1,4 +1,4 @@
-"""Settings in ten sections (dev.peanuts.ui.SettingsSections, laid out by SettingsPage): the table on the JVM (android/app/src/jvmtest's
+"""Settings in ten sections (dev.peanuts.ui.SettingsSections, laid out by SettingsPage): the table on the JVM (app/src/jvmtest's
 SettingsSectionsJvmTest; skipped without a JDK), and against the sources: every row Settings builds (upstream's MainActivity.buildSettings, the two
 default rows it adds, LibrarySettings.add) has its place in the table and the table names no row that is not built; every icon is in the Peanuts
 resources; the one upstream hook; the control interface's section names; the new text keeps UI-RULES.md."""
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'
 TABLE = UI / 'SettingsSections.java'
@@ -239,7 +239,7 @@ class Wiring(unittest.TestCase):
                 self.assertIn(t, built, f'a card shows the value of {t}, a row Settings builds')
 
     def test_control_interface_names_sections(self):
-        ctl = (REPO / 'android/app/src/main/java/dev/peanuts/ctl/Ctl.java').read_text(encoding='utf-8')
+        ctl = (REPO / 'app/src/main/java/dev/peanuts/ctl/Ctl.java').read_text(encoding='utf-8')
         self.assertIn('dev.peanuts.ui.SettingsPage.go(a, section)', ctl)
         self.assertNotIn('private static boolean scrollTo(', ctl)
         doc = (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8')

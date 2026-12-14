@@ -2,7 +2,7 @@
 Brilliant Diamond read Luminescent Platinum's save and wrote a new one over it about 11 s after the start, before its first picture. Now no launch path
 starts the normal pack while code mods are on: Home's Play asks (ModdedBuild.waitText) and offers Play without mods only after a warning, a frontend or a
 shortcut hands the game to Home's Play, and the first start of a new build backs the save up first (SaveStore.beforeNewBuild, its JVM test in
-dm/tools/tests/test_android_saves.py). The texts on the JVM (ModdedBuild has no Android class; skipped without a JDK), the wiring by source."""
+packer/tests/test_android_saves.py). The texts on the JVM (ModdedBuild has no Android class; skipped without a JDK), the wiring by source."""
 import re
 import shutil
 import subprocess
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-JAVA = REPO / 'android/app/src/main/java'
+JAVA = REPO / 'app/src/main/java'
 MOD_STORE = JAVA / 'dev/peanuts/mods/ModStore.java'
 MOD_BUILD = JAVA / 'dev/peanuts/build/ModBuild.java'
 MODDED_BUILD = JAVA / 'dev/peanuts/build/ModdedBuild.java'

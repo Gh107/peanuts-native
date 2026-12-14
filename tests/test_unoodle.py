@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""dm/third_party/ooz's unoodle, the PC builder's Oodle decoding worker: it builds from the pinned files, speaks the DM_OODLE_SERVE pipe protocol, and fails closed.
+"""third_party/ooz's unoodle, the PC builder's Oodle decoding worker: it builds from the pinned files, speaks the DM_OODLE_SERVE pipe protocol, and fails closed.
 No game data: ooz has no compressor, so the valid streams here are the three forms that can be written by hand from the open decoder's reading of the format
 (a block stored whole, a quantum stored whole, a quantum of one repeated byte). Entropy-coded Kraken and Mermaid streams are checked per game instead, by the
-shader keys of the profile (dm/third_party/ooz/README.md "Checked"). Skipped where the worker cannot be built (Windows, neither x86-64 nor arm64, no C++ compiler or patch)."""
+shader keys of the profile (third_party/ooz/README.md "Checked"). Skipped where the worker cannot be built (Windows, neither x86-64 nor arm64, no C++ compiler or patch)."""
 import os, platform, shutil, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-OOZ = REPO / 'dm' / 'third_party' / 'ooz'
+OOZ = REPO / 'third_party' / 'ooz'
 BLOCK = 0x40000   # Oodle's block size: each block of a stream has its own 2-byte header
 
 
@@ -111,12 +111,12 @@ class Unoodle(unittest.TestCase):
 
 class UnoodleLibrary(Unoodle):
     """PEANUTS (issue #120): the same worker as the phone runs it, libunoodle.so (build.sh <output>.so) loaded by ctypes in a Python worker process
-    (dm/gfx/tools/ooz_split.py CODE; on the phone the process is nxpack_worker under the linker), every protocol and fail-closed test again"""
+    (packer/ooz_split.py CODE; on the phone the process is nxpack_worker under the linker), every protocol and fail-closed test again"""
     @classmethod
     def setUpClass(cls):
         if sys.platform == 'win32' or platform.machine().lower() not in ('x86_64', 'amd64', 'arm64', 'aarch64'): raise unittest.SkipTest('unoodle is built on x86-64 and arm64 Linux and macOS only')
         if not cxx() or not shutil.which('patch') or not shutil.which('sh'): raise unittest.SkipTest('no C++ compiler or no patch program')
-        sys.path.insert(0, str(REPO / 'dm' / 'gfx' / 'tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import ooz_split
         cls.code = ooz_split.CODE
         cls.dir = tempfile.TemporaryDirectory()
@@ -141,7 +141,7 @@ class UnoodleLibrary(Unoodle):
         try:
             os.environ.pop('DM_OODLE_OOZ', None); os.environ.pop('DM_SPLIT_DECODER_OFF', None)
             os.environ.update(DM_OODLE_OOZ_LIB=self.exe, DM_UE_HOST=sys.executable, DM_GAME='01005270232F2000')
-            sys.path.insert(0, str(REPO / 'dm' / 'tools'))
+            sys.path.insert(0, str(REPO / 'packer'))
             import shader_split
             body = bytes(range(256)) * 5
             for kind in (6, 10, 12): self.assertEqual(shader_split.oodle_ask(stored(body, kind), len(body)), (body, False))

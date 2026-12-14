@@ -157,4 +157,4 @@ Each connected gamepad is a player of its own. The quick menu's **Controllers > 
 
 ## Sources
 
-`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `StickFloat.java`, `TouchPage.java` and `TouchEditor.java` (the On-screen controller page and its editor), `dev/peanuts/touch/` (the layout, its defaults, the move-over, the editor and the page's settings), `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).
+`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `StickFloat.java`, `TouchPage.java` and `TouchEditor.java` (the On-screen controller page and its editor), `dev/peanuts/touch/` (the layout, its defaults, the move-over, the editor and the page's settings), `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `app/README.md` (Controllers and players, In-game panel).

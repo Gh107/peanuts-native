@@ -117,7 +117,7 @@ On Android 15, an explicit intent reaches an exported component that has intent 
 ## Code
 
 - `FrontendLaunch` (the alias's activity): reads the intent, checks the game as Play does (`ready`), then starts `GameActivity` with the extra `frontend`, or sends the game to Home (`MainActivity.fromFrontend`). It draws nothing (a translucent activity in a task of its own, not in Recents).
-- `Frontend`: the plain-Java part (URIs, paths, cards, title IDs), checked on the JVM by `dm/tools/tests/test_android_frontend.py` (`FrontendJvmTest`).
+- `Frontend`: the plain-Java part (URIs, paths, cards, title IDs), checked on the JVM by `packer/tests/test_android_frontend.py` (`FrontendJvmTest`).
 - `GameActivity.backToFrontend`: when the game ends, the app's task goes behind the frontend instead of showing Home.
 
 ## Status

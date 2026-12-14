@@ -1,6 +1,6 @@
 """Builds and the Build area: a game is built from the Build area of its page (the dialog it was is gone), and the Builds page follows every build.
 
-The pure half runs on the JVM (android/app/src/jvmtest/java/dev/peanuts/build/BuildHistoryJvmTest.java: the builds that ended, their file, the time a build
+The pure half runs on the JVM (app/src/jvmtest/java/dev/peanuts/build/BuildHistoryJvmTest.java: the builds that ended, their file, the time a build
 takes on this device and its times for BuildPercent; BuildQueueJvmTest has the queue's new order: Move up, Move down, Build next); it is skipped without a
 JDK. The source checks say that
 the page, the pipeline, Home, the bottom screen, the notifications and the hooks into upstream's files keep to it."""
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 BUILD = APP / 'main/java/dev/peanuts/build'
 UI = APP / 'main/java/dev/peanuts/ui'
 UP = APP / 'main/java/dev/peanuts/app'

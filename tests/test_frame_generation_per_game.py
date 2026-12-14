@@ -2,7 +2,7 @@
 from pathlib import Path
 import unittest
 
-SRC = Path(__file__).resolve().parents[1] / 'android/app/src/main/java/dev/peanuts/app'
+SRC = Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts/app'
 
 
 def read(name):

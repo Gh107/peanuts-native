@@ -3,7 +3,7 @@ line (hle_os.c) whose arguments call the game's allocator, which asks svcGetInfo
 g_map_lock in MapPhysicalMemory and logged its alias line (hle_svc.c). LOG took stderr's lock before it evaluated its arguments, so each thread waited for
 the lock the other held.
 
-The test takes the LOG definitions from dm/host/dm.h and dm/host/hle_mod.c as they are and compiles each into a harness. There, one thread logs with an
+The test takes the LOG definitions from engine/host/dm.h and engine/host/hle_mod.c as they are and compiles each into a harness. There, one thread logs with an
 argument that waits for a lock the main thread holds, and the main thread logs while it holds that lock. LOG has to evaluate its arguments before it takes
 stderr's lock, so both lines come out. With the old LOG (flockfile, then fprintf) the harness hangs until its watchdog fails it. The harness also checks
 that each LOG writes one whole line, with and without arguments, and that die's "FATAL " prefix still joins the message."""
@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = [ROOT / 'dm/host/dm.h', ROOT / 'dm/host/hle_mod.c']
+SOURCES = [ROOT / 'engine/host/dm.h', ROOT / 'engine/host/hle_mod.c']
 
 HARNESS = r'''
 #include <pthread.h>

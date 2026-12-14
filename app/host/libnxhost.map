@@ -1,0 +1,14 @@
+/* What libnxhost.so exports: the entry the Android front end calls (engine/host/plat/front_android.c), the launcher interface (engine/host/android/input_android.h), the window and the
+   Vulkan selftest (engine/gfx/vk_android/vk_android.h), and JNI_OnLoad; everything else stays inside */
+{
+  global:
+    nxhost_main;
+    nxhost_*;
+    nxhost_set_window;
+    nxhost_vk_selftest;
+    JNI_OnLoad;
+    Java_*;
+    peanuts_ovl_block;   /* PEANUTS: engine/peanuts/peanuts_graph.c, which libnxlaunch calls (nxlaunch.c overlaySet) */
+  local:
+    *;
+};

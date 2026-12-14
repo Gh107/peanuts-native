@@ -1,8 +1,8 @@
-"""SPARSE textures in CPU-accessible plain pools (dm/gfx/vk_android/vka_sparse_plain.h, DM_VK_SPARSE_PLAIN_ALL): the Android replay tracks the uncompressed
+"""SPARSE textures in CPU-accessible plain pools (engine/gfx/vk_android/vka_sparse_plain.h, DM_VK_SPARSE_PLAIN_ALL): the Android replay tracks the uncompressed
 ones as well as the block-compressed ones and mirrors 2D_ARRAY / SPARSE plain mip copies for every game since 0.1.11. It was the profile key
 sparse_plain_all on (OCTOPATH TRAVELER's stretched terrain walls, #1047). game.py writes the key as 0 not set (the replay's default, on), 1 on, 2 off, so a
 profile.bin built before the change (0 for every game without the key) takes the new default, and `sparse_plain_all off` still turns it off for one game.
-The decision helpers are unit-tested in dm/host/tests/t_android_sparse_plain.c.
+The decision helpers are unit-tested in engine/host/tests/t_android_sparse_plain.c.
 
 Checked here: game.py's values, that both replay reads go through sparse_plain_all_default, the docs row, and that the C enum matches game.py."""
 from pathlib import Path
@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / 'dm/games/game.py'
+GAME = ROOT / 'games/game.py'
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
@@ -47,12 +47,12 @@ class Keys(unittest.TestCase):
 
 class Replay(unittest.TestCase):
     def test_reads_take_the_default(self):   # both reads (storage_mode, vka_tex_mirror_mip) fall back to the profile through sparse_plain_all_default, no default gate
-        src = (ROOT / 'dm/gfx/vk_android/vka_tex.c').read_text(encoding='utf-8')
+        src = (ROOT / 'engine/gfx/vk_android/vka_tex.c').read_text(encoding='utf-8')
         reads = re.findall(r'VKA_ENV\("DM_VK_SPARSE_PLAIN_ALL", ([^)]*\)?)\)', src)
         self.assertEqual(reads, ['sparse_plain_all_default(DM_GAME_SPARSE_PLAIN_ALL)'] * 2)
 
     def test_enum_matches_game_py(self):
-        h = (ROOT / 'dm/gfx/vk_android/vka_sparse_plain.h').read_text(encoding='utf-8')
+        h = (ROOT / 'engine/gfx/vk_android/vka_sparse_plain.h').read_text(encoding='utf-8')
         m = re.search(r'VKA_SPARSE_PLAIN_UNSET = (\d+), VKA_SPARSE_PLAIN_ON = (\d+), VKA_SPARSE_PLAIN_OFF = (\d+)', h)
         self.assertIsNotNone(m)
         sys.path.insert(0, str(GAME.parent))

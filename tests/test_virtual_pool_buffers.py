@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HLE_NVN = ROOT / 'dm/gfx/nvn/hle_nvn.c'
-VKA_PLACE = ROOT / 'dm/gfx/vk_android/vka_place.h'
+HLE_NVN = ROOT / 'engine/gfx/nvn/hle_nvn.c'
+VKA_PLACE = ROOT / 'engine/gfx/vk_android/vka_place.h'
 
 SPARSE_HARNESS_HEAD = r'''
 #include <assert.h>

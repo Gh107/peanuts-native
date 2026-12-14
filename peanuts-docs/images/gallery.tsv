@@ -1,4 +1,4 @@
-# The games gallery in peanuts-docs/reference/nxnative.md, in the order it shows them (dm/tools/docs_gallery.py writes it from this table). A new game: its screenshot in peanuts-docs/images and a row here,
+# The games gallery in peanuts-docs/reference/nxnative.md, in the order it shows them (packer/docs_gallery.py writes it from this table). A new game: its screenshot in peanuts-docs/images and a row here,
 # usually at the end (Switch 2 games go first). Columns: image, name (caption and alt text), note (a remark, such as "60 fps with 1.0.1", or empty), and the title ID that links the name to its note.
 mario-kart-8-deluxe.jpg	Mario Kart 8 Deluxe	no Mii heads	0100152000022000
 mario-vs-donkey-kong.jpg	Mario vs. Donkey Kong		0100B99019412000

@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java'
+SRC = REPO / 'app/src/main/java'
 BARS = SRC / 'dev/peanuts/ui/SystemBars.java'
-MANIFEST = REPO / 'android/app/src/main/AndroidManifest.xml'
+MANIFEST = REPO / 'app/src/main/AndroidManifest.xml'
 # The game's windows hide the bars in every orientation themselves: the game, its companion on the built-in display, the companion's page over the game
 # and Arrange screens. The black cover of Screens off hides them with its own flags
 OWN = {'dev/peanuts/app/GameActivity.java', 'dev/peanuts/CompanionScreen.java', 'dev/peanuts/CompanionDialog.java',

@@ -1,6 +1,6 @@
 # Build kits
 
-A game's build kit is what the app needs to build that one game: its profile's tables (`dm/games/<title ID>/`: `shader_map.tsv`,
+A game's build kit is what the app needs to build that one game: its profile's tables (`games/<title ID>/`: `shader_map.tsv`,
 `shader_pairs.tsv`, `game.tsv` and the rest) and its play files (`profiles/<title ID>.profile.bin`, `.seed`, `.programs`). Most of the APK
 used to be these tables, for every game, whether the player had the game or not. A kit is data only: code (a profile's `patches.py`) stays in
 the APK, its patch tables as data rows (`patches.tsv`) come with the kit, and the app fetches nothing before the player allows it ([Trust](#trust)).
@@ -12,7 +12,7 @@ Build kits are developed by [@davdxpx](https://github.com/davdxpx), and every ki
 | | `-PnxKits=bundled` | `-PnxKits=remote` |
 |---|---|---|
 | When | the default, for every build: dev, test, CI, `-PnxGames` bring-up apps, the fake engine, and a release until its kits are published | `-PnxKits=remote`, for a release whose kits are on its line's kits release ([One release a line](#one-release-a-line)) |
-| `tools.zip` | every game's `dm/games/<title ID>/` | each game's `game.tsv` only (`PackCheck`), and every `patches.py` (`patch_nso.py` loads only the game's own and `sdk_patches.py`; the others are no longer needed there). No `patches.tsv`, nor the files its rows name (`variant_rows`, `variant_pin`, `step_reloc_block`): a game's come with its kit |
+| `tools.zip` | every game's `games/<title ID>/` | each game's `game.tsv` only (`PackCheck`), and every `patches.py` (`patch_nso.py` loads only the game's own and `sdk_patches.py`; the others are no longer needed there). No `patches.tsv`, nor the files its rows name (`variant_rows`, `variant_pin`, `step_reloc_block`): a game's come with its kit |
 | A build | reads the tables from `tools.zip` | gets the game's kit first, then reads it |
 | Settings › App | as before | **Build kits** under Updates |
 
@@ -20,7 +20,7 @@ A remote APK is about 59 MB smaller for 95 games, and a game added later costs a
 
 ## The kit and the manifest
 
-`./gradlew nxKits` (in `android/app`, with the release's `-PnxGames` and `-PnxVersion`) writes into `build/nxkits`:
+`./gradlew nxKits` (in `app`, with the release's `-PnxGames` and `-PnxVersion`) writes into `build/nxkits`:
 
 - `kit-<title ID>-<first 12 hex digits of its SHA-256>.zip`: the game's files at the paths a bundled APK has them, its `patches.tsv` too, but its `patches.py`, and `kit.tsv`
   (format, title ID, the profile's schema, the build and play digests, the shader inputs digest as the game index names it, each file's SHA-256). Fixed entry times and no app version or commit
@@ -80,7 +80,7 @@ A game's `baseline` in its `game.tsv` (0 without one) is the default-gate epoch 
 and from 0.2.0 on the manifest names it in its eighth column: the manifest is what an app reads before it downloads a kit, so it knows a kit's baseline
 without the download.
 
-A release plays baselines from F, the newest retired epoch, to E, the newest epoch (`dm/tools/env_switches.py`, `window()` and `--epoch`). `game.py` refuses
+A release plays baselines from F, the newest retired epoch, to E, the newest epoch (`packer/env_switches.py`, `window()` and `--epoch`). `game.py` refuses
 a baseline above E, and one below F other than 0, when it makes the game's profile. `kits.py verify` fails a kit whose baseline is below F, 0 included: a game
 without a baseline row would keep the old defaults of a retired default gate, which the app no longer has, and a gate that retires changes no `game.tsv`, so no
 profile is made again.
@@ -107,7 +107,7 @@ building tree's: a kit fix built on a 0.2.3 tree that holds nothing new still sa
   (`kits.py build`, a remote APK's build, `release-kits.sh`); the pull request that adds it is not held to that. Until a line's first release, a new profile
   schema replaces the line's row, as no app of the line reads the old one. `kits.py merge` refuses rows with and without the column.
 - **0.1.x** is not touched: its manifests keep seven columns on the `kits` release, which no 0.2 file reaches ([One release a line](#one-release-a-line)).
-- `release-kits.sh` already refuses a fix whose tree differs from the release's outside `dm/games` and `kits`; with `--allow`, `min_app` is what keeps
+- `release-kits.sh` already refuses a fix whose tree differs from the release's outside `games` and `kits`; with `--allow`, `min_app` is what keeps
   such a kit from an app that cannot read it.
 - A `profile.bin` of another schema for a game the APK has is played with the APK's own instead (`GenericProfile.plays`); for a game a kit adds, the APK has
   none, which `min_app` covers.
@@ -182,7 +182,7 @@ reads each kit's `patches.tsv` with the rewriter's own reader first. It signs th
 ## Shader updates
 
 An app version that changes the shader translator (`DMSH_VK_CHAIN`, [peanuts-docs/development/android/SHADERS.md](android/SHADERS.md)) makes every game built before it
-prepare its shaders again. A game's kit may carry the game's shader delta manifest, `dm/games/<title ID>/vk_delta.tsv`: the hash of each shader's library
+prepare its shaders again. A game's kit may carry the game's shader delta manifest, `games/<title ID>/vk_delta.tsv`: the hash of each shader's library
 entry for one translator version, hashes only, from a full build of the game on a computer ([Delta updates](android/SHADERS.md#delta-updates)). With
 a manifest of its own version, a phone keeps every shader of the game's older library whose entry is unchanged and translates only the others. Every entry
 of the library is then the full build's (the shaders step checks each against the manifest); a kept entry keeps the older library's compressed bytes. The
@@ -207,7 +207,7 @@ At a translator change:
    carries no manifest.
 2. **Once it is on `dev`, the maintainer or each game's owner** (one of the named authors in its kit notes who has the game) builds its library with `dev`'s tools on a
    computer (`scripts/pack_android.py`, or `scripts/peanuts_build.py`). `vk_android_build.py --publish-delta <its v-<V> folder> [<an older v-<V>
-   folder>]` writes `dm/games/<title ID>/vk_delta.tsv`; an older library named adds its `from` row, Prepare's estimate of what its update translates.
+   folder>]` writes `games/<title ID>/vk_delta.tsv`; an older library named adds its `from` row, Prepare's estimate of what its update translates.
    Commit it, then [the next version](#the-versions) with `kits.py next --only <title ID>`: one pull request with the game's folder and notes alone.
 3. **The release** builds every kit from its tree, so a game whose manifest is of the release's translator gets the shorter shader update from the first
    day. `kits.py verify` names the manifests that are not. A manifest made on `dev` is of `dev`'s translator: when `dev` changes it again before the
@@ -297,7 +297,7 @@ one kit file at a time, and data only.
 
 ### An unsigned kit for a test
 
-1. `kits.py build --unsigned --only <title ID>` runs `nxKits` for that game and writes `android/app/build/nxkits-unsigned/kit-<title ID>-unsigned.zip`:
+1. `kits.py build --unsigned --only <title ID>` runs `nxKits` for that game and writes `app/build/nxkits-unsigned/kit-<title ID>-unsigned.zip`:
    nxKits' files, and `kit.tsv` with `version` (the notes' newest, then "unsigned"), `source` (`--source` changes it) and the game's `index` row.
    It is refused for a profile with code. The release kits in `build/nxkits` and `kits.py verify` are untouched.
 2. `kits.py install --unsigned --serial <serial> [--only <title ID>]` puts it into the phone's Download folder (shared storage, never an app's own files)
@@ -311,8 +311,8 @@ one kit file at a time, and data only.
 
 | Command | What it does, and what it proves |
 |---|---|
-| `kits.py build [--only <title ID>...] [--add <title ID>...] [--version V]` | `./gradlew nxKits` for the release's games (`nxGames` in `android/app/gradle.properties`, as the release APK) or these, with the fake pack engine, so no stage is needed. `--version` defaults to `VERSION`. For a release, set `PN_PREWARM_SEEDS` as for the APK (CONTRIBUTING.md): the games in `release/prewarm-sha256.tsv` carry the release's seeds. |
-| `kits.py verify [<dir>] [--complete]` | Each kit in `<dir>` (`android/app/build/nxkits`) is a zip whose `kit.tsv` is format 1, of its game, lists every file with its SHA-256 and is what `nxKits` writes. Its `dm/games/<title ID>/` holds exactly what a bundled `tools.zip` takes of the game, and its `patches.tsv`, when it has one, is one the rewriter's reader takes beside the kit's other files, each file its rows name there with the SHA-256 the row pins. Its play files are there, the APK's own when the build folder has them, and a seed in `release/prewarm-sha256.tsv` is the release's. Its version is the newest of its notes and stands for this kit. Each manifest row matches its file: the name's 12 hex digits, size, SHA-256, build and play digests, and from 0.2.0 on the baseline of its `game.tsv` and its [minimum app version](#minimum-app-version). No kit's baseline is below the release's [floor](#baselines). No kit without a row, no row without a kit. The index has a well formed row for each game of the manifest and no other. `--complete`: a kit for every release game. `--twice` runs `nxKits` twice first and wants the same bytes. `--allow-dev-seeds` takes generated seeds, for a phone test. |
+| `kits.py build [--only <title ID>...] [--add <title ID>...] [--version V]` | `./gradlew nxKits` for the release's games (`nxGames` in `app/gradle.properties`, as the release APK) or these, with the fake pack engine, so no stage is needed. `--version` defaults to `VERSION`. For a release, set `PN_PREWARM_SEEDS` as for the APK (CONTRIBUTING.md): the games in `release/prewarm-sha256.tsv` carry the release's seeds. |
+| `kits.py verify [<dir>] [--complete]` | Each kit in `<dir>` (`app/build/nxkits`) is a zip whose `kit.tsv` is format 1, of its game, lists every file with its SHA-256 and is what `nxKits` writes. Its `games/<title ID>/` holds exactly what a bundled `tools.zip` takes of the game, and its `patches.tsv`, when it has one, is one the rewriter's reader takes beside the kit's other files, each file its rows name there with the SHA-256 the row pins. Its play files are there, the APK's own when the build folder has them, and a seed in `release/prewarm-sha256.tsv` is the release's. Its version is the newest of its notes and stands for this kit. Each manifest row matches its file: the name's 12 hex digits, size, SHA-256, build and play digests, and from 0.2.0 on the baseline of its `game.tsv` and its [minimum app version](#minimum-app-version). No kit's baseline is below the release's [floor](#baselines). No kit without a row, no row without a kit. The index has a well formed row for each game of the manifest and no other. `--complete`: a kit for every release game. `--twice` runs `nxKits` twice first and wants the same bytes. `--allow-dev-seeds` takes generated seeds, for a phone test. |
 | `kits.py equivalence` | From the tree alone, for every release game: a remote `tools.zip` with the kit placed over it, as `Kits.place` does, holds what a bundled `tools.zip` holds. A remote APK builds exactly what a bundled one builds, and each file a game's `patches.tsv` names is in both. Both rules come from `build.gradle` itself (every include and exclude line of `nxPackTools`: a line in a form `kits.py` does not read stops it), and `test_kits_tools.py` runs this for every profile. |
 | `kits.py diff <old manifest> <new manifest> [--kits <dir>...]` | Each game: unchanged, delta only ([its shader delta manifest](#shader-updates) alone), play only, build, new or gone, with its versions. With the kits at hand, which files changed. |
 | `kits.py next [--only <title ID>...] [<dir>] [--date D]`, `kits.py stamp [<dir>] [--only <title ID>...] [--again]` | A draft of the next version of each game that changed, and the digest of its kit into it ([The versions](#the-versions)). `stamp` leaves a version that stands for another kit; `--again` replaces it, for before the first publish. |
@@ -324,8 +324,8 @@ one kit file at a time, and data only.
 | `kits.py keygen <private key file>`, `kits.py sign <private key file> <file>...` | The signing key, and `<file>.sig` for each file ([Trust](#trust)). Both need `openssl`. |
 
 `release-kits.sh <version> [--only <title ID>]... [--allow] [--dry-run]` checks before it uploads anything: `PN_KITS_KEY` is set, `kits.py
-verify` (every release game, or each `--only` game), `dm/games` and `kits/games` as committed (a published kit must come back from the tag byte for byte), for a
-fix nothing changed outside `dm/games/<title ID>/` and `kits/` and no `patches.py` against the release's newest tag `v<version>-N` (the highest N; a hotfix's `v<version>` when it has none), and no published
+verify` (every release game, or each `--only` game), `games` and `kits/games` as committed (a published kit must come back from the tag byte for byte), for a
+fix nothing changed outside `games/<title ID>/` and `kits/` and no `patches.py` against the release's newest tag `v<version>-N` (the highest N; a hotfix's `v<version>` when it has none), and no published
 version changed or gone. Then it signs. `--only` publishes those games' kits and index rows into the published manifest and index of the version; the
 first publish of a version takes every game. Afterwards it deletes the kits no manifest of the last three versions names (a hotfix X.Y.Z.W is one). `--dry-run` checks and downloads, but uploads,
 deletes and writes nothing.
@@ -360,12 +360,12 @@ deletes and writes nothing.
   record use it even when a background check brings a newer manifest during the build, and pruning keeps it. Without internet a build stops at
   once, before any download timeout. When a newer kit (a fix) cannot be downloaded, a build of a game that was built before takes its previous kit
   and says so on the card; its cover still offers the fix.
-- **The packer**: `Kits.place` puts the kit's `dm/games/<title ID>/` over the game's folder of the unpacked tools before the first step, so
+- **The packer**: `Kits.place` puts the kit's `games/<title ID>/` over the game's folder of the unpacked tools before the first step, so
   every tool finds the profile where it looks.
 - **The launcher's readers** (`RuntimeShaders`, `Prepare`) read `Kits.tables`: the kit, or `tools.zip` in a bundled APK.
 - **Play** needs no kit: the build keeps the game's pairs, the kit's `profile.bin`, seed and programs, and which kit it was (`kit.tsv`) in
   `<pack>/kit/` (`Kits.keep`), and `GenericProfile` plays with them while their profile has the form this app's host reads; a mod build's own `<pack>/profile.bin` still comes first.
-- **Fixes**: each manifest row has two digests, one over what a build reads (`dm/games/`) and one over what play reads (`profiles/`).
+- **Fixes**: each manifest row has two digests, one over what a build reads (`games/`) and one over what play reads (`profiles/`).
   Once a start, when a game is built, the app fetches this version's newest manifest (`KitsAhead`). A newer kit that changes only the
   play files is applied at once (`<pack>/kit/` replaced). One that changes what a build reads is asked by the keys of a build's two steps
   (`Kits.fix`), with the newer kit on the phone (`KitsAhead` downloads it when it may): the code's key (the part a kit decides: `patches.tsv`
@@ -430,7 +430,7 @@ plays. A kit is data only. It holds no code, nothing of the game and nothing of 
 | | Build kit | Mod kit |
 |---|---|---|
 | File | `kit-<title ID>-<sha12>.zip` | `modkit-<title ID>-<port>-<sha12>.zip` |
-| Holds | the game's tables and play files | one recipe, `dm/games/<title ID>/mod_ports/<port>.tsv`, and `kit.tsv` |
+| Holds | the game's tables and play files | one recipe, `games/<title ID>/mod_ports/<port>.tsv`, and `kit.tsv` |
 | List | `kits-<app version>.tsv`, for one app version | `modkits.tsv`, one for all app versions of a line |
 | Versions and their notes | `kits/games/` | `kits/mods/`, the same shape |
 | Which app | the manifest's app version | any that has the port level the kit needs |
@@ -525,7 +525,7 @@ when an app update no longer brings it.
 
 | Command | What it does |
 |---|---|
-| `kits.py mods build [<dir>] [--list-only]` | each port's kit and the list into `android/app/build/nxmodkits`. The same recipe makes the same bytes. The APK build runs it (`nxModKitsAssets`), for a remote APK with `--list-only`. |
+| `kits.py mods build [<dir>] [--list-only]` | each port's kit and the list into `app/build/nxmodkits`. The same recipe makes the same bytes. The APK build runs it (`nxModKitsAssets`), for a remote APK with `--list-only`. |
 | `kits.py mods verify [<dir>]` | the kits are what this tree makes, one recipe each, no code, the level fits, the texts are words for players |
 | `kits.py mods merge <published list> <new list>` | the published list with this tree's versions |
 | `kits.py mods install --serial <serial> [<dir>]` | list and kits into the test app's cache, for a test without GitHub |
@@ -551,7 +551,7 @@ version of the mod played on a version of the game.
 | `site` | its page, https |
 | `license` | what its makers allow: `download-install` (a player downloads and installs it) or `ask-ok` (more, asked and answered) |
 | `source` | where the file is: `page <link>`, the download page, which the player's browser opens. The app downloads no mod itself |
-| `kit` | the mod kit that converts it, a port of `dm/games/<title ID>/mod_ports/` |
+| `kit` | the mod kit that converts it, a port of `games/<title ID>/mod_ports/` |
 | `status` | mod version, game version, `works`, `broken`, `port` (through its kit), `build` (a build with mods) or `untested`, the date, the device as model and Android version, one sentence, and optionally who tried it. A row each pair of versions |
 
 `name`, `by`, `license`, `source` and `status` are needed, `port` needs `kit`, and a `works` names its device. The words are for players: no dashes and

@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / 'android/app/src'
+APP = ROOT / 'app/src'
 ONLINE = APP / 'main/java/dev/peanuts/online'
 JVM = APP / 'jvmtest/java/dev/peanuts/online'
 
@@ -84,11 +84,11 @@ class Sources(unittest.TestCase):
         for f in ONLINE.glob('*.java'):
             self.assertNotRegex(src(f), r'0100[0-9A-Fa-f]{12}', f.name + ' names a title: the profile and the catalog say them')
             self.assertNotRegex(src(f), r'"\d+\.\d+\.\d+"', f.name + ' names a version')
-        g = src(ROOT / 'android/app/build.gradle')
+        g = src(ROOT / 'app/build.gradle')
         self.assertIn("def onlinePlayOf = { String game -> tsvRows(game, 'online_play')", g)
         self.assertIn('fpsLockOf(g), drsFloorOf(g), onlinePlayOf(g)]', g)
         self.assertIn('p.onlinePlay = c.length > 56 ? c[56] : "";', src(APP / 'main/java/dev/peanuts/app/Profile.java'))
-        self.assertIn('| `online_play` |', src(ROOT / 'dm/games/README.md'))
+        self.assertIn('| `online_play` |', src(ROOT / 'games/README.md'))
 
     def test_keys_and_log(self):
         self.assertIn('if (PROTECTED.contains(k) || dev.peanuts.online.OnlineEnv.launcherOnly(k))', src(APP / 'main/java/dev/peanuts/app/GameActivity.java'))
@@ -97,16 +97,16 @@ class Sources(unittest.TestCase):
             self.assertIn('out.add(OnlineEnv.' + key + ' + "=', n, "the lines use OnlineEnv's names")
         x = src(APP / 'main/cpp/nxlaunch.c')
         self.assertIn('if (!strncmp(k, "PN_NEXTENDO_", 12)) v = "(hidden)";', x, 'nothing of the account reaches the run log (log_env): its ID, token and country')
-        g = src(ROOT / 'android/app/build.gradle')
+        g = src(ROOT / 'app/build.gradle')
         self.assertIn("providers.gradleProperty('nxNextendoClientId')", g)
         self.assertIn("buildConfigField 'String', 'NEXTENDO_CLIENT_ID'", g)
 
     def test_client_id_not_in_source(self):
-        g = src(ROOT / 'android/app/build.gradle')
+        g = src(ROOT / 'app/build.gradle')
         self.assertIn("def nxNextendoClientId = nxNextendo ? providers.gradleProperty('nxNextendoClientId').getOrElse(nxRelease ? (System.getenv('NX_NEXTENDO_CLIENT_ID') ?: '') : '').trim() : ''", g,
                       'only the release takes the verified ID, from its environment; a test build gives its own')
         self.assertIn("if (nxNextendo && nxRelease && !nxNextendoClientId && !providers.gradleProperty('nxNextendoClientId').isPresent()) throw new GradleException(", g, 'a release with Nextendo on never ships without deciding its ID')
-        self.assertFalse((ROOT / 'android/app/nextendo-client-id').exists(), 'the verified ID is not in the source')
+        self.assertFalse((ROOT / 'app/nextendo-client-id').exists(), 'the verified ID is not in the source')
         tracked = subprocess.run(['git', 'grep', '-lE', 'nxc_[A-Za-z0-9_-]{12,}', '--', '.', ':!tests/test_nextendo_account.py'],
                                  cwd=ROOT, capture_output=True, text=True).stdout.split()
         self.assertEqual(tracked, [], 'no Nextendo client ID in a tracked file')

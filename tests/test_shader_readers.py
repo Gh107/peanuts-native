@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""dm/gfx/tools/shader_readers.py, the shader split's reader registry: every ssr_<name>.py beside it is in its ORDER, each reader claims magics (or an archive job's
+"""packer/shader_readers.py, the shader split's reader registry: every ssr_<name>.py beside it is in its ORDER, each reader claims magics (or an archive job's
 tag) of its own, no magic or tag is claimed twice, each reader takes a sample of its own claim before any other reader does, its magics are the ones the rest of
 shader_split.py goes by, and every name a reader asks shader_split for is there. No game data: the samples are a magic at its offset and zeros."""
 import ast, atexit, os, shutil, sys, tempfile, unittest
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[1] / 'dm' / 'gfx' / 'tools'
+TOOLS = Path(__file__).resolve().parents[1] / 'packer'
 sys.path.insert(0, str(TOOLS))
 import shader_readers as sr
 

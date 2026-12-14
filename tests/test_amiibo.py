@@ -1,4 +1,4 @@
-"""amiibo in the app (dev.peanuts.amiibo): the JVM part (android/app/src/jvmtest's AmiiboJvmTest, skipped without a JDK) reads the app's table, dumps made in
+"""amiibo in the app (dev.peanuts.amiibo): the JVM part (app/src/jvmtest's AmiiboJvmTest, skipped without a JDK) reads the app's table, dumps made in
 the test (made-up IDs), imports, the player's amiibo with the games' data and the host's description. Then the table itself: made by
 scripts/amiibo-db.py from AmiiboAPI (MIT) and noted as such, and the rule that no amiibo keys or dumps come near the repository."""
 import re
@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 PKG = APP / 'main/java/dev/peanuts/amiibo'
 TABLE = APP / 'main/res/raw/amiibo_db.tsv'
 CORE = [PKG / 'AmiiboDb.java', PKG / 'AmiiboBin.java', PKG / 'AmiiboImport.java', PKG / 'AmiiboStore.java', PKG / 'AmiiboTag.java']
@@ -91,7 +91,7 @@ class Table(unittest.TestCase):
 
     def test_no_keys_and_no_dumps(self):
         """amiibo keys (key_retail.bin and the like) and dumps are never part of the repository; the app never asks for them"""
-        for p in list(PKG.glob('*.java')) + [REPO / 'dm/peanuts/peanuts_amiibo.c']:
+        for p in list(PKG.glob('*.java')) + [REPO / 'engine/peanuts/peanuts_amiibo.c']:
             text = p.read_text(encoding='utf-8').lower()
             for word in ('key_retail', 'locked-secret', 'unfixed-info', 'retail.bin', 'prod.keys'):
                 self.assertNotIn(word, text, f'{p.name} mentions {word}')
@@ -119,7 +119,7 @@ class Table(unittest.TestCase):
         self.assertIn('if (p.getBoolean(ALL, false)) return true;', on, 'amiibo on in Settings')
         self.assertIn('e.getKey().startsWith("t.") && Boolean.TRUE.equals(e.getValue())', on, 'or for a game')
         self.assertEqual(pictures.count('openConnection'), 1, 'one place reaches out')
-        notice = (REPO / 'android/NOTICE.md').read_text(encoding='utf-8')
+        notice = (REPO / 'app/NOTICE.md').read_text(encoding='utf-8')
         line = next(l for l in notice.splitlines() if 'AmiiboAPI' in l)
         self.assertIn('once the player has turned the pictures on', line)
 
@@ -215,7 +215,7 @@ class InGame(unittest.TestCase):
         self.assertEqual(watch.count('UI.post(tick)'), 1, 'the ticks start in one place only (follow, with the library open)')
         tab = (PKG / 'AmiiboTab.java').read_text(encoding='utf-8')
         self.assertIn('return AmiiboSwitch.on(a, titleId) && (', tab, 'no amiibo tab in a game amiibo is off for')
-        host = (REPO / 'dm/peanuts/peanuts_amiibo.c').read_text(encoding='utf-8')
+        host = (REPO / 'engine/peanuts/peanuts_amiibo.c').read_text(encoding='utf-8')
         self.assertEqual(host.count('pthread_cond_broadcast(&g_lib_cv)'), 2, 'Initialize and Finalize wake the wait')
 
     def test_never_opens_unasked(self):

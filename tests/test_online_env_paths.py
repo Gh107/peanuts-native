@@ -8,10 +8,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-NXLAUNCH = ROOT / 'android/app/src/main/cpp/nxlaunch.c'
-HID = ROOT / 'dm/host/hle_hid.c'
-MAIN = ROOT / 'dm/host/main.c'
-READINESS = ROOT / 'android/app/src/main/java/dev/peanuts/app/Readiness.java'
+NXLAUNCH = ROOT / 'app/src/main/cpp/nxlaunch.c'
+HID = ROOT / 'engine/host/hle_hid.c'
+MAIN = ROOT / 'engine/host/main.c'
+READINESS = ROOT / 'app/src/main/java/dev/peanuts/app/Readiness.java'
 
 
 class Wiring(unittest.TestCase):

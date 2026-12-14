@@ -67,7 +67,7 @@ class Routes(unittest.TestCase):
             self.assertIn(why, str(e.exception))
 
     def test_committed_routes(self):   # every profile's route reads, or names the one row a phone still needs
-        for f in sorted((REPO / 'dm/games').glob('*/smoke.tsv')):
+        for f in sorted((REPO / 'games').glob('*/smoke.tsv')):
             with self.subTest(route=f.parent.name):
                 try: ds.read_route(f.read_text(encoding='utf-8'), f.parent.name)
                 except ds.Stop as e: self.assertIn('android_save', str(e))

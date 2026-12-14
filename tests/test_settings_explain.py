@@ -1,5 +1,5 @@
 """Settings on the second display (dev.peanuts.ui.SettingsPage, BottomScreen.explain, BottomPanel's explanation page): the help table on the JVM
-(android/app/src/jvmtest's SettingsHelpJvmTest; skipped without a JDK), and the wiring: what the focus is on is explained, the page leaves when Settings
+(app/src/jvmtest's SettingsHelpJvmTest; skipped without a JDK), and the wiring: what the focus is on is explained, the page leaves when Settings
 does, a switch flips from the second display, and PUi.Segmented is upstream's Ui.Segmented without its haptic hook."""
 import re
 import shutil
@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 
 

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 POINTER = re.compile(r'canvas "|canvas\'s board|\bboard "|the board\'s|page Konzept|Variante|App-Look|claude\.ai/(?:artifact|code/artifact)')
 
 

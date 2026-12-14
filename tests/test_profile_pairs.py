@@ -5,8 +5,8 @@ build.gradle used to write assets/profiles/<title ID>.pairs from each profile's 
 byte for byte what build.gradle wrote: the host stamps how far it prepared a driver's cache with their hash (vka_pso.c pstamp pairs_id), so any
 change would prepare the whole list again.
 
-The rule's cases and the zip reading run on the JVM (android/app/src/jvmtest/java/dev/peanuts/build/ProfilePairsJvmTest.java). Every profile in
-dm/games then goes through the Java code from a tools.zip stored inside a larger zip, as in the APK, and is compared with build.gradle's rule as it
+The rule's cases and the zip reading run on the JVM (app/src/jvmtest/java/dev/peanuts/build/ProfilePairsJvmTest.java). Every profile in
+games then goes through the Java code from a tools.zip stored inside a larger zip, as in the APK, and is compared with build.gradle's rule as it
 was (gradle_rule below). Skipped without a JDK."""
 import re
 import shutil
@@ -19,10 +19,10 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app'
+APP = REPO / 'app'
 SRC = APP / 'src/main/java/dev/peanuts/build/ProfilePairs.java'
 TEST = APP / 'src/jvmtest/java/dev/peanuts/build/ProfilePairsJvmTest.java'
-GAMES = REPO / 'dm/games'
+GAMES = REPO / 'games'
 TABLES = ('shader_pairs.tsv', 'pso_pairs.tsv')
 KEY = re.compile('[0-9a-fA-F]{16}')
 LINES = re.compile(r'\r\n|\r|\n')   # BufferedReader.readLine
@@ -80,7 +80,7 @@ class PairsJvm(unittest.TestCase):
                 for g in games:
                     for t in ('game.tsv',) + TABLES:
                         if (g / t).is_file():
-                            z.write(g / t, f'dm/games/{g.name}/{t}')
+                            z.write(g / t, f'games/{g.name}/{t}')
             apk = d / 'app.apk'
             with zipfile.ZipFile(apk, 'w') as z:
                 z.writestr('AndroidManifest.xml', b'\0' * 1000, zipfile.ZIP_DEFLATED)
@@ -108,7 +108,7 @@ class Wiring(unittest.TestCase):
     def test_no_second_copy_in_the_apk(self):
         gradle = (APP / 'build.gradle').read_text(encoding='utf-8')
         self.assertNotIn('.pairs").bytes', gradle, 'build.gradle writes no .pairs asset')
-        self.assertIn('"dm/games/$it/**" }', gradle, 'a bundled tools.zip carries each game\'s tables (a remote APK\'s build kits do: test_kits.py)')
+        self.assertIn('"games/$it/**" }', gradle, 'a bundled tools.zip carries each game\'s tables (a remote APK\'s build kits do: test_kits.py)')
         self.assertIn("android.androidResources.noCompress.add('zip')", gradle, 'tools.zip is stored, so the launcher reads it in place')
 
     def test_launcher_makes_them(self):

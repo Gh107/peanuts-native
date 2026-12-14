@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-JAVA = REPO / 'android/app/src/main/java/dev/peanuts'
+JAVA = REPO / 'app/src/main/java/dev/peanuts'
 SRCS = [JAVA / 'mods/ModStore.java', JAVA / 'mods/ModImporter.java', JAVA / 'mods/ModPort.java', JAVA / 'mods/PortInstall.java', JAVA / 'mods/Sarc.java', JAVA / 'mods/Msbt.java', JAVA / 'mods/Bntx.java',
         JAVA / 'mods/Bflan.java', JAVA / 'mods/Bflyt.java',
         JAVA / 'build/ModBuild.java', JAVA / 'build/ModdedBuild.java']

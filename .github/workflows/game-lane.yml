@@ -14,7 +14,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]   # a label or the body changes what pr_ready.py holds a migration to
     paths:
-      - 'dm/games/**'
+      - 'games/**'
       - 'kits/games/**'
       - 'kits/mods/**'
   pull_request_target:
@@ -60,12 +60,12 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           fail=0
-          for g in $(git diff --name-only "origin/$BASE_REF...HEAD" | sed -nE 's,^(dm/games/|kits/games/|kits/mods/)([0-9A-F]{16}).*,\2,p' | sort -u); do
-            [ -f "dm/games/$g/game.tsv" ] || continue   # a profile taken out
+          for g in $(git diff --name-only "origin/$BASE_REF...HEAD" | sed -nE 's,^(games/|kits/games/|kits/mods/)([0-9A-F]{16}).*,\2,p' | sort -u); do
+            [ -f "games/$g/game.tsv" ] || continue   # a profile taken out
             sh scripts/check-profiles.sh "$g" || fail=1
             python3 scripts/kits.py equivalence --only "$g" || fail=1
           done
-          python3 dm/tools/tests/test_docs.py || fail=1
+          python3 packer/tests/test_docs.py || fail=1
           exit $fail
 
   lane:

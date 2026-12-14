@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-OWN = ROOT / 'android/app/src/main/java/dev/peanuts'
+OWN = ROOT / 'app/src/main/java/dev/peanuts'
 BS, MID = chr(92), chr(0xB7)   # a backslash and the middle dot, spelled out so no editor turns them into something else
 DOT = re.compile('"(?:[^"' + BS + BS + ']|' + BS + BS + '.)*(?:' + MID + '|' + BS + BS + 'u00[bB]7)(?:[^"' + BS + BS + ']|' + BS + BS + '.)*"')
 

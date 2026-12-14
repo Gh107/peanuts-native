@@ -1,4 +1,4 @@
-"""Writes android/app/src/jvmtest/touch-legacy-layout.txt: where the on-screen controls' layout before per-control placement (TouchControls.layout(),
+"""Writes app/src/jvmtest/touch-legacy-layout.txt: where the on-screen controls' layout before per-control placement (TouchControls.layout(),
 groups() and their clamp at dev 8f11b3190) put each control, for screens of several shapes, with and without groups the player moved. The methods are
 taken from that commit's TouchControls.java as they are, wrapped in a class without Android and run on the JVM. LegacyLayoutJvmTest checks
 dev.peanuts.touch.LegacyLayout against these numbers (within a pixel).
@@ -13,8 +13,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = 'android/app/src/main/java/dev/peanuts/app/TouchControls.java'
-OUT = ROOT / 'android/app/src/jvmtest/touch-legacy-layout.txt'
+SRC = 'app/src/main/java/dev/peanuts/app/TouchControls.java'
+OUT = ROOT / 'app/src/jvmtest/touch-legacy-layout.txt'
 IDS = ['zl', 'l', 'zr', 'r', 'minus', 'plus', 'stick_l', 'dpad', 'l3', 'a', 'b', 'x', 'y', 'stick_r', 'r3']
 
 NONE = [(0, 0, 1)] * 6

@@ -11,7 +11,7 @@ import json
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / 'android/app/src/main/java'
+JAVA = ROOT / 'app/src/main/java'
 
 
 def load(name):
@@ -124,8 +124,8 @@ class Catalog(unittest.TestCase):
             (root / 'release/release-titles.txt').write_text('0100000000000001\n0100000000000002\n', encoding='utf-8')
             (root / 'release/games.tsv').write_text('# comment\n0100000000000001\tFirst Game\t\tno\n', encoding='utf-8')
             for t, n in (('0100000000000001', 'FIRST GAME'), ('0100000000000002', 'Second Game')):
-                (root / 'dm/games' / t).mkdir(parents=True)
-                (root / 'dm/games' / t / 'game.tsv').write_text(f'name\t{n}\nbuild\tv65536\t1.0.1\n', encoding='utf-8')
+                (root / 'games' / t).mkdir(parents=True)
+                (root / 'games' / t / 'game.tsv').write_text(f'name\t{n}\nbuild\tv65536\t1.0.1\n', encoding='utf-8')
             said = []
             catalog_mod.refresh(root, said.append, fetch=lambda token: {'0100000000000001', '0100000000000002'})
             self.assertEqual((root / 'release/games.tsv').read_text(encoding='utf-8'),
@@ -139,8 +139,8 @@ class Catalog(unittest.TestCase):
             self.assertIn('not read', said[-1])
 
             (root / 'release/release-titles.txt').write_text('0100000000000001\n0100000000000002\n0100000000000003\n', encoding='utf-8')
-            (root / 'dm/games/0100000000000003').mkdir(parents=True)
-            (root / 'dm/games/0100000000000003/game.tsv').write_text('name\tThird Game\nbuild\tv65536\t1.0.1\n', encoding='utf-8')
+            (root / 'games/0100000000000003').mkdir(parents=True)
+            (root / 'games/0100000000000003/game.tsv').write_text('name\tThird Game\nbuild\tv65536\t1.0.1\n', encoding='utf-8')
             catalog_mod.refresh(root, said.append, fetch=offline)   # a new row offline gets no companion value, not a 'no'
             self.assertTrue((root / 'release/games.tsv').read_text(encoding='utf-8').endswith('0100000000000003\tThird Game\n'))
 
@@ -155,8 +155,8 @@ class Catalog(unittest.TestCase):
             (root / 'release').mkdir()
             (root / 'release/release-titles.txt').write_text('0100000000000001\n', encoding='utf-8')
             (root / 'release/games.tsv').write_text('0100000000000001\tFirst Game\t\tno\t\t\tFG1, The First\n', encoding='utf-8')
-            (root / 'dm/games/0100000000000001').mkdir(parents=True)
-            (root / 'dm/games/0100000000000001/game.tsv').write_text('name\tFIRST GAME\nbuild\tv65536\t1.0.1\n', encoding='utf-8')
+            (root / 'games/0100000000000001').mkdir(parents=True)
+            (root / 'games/0100000000000001/game.tsv').write_text('name\tFIRST GAME\nbuild\tv65536\t1.0.1\n', encoding='utf-8')
             catalog_mod.refresh(root, lambda m: None, fetch=lambda token: {'0100000000000001'})
             self.assertEqual((root / 'release/games.tsv').read_text(encoding='utf-8'), '0100000000000001\tFirst Game\t\tyes\t\t\tFG1, The First\n')
             self.assertEqual(catalog_mod.game_rows(root)['0100000000000001']['aka'], ['FG1', 'The First'])
@@ -310,7 +310,7 @@ class IssueForms(unittest.TestCase):
                 self.assertIn(f'**{other}**', intro[name], name)
 
     def test_the_app_words_are_the_apps(self):
-        files = list(JAVA.rglob('*.java')) + list((ROOT / 'android/app/src/main/res').glob('values*/strings.xml'))
+        files = list(JAVA.rglob('*.java')) + list((ROOT / 'app/src/main/res').glob('values*/strings.xml'))
         app = '\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in files)
         forms = '\n'.join(forms_mod.render(f) for f in self.forms.values())
         for w in APP_WORDS:

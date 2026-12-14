@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CTL = REPO / 'android/app/src/main/java/dev/peanuts/ctl'
+CTL = REPO / 'app/src/main/java/dev/peanuts/ctl'
 DOC = REPO / 'peanuts-docs/development/CONTROL.md'
 
 

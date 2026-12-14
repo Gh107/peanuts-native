@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 SRC = [UI / 'LogChoice.java', APP / 'main/java/dev/peanuts/build/BuildLog.java']
 TEST = APP / 'jvmtest/java/dev/peanuts/ui/LogChoiceJvmTest.java'

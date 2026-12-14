@@ -139,18 +139,18 @@ A long session keeps working: Peanuts renews the game's online pass in the backg
 
 | Part | Where |
 |---|---|
-| The app: the Nextendo account, the start lines and the online parts of the game page and the quick menu | `android/app/src/main/java/dev/peanuts/online/` |
-| The host's online layer for Nextendo: sockets, TLS, the account | [dm/peanuts/net/README.md](../../../dm/peanuts/net/README.md) |
-| Rooms, room codes, the player list and the player ID that Online reuses | [Peanuts Local](../local/README.md), `android/app/src/main/java/dev/peanuts/local/` |
-| The Co-op module: its files, protocol and tests | [dm/peanuts/coop/README.md](../../../dm/peanuts/coop/README.md) |
-| The host's nn::ldn, nn::socket and nn::pctl hooks over it | `dm/host/hle_coop.c` |
+| The app: the Nextendo account, the start lines and the online parts of the game page and the quick menu | `app/src/main/java/dev/peanuts/online/` |
+| The host's online layer for Nextendo: sockets, TLS, the account | [engine/peanuts/net/README.md](../../../engine/peanuts/net/README.md) |
+| Rooms, room codes, the player list and the player ID that Online reuses | [Peanuts Local](../local/README.md), `app/src/main/java/dev/peanuts/local/` |
+| The Co-op module: its files, protocol and tests | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md) |
+| The host's nn::ldn, nn::socket and nn::pctl hooks over it | `engine/host/hle_coop.c` |
 
 Online rooms, a game's local wireless mode with other Peanuts players over the internet by a room code, are in progress. The
 Co-op module's internet mode (`DM_COOP_INTERNET=1`: every link proves the host's room code and every frame and datagram carries a
 tag, `coop_auth.c`; a relay, `DM_COOP_RELAY`) is compiled only in a build with `COOP_INTERNET_PLAY` defined. The APK plays on the
-LAN only and logs that it ignores the switch ([dm/peanuts/coop/README.md](../../../dm/peanuts/coop/README.md), The protocol).
+LAN only and logs that it ignores the switch ([engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md), The protocol).
 
-For how it works inside, see [dm/peanuts/net](../../../dm/peanuts/net/README.md) (the online host) and
+For how it works inside, see [engine/peanuts/net](../../../engine/peanuts/net/README.md) (the online host) and
 [Play together](../PLAY-TOGETHER.md) (how Peanuts Local and Peanuts Online share a start).
 
 ---

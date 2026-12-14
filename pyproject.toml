@@ -1,9 +1,9 @@
-# Configuration of the Python lint and type checks (.github/workflows/lint-python.yml, dm/tools/lint_python.py) and of the tool tests' coverage; the repository is not a Python package.
-# Scope: scripts/ and the tools under dm/. extraPaths / extra-paths are the folders the tools put on sys.path to import each other.
+# Configuration of the Python lint and type checks (.github/workflows/lint-python.yml, packer/lint_python.py) and of the tool tests' coverage; the repository is not a Python package.
+# Scope: scripts/ and the packer (packer/). extraPaths / extra-paths are the folders the tools put on sys.path to import each other.
 
 [tool.pyright]
-include = ["scripts", "dm/tools", "dm/gfx/tools", "dm/games/game.py", "dm/games/profile_guess.py", "dm/ios/tools"]
-extraPaths = ["dm/tools", "dm/gfx/tools", "dm/games", "dm/ios/tools", "dm/tools/fuzz", "scripts"]
+include = ["scripts", "packer", "games/game.py", "games/profile_guess.py"]
+extraPaths = ["packer", "games", "packer/fuzz", "scripts"]
 # PEANUTS(upstream-candidate): scripts/ is on the tools' and fixtures' runtime import path.
 typeCheckingMode = "basic"
 pythonVersion = "3.14"
@@ -11,7 +11,7 @@ pythonPlatform = "Darwin"
 
 [tool.ruff]
 target-version = "py312"   # PEANUTS(upstream-candidate): documented minimum for the image/packing tools; CI runs Python 3.14
-include = ["scripts/**/*.py", "dm/tools/**/*.py", "dm/gfx/tools/**/*.py", "dm/games/*.py", "dm/ios/tools/**/*.py"]
+include = ["scripts/**/*.py", "packer/**/*.py", "games/*.py"]
 
 # Rules that find bugs (pyflakes, syntax, bugbear, pylint's errors and warnings, a few of ruff's own), not style: the code's dense layout (several statements on a
 # line, star imports of the rewriter's tables, short names) is the house style, so those rules are off, and `ruff format` is not used.
@@ -22,11 +22,11 @@ ignore = ["F403", "F405", "E701", "E702", "E731", "E741", "B007", "B905", "PLW06
 # coverage.py over the tool tests (peanuts-docs/development/development.md, Continuous integration): the tools' folders, not their tests. Subprocesses are measured too (the tests run
 # many tools with sys.executable), each writing its own data file beside .coverage; `coverage combine` joins them. Run from the repository's root.
 [tool.coverage.run]
-source = ["dm/tools", "dm/gfx/tools", "dm/games", "scripts"]
+source = ["packer", "packer", "games", "scripts"]
 omit = ["*/tests/*"]
 patch = ["subprocess"]
 
-# What the tools need beyond the standard library to rewrite and pack a game (scripts/pack_android.py, dm/tools/patch_nso.py): Capstone 5 (the rewriter uses its 5.x names)
-# lz4 and zbic (NSO segments: zbic for the ZBIC ones of system 22.0.0+ modules). android/README.md has the environment.
+# What the tools need beyond the standard library to rewrite and pack a game (scripts/pack_android.py, packer/patch_nso.py): Capstone 5 (the rewriter uses its 5.x names)
+# lz4 and zbic (NSO segments: zbic for the ZBIC ones of system 22.0.0+ modules). app/README.md has the environment.
 [dependency-groups]
 android-pack = ["capstone>=5,<6", "lz4", "zbic==1.0.1.post1"]

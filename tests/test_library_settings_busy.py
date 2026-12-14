@@ -3,7 +3,7 @@ could not delete), and a firmware zip copied from a cloud app says how far the c
 import unittest
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[1] / 'android/app/src/main/java/dev/peanuts/ui/LibrarySettings.java'
+SRC = Path(__file__).resolve().parents[1] / 'app/src/main/java/dev/peanuts/ui/LibrarySettings.java'
 
 
 class Busy(unittest.TestCase):

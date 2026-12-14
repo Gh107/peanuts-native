@@ -14,17 +14,17 @@ Each start of a game is **Off**, **Local** (host, join, or ready for the game's 
 Online** together, with nothing to choose before Play: the game decides by what it does.
 
 - One launcher class (`dev.peanuts.play.PlayMode`) decides what the next start plays and writes its environment lines.
-- Local and Online can share one start: the co-op module keeps the sockets the game makes for its local wireless, online play gets the rest (the online host, `dm/peanuts/net`). The game decides by what it does.
+- Local and Online can share one start: the co-op module keeps the sockets the game makes for its local wireless, online play gets the rest (the online host, `engine/peanuts/net`). The game decides by what it does.
 
 ## Who does what
 
 | Area | Owner |
 |---|---|
-| Co-op module vendored in `dm/third_party/pokopia-coop` (with `PEANUTS.md`: source, commit, checksums, licence notice, what was left out) | davdxpx |
+| Co-op module vendored in `third_party/pokopia-coop` (with `PEANUTS.md`: source, commit, checksums, licence notice, what was left out) | davdxpx |
 | Local: `hle_coop.c`, nn::ldn, sockets and pctl hooks, per-device player ID, mods fingerprint | davdxpx |
 | Local: Host / Join with a room code, rooms nearby (NsdManager), Players tab | davdxpx |
 | Frontend for both: `PlayMode`, the game page, Settings › Online, the online consent screen | davdxpx |
-| Online host: `dm/peanuts/net`, Mbed TLS (#56, #57) | elliott-groves (rework), steward |
+| Online host: `engine/peanuts/net`, Mbed TLS (#56, #57) | elliott-groves (rework), steward |
 | Online account backend: sign-in, tokens, `Nextendo.status()` (#58, #59) | elliott-groves (rework), steward |
 | Animal Crossing online (#66) | elliott-groves |
 

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = [REPO / 'android/app/src/main/java', REPO / 'android/app/src/ondevice/java']
+SRC = [REPO / 'app/src/main/java', REPO / 'app/src/ondevice/java']
 CONSTANTS = re.compile(r'static final int ((?:[A-Z_]+ = \d+(?:, )?)+)')
 CODE = re.compile(r'\b((?:REQ|REQUEST|PICK|CREATE)(?:_[A-Z_]+)?) = (\d+)')
 KIND = re.compile(r'", (\d+), \d+, (?:true|false),\s+new FolderKind\.Store')

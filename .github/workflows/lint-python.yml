@@ -1,16 +1,16 @@
-# Python lint and types over scripts/ and the tools under dm/: ruff (lint rules for bugs, never formatting) and pyright in basic mode, configured in pyproject.toml.
-# A ratchet: the findings the code had when this came in are in dm/tools/lint_python_baseline.tsv, so the job fails only on a new finding, and on a fixed one still
-# listed there (`python3 dm/tools/lint_python.py --update` shrinks it). On a pull request the baseline may not grow over the base branch's either.
+# Python lint and types over scripts/ and the packer (packer/): ruff (lint rules for bugs, never formatting) and pyright in basic mode, configured in pyproject.toml.
+# A ratchet: the findings the code had when this came in are in packer/lint_python_baseline.tsv, so the job fails only on a new finding, and on a fixed one still
+# listed there (`python3 packer/lint_python.py --update` shrinks it). On a pull request the baseline may not grow over the base branch's either.
 # ty (Astral's type checker, beta) runs beside it as advisory: its findings go to the job summary and never fail the build.
 # The tool versions are pinned in .github/requirements/lint.txt; peanuts-docs/development/development.md has the commands.
 name: lint-python
 
 on:
   pull_request:
-    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, dm/tools/lint_python_baseline.tsv]
+    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, packer/lint_python_baseline.tsv]
   push:
     branches: [main]
-    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, dm/tools/lint_python_baseline.tsv]
+    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, packer/lint_python_baseline.tsv]
   workflow_dispatch:
 
 permissions:
@@ -46,4 +46,4 @@ jobs:
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
       - name: ruff and pyright against the baseline
-        run: python dm/tools/lint_python.py ${{ github.event_name == 'pull_request' && '--against FETCH_HEAD' || '' }}
+        run: python packer/lint_python.py ${{ github.event_name == 'pull_request' && '--against FETCH_HEAD' || '' }}

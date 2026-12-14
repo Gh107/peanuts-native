@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-BUILD = REPO / 'android/app/src/main/java/dev/peanuts/build'
-UP = REPO / 'android/app/src/main/java/dev/peanuts/app'
+BUILD = REPO / 'app/src/main/java/dev/peanuts/build'
+UP = REPO / 'app/src/main/java/dev/peanuts/app'
 
 RUNNER = r'''package dev.peanuts.build;
 import java.io.File;
@@ -78,7 +78,7 @@ class Source(unittest.TestCase):
         self.assertIn('String head = flat != null ? flat :', prep)
         self.assertLess(prep.index('VersionFolder.why(dump)'), prep.index('"Checking the game files stopped. The app cannot use these game files as they are."'))
         # the build card adds no "dump the game again" to it: the folder is whole, its files are one folder too high
-        lib = (REPO / 'android/app/src/main/java/dev/peanuts/ui/Library.java').read_text(encoding='utf-8')
+        lib = (REPO / 'app/src/main/java/dev/peanuts/ui/Library.java').read_text(encoding='utf-8')
         self.assertIn('BuildListener.INVALID_DUMP.equals(b.code) ? (bt != null && bt.base != null && dev.peanuts.build.VersionFolder.is(bt.base.file) ? ""', lib)
 
     def test_upstream_still_refuses_it(self):

@@ -1,4 +1,4 @@
-"""DM_VK_PLACE_JOIN_MB (dm/gfx/vk_android/vka_mem.c join_cap): the largest run of a memory pool's placed parts the Android replay joins into one. Without the switch the cap
+"""DM_VK_PLACE_JOIN_MB (engine/gfx/vk_android/vka_mem.c join_cap): the largest run of a memory pool's placed parts the Android replay joins into one. Without the switch the cap
 is measured: half of what MemAvailable holds past the texture cache's reserve when the join is decided, 256 to 2048 MiB, and 256 MiB while memory is under pressure
 (vka_place.h vkp_join_cap_auto, vka_tex.c vka_tex_join_mem). The player's own DM_VK_PLACE_JOIN_MB line (env.txt, Extra environment: the process environment the switch
 reads) fixes it. The profile has no key for it (NieR:Automata's two profiles set 512 until the cap was measured: GitHub issues #394, #651).
@@ -14,10 +14,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-MEM = ROOT / 'dm/gfx/vk_android/vka_mem.c'
+MEM = ROOT / 'engine/gfx/vk_android/vka_mem.c'
 
 
-PLACE = ROOT / 'dm/gfx/vk_android/vka_place.h'
+PLACE = ROOT / 'engine/gfx/vk_android/vka_place.h'
 PROG = r'''
 #include <stdio.h>
 #include <stdlib.h>

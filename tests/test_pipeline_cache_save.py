@@ -113,7 +113,7 @@ int main(void) {
 class PipelineCacheSave(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_atomic_save_failures(self):
-        source = (ROOT / 'dm/gfx/vk_android/vka_pso.c').read_text()
+        source = (ROOT / 'engine/gfx/vk_android/vka_pso.c').read_text()
         start = source.index('static int pc_write_atomic(')
         helper = source[start:source.index('// The cache and the prewarm list', start)]
         start = source.index('static int pw_save(void) {')

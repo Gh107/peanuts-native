@@ -12,7 +12,7 @@ import tempfile
 import uuid
 
 REPO = Path(__file__).resolve().parents[1]
-TOOLS = REPO / 'dm/gfx/tools'
+TOOLS = REPO / 'packer'
 sys.path.insert(0, str(TOOLS))
 import dmsh_chain
 import tool_lock
@@ -30,8 +30,8 @@ def verify(directory, lock):
         # Builds of the same SDK version differ in bytes (Microsoft's and a distribution's own build), so a translator built here can miss
         # the lock while the source matches; the bundled DLLs are the locked build and run anywhere (#161)
         got = ', '.join(f'{name} {tool_lock.sha16(directory / name) if (directory / name).is_file() else "missing"} / lock {lock[name]}' for name in DLLS)
-        raise RuntimeError(f'desktop translator DLLs do not match dmsh_chain.lock ({got}). The DLLs in dm/gfx/tools/dmsh_xlate_bin are the locked build: '
-                           'restore them from the repository (git checkout -- dm/gfx/tools/dmsh_xlate_bin) instead of building from source')
+        raise RuntimeError(f'desktop translator DLLs do not match dmsh_chain.lock ({got}). The DLLs in packer/dmsh_xlate_bin are the locked build: '
+                           'restore them from the repository (git checkout -- packer/dmsh_xlate_bin) instead of building from source')
     command = tool_lock.xlate_command(str(directory / 'dmsh_xlate'))
     result = subprocess.run([*command, '--source-sha'], check=True, capture_output=True, text=True, timeout=60)
     if result.stdout.strip() != lock['xlate_source']:
@@ -56,8 +56,8 @@ def resolve(source=None):
     # Every build uses private source and obj directories. Readers see a generation only after all four checks pass.
     with tempfile.TemporaryDirectory(dir=cache, prefix='build-') as tmp:
         root = Path(tmp)
-        project_dir = Path('dm/gfx/tools/dmsh_xlate')
-        ryu_src = Path('dm/third_party/ryujinx')
+        project_dir = Path('packer/dmsh_xlate')
+        ryu_src = Path('third_party/ryujinx')
         for relative in (project_dir, ryu_src):
             shutil.copytree(REPO / relative, root / relative, ignore=shutil.ignore_patterns('bin', 'obj'))
         (root / 'global.json').write_text(json.dumps({'sdk': {'version': SDK, 'rollForward': 'disable'}}))

@@ -1,5 +1,5 @@
-"""dm/peanuts/net/pn_trust.c on the PC (Play together, #1195 point 4): a pinned key is taken only for the host it is pinned to, and never past an expired
-certificate or one not valid yet. Builds dm/peanuts/net/tests/pn_trust_test.c with the vendored Mbed TLS (-O0, in parallel) and runs it on the test
+"""engine/peanuts/net/pn_trust.c on the PC (Play together, #1195 point 4): a pinned key is taken only for the host it is pinned to, and never past an expired
+certificate or one not valid yet. Builds engine/peanuts/net/tests/pn_trust_test.c with the vendored Mbed TLS (-O0, in parallel) and runs it on the test
 certificates beside it. Skipped without a C compiler."""
 import concurrent.futures
 import os
@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NET = ROOT / 'dm/peanuts/net'
-MBED = ROOT / 'dm/peanuts/third_party/mbedtls'
+NET = ROOT / 'engine/peanuts/net'
+MBED = ROOT / 'third_party/mbedtls'
 CC = shutil.which(os.environ.get('CC', 'cc'))
 
 

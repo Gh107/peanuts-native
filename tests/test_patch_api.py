@@ -1,4 +1,4 @@
-"""The frozen API of a profile's own code (dm/games/<title ID>/patches.py, peanuts-docs/project/ARCHITECTURE.md "Profile code"): it imports only nso_asm and struct,
+"""The frozen API of a profile's own code (games/<title ID>/patches.py, peanuts-docs/project/ARCHITECTURE.md "Profile code"): it imports only nso_asm and struct,
 takes only names nso_asm defines, and reaches the rewriter only through the ctx helpers below. Profile code ships with the app (owner decision D1 a) and
 is to shrink; a new need goes into the rewriter as a helper, not into one game's file."""
 import ast
@@ -13,7 +13,7 @@ EXCEPTIONS = {}
 
 
 def nso_asm_names():
-    t = ast.parse((REPO / 'dm/tools/nso_asm.py').read_text(encoding='utf-8'))
+    t = ast.parse((REPO / 'packer/nso_asm.py').read_text(encoding='utf-8'))
     out = set()
     for n in t.body:
         if isinstance(n, (ast.FunctionDef, ast.ClassDef)): out.add(n.name)
@@ -24,7 +24,7 @@ def nso_asm_names():
 class PatchApi(unittest.TestCase):
     def test_every_patches_py_keeps_to_the_api(self):
         defined, problems = nso_asm_names(), []
-        for f in sorted((REPO / 'dm/games').glob('*/patches.py')):
+        for f in sorted((REPO / 'games').glob('*/patches.py')):
             gid = f.parent.name
             allowed = IMPORTS | EXCEPTIONS.get(gid, (set(), ''))[0]
             t = ast.parse(f.read_text(encoding='utf-8'))
@@ -40,7 +40,7 @@ class PatchApi(unittest.TestCase):
 
     def test_exceptions_still_needed(self):
         for gid, (extra, _) in EXCEPTIONS.items():
-            text = (REPO / 'dm/games' / gid / 'patches.py').read_text(encoding='utf-8')
+            text = (REPO / 'games' / gid / 'patches.py').read_text(encoding='utf-8')
             for m in extra: self.assertIn(m, text, f'{gid} no longer uses {m}: drop it from EXCEPTIONS')
 
 

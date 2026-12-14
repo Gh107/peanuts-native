@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/peanuts/mods/ModStore.java'
+SRC = REPO / 'app/src/main/java/dev/peanuts/mods/ModStore.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

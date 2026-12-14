@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'scripts'))
+sys.path.insert(0, str(REPO / 'packer')); sys.path.insert(0, str(REPO / 'scripts'))
 import pack_android   # noqa: E402
 
 TAB = '\t'

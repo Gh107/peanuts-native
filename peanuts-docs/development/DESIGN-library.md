@@ -2,7 +2,7 @@
 
 Owner's direction: everything on the handheld. First run sets up keys, firmware and folders (as Eden does); the home screen is a library of every game found in the game folder (NSP, XCI, .nup or dump folder); a game that is not built yet opens a sheet showing its base, update and DLC (matched by title id from the folders, or added by hand) and its companion (when the catalog has one) with one **Build** button; companion install/update/remove lives inside the game's settings, not in a separate screen.
 
-Code placement (PEANUTS.md): new code under `dev/peanuts/…` and `dm/peanuts/…`, called from the listed hook sites. Upstream's own screens (MainActivity Home, Add game, Ondevice panel, GameSettings) stay intact; the Peanuts launcher entry becomes the library.
+Code placement (PEANUTS.md): new code under `dev/peanuts/…` and `engine/peanuts/…`, called from the listed hook sites. Upstream's own screens (MainActivity Home, Add game, Ondevice panel, GameSettings) stay intact; the Peanuts launcher entry becomes the library.
 
 ## Folders and files (on the device)
 
@@ -18,7 +18,7 @@ Code placement (PEANUTS.md): new code under `dev/peanuts/…` and `dm/peanuts/�
 
 Matching: an NSP/XCI's title id and type come from its content metadata (CNMT: base, patch = update, add-on = DLC); an update's base is title id with the low 11 bits = 0x800 → base; a DLC's base = (title id >> 12 << 12) | 0 … use the CNMT "application id" field. Updates/DLC are listed under the base game they belong to.
 
-## Importer C API — `dm/peanuts/import/nximport.h`, JNI in `dm/peanuts/import/nximport_jni.c` → `dev.peanuts.importer.Native`
+## Importer C API — `engine/peanuts/import/nximport.h`, JNI in `engine/peanuts/import/nximport_jni.c` → `dev.peanuts.importer.Native`
 
 ```c
 typedef struct NxImportInfo { char title_id[17]; char app_id[17]; int kind; /* 0 base 1 update 2 dlc */ unsigned version; char name[256]; char publisher[256]; } NxImportInfo;
@@ -32,7 +32,7 @@ int  nximport_write_nup_take(..., const NxTake *take, ...);     // the same with
 int  nximport_firmware_fonts(const char *firmware_dir, const char *out_dir);   // shared fonts (FontStandard / FontNintendoExtended NCAs, bfttf XOR 0x06186249) → ttf files
 const char *nximport_last_error(void);
 ```
-The `.nup` layout and compression are upstream's (`dm/host/nup_image.h`, `scripts/pack_dump.py` for the folder layout: `base/exefs`, `base/romfs`, `update/<version>/exefs|romfs`, `addon/<title id>/romfs`); write the format the host reads (uncompressed entries are fine; `DM_NUP_ZSTD` entries optional).
+The `.nup` layout and compression are upstream's (`engine/host/nup_image.h`, `scripts/pack_dump.py` for the folder layout: `base/exefs`, `base/romfs`, `update/<version>/exefs|romfs`, `addon/<title id>/romfs`); write the format the host reads (uncompressed entries are fine; `DM_NUP_ZSTD` entries optional).
 
 ## Library UI — `dev.peanuts.ui`
 

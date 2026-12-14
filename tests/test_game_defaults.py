@@ -1,4 +1,4 @@
-"""dm/games/game.py KEY_DEFAULTS: a profile may leave out mem_stack and app_pool when it uses the default (peanuts-docs/project/ARCHITECTURE.md P2); a row it has
+"""games/game.py KEY_DEFAULTS: a profile may leave out mem_stack and app_pool when it uses the default (peanuts-docs/project/ARCHITECTURE.md P2); a row it has
 still wins, and any other missing key is still an error."""
 import sys
 import tempfile
@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'games'))
 import game  # noqa: E402
 
 
@@ -26,7 +26,7 @@ class GameDefaults(unittest.TestCase):
         # the defaults are the values most profiles state (a profile that omits the row gets what they have)
         from collections import Counter
         for k, v in game.KEY_DEFAULTS.items():
-            c = Counter(game.Game(t.parent).get(k) for t in (REPO / 'dm/games').glob('*/game.tsv'))
+            c = Counter(game.Game(t.parent).get(k) for t in (REPO / 'games').glob('*/game.tsv'))
             self.assertEqual(int(c.most_common(1)[0][0], 0), int(v, 0), k)
 
 

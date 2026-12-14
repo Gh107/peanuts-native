@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 SRCS = [APP / 'main/java/dev/peanuts/local/ModsFingerprint.java', APP / 'main/java/dev/peanuts/mods/ModStore.java',
         APP / 'jvmtest/java/dev/peanuts/local/ModsFingerprintJvmTest.java']
 

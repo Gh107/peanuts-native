@@ -1,4 +1,4 @@
-"""android/app/src/main/java/dev/peanuts/build/UpdateFound.java (issue #120): a built game with a newer update or new add-ons beside its .nup asks before it takes
+"""app/src/main/java/dev/peanuts/build/UpdateFound.java (issue #120): a built game with a newer update or new add-ons beside its .nup asks before it takes
 them in (UpdateFoundJvmTest on the JVM), and the library uses it on the cover. The JVM part is skipped without a JDK."""
 import shutil
 import subprocess
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 SRC = APP / 'main/java/dev/peanuts/build/UpdateFound.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/build/UpdateFoundJvmTest.java'
 

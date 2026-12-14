@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Unpacks a .nup into a dump folder in the layout scripts/pack_dump.py reads, for the tools that take only a dump folder (scripts/build_ipa_from_nsp.py's
-# survey and provisional profile, dm/gfx/tools/shader_split.py): a new game's first steps (peanuts-docs/development/NEW-GAME.md). The .nup is only read.
+# survey and provisional profile, packer/shader_split.py): a new game's first steps (peanuts-docs/development/NEW-GAME.md). The .nup is only read.
 #   base package       <out>/base/exefs, <out>/base/romfs
 #   update packages    <out>/updates/<version>/exefs, romfs
 #   add-on packages    <out>/dlc/<add-on title ID>/<version>/romfs
@@ -10,15 +10,15 @@
 #       NRO files whole, every other RomFS file as a sparse file of its real size that holds only its first 32 bytes. That is all the survey reads of the RomFS
 #       (path, size, first bytes: its manifest). It is NOT a dump: the shader split and the pack must read the .nup itself (`Game.nup:update/<version>/romfs`)
 # <out> must be empty or missing; the files go to <out>.tmp first, which is renamed to <out> at the end. Keep <out> outside the repository, beside the game.
-# Needs the packer's Python (dm/tools/nup.py; zstd for compressed files). Errors print [RED] and exit 1.
+# Needs the packer's Python (packer/nup.py; zstd for compressed files). Errors print [RED] and exit 1.
 import argparse, os, shutil, sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'dm' / 'tools'))
-import nup   # noqa: E402  (dm/tools/nup.py: upstream's reader of the format)
+sys.path.insert(0, str(REPO / 'packer'))
+import nup   # noqa: E402  (packer/nup.py: upstream's reader of the format)
 
-HEAD = 32   # the bytes of a RomFS file the survey's manifest keeps (scripts/build_ipa_from_nsp.py survey, dm/games/profile_guess.py romfs_files)
+HEAD = 32   # the bytes of a RomFS file the survey's manifest keeps (scripts/build_ipa_from_nsp.py survey, games/profile_guess.py romfs_files)
 
 
 def die(msg): sys.exit(f'[RED] {msg}')

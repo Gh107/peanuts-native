@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / 'android/app/src'
+APP = ROOT / 'app/src'
 PLAY = APP / 'main/java/dev/peanuts/play/PlayMode.java'
 RUN = APP / 'main/java/dev/peanuts/play/OnlineRun.java'
 STATUS = APP / 'main/java/dev/peanuts/online/OnlineStatus.java'

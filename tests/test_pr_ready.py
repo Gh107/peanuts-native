@@ -24,7 +24,7 @@ class PrReady(unittest.TestCase):
         self.git('config', 'core.autocrlf', 'false')   # keep the CRLF a test commits
         self.write('README.md', '# x\n\nintro\n\n<!-- TABLE_BEGIN -->\n| a |\n<!-- TABLE_END -->\n\n## Credits and license\n\nsomeone\n')
         self.write('peanuts-docs/reference/env_switches.tsv', 'name\tclass\tmeaning\nDM_OLD\tswitch\told\n')
-        self.write('dm/gfx/vk_android/vka_draw.c', 'int a;\n')
+        self.write('engine/gfx/vk_android/vka_draw.c', 'int a;\n')
         self.commit('base')
         self.git('branch', 'base')
         self.git('checkout', '-q', '-b', 'pr')
@@ -43,13 +43,13 @@ class PrReady(unittest.TestCase):
 
     def gradle(self, skip="'vk_prewarm.bin'"):
         """build.gradle's kit rule as the head carries it (kits.rules reads the two blocks); skip: nxKits' skipped names"""
-        self.write('android/app/build.gradle', textwrap.dedent(f'''\
+        self.write('app/build.gradle', textwrap.dedent(f'''\
             tasks.register('nxPackTools', Zip) {{
                 from(repo) {{
-                    nxGames.each {{ include nxKits == 'remote' ? "dm/games/$it/game.tsv" : "dm/games/$it/**" }}
-                    include 'dm/games/*/patches.py'
-                    if (nxKits != 'remote') include 'dm/games/*/patches.tsv'
-                    exclude 'dm/games/*/mod_ports/**'
+                    nxGames.each {{ include nxKits == 'remote' ? "games/$it/game.tsv" : "games/$it/**" }}
+                    include 'games/*/patches.py'
+                    if (nxKits != 'remote') include 'games/*/patches.tsv'
+                    exclude 'games/*/mod_ports/**'
                     exclude '**/__pycache__/**'
                 }}
             }}
@@ -69,7 +69,7 @@ class PrReady(unittest.TestCase):
         must = r.stdout.split('must fix', 1)[1].split('warnings', 1)[0].split('impact analysis', 1)[0].split('not checked', 1)[0] if 'must fix' in r.stdout else ''
         return r.returncode, must, r.stdout
 
-    def profile_at_base(self, gid='dm/games/0100ACD0163D0000', note=True):
+    def profile_at_base(self, gid='games/0100ACD0163D0000', note=True):
         """a profile that exists at the base, so the pull request changes it rather than adds it (a new one is held to every rule)"""
         if note: self.write(f'{gid}/README.md', '# Game\n')
         self.write(f'{gid}/game.tsv', 'name\tGame\n')
@@ -77,7 +77,7 @@ class PrReady(unittest.TestCase):
         self.git('branch', '-f', 'base')
 
     def test_clean_branch_passes(self):
-        self.write('dm/gfx/vk_android/vka_draw.c', 'int a;\n// a comment\n')
+        self.write('engine/gfx/vk_android/vka_draw.c', 'int a;\n// a comment\n')
         self.write('peanuts-docs/reference/rendering.md', 'an entry\n')
         self.commit('a clean change')
         code, must, out = self.run_it()
@@ -115,18 +115,18 @@ class PrReady(unittest.TestCase):
         self.assertNotIn('x@example.org', out)
 
     def test_size_cap(self):
-        self.write('dm/games/0100ACD0163D0000/shader_map.tsv', '# kind: evidence\n' + 'k\n' * 200_000)
-        self.write('dm/games/0100ACD0163D0000/README.md', 'note\n')
+        self.write('games/0100ACD0163D0000/shader_map.tsv', '# kind: evidence\n' + 'k\n' * 200_000)
+        self.write('games/0100ACD0163D0000/README.md', 'note\n')
         self.commit('a huge table')
         self.assertIn('200,001 rows', self.run_it()[1])
         self.git('branch', '-f', 'base')   # already over the cap at the merge-base: a warning
-        self.write('dm/games/0100ACD0163D0000/shader_map.tsv', '# kind: evidence\n' + 'k\n' * 200_001); self.commit('regenerated')
+        self.write('games/0100ACD0163D0000/shader_map.tsv', '# kind: evidence\n' + 'k\n' * 200_001); self.commit('regenerated')
         code, must, out = self.run_it()
         self.assertEqual(code, 0, out)
         self.assertIn('as it was at the merge-base', out)
 
     def test_crlf_in_profiles(self):
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'option\tx\t1\r\n')
+        self.write('games/0100ACD0163D0000/game.tsv', 'option\tx\t1\r\n')
         self.write('docs/note.txt', 'fine\r\n')
         self.commit('crlf')
         must = self.run_it()[1]
@@ -134,65 +134,65 @@ class PrReady(unittest.TestCase):
         self.assertNotIn('note.txt', must)
 
     def test_readiness_and_every_game_paths(self):
-        self.write('dm/games/0100ACD0163D0000/readiness.tsv', 'status\tplays\n')
-        self.write('dm/tools/patch_nso.py', 'x = 1\n')
+        self.write('games/0100ACD0163D0000/readiness.tsv', 'status\tplays\n')
+        self.write('packer/patch_nso.py', 'x = 1\n')
         self.write('scripts/pack_android.py', 'x = 1\n')
-        self.write('android/app/src/main/java/dev/peanuts/app/Prepare.java', 'class P {}\n')
-        self.write('android/app/build.gradle', 'x\n')
+        self.write('app/src/main/java/dev/peanuts/app/Prepare.java', 'class P {}\n')
+        self.write('app/build.gradle', 'x\n')
         self.commit('profile with every-game code')
         _, must, out = self.run_it()
         self.assertIn('readiness.tsv: generated or maintainer-owned', must)
         self.assertIn('engine change', must)
-        for p in ('dm/tools/patch_nso.py', 'scripts/pack_android.py', 'Prepare.java', 'build.gradle'):
+        for p in ('packer/patch_nso.py', 'scripts/pack_android.py', 'Prepare.java', 'build.gradle'):
             self.assertIn(p, out)
 
     def test_shader_split_reader_beside_its_profile(self):
         self.profile_at_base()
-        self.write('dm/gfx/tools/shader_split.py', 'MAGIC = 1\n')
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'option\tx\t1\n')
-        self.write('dm/games/0100ACD0163D0000/README.md', 'note\n')
+        self.write('packer/shader_split.py', 'MAGIC = 1\n')
+        self.write('games/0100ACD0163D0000/game.tsv', 'option\tx\t1\n')
+        self.write('games/0100ACD0163D0000/README.md', 'note\n')
         self.commit('a reader and its profile')
         code, must, out = self.run_it()
         self.assertEqual(code, 0, out)
-        self.assertIn('split: dm/gfx/tools/shader_split.py with the profile', out)
+        self.assertIn('split: packer/shader_split.py with the profile', out)
 
     def test_shader_reader_module_beside_its_profile(self):
         """A reader of its own (ssr_<name>.py) and its line in the registry: the same warning, not an engine change"""
         self.profile_at_base()
-        self.write('dm/gfx/tools/ssr_sample.py', 'MAGICS = ((0, b"SMPL"),)\n')
-        self.write('dm/gfx/tools/shader_readers.py', 'import ssr_sample\n')
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'option\tx\t1\n')
-        self.write('dm/games/0100ACD0163D0000/README.md', 'note\n')
+        self.write('packer/ssr_sample.py', 'MAGICS = ((0, b"SMPL"),)\n')
+        self.write('packer/shader_readers.py', 'import ssr_sample\n')
+        self.write('games/0100ACD0163D0000/game.tsv', 'option\tx\t1\n')
+        self.write('games/0100ACD0163D0000/README.md', 'note\n')
         self.commit('a reader module and its profile')
         code, must, out = self.run_it()
         self.assertEqual(code, 0, out)
-        self.assertIn('split: dm/gfx/tools/shader_readers.py, dm/gfx/tools/ssr_sample.py with the profile', out)
+        self.assertIn('split: packer/shader_readers.py, packer/ssr_sample.py with the profile', out)
 
     def test_binaries_owned_files_and_text(self):
-        self.write('dm/games/0100ACD0163D0000/vk_prewarm.bin', 'seed')
+        self.write('games/0100ACD0163D0000/vk_prewarm.bin', 'seed')
         (self.repo / 'blob').write_bytes(b'\0\1\2')
         self.write('release/games.json', '{}\n')
         self.write('.github/ISSUE_TEMPLATE/1_game_problem.yml', 'x: 1\n')
-        self.write('dm/third_party/ryujinx/New.cs', 'class N {}\n')
+        self.write('third_party/ryujinx/New.cs', 'class N {}\n')
         self.write('README.md', '# x\n\nintro\n\n<!-- TABLE_BEGIN -->\n| a |\n| b |\n<!-- TABLE_END -->\n\n## Credits and license\n\nsomeone\n')
-        self.write('dm/host/hle_x.c', f'int b; // one {EM} two\n')
-        self.write('dm/host/tests/t_x.c', f'/* rejects {EM} */\n')
+        self.write('engine/host/hle_x.c', f'int b; // one {EM} two\n')
+        self.write('engine/host/tests/t_x.c', f'/* rejects {EM} */\n')
         self.commit('everything wrong')
         code, must, out = self.run_it()
         self.assertEqual(code, 1, out)
-        for p in ('vk_prewarm.bin', 'blob', 'release/games.json', 'ISSUE_TEMPLATE', 'dm/third_party/ryujinx/New.cs', 'README.md:', 'dm/host/hle_x.c:1: an em dash'):
+        for p in ('vk_prewarm.bin', 'blob', 'release/games.json', 'ISSUE_TEMPLATE', 'third_party/ryujinx/New.cs', 'README.md:', 'engine/host/hle_x.c:1: an em dash'):
             self.assertIn(p, must)
         self.assertNotIn('t_x.c', must)   # a test may quote what it rejects: a warning
         self.assertIn('t_x.c:1: an em dash in test', out)
 
     def test_vendored_library_keeps_its_upstream_text(self):
-        # a library imported under dm/peanuts/third_party/ stays byte for byte as released, dashes in its comments too; our own code beside it does not
-        self.write('dm/peanuts/third_party/lib/alignment.h', f'/* one byte {EM} for a variable */\n')
-        self.write('dm/peanuts/pn_x.c', f'int b; // one {EM} two\n')
+        # a library imported under third_party/ stays byte for byte as released, dashes in its comments too; our own code beside it does not
+        self.write('third_party/lib/alignment.h', f'/* one byte {EM} for a variable */\n')
+        self.write('engine/peanuts/pn_x.c', f'int b; // one {EM} two\n')
         self.commit('a vendored library and our code')
         code, must, out = self.run_it()
         self.assertNotIn('alignment.h:1', out)
-        self.assertIn('dm/peanuts/pn_x.c:1: an em dash', must)
+        self.assertIn('engine/peanuts/pn_x.c:1: an em dash', must)
 
     def test_issue_form_written_with_its_script(self):
         # an issue form changed together with issue_forms.py, carrying the script's first line, is its output: a warning; a hand edit stays must fix
@@ -215,14 +215,14 @@ class PrReady(unittest.TestCase):
 
     def test_switch_and_every_game_code_with_a_profile(self):
         self.write('peanuts-docs/reference/env_switches.tsv', 'name\tclass\tmeaning\nDM_NEW\tswitch\tnew\nDM_OLD\tswitch\told, reworded\n')
-        self.write('dm/gfx/vk_android/vka_draw.c', 'int a;\nint b = 1;\n')
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'option\tDM_NEW\tx\n')
+        self.write('engine/gfx/vk_android/vka_draw.c', 'int a;\nint b = 1;\n')
+        self.write('games/0100ACD0163D0000/game.tsv', 'option\tDM_NEW\tx\n')
         self.commit('switch and profile')
         code, must, out = self.run_it()
         self.assertEqual(code, 1, out)
         self.assertIn('new switch DM_NEW with the profile of 0100ACD0163D0000', must)
         self.assertNotIn('DM_OLD', must)   # a reworded row is no new switch
-        self.assertIn('engine change (dm/gfx/vk_android/vka_draw.c) with the profile', must)
+        self.assertIn('engine change (engine/gfx/vk_android/vka_draw.c) with the profile', must)
         self.assertNotIn('engine change (peanuts-docs/reference/env_switches.tsv', must)   # the new switch has its own finding
         self.assertIn('needs a new test', out)
 
@@ -269,7 +269,7 @@ class PrReady(unittest.TestCase):
         self.assertNotIn(old, must)
 
     def test_recommend_requires_note_citation(self):
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.profile_at_base()
         self.write(f'{gid}/README.md', '# Game\n')
         self.write(f'{gid}/game.tsv', '# no citation\nrecommend\tany\tupscaler=fsr1\n')
@@ -283,17 +283,17 @@ class PrReady(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_folds_in_docs_patches(self):
-        self.write('dm/tools/docs_patches.py', 'import sys\nsys.stderr.write("peanuts-docs/agents/game-patches.md is out of date\\n")\nsys.exit(1)\n')
+        self.write('packer/docs_patches.py', 'import sys\nsys.stderr.write("peanuts-docs/agents/game-patches.md is out of date\\n")\nsys.exit(1)\n')
         self.commit('stale patch index')
         code, must, out = self.run_it()
         self.assertEqual(code, 1, out)
-        self.assertIn('dm/tools/docs_patches.py --check failed', must)
-        self.write('dm/tools/docs_patches.py', 'import sys\nsys.exit(0)\n')
+        self.assertIn('packer/docs_patches.py --check failed', must)
+        self.write('packer/docs_patches.py', 'import sys\nsys.exit(0)\n')
         self.commit('current patch index')
         self.assertEqual(self.run_it()[0], 0)
 
     def test_build_display_version(self):
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.profile_at_base()
         self.write(f'{gid}/README.md', '# Game\n')
         self.write(f'{gid}/game.tsv',
@@ -310,7 +310,7 @@ class PrReady(unittest.TestCase):
 
     def test_patch_table_format_row_is_its_header(self):
         # patches.tsv starts with its format row (nso_match.py), not a "#" line: that is its header; another table still needs the "#" line
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.profile_at_base()
         self.write(f'{gid}/patches.tsv', 'format\t1\n# cuts\ncut\tmain\t0123456789abcdef\t0x10\t1f2003d5\tidle\n')
         self.commit('a patch table')
@@ -320,7 +320,7 @@ class PrReady(unittest.TestCase):
         self.assertIn('patches.tsv: table has no "#" header line', self.run_it()[1])
 
     def test_empty_and_headerless_tables(self):
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.profile_at_base()
         self.write(f'{gid}/README.md', '# Game\n')
         self.write(f'{gid}/shader_pairs.tsv', '')
@@ -336,7 +336,7 @@ class PrReady(unittest.TestCase):
         self.assertEqual(self.run_it()[0], 0)
 
     def test_note_missing_and_status_open_mismatch(self):
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.profile_at_base(note=False)
         self.write(f'{gid}/game.tsv', 'name\tTest\n')
         self.commit('profile without note')
@@ -356,7 +356,7 @@ class PrReady(unittest.TestCase):
         self.assertEqual(self.run_it()[0], 0)
 
     def test_ios_only_and_unknown_game_keys(self):
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.profile_at_base()
         self.write(f'{gid}/README.md', '# Test\n')
         self.write(f'{gid}/game.tsv', 'pad_layout\tfull\npso_mtl4\ton\nzip_store\t.pak:.metallib\nshort_name\tfoo\naudio_follow\t0\naspect_plan_untested\t1\n')
@@ -405,10 +405,10 @@ class PrReady(unittest.TestCase):
         # Set up two profiles (one Unreal release game, one Unity source-built game) on base
         self.git('checkout', '-q', 'base')
         self.write('release/release-titles.txt', '0100ACD0163D0000\n')
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'name\tUnreal Release\nshader_note\tUnreal Engine 4\n')
-        self.write('dm/games/0100ACD0163D0000/README.md', '# Unreal Release\n')
-        self.write('dm/games/0100000000000001/game.tsv', 'name\tUnity Source\nshader_note\tUnity 2022\n')
-        self.write('dm/games/0100000000000001/README.md', '# Unity Source\n')
+        self.write('games/0100ACD0163D0000/game.tsv', 'name\tUnreal Release\nshader_note\tUnreal Engine 4\n')
+        self.write('games/0100ACD0163D0000/README.md', '# Unreal Release\n')
+        self.write('games/0100000000000001/game.tsv', 'name\tUnity Source\nshader_note\tUnity 2022\n')
+        self.write('games/0100000000000001/README.md', '# Unity Source\n')
         self.commit('profiles')
         self.git('checkout', '-q', 'pr')
         self.git('reset', '--hard', 'base')
@@ -422,7 +422,7 @@ class PrReady(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn('no shared code touched', out)
         # Shared Unreal change: non-blocking impact analysis picks the Unreal release game and asks to post regression findings
-        self.write('dm/gfx/tools/uepak.py', '# fix\n')
+        self.write('packer/uepak.py', '# fix\n')
         self.commit('uepak change')
         code, must, out = self.run_it()
         self.assertEqual(code, 0, out)
@@ -442,40 +442,40 @@ class PrReady(unittest.TestCase):
 
     def test_guard_game_ids_in_shared_code(self):
         # A title ID or a profile's build ID in shared code is a warning; comments, firmware titles and allowlisted rows are not
-        self.write('dm/games/0100ABCD00010000/game.tsv', 'title_id\t0100ABCD00010000\nbuild\tv0\t1.0.0\tmain=0123456789abcdef0123456789abcdef\n')
+        self.write('games/0100ABCD00010000/game.tsv', 'title_id\t0100ABCD00010000\nbuild\tv0\t1.0.0\tmain=0123456789abcdef0123456789abcdef\n')
         self.commit('a profile on the base'); self.git('branch', '-f', 'base')
-        self.write('dm/host/hle_x.c', 'int a = is_game("0100ABCD00010000");\n// 0100ABCD00020000 in a comment\n'
+        self.write('engine/host/hle_x.c', 'int a = is_game("0100ABCD00010000");\n// 0100ABCD00020000 in a comment\n'
                                       'int b = sys("0100000000000802");\nint c = build("0123456789abcdef");\n')
         self.commit('names a game')
         code, must, out = self.run_it()
         self.assertEqual(code, 0, out)   # a warning for one release
-        self.assertIn('gameid: dm/host/hle_x.c:1: title 0100ABCD00010000', out)
-        self.assertIn('gameid: dm/host/hle_x.c:4: build of 0100ABCD00010000', out)
+        self.assertIn('gameid: engine/host/hle_x.c:1: title 0100ABCD00010000', out)
+        self.assertIn('gameid: engine/host/hle_x.c:4: build of 0100ABCD00010000', out)
         self.assertNotIn('0100ABCD00020000', out)
         self.assertNotIn('0100000000000802 in shared', out)
-        self.write('release/game-ids-allowlist.tsv', '# allow\ndm/host/hle_x.c\t0100ABCD00010000\ttitle\ndm/host/hle_x.c\t0123456789abcdef\tbuild\n')
+        self.write('release/game-ids-allowlist.tsv', '# allow\nengine/host/hle_x.c\t0100ABCD00010000\ttitle\nengine/host/hle_x.c\t0123456789abcdef\tbuild\n')
         self.commit('allowlisted')
         self.assertNotIn('gameid:', self.run_it()[2])
 
     def test_guard_new_key_needs_user_and_ledger_row(self):
-        self.write('dm/games/game.py', "def header(g):\n    a = g.get('brand_new_key', 'off')\n    b = g.get('plain_data_key')\n")
+        self.write('games/game.py', "def header(g):\n    a = g.get('brand_new_key', 'off')\n    b = g.get('plain_data_key')\n")
         self.commit('a key alone')
         code, _, out = self.run_it()
         self.assertEqual(code, 0, out)
         self.assertIn('key: new key brand_new_key: no profile sets it', out)
         self.assertIn('key: new key brand_new_key: no ledger row', out)
         self.assertNotIn('plain_data_key: no ledger row', out)   # a data key (no default in header) needs no ledger row
-        self.write('dm/games/0100ABCD00010000/game.tsv', 'title_id\t0100ABCD00010000\nbrand_new_key\ton\nplain_data_key\tx\n')
-        self.write('dm/tools/docs_patches.py', "SWITCH_BINDING = [\n    ('brand_new_key', '', {}),\n]\n")
+        self.write('games/0100ABCD00010000/game.tsv', 'title_id\t0100ABCD00010000\nbrand_new_key\ton\nplain_data_key\tx\n')
+        self.write('packer/docs_patches.py', "SWITCH_BINDING = [\n    ('brand_new_key', '', {}),\n]\n")
         self.commit('with its user and its ledger row')
         self.assertNotIn('key: new key', self.run_it()[2])
 
     def test_guard_shared_runtime_and_chain(self):
-        self.write('dm/gfx/tools/vk_android_build.py', 'BATCH = 64\n')
+        self.write('packer/vk_android_build.py', 'BATCH = 64\n')
         self.commit('chain edit')
         code, _, out = self.run_it()
         self.assertEqual(code, 0, out)
-        self.assertIn('regress: shared runtime change (dm/gfx/tools/vk_android_build.py)', out)
+        self.assertIn('regress: shared runtime change (packer/vk_android_build.py)', out)
         self.assertIn('chain: shader chain change', out)
         body = self.repo / 'body.md'
         body.write_text('This has no impact on other games.\n', encoding='utf-8')
@@ -485,25 +485,25 @@ class PrReady(unittest.TestCase):
         self.assertNotIn('chain: shader chain change', out)
         self.assertNotIn('regress:', out)   # the body lists the games it ran on
         self.git('checkout', '-q', '-B', 'pr2', 'base')
-        self.write('dm/host/tests/t_x.c', 'int t;\n')
+        self.write('engine/host/tests/t_x.c', 'int t;\n')
         self.commit('a host test only')
         self.assertNotIn('regress:', self.run_it()[2])
-        self.write('dm/host/hle_y.c', '// only a comment\n')
+        self.write('engine/host/hle_y.c', '// only a comment\n')
         self.commit('a comment in host code')
         self.assertNotIn('regress:', self.run_it()[2])
 
     def test_guard_chain_counts_the_translators_vendored_source(self):
         # the translator is compiled from three vendored projects (xlate_tree.py DIRS); the chain file lists name only Ryujinx.Graphics.Shader, so an
         # edit of Spv.Generator or Ryujinx.Common got no chain warning (#2029). With the lists at the head, and without them (CHAIN_FALLBACK)
-        src = 'dm/third_party/ryujinx/src/'
+        src = 'third_party/ryujinx/src/'
         for lists in (True, False):
             self.git('checkout', '-q', '-B', 'base2', 'base')
             if lists:
-                self.write('dm/gfx/tools/dmsh_chain.py', "FILES = ['tools/dmsh_chain.py', 'tools/dmsh_build.py']\n"
-                                                         "FILES += ['../third_party/ryujinx/src/Ryujinx.Graphics.Shader/' + f for f in ('Translation/Translator.cs',)]\n")
+                self.write('packer/dmsh_chain.py', "FILES = ['packer/dmsh_chain.py', 'packer/dmsh_build.py']\n"
+                                                         "FILES += ['third_party/ryujinx/src/Ryujinx.Graphics.Shader/' + f for f in ('Translation/Translator.cs',)]\n")
             for d in ('Spv.Generator/Module.cs', 'Ryujinx.Common/Utilities/BitUtils.cs', 'Ryujinx.Graphics.Shader/Translation/Translator.cs'):
                 self.write(src + d, 'class A {}\n')
-            self.write('dm/gfx/tools/xlate_tree.py', 'DIRS = []\n')
+            self.write('packer/xlate_tree.py', 'DIRS = []\n')
             self.commit('the translator on the base')
             for d in ('Spv.Generator/Module.cs', 'Ryujinx.Common/Utilities/BitUtils.cs', 'Ryujinx.Graphics.Shader/Translation/Translator.cs'):
                 self.git('checkout', '-q', '-B', 'pr3', 'base2')
@@ -513,8 +513,8 @@ class PrReady(unittest.TestCase):
                 self.assertIn(f'chain: shader chain change ({src}{d})', out, (lists, d))
                 self.assertIn(f'regress: shared runtime change ({src}{d})', out, (lists, d))
             self.git('checkout', '-q', '-B', 'pr3', 'base2')
-            self.write('dm/gfx/tools/xlate_tree.py', 'DIRS = [1]\n')   # not a chain file: it changes no translation
-            self.write('dm/third_party/ryujinx/README.md', '# notes\n')   # nor are the notes beside the source
+            self.write('packer/xlate_tree.py', 'DIRS = [1]\n')   # not a chain file: it changes no translation
+            self.write('third_party/ryujinx/README.md', '# notes\n')   # nor are the notes beside the source
             self.commit('neither is a chain file')
             self.assertNotIn('chain: shader chain change', self.run_it(base='base2')[2], lists)
 
@@ -522,27 +522,27 @@ class PrReady(unittest.TestCase):
         # an edit to a rewriter file re-keys every pack: warn unless the old bytes join rewriter_equiv in the same PR, or (for a real change) the body
         # says the output changes; a comment or docstring edit cannot change it
         self.write('scripts/pack_android.py', "REWRITER = ('patch_nso.py', 'nso.py')\n")
-        self.write('dm/tools/patch_nso.py', 'def f():\n    """doc"""\n    return 1\n')
+        self.write('packer/patch_nso.py', 'def f():\n    """doc"""\n    return 1\n')
         self.commit('rewriter on the base'); self.git('branch', '-f', 'base')
-        self.write('dm/tools/patch_nso.py', '# a new comment\ndef f():\n    """better doc"""\n    return 1\n')
+        self.write('packer/patch_nso.py', '# a new comment\ndef f():\n    """better doc"""\n    return 1\n')
         self.commit('comment only')
         code, _, out = self.run_it()
         self.assertEqual(code, 0, out)
-        self.assertIn('rewriter: dm/tools/patch_nso.py: only comments, docstrings or formatting changed', out)
-        self.write('dm/tools/rewriter_equiv/patch_nso.py.0123456789ab', 'something else\n')
+        self.assertIn('rewriter: packer/patch_nso.py: only comments, docstrings or formatting changed', out)
+        self.write('packer/rewriter_equiv/patch_nso.py.0123456789ab', 'something else\n')
         self.commit('a copy with the wrong bytes')
-        self.assertIn('rewriter: dm/tools/patch_nso.py', self.run_it()[2])
-        self.write('dm/tools/rewriter_equiv/patch_nso.py.0123456789ab', 'def f():\n    """doc"""\n    return 1\n')
+        self.assertIn('rewriter: packer/patch_nso.py', self.run_it()[2])
+        self.write('packer/rewriter_equiv/patch_nso.py.0123456789ab', 'def f():\n    """doc"""\n    return 1\n')
         self.commit('with its equivalent copy')
         self.assertNotIn('rewriter:', self.run_it()[2])
         self.git('checkout', '-q', '-B', 'pr3', 'base')
-        self.write('dm/tools/patch_nso.py', 'def f():\n    """doc"""\n    return 2\n')
+        self.write('packer/patch_nso.py', 'def f():\n    """doc"""\n    return 2\n')
         self.commit('a real change')
-        self.assertIn('rewriter: dm/tools/patch_nso.py: a rewriter file changed', self.run_it()[2])   # neither said nor kept
+        self.assertIn('rewriter: packer/patch_nso.py: a rewriter file changed', self.run_it()[2])   # neither said nor kept
         body = self.repo / 'body.md'
         body.write_text('Rewrite output: changes (a new cut)\n', encoding='utf-8')
         self.assertNotIn('rewriter:', self.run_it(body=str(body))[2])
-        self.write('dm/tools/rewriter_equiv/patch_nso.py.0123456789ab', 'def f():\n    """doc"""\n    return 1\n')
+        self.write('packer/rewriter_equiv/patch_nso.py.0123456789ab', 'def f():\n    """doc"""\n    return 1\n')
         self.commit('a real change with a copy')
         self.assertNotIn('rewriter:', self.run_it()[2])   # same output: the copy, which test_rewriter_equiv.py proves
         self.assertIn('the body says the rewrite output changes', self.run_it(body=str(body))[2])   # both cannot hold
@@ -550,58 +550,58 @@ class PrReady(unittest.TestCase):
     def test_guard_rewriter_stale_copy(self):
         # the body says the output changes, yet an earlier copy of the changed file stays an equivalent: packs made with it would never get the change
         self.write('scripts/pack_android.py', "REWRITER = ('patch_nso.py', 'nso.py')\n")
-        self.write('dm/tools/patch_nso.py', 'def f():\n    return 1\n')
-        self.write('dm/tools/rewriter_equiv/patch_nso.py.0123456789ab', 'def f():\n    return 1  \n')
-        self.write('dm/tools/rewriter_equiv/nso.py.0123456789ab', 'x\n')
+        self.write('packer/patch_nso.py', 'def f():\n    return 1\n')
+        self.write('packer/rewriter_equiv/patch_nso.py.0123456789ab', 'def f():\n    return 1  \n')
+        self.write('packer/rewriter_equiv/nso.py.0123456789ab', 'x\n')
         self.commit('rewriter on the base'); self.git('branch', '-f', 'base')
-        self.write('dm/tools/patch_nso.py', 'def f():\n    return 2\n')
+        self.write('packer/patch_nso.py', 'def f():\n    return 2\n')
         self.commit('a real change')
         body = self.repo / 'body.md'
         body.write_text('Rewrite output: changes (a new rule)\n', encoding='utf-8')
         out = self.run_it(body=str(body))[2]
-        self.assertIn('rewriter: dm/tools/patch_nso.py: the body says the rewrite output changes, yet patch_nso.py.0123456789ab stays in dm/tools/rewriter_equiv', out)
+        self.assertIn('rewriter: packer/patch_nso.py: the body says the rewrite output changes, yet patch_nso.py.0123456789ab stays in packer/rewriter_equiv', out)
         self.assertNotIn('nso.py.0123456789ab stays', out.replace('patch_nso.py.0123456789ab stays', ''))   # another file's copy is not this file's
-        self.git('rm', '-q', 'dm/tools/rewriter_equiv/patch_nso.py.0123456789ab')
+        self.git('rm', '-q', 'packer/rewriter_equiv/patch_nso.py.0123456789ab')
         self.commit('the copy deleted')
         self.assertNotIn('rewriter:', self.run_it(body=str(body))[2])
 
     def test_guard_rewriter_companion(self):
         # sdk_patches.tsv.<commit> is the data companion of sdk_patches.py.<commit>: added and deleted together, never one alone
         self.write('scripts/pack_android.py', "REWRITER = ('patch_nso.py', 'sdk_patches.py')\n")
-        self.write('dm/tools/sdk_patches.py', 'CUTS = {}\n')
-        self.write('dm/tools/rewriter_equiv/patch_nso.py.0123456789ab', 'x\n')
+        self.write('packer/sdk_patches.py', 'CUTS = {}\n')
+        self.write('packer/rewriter_equiv/patch_nso.py.0123456789ab', 'x\n')
         self.commit('rewriter on the base'); self.git('branch', '-f', 'base')
-        self.write('dm/tools/rewriter_equiv/sdk_patches.tsv.0123456789ab', 'format\t1\n')
+        self.write('packer/rewriter_equiv/sdk_patches.tsv.0123456789ab', 'format\t1\n')
         self.commit('a companion alone')
-        self.assertIn('rewriter: dm/tools/rewriter_equiv/sdk_patches.tsv.0123456789ab: sdk_patches.py.0123456789ab is its other half', self.run_it()[2])
-        self.write('dm/tools/rewriter_equiv/sdk_patches.py.0123456789ab', 'CUTS = {1: 2}\n')
+        self.assertIn('rewriter: packer/rewriter_equiv/sdk_patches.tsv.0123456789ab: sdk_patches.py.0123456789ab is its other half', self.run_it()[2])
+        self.write('packer/rewriter_equiv/sdk_patches.py.0123456789ab', 'CUTS = {1: 2}\n')
         self.commit('with its code copy')
         self.assertNotIn('other half', self.run_it()[2])
         self.git('branch', '-f', 'base')
-        self.git('rm', '-q', 'dm/tools/rewriter_equiv/sdk_patches.tsv.0123456789ab')
+        self.git('rm', '-q', 'packer/rewriter_equiv/sdk_patches.tsv.0123456789ab')
         self.commit('the companion deleted, its code copy kept')
-        self.assertIn('rewriter: dm/tools/rewriter_equiv/sdk_patches.tsv.0123456789ab: sdk_patches.py.0123456789ab is its other half', self.run_it()[2])
-        self.git('rm', '-q', 'dm/tools/rewriter_equiv/sdk_patches.py.0123456789ab')
+        self.assertIn('rewriter: packer/rewriter_equiv/sdk_patches.tsv.0123456789ab: sdk_patches.py.0123456789ab is its other half', self.run_it()[2])
+        self.git('rm', '-q', 'packer/rewriter_equiv/sdk_patches.py.0123456789ab')
         self.commit('both deleted')
         self.assertNotIn('other half', self.run_it()[2])
-        self.git('rm', '-q', 'dm/tools/rewriter_equiv/patch_nso.py.0123456789ab')
+        self.git('rm', '-q', 'packer/rewriter_equiv/patch_nso.py.0123456789ab')
         self.commit('a plain copy deleted')
         self.assertNotIn('other half', self.run_it()[2])
 
     def test_engine_change_beside_a_profile(self):
         self.profile_at_base()
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.write(f'{gid}/game.tsv', 'name\tGame\noption\tx\t1\n')
         self.write('peanuts-docs/reference/rendering.md', 'an entry\n')
-        self.write('dm/host/tests/t_x.c', 'int t;\n')
+        self.write('engine/host/tests/t_x.c', 'int t;\n')
         self.write('kits/games/0100ACD0163D0000.tsv', '# kit notes\tformat 1\n')
         self.commit('a profile with docs, a test and its kit notes')
         self.assertNotIn('split', self.run_it()[1])   # docs, tests and the game's own files are no engine change
-        for path in ('dm/tools/docs_symptoms.py', 'scripts/kits.py', 'peanuts-docs/reference/advanced_settings.tsv', 'android/app/src/main/res/values/strings.xml'):
+        for path in ('packer/docs_symptoms.py', 'scripts/kits.py', 'peanuts-docs/reference/advanced_settings.tsv', 'app/src/main/res/values/strings.xml'):
             self.write(path, 'x\n')
         self.commit('and engine files that are not every-game code')
         must = self.run_it()[1]
-        self.assertIn('split: engine change (android/app/src/main/res/values/strings.xml, dm/tools/docs_symptoms.py, peanuts-docs/reference/advanced_settings.tsv, ...) with the'
+        self.assertIn('split: engine change (app/src/main/res/values/strings.xml, packer/docs_symptoms.py, peanuts-docs/reference/advanced_settings.tsv, ...) with the'
                       ' profile of 0100ACD0163D0000', must)
         self.assertIn('stacks on it ("Depends on: #<n>")', must)
 
@@ -628,13 +628,13 @@ class PrReady(unittest.TestCase):
     def ledger_case(self, name, edit):
         """a profile change of 0100ACD0163D0000 beside an edit of docs_patches.py (edit: the base text to the head text); the must fix text"""
         self.git('checkout', '-q', '-B', name, 'base')
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'name\tGame\nbuild\tv0\t1.0.0\n')
-        self.write('dm/tools/docs_patches.py', edit(self.LEDGERS))
+        self.write('games/0100ACD0163D0000/game.tsv', 'name\tGame\nbuild\tv0\t1.0.0\n')
+        self.write('packer/docs_patches.py', edit(self.LEDGERS))
         self.commit(name)
         return self.run_it()[1]
 
     def test_ledger_entries_of_the_games_profile(self):
-        self.write('dm/tools/docs_patches.py', self.LEDGERS)
+        self.write('packer/docs_patches.py', self.LEDGERS)
         self.write('peanuts-docs/agents/game-patches.md', '# Game patches\n\nrow\n')
         self.profile_at_base()
         mine = lambda t: (t.replace("_CUT = {'class': 'repair', 'why': 'the engine reserves more than the host gives', 'retire': _AS}\n", '')
@@ -647,28 +647,28 @@ class PrReady(unittest.TestCase):
                                                                          "    ('0100BBBB00000000', 'region cut'")
         self.assertNotIn('split', self.ledger_case('ledger-added', added))
         other = lambda t: t.replace("    ('0100BBBB00000000', 'region cut', {'class': 'repair', 'why': 'a 62 GB region', 'retire': _AS}),\n", '')
-        self.assertIn('split: engine change (dm/tools/docs_patches.py) with the profile of 0100ACD0163D0000', self.ledger_case('ledger-other', other))
+        self.assertIn('split: engine change (packer/docs_patches.py) with the profile of 0100ACD0163D0000', self.ledger_case('ledger-other', other))
         shared = lambda t: mine(t).replace("guest regions of the Switch's sizes", "the Switch's 64 GB alias region")
-        self.assertIn('split: engine change (dm/tools/docs_patches.py)', self.ledger_case('ledger-shared', shared))   # the constant another game's entry reads
+        self.assertIn('split: engine change (packer/docs_patches.py)', self.ledger_case('ledger-shared', shared))   # the constant another game's entry reads
         code = lambda t: mine(t).replace('return []', 'return [1]')
-        self.assertIn('split: engine change (dm/tools/docs_patches.py)', self.ledger_case('ledger-code', code))
+        self.assertIn('split: engine change (packer/docs_patches.py)', self.ledger_case('ledger-code', code))
         settings = lambda t: mine(t).replace("{'pso_async': 'DM_VK_PSO_ASYNC'}", "{'pso_async': 'DM_VK_PSO_ASYNC', 'x': 'DM_X'}")
-        self.assertIn('split: engine change (dm/tools/docs_patches.py)', self.ledger_case('ledger-settings', settings))
+        self.assertIn('split: engine change (packer/docs_patches.py)', self.ledger_case('ledger-settings', settings))
         comment = lambda t: mine(t).replace('# (title ID, row, entry)', '# (title ID, the row, its entry)')
         self.assertNotIn('split', self.ledger_case('ledger-comment', comment))   # a comment inside a ledger is part of it
         outside = lambda t: mine(t).replace('import sys\n', 'import sys  # the check exits nonzero on a fault\n')
-        self.assertIn('split: engine change (dm/tools/docs_patches.py)', self.ledger_case('ledger-outside', outside))   # a line outside them is code
+        self.assertIn('split: engine change (packer/docs_patches.py)', self.ledger_case('ledger-outside', outside))   # a line outside them is code
         self.git('checkout', '-q', '-B', 'page-only', 'base')
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'name\tGame\nbuild\tv0\t1.0.0\n')
+        self.write('games/0100ACD0163D0000/game.tsv', 'name\tGame\nbuild\tv0\t1.0.0\n')
         self.write('peanuts-docs/agents/game-patches.md', '# Game patches\n')
         self.commit('the generated page alone beside the profile')
         self.assertNotIn('split', self.run_it()[1])
 
     def new_game(self, gid='0100ACD0163D0000', **leave):
         """every file a new game's pull request brings, each one left out when named (README, table, game, shader_files, smoke)"""
-        d = f'dm/games/{gid}'
+        d = f'games/{gid}'
         if 'table' not in leave:
-            self.write('dm/games/README.md', f'## Games\n\n| Game | Title ID |\n|---|---|\n| [Game]({gid}/README.md) | `{gid}` | 1.0.0 |\n')
+            self.write('games/README.md', f'## Games\n\n| Game | Title ID |\n|---|---|\n| [Game]({gid}/README.md) | `{gid}` | 1.0.0 |\n')
         if 'README' not in leave:
             self.write(f'{d}/README.md', '# Game\n\n## Status\n\nPlays on an AYN Thor (Android 13) with Turnip at 60 fps: 16.6 ms median.\n\n## Tested on\n\nAYN Thor.\n\n'
                                          '## Builds\n\n1.0.0.\n\n## Open\n\n- The Qualcomm system driver was not run.\n')
@@ -687,8 +687,8 @@ class PrReady(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.git('reset', '-q', '--hard', 'base')
         self.new_game(README=1, table=1, shader_files=1, smoke=1)
-        self.write('dm/games/0100ACD0163D0000/README.md', '# Game\n\n## Open\n\n- Everything.\n')
-        self.write('dm/games/0100ACD0163D0000/game.tsv', 'name\tGame\nfps_limit\t30\n')
+        self.write('games/0100ACD0163D0000/README.md', '# Game\n\n## Open\n\n- Everything.\n')
+        self.write('games/0100ACD0163D0000/game.tsv', 'name\tGame\nfps_limit\t30\n')
         self.commit('a new game with only a name')
         code, must, out = self.run_it()
         self.assertEqual(code, 1, out)
@@ -699,9 +699,9 @@ class PrReady(unittest.TestCase):
         self.git('reset', '-q', '--hard', 'base')
         self.new_game()
         self.new_game('0100ACD0163D0001')
-        self.write('dm/games/0100ACD0163D0001/shader_map.tsv', '# kind: evidence\npackage\tindex\tstage\tdm_ctl_sha16\tsource\n'
+        self.write('games/0100ACD0163D0001/shader_map.tsv', '# kind: evidence\npackage\tindex\tstage\tdm_ctl_sha16\tsource\n'
                                                               'vs.bin\t0\tvertex\t0123456789abcdef\t/glslc_capture/0123.glslc#GLSLC@0x0\n')
-        (self.repo / 'dm/games/0100ACD0163D0001/shader_files.tsv').unlink()
+        (self.repo / 'games/0100ACD0163D0001/shader_files.tsv').unlink()
         self.new_game('0400C3F00006E000')
         self.commit('three new games, one of them a Switch 2 game')
         must = self.run_it()[1]
@@ -757,7 +757,7 @@ class PrReady(unittest.TestCase):
 
     def test_smoke_route(self):
         self.profile_at_base()
-        route = 'dm/games/0100ACD0163D0000/smoke.tsv'
+        route = 'games/0100ACD0163D0000/smoke.tsv'
         self.write(route, '# route\nsave\tnew\nreach\t2400\nwindow\t45\nshots\t50;58\nprebuild\tyes\nspeed\t2\n')
         self.commit('a route regress.py cannot read')
         must = self.run_it()[1]
@@ -777,7 +777,7 @@ class PrReady(unittest.TestCase):
 
     def test_package_and_frame_times_of_a_changed_profile(self):
         self.profile_at_base()
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.write(f'{gid}/game.tsv', 'name\tGame\nbuild\tv0\t1.0.0\tmain=aa\nbuild\tv65536\t1.0.1\tmain=bb\npackage\tv0\nfps_target\t60\n')
         self.commit('a build added, the package left, a cap offered')
         must = self.run_it()[1]
@@ -794,7 +794,7 @@ class PrReady(unittest.TestCase):
 
     def test_guessed_rows_left_in_a_profile(self):   # the NSP script's provisional profile marks the memory rows it sizes by rule
         self.profile_at_base()
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.write(f'{gid}/game.tsv', 'name\tGame\n# guess: main sets a heap\nmem_reserve\t0x100000000\n# guess\nmem_alias\t0x10000000\n# measured on a device\nmem_stack\t0x10000000\n'
                                       '# guess\nsys_resource\t0x0\n')
         self.commit('provisional memory rows')
@@ -807,7 +807,7 @@ class PrReady(unittest.TestCase):
         self.assertNotIn(self.GUESS, self.run_it()[2])
 
     def test_guessed_rows_an_existing_profile_keeps(self):   # rows under a marker the pull request does not add or change: not its finding
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.write(f'{gid}/README.md', '# Game\n')
         self.write(f'{gid}/game.tsv', 'name\tGame\n# guess\nmem_reserve\t0x100000000\n# guess\nmem_alias\t0x10000000\n')
         self.commit('an existing profile with guessed rows')
@@ -822,13 +822,13 @@ class PrReady(unittest.TestCase):
     def test_guessed_rows_of_a_new_profile(self):
         gid = '0100ACD0163D0000'
         self.new_game(gid)
-        self.write(f'dm/games/{gid}/game.tsv', 'name\tGame\nbuild\tv0\t1.0.0\tmain=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\npackage\tv0\nshader_note\tNVN\n'
+        self.write(f'games/{gid}/game.tsv', 'name\tGame\nbuild\tv0\t1.0.0\tmain=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\npackage\tv0\nshader_note\tNVN\n'
                                               '# guess: the sdk is built for the Switch 2\napp_pool\t0x240000000\n')
         self.commit('a new game with a guessed pool')
         self.assertIn('game.tsv: app_pool still under a "# guess" line', self.run_it()[2])
 
     def test_guess_mark_ends_at_a_blank_or_section_line(self):
-        gid = 'dm/games/0100ACD0163D0000'
+        gid = 'games/0100ACD0163D0000'
         self.profile_at_base()
         self.write(f'{gid}/game.tsv', 'name\tGame\n# guess\n\nmem_reserve\t0x100000000\n# guess\n# ---- Memory ----\nmem_alias\t0x10000000\n')
         self.commit('markers that stand over no row')
@@ -837,18 +837,18 @@ class PrReady(unittest.TestCase):
     def test_kit_notes_of_a_release_game(self):
         gid, notes = '0100ACD0163D0000', 'kits/games/0100ACD0163D0000.tsv'
         first = '# kit notes\tformat 1\nversion\t1.0.0\t2026-11-12\t0.1.0\nnew\tBuilds version 1.0.0.\tigawa6\n'
-        self.write('android/app/gradle.properties', f'nxGames={gid}\n')
+        self.write('app/gradle.properties', f'nxGames={gid}\n')
         self.write(notes, first)
         self.gradle()
         self.profile_at_base()
-        self.write(f'dm/games/{gid}/README.md', '# Game\n\nA note changes no kit.\n')
+        self.write(f'games/{gid}/README.md', '# Game\n\nA note changes no kit.\n')
         self.commit('the note only')
         code, must, out = self.run_it()
         self.assertEqual(code, 0, out)
-        self.write(f'dm/games/{gid}/shader_pairs.tsv', '# kind: evidence\n')
+        self.write(f'games/{gid}/shader_pairs.tsv', '# kind: evidence\n')
         self.commit('a table the kit carries')
         must = self.run_it()[1]
-        self.assertIn(f'{notes}: dm/games/{gid}/shader_pairs.tsv changes what its build kit carries: add its next version on top', must)
+        self.assertIn(f'{notes}: dm/games/{gid}/shader_pairs.tsv changes what its build kit carries: add its next version on top', must)   # kit format
         self.assertIn(f'kits.py next --only {gid}', must)
         top = '# kit notes\tformat 1\nversion\t1.0.1\t2026-12-05\t0.1.11\nshaders\tNew shader list.'
         self.write(notes, top + '\n' + first.split('\n', 1)[1])
@@ -876,37 +876,37 @@ class PrReady(unittest.TestCase):
 
     def test_kit_notes_when_a_change_only_deletes(self):
         gid = '0100ACD0163D0000'
-        self.write('android/app/gradle.properties', f'nxGames={gid}\n')
+        self.write('app/gradle.properties', f'nxGames={gid}\n')
         self.write(f'kits/games/{gid}.tsv', '# kit notes\tformat 1\nversion\t1.0.0\t2026-11-12\t0.1.0\nnew\tBuilds version 1.0.0.\tigawa6\n')
-        self.write(f'dm/games/{gid}/pso_manifest.tsv', '# kind: evidence\n')
+        self.write(f'games/{gid}/pso_manifest.tsv', '# kind: evidence\n')
         self.gradle()
         self.profile_at_base()
-        self.git('rm', '-q', f'dm/games/{gid}/pso_manifest.tsv')
+        self.git('rm', '-q', f'games/{gid}/pso_manifest.tsv')
         self.commit('a table taken out')
-        self.assertIn(f'dm/games/{gid}/pso_manifest.tsv changes what its build kit carries', self.run_it()[1])
+        self.assertIn(f'games/{gid}/pso_manifest.tsv changes what its build kit carries', self.run_it()[1])
 
     def test_kit_rule_from_the_head(self):
         gid = '0100ACD0163D0000'
-        self.write('android/app/gradle.properties', f'nxGames={gid}\n')
+        self.write('app/gradle.properties', f'nxGames={gid}\n')
         self.write(f'kits/games/{gid}.tsv', '# kit notes\tformat 1\nversion\t1.0.0\t2026-11-12\t0.1.0\nnew\tBuilds version 1.0.0.\tigawa6\n')
         self.gradle()
         self.profile_at_base()
-        self.write(f'dm/games/{gid}/notes.txt', 'x\n')
+        self.write(f'games/{gid}/notes.txt', 'x\n')
         self.commit('a file the kit carries')
-        self.assertIn(f'dm/games/{gid}/notes.txt changes what its build kit carries', self.run_it()[1])
+        self.assertIn(f'games/{gid}/notes.txt changes what its build kit carries', self.run_it()[1])
         self.gradle(skip="'vk_prewarm.bin', 'notes.txt'")
         self.commit('the head\'s nxKits skips it')
         self.assertNotIn('notes.txt changes', self.run_it()[1])   # the head's rule, not the rule of the checkout pr_ready.py runs from
-        (self.repo / 'android/app/build.gradle').unlink()
+        (self.repo / 'app/build.gradle').unlink()
         self.commit('no build.gradle at the head')
-        self.assertIn('what its build kit carries is not known: no android/app/build.gradle at HEAD', self.run_it()[1])
+        self.assertIn('what its build kit carries is not known: no app/build.gradle at HEAD', self.run_it()[1])
 
     def test_kit_added_games(self):
         gid, other = '0100ACD0163D0000', '0100ACD0163D0001'
-        self.write('android/app/gradle.properties', f'nxGames={other}\n')
+        self.write('app/gradle.properties', f'nxGames={other}\n')
         self.gradle()
         self.profile_at_base()
-        self.write(f'dm/games/{gid}/shader_pairs.tsv', '# kind: evidence\n')
+        self.write(f'games/{gid}/shader_pairs.tsv', '# kind: evidence\n')
         self.commit('a table of a game the release does not list')
         code, must, out = self.run_it()
         self.assertEqual(code, 0, out)   # no kit: no kit notes
@@ -919,7 +919,7 @@ class PrReady(unittest.TestCase):
         self.write(f'kits/games/{gid}.tsv', '# kit notes\tformat 1\nversion\t1.0.0\t2026-11-12\t0.1.0\nnew\tBuilds version 1.0.0.\tigawa6\n')
         self.commit('its kit notes, as a kit-added game has')
         self.git('branch', '-f', 'base', 'HEAD~1')
-        self.write(f'dm/games/{gid}/shader_pairs.tsv', '# kind: evidence\n0\n')
+        self.write(f'games/{gid}/shader_pairs.tsv', '# kind: evidence\n0\n')
         self.commit('and a change to it')
         self.git('branch', '-f', 'base', 'HEAD~1')
         self.assertIn(f'{gid}/shader_pairs.tsv changes what its build kit carries', self.run_it()[1])   # its kit notes have a version: a kit game
@@ -927,12 +927,12 @@ class PrReady(unittest.TestCase):
     def migration_pr(self):
         """a release game's profile change with an engine change and no kit notes version: the split rule and the kit notes' next version"""
         gid = '0100ACD0163D0000'
-        self.write('android/app/gradle.properties', f'nxGames={gid}\n')
+        self.write('app/gradle.properties', f'nxGames={gid}\n')
         self.write(f'kits/games/{gid}.tsv', '# kit notes\tformat 1\nversion\t1.0.0\t2026-11-12\t0.1.0\nnew\tBuilds version 1.0.0.\tigawa6\n')
         self.gradle()
         self.profile_at_base()
-        self.write(f'dm/games/{gid}/game.tsv', 'name\tGame\noption\tx\t1\n')
-        self.write('dm/host/hle_x.c', 'int x;\n')
+        self.write(f'games/{gid}/game.tsv', 'name\tGame\noption\tx\t1\n')
+        self.write('engine/host/hle_x.c', 'int x;\n')
         self.write('peanuts-docs/reference/env_switches.tsv', 'name\tclass\tmeaning\nDM_OLD\tswitch\told\nDM_NEW\tswitch\tnew\n')
         self.commit('a game\'s special case moved into its profile')
         body = self.repo.parent / f'{self.repo.name}-body.md'
@@ -944,14 +944,14 @@ class PrReady(unittest.TestCase):
         body.write_text('Moves the case.\n\nIdentical output: profile.bin and the pack of every game compared byte for byte.\n', encoding='utf-8')
         code, must, out = self.run_it(body=str(body))
         self.assertEqual(code, 1, out)   # no label: unchanged
-        for want in ('split: new switch DM_NEW', 'split: engine change (dm/host/hle_x.c', f'{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries'):
+        for want in ('split: new switch DM_NEW', 'split: engine change (engine/host/hle_x.c', f'{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries'):   # kit format
             self.assertIn(want, must)
         code, must, out = self.run_it(body=str(body), extra=['--labels', 'bug,migration'])
         self.assertEqual(code, 0, out)
         notes = out.split('migration notes (3)', 1)[1].split('not checked', 1)[0]
         self.assertIn('split: new switch DM_NEW', notes)
-        self.assertIn('split: engine change (dm/host/hle_x.c', notes)
-        self.assertIn(f'kit notes: kits/games/{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries: no version in a migration; at'
+        self.assertIn('split: engine change (engine/host/hle_x.c', notes)
+        self.assertIn(f'kit notes: kits/games/{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries: no version in a migration; at'   # kit format
                       ' release, kits.py next writes one combined version per game', notes)
         code, must, out = self.run_it(extra=['--labels', 'migration', '--body-file', str(body)])
         self.assertEqual(code, 0, out)   # --body-file is --body
@@ -961,12 +961,12 @@ class PrReady(unittest.TestCase):
         body.write_text('Moves the case. The output is identical.\n', encoding='utf-8')
         code, must, out = self.run_it(body=str(body), extra=['--labels', 'migration'])
         self.assertEqual(code, 1, out)
-        self.assertIn('split: engine change (dm/host/hle_x.c', must)
+        self.assertIn('split: engine change (engine/host/hle_x.c', must)
         self.assertIn('changes what its build kit carries: add its next version on top', must)
         self.assertIn('migration: labeled migration, but the body has no "Identical output: <how the output was compared>" line', out)
         self.assertNotIn('migration notes', out)
         self.assertEqual(self.run_it(extra=['--labels', 'migration'])[0], 1)   # no body at all
-        self.write(f'dm/games/{gid}/game.tsv', 'name\tGame\noption\tx\t1\nfoo\t1\n')
+        self.write(f'games/{gid}/game.tsv', 'name\tGame\noption\tx\t1\nfoo\t1\n')
         self.commit('and an unknown key')
         body.write_text('Identical output: compared.\n', encoding='utf-8')
         code, must, out = self.run_it(body=str(body), extra=['--labels', 'migration'])
@@ -977,12 +977,12 @@ class PrReady(unittest.TestCase):
     def test_shared_per_game_list_rows(self):
         gid, other = '0100ACD0163D0000', '0100ACD0163D0001'
         allow, tested = 'release/game-ids-allowlist.tsv', 'release/aspect-tested.tsv'
-        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\ndm/host/hle_fpslock.c\t{"a" * 32}\tbuild of {gid}\n'
-                          f'dm/host/hle_fpslock.c\t{"b" * 32}\tbuild of {other}\n')
+        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\nengine/host/hle_fpslock.c\t{"a" * 32}\tbuild of {gid}\n'
+                          f'engine/host/hle_fpslock.c\t{"b" * 32}\tbuild of {other}\n')
         self.write(tested, '# title ID\twhat the device run showed\n')
         self.profile_at_base()
-        self.write(f'dm/games/{gid}/game.tsv', 'name\tGame\noption\tx\t1\n')
-        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\ndm/host/hle_fpslock.c\t{"b" * 32}\tbuild of {other}\n')
+        self.write(f'games/{gid}/game.tsv', 'name\tGame\noption\tx\t1\n')
+        self.write(allow, f'# Game IDs that shared code names today. path\tid\tkind\nengine/host/hle_fpslock.c\t{"b" * 32}\tbuild of {other}\n')
         self.write(tested, f'# title ID\twhat the device run showed\n{gid}\tGame 1.0.0: AYN Thor, Fill\n')
         self.commit('its row out of one list, into another')
         self.assertNotIn('split', self.run_it()[1])   # rows naming only this pull request's game are its own
@@ -1005,7 +1005,7 @@ class PrReady(unittest.TestCase):
         self.assertLessEqual(set(pr_ready.ANDROID_ROUTE), mac)
         self.assertIn("if k.startswith('android_'): continue", read_route)   # the Mac harness reads a route with phone rows as it read it before,
         self.assertIn('return r if mac else None', read_route)              # and a phone-only route as no route (the game is skipped)
-        for route in sorted((REPO / 'dm/games').glob('*/smoke.tsv')):
+        for route in sorted((REPO / 'games').glob('*/smoke.tsv')):
             self.assertEqual(pr_ready.route_problems(route.read_text(encoding='utf-8')), [], route)
 
     def test_route_android_rows(self):

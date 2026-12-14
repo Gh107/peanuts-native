@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The packer's environment (android/environment.yml, made by scripts/peanuts-packer.command or scripts/peanuts-packer.bat): where its tools are and whether they work.
+# The packer's environment (packer/environment.yml, made by scripts/peanuts-packer.command or scripts/peanuts-packer.bat): where its tools are and whether they work.
 # apply() puts the environment's programs first on PATH and points DOTNET_ROOT at its .NET runtime, so the packer's subprocesses (the rewriter, shader_split.py,
 # vk_android_build.py with the translator and spirv-val) find them without the environment being activated; pack_gui.py calls it at start.
 # Usage: <env python> scripts/packer_env.py [--quiet]   check the tools of the environment this Python belongs to; exit 1 when one is missing or does not run
@@ -54,7 +54,7 @@ def check():
     sv = os.environ.get('SPIRV_VAL') or shutil.which('spirv-val')
     out.append(('spirv-val', bool(sv), sv or 'not found'))
     try:
-        sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import tool_lock
         emb = tool_lock.xlate_embedded()
         ok = not emb.startswith(tool_lock.NO_RUN)

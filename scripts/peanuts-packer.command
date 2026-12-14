@@ -1,6 +1,6 @@
 #!/bin/sh
 # Peanuts Native's packer on macOS, ready to use: double-click this file in Finder for the window (scripts/pack_gui.py), or run it in a terminal.
-# On first use it finds a working environment (android/environment.yml: Python 3.14 with Tk, Capstone 5, lz4, zbic, spirv-val, the .NET 10 runtime) or makes one:
+# On first use it finds a working environment (packer/environment.yml: Python 3.14 with Tk, Capstone 5, lz4, zbic, spirv-val, the .NET 10 runtime) or makes one:
 # it downloads micromamba (github.com/mamba-org/micromamba-releases) when there is none on PATH, and the packages from conda-forge, about 400 MB in all,
 # into <folder>/peanuts/ (asked once; the drive with your dumps is a good place). The environment's path is remembered in .peanuts-env in the repository
 # (not committed). Usage:
@@ -9,13 +9,13 @@
 #   scripts/peanuts-packer.command check                 check the environment's tools
 #   scripts/peanuts-packer.command setup [<folder>]      make (or remake) the environment in <folder>/peanuts/
 #   scripts/peanuts-packer.command python [...]          the environment's Python, set up as for the packer
-# Environment: PEANUTS_ENV names the environment to use (the prefix of a conda environment made from android/environment.yml).
+# Environment: PEANUTS_ENV names the environment to use (the prefix of a conda environment made from packer/environment.yml).
 # One made before the rename (BANANATIVE_ENV, .bananative-env, <folder>/bananative/) is found and used where it is: a conda environment cannot move.
 set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 CONF="$REPO/.peanuts-env"
 OLD_CONF="$REPO/.bananative-env"   # where it was remembered before the rename
-YML="$REPO/android/environment.yml"
+YML="$REPO/packer/environment.yml"
 
 say() { printf '%s\n' "$*" >&2; }
 die() { say "[RED] $*"; exit 1; }
@@ -64,7 +64,7 @@ setup() {   # make the environment in <folder>/peanuts/env (asked when no folder
 	base="$folder/peanuts"; [ -d "$base" ] || [ ! -d "$folder/bananative" ] || base="$folder/bananative"   # a setup from before the rename: its downloads are used again
 	mkdir -p "$base"
 	mm=$(get_micromamba "$base")
-	say "making the environment $base/env from android/environment.yml (a few minutes)"
+	say "making the environment $base/env from packer/environment.yml (a few minutes)"
 	MAMBA_ROOT_PREFIX="$base/mamba" PIP_CACHE_DIR="$base/mamba/pip" "$mm" create -y -p "$base/env" -f "$YML" || die "micromamba create failed"
 	usable "$base/env" || { "$base/env/bin/python" "$REPO/scripts/packer_env.py"; die "the new environment's tools do not all work (above)"; }
 	remember "$base/env"; say "ready: $base/env"

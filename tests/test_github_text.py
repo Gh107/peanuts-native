@@ -1,6 +1,6 @@
 """Text from GitHub as the app shows it (dev.peanuts.ui.GitHubText: Markdown and its HTML as blocks and one plain line) and a companion release's notes
 (dev.peanuts.ui.CompanionNotes: the game versions as a fact, without Eden Duo's install steps and the checksum line). javac compiles both classes (no
-Android types) with android/app/src/jvmtest's GitHubTextJvmTest. Skipped without a JDK."""
+Android types) with app/src/jvmtest's GitHubTextJvmTest. Skipped without a JDK."""
 import shutil
 import subprocess
 import tempfile
@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/GitHubTextJvmTest.java'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/GitHubTextJvmTest.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

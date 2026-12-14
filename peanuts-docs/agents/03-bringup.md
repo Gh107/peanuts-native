@@ -3,7 +3,7 @@
 ## The loop
 
 ```bash
-python3 dm/tools/patch_nso.py $W/data/v0/ExeFS/main $W/build/patched_v0 main   # and sdk
+python3 packer/patch_nso.py $W/data/v0/ExeFS/main $W/build/patched_v0 main   # and sdk
 $W/run/boot.sh <log name> [seconds] [VAR=value ...]
 ```
 
@@ -30,4 +30,4 @@ Useful switches: `DM_FS=1` (file opens, and not-found probes), `DM_SVC=1` (memor
 
 The failures met so far are filed by subsystem, one entry per mechanism (symptom, cause, fix, the games it was found on): [rewriter](../reference/rewriter.md), [memory and address space](../reference/memory.md), [threads](../reference/threads.md), [services and SDK calls](../reference/services.md), [movies](../reference/movies.md), [audio](../reference/audio.md), [frame rate](../reference/frame-rate.md), [NVN objects](../reference/nvn-objects.md) and [game state](../reference/game-state.md); graphics in [rendering](../reference/rendering.md) and [shaders](../reference/shaders.md). Most new-title failures are one of them in a new form, so search the [symptom index](symptoms.md) for the assertion, `[RED]` text, abort site or visible result first, then read the entry and the game notes it names.
 
-A new finding goes to one place: a general mechanism as an entry in its reference (with a line in the symptom index), a fact about one game in that game's note (`dm/games/<id>/README.md`).
+A new finding goes to one place: a general mechanism as an entry in its reference (with a line in the symptom index), a fact about one game in that game's note (`games/<id>/README.md`).

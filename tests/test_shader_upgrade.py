@@ -1,6 +1,6 @@
-"""The app side of the in-place shader upgrade (2026-11-24, ~/pn-build/xver-upgrade-spec.md): android/app/src/main/java/dev/peanuts/build/ShaderUpgrade.java
+"""The app side of the in-place shader upgrade (2026-11-24, ~/pn-build/xver-upgrade-spec.md): app/src/main/java/dev/peanuts/build/ShaderUpgrade.java
 (the decision and the tool's calls, ShaderUpgradeJvmTest on the JVM), ShaderUpgradeUi.java (before a game starts), PackService MSG_UPGRADE (the packer's
-process runs dm/gfx/tools/vk_android_upgrade.py) and the unchecked marker a dropped full check leaves (CheckDue, critique B1). Android is needed to run the
+process runs packer/vk_android_upgrade.py) and the unchecked marker a dropped full check leaves (CheckDue, critique B1). Android is needed to run the
 wiring, so these tests read it; the APK's tools.zip must carry the tool. No game files. The JVM part is skipped without a JDK."""
 import re
 import shutil
@@ -11,14 +11,14 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UP = APP / 'main/java/dev/peanuts/build/ShaderUpgrade.java'
 UI = APP / 'main/java/dev/peanuts/build/ShaderUpgradeUi.java'
 DUE = APP / 'main/java/dev/peanuts/build/CheckDue.java'
 PACK = APP / 'ondevice/java/dev/peanuts/app/PackService.java'
 MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'
-GRADLE = REPO / 'android/app/build.gradle'
-TOOL = REPO / 'dm/gfx/tools/vk_android_upgrade.py'
+GRADLE = REPO / 'app/build.gradle'
+TOOL = REPO / 'packer/vk_android_upgrade.py'
 TEST = APP / 'jvmtest/java/dev/peanuts/build/ShaderUpgradeJvmTest.java'
 
 
@@ -56,10 +56,10 @@ class Packaged(unittest.TestCase):
 
     def test_the_tool_is_in_tools_zip_like_the_build_tool(self):
         rel = java_string(read(UP), 'TOOL')
-        self.assertEqual(rel, 'dm/gfx/tools/vk_android_upgrade.py')
-        self.assertTrue(self.packaged('dm/gfx/tools/vk_android_build.py'))
+        self.assertEqual(rel, 'packer/vk_android_upgrade.py')
+        self.assertTrue(self.packaged('packer/vk_android_build.py'))
         self.assertTrue(self.packaged(rel), 'build.gradle nxPackTools must take ' + rel)
-        self.assertFalse(self.packaged('dm/gfx/tools/__pycache__/vk_android_upgrade.cpython-314.pyc'))
+        self.assertFalse(self.packaged('packer/__pycache__/vk_android_upgrade.cpython-314.pyc'))
 
     def test_the_packer_runs_it_by_that_path(self):
         up = method(read(PACK), '    private void upgrade(Message m) {')
@@ -197,16 +197,16 @@ class Unchecked(unittest.TestCase):
         self.assertRegex(step, r'if \(s\.equals\("pack"\) && !checking\) \{[^\n]*\n[^\n]*\n\s*int n = dev\.peanuts\.build\.CheckDue\.copyMarker\(new File\(j\.shaderCache\(\), lv\), new File\(pack, "shaders/" \+ lv\)\);')
 
     def test_marker_names_agree(self):
-        sys.path.insert(0, str(REPO / 'dm/peanuts/reuse'))
+        sys.path.insert(0, str(REPO / 'engine/peanuts/reuse'))
         try: import shader_reuse as sr
-        finally: sys.path.remove(str(REPO / 'dm/peanuts/reuse'))
+        finally: sys.path.remove(str(REPO / 'engine/peanuts/reuse'))
         self.assertEqual(sr.UNCHECKED, java_string(read(DUE), 'UNCHECKED'))
         if TOOL.is_file(): self.assertIn(f"UNCHECKED = '{sr.UNCHECKED}'", read(TOOL))
 
     def test_names_are_the_tools(self):
-        sys.path.insert(0, str(REPO / 'dm/peanuts/reuse'))
+        sys.path.insert(0, str(REPO / 'engine/peanuts/reuse'))
         try: import shader_reuse as sr
-        finally: sys.path.remove(str(REPO / 'dm/peanuts/reuse'))
+        finally: sys.path.remove(str(REPO / 'engine/peanuts/reuse'))
         self.assertEqual(java_string(read(DUE), 'CHECKED'), sr.CHECKED)
 
 
@@ -246,7 +246,7 @@ class Jvm(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('ok', r.stdout)
             # a library's id is shader_reuse.py's, which the marker lines hold (Java reads them, Python writes them)
-            sys.path.insert(0, str(REPO / 'dm/gfx/tools')); sys.path.insert(0, str(REPO / 'dm/peanuts/reuse'))
+            sys.path.insert(0, str(REPO / 'packer')); sys.path.insert(0, str(REPO / 'engine/peanuts/reuse'))
             try:
                 import struct, vk_android_delta as delta, shader_reuse as sr
             finally: sys.path.pop(0); sys.path.pop(0)
@@ -259,7 +259,7 @@ class Jvm(unittest.TestCase):
             r = subprocess.run(['java', '-cp', str(d / 'classes'), 'dev.peanuts.build.ShaderUpgradeJvmTest', '--id', str(lib)], capture_output=True, text=True)
             self.assertEqual(r.stdout.strip(), want)
             if TOOL.is_file():
-                sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+                sys.path.insert(0, str(REPO / 'packer'))
                 try: import vk_android_upgrade as U
                 finally: sys.path.pop(0)
                 self.assertEqual(U.library_id(str(lib)), want)

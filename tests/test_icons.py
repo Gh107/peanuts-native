@@ -1,4 +1,4 @@
-"""The Peanuts icons (android/app/src/main/res/drawable/pi_*.xml) are what scripts/icons.py writes: every file, byte for byte, and no
+"""The Peanuts icons (app/src/main/res/drawable/pi_*.xml) are what scripts/icons.py writes: every file, byte for byte, and no
 pi_*.xml without its icon there. The files said they came from an icons.py that was not in the repository (igawa6's note on #315); the script is
 now the one source, so a new icon or a changed one goes through it."""
 import contextlib
@@ -14,7 +14,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / 'scripts/icons.py'
-DRAWABLE = REPO / 'android/app/src/main/res/drawable'
+DRAWABLE = REPO / 'app/src/main/res/drawable'
 
 
 def load():
@@ -24,7 +24,7 @@ def load():
     return m
 
 
-JAVA = REPO / 'android/app/src/main/java'
+JAVA = REPO / 'app/src/main/java'
 NAME = re.compile(r'"([a-z][a-z0-9-]*)"')
 # (call, the file it is in or None for any, which argument names the icon; -1: every other one from the fourth, GameAreas.group's label and icon pairs)
 CALLS = [('Icons.get', None, 1), ('Icons.tile', None, 1), ('TouchPage.row', None, 1), ('row', 'TouchPage.java', 0), ('toggle', 'TouchPage.java', 0),

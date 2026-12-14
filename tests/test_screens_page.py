@@ -9,8 +9,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / 'android/app/src/main/java/dev/peanuts/ui'
-JVMTEST = ROOT / 'android/app/src/jvmtest/java/dev/peanuts/ui'
+UI = ROOT / 'app/src/main/java/dev/peanuts/ui'
+JVMTEST = ROOT / 'app/src/jvmtest/java/dev/peanuts/ui'
 
 
 def read(name):
@@ -65,17 +65,17 @@ class Page(unittest.TestCase):
         self.assertIn('dm.registerDisplayListener(displays', card)
         self.assertIn('dm.unregisterDisplayListener(displays)', card)
         self.assertIn('ScreensCard.forget(a);', body(read('SettingsPage.java'), 'static void forget(Activity a) {'))
-        self.assertIn('public static boolean tvConnected(Activity a)', (ROOT / 'android/app/src/main/java/dev/peanuts/Screens.java').read_text(encoding='utf-8'))
+        self.assertIn('public static boolean tvConnected(Activity a)', (ROOT / 'app/src/main/java/dev/peanuts/Screens.java').read_text(encoding='utf-8'))
 
     def test_picture_matches_where_the_code_puts_things(self):
         """The companion's show() closes Peanuts' page on the second screen once it is up (also on a TV), so the picture says Android there; the black screen
         of Play on the TV is the built-in one; a clip-on screen is the one Android lists as on a cable"""
-        companion = (ROOT / 'android/app/src/main/java/dev/peanuts/Companion.java').read_text(encoding='utf-8')
+        companion = (ROOT / 'app/src/main/java/dev/peanuts/Companion.java').read_text(encoding='utf-8')
         show = body(companion, 'private static void show(Activity game, String gameName, DisplayManager dm) {')
         self.assertRegex(show, r'shown\.show\(\);[^}]*wanted = -1;\s+GameScreen\.closeSoon\(\);')
         self.assertIn('listenerDm.getDisplay(Display.DEFAULT_DISPLAY)', body(companion, 'private static void cover(Activity game) {'))
         self.assertNotRegex(read('DeviceScreens.java'), r'"(Stats|Cover)"')
-        screens = (ROOT / 'android/app/src/main/java/dev/peanuts/Screens.java').read_text(encoding='utf-8')
+        screens = (ROOT / 'app/src/main/java/dev/peanuts/Screens.java').read_text(encoding='utf-8')
         self.assertIn('type(d) == ScreenRole.EXTERNAL', body(screens, 'public static boolean clipOn(Context c) {'))
         self.assertIn('s.clipOn = dev.peanuts.Screens.clipOn(a);', read('ScreensCard.java'))
 

@@ -1,6 +1,6 @@
 """Build kits (peanuts-docs/development/BUILD-KITS.md): a remote APK downloads each game's tables when it builds the game.
 
-The pure part runs on the JVM (android/app/src/jvmtest/java/dev/peanuts/build/KitsJvmTest.java, with stand-ins for Context and BuildConfig): the manifest,
+The pure part runs on the JVM (app/src/jvmtest/java/dev/peanuts/build/KitsJvmTest.java, with stand-ins for Context and BuildConfig): the manifest,
 a kit file, the cache, placing a kit and the pairs kept in the pack. The source checks say that build.gradle, the build, the packer and the build card keep to
 the design; skipped parts need a JDK."""
 import re
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app'
+APP = REPO / 'app'
 BUILD = APP / 'src/main/java/dev/peanuts/build'
 
 STUBS = {
@@ -61,10 +61,10 @@ class Wiring(unittest.TestCase):
     def test_gradle(self):
         g = read(APP / 'build.gradle')
         self.assertIn("def nxKits = providers.gradleProperty('nxKits').getOrElse('bundled')", g, 'every build bundles the tables unless it asks for remote: no APK ships before its kits are published')
-        self.assertIn('''nxGames.each { include nxKits == 'remote' ? "dm/games/$it/game.tsv" : "dm/games/$it/**" }''', g, 'a remote tools.zip keeps game.tsv for PackCheck')
-        self.assertIn("include 'dm/games/*/patches.py'", g, 'and every patches.py: patch_nso.py loads them all')
-        self.assertIn("if (nxKits != 'remote') include 'dm/games/*/patches.tsv'", g, 'a game\'s patch tables ride in its kit: a remote tools.zip has no copy that could differ')
-        self.assertNotIn("            include 'dm/games/*/patches.tsv'", g)
+        self.assertIn('''nxGames.each { include nxKits == 'remote' ? "games/$it/game.tsv" : "games/$it/**" }''', g, 'a remote tools.zip keeps game.tsv for PackCheck')
+        self.assertIn("include 'games/*/patches.py'", g, 'and every patches.py: patch_nso.py loads them all')
+        self.assertIn("if (nxKits != 'remote') include 'games/*/patches.tsv'", g, 'a game\'s patch tables ride in its kit: a remote tools.zip has no copy that could differ')
+        self.assertNotIn("            include 'games/*/patches.tsv'", g)
         self.assertIn("new File(baked, 'patches-sha256.tsv')", g, 'a remote APK knows its patch tables by SHA-256 (a kit file no manifest names must have them)')
         self.assertIn('BAKED_TABLES = "kits/patches-sha256.tsv"', read(BUILD / 'Kits.java'))
         self.assertIn('RewriteKey.placed(t, gd, kit)', read(APP / 'src/main/java/dev/peanuts/app/PackCheck.java'), 'the launcher\'s key reads the kit the build placed')

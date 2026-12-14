@@ -14,13 +14,13 @@ combined kit version per game (kits.py next).
 --impact prints only the non-blocking impact analysis for shared-code changes (scripts/pr_impact.py: the profiles it reaches, how many have a
 smoke route, 1 game to check and a shortlist of up to 4 to run; pr_impact.py --json gives it as JSON; always exits 0 unless git fails).
 --vk-work <dir> adds to it, for a change that can change a shader library, the translator entries of the games scripts/vk_impact.py measured into <dir>.
---logs <file | folder | zip> (repeatable) reads the device runs' logs (Settings > Help > Share log) and vk_pipelines.keys through dm/tools/log_digest.py and checks
+--logs <file | folder | zip> (repeatable) reads the device runs' logs (Settings > Help > Share log) and vk_pipelines.keys through packer/log_digest.py and checks
 the runs (run, below); --fetch downloads the GitHub attachments the --body links to and checks them the same way (nothing is downloaded without it).
 
 Must fix (exit 1):
   base        behind <base> and conflicting with it (behind without a conflict is a warning), carrying another branch's unmerged commits (a PR head)
               or stacked on another PR without "Depends on: #<n>" in the body
-  binary      a binary file, or a .bin / .so / .apk / .dll / shader library / prewarm seed / pack added or changed; anything under dm/third_party/ but a .cs diff
+  binary      a binary file, or a .bin / .so / .apk / .dll / shader library / prewarm seed / pack added or changed; anything under third_party/ but a .cs diff
   size        a file over about 10 MB or 200,000 rows that was under it at the merge-base (already over it there: a warning)
   owned       a hand edit to a generated or maintainer-owned file: the games table and the credits in README.md, peanuts-docs/project/README.github.md, the game
               catalog (release/games.json, release/games.tsv, peanuts_games.json), the release list, the version, .github/ISSUE_TEMPLATE/*, the shader chain
@@ -29,7 +29,7 @@ Must fix (exit 1):
   split       a new env switch or [auto] rule together with a game profile; any engine change together with a game profile (engine: every file that is
               not a game's own, game_lane.py, not docs (.md, so the generated peanuts-docs/agents/game-patches.md neither) and not a test; a shared per-game list
               such as release/game-ids-allowlist.tsv counts as the game's own when every changed row names only the pull request's games, and
-              dm/tools/docs_patches.py when the change is only OPTION_LEDGER / PATCH_LEDGER entries, and constants only they read, for those games).
+              packer/docs_patches.py when the change is only OPTION_LEDGER / PATCH_LEDGER entries, and constants only they read, for those games).
               Migration notes instead, with the label migration (above)
   profile     the rules a game profile is held to (CONTRIBUTING.md, "The profile rules"). A new profile meets all of them, a changed one those of what it
               changes. A recommend row without a comment above it citing README.md or peanuts-docs/reference, a build row with an empty or '?' display version,
@@ -40,9 +40,9 @@ Must fix (exit 1):
               the pull request's number when known), or kit notes kits.py cannot read. A new profile also needs a Switch 1 title ID, name, build, package
               and shader_note rows, shader_files.tsv (unless every shader is captured at run time), a smoke route, a note with Status, Tested on, Builds and
               Open, and its row in the games table, and it comes alone: no other game's files in the same pull request
-  text        an em dash, en dash, middle dot or bullet added to code (in tests and data files: a warning; a library under dm/peanuts/third_party/
-              keeps its upstream text); CRLF line endings added under dm/games/
-  docs        dm/tools/docs_patches.py --check fails (peanuts-docs/agents/game-patches.md out of date; run when <head> is the checkout's HEAD); an em dash,
+  text        an em dash, en dash, middle dot or bullet added to code (in tests and data files: a warning; a library under third_party/
+              keeps its upstream text); CRLF line endings added under games/
+  docs        packer/docs_patches.py --check fails (peanuts-docs/agents/game-patches.md out of date; run when <head> is the checkout's HEAD); an em dash,
               en dash or bullet added under peanuts-docs/ (scripts/docs_style.py, peanuts-docs/STYLE.md)
   publish     scripts/check-publish.sh fails (run when <head> is the checkout's HEAD)
   run         with --logs or --fetch: a new game with no run log of it, a run on Turnip 27.0.0-R3 (by the driver's name in the log)
@@ -68,31 +68,31 @@ import subprocess
 import sys
 
 BINARY = re.compile(r'\.(bin|so|a|apk|aab|dll|dylib|exe|lib|nup|seed|metallib|spv|zip|jar|keys|nsp|xci|nca)$', re.I)
-OWNED = re.compile(r'^(peanuts-docs/project/README\.github\.md|release/games\.(json|tsv)|android/app/src/main/res/raw/peanuts_games\.json|release/release-titles\.txt|'
-                   r'VERSION|\.github/ISSUE_TEMPLATE/.*|dm/gfx/tools/dmsh_chain\.lock|dm/gfx/nvn/dmsh_chain(_vk)?\.h|dm/games/[0-9A-Fa-f]{16}/readiness\.tsv)$')
+OWNED = re.compile(r'^(peanuts-docs/project/README\.github\.md|release/games\.(json|tsv)|app/src/main/res/raw/peanuts_games\.json|release/release-titles\.txt|'
+                   r'VERSION|\.github/ISSUE_TEMPLATE/.*|packer/dmsh_chain\.lock|engine/gfx/nvn/dmsh_chain(_vk)?\.h|games/[0-9A-Fa-f]{16}/readiness\.tsv)$')
 # host, hle_*, vka_*, the shader chain and translator, the rewriter (in every pack's rewrite key), the user's scripts, the launcher
-EVERY_GAME = re.compile(r'^(dm/(host|gfx|peanuts|third_party)/|android/host/|dm/tools/patch_nso\.py$|scripts/(peanuts-packer\.\w+|packer_env\.py|bench\.py|bug_report\.py|build_ipa_from_nsp\.py|cheat_anchor\.py|cheat_log_check\.py|dump_layout\.py|log_digest\.py|nsp_extract\.py|nup_meta\.py|optimize_android_shader\.py|pack_android\.py|pack_dump\.py|pack_gui\.py|push_romfs\.sh|regress\.py|wiki_games_table\.py|wiki_sync\.sh)$|android/app/.*\.(java|kt|gradle|kts)$)')
+EVERY_GAME = re.compile(r'^((?:engine/(?:host|gfx|peanuts)|third_party)/|app/host/|packer/(?:dmsh_|vk_android_|shader_|ssr_|xlate_|tool_lock|split_pool|ooz_|android/|rwspin|uepak|unityfs|cpk|vbf|mvgl|smash_arc|c1_guard|cb_extent|gl_shaders|vk_shaders|pso_offline|own_compilers|patch_nso\.py$)|scripts/(peanuts-packer\.\w+|packer_env\.py|bench\.py|bug_report\.py|build_ipa_from_nsp\.py|cheat_anchor\.py|cheat_log_check\.py|dump_layout\.py|log_digest\.py|nsp_extract\.py|nup_meta\.py|optimize_android_shader\.py|pack_android\.py|pack_dump\.py|pack_gui\.py|push_romfs\.sh|regress\.py|wiki_games_table\.py|wiki_sync\.sh)$|app/.*\.(java|kt|gradle|kts)$)')
 FORMS_SCRIPT = 'scripts/issue_forms.py'   # writes .github/ISSUE_TEMPLATE/*.yml: a form changed together with it is its output, not a hand edit
 FORMS_MARK = f'# Written by {FORMS_SCRIPT}'
 # a new reader keyed on its own file magic lands beside its profile (#368, #580): a warning. Its own ssr_<name>.py and a line in shader_readers.py, or (before
 # the registry) an edit of shader_split.py
-SPLIT_READERS = re.compile(r'^dm/gfx/tools/(shader_split|shader_readers|ssr_[a-z0-9_]+)\.py$')
+SPLIT_READERS = re.compile(r'^packer/(shader_split|shader_readers|ssr_[a-z0-9_]+)\.py$')
 CAP_BYTES, CAP_ROWS = 10_000_000, 200_000
 WEB_FLOW = 'GitHub <noreply@github.com>'   # the committer of every commit made in GitHub's web editor
 TESTS = re.compile(r'(^|/)tests?/|(^|/)test_[^/]*\.py$|Test\.(java|kt)$|_test\.(c|cc|cpp)$')
-PROFILE = re.compile(r'^dm/games/([0-9A-Fa-f]{16})/')
-PROFILE_GAME_TSV = re.compile(r'^dm/games/[0-9A-Fa-f]{16}/game\.tsv$')
+PROFILE = re.compile(r'^games/([0-9A-Fa-f]{16})/')
+PROFILE_GAME_TSV = re.compile(r'^games/[0-9A-Fa-f]{16}/game\.tsv$')
 PATCHES_FORMAT = re.compile(rb'format\t[0-9]+\r?\n')   # patches.tsv's header is its first row, format<TAB><n> (nso_match.py read_patch_table); its bytes are in the rewrite key
-PROFILE_TABLE = re.compile(r'^dm/games/[0-9A-Fa-f]{16}/(?!game\.tsv$|readiness\.tsv$)[^/]+\.tsv$')
-PROFILE_NOTE = re.compile(r'^dm/games/[0-9A-Fa-f]{16}/README\.md$')
-NOTES = re.compile(r'^(peanuts-docs/reference/[^/]+\.md|dm/games/[0-9A-Fa-f]{16}/README\.md)$')
+PROFILE_TABLE = re.compile(r'^games/[0-9A-Fa-f]{16}/(?!game\.tsv$|readiness\.tsv$)[^/]+\.tsv$')
+PROFILE_NOTE = re.compile(r'^games/[0-9A-Fa-f]{16}/README\.md$')
+NOTES = re.compile(r'^(peanuts-docs/reference/[^/]+\.md|games/[0-9A-Fa-f]{16}/README\.md)$')
 SWITCHES = 'peanuts-docs/reference/env_switches.tsv'
-GAMES_TABLE = 'dm/games/README.md'
+GAMES_TABLE = 'games/README.md'
 NOTE_SECTIONS = ('Status', 'Tested on', 'Builds', 'Open')   # a new game's note (CONTRIBUTING.md, "The profile")
 NEW_GAME_KEYS = ('name', 'build', 'package', 'shader_note')
 FPS_KEYS = re.compile(r'^(fps_limit|fps_target|fps_modes|fps_limit_present|fps_steps|fpslocker)\b')   # frame-rate rows: their caps need measured frame times
 FRAME_TIMES = re.compile(r'\d ?(ms|fps)\b')
-# the keys scripts/regress.py read_route reads from a smoke route (dm/games/<id>/smoke.tsv): how each value is written, and an example; test_pr_ready keeps them in step
+# the keys scripts/regress.py read_route reads from a smoke route (games/<id>/smoke.tsv): how each value is written, and an example; test_pr_ready keeps them in step
 SECS = (r'\d+(\.\d+)?', 'seconds, such as 90')
 ROUTE_KEYS = {'save': (r'\S.*', 'new, run or a folder beside the game'), 'keys': (r'.*', 'DM_KEYS steps, such as f1000:A,f1300:A'), 'secs': SECS, 'quick': SECS,
               'hang': SECS, 'reach': (r'\d+@\d+(\.\d+)?', '2400@60, the frame the game must have presented by that second'),
@@ -102,23 +102,23 @@ ROUTE_KEYS = {'save': (r'\S.*', 'new, run or a folder beside the game'), 'keys':
 ANDROID_ROUTE = ('save', 'keys', 'secs', 'reach', 'window', 'shots', 'hang')   # android_<key>: the value scripts/device_smoke.py plays on a phone instead
 ROUTE_KEYS |= {f'android_{k}': ROUTE_KEYS[k] for k in ANDROID_ROUTE}           # (Android loads later than the Mac); regress.py skips these rows
 ROUTE_NEEDS = ('save', 'reach')   # where the run starts, and the frame it must have presented by when: without them a route checks nothing
-RUNTIME = re.compile(EVERY_GAME.pattern + r'|^android/app/src/main/|^dm/games/[0-9A-Fa-f]{16}/')
+RUNTIME = re.compile(EVERY_GAME.pattern + r'|^app/src/main/|^games/[0-9A-Fa-f]{16}/')
 CODE = re.compile(r'\.(c|h|cc|cpp|hpp|m|mm|java|kt|py|sh|cs|glsl|comp|js|ps1|bat|cmd|command|cmake|gradle)$|(^|/)CMakeLists\.txt$')
 DOC = re.compile(r'\.(md|txt|html|rst)$|(^|/)LICEN[CS]E')
-AUTO_RULES = 'dm/gfx/vk_android/vka_auto.h'
-LEDGER_FILE = 'dm/tools/docs_patches.py'   # its P2 ledgers have an entry per profile option row and BINDING entry: a profile that changes those edits them
+AUTO_RULES = 'engine/gfx/vk_android/vka_auto.h'
+LEDGER_FILE = 'packer/docs_patches.py'   # its P2 ledgers have an entry per profile option row and BINDING entry: a profile that changes those edits them
 LEDGERS = ('OPTION_LEDGER', 'PATCH_LEDGER')
 CHARS = {chr(0x2014): 'an em dash', chr(0x2013): 'an en dash', chr(0xB7): 'a middle dot', chr(0x2022): 'a bullet'}   # spelled out: this file stays clean
-VENDORED = re.compile(r'^dm/peanuts/third_party/')   # libraries imported as their upstream release: their text stays byte for byte, so the text rule skips them
+VENDORED = re.compile(r'^third_party/')   # libraries imported as their upstream release: their text stays byte for byte, so the text rule skips them
 BIG = 1000
-GENERATED_TABLE = re.compile(r'^dm/games/[^/]+/(?!game\.tsv$)[^/]+\.tsv$')   # shader tables the tools write: not counted in the size
+GENERATED_TABLE = re.compile(r'^games/[^/]+/(?!game\.tsv$)[^/]+\.tsv$')   # shader tables the tools write: not counted in the size
 DEPENDS_ON = re.compile(r'(?i)\bdepends\s+on\s*:\s*#\d+')
 MIGRATION_LABEL = 'migration'   # set only by a maintainer: GitHub lets no one else label a pull request
 IDENTICAL = re.compile(r'(?im)^[\s>*-]*identical output\s*:\s*\S')   # the migration's proof, in its body
 KIT_NEXT = 'add its next version on top'   # the kit notes finding a migration turns into a note
 # iOS/Mac-only game.tsv keys unused on Android (CONTRIBUTING.md, "The profile")
 IOS_ONLY_KEYS = {'pad_layout', 'pso_mtl4', 'pso_gpu', 'present_snap', 'enc_thread'}
-# fallback keys for synthetic repos without dm/games/README.md or dm/games/game.py; live runs also read both at <head>
+# fallback keys for synthetic repos without games/README.md or games/game.py; live runs also read both at <head>
 KNOWN_GAME_KEYS = {
     'alloc_big_align', 'android_builds', 'android_window', 'app_category', 'app_pool', 'aspect', 'aspect_plan',
     'avc_low_latency', 'build', 'capture_keys', 'cheats', 'core_preempt', 'depth_mode', 'devtools',
@@ -150,7 +150,7 @@ REMINDERS = [
     ' Device evidence): a named Turnip build (never 27.0.0-R3); the Qualcomm system driver is a bonus; say which did not run',
     'real gameplay past the level load (a new game: player control), fps from SurfaceFlinger, memory at the heavy spot',
     'device, chip, RAM, Android version, driver versions and the build ID from the log',
-    'the Python suite compared with its merge-base (no new failures), host tests for changed C (dm/host/tests), JVM tests if Java changed',
+    'the Python suite compared with its merge-base (no new failures), host tests for changed C (engine/host/tests), JVM tests if Java changed',
     'generated docs current: env_switches.py --check, docs_symptoms.py --check, check-profiles.sh',
     'a chain or translator change: the shader impact report (vk_delta.tsv entries changed, by stage) and spirv-val on every module',
     'profile tables exactly as the tools wrote them, memory rows measured',
@@ -257,17 +257,17 @@ def base_findings(base, head, body=None):
 
 
 def known_game_keys(rev):
-    """game.tsv keys read by the tools at <rev>, starting from KNOWN_GAME_KEYS plus any added in dm/games/README.md or game.py"""
+    """game.tsv keys read by the tools at <rev>, starting from KNOWN_GAME_KEYS plus any added in games/README.md or game.py"""
     keys = set(KNOWN_GAME_KEYS)
-    if blob_exists(rev, 'dm/games/README.md'):
-        text = git('show', f'{rev}:dm/games/README.md')
+    if blob_exists(rev, 'games/README.md'):
+        text = git('show', f'{rev}:games/README.md')
         if '## Keys' in text:
             sec = text.split('## Keys', 1)[1].split('\n### ', 1)[0]
             for l in sec.splitlines():
                 if l.startswith('| `'):
                     keys.update(re.findall(r'`([a-z][a-z0-9_]+)\b', l.split('|')[1]))
-    if blob_exists(rev, 'dm/games/game.py'):
-        src = git('show', f'{rev}:dm/games/game.py')
+    if blob_exists(rev, 'games/game.py'):
+        src = git('show', f'{rev}:games/game.py')
         keys.update(re.findall(r"""g\.(?:get|values|words|int|pairs)\(\s*['"]([a-z][a-z0-9_]+)['"]""", src))
     return keys
 
@@ -295,9 +295,9 @@ def route_problems(text):
 
 
 def release_games(head):
-    """The release's games at <head> (android/app/gradle.properties nxGames, what kits.py builds kits for)"""
-    if not blob_exists(head, 'android/app/gradle.properties'): return set()
-    row = next((l for l in git('show', f'{head}:android/app/gradle.properties').splitlines() if l.startswith('nxGames=')), '')
+    """The release's games at <head> (app/gradle.properties nxGames, what kits.py builds kits for)"""
+    if not blob_exists(head, 'app/gradle.properties'): return set()
+    row = next((l for l in git('show', f'{head}:app/gradle.properties').splitlines() if l.startswith('nxGames=')), '')
     return {g.strip().upper() for g in row[len('nxGames='):].split(',') if g.strip()}
 
 
@@ -317,11 +317,11 @@ def kit_rules(head):
     import pathlib, tempfile
     kits = sibling('kits')
     if head not in RULES:
-        if not blob_exists(head, 'android/app/build.gradle'): raise kits.Problem(f'no android/app/build.gradle at {head}')
+        if not blob_exists(head, 'app/build.gradle'): raise kits.Problem(f'no app/build.gradle at {head}')
         with tempfile.TemporaryDirectory() as t:
-            p = pathlib.Path(t) / 'android/app/build.gradle'
+            p = pathlib.Path(t) / 'app/build.gradle'
             p.parent.mkdir(parents=True)
-            p.write_bytes(subprocess.run(['git', 'cat-file', 'blob', f'{head}:android/app/build.gradle'], capture_output=True).stdout)
+            p.write_bytes(subprocess.run(['git', 'cat-file', 'blob', f'{head}:app/build.gradle'], capture_output=True).stdout)
             RULES[head] = kits.rules(pathlib.Path(t))
     return RULES[head]
 
@@ -413,7 +413,7 @@ def guessed_keys(tsv):
 def game_findings(mb, head, gid, paths, files, release):
     """The profile rules for one game (CONTRIBUTING.md, "The profile rules"): every rule for a new profile (no game.tsv at the merge-base), the rules of the
     files a change touches for one that exists. paths: the changed paths of the pull request; files: parse() of its diff. (fix, warn)"""
-    d = f'dm/games/{gid}'
+    d = f'games/{gid}'
     own = [p for p in paths if p.startswith(d + '/')]
     gone = [p for p in files if p.startswith(d + '/') and p not in own]   # deleted: they change the kit too
     new = not blob_exists(mb, f'{d}/game.tsv')
@@ -524,7 +524,7 @@ def ledger_value(node, consts, seen=()):
 
 
 def ledger_change_is_profile(mb, head, profiles):
-    """Whether the change to dm/tools/docs_patches.py is only its ledgers' entries for these games, the edit a profile that adds or takes out an option row or
+    """Whether the change to packer/docs_patches.py is only its ledgers' entries for these games, the edit a profile that adds or takes out an option row or
     a BINDING entry must make (ledger_errors() fails without it): every line the diff adds or takes out lies in OPTION_LEDGER, PATCH_LEDGER or a constant only
     they read, the rest of the module is the same statement for statement, and every entry added, taken out or changed names one of these games"""
     import ast
@@ -566,18 +566,18 @@ def engine_paths(paths, files, switches, profiles=(), own=()):
 
 
 def profile_findings(head, paths, files, profiles, mb, index=None):
-    """profile checks on touched dm/games/<id>/ files: recommend citations, display versions, keys, tables, notes, and each game's rules (game_findings);
+    """profile checks on touched games/<id>/ files: recommend citations, display versions, keys, tables, notes, and each game's rules (game_findings);
     kit notes changed on their own"""
     fix, warn, missing_notes = [], [], set()
     known = known_game_keys(head) if any(PROFILE_GAME_TSV.match(p) for p in paths) else KNOWN_GAME_KEYS
     release = kit_games(head, index)
     for gid in profiles:
-        note_path = f'dm/games/{gid}/README.md'
+        note_path = f'games/{gid}/README.md'
         if not blob_exists(head, note_path):
             missing_notes.add(gid)
             fix.append(('profile', f'{note_path}: missing game note (Status, Tested on, Builds, Open)'))
     for gid in sorted(set(profiles) | {PROFILE.match(p).group(1) for p in files if PROFILE.match(p)}):   # a game whose change only deletes files too
-        if blob_exists(head, f'dm/games/{gid}/game.tsv'):
+        if blob_exists(head, f'games/{gid}/game.tsv'):
             f2, w2 = game_findings(mb, head, gid, paths, files, release)
             fix += f2; warn += w2
     for p in paths:
@@ -636,8 +636,8 @@ def diff_findings(base, head, index=None):
         if status.get(p) == 'D': continue
         if a == '-' or BINARY.search(p): fix.append(('binary', f'{p}: a binary or built file; the maintainer builds every binary from source'))
         elif not GENERATED_TABLE.match(p): size += int(a) + int(d)
-        if p.startswith('dm/third_party/') and (status.get(p) == 'A' or not p.endswith('.cs')):
-            fix.append(('binary', f'{p}: nothing under dm/third_party/ but a marked .cs diff (vendored code changes as a version bump)'))
+        if p.startswith('third_party/') and (status.get(p) == 'A' or not p.endswith('.cs')):
+            fix.append(('binary', f'{p}: nothing under third_party/ but a marked .cs diff (vendored code changes as a version bump)'))
     files = parse(git('diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', f'{base}...{head}'))
     paths = [p for p in files if status.get(p) != 'D']
 
@@ -646,7 +646,7 @@ def diff_findings(base, head, index=None):
         big, was = over_cap(head, p), over_cap(mb, p)
         if big: (warn if was else fix).append(('size', f'{p}: {big}' + (', as it was at the merge-base' if was else
                                                                     f': keep a file under about {CAP_BYTES // 10**6} MB and {CAP_ROWS:,} rows')))
-        if p.startswith('dm/games/') and any(t.endswith('\r') for _, t in files[p][1]):
+        if p.startswith('games/') and any(t.endswith('\r') for _, t in files[p][1]):
             fix.append(('text', f'{p}: CRLF line endings; the profile tools and check-profiles.sh read LF only'))
 
     forms_changed = FORMS_SCRIPT in paths
@@ -660,8 +660,8 @@ def diff_findings(base, head, index=None):
         for s, c in files['README.md'][0]:
             if any(s <= e and s + max(c, 1) - 1 >= b for b, e in regions):
                 fix.append(('owned', f'README.md:{s}: the games table and the credits are written by scripts/games_catalog.py and the maintainer')); break
-    if any(t.startswith('nxGames=') for _, t in files.get('android/app/gradle.properties', ([], [], []))[1]):
-        fix.append(('owned', 'android/app/gradle.properties: nxGames changed; a game joins the default APK when the maintainer ships it'))
+    if any(t.startswith('nxGames=') for _, t in files.get('app/gradle.properties', ([], [], []))[1]):
+        fix.append(('owned', 'app/gradle.properties: nxGames changed; a game joins the default APK when the maintainer ships it'))
 
     every = [p for p in paths if EVERY_GAME.match(p) and not TESTS.search(p) and not SPLIT_READERS.match(p)]
     profiles = sorted({PROFILE.match(p).group(1) for p in paths if PROFILE.match(p)})
@@ -696,12 +696,12 @@ def diff_findings(base, head, index=None):
     logic = [p for p in paths if p.endswith(('.c', '.h')) and not TESTS.search(p)
              and any(t.strip() and not t.strip().startswith(('//', '/*', '*')) for _, t in files[p][1])]
     if logic and not any(TESTS.search(p) for p in paths):
-        warn.append(('test', f'C logic changed ({", ".join(logic[:3])}) and no test touched: new logic needs a new test (dm/host/tests, dm/gfx/tests)'))
+        warn.append(('test', f'C logic changed ({", ".join(logic[:3])}) and no test touched: new logic needs a new test (engine/host/tests, engine/gfx/tests)'))
     rt_paths = [p for p in paths if RUNTIME.match(p)]
     only_missing_profile_notes = profiles and rt_paths and all(PROFILE.match(p) for p in rt_paths) and all(gid in missing_notes for gid in profiles)
     if rt_paths and not any(NOTES.match(p) for p in paths) and not only_missing_profile_notes:
-        warn.append(('docs', 'docs entry missing: the game note (dm/games/<id>/README.md) or a peanuts-docs/reference/*.md entry (Symptom, Cause, Fix, Found on),'
-                             ' then dm/tools/docs_symptoms.py'))
+        warn.append(('docs', 'docs entry missing: the game note (games/<id>/README.md) or a peanuts-docs/reference/*.md entry (Symptom, Cause, Fix, Found on),'
+                             ' then packer/docs_symptoms.py'))
     return fix, warn, len(paths)
 
 
@@ -754,7 +754,7 @@ def script_findings(base, head, mb):
     top = git('rev-parse', '--show-toplevel').strip()
     runs = [
         ('publish', 'sh', 'scripts/check-publish.sh', [mb]),
-        ('docs', sys.executable, 'dm/tools/docs_patches.py', ['--check']),
+        ('docs', sys.executable, 'packer/docs_patches.py', ['--check']),
     ]
     runs = [r for r in runs if blob_exists(head, r[2])]
     if not runs: return fix, warn
@@ -776,15 +776,15 @@ def script_findings(base, head, mb):
 
 
 # The modular guardrails (peanuts-docs/project/ARCHITECTURE.md, "Guardrails"): warnings for one release, then must-fix
-CHAIN_FALLBACK = re.compile(r'^dm/gfx/tools/(dmsh_[^/]+(/.*)?|vk_android_(build|spv|delta|spvn)\.py|vk_android_spv_native/spvn\.c)$'
-                            r'|^dm/gfx/nvn/dmsh_abi(_vk)?\.h$|^dm/third_party/ryujinx/src/Ryujinx\.Graphics\.Shader/')
-CHAIN_LISTS = (('dm/gfx/tools/dmsh_chain.py', 'FILES'), ('dm/gfx/tools/vk_android_build.py', 'VK_FILES'))
-# PEANUTS: the translator's vendored source, the three projects it is compiled from (dm/gfx/tools/xlate_tree.py DIRS): the file lists name only
+CHAIN_FALLBACK = re.compile(r'^packer/(dmsh_[^/]+(/.*)?|vk_android_(build|spv|delta|spvn)\.py|vk_android_spv_native/spvn\.c)$'
+                            r'|^engine/gfx/nvn/dmsh_abi(_vk)?\.h$|^third_party/ryujinx/src/Ryujinx\.Graphics\.Shader/')
+CHAIN_LISTS = (('packer/dmsh_chain.py', 'FILES'), ('packer/vk_android_build.py', 'VK_FILES'))
+# PEANUTS: the translator's vendored source, the three projects it is compiled from (packer/xlate_tree.py DIRS): the file lists name only
 # Ryujinx.Graphics.Shader, so an edit of Spv.Generator or Ryujinx.Common was not counted as a chain change (#2029). CONTRIBUTING.md asks a change
-# under dm/third_party/ryujinx for the shader impact report, and vk_impact.py's CHAIN already counts it
-CHAIN_TRANSLATOR = 'dm/third_party/ryujinx/src/'
+# under third_party/ryujinx for the shader impact report, and vk_impact.py's CHAIN already counts it
+CHAIN_TRANSLATOR = 'third_party/ryujinx/src/'
 REWRITER_LIST = ('scripts/pack_android.py', 'REWRITER')
-SHARED_RUNTIME = re.compile(r'^dm/(host|gfx/vk_android|gfx/nvn)/')
+SHARED_RUNTIME = re.compile(r'^engine/(host|gfx/vk_android|gfx/nvn)/')
 TESTED_LINE = re.compile(r'(?im)^\W*(tested on|regress(ion)?( check| run)?)\b')
 IMPACT_TABLE = re.compile(r'(?ism)\bimpact\b.*^\s*\|.*\|')
 REWRITE_CHANGES = re.compile(r'(?im)^\W*rewrite output\W*\s*(changes|changed|differs)\b')   # "Rewrite output: changes (...)": every pack rewrites its code once
@@ -811,20 +811,20 @@ def in_list(p, entries):
 
 def switch_keys(rev):
     """game.tsv keys that docs_patches.py must classify: the ones game.py header() reads with a default, less NOT_SWITCHES"""
-    if not blob_exists(rev, 'dm/games/game.py'): return set()
-    src = git('show', f'{rev}:dm/games/game.py')
+    if not blob_exists(rev, 'games/game.py'): return set()
+    src = git('show', f'{rev}:games/game.py')
     src = src[src.find('def header('):]
     src = re.split(r'\n(?=\S)', src)[0]
     keys = set(re.findall(r'g\.(?:get|words)\(\s*[\'"](\w+)[\'"]\s*,\s*[\'"][^\'"]*[\'"]\s*\)', src))
-    if blob_exists(rev, 'dm/tools/docs_patches.py'):
-        m = NOT_SWITCHES_RE.search(git('show', f'{rev}:dm/tools/docs_patches.py'))
+    if blob_exists(rev, 'packer/docs_patches.py'):
+        m = NOT_SWITCHES_RE.search(git('show', f'{rev}:packer/docs_patches.py'))
         if m: keys -= set(re.findall(r"'(\w+)'", m.group(1)))
     return keys
 
 
 def ledger_keys(rev):
-    if not blob_exists(rev, 'dm/tools/docs_patches.py'): return set()
-    text = git('show', f'{rev}:dm/tools/docs_patches.py')
+    if not blob_exists(rev, 'packer/docs_patches.py'): return set()
+    text = git('show', f'{rev}:packer/docs_patches.py')
     i = text.find('SWITCH_BINDING')
     return set(re.findall(r"^\s*\(\s*'(\w+)'\s*,", text[i:], re.M)) if i >= 0 else set()
 
@@ -866,8 +866,8 @@ def guard_findings(base, head, body=None):
     shared = [p for p in paths if ids.is_shared(p)]
     if shared:
         builds = {}
-        for l in git_grep('-I', '-e', '^build', head, '--', ':(top)dm/games/*/game.tsv').splitlines():
-            m = re.match(r'[^:]+:dm/games/([0-9A-Fa-f]{16})/game\.tsv:(.*)$', l)
+        for l in git_grep('-I', '-e', '^build', head, '--', ':(top)games/*/game.tsv').splitlines():
+            m = re.match(r'[^:]+:games/([0-9A-Fa-f]{16})/game\.tsv:(.*)$', l)
             if m:
                 for b in ids.BUILD_ROW.findall(m.group(2)): builds[b] = m.group(1).upper()
         keep, src = set(), mb if blob_exists(mb, ids.ALLOWLIST) else head   # the merge-base's list: a pull request cannot allow itself
@@ -882,17 +882,17 @@ def guard_findings(base, head, body=None):
     new_keys = sorted(known_game_keys(head) - known_game_keys(mb))
     if new_keys:
         users = {k: False for k in new_keys}
-        for l in git_grep('-I', '-h', '-o', '-E', '^[a-z][a-z0-9_]*', head, '--', ':(top)dm/games/*/game.tsv').splitlines():
+        for l in git_grep('-I', '-h', '-o', '-E', '^[a-z][a-z0-9_]*', head, '--', ':(top)games/*/game.tsv').splitlines():
             if l in users: users[l] = True
         need_row, rows = switch_keys(head), ledger_keys(head)
         for k in new_keys:
             if not users[k]:
                 warn.append(('key', f'new key {k}: no profile sets it; a key lands with the first profile that uses it'))
             if k in need_row and k not in rows:
-                warn.append(('key', f'new key {k}: no ledger row in dm/tools/docs_patches.py SWITCH_BINDING (what, now, goal, purpose, why);'
+                warn.append(('key', f'new key {k}: no ledger row in packer/docs_patches.py SWITCH_BINDING (what, now, goal, purpose, why);'
                                     ' goal host needs the condition that removes it and the owner\'s OK, goal game needs the game to boot'
                                     ' without it; or ask for a core fix with the "Core fix request" issue form'))
-    rewriter = listed_files(head, REWRITER_LIST[0], REWRITER_LIST[1], 'dm/tools') or []
+    rewriter = listed_files(head, REWRITER_LIST[0], REWRITER_LIST[1], 'packer') or []
     is_chain = chain_test(head)
     profiles = any(PROFILE.match(p) for p in paths)   # with a profile the split rule already sends the PR back
     def real_change(p):
@@ -903,10 +903,10 @@ def guard_findings(base, head, body=None):
                                 ' games you ran it on and what you saw ("Tested on: ..."); the maintainer adds the multi-game check (the standard'
                                 ' set) before it lands. A fix made for one game ships on for every game; if it cannot, it needs a ledger row'
                                 ' with the condition that removes it and the owner\'s OK, or it does not land'))
-    equiv_added = [p for p in paths if p.startswith('dm/tools/rewriter_equiv/') and status.get(p) == 'A']
+    equiv_added = [p for p in paths if p.startswith('packer/rewriter_equiv/') and status.get(p) == 'A']
     kept_equiv = []
     def equiv_kept():   # the copies' names at the head
-        if not kept_equiv: kept_equiv.append([os.path.basename(e) for e in (git('ls-tree', '--name-only', head, 'dm/tools/rewriter_equiv/') or '').split()])
+        if not kept_equiv: kept_equiv.append([os.path.basename(e) for e in (git('ls-tree', '--name-only', head, 'packer/rewriter_equiv/') or '').split()])
         return kept_equiv[0]
     says_changes = bool(body and REWRITE_CHANGES.search(body))
     for p in paths:
@@ -917,31 +917,31 @@ def guard_findings(base, head, body=None):
                      for e in equiv_added)   # the copy must hold the merge-base bytes, named <file>.<12 hex>
         name = os.path.basename(p)
         if copied and says_changes:
-            warn.append(('rewriter', f'{p}: the body says the rewrite output changes, yet the merge-base file joins dm/tools/rewriter_equiv: a pack made'
+            warn.append(('rewriter', f'{p}: the body says the rewrite output changes, yet the merge-base file joins packer/rewriter_equiv: a pack made'
                                      ' with it would count as current with the other output; drop the copy or the "Rewrite output: changes" line'))
         elif copied: continue
         elif old is not None and old == new:
             warn.append(('rewriter', f'{p}: only comments, docstrings or formatting changed, yet the rewrite key hashes its bytes, so every pack rewrites'
-                                     f' again: add the old bytes as dm/tools/rewriter_equiv/{name}.<12 hex of the commit they come from> in this'
+                                     f' again: add the old bytes as packer/rewriter_equiv/{name}.<12 hex of the commit they come from> in this'
                                      ' PR after checking that the rewrite output stays the same, or leave the edit for the next real change to this file'))
         elif not says_changes:
             warn.append(('rewriter', f'{p}: a rewriter file changed, so every pack\'s code key moves. If the rewrite output changes, say so in the body'
                                      ' ("Rewrite output: changes (<what>)"; every pack rewrites its code once). If it stays the same, add the merge-base'
-                                     f' bytes as dm/tools/rewriter_equiv/{name}.<12 hex of the commit they come from> (dm/tools/tests/test_rewriter_equiv.py'
+                                     f' bytes as packer/rewriter_equiv/{name}.<12 hex of the commit they come from> (packer/tests/test_rewriter_equiv.py'
                                      ' rewrites its synthetic modules with both and fails when they differ) and name in the body the game modules you'
                                      ' compared byte for byte'))
         else:   # the output changes: a copy of the file from before stays an equivalent, so packs made with it count as current and never get the change
             stale = [e for e in equiv_kept() if re.fullmatch(re.escape(name) + r'\.[0-9a-f]{12}', e)]
             if stale:
                 warn.append(('rewriter', f'{p}: the body says the rewrite output changes, yet {", ".join(stale[:3])}{", ..." if len(stale) > 3 else ""} stays in'
-                                         ' dm/tools/rewriter_equiv: a pack made with that file counts as current and never gets the change; delete the'
-                                         ' copies (with a sdk_patches.tsv companion of the same commit) in this PR (dm/tools/tests/test_rewriter_equiv.py'
+                                         ' packer/rewriter_equiv: a pack made with that file counts as current and never gets the change; delete the'
+                                         ' copies (with a sdk_patches.tsv companion of the same commit) in this PR (packer/tests/test_rewriter_equiv.py'
                                          ' Proof fails on one once its synthetic modules cover the change)'))
     # sdk_patches.tsv.<commit> is the data companion of sdk_patches.py.<commit> (pack_android.py sdk_legacy): one copy, added and deleted together. A code copy
     # left without it would count as a plain equivalent, with every SDK row; a companion alone is read by nothing
-    touched = {p for p, st in status.items() if p.startswith('dm/tools/rewriter_equiv/') and st in ('A', 'D')}
+    touched = {p for p, st in status.items() if p.startswith('packer/rewriter_equiv/') and st in ('A', 'D')}
     if touched:
-        kept = set(git('ls-tree', '--name-only', head, 'dm/tools/rewriter_equiv/').split())
+        kept = set(git('ls-tree', '--name-only', head, 'packer/rewriter_equiv/').split())
         for p in sorted(touched):
             d, _, c = p.rpartition('.')
             if d.endswith('/sdk_patches.tsv'): other = d[:-len('tsv')] + 'py.' + c
@@ -949,7 +949,7 @@ def guard_findings(base, head, body=None):
             else: continue
             if other in kept and p not in kept or p in kept and other not in kept and '/sdk_patches.tsv.' in p:   # a half deleted, or a companion alone
                 warn.append(('rewriter', f'{p}: {os.path.basename(other)} is its other half (the SDK rows of the time they were in sdk_patches.py, and the'
-                                         ' tool sets their keys were made with): add or delete the two together (dm/tools/tests/test_rewriter_equiv.py, Companion)'))
+                                         ' tool sets their keys were made with): add or delete the two together (packer/tests/test_rewriter_equiv.py, Companion)'))
     chain = [p for p in paths if is_chain(p)]
     if chain and not (body and IMPACT_TABLE.search(body)):
         warn.append(('chain', f'shader chain change ({", ".join(chain[:3])}): the PR body needs a per-game impact table (which games\''
@@ -984,7 +984,7 @@ def switch_rows(text):
 
 def default_gate_findings(base, head):
     """Warnings for the default gates (peanuts-docs/development/development.md, "Default gates"): a switch whose meaning or default text changes and that has no epoch, and a changed
-    game.tsv without a baseline row while the newest epoch (dm/tools/env_switches.py window) is above 0"""
+    game.tsv without a baseline row while the newest epoch (packer/env_switches.py window) is above 0"""
     warn = []
     status = dict(reversed(l.split('\t', 1)) for l in git('diff', '--no-renames', '--name-status', f'{base}...{head}').splitlines())
     paths = [p for p, st in status.items() if st != 'D']
@@ -1000,7 +1000,7 @@ def default_gate_findings(base, head):
                                      ' games and the A/B runs in the PR (peanuts-docs/development/development.md, "Default gates")'))
     profiles = [p for p in paths if PROFILE_GAME_TSV.match(p)]
     if profiles:
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'dm', 'tools'))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'packer'))
         import env_switches
         newest = env_switches.window(git('rev-parse', '--show-toplevel').strip())[1]   # the checkout's tables, as env_switches.py --epoch reads them
         if newest > 0:
@@ -1020,7 +1020,7 @@ FETCH_CAP = 512 << 20
 
 def log_digest():
     import importlib.util
-    spec = importlib.util.spec_from_file_location('log_digest', os.path.join(os.path.dirname(os.path.abspath(__file__)), '../dm/tools/log_digest.py'))
+    spec = importlib.util.spec_from_file_location('log_digest', os.path.join(os.path.dirname(os.path.abspath(__file__)), '../packer/log_digest.py'))
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     return m
 
@@ -1041,7 +1041,7 @@ def log_items(path):
 
 
 def run_of(ld, opener):
-    """A run log's facts through dm/tools/log_digest.py (None: not a game log): title ID, driver, host commit, game build, minutes in the frame loop"""
+    """A run log's facts through packer/log_digest.py (None: not a game log): title ID, driver, host commit, game build, minutes in the frame loop"""
     dg, first, last = ld.Digest(ld.load_rules(), [], 0), None, None
     with opener() as f:
         for line in f:
@@ -1095,7 +1095,7 @@ def run_findings(base, head, mb, logs, body=None, fetched=()):
         warn.append(('run', f'{len(set(ATTACHMENT.findall(body)))} attachment(s) linked in the body were not read: --fetch downloads them'))
     paths = git('diff', '--no-renames', '--name-only', f'{base}...{head}').splitlines()
     gids = sorted({m.group(1) for p in paths if (m := PROFILE.match(p))})
-    new = [g for g in gids if not blob_exists(mb, f'dm/games/{g}/game.tsv') and blob_exists(head, f'dm/games/{g}/game.tsv')]
+    new = [g for g in gids if not blob_exists(mb, f'games/{g}/game.tsv') and blob_exists(head, f'games/{g}/game.tsv')]
     head_sha = git('rev-parse', head).strip()
     for r in runs:
         lines.append(f"{r['name']}: {r['gid'] or 'no title ID'}, {r['driver']} ({r['kind']}), commit {r['commit'] or '?'}, "
@@ -1112,10 +1112,10 @@ def run_findings(base, head, mb, logs, body=None, fetched=()):
                 warn.append(('run', f"{r['name']}: built from {c[:12]}, {len(changed)} files (docs not counted) differ at the head: the run was on an"
                                     " older build, rerun on the head"))
         g = r['gid']
-        if g and r['build_id'] and blob_exists(head, f'dm/games/{g}/game.tsv'):
-            mains = re.findall(r'\bmain=([0-9A-Fa-f]{16,})', git('show', f'{head}:dm/games/{g}/game.tsv'))
+        if g and r['build_id'] and blob_exists(head, f'games/{g}/game.tsv'):
+            mains = re.findall(r'\bmain=([0-9A-Fa-f]{16,})', git('show', f'{head}:games/{g}/game.tsv'))
             if mains and not any(r['build_id'].lower().startswith(m.lower()) for m in mains):
-                warn.append(('run', f"{r['name']}: the game build {r['build_id'][:16]} is not a build row of dm/games/{g}/game.tsv"))
+                warn.append(('run', f"{r['name']}: the game build {r['build_id'][:16]} is not a build row of games/{g}/game.tsv"))
     for g in new:
         mine = [r for r in runs if r['gid'] == g]
         if not mine:

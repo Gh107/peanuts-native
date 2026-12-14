@@ -21,7 +21,7 @@ HARNESS = r'''
 #define DECL(f) PFN_##f f;
 typedef struct { FNS(DECL) } vka_fns;
 USAGE
-#include "dm/peanuts/peanuts_memory_probe.h"
+#include "engine/peanuts/peanuts_memory_probe.h"
 static int mode, fd=-1, buffers, memories, maps, unmaps, normal_maps, unmap_tries;
 static void *live; static size_t size=65536;
 static VkResult create(VkDevice d,const VkBufferCreateInfo *i,const VkAllocationCallbacks *a,VkBuffer *o){buffers++;*o=(VkBuffer)1;return 0;}
@@ -63,13 +63,13 @@ int main(void){
 class PlacedMemoryProbeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_advertised_but_broken_maps(self):
-        source = (ROOT / 'dm/gfx/vk_android/vka_fd_alias.h').read_text()
+        source = (ROOT / 'engine/gfx/vk_android/vka_fd_alias.h').read_text()
         usage = source[source.index('static VkBufferUsageFlags vka_guest_usage'):source.index('typedef struct')]
         with tempfile.TemporaryDirectory(prefix='peanuts-placed-') as td:
             p = Path(td)
             (p / 'test.c').write_text(HARNESS.replace('USAGE', usage))
             subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-I'+str(ROOT),
-                            '-I'+str(ROOT / 'dm/third_party/vulkan-headers/include'), str(p / 'test.c'), '-o', str(p / 'test')], check=True)
+                            '-I'+str(ROOT / 'third_party/vulkan-headers/include'), str(p / 'test.c'), '-o', str(p / 'test')], check=True)
             subprocess.run([str(p / 'test')], check=True)
 
 if __name__ == '__main__':

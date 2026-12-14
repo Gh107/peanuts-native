@@ -16,25 +16,25 @@ A computer builds a game much faster than the phone. There are two ways to do it
 
 On macOS, and for work on this repository, `peanuts_build.py` takes a game from its files to the phone. In the rest of this page, "the builder" means this script:
 
-1. **Import**: `.nsp`, `.xci`, `.nsz` or `.xcz` files become a `.nup` (`nximport_cli`, built from `dm/peanuts/import` with cmake the first time).
+1. **Import**: `.nsp`, `.xci`, `.nsz` or `.xcz` files become a `.nup` (`nximport_cli`, built from `engine/peanuts/import` with cmake the first time).
 2. **Pack**: `scripts/pack_android.py` makes the pack from the `.nup` (or from a dump folder, which skips step 1).
 3. **Push** (`--push`): `scripts/push-pack.py` copies the pack and the game to the phone over adb.
 
 The importer needs your own `prod.keys`. Nothing in the repository supplies keys.
 
-A game with no profile in `dm/games` (the builder stops with `no profile for <id>`) needs one first: [NEW-GAME.md](NEW-GAME.md) walks it from the dump to a pull request.
+A game with no profile in `games` (the builder stops with `no profile for <id>`) needs one first: [NEW-GAME.md](NEW-GAME.md) walks it from the dump to a pull request.
 
 ## Setup
 
 | | Packer environment | Importer (for `.nsp` / `.xci`) |
 |---|---|---|
 | macOS | `scripts/peanuts-packer.command setup` | `brew install cmake`, Xcode command line tools |
-| Linux | Python 3.14 with the packages of `android/environment.yml`: see [Linux](#linux) below | cmake, gcc |
+| Linux | Python 3.14 with the packages of `packer/environment.yml`: see [Linux](#linux) below | cmake, gcc |
 | Windows | `scripts\peanuts-packer.bat setup` | cmake, MinGW-w64 GCC and zlib with its static library (MSYS2 UCRT64: `mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-zlib`) on PATH |
 
 On macOS and Linux the importer also needs zlib's headers (part of the Xcode command line tools; `zlib1g-dev` or `zlib-devel` on Linux).
 
-`peanuts_build.py` itself uses only the standard library and Python 3.9 syntax, but it runs `scripts/pack_android.py` with the same interpreter, and the packer needs its environment (Python 3.14, `android/environment.yml`). The launchers take care of that; run the script directly only with that environment's Python.
+`peanuts_build.py` itself uses only the standard library and Python 3.9 syntax, but it runs `scripts/pack_android.py` with the same interpreter, and the packer needs its environment (Python 3.14, `packer/environment.yml`). The launchers take care of that; run the script directly only with that environment's Python.
 
 Set `NX_KEYS` to your `prod.keys`, or pass `--keys`. The default is `~/.switch/prod.keys`.
 
@@ -42,13 +42,13 @@ Set `NX_KEYS` to your `prod.keys`, or pass `--keys`. The default is `~/.switch/p
 
 Peanuts Native 0.1.9 builds its desktop shader translator from source the first time a pack needs a new shader library. Install the .NET **SDK 10.0.114** for that first build. If the packer environment contains only the runtime, set `PEANUTS_DOTNET_SDK` to the full path of the SDK’s `dotnet` executable. The launcher preserves an explicit `XLATE` selection. Later builds reuse the verified translator under `.build/pc-translator/`. Cached shader libraries and code-only packs can be used without preparing a translator.
 
-For an offline build set `PEANUTS_NUGET_SOURCE` to a local NuGet feed containing the packages required by `dm/third_party/ryujinx/Directory.Packages.props` and their dependencies. A populated NuGet global-packages folder works as a local feed. To prepare explicitly and print the value for `XLATE`, run:
+For an offline build set `PEANUTS_NUGET_SOURCE` to a local NuGet feed containing the packages required by `third_party/ryujinx/Directory.Packages.props` and their dependencies. A populated NuGet global-packages folder works as a local feed. To prepare explicitly and print the value for `XLATE`, run:
 
 ```sh
 python3 scripts/prepare_pc_translator.py --source "$HOME/.nuget/packages"
 ```
 
-The helper verifies the three portable DLL fingerprints and the translator’s embedded source digest against `dm/gfx/tools/dmsh_chain.lock` before publishing its cache directory. SDK 10.0.114 reproduced all three locked DLLs byte for byte on x86-64 Linux. Other platforms check the same fingerprints. Both the Peanuts desktop launchers and direct calls to `scripts/pack_android.py` select the result automatically. On Windows use the packer environment’s `python` and a Windows path for the feed.
+The helper verifies the three portable DLL fingerprints and the translator’s embedded source digest against `packer/dmsh_chain.lock` before publishing its cache directory. SDK 10.0.114 reproduced all three locked DLLs byte for byte on x86-64 Linux. Other platforms check the same fingerprints. Both the Peanuts desktop launchers and direct calls to `scripts/pack_android.py` select the result automatically. On Windows use the packer environment’s `python` and a Windows path for the feed.
 
 ### Linux
 
@@ -64,7 +64,7 @@ Two ways to get the packer environment. Either way the importer needs cmake, gcc
 
    If pip finds no ready-made `zbic` for your system it builds it, which needs gcc and Python's headers.
 
-2. A micromamba environment made from the file (`micromamba create -p <folder>/env -f android/environment.yml`), with `PEANUTS_PYTHON` set to its python. This way was not run on Linux.
+2. A micromamba environment made from the file (`micromamba create -p <folder>/env -f packer/environment.yml`), with `PEANUTS_PYTHON` set to its python. This way was not run on Linux.
 
 Without `PEANUTS_PYTHON` the launcher uses `python3.14`, or `python3` when it is 3.14 or later, from PATH.
 
@@ -106,13 +106,13 @@ Files compressed with nsz go in like `.nsp` and `.xci`, mixed with them as you l
 - A build that prints `shaders: N of M shaders in this app's table belong to other versions of the game (vB): not needed for vA` is fine: the profile's shader tables are the union of several game versions (`shader_versions` in its `game.tsv`), and the dump is one of them. Mario Kart 8 Deluxe 4.0.0 prints it for the 135 shaders of 4.0.1.
 - A pack that stops with `the shader split read no shader` (or `has no shader in its shader_map.tsv`): the game's shaders were not found in its files, so the pack would have an empty shader library and the game could not draw. Either the dump is incomplete or the game keeps its shaders in a form the tools do not read yet (Farming Simulator: Nintendo Switch Edition's provisional profile is the known case). Older builders made the pack anyway.
 - Paths may hold spaces, commas, brackets and letters outside ASCII (a game such as `Yoru, Tomosu [0100C2901153C000].nup`). A path cannot hold the ASCII unit separator (0x1F), which the shader split uses between the paths of a list.
-- `--any-version`: pack an update the game's profile (`dm/games/<titleID>/game.tsv`) has no build row for. Without it that is an error that lists the supported versions.
+- `--any-version`: pack an update the game's profile (`games/<titleID>/game.tsv`) has no build row for. Without it that is an error that lists the supported versions.
 - `--push`, `--dest DIR`, `--serial S`. The default folder on the phone is `/sdcard/Peanut Roms`, in `peanuts_build.py` and in `push-pack.py` alike: a `.nup` goes to `/sdcard/Peanut Roms/<the .nup's name without its [tags]>/`, a dump folder to `/sdcard/Peanut Roms/<its name>/`. The Peanuts library must scan that folder (Settings, Library) to show the game; pass `--dest` for another one. `--dest` must be an absolute path without `.` or `..` parts. On the phone the push replaces only the folders it copies (`<TITLE ID>-work/android-pack`, and for a dump `base/exefs`, `updates/<version>`, `dlc`), each through a `.tmp` copy.
 - `--dry-run`: print the commands. Probing and the importer build still run; nothing is written.
 
 ## Games the builder refuses
 
-A game whose profile (`dm/games/<titleID>/shader_map.tsv`) has `/glslc_capture/` rows (shaders the game compiles with GLSLC at run time, for example Fire Emblem: Three Houses) or `/ue_shaders/` rows (Unreal shader archives, for example TRIANGLE STRATEGY) needs a step that boots the game or runs the phone's decoder. The builder stops before the import with a `[RED]` message and a non-zero exit code; use Build in the Peanuts app on the device, which runs that step there. If you already have the files, set `DM_GLSLC_CAPTURE` or `DM_UE_SHADERS` to the folder that holds them and the check is skipped.
+A game whose profile (`games/<titleID>/shader_map.tsv`) has `/glslc_capture/` rows (shaders the game compiles with GLSLC at run time, for example Fire Emblem: Three Houses) or `/ue_shaders/` rows (Unreal shader archives, for example TRIANGLE STRATEGY) needs a step that boots the game or runs the phone's decoder. The builder stops before the import with a `[RED]` message and a non-zero exit code; use Build in the Peanuts app on the device, which runs that step there. If you already have the files, set `DM_GLSLC_CAPTURE` or `DM_UE_SHADERS` to the folder that holds them and the check is skipped.
 
 ## Oodle and Unreal games a PC builds itself
 
@@ -128,19 +128,19 @@ On Linux and macOS (x86-64 or arm64) the builder does that step itself for the g
 | OCTOPATH TRAVELER 0 (`01005270232F2000`) | the same | its 10,596 streams and 10,324 keys; a build from its game files was not run on a PC yet |
 | SHIN MEGAMI TENSEI V: Vengeance (`010069C01AB82000`) | reads inline Unreal pak shaders with `unoodle` | 19,746 of 19,746 keys on 1.0.3 (x86-64 Linux, 2026-11-30) |
 | DRAGON QUEST III HD-2D Remake (`01003E601E324000`) | reads its Unreal shader archives (LZ4, no Oodle) | 47,298 of 47,298 keys |
-| Minecraft Dungeons II (`0100A7C01B792000`) | decodes its IoStore shader libraries (Oodle Leviathan) with `unoodle` | 15,826 of 15,826 keys on 1.1.3.0, arm64 macOS; needs the worker built with `-fno-strict-overflow` ([Leviathan on arm64](../../dm/third_party/ooz/README.md#leviathan-on-arm64-macos)) |
+| Minecraft Dungeons II (`0100A7C01B792000`) | decodes its IoStore shader libraries (Oodle Leviathan) with `unoodle` | 15,826 of 15,826 keys on 1.1.3.0, arm64 macOS; needs the worker built with `-fno-strict-overflow` ([Leviathan on arm64](../../third_party/ooz/README.md#leviathan-on-arm64-macos)) |
 | LEGO 2K Drive (`0100739018020000`) | reads its Unreal shader archives (LZ4, no Oodle) | 15,885 of 15,885 keys on 1.17 with 14 DLC, arm64 macOS |
 
-- **`unoodle`** is a small worker built from the open-source ooz decoder in [`dm/third_party/ooz`](../../dm/third_party/ooz/README.md). It is GPL-3.0-or-later and a program of its own: the builder's tools start it and talk to it over a pipe (`DM_OODLE_OOZ`). It is for the PC builder only: it is not in the APK, not in the on-device build and not in any release file. Its licence as that folder's README records it: the decoder's source file carries a GPL-3.0-or-later notice, but the ooz project has no licence file, and its files without a notice that hold decoder code are left out. The builder compiles it into `.build/ooz` the first time such a game is built. It needs x86-64 or arm64 (on arm64 the decoder's SSE2 intrinsics come from `ooz_neon.h`, in NEON), g++ or clang++, and the `patch` program.
+- **`unoodle`** is a small worker built from the open-source ooz decoder in [`third_party/ooz`](../../third_party/ooz/README.md). It is GPL-3.0-or-later and a program of its own: the builder's tools start it and talk to it over a pipe (`DM_OODLE_OOZ`). It is for the PC builder only: it is not in the APK, not in the on-device build and not in any release file. Its licence as that folder's README records it: the decoder's source file carries a GPL-3.0-or-later notice, but the ooz project has no licence file, and its files without a notice that hold decoder code are left out. The builder compiles it into `.build/ooz` the first time such a game is built. It needs x86-64 or arm64 (on arm64 the decoder's SSE2 intrinsics come from `ooz_neon.h`, in NEON), g++ or clang++, and the `patch` program.
 - On Linux the builder compiles the `_nxaes` module for Unreal games so it can read encrypted pak indexes. It needs gcc or clang and Python's headers (`python3-dev` or `python3-devel`). macOS needs none: the pak reader uses the system's CommonCrypto. The split decodes the archives into `<TITLE ID>-work/android-shaders/ue_shaders` and reuses them while the game's paks are the same.
 - **ooz is not the game's own decoder**, and an Oodle stream has no checksum. So the pack is made only if the shader keys that come out of the split are exactly the ones in the game's profile; each key is a hash of its shader's bytes. With one key missing or one key more the build stops with a `[RED]` message that names the ooz decoder, and nothing it decoded is used. The usual cause is game files of another version than the profile's; build on the device then. A worker built before `-fno-strict-overflow` was in `build.sh` decodes Oodle Leviathan wrongly on arm64 macOS, with no error of its own (the split then stops at `neither an LSLG record nor an NVN2 one`); the builder rebuilds it when `build.sh` is newer.
 - Where the worker cannot be built (another processor, no compiler), the Unreal games are refused as above and Arceus and Z-A stop before the import with the reason. On Windows nothing changes: these games are refused as before. Other games with Oodle-compressed files (for example Bayonetta 3) are not on the list, because their decode was not checked on a PC; they still stop at the shader split.
-- `DM_OODLE_OOZ` set by you (a worker you built with `dm/third_party/ooz/build.sh`) is used for any game, with the same key check.
-- Double Dragon Revive (`01006AE02236C000`): set `DM_OODLE_OOZ` to that worker to decode its IoStore libraries, or supply the decoded `DM_UE_SHADERS` folder for the version being packed. Its [two-build split](../../dm/games/01006AE02236C000/README.md#shaders) contains 18,510 keys, including 13 read directly from NROs.
+- `DM_OODLE_OOZ` set by you (a worker you built with `third_party/ooz/build.sh`) is used for any game, with the same key check.
+- Double Dragon Revive (`01006AE02236C000`): set `DM_OODLE_OOZ` to that worker to decode its IoStore libraries, or supply the decoded `DM_UE_SHADERS` folder for the version being packed. Its [two-build split](../../games/01006AE02236C000/README.md#shaders) contains 18,510 keys, including 13 read directly from NROs.
 
 ## Yaz0
 
-Nintendo's own games keep nearly all of their shaders in Yaz0 files (`.szs`, and `.bfres` members of SARC archives), and decoding them was nearly all of their shader split's time. On Linux the builder compiles the `_nxyaz0` module (Yaz0 in C, [`dm/peanuts/pack_worker/nxyaz0.c`](../../dm/peanuts/pack_worker/nxyaz0.c)) for its own Python into `.build/pymod` and puts that folder on the pack step's `PYTHONPATH`; the APK carries the same module for the phone's split. The outputs are the same byte for byte with and without it. The builder gets this and the faster walk of a `.nup`, but none of the phone's keep rules: a build on a computer makes every shader, module and scan result again ([INCREMENTAL-BUILD.md](INCREMENTAL-BUILD.md)). It needs gcc or clang and Python's headers (`python3-dev` or `python3-devel`); without them the builder says so in a `note:` line and the split decodes in Python, about 20 times slower. On macOS and Windows the split decodes in Python.
+Nintendo's own games keep nearly all of their shaders in Yaz0 files (`.szs`, and `.bfres` members of SARC archives), and decoding them was nearly all of their shader split's time. On Linux the builder compiles the `_nxyaz0` module (Yaz0 in C, [`engine/peanuts/pack_worker/nxyaz0.c`](../../engine/peanuts/pack_worker/nxyaz0.c)) for its own Python into `.build/pymod` and puts that folder on the pack step's `PYTHONPATH`; the APK carries the same module for the phone's split. The outputs are the same byte for byte with and without it. The builder gets this and the faster walk of a `.nup`, but none of the phone's keep rules: a build on a computer makes every shader, module and scan result again ([INCREMENTAL-BUILD.md](INCREMENTAL-BUILD.md)). It needs gcc or clang and Python's headers (`python3-dev` or `python3-devel`); without them the builder says so in a `note:` line and the split decodes in Python, about 20 times slower. On macOS and Windows the split decodes in Python.
 
 ## .NET
 
@@ -176,7 +176,7 @@ The library's Python half holds one interpreter lock, so `-J` alone keeps it nea
 `SPIRV_VAL`. On macOS:
 
 ```sh
-cd dm/gfx/tools/dmsh_xlate_android
+cd packer/dmsh_xlate_android
 mkdir -p obj && python3 ../xlate_tree.py > obj/tree.sha        # the library carries the tree it was built from; vk_android_build.py checks it
 LIBRARY_PATH=$(brew --prefix openssl@3)/lib:$(brew --prefix brotli)/lib \
   dotnet publish dmsh_xlate_android.csproj -c Release -r osx-arm64 -p:NativeLib=Shared -p:OutputType=Library -o <folder>   # the .NET 10 SDK (brew install dotnet)

@@ -142,7 +142,7 @@ keeps no choice of its own. For a game that started Game owned before 0.1.8 (opt
 `running`, `running_label`, `caps` (every cap of the menu: `value`, `label`, `offered`) and
 `second_screen` (`on`, `off`, or null when there is no second display or the game is not in front).
 
-`amiibo` works the game's amiibo stand (dm/peanuts/peanuts_amiibo.c), in a game started with amiibo on (`peanuts-docs/players/AMIIBO.md`; in any other the
+`amiibo` works the game's amiibo stand (engine/peanuts/peanuts_amiibo.c), in a game started with amiibo on (`peanuts-docs/players/AMIIBO.md`; in any other the
 answer is `not_for_this_game`): `status` answers it, `off` takes the amiibo off, an ID of
 16 hex digits places that amiibo of the app's list (the player's own copy of it, made the first time) and `own:<key>` one of the player's
 own (`<ID>-<UID>`, the folder's name under `files/amiibo/own`). `data.placed` is `found` when the game was searching and took it at once,

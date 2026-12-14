@@ -28,7 +28,7 @@ def archive(method=zipfile.ZIP_STORED, local_name=NAME.replace('/', '\\')):
 class ZipLocalNames(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        source = Path(__file__).resolve().parents[1] / 'dm/gfx/tools/shader_split.py'
+        source = Path(__file__).resolve().parents[1] / 'packer/shader_split.py'
         spec = importlib.util.spec_from_file_location('shader_split_zip_names_test', source)
         cls.split = importlib.util.module_from_spec(spec)
         with TemporaryDirectory() as profile:

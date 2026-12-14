@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-JAVA = REPO / 'android/app/src/main/java/dev/peanuts'
+JAVA = REPO / 'app/src/main/java/dev/peanuts'
 SRCS = [
     JAVA / 'build/Compressed.java',
     JAVA / 'build/NspDirect.java',
@@ -142,7 +142,7 @@ class ModRuntimeHomeJvmTest(unittest.TestCase):
 
 class ModRuntimeHomeWiringTest(unittest.TestCase):
     def test_picked_nup_reflection_matches_picked_nup_signature(self):
-        picked = (REPO / 'android/app/src/main/java/dev/peanuts/app/PickedNup.java').read_text(encoding='utf-8')
+        picked = (REPO / 'app/src/main/java/dev/peanuts/app/PickedNup.java').read_text(encoding='utf-8')
         runtime = (JAVA / 'mods/ModRuntime.java').read_text(encoding='utf-8')
         self.assertIn('static boolean is(Context c, File f)', picked)
         self.assertIn('dev.peanuts.app.PickedNup', runtime)

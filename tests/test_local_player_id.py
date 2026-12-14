@@ -1,5 +1,5 @@
 """Peanuts Local: the player ID, the value of DM_UID (dev.peanuts.local.PlayerId, CONTRACT C5). PlayerIdJvmTest checks the byte order against the co-op
-module's own parse_uid and put64 (vectors from dm/peanuts/coop/coop_ldn.c, compiled and run once), another user's own Uid, the first user's stored or
+module's own parse_uid and put64 (vectors from engine/peanuts/coop/coop_ldn.c, compiled and run once), another user's own Uid, the first user's stored or
 new ID (valid, never the fixed constant or zero), and that the HELLO's Uid reads back as the stored value. The JVM part is skipped without a JDK."""
 import shutil
 import subprocess
@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 CODE = APP / 'main/java/dev/peanuts/local/PlayerId.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/local/PlayerIdJvmTest.java'
 USERS = APP / 'main/java/dev/peanuts/app/Users.java'

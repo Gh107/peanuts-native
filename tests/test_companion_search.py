@@ -16,7 +16,7 @@ class CompanionSearch(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='companion-search-')
         cls.root = Path(cls.temp.name)
-        src = (ROOT / 'dm/peanuts/peanuts.c').read_text()
+        src = (ROOT / 'engine/peanuts/peanuts.c').read_text()
         # Compile the production functions unchanged; no Android or game process is needed for a directory search.
         begin = src.index('static int rt_pkgdir_suffix(')
         end = src.index('// ---- the game\'s threads stopped', begin)

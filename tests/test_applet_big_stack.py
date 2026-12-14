@@ -5,7 +5,7 @@ import re
 import unittest
 from pathlib import Path
 
-HOST = Path(__file__).resolve().parents[1] / 'dm' / 'host'
+HOST = Path(__file__).resolve().parents[1] / 'engine' / 'host'
 
 
 def small_stack_applets():

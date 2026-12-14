@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-USERS = REPO / 'android/app/src/main/java/dev/peanuts/users'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/users/UserPicturesJvmTest.java'
+USERS = REPO / 'app/src/main/java/dev/peanuts/users'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/users/UserPicturesJvmTest.java'
 SOURCES = [USERS / 'UserPictures.java', USERS / 'WhoPlays.java']
 
 
@@ -47,7 +47,7 @@ class AlwaysSaysWhatItDoes(unittest.TestCase):
         self.assertIn('"Skips this question for this game"', self.activity)
 
 
-YAZ0_TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/users/Yaz0JvmTest.java'
+YAZ0_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/users/Yaz0JvmTest.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -70,7 +70,7 @@ class Sources(unittest.TestCase):
             self.assertNotIn('import android.', f.read_text(encoding='utf-8'), f.name)
 
 
-LIBRARY_SETTINGS = REPO / 'android/app/src/main/java/dev/peanuts/ui/LibrarySettings.java'
+LIBRARY_SETTINGS = REPO / 'app/src/main/java/dev/peanuts/ui/LibrarySettings.java'
 
 
 class FirmwareReadOnce(unittest.TestCase):
@@ -104,7 +104,7 @@ class FirmwareReadOnce(unittest.TestCase):
 class OneScreen(unittest.TestCase):
     """On one screen no page puts the Thor's second half under or beside itself (the phone showed the user, the Mii and the picture twice); every action is on
     the page, and only a second screen gets the big view"""
-    MII = REPO / 'android/app/src/main/java/dev/peanuts/mii'
+    MII = REPO / 'app/src/main/java/dev/peanuts/mii'
 
     def test_second_half_only_on_a_second_screen(self):
         for page, builder in (('MiiActivity.java', 'this::actions'), ('../users/PictureActivity.java', 'this::panel'), ('../users/WhoPlaysActivity.java', 'this::panel')):

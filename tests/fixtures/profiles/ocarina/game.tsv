@@ -1,6 +1,6 @@
-# Test fixture (Peanuts): rows of upstream profile dm/games/0400486024DEC000 (The Legend of Zelda: Ocarina of Time), a Switch 2 profile Peanuts Native does not carry, kept for the
-# tests that need a profile with these features (cheats, Resolution presets, 3D scene rows, recommend rows, the DLSS stand-in): dm/tools/tests and
-# dm/host/tests/t_cheats.c load it by path. Only the rows those tests read; not a playable profile.
+# Test fixture (Peanuts): rows of upstream profile games/0400486024DEC000 (The Legend of Zelda: Ocarina of Time), a Switch 2 profile Peanuts Native does not carry, kept for the
+# tests that need a profile with these features (cheats, Resolution presets, 3D scene rows, recommend rows, the DLSS stand-in): packer/tests and
+# engine/host/tests/t_cheats.c load it by path. Only the rows those tests read; not a playable profile.
 title_id	0400486024DEC000
 program_id	0400486024DEC000
 name	The Legend of Zelda: Ocarina of Time

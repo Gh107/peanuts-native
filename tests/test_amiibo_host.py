@@ -1,4 +1,4 @@
-"""amiibo in the host (dm/peanuts/peanuts_amiibo.c): the nfc and nfp take-overs with the app's virtual tag, only in a game started with PN_AMIIBO=1. A
+"""amiibo in the host (engine/peanuts/peanuts_amiibo.c): the nfc and nfp take-overs with the app's virtual tag, only in a game started with PN_AMIIBO=1. A
 harness includes the file with stand-ins for the host's event binding. Without PN_AMIIBO=1 the loader's lookup gets nothing from it and the app's calls are
 refused. With it, the lookup finds every take-over, and the harness runs the game's calls as a game makes them (search, placed while searching, read, an
 area created and written, unmount and the tag lifted a second later, placed in advance and found by the next search) and checks the structures, the
@@ -15,9 +15,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / 'dm/peanuts/peanuts_amiibo.c'
-SDK16 = ROOT / 'dm/host/hle_sdk16.c'
-LOADER = ROOT / 'dm/host/loader.c'
+SRC = ROOT / 'engine/peanuts/peanuts_amiibo.c'
+SDK16 = ROOT / 'engine/host/hle_sdk16.c'
+LOADER = ROOT / 'engine/host/loader.c'
 
 # The host's own headers are for arm64 Android and Apple only: the test compiles a copy of the file beside a stand-in hle.h with what it uses
 STAND_IN = r'''
@@ -245,32 +245,32 @@ class Wiring(unittest.TestCase):
         self.assertLess(body.index('peanuts_amiibo_force'), body.index('g_fidx'), 'before the loader\'s own table')
 
     def test_only_a_game_turned_on_gets_it(self):
-        sw = (ROOT / 'android/app/src/main/java/dev/peanuts/amiibo/AmiiboSwitch.java').read_text(encoding='utf-8')
+        sw = (ROOT / 'app/src/main/java/dev/peanuts/amiibo/AmiiboSwitch.java').read_text(encoding='utf-8')
         self.assertIn('getBoolean(ALL, false)', sw, 'Settings › Users › amiibo is off by default')
         self.assertIn('if (titleId != null && on(c, titleId)) env.add("PN_AMIIBO=1");', sw)
-        game = (ROOT / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
+        game = (ROOT / 'app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         self.assertEqual(game.count('PN_AMIIBO'), 1, 'GameActivity sets PN_AMIIBO only through AmiiboSwitch.env')
         self.assertRegex(game, r'dev\.peanuts\.amiibo\.AmiiboSwitch\.env\(this, id, env\);   // PEANUTS: ')
-        settings = (ROOT / 'android/app/src/main/java/dev/peanuts/app/GameSettings.java').read_text(encoding='utf-8')
+        settings = (ROOT / 'app/src/main/java/dev/peanuts/app/GameSettings.java').read_text(encoding='utf-8')
         self.assertRegex(settings, r'if \(dev\.peanuts\.amiibo\.AmiiboSwitch\.offered\(a, id\)\) options\.add\(.*"amiibo".*// PEANUTS: ')
         self.assertLess(settings.index('AmiiboSwitch.offered(a, id)) options.add('), settings.index('// ---- Controls ----'), 'the game\'s switch is with its options, not its Controls')
-        sections = (ROOT / 'android/app/src/main/java/dev/peanuts/ui/SettingsSections.java').read_text(encoding='utf-8')
+        sections = (ROOT / 'app/src/main/java/dev/peanuts/ui/SettingsSections.java').read_text(encoding='utf-8')
         users = sections[sections.index('new Section("users"'):sections.index('new Section("app"')]
         controls = sections[sections.index('new Section("controls"'):sections.index('new Section("screens"')]
         self.assertIn('new Group("amiibo", r("amiibo", ', users, 'Settings › Users › amiibo')
         self.assertNotIn('amiibo', controls, 'Controls stays the controller\'s')
-        page = (ROOT / 'android/app/src/main/java/dev/peanuts/ui/SettingsPage.java').read_text(encoding='utf-8')
+        page = (ROOT / 'app/src/main/java/dev/peanuts/ui/SettingsPage.java').read_text(encoding='utf-8')
         self.assertIn('UsersPage.fill(a, col, wide || tablet, more.getChildCount() == 0 ? null : more)', page,
                       'Settings › Users draws its other groups (amiibo) under the users\' part, not only the table')
         self.assertIn('java.util.Arrays.asList("Users", "Miis")', page, 'the users\' part keeps drawing its own Users and Miis rows')
-        users_page = (ROOT / 'android/app/src/main/java/dev/peanuts/users/UsersPage.java').read_text(encoding='utf-8')
+        users_page = (ROOT / 'app/src/main/java/dev/peanuts/users/UsersPage.java').read_text(encoding='utf-8')
         self.assertIn('PUi.add(col, tail, 0)', users_page, 'UsersPage puts them back at its end each time it draws anew')
 
     def test_host_build_and_bridge(self):
-        cm = (ROOT / 'android/host/CMakeLists.txt').read_text(encoding='utf-8')
-        self.assertIn('dm/peanuts/peanuts_amiibo.c', cm)
+        cm = (ROOT / 'app/host/CMakeLists.txt').read_text(encoding='utf-8')
+        self.assertIn('engine/peanuts/peanuts_amiibo.c', cm)
         self.assertEqual(cm.count('DM_NSP_DIRECT PN_AMIIBO'), 2, 'both host kinds (per game, generic) define PN_AMIIBO')
-        bridge = (ROOT / 'android/app/src/main/java/dev/peanuts/Bridge.java').read_text(encoding='utf-8')
+        bridge = (ROOT / 'app/src/main/java/dev/peanuts/Bridge.java').read_text(encoding='utf-8')
         for name in ('amiiboStatus', 'amiiboPlace', 'amiiboRemove', 'amiiboWaitLib'):
             self.assertIn(f'public static native', bridge)
             self.assertIn(f'Java_dev_peanuts_Bridge_{name}', SRC.read_text(encoding='utf-8'))

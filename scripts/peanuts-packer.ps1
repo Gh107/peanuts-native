@@ -1,5 +1,5 @@
 # Peanuts Native's packer on Windows: scripts\peanuts-packer.bat runs this. The same commands as scripts/peanuts-packer.command on macOS:
-# on first use it finds a working environment (android/environment.yml: Python 3.14 with Tk, Capstone 5, lz4, zbic, spirv-val, the .NET 10 runtime) or makes one:
+# on first use it finds a working environment (packer/environment.yml: Python 3.14 with Tk, Capstone 5, lz4, zbic, spirv-val, the .NET 10 runtime) or makes one:
 # it downloads micromamba (github.com/mamba-org/micromamba-releases) when there is none on PATH, and the packages from conda-forge, about 400 MB in all,
 # into <folder>\peanuts\ (asked once). The environment's path is remembered in .peanuts-env in the repository (not committed). Usage:
 #   scripts\peanuts-packer.bat                       the window
@@ -7,7 +7,7 @@
 #   scripts\peanuts-packer.bat check                 check the environment's tools
 #   scripts\peanuts-packer.bat setup [<folder>]      make (or remake) the environment in <folder>\peanuts\
 #   scripts\peanuts-packer.bat python [...]          the environment's Python, set up as for the packer
-# Environment: PEANUTS_ENV names the environment to use (the prefix of a conda environment made from android/environment.yml).
+# Environment: PEANUTS_ENV names the environment to use (the prefix of a conda environment made from packer/environment.yml).
 # One made before the rename (BANANATIVE_ENV, .bananative-env, <folder>\bananative\) is found and used where it is: a conda environment cannot move.
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot

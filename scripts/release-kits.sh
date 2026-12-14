@@ -3,7 +3,7 @@
 # "kits-<major>.<minor>" from 0.2.0 on: kits.py tag), where a remote APK
 # (-PnxKits=remote: a release built after its kits are published) downloads them. Run it after the release APK is built, from the same tree:
 #
-#   PN_PREWARM_SEEDS=<the release seeds> python3 scripts/kits.py build --version <version>   (writes android/app/build/nxkits)
+#   PN_PREWARM_SEEDS=<the release seeds> python3 scripts/kits.py build --version <version>   (writes app/build/nxkits)
 #   scripts/release-kits.sh <version> [--only <title ID>]... [--allow] [--dry-run]
 #   scripts/release-kits.sh --mods [--dry-run]
 #
@@ -13,8 +13,8 @@
 #
 # In this order, and nothing is uploaded before every check passed:
 # - kits.py verify: every kit and the manifest are right (with every release game's kit, or each --only game's);
-# - the profiles are committed (dm/games has no change, new or ignored file): a published kit must come back from the tagged tree byte for byte;
-# - a fix (this version's manifest is published already) changes nothing outside dm/games/<title ID>/ and kits/, and no patches.py, against the release's tag
+# - the profiles are committed (games has no change, new or ignored file): a published kit must come back from the tagged tree byte for byte;
+# - a fix (this version's manifest is published already) changes nothing outside games/<title ID>/ and kits/, and no patches.py, against the release's tag
 #   v<version>-N, the highest N (or v<version>): the app version's own tools and host read the kit. --allow publishes anyway. The first publish of a version takes every game;
 #   --only <title ID> then publishes those games' kits into the published manifest and keeps every other row. A game's patch tables (patches.tsv) are data and
 #   ride in its kit, so a fix may change them (kits.py verify reads them with the rewriter's own reader); they are in the game's rewrite key, so each
@@ -51,7 +51,7 @@ done
 key=${PN_KITS_KEY:-}
 [ -n "$key" ] || [ -n "$dry" ] || { echo "PN_KITS_KEY=<the releases' private key file> is not set: the app takes no manifest, index or history unsigned" >&2; exit 1; }
 repo=${PN_KITS_REPO:-igawa6/peanuts-native}
-dir=android/app/build/nxkits
+dir=app/build/nxkits
 manifest=$dir/kits-$version.tsv
 index=$dir/kits-index-$version.tsv
 kits() { python3 scripts/kits.py "$@"; }
@@ -69,9 +69,9 @@ head -1 "$manifest" | grep -q "	app $version	" || { echo "$manifest is not for $
 if [ -n "$only" ]; then kits verify "$dir" $only_args; else kits verify "$dir" --complete; fi
 
 # the profiles and the versions are committed
-dirty=$(git status --porcelain --ignored --untracked-files=all -- dm/games kits/games)
+dirty=$(git status --porcelain --ignored --untracked-files=all -- games kits/games)
 if [ -n "$dirty" ]; then
-    echo "dm/games or kits/games is not as committed, so the kits could not be made again from the tag:" >&2
+    echo "games or kits/games is not as committed, so the kits could not be made again from the tag:" >&2
     echo "$dirty" | sed 's/^/  /' >&2
     [ -n "$allow" ] || { echo "(--allow publishes anyway)" >&2; exit 1; }
 fi
@@ -96,9 +96,9 @@ make_release() {
 }
 
 # the mod kits: checked and their list signed (mod_list: the list to publish, '' when there is nothing new) before anything is uploaded
-moddir=android/app/build/nxmodkits mod_list=''
+moddir=app/build/nxmodkits mod_list=''
 mod_check() {
-    dirty=$(git status --porcelain --ignored --untracked-files=all -- 'dm/games/*/mod_ports' kits/mods kits/catalog)   # the list carries the catalogue's entries
+    dirty=$(git status --porcelain --ignored --untracked-files=all -- 'games/*/mod_ports' kits/mods kits/catalog)   # the list carries the catalogue's entries
     if [ -n "$dirty" ]; then
         echo "the mod kits' recipes or notes, or the catalogue, are not as committed, so they could not be made again from the tree:" >&2
         echo "$dirty" | sed 's/^/  /' >&2
@@ -140,17 +140,17 @@ if grep -qx "kits-$version.tsv" "$tmp/there"; then
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
         changed=$(git diff --name-only "$tag")
         # code (a profile's patches.py) never comes with a kit: a change to it needs an app release, like a change to the tools
-        outside=$( { echo "$changed" | grep -Ev '^(dm/games/[0-9A-F]{16}/|kits/)'; echo "$changed" | grep -E '^dm/games/[0-9A-F]{16}/.*\.py$'; } | grep . || true)
+        outside=$( { echo "$changed" | grep -Ev '^(games/[0-9A-F]{16}/|kits/)'; echo "$changed" | grep -E '^games/[0-9A-F]{16}/.*\.py$'; } | grep . || true)
     else
         outside="(no tag $tag to compare with)"
     fi
     if [ -n "$outside" ]; then
-        echo "kits-$version.tsv is published, so this is a fix, and the tree differs from $tag outside dm/games/<title ID>/ and kits/, or in code:" >&2
+        echo "kits-$version.tsv is published, so this is a fix, and the tree differs from $tag outside games/<title ID>/ and kits/, or in code:" >&2
         echo "$outside" | sed 's/^/  /' >&2
         [ -n "$allow" ] || { echo "a fix must not change the tools or a patches.py, which only an app release brings (--allow publishes the kits without it)" >&2; exit 1; }
     fi
     # patch tables are kit data, but they are in the game's rewrite key (pack_android.py rewrite_keys, the launcher's RewriteKey): say what that means for players
-    tables=$(echo "${changed:-}" | grep -E '^dm/games/[0-9A-F]{16}/patches\.tsv$' || true)
+    tables=$(echo "${changed:-}" | grep -E '^games/[0-9A-F]{16}/patches\.tsv$' || true)
     if [ -n "$tables" ]; then
         echo "the fix changes patch tables (patches.tsv): each player's pack of these games rewrites its game code once at its next build (shaders are kept):"
         echo "$tables" | sed 's/^/  /'

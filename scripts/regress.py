@@ -6,30 +6,30 @@
 # Usage: python3 scripts/regress.py check    [--baseline REV] [--candidate REV|worktree] [--quick] [--games ID,...] [--no-smoke] [--out DIR]
 #        python3 scripts/regress.py baseline [--rev REV] [--quick] [--games ID,...] [--runs N]
 #        python3 scripts/regress.py chain    [--baseline REV] [--candidate REV|worktree] [--games ID,...]          (the static checks only, no game runs)
-#        python3 scripts/regress.py usage    [--rev REV] [--games ID,...] [--write]                            (a game's usage manifest, dm/games/<id>/usage.tsv: dm/tools/usage.py)
+#        python3 scripts/regress.py usage    [--rev REV] [--games ID,...] [--write]                            (a game's usage manifest, games/<id>/usage.tsv: packer/usage.py)
 #        python3 scripts/regress.py impact   <base>..<head> | <commit> [--vk-work DIR]                         (the games whose manifests hold what the change touches; with
 #                                                                                                      scripts/vk_impact.py's DIR, the translator entries of the games it measured)
 #        python3 scripts/regress.py list                                                                       (the games found, their routes, stored baselines and last green chain)
 #        python3 scripts/regress.py capture  [--rev REV] [--games ID,...] [--repeat N]                     (each route's capture frame, and its replay noise)
 #        python3 scripts/regress.py replay   [--baseline REV] [--candidate REV|worktree] [--games ID,...] [--repeat N]   (those captures replayed by two revisions)
-#   check / baseline --record: for each repository profile with status PASS or CHANGED and successful boot runs (no run_failures, even known ones) write dm/games/<id>/validated.tsv of
+#   check / baseline --record: for each repository profile with status PASS or CHANGED and successful boot runs (no run_failures, even known ones) write games/<id>/validated.tsv of
 #   this checkout: the chain it was last green on, one row per mode (quick, full), the latest of each. `key <TAB> value` rows under a comment header; the value is `field=value` words:
 #     quick <TAB> chain=157e1b96c8da commit=4f2a9c01d3+dirty date=2026-10-27 machine=Mac14,6 macos=26.1
-#   chain = DMSH_CHAIN of the candidate (dm/gfx/nvn/dmsh_chain.h; for `baseline`, of the revision recorded), commit = its short SHA (+dirty: uncommitted changes in the worktree), date = UTC day,
+#   chain = DMSH_CHAIN of the candidate (engine/gfx/nvn/dmsh_chain.h; for `baseline`, of the revision recorded), commit = its short SHA (+dirty: uncommitted changes in the worktree), date = UTC day,
 #   machine / macos = report.json's machine. No game data, paths, keys or hashes of game content. A red game keeps its row (it shows the last green chain), a game without a route or a run with
-#   --no-smoke writes nothing. Derived build profiles do not validate repository profiles. Without --record nothing in dm/games changes. `list` prints the rows and whether the chain is the current one.
+#   --no-smoke writes nothing. Derived build profiles do not validate repository profiles. Without --record nothing in games changes. `list` prints the rows and whether the chain is the current one.
 #   The report is saved before recording, so a metadata write failure leaves the test evidence intact. Commit the file with the pull request.
 #   REV: any git revision of this repository; worktree = this checkout as it is, uncommitted and untracked files included. check: baseline = the merge base of HEAD and main,
 #   candidate = worktree; baseline: --rev main. Each revision is checked out once into <root>/trees/<id> (git worktree), and the chain, host and rewriter come from there.
 #   --root (REGRESS_ROOT; no default, required except for impact): source trees and public reports; game-derived files stay in <NSP folder>/<id>-work/regress/.
 #   --games-dir (REGRESS_GAMES; no default, required except for impact): the NSP folders "<name> [<title ID>]", each with the
-#   <id>_build of scripts/build_ipa_from_nsp.py --platform mac. A game takes part when it has that build and, for the runs, a route dm/games/<id>/smoke.tsv (read from this checkout).
+#   <id>_build of scripts/build_ipa_from_nsp.py --platform mac. A game takes part when it has that build and, for the runs, a route games/<id>/smoke.tsv (read from this checkout).
 #   REGRESS_SKIP=ID,...: games left out unless --games names them (a game another agent works on).
 #   --lock FILE (DM_MEASURE_LOCK): the measuring lock bench.py --lock shares, held only while a game runs.
 #
 # What it checks, per game:
 # 1. Chain (static): the game's shaders translated by each revision's chain (dmsh_build.py through own_compilers.py; a Vulkan game: vk_shaders.py), compared shader by shader: built or failed
-#    (newly failing by the rule of dm/gfx/tools/shader_regressions.py, which the NSP script applies to one game's previous build; a new shader that fails is listed apart),
+#    (newly failing by the rule of packer/shader_regressions.py, which the NSP script applies to one game's previous build; a new shader that fails is listed apart),
 #    the SHA-256 of the MSL (<key>_b.metal), of the reflection (<key>_b.json without its chain fields) and of the variant libraries (_bf, _bv, _bp, _bg*). A build is kept per chain version,
 #    shader package, profile inputs and compilers (<NSP folder>/<id>-work/regress/chain/<key>/), so a revision whose chain did not change costs nothing, and dmsh_build.py uses the build's own shader cache (DMSH_CAS), so MSL
 #    that did not change is not compiled again. Then the vertex / pixel interface of every pipeline base pso_offline.py would put into the pipeline archive (shader_pairs.tsv and
@@ -40,11 +40,11 @@
 #    the chain build does not hold counts as one kind, MISSING_LIB, whatever its name) that the baseline did not print, frame times (bench.py's DM_NVN_TSV rows; a Vulkan / GL game: presents counted from the log), peak memory footprint, and perceptual hashes of
 #    screenshots at fixed times. The full mode first runs the pipeline prebuild (the host's DM_PSO_PREBUILD=tool, the step the Mac app's "Preparing pipelines" runs) under a watchdog
 #    and starts the game on its archive; --quick runs the chain checks and a 60 s boot without the prebuild (DM_PSO_PREBUILD=0).
-#    A route, dm/games/<id>/smoke.tsv, key <TAB> value lines: save (a folder relative to the NSP folder, `run` = <id>_build/run/save, `new` = empty), keys (DM_KEYS), secs (full run),
+#    A route, games/<id>/smoke.tsv, key <TAB> value lines: save (a folder relative to the NSP folder, `run` = <id>_build/run/save, `new` = empty), keys (DM_KEYS), secs (full run),
 #    quick (quick run, default 60), reach (<frame>@<seconds>: the frame number the game must have presented by then), window (<start> <TAB> <length>: the frame-time window),
 #    shots (comma-separated seconds), hang (seconds without a frame, default 20), prebuild (on / off: the full mode's prebuild, default on for an NVN game), capture (the frame `capture` records).
 # 4. Replay (`replay`, an NVN game with a capture; GPU, no game run): the game's current capture (DM_NVN_CAPTURE, made by `capture` from the route's `capture` frame with the wall clock,
-#    DM_PSO_HYBRID=0 and no prebuild) replayed --repeat times by each revision's dm/gfx/tests/nvn_replay, with that revision's shader libraries (DM_MSL_DIR, DM_NVN_SHMAP on the replayer's
+#    DM_PSO_HYBRID=0 and no prebuild) replayed --repeat times by each revision's engine/gfx/tests/nvn_replay, with that revision's shader libraries (DM_MSL_DIR, DM_NVN_SHMAP on the replayer's
 #    command line, so a capture made on another chain still replays while every program's bindings match). `capture` stores the frame's noise beside it in
 #    <NSP folder>/<id>-work/regress/captures/ (<tree>-f<frame>.nvncap and .json, current.json names the one in use): the most pixels any of --repeat fresh replays differs from the live frame.
 #    A candidate replay beyond the tolerance (TOL replay_noise_x times the noise; none for an exact capture) while the baseline's stay within it is a REGRESSION, a capture a revision cannot replay
@@ -86,13 +86,13 @@ def load_module(name, path):   # a module from a file (another script, or a tool
 
 
 bench = load_module('bench', REPO / 'scripts/bench.py')
-shader_regressions = load_module('shader_regressions', REPO / 'dm/gfx/tools/shader_regressions.py')
-usage = load_module('usage', REPO / 'dm/tools/usage.py')   # usage manifests and change impact (regress.py usage / impact)
+shader_regressions = load_module('shader_regressions', REPO / 'packer/shader_regressions.py')
+usage = load_module('usage', REPO / 'packer/usage.py')   # usage manifests and change impact (regress.py usage / impact)
 # Where they are depends on the machine (a drive with room for the trees and the games' NSP folders): set with --root / --games-dir or REGRESS_ROOT / REGRESS_GAMES, checked in main
 ROOT = Path(os.environ.get('REGRESS_ROOT', ''))
 GAMES = Path(os.environ.get('REGRESS_GAMES', ''))
-HOST_DIRS = ('dm/host', 'dm/gfx', 'dm/gfx/nvn', 'dm/gfx/nvn/include', 'dm/gfx/tex', 'dm/gfx/vk', 'dm/gfx/gl')   # as build_ipa_from_nsp.py: the host's sources and headers
-REWRITER = ('dm/tools/patch_nso.py', 'dm/tools/nso.py', 'dm/tools/nso_code.py', 'dm/tools/nso_asm.py', 'dm/tools/nso_match.py', 'dm/tools/sdk_patches.py', 'dm/tools/sdk_patches.tsv', 'dm/tools/ue_cvar.py', 'dm/tools/ue_malloc.py', 'dm/tools/ue_region.py', 'dm/tools/loader_census.py')
+HOST_DIRS = ('engine/host', 'engine/gfx', 'engine/gfx/nvn', 'engine/gfx/nvn/include', 'engine/gfx/tex', 'engine/gfx/vk', 'engine/gfx/gl')   # as build_ipa_from_nsp.py: the host's sources and headers
+REWRITER = ('packer/patch_nso.py', 'packer/nso.py', 'packer/nso_code.py', 'packer/nso_asm.py', 'packer/nso_match.py', 'packer/sdk_patches.py', 'packer/sdk_patches.tsv', 'packer/ue_cvar.py', 'packer/ue_malloc.py', 'packer/ue_region.py', 'packer/loader_census.py')
 HEAVY_EXE = {'clang', 'make', 'xcodebuild', 'ld', 'ld64', 'swift-frontend', 'dotnet', 'metal', 'metal-tt', 'air-tt', 'applegpu-nt', 'dmsh_xlate', 'spirv-cross'}   # jobs that skew a measurement
 HEAVY_PY = r'(dmsh_build|shader_split|own_compilers|patch_nso|vk_shaders)\.py'   # (the shared measuring rule)
 # Tolerances, from runs of one revision against itself (peanuts-docs/development/development.md, The regression harness)
@@ -112,8 +112,8 @@ VALIDATED_HEAD = ('# The chain this game was last green on in scripts/regress.py
 GREEN = ('PASS', 'CHANGED')   # the statuses of a game that did not get worse (finish: no regression exit for them)
 
 
-def chain_version(root=None):   # DMSH_CHAIN of a checkout (dm/gfx/nvn/dmsh_chain.h)
-    m = re.search(r'#define\s+DMSH_CHAIN\s+"([^"]+)"', (Path(root or REPO) / 'dm/gfx/nvn/dmsh_chain.h').read_text())
+def chain_version(root=None):   # DMSH_CHAIN of a checkout (engine/gfx/nvn/dmsh_chain.h)
+    m = re.search(r'#define\s+DMSH_CHAIN\s+"([^"]+)"', (Path(root or REPO) / 'engine/gfx/nvn/dmsh_chain.h').read_text())
     return m.group(1) if m else None
 
 
@@ -128,7 +128,7 @@ def read_validated(f):   # {mode: {field: value}}
 
 
 def record_validated(a, rep, tree, games):
-    """--record: a game that is green after a boot run gets its row for the report's mode in dm/games/<id>/validated.tsv of this checkout; every other game keeps what it had"""
+    """--record: a game that is green after a boot run gets its row for the report's mode in games/<id>/validated.tsv of this checkout; every other game keeps what it had"""
     mode = rep.get('mode')
     if not getattr(a, 'record', False) or mode not in ('quick', 'full'): return []
     v, hw = chain_version(tree.path), rep.get('machine') or {}
@@ -137,7 +137,7 @@ def record_validated(a, rep, tree, games):
     written = []
     profiles = {g.id for g in games if not g.derived}
     for gid, gr in rep['games'].items():
-        d = REPO / 'dm/games' / gid
+        d = REPO / 'games' / gid
         sm = gr.get('smoke') or {}
         runs = sm.get('candidate' if rep['command'] == 'check' else 'baseline') or []
         # PASS means no new regression: a crash or missed frame shared with the baseline is still a failed boot.
@@ -148,7 +148,7 @@ def record_validated(a, rep, tree, games):
             (d / VALIDATED).write_text(VALIDATED_HEAD + ''.join(f'{m}\t' + ' '.join(f'{k}={x}' for k, x in rows[m].items()) + '\n' for m in ('quick', 'full') if m in rows))
         except OSError as e:
             raise HarnessError(f'{gid}: could not record {VALIDATED} (the regression report was saved): {e}') from e
-        written.append(gid); say(f'  {gid}: recorded green on chain {v} ({mode}) in dm/games/{gid}/{VALIDATED}')
+        written.append(gid); say(f'  {gid}: recorded green on chain {v} ({mode}) in games/{gid}/{VALIDATED}')
     return written
 
 
@@ -249,17 +249,17 @@ class Game:
         self.patched = bench.newest(build.glob('patched_v*'))
         self.ver = self.patched.name.removeprefix('patched_') if self.patched else None
         self.kind = 'nvn' if (build / 'shader/pkg').is_dir() else 'vk' if (build / 'shader/vk').is_dir() else 'gl' if (build / 'shader/gl').is_dir() else None
-        # The build's own profile runs instead of dm/games' only when it is derived (the NSP script's <id>.derived.key beside it: a version the game's profile was not brought up
+        # The build's own profile runs instead of games' only when it is derived (the NSP script's <id>.derived.key beside it: a version the game's profile was not brought up
         # on) or the game has no profile here (a provisional one). A provisional profile the NSP script left from before the game's profile was added would test its guesses
         own = build / 'profile' / self.id
-        self.derived = (own / 'game.tsv').is_file() and ((build / 'profile' / f'{self.id}.derived.key').is_file() or not (REPO / 'dm/games' / self.id / 'game.tsv').is_file())
+        self.derived = (own / 'game.tsv').is_file() and ((build / 'profile' / f'{self.id}.derived.key').is_file() or not (REPO / 'games' / self.id / 'game.tsv').is_file())
 
     def romfs(self):
         r = bench.rfs.source(self.build / 'extract' / self.ver)
         return r if r.is_dir() else bench.rfs.source(bench.newest(self.build.glob('extract/v*')))
 
     def route(self):
-        f = REPO / 'dm/games' / self.id / 'smoke.tsv'
+        f = REPO / 'games' / self.id / 'smoke.tsv'
         return read_route(f) if f.is_file() else None
 
     def env(self, tree):   # shader tools write profile tables: use a copy in the game's work folder, keeping the revision tree and the player's build untouched
@@ -272,7 +272,7 @@ class Game:
         return env
 
     def profile_dir(self, tree):
-        src = (self.build / 'profile' if self.derived else tree.path / 'dm/games') / self.id
+        src = (self.build / 'profile' if self.derived else tree.path / 'games') / self.id
         key = digest(sorted(p for p in src.glob('*') if p.is_file() and p.name != VALIDATED))[:16]   # validated.tsv records a result about the profile, it is not an input of it
         dst = game_root(self) / 'profiles' / key / self.id
         if not (dst / 'game.tsv').is_file(): shutil.copytree(src, dst, ignore=shutil.ignore_patterns(VALIDATED))
@@ -334,26 +334,26 @@ def toolchain_fp():
     out = []
     for cmd in (['spirv-cross', '--version'], ['xcrun', '-sdk', 'macosx', 'metal', '--version'], ['xcrun', '-sdk', 'macosx', '--show-sdk-build-version']):
         try: r = sh(cmd); out.append(r.stdout + r.stderr)
-        except FileNotFoundError: out.append('missing')   # spirv-cross on PATH: only revisions before the in-repo build (dm/gfx/tools/spirv_cross_bin) run it; a tree's own is in its chain key
+        except FileNotFoundError: out.append('missing')   # spirv-cross on PATH: only revisions before the in-repo build (packer/spirv_cross_bin) run it; a tree's own is in its chain key
     return hashlib.sha256('\0'.join(out).encode()).hexdigest()
 
 
 def chain_key(tree, g, tools):
     if g.kind == 'nvn':
-        v, inp = json.loads(tree.py("import sys, json; sys.path.insert(0, 'dm/gfx/tools'); import dmsh_chain as c; g = c.load_game(); print(json.dumps([c.version(), c.inputs(g)]))", g.env(tree)))
-        side = digest([tree.path / 'dm/gfx/tools' / f for f in ('c1_guard.py', 'cb_extent.py', 'dmsh_mtlcache.py', 'own_compilers.py', 'tool_lock.py')] + [tree.path / 'dm/games/game.py'])
+        v, inp = json.loads(tree.py("import sys, json; sys.path.insert(0, 'packer'); import dmsh_chain as c; g = c.load_game(); print(json.dumps([c.version(), c.inputs(g)]))", g.env(tree)))
+        side = digest([tree.path / 'packer' / f for f in ('c1_guard.py', 'cb_extent.py', 'dmsh_mtlcache.py', 'own_compilers.py', 'tool_lock.py')] + [tree.path / 'games/game.py'])
         pkg = g.build / 'shader/pkg'
         sources = digest(sorted(p for p in pkg.rglob('*') if p.is_file()), root=pkg)
         pairs = g.profile_dir(tree) / 'pso_pairs.tsv'
         if not pairs.is_file(): pairs = g.build / 'shader/pso_pairs.tsv'
         side += digest([pairs])
     elif g.kind == 'vk':
-        v, inp = digest([tree.path / 'dm/gfx/tools/vk_shaders.py'])[:12], g.ver
+        v, inp = digest([tree.path / 'packer/vk_shaders.py'])[:12], g.ver
         side = ''
-        vk = load_module('regress_vk_sources', REPO / 'dm/gfx/tools/vk_shaders.py')
+        vk = load_module('regress_vk_sources', REPO / 'packer/vk_shaders.py')
         sources = digest(sorted(Path(p) for root in g.shader_roots() for p in vk.spirv_files(root)), root=g.build)
     else: raise HarnessError(f'{g.id}: the chain check does not cover {g.kind} games yet')
-    sc = tree.path / 'dm/gfx/tools/spirv_cross_bin/spirv-cross'
+    sc = tree.path / 'packer/spirv_cross_bin/spirv-cross'
     if sc.is_file():   # earlier revisions use PATH, already covered by tools; pinned revisions also honor SPIRV_CROSS
         env = dotnet_env(g.env(tree))
         selected = env.get('SPIRV_CROSS', str(sc))
@@ -391,7 +391,7 @@ def chain_build_locked(tree, g, a, v, inp, key, out):
     t0 = time.time(); log = out / 'build.log'
     done = (out / 'built.ok').is_file()   # a build whose outputs are complete (a run stopped while hashing, or a build made by hand); its manifest is made again
     if g.kind == 'nvn':
-        tools_dir = tree.path / 'dm/gfx/tools'
+        tools_dir = tree.path / 'packer'
         cas = g.build / 'shader/cache/cas'
         env.update(XLATE=str(tools_dir / 'dmsh_xlate_bin/dmsh_xlate'), DMSH_CAS=str(cas if cas.is_dir() else game_root(g) / 'cas'))
         entry = tools_dir / ('own_compilers.py' if (tools_dir / 'own_compilers.py').is_file() else 'dmsh_build.py')
@@ -413,7 +413,7 @@ def chain_build_locked(tree, g, a, v, inp, key, out):
         wrap = ('import sys, runpy, tempfile, contextlib\n'
                 f'@contextlib.contextmanager\ndef keep(*a, **k): yield {str(msl)!r}\n'
                 'tempfile.TemporaryDirectory = keep\n'
-                f'sys.argv = {[str(tree.path / "dm/gfx/tools/vk_shaders.py"), *map(str, g.shader_roots()), str(out)]!r}\n'
+                f'sys.argv = {[str(tree.path / "packer/vk_shaders.py"), *map(str, g.shader_roots()), str(out)]!r}\n'
                 'runpy.run_path(sys.argv[0], run_name="__main__")\n')
         rc, paused = run_heavy([sys.executable, '-c', wrap], log, tree.path, env, a, f'{g.id} shader build'); t0 += paused
         shaders = vk_manifest(msl, out / 'vk/vk_shaders.tsv', rc == 0, log)
@@ -511,7 +511,7 @@ def interface_check(tree, g, out):
     lib = next(out.glob('b-*')); chain = lib.name[2:]
     prof = g.profile_dir(tree)
     pairs = [prof / 'shader_pairs.tsv', prof / 'pso_pairs.tsv' if (prof / 'pso_pairs.tsv').is_file() else g.build / 'shader/pso_pairs.tsv']
-    po = tree.path / 'dm/gfx/tools/pso_offline.py'
+    po = tree.path / 'packer/pso_offline.py'
     if not po.is_file(): return {'checked': 0, 'note': 'no pso_offline.py in this revision', 'bad': []}
     mod = load_module('pso_offline_' + tree.id.replace('-', '_'), po)
     todo = mod.read_pairs(mod.pair_text([p for p in pairs if p.is_file()]))
@@ -574,14 +574,14 @@ def build_summary(m):
 
 def host_for(tree, g, jobs):
     srcs = [p for d in HOST_DIRS for p in sorted((tree.path / d).iterdir()) if p.is_file() and p.suffix in ('.c', '.m', '.h', '.S', '.inc')]
-    if (tree.path / 'dm/gfx/tools/host_msl.py').is_file():   # older baseline revisions compiled these sources at run time
-        r = sh(['make', '-s', f'GAME={g.id}', 'host_msl'], cwd=tree.path / 'dm/host', env=g.env(tree))
+    if (tree.path / 'packer/host_msl.py').is_file():   # older baseline revisions compiled these sources at run time
+        r = sh(['make', '-s', f'GAME={g.id}', 'host_msl'], cwd=tree.path / 'engine/host', env=g.env(tree))
         if r.returncode: raise HarnessError(f'{g.id}: host shader libraries of {tree.id} do not build:\n{r.stdout}{r.stderr}')
-        srcs.append(tree.path / 'dm/host/gen/msl-macosx/host_msl_gen.h')   # includes sources, compiler, SDK and deployment target, even on a cache hit
-    key = digest(srcs + [tree.path / 'dm/host/Makefile', g.profile_dir(tree) / 'game.tsv', tree.path / 'dm/games/game.py'], g.id.encode())[:16]
+        srcs.append(tree.path / 'engine/host/gen/msl-macosx/host_msl_gen.h')   # includes sources, compiler, SDK and deployment target, even on a cache hit
+    key = digest(srcs + [tree.path / 'engine/host/Makefile', g.profile_dir(tree) / 'game.tsv', tree.path / 'games/game.py'], g.id.encode())[:16]
     dst = game_root(g) / 'host' / key / 'dmhost'
     if dst.is_file(): return dst, key, 0
-    t0 = time.time(); env = g.env(tree); hd = tree.path / 'dm/host'
+    t0 = time.time(); env = g.env(tree); hd = tree.path / 'engine/host'
     say(f'  {g.id}: building the host of {tree.id}')
     log = game_root(g) / 'tmp' / f'host-{tree.id}-{g.id}.log'; log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, 'w') as f:
@@ -594,7 +594,7 @@ def host_for(tree, g, jobs):
 
 
 def rewriter_key(tree):
-    return digest([tree.path / f for f in REWRITER] + sorted((tree.path / 'dm/games').glob('*/patches.py')))[:16]
+    return digest([tree.path / f for f in REWRITER] + sorted((tree.path / 'games').glob('*/patches.py')))[:16]
 
 
 def modules_for(tree, g, rewrite, jobs):
@@ -610,7 +610,7 @@ def modules_for(tree, g, rewrite, jobs):
         # each build's cuts twice. Provisional profiles still need their path.
         mods.pop('DM_GAMES_DIR', None)
         mods.pop('DM_GAMES_FIRST', None)
-    names = tree.py(f"import sys; sys.path.insert(0, 'dm/games'); import game; print(' '.join(game.load({g.id!r}).words('modules')))", mods).split()
+    names = tree.py(f"import sys; sys.path.insert(0, 'games'); import game; print(' '.join(game.load({g.id!r}).words('modules')))", mods).split()
     src = {m: g.build / 'extract' / g.ver / 'ExeFS' / m for m in names}
     nro = g.build / f'nro_{g.ver}' / 'nro.tsv'
     if nro.is_file():
@@ -624,7 +624,7 @@ def modules_for(tree, g, rewrite, jobs):
     while todo or procs:
         while todo and len(procs) < jobs:
             m = todo.pop(0); f = open(dst / f'rewrite_{m}.log', 'w')
-            procs[m] = (subprocess.Popen([sys.executable, str(tree.path / 'dm/tools/patch_nso.py'), str(src[m]), str(dst), m], env=mods, stdout=f, stderr=subprocess.STDOUT), f)
+            procs[m] = (subprocess.Popen([sys.executable, str(tree.path / 'packer/patch_nso.py'), str(src[m]), str(dst), m], env=mods, stdout=f, stderr=subprocess.STDOUT), f)
         for m in [m for m, (p, _) in procs.items() if p.poll() is not None]:
             p, f = procs.pop(m); f.close()
             if p.returncode: raise HarnessError(f'{g.id}: patch_nso.py of {tree.id} failed on {m} (see {dst / f"rewrite_{m}.log"})')
@@ -737,7 +737,7 @@ MISSING_RE = re.compile(r'failed to load shader [^\s:]*(: (cannot open|no reflec
 
 
 def red_messages(line):
-    """The [RED] messages of one log line: in logs of hosts before LOG held the stream lock (dm/host/dm.h), another thread's message could land before a line's newline, so two
+    """The [RED] messages of one log line: in logs of hosts before LOG held the stream lock (engine/host/dm.h), another thread's message could land before a line's newline, so two
     messages share a line ("…_b.metallib[dm] [nvn-mtl] [RED] failed to load shader …")"""
     return ['[RED] ' + re.sub(r'\[dm\](\s*\[[\w-]+\])*\s*$', '', m).strip() for m in line.split('[RED]')[1:]]
 
@@ -868,7 +868,7 @@ def run_env(g, art, route, outdir, a):
     shutil.rmtree(outdir, ignore_errors=True); outdir.mkdir(parents=True)
     save, temp = outdir / 'save', outdir / 'temp'
     src_save = save_source(g, route)
-    if src_save and not src_save.is_dir(): raise HarnessError(f'the route\'s save {src_save} does not exist (dm/games/{g.id}/smoke.tsv, save)')
+    if src_save and not src_save.is_dir(): raise HarnessError(f'the route\'s save {src_save} does not exist (games/{g.id}/smoke.tsv, save)')
     if src_save: shutil.copytree(src_save, save, symlinks=True)
     else: save.mkdir()
     temp.mkdir()
@@ -1127,7 +1127,7 @@ def profile_tables(tree, g, m, out):
 
 
 def depth_zero(g, tree):
-    return sh([sys.executable, str(tree.path / 'dm/games/game.py'), g.id, 'depth_mode', 'gl'], env=g.env(tree)).stdout.strip() == 'zero'
+    return sh([sys.executable, str(tree.path / 'games/game.py'), g.id, 'depth_mode', 'gl'], env=g.env(tree)).stdout.strip() == 'zero'
 
 
 def smoke_series(g, tree, art, route, quick, label, a, runs):
@@ -1251,24 +1251,24 @@ def cmd_check(a, smoke=True):
     return result
 
 
-# ---------------------------------------------------------------- frame capture and replay (DM_NVN_CAPTURE, dm/gfx/tests/nvn_replay)
+# ---------------------------------------------------------------- frame capture and replay (DM_NVN_CAPTURE, engine/gfx/tests/nvn_replay)
 
 def capture_dir(g):
     return game_root(g) / 'captures'
 
 
 def replayer_for(tree, g, a):
-    """dm/gfx/tests/nvn_replay of a revision, built for this game (it includes the tree's replay layer and profile header)"""
+    """engine/gfx/tests/nvn_replay of a revision, built for this game (it includes the tree's replay layer and profile header)"""
     dst = game_root(g) / 'replayer' / tree.id / 'nvn_replay'
     if dst.is_file(): return dst
     say(f'  {g.id}: building the replayer of {tree.id}')
     logs = game_root(g) / 'tmp'; logs.mkdir(parents=True, exist_ok=True); env = g.env(tree)
-    (tree.path / 'dm/gfx/tests/nvn_replay').unlink(missing_ok=True)   # one binary per tree but one header per game: make would keep another game's binary, newer than this game's header
-    for d, target in (('dm/host', 'game_profile'), ('dm/gfx/tests', 'nvn_replay')):   # the profile header first: the tests' rule keeps a stale one
+    (tree.path / 'engine/gfx/tests/nvn_replay').unlink(missing_ok=True)   # one binary per tree but one header per game: make would keep another game's binary, newer than this game's header
+    for d, target in (('engine/host', 'game_profile'), ('engine/gfx/tests', 'nvn_replay')):   # the profile header first: the tests' rule keeps a stale one
         log = logs / f'replayer-{tree.id}-{g.id}-{target}.log'
         rc, _ = run_heavy(['make', '-C', tree.path / d, f'GAME={g.id}', target], log, tree.path, env, a, f'{g.id} {target}')
         if rc: raise HarnessError(f'{g.id}: the replayer of {tree.id} does not build (see {log})')
-    dst.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(tree.path / 'dm/gfx/tests/nvn_replay', dst)
+    dst.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(tree.path / 'engine/gfx/tests/nvn_replay', dst)
     return dst
 
 
@@ -1358,7 +1358,7 @@ def cmd_capture(a):
         try:
             route = g.route()
             if g.kind != 'nvn' or not route or not route.get('capture'):
-                gr['known'].append('nothing to capture: an NVN game whose route (dm/games/<id>/smoke.tsv) has a capture frame'); continue
+                gr['known'].append('nothing to capture: an NVN game whose route (games/<id>/smoke.tsv) has a capture frame'); continue
             art = artifacts(tree, g, a, rewrite=a.rewrite)
             frame = route['capture']; cd = capture_dir(g); cd.mkdir(parents=True, exist_ok=True)
             name = f'{tree.id}-f{frame}'; cap = cd / f'{name}.nvncap'; cap.unlink(missing_ok=True)
@@ -1421,7 +1421,7 @@ def cmd_replay(a):
 
 
 def cmd_usage(a):
-    """The usage manifest of each game (dm/tools/usage.py): shader features of the revision's chain build, and what one run of the route's quick part calls"""
+    """The usage manifest of each game (packer/usage.py): shader features of the revision's chain build, and what one run of the route's quick part calls"""
     tree = Tree(a.rev); games = select(a, smoke=True)
     for g in games:
         art = artifacts(tree, g, a, rewrite=a.rewrite)
@@ -1450,25 +1450,25 @@ def cmd_usage(a):
         kinds = collections.Counter(k for k, _ in rows)
         say(f'  {g.id}: {", ".join(f"{k} {n}" for k, n in sorted(kinds.items()))} → {out}')
         if a.write:
-            dst = REPO / 'dm/games' / g.id / 'usage.tsv'; shutil.copyfile(out, dst); say(f'    written to {dst}')
+            dst = REPO / 'games' / g.id / 'usage.tsv'; shutil.copyfile(out, dst); say(f'    written to {dst}')
     return 0
 
 
 def cmd_impact(a):
-    """The games a git range can affect (dm/tools/usage.py impact), from the usage manifests of this checkout's profiles"""
+    """The games a git range can affect (packer/usage.py impact), from the usage manifests of this checkout's profiles"""
     rng = a.range if '..' in a.range else f'{a.range}^..{a.range}'
     for rev in rng.split('..'):   # read from git only: no checkout and no harness root, as a contributor without the games has neither
         if sh(['git', 'rev-parse', '--verify', '--quiet', (rev or 'HEAD') + '^{commit}'], cwd=REPO).returncode: raise HarnessError(f'impact: {rev} is not a revision of this repository')
     manifests = {}
-    for d in sorted((REPO / 'dm/games').iterdir()):
+    for d in sorted((REPO / 'games').iterdir()):
         if (d / 'game.tsv').is_file(): manifests[d.name] = usage.read_manifest(d / 'usage.tsv') if (d / 'usage.tsv').is_file() else None
     for extra in a.manifest:   # a manifest from <root>/<id>/usage/ that is not committed yet
         manifests[Path(extra).parent.parent.name] = usage.read_manifest(extra)
     r = usage.impact(rng, manifests)
-    names = {d.name: (d / 'README.md').read_text(errors='replace').split('\n', 1)[0].lstrip('# ').split(' (`')[0] if (d / 'README.md').is_file() else d.name for d in (REPO / 'dm/games').iterdir() if d.is_dir()}
+    names = {d.name: (d / 'README.md').read_text(errors='replace').split('\n', 1)[0].lstrip('# ').split(' (`')[0] if (d / 'README.md').is_file() else d.name for d in (REPO / 'games').iterdir() if d.is_dir()}
     st = collections.Counter(v['status'] for v in r['games'].values())
     L = [f"## regress.py impact `{rng}`", '', f"{st['affected']} games use what the change touches, {st['broad']} only through a broad rule (every game of its API), {st['not affected']} not affected, {st['unknown']} unknown (no usage manifest); "
-         f"{len(r['changed'])} files changed, {len(r['names'])} NVN / HLE entry points reached through the host's callers, {len(r['patterns'])} rules of dm/tools/impact_map.tsv", '',
+         f"{len(r['changed'])} files changed, {len(r['names'])} NVN / HLE entry points reached through the host's callers, {len(r['patterns'])} rules of packer/impact_map.tsv", '',
          '| game | status | what it uses of the change (kind: name ×count; for broad, the broad rows) |', '|---|---|---|']
     order = {'affected': 0, 'broad': 1, 'not affected': 2, 'unknown': 3}
     for gid, v in sorted(r['games'].items(), key=lambda x: (order[x[1]['status']], x[0])):
@@ -1478,7 +1478,7 @@ def cmd_impact(a):
         L.append(f"| {names.get(gid, gid)} `{gid}` | {v['status']} | {top} |")
     if st['unknown'] and not a.all: L += ['', f"Unknown (no usage.tsv): {st['unknown']} profiles (--all lists them)."]
     L += ['', '### Why', ''] + [f'- `{p}` ← {w}' for p, w in r['patterns']] + [f'- `{k}:{n}` ← {w}' for k, n, w in r['names'][:30]] + (['- … more entry points'] if len(r['names']) > 30 else [])
-    if r['unmapped']: L += ['', 'Changed files no rule maps (add them to dm/tools/impact_map.tsv): ' + ', '.join(f'`{f}`' for f in r['unmapped'])]
+    if r['unmapped']: L += ['', 'Changed files no rule maps (add them to packer/impact_map.tsv): ' + ', '.join(f'`{f}`' for f in r['unmapped'])]
     # PEANUTS: the translator entries of the games scripts/vk_impact.py measured (--vk-work), or how to measure them, for a change that can change a library
     vk_impact = load_module('vk_impact', REPO / 'scripts/vk_impact.py')
     try: vk = vk_impact.impact_lines(a.vk_work, rng.split('..')[0], rng.split('..')[1] or 'HEAD', list(r['changed']), REPO)
@@ -1583,7 +1583,7 @@ def report_md(rep):
 
 
 def validated_text(gid):   # the last green chain per mode, and whether it is the current one
-    rows, cur = read_validated(REPO / 'dm/games' / gid / VALIDATED), chain_version()
+    rows, cur = read_validated(REPO / 'games' / gid / VALIDATED), chain_version()
     return '; '.join(f"{m} chain {r.get('chain', '?')} ({'current' if r.get('chain') == cur else 'old, now ' + str(cur)}) {r.get('date', '?')} {r.get('commit', '?')}" for m, r in rows.items()) or 'never recorded'
 
 
@@ -1591,7 +1591,7 @@ def cmd_list(a):
     for g in find_games():
         r = g.route()
         bl = sorted(p.parent.name + '/' + p.stem for p in (game_root(g) / 'baselines').glob('*/smoke-*.json'))
-        say(f'{g.id}  {g.name}  {g.kind}  build {g.ver}  route: {"yes" if r else "no (dm/games/" + g.id + "/smoke.tsv)"}  baselines: {", ".join(bl) or "none"}  green: {validated_text(g.id)}')
+        say(f'{g.id}  {g.name}  {g.kind}  build {g.ver}  route: {"yes" if r else "no (games/" + g.id + "/smoke.tsv)"}  baselines: {", ".join(bl) or "none"}  green: {validated_text(g.id)}')
     return 0
 
 
@@ -1610,7 +1610,7 @@ def main():
         if smoke:
             p.add_argument('--quick', action='store_true', help='the chain checks and a short boot (the route\'s quick seconds, no prebuild)')
             p.add_argument('--no-smoke', action='store_true', help='no game runs')
-            p.add_argument('--record', action='store_true', help='write dm/games/<id>/validated.tsv for each game that is green after a boot run (chain, commit, mode, date, machine)')
+            p.add_argument('--record', action='store_true', help='write games/<id>/validated.tsv for each game that is green after a boot run (chain, commit, mode, date, machine)')
             p.add_argument('--runs', type=int, default=1, help='runs per revision (default 1)')
             p.add_argument('--wait-idle', type=float, default=900, help='seconds to wait for other builds to end before a run (default 900)')
             p.add_argument('--rewrite', action='store_true', help='rewrite the modules with each revision\'s rewriter (default only when the rewriters differ)')
@@ -1628,7 +1628,7 @@ def main():
     p.add_argument('--repeat', type=int, default=3, help='fresh replays per revision (default 3)')
     p.add_argument('--wait-idle', type=float, default=900, help='seconds to wait for other builds to end before replaying (default 900)'); common(p, smoke=False)
     p = sub.add_parser('usage', help='write each game\'s usage manifest (names and counts)'); p.add_argument('--rev', default='worktree'); common(p)
-    p.add_argument('--write', action='store_true', help='also write it to dm/games/<id>/usage.tsv of this checkout')
+    p.add_argument('--write', action='store_true', help='also write it to games/<id>/usage.tsv of this checkout')
     p = sub.add_parser('impact', help='the games a change can affect'); p.add_argument('range', help='<base>..<head>, or one commit')
     p.add_argument('--manifest', action='append', default=[], help='a usage.tsv not in the profiles yet (<root>/<id>/usage/<tree>.tsv)')
     p.add_argument('--all', action='store_true', help='list the games without a manifest too'); p.add_argument('--out')

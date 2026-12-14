@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app'
+APP = REPO / 'app'
 JAVA = APP / 'src/main/java/dev/peanuts'
 TEST = APP / 'src/jvmtest/java/dev/peanuts'
 sys.path.insert(0, str(REPO / 'scripts'))
@@ -97,11 +97,11 @@ class Jvm(unittest.TestCase):
 class Tools(unittest.TestCase):
     def tree(self, d, recipe='name\tPack\nmatch\tromfs/x\n', notes='version\t1.0.0\t2026-12-01\t1\nabout\tA pack.\n'):
         d = Path(d)
-        (d / f'dm/games/{TITLE}/mod_ports').mkdir(parents=True)
+        (d / f'games/{TITLE}/mod_ports').mkdir(parents=True)
         (d / 'kits/mods').mkdir(parents=True)
         (d / kits.MOD_PORT_JAVA).parent.mkdir(parents=True)
         shutil.copy(REPO / kits.MOD_PORT_JAVA, d / kits.MOD_PORT_JAVA)
-        self.recipe, self.notes = d / f'dm/games/{TITLE}/mod_ports/pack.tsv', d / f'kits/mods/{TITLE}-pack.tsv'
+        self.recipe, self.notes = d / f'games/{TITLE}/mod_ports/pack.tsv', d / f'kits/mods/{TITLE}-pack.tsv'
         self.recipe.write_bytes(recipe.encode())
         self.notes.write_text(kits.NOTES_HEAD + '\n' + notes, encoding='utf-8', newline='\n')
         return d
@@ -241,7 +241,7 @@ class Tools(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_gradle(self):
         g = read(APP / 'build.gradle')
-        self.assertIn("exclude 'dm/games/*/mod_ports/**'", g, 'a recipe comes only as its mod kit')
+        self.assertIn("exclude 'games/*/mod_ports/**'", g, 'a recipe comes only as its mod kit')
         self.assertIn("rel.startsWith('mod_ports/') || rel in", g, 'and is in no build kit: a fix of it asks for no rebuild')
         self.assertIn("tasks.register('nxModKitsAssets')", g)
         self.assertIn("(nxKits == 'remote' ? ['--list-only'] : [])", g, 'a remote APK gets a kit when the mod is added')

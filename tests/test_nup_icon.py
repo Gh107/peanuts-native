@@ -1,9 +1,9 @@
 """A game's icon kept with its .nup (issue #158: a game built from an NSP lost its icon once the NSP was gone and the app's data was cleared).
 
-The importer writes each package's meta block into the .nup it makes (dm/peanuts/import/nximport.c pkg_meta, SPEC §5: main.npdm, the NACP, the display version,
+The importer writes each package's meta block into the .nup it makes (engine/peanuts/import/nximport.c pkg_meta, SPEC §5: main.npdm, the NACP, the display version,
 and in the base the icon, title and publisher): its own test, tests/nup_meta_test.c, is compiled here when there is a C compiler, and the .nups it writes are
-read with the other readers too (dm/tools/nup.py, scripts/nup_meta.py's records, the launcher's Nup). The library reads the icon back and keeps one beside a
-.nup that carries none (dev.peanuts.ui.NupIcon, on the JVM with upstream's Nup reader and android/app/src/jvmtest's NupIconJvmTest; skipped without a JDK).
+read with the other readers too (packer/nup.py, scripts/nup_meta.py's records, the launcher's Nup). The library reads the icon back and keeps one beside a
+.nup that carries none (dev.peanuts.ui.NupIcon, on the JVM with upstream's Nup reader and app/src/jvmtest's NupIconJvmTest; skipped without a JDK).
 The source checks say that the library and Free up space use it."""
 import contextlib
 import io
@@ -18,14 +18,14 @@ import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'dm/tools'), str(REPO / 'scripts')]
+sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'scripts')]
 import nup  # noqa: E402
 import nup_meta  # noqa: E402  # pyright: ignore[reportMissingImports]  # scripts/ is added to sys.path above.
 
-IMPORT = REPO / 'dm/peanuts/import'
-UPSTREAM = REPO / 'android/app/src/main/java/dev/peanuts/app'
-UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-JVMTEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/NupIconJvmTest.java'
+IMPORT = REPO / 'engine/peanuts/import'
+UPSTREAM = REPO / 'app/src/main/java/dev/peanuts/app'
+UI = REPO / 'app/src/main/java/dev/peanuts/ui'
+JVMTEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/NupIconJvmTest.java'
 ICON = b'\xff\xd8\xff\xe0' + bytes(range(256)) * 12 + b'\xff\xd9'   # a JPEG by its first bytes
 
 
@@ -49,7 +49,7 @@ class Icon(unittest.TestCase):
         (src / 'base/exefs').mkdir(parents=True); (src / 'base/romfs').mkdir(parents=True)
         npdm = bytearray(0x100); npdm[:4] = b'META'; struct.pack_into('<II', npdm, 0x70, 0x80, 0x20); npdm[0x80:0x84] = b'ACI0'; struct.pack_into('<Q', npdm, 0x90, 0x0100BBBB0000C000)
         (src / 'base/exefs/main.npdm').write_bytes(npdm); (src / 'base/romfs/a.bin').write_bytes(b'hello' * 100)
-        subprocess.run([sys.executable, str(REPO / 'dm/tools/nup_pack.py'), '--raw', str(src), str(d / 'plain.nup')], check=True, capture_output=True)
+        subprocess.run([sys.executable, str(REPO / 'packer/nup_pack.py'), '--raw', str(src), str(d / 'plain.nup')], check=True, capture_output=True)
         shutil.copy(d / 'plain.nup', d / 'meta.nup')
         with contextlib.redirect_stdout(io.StringIO()): nup_meta.set_meta(str(d / 'meta.nup'), None, ICON, 'Fixture', None, None)
         (d / 'icon.jpg').write_bytes(ICON)
@@ -63,7 +63,7 @@ class Icon(unittest.TestCase):
             # NXIMPORT_SOURCES of the importer's CMakeLists: the NCZ reader (nx_ncz.c) and the vendored zstd decoder it uses (.nsz / .xcz, issue #149), the check of a
             # plain NCA's hash layers (nx_verify.c, issue #561)
             srcs = [IMPORT / 'tests/nup_meta_test.c'] + [IMPORT / f for f in ('nx_crypto.c', 'nx_lz4.c', 'nx_nca.c', 'nx_ncz.c', 'nx_verify.c', 'nx_icon.c', 'nx_zip.c', 'nximport.c')]
-            srcs.append(IMPORT / '../../third_party/zstd/zstddeclib.c')
+            srcs.append(IMPORT.parent.parent.parent / 'third_party/zstd/zstddeclib.c')
             b = subprocess.run([cc(), '-std=gnu11', '-O1', '-w', '-DZSTDLIB_VISIBLE=', '-DZSTDERRORLIB_VISIBLE=', '-I', str(IMPORT)] + [str(s) for s in srcs]
                                + ['-lz', '-lpthread', '-lm', '-ldl', '-o', str(exe)], capture_output=True, text=True)
             cls.importer = b if b.returncode else subprocess.run([str(exe), str(d)], capture_output=True, text=True)
@@ -90,7 +90,7 @@ class Icon(unittest.TestCase):
                 self.assertEqual(dict(recs)[3], (self.dir / 'quest-icon.jpg').read_bytes())
                 self.assertEqual(n.read(n.node('update/131072/romfs/b.txt')), b'hello')
 
-    # the generated class upstream's Nup reaches through Pack and Profile (as dm/tools/tests/test_nup.py stands it in)
+    # the generated class upstream's Nup reaches through Pack and Profile (as packer/tests/test_nup.py stands it in)
     STUB = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";
@@ -105,7 +105,7 @@ public final class BuildConfig {
         with tempfile.TemporaryDirectory(prefix='nupiconjvm_') as t:
             stub = Path(t) / 'stub/dev/peanuts/app'; stub.mkdir(parents=True); (stub / 'BuildConfig.java').write_text(self.STUB)
             # upstream's Nup and only what it needs (-sourcepath: the launcher's sources, which javac reads as Nup reaches them); NupIcon reaches it by reflection
-            subprocess.run(['javac', '-encoding', 'UTF-8', '-nowarn', '-sourcepath', os.pathsep.join([str(REPO / 'android/app/src/main/java'), str(Path(t) / 'stub')]), '-d', str(Path(t) / 'classes'),
+            subprocess.run(['javac', '-encoding', 'UTF-8', '-nowarn', '-sourcepath', os.pathsep.join([str(REPO / 'app/src/main/java'), str(Path(t) / 'stub')]), '-d', str(Path(t) / 'classes'),
                             str(UPSTREAM / 'Nup.java'), str(UI / 'NupIcon.java'), str(JVMTEST)], check=True)
             r = subprocess.run(['java', '-cp', str(Path(t) / 'classes'), 'dev.peanuts.ui.NupIconJvmTest', str(self.dir)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

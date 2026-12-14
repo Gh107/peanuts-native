@@ -11,9 +11,9 @@ game's named authors, checked per game (.github/workflows/game-lane.yml), landed
       the open game-lane pull requests on dev, which are green, and the commands that land them and publish their kits (needs gh). It merges nothing.
       A game has a kit when the release lists it (nxGames), its kit notes have a version, or a signed game index (--kit-index) adds it.
 
-A game's own files are dm/games/<title ID>/ and its kit notes, kits/games/<title ID>.tsv and kits/mods/<title ID>-<port>.tsv. A game-lane
-pull request may also change the game's row in the games table (dm/games/README.md: every changed line names the title ID) and the patches index
-dm/tools/docs_patches.py writes (peanuts-docs/agents/game-patches.md), and rows of a shared per-game list (GAME_LISTS: release/game-ids-allowlist.tsv,
+A game's own files are games/<title ID>/ and its kit notes, kits/games/<title ID>.tsv and kits/mods/<title ID>-<port>.tsv. A game-lane
+pull request may also change the game's row in the games table (games/README.md: every changed line names the title ID) and the patches index
+packer/docs_patches.py writes (peanuts-docs/agents/game-patches.md), and rows of a shared per-game list (GAME_LISTS: release/game-ids-allowlist.tsv,
 release/aspect-tested.tsv) when every changed row names the game and no other. pr_ready.py's split rule uses the same definition of a game's own files.
 """
 import argparse
@@ -26,8 +26,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 LABEL = 'game-lane'
-OWN = re.compile(r'^(?:dm/games/([0-9A-Fa-f]{16})/|kits/games/([0-9A-Fa-f]{16})\.tsv$|kits/mods/([0-9A-Fa-f]{16})-[^/]+\.tsv$)')
-TABLE = 'dm/games/README.md'   # the games table: a new game adds its row
+OWN = re.compile(r'^(?:games/([0-9A-Fa-f]{16})/|kits/games/([0-9A-Fa-f]{16})\.tsv$|kits/mods/([0-9A-Fa-f]{16})-[^/]+\.tsv$)')
+TABLE = 'games/README.md'   # the games table: a new game adds its row
 GENERATED = {'peanuts-docs/agents/game-patches.md'}   # docs_patches.py's index of every patches.py; pr_ready.py checks that it is current
 GAME_LISTS = ('release/game-ids-allowlist.tsv', 'release/aspect-tested.tsv')   # shared lists whose rows each name one game; either may not exist yet
 TITLE = re.compile(r'(?<![0-9A-Fa-f])0[0-9A-Fa-f]{15}(?![0-9A-Fa-f])')   # a title ID, not part of a longer hex string such as a build ID
@@ -147,7 +147,7 @@ def batch_text(prs, repo, tag, release, date):
         out += ['', f'Then publish their kits as kit fixes for {v}, from the release\'s tree with the fixed profiles (BUILD-KITS.md, "Publishing"):',
                 '  git fetch upstream --tags',
                 f'  git switch -c kit-fixes-{date} {tag}',
-                '  git restore --source upstream/dev --staged --worktree -- ' + ' '.join(f'dm/games/{g} kits/games/{g}.tsv' for g in games),
+                '  git restore --source upstream/dev --staged --worktree -- ' + ' '.join(f'games/{g} kits/games/{g}.tsv' for g in games),
                 f'  git commit -m "Kit fixes: {", ".join(games)}"',
                 f'  PN_PREWARM_SEEDS=<the release seeds> python3 scripts/kits.py build --version {v} {only}',
                 f'  python3 scripts/kits.py stamp {only} && git commit -am "Kit fixes: their digests"',

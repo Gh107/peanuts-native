@@ -1,6 +1,6 @@
-"""Mistel's MIT library for .mncf cheat files (dm/third_party/mistel): the files of Mistel's format/lib/java the launcher needs, never edited here, shipped
-like the other code in dm/third_party. MISTEL.sha256 names the Mistel commit and every file's SHA-256 (scripts/mncf-vendor.sh writes it, with the
-README and the commit in dm/third_party/README.md's row); a file changed, added or taken away fails here, so a fix goes to Mistel first and comes back with
+"""Mistel's MIT library for .mncf cheat files (third_party/mistel): the files of Mistel's format/lib/java the launcher needs, never edited here, shipped
+like the other code in third_party. MISTEL.sha256 names the Mistel commit and every file's SHA-256 (scripts/mncf-vendor.sh writes it, with the
+README and the commit in third_party/README.md's row); a file changed, added or taken away fails here, so a fix goes to Mistel first and comes back with
 the script. The MIT notice travels with the copy, and nothing of Mistel's GPL parts (tools/, muninn/, ...) is in the repository. With MISTEL set to a Mistel
 checkout, every file is also compared with that commit in Mistel itself."""
 import hashlib
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-LIB = REPO / 'dm/third_party/mistel'
+LIB = REPO / 'third_party/mistel'
 PKG = 'java/io/github/davdxpx/mistel/mncf/'
 UPSTREAM = 'format/lib/java/src/main/java/io/github/davdxpx/mistel/mncf/'
 
@@ -53,8 +53,8 @@ class Vendored(unittest.TestCase):
         self.assertTrue(lic.startswith('MIT License'))
         self.assertIn('Permission is hereby granted, free of charge', lic)
         self.assertIn('LICENSE', self.listed())
-        notice = (REPO / 'android/NOTICE.md').read_text(encoding='utf-8')
-        self.assertIn('dm/third_party/mistel/', notice, 'android/NOTICE.md names the copy and its license')
+        notice = (REPO / 'app/NOTICE.md').read_text(encoding='utf-8')
+        self.assertIn('third_party/mistel/', notice, 'app/NOTICE.md names the copy and its license')
 
     def test_only_the_mit_library(self):
         self.assertEqual(sorted(p.name for p in LIB.iterdir()), ['LICENSE', 'MISTEL.sha256', 'README.md', 'java'])
@@ -75,23 +75,23 @@ class Vendored(unittest.TestCase):
         for path in listed:
             if path != 'LICENSE':
                 self.assertIn(f'`{path[len(PKG):-len(".java")]}`', readme, f'README.md names {path}')
-        table = (REPO / 'dm/third_party/README.md').read_text(encoding='utf-8')
+        table = (REPO / 'third_party/README.md').read_text(encoding='utf-8')
         row = [line for line in table.splitlines() if line.startswith('| `mistel/` |')]
-        self.assertEqual(len(row), 1, 'one row for mistel/ in dm/third_party/README.md')
+        self.assertEqual(len(row), 1, 'one row for mistel/ in third_party/README.md')
         self.assertIn('[PEANUTS]', row[0])
         self.assertIn(f'Mistel commit `{commit[:7]}`', row[0])
         self.assertIn('unmodified', row[0])
         self.assertIn('`mistel/LICENSE` (MIT)', row[0])
 
     def test_the_app_compiles_it(self):
-        gradle = (REPO / 'android/app/build.gradle').read_text(encoding='utf-8')
-        line = [s for s in gradle.splitlines() if "'../../dm/third_party/mistel/java'" in s]
+        gradle = (REPO / 'app/build.gradle').read_text(encoding='utf-8')
+        line = [s for s in gradle.splitlines() if "'../third_party/mistel/java'" in s]
         self.assertEqual(len(line), 1)
         self.assertIn('java.srcDirs +=', line[0])
         self.assertIn('PEANUTS', line[0])
 
     def test_the_overlay_owns_it(self):
-        self.assertIn('dm/third_party/mistel/', (REPO / 'PEANUTS.md').read_text(encoding='utf-8'))
+        self.assertIn('third_party/mistel/', (REPO / 'PEANUTS.md').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

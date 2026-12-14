@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TESTS = ['tests/test_check_publish.py', 'tests/test_pr_checks_publish.py', 'dm/tools/tests/test_pr_risk.py']
+TESTS = ['tests/test_check_publish.py', 'tests/test_pr_checks_publish.py', 'packer/tests/test_pr_risk.py']
 
 
 @unittest.skipUnless(shutil.which('git') and shutil.which('sh'), 'needs git and sh')

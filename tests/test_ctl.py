@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CTL = REPO / 'android/app/src/main/java/dev/peanuts/ctl'
+CTL = REPO / 'app/src/main/java/dev/peanuts/ctl'
 SRC = [CTL / n for n in ('Request.java', 'Settings.java', 'Result.java', 'Json.java', 'ExitRecord.java', 'GameLive.java', 'PcLink.java')]
 TITLE = '0100F2C0115B6000'
 
@@ -266,7 +266,7 @@ class CtlTest(unittest.TestCase):
         self.assertIn('-e cmd companion -e do install -e path ', doc)
         for code in ('no_file', 'not_companion', 'damaged', 'wrong_title', 'needs_newer_app'):   # CompanionFile.Refused's codes and the file's own
             self.assertIn(f'| `{code}` |', doc, code)
-        refused = (REPO / 'android/app/src/main/java/dev/peanuts/CompanionFile.java').read_text(encoding='utf-8')
+        refused = (REPO / 'app/src/main/java/dev/peanuts/CompanionFile.java').read_text(encoding='utf-8')
         for code in ('not_companion', 'damaged', 'wrong_title', 'needs_newer_app'):
             self.assertIn(f'"{code}"', refused, code)
 
@@ -279,7 +279,7 @@ class CtlTest(unittest.TestCase):
         self.assertEqual(pages, {'home', 'settings', 'game', 'advanced'})
         row = next(l for l in (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8').splitlines() if l.startswith('| `screen`'))
         for p in pages: self.assertIn(f'`{p}`', row)
-        main = (REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
+        main = (REPO / 'app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         for decl in ('private boolean advancedOpen;', 'private void closeAdvanced() {', 'private void page(boolean settings) {', 'private Game settingsGame;', 'private boolean resumed, settingsPage;'):
             self.assertIn(decl, main, 'upstream changed what dev.peanuts.ctl.Up reads by name')
         page = up[up.index('static void page('):]; page = page[:page.index('\n    }')]
@@ -418,7 +418,7 @@ class CtlTest(unittest.TestCase):
         its row shows, the drivers read only for gpu_driver, and GameSettings' Display dialog and the control storing through the same setDisplay"""
         ctl = (CTL / 'Ctl.java').read_text(encoding='utf-8')
         up = (CTL / 'Up.java').read_text(encoding='utf-8')
-        gs = (REPO / 'android/app/src/main/java/dev/peanuts/app/GameSettings.java').read_text(encoding='utf-8')
+        gs = (REPO / 'app/src/main/java/dev/peanuts/app/GameSettings.java').read_text(encoding='utf-8')
         body = ctl[ctl.index('private static void set('):]; body = body[:body.index('\n    }')]
         self.assertIn('drivers ? Up.drivers(app) : null', body)
         self.assertIn('Up.fillable(app, id)', body)
@@ -525,7 +525,7 @@ class CtlTest(unittest.TestCase):
     def test_game_live_wiring(self):
         """The cross-process path, read from the source: GameActivity registers GameLink's receiver at onCreate and lets it go at onDestroy; the receiver is not
         exported; Ctl sends an ordered broadcast with the app's package set and a final receiver, and gives up after GameLive.ANSWER_MS"""
-        game = (REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
+        game = (REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         create = game[game.index('protected void onCreate(Bundle saved) {'):]; create = create[:create.index('\n    }')]
         destroy = game[game.index('protected void onDestroy() {'):]; destroy = destroy[:destroy.index('\n    }')]
         self.assertIn('peanutsCtl = dev.peanuts.ctl.GameLink.register(this);', create)
@@ -534,7 +534,7 @@ class CtlTest(unittest.TestCase):
         link = (CTL / 'GameLink.java').read_text(encoding='utf-8')
         # not exported from API 33, the app's signature permission on Android 12 (InternalBroadcast, test_android_api31.py)
         self.assertIn('dev.peanuts.InternalBroadcast.register(game, r, new IntentFilter(GameLive.ACTION))', link)
-        ib = (REPO / 'android/app/src/main/java/dev/peanuts/InternalBroadcast.java').read_text(encoding='utf-8')
+        ib = (REPO / 'app/src/main/java/dev/peanuts/InternalBroadcast.java').read_text(encoding='utf-8')
         self.assertIn('if (Build.VERSION.SDK_INT >= 33) return c.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED);', ib)
         self.assertNotIn('RECEIVER_EXPORTED)', link)
         self.assertIn('setResult(Activity.RESULT_OK, null, b)', link)
@@ -549,7 +549,7 @@ class CtlTest(unittest.TestCase):
         self.assertNotIn('sendBroadcast(i)', body)
         hd = ctl[ctl.index('case "game": {'):]; hd = hd[:hd.index('break;')]
         self.assertIn('gameLive(r, res)', hd)
-        controls = (REPO / 'android/app/src/main/java/dev/peanuts/ui/GameControls.java').read_text(encoding='utf-8')
+        controls = (REPO / 'app/src/main/java/dev/peanuts/ui/GameControls.java').read_text(encoding='utf-8')
         self.assertIn('boolean consoleMode(int m);', controls)
 
     def test_json_reads_back(self):
@@ -694,9 +694,9 @@ class CtlTest(unittest.TestCase):
         lib = st[st.index('private static List<Map<String, Object>> library(Context c)'):]; lib = lib[:lib.index('\n    }')]
         for part in ('dev.peanuts.app.GamePagePort.saveFolder(c, r.titleId, r.game)', 'm.put("save",', 'm.put("picked",'):
             self.assertIn(part, lib)
-        port = (REPO / 'android/app/src/main/java/dev/peanuts/app/GamePagePort.java').read_text(encoding='utf-8')
+        port = (REPO / 'app/src/main/java/dev/peanuts/app/GamePagePort.java').read_text(encoding='utf-8')
         self.assertIn('Folders.save(c, titleId, gameDir).getPath()', port)   # the folder Folders shows and the next start uses
-        folders = (REPO / 'android/app/src/main/java/dev/peanuts/app/Folders.java').read_text(encoding='utf-8')
+        folders = (REPO / 'app/src/main/java/dev/peanuts/app/Folders.java').read_text(encoding='utf-8')
         self.assertIn('static File save(Context a, Game g) { return g == null ? null : save(a, g.titleId, g.gameDir); }', folders)
         doc = (REPO / 'peanuts-docs/development/CONTROL.md').read_text(encoding='utf-8')
         rows = {l.split('|')[1].strip(): l for l in doc.splitlines() if l.startswith('| `')}
@@ -710,7 +710,7 @@ class CtlTest(unittest.TestCase):
 
     def test_pc_cards_follow_the_file(self):
         """The shelf's cards and the update button say the PC is getting the game ready once asked or once the PC reports progress, and show that progress"""
-        bar = (REPO / 'android/app/src/main/java/dev/peanuts/ui/PcBar.java').read_text(encoding='utf-8')
+        bar = (REPO / 'app/src/main/java/dev/peanuts/ui/PcBar.java').read_text(encoding='utf-8')
         self.assertIn('private static boolean waits(PcLink.Offer o, String want) { return o.progress != null || PcWatch.asked(o.titleId, want); }', bar)
         shelf = bar[bar.index('static View shelf(Activity a) {'):]; shelf = shelf[:shelf.index('\n    }')]
         self.assertIn('.append(waits(o, COPY))', shelf)   # the cards are made again only when what they say changes, so focus stays
@@ -719,9 +719,9 @@ class CtlTest(unittest.TestCase):
         update = bar[bar.index('static View updateButton(Activity a, String titleId) {'):]; update = update[:update.index('\n    }')]
         for part in ('boolean asked = waits(o, UPDATE);', 'b.setEnabled(!asked);', 'progress(bar, o.progress);'):
             self.assertIn(part, update)
-        self.assertIn('PcBar.bar(a)', (REPO / 'android/app/src/main/java/dev/peanuts/ui/Library.java').read_text(encoding='utf-8'))
-        self.assertIn('PcBar.shelf(a)', (REPO / 'android/app/src/main/java/dev/peanuts/ui/Library.java').read_text(encoding='utf-8'))
-        self.assertIn('root.addView(PcBar.card(c), pcp);', (REPO / 'android/app/src/main/java/dev/peanuts/ui/BottomPanel.java').read_text(encoding='utf-8'))
+        self.assertIn('PcBar.bar(a)', (REPO / 'app/src/main/java/dev/peanuts/ui/Library.java').read_text(encoding='utf-8'))
+        self.assertIn('PcBar.shelf(a)', (REPO / 'app/src/main/java/dev/peanuts/ui/Library.java').read_text(encoding='utf-8'))
+        self.assertIn('root.addView(PcBar.card(c), pcp);', (REPO / 'app/src/main/java/dev/peanuts/ui/BottomPanel.java').read_text(encoding='utf-8'))
         self.assertIn('bind(v, BottomScreen.twoScreens(a) ? null : PcWatch.now())', bar)   # two screens: the bar is the second screen's card, not Home's
         for part in ('View had = row.findFocus();', 'row.getChildAt(Math.min(at, row.getChildCount() - 1)).requestFocus();'):
             self.assertIn(part, shelf)   # Get it pressed with a controller: the focus stays on that card

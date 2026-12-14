@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 LOCAL = APP / 'main/java/dev/peanuts/local'
 TEST = APP / 'jvmtest/java/dev/peanuts/ui/PlayTogetherCardJvmTest.java'

@@ -37,7 +37,7 @@ def cheat_names(text):
 
 
 def profile_cheat_file(title_id):
-    folder = REPO / 'dm/games' / title_id / 'cheats'
+    folder = REPO / 'games' / title_id / 'cheats'
     files = sorted(folder.glob('*.txt')) if folder.is_dir() else []
     return files[0] if files else None
 
@@ -46,7 +46,7 @@ def check(title_id, log, only=None, min_addrs=1):
     """(lines of the report, ok). `log` is the log's text."""
     out, ok = [], True
     f = profile_cheat_file(title_id)
-    if f is None: return [f'no cheat file in dm/games/{title_id}/cheats/'], False
+    if f is None: return [f'no cheat file in games/{title_id}/cheats/'], False
     want = [n for n in cheat_names(f.read_text(encoding='utf-8')) if only is None or n in only]
     if only:
         for n in only:

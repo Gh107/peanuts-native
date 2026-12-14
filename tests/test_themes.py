@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 MAIN_RES = APP / 'main/res'
 RES = APP / 'main/res'
 THEMES_XML = RES / 'values/peanuts_themes.xml'

@@ -1,4 +1,4 @@
-"""dm/peanuts/mods/mod_shaders.py: the shaders a files mod brings. Its files are scanned as shader_split.py scans a game's, the keys the game's library has are left out,
+"""engine/peanuts/mods/mod_shaders.py: the shaders a files mod brings. Its files are scanned as shader_split.py scans a game's, the keys the game's library has are left out,
 and the rest go to vk_android_build.py with a copy of the game's profile whose shader tables are the mod's. A mod with nothing new gets the "none" answer. The build
 is stood in for (it needs the translator): it writes a small library of the keys it is given. No game files: a synthetic RomFS, profile and libraries."""
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'dm/peanuts/mods'), str(REPO / 'tests'), str(REPO / 'dm/gfx/tools')]
+sys.path[:0] = [str(REPO / 'engine/peanuts/mods'), str(REPO / 'tests'), str(REPO / 'packer')]
 import mod_shaders as ms   # noqa: E402
 import test_shader_reuse as tsr   # noqa: E402  (its small libraries, write_lib)
 
@@ -19,7 +19,7 @@ GAME = '0100F00DF00D0001'   # a profile only this test has (DM_GAME as its folde
 CTL_MAGIC, GFX_MAGIC = bytes.fromhex('34127698'), bytes.fromhex('78563412')
 
 
-def sarc(members):   # a SARC of (name, bytes) members (dm/tools/tests/test_split_targeted.py's)
+def sarc(members):   # a SARC of (name, bytes) members (packer/tests/test_split_targeted.py's)
     names = b''.join(n + b'\0' + bytes(-(len(n) + 1) % 4) for n, _ in members)
     sfat = b'SFAT' + struct.pack('<HHI', 0xc, len(members), 0x65)
     data, at, offs = b'', 0, []

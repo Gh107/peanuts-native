@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-MAIN = REPO / 'android/app/src/main/java'
+MAIN = REPO / 'app/src/main/java'
 UP = MAIN / 'dev/peanuts/app'
 BUILD = MAIN / 'dev/peanuts/build'
 

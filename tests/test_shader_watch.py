@@ -1,8 +1,8 @@
 """Smoother next start (the quick menu's Peanuts tab, dev.peanuts.shaders.ShaderWatch): its backend dev.peanuts.shaders.HostWatch, the host's numbers
-(dm/gfx/vk_android/vka_pso.c vka_pso_watch, dm/peanuts/peanuts_shaderwatch.c) and learning on (vka_pso.c sw_*, dm/peanuts/peanuts_swhot.h): what the runs of a
+(engine/gfx/vk_android/vka_pso.c vka_pso_watch, engine/peanuts/peanuts_shaderwatch.c) and learning on (vka_pso.c sw_*, engine/peanuts/peanuts_swhot.h): what the runs of a
 game used, kept per game and driver, made first and before the game starts at the next start; the transform feedback capture pipelines too (vka_pso.c sw_tf_*,
-dm/peanuts/peanuts_swtf.h, dm/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK, the C part without a C
-compiler (dm/host/tests/Makefile peanuts-swhot runs it too)."""
+engine/peanuts/peanuts_swtf.h, engine/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK, the C part without a C
+compiler (engine/host/tests/Makefile peanuts-swhot runs it too)."""
 import re
 import shutil
 import subprocess
@@ -11,21 +11,21 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-JAVA = REPO / 'android/app/src/main/java'
+JAVA = REPO / 'app/src/main/java'
 WATCH = JAVA / 'dev/peanuts/shaders/HostWatch.java'
 COUNTS = JAVA / 'dev/peanuts/shaders/HostCounts.java'
 CONTRACT = JAVA / 'dev/peanuts/shaders/ShaderWatch.java'
 BRIDGE = JAVA / 'dev/peanuts/Bridge.java'
 GAME = JAVA / 'dev/peanuts/app/GameActivity.java'
-JVM_TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/shaders/HostCountsJvmTest.java'
-PSO = REPO / 'dm/gfx/vk_android/vka_pso.c'
-JNI = REPO / 'dm/peanuts/peanuts_shaderwatch.c'
-HOT = REPO / 'dm/peanuts/peanuts_swhot.h'
-SWTF = REPO / 'dm/peanuts/peanuts_swtf.h'
-TF = REPO / 'dm/gfx/vk_android/vka_tf.c'
-C_TEST = REPO / 'dm/host/tests/t_peanuts_swhot.c'
-C_TEST_TF = REPO / 'dm/host/tests/t_peanuts_swtf.c'
-CMAKE = REPO / 'android/host/CMakeLists.txt'
+JVM_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/shaders/HostCountsJvmTest.java'
+PSO = REPO / 'engine/gfx/vk_android/vka_pso.c'
+JNI = REPO / 'engine/peanuts/peanuts_shaderwatch.c'
+HOT = REPO / 'engine/peanuts/peanuts_swhot.h'
+SWTF = REPO / 'engine/peanuts/peanuts_swtf.h'
+TF = REPO / 'engine/gfx/vk_android/vka_tf.c'
+C_TEST = REPO / 'engine/host/tests/t_peanuts_swhot.c'
+C_TEST_TF = REPO / 'engine/host/tests/t_peanuts_swtf.c'
+CMAKE = REPO / 'app/host/CMakeLists.txt'
 
 
 def read(p): return p.read_text(encoding='utf-8')
@@ -85,7 +85,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('Java_dev_peanuts_Bridge_shaderWatchLearn(JNIEnv *env, jclass cls, jboolean on)', j)
         self.assertIn('void vka_pso_watch(int out[4]) __attribute__((weak));', j)
         self.assertIn('void vka_pso_watch_learn(int on) __attribute__((weak));', j)
-        self.assertIn('${ROOT}/dm/peanuts/peanuts_shaderwatch.c', read(CMAKE))
+        self.assertIn('${ROOT}/engine/peanuts/peanuts_shaderwatch.c', read(CMAKE))
 
 
 class OffMeansOff(unittest.TestCase):
@@ -235,7 +235,7 @@ CC = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
 @unittest.skipUnless(CC, 'no C compiler')
 class C(unittest.TestCase):
     def test_swhot(self):
-        for src, more in ((C_TEST, []), (C_TEST_TF, ['-Wno-unused-function', str(REPO / 'dm/gfx/vk_android/vka_tf_spv.c')])):   # (the layout reader: this run's layouts)
+        for src, more in ((C_TEST, []), (C_TEST_TF, ['-Wno-unused-function', str(REPO / 'engine/gfx/vk_android/vka_tf_spv.c')])):   # (the layout reader: this run's layouts)
             with tempfile.TemporaryDirectory() as d:
                 exe = str(Path(d) / src.stem)
                 r = subprocess.run([CC, '-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror', '-o', exe, str(src)] + more, capture_output=True, text=True)

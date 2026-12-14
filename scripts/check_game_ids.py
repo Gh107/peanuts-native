@@ -2,7 +2,7 @@
 """Shared code must not name a game (peanuts-docs/project/ARCHITECTURE.md, rule P5).
 
 Finds game title IDs (16 hex digits, 0100... or 0400..., system titles left out) and game build IDs (the main= build of
-any dm/games/<title ID>/game.tsv) in shared decision code: dm/host, dm/gfx, dm/tools, dm/peanuts, scripts,
+any games/<title ID>/game.tsv) in shared decision code: engine/host, engine/gfx, packer, engine/peanuts, scripts,
 scripts and the app's main sources. Tests, vendored code, comments and docs are not shared decision code.
 Lines already present on dev are listed in release/game-ids-allowlist.tsv; the list only shrinks.
 
@@ -18,10 +18,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = 'release/game-ids-allowlist.tsv'
-SHARED = re.compile(r'^(dm/(host|gfx|tools|peanuts)/|scripts/|scripts/|android/app/src/main/)')
+SHARED = re.compile(r'^((?:engine/(?:host|gfx|peanuts)|packer)/|scripts/|scripts/|app/src/main/)')
 NOT_SHARED = re.compile(r'(^|/)(tests?|fuzz|third_party|rewriter_equiv)/|(^|/)test_[^/]*$|Test\.(java|kt)$|_test\.(c|cc|cpp)$'
-                        r'|^dm/games/|^dm/(ios|mac)/|\.(m|mm|metal)$'
-                        r'|^dm/tools/docs_patches\.py$')   # docs_patches.py: the ledger's prose cites builds it documents
+                        r'|^games/|^packer/ios_metal\.py$|\.(m|mm|metal)$'
+                        r'|^packer/docs_patches\.py$')   # docs_patches.py: the ledger's prose cites builds it documents
 CODE = re.compile(r'\.(c|h|cc|cpp|hpp|py|java|kt|sh|gradle|cmake)$|(^|/)CMakeLists\.txt$')
 TITLE = re.compile(r'(?<![0-9A-Fa-f])0[14]00[0-9A-Fa-f]{12}(?![0-9A-Fa-f])')
 SYSTEM = re.compile(r'(?i)^01000000000[0-9a-f]{5}$')   # firmware and system titles: not games
@@ -74,7 +74,7 @@ def strip_comment(path, line):
 
 def build_ids(root):
     ids = {}
-    for f in sorted((root / 'dm/games').glob('*/game.tsv')):
+    for f in sorted((root / 'games').glob('*/game.tsv')):
         tid = f.parent.name.upper()
         for l in f.read_text(encoding='utf-8', errors='replace').splitlines():
             if l.startswith('build\t'):

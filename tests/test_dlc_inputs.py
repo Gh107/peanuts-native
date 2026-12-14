@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-JAVA = REPO / 'android/app/src/main/java/dev/peanuts'
+JAVA = REPO / 'app/src/main/java/dev/peanuts'
 
 RUNNER = r'''
 package dev.peanuts.build;

@@ -1,6 +1,6 @@
 # Subsystem references
 
-How the host meets each part of a Switch game, and every failure met so far, one entry per mechanism: symptom, cause, fix (file and function), the games it was found on (linked to their notes in `dm/games/<id>/README.md`). Start from the [symptom index](../agents/symptoms.md) when you have a log line or a visible result; the workflows that lead here are in [peanuts-docs/agents](../agents/README.md).
+How the host meets each part of a Switch game, and every failure met so far, one entry per mechanism: symptom, cause, fix (file and function), the games it was found on (linked to their notes in `games/<id>/README.md`). Start from the [symptom index](../agents/symptoms.md) when you have a log line or a visible result; the workflows that lead here are in [peanuts-docs/agents](../agents/README.md).
 
 | File | Covers |
 |---|---|
@@ -24,8 +24,8 @@ Also in this folder:
 
 | File | What |
 |---|---|
-| `env_switches.tsv` | Every `DM_*` switch the code reads, with its class and meaning (`dm/tools/env_switches.py` keeps it current; the APK carries it) |
-| `advanced_settings.tsv` | The player-facing side of each switch, for the Advanced pages (`dm/tools/advanced_switches.py`; the APK carries it) |
+| `env_switches.tsv` | Every `DM_*` switch the code reads, with its class and meaning (`packer/env_switches.py` keeps it current; the APK carries it) |
+| `advanced_settings.tsv` | The player-facing side of each switch, for the Advanced pages (`packer/advanced_switches.py`; the APK carries it) |
 | `env_gates_retired.tsv` | The default gates whose old path is gone |
 | [settings.md](settings.md) | nxnative's settings screen before a game starts, setting by setting |
 | [nxnative.md](nxnative.md) | Upstream nxnative's README (Mac, iPhone, iPad), kept with its tools, credits and licence; with [playing.md](playing.md) |

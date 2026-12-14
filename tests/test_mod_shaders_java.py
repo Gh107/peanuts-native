@@ -1,6 +1,6 @@
 """dev.peanuts.mods.ModShaders (the shaders a files mod brings, peanuts-docs/development/android/SHADERS.md "Shaders a mod brings"): which mods of a start still need their shaders
 translated (enabled, with files, neither a library nor the answer "none" for this shader version), the DM_VK_SHLIB_MODS line of a start (first mod first), and the
-wait's text from the packer's log. Plain Java on the JVM (android/app/src/jvmtest/java/dev/peanuts/mods/ModShadersJvmTest.java); skipped without a JDK. The
+wait's text from the packer's log. Plain Java on the JVM (app/src/jvmtest/java/dev/peanuts/mods/ModShadersJvmTest.java); skipped without a JDK. The
 wiring checks say that the start, the install and the packer use it as the host and the tool expect."""
 import re
 import shutil
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 SRC = [APP / 'main/java/dev/peanuts/mods/ModShaders.java', APP / 'main/java/dev/peanuts/mods/ModStore.java']
 TEST = APP / 'jvmtest/java/dev/peanuts/mods/ModShadersJvmTest.java'
 
@@ -33,11 +33,11 @@ class Wiring(unittest.TestCase):
     def test_names_agree(self):
         java = read(SRC[0])
         self.assertIn('ENV = "DM_VK_SHLIB_MODS"', java)
-        self.assertIn('getenv("DM_VK_SHLIB_MODS")', read(REPO / 'dm/gfx/vk_android/vka_shader.c'))
-        self.assertIn('TOOL = "dm/peanuts/mods/mod_shaders.py"', java)
-        self.assertTrue((REPO / 'dm/peanuts/mods/mod_shaders.py').is_file())
-        self.assertIn("include 'dm/peanuts/mods/*.py'", read(REPO / 'android/app/build.gradle'))   # the tool reaches the phone in tools.zip
-        tool = read(REPO / 'dm/peanuts/mods/mod_shaders.py')
+        self.assertIn('getenv("DM_VK_SHLIB_MODS")', read(REPO / 'engine/gfx/vk_android/vka_shader.c'))
+        self.assertIn('TOOL = "engine/peanuts/mods/mod_shaders.py"', java)
+        self.assertTrue((REPO / 'engine/peanuts/mods/mod_shaders.py').is_file())
+        self.assertIn("include 'engine/peanuts/mods/*.py'", read(REPO / 'app/build.gradle'))   # the tool reaches the phone in tools.zip
+        tool = read(REPO / 'engine/peanuts/mods/mod_shaders.py')
         self.assertIn("NONE, LIB = 'none', 'dmsh_vk.lib'", tool)
         self.assertIn('NONE = "none"', java); self.assertIn('LIB = "dmsh_vk.lib"', java)
 

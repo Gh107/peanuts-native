@@ -1,5 +1,5 @@
 """The Frontend folder (dev.peanuts.launch.FrontendFolder, FrontendEntry; GitHub issue #475): the entries' names and texts on the JVM
-(android/app/src/jvmtest's FrontendEntryJvmTest; skipped without a JDK), and against the sources: the one upstream hook in FrontendLaunch and its place,
+(app/src/jvmtest's FrontendEntryJvmTest; skipped without a JDK), and against the sources: the one upstream hook in FrontendLaunch and its place,
 the upstream names the folder reads by reflection (Game's list, its preferences, Game.ready), the places that bring the folder up to date, the Settings
 row and its place, and that the folder changes only the app's own files."""
 import re
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UP = APP / 'main/java/dev/peanuts/app'
 LAUNCH = APP / 'main/java/dev/peanuts/launch'
 UI = APP / 'main/java/dev/peanuts/ui'

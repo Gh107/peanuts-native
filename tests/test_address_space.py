@@ -1,9 +1,9 @@
-"""The profile key address_space (dm/games/README.md): the address space type the game's NPDM declares. With 39 the host gives the alias region the Switch's own 64 GB,
-reserved without commit, on Android and the Mac (dm/host/guest_layout.h, hle_svc.c mem_init_once); the heap and stack regions stay as the profile has them and the block grows
+"""The profile key address_space (games/README.md): the address space type the game's NPDM declares. With 39 the host gives the alias region the Switch's own 64 GB,
+reserved without commit, on Android and the Mac (engine/host/guest_layout.h, hle_svc.c mem_init_once); the heap and stack regions stay as the profile has them and the block grows
 by the difference. Without the key (or with 36) the alias region is the profile's mem_alias, as before. DM_ALIAS_SIZE sets the size for one run over both.
 
 Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), the size rule itself
-(dm/host/tests/t_guest_layout.c, compiled and run), and that the shared host code which needs the alias region's range takes the run's region (dm_guest_alias_range), not the
+(engine/host/tests/t_guest_layout.c, compiled and run), and that the shared host code which needs the alias region's range takes the run's region (dm_guest_alias_range), not the
 profile's mem_alias."""
 from pathlib import Path
 import os
@@ -15,9 +15,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / 'dm/games/game.py'
-GEN = ROOT / 'dm/peanuts/profile/gen_runtime_profile.py'
-HOST = ROOT / 'dm/host'
+GAME = ROOT / 'games/game.py'
+GEN = ROOT / 'engine/peanuts/profile/gen_runtime_profile.py'
+HOST = ROOT / 'engine/host'
 SET = {t: 39 for t in ('01007E301AA90000', '01005EA01C0FC001', '01005EA01C0FC000', '0100B36008F90000', '010014C011146000', '0100429011144000', '0100317013770000', '0100453019AA8000', '010067300059A000', '01006A800016E000', '010074F013262000', '01003DC0144B6000', '01009B50139A8000', '01008C8012920000', '01006C5015E84000', '010043B013C5C000', '0100210019428000', '0100BD400DC52000', '0100B0500FE4E000', '010075001CDAA000')}   # title ID: the address_space its profile states
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
@@ -53,7 +53,7 @@ class GameKey(unittest.TestCase):
             self.assertIn('address_space must be 36 or 39', out, v)
 
     def test_real_profiles(self):
-        titles = sorted(p.name for p in (ROOT / 'dm/games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
+        titles = sorted(p.name for p in (ROOT / 'games').iterdir() if re.fullmatch(r'[0-9A-F]{16}', p.name) and (p / 'game.tsv').exists())
         self.assertGreater(len(titles), 100)
         for t in titles:
             rc, out, lines = header(None, t)

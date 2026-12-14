@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-JAVA = REPO / 'android/app/src'
+JAVA = REPO / 'app/src'
 BUILD = JAVA / 'main/java/dev/peanuts/build'
 SRC = [BUILD / n for n in ('AutoRelax.java', 'PackNote.java', 'Reimport.java', 'FileChoice.java')]
 

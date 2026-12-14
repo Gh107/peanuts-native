@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / 'android/app/src/main/java'
+JAVA = ROOT / 'app/src/main/java'
 
 
 class SwapScreens(unittest.TestCase):
@@ -63,7 +63,7 @@ class SwapScreens(unittest.TestCase):
         self.assertIn('Companion::refocusGame', screen)
 
     def test_companion_screen_runs_in_the_game_process(self):
-        manifest = (ROOT / 'android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8')
+        manifest = (ROOT / 'app/src/main/AndroidManifest.xml').read_text(encoding='utf-8')
         line = next(l for l in manifest.splitlines() if 'dev.peanuts.CompanionScreen' in l)
         self.assertIn('android:process=":game"', line)
         self.assertIn('<!-- PEANUTS:', line)

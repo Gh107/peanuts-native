@@ -1,17 +1,17 @@
 # Adding a game that has no profile yet
 
-[BUILDER.md](BUILDER.md) builds a game whose profile is already in `dm/games/<title ID>/`, and stops with `no profile for <id> in dm/games` otherwise. This page covers that second case. It takes a Switch 1 game with no profile, in Peanuts or in Banana Native, to a pack that plays on the device and a pull request. It was first walked end to end with Kirby's Return to Dream Land Deluxe (`01006B601380E000`, base game only) on macOS and an AYN Thor; see [its note](../../dm/games/01006B601380E000/README.md).
+[BUILDER.md](BUILDER.md) builds a game whose profile is already in `games/<title ID>/`, and stops with `no profile for <id> in games` otherwise. This page covers that second case. It takes a Switch 1 game with no profile, in Peanuts or in Banana Native, to a pack that plays on the device and a pull request. It was first walked end to end with Kirby's Return to Dream Land Deluxe (`01006B601380E000`, base game only) on macOS and an AYN Thor; see [its note](../../games/01006B601380E000/README.md).
 
 Most of the work is automatic. Two things decide how long it takes:
 
-- **Does Banana Native already have a profile?** `ls dm/games/<title ID>`. If it does, skip to [Pack](#5-pack) and [Test](#7-test-on-the-device): the profile is tested upstream and only Peanuts' list is missing it.
+- **Does Banana Native already have a profile?** `ls games/<title ID>`. If it does, skip to [Pack](#5-pack) and [Test](#7-test-on-the-device): the profile is tested upstream and only Peanuts' list is missing it.
 - **Does the game boot?** A provisional profile is a guess. A game that crashes or draws wrong needs a bring-up ([peanuts-docs/agents](../agents/README.md), the [symptom index](../agents/symptoms.md)), which can take days.
 
 Keep every game file and everything made from it outside the repository, beside the game (`<work dir>` below). Never commit or share them ([CONTRIBUTING.md](../../CONTRIBUTING.md#commit-and-pr-rules)).
 
 ## Crucial steps (the ones that cost hours when missed)
 
-1. **Put the packer's Python first on `PATH`**, also for Gradle: macOS's own `python3` (3.9) cannot import `dm/games/game.py`, and Gradle's `:nxGenericProfiles` fails with `SyntaxError: f-string expression part cannot include a backslash`.
+1. **Put the packer's Python first on `PATH`**, also for Gradle: macOS's own `python3` (3.9) cannot import `games/game.py`, and Gradle's `:nxGenericProfiles` fails with `SyntaxError: f-string expression part cannot include a backslash`.
 2. **Run the shader split by hand.** `build_ipa_from_nsp.py` writes the provisional profile and then stops at the first stage that needed the iPhone or Mac host (the IPA, Xcode project and Mac app stages are removed), before the split. Its `shader_map.tsv` is then a header only, and the pack has `0 of 0 MB` of shaders.
 3. **Make the pack from the `.nup`**, the file the device plays, not from the extracted dump folder.
 4. **Give the test app its own Keys and Firmware.** A test app is a separate app with its own data, and the release app's settings do not carry over. Without the firmware's shared fonts, some games crash at startup on a missing glyph (`CRASH sig=11 … x1=0x25a1`: U+25A1). Such a game goes into `FontGate.NEED_FONTS`.
@@ -21,12 +21,12 @@ Keep every game file and everything made from it outside the repository, beside 
 
 ## 0. Setup (once)
 
-- The packer's environment (`android/environment.yml`: Python 3.14 with `lz4`, `capstone`, `fonttools`; .NET 10; `spirv-val`). `fonttools` is also needed by `build_ipa_from_nsp.py`.
+- The packer's environment (`packer/environment.yml`: Python 3.14 with `lz4`, `capstone`, `fonttools`; .NET 10; `spirv-val`). `fonttools` is also needed by `build_ipa_from_nsp.py`.
   ```sh
   export PATH=<env>/bin:$PATH DOTNET_ROOT=<env>/lib/dotnet
   python -m pip install fonttools      # if build_ipa_from_nsp.py says it is missing
   ```
-- For the test APK ([step 6](#6-a-test-app)): JDK 17 or 21 (the Gradle wrapper, 8.14, does not run on JDK 27), the Android SDK with `platforms;android-36` and build-tools, and NDK 28.2.13676358. A local `android/app/local.properties` (git-ignored) holds `sdk.dir=<Android SDK>`. On macOS:
+- For the test APK ([step 6](#6-a-test-app)): JDK 17 or 21 (the Gradle wrapper, 8.14, does not run on JDK 27), the Android SDK with `platforms;android-36` and build-tools, and NDK 28.2.13676358. A local `app/local.properties` (git-ignored) holds `sdk.dir=<Android SDK>`. On macOS:
   ```sh
   brew install openjdk@21
   brew install --cask android-commandlinetools
@@ -57,7 +57,7 @@ python scripts/nup-extract.py "<work dir>/<Name>.nup" "<work dir>/dump"
 python scripts/build_ipa_from_nsp.py "<work dir>/dump" --survey-only
 ```
 
-Read `<work dir>/dump/<TITLE ID>_survey/survey.md`: modules and build IDs, SDK, engine, shader containers, `[RED]` lines. A 32-bit game stops here and cannot run. Then compare it with a profile of the same engine or SDK: `grep` the notes in `dm/games/*/README.md` for the engine name and the SDK.
+Read `<work dir>/dump/<TITLE ID>_survey/survey.md`: modules and build IDs, SDK, engine, shader containers, `[RED]` lines. A 32-bit game stops here and cannot run. Then compare it with a profile of the same engine or SDK: `grep` the notes in `games/*/README.md` for the engine name and the SDK.
 
 **When the dump does not fit on the disk.** A dump is as large as the `.nup`, on top of it, and a `.nup` with an update can be much larger than the game's files (Diablo III: 17.9 GB of `.nsp` files, a 29.9 GiB `.nup`; the importer prints the total in its first progress lines, so stop it there if it will not fit). The survey reads little of the RomFS: each file's path, its size and its first 32 bytes, and the NRO files whole. `--heads` makes a folder with exactly that, a few MB plus the code modules:
 
@@ -83,7 +83,7 @@ Then split the shaders into that profile. This is the command `build_ipa_from_ns
 ```sh
 P="<work dir>/dump/<TITLE ID>_build/profile/<TITLE ID>"
 DM_GAMES_DIR="<work dir>/dump/<TITLE ID>_build/profile" DM_GAME=<TITLE ID> \
-python dm/gfx/tools/shader_split.py "<work dir>/dump/base/romfs" "<work dir>/dump/base/exefs/main" "<work dir>/split/pkg" \
+python packer/shader_split.py "<work dir>/dump/base/romfs" "<work dir>/dump/base/exefs/main" "<work dir>/split/pkg" \
     "$P/shader_map.tsv" "$P/shader_facts.tsv" "$P/shader_pairs.tsv" "$P/pso_pairs.tsv"
 ```
 
@@ -95,31 +95,31 @@ Three kinds were met, and each shows within minutes, before any long step. Such 
 
 | Kind | How it shows | Seen on |
 |---|---|---|
-| The shaders are in an archive format that has no reader | The split ends with `shaders: 0`, or with only the handful in `main` (`sources main 12`), and the survey's RomFS table is a few very large files of one extension with no known header magic. Look at the first bytes of the largest one: `head -c 16 <file> \| xxd` on the `--heads` folder is enough | Diablo III: 23 `.cpk` files of Blizzard's own format (magic `d4 c3 b2 a1`, not CRI's `CPK `). Crash Team Racing Nitro-Fueled was one: 401 `.pak` files of the Alchemy engine (magic `IGA\x1a`), until `shader_split.py` got a reader for them (`iga_shaders`: 1,933 shaders in `shaders_nx.pak`). A new reader is a file of its own, `dm/gfx/tools/ssr_<name>.py`, with the magics it claims and its scan, listed in `shader_readers.py` (its header has the contract). Farming Simulator before them |
+| The shaders are in an archive format that has no reader | The split ends with `shaders: 0`, or with only the handful in `main` (`sources main 12`), and the survey's RomFS table is a few very large files of one extension with no known header magic. Look at the first bytes of the largest one: `head -c 16 <file> \| xxd` on the `--heads` folder is enough | Diablo III: 23 `.cpk` files of Blizzard's own format (magic `d4 c3 b2 a1`, not CRI's `CPK `). Crash Team Racing Nitro-Fueled was one: 401 `.pak` files of the Alchemy engine (magic `IGA\x1a`), until `shader_split.py` got a reader for them (`iga_shaders`: 1,933 shaders in `shaders_nx.pak`). A new reader is a file of its own, `packer/ssr_<name>.py`, with the magics it claims and its scan, listed in `shader_readers.py` (its header has the contract). Farming Simulator before them |
 | The game compiles its shaders while it runs | The survey lists a `GLSLC` module (`subsdk0`), `main` imports `glslcCompile`, and the split prints `[RED] main holds GLSL sources and imports glslcCompile, but there are no captured GLSLC outputs in …/glslc_capture` | Crash Team Racing Nitro-Fueled (5 GLSL sources in `main`). The Binding of Isaac: Afterbirth+ is the same with no warning line: its GLSL is in two NRO files and in `.vs` / `.fs` RomFS files, which the survey's rule does not count, so only the zero says so |
 | No shader anywhere in the files | `shaders: 0 ()`, no `[RED]` line, and the pack step refuses: `[RED] the profile … has no shader in its shader_map.tsv, and does not say that the game has none` | The Binding of Isaac: Afterbirth+. Before taking a zero for this kind, rule out the two above |
 
 What such a game needs, none of which was done for these three:
 
 1. A provisional pack of the code alone (`pack_android.py … --no-shaders`), and an app built with the provisional profile. The game has to boot far enough with no shader library to hand its shaders to NVN.
-2. A run on the device with the capture switch in the game's environment. `DM_NVN_SHDUMP=<folder>`: the host saves the control section and the code of every shader the game asks for that the library does not have (`dm/gfx/vk_android/vka_shader.c`, `<key>.ctl` and `<key>.code`), which is every shader, wherever the game keeps it. `DM_GLSLC_CAPTURE=<folder>`: the host saves each output of the game's own GLSLC (`dm/host/hle_glslc.c`), for a game that compiles at run time.
+2. A run on the device with the capture switch in the game's environment. `DM_NVN_SHDUMP=<folder>`: the host saves the control section and the code of every shader the game asks for that the library does not have (`engine/gfx/vk_android/vka_shader.c`, `<key>.ctl` and `<key>.code`), which is every shader, wherever the game keeps it. `DM_GLSLC_CAPTURE=<folder>`: the host saves each output of the game's own GLSLC (`engine/host/hle_glslc.c`), for a game that compiles at run time.
 3. The split again with those folders: it reads `nvn_shdump/` and `glslc_capture/` beside the RomFS (or `DM_NVN_SHDUMP_DIR` / `DM_GLSLC_CAPTURE`; `shader_split.py` `nvn_dumps`), and the map gets rows for them. A profile with `/glslc_capture/` rows is Fire Emblem: Three Houses' (`shader_groups … /glslc_capture/=runtime`): the PC builder refuses such a game unless the folder is given, and Build in the app runs the capture itself ([BUILDER.md](BUILDER.md#games-the-builder-refuses)). A dump holds only the shaders of the scenes that were played, so it is a start, not a full table; [04-graphics.md](../agents/04-graphics.md) uses it to find the container that was missed.
 
-A stop inside a reader is a fourth case, and the usual one for an engine the tools do read: the message names the file and the reason. Two were met on My Time at Sandrock (Unity 2021.3.26f1) and are fixed. `no bundle has a Shader type tree of the same hash to borrow`: a Unity release whose stripped files need a layout in `dm/gfx/tools/unityfs.py` `KNOWN_TREES`. Write it from that release's type tree (AssetRipper's TypeTreeDumps, `StructsDump/release/<version>.dump`), check it node for node, and check on the game that every Shader object reads to its exact end and that each blob's entries are all code or parameter entries. And a `[RED] <file>: error: … (its shaders are left out)` line: one object the reader could not take costs the whole file, so the count is too low rather than zero. Compare the count with what the engine's other games have.
+A stop inside a reader is a fourth case, and the usual one for an engine the tools do read: the message names the file and the reason. Two were met on My Time at Sandrock (Unity 2021.3.26f1) and are fixed. `no bundle has a Shader type tree of the same hash to borrow`: a Unity release whose stripped files need a layout in `packer/unityfs.py` `KNOWN_TREES`. Write it from that release's type tree (AssetRipper's TypeTreeDumps, `StructsDump/release/<version>.dump`), check it node for node, and check on the game that every Shader object reads to its exact end and that each blob's entries are all code or parameter entries. And a `[RED] <file>: error: … (its shaders are left out)` line: one object the reader could not take costs the whole file, so the count is too low rather than zero. Compare the count with what the engine's other games have.
 
 ## 4. The profile in the repository
 
 ```sh
-mkdir dm/games/<TITLE ID> && cp "$P"/*.tsv dm/games/<TITLE ID>/
+mkdir games/<TITLE ID> && cp "$P"/*.tsv games/<TITLE ID>/
 ```
 
 Then:
 
 - In `game.tsv`, set `name` (the game's name), `ipa`, the `build` row's display version (the `?` after `v<version>`) and `shader_note`. Replace the header comments with what the profile is. Leave the shader keys and the tables as the tools wrote them: their bytes are in the shader library's stamp.
-- Write the note, `dm/games/<TITLE ID>/README.md`: Status, Tested on, Builds and Open, then shaders, memory and what was found on this game. Add its row to the games table in `dm/games/README.md`.
-- Write its smoke route, `dm/games/<TITLE ID>/smoke.tsv`, from your run in [step 7](#7-test-on-the-device): the save it starts from, the presses that reach play, and the frame the game has presented by a given second ([CONTRIBUTING.md, The smoke route](../../CONTRIBUTING.md#the-smoke-route)), or a video of the run with its log for the maintainers to write it from.
-- Check: `python dm/tools/tests/test_docs.py` (every profile has a note and a row) and `bash scripts/check-profiles.sh`. Once the profile is committed, `python scripts/pr_ready.py` checks every rule a new profile meets ([CONTRIBUTING.md, The profile rules](../../CONTRIBUTING.md#the-profile-rules)) and says how to fix what it finds.
-- A key that makes the game work rather than better is a core problem. The ledger in `dm/tools/docs_patches.py` marks most of them
+- Write the note, `games/<TITLE ID>/README.md`: Status, Tested on, Builds and Open, then shaders, memory and what was found on this game. Add its row to the games table in `games/README.md`.
+- Write its smoke route, `games/<TITLE ID>/smoke.tsv`, from your run in [step 7](#7-test-on-the-device): the save it starts from, the presses that reach play, and the frame the game has presented by a given second ([CONTRIBUTING.md, The smoke route](../../CONTRIBUTING.md#the-smoke-route)), or a video of the run with its log for the maintainers to write it from.
+- Check: `python packer/tests/test_docs.py` (every profile has a note and a row) and `bash scripts/check-profiles.sh`. Once the profile is committed, `python scripts/pr_ready.py` checks every rule a new profile meets ([CONTRIBUTING.md, The profile rules](../../CONTRIBUTING.md#the-profile-rules)) and says how to fix what it finds.
+- A key that makes the game work rather than better is a core problem. The ledger in `packer/docs_patches.py` marks most of them
   `goal: host` (for example `core_preempt`). `gpu_timestamps segment` is the host's default, so a new profile needs no row for it. Keep the key in your profile
   for now, and open a "Core fix request" issue if none exists for it yet (ARCHITECTURE.md). `tex_flush_upload` and `tex_dirty_upload` are not
   needed on Android: the replay's texture follow takes the textures they took for every game (`DM_VK_TEX_FOLLOW`); a profile may still set them, and needs them when the GPU renders mips into such a texture that the CPU then reads or copies (the rule alone gives that texture no block-linear write-back: Tears of the Kingdom).
@@ -139,7 +139,7 @@ The first run translates every shader (Kirby: 47,099 shaders in 12.5 minutes on 
 The host reads each game's profile from the APK (`assets/profiles/<TITLE ID>.profile.bin`), so a new game needs an APK built with it. Build the Peanuts app under another id, so that it installs beside the release and leaves its saves alone: `-PnxAppId=<suffix>` makes it `dev.nxnative.android.<suffix>` (lower-case letters and digits), an app of its own with its own data.
 
 ```sh
-cd android/app
+cd app
 export JAVA_HOME=<JDK 21> PATH=<env>/bin:$JAVA_HOME/bin:$PATH ANDROID_HOME=<Android SDK>
 ./gradlew apk -PnxApp=peanuts -PnxAppId=peanutstest -PnxLabel="Peanuts test" -PnxGames=<TITLE ID> -PnxPackEngine=fake
 adb install -r out/nxnative-android-peanuts.apk          # dev.nxnative.android.peanutstest
@@ -168,7 +168,7 @@ In the test app:
 ## 8. The pull request
 
 - Revert the local `build.gradle` line. A pull request brings source only: no pack, APK, `.nup`, log with game data, or key.
-- Run the checks ([CONTRIBUTING.md](../../CONTRIBUTING.md#testing)): `scripts/pr_ready.py` (nothing to fix), `dm/tools/tests/test_docs.py`, `test_android_games.py`, `test_android_gamefonts.py`, `test_android_gamelist.py`, `tests/*.py`, `dm/peanuts/profile/gen_runtime_profile.py check-all`, `scripts/check-profiles.sh`, then `scripts/check-publish.sh origin/dev`.
+- Run the checks ([CONTRIBUTING.md](../../CONTRIBUTING.md#testing)): `scripts/pr_ready.py` (nothing to fix), `packer/tests/test_docs.py`, `test_android_games.py`, `test_android_gamefonts.py`, `test_android_gamelist.py`, `tests/*.py`, `engine/peanuts/profile/gen_runtime_profile.py check-all`, `scripts/check-profiles.sh`, then `scripts/check-publish.sh origin/dev`.
 - The Supported games tables of `README.md` and `peanuts-docs/project/README.github.md` list the games of `release/release-titles.txt`, the release's games. The maintainer adds a game to that list after our own device runs, never the pull request. They and the issue forms follow it on main by themselves (`.github/workflows/catalog.yml`), so never edit the tables by hand. If the profile's name is in capitals, give the game's row in `release/games.tsv` the name players know.
 - Attached: the keys files of each driver's run (no `vk_prewarm.bin`). In the profile: `shader_files.tsv`, with the full and targeted split times and that their tables match. In the note's Status: the frame times and game speed per cap.
 - Only the game's own files: an engine change goes in its own pull request first. The one exception is a maintainer's migration, which moves a game's special case out of shared code into its profile in one change, with the label `migration` and an `Identical output:` line as proof ([CONTRIBUTING.md, Migrations](../../CONTRIBUTING.md#migrations)).

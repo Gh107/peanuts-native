@@ -1,6 +1,6 @@
 """The build queue (issue #348): a build asked while another runs waits its turn, kept in the app's own storage so a killed app goes on with it.
 
-The pure half runs on the JVM (android/app/src/jvmtest/java/dev/peanuts/build/BuildQueueJvmTest.java: order, the file, a run the process did not live
+The pure half runs on the JVM (app/src/jvmtest/java/dev/peanuts/build/BuildQueueJvmTest.java: order, the file, a run the process did not live
 through, a failure that does not stop the queue, removing, Cancel all, the same game twice, the batch's places, a pause, a damaged file), and so do the
 watchdog's rules (BuildWatchJvmTest: a hang, a packer that ended, a full disk, a process's end); they are skipped without a JDK. The source checks say that
 the service, Prepare, the pipeline, the library and the control interface keep to them."""
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 BUILD = APP / 'main/java/dev/peanuts/build'
 SRC = [BUILD / n for n in ('BuildQueue.java', 'BuildRequest.java', 'FileChoice.java', 'Reimport.java', 'BuildListener.java', 'BuildWatch.java')]
 TEST = APP / 'jvmtest/java/dev/peanuts/build/BuildQueueJvmTest.java'

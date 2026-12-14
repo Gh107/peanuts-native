@@ -123,4 +123,4 @@ Games with Resolution presets can show **Advanced (for testers)** when Tester se
 
 ## Sources
 
-`GameSettings.java`, `GameUpscaler.java`, `DlssTune.java`, `Prefs.java`, `Lsfg.java`, `Overlay.java`, `ResPresets.java`, `Profile.java`, `res/values/strings.xml`, `dm/games/*/game.tsv`, `android/README.md`.
+`GameSettings.java`, `GameUpscaler.java`, `DlssTune.java`, `Prefs.java`, `Lsfg.java`, `Overlay.java`, `ResPresets.java`, `Profile.java`, `res/values/strings.xml`, `games/*/game.tsv`, `app/README.md`.

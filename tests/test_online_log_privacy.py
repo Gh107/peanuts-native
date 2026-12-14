@@ -1,4 +1,4 @@
-"""Online play's run log, which players share on issues (dm/peanuts/net): nothing of the Nextendo account in it. nxlaunch.c's log_env hides every PN_NEXTENDO_* value
+"""Online play's run log, which players share on issues (engine/peanuts/net): nothing of the Nextendo account in it. nxlaunch.c's log_env hides every PN_NEXTENDO_* value
 (test_local_run_log.py), pn_account.c names no country, and pn_ssl.c's first_line logs a request's method and path with no query and with each segment that may
 name a player or an account as <id>. The C part compiles the production first_line with the address and undefined-behaviour sanitizers."""
 from pathlib import Path
@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SSL = ROOT / 'dm/peanuts/net/pn_ssl.c'
-ACCOUNT = ROOT / 'dm/peanuts/net/pn_account.c'
+SSL = ROOT / 'engine/peanuts/net/pn_ssl.c'
+ACCOUNT = ROOT / 'engine/peanuts/net/pn_account.c'
 
 
 class Account(unittest.TestCase):

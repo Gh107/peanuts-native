@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/EmulatorSaveJvmTest.java'
+SRC = REPO / 'app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/EmulatorSaveJvmTest.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

@@ -1,4 +1,4 @@
-"""Several game, update and DLC, and build folders (issue #546, dev.peanuts.folders): the list logic on the JVM (android/app/src/jvmtest's FolderListJvmTest;
+"""Several game, update and DLC, and build folders (issue #546, dev.peanuts.folders): the list logic on the JVM (app/src/jvmtest's FolderListJvmTest;
 skipped without a JDK), and against the sources: an install that had one folder of each keeps it (the first stays in its old key), every place that read the one
 game, update or DLC folder reads the lists, the folder pickers keep their request codes, and the new text keeps UI-RULES.md."""
 import re
@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 PEANUTS = APP / 'main/java/dev/peanuts'
 FOLDERS = PEANUTS / 'folders'
 

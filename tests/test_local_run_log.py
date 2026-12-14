@@ -1,5 +1,5 @@
 """Peanuts Local: no device address in a run log's start lines. nxlaunch.c writes every start line ("[nxlaunch] env KEY=VALUE") into the run log, and a
-join's DM_COOP holds the host's address; log_env puts <lan> for it by the host log's own rule (pn_local_ipv4_at, tested by dm/host/tests t_peanuts_local.c).
+join's DM_COOP holds the host's address; log_env puts <lan> for it by the host log's own rule (pn_local_ipv4_at, tested by engine/host/tests t_peanuts_local.c).
 The C part compiles the production log_env block against the production header."""
 from pathlib import Path
 import shutil
@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-NXLAUNCH = ROOT / 'android/app/src/main/cpp/nxlaunch.c'
-HEADER = ROOT / 'dm/peanuts/peanuts_local.h'
+NXLAUNCH = ROOT / 'app/src/main/cpp/nxlaunch.c'
+HEADER = ROOT / 'engine/peanuts/peanuts_local.h'
 BEGIN = '// PEANUTS begin: a start line into the run log'
 
 
@@ -21,7 +21,7 @@ def block(text):
 class Wiring(unittest.TestCase):
     def test_start_lines_go_through_log_env(self):
         launch = NXLAUNCH.read_text(encoding='utf-8')
-        self.assertIn('#include "../../../../../dm/peanuts/peanuts_local.h"', launch)
+        self.assertIn('#include "../../../../engine/peanuts/peanuts_local.h"', launch)
         start = launch[launch.index('JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_start('):]
         start = start[:start.index('\n}\n')]
         self.assertIn('log_env(kv, eq + 1);', start)

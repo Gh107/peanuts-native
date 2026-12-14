@@ -6,7 +6,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 README = REPO / 'peanuts-docs/multiplayer/local/README.md'
-LOCAL = REPO / 'android/app/src/main/java/dev/peanuts/local'
+LOCAL = REPO / 'app/src/main/java/dev/peanuts/local'
 
 
 def read(p): return p.read_text(encoding='utf-8')
@@ -20,7 +20,7 @@ class Docs(unittest.TestCase):
     def test_labels_are_the_apps(self):
         r = read(README)
         app = read(LOCAL / 'LocalText.java') + read(LOCAL / 'PlayTogether.java') + read(LOCAL / 'RoomsView.java') + \
-            read(REPO / 'android/app/src/main/java/dev/peanuts/ingame/PlayersTab.java') + read(REPO / 'android/app/src/main/java/dev/peanuts/ingame/PlayersList.java')
+            read(REPO / 'app/src/main/java/dev/peanuts/ingame/PlayersTab.java') + read(REPO / 'app/src/main/java/dev/peanuts/ingame/PlayersList.java')
         for label in re.findall(r'\*\*([^*]+)\*\*', r):
             if label in ('Users', 'Share log'):   # the app's own Settings section and log button, not Peanuts Local's
                 continue

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-# <module>.orig.bin for a pack made before the rewriter wrote it (dm/tools/patch_nso.py since 2026-11-14), without a rebuild.
+# <module>.orig.bin for a pack made before the rewriter wrote it (packer/patch_nso.py since 2026-11-14), without a rebuild.
 #   pack_origfill.py <pack> <game>                     main.orig.bin, when the pack has main.changed.tsv and no main.orig.bin
 #   pack_origfill.py <pack> <game> --module sdk        another module's file (--module all: every module of pack.tsv's modules row)
 # <pack> is the pack folder (<titleID>-work/android-pack); <game> the .nup, the dump folder, an exefs folder, or the module's own file.
 # The file holds the bytes the game's own module has at the runs of <module>.changed.tsv (offset and length, in the table's order), one run after the other: what a
-# companion package's code reads in place of the rewritten words (dm/peanuts/peanuts.c rt_orig_load), and what a package's load plan needs before it is installed
+# companion package's code reads in place of the rewritten words (engine/peanuts/peanuts.c rt_orig_load), and what a package's load plan needs before it is installed
 # (rt_code_rewritten: without the file every patch of main is refused, and the companion steers the game with button presses instead of calling it). The rewriter
 # writes exactly these bytes with a rewrite; here they are taken from the game's file again, so the result is the file a rebuild of the same pack would write.
 # Nothing is written unless the pack's code is made from this very file: the table's build ID is the module's, and outside the table's runs every byte of
 # <module>.patched.bin's code is the module's own (another game version, a mod's module, a damaged file: refused with the reason). The file is written beside
 # the others as <module>.orig.bin.part and renamed when it is complete; a file that is there is never written again, and no other file of the pack is touched.
 # The app does the same by itself at a game's start (dev.peanuts.pack.OrigFill, the same checks in Java; tests/test_origfill.py compares the two).
-# Needs lz4 for a compressed module, as the rewriter does (android/environment.yml). Exit code 0 when every asked file is there afterwards, 1 otherwise.
+# Needs lz4 for a compressed module, as the rewriter does (packer/environment.yml). Exit code 0 when every asked file is there afterwards, 1 otherwise.
 import argparse, os, sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'dm' / 'tools'), str(REPO / 'scripts')]
+sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'scripts')]
 import nso  # noqa: E402
 
 PART = '.orig.bin.part'   # the unfinished file's suffix (the runtime waits for a fresh one: peanuts.c rt_orig_pending)

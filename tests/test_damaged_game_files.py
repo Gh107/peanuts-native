@@ -2,12 +2,12 @@
 """A damaged or incomplete game file says so, and Retry is not offered for it (GitHub issue #561: Pokémon Legends: Z-A's data.trpfs, its index garbled by a
 damaged update, stopped the shader split with a raw struct.error and a Retry that failed the same way every time).
 
-- The split (dm/gfx/tools/shader_split.py): the FlatBuffers readers of Trinity's data.trpfd / data.trpfs check every offset against the file. A synthetic pair
+- The split (packer/shader_split.py): the FlatBuffers readers of Trinity's data.trpfd / data.trpfs check every offset against the file. A synthetic pair
   written here from the format trpfs_jobs documents is read as before; an index that points past the end of either file ends the split with one [RED] line
   that says the game file is damaged and names it, and a pack table that points outside the file does the same for trinity_shaders.
 - The app: the source checks say the importer's messages carry the words dev.peanuts.build.Compressed.failure looks for (its card words, beside the cut-off
   file's of #697, are tested in test_compressed.py), and that the build and the split's failure end as FILE_DAMAGED (the game's sheet, no Retry).
-The importer's check itself is tested in C (dm/peanuts/import/tests/verify_test.c); PrepareText's words in PrepareTextJvmTest. No game data."""
+The importer's check itself is tested in C (engine/peanuts/import/tests/verify_test.c); PrepareText's words in PrepareTextJvmTest. No game data."""
 import os
 import re
 import struct
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'dm' / 'gfx' / 'tools'))
+sys.path.insert(0, str(REPO / 'packer'))
 # shader_split takes DM_GAME at its import (its GAME profile); the Trinity readers need nothing of it: Pokémon Legends: Z-A's own profile, the game of #561
 _SAVED = {k: os.environ.pop(k, None) for k in ('DM_GAME', 'DM_GAMES_DIR')}
 os.environ['DM_GAME'] = '0100F43008C44000'
@@ -142,11 +142,11 @@ class Trinity(unittest.TestCase):
 
 
 class Frostbite(unittest.TestCase):
-    """Frostbite's superbundle tables and cas files (EA SPORTS FC 27), on the synthetic RomFS of dm/gfx/tests/test_frostbite.py: a cas file that does not hold
+    """Frostbite's superbundle tables and cas files (EA SPORTS FC 27), on the synthetic RomFS of packer/tests/test_frostbite.py: a cas file that does not hold
     a bundle manifest where its table says ended the split with a bare "ValueError: no bundle manifest at ... (frostbite.py:128)", which the build's card
     answered with a Retry that stopped at the same place every time"""
     def setUp(self):
-        sys.path.insert(0, str(REPO / 'dm' / 'gfx' / 'tests'))
+        sys.path.insert(0, str(REPO / 'packer' / 'tests'))
         import test_frostbite
         self.fx = test_frostbite.FrostbiteTests('test_name_hash'); self.fx.setUp(); self.addCleanup(self.fx.tearDown)
         self.root = Path(self.fx.root); self.cas = self.root / 'Data/NX/superbundlelayout/installpackage_00/cas_01.cas'
@@ -179,7 +179,7 @@ class Frostbite(unittest.TestCase):
         self.assertTrue(str(e.exception.code).startswith('[RED] /Data/NX/test.toc: the game file is damaged: '), str(e.exception.code))
 
     def test_the_words_are_the_ones_the_app_looks_for(self):
-        pt = (REPO / 'android/app/src/main/java/dev/peanuts/app/PrepareText.java').read_text(encoding='utf-8')
+        pt = (REPO / 'app/src/main/java/dev/peanuts/app/PrepareText.java').read_text(encoding='utf-8')
         self.assertIn('static final String DAMAGED = ": the game file is damaged: ";', pt)
 
 
@@ -187,18 +187,18 @@ class Wiring(unittest.TestCase):
     def src(self, rel): return (REPO / rel).read_text(encoding='utf-8')
 
     def test_the_import_and_the_split_end_as_file_damaged(self):
-        bs = self.src('android/app/src/main/java/dev/peanuts/build/BuildService.java')
+        bs = self.src('app/src/main/java/dev/peanuts/build/BuildService.java')
         self.assertRegex(bs, r'damaged = Compressed\.failure\(why, name, !deleted\);(?:[^\n]*\n){1,6}?\s*if \(damaged != null\) throw new BuildListener\.Failure\([^;]*BuildListener\.FILE_DAMAGED\);')
-        self.assertRegex(self.src('android/app/src/main/java/dev/peanuts/build/Prepare.java'),
+        self.assertRegex(self.src('app/src/main/java/dev/peanuts/build/Prepare.java'),
                          r'if \(dev\.peanuts\.app\.PrepareText\.CAUSE_DAMAGED\.equals\(cause\)\) throw new BuildListener\.Failure\(err, BuildListener\.FILE_DAMAGED\);')
-        pt = self.src('android/app/src/main/java/dev/peanuts/app/PrepareText.java')
+        pt = self.src('app/src/main/java/dev/peanuts/app/PrepareText.java')
         phrase = re.search(r'String DAMAGED = "([^"]+)"', pt).group(1)
-        self.assertIn(phrase.strip(': '), self.src('dm/gfx/tools/shader_split.py'))
+        self.assertIn(phrase.strip(': '), self.src('packer/shader_split.py'))
         self.assertRegex(pt, r'if \(red\.contains\(DAMAGED\)\)\s*\n\s*return (?:coded\(ID_DAMAGED, [^;]*?)?new Failure\([^;]*FIX_NONE, CAUSE_DAMAGED')   # with its error id (coded) or without
 
     def test_the_importers_words(self):   # every message of the check carries the words Compressed.failure looks for, after "<file>: <role>"
-        mark = re.search(r'String DAMAGED = "([^"]+)"', self.src('android/app/src/main/java/dev/peanuts/build/Compressed.java')).group(1)
-        v = self.src('dm/peanuts/import/nx_verify.c'); n = self.src('dm/peanuts/import/nximport.c')
+        mark = re.search(r'String DAMAGED = "([^"]+)"', self.src('app/src/main/java/dev/peanuts/build/Compressed.java')).group(1)
+        v = self.src('engine/peanuts/import/nx_verify.c'); n = self.src('engine/peanuts/import/nximport.c')
         self.assertIn(f'nx_err("%s{mark}%s", what, why)', v)
         self.assertGreaterEqual(n.count(f'"%s{mark}%s is %llu bytes'), 2)
         for role in ('"%s: the base game"', '"%s: the update v%u"', '"%s: the DLC %016llx"'): self.assertIn(role, n)

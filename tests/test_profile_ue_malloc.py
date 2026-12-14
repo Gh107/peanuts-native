@@ -1,4 +1,4 @@
-"""Every profile's ue_malloc rows: what the launcher passes as DM_UE_MALLOC (android/app/build.gradle ueMallocOf), through the host's own parser (dm/host/ue_malloc_row.h).
+"""Every profile's ue_malloc rows: what the launcher passes as DM_UE_MALLOC (app/build.gradle ueMallocOf), through the host's own parser (engine/host/ue_malloc_row.h).
 
 Batman: Arkham Knight 1.0.5's allocator row was compiled into hle_uemalloc.c (k_ue) until it moved to its profile. These checks hold the move to "no change": the string the
 launcher builds from its game.tsv parses, for that main build, to exactly the values the compiled row had; no other profile gets the environment line; and each row's cut is
@@ -14,8 +14,8 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-GAMES = ROOT / 'dm/games'
-GRADLE = ROOT / 'android/app/build.gradle'
+GAMES = ROOT / 'games'
+GRADLE = ROOT / 'app/build.gradle'
 BATMAN, BATMAN_MAIN = '0100ACD0163D0000', 'feae83dc9e9fb34c77d0a62f1fa9ae9f'
 # hle_uemalloc.c's k_ue row before the move: layout UE3, object, vtable, cut, the instruction the cut leaves
 OLD_K_UE = ('UE3', 0x51818c0, 0x329a408, 0x192ec14, 0x140004a4)
@@ -54,7 +54,7 @@ def parse_c(cases):
         c, exe = pathlib.Path(tmp, 'p.c'), pathlib.Path(tmp, 'p')
         c.write_text(src)
         subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all',
-                        '-I', str(ROOT / 'dm/host'), str(c), '-o', str(exe)], check=True)
+                        '-I', str(ROOT / 'engine/host'), str(c), '-o', str(exe)], check=True)
         out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split('\n')
     return [(int(a), int(b), int(c, 16), int(d, 16), int(e, 16), int(f, 16)) for a, b, c, d, e, f in (l.split() for l in out if l)]
 
@@ -107,9 +107,9 @@ class Environment(unittest.TestCase):
 
 
 def profile_cuts(g):
-    """The profile's CUTS as the rewriter reads them: its patches.tsv rows (dm/tools/nso_match.py read_patch_table), and the CUTS of its patches.py if it has one"""
+    """The profile's CUTS as the rewriter reads them: its patches.tsv rows (packer/nso_match.py read_patch_table), and the CUTS of its patches.py if it has one"""
     import sys
-    sys.path.insert(0, str(ROOT / 'dm/tools'))
+    sys.path.insert(0, str(ROOT / 'packer'))
     from nso_match import read_patch_table
     cuts = {}
     if (GAMES / g / 'patches.tsv').is_file():
@@ -124,9 +124,9 @@ def profile_cuts(g):
 class CutMatchesPatches(unittest.TestCase):
     def test_row_cut_is_the_patches_py_cut(self):
         """Each row's cut is one its patch tables make, with the instruction the host checks; or, for a profile that names rule ue3_gmalloc and has no cut there, the rule's
-        (patch_nso.py ue3_gmalloc_sites: a b from the setup's first word; the word against the game's main: dm/tools/tests/test_ue3_gmalloc.py ListedSites)"""
+        (patch_nso.py ue3_gmalloc_sites: a b from the setup's first word; the word against the game's main: packer/tests/test_ue3_gmalloc.py ListedSites)"""
         import sys
-        sys.path.insert(0, str(ROOT / 'dm/tools'))
+        sys.path.insert(0, str(ROOT / 'packer'))
         from nso_match import read_patch_table
         for g in games():
             spec = ue_malloc_of(g)

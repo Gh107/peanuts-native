@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'scripts'))
-sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+sys.path.insert(0, str(REPO / 'packer'))
 import vk_android_delta as delta  # noqa: E402
 import vk_impact  # noqa: E402
 import pr_ready  # noqa: E402
@@ -54,9 +54,9 @@ class ImpactLines(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
         self.git('init', '-q', '-b', 'main')
         self.write('release/release-titles.txt', G + '\n')
-        for g, name in ((G, 'Release Game'), (H, 'Source Game')): self.write(f'dm/games/{g}/game.tsv', f'name\t{name}\n')
-        self.write(f'dm/games/{G}/smoke.tsv', 'reach\t100@30\n')
-        self.write('dm/gfx/tools/vk_android_spv.py', '# a pass\n')
+        for g, name in ((G, 'Release Game'), (H, 'Source Game')): self.write(f'games/{g}/game.tsv', f'name\t{name}\n')
+        self.write(f'games/{G}/smoke.tsv', 'reach\t100@30\n')
+        self.write('packer/vk_android_spv.py', '# a pass\n')
         self.commit('base')
         self.git('branch', 'base')
         self.git('checkout', '-q', '-b', 'pr')
@@ -90,10 +90,10 @@ class ImpactLines(unittest.TestCase):
                                {G: (1, c), H: (25, {**c, 'changed': 0, 'failing': 0, 'stages': {}})})
 
     def test_not_measured_then_measured(self):
-        self.write('dm/host/hle_x.c', 'int a;\n')
+        self.write('engine/host/hle_x.c', 'int a;\n')
         self.commit('host only')
         self.assertNotIn('translator entries', self.impact(), 'a change no library depends on')
-        self.write('dm/gfx/tools/vk_android_spv.py', '# a pass, changed\n')
+        self.write('packer/vk_android_spv.py', '# a pass, changed\n')
         self.commit('a translator pass')
         mb, head = vk_impact.revs('base', 'HEAD', self.repo)
         self.assertIn(f'translator entries: not measured. For each game you have: scripts/vk_impact.py {mb[:12]}..{head[:12]}', self.impact())
@@ -109,8 +109,8 @@ class ImpactLines(unittest.TestCase):
 
     def test_phone_route_is_no_mac_route(self):
         # a route of only android_ rows is a phone's (device_smoke.py): the table says so, and the Mac's regress.py is not offered for it
-        self.write(f'dm/games/{G}/smoke.tsv', '# phone only\nandroid_save\tnew\nandroid_reach\t100@30\n')
-        self.write('dm/gfx/tools/vk_android_spv.py', '# a pass, changed\n')
+        self.write(f'games/{G}/smoke.tsv', '# phone only\nandroid_save\tnew\nandroid_reach\t100@30\n')
+        self.write('packer/vk_android_spv.py', '# a pass, changed\n')
         self.commit('a translator pass, a phone route')
         with tempfile.TemporaryDirectory() as work:
             self.measured(work)
@@ -120,10 +120,10 @@ class ImpactLines(unittest.TestCase):
 
     def test_pasted_table_answers_the_chain_guardrail(self):
         # one path: the chain guardrail names the tool, and what pr_ready.py --impact --vk-work prints, pasted as the body, is the table it asks for
-        self.write('dm/gfx/tools/vk_android_spv.py', '# a pass, changed\n')
+        self.write('packer/vk_android_spv.py', '# a pass, changed\n')
         self.commit('a translator pass')
         out = self.pr_ready()
-        self.assertIn('chain: shader chain change (dm/gfx/tools/vk_android_spv.py)', out)
+        self.assertIn('chain: shader chain change (packer/vk_android_spv.py)', out)
         self.assertIn('scripts/vk_impact.py counts them', out)
         self.assertIn('translator entries: not measured. For each game you have: scripts/vk_impact.py', out)
         with tempfile.TemporaryDirectory() as work:
@@ -137,7 +137,7 @@ class ImpactLines(unittest.TestCase):
 
     def test_split_tools_reach_the_report(self):
         # the split's romfs.py is not every-game code, yet it makes every package: the impact analysis still says how to measure it
-        self.write('dm/tools/romfs.py', '# a reader\n')
+        self.write('packer/romfs.py', '# a reader\n')
         self.commit('the split')
         self.assertIn('translator entries: not measured', self.impact())
 
@@ -155,9 +155,9 @@ class GuardrailFiles(unittest.TestCase):
         self.assertGreater(len(counted), 20)
         self.assertEqual([p for p in counted if not vk_impact.CHAIN.match(p)], [])
         # the translator's whole vendored source is counted, not only the project the file lists name (#2029); the names are xlate_tree.py's
-        sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+        sys.path.insert(0, str(REPO / 'packer'))
         import xlate_tree
-        vendored = [p for p in xlate_tree.files() if p.startswith('dm/third_party/')]
+        vendored = [p for p in xlate_tree.files() if p.startswith('third_party/')]
         self.assertGreater(len(vendored), 100)
         self.assertEqual([p for p in vendored if not is_chain(p)], [])
 

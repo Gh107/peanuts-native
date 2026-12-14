@@ -1,6 +1,6 @@
 """Peanuts Native supports Switch 1 games only (owner, 2026-11-26). Before the detach from Banana Native
 (2026-12-02) upstream-update.sh refused a tracked path that scripts/dropped.py names; this test keeps
-that guard: no tracked file may be a Switch 2 profile (dm/games/04...) or another path Peanuts does not carry."""
+that guard: no tracked file may be a Switch 2 profile (games/04...) or another path Peanuts does not carry."""
 import os
 import subprocess
 import sys
@@ -21,8 +21,8 @@ class SwitchOneOnly(unittest.TestCase):
         self.assertEqual(bad, [], "Peanuts Native does not carry these (scripts/dropped.py): " + ", ".join(bad[:20]))
 
     def test_the_guard_sees_a_switch_2_profile(self):
-        self.assertTrue(dropped.dropped("dm/games/0400000000000000/game.tsv"))
-        self.assertFalse(dropped.dropped("dm/games/01007EF00011E000/game.tsv"))
+        self.assertTrue(dropped.dropped("games/0400000000000000/game.tsv"))
+        self.assertFalse(dropped.dropped("games/01007EF00011E000/game.tsv"))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-"""dm/peanuts/reuse/split_reuse.py (issue #120): the shader split keeps the scan results of game files that did not change across builds and scans only the
+"""engine/peanuts/reuse/split_reuse.py (issue #120): the shader split keeps the scan results of game files that did not change across builds and scans only the
 others; its outputs are always the ones a split without it makes, byte for byte. shader_split.py runs as on the phone (a .nup's RomFS, PN_REUSE_DIR), on a
-synthetic game packed with dm/tools/nup_pack.py (raw files, so no zstd): BNSH and SARC files with shaders made as the targeted split's test makes them, and files
+synthetic game packed with packer/nup_pack.py (raw files, so no zstd): BNSH and SARC files with shaders made as the targeted split's test makes them, and files
 without any. No game files."""
 import os
 import pickle
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'dm/tools/tests'), str(REPO / 'dm/peanuts/reuse')]
+sys.path[:0] = [str(REPO / 'packer/tests'), str(REPO / 'engine/peanuts/reuse')]
 from test_split_targeted import BUILD, GAME, TABLES, bnsh, ps, sarc, ss, vs   # noqa: E402  (its synthetic shader files)
 import split_reuse   # noqa: E402
 
@@ -51,7 +51,7 @@ class SplitReuse(unittest.TestCase):
         main = dump / 'base' / 'exefs' / 'main'; main.parent.mkdir(parents=True, exist_ok=True)
         main.write_bytes(b'NSO0' + bytes(0x3c) + BUILD + bytes(0x100 - 0x50))
         out = self.tmp / f'game{self.n}.nup'
-        r = subprocess.run([sys.executable, REPO / 'dm/tools/nup_pack.py', dump, out, '--raw'], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, REPO / 'packer/nup_pack.py', dump, out, '--raw'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return out
 
@@ -62,7 +62,7 @@ class SplitReuse(unittest.TestCase):
         if reuse: env['PN_REUSE_DIR'] = str(self.reuse)
         else: env['PN_REUSE'] = '0'
         env.update(extra)
-        r = subprocess.run([sys.executable, REPO / 'dm/gfx/tools/shader_split.py', f'{nup}:base/romfs', f'{nup}:base/exefs/main', out / 'pkg',
+        r = subprocess.run([sys.executable, REPO / 'packer/shader_split.py', f'{nup}:base/romfs', f'{nup}:base/exefs/main', out / 'pkg',
                             *[out / t for t in TABLES]], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         line = [l for l in r.stdout.splitlines() if l.startswith('split reuse')]
@@ -164,7 +164,7 @@ class SplitReuse(unittest.TestCase):
             main = dump / 'base' / 'exefs' / 'main'; main.parent.mkdir(parents=True, exist_ok=True)
             main.write_bytes(b'NSO0' + bytes(0x3c) + BUILD + bytes(0x100 - 0x50))
             nup = self.tmp / f'dir{len(dirs)}.nup'
-            r = subprocess.run([sys.executable, REPO / 'dm/tools/nup_pack.py', dump, nup, '--raw'], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, REPO / 'packer/nup_pack.py', dump, nup, '--raw'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             os.environ['PN_REUSE_DIR'] = str(self.reuse)
             try: keys.append(split_reuse.Context(None, {}, None, None, [], pickle.Unpickler).key((f'{nup}:base/romfs/Data/a.data', 'Data/a.data')))
@@ -244,7 +244,7 @@ class SplitReuse(unittest.TestCase):
         try:
             parts = [split_reuse.Context(None, {}, None, None, [], pickle.Unpickler).part]
             copy = self.tmp / 'mod' / 'split_reuse.py'; copy.parent.mkdir()
-            copy.write_text((REPO / 'dm/peanuts/reuse/split_reuse.py').read_text(encoding='utf-8') + '\n# another rule\n', encoding='utf-8')
+            copy.write_text((REPO / 'engine/peanuts/reuse/split_reuse.py').read_text(encoding='utf-8') + '\n# another rule\n', encoding='utf-8')
             import importlib.util
             spec = importlib.util.spec_from_file_location('split_reuse_changed', copy)
             changed = importlib.util.module_from_spec(spec); spec.loader.exec_module(changed)

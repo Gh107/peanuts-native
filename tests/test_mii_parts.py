@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-MII = REPO / 'android/app/src/main/java/dev/peanuts/mii'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/mii/MiiPartsJvmTest.java'
+MII = REPO / 'app/src/main/java/dev/peanuts/mii'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/mii/MiiPartsJvmTest.java'
 SOURCES = [MII / n for n in ('MiiStore.java', 'MiiParts.java', 'Tegra.java', 'MiiLook.java', 'MiiPixels.java')]
 
 
@@ -25,7 +25,7 @@ class MiiPartsJvm(unittest.TestCase):
             self.assertIn('PASS', r.stdout)
 
 
-LOOK_TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/mii/MiiLookJvmTest.java'
+LOOK_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/mii/MiiLookJvmTest.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

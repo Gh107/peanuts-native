@@ -1,5 +1,5 @@
 """What goes into a build (GitHub issue #867): the player picks the update (or none) and leaves DLC out on the game page's Build area, also when one file holds the
-game, its update and its DLC. The choice is dev.peanuts.build.FileChoice (plain Java: FileChoiceJvmTest); the importer's half is C (dm/peanuts/import/tests/
+game, its update and its DLC. The choice is dev.peanuts.build.FileChoice (plain Java: FileChoiceJvmTest); the importer's half is C (engine/peanuts/import/tests/
 take_test.c). The source checks say that every way to a build carries it: the page, Build all, Resume, the control interface, Import again and the queue's file."""
 import re
 import shutil
@@ -9,12 +9,12 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 PN = APP / 'main/java/dev/peanuts'
 BUILD, UI = PN / 'build', PN / 'ui'
 SRC = [BUILD / n for n in ('FileChoice.java', 'Reimport.java', 'BuildRequest.java')]
 TEST = APP / 'jvmtest/java/dev/peanuts/build/FileChoiceJvmTest.java'
-IMPORT = REPO / 'dm/peanuts/import'
+IMPORT = REPO / 'engine/peanuts/import'
 
 
 def read(p):

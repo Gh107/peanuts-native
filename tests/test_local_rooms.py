@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 LOCAL = APP / 'main/java/dev/peanuts/local'
 TESTS = APP / 'jvmtest/java/dev/peanuts/local'
 SOURCES = [LOCAL / n for n in ('RoomState.java', 'RoomTxt.java', 'RoomCompat.java')]

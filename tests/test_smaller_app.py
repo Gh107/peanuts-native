@@ -3,7 +3,7 @@
 import unittest
 from pathlib import Path
 
-APP = Path(__file__).resolve().parents[1] / 'android/app/src'
+APP = Path(__file__).resolve().parents[1] / 'app/src'
 
 
 def read(p): return p.read_text(encoding='utf-8')

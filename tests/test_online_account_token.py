@@ -1,4 +1,4 @@
-"""Online play: the Nextendo game token the host puts into the id_token unescaped (dm/peanuts/net/pn_account.c). It is checked where it comes in, from the
+"""Online play: the Nextendo game token the host puts into the id_token unescaped (engine/peanuts/net/pn_account.c). It is checked where it comes in, from the
 launcher's start lines and from a renewal during the run (Native.nextendoToken -> nxlaunch.c -> nxhost_nextendo_token), and swapped under a lock.
 The C part compiles the production token_ok against a stand-in for g_nex."""
 from pathlib import Path
@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ACCOUNT = ROOT / 'dm/peanuts/net/pn_account.c'
-NXLAUNCH = ROOT / 'android/app/src/main/cpp/nxlaunch.c'
-NATIVE = ROOT / 'android/app/src/main/java/dev/peanuts/app/Native.java'
+ACCOUNT = ROOT / 'engine/peanuts/net/pn_account.c'
+NXLAUNCH = ROOT / 'app/src/main/cpp/nxlaunch.c'
+NATIVE = ROOT / 'app/src/main/java/dev/peanuts/app/Native.java'
 
 
 def function(text, head):

@@ -11,12 +11,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class RunningDisplay(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
     def test_running_policy_window_changes_and_ui_fg_release(self):
-        java = ROOT / 'android/app/src/main/java'
+        java = ROOT / 'app/src/main/java'
         lsfg = (java / 'dev/peanuts/app/Lsfg.java').read_text()
         push = lsfg[lsfg.index('    static void push(Context c, String titleId) {'):lsfg.rfind('\n}')]
         sources = {
             'android/content/Context.java': 'package android.content; public class Context {public boolean enabled;}',
-            'android/app/Activity.java': '''package android.app;
+            'app/Activity.java': '''package android.app;
 public class Activity extends android.content.Context {
     public final android.view.Window window=new android.view.Window();
     public android.view.Display display;
@@ -229,7 +229,7 @@ public class DisplayTest {
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_requested_frame_generation_state_precedes_rendering(self):
-        text = (ROOT / 'dm/gfx/vk_android/vka_framegen.c').read_text()
+        text = (ROOT / 'engine/gfx/vk_android/vka_framegen.c').read_text()
         init = text[text.index('static void settings_init(void) {'):text.index('// PEANUTS: let window display policy')]
         requested = text[text.index('int nxhost_framegen_enabled(void) {'):text.index('void nxhost_framegen_set(')]
         setter = text[text.index('void nxhost_framegen_set('):text.index('int nxhost_framegen_status(')]

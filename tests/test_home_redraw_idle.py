@@ -1,4 +1,4 @@
-"""Home while nobody uses it (dev.peanuts.ui.Ambient; on the JVM with android/app/src/jvmtest's AmbientJvmTest, skipped without a JDK): the drifting
+"""Home while nobody uses it (dev.peanuts.ui.Ambient; on the JVM with app/src/jvmtest's AmbientJvmTest, skipped without a JDK): the drifting
 background on both screens (PeanutBackgroundView, Classic's peanuts and the moving themes) and the glass that follows it (Glass.watch) drew a frame many
 times a second forever. Home's two backgrounds now stand still 15 s after the last touch, key, stick or focus change and move again on the next input,
 from where they stopped; they still stop while Home is paused (a game runs) and under reduced motion. The checks below read the sources: what must stay
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
 BANANA = APP / 'main/java/dev/peanuts/app'
 TEST = APP / 'jvmtest/java/dev/peanuts/ui/AmbientJvmTest.java'

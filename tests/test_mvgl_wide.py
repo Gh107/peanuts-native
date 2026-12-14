@@ -12,7 +12,7 @@ from pathlib import Path
 import lz4.block
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'dm/tools/fuzz'))
+sys.path.insert(0, str(REPO / 'packer/fuzz'))
 import fuzz_shader_split as fz
 ss = fz.ss
 import mvgl

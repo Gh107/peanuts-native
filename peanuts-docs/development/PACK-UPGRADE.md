@@ -13,7 +13,7 @@ There is one such file now. It was checked on a PC (the tests below, and a real 
 The game runs with its code rewritten, so some words in memory differ from the game's file.
 `main.changed.tsv` lists them as runs (offset and length). `main.orig.bin` holds the file's own bytes of those
 runs, one run after the other in the table's order. The companion runtime needs it for two things
-(`dm/peanuts/peanuts.c`, `rt_orig_load`):
+(`engine/peanuts/peanuts.c`, `rt_orig_load`):
 
 - A companion that reads the game's code (to know the build, or to take an address from an instruction) gets
   the file's bytes in place of the rewritten ones.
@@ -21,7 +21,7 @@ runs, one run after the other in the table's order. The companion runtime needs 
   own functions) is only given one when the runtime can tell which code the rewriter changed. Without
   `main.orig.bin` every patch of the plan is refused, and the companion falls back to pressing buttons.
 
-The rewriter has written the file since 2026-11-14 (`dm/tools/patch_nso.py`). A pack built before that has
+The rewriter has written the file since 2026-11-14 (`packer/patch_nso.py`). A pack built before that has
 `main.changed.tsv` and `main.patched.bin`, but no `main.orig.bin`.
 
 ### What the app does

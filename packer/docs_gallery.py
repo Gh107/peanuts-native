@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+# Writes the games gallery in peanuts-docs/reference/nxnative.md (upstream nxnative's README; between its gallery markers) from peanuts-docs/images/gallery.tsv: one cell per row of the table, three to a row, in the table's order.
+# The table is the source: a new game is a row in it (usually at the end), so two pull requests that each add a game change one line each instead of moving every cell after
+# the first one; .gitattributes merges the table with the union driver. Columns: image (a file in peanuts-docs/images), name (the caption and the image's alt text), note (the small
+# line under it: a remark, such as "60 fps with 1.0.1"; empty for most games) and the base game's title ID, which links the name to its game note.
+# Run it after changing the table; --check only reports whether peanuts-docs/reference/nxnative.md is current (packer/tests/test_docs.py runs it).
+# Usage: docs_gallery.py [--check]
+import html, pathlib, re, sys
+
+REPO = pathlib.Path(__file__).resolve().parents[1]
+TABLE = REPO / 'peanuts-docs' / 'images' / 'gallery.tsv'
+OUT = REPO / 'peanuts-docs' / 'reference' / 'nxnative.md'
+UP = '../../'   # OUT's way back to the repository's root, for the links of its cells
+BEGIN = '<!-- gallery: written by packer/docs_gallery.py from peanuts-docs/images/gallery.tsv; change the table, then run it -->'
+END = '<!-- end of gallery -->'
+PER_ROW = 3
+
+
+def _dropped(tid):   # PEANUTS: a profile Peanuts Native does not carry (scripts/dropped.py: the Switch 2 profiles)
+    sys.path.insert(0, str(REPO / 'scripts'))
+    import dropped
+    return dropped.dropped_title(tid)
+
+
+def rows():
+    out = []
+    seen = {'image': {}, 'name': {}, 'title ID': {}}
+    for n, line in enumerate(TABLE.read_text(encoding='utf-8').splitlines(), 1):
+        if not line.strip() or line.startswith('#'): continue
+        c = line.split('\t')
+        if len(c) != 4: sys.exit(f'{TABLE.name}:{n}: 4 columns expected (image, name, note, title ID), {len(c)} found')
+        image, name, note, tid = c
+        if not (REPO / 'peanuts-docs' / 'images' / image).is_file(): sys.exit(f'{TABLE.name}:{n}: no image peanuts-docs/images/{image}')
+        if not re.fullmatch(r'[0-9A-F]{16}', tid): sys.exit(f'{TABLE.name}:{n}: a title ID is 16 hex digits: {tid!r}')
+        if not (REPO / 'games' / tid / 'README.md').is_file() and not _dropped(tid): sys.exit(f'{TABLE.name}:{n}: no game note games/{tid}/README.md')   # PEANUTS: a Switch 2 game's row stays (upstream's gallery), its note is not carried
+        # A union merge can retain two different captions for the same game, so check its image and title ID too.
+        for field, value in (('image', image), ('name', name), ('title ID', tid)):
+            if value in seen[field]:
+                sys.exit(f'{TABLE.name}:{n}: duplicate {field} {value!r} (first at line {seen[field][value]}): merge the rows by hand')
+            seen[field][value] = n
+        out.append((image, name, note, tid))
+    return out
+
+
+def cell(image, name, note, tid):
+    # Attributes use double quotes; apostrophes in existing captions need no escaping.
+    image, name, note = (html.escape(s, quote=False).replace('"', '&quot;') for s in (image, name, note))
+    caption = f'<a href="{UP}games/{tid}/README.md">{name}</a>'
+    detail = f'<br>{note}' if note else ''   # a game with no remark has only its caption
+    # <small> is one step below the body text; <sub> would be smaller still and lower the baseline.
+    return f'<td align="center" valign="top" width="33%"><img src="{UP}peanuts-docs/images/{image}" width="256" alt="{name}"><br><small><b>{caption}</b>{detail}</small></td>'
+
+
+def gallery():
+    r = rows()
+    lines = ['<table>']
+    for i in range(0, len(r), PER_ROW):
+        row = [cell(*x) for x in r[i:i + PER_ROW]]
+        lines += ['<tr>'] + row + ['<td></td>'] * (PER_ROW - len(row)) + ['</tr>']   # a short last row is filled with empty cells, as README had it
+    return '\n'.join(lines + ['</table>'])
+
+
+def readme():
+    text = OUT.read_text(encoding='utf-8')
+    if text.count(BEGIN) != 1 or text.count(END) != 1: sys.exit(f'{OUT.name}: the gallery markers ({BEGIN} … {END}) must appear once each')
+    head, rest = text.split(BEGIN)
+    if END not in rest: sys.exit(f'{OUT.name}: the gallery end marker must follow the begin marker')
+    return head + BEGIN + '\n' + gallery() + '\n' + END + rest.split(END, 1)[1]
+
+
+if __name__ == '__main__':
+    text = readme()
+    if '--check' in sys.argv[1:]:
+        if OUT.read_text(encoding='utf-8') != text: sys.exit(f'{OUT.name}: the gallery is out of date: run packer/docs_gallery.py')
+    else:
+        OUT.write_text(text, encoding='utf-8', newline='\n')   # LF on Windows too: the file is kept byte for byte (.gitattributes: -text)

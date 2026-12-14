@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
-PEANUTS = REPO / 'android/app/src/main/java/dev/peanuts'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/SaveCompareJvmTest.java'
-RULES_TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/SavesFolderJvmTest.java'
+SRC = REPO / 'app/src/main/java/dev/peanuts/app'
+PEANUTS = REPO / 'app/src/main/java/dev/peanuts'
+TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/SaveCompareJvmTest.java'
+RULES_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/SavesFolderJvmTest.java'
 
 
 def read(name):

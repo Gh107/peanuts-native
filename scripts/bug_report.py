@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CHAIN_H = 'dm/gfx/nvn/dmsh_chain.h'
+CHAIN_H = 'engine/gfx/nvn/dmsh_chain.h'
 TOTAL_CAP = 20 * 1024 * 1024    # the zip's text content, before compression
 FILE_CAP = 4 * 1024 * 1024      # one file: longer ones keep the first and last half of this
 CRASH_MAX, CRASH_DAYS = 3, 7
@@ -32,7 +32,7 @@ ALLOWED = (
     '<dump folder>/<title ID>_build/logs/*.log and *.txt (the NSP script\'s step logs; regular text files directly in logs/, nothing else under the dump folder)',
     'the file given with --ios-log (a text file other than .keys)',
     '~/Library/Logs/DiagnosticReports/ crash reports (.ips, .crash) of dmhost or the app, the newest 3 of the last 7 days',
-    'Info.plist of the app (a few keys), game.tsv of the profile (name and build rows), dm/gfx/nvn/dmsh_chain.h, the names of the b-<V> folders in the app\'s Contents/Resources/msl/ or the build\'s shader/, shader/cache/ and shader/ios/',
+    'Info.plist of the app (a few keys), game.tsv of the profile (name and build rows), engine/gfx/nvn/dmsh_chain.h, the names of the b-<V> folders in the app\'s Contents/Resources/msl/ or the build\'s shader/, shader/cache/ and shader/ios/',
 )
 
 HEX = r'[0-9a-fA-F]'
@@ -121,7 +121,7 @@ def tsv_rows(path):
 
 def profile_info(tid, build):
     """(name, [(version, display version)]) from the profile's game.tsv: the repository's, else the NSP script's provisional one"""
-    for g in (REPO / 'dm/games' / tid / 'game.tsv', *( [build / 'profile' / tid / 'game.tsv'] if build else [])):
+    for g in (REPO / 'games' / tid / 'game.tsv', *( [build / 'profile' / tid / 'game.tsv'] if build else [])):
         rows = tsv_rows(g)
         if rows:
             name = next((r[1] for r in rows if r[0] == 'name' and len(r) > 1), None)

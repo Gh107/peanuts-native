@@ -1,4 +1,4 @@
-"""dm/tools/patch_nso.py in_forks (issue #120): where multiprocessing cannot start (no _multiprocessing, as in the phone's embedded CPython) the rewriter's x18 and
+"""packer/patch_nso.py in_forks (issue #120): where multiprocessing cannot start (no _multiprocessing, as in the phone's embedded CPython) the rewriter's x18 and
 spin phases fork their workers themselves. The function is taken out of patch_nso.py (the script rewrites a module when it runs, so it is not imported) and run
 with stand-ins for what it uses. The results must be in_serial's, in order; a child that fails, or ends without its results, fails the call, and leaves no child
 behind. Skipped where os.fork is missing (Windows). No game files."""
@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = (REPO / 'dm/tools/patch_nso.py').read_text(encoding='utf-8')
+SRC = (REPO / 'packer/patch_nso.py').read_text(encoding='utf-8')
 
 
 def borrowed(names, workers, os_=os):
@@ -243,21 +243,21 @@ class Wiring(unittest.TestCase):
     def test_the_kept_files_have_the_forks(self):
         # every earlier patch_nso.py kept as an equivalent (scripts/pack_android.py EQUIV: a pack whose key was made with it counts as up to date) has the
         # current file's in_forks spans, byte for byte: a file from before in_forks (#164, #177, #290 and 0.1.8's e13378e6 were such files) rewrites
-        # without them on a phone. The files kept are capped by dm/tools/tests/test_rewriter_equiv.py (the tools of the newest releases and of the
+        # without them on a phone. The files kept are capped by packer/tests/test_rewriter_equiv.py (the tools of the newest releases and of the
         # commits since); the ones from before dev 0.1.10's speed round left with that cap, as no tool set of the window used them, and the rest when the
         # Unity 2018 ThreadedStreamBuffer rule went on for every Unity 2018 module (their output differs there: test_rewriter_equiv.py Proof). None kept is fine
         for before in ('6bc30f06074b', 'eaf706b807d5', '2590f2d24457', 'e13378e630c8',   # the files before #164, before #177, before #290, and #481's
                        '6eb250120879', '927e362746e8', '92ddfa4de33d', 'c45809734f23', 'f9d6c1b9b897', 'fa6ed18daf1f'):   # before the rule ran on every Unity 2018 module
-            self.assertFalse((REPO / f'dm/tools/rewriter_equiv/patch_nso.py.{before}').exists())
-        files = sorted((REPO / 'dm/tools/rewriter_equiv').glob('patch_nso.py.*'))
+            self.assertFalse((REPO / f'packer/rewriter_equiv/patch_nso.py.{before}').exists())
+        files = sorted((REPO / 'packer/rewriter_equiv').glob('patch_nso.py.*'))
         for f in files:
             self.assertEqual(forks(f.read_text(encoding='utf-8')), forks(SRC), f'{f.name}: in_forks is not the current file\'s')
 
     def test_the_pack_script_runs_it_in_the_worker(self):
         pack = (REPO / 'scripts/pack_android.py').read_text(encoding='utf-8')
-        self.assertIn("rc = pn_rewrite_worker(REPO / 'dm/tools/patch_nso.py'", pack)
+        self.assertIn("rc = pn_rewrite_worker(REPO / 'packer/patch_nso.py'", pack)
         self.assertIn("start_new_session=True", pack)
-        svc = (REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
+        svc = (REPO / 'app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
         self.assertIn('PackEngine.setenv("PN_REWRITE_J"', svc)
 
 

@@ -1,4 +1,4 @@
-"""dm/peanuts/reuse/shader_reuse.py (issue #120): the shaders step keeps the shaders of the pack's older library whose translation comes out the same and translates the
+"""engine/peanuts/reuse/shader_reuse.py (issue #120): the shaders step keeps the shaders of the pack's older library whose translation comes out the same and translates the
 others, with a sample translated to check. The libraries here are small ones in the layout of dmsh_abi_vk.h (raw modules, no zstd needed); vk_android_build.py is
 stood in for by a script that does what its delta path does with a manifest (keep an older entry whose hash is the manifest's, translate the rest) and "translates" a
 shader as a function of its key, its facts, its pixel shaders' facts and one input the reuse rule does not know (unseen.tsv), so a change there is caught by the
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'dm/peanuts/reuse'), str(REPO / 'dm/gfx/tools'), str(REPO / 'dm/games')]
+sys.path[:0] = [str(REPO / 'engine/peanuts/reuse'), str(REPO / 'packer'), str(REPO / 'games')]
 import shader_reuse as sr   # noqa: E402
 import vk_android_delta as delta   # noqa: E402
 
@@ -176,7 +176,7 @@ class Base(unittest.TestCase):
         self.pack = self.d / 'pack' / 'shaders'; self.out = self.d / 'lib'; self.res = self.d / 'xlate'; self.reuse = self.d / 'reuse' / GAME   # as no_backup/reuse/<title ID>
         self.log = self.d / 'fake.log'
         fake = self.d / 'fake_build.py'
-        fake.write_text(FAKE.format(tools=str(REPO / 'dm/gfx/tools'), games=str(REPO / 'dm/games'), reuse=str(REPO / 'dm/peanuts/reuse'), tests=str(Path(__file__).parent)))
+        fake.write_text(FAKE.format(tools=str(REPO / 'packer'), games=str(REPO / 'games'), reuse=str(REPO / 'engine/peanuts/reuse'), tests=str(Path(__file__).parent)))
         self.saved_build, self.saved_env = sr.BUILD, dict(os.environ)
         sr.BUILD = fake
         os.environ.update({'DM_GAME': str(self.prof), 'DMSH_VK_DELTA_FROM': str(self.pack), 'DMSH_VK_RESULTS': str(self.res), 'PN_REUSE_DIR': str(self.reuse),
@@ -418,7 +418,7 @@ class Padding(Base):
     def setUp(self):
         super().setUp()
         fake = self.d / 'fake_pad.py'
-        fake.write_text(FAKE_PAD.format(tools=str(REPO / 'dm/gfx/tools'), games=str(REPO / 'dm/games'), reuse=str(REPO / 'dm/peanuts/reuse'), tests=str(Path(__file__).parent)))
+        fake.write_text(FAKE_PAD.format(tools=str(REPO / 'packer'), games=str(REPO / 'games'), reuse=str(REPO / 'engine/peanuts/reuse'), tests=str(Path(__file__).parent)))
         sr.BUILD = fake
 
     def full(self):
@@ -498,7 +498,7 @@ class Leftover(Base):
         # job A without the add-on, then job B with it and PN_REUSE=0 (its vertex shaders padded with the add-on's pixel shaders), then job C without it: the tags
         # B left were A's, so C took B's vertex shaders (found in review)
         self.profile()
-        sr.BUILD.write_text(FAKE_PAD.format(tools=str(REPO / 'dm/gfx/tools'), games=str(REPO / 'dm/games'), reuse=str(REPO / 'dm/peanuts/reuse'),
+        sr.BUILD.write_text(FAKE_PAD.format(tools=str(REPO / 'packer'), games=str(REPO / 'games'), reuse=str(REPO / 'engine/peanuts/reuse'),
                                             tests=str(Path(__file__).parent)))
         absent = self.d / 'absent.txt'; absent.write_text(f'{self.ps[3]}\n{self.ps[4]}\n')
         os.environ['DMSH_VK_ABSENT_FILE'] = str(absent)

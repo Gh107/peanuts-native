@@ -3,17 +3,17 @@
 on a phone. Python 3 and its standard library only; every command exits non-zero on any problem.
 
   kits.py build [--only <title ID>...] [--add <title ID>...] [--version V]
-      ./gradlew nxKits for the release's games (android/app/gradle.properties' nxGames, as the release APK) or these, with the fake pack engine (no stage).
+      ./gradlew nxKits for the release's games (app/gradle.properties' nxGames, as the release APK) or these, with the fake pack engine (no stage).
       --add: and these games, which the APK does not list: the signed index adds them (Kits.overlay). Only a data-only profile, without patches.py
       (its patch tables as data, patches.tsv, are in its kit).
   kits.py build --unsigned (--only <title ID>... | --add <title ID>...) [--version V] [--source TEXT]
       for a test of Allow unsigned build kits (BUILD-KITS.md, "Unsigned kits"): nxKits for these games, then each one's kit as an UNSIGNED kit,
-      kit-<title ID>-unsigned.zip in android/app/build/nxkits-unsigned: kit.tsv says its version (the notes' newest), its source and the game's index row
+      kit-<title ID>-unsigned.zip in app/build/nxkits-unsigned: kit.tsv says its version (the notes' newest), its source and the game's index row
       (the app adds the game from it when it does not list the game). No manifest names it, so the app asks the player before it uses it.
   kits.py install --unsigned --serial <serial> [--only <title ID>...]
       the unsigned kits into the phone's Download folder (shared storage, never an app's own files): pick one with Use a kit file… and answer the question.
   kits.py verify [<dir>] [--complete] [--only <title ID>...] [--twice [--version V]] [--allow-dev-seeds]
-      each kit, the manifest and the game index in <dir> (default android/app/build/nxkits) against the tree and build.gradle's own rules, and no kit's
+      each kit, the manifest and the game index in <dir> (default app/build/nxkits) against the tree and build.gradle's own rules, and no kit's
       baseline below the newest retired default-gate epoch (peanuts-docs/reference/env_gates_retired.tsv), and from 0.2.0 on each kit's minimum app version (min-app);
       --twice runs nxKits twice first and wants the same bytes both times.
   kits.py equivalence [--only <title ID>...]
@@ -35,8 +35,8 @@ on a phone. Python 3 and its standard library only; every command exits non-zero
       both for release-kits.sh: that no published version changes, and a fix's manifest and game index.
   kits.py mods build [<dir>] [--only <title ID>...] [--list-only]
       the mod kits (BUILD-KITS.md, "Mod kits"): each port's kit, modkit-<title ID>-<port>-<first 12 hex digits of its SHA-256>.zip, made from
-      dm/games/<title ID>/mod_ports/<port>.tsv and its versions and notes in kits/mods/, and their list, modkits.tsv, into <dir> (default
-      android/app/build/nxmodkits). The APK build runs it (build.gradle nxModKitsAssets); --list-only: the list alone, what a remote APK carries.
+      games/<title ID>/mod_ports/<port>.tsv and its versions and notes in kits/mods/, and their list, modkits.tsv, into <dir> (default
+      app/build/nxmodkits). The APK build runs it (build.gradle nxModKitsAssets); --list-only: the list alone, what a remote APK carries.
   kits.py mods verify [<dir>]
       each mod kit and the list in <dir> are what this tree makes, a kit holds one recipe and no code, the recipe writes nowhere but into romfs/, its version needs
       at least the port level its rows ask for (dev.peanuts.mods.ModPort), and the notes are words for players.
@@ -71,10 +71,10 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-DIR = 'android/app/build/nxkits'
-GENERATED = 'android/app/build/generated/nxgenericprofile/assets/profiles'   # nxGenericProfiles' play files, what the APK carries
-BAKED = 'android/app/build/generated/nxkits/assets/kits/manifest.tsv'   # the manifest a remote APK carries
-BAKED_INDEX = 'android/app/build/generated/nxkits/assets/kits/index.tsv'   # and its game index
+DIR = 'app/build/nxkits'
+GENERATED = 'app/build/generated/nxgenericprofile/assets/profiles'   # nxGenericProfiles' play files, what the APK carries
+BAKED = 'app/build/generated/nxkits/assets/kits/manifest.tsv'   # the manifest a remote APK carries
+BAKED_INDEX = 'app/build/generated/nxkits/assets/kits/index.tsv'   # and its game index
 GAME_NOTES = 'kits/games'   # each game's versions and what each changed
 NOTES_HEAD = '# kit notes\tformat 1'
 HISTORY_HEAD = '# build kit history\tformat 1'
@@ -88,7 +88,7 @@ TEST_APP = 'dev.nxnative.android.test.peanuts'   # never the Peanuts Native rele
 RELEASE_APP = 'dev.nxnative.android.peanuts'   # install --app refuses it
 INDEX_CODE = 48   # the index column that says the game's profile has code (build.gradle codeOf, Profile.parse, Kits.CODE_COLUMN): "1" with a patches.py
 KIT_GAMES = 'dm/games/'   # kit format (kept for 0.2.0/0.2.1 kit compatibility)
-TOOLS_GAMES = 'dm/games/'   # folder prefix inside tools.zip and the unpacked tools directory
+TOOLS_GAMES = 'games/'   # folder prefix inside tools.zip and the unpacked tools directory
 KIT_TIME = (1980, 2, 1, 0, 0, 0)   # nxKits' fixed entry time, new GregorianCalendar(1980, 1, 1) (months count from 0)
 KIT_COMMENT = b'Developed by @davdxpx'   # every kit's zip comment, as nxKits writes it
 PLAY = ('profile.bin', 'seed', 'programs')
@@ -96,14 +96,14 @@ KINDS = ('about', 'new', 'game', 'fixed', 'changed', 'shaders', 'not')   # KitNo
 KNOWN = 'known'   # a build kit's known issue: a row above its versions for as long as it is true (KitNotes.KNOWN, the game's page in About › Games)
 SHADER_TABLES = ('shader_map.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')
 ID = re.compile('[0-9A-F]{16}')
-UNSIGNED_DIR = 'android/app/build/nxkits-unsigned'   # kits.py build --unsigned: kits no manifest names, for a test of Allow unsigned build kits
+UNSIGNED_DIR = 'app/build/nxkits-unsigned'   # kits.py build --unsigned: kits no manifest names, for a test of Allow unsigned build kits
 UNSIGNED_SOURCE = 'kits.py build --unsigned, a test kit not checked by the project'
 PHONE_DOWNLOAD = '/sdcard/Download'   # where install --unsigned puts them: the system file picker shows it
-MOD_DIR = 'android/app/build/nxmodkits'
+MOD_DIR = 'app/build/nxmodkits'
 MOD_NOTES = 'kits/mods'
 MOD_LIST = 'modkits.tsv'
 MOD_HEAD = '# mod kits\tformat 1'
-MOD_PORT_JAVA = 'android/app/src/main/java/dev/peanuts/mods/ModPort.java'
+MOD_PORT_JAVA = 'app/src/main/java/dev/peanuts/mods/ModPort.java'
 MOD_MAX_KIT = 1 << 20   # ModKits.MAX_KIT
 MOD_PORT = re.compile('[a-z0-9-]{1,32}')
 CATALOG = 'kits/catalog'   # the mods the app offers under Get mods (BUILD-KITS.md, "The catalogue"), one file an entry
@@ -149,11 +149,11 @@ def rules(repo):
     takes (each include pattern, with the mode it holds in and whether it names the APK's games or every profile) and leaves out, with Gradle's
     default excludes, and what nxKits skips. An include or exclude line of nxPackTools this cannot read stops it, so tools_files never models less or more
     than Gradle zips"""
-    g = (repo / 'android/app/build.gradle').read_text(encoding='utf-8')
+    g = (repo / 'app/build.gradle').read_text(encoding='utf-8')
     try:
         tools, kits = block(g, "tasks.register('nxPackTools', Zip)"), block(g, "tasks.register('nxKits')")
     except ValueError as e:
-        raise Problem(f'android/app/build.gradle: {e}')
+        raise Problem(f'app/build.gradle: {e}')
     if re.findall(r'\bfrom\(([^)]*)\)', tools) != ['repo']:
         raise Problem("build.gradle's nxPackTools takes files from more than the repository root (from(repo)): kits.py's tools_files models that one")
     includes, excludes = [], []
@@ -161,7 +161,7 @@ def rules(repo):
         code = line.split('//')[0].strip()
         if not re.search(r'\b(include|exclude)\b', code):
             continue
-        m = re.fullmatch(r"""nxGames\.each \{ include nxKits == 'remote' \? "(dm/games/\$it/[^"]*)" : "(dm/games/\$it/[^"]*)" \}""", code)
+        m = re.fullmatch(r"""nxGames\.each \{ include nxKits == 'remote' \? "(games/\$it/[^"]*)" : "(games/\$it/[^"]*)" \}""", code)
         if m:
             includes += [('remote', 'apk', m[1]), ('bundled', 'apk', m[2])]
             continue
@@ -185,21 +185,21 @@ def rules(repo):
     r = {'include': [(mode, scope, p) for mode, scope, p in includes], 'exclude': [ant(p) for p in excludes + list(DEFAULT_EXCLUDES)],
          'skip_top': names(m[1]), 'skip_part': names(m[2])}
     # a game's patch tables (patches.tsv) are kit data: a remote tools.zip must not carry them, or the launcher's key (PackCheck) and the packer's could read two copies
-    if any(ant(p.replace('$it', '*')).match('dm/games/0100000000000000/patches.tsv') for mode, _, p in includes if mode == 'remote'):
-        raise Problem("build.gradle's nxPackTools takes dm/games/*/patches.tsv into a remote tools.zip too: only its kit carries a game's patch tables")
+    if any(ant(p.replace('$it', '*')).match('games/0100000000000000/patches.tsv') for mode, _, p in includes if mode == 'remote'):
+        raise Problem("build.gradle's nxPackTools takes games/*/patches.tsv into a remote tools.zip too: only its kit carries a game's patch tables")
     # and code is in no kit: a remote tools.zip must carry every profile's patches.py, as Kits.place keeps it
-    if not any(scope == 'all' and ant(p).match('dm/games/0100000000000000/patches.py') for mode, scope, p in includes if mode == 'remote'):
+    if not any(scope == 'all' and ant(p).match('games/0100000000000000/patches.py') for mode, scope, p in includes if mode == 'remote'):
         raise Problem("build.gradle's nxPackTools no longer takes every profile's patches.py into a remote tools.zip: no kit carries code")
     return r
 
 
 def walk(repo, g):
-    d = repo / 'dm/games' / g
+    d = repo / 'games' / g
     return {f.relative_to(d).as_posix(): f for f in sorted(d.rglob('*')) if f.is_file()}
 
 
 def tools_files(repo, g, mode, r, files=None, apk=True):
-    """What tools.zip takes of dm/games/<g>/ (nxPackTools), by its path in the zip, with build.gradle's own include and exclude patterns (rules): for a game
+    """What tools.zip takes of games/<g>/ (nxPackTools), by its path in the zip, with build.gradle's own include and exclude patterns (rules): for a game
     the APK lists (apk, nxGames) every file in a bundled APK, its game.tsv in a remote one; for every profile, its patches.py in both and its patches.tsv
     in a bundled one; a mod port in none (it comes as a mod kit, mod_make). A remote one has no patches.tsv and none of the files its rows name (variant_rows,
     variant_pin, step_reloc_block): the patch tables are data, which the game's kit carries (kit_files)"""
@@ -213,13 +213,13 @@ def tools_files(repo, g, mode, r, files=None, apk=True):
 
 
 def kit_files(repo, g, r, files=None):
-    """What nxKits puts of dm/games/<g>/ into the game's kit (under KIT_GAMES): its data, patches.tsv and the files its rows name too, and no code (patches.py comes with the
+    """What nxKits puts of games/<g>/ into the game's kit (under KIT_GAMES): its data, patches.tsv and the files its rows name too, and no code (patches.py comes with the
     APK's tools.zip)"""
     return {f'{KIT_GAMES}{g}/{sub}': f for sub, f in (files if files is not None else walk(repo, g)).items()
             if sub not in r['skip_top'] and not set(sub.split('/')) & r['skip_part'] and not sub.endswith('.py') and not sub.startswith('mod_ports/')}
 
 
-# the patches.tsv rows that name a file below the profile folder (dm/games/README.md), by kind: the column of the file and of its SHA-256 (0 is the kind)
+# the patches.tsv rows that name a file below the profile folder (games/README.md), by kind: the column of the file and of its SHA-256 (0 is the kind)
 TABLE_FILE_ROWS = {'variant_rows': (3, 4), 'variant_pin': (2, 3), 'step_reloc_block': (2, 3)}
 
 
@@ -243,25 +243,25 @@ def compare(a, b, an, bn):
 
 
 def release_games(repo):
-    """The release APK's games: android/app/gradle.properties' nxGames (release/release-titles.txt; test_android_games.py keeps the two the same)"""
-    for line in (repo / 'android/app/gradle.properties').read_text(encoding='utf-8').splitlines():
+    """The release APK's games: app/gradle.properties' nxGames (release/release-titles.txt; test_android_games.py keeps the two the same)"""
+    for line in (repo / 'app/gradle.properties').read_text(encoding='utf-8').splitlines():
         if line.startswith('nxGames='):
             return [g.strip() for g in line[len('nxGames='):].split(',') if g.strip()]
-    raise Problem('android/app/gradle.properties has no nxGames row')
+    raise Problem('app/gradle.properties has no nxGames row')
 
 
 def has_code(repo, g):
-    """Whether the game's profile has code (dm/games/<g>/patches.py): it comes only with an APK, so a kit cannot add the game (D1). Its patch tables as data rows
+    """Whether the game's profile has code (games/<g>/patches.py): it comes only with an APK, so a kit cannot add the game (D1). Its patch tables as data rows
     (patches.tsv) are no code: they come with the kit"""
-    return (Path(repo) / 'dm/games' / g / 'patches.py').is_file()
+    return (Path(repo) / 'games' / g / 'patches.py').is_file()
 
 
 def added_problems(repo, games):
     """Why these games, which the release APK does not list, cannot be added by a build kit: no profile, or a profile with code. [] when each can"""
     out = []
     for g in games:
-        if not (Path(repo) / 'dm/games' / g / 'game.tsv').is_file():
-            out.append(f'{g}: no profile (dm/games/{g}/game.tsv)')
+        if not (Path(repo) / 'games' / g / 'game.tsv').is_file():
+            out.append(f'{g}: no profile (games/{g}/game.tsv)')
         elif has_code(repo, g):
             out.append(f'{g}: its profile has code (patches.py), which only an app release brings: a build kit cannot add the game')
     return out
@@ -274,7 +274,7 @@ def prewarm(repo):
 
 
 def game_name(repo, g):
-    p = repo / 'dm/games' / g / 'game.tsv'
+    p = repo / 'games' / g / 'game.tsv'
     rows = [line.split('\t') for line in p.read_text(encoding='utf-8').splitlines()] if p.is_file() else []
     return next((c[1] for c in rows if c[0] == 'name' and len(c) > 1), '')
 
@@ -354,7 +354,7 @@ def read_kit(path):
 
 
 def kit_tsv(g, files, hashes=None, shaders=True):
-    """kit.tsv as nxKits writes it for these files (every entry but kit.tsv), with the build digest (dm/games/), the play digest (profiles/) and the shader
+    """kit.tsv as nxKits writes it for these files (every entry but kit.tsv), with the build digest (games/), the play digest (profiles/) and the shader
     inputs digest (shader_inputs). hashes: the files' SHA-256s, their own when None; shaders=False: without the shader inputs row, which the files decide (kit_digest)"""
     names = sorted(files)
     hashes = hashes or {n: sha(files[n]) for n in names}
@@ -375,10 +375,10 @@ def shader_inputs(g, files):
         rows = [line.rstrip('\t').split('\t')[1:] for line in files.get(gd + 'game.tsv', b'').decode('utf-8').splitlines() if line.startswith(key + '\t')]
         if rows:
             return f'{form}:' + (':'.join(rows[0]) if form == 'spirv' else rows[0][0])
-    for p in ('dm/games', 'dm/gfx/tools'):
+    for p in ('games', 'packer'):
         if str(REPO / p) not in sys.path:
             sys.path.insert(0, str(REPO / p))
-    before, sys.dont_write_bytecode = sys.dont_write_bytecode, True   # no dm/games/__pycache__: release-kits.sh wants dm/games as committed, ignored files too
+    before, sys.dont_write_bytecode = sys.dont_write_bytecode, True   # no games/__pycache__: release-kits.sh wants games as committed, ignored files too
     try:
         import dmsh_chain
         import game as profile
@@ -403,9 +403,9 @@ def kit_listing(path, g):
 
 # ----- shader delta manifests (BUILD-KITS.md, "Shader updates")
 
-DELTA = 'vk_delta.tsv'   # dm/games/<title ID>/vk_delta.tsv (dm/gfx/tools/vk_android_delta.py): each shader's library entry hash for one translator version
+DELTA = 'vk_delta.tsv'   # games/<title ID>/vk_delta.tsv (packer/vk_android_delta.py): each shader's library entry hash for one translator version
 DELTA_TEXT = 'After an app update, only the shaders that changed are prepared again.'   # next's sentence for a version that brings only a new one
-VK_HEADER = 'dm/gfx/nvn/dmsh_chain_vk.h'   # DMSH_VK_CHAIN: the translator version this tree's APK makes (build.gradle NX_DMSH_VK_CHAIN)
+VK_HEADER = 'engine/gfx/nvn/dmsh_chain_vk.h'   # DMSH_VK_CHAIN: the translator version this tree's APK makes (build.gradle NX_DMSH_VK_CHAIN)
 
 
 def is_delta(name):
@@ -427,8 +427,8 @@ def kit_delta(repo, g, files):
     text = files.get(f'{KIT_GAMES}{g}/{DELTA}')
     if text is None:
         return []
-    if str(REPO / 'dm/gfx/tools') not in sys.path:
-        sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+    if str(REPO / 'packer') not in sys.path:
+        sys.path.insert(0, str(REPO / 'packer'))
     import vk_android_delta   # this checkout's reader: the manifest's form is its code's
     try:
         m = vk_android_delta.parse_manifest(text.decode('utf-8'))
@@ -439,7 +439,7 @@ def kit_delta(repo, g, files):
     header = repo / VK_HEADER
     if header.is_file():
         version = re.search(r'#define DMSH_VK_CHAIN "([0-9a-f]{12})"', header.read_text(encoding='utf-8'))
-        r = subprocess.run([sys.executable, str(repo / 'dm/gfx/tools/dmsh_chain.py'), '--inputs'], env={**os.environ, 'DM_GAME': g}, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(repo / 'packer/dmsh_chain.py'), '--inputs'], env={**os.environ, 'DM_GAME': g}, capture_output=True, text=True)
         now = (version and version[1], r.stdout.strip())
         if r.returncode:   # no inputs digest: say why, rather than call the manifest stale
             print(f'kits.py: {g}: dmsh_chain.py --inputs failed, its {DELTA} is not compared: {(r.stderr.strip().splitlines() or ["exit " + str(r.returncode)])[-1]}', file=sys.stderr)
@@ -515,9 +515,9 @@ def check_kit(repo, d, row, r, seeds, generated, allow_dev_seeds):
     for x in ('profile.bin', 'seed'):
         if f'profiles/{g}.{x}' not in files:
             out.append(f'{g}: no profiles/{g}.{x}')
-    programs = repo / 'dm/games' / g / 'vk_programs.bin'
+    programs = repo / 'games' / g / 'vk_programs.bin'
     if (f'profiles/{g}.programs' in files) != programs.is_file() or programs.is_file() and files[f'profiles/{g}.programs'] != programs.read_bytes():
-        out.append(f'{g}: profiles/{g}.programs is not dm/games/{g}/vk_programs.bin')
+        out.append(f'{g}: profiles/{g}.programs is not games/{g}/vk_programs.bin')
     seed = files.get(f'profiles/{g}.seed')
     if g in seeds and seed is not None and sha(seed) != seeds[g] and not allow_dev_seeds:
         out.append(f'{g}: its seed is not the release\'s (release/prewarm-sha256.tsv): build with PN_PREWARM_SEEDS=<the release seeds> (CONTRIBUTING.md)')
@@ -529,11 +529,11 @@ def check_kit(repo, d, row, r, seeds, generated, allow_dev_seeds):
     return out
 
 
-REWRITER_DIR = Path(__file__).resolve().parents[1] / 'dm/tools'   # this checkout's rewriter, whose reader a remote app's packer runs on the kit's tables
+REWRITER_DIR = Path(__file__).resolve().parents[1] / 'packer'   # this checkout's rewriter, whose reader a remote app's packer runs on the kit's tables
 
 
 def table_problems(g, files):
-    """The kit's patch tables (dm/games/<g>/patches.tsv: data, a kit carries them; a fix may change them) read with the rewriter's own strict reader
+    """The kit's patch tables (games/<g>/patches.tsv: data, a kit carries them; a fix may change them) read with the rewriter's own strict reader
     (nso_match.read_patch_table) against the kit's game.tsv and the files its rows name, as the phone's packer reads them after Kits.place: what it refuses,
     and each named file the kit lacks, [] for none or a good one"""
     prefix = f'{KIT_GAMES}{g}/'
@@ -615,7 +615,7 @@ def build(repo, games, version, rerun=False):
     bad = added_problems(repo, [g for g in games if g not in release_games(repo)])
     if bad:
         raise Problem('; '.join(bad))
-    app = repo / 'android/app'
+    app = repo / 'app'
     gradlew = app / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
     cmd = [str(gradlew), 'nxKits', '-PnxApp=peanuts', '-PnxPackEngine=fake', f'-PnxVersion={version}', '-PnxGames=' + ','.join(games)]
     seeds = [g for g in games if g in prewarm(repo)]
@@ -717,14 +717,14 @@ def twice(repo, games, version):
 # ----- equivalence
 
 def equivalence(repo, games):
-    """For each game, a remote tools.zip's files of it with its kit placed over them exactly as Kits.place does (the kit's dm/games/<id>/ in place of the
+    """For each game, a remote tools.zip's files of it with its kit placed over them exactly as Kits.place does (the kit's games/<id>/ in place of the
     folder, whose .py files stay) against a bundled tools.zip's: every difference, [] when remote equals bundled. Both sides from the tree with
     build.gradle's rules"""
     r, out = rules(repo), []
     for g in games:
         files = walk(repo, g)
         if 'game.tsv' not in files:
-            out.append(f'{g}: no dm/games/{g}/game.tsv')
+            out.append(f'{g}: no games/{g}/game.tsv')
             continue
         hashes = {f'{TOOLS_GAMES}{g}/{sub}': sha(f.read_bytes()) for sub, f in files.items()}
         prefix, kit_prefix = f'{TOOLS_GAMES}{g}/', f'{KIT_GAMES}{g}/'
@@ -736,7 +736,7 @@ def equivalence(repo, games):
         named = table_files(files['patches.tsv'].read_text(encoding='utf-8', errors='replace')) if 'patches.tsv' in files else {}
         for n in sorted(named):
             if n not in files:
-                out.append(f'{g}: its patches.tsv names {n}, which dm/games/{g}/ lacks')
+                out.append(f'{g}: its patches.tsv names {n}, which games/{g}/ lacks')
             elif prefix + n not in bundled or prefix + n not in placed:
                 out.append(f'{g}: its patches.tsv names {n}, which build.gradle leaves out of ' + ('a bundled tools.zip' if prefix + n not in bundled else 'the kit'))
     return out
@@ -1000,7 +1000,7 @@ def next_versions(repo, d, games, date=None):
     kit_skip = rules(repo)['skip_top']   # build.gradle's nxKits skip list (README.md, the seeds, pc_build.tsv)
     rows = read_manifest(one_manifest(d))[1] if Path(d).is_dir() and list(Path(d).glob('kits-[0-9]*.tsv')) else {}
     for g in games:
-        p, folder = repo / GAME_NOTES / f'{g}.tsv', f'dm/games/{g}'
+        p, folder = repo / GAME_NOTES / f'{g}.tsv', f'games/{g}'
         versions = game_notes(repo, g)
         since = git(repo, 'log', '-1', '--format=%H', '--', f'{GAME_NOTES}/{g}.tsv').strip() if versions else ''
         span = [f'{since}..HEAD'] if since else []
@@ -1078,8 +1078,8 @@ def check_baselines(repo, d, app, rows):
     """What is wrong with the kits' baselines: one below the release's floor F, the newest retired default-gate epoch (each kit's game.tsv's), and from 0.2.0 on a
     manifest row without one or with another than its kit's. Above E is game.py's: it refuses that baseline in the build, and E never falls. Below F it lets a
     game without a baseline row (0) through, and a gate that retires later changes no game.tsv, so nxGenericProfiles does not run game.py again"""
-    if str(REPO / 'dm/tools') not in sys.path:
-        sys.path.insert(0, str(REPO / 'dm/tools'))   # here, not at the top: the subcommands that check no floor run without dm/tools
+    if str(REPO / 'packer') not in sys.path:
+        sys.path.insert(0, str(REPO / 'packer'))   # here, not at the top: the subcommands that check no floor run without packer
     import env_switches  # the default gates' table and the window F to E (peanuts-docs/development/development.md "Default gates")
     floor, out = env_switches.window(repo)[0], []
     for g, row in rows.items():
@@ -1146,10 +1146,10 @@ def read_firsts(repo):
 
 def reader_knows(repo):
     """What this tree's patch table reader takes, as (what, name): its format, its row kinds, the keys of a binding row and the rules a rule row names. Read
-    from the source (dm/tools/nso_match.py: PATCH_TABLE_FORMAT, BINDING_KEYS, PATCH_RULES, read_patch_table's kinds), so a new kind has its first app version
+    from the source (packer/nso_match.py: PATCH_TABLE_FORMAT, BINDING_KEYS, PATCH_RULES, read_patch_table's kinds), so a new kind has its first app version
     before a kit uses it"""
     import ast
-    tree = ast.parse((Path(repo) / 'dm/tools/nso_match.py').read_text(encoding='utf-8'))
+    tree = ast.parse((Path(repo) / 'packer/nso_match.py').read_text(encoding='utf-8'))
     const = {t.id: n.value for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'read_patch_table')
     want = next(n.value for n in ast.walk(fn) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'want' for t in n.targets))
@@ -1353,7 +1353,7 @@ def install(repo, d, serial, only=(), app=TEST_APP):
 
 def mod_recipes(repo, only=()):
     """Every port of the tree: (title ID, port, its recipe's path)"""
-    return [(p.parts[-3], p.stem, p) for p in sorted((Path(repo) / 'dm/games').glob('*/mod_ports/*.tsv')) if not only or p.parts[-3] in only]
+    return [(p.parts[-3], p.stem, p) for p in sorted((Path(repo) / 'games').glob('*/mod_ports/*.tsv')) if not only or p.parts[-3] in only]
 
 
 def mod_rows(text):
@@ -1500,7 +1500,7 @@ def catalog_entry(repo, path):
             pass
         elif f == 'kit' and len(v) == 1:
             if v[0] not in ports:
-                raise bad(f'no mod port {v[0]} for {title} (dm/games/{title}/mod_ports/)')
+                raise bad(f'no mod port {v[0]} for {title} (games/{title}/mod_ports/)')
         elif f == 'source' and v[0] == 'page' and len(v) == 2 and https(v[1]):
             pass
         elif f == 'status' and len(v) in (6, 7) and VERSION.fullmatch(v[0]) and VERSION.fullmatch(v[1]) and v[2] in STATES and re.fullmatch(r'\d{4}-\d{2}-\d{2}', v[3]):
@@ -1539,7 +1539,7 @@ def mod_make(repo, only=()):
     out, kits, mods, notes = {}, [], [], []
     for title, port, p in mod_recipes(repo, only):
         if not ID.fullmatch(title) or not MOD_PORT.fullmatch(port):
-            raise Problem(f'{p}: not dm/games/<title ID>/mod_ports/<port>.tsv with a port of a-z, 0-9 and -')
+            raise Problem(f'{p}: not games/<title ID>/mod_ports/<port>.tsv with a port of a-z, 0-9 and -')
         recipe = p.read_bytes().replace(b'\r\n', b'\n')
         text = recipe.decode('utf-8')
         v, *older = mod_notes(repo, title, port)
@@ -1695,7 +1695,7 @@ def main(argv=None):
     d = Path(getattr(a, 'dir', None) or repo / DIR)
     try:
         if a.cmd in ('build', 'verify') and a.only and (bad := added_problems(repo, [g for g in a.only if g not in release_games(repo)])):
-            raise Problem('not a release game (android/app/gradle.properties nxGames), and a build kit cannot add it: ' + '; '.join(bad))
+            raise Problem('not a release game (app/gradle.properties nxGames), and a build kit cannot add it: ' + '; '.join(bad))
         if a.cmd == 'build' and a.unsigned:
             games = list(dict.fromkeys(a.only + a.add))
             if not games:

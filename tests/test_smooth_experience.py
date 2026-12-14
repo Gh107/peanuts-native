@@ -1,5 +1,5 @@
 """Smooth Experience (Settings › App › Extras; dev.peanuts.smooth.Smooth, SmoothItems, dev.peanuts.ui.StartCover) and Developer view
-(Settings › Developer; dev.peanuts.smooth.DevView, PlayerWords): the items and the in-game menu's words on the JVM (android/app/src/jvmtest's SmoothJvmTest;
+(Settings › Developer; dev.peanuts.smooth.DevView, PlayerWords): the items and the in-game menu's words on the JVM (app/src/jvmtest's SmoothJvmTest;
 skipped without a JDK), and against the sources: both settings' names in their one place and wherever Settings spells them, the defaults (Smooth
 Experience off, each of its items on; Developer view on for an app installed before, off for a new install), every hook in an upstream file with its
 PEANUTS marker, the hidden notices and toasts still in the log, the start screen gone at the first frame, and the new text keeps UI-RULES.md."""
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / 'android/app/src'
+APP = REPO / 'app/src'
 SMOOTH = APP / 'main/java/dev/peanuts/smooth'
 UI = APP / 'main/java/dev/peanuts/ui'
 UP = APP / 'main/java/dev/peanuts/app'
