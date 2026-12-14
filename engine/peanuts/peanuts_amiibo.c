@@ -19,6 +19,7 @@
 // The app reads nxhost_peanuts_amiibo_status: whether amiibo is on for this game, whether the game is searching, since when, which search it is, and what lies
 // on the stand.
 #include "../host/hle.h"
+#include "../include/pn_rt_env.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -42,7 +43,7 @@ static int enabled(void) { return atomic_load(&g_enabled) == 1; }
 // engine/host/loader.c force_lookup: this file's take-over of name when amiibo is on for this game, else NULL (and the loader goes on to its own table)
 void *peanuts_amiibo_force(const char *name) {
     if (atomic_load(&g_enabled) < 0) {
-        const char *e = getenv("PN_AMIIBO");
+        const char *e = pn_env_get("PN_AMIIBO");
         int on = e && !strcmp(e, "1");
         if (atomic_exchange(&g_enabled, on) < 0) LOG("amiibo: %s for this game (PN_AMIIBO)", on ? "on, Peanuts' stand takes nfc and nfp" : "off, hle_sdk16.c's nfc and nfp");
     }

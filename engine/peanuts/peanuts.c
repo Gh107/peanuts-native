@@ -22,6 +22,7 @@
 #include "../host/dm.h"
 #include "../host/hle.h"   // dm_fps_elapsed_step
 #include "../host/plat/plat.h"
+#include "../include/pn_rt_env.h"
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -52,7 +53,7 @@ __attribute__((weak)) void pn_companion_bind_services_api(struct PnCoreHostApi *
 __attribute__((weak)) int nvn_game_fps(void);   // engine/gfx/nvn/hle_nvn.c: the game's own frame rate (60, 30 on present interval 2, or the host's cap)
 // PEANUTS: a game that steps by measured time in a way the host cannot see (game.tsv audio_clock own; DM_AUDIO_CLOCK=own / frames overrides it): peanuts_tick counts
 // its frames by real time, as for an elapsed-time frame step or an Unreal main. Red Dead Redemption (RAGE TIME::Update adds the tick delta)
-static int audio_clock_own(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_AUDIO_CLOCK"); v = e && *e ? !strcmp(e, "own") : DM_GAME_AUDIO_CLOCK_OWN; } return v; }
+static int audio_clock_own(void) { static int v = -1; if (v < 0) { const char *e = pn_env_get("DM_AUDIO_CLOCK"); v = e && *e ? !strcmp(e, "own") : DM_GAME_AUDIO_CLOCK_OWN; } return v; }
 __attribute__((weak)) int dm_fps_lock_unreal(void);   // engine/host/hle_fpslock.c: an Unreal main, which steps by elapsed time; absent in this file's PC test
 __attribute__((weak)) int nxhost_fps_limit_get(void);   // engine/host/hle_fpslock.c: effective host frame limit (including FPSLocker cutscene caps)
 static void rt_tick(void);   // the companion runtime, below
@@ -79,7 +80,7 @@ static _Atomic int g_scan_busy;
 static char g_scan_cmd[128];
 
 static const char *home(void) {
-    if (!g_home[0]) { const char *h = getenv("HOME"); snprintf(g_home, sizeof g_home, "%s", h ? h : "."); }
+    if (!g_home[0]) { const char *h = pn_env_get("HOME"); snprintf(g_home, sizeof g_home, "%s", h ? h : "."); }
     return g_home;
 }
 
@@ -741,7 +742,7 @@ static int rt_find_package(char *dir, size_t n, uint64_t *title) {
             snprintf(roots[nroots++], sizeof roots[0], "%s/../../peanuts", pack);
         }
     }
-    const char *romfs = getenv("DM_ROMFS");
+    const char *romfs = pn_env_get("DM_ROMFS");
     if (romfs && want) {
         const char *nup = strstr(romfs, ".nup:"); const char *slash = NULL;
         if (!strncmp(romfs, "nsp:", 4)) { romfs += 4; nup = strchr(romfs, '|'); }   // a dump spec (peanuts_nsp.h): beside its first dump
@@ -855,7 +856,7 @@ static void rt_start(void) {
     char dir[768]; uint64_t title = 0;
     // Companions off for this launch (PN_COMPANION=off from the launcher: Eden Duo's dual screen mode "Off"): no package is looked for, so neither a page nor a load
     // plan's patches reach the game; the state reads "no companion", and the launcher leaves the second display alone
-    { const char *e = getenv("PN_COMPANION");
+    { const char *e = pn_env_get("PN_COMPANION");
       if (e && !strcmp(e, "off")) {
           pn_rt_set_companions_disabled(1);
 #if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
@@ -880,12 +881,12 @@ static void rt_start(void) {
     // The runtime's romfs root: the game's base RomFS folder (an update's folder is only its overlay: a few changed files). DM_ROMFS names the running version's folder,
     // <game>/updates/<v>/romfs or <game>/base/romfs. For a .nup ("<game>.nup:update/<v>/romfs") the container is read in place through the provider callbacks
     // (peanuts_nup.c): the named package's RomFS, the container's base package under it
-    const char *romfs = getenv("DM_ROMFS");
+    const char *romfs = pn_env_get("DM_ROMFS");
     g_base_romfs[0] = 0;
     PnRtConfig c = {0};
     if (romfs && pn_nup_is_spec(romfs)) {
         char why[256] = "";
-        const char *pe = getenv("DM_PROGRAM_ID");   // the title and build the host's rom: mount checks dumps against (hle_fs.c img_open)
+        const char *pe = pn_env_get("DM_PROGRAM_ID");   // the title and build the host's rom: mount checks dumps against (hle_fs.c img_open)
         if ((g_nup = pn_nup_open_for(romfs, pe ? strtoull(pe, NULL, 16) : DM_GAME_PROGRAM_ID, dm_main_build(), why, sizeof why))) {
             pn_nup_provider(g_nup, &c.romfs);
             g_nup_romfs = c.romfs;
@@ -899,11 +900,11 @@ static void rt_start(void) {
     }
     c.package_dir = dir;
     c.romfs_dir = g_base_romfs[0] ? g_base_romfs : NULL;
-    c.romfs_overlay_dirs = getenv("DM_ROMFS_OVERLAY");   // the mods' folders the game's rom: mount reads first (hle_fs.c): a companion sees the files the game sees (Luminescent Platinum's companion tells the mod by one of its files)
+    c.romfs_overlay_dirs = pn_env_get("DM_ROMFS_OVERLAY");   // the mods' folders the game's rom: mount reads first (hle_fs.c): a companion sees the files the game sees (Luminescent Platinum's companion tells the mod by one of its files)
     c.title_id = title;
     // The whole NSO build id when the launcher hands it (PN_BUILD_ID, dev.peanuts.build.GameEnv: 64 hex digits; the host's own is the first 8 bytes): a package's native
     // module may list whole ids and refuse a prefix. Taken only when it begins with the host's
-    const char *full = getenv("PN_BUILD_ID");
+    const char *full = pn_env_get("PN_BUILD_ID");
     c.build_id_hex = full && strlen(full) >= strlen(m->build_id) && !strncasecmp(full, m->build_id, strlen(m->build_id)) ? full : m->build_id;
     c.main_base = (uint64_t)(uintptr_t)m->base;
     rt_orig_load(c.main_base);
@@ -915,17 +916,17 @@ static void rt_start(void) {
     // private files folder (DM_AOC_DIR = <private files>/aoc/<title>, the one private path the launcher hands the game): shared storage is mounted noexec, so a
     // module staged there would not load. The title's save folder is DM_SAVE; the console's shared fonts come as .ttf here, not .bfttf, so "sysfont:" stays off
     static char data_dir[768];
-    const char *aoc = getenv("DM_AOC_DIR");
+    const char *aoc = pn_env_get("DM_AOC_DIR");
     if (aoc) {
         const char *a = strstr(aoc, "/aoc/");
         if (a) snprintf(data_dir, sizeof data_dir, "%.*s/peanuts-rt", (int)(a - aoc), aoc);
     }
-    if (!data_dir[0]) snprintf(data_dir, sizeof data_dir, "%s/peanuts-rt", getenv("DM_TEMP") ? getenv("DM_TEMP") : "/data/local/tmp");
+    if (!data_dir[0]) snprintf(data_dir, sizeof data_dir, "%s/peanuts-rt", pn_env_get("DM_TEMP") ? pn_env_get("DM_TEMP") : "/data/local/tmp");
     mkdir(data_dir, 0700);
     c.data_dir = data_dir;
     // The save folder of the user the game starts with (upstream's users, Settings › Users: the first user's is DM_SAVE, another's DM_SAVE_user_<uid>,
     // hle_account.c). A game that lets the player pick another user later, in its own selector, still shows the companion the starting user's save
-    c.save_dir = getenv("DM_SAVE");
+    c.save_dir = pn_env_get("DM_SAVE");
     { static char sd[1100]; size_t L = c.save_dir ? strlen(c.save_dir) : 0;
       if (L && dm_account_start_save_dir) {
           char base[1024]; while (L > 1 && c.save_dir[L - 1] == '/') L--;
@@ -1073,7 +1074,7 @@ static void rt_tick(void) {   // the presenting thread: starts the runtime's thr
     if (g_rt_tried || g_nmod <= 0) return;
 #if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
     {
-        const char *e = getenv("PN_COMPANION");
+        const char *e = pn_env_get("PN_COMPANION");
         if (e && !strcmp(e, "off")) {
             PnCoreHostApi off_api;
             pn_rt_set_companions_disabled(1);

@@ -10,6 +10,7 @@
 // 8 ms cross-fades, the best of 10 ms of offsets by normalized cross-correlation). At w = 1 the stretch takes the continuing offset, so its output is its input
 // 40 ms later, sample for sample; at p = 1 the resampler passes frames untouched until it first stretches. Each renderer has its own stretch and resampler.
 #include "peanuts_audiosync.h"
+#include "../include/pn_rt_env.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -95,7 +96,7 @@ static void cfg(void) {
     if (atomic_load_explicit(&g_on, memory_order_acquire) >= 0) return;
     pthread_mutex_lock(&g_cfg_mu);   // a second first caller waits here, not reading the taps while the first one writes them
     if (atomic_load_explicit(&g_on, memory_order_relaxed) >= 0) { pthread_mutex_unlock(&g_cfg_mu); return; }
-    const char *e = getenv("PN_AUDIO_FOLLOW");
+    const char *e = pn_env_get("PN_AUDIO_FOLLOW");
     int on = e ? atoi(e) : 1;
     if (on < 0 || on > 2) on = 1;
     if (on) taps_init();
