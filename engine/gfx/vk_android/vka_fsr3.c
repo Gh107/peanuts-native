@@ -13,6 +13,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+static inline float fsr3_bits_f32(uint32_t bits) {
+    float f = 0.0f;
+    memcpy(&f, &bits, sizeof f);
+    return f;
+}
+#define FSR3_LIVE_I32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
+#define FSR3_LIVE_U32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
+#define FSR3_LIVE_F32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? fsr3_bits_f32(atomic_load_explicit(&l_->field, memory_order_relaxed)) : (def); })
+#else
+#define FSR3_LIVE_I32(field, def) (def)
+#define FSR3_LIVE_U32(field, def) (def)
+#define FSR3_LIVE_F32(field, def) (def)
+#endif
 
 #include "fsr3/fsr3_prepare_inputs.h"
 #include "fsr3/fsr3_luma_pyramid_nowave.h"
@@ -160,8 +178,9 @@ static int f3_ready(void) {
     VkPhysicalDeviceSubgroupProperties sg = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
     VkPhysicalDeviceProperties2 pp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &sg};
     if (vk.vkGetPhysicalDeviceProperties2) vk.vkGetPhysicalDeviceProperties2(V.pd, &pp);
-    int quads = (sg.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) && (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
-                VKA_ENV("DM_VK_FSR3_WAVE", V.driver_id == VK_DRIVER_ID_MESA_TURNIP);
+    int wave_cfg = FSR3_LIVE_I32(fsr3_wave, -1);
+    int wave_on = wave_cfg < 0 ? (V.driver_id == VK_DRIVER_ID_MESA_TURNIP) : (wave_cfg != 0);
+    int quads = (sg.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) && (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) && wave_on;
     if (quads) {
         g_code[P_LUMA].code = FSR3_UPSCALER_LUMA_PYRAMID_COMP_SPV; g_code[P_LUMA].size = sizeof FSR3_UPSCALER_LUMA_PYRAMID_COMP_SPV;
         g_code[P_SCP].code = FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_COMP_SPV; g_code[P_SCP].size = sizeof FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_COMP_SPV;
@@ -280,9 +299,9 @@ int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst,
     // sharpness (Laplacian variance 298 vs 584 on Dagsion's facade), so Fire Emblem's play setup leaves it unset (2026-11-09)
     const uint32_t ow = uw, oh = uh;
     {
-        int fw = 0, fh = 0; { char eb[32]; if (vka_env_str("DM_VK_FSR3_OUT", eb, sizeof eb) && sscanf(eb, "%dx%d", &fw, &fh) != 2) fw = fh = 0; }
+        uint32_t fw = FSR3_LIVE_U32(fsr3_out_w, 0u), fh = FSR3_LIVE_U32(fsr3_out_h, 0u);
         const VkFormatFeatureFlags blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-        if (fw >= (int)rw && fh >= (int)rh && (uint32_t)fw <= ow && (uint32_t)fh <= oh && (enc || (fp.optimalTilingFeatures & blit) == blit)) { uw = (uint32_t)fw; uh = (uint32_t)fh; }
+        if (fw >= rw && fh >= rh && fw <= ow && fh <= oh && (enc || (fp.optimalTilingFeatures & blit) == blit)) { uw = fw; uh = fh; }
     }
     const int scaled = uw != ow || uh != oh;
     int direct = !enc && !scaled && (dst->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !d->xoffset && !d->yoffset && uw == dst->w && uh == dst->h;
@@ -307,7 +326,7 @@ int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst,
     struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
     float dt_ms = F.last.tv_sec ? (float)((now.tv_sec - F.last.tv_sec) * 1e3 + (now.tv_nsec - F.last.tv_nsec) / 1e6) : 1000.f / 30;
     F.last = now;
-    const int first = F.first, reset = first || o->reset || dt_ms > 250.f || (int)VKA_ENV_OPT("DM_VK_UPSCALE_DEBUG", "reset", 0);
+    const int first = F.first, reset = first || o->reset || dt_ms > 250.f || FSR3_LIVE_I32(upscale_debug_reset, 0);
     F.first = 0;
 
     // Constants as fsr3upscalerDispatch computes them. The jitter is the game's (input pixels), the motion vector scale the game's (DLSS's: to input pixels);
@@ -322,9 +341,9 @@ int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst,
         k.device_to_view_depth[2] = 1.f / (cot / aspect); k.device_to_view_depth[3] = 1.f / cot;
         k.tan_half_fov = tanf(atanf(tanf(fov * 0.5f) * aspect));
     }
-    k.jitter[0] = o->jitter[0] * (float)VKA_ENV_OPT("DM_VK_UPSCALE_DEBUG", "jx", 1); k.jitter[1] = o->jitter[1] * (float)VKA_ENV_OPT("DM_VK_UPSCALE_DEBUG", "jy", 1);
+    k.jitter[0] = o->jitter[0] * (float)FSR3_LIVE_I32(upscale_debug_jx, 1); k.jitter[1] = o->jitter[1] * (float)FSR3_LIVE_I32(upscale_debug_jy, 1);
     memcpy(k.previous_jitter, first ? k.jitter : F.prev_jitter, 8);
-    k.motion_vector_scale[0] = o->mv[0] * (float)VKA_ENV_OPT("DM_VK_UPSCALE_DEBUG", "mx", 1) / rw; k.motion_vector_scale[1] = o->mv[1] * (float)VKA_ENV_OPT("DM_VK_UPSCALE_DEBUG", "my", 1) / rh;
+    k.motion_vector_scale[0] = o->mv[0] * (float)FSR3_LIVE_I32(upscale_debug_mx, 1) / rw; k.motion_vector_scale[1] = o->mv[1] * (float)FSR3_LIVE_I32(upscale_debug_my, 1) / rh;
     k.downscale_factor[0] = (float)rw / uw; k.downscale_factor[1] = (float)rh / uh;
     float ratio = (float)uw / rw, phases = (float)(int)(8.f * ratio * ratio);
     if (reset || F.phase_count == 0) F.phase_count = phases;
@@ -343,7 +362,7 @@ int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst,
     uint32_t sgx = (rw - 1) / 64 + 1, sgy = (rh - 1) / 64 + 1, mx = rw > rh ? rw : rh, mips = 0;
     while ((2u << mips) <= mx) mips++;   // floor(log2(max))
     f3_spd spd = {mips > 12 ? 12 : mips, sgx * sgy, {0, 0}, {rw, rh}};
-    float sharp = VKA_ENVF("DM_VK_FSR3_SHARP", 0.5), stops = 2.f - 2.f * (sharp < 0 ? 0 : sharp > 1 ? 1 : sharp), sx = exp2f(-stops);
+    float sharp = FSR3_LIVE_F32(fsr3_sharp_bits, 0.5f), stops = 2.f - 2.f * (sharp < 0 ? 0 : sharp > 1 ? 1 : sharp), sx = exp2f(-stops);
     int sharpen = sharp > 0;
     uint32_t rcas[4] = {fbits(sx), (uint32_t)f16(sx) | (uint32_t)f16(sx) << 16, 0, 0};
     uint32_t off = (F.ring++ % F3_RING) * F3_FRAME;

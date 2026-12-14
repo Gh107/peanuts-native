@@ -129,10 +129,6 @@ static uint32_t compute_quirks(vka_backend_class_t backend, int placed, int bcn_
 }
 #endif
 
-static int env_truthy(const char *s) {
-    return s && s[0] && strcmp(s, "0") != 0;
-}
-
 static void evaluate_and_store(int driver_id, uint32_t vendor_id, uint32_t api_version,
                                int placed, int fd_alias, int bcn_native,
                                int force_shadow, int force_bcn_fb) {
@@ -228,8 +224,11 @@ void vka_hal_init(int driver_id, uint32_t vendor_id, uint32_t api_version, int p
     g_init_fd_alias = fd_alias;
     g_init_bcn_native = bcn_native ? 1 : 0;
 
-    int force_shadow = env_truthy(getenv("DM_VK_FORCE_SHADOW"));
-    int force_bcn_fb = env_truthy(getenv("DM_VK_FORCE_BCN_FALLBACK"));
+    int force_shadow = 0;
+    int force_bcn_fb = 0;
+#if defined(__ANDROID__) && defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    vka_rt_hal_force_flags(&force_shadow, &force_bcn_fb);
+#endif
 
     evaluate_and_store(driver_id, vendor_id, api_version, placed, fd_alias, bcn_native, force_shadow, force_bcn_fb);
     atomic_store_explicit(&g_hal_inited, 1, memory_order_release);

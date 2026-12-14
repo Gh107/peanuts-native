@@ -65,9 +65,9 @@ class TestMaliHalShadow(unittest.TestCase):
             self.assertNotIn("VKA_ENV", src, f"{name} must never call VKA_ENV*()")
 
         hal_src = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
-        self.assertEqual(hal_src.count("getenv("), 2, "only DM_VK_FORCE_SHADOW and DM_VK_FORCE_BCN_FALLBACK in vka_hal_init")
-        self.assertIn("DM_VK_FORCE_SHADOW", hal_src)
-        self.assertIn("DM_VK_FORCE_BCN_FALLBACK", hal_src)
+        self.assertEqual(hal_src.count("getenv("), 0, "vka_hal.c must never call getenv()")
+        self.assertNotIn("VKA_ENV", hal_src, "vka_hal.c must never call VKA_ENV*()")
+        self.assertIn("vka_rt_hal_force_flags", hal_src)
 
     def test_hal_names_and_enums_match_readiness(self) -> None:
         hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
@@ -217,8 +217,6 @@ static uint16_t f32_to_f16_ref(float f) {
 
 int main(void) {
     /* 1. HAL classification + overrides */
-    unsetenv("DM_VK_FORCE_SHADOW");
-    unsetenv("DM_VK_FORCE_BCN_FALLBACK");
     vka_hal_init(18, 0x5143, (1u << 22) | (3u << 12), 1, 0, 1);
     assert(vka_hal_backend() == VKA_BACKEND_TURNIP);
     assert(vka_hal_mem_strategy() == VKA_MEM_PLACED);
@@ -232,11 +230,15 @@ int main(void) {
     assert(vka_hal_bcn_fallback() == 1);
     assert(strcmp(vka_hal_mem_name(), "ShadowBufferPool") == 0);
 
-    setenv("DM_VK_FORCE_SHADOW", "1", 1);
-    setenv("DM_VK_FORCE_BCN_FALLBACK", "1", 1);
     vka_hal_init(18, 0x5143, (1u << 22) | (3u << 12), 1, 1, 1);
+    assert(vka_hal_mem_strategy() == VKA_MEM_PLACED);
+    assert(vka_hal_bcn_fallback() == 0);
+    vka_hal_reapply_overrides(1, 1);
     assert(vka_hal_mem_strategy() == VKA_MEM_SHADOW);
     assert(vka_hal_bcn_fallback() == 1);
+    vka_hal_reapply_overrides(0, 0);
+    assert(vka_hal_mem_strategy() == VKA_MEM_PLACED);
+    assert(vka_hal_bcn_fallback() == 0);
 
     /* 2. BC1 solid white exactness (conformance tex.rgba_bcn pattern) */
     uint8_t bc1_white[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00};
