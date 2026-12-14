@@ -24,7 +24,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # Progressive list of C/C++/header files migrated onto PnEngineConfig / PnLiveControls / rt-gpu-hal.
 # Append files here as each monolith moves off raw getenv() / VKA_ENV().
 MIGRATED_C_FILES: tuple[str, ...] = (
+    "engine/gfx/vk_android/vka_hal.h",
     "engine/gfx/vk_android/vka_rt_config.c",
+    "engine/gfx/vk_android/vka_shadow.c",
+    "engine/gfx/vk_android/vka_bcn_fallback.c",
+    "engine/gfx/vk_android/lsfg/lsfg_dll.c",
+    "engine/gfx/vk_android/lsfg/lsfg_chain.c",
+    "engine/gfx/vk_android/vka_framegen.c",
+    "engine/gfx/vk_android/vka_hal.c",
 )
 
 ALLOWED_PREFIXES: tuple[str, ...] = ("crates/rt-config/",)
