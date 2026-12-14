@@ -20,7 +20,8 @@ use peanuts_pack::{
     compile_profile_file, diff_kit_impact_files, extract_archive_to_dir, inspect_container_json,
     inspect_container_json_safe, inspect_uepak_json, inspect_unityfs_json, install_kit_file,
     pack_version, parse_spv_pass_spec, probe_kit_bytes, probe_kit_file, rewrite_nso_file,
-    split_shaders_to_dir, spv_passes_run, spvn_abi, spvn_call, spvn_free, spvn_new,
+    rewrite_pack_modules, split_shaders_to_dir, spv_passes_run, spvn_abi, spvn_call, spvn_free,
+    spvn_new,
 };
 use pnk_format::{build_pnk_zip, canonical_module_digest, TrustPolicy};
 use rewriter::build_uncompressed_nso;
@@ -583,6 +584,238 @@ fn jni_crate_spv_passes_and_container_inspection_and_ue_unity_split() {
     .unwrap();
     assert_eq!(split_ufs["mode"], "unityfs");
     assert_eq!(split_ufs["unique_count"], 1);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn make_test_nso(bid_byte: u8, insn_at_100: u32) -> Vec<u8> {
+    let mut text = vec![0u8; 0x1000];
+    text[0..4].copy_from_slice(&0x1400_0002u32.to_le_bytes());
+    text[4..8].copy_from_slice(&0x1000u32.to_le_bytes());
+    text[0x100..0x104].copy_from_slice(&insn_at_100.to_le_bytes());
+    text[0x104..0x108].copy_from_slice(&0xD65F_03C0u32.to_le_bytes());
+    let mut ro = vec![0u8; 0x1000];
+    ro[0..4].copy_from_slice(b"MOD0");
+    build_uncompressed_nso(&text, &ro, &vec![0u8; 0x1000], 0, [bid_byte; 32])
+}
+
+#[test]
+fn jni_crate_rewrite_pack_multimodule_nup_patches_and_variants() {
+    let tmp = std::env::temp_dir().join(format!("peanuts_jni_rewrite_pack_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // Base has (main, sdk); Update 65536 has (main, subsdk0, sdk)
+    let base_main = make_test_nso(0x11, 0xD503_201F);
+    let base_sdk = make_test_nso(0x12, 0xD503_201F);
+    let upd_main = make_test_nso(0x21, 0xD400_0021); // svc #1 at 0x100
+    let upd_subsdk0 = make_test_nso(0x22, 0xD503_201F);
+    let upd_sdk = make_test_nso(0x23, 0xD503_201F);
+
+    let nup_path = tmp.join("multi.nup");
+    std::fs::write(
+        &nup_path,
+        build_nup(&[
+            NupBuildPackage {
+                title_id: 0x0100_0000_0001_0000,
+                version: 0,
+                kind: NupPackageKind::Base,
+                flags: 0,
+                exefs: &[("main", &base_main), ("sdk", &base_sdk)],
+                romfs: &[("Data/base.txt", b"b")],
+            },
+            NupBuildPackage {
+                title_id: 0x0100_0000_0001_0000,
+                version: 65536,
+                kind: NupPackageKind::Update,
+                flags: 0,
+                exefs: &[
+                    ("main", &upd_main),
+                    ("subsdk0", &upd_subsdk0),
+                    ("sdk", &upd_sdk),
+                ],
+                romfs: &[("Data/upd.txt", b"u")],
+            },
+        ]),
+    )
+    .unwrap();
+
+    let game_dir = tmp.join("game");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    let b_main = "11".repeat(16);
+    let b_sdk = "12".repeat(16);
+    let u_main = "21".repeat(16);
+    let u_sub0 = "22".repeat(16);
+    let u_sdk = "23".repeat(16);
+
+    // Register Base (main, sdk) and Update (main, subsdk0, sdk), plus a 60fps variant.
+    // Note: u_sub0 is intentionally omitted from the Update build row so subsdk0 tests unregistered match.tsv emission.
+    std::fs::write(
+        game_dir.join("game.tsv"),
+        format!(
+            "title_id\t0x0100000000010000\n\
+             modules\tmain subsdk0 sdk\n\
+             build\tv0\t1.0.0\tmain={b_main}\tsdk={b_sdk}\n\
+             build\tv65536\t1.1.0\tmain={u_main}\tsdk={u_sdk}\n\
+             variant\t60\tmain\t60fps\n"
+        ),
+    )
+    .unwrap();
+    // patches.tsv: cut on u_main (replaces svc #1 with nop), variant_cut 60 on u_main (0x104 ret -> nop? keep 0x100 nop->movz)
+    // Put a second instruction cut at 0x108 in variant_cut so it does not overlap 0x100!
+    std::fs::write(
+        game_dir.join("patches.tsv"),
+        format!(
+            "format\t1\n\
+             cut\t{u_main}\t0x100\t210000d4\t1f2003d5\treplace svc\n\
+             variant_cut\t60\t{u_main}\t0x108\t00000000\t1f2003d5\t60fps cut\n"
+        ),
+    )
+    .unwrap();
+    let sdk_tsv = tmp.join("sdk_patches.tsv");
+    std::fs::write(
+        &sdk_tsv,
+        format!(
+            "format\t1\n\
+             keep\t{b_sdk}\tkeep base sdk\n\
+             cut\t{u_sdk}\t0x100\t1f2003d5\t200080d2\tsdk cut\n"
+        ),
+    )
+    .unwrap();
+
+    // 1. Default NUP selector (selects update/65536), all 3 modules + variant 60
+    let out1 = tmp.join("pack_upd");
+    let json1 = rewrite_pack_modules(
+        nup_path.to_str().unwrap(),
+        &out1,
+        &game_dir,
+        Some(&sdk_tsv),
+        "",
+        None,
+    )
+    .expect("rewrite_pack_modules update");
+    let v1: serde_json::Value = serde_json::from_str(&json1).unwrap();
+    assert_eq!(v1["ok"], true);
+    assert_eq!(v1["modules_count"], 3);
+    assert_eq!(v1["modules"].as_array().unwrap().len(), 3);
+    assert_eq!(v1["variants"].as_array().unwrap().len(), 1);
+    assert_eq!(v1["variants"][0]["variant"], "60");
+    assert_eq!(v1["variants"][0]["name"], "main");
+    for m in ["main", "subsdk0", "sdk"] {
+        assert!(out1.join(format!("{m}.patched.bin")).is_file(), "missing {m}.patched.bin");
+        assert!(out1.join(format!("{m}.fixups.tsv")).is_file(), "missing {m}.fixups.tsv");
+        assert!(out1.join(format!("{m}.gates.tsv")).is_file(), "missing {m}.gates.tsv");
+        assert!(out1.join(format!("{m}.cuts.tsv")).is_file(), "missing {m}.cuts.tsv");
+    }
+    assert!(out1.join("60/main.patched.bin").is_file());
+    assert_ne!(
+        std::fs::read(out1.join("main.patched.bin")).unwrap(),
+        std::fs::read(out1.join("60/main.patched.bin")).unwrap()
+    );
+    let sdk_cuts = std::fs::read_to_string(out1.join("sdk.cuts.tsv")).unwrap();
+    assert!(sdk_cuts.contains("sdk cut"), "sdk_patches.tsv cut missing: {sdk_cuts}");
+    let main_cuts = std::fs::read_to_string(out1.join("main.cuts.tsv")).unwrap();
+    assert!(main_cuts.contains("replace svc"), "patches.tsv cut missing: {main_cuts}");
+    assert!(!out1.join("sdk.match.tsv").exists(), "registered sdk must not emit sdk.match.tsv");
+
+    // Unregistered sdk build emits sdk.match.tsv listing registered builds with cuts and built-in SDK match rules
+    let unreg_dir = tmp.join("exefs_unreg_sdk");
+    std::fs::create_dir_all(&unreg_dir).unwrap();
+    std::fs::write(unreg_dir.join("main"), &upd_main).unwrap();
+    std::fs::write(unreg_dir.join("sdk"), make_test_nso(0x24, 0xD503_201F)).unwrap();
+    let out_unreg = tmp.join("pack_unreg_sdk");
+    rewrite_pack_modules(
+        unreg_dir.to_str().unwrap(),
+        &out_unreg,
+        &game_dir,
+        Some(&sdk_tsv),
+        "main,sdk",
+        None,
+    )
+    .expect("rewrite unregistered sdk");
+    let sdk_match = std::fs::read_to_string(out_unreg.join("sdk.match.tsv")).unwrap();
+    assert!(sdk_match.contains(&format!("registered\t{u_sdk}\t1.1.0\t1")));
+    assert!(sdk_match.contains("sdk\tAddressRegionManager"));
+
+    // 2. Explicit #base selector: dump_modules auto-selects only (main, sdk) matching Base's build row!
+    let out2 = tmp.join("pack_base");
+    let json2 = rewrite_pack_modules(
+        &format!("{}#base", nup_path.display()),
+        &out2,
+        &game_dir,
+        Some(&sdk_tsv),
+        "",
+        None,
+    )
+    .expect("rewrite_pack_modules #base");
+    let v2: serde_json::Value = serde_json::from_str(&json2).unwrap();
+    assert_eq!(v2["ok"], true);
+    assert_eq!(v2["modules_count"], 2);
+    assert_eq!(v2["modules"][0]["name"], "main");
+    assert_eq!(v2["modules"][1]["name"], "sdk");
+    assert!(!out2.join("subsdk0.patched.bin").exists());
+
+    // 3. exefs/ directory input with explicit modulesCsv and explicit variant="60"
+    let exefs_dir = tmp.join("exefs_dir");
+    std::fs::create_dir_all(&exefs_dir).unwrap();
+    std::fs::write(exefs_dir.join("main"), &upd_main).unwrap();
+    std::fs::write(exefs_dir.join("subsdk0"), &upd_subsdk0).unwrap();
+    std::fs::write(exefs_dir.join("sdk"), &upd_sdk).unwrap();
+    let out3 = tmp.join("pack_dir");
+    let json3 = rewrite_pack_modules(
+        exefs_dir.to_str().unwrap(),
+        &out3,
+        &game_dir,
+        Some(&sdk_tsv),
+        "main,sdk",
+        Some("60"),
+    )
+    .expect("rewrite_pack_modules dir");
+    let v3: serde_json::Value = serde_json::from_str(&json3).unwrap();
+    assert_eq!(v3["ok"], true);
+    assert_eq!(v3["modules_count"], 2);
+    assert_eq!(v3["modules"][0]["variant"], "60");
+    assert_eq!(
+        std::fs::read(out3.join("main.patched.bin")).unwrap(),
+        std::fs::read(out1.join("60/main.patched.bin")).unwrap()
+    );
+
+    // 4. Negative: patches.py in game_dir is rejected cleanly
+    let py_game = tmp.join("game_py");
+    std::fs::create_dir_all(&py_game).unwrap();
+    std::fs::write(py_game.join("game.tsv"), "modules\tmain\n").unwrap();
+    std::fs::write(py_game.join("patches.py"), "CUTS = {}\n").unwrap();
+    let err_py = rewrite_pack_modules(
+        exefs_dir.to_str().unwrap(),
+        &tmp.join("pack_py_err"),
+        &py_game,
+        None,
+        "",
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err_py.code, "patches_py");
+
+    // 5. Negative: mid-pack failure cleans up partial outputs from earlier modules
+    let bad_dir = tmp.join("exefs_bad");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    std::fs::write(bad_dir.join("main"), &upd_main).unwrap();
+    std::fs::write(bad_dir.join("sdk"), b"NOT_AN_NSO").unwrap();
+    let out_partial = tmp.join("pack_partial");
+    let err_bad = rewrite_pack_modules(
+        bad_dir.to_str().unwrap(),
+        &out_partial,
+        &game_dir,
+        Some(&sdk_tsv),
+        "main,sdk",
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err_bad.code, "nso");
+    assert!(!out_partial.join("main.patched.bin").exists());
+
+    // Silence unused variable warning for u_sub0
+    assert_eq!(u_sub0.len(), 32);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
