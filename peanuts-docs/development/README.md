@@ -6,6 +6,7 @@ Building, testing and changing the app, its games and its kits. How a change get
 |---|---|
 | [NEW-GAME.md](NEW-GAME.md) | A Switch 1 game with no profile yet: guided Studio/CLI/MCP workflow and manual steps from survey to play |
 | [core/README.md](core/README.md) | Modular 8-chapter Core Architecture Handbook: build engine (`archives`, `shader-split`, `spv-passes`, `rewriter`), `rt-config`, thermals, GPU HAL, frame generation, companion ABI, and conformance |
+| [testlab.md](testlab.md) | The testlab runner: doctor, host test levels and saved conformance report judging |
 | [pnk-kits.md](pnk-kits.md) | Portable `.pnk` build kit container, typed `runtime.toml` / `patch-ops/1` schemas, 3-tier trust, `pnk-crates`, and Android `PnkNative` |
 | [FPS-METHODS.md](FPS-METHODS.md) | The methods games with FPS support use, and which profile rows each takes |
 | [BUILD-KITS.md](BUILD-KITS.md) | Build kits and mod kits: what a kit holds, its versions, signing, and making and checking kits |

@@ -1,0 +1,33 @@
+step	test_id	reason	issue
+rust_clippy	archives/src/uepak.rs:2711	clippy::nonminimal_bool under -D warnings on core-v2 tip (nblk_enc == 1 && !entry.encrypted)	-
+peanuts_tests	tests/test_build_percent.py	Wiring.test_prepare_weighs_the_job expects the old Profile call source	-
+peanuts_tests	tests/test_driver_page.py	Wiring.test_installs_through_upstream expects the old GpuDriver.install call	-
+peanuts_tests	tests/test_frontend_folder.py	UpstreamNames tests expect the old syncNow and Game.fromJson source	-
+peanuts_tests	tests/test_home_idle.py	StaleCheck.test_list_reads_no_pack expects the old reflection load call	-
+peanuts_tests	tests/test_host_defaults_on.py	Replay regex expects old VKA_ENV defaults for DM_VK_IMG_FAMILY and DM_VK_TBUF_STATIC	-
+peanuts_tests	tests/test_library_walk.py	Source.test_the_scanner_walks_with_it expects the old buildMap reflection	-
+peanuts_tests	tests/test_mod_play_gate.py	WiringTest.test_home_play_does_not_start_the_normal_pack_while_code_mods_wait source substring not found	-
+peanuts_tests	tests/test_mod_shaders_java.py	Wiring.test_names_agree expects old getenv DM_VK_SHLIB_MODS source	-
+peanuts_tests	tests/test_nsp_direct_java.py	NspDirectJvmTest.test_jvm cannot read RomFS from nsp: native reader unavailable	-
+peanuts_tests	tests/test_packservice_rust_cutover.py	ModuleNotFoundError: No module named 'tests' when run as a script (passes under python -m unittest)	-
+peanuts_tests	tests/test_page_place.py	Hooks.test_advanced_back and test_back_from_game_returns_to_library_place ValueError substring not found	-
+peanuts_tests	tests/test_pipeline_cache_save.py	self-compiled C harness expects removed PSO_LIVE_GET and prewarm_keep symbols	-
+peanuts_tests	tests/test_play_mode.py	Wiring.test_the_launcher_renews_the_token ValueError substring not found	-
+peanuts_tests	tests/test_program_build_missing.py	ProgramBuildMissing expects the old Ondevice$Panel.programDue call	-
+peanuts_tests	tests/test_pr_ready.py	four source-pattern assertions no longer match pr_ready output	-
+peanuts_tests	tests/test_push_desc_qcom_old.py	LayoutPush expects the old L->push line and DM_VK_DESC_LOCK default source	-
+peanuts_tests	tests/test_running_display.py	self-compiled C harness expects removed frame-generation symbols	-
+peanuts_tests	tests/test_sb_gw.py	self-compiled C harness expects removed DRAW_LIVE_BOOL and sb_gw symbols	-
+peanuts_tests	tests/test_settings_search.py	Advanced.test_names_exist expects the old table reflection call	-
+peanuts_tests	tests/test_setup_steps.py	ProgressCard.test_a_hidden_card_does_not_rebuild_home expects old show() source text	-
+peanuts_tests	tests/test_shader_upgrade.py	Wiring.test_launch_upgrades_before_its_shader_check expects old launch(Game card) source	-
+peanuts_tests	tests/test_shader_watch.py	OffMeansOff tests expect old DM_VK_PREWARM and PN_SHADERWATCH source	-
+peanuts_tests	tests/test_sparse_plain_default.py	Replay.test_reads_take_the_default expects the old sparse_plain_all_default source pattern	-
+peanuts_tests	tests/test_kits.py	Wiring.test_unsigned_kits_wiring expects the old Kits.shareLine(c, t, pack(c, t)) call; core-v2 2a14af78b changed BuildLogShare.java	-
+peanuts_tests	tests/test_tex_follow.py	Default.test_replay_default_is_on expects old VKA_ENV DM_VK_TEX_FOLLOW source	-
+peanuts_tests	tests/test_wp20_companion_and_rewrite.py	ModuleNotFoundError: No module named 'tests' when run as a script	-
+peanuts_tests	tests/test_amiibo_host.py	Host.test_virtual_tag compiles a temp copy of peanuts_amiibo.c without engine/include; core-v2 37dec1c62 added the pn_rt_env.h include	-
+peanuts_tests	tests/test_companion_search.py	CompanionSearch compiles search.c without pn_rt_env.h, so pn_env_get from core-v2 37dec1c62 is undefined	-
+peanuts_tests	tests/test_ctgp_cups_local.py	HostReading and Library expect old getenv DM_COOP/DM_COOP_MODS reads; core-v2 37dec1c62 migrated hle_coop.c and mk8_cups.c to pn_env_get	-
+peanuts_tests	tests/test_fps_elapsed_step_env.py	ElapsedStepEnv expects getenv("DM_FPS_ELAPSED_STEP") source; core-v2 37dec1c62 changed it to pn_env_get	-
+peanuts_tests	tests/test_online_env_paths.py	Wiring.test_control_lines_refuse_them expected 2 env control-line handlers; core-v2 37dec1c62 changed the source patterns	-

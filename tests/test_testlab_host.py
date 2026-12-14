@@ -1,0 +1,542 @@
+"""Tests for the testlab host levels, step judging and host-known.tsv."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO / "scripts"
+CONFORMANCE = REPO / "tests" / "conformance"
+BASELINES = CONFORMANCE / "baselines"
+sys.path.insert(0, str(SCRIPTS))
+import testlab  # noqa: E402
+
+
+def completed(cmd, rc, out="", err=""):
+    return subprocess.CompletedProcess(cmd, rc, out, err)
+
+
+class HostKnownTests(unittest.TestCase):
+    def test_default_host_known_has_clippy_and_31_peanuts_files(self):
+        known = testlab.load_host_known(testlab.DEFAULT_HOST_KNOWN)
+        self.assertIn(("rust_clippy", "archives/src/uepak.rs:2711"), known)
+        peanuts = [key for key in known if key[0] == "peanuts_tests"]
+        self.assertEqual(len(peanuts), 31)
+        self.assertEqual(len(known), 32)
+        self.assertFalse(any("ecryptfs" in entry.reason for entry in known.values()))
+
+    def test_optional_local_host_known_file_merges(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "tests" / "testlab").mkdir(parents=True)
+            (repo / "tests" / "testlab" / "host-known.tsv").write_text(
+                "step\ttest_id\treason\tissue\n"
+                "peanuts_tests\ttests/test_a.py\treason a\t-\n",
+                encoding="utf-8",
+            )
+            local = repo / "build" / "testlab" / "host-known.local.tsv"
+            merged = testlab.load_host_known_with_local(repo)
+            self.assertEqual(set(merged), {("peanuts_tests", "tests/test_a.py")})
+            local.parent.mkdir(parents=True)
+            local.write_text(
+                "step\ttest_id\treason\tissue\n"
+                "peanuts_tests\ttests/test_b.py\tlocal quirk\t-\n",
+                encoding="utf-8",
+            )
+            merged = testlab.load_host_known_with_local(repo)
+            self.assertEqual(
+                set(merged),
+                {
+                    ("peanuts_tests", "tests/test_a.py"),
+                    ("peanuts_tests", "tests/test_b.py"),
+                },
+            )
+            local.write_text("step\ttest_id\treason\tissue\nbroken\n", encoding="utf-8")
+            with self.assertRaises(testlab.InputError):
+                testlab.load_host_known_with_local(repo)
+
+    def test_parse_host_known_columns(self):
+        header = "step\ttest_id\treason\tissue\n"
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "host-known.tsv"
+            path.write_text(
+                "# comment\n"
+                + header
+                + "step_a\tid_one\treason text\t-\n"
+                + "step_a\tid_two\t\t\n",
+                encoding="utf-8",
+            )
+            known = testlab.load_host_known(path)
+            self.assertEqual(known[("step_a", "id_one")].reason, "reason text")
+            self.assertEqual(known[("step_a", "id_two")].issue, "")
+            path.write_text(header + "step_a\tid_one\ttoo\tfew\n\ttest\n", encoding="utf-8")
+            with self.assertRaises(testlab.InputError) as ctx:
+                testlab.load_host_known(path)
+            self.assertIn("expected 4 tab-separated columns", str(ctx.exception))
+            path.write_text(header + "step_a\tid_one\treason\textra\tmore\n", encoding="utf-8")
+            with self.assertRaises(testlab.InputError):
+                testlab.load_host_known(path)
+            path.write_text(header + "\tid\treason\t-\n", encoding="utf-8")
+            with self.assertRaises(testlab.InputError):
+                testlab.load_host_known(path)
+
+    def test_validate_inputs_catches_unknown_host_step(self):
+        with tempfile.TemporaryDirectory() as td:
+            host = Path(td) / "host-known.tsv"
+            host.write_text(
+                "step\ttest_id\treason\tissue\n"
+                "no_such_step\tid\treason\t-\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(testlab.InputError) as ctx:
+                testlab.validate_conformance_inputs(
+                    CONFORMANCE / "scenarios.toml",
+                    CONFORMANCE / "known",
+                    host,
+                )
+            self.assertIn("not in the STEPS table", str(ctx.exception))
+        summary = testlab.validate_conformance_inputs()
+        self.assertIn("9 scenarios", summary)
+        self.assertIn("32 host-known", summary)
+
+
+class ParserTests(unittest.TestCase):
+    def test_parse_unittest_failures(self):
+        output = (
+            "test_ok (tests.test_a.Cls.test_ok) ... ok\n"
+            "FAIL: test_bad (tests.test_a.Cls.test_bad)\n"
+            "ERROR: test_oops (tests.test_a.Cls.test_oops)\n"
+            "FAIL: test_bad (tests.test_a.Cls.test_bad)\n"
+        )
+        self.assertEqual(
+            testlab.parse_unittest_failures(output),
+            ["tests.test_a.Cls.test_bad", "tests.test_a.Cls.test_oops"],
+        )
+
+    def test_parse_cargo_test_failures(self):
+        output = (
+            "test foo::bar ... ok\n"
+            "test spv_passes_500_shader_benchmark ... FAILED\n"
+            "test other ... FAILED\n"
+        )
+        self.assertEqual(
+            testlab.parse_cargo_test_failures(output),
+            ["spv_passes_500_shader_benchmark", "other"],
+        )
+
+    def test_parse_clippy_failures(self):
+        output = (
+            "error: this boolean expression can be simplified\n"
+            "  --> archives/src/uepak.rs:2711:12\n"
+            "   |\n"
+            "error: could not compile `archives` (lib) due to 1 previous error\n"
+            "error[E0308]: mismatched types\n"
+            " --> crates/other/src/lib.rs:10:5\n"
+        )
+        self.assertEqual(
+            testlab.parse_clippy_failures(output),
+            ["archives/src/uepak.rs:2711", "crates/other/src/lib.rs:10"],
+        )
+        locationless = (
+            "error: failed to run custom build command for `foo v0.1.0`\n"
+            "error: could not compile `foo` (lib) due to 1 previous error\n"
+        )
+        self.assertEqual(
+            testlab.parse_clippy_failures(locationless),
+            ["unattributed: failed to run custom build command for `foo v0.1.0`"],
+        )
+
+    def test_parse_ctest_failures(self):
+        output = (
+            "Test #1: foo ... Passed\n"
+            "Test #2: bar ... ***Failed\n"
+            "\n"
+            "The following tests FAILED:\n"
+            "\t  2 - bar (Failed)\n"
+            "Errors while running CTest\n"
+        )
+        self.assertEqual(testlab.parse_ctest_failures(output), ["bar"])
+
+    def test_parse_crlf_failures(self):
+        output = (
+            "Found CR bytes (CRLF) in:\n"
+            "  scripts/testlab.py\n"
+            "  tests/test_testlab_host.py\n"
+        )
+        self.assertEqual(
+            testlab.parse_crlf_failures(output),
+            ["scripts/testlab.py", "tests/test_testlab_host.py"],
+        )
+
+
+class HostStepJudgingTests(unittest.TestCase):
+    def setUp(self):
+        self.step = testlab.Step("rust_clippy", (1,), "clippy")
+        self.known_entry = testlab.HostKnownEntry(
+            "rust_clippy", "archives/src/uepak.rs:2711", "known lint", "-"
+        )
+        self.known = {"archives/src/uepak.rs:2711": self.known_entry}
+
+    def test_pass(self):
+        outcome = testlab.StepOutcome(exit_code=0, note="no warnings")
+        verdict = testlab.judge_host_step(self.step, outcome, {}, "build/testlab/logs/x.log")
+        self.assertEqual(verdict.verdict, "PASS")
+        self.assertEqual(verdict.reason, "no warnings")
+        self.assertEqual(testlab.host_exit_code([verdict]), 0)
+
+    def test_known_failure_passes_run_and_reports_log(self):
+        outcome = testlab.StepOutcome(
+            failures=["archives/src/uepak.rs:2711"], exit_code=101
+        )
+        verdict = testlab.judge_host_step(self.step, outcome, self.known, "build/testlab/logs/x.log")
+        self.assertEqual(verdict.verdict, "KNOWN")
+        self.assertIn("archives/src/uepak.rs:2711", verdict.reason)
+        self.assertIn("log: build/testlab/logs/x.log", verdict.reason)
+        self.assertEqual(testlab.host_exit_code([verdict]), 0)
+
+    def test_new_failure_fails_run(self):
+        outcome = testlab.StepOutcome(
+            failures=["archives/src/uepak.rs:2711", "crates/new/src/lib.rs:12"],
+            exit_code=101,
+        )
+        verdict = testlab.judge_host_step(self.step, outcome, self.known, "build/testlab/logs/x.log")
+        self.assertEqual(verdict.verdict, "NEW-FAIL")
+        self.assertIn("crates/new/src/lib.rs:12", verdict.reason)
+        self.assertIn("1 known also failing", verdict.reason)
+        self.assertIn("log: build/testlab/logs/x.log", verdict.reason)
+        self.assertEqual(testlab.host_exit_code([verdict]), 1)
+
+    def test_fixed_is_reported_and_not_a_failure(self):
+        outcome = testlab.StepOutcome(exit_code=0, note="no warnings")
+        verdict = testlab.judge_host_step(self.step, outcome, self.known, "build/testlab/logs/x.log")
+        self.assertEqual(verdict.verdict, "FIXED")
+        self.assertIn("archives/src/uepak.rs:2711", verdict.reason)
+        self.assertEqual(verdict.fixed, ("archives/src/uepak.rs:2711",))
+        self.assertEqual(testlab.host_exit_code([verdict]), 0)
+        mixed = testlab.judge_host_step(
+            self.step,
+            testlab.StepOutcome(failures=["archives/src/uepak.rs:2711"], exit_code=101),
+            {
+                "archives/src/uepak.rs:2711": self.known_entry,
+                "other/file.rs:1": testlab.HostKnownEntry("rust_clippy", "other/file.rs:1", "was", "-"),
+            },
+            "log",
+        )
+        self.assertEqual(mixed.verdict, "KNOWN")
+        self.assertIn("fixed: other/file.rs:1", mixed.reason)
+
+    def test_exit_code_without_parsed_failure_is_new_fail(self):
+        outcome = testlab.StepOutcome(exit_code=1)
+        verdict = testlab.judge_host_step(self.step, outcome, {}, "log")
+        self.assertEqual(verdict.verdict, "NEW-FAIL")
+        self.assertIn("rust_clippy", verdict.reason)
+        self.assertIn("log: log", verdict.reason)
+
+    def test_flaky_retry_is_marked(self):
+        outcome = testlab.StepOutcome(
+            flaky=["spv_passes_500_shader_benchmark"],
+            exit_code=0,
+            note="passed after flaky retry",
+        )
+        verdict = testlab.judge_host_step(self.step, outcome, {}, "log")
+        self.assertEqual(verdict.verdict, "PASS")
+        self.assertIn("FLAKY spv_passes_500_shader_benchmark", verdict.reason)
+        self.assertIn("failed then passed on retry", verdict.reason)
+        text = testlab.format_host_run([verdict], [Path("/tmp/x.log")])
+        self.assertIn("FLAKY=1", text.splitlines()[-1])
+        self.assertTrue(text.splitlines()[-1].startswith("counts: "))
+
+    def test_flaky_failed_twice_is_still_marked_not_new_fail(self):
+        outcome = testlab.StepOutcome(
+            flaky_failed=["spv_passes_500_shader_benchmark"],
+            exit_code=0,
+            note="known flaky failed both attempts",
+        )
+        verdict = testlab.judge_host_step(self.step, outcome, {}, "log")
+        self.assertEqual(verdict.verdict, "PASS")
+        self.assertIn("FLAKY spv_passes_500_shader_benchmark", verdict.reason)
+        self.assertIn("failed twice", verdict.reason)
+        self.assertEqual(testlab.host_exit_code([verdict]), 0)
+
+    def test_rust_tests_retries_flaky_once(self):
+        step = next(s for s in testlab.STEPS if s.name == "rust_tests")
+        first = completed(
+            ["cargo"],
+            101,
+            "test golden_parity_all_passes_vs_python ... ok\n"
+            "test spv_passes_500_shader_benchmark ... FAILED\n",
+        )
+        second = completed(["cargo"], 0, "test spv_passes_500_shader_benchmark ... ok\n")
+        calls = []
+
+        def fake_run_logged(cmd, log_path, **kwargs):
+            calls.append(list(cmd))
+            return first if len(calls) == 1 else second
+
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "rust.log"
+            with mock.patch.object(testlab, "_run_logged", side_effect=fake_run_logged):
+                outcome = testlab._rust_tests_step(
+                    step, log_path, testlab.RunContext(level=1, env={})
+                )
+        self.assertEqual(outcome.failures, [])
+        self.assertEqual(outcome.flaky, ["spv_passes_500_shader_benchmark"])
+        self.assertEqual(outcome.exit_code, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("spv_passes_500_shader_benchmark", calls[1])
+
+    def test_rust_tests_does_not_retry_other_failures(self):
+        step = next(s for s in testlab.STEPS if s.name == "rust_tests")
+        first = completed(
+            ["cargo"],
+            101,
+            "test spv_passes_500_shader_benchmark ... FAILED\n"
+            "test unrelated_regression ... FAILED\n",
+        )
+        retry = completed(["cargo"], 0, "test spv_passes_500_shader_benchmark ... ok\n")
+        calls = []
+
+        def fake_run_logged(cmd, log_path, **kwargs):
+            calls.append(list(cmd))
+            return first if len(calls) == 1 else retry
+
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "rust.log"
+            with mock.patch.object(testlab, "_run_logged", side_effect=fake_run_logged):
+                outcome = testlab._rust_tests_step(
+                    step, log_path, testlab.RunContext(level=1, env={})
+                )
+        self.assertEqual(len(calls), 2)
+        self.assertIn("spv_passes_500_shader_benchmark", calls[1])
+        self.assertNotIn("unrelated_regression", calls[1])
+        self.assertEqual(outcome.failures, ["unrelated_regression"])
+        self.assertEqual(outcome.flaky, ["spv_passes_500_shader_benchmark"])
+        self.assertEqual(outcome.exit_code, 1)
+
+    def test_clippy_unattributed_error_is_new_fail(self):
+        step = next(s for s in testlab.STEPS if s.name == "rust_clippy")
+        output = (
+            "error: this boolean expression can be simplified\n"
+            "  --> archives/src/uepak.rs:2711:12\n"
+            "error: linking with `cc` failed: exit status: 1\n"
+            "error: could not compile `archives` (lib) due to 2 previous errors\n"
+        )
+        fake = completed(["cargo"], 101, out=output)
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "clippy.log"
+            with mock.patch.object(testlab, "_run_logged", return_value=fake):
+                outcome = testlab._clippy_step(
+                    step, log_path, testlab.RunContext(level=1, env={})
+                )
+        verdict = testlab.judge_host_step(
+            step,
+            outcome,
+            {"archives/src/uepak.rs:2711": self.known_entry},
+            "log",
+        )
+        self.assertEqual(verdict.verdict, "NEW-FAIL")
+        self.assertIn("unattributed: linking with `cc` failed", verdict.reason)
+        self.assertIn("archives/src/uepak.rs:2711", outcome.failures)
+
+    def test_rust_tests_failed_retry_is_marked_flaky_not_failure(self):
+        step = next(s for s in testlab.STEPS if s.name == "rust_tests")
+        fail = completed(["cargo"], 101, "test spv_passes_500_shader_benchmark ... FAILED\n")
+        calls = []
+
+        def fake_run_logged(cmd, log_path, **kwargs):
+            calls.append(list(cmd))
+            return fail
+
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "rust.log"
+            with mock.patch.object(testlab, "_run_logged", side_effect=fake_run_logged):
+                outcome = testlab._rust_tests_step(
+                    step, log_path, testlab.RunContext(level=1, env={})
+                )
+        self.assertEqual(outcome.failures, [])
+        self.assertEqual(outcome.flaky, [])
+        self.assertEqual(outcome.flaky_failed, ["spv_passes_500_shader_benchmark"])
+        self.assertEqual(outcome.exit_code, 0)
+        self.assertEqual(len(calls), 2)
+
+
+class InputPolicyTests(unittest.TestCase):
+    def _run_main(self, argv: list[str]) -> tuple[int, str]:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = testlab.main(argv)
+        return rc, stderr.getvalue()
+
+    def test_compare_malformed_scenarios_exits_2_with_file_line(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.toml"
+            bad.write_text(
+                'schema = "peanuts-testlab-scenarios/1"\nbroken = [\n',
+                encoding="utf-8",
+            )
+            rc, stderr = self._run_main(
+                ["compare", str(BASELINES / "qualcommstock.json"), "--scenarios", str(bad)]
+            )
+        self.assertEqual(rc, 2)
+        self.assertRegex(stderr, rf"{re.escape(str(bad))}:\d+:")
+        self.assertIn("invalid TOML", stderr)
+
+    def test_compare_malformed_scenario_value_exits_2_with_file_line(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.toml"
+            bad.write_text(
+                'schema = "peanuts-testlab-scenarios/1"\n\n'
+                '[scenario."hal.probe"]\n'
+                'version = "one"\n'
+                'source = "engine/gfx/vk_android/vka_conformance.c:run_hal_probe"\n',
+                encoding="utf-8",
+            )
+            rc, stderr = self._run_main(
+                ["compare", str(BASELINES / "qualcommstock.json"), "--scenarios", str(bad)]
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn(f"{bad}:4:", stderr)
+
+    def test_compare_malformed_known_tsv_exits_2_with_file_line(self):
+        with tempfile.TemporaryDirectory() as td:
+            known = Path(td)
+            bad = known / "any.tsv"
+            bad.write_text(
+                "scenario_id\tversion\texpect\tissue\tnote\n"
+                "hal.probe\t1\tMAYBE\t-\tbad expect\n",
+                encoding="utf-8",
+            )
+            rc, stderr = self._run_main(
+                [
+                    "compare",
+                    str(BASELINES / "qualcommstock.json"),
+                    "--known-dir",
+                    str(known),
+                ]
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn(f"{bad}:2:", stderr)
+        self.assertIn("expect", stderr)
+
+    def _make_run_repo(self, base: Path) -> Path:
+        repo = base / "repo"
+        (repo / "tests" / "conformance" / "known").mkdir(parents=True)
+        (repo / "tests" / "testlab").mkdir(parents=True)
+        (repo / "tests" / "conformance" / "scenarios.toml").write_text(
+            (CONFORMANCE / "scenarios.toml").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (repo / "tests" / "conformance" / "known" / "any.tsv").write_text(
+            (CONFORMANCE / "known" / "any.tsv").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (repo / "tests" / "testlab" / "host-known.tsv").write_text(
+            "step\ttest_id\treason\tissue\n", encoding="utf-8"
+        )
+        return repo
+
+    def test_run_malformed_inputs_exit_2_with_file_line(self):
+        cases = {
+            "scenarios.toml": (
+                Path("tests/conformance/scenarios.toml"),
+                'schema = "peanuts-testlab-scenarios/1"\nbroken = [\n',
+                1,
+            ),
+            "known": (
+                Path("tests/conformance/known/any.tsv"),
+                "scenario_id\tversion\texpect\tissue\tnote\n"
+                "hal.probe\t1\tMAYBE\t-\tbad\n",
+                2,
+            ),
+            "host-known": (
+                Path("tests/testlab/host-known.tsv"),
+                "step\ttest_id\treason\tissue\n"
+                "rust_clippy\tid\ttoo\tfew\n",
+                2,
+            ),
+        }
+        for name, (rel, content, line) in cases.items():
+            with self.subTest(input=name), tempfile.TemporaryDirectory() as td:
+                repo = self._make_run_repo(Path(td))
+                (repo / rel).write_text(content, encoding="utf-8")
+                with (
+                    mock.patch.object(testlab, "REPO", repo),
+                    mock.patch.object(
+                        testlab,
+                        "STEPS",
+                        (testlab.Step("conformance_inputs", (0,), "inputs"),),
+                    ),
+                ):
+                    rc, stderr = self._run_main(["run", "--level", "0"])
+                self.assertEqual(rc, 2, stderr)
+                self.assertRegex(stderr, rf"{re.escape(str(repo / rel))}:\d+:")
+                if name != "scenarios.toml":
+                    self.assertIn(f"{repo / rel}:{line}:", stderr)
+
+
+class PreflightTests(unittest.TestCase):
+    def test_level1_missing_lz4_python_exits_2(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(
+                testlab,
+                "_find_executable",
+                side_effect=lambda name, env: f"/fake/{name}",
+            ),
+            mock.patch.object(testlab, "rust_missing_components", return_value=[]),
+            mock.patch.object(testlab, "find_lz4_python", return_value=None),
+            contextlib.redirect_stderr(stderr),
+        ):
+            rc = testlab.main(["run", "--level", "1"])
+        self.assertEqual(rc, 2)
+        self.assertIn("capstone and lz4", stderr.getvalue())
+        self.assertIn("TESTLAB_PYTHON=/path/to/python3", stderr.getvalue())
+
+
+class CliHelpTests(unittest.TestCase):
+    def test_help_shows_verdict_table_and_exit_codes(self):
+        text = testlab.build_parser().format_help()
+        for verdict in (
+            "KNOWN",
+            "NEW-FAIL",
+            "FIXED",
+            "NEW-SKIP",
+            "REGRESSION",
+            "REGRESSION?",
+            "PASS",
+            "SKIP",
+            "NOT-RUN",
+        ):
+            self.assertIn(verdict, text)
+        self.assertIn("Exit codes: 0", text)
+        self.assertIn("1 at least one (NEW-FAIL takes precedence", text)
+        self.assertIn("2 input problem", text)
+
+
+class JudgeClientTimeoutTests(unittest.TestCase):
+    def test_timeout_exits_2_with_testlab_message(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(testlab, "ensure_judge_binary", return_value=Path("/bin/false")),
+            mock.patch.object(
+                testlab.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(["conformance-judge"], 600),
+            ),
+            contextlib.redirect_stderr(stderr),
+        ):
+            rc = testlab.main(["compare", str(BASELINES / "qualcommstock.json")])
+        self.assertEqual(rc, 2)
+        self.assertTrue(stderr.getvalue().startswith("testlab: "))
+        self.assertIn("timed out", stderr.getvalue())
+
+
+
+if __name__ == "__main__":
+    unittest.main()
