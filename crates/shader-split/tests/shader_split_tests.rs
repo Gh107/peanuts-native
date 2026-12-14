@@ -6,20 +6,32 @@
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
+use archives::lz4_block::compress_lz4_block;
 use archives::nup::{build_nup, NupBuildPackage, NupPackageKind, NupReader, NupSubtree};
 use archives::pfs0::{build_pfs0, Pfs0Reader};
 use archives::romfs::{build_romfs, RomFsReader};
 use archives::sarc::build_sarc;
+use archives::uepak::{
+    build_shader_code_archive_v2, build_uepak_v4, build_uepak_v11, ShaderArchiveV2BuildMap,
+    ShaderArchiveV2BuildShader, ShaderArchiveV2Payload, UePakBuildCompression, UePakBuildEntry,
+};
+use archives::unityfs::{
+    build_serialized_file, build_synthetic_shader_v17, build_synthetic_shader_v22,
+    build_synthetic_subprogram, build_synthetic_text_asset, build_unityfs_bundle, known_tree,
+    SynthSerializedObject, SynthSerializedType, TypeTreeNode, UnityFsBuildOptions,
+    UnityFsCompression, CLASS_SHADER, CLASS_TEXT_ASSET,
+};
 use archives::yaz0::compress_slice as yaz0_compress;
+use miniz_oxide::deflate::compress_to_vec_zlib;
 use shader_split::synth::{
     build_bahs, build_bnsh, build_glslc_multi, build_glslc_single, build_nvn_cs_code,
     build_nvn_ctl, build_nvn_gfx_code, build_spirv_module,
 };
 use shader_split::{
     extract_glslc, extract_spirv_modules, format_pso_pairs, format_shader_facts, format_shader_map,
-    format_shader_pairs, package_record, parse_shader_map, scan_blob, scan_nup_subtree, scan_pfs0,
-    scan_switch_romfs, skey, write_outputs, ShaderCollector, ShaderStage, SplitConfig, SplitError,
-    DEFAULT_MAX_BLOB_BYTES, EMPTY_RECORD,
+    format_shader_pairs, package_record, parse_shader_map, scan_blob, scan_file_path,
+    scan_nup_subtree, scan_pfs0, scan_switch_romfs, scan_ue_pak, skey, write_outputs,
+    ShaderCollector, ShaderStage, SplitConfig, SplitError, DEFAULT_MAX_BLOB_BYTES, EMPTY_RECORD,
 };
 
 #[test]
@@ -277,4 +289,403 @@ fn malformed_containers_and_zip_bomb_rejected() {
         parse_shader_map("package\tindex\tstage\tdm_ctl_sha16\tsource\nbad\t0\tvertex\tshort\t/a\n"),
         Err(SplitError::InvalidMap { line: 2, .. })
     ));
+}
+
+fn build_lslg_record(tag: &[u8; 2], ctl: &[u8], code: &[u8]) -> Vec<u8> {
+    let mut rec = Vec::new();
+    rec.extend_from_slice(b"LSLG");
+    rec.extend_from_slice(tag);
+    rec.extend_from_slice(b"TestShader\0\0");
+    rec.extend_from_slice(&(code.len() as u32).to_le_bytes());
+    rec.extend_from_slice(code);
+    rec.extend_from_slice(&(ctl.len() as u32).to_le_bytes());
+    rec.extend_from_slice(ctl);
+    rec.extend_from_slice(&[0u8; 24]);
+    rec
+}
+
+fn build_unity_pre2019_prog(ctl: &[u8], code: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 0x10 + ctl.len() + code.len()];
+    out[8..12].copy_from_slice(&(ctl.len() as i32).to_le_bytes());
+    out[12..16].copy_from_slice(&(code.len() as i32).to_le_bytes());
+    out[0x10..0x10 + ctl.len()].copy_from_slice(ctl);
+    out[0x10 + ctl.len()..].copy_from_slice(code);
+    out
+}
+
+fn build_unity_multistage_prog(stages: &[(ShaderStage, &[u8], &[u8])]) -> Vec<u8> {
+    let mut header = [-1i32; 24];
+    header[..6].fill(0);
+    let mut body = Vec::new();
+    for &(st, ctl, code) in stages {
+        let idx = match st {
+            ShaderStage::Vs => 0,
+            ShaderStage::Ps => 1,
+            ShaderStage::Gs => 2,
+            ShaderStage::Hs => 3,
+            ShaderStage::Ds => 4,
+            ShaderStage::Cs => 5,
+            _ => panic!("unsupported Unity NV stage"),
+        };
+        header[6 + idx] = body.len() as i32;
+        header[12 + idx] = ctl.len() as i32;
+        header[18 + idx] = code.len() as i32;
+        body.extend_from_slice(ctl);
+        body.extend_from_slice(code);
+    }
+    let mut out = Vec::with_capacity(0x60 + body.len());
+    for w in header {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+    out.extend_from_slice(&body);
+    out
+}
+
+#[test]
+fn streaming_ue_pak_ushaderbytecode_v2_and_inline_containers() {
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x1010_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 11);
+    let ps_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0003, &[0x2020_0002]);
+    let ps_ctl = build_nvn_ctl(ps_code.len() as u32, None, 0, 12);
+    let cs_code = build_nvn_cs_code(&[0x3030_0003]);
+    let cs_ctl = build_nvn_ctl(cs_code.len() as u32, Some([4, 4, 1]), 32, 13);
+
+    // 1. Standalone .ushaderbytecode v2 with stored VS + LZ4-compressed PS + bare NVN CS
+    let lslg_vs = build_lslg_record(b"SV", &vs_ctl, &vs_code);
+    let lslg_ps = build_lslg_record(b"SP", &ps_ctl, &ps_code);
+    let mut bare_cs = Vec::new();
+    bare_cs.extend_from_slice(&[0u8; 8]);
+    bare_cs.extend_from_slice(&(cs_code.len() as u32).to_le_bytes());
+    bare_cs.extend_from_slice(&cs_code);
+    bare_cs.extend_from_slice(&(cs_ctl.len() as u32).to_le_bytes());
+    bare_cs.extend_from_slice(&cs_ctl);
+    bare_cs.extend_from_slice(&[0u8; 24]);
+
+    let ushader = build_shader_code_archive_v2(
+        &[ShaderArchiveV2BuildMap {
+            hash: [0x11; 20],
+            shader_indices: vec![0, 1, 2],
+        }],
+        &[
+            ShaderArchiveV2BuildShader {
+                hash: [0xA1; 20],
+                frequency: 0, // vs
+                payload: ShaderArchiveV2Payload::Stored(&lslg_vs),
+            },
+            ShaderArchiveV2BuildShader {
+                hash: [0xA2; 20],
+                frequency: 3, // ps
+                payload: ShaderArchiveV2Payload::Lz4(&lslg_ps),
+            },
+            ShaderArchiveV2BuildShader {
+                hash: [0xA3; 20],
+                frequency: 5, // cs
+                payload: ShaderArchiveV2Payload::Stored(&bare_cs),
+            },
+        ],
+    );
+
+    let mut c_standalone = ShaderCollector::new(SplitConfig::default());
+    scan_blob(&ushader, "/ShaderArchive-Global.ushaderbytecode", &mut c_standalone).unwrap();
+    assert_eq!(c_standalone.seen_count(), 3);
+    assert_eq!(c_standalone.unique_count(), 3);
+    let out_standalone = c_standalone.finalize().unwrap();
+    // VS + PS in .ushaderbytecode pair via `#UE` separable pairing
+    assert!(!out_standalone.pairs.is_empty());
+
+    // 2. Inline UE .uexp payload (zlib LSLG + LZ4 LSLG) & GlobalShaderCache (raw LSLG + GLSLC)
+    let inline_vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x4040_0004]);
+    let inline_vs_ctl = build_nvn_ctl(inline_vs_code.len() as u32, None, 0, 21);
+    let inline_vs_lslg = build_lslg_record(b"SV", &inline_vs_ctl, &inline_vs_code);
+    let inline_vs_zlib = compress_to_vec_zlib(&inline_vs_lslg, 6);
+
+    let inline_ps_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x5050_0005]);
+    let inline_ps_ctl = build_nvn_ctl(inline_ps_code.len() as u32, None, 0, 22);
+    let inline_ps_lslg = build_lslg_record(b"SP", &inline_ps_ctl, &inline_ps_code);
+    let inline_ps_lz4 = compress_lz4_block(&inline_ps_lslg);
+
+    let mut uexp_blob = vec![0xAA; 16];
+    uexp_blob.extend_from_slice(&(inline_vs_zlib.len() as u32).to_le_bytes());
+    uexp_blob.extend_from_slice(&inline_vs_zlib);
+    uexp_blob.extend_from_slice(&[0xBB; 12]);
+    uexp_blob.extend_from_slice(&(inline_ps_lz4.len() as u32).to_le_bytes());
+    uexp_blob.extend_from_slice(&inline_ps_lz4);
+    uexp_blob.extend_from_slice(&(inline_ps_lslg.len() as u32).to_le_bytes());
+    uexp_blob.extend_from_slice(&[0u8; 8]);
+
+    let loose_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x6060_0006]);
+    let loose_ctl = build_nvn_ctl(loose_code.len() as u32, None, 0, 23);
+    let glslc_blob = build_glslc_single(&loose_ctl, &loose_code);
+
+    // Build UE v11 pak with .ushaderbytecode + .uexp + GlobalShaderCache + DELETED tombstone
+    let pak_v11 = build_uepak_v11(
+        "../../../Game/",
+        &[
+            UePakBuildEntry {
+                path: "Content/ShaderArchive-Main.ushaderbytecode",
+                data: &ushader,
+                compression: UePakBuildCompression::Zlib,
+                encrypted: false,
+                block_size: 0x10000,
+            },
+            UePakBuildEntry {
+                path: "Content/Materials/M_Rock.uexp",
+                data: &uexp_blob,
+                compression: UePakBuildCompression::Lz4,
+                encrypted: false,
+                block_size: 0x10000,
+            },
+            UePakBuildEntry {
+                path: "Engine/GlobalShaderCache.bin",
+                data: &glslc_blob,
+                compression: UePakBuildCompression::None,
+                encrypted: false,
+                block_size: 0,
+            },
+        ],
+        &["Content/OldDeleted.uexp"],
+        false,
+        None,
+    )
+    .unwrap();
+
+    // Verify scanning via scan_file_path AND via nested RomFS
+    let tmp = std::env::temp_dir().join(format!("pn_ue_pak_split_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let pak_path = tmp.join("pakchunk0-Switch_0_P.pak");
+    std::fs::write(&pak_path, &pak_v11).unwrap();
+
+    let mut c_pak_file = ShaderCollector::new(SplitConfig::default());
+    scan_file_path(
+        &pak_path,
+        "Game/Content/Paks/pakchunk0-Switch_0_P.pak",
+        &mut c_pak_file,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+    // 3 from .ushaderbytecode + 2 from .uexp + 1 from GlobalShaderCache = 6
+    assert_eq!(c_pak_file.unique_count(), 6);
+
+    let romfs_with_pak = build_romfs(&[("Paks/chunk0.pak", &pak_v11)]);
+    let mut rom_reader = RomFsReader::open(Cursor::new(&romfs_with_pak)).unwrap();
+    let mut c_rom = ShaderCollector::new(SplitConfig::default());
+    scan_switch_romfs(&mut rom_reader, &mut c_rom, DEFAULT_MAX_BLOB_BYTES).unwrap();
+    assert_eq!(c_rom.unique_count(), 6);
+
+    // 3. Encrypted UE v4 pak opened explicitly with AES-256 key
+    let aes_key = [0x5Au8; 32];
+    let pak_v4_enc = build_uepak_v4(
+        "../../../",
+        &[UePakBuildEntry {
+            path: "Game/M_Secret.uexp",
+            data: &uexp_blob,
+            compression: UePakBuildCompression::Zlib,
+            encrypted: true,
+            block_size: 4096,
+        }],
+        true,
+        Some(&aes_key),
+    )
+    .unwrap();
+    let mut c_enc = ShaderCollector::new(SplitConfig::default());
+    scan_ue_pak(
+        Cursor::new(&pak_v4_enc),
+        "/Paks/enc.pak",
+        Some(&aes_key),
+        &mut c_enc,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+    assert_eq!(c_enc.unique_count(), 2);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn streaming_unityfs_shaders_text_assets_and_serialized_files() {
+    // 1. Unity 2017.4 pre-2019.3 Shader (class 48) + TextAsset (class 49) GLSLC
+    let vs17_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x1111_AAAA]);
+    let vs17_ctl = build_nvn_ctl(vs17_code.len() as u32, None, 0, 31);
+    let ps17_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x2222_BBBB]);
+    let ps17_ctl = build_nvn_ctl(ps17_code.len() as u32, None, 0, 32);
+
+    let sp17_vs = build_synthetic_subprogram(
+        201608170,
+        1,
+        &["FOG_LINEAR"],
+        &[],
+        &build_unity_pre2019_prog(&vs17_ctl, &vs17_code),
+    );
+    let sp17_ps = build_synthetic_subprogram(
+        201608170,
+        2,
+        &[],
+        &[],
+        &build_unity_pre2019_prog(&ps17_ctl, &ps17_code),
+    );
+    let (tree17, hash17, shader17_payload) =
+        build_synthetic_shader_v17("Custom/Legacy17", 18, &sp17_vs, &sp17_ps, true);
+
+    let ta_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x3333_CCCC]);
+    let ta_ctl = build_nvn_ctl(ta_code.len() as u32, None, 0, 33);
+    let ta_glslc = build_glslc_single(&ta_ctl, &ta_code);
+    let ta_payload = build_synthetic_text_asset("shader.switch.vfxsb", &ta_glslc, true);
+
+    let sf17 = build_serialized_file(
+        17,
+        true,
+        "2018.4.2f1",
+        true,
+        &[
+            SynthSerializedType {
+                class_id: CLASS_SHADER,
+                type_hash: hash17,
+                tree: Some(tree17),
+            },
+            SynthSerializedType {
+                class_id: CLASS_TEXT_ASSET,
+                type_hash: [0x44; 16],
+                tree: Some(TypeTreeNode {
+                    type_name: "TextAsset".to_string(),
+                    name: "Base".to_string(),
+                    byte_size: -1,
+                    meta_flag: 0,
+                    kids: Vec::new(),
+                }),
+            },
+        ],
+        &[
+            SynthSerializedObject {
+                path_id: 1,
+                type_index: 0,
+                payload: shader17_payload,
+            },
+            SynthSerializedObject {
+                path_id: 2,
+                type_index: 1,
+                payload: ta_payload,
+            },
+        ],
+    )
+    .unwrap();
+
+    // 2. Unity 2022.3 Shader (class 48) with 0x60 multi-stage NVN + SPIR-V subprogram
+    let vs22_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x4444_DDDD]);
+    let vs22_ctl = build_nvn_ctl(vs22_code.len() as u32, None, 0, 41);
+    let ps22_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0002, &[0x5555_EEEE]);
+    let ps22_ctl = build_nvn_ctl(ps22_code.len() as u32, None, 0, 42);
+    let sp22_vs_ps = build_synthetic_subprogram(
+        202012090,
+        1,
+        &["INSTANCING_ON"],
+        &[],
+        &build_unity_multistage_prog(&[
+            (ShaderStage::Vs, &vs22_ctl, &vs22_code),
+            (ShaderStage::Ps, &ps22_ctl, &ps22_code),
+        ]),
+    );
+    let spv_mod = build_spirv_module(4, &[(1 << 16) | 54]);
+    let sp22_spirv = build_synthetic_subprogram(202012090, 2, &[], &[], &spv_mod);
+
+    let (_, hash22, shader22_payload) = build_synthetic_shader_v22(
+        "URP/Lit22",
+        18,
+        &sp22_vs_ps,
+        &sp22_spirv,
+        b"PARAM_IGNORED",
+        true,
+    );
+    let sf22_stripped = build_serialized_file(
+        22,
+        true,
+        "2022.3.17f1",
+        false,
+        &[SynthSerializedType {
+            class_id: CLASS_SHADER,
+            type_hash: hash22,
+            tree: None, // resolved via known_tree()
+        }],
+        &[SynthSerializedObject {
+            path_id: 10,
+            type_index: 0,
+            payload: shader22_payload,
+        }],
+    )
+    .unwrap();
+    assert!(known_tree(CLASS_SHADER, &hash22).is_some());
+
+    // Bundle with large .resS blob (skipped without decoding) + sf17 + sf22
+    let ress_junk = vec![0x7Eu8; 128 * 1024];
+    let bundle = build_unityfs_bundle(
+        &UnityFsBuildOptions {
+            format: 8,
+            info_compression: UnityFsCompression::Lz4,
+            block_compression: UnityFsCompression::Lzma,
+            blocks_info_at_end: true,
+            pad_block_start: true,
+            block_size: 32 * 1024,
+            ..Default::default()
+        },
+        &[
+            ("archive:/CAB-1/big.resS", &ress_junk),
+            ("archive:/CAB-1/sf17", &sf17),
+            ("archive:/CAB-1/sf22", &sf22_stripped),
+        ],
+    )
+    .unwrap();
+
+    let tmp = std::env::temp_dir().join(format!("pn_unityfs_split_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let bundle_path = tmp.join("shaders.bundle");
+    std::fs::write(&bundle_path, &bundle).unwrap();
+
+    let mut c_bundle = ShaderCollector::new(SplitConfig::default());
+    scan_file_path(
+        &bundle_path,
+        "Data/shaders.bundle",
+        &mut c_bundle,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+    // sf17: 2 NVN (Shader) + 1 GLSLC (TextAsset) = 3; sf22: 2 NVN (multistage VS+PS) = 2 => 5 NVN + 1 SPIR-V
+    assert_eq!(c_bundle.unique_count(), 5);
+    assert_eq!(c_bundle.spirv_modules().len(), 1);
+    assert_eq!(c_bundle.spirv_modules()[0].stage, Some(ShaderStage::Ps));
+
+    let out_bundle = c_bundle.finalize().unwrap();
+    // 1 multi-stage VS+PS pair from sp22 + 1 separable VS->PS cover pair from TextAsset GLSLC
+    assert_eq!(out_bundle.pairs.len(), 2);
+    assert_eq!(out_bundle.pso_pairs.len(), 1);
+    assert_eq!(out_bundle.spirv.len(), 1);
+
+    // Also test standalone SerializedFile via scan_blob and UnityFS nested in NUP
+    let mut c_ser = ShaderCollector::new(SplitConfig::default());
+    scan_blob(&sf17, "/Data/resources.assets", &mut c_ser).unwrap();
+    assert_eq!(c_ser.unique_count(), 3);
+
+    let nup_img = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0001_0001,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Data/StreamingAssets/aa/shaders.bundle", &bundle)],
+    }]);
+    let mut nup_reader = NupReader::open(Cursor::new(&nup_img)).unwrap();
+    let pkg = nup_reader.select_package("base").unwrap().clone();
+    let mut c_nup = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(
+        &mut nup_reader,
+        &pkg,
+        NupSubtree::Romfs,
+        &mut c_nup,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+    assert_eq!(c_nup.unique_count(), 5);
+    assert_eq!(c_nup.spirv_modules().len(), 1);
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }

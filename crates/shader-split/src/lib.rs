@@ -19,9 +19,11 @@ pub use dedup::{
 };
 pub use error::SplitError;
 pub use extract::{
-    extract_bahs, extract_bnsh, extract_glslc, extract_mshd, extract_spirv_modules, scan_blob,
-    scan_directory, scan_file_path, scan_nup_subtree, scan_pfs0, scan_switch_romfs,
-    ExtractedShader, ExtractedSpirv, DEFAULT_MAX_BLOB_BYTES, NEST_DEPTH_LIMIT,
+    extract_bahs, extract_bnsh, extract_glslc, extract_mshd, extract_spirv_modules,
+    extract_ue_inline_shaders, scan_blob, scan_directory, scan_file_path, scan_nup_subtree,
+    scan_pfs0, scan_switch_romfs, scan_ue_pak, scan_ue_pak_reader, scan_unity_serialized,
+    scan_unityfs, scan_ushaderbytecode_v2, ExtractedShader, ExtractedSpirv, DEFAULT_MAX_BLOB_BYTES,
+    NEST_DEPTH_LIMIT,
 };
 pub use tsv::{
     format_pso_pairs, format_shader_facts, format_shader_map, format_shader_pairs,

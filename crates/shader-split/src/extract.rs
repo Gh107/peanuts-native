@@ -8,17 +8,24 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read, Seek};
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use archives::lz4_block::decompress_lz4_block;
 use archives::nup::{NupCodec, NupNode, NupPackage, NupReader, NupSubtree};
 use archives::pfs0::Pfs0Reader;
 use archives::romfs::RomFsReader;
 use archives::sarc::SarcReader;
+use archives::uepak::{parse_pak_footer, ShaderCodeArchiveV2Reader, UePakReader};
+use archives::unityfs::{
+    is_serialized, CommonStringTable, SerializedFile, ShaderAsset, ShaderPassStage,
+    TypeTreeCache, TypeValue, UnityFsReader, CLASS_SHADER, UNITYFS_MAGIC,
+};
 use archives::yaz0::{decompress_slice_with_limit, YAZ0_MAGIC};
+use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 use sha2::{Digest, Sha256};
 
-use crate::dedup::ShaderCollector;
+use crate::dedup::{pixel_input_cover, ShaderCollector};
 use crate::error::SplitError;
 use crate::types::{
     check_shader, ctl_len, glslc_stage, nvn2_ctl, nvn2_stage, sph_stage, u32_le, u64_le,
@@ -708,7 +715,761 @@ pub fn extract_spirv_modules(d: &[u8], label: &str) -> Result<Vec<ExtractedSpirv
     Ok(out)
 }
 
-/// Scans an in-memory blob recursively (Yaz0, SARC, BNSH, BAHS, MSHD, GLSLC), feeding `out`.
+/// NVN2 control magic prefix (`CTL_MAGIC` + version `0xc9`).
+const CTL_NVN2_PREFIX: [u8; 8] = [0x34, 0x12, 0x76, 0x98, 0xc9, 0x00, 0x00, 0x00];
+
+/// UE 2019.3+ multi-stage subprogram header stage order (`NV_STAGES`).
+const UNITY_NV_STAGES: [ShaderStage; 6] = [
+    ShaderStage::Vs,
+    ShaderStage::Ps,
+    ShaderStage::Gs,
+    ShaderStage::Hs,
+    ShaderStage::Ds,
+    ShaderStage::Cs,
+];
+
+fn i32_le(d: &[u8], off: usize) -> Option<i32> {
+    d.get(off..off + 4)
+        .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+}
+
+fn ue_tag_stage(tag: &[u8]) -> Option<ShaderStage> {
+    match tag {
+        b"SV" => Some(ShaderStage::Vs),
+        b"SH" => Some(ShaderStage::Hs),
+        b"SD" => Some(ShaderStage::Ds),
+        b"SG" => Some(ShaderStage::Gs),
+        b"SP" => Some(ShaderStage::Ps),
+        b"SC" => Some(ShaderStage::Cs),
+        _ => None,
+    }
+}
+
+fn ue_freq_matches(fr: u8, st: ShaderStage, is_nvn2: bool) -> bool {
+    let expected = if is_nvn2 {
+        match fr {
+            0 => Some(ShaderStage::Vs),
+            1 => Some(ShaderStage::Ms),
+            2 => Some(ShaderStage::Ts),
+            3 => Some(ShaderStage::Ps),
+            4 => Some(ShaderStage::Gs),
+            5 => Some(ShaderStage::Cs),
+            _ => None,
+        }
+    } else {
+        match fr {
+            0 => Some(ShaderStage::Vs),
+            1 => Some(ShaderStage::Hs),
+            2 => Some(ShaderStage::Ds),
+            3 => Some(ShaderStage::Ps),
+            4 => Some(ShaderStage::Gs),
+            5 => Some(ShaderStage::Cs),
+            _ => None,
+        }
+    };
+    expected == Some(st)
+}
+
+fn parse_lslg_record(s: &[u8]) -> Option<(ShaderStage, &[u8], &[u8])> {
+    if !s.starts_with(b"LSLG") || s.len() < 12 {
+        return None;
+    }
+    let st = ue_tag_stage(s.get(4..6)?)?;
+    let k = find_first(s, &CTL_MAGIC, 0, s.len())?;
+    if k < 8 || k.checked_add(0x708)? > s.len() {
+        return None;
+    }
+    let nctl = u32_le(s, k - 4)? as usize;
+    let ncode = u32_le(s, k + 0x704)? as usize;
+    let c = k.checked_sub(4)?.checked_sub(ncode)?;
+    if c < 4
+        || u32_le(s, c - 4)? as usize != ncode
+        || k.checked_add(nctl)? > s.len()
+        || nctl == 0
+    {
+        return None;
+    }
+    Some((st, &s[k..k + nctl], &s[c..c + ncode]))
+}
+
+fn parse_nvn_record(s: &[u8]) -> Option<(ShaderStage, &[u8], &[u8])> {
+    let k = find_first(s, &CTL_MAGIC, 0, s.len())?;
+    if k < 8 || k.checked_add(0x708)? > s.len() || nvn2_ctl(&s[k..]) {
+        return None;
+    }
+    let nctl = u32_le(s, k - 4)? as usize;
+    let ncode = u32_le(s, k + 0x704)? as usize;
+    let c = k.checked_sub(4)?.checked_sub(ncode)?;
+    if c < 4
+        || u32_le(s, c - 4)? as usize != ncode
+        || k.checked_add(nctl)? > s.len()
+        || nctl == 0
+    {
+        return None;
+    }
+    let ctl = &s[k..k + nctl];
+    let code = &s[c..c + ncode];
+    let st = if code.starts_with(&CS_MAGIC) {
+        Some(ShaderStage::Cs)
+    } else {
+        sph_stage(code)
+    }?;
+    Some((st, ctl, code))
+}
+
+fn parse_sage_record(s: &[u8]) -> Option<(ShaderStage, &[u8], &[u8])> {
+    let k = find_first(s, &CTL_NVN2_PREFIX, 0, s.len())?;
+    if k < 12 || k.checked_add(0x48)? > s.len() {
+        return None;
+    }
+    let nctl = u32_le(s, k - 4)? as usize;
+    let ncode = u32_le(s, k + 0x44)? as usize;
+    let c = k.checked_sub(4)?.checked_sub(ncode)?;
+    if c < 4
+        || u32_le(s, c - 4)? as usize != ncode
+        || k.checked_add(nctl)? > s.len()
+        || nctl == 0
+    {
+        return None;
+    }
+    let ctl = &s[k..k + nctl];
+    let code = &s[c..c + ncode];
+    let st = nvn2_stage(ctl, code)?;
+    Some((st, ctl, code))
+}
+
+fn ue_pak_member_label(mount_point: &str, name: &str) -> String {
+    let mut combined = String::new();
+    if !mount_point.is_empty() {
+        combined.push_str(mount_point);
+        if !mount_point.ends_with('/') {
+            combined.push('/');
+        }
+    }
+    combined.push_str(name);
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in combined.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if !parts.is_empty() {
+                    parts.pop();
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        name.trim_start_matches('/').to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// Extracts inline UE shaders (`LSLG` raw / zlib / LZ4, bare NVN records, and inline GLSLC)
+/// from cooked Unreal `.uexp` or `GlobalShaderCache*.bin` bytes.
+pub fn extract_ue_inline_shaders(
+    d: &[u8],
+    label: &str,
+    max_blob_bytes: usize,
+) -> Result<Vec<ExtractedShader>, SplitError> {
+    let mut out = Vec::new();
+    let mut matched_offsets: HashSet<usize> = HashSet::new();
+
+    // 1. Zlib-compressed LSLG streams preceded by i32/u32 byte length.
+    for i in 4..d.len().saturating_sub(1) {
+        if d[i] != 0x78 || !matches!(d[i + 1], 0x01 | 0x5e | 0x9c | 0xda) {
+            continue;
+        }
+        let n = u32_le(d, i - 4).unwrap_or(0) as usize;
+        if n < 2 || n > d.len() - i {
+            continue;
+        }
+        let Ok(dec) = decompress_to_vec_zlib_with_limit(&d[i..i + n], max_blob_bytes) else {
+            continue;
+        };
+        if let Some((st, ctl, code)) = parse_lslg_record(&dec) {
+            if let Some(why) = check_shader(st, ctl, code) {
+                return Err(bad(format!("{label}@{i:#x}"), why));
+            }
+            matched_offsets.insert(i);
+            out.push(ExtractedShader {
+                source: format!("{label}#UE{i:x}"),
+                stage: st,
+                ctl: ctl.to_vec(),
+                code: code.to_vec(),
+            });
+        }
+    }
+
+    // 2. Uncompressed LSLG records and LZ4-block-compressed LSLG records.
+    for i in find_all(d, b"LSLG") {
+        if i >= 4 {
+            let n = u32_le(d, i - 4).unwrap_or(0) as usize;
+            if n >= 2 && n <= d.len() - i {
+                if let Some((st, ctl, code)) = parse_lslg_record(&d[i..i + n]) {
+                    if let Some(why) = check_shader(st, ctl, code) {
+                        return Err(bad(format!("{label}@{i:#x}"), why));
+                    }
+                    matched_offsets.insert(i);
+                    out.push(ExtractedShader {
+                        source: format!("{label}#UE{i:x}"),
+                        stage: st,
+                        ctl: ctl.to_vec(),
+                        code: code.to_vec(),
+                    });
+                    continue;
+                }
+            }
+        }
+
+        // Check LZ4 block whose first literals begin with "LSLG" at `i`.
+        let lo = 4usize.max(i.saturating_sub(5));
+        for j in (lo..i).rev() {
+            let token_lit = (d[j] >> 4) as usize;
+            let ext = &d[j + 1..i];
+            let valid_prefix = if token_lit < 15 {
+                ext.is_empty() && token_lit >= 4
+            } else {
+                !ext.is_empty()
+                    && ext[ext.len() - 1] < 0xff
+                    && ext[..ext.len() - 1].iter().all(|&b| b == 0xff)
+            };
+            if !valid_prefix {
+                continue;
+            }
+            let n = u32_le(d, j - 4).unwrap_or(0) as usize;
+            if n < 8 || j + n + 4 > d.len() {
+                continue;
+            }
+            let raw_len = u32_le(d, j + n).unwrap_or(0) as usize;
+            if raw_len == 0 || raw_len > max_blob_bytes {
+                continue;
+            }
+            let Ok(dec) = decompress_lz4_block(&d[j..j + n], raw_len, max_blob_bytes) else {
+                continue;
+            };
+            if dec.len() == raw_len {
+                if let Some((st, ctl, code)) = parse_lslg_record(&dec) {
+                    if let Some(why) = check_shader(st, ctl, code) {
+                        return Err(bad(format!("{label}@{j:#x}"), why));
+                    }
+                    matched_offsets.insert(j);
+                    out.push(ExtractedShader {
+                        source: format!("{label}#UE{j:x}"),
+                        stage: st,
+                        ctl: ctl.to_vec(),
+                        code: code.to_vec(),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    // 3. Inline GLSLC outputs inside cooked packages / caches.
+    if d.windows(4).any(|w| w == GLSLC_MAGIC) {
+        out.extend(extract_glslc(d, label, false)?);
+    }
+
+    // 4. Bare NVN / NVN2 records when no LSLG was found at those control offsets.
+    if out.is_empty() && d.windows(4).any(|w| w == CTL_MAGIC) {
+        for k in find_all(d, &CTL_MAGIC) {
+            if k < 8 || matched_offsets.contains(&k) {
+                continue;
+            }
+            if nvn2_ctl(&d[k..]) {
+                if k + 0x48 <= d.len() {
+                    let nctl = u32_le(d, k - 4).unwrap_or(0) as usize;
+                    let ncode = u32_le(d, k + 0x44).unwrap_or(0) as usize;
+                    if let Some(c) = k.checked_sub(4).and_then(|v| v.checked_sub(ncode)) {
+                        if c >= 4
+                            && u32_le(d, c - 4) == Some(ncode as u32)
+                            && k.checked_add(nctl).is_some_and(|e| e <= d.len())
+                            && nctl > 0
+                        {
+                            let ctl = &d[k..k + nctl];
+                            let code = &d[c..c + ncode];
+                            if let Some(st) = nvn2_stage(ctl, code)
+                                && check_shader(st, ctl, code).is_none()
+                            {
+                                out.push(ExtractedShader {
+                                    source: format!("{label}#UE{c:x}"),
+                                    stage: st,
+                                    ctl: ctl.to_vec(),
+                                    code: code.to_vec(),
+                                });
+                            }
+                        }
+                    }
+                }
+            } else if k + 0x708 <= d.len() {
+                let nctl = u32_le(d, k - 4).unwrap_or(0) as usize;
+                let ncode = u32_le(d, k + 0x704).unwrap_or(0) as usize;
+                if let Some(c) = k.checked_sub(4).and_then(|v| v.checked_sub(ncode)) {
+                    if c >= 4
+                        && u32_le(d, c - 4) == Some(ncode as u32)
+                        && k.checked_add(nctl).is_some_and(|e| e <= d.len())
+                        && nctl > 0
+                    {
+                        let ctl = &d[k..k + nctl];
+                        let code = &d[c..c + ncode];
+                        let st = if code.starts_with(&CS_MAGIC) {
+                            Some(ShaderStage::Cs)
+                        } else {
+                            sph_stage(code)
+                        };
+                        if let Some(st) = st
+                            && check_shader(st, ctl, code).is_none()
+                        {
+                            out.push(ExtractedShader {
+                                source: format!("{label}#UE{c:x}"),
+                                stage: st,
+                                ctl: ctl.to_vec(),
+                                code: code.to_vec(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+/// Streams a version 2 Unreal `.ushaderbytecode` archive and feeds decoded shaders into `out`.
+pub fn scan_ushaderbytecode_v2<R: Read + Seek>(
+    reader: R,
+    label: &str,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
+    let mut archive = ShaderCodeArchiveV2Reader::open(reader)?;
+    let count = archive.shader_count();
+    for i in 0..count {
+        let fr = archive.shader_entries()[i].frequency;
+        let decoded = archive.read_shader_decoded(i, max_blob_bytes as u64)?;
+        let src_label = format!("{label}#UE{i}");
+
+        if let Some((st, ctl, code)) = parse_lslg_record(&decoded)
+            .or_else(|| parse_sage_record(&decoded))
+            .or_else(|| parse_nvn_record(&decoded))
+        {
+            if !ue_freq_matches(fr, st, nvn2_ctl(ctl)) {
+                return Err(bad(
+                    &src_label,
+                    format!("shader {i} is {} but archive frequency is {fr}", st.short()),
+                ));
+            }
+            if let Some(why) = check_shader(st, ctl, code) {
+                return Err(bad(&src_label, why));
+            }
+            out.push(ExtractedShader {
+                source: src_label,
+                stage: st,
+                ctl: ctl.to_vec(),
+                code: code.to_vec(),
+            })?;
+        } else if decoded.windows(4).any(|w| w == GLSLC_MAGIC) {
+            let glslc = extract_glslc(&decoded, &src_label, true)?;
+            out.extend(glslc)?;
+        } else {
+            return Err(bad(
+                &src_label,
+                format!("shader {i} is not an LSLG, NVN, NVN2, or GLSLC record"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Streams a mounted [`UePakReader`] entry-by-entry (ignoring `DELETED` patch tombstones),
+/// extracting `.ushaderbytecode` v2 archives and inline shader containers.
+pub fn scan_ue_pak_reader<R: Read + Seek>(
+    pak: &mut UePakReader<R>,
+    label: &str,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
+    let mount = pak.mount_point().to_owned();
+    let names: Vec<String> = pak
+        .file_names()
+        .into_iter()
+        .filter(|name| !pak.deleted_paths().contains(*name))
+        .map(str::to_owned)
+        .collect();
+
+    for name in names {
+        let member_rel = ue_pak_member_label(&mount, &name);
+        let member_label = format!("{label}#{member_rel}");
+        let bytes = pak.read_entry_bounded(&name, max_blob_bytes as u64)?;
+
+        if name.to_ascii_lowercase().ends_with(".ushaderbytecode") {
+            scan_ushaderbytecode_v2(Cursor::new(&bytes), &member_label, out, max_blob_bytes)?;
+            continue;
+        }
+
+        if bytes.starts_with(&UNITYFS_MAGIC) {
+            scan_unityfs(
+                Cursor::new(&bytes),
+                &member_label,
+                &CommonStringTable::empty(),
+                &mut TypeTreeCache::new(),
+                out,
+                max_blob_bytes,
+            )?;
+            continue;
+        }
+
+        if bytes.starts_with(b"SARC")
+            || bytes.starts_with(&YAZ0_MAGIC)
+            || bytes.starts_with(&BAHS_MAGIC)
+            || bytes.starts_with(b"MSHD")
+            || bytes.windows(BNSH_MAGIC.len()).any(|w| w == BNSH_MAGIC)
+        {
+            scan_blob(&bytes, &member_label, out)?;
+            continue;
+        }
+
+        let inline = extract_ue_inline_shaders(&bytes, &member_label, max_blob_bytes)?;
+        out.extend(inline)?;
+    }
+
+    Ok(())
+}
+
+/// Opens an Unreal `.pak` (v4/v8/v11, optionally with a 32-byte AES-256 key) and streams its shaders.
+pub fn scan_ue_pak<R: Read + Seek>(
+    reader: R,
+    label: &str,
+    key: Option<&[u8; 32]>,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
+    let mut pak = UePakReader::open_with_key(reader, key)?;
+    scan_ue_pak_reader(&mut pak, label, out, max_blob_bytes)
+}
+
+fn unity_pass_stage(stage: ShaderPassStage) -> Option<ShaderStage> {
+    match stage {
+        ShaderPassStage::Vertex => Some(ShaderStage::Vs),
+        ShaderPassStage::Fragment => Some(ShaderStage::Ps),
+        ShaderPassStage::Geometry => Some(ShaderStage::Gs),
+        ShaderPassStage::Hull => Some(ShaderStage::Hs),
+        ShaderPassStage::Domain => Some(ShaderStage::Ds),
+        ShaderPassStage::RayTracing => None,
+    }
+}
+
+struct UnityStageBlob {
+    stage: ShaderStage,
+    ctl: Vec<u8>,
+    code: Vec<u8>,
+}
+
+fn parse_unity_multistage(code: &[u8]) -> Result<Option<Vec<UnityStageBlob>>, SplitError> {
+    if code.len() < 0x60 {
+        return Ok(None);
+    }
+    let mut h = [0i32; 24];
+    for (idx, slot) in h.iter_mut().enumerate() {
+        let Some(v) = i32_le(code, idx * 4) else {
+            return Ok(None);
+        };
+        *slot = v;
+    }
+
+    let mut out = Vec::new();
+    let mut max_end = 0x60usize;
+    for (i, &st) in UNITY_NV_STAGES.iter().enumerate() {
+        let off = h[6 + i];
+        if off == -1 {
+            continue;
+        }
+        let nctl = h[12 + i];
+        let ncode = h[18 + i];
+        if off < 0 || nctl <= 0 || ncode <= 0 {
+            return Ok(None);
+        }
+        let a = 0x60usize.saturating_add(off as usize);
+        let Some(ctl_end) = a.checked_add(nctl as usize) else {
+            return Ok(None);
+        };
+        let Some(end) = ctl_end.checked_add(ncode as usize) else {
+            return Ok(None);
+        };
+        if end > code.len() {
+            return Ok(None);
+        }
+        let ctl = &code[a..ctl_end];
+        let cd = &code[ctl_end..end];
+        if check_shader(st, ctl, cd).is_some() {
+            return Ok(None);
+        }
+        out.push(UnityStageBlob {
+            stage: st,
+            ctl: ctl.to_vec(),
+            code: cd.to_vec(),
+        });
+        max_end = max_end.max(end);
+    }
+
+    if out.is_empty() || max_end != code.len() {
+        return Ok(None);
+    }
+    Ok(Some(out))
+}
+
+fn collect_unity_legacy_pass_pairs(
+    val: &TypeValue,
+    legacy: &BTreeMap<(u32, u32), (ShaderStage, String, Vec<u8>)>,
+    out: &mut ShaderCollector,
+) {
+    let Some(subshaders) = val
+        .field("m_ParsedForm")
+        .and_then(|pf| pf.field("m_SubShaders"))
+        .and_then(TypeValue::as_array)
+    else {
+        return;
+    };
+    let platforms: Vec<u32> = legacy
+        .keys()
+        .map(|&(p, _)| p)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    for sub in subshaders {
+        let Some(passes) = sub.field("m_Passes").and_then(TypeValue::as_array) else {
+            continue;
+        };
+        for pass in passes {
+            for &plat in &platforms {
+                let mut vs_keys = Vec::new();
+                let mut ps_map = BTreeMap::new();
+                if let Some(sps) = pass
+                    .field("progVertex")
+                    .and_then(|p| p.field("m_SubPrograms"))
+                    .and_then(TypeValue::as_array)
+                {
+                    for sp in sps {
+                        if let Some(bi) = sp.field("m_BlobIndex").and_then(TypeValue::as_u32)
+                            && let Some((ShaderStage::Vs, key, _)) = legacy.get(&(plat, bi))
+                        {
+                            vs_keys.push(key.clone());
+                        }
+                    }
+                }
+                if let Some(sps) = pass
+                    .field("progFragment")
+                    .and_then(|p| p.field("m_SubPrograms"))
+                    .and_then(TypeValue::as_array)
+                {
+                    for sp in sps {
+                        if let Some(bi) = sp.field("m_BlobIndex").and_then(TypeValue::as_u32)
+                            && let Some((ShaderStage::Ps, key, code)) = legacy.get(&(plat, bi))
+                        {
+                            ps_map.insert(
+                                key.clone(),
+                                crate::dedup::DeduplicatedShader {
+                                    source: String::new(),
+                                    stage: ShaderStage::Ps,
+                                    ctl: Vec::new(),
+                                    code: code.clone(),
+                                    sig: [0u8; 32],
+                                    record_problem: None,
+                                    kept: false,
+                                },
+                            );
+                        }
+                    }
+                }
+                if !vs_keys.is_empty() && !ps_map.is_empty() {
+                    let cover = pixel_input_cover(&ps_map);
+                    for v in &vs_keys {
+                        for f in &cover {
+                            out.add_pso_pair(v.clone(), f.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn scan_unity_serialized_inner(
+    data: &[u8],
+    label: &str,
+    common: &CommonStringTable,
+    trees: &mut TypeTreeCache,
+    out: &mut ShaderCollector,
+    defer_missing_shader_tree: bool,
+) -> Result<bool, SplitError> {
+    let sf = SerializedFile::parse(data, common, Some(&[CLASS_SHADER]), Some(trees))?;
+    let mut deferred = false;
+
+    for obj in &sf.objects {
+        if sf.types[obj.type_index].class_id != CLASS_SHADER {
+            continue;
+        }
+        if sf.types[obj.type_index].tree.is_none() {
+            if defer_missing_shader_tree {
+                deferred = true;
+            }
+            continue;
+        }
+        let val = sf.read_object(data, obj)?;
+        let shader = ShaderAsset::from_type_value(obj.path_id, &val)?;
+        let subs = shader.subprograms(DEFAULT_MAX_BLOB_BYTES)?;
+        let mut legacy: BTreeMap<(u32, u32), (ShaderStage, String, Vec<u8>)> = BTreeMap::new();
+
+        for sub in subs {
+            let where_label = format!("{label}#{}#var{}.{}", shader.name, sub.platform, sub.blob_index);
+            if sub.code.len() >= 0x14 && sub.code[0x10..0x14] == CTL_MAGIC {
+                let nctl = i32_le(&sub.code, 8).unwrap_or(-1);
+                let ncode = i32_le(&sub.code, 12).unwrap_or(-1);
+                if nctl <= 0 || ncode <= 0 {
+                    return Err(bad(&where_label, "invalid pre-2019.3 subprogram lengths"));
+                }
+                let end = 0x10usize
+                    .checked_add(nctl as usize)
+                    .and_then(|v| v.checked_add(ncode as usize))
+                    .ok_or_else(|| bad(&where_label, "pre-2019.3 subprogram overflow"))?;
+                if end != sub.code.len() {
+                    return Err(bad(
+                        &where_label,
+                        format!(
+                            "program code is {:#x} bytes, but control+code end at {end:#x}",
+                            sub.code.len()
+                        ),
+                    ));
+                }
+                let ctl = &sub.code[0x10..0x10 + nctl as usize];
+                let cd = &sub.code[0x10 + nctl as usize..end];
+                let st = sub
+                    .stage
+                    .and_then(unity_pass_stage)
+                    .or_else(|| glslc_stage(ctl, cd))
+                    .ok_or_else(|| bad(&where_label, "cannot determine subprogram stage"))?;
+                if let Some(why) = check_shader(st, ctl, cd) {
+                    return Err(bad(&where_label, why));
+                }
+                let key = out.push(ExtractedShader {
+                    source: where_label,
+                    stage: st,
+                    ctl: ctl.to_vec(),
+                    code: cd.to_vec(),
+                })?;
+                legacy.insert((sub.platform, sub.blob_index), (st, key, cd.to_vec()));
+            } else if let Some(stages) = parse_unity_multistage(&sub.code)? {
+                for s in stages {
+                    out.push(ExtractedShader {
+                        source: where_label.clone(),
+                        stage: s.stage,
+                        ctl: s.ctl,
+                        code: s.code,
+                    })?;
+                }
+            } else if sub.code.windows(4).any(|w| w == GLSLC_MAGIC) {
+                out.extend(extract_glslc(&sub.code, &where_label, false)?)?;
+            } else if sub.code.windows(4).any(|w| w == SPIRV_MAGIC) {
+                for spv in extract_spirv_modules(&sub.code, &where_label)? {
+                    out.push_spirv(spv);
+                }
+            }
+        }
+
+        if !legacy.is_empty() {
+            collect_unity_legacy_pass_pairs(&val, &legacy, out);
+        }
+    }
+
+    if !deferred {
+        for ta in sf.text_assets(data)? {
+            let ta_label = format!("{label}#{}", ta.name);
+            if ta.script.windows(4).any(|w| w == GLSLC_MAGIC) {
+                out.extend(extract_glslc(&ta.script, &ta_label, false)?)?;
+            }
+            if ta.script.windows(4).any(|w| w == SPIRV_MAGIC) {
+                for spv in extract_spirv_modules(&ta.script, &ta_label)? {
+                    out.push_spirv(spv);
+                }
+            }
+        }
+    }
+
+    Ok(deferred)
+}
+
+/// Extracts `Shader` (class 48) subprograms and `TextAsset` (class 49) GLSLC/SPIR-V outputs
+/// from a standalone Unity `SerializedFile`.
+pub fn scan_unity_serialized(
+    data: &[u8],
+    label: &str,
+    common: &CommonStringTable,
+    trees: &mut TypeTreeCache,
+    out: &mut ShaderCollector,
+) -> Result<(), SplitError> {
+    let _ = scan_unity_serialized_inner(data, label, common, trees, out, false)?;
+    Ok(())
+}
+
+/// Streams a `UnityFS\0` bundle node-by-node (skipping `.resS`/`.resource` blobs),
+/// extracting `Shader` (class 48) subprograms and `TextAsset` (class 49) GLSLC/SPIR-V outputs.
+pub fn scan_unityfs<R: Read + Seek>(
+    reader: R,
+    label: &str,
+    common: &CommonStringTable,
+    trees: &mut TypeTreeCache,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
+    let mut bundle = UnityFsReader::open(reader)?;
+    let mut deferred: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut split_err: Option<SplitError> = None;
+
+    bundle.visit_serialized_nodes(max_blob_bytes, |node_path, buf| {
+        if split_err.is_some() {
+            return Ok(());
+        }
+        let sf_label = if node_path.is_empty() {
+            label.to_string()
+        } else {
+            format!("{label}:{node_path}")
+        };
+        match scan_unity_serialized_inner(&buf, &sf_label, common, trees, out, true) {
+            Ok(true) => deferred.push((sf_label, buf)),
+            Ok(false) => {}
+            Err(e) => split_err = Some(e),
+        }
+        Ok(())
+    })?;
+
+    if let Some(e) = split_err {
+        return Err(e);
+    }
+
+    for (sf_label, buf) in deferred {
+        scan_unity_serialized(&buf, &sf_label, common, trees, out)?;
+    }
+
+    Ok(())
+}
+
+fn is_ushaderbytecode_v2_blob(d: &[u8], label: &str) -> bool {
+    if d.len() < 28 || u32_le(d, 0) != Some(2) {
+        return false;
+    }
+    if label.to_ascii_lowercase().ends_with(".ushaderbytecode") {
+        return true;
+    }
+    ShaderCodeArchiveV2Reader::open(Cursor::new(d))
+        .is_ok_and(|r| r.shader_count() > 0 && r.code_offset() <= d.len() as u64)
+}
+
+/// Scans an in-memory blob recursively (Yaz0, SARC, UnityFS, SerializedFile, UE .pak,
+/// `.ushaderbytecode` v2, BNSH, BAHS, MSHD, GLSLC, inline UE), feeding `out`.
 pub fn scan_blob(d: &[u8], label: &str, out: &mut ShaderCollector) -> Result<(), SplitError> {
     let mut budgets: Option<[usize; 2]> = None;
     scan_blob_inner(d, label, out, 0, &mut budgets)
@@ -778,6 +1539,31 @@ fn scan_blob_inner(
         return Ok(());
     }
 
+    if data.starts_with(&UNITYFS_MAGIC) {
+        let mut trees = TypeTreeCache::new();
+        return scan_unityfs(
+            Cursor::new(data),
+            label,
+            &CommonStringTable::empty(),
+            &mut trees,
+            out,
+            DEFAULT_MAX_BLOB_BYTES,
+        );
+    }
+
+    if data.len() >= 48 && is_serialized(data) {
+        let mut trees = TypeTreeCache::new();
+        return scan_unity_serialized(data, label, &CommonStringTable::empty(), &mut trees, out);
+    }
+
+    if data.len() >= 0x2d && parse_pak_footer(&mut Cursor::new(data), data.len() as u64).is_ok() {
+        return scan_ue_pak(Cursor::new(data), label, None, out, DEFAULT_MAX_BLOB_BYTES);
+    }
+
+    if is_ushaderbytecode_v2_blob(data, label) {
+        return scan_ushaderbytecode_v2(Cursor::new(data), label, out, DEFAULT_MAX_BLOB_BYTES);
+    }
+
     if data.starts_with(&BAHS_MAGIC) {
         let (shaders, vars) = extract_bahs(data, label)?;
         out.extend_bahs(shaders, vars)?;
@@ -789,6 +1575,7 @@ fn scan_blob_inner(
         return Ok(());
     }
 
+    let mut bnsh_found = false;
     for pos in find_all(data, &BNSH_MAGIC) {
         if pos + 0x20 > data.len() {
             continue;
@@ -798,9 +1585,17 @@ fn scan_blob_inner(
             && data.get(pos + 0x60..pos + 0x64) == Some(&GRSC_MAGIC)
         {
             out.extend(extract_bnsh(data, pos, label)?)?;
+            bnsh_found = true;
         }
     }
 
+    if !bnsh_found {
+        let ue_inline = extract_ue_inline_shaders(data, label, DEFAULT_MAX_BLOB_BYTES)?;
+        if !ue_inline.is_empty() {
+            out.extend(ue_inline)?;
+            return Ok(());
+        }
+    }
     if data.windows(4).any(|w| w == GLSLC_MAGIC) {
         out.extend(extract_glslc(data, label, false)?)?;
     }
@@ -808,7 +1603,7 @@ fn scan_blob_inner(
     Ok(())
 }
 
-/// Scans a single file on disk using streaming decompression (for Yaz0/zlib) and bounded reads.
+/// Scans a single file on disk using streaming decompression/readers and bounded member reads.
 pub fn scan_file_path(
     path: &Path,
     rel: &str,
@@ -816,25 +1611,37 @@ pub fn scan_file_path(
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
     let meta = std::fs::metadata(path)?;
-    if meta.len() > max_blob_bytes as u64 {
-        return Err(bad(
-            rel,
-            format!("file size {} exceeds bounded scan limit {max_blob_bytes}", meta.len()),
-        ));
-    }
     let mut f = BufReader::new(File::open(path)?);
     let mut head = [0u8; 16];
     let head_len = f.read(&mut head)?;
     let label = format!("/{rel}");
 
-    if head_len >= 16 && head[0..4] == YAZ0_MAGIC {
-        // Stream Yaz0 into a bounded buffer using O(1)-window Yaz0Reader.
-        let mut raw = Vec::with_capacity(meta.len() as usize);
-        raw.extend_from_slice(&head[..head_len]);
-        f.read_to_end(&mut raw)?;
-        let decoded = decompress_slice_with_limit(&raw, max_blob_bytes)?;
-        drop(raw);
-        return scan_blob(&decoded, &label, out);
+    if head_len >= 8 && head[0..8] == UNITYFS_MAGIC {
+        f.seek(SeekFrom::Start(0))?;
+        let mut trees = TypeTreeCache::new();
+        return scan_unityfs(
+            f,
+            &label,
+            &CommonStringTable::empty(),
+            &mut trees,
+            out,
+            max_blob_bytes,
+        );
+    }
+
+    if meta.len() >= 0x2d && parse_pak_footer(&mut f, meta.len()).is_ok() {
+        f.seek(SeekFrom::Start(0))?;
+        return scan_ue_pak(f, &label, None, out, max_blob_bytes);
+    }
+
+    if rel.to_ascii_lowercase().ends_with(".ushaderbytecode")
+        || (head_len >= 4
+            && head[0..4] == 2u32.to_le_bytes()
+            && ShaderCodeArchiveV2Reader::open(BufReader::new(File::open(path)?))
+                .is_ok_and(|r| r.shader_count() > 0))
+    {
+        f.seek(SeekFrom::Start(0))?;
+        return scan_ushaderbytecode_v2(f, &label, out, max_blob_bytes);
     }
 
     if head_len >= 4 && head[0..4] == *b"SARC" {
@@ -845,6 +1652,24 @@ pub fn scan_file_path(
             scan_blob(&member, &format!("{label}/{}", entry.name), out)?;
         }
         return Ok(());
+    }
+
+    if meta.len() > max_blob_bytes as u64 {
+        return Err(bad(
+            rel,
+            format!("file size {} exceeds bounded scan limit {max_blob_bytes}", meta.len()),
+        ));
+    }
+
+    f.seek(SeekFrom::Start(head_len as u64))?;
+    if head_len >= 16 && head[0..4] == YAZ0_MAGIC {
+        // Stream Yaz0 into a bounded buffer using O(1)-window Yaz0Reader.
+        let mut raw = Vec::with_capacity(meta.len() as usize);
+        raw.extend_from_slice(&head[..head_len]);
+        f.read_to_end(&mut raw)?;
+        let decoded = decompress_slice_with_limit(&raw, max_blob_bytes)?;
+        drop(raw);
+        return scan_blob(&decoded, &label, out);
     }
 
     let mut buf = Vec::with_capacity(meta.len() as usize);

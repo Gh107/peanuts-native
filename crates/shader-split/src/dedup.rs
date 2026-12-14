@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::error::SplitError;
-use crate::extract::ExtractedShader;
+use crate::extract::{ExtractedShader, ExtractedSpirv};
 use crate::types::{
     nvn2_ctl, ps_inputs, record_problem, shader_sig, skey, u32_le, ShaderStage,
 };
@@ -85,6 +85,9 @@ pub struct ShaderCollector {
     uniq: BTreeMap<String, DeduplicatedShader>,
     seen: Vec<(String, ShaderStage, String)>,
     bahs_vars: HashMap<String, String>,
+    extra_pso_pairs: BTreeSet<(String, String)>,
+    spirv: Vec<ExtractedSpirv>,
+    seen_spirv: BTreeSet<String>,
     total_seen: usize,
 }
 
@@ -95,6 +98,9 @@ impl ShaderCollector {
             uniq: BTreeMap::new(),
             seen: Vec::new(),
             bahs_vars: HashMap::new(),
+            extra_pso_pairs: BTreeSet::new(),
+            spirv: Vec::new(),
+            seen_spirv: BTreeSet::new(),
             total_seen: 0,
         }
     }
@@ -199,6 +205,20 @@ impl ShaderCollector {
         self.extend(items)
     }
 
+    pub fn add_pso_pair(&mut self, vs_key: String, ps_key: String) {
+        self.extra_pso_pairs.insert((vs_key, ps_key));
+    }
+
+    pub fn push_spirv(&mut self, item: ExtractedSpirv) {
+        if self.seen_spirv.insert(item.sha16.clone()) {
+            self.spirv.push(item);
+        }
+    }
+
+    pub fn spirv_modules(&self) -> &[ExtractedSpirv] {
+        &self.spirv
+    }
+
     /// Finalizes deduplication into sorted rows, compute facts, variation pairs, and PSO pairs.
     pub fn finalize(self) -> Result<SplitOutput, SplitError> {
         // 1. Validate record problems and sort keys by (group(source), source, key).
@@ -278,7 +298,7 @@ impl ShaderCollector {
         }
 
         let mut pairs: BTreeSet<(String, String)> = BTreeSet::new();
-        let mut pso_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut pso_pairs: BTreeSet<(String, String)> = self.extra_pso_pairs;
         for (g, stages) in &var_groups {
             if let (Some(vs), Some(ps)) = (stages.get(&ShaderStage::Vs), stages.get(&ShaderStage::Ps))
             {
@@ -323,6 +343,7 @@ impl ShaderCollector {
             facts,
             pairs,
             pso_pairs,
+            spirv: self.spirv,
         })
     }
 }
@@ -380,4 +401,5 @@ pub struct SplitOutput {
     pub facts: BTreeMap<String, ComputeFact>,
     pub pairs: BTreeSet<(String, String)>,
     pub pso_pairs: BTreeSet<(String, String)>,
+    pub spirv: Vec<ExtractedSpirv>,
 }

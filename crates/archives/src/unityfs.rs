@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use crate::bounded::{BoundedReader, read_exact_at, stream_len};
 use crate::error::ArchiveError;
+use crate::lz4_block::{compress_lz4_block, decompress_lz4_block};
 use crate::lzma_raw::{
     DEFAULT_MAX_DICT_SIZE, LzmaDecoder, decompress_unity_lzma, encode_lzma1_uncompressed_literals,
 };
@@ -136,235 +137,6 @@ pub struct UnityFsNode {
     pub path: String,
 }
 
-// ---------------------------------------------------------------------------
-// Private LZ4 raw block decompressor & compressor (self-contained for worker isolation)
-// ---------------------------------------------------------------------------
-
-fn lz4_block_decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>, ArchiveError> {
-    if src.is_empty() {
-        if expected_len == 0 {
-            return Ok(Vec::new());
-        }
-        return Err(ArchiveError::UnexpectedEof {
-            format: "LZ4",
-            expected: expected_len as u64,
-            decoded: 0,
-        });
-    }
-
-    let mut dst = Vec::with_capacity(expected_len.min(1024 * 1024));
-    let mut pos = 0usize;
-
-    loop {
-        if pos >= src.len() {
-            break;
-        }
-        let token = src[pos];
-        pos += 1;
-
-        let mut lit_len = (token >> 4) as usize;
-        if lit_len == 15 {
-            loop {
-                if pos >= src.len() {
-                    return Err(ArchiveError::UnexpectedEof {
-                        format: "LZ4",
-                        expected: expected_len as u64,
-                        decoded: dst.len() as u64,
-                    });
-                }
-                let ext = src[pos];
-                pos += 1;
-                lit_len = lit_len.checked_add(ext as usize).ok_or_else(|| {
-                    ArchiveError::IntegerOverflow {
-                        format: "LZ4",
-                        detail: "literal length overflow".to_string(),
-                    }
-                })?;
-                if ext != 255 {
-                    break;
-                }
-            }
-        }
-
-        let after_lits = pos
-            .checked_add(lit_len)
-            .ok_or_else(|| ArchiveError::IntegerOverflow {
-                format: "LZ4",
-                detail: "literal slice overflow".to_string(),
-            })?;
-        if after_lits > src.len() {
-            return Err(ArchiveError::UnexpectedEof {
-                format: "LZ4",
-                expected: expected_len as u64,
-                decoded: dst.len() as u64,
-            });
-        }
-        let next_dst =
-            dst.len()
-                .checked_add(lit_len)
-                .ok_or_else(|| ArchiveError::IntegerOverflow {
-                    format: "LZ4",
-                    detail: "output size overflow".to_string(),
-                })?;
-        if next_dst > expected_len {
-            return Err(ArchiveError::SizeLimitExceeded {
-                format: "LZ4",
-                claimed: next_dst as u64,
-                limit: expected_len as u64,
-            });
-        }
-        dst.extend_from_slice(&src[pos..after_lits]);
-        pos = after_lits;
-
-        if pos == src.len() {
-            break;
-        }
-
-        if pos + 2 > src.len() {
-            return Err(ArchiveError::UnexpectedEof {
-                format: "LZ4",
-                expected: expected_len as u64,
-                decoded: dst.len() as u64,
-            });
-        }
-        let offset = u16::from_le_bytes([src[pos], src[pos + 1]]) as usize;
-        pos += 2;
-        if offset == 0 || offset > dst.len() {
-            return Err(ArchiveError::CorruptData {
-                format: "LZ4",
-                detail: format!("invalid back-reference offset {offset} at {}", dst.len()),
-            });
-        }
-
-        let mut match_len = 4usize + (token & 0x0F) as usize;
-        if (token & 0x0F) == 15 {
-            loop {
-                if pos >= src.len() {
-                    return Err(ArchiveError::UnexpectedEof {
-                        format: "LZ4",
-                        expected: expected_len as u64,
-                        decoded: dst.len() as u64,
-                    });
-                }
-                let ext = src[pos];
-                pos += 1;
-                match_len = match_len.checked_add(ext as usize).ok_or_else(|| {
-                    ArchiveError::IntegerOverflow {
-                        format: "LZ4",
-                        detail: "match length overflow".to_string(),
-                    }
-                })?;
-                if ext != 255 {
-                    break;
-                }
-            }
-        }
-
-        let next_dst =
-            dst.len()
-                .checked_add(match_len)
-                .ok_or_else(|| ArchiveError::IntegerOverflow {
-                    format: "LZ4",
-                    detail: "output size overflow".to_string(),
-                })?;
-        if next_dst > expected_len {
-            return Err(ArchiveError::SizeLimitExceeded {
-                format: "LZ4",
-                claimed: next_dst as u64,
-                limit: expected_len as u64,
-            });
-        }
-
-        if offset >= match_len {
-            let start = dst.len() - offset;
-            dst.extend_from_within(start..start + match_len);
-        } else {
-            for _ in 0..match_len {
-                let b = dst[dst.len() - offset];
-                dst.push(b);
-            }
-        }
-    }
-
-    Ok(dst)
-}
-
-fn lz4_write_len(out: &mut Vec<u8>, mut len: usize) {
-    while len >= 255 {
-        out.push(255);
-        len -= 255;
-    }
-    out.push(len as u8);
-}
-
-fn lz4_block_compress(src: &[u8]) -> Vec<u8> {
-    if src.is_empty() {
-        return vec![0];
-    }
-    if src.len() <= 12 {
-        let mut out = Vec::with_capacity(src.len() + 4);
-        let lit = src.len();
-        out.push(((lit.min(15)) as u8) << 4);
-        if lit >= 15 {
-            lz4_write_len(&mut out, lit - 15);
-        }
-        out.extend_from_slice(src);
-        return out;
-    }
-
-    const HASH_BITS: usize = 12;
-    const HASH_SIZE: usize = 1 << HASH_BITS;
-    let mut table = [usize::MAX; HASH_SIZE];
-    let mut out = Vec::with_capacity(src.len());
-    let mut anchor = 0usize;
-    let mut pos = 0usize;
-    let mf_limit = src.len() - 12;
-    let match_limit = src.len() - 6;
-
-    while pos <= mf_limit {
-        let seq = u32::from_le_bytes([src[pos], src[pos + 1], src[pos + 2], src[pos + 3]]);
-        let h = ((seq.wrapping_mul(2654435761)) >> (32 - HASH_BITS)) as usize;
-        let cand = table[h];
-        table[h] = pos;
-
-        if cand != usize::MAX
-            && pos > cand
-            && pos - cand <= 0xFFFF
-            && src[cand..cand + 4] == src[pos..pos + 4]
-        {
-            let offset = pos - cand;
-            let mut mlen = 4usize;
-            while pos + mlen < match_limit && src[cand + mlen] == src[pos + mlen] {
-                mlen += 1;
-            }
-            let lit_len = pos - anchor;
-            let tok_lit = lit_len.min(15) as u8;
-            let tok_match = (mlen - 4).min(15) as u8;
-            out.push((tok_lit << 4) | tok_match);
-            if lit_len >= 15 {
-                lz4_write_len(&mut out, lit_len - 15);
-            }
-            out.extend_from_slice(&src[anchor..pos]);
-            out.extend_from_slice(&(offset as u16).to_le_bytes());
-            if mlen - 4 >= 15 {
-                lz4_write_len(&mut out, (mlen - 4) - 15);
-            }
-            pos += mlen;
-            anchor = pos;
-        } else {
-            pos += 1;
-        }
-    }
-
-    let lit_len = src.len() - anchor;
-    out.push(((lit_len.min(15)) as u8) << 4);
-    if lit_len >= 15 {
-        lz4_write_len(&mut out, lit_len - 15);
-    }
-    out.extend_from_slice(&src[anchor..]);
-    out
-}
-
 fn decompress_unity_block(
     raw: &[u8],
     expected_size: u32,
@@ -386,15 +158,10 @@ fn decompress_unity_block(
             decompress_unity_lzma(raw, expected_size as u64, max_lzma_dict_size)
         }
         UnityFsCompression::Lz4 | UnityFsCompression::Lz4Hc => {
-            let out = lz4_block_decompress(raw, expected_size as usize)?;
-            if out.len() != expected_size as usize {
-                return Err(ArchiveError::UnexpectedEof {
-                    format: "UnityFS",
-                    expected: expected_size as u64,
-                    decoded: out.len() as u64,
-                });
+            if expected_size == 0 && raw.is_empty() {
+                return Ok(Vec::new());
             }
-            Ok(out)
+            decompress_lz4_block(raw, expected_size as usize, expected_size as usize)
         }
     }
 }
@@ -3232,7 +2999,10 @@ impl ShaderAsset {
                     detail: format!("segment [{start}..{end}) exceeds blob len {}", blob.len()),
                 });
             }
-            lz4_block_decompress(&blob[start..end], dlen as usize)
+            if dlen == 0 && start == end {
+                return Ok(Vec::new());
+            }
+            decompress_lz4_block(&blob[start..end], dlen as usize, max_segment_bytes)
         };
 
         match &self.layout {
@@ -3471,7 +3241,7 @@ fn compress_unity_payload(data: &[u8], codec: UnityFsCompression) -> Vec<u8> {
     match codec {
         UnityFsCompression::None => data.to_vec(),
         UnityFsCompression::Lzma => encode_lzma1_uncompressed_literals(data, 64 * 1024, true),
-        UnityFsCompression::Lz4 | UnityFsCompression::Lz4Hc => lz4_block_compress(data),
+        UnityFsCompression::Lz4 | UnityFsCompression::Lz4Hc => compress_lz4_block(data),
     }
 }
 
@@ -4006,7 +3776,7 @@ pub fn build_synthetic_shader_v17(
     seg.extend_from_slice(&len1.to_le_bytes());
     seg.extend_from_slice(vs_subprogram);
     seg.extend_from_slice(ps_subprogram);
-    let comp = lz4_block_compress(&seg);
+    let comp = compress_lz4_block(&seg);
 
     let mut root_val = default_type_value(&tree);
     set_struct_field(&mut root_val, "m_Name", TypeValue::Str(name.to_string()));
@@ -4127,8 +3897,8 @@ pub fn build_synthetic_shader_v22(
     seg0.extend_from_slice(&1u32.to_le_bytes());
     seg0.extend_from_slice(vs_subprogram);
 
-    let c0 = lz4_block_compress(&seg0);
-    let c1 = lz4_block_compress(&seg1);
+    let c0 = compress_lz4_block(&seg0);
+    let c1 = compress_lz4_block(&seg1);
     let mut blob = Vec::with_capacity(c0.len() + c1.len());
     blob.extend_from_slice(&c0);
     blob.extend_from_slice(&c1);
