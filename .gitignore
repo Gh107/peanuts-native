@@ -17,6 +17,9 @@ packer/dmsh_xlate/bin/
 third_party/ryujinx/**/obj/
 third_party/ryujinx/**/bin/
 
+# Rust build artifacts for Core v2 crates
+crates/target/
+
 # The importer build (peanuts_build.py makes it with cmake: objects and the nximport_cli binary, not committed)
 /.build/
 .DS_Store
