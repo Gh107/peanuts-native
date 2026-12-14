@@ -115,6 +115,11 @@ fn words_to_bytes(words: &[u32]) -> Vec<u8> {
 
 /// Fixture 1: `svc`, `tpidr*`, `cntpct`/`cntvct`, `ctr_el0`, `sub sp, sp, xN`, guest `x18` (`plain`, `sp`, `cond`, `pcrel`, `blr`).
 pub fn fixture_core_rewrites() -> Vec<u8> {
+    fixture_core_rewrites_with_bss(0x2000)
+}
+
+/// `fixture_core_rewrites` with a chosen .bss size: a .bss past 112 MB puts the patch area before the base (FAR, negative PATCH_OFF).
+pub fn fixture_core_rewrites_with_bss(bss: u32) -> Vec<u8> {
     let mut w = vec![NOP; 0x100]; // 0x400 bytes
     let mut fns = Vec::new();
 
@@ -152,7 +157,7 @@ pub fn fixture_core_rewrites() -> Vec<u8> {
 
     let (ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
     let text = words_to_bytes(&w);
-    build_uncompressed_nso(&text, &ro, &data, 0x2000, [0x11u8; 32])
+    build_uncompressed_nso(&text, &ro, &data, bss, [0x11u8; 32])
 }
 
 /// Fixture 2: exclusive `ldxr`/`stxr` windows (with `x18` and retry block) + `acquire_lock_sites` + spin wait.

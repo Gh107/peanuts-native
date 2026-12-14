@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use golden::{
-    fixture_benchmark_4mb, fixture_core_rewrites, fixture_jump_tables, fixture_windows_and_spin, repo_root,
+    fixture_benchmark_4mb, fixture_core_rewrites, fixture_core_rewrites_with_bss, fixture_jump_tables, fixture_windows_and_spin, repo_root,
     resolve_python, run_python_patch_nso, run_rust_rewriter, sha256_hex,
 };
 use pnk_patchops::parse_patches;
@@ -58,6 +58,15 @@ fn golden_parity_core_rewrites_android_and_apple() {
     let nso = fixture_core_rewrites();
     verify_fixture_parity("core_rewrites", &nso, RewriteTarget::Android);
     verify_fixture_parity("core_rewrites", &nso, RewriteTarget::Apple);
+}
+
+#[test]
+fn golden_parity_far_layout_negative_patch_off() {
+    // .bss of 0x7200000 puts the image past 112 MB: the patch area goes before the base and PATCH_OFF is negative,
+    // which patch_nso.py writes as Python's f"{v:#x}" (-0x...).
+    let nso = fixture_core_rewrites_with_bss(0x0720_0000);
+    verify_fixture_parity("far_layout", &nso, RewriteTarget::Android);
+    verify_fixture_parity("far_layout", &nso, RewriteTarget::Apple);
 }
 
 #[test]

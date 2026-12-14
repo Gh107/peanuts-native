@@ -708,6 +708,11 @@ fn retry_block_for(
     None
 }
 
+/// Formats a signed value the way Python's `f"{v:#x}"` does (`-0x2000000`, not two's complement).
+fn py_hex(v: i64) -> String {
+    if v < 0 { format!("-{:#x}", v.unsigned_abs()) } else { format!("{v:#x}") }
+}
+
 /// Rewrites an NSO/NRO module identically to `patch_nso.py`.
 pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<RewriteOutput, RewriteError> {
     let bss = module.bss;
@@ -1680,7 +1685,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     };
 
     let mut fixups_tsv = String::new();
-    let _ = writeln!(fixups_tsv, "# PATCH_OFF\t{:#x}", patch_off);
+    let _ = writeln!(fixups_tsv, "# PATCH_OFF\t{}", py_hex(patch_off as i64));
     let _ = writeln!(fixups_tsv, "# KEY_PAGE_OFF\t{:#x}", key_page_off);
     let _ = writeln!(fixups_tsv, "# KEY_PAGE_SIZE\t0x4000");
     let _ = writeln!(fixups_tsv, "# TEXT_END\t{:#x}", text_end);
@@ -1704,7 +1709,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
     let mut gates_tsv = String::new();
     for (ret, k, arg, orig) in &emitter.gates {
-        let _ = writeln!(gates_tsv, "{:#x}\t{}\t{}\t{:#x}", ret, k, arg, orig);
+        let _ = writeln!(gates_tsv, "{}\t{}\t{}\t{:#x}", py_hex(*ret), k, arg, orig);
     }
 
     let mut sites_tsv = String::new();
