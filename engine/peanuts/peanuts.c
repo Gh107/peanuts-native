@@ -1,3 +1,7 @@
+// Peanuts Native — Companion Host Integration
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Based on upstream Peanuts Native peanuts.c by igawa6.
 // Peanuts Native, host side: see peanuts.h.
 //
 // Chains: $HOME/peanuts/chains.tsv (HOME is the app's files folder, as nxlaunch sets it), one value a line:
@@ -37,6 +41,10 @@ typedef struct { char name[32]; char type[8]; char module[16]; uint64_t off[MAX_
 typedef struct { uint64_t addr; uint64_t last; } cand_t;
 
 #include "rt/peanuts_rt.h"
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+#include "../include/pn_core_host_api.h"
+__attribute__((weak)) void pn_companion_bind_services_api(struct PnCoreHostApi *api);
+#endif
 #include "peanuts_frametime.h"
 #include "peanuts_graph.h"
 #include "peanuts_audiosync.h"
@@ -316,6 +324,10 @@ void peanuts_tick(void) {
     }
     g_frames++;
     rt_tick();   // the companion runtime: started at the first presented frame after main is loaded; its ticks come from a timer of its own (rt_thread)
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+    if (!pn_companion_is_active()) return;
+    pn_companion_tick_zero_idle(g_frames);
+#endif
     if (g_frames % REFRESH_EVERY) return;
     pthread_mutex_lock(&g_mu);
     refresh();
@@ -337,6 +349,8 @@ void peanuts_tick(void) {
 
 static int g_rt_tried;
 static pn_nup *g_nup;   // the .nup RomFS layers behind the runtime's "romfs:" (for the process's life, as the runtime is)
+static PnRtRomfs g_nup_romfs;
+static char g_base_romfs[768];
 static uint32_t *g_frame; static uint32_t g_frame_w, g_frame_h; static int g_frame_new;
 static pthread_mutex_t g_frame_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -775,6 +789,66 @@ void peanuts_lifecycle(int suspended) {   // android/input_android.c suspend_app
     if (g_rt) pn_rt_lifecycle(g_rt, suspended);   // the mailbox epoch moves on at both, as on Eden
 }
 
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+static int32_t rt_host_mem_read(void *ctx, uint64_t addr, uint8_t *out_buf, uintptr_t len) {
+    (void)ctx;
+    return rt_mem_read(NULL, addr, out_buf, (size_t)len);
+}
+
+static int32_t rt_host_mem_write(void *ctx, uint64_t addr, const uint8_t *data, uintptr_t len) {
+    (void)ctx;
+    return rt_mem_write(NULL, addr, data, (size_t)len);
+}
+
+static void rt_host_log_line(void *ctx, int32_t level, const char *tag, const char *msg) {
+    (void)ctx;
+    rt_log((int)level, tag, msg);
+}
+
+static uint64_t rt_host_frame_count(void *ctx) {
+    (void)ctx;
+    return g_frames;
+}
+
+static int32_t rt_host_romfs_exists(void *ctx, const char *rel_path) {
+    (void)ctx;
+    if (!rel_path || !rel_path[0] || strstr(rel_path, "..")) return 0;
+    if (g_nup && g_nup_romfs.open && g_nup_romfs.close) {
+        uint64_t sz = 0;
+        int h = g_nup_romfs.open(g_nup_romfs.user, rel_path, &sz);
+        if (h >= 0) {
+            g_nup_romfs.close(g_nup_romfs.user, h);
+            return 1;
+        }
+        return 0;
+    }
+    if (g_base_romfs[0]) {
+        char p[1024];
+        struct stat st;
+        if (snprintf(p, sizeof p, "%s/%s", g_base_romfs, rel_path) < (int)sizeof p && stat(p, &st) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void rt_bind_core_host_api(PnCoreHostApi *api) {
+    *api = pn_core_host_api_v1();
+    api->mem_read = rt_host_mem_read;
+    api->mem_write = rt_host_mem_write;
+    api->log_line = rt_host_log_line;
+    api->frame_count = rt_host_frame_count;
+    api->romfs_exists = rt_host_romfs_exists;
+    if (pn_companion_bind_services_api) pn_companion_bind_services_api(api);
+}
+
+static void rt_companion_ext_tick(void *user_data, const struct PnCoreHostApi *host, uint64_t frame_number) {
+    (void)user_data;
+    (void)host;
+    (void)frame_number;
+}
+#endif
+
 static void rt_start(void) {
     module_t *m = module_named("main");
     if (!m) { atomic_store(&g_rt_state, 2); return; }   // no "main" module loaded yet when g_nmod turned positive: rt_tick never retries (g_rt_tried), so the state must resolve here too
@@ -784,11 +858,21 @@ static void rt_start(void) {
     { const char *e = getenv("PN_COMPANION");
       if (e && !strcmp(e, "off")) {
           pn_rt_set_companions_disabled(1);
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+          PnCoreHostApi off_api;
+          rt_bind_core_host_api(&off_api);
+          pn_companion_init(&off_api, false);
+#endif
           __android_log_print(ANDROID_LOG_INFO, "peanuts", "companions are off for this launch (PN_COMPANION=off)");
           atomic_store(&g_rt_state, 2);
           return;
       } }
     if (!rt_find_package(dir, sizeof dir, &title)) {
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+        PnCoreHostApi idle_api;
+        rt_bind_core_host_api(&idle_api);
+        pn_companion_init(&idle_api, false);
+#endif
         __android_log_print(ANDROID_LOG_INFO, "peanuts", "no companion package beside %s", dm_module_dir());
         atomic_store(&g_rt_state, 2);
         return;
@@ -797,21 +881,24 @@ static void rt_start(void) {
     // <game>/updates/<v>/romfs or <game>/base/romfs. For a .nup ("<game>.nup:update/<v>/romfs") the container is read in place through the provider callbacks
     // (peanuts_nup.c): the named package's RomFS, the container's base package under it
     const char *romfs = getenv("DM_ROMFS");
-    static char base_romfs[768];
+    g_base_romfs[0] = 0;
     PnRtConfig c = {0};
     if (romfs && pn_nup_is_spec(romfs)) {
         char why[256] = "";
         const char *pe = getenv("DM_PROGRAM_ID");   // the title and build the host's rom: mount checks dumps against (hle_fs.c img_open)
-        if ((g_nup = pn_nup_open_for(romfs, pe ? strtoull(pe, NULL, 16) : DM_GAME_PROGRAM_ID, dm_main_build(), why, sizeof why))) pn_nup_provider(g_nup, &c.romfs);
+        if ((g_nup = pn_nup_open_for(romfs, pe ? strtoull(pe, NULL, 16) : DM_GAME_PROGRAM_ID, dm_main_build(), why, sizeof why))) {
+            pn_nup_provider(g_nup, &c.romfs);
+            g_nup_romfs = c.romfs;
+        }
         else __android_log_print(ANDROID_LOG_WARN, "peanuts", "companion romfs: cannot open %s: %s (the \"romfs:\" assets stay blank)", romfs, why);
     } else if (romfs) {
         const char *u = strstr(romfs, "/updates/");
         struct stat st;
-        if (u) snprintf(base_romfs, sizeof base_romfs, "%.*s/base/romfs", (int)(u - romfs), romfs);
-        if (!u || stat(base_romfs, &st)) snprintf(base_romfs, sizeof base_romfs, "%s", romfs);   // a dump whose update folder holds the whole RomFS (no base/romfs)
+        if (u) snprintf(g_base_romfs, sizeof g_base_romfs, "%.*s/base/romfs", (int)(u - romfs), romfs);
+        if (!u || stat(g_base_romfs, &st)) snprintf(g_base_romfs, sizeof g_base_romfs, "%s", romfs);   // a dump whose update folder holds the whole RomFS (no base/romfs)
     }
     c.package_dir = dir;
-    c.romfs_dir = base_romfs[0] ? base_romfs : NULL;
+    c.romfs_dir = g_base_romfs[0] ? g_base_romfs : NULL;
     c.romfs_overlay_dirs = getenv("DM_ROMFS_OVERLAY");   // the mods' folders the game's rom: mount reads first (hle_fs.c): a companion sees the files the game sees (Luminescent Platinum's companion tells the mod by one of its files)
     c.title_id = title;
     // The whole NSO build id when the launcher hands it (PN_BUILD_ID, dev.peanuts.build.GameEnv: 64 hex digits; the host's own is the first 8 bytes): a package's native
@@ -854,7 +941,29 @@ static void rt_start(void) {
     c.guest.stop = rt_guest_stop; c.guest.resume = rt_guest_resume; c.guest.stopped_in = rt_guest_stopped_in;
     c.log = rt_log; c.log_level = 2;
     { static int hooked; if (!hooked) { hooked = 1; dm_fault_hook_register(rt_read_fault); } }   // before the first read (rt_copy)
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+    {
+        PnCoreHostApi api;
+        rt_bind_core_host_api(&api);
+        pn_companion_init(&api, true);
+        PnRuntimeExtension ext = {
+            .struct_size = (uint32_t)sizeof(PnRuntimeExtension),
+            .api_version = PN_CORE_HOST_API_VERSION_1,
+            .name = "companion",
+            .enabled = true,
+            .user_data = NULL,
+            .on_init = NULL,
+            .on_tick = rt_companion_ext_tick,
+            .on_anchor_hit = NULL,
+            .on_shutdown = NULL,
+        };
+        pn_companion_register_extension(&ext);
+    }
+#endif
     g_rt = pn_rt_create(&c);
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+    if (!g_rt) pn_companion_reset();
+#endif
     if (g_rt) atomic_store(&dm_pad_gate, rt_pad_gate);   // from now on the game's pad reads pass the runtime's gate (a no-op until a package turns controller focus on)
     atomic_store(&g_rt_state, g_rt ? 1 : 3);
     __android_log_print(ANDROID_LOG_INFO, "peanuts", "companion package %s (title %016" PRIx64 ", build %s, romfs %s): %s", dir, title, m->build_id,
@@ -897,6 +1006,9 @@ static void *rt_thread(void *arg) {
     int64_t next = mono_ns(), stat_at = next, busy = 0, longest = 0; unsigned ticks = 0, hidden = 0;
     int shown = 1;   // as pn_rt_create leaves it
     for (;;) {
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+        if (!pn_companion_is_active()) break;
+#endif
         if (atomic_load(&g_rt_suspended)) {   // the game is paused or in the background: looked at ten times a second, and the timer starts again from the resume
             struct timespec ts = {0, 100000000}; nanosleep(&ts, NULL);
             next = mono_ns(); stat_at = next; busy = longest = 0; ticks = hidden = 0;
@@ -959,6 +1071,30 @@ static int rt_orig_pending(void) {
 
 static void rt_tick(void) {   // the presenting thread: starts the runtime's thread once main is loaded (rt_thread makes the runtime and ticks it)
     if (g_rt_tried || g_nmod <= 0) return;
+#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION
+    {
+        const char *e = getenv("PN_COMPANION");
+        if (e && !strcmp(e, "off")) {
+            PnCoreHostApi off_api;
+            pn_rt_set_companions_disabled(1);
+            rt_bind_core_host_api(&off_api);
+            pn_companion_init(&off_api, false);
+            atomic_store(&g_rt_state, 2);
+            g_rt_tried = 1;
+            return;
+        }
+        char probe_dir[768];
+        uint64_t probe_title = 0;
+        if (!rt_find_package(probe_dir, sizeof probe_dir, &probe_title)) {
+            PnCoreHostApi idle_api;
+            rt_bind_core_host_api(&idle_api);
+            pn_companion_init(&idle_api, false);
+            atomic_store(&g_rt_state, 2);
+            g_rt_tried = 1;
+            return;
+        }
+    }
+#endif
     if (rt_orig_pending()) return;
     g_rt_tried = 1;
     pthread_t th; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
