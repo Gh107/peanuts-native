@@ -10,6 +10,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__ANDROID__) && defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+const char *vka_rt_str(uint32_t id);
+#endif
+
 // zstd's decompressor (third_party/zstd/zstddeclib.c, linked beside this file): the two calls used
 size_t ZSTD_decompress(void *dst, size_t dst_cap, const void *src, size_t src_size);
 unsigned ZSTD_isError(size_t code);
@@ -130,7 +135,13 @@ static uint8_t *ov_read(const char *path, size_t *n) {
 }
 static uint32_t *spv_override(uint32_t *w, size_t *nb) {   // DM_VK_SPV_OVERRIDE=<orig>:<patched>[,<orig>:<patched>...] (up to 4 pairs)
     static int ready, n; static uint8_t *orig[4], *patched[4]; static size_t no[4], np[4];
-    if (!ready) { ready = 1; const char *e = getenv("DM_VK_SPV_OVERRIDE"); char a[2048];
+    if (!ready) { ready = 1;
+#if defined(__ANDROID__) && defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+        const char *e = vka_rt_str(PnConfigStrId_SpvOverride);
+#else
+        const char *e = NULL;
+#endif
+        char a[2048];
         if (e && strlen(e) < sizeof a) { strcpy(a, e); char *save = NULL;
             for (char *t = strtok_r(a, ",", &save); t && n < 4; t = strtok_r(NULL, ",", &save)) { char *c = strchr(t, ':'); if (!c) continue; *c = 0;
                 orig[n] = ov_read(t, &no[n]); patched[n] = ov_read(c + 1, &np[n]);
