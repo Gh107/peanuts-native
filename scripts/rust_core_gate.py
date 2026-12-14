@@ -30,6 +30,7 @@ UNITTEST_MODULES = [
     "tests/test_ctl.py",
     "tests/test_wp20_companion_and_rewrite.py",
     "tests/test_battle3_env_boundary.py",
+    "tests/test_pnk_phase3.py",
     "packer/tests/test_android_readiness.py",
     "packer/tests/test_android_recommend.py",
 ]
@@ -70,6 +71,7 @@ LF_CHECK_ROOTS = [
     "app/src/main/java/dev/peanuts/app/MainActivity.java",
     "app/src/main/java/dev/peanuts/build/PnkNative.java",
     "app/src/main/java/dev/peanuts/build/PnkImporter.java",
+    "app/src/main/java/dev/peanuts/build/PnkFeed.java",
     "app/src/main/java/dev/peanuts/build/RustPackBridge.java",
     "app/src/main/java/dev/peanuts/build/RustPackCutover.java",
     "app/src/ondevice/java/dev/peanuts/app/PackService.java",
@@ -99,6 +101,7 @@ LF_CHECK_ROOTS = [
     "tests/test_ctl.py",
     "tests/test_wp20_companion_and_rewrite.py",
     "tests/test_battle3_env_boundary.py",
+    "tests/test_pnk_phase3.py",
     ".github/workflows/rust-core.yml",
     ".github/workflows/conformance-apk.yml",
     ".github/workflows/policy.yml",

@@ -6,9 +6,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use pack_bridge::{
-    app_baseline_window, extract_archive_to_dir, inspect_uepak_json, inspect_unityfs_json,
-    pack_version, parse_spv_pass_spec, rewrite_nso_file_with_variant, rewrite_pack_modules,
-    split_shaders_to_dir, spv_passes_run,
+    app_baseline_window, extract_archive_to_dir, feed::verify_and_filter_feed, inspect_uepak_json,
+    inspect_unityfs_json, pack_version, parse_spv_pass_spec, rewrite_nso_file_with_variant,
+    rewrite_pack_modules, split_shaders_to_dir, spv_passes_run,
+    streaming_overlay::plan_streaming_overlay,
 };
 use pnk::ops::{
     compile_profile_file, diff_kit_impact_files, error_json, probe_kit_file, to_json_string,
@@ -29,7 +30,9 @@ Usage:
   peanuts-pack diff-kit <pnk_path> <current_pack_dir> [--json]
   peanuts-pack spv-pass <in_spv> [<out_spv>] (--pass <id[:arg1,arg2]>... | --passes <spec>) [--json]
   peanuts-pack inspect-uepak <pak_path> [--key <64_hex_chars>] [--list] [--json]
-  peanuts-pack inspect-unityfs <bundle_path> [--list] [--json]"
+  peanuts-pack inspect-unityfs <bundle_path> [--list] [--json]
+  peanuts-pack verify-feed <feed_json_path> <sig_hex> <pubkey_hex> [--installed <installed_json_path>] [--json]
+  peanuts-pack plan-overlay <input_path> [--pnk <pnk_path>] [--spec <spec_json_path>] [--json]"
 }
 
 struct ParsedArgs {
@@ -485,6 +488,115 @@ fn run_inspect_unityfs(args: &[String]) -> Result<(String, String), PnkError> {
     Ok((json, human))
 }
 
+fn run_verify_feed(args: &[String]) -> Result<(String, String), PnkError> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut installed_path: Option<&str> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--installed" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PnkError::new("usage", "--installed requires a path"))?;
+                installed_path = Some(val.as_str());
+            }
+            opt if opt.starts_with("--") => {
+                return Err(PnkError::new("usage", format!("unknown option {opt}")));
+            }
+            pos => positionals.push(pos),
+        }
+        i += 1;
+    }
+    if positionals.len() != 3 {
+        return Err(PnkError::new("usage", usage()));
+    }
+    let feed_json = std::fs::read_to_string(positionals[0])
+        .map_err(|e| PnkError::new("io", format!("read {}: {e}", positionals[0])))?;
+    let installed_json = match installed_path {
+        Some(p) => std::fs::read_to_string(p)
+            .map_err(|e| PnkError::new("io", format!("read {p}: {e}")))?,
+        None => "[]".to_string(),
+    };
+    let res = verify_and_filter_feed(
+        &feed_json,
+        positionals[1],
+        positionals[2],
+        &installed_json,
+        rt_config::PN_EPOCH_FLOOR,
+        rt_config::PN_EPOCH_CURRENT,
+    );
+    if !res.ok {
+        return Err(PnkError::new(
+            "feed",
+            res.error.unwrap_or_else(|| "feed verification failed".to_string()),
+        ));
+    }
+    let json = to_json_string(&res)?;
+    let human = format!(
+        "verify-feed ok (channel={}, entries={})",
+        res.channel,
+        res.entries.len()
+    );
+    Ok((json, human))
+}
+
+fn run_plan_overlay(args: &[String]) -> Result<(String, String), PnkError> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut pnk_path = "";
+    let mut spec_path: Option<&str> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--pnk" => {
+                i += 1;
+                pnk_path = args
+                    .get(i)
+                    .ok_or_else(|| PnkError::new("usage", "--pnk requires a path"))?
+                    .as_str();
+            }
+            "--spec" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PnkError::new("usage", "--spec requires a path"))?;
+                spec_path = Some(val.as_str());
+            }
+            opt if opt.starts_with("--") => {
+                return Err(PnkError::new("usage", format!("unknown option {opt}")));
+            }
+            pos => positionals.push(pos),
+        }
+        i += 1;
+    }
+    if positionals.len() != 1 {
+        return Err(PnkError::new("usage", usage()));
+    }
+    let spec_json = match spec_path {
+        Some(p) => std::fs::read_to_string(p)
+            .map_err(|e| PnkError::new("io", format!("read {p}: {e}")))?,
+        None => String::new(),
+    };
+    let plan = plan_streaming_overlay(pnk_path, positionals[0], &spec_json);
+    if !plan.ok {
+        return Err(PnkError::new(
+            "overlay",
+            plan.error.unwrap_or_else(|| "overlay planning failed".to_string()),
+        ));
+    }
+    let json = to_json_string(&plan)?;
+    let human = format!(
+        "plan-overlay ok (kind={}, scanned={}, planned={}, conflicts={}, rejected={}, bytes={})",
+        plan.container_kind,
+        plan.base_entries_scanned,
+        plan.planned_files.len(),
+        plan.conflicts.len(),
+        plan.rejected.len(),
+        plan.total_bytes
+    );
+    Ok((json, human))
+}
+
 fn dispatch(subcommand: &str, rest: &[String]) -> Result<(String, String), PnkError> {
     match subcommand {
         "split-shaders" => run_split_shaders(rest),
@@ -497,6 +609,8 @@ fn dispatch(subcommand: &str, rest: &[String]) -> Result<(String, String), PnkEr
         "spv-pass" => run_spv_pass(rest),
         "inspect-uepak" => run_inspect_uepak(rest),
         "inspect-unityfs" => run_inspect_unityfs(rest),
+        "verify-feed" => run_verify_feed(rest),
+        "plan-overlay" => run_plan_overlay(rest),
         other => Err(PnkError::new(
             "usage",
             format!("unknown subcommand {other:?}\n\n{}", usage()),
@@ -544,5 +658,97 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use archives::romfs::build_romfs;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn to_hex(bytes: &[u8]) -> String {
+        let mut s = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            s.push_str(&format!("{b:02x}"));
+        }
+        s
+    }
+
+    #[test]
+    fn cli_verify_feed_and_plan_overlay_subcommands() {
+        let tmp = std::env::temp_dir().join(format!("peanuts_cli_phase3_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let feed_json = serde_json::json!({
+            "version": 1,
+            "channel": "stable",
+            "generated_at": "2026-12-14T00:00:00Z",
+            "kits": [
+                {
+                    "title_id": "0100000000010000",
+                    "name": "CliKit",
+                    "kit_version": "1.0.0",
+                    "tier": "official",
+                    "engine_baseline": rt_config::PN_EPOCH_CURRENT,
+                    "core_api": 2,
+                    "sha256": "aa".repeat(32),
+                    "download_url": "https://example.invalid/kit.pnk"
+                }
+            ]
+        })
+        .to_string();
+        let feed_path = tmp.join("feed.json");
+        std::fs::write(&feed_path, &feed_json).unwrap();
+
+        let sk = SigningKey::from_bytes(&[0x55u8; 32]);
+        let sig_hex = to_hex(&sk.sign(feed_json.as_bytes()).to_bytes());
+        let pk_hex = to_hex(&sk.verifying_key().to_bytes());
+
+        let (vf_json, vf_human) = dispatch(
+            "verify-feed",
+            &[
+                feed_path.to_str().unwrap().to_string(),
+                sig_hex,
+                pk_hex,
+            ],
+        )
+        .expect("verify-feed");
+        assert!(vf_human.contains("verify-feed ok"));
+        let vf_val: Value = serde_json::from_str(&vf_json).unwrap();
+        assert_eq!(vf_val["ok"], true);
+        assert_eq!(vf_val["entries"][0]["action"], "install");
+
+        let romfs_path = tmp.join("base.romfs");
+        std::fs::write(&romfs_path, build_romfs(&[("Data/test.bin", b"1234")])).unwrap();
+        let spec_path = tmp.join("overlay_spec.json");
+        std::fs::write(
+            &spec_path,
+            serde_json::json!({
+                "entries": [
+                    { "target_rel_path": "Data/test.bin", "op": "replace", "byte_size": 8 }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let (po_json, po_human) = dispatch(
+            "plan-overlay",
+            &[
+                romfs_path.to_str().unwrap().to_string(),
+                "--spec".to_string(),
+                spec_path.to_str().unwrap().to_string(),
+            ],
+        )
+        .expect("plan-overlay");
+        assert!(po_human.contains("plan-overlay ok"));
+        let po_val: Value = serde_json::from_str(&po_json).unwrap();
+        assert_eq!(po_val["ok"], true);
+        assert_eq!(po_val["container_kind"], "romfs");
+        assert_eq!(po_val["total_bytes"], 8);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

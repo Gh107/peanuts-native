@@ -16,6 +16,11 @@
 //! - `nativeExtractArchive`
 //! - `nativeSpvPassesRun`
 //! - `nativeInspectContainer`
+//! - `nativeVerifyAndFilterFeed`
+//! - `nativePlanStreamingOverlay`
+
+pub mod feed;
+pub mod streaming_overlay;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -2449,5 +2454,50 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeInspectContainer(
     run_json_op(panic_env, || {
         let p = jstring_to_rust(&mut env, &container_path)?;
         inspect_container_json(Path::new(&p))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeVerifyAndFilterFeed(
+    mut env: JNIEnv,
+    _cls: JClass,
+    feed_json: JString,
+    sig_hex: JString,
+    pubkey_hex: JString,
+    installed_json: JString,
+) -> jstring {
+    let panic_env = unsafe { env.unsafe_clone() };
+    run_json_op(panic_env, || {
+        let feed = jstring_to_rust(&mut env, &feed_json)?;
+        let sig = jstring_to_rust(&mut env, &sig_hex)?;
+        let pubkey = jstring_to_rust(&mut env, &pubkey_hex)?;
+        let installed = jstring_to_rust(&mut env, &installed_json)?;
+        Ok(feed::verify_and_filter_feed_json(
+            &feed,
+            &sig,
+            &pubkey,
+            &installed,
+            rt_config::PN_EPOCH_FLOOR,
+            rt_config::PN_EPOCH_CURRENT,
+        ))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativePlanStreamingOverlay(
+    mut env: JNIEnv,
+    _cls: JClass,
+    pnk_path: JString,
+    input_path: JString,
+    spec_json: JString,
+) -> jstring {
+    let panic_env = unsafe { env.unsafe_clone() };
+    run_json_op(panic_env, || {
+        let pnk = jstring_to_rust(&mut env, &pnk_path)?;
+        let input = jstring_to_rust(&mut env, &input_path)?;
+        let spec = jstring_to_rust(&mut env, &spec_json)?;
+        Ok(streaming_overlay::plan_streaming_overlay_json(
+            &pnk, &input, &spec,
+        ))
     })
 }
