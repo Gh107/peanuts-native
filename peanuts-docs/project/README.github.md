@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Peanuts Native" width="128">
+  <img src="../../app/images/logo.svg" alt="Peanuts Native" width="128">
 </p>
 
 <h1 align="center">Peanuts Native</h1>
