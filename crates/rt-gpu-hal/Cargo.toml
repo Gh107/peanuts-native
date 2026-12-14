@@ -1,0 +1,12 @@
+[package]
+name = "rt-gpu-hal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Core v2 Multi-GPU HAL classification, quirk bitflags, LSFG defaults, and BC1-BC7 decode primitives"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
