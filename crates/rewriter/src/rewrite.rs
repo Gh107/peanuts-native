@@ -599,6 +599,9 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         diagnostics.extend(diags);
     }
 
+    // ---- Unreal's engine address region (main: ue_region.rs finds the store of its size right before nninitStartup reserves it, without a build ID) ----
+    let ue_region = if opts.module_name == "main" { crate::ue_region::find(&img, text_end, ro_off, data_off) } else { None };
+
     // ---- Linear scan setup ----
     let starts = function_starts(&img, text_end);
     let data_blocks_list = data_blocks(&img, text_end, module.is_nro);
@@ -1204,6 +1207,26 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         let in_window = |o: usize| windows.iter().any(|w| w[0] <= o && o < *w.last().unwrap() + 4);
         let (extra, _why_not) = crate::sdkgates::sdk_gates(&img, text_end, &|o| kinds.contains_key(&o) || in_window(o));
         obs_list.extend(extra);
+        // Unreal's engine region: the gate on the store of its size, which the callback changes in that register and x1, the size the call asks for
+        if let Some((off, reg, x1_mov)) = ue_region {
+            if kinds.contains_key(&off) || in_window(off) {
+                return Err(RewriteError::Internal(format!("engine region gate conflicts with a rewrite site {off:#x}")));
+            }
+            obs_list.push(ObsEntry {
+                offset: off,
+                oid: crate::ue_region::OBS_UE_REGION | reg << 8,
+                orig_word_hex: format!("{:08x}", word_at(&img, off)),
+                reason: format!(
+                    "Unreal's engine region: its size in x{reg}, stored before nninitStartup reserves it; the host gives what the alias region has room for (hle_svc.c)"
+                ),
+            });
+            if let Some(x1) = x1_mov {
+                if kinds.contains_key(&x1) || in_window(x1) {
+                    return Err(RewriteError::Internal(format!("engine region size conflicts with a rewrite site {x1:#x}")));
+                }
+                put_word(&mut img, x1, 0xAA00_03E1 | reg << 16);
+            }
+        }
     }
     for ob in &obs_list {
         let w = word_at(&img, ob.offset);

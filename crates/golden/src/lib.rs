@@ -392,6 +392,50 @@ pub fn fixture_sdk_symbol_gates() -> Vec<u8> {
     build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x66u8; 32])
 }
 
+/// Unreal's engine address region (ue_region.py): the option's name in ro, nninitStartup a b to the engine's function, which sets x0 to the
+/// region's base variable (adrp x8 + add x0, x8, #0x100) and stores the size beside it (str xS, [x8, #0x108]) right before its one bl to the PLT
+/// stub of nn::os::AllocateAddressRegion. `size_in_x1`: str x1 of the size (gate OBS 26 | 1 << 8); otherwise str x9 of a constant that x1 is set
+/// from again after the store (TRIANGLE STRATEGY's form: gate 26 | 9 << 8, and that mov becomes mov x1, x9). Synthetic, not from any game.
+pub fn fixture_ue_region(size_in_x1: bool) -> Vec<u8> {
+    let mut w = vec![NOP; 0x100];
+    let (startup, engine, stub) = (0x100u32, 0x200u32, 0x300u32);
+    let (text_len, ro_len) = (0x1000u32, 0x1000u32);
+    let data = text_len + ro_len; // image offset of data
+    let (base_var, slot) = (data + 0x100, 0x10u32);
+    let b = |from: u32, to: u32, link: bool| (if link { 0x9400_0000 } else { 0x1400_0000 }) | (((to as i64 - from as i64) / 4) as u32 & 0x3FF_FFFF);
+    w[(startup / 4) as usize] = b(startup, engine, false);
+    let mov_size = |rd: u32| 0xD2C0_0200 | rd; // mov xD, #0x1000000000 (64 GB)
+    let mut body = vec![
+        0xA9BF_7BFD,                                   // stp x29, x30, [sp, #-0x10]!
+        enc_adrp(8, (engine + 4) as i64, base_var as i64 & !0xFFF).unwrap(), // adrp x8, the base variable's page
+        0x9100_0000 | 0x100 << 10 | 8 << 5,            // add x0, x8, #0x100 (the base variable)
+    ];
+    let s = if size_in_x1 { 1 } else { 9 };
+    body.push(mov_size(s));
+    body.push(0xF900_0000 | (0x108 / 8) << 10 | 8 << 5 | s); // str xS, [x8, #0x108] (the size, beside the base)
+    if !size_in_x1 {
+        body.push(mov_size(1)); // x1 set again from the same constant
+    }
+    let call = engine + 4 * body.len() as u32;
+    body.push(b(call, stub, true)); // bl the PLT stub
+    body.extend([0xA8C1_7BFD, RET]); // ldp x29, x30, [sp], #0x10
+    w[(engine / 4) as usize..(engine / 4) as usize + body.len()].copy_from_slice(&body);
+    let lo = slot & 0xFFF; // the GOT slot's low bits; its page is data's
+    let stub_words = [
+        enc_adrp(16, stub as i64, (data + slot) as i64 & !0xFFF).unwrap(), // adrp x16, the slot's page
+        0xF940_0211 | (lo / 8) << 10,                                       // ldr x17, [x16, #lo]
+        0x9100_0210 | lo << 10,                                             // add x16, x16, #lo
+        0xD61F_0220,                                                        // br x17
+    ];
+    w[(stub / 4) as usize..(stub / 4) as usize + 4].copy_from_slice(&stub_words);
+    let fns = vec![(startup, 4), (engine, 4 * body.len() as u32), (stub, 16)];
+    let (mut ro, data_seg) = append_mod0_and_eh_frame(&mut w, &fns);
+    assert_eq!((w.len() * 4) as u32, text_len);
+    assert_eq!(ro.len() as u32, ro_len);
+    add_dynamic(&mut ro, text_len, &[("nninitStartup", startup, 4)], &[("_ZN2nn2os21AllocateAddressRegionEPmm", slot)], &[b"-SwitchVirtualAddressSpaceSize="]);
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data_seg, 0x2000, [if size_in_x1 { 0x77 } else { 0x78 }; 32])
+}
+
 /// Fixture 3: 4 MB synthetic benchmark NSO with thousands of `x18`, `svc`, `tpidr*`, `ldxr`/`stxr`, and spin-wait sites.
 pub fn fixture_benchmark_4mb() -> Vec<u8> {
     let total_words = 1024 * 1024; // 4 MiB text

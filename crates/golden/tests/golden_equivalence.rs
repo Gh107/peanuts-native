@@ -211,3 +211,14 @@ fn golden_parity_sdk_symbol_gates() {
     ids.sort();
     assert_eq!(ids, vec![22, 24, 25, 25, 23 | 8 << 8], "gates of the SDK's symbols");
 }
+
+#[test]
+fn golden_parity_ue_region() {
+    // Unreal's engine region (ue_region.py): the gate on the store of its size before nninitStartup reserves it, in both forms
+    for (size_in_x1, name, gate) in [(true, "ue_region_x1", 26 | 1 << 8), (false, "ue_region_x9_then_x1", 26 | 9 << 8)] {
+        let nso = golden::fixture_ue_region(size_in_x1);
+        verify_fixture_parity(name, &nso, RewriteTarget::Android);
+        verify_fixture_parity(name, &nso, RewriteTarget::Apple);
+        assert_eq!(obs_ids(&nso), vec![gate], "[{name}] engine region gate");
+    }
+}

@@ -10,6 +10,7 @@ pub mod patches;
 pub mod rewrite;
 pub mod sdkgates;
 pub mod spin;
+pub mod ue_region;
 pub mod x18fn;
 
 pub use nso::{build_uncompressed_nso, load_module, lz4_block_decompress, Module, NsoError};
