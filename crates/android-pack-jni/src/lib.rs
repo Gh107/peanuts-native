@@ -17,7 +17,7 @@
 //! - `nativeSpvPassesRun`
 //! - `nativeInspectContainer`
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -46,9 +46,9 @@ use rewriter::{load_module, rewrite_module, RewriteOptions, RewriteTarget};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shader_split::{
-    scan_blob, scan_directory, scan_file_path, scan_nup_subtree, scan_pfs0, scan_switch_romfs,
-    scan_ue_pak, scan_unityfs, scan_ushaderbytecode_v2, write_outputs, ShaderCollector,
-    SplitConfig, DEFAULT_MAX_BLOB_BYTES,
+    scan_blob, scan_directory, scan_file_path, scan_nup_subtree, scan_nup_subtree_prefixed,
+    scan_pfs0, scan_switch_romfs, scan_ue_pak, scan_unityfs, scan_ushaderbytecode_v2,
+    write_outputs, ShaderCollector, SplitConfig, DEFAULT_MAX_BLOB_BYTES,
 };
 use spv_passes::{SpvError, SpvModule, SPVN_ABI_VERSION};
 
@@ -917,6 +917,7 @@ fn scan_nup_input(
     input_path: &Path,
     selector: &str,
     subtrees: &[NupSubtree],
+    include_addons: bool,
     collector: &mut ShaderCollector,
 ) -> Result<(), PnkError> {
     let file = File::open(input_path)
@@ -930,6 +931,29 @@ fn scan_nup_input(
     for &st in subtrees {
         scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
             .map_err(|e| PnkError::new("split", e.to_string()))?;
+    }
+    if include_addons {
+        let mut addons: BTreeMap<u64, NupPackage> = BTreeMap::new();
+        for p in nup.packages() {
+            if p.kind == NupPackageKind::Addon {
+                let idx = p.title_id & 0xfff;
+                if addons.get(&idx).is_none_or(|cur| p.version > cur.version) {
+                    addons.insert(idx, p.clone());
+                }
+            }
+        }
+        for (idx, addon_pkg) in &addons {
+            let pfx = format!("/aoc/{idx}");
+            scan_nup_subtree_prefixed(
+                &mut nup,
+                addon_pkg,
+                NupSubtree::Romfs,
+                Some(&pfx),
+                collector,
+                DEFAULT_MAX_BLOB_BYTES,
+            )
+            .map_err(|e| PnkError::new("split", e.to_string()))?;
+        }
     }
     Ok(())
 }
@@ -1045,7 +1069,7 @@ pub fn split_shaders_to_dir(
         } else if meta.is_file() {
             let head = read_header_prefix(input_path, 0x50)?;
             if head.starts_with(&NUP_MAGIC) {
-                scan_nup_input(input_path, "", &[NupSubtree::Exefs, NupSubtree::Romfs], &mut collector)?;
+                scan_nup_input(input_path, "", &[NupSubtree::Exefs, NupSubtree::Romfs], true, &mut collector)?;
                 "nup".to_string()
             } else if head.starts_with(&PFS0_MAGIC) {
                 scan_pfs0_input(input_path, &mut collector)?;
@@ -1117,7 +1141,7 @@ pub fn split_shaders_to_dir(
                 }
                 let head = read_header_prefix(input_path, 4)?;
                 if head.starts_with(&NUP_MAGIC) {
-                    scan_nup_input(input_path, "", &[NupSubtree::Romfs], &mut collector)?;
+                    scan_nup_input(input_path, "", &[NupSubtree::Romfs], false, &mut collector)?;
                     "nup:romfs".to_string()
                 } else {
                     scan_romfs_input(input_path, &mut collector)?;
@@ -1132,7 +1156,7 @@ pub fn split_shaders_to_dir(
                     ));
                 }
                 let st = parse_nup_subtree_name(mode_trimmed).unwrap();
-                scan_nup_input(input_path, "", &[st], &mut collector)?;
+                scan_nup_input(input_path, "", &[st], false, &mut collector)?;
                 format!("nup:{mode_trimmed}")
             }
             "pfs0" | "nsp" => {
@@ -1207,7 +1231,7 @@ pub fn split_shaders_to_dir(
                         format!("split_shaders ({}): expected file for mode \"nup\"", input_path.display()),
                     ));
                 }
-                scan_nup_input(input_path, "", &[NupSubtree::Exefs, NupSubtree::Romfs], &mut collector)?;
+                scan_nup_input(input_path, "", &[NupSubtree::Exefs, NupSubtree::Romfs], true, &mut collector)?;
                 "nup".to_string()
             }
             other if other.starts_with("nup:") => {
@@ -1219,14 +1243,14 @@ pub fn split_shaders_to_dir(
                 }
                 let spec = &other["nup:".len()..];
                 if let Some(st) = parse_nup_subtree_name(spec) {
-                    scan_nup_input(input_path, "", &[st], &mut collector)?;
+                    scan_nup_input(input_path, "", &[st], false, &mut collector)?;
                 } else if let Some((sel, st_name)) = spec.rsplit_once('@') {
                     let st = parse_nup_subtree_name(st_name).ok_or_else(|| {
                         PnkError::new("split_arg", format!("unsupported NUP subtree {st_name:?}"))
                     })?;
-                    scan_nup_input(input_path, sel, &[st], &mut collector)?;
+                    scan_nup_input(input_path, sel, &[st], false, &mut collector)?;
                 } else {
-                    scan_nup_input(input_path, spec, &[NupSubtree::Exefs, NupSubtree::Romfs], &mut collector)?;
+                    scan_nup_input(input_path, spec, &[NupSubtree::Exefs, NupSubtree::Romfs], true, &mut collector)?;
                 }
                 other.to_string()
             }

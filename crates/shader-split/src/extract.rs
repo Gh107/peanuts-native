@@ -1819,6 +1819,19 @@ pub fn scan_nup_subtree<R: Read + Seek>(
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
+    scan_nup_subtree_prefixed(nup, pkg, subtree, None, out, max_blob_bytes)
+}
+
+/// Streams raw (`codec == 0`) files from a NUP package subtree (`Romfs` or `Exefs`) via `Read + Seek`,
+/// using `label_prefix` (for example `"/aoc/8"`) when provided instead of the default `"main"` / `""` root prefix.
+pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
+    nup: &mut NupReader<R>,
+    pkg: &NupPackage,
+    subtree: NupSubtree,
+    label_prefix: Option<&str>,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
     let start_dir = match subtree {
         NupSubtree::Root => pkg.root_dir,
         NupSubtree::Exefs => pkg.exefs_dir,
@@ -1859,9 +1872,19 @@ pub fn scan_nup_subtree<R: Read + Seek>(
         if f.codec != NupCodec::Raw {
             continue;
         }
-        let label = match subtree {
-            NupSubtree::Exefs => format!("main/{rel}"),
-            _ => format!("/{rel}"),
+        let label = match label_prefix {
+            Some(pfx) => {
+                let trimmed = pfx.trim_end_matches('/');
+                if trimmed.is_empty() {
+                    format!("/{rel}")
+                } else {
+                    format!("{trimmed}/{rel}")
+                }
+            }
+            None => match subtree {
+                NupSubtree::Exefs => format!("main/{rel}"),
+                _ => format!("/{rel}"),
+            },
         };
         let bounded = BufReader::new(nup.open_file_node(&f)?);
         scan_reader(bounded, f.size, &rel, &label, out, max_blob_bytes)?;
