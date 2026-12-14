@@ -15,15 +15,15 @@ import java.util.Map;
  * key Home's list tells one game from another by ({@link #gameKey}). No Android classes: the JVM test (BuildCheckJvmTest) runs it on the Mac, on a .nup fixture and,
  * when they are there, on the real dumps.
  */
-final class BuildCheck {
+public final class BuildCheck {
     private BuildCheck() {}
 
     /** What {@link #build} found: OK, or the kind of problem, a sentence for the user (message) and the build IDs compared (detail, for the card and the log) */
-    enum Kind { OK, OTHER_BUILD, MISSING, UNREADABLE, UNSUPPORTED, ROMFS }
+    public enum Kind { OK, OTHER_BUILD, MISSING, UNREADABLE, UNSUPPORTED, ROMFS }
 
-    static final class Result {
-        final Kind kind;
-        final String message, detail;
+    public static final class Result {
+        public final Kind kind;
+        public final String message, detail;
 
         Result(Kind kind, String message, String detail) { this.kind = kind; this.message = message; this.detail = detail; }
 
@@ -65,12 +65,12 @@ final class BuildCheck {
      * A module of the pack's version in a game: a file of a folder (module), or a file of a .nup's package (update/&lt;version&gt;, base for 0).
      * label names it in messages as the folder's relative path does ("updates/458752/exefs/main", "update/458752/exefs/main" in a .nup)
      */
-    static final class Mod {
-        final File file;        // a folder's file
-        final Nup nup;          // or a .nup's
-        final Nup.Node node;
-        final String label;
-        final String error;     // the .nup could not be read
+    public static final class Mod {
+        public final File file;        // a folder's file
+        public final Nup nup;          // or a .nup's
+        public final Nup.Node node;
+        public final String label;
+        public final String error;     // the .nup could not be read
 
         private Mod(File file, Nup nup, Nup.Node node, String label, String error) { this.file = file; this.nup = nup; this.node = node; this.label = label; this.error = error; }
 
@@ -121,7 +121,7 @@ final class BuildCheck {
         }
     }
 
-    static Mod mod(File game, String version, String m) {
+    public static Mod mod(File game, String version, String m) {
         if (!Nup.isNup(game)) {
             File f = module(game, version, m);
             return new Mod(f, null, null, rel(game, f), null);
@@ -181,7 +181,7 @@ final class BuildCheck {
      * Whether the pack's code is of the game build in the folder (or .nup) and of a build this APK supports. Every module of the pack's build rows is compared
      * (not only the first that differs), so detail lists all of them: "main: pack e25c90c1c1366388, game a1dd7480bca7b6e8 (update/458752/exefs/main)"
      */
-    static Result build(Pack p, File game) {
+    public static Result build(Pack p, File game) {
         Map<String, String> want = builds(p);
         if (want.isEmpty()) return OK;   // a pack from before the build rows: nothing to compare
         String name = p.name.isEmpty() ? p.titleId : p.name;

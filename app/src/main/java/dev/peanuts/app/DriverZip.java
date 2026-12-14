@@ -23,7 +23,7 @@ import java.util.zip.ZipInputStream;
  * <li>One install at a time (a lock): the picker, Download… and adb may overlap.</li>
  * </ul>
  */
-final class DriverZip {
+public final class DriverZip {
     static final int MAX_FILES = 256, MAX_META = 64 * 1024;
     static final long MAX_BYTES = 512L << 20;
     static final String INSTALLING = ".installing", REPLACED = ".replaced-";
@@ -34,7 +34,7 @@ final class DriverZip {
     /** meta.json's fields: { name (may be empty), libraryName }, or null when it is not a driver's meta.json */
     interface MetaReader { String[] read(byte[] json); }
 
-    static void deleteTree(File f) {
+    public static void deleteTree(File f) {
         File[] l = f.listFiles();
         if (l != null) for (File x : l) deleteTree(x);
         f.delete();

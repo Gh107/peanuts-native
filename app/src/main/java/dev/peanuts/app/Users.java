@@ -14,20 +14,20 @@ import java.util.Locale;
  * folder (saves/&lt;application ID&gt;_user_&lt;uid&gt;). The first user is the host's fixed one ({@link #FIRST}): its save is the game's save folder every earlier run used,
  * so it cannot be removed. At most 8, the console's limit. Stored as lines "uid TAB name" in the launcher's preferences.
  */
-final class Users {
+public final class Users {
     private Users() {}
 
     static final String FIRST = "78626c000000000153574e4154495645";   // hle_account.c k_uid
     static final int MAX = 8, NAME_MAX = 32;   // the console's users; a nickname's bytes (UTF-8, nn::account::Nickname)
     private static final String KEY = "users", KEY_DEFAULT = "user_default";
 
-    static final class User {
-        final String uid, name;
+    public static final class User {
+        public final String uid, name;
         User(String uid, String name) { this.uid = uid; this.name = name; }
     }
 
     /** The users, the first always the host's fixed one ("Player" until renamed) */
-    static List<User> list(Context c) { return parse(Prefs.of(c).getString(KEY, "")); }
+    public static List<User> list(Context c) { return parse(Prefs.of(c).getString(KEY, "")); }
 
     static List<User> parse(String s) {
         List<User> out = new ArrayList<>();
@@ -57,23 +57,23 @@ final class Users {
     private static void store(Context c, List<User> l) { Prefs.of(c).edit().putString(KEY, format(l)).apply(); }
 
     /** The user games start with (the console's preselected user): its uid, the first user's when none is set or it is gone */
-    static String defaultUid(Context c) {
+    public static String defaultUid(Context c) {
         String d = Prefs.of(c).getString(KEY_DEFAULT, FIRST);
         for (User u : list(c)) if (u.uid.equals(d)) return d;
         return FIRST;
     }
 
-    static void setDefault(Context c, String uid) { Prefs.of(c).edit().putString(KEY_DEFAULT, uid).apply(); }
+    public static void setDefault(Context c, String uid) { Prefs.of(c).edit().putString(KEY_DEFAULT, uid).apply(); }
 
     /** A name as the console keeps it: trimmed, at most 32 bytes of UTF-8 (cut at a character), no line breaks or tabs; "" stays "" (the caller refuses it) */
-    static String clean(String name) {
+    public static String clean(String name) {
         String s = name.replace('\n', ' ').replace('\t', ' ').trim();
         while (s.getBytes(StandardCharsets.UTF_8).length > NAME_MAX) s = s.substring(0, s.offsetByCodePoints(0, s.codePointCount(0, s.length()) - 1));   // drop the last character
         return s.trim();
     }
 
     /** Adds a user with a new random Uid; null when there are already 8 */
-    static User add(Context c, String name) {
+    public static User add(Context c, String name) {
         List<User> l = list(c);
         if (l.size() >= MAX) return null;
         SecureRandom r = new SecureRandom(); byte[] b = new byte[16];
@@ -84,14 +84,14 @@ final class Users {
         return u;
     }
 
-    static void rename(Context c, String uid, String name) {
+    public static void rename(Context c, String uid, String name) {
         List<User> l = list(c);
         for (int i = 0; i < l.size(); i++) if (l.get(i).uid.equals(uid)) l.set(i, new User(uid, clean(name)));
         store(c, l);
     }
 
     /** Removes a user (not the first); its save folder stays on the phone */
-    static void remove(Context c, String uid) {
+    public static void remove(Context c, String uid) {
         if (uid.equals(FIRST)) return;
         List<User> l = list(c);
         l.removeIf(u -> u.uid.equals(uid));

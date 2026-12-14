@@ -18,7 +18,7 @@ import java.util.List;
  * the Upscaler row offers the stand-in's modes instead (dlss_mode: DM_VK_DLSS), with its Motion clarity and Temporal sharpness sliders (DlssTune, StepSlider; DM_VK_GSR2_CLARITY,
  * DM_VK_DLSS_SHARP); the stored ndsr_choice2 then drives the present's scaling alone, without DM_VK_NDSR (DlssTune's rule)
  */
-final class GameUpscaler {
+public final class GameUpscaler {
     private GameUpscaler() {}
 
     /** The choices in the order shown, and each one's DM_VK_NDSR value (3 nearest-neighbour blit, 1 bilinear blit, 2 FSR 1, 0 the game's network, 4 Qualcomm's SGSR 1).
@@ -33,7 +33,7 @@ final class GameUpscaler {
 
     /** The choice's index in MODES (stored as ndsr_choice2: the earlier key's indices meant another order): the main screen's default, then each game's own */
     static int mode(Context c) { int m = Prefs.of(c).getInt("ndsr_choice2", MODE_DEFAULT); return m >= 0 && m < MODES.length ? m : MODE_DEFAULT; }
-    static void modeDefault(Context c, int m) { Prefs.of(c).edit().putInt("ndsr_choice2", m).commit(); }
+    public static void modeDefault(Context c, int m) { Prefs.of(c).edit().putInt("ndsr_choice2", m).commit(); }
     static boolean ownMode(Context c, String titleId) { return Prefs.of(c).contains(Prefs.gameKey("ndsr_choice2", titleId)); }
     /** The game's own choice, else the recommended one (Prefs.recommended), else the main screen's */
     static int mode(Context c, String titleId) {
@@ -41,7 +41,7 @@ final class GameUpscaler {
         int m = Prefs.of(c).getInt(Prefs.gameKey("ndsr_choice2", titleId), d);
         return m >= 0 && m < MODES.length ? m : d;
     }
-    static void mode(Context c, String titleId, Integer m) {
+    public static void mode(Context c, String titleId, Integer m) {
         if (m == null) Prefs.of(c).edit().remove(Prefs.gameKey("ndsr_choice2", titleId)).commit(); else Prefs.of(c).edit().putInt(Prefs.gameKey("ndsr_choice2", titleId), m).commit();
         push(c, titleId);
     }

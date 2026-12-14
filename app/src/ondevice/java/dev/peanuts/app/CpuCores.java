@@ -9,7 +9,7 @@ import java.nio.file.Files;
  * highest clock (cpufreq cpuinfo_max_freq) is under {@link #LITTLE} of the fastest core's (a Cortex-A520 class core at about 2 GHz beside 3.2-3.3 GHz cores: 0.6-0.7;
  * a phone of only big and mid cores, as the Snapdragon 8 Elite's 6 + 2 at 3.5 / 4.5 GHz, 0.79, has none). Without clock data it is the cores less two, as the tools' J.
  */
-final class CpuCores {
+public final class CpuCores {
     static final double LITTLE = 0.75;
     static final int MAX_WORKERS = 4;   // more workers each hold a copy of the profile's tables (memory) for little more speed
 
@@ -35,7 +35,7 @@ final class CpuCores {
         return f;
     }
 
-    static int shaderWorkers() {
+    public static int shaderWorkers() {
         int n = Runtime.getRuntime().availableProcessors();
         return shaderWorkers(maxClocks(new File("/sys/devices/system/cpu"), n), n);
     }

@@ -34,7 +34,7 @@ import java.io.IOException;
  * A folder dump is not read this way: the game opens thousands of RomFS files by path, which would each need a descriptor from the provider. Folders are copied into
  * the app (GameCopy) or read with All files access.
  */
-final class PickedNup implements Nup.Opener {
+public final class PickedNup implements Nup.Opener {
     private static final String PREFS = "picked";
     private final Context app;
     private final File root;   // app storage, once: owns() is asked for every .nup path
@@ -55,9 +55,9 @@ final class PickedNup implements Nup.Opener {
         return k == null ? null : prefs(c).getString(k, null);
     }
 
-    static boolean is(Context c, File f) { return uriOf(c, f) != null; }
+    public static boolean is(Context c, File f) { return uriOf(c, f) != null; }
 
-    static boolean is(Context c, String gameDir) { return gameDir != null && is(c, new File(gameDir)); }
+    public static boolean is(Context c, String gameDir) { return gameDir != null && is(c, new File(gameDir)); }
 
     @Override public boolean owns(File f) {
         String k = PickedPath.keyOf(root, f);
