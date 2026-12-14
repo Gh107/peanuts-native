@@ -591,27 +591,9 @@ public final class InGamePanel {
         }
     }
 
-    /** Share log from the game menu: the game's newest run (this one, so far) or its build, as everywhere (BuildLogUi.shareLog) */
+    /** Share log from the game menu: the game's newest run (complete ZIP bundle) or its build, as everywhere (BuildLogUi.shareLog) */
     private static void shareLog(Activity a, String id, String name) {
-        dev.peanuts.ui.BuildLogUi.shareLog(a, id, name, null, () -> {
-            File log = newestRun(a, id);
-            if (log == null) { android.widget.Toast.makeText(a, "No log of this game yet.", android.widget.Toast.LENGTH_LONG).show(); return; }
-            Uri uri = LogProvider.uri(log);
-            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "nxnative log " + log.getName());
-            send.setClipData(ClipData.newRawUri(log.getName(), uri));
-            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            a.startActivity(Intent.createChooser(send, "Share " + log.getName()));
-        });
-    }
-
-    private static File newestRun(Activity a, String id) {
-        File ext = a.getExternalFilesDir(null);
-        String t = id.trim().toUpperCase(Locale.ROOT) + "-";
-        File[] l = ext == null ? null : new File(ext, "logs").listFiles((d, n) -> n.endsWith(".log") && n.toUpperCase(Locale.ROOT).startsWith(t));
-        if (l == null || l.length == 0) return null;
-        File best = l[0];
-        for (File f : l) if (f.lastModified() > best.lastModified()) best = f;
-        return best;
+        dev.peanuts.ui.BuildLogUi.shareLog(a, id, name, null, () -> dev.peanuts.ui.BuildLogUi.shareRuntime(a, id, name, null, null));
     }
 
     // ---- SidePanel: the quick menu ----

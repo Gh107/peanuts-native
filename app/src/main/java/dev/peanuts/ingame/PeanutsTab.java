@@ -245,17 +245,8 @@ public final class PeanutsTab extends LinearLayout {
         LinearLayout buttons = new LinearLayout(a);
         buttons.setOrientation(HORIZONTAL);
         TextView export = button(a, "Export", true), share = button(a, "Share", false);
-        // Export: the report's file (JSON, for tools and an issue); Share: its text (a chat, a comment)
-        export.setOnClickListener(v -> {
-            File f = Session.save();
-            if (f == null) { dev.peanuts.ui.Toasts.makeText(a, "The report could not be written. Try again in a moment.", Toast.LENGTH_LONG).show(); return; }
-            File j = new File(f.getParentFile(), f.getName().replace(".txt", ".json"));
-            android.net.Uri u = ReportProvider.uri(a, j);
-            Intent send = new Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, u)
-                    .putExtra(Intent.EXTRA_SUBJECT, "Peanuts session report").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            send.setClipData(android.content.ClipData.newRawUri(j.getName(), u));
-            start(a, Intent.createChooser(send, "Export the session report"));
-        });
+        // Export: the complete runtime log bundle (run log + session report + logcat + summary); Share: quick session report text
+        export.setOnClickListener(v -> dev.peanuts.ui.BuildLogUi.shareRuntime(a, tid, null, null, null));
         share.setOnClickListener(v -> {
             Session.save();
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Session.text()).putExtra(Intent.EXTRA_SUBJECT, "Peanuts session report");
