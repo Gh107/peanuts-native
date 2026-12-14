@@ -4,6 +4,7 @@ members = [
     "archives",
     "shader-split",
     "rewriter",
+    "spv-passes",
     "golden",
     "android-pack-jni",
     "peanuts-pack",

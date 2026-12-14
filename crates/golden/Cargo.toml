@@ -13,4 +13,5 @@ pnk-patchops.workspace = true
 pnk-profile.workspace = true
 rewriter = { path = "../rewriter" }
 shader-split = { path = "../shader-split" }
+spv-passes = { path = "../spv-passes" }
 sha2.workspace = true

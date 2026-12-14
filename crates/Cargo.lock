@@ -264,6 +264,7 @@ dependencies = [
  "rewriter",
  "sha2",
  "shader-split",
+ "spv-passes",
 ]
 
 [[package]]
@@ -637,6 +638,13 @@ checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 dependencies = [
  "base64ct",
  "der",
+]
+
+[[package]]
+name = "spv-passes"
+version = "0.2.0-spike"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
