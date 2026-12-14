@@ -1,0 +1,907 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::env;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process;
+
+use serde_json::{Value, json};
+
+use conformance::value::quote_str;
+use conformance::{
+    InputError, JudgeOptions, Report, WarningSink, combine_reports, compare_device_states,
+    exit_code, format_json, format_report_json, format_state_warn, format_text, injected_tag,
+    judge_repeated_reports, judge_report, load_known, load_scenarios, load_state_sidecar,
+    parse_known_file, report_injected, row_is_legacy, spread_lines_for, state_thermal_throttled,
+};
+
+const USAGE: &str = "usage: conformance-judge <compare|rejudge|combine|judge-run|report-info|scenario-list|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
+
+enum Command {
+    Compare {
+        report: String,
+        baseline: Option<String>,
+        scenarios: Option<String>,
+        known_dir: Option<String>,
+        json: bool,
+        single_run: bool,
+    },
+    Rejudge {
+        reports: Vec<String>,
+        scenarios: Option<String>,
+        known_dir: Option<String>,
+        json: bool,
+        single_run: bool,
+    },
+    Combine {
+        reports: Vec<String>,
+        scenarios: Option<String>,
+        output: Option<String>,
+    },
+    JudgeRun {
+        reports: Vec<String>,
+        combined: Option<String>,
+        baseline: Option<String>,
+        pre_state: Option<String>,
+        scenarios: Option<String>,
+        known_dir: Option<String>,
+    },
+    ReportInfo {
+        report: String,
+    },
+    ScenarioList {
+        scenarios: Option<String>,
+    },
+    Validate {
+        scenarios: Option<String>,
+        known_dir: Option<String>,
+    },
+    Help,
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
+fn default_scenarios() -> PathBuf {
+    repo_root()
+        .join("tests")
+        .join("conformance")
+        .join("scenarios.toml")
+}
+
+fn default_known_dir() -> PathBuf {
+    repo_root().join("tests").join("conformance").join("known")
+}
+
+fn take_value(args: &[String], index: &mut usize, option: &str) -> Result<String, String> {
+    *index += 1;
+    args.get(*index)
+        .cloned()
+        .ok_or_else(|| format!("option {} requires a value", option))
+}
+
+fn split_long_option(arg: &str) -> (String, Option<String>) {
+    if let Some((name, value)) = arg.split_once('=') {
+        (name.to_string(), Some(value.to_string()))
+    } else {
+        (arg.to_string(), None)
+    }
+}
+
+fn parse_args(args: &[String]) -> Result<Command, String> {
+    let Some(subcommand) = args.first() else {
+        return Ok(Command::Help);
+    };
+    if subcommand == "-h" || subcommand == "--help" {
+        return Ok(Command::Help);
+    }
+    let rest = &args[1..];
+    match subcommand.as_str() {
+        "compare" => {
+            let mut report: Option<String> = None;
+            let mut baseline = None;
+            let mut scenarios = None;
+            let mut known_dir = None;
+            let mut json = false;
+            let mut single_run = false;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--baseline" => {
+                        baseline = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--baseline")?,
+                        });
+                    }
+                    "--scenarios" => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        });
+                    }
+                    "--known-dir" => {
+                        known_dir = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--known-dir")?,
+                        });
+                    }
+                    "--json" => json = true,
+                    "--single-run" => single_run = true,
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ if rest[index].starts_with('-') => {
+                        return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                    }
+                    _ => {
+                        if report.is_some() {
+                            return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                        }
+                        report = Some(rest[index].clone());
+                    }
+                }
+                index += 1;
+            }
+            let Some(report) = report else {
+                return Err("missing required argument: report".to_string());
+            };
+            Ok(Command::Compare {
+                report,
+                baseline,
+                scenarios,
+                known_dir,
+                json,
+                single_run,
+            })
+        }
+        "rejudge" => {
+            let mut reports: Vec<String> = Vec::new();
+            let mut scenarios = None;
+            let mut known_dir = None;
+            let mut json = false;
+            let mut single_run = false;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--scenarios" => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        });
+                    }
+                    "--known-dir" => {
+                        known_dir = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--known-dir")?,
+                        });
+                    }
+                    "--json" => json = true,
+                    "--single-run" => single_run = true,
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ if rest[index].starts_with('-') => {
+                        return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                    }
+                    _ => reports.push(rest[index].clone()),
+                }
+                index += 1;
+            }
+            if reports.is_empty() {
+                return Err("missing required argument: reports".to_string());
+            }
+            Ok(Command::Rejudge {
+                reports,
+                scenarios,
+                known_dir,
+                json,
+                single_run,
+            })
+        }
+        "combine" => {
+            let mut reports: Vec<String> = Vec::new();
+            let mut scenarios = None;
+            let mut output = None;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--scenarios" => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        });
+                    }
+                    "--output" | "--out" => {
+                        output = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, &name)?,
+                        });
+                    }
+                    "--known-dir" => {
+                        let _ = match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--known-dir")?,
+                        };
+                    }
+                    "--json" => {}
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ if rest[index].starts_with('-') => {
+                        return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                    }
+                    _ => reports.push(rest[index].clone()),
+                }
+                index += 1;
+            }
+            if reports.is_empty() {
+                return Err("missing required argument: reports".to_string());
+            }
+            Ok(Command::Combine {
+                reports,
+                scenarios,
+                output,
+            })
+        }
+        "judge-run" => {
+            let mut reports: Vec<String> = Vec::new();
+            let mut combined = None;
+            let mut baseline = None;
+            let mut pre_state = None;
+            let mut scenarios = None;
+            let mut known_dir = None;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--combined" => {
+                        combined = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--combined")?,
+                        });
+                    }
+                    "--baseline" => {
+                        baseline = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--baseline")?,
+                        });
+                    }
+                    "--pre-state" => {
+                        pre_state = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--pre-state")?,
+                        });
+                    }
+                    "--scenarios" => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        });
+                    }
+                    "--known-dir" => {
+                        known_dir = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--known-dir")?,
+                        });
+                    }
+                    "--json" => {}
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ if rest[index].starts_with('-') => {
+                        return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                    }
+                    _ => reports.push(rest[index].clone()),
+                }
+                index += 1;
+            }
+            if reports.is_empty() {
+                return Err("missing required argument: reports".to_string());
+            }
+            Ok(Command::JudgeRun {
+                reports,
+                combined,
+                baseline,
+                pre_state,
+                scenarios,
+                known_dir,
+            })
+        }
+        "report-info" => {
+            let mut report = None;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, _inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--json" => {}
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ if rest[index].starts_with('-') => {
+                        return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                    }
+                    _ => {
+                        if report.is_some() {
+                            return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                        }
+                        report = Some(rest[index].clone());
+                    }
+                }
+                index += 1;
+            }
+            let Some(report) = report else {
+                return Err("missing required argument: report".to_string());
+            };
+            Ok(Command::ReportInfo { report })
+        }
+        "scenario-list" => {
+            let mut scenarios = None;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--scenarios" => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        });
+                    }
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ => return Err(format!("unexpected argument {}", quote_str(&rest[index]))),
+                }
+                index += 1;
+            }
+            Ok(Command::ScenarioList { scenarios })
+        }
+        "validate" => {
+            let mut scenarios = None;
+            let mut known_dir = None;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--scenarios" => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        });
+                    }
+                    "--known-dir" => {
+                        known_dir = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--known-dir")?,
+                        });
+                    }
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ => return Err(format!("unexpected argument {}", quote_str(&rest[index]))),
+                }
+                index += 1;
+            }
+            Ok(Command::Validate {
+                scenarios,
+                known_dir,
+            })
+        }
+        other => Err(format!("unknown subcommand {}", quote_str(other))),
+    }
+}
+
+fn write_stdout(text: &str) -> Result<(), InputError> {
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(text.as_bytes())
+        .map_err(|err| InputError::new(err.to_string()))
+}
+
+fn print_immediate_warnings(warnings: &WarningSink) {
+    for warning in warnings.immediate() {
+        eprintln!("testlab: warning: {}", warning);
+    }
+}
+
+fn print_deferred_warnings(warnings: &[(String, String)], as_json: bool) {
+    for (warning, injected) in warnings {
+        let line = format!("{}{}", warning, injected_tag(injected));
+        if as_json {
+            eprintln!("{}", line);
+        } else {
+            println!("{}", line);
+        }
+    }
+}
+
+fn emit_verdicts(verdicts: &[conformance::VerdictRow], as_json: bool) -> Result<(), InputError> {
+    if as_json {
+        let text = format_json(verdicts);
+        write_stdout(&format!("{}\n", text))
+    } else {
+        write_stdout(&format_text(verdicts))
+    }
+}
+
+fn write_json_stdout(value: &Value) -> Result<(), InputError> {
+    let text =
+        serde_json::to_string_pretty(value).map_err(|err| InputError::new(err.to_string()))?;
+    write_stdout(&format!("{}\n", text))
+}
+
+fn build_report_info(path: &Path) -> Result<Value, InputError> {
+    let report = Report::load(path)?;
+    let state = load_state_sidecar(path)?;
+    let key = report.device_key()?;
+    let legacy = report.results().iter().any(row_is_legacy);
+    let injected = report_injected(&report, state.as_ref());
+    let device = report.get("device").and_then(Value::as_object);
+    let model = device
+        .and_then(|map| map.get("model"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let ram_total_mb = device
+        .and_then(|map| map.get("ram_total_mb"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let commit = match report.get("commit") {
+        Some(Value::String(text)) => Value::String(text.clone()),
+        _ => Value::Null,
+    };
+    let results: Vec<Value> = report
+        .results()
+        .iter()
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?;
+            let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+            Some(json!({"id": id, "status": status}))
+        })
+        .collect();
+    Ok(json!({
+        "device_key": key,
+        "simulated": report.has_simulated(),
+        "force_flags": report.has_force_flags(),
+        "legacy": legacy,
+        "injected": injected,
+        "commit": commit,
+        "model": model,
+        "ram_total_mb": ram_total_mb,
+        "results": results,
+    }))
+}
+
+fn run_validate(scenarios_path: &Path, known_dir: &Path) -> Result<Value, InputError> {
+    let scenarios = load_scenarios(scenarios_path)?;
+    if scenarios.is_empty() {
+        return Err(InputError::new(format!(
+            "scenarios {}: no scenarios defined",
+            conformance::error::display_path(scenarios_path)
+        )));
+    }
+    if !known_dir.is_dir() {
+        return Err(InputError::new(format!(
+            "known path is not a directory: {}",
+            conformance::error::display_path(known_dir)
+        )));
+    }
+    let read_dir = fs::read_dir(known_dir).map_err(|err| {
+        InputError::new(format!(
+            "cannot read known failures {}: {}",
+            conformance::error::display_path(known_dir),
+            err
+        ))
+    })?;
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in read_dir {
+        let entry = entry.map_err(|err| InputError::new(err.to_string()))?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) == Some("tsv") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        return Err(InputError::new(format!(
+            "known directory has no *.tsv files: {}",
+            conformance::error::display_path(known_dir)
+        )));
+    }
+    let mut known_rows = 0usize;
+    for path in &files {
+        let rows = parse_known_file(path)?;
+        known_rows += rows.len();
+        for entry in &rows {
+            match scenarios.get(&entry.scenario_id) {
+                None => eprintln!(
+                    "testlab: warning: {}: known scenario {} has no scenarios.toml entry",
+                    conformance::error::display_path(path),
+                    quote_str(&entry.scenario_id)
+                ),
+                Some(scenario) if scenario.version != entry.version => eprintln!(
+                    "testlab: warning: {}: known scenario {} version {} differs from scenarios.toml version {}",
+                    conformance::error::display_path(path),
+                    quote_str(&entry.scenario_id),
+                    entry.version,
+                    scenario.version
+                ),
+                _ => {}
+            }
+        }
+    }
+    let scenario_ids: Vec<Value> = scenarios
+        .ids()
+        .map(|id| Value::String(id.to_string()))
+        .collect();
+    Ok(json!({
+        "scenarios": scenarios.len(),
+        "scenario_ids": scenario_ids,
+        "known_files": files.len(),
+        "known_rows": known_rows,
+    }))
+}
+
+fn run_scenario_list(scenarios_path: &Path) -> Result<Value, InputError> {
+    let scenarios = load_scenarios(scenarios_path)?;
+    let ids: Vec<Value> = scenarios
+        .ids()
+        .map(|id| Value::String(id.to_string()))
+        .collect();
+    let mut sources = serde_json::Map::new();
+    for (id, scenario) in scenarios.iter() {
+        sources.insert(id.to_string(), Value::String(scenario.source.clone()));
+    }
+    Ok(json!({"ids": ids, "sources": sources}))
+}
+
+fn run_judge_run(
+    reports: &[String],
+    combined: Option<&str>,
+    baseline: Option<&str>,
+    pre_state: Option<&str>,
+    scenarios_path: &Path,
+    known_dir: &Path,
+) -> Result<Value, InputError> {
+    let combined_path_text = combined.unwrap_or(&reports[0]);
+    let combined_path = PathBuf::from(combined_path_text);
+    let combined_report = Report::load(&combined_path)?;
+    let mut raw_reports = Vec::new();
+    for path in reports {
+        raw_reports.push(Report::load(Path::new(path))?);
+    }
+    let scenarios = load_scenarios(scenarios_path)?;
+    let key = combined_report.device_key()?;
+    let known = load_known(known_dir, &key)?;
+    let baseline_report = match baseline {
+        Some(path) => Some(Report::load(Path::new(path))?),
+        None => None,
+    };
+    let current_state = load_state_sidecar(&combined_path)?;
+    let baseline_state = match baseline {
+        Some(path) => load_state_sidecar(Path::new(path))?,
+        None => None,
+    };
+    let state_diffs = match (current_state.as_ref(), baseline_state.as_ref()) {
+        (Some(current), Some(base)) => compare_device_states(Some(current), Some(base)),
+        _ => Vec::new(),
+    };
+    let pre_state_value: Option<Value> = match pre_state {
+        Some(text) => Some(
+            serde_json::from_str(text)
+                .map_err(|err| InputError::new(format!("invalid JSON in pre-state: {}", err)))?,
+        ),
+        None => None,
+    };
+    let thermal_throttled =
+        state_thermal_throttled(&[pre_state_value.as_ref(), current_state.as_ref()]);
+    let injected = report_injected(&combined_report, current_state.as_ref());
+    let options = JudgeOptions {
+        state_diffs: state_diffs.clone(),
+        thermal_throttled,
+        injected,
+        single_run: raw_reports.len() == 1,
+    };
+    let mut warnings = WarningSink::new();
+    let verdicts = if raw_reports.len() == 1 {
+        judge_report(
+            &combined_report,
+            &scenarios,
+            &known,
+            baseline_report.as_ref(),
+            &options,
+            &mut warnings,
+        )
+    } else {
+        judge_repeated_reports(
+            &raw_reports,
+            &combined_report,
+            &scenarios,
+            &known,
+            baseline_report.as_ref(),
+            &options,
+            &mut warnings,
+        )
+    };
+    for warning in warnings.immediate() {
+        eprintln!("testlab: warning: {}", warning);
+    }
+    let spread_lines = if raw_reports.len() > 1 {
+        spread_lines_for(&combined_report, &scenarios)
+    } else {
+        Vec::new()
+    };
+    let mut sources = serde_json::Map::new();
+    for (id, scenario) in scenarios.iter() {
+        sources.insert(id.to_string(), Value::String(scenario.source.clone()));
+    }
+    let code = exit_code(&verdicts);
+    Ok(json!({
+        "verdicts": serde_json::to_value(&verdicts).map_err(|err| InputError::new(err.to_string()))?,
+        "warnings": warnings.deferred(),
+        "state_warn": format_state_warn(&state_diffs),
+        "spread_lines": spread_lines,
+        "sources": sources,
+        "exit_code": code,
+    }))
+}
+
+fn run_command(command: Command) -> Result<i32, InputError> {
+    match command {
+        Command::Help => {
+            println!("{}", USAGE);
+            Ok(0)
+        }
+        Command::Compare {
+            report,
+            baseline,
+            scenarios,
+            known_dir,
+            json,
+            single_run,
+        } => {
+            let report_path = PathBuf::from(&report);
+            let report = Report::load(&report_path)?;
+            let current_state = load_state_sidecar(&report_path)?;
+            let injected = report_injected(&report, current_state.as_ref());
+            let mut baseline_report: Option<Report> = None;
+            let mut state_diffs: Vec<String> = Vec::new();
+            let mut thermal_throttled = false;
+            if let Some(baseline_path_text) = baseline {
+                let baseline_path = PathBuf::from(&baseline_path_text);
+                let baseline_loaded = Report::load(&baseline_path)?;
+                let baseline_state = load_state_sidecar(&baseline_path)?;
+                let baseline_injected = report_injected(&baseline_loaded, baseline_state.as_ref());
+                if !baseline_injected.is_empty() {
+                    return Err(InputError::new(format!(
+                        "baseline {} is an injected report (injected={}); injected reports cannot be used as baselines",
+                        conformance::error::display_path(&baseline_path),
+                        baseline_injected
+                    )));
+                }
+                let current_key = report.device_key()?;
+                let baseline_key = baseline_loaded.device_key()?;
+                if current_key != baseline_key {
+                    return Err(InputError::new(format!(
+                        "baseline device_key mismatch: report {} is {}, baseline {} is {}; a simulated report never compares against a real one",
+                        conformance::error::display_path(&report_path),
+                        quote_str(&current_key),
+                        conformance::error::display_path(&baseline_path),
+                        quote_str(&baseline_key)
+                    )));
+                }
+                if current_state.is_some() && baseline_state.is_some() {
+                    state_diffs =
+                        compare_device_states(current_state.as_ref(), baseline_state.as_ref());
+                }
+                thermal_throttled = state_thermal_throttled(&[current_state.as_ref()]);
+                baseline_report = Some(baseline_loaded);
+            }
+            let scenarios_path = scenarios
+                .map(PathBuf::from)
+                .unwrap_or_else(default_scenarios);
+            let known_path = known_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(default_known_dir);
+            let scenarios = load_scenarios(&scenarios_path)?;
+            let key = report.device_key()?;
+            let known = load_known(&known_path, &key)?;
+            let mut warnings = WarningSink::new();
+            let options = JudgeOptions {
+                state_diffs: state_diffs.clone(),
+                thermal_throttled,
+                injected: injected.clone(),
+                single_run,
+            };
+            let verdicts = judge_report(
+                &report,
+                &scenarios,
+                &known,
+                baseline_report.as_ref(),
+                &options,
+                &mut warnings,
+            );
+            print_immediate_warnings(&warnings);
+            let deferred: Vec<(String, String)> = warnings
+                .deferred()
+                .iter()
+                .map(|warning| (warning.clone(), injected.clone()))
+                .collect();
+            print_deferred_warnings(&deferred, json);
+            if !state_diffs.is_empty() {
+                let tag = injected_tag(&injected);
+                let warn = format!("{}{}", format_state_warn(&state_diffs), tag);
+                if json {
+                    eprintln!("{}", warn);
+                } else {
+                    println!("{}", warn);
+                }
+            }
+            emit_verdicts(&verdicts, json)?;
+            Ok(exit_code(&verdicts))
+        }
+        Command::Rejudge {
+            reports,
+            scenarios,
+            known_dir,
+            json,
+            single_run,
+        } => {
+            let mut loaded: Vec<(PathBuf, Report)> = Vec::new();
+            for path in &reports {
+                let report_path = PathBuf::from(path);
+                let report = Report::load(&report_path)?;
+                loaded.push((report_path, report));
+            }
+            let scenarios_path = scenarios
+                .map(PathBuf::from)
+                .unwrap_or_else(default_scenarios);
+            let known_path = known_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(default_known_dir);
+            let scenarios = load_scenarios(&scenarios_path)?;
+            let mut verdicts = Vec::new();
+            let mut immediate_warnings: Vec<String> = Vec::new();
+            let mut deferred_warnings: Vec<(String, String)> = Vec::new();
+            for (path, report) in &loaded {
+                let key = match report.device_key() {
+                    Ok(key) => key,
+                    Err(err) => {
+                        for warning in &immediate_warnings {
+                            eprintln!("testlab: warning: {}", warning);
+                        }
+                        return Err(err);
+                    }
+                };
+                let known = match load_known(&known_path, &key) {
+                    Ok(known) => known,
+                    Err(err) => {
+                        for warning in &immediate_warnings {
+                            eprintln!("testlab: warning: {}", warning);
+                        }
+                        return Err(err);
+                    }
+                };
+                let state = match load_state_sidecar(path) {
+                    Ok(state) => state,
+                    Err(err) => {
+                        for warning in &immediate_warnings {
+                            eprintln!("testlab: warning: {}", warning);
+                        }
+                        return Err(err);
+                    }
+                };
+                let injected = report_injected(report, state.as_ref());
+                let options = JudgeOptions {
+                    injected: injected.clone(),
+                    single_run,
+                    ..JudgeOptions::default()
+                };
+                let mut local = WarningSink::new();
+                verdicts.extend(judge_report(
+                    report, &scenarios, &known, None, &options, &mut local,
+                ));
+                immediate_warnings.extend(local.immediate().iter().cloned());
+                for warning in local.deferred() {
+                    deferred_warnings.push((warning.clone(), injected.clone()));
+                }
+            }
+            for warning in &immediate_warnings {
+                eprintln!("testlab: warning: {}", warning);
+            }
+            print_deferred_warnings(&deferred_warnings, json);
+            emit_verdicts(&verdicts, json)?;
+            Ok(exit_code(&verdicts))
+        }
+        Command::Combine {
+            reports,
+            scenarios,
+            output,
+        } => {
+            let mut loaded = Vec::new();
+            for path in &reports {
+                loaded.push(Report::load(Path::new(path))?);
+            }
+            let scenarios_path = scenarios
+                .map(PathBuf::from)
+                .unwrap_or_else(default_scenarios);
+            let scenarios = load_scenarios(&scenarios_path)?;
+            let combined = combine_reports(&loaded, &scenarios)?;
+            let text = format_report_json(combined.value());
+            match output {
+                Some(output) => {
+                    fs::write(&output, text).map_err(|err| {
+                        InputError::new(format!("cannot write {}: {}", output, err))
+                    })?;
+                }
+                None => write_stdout(&text)?,
+            }
+            Ok(0)
+        }
+        Command::JudgeRun {
+            reports,
+            combined,
+            baseline,
+            pre_state,
+            scenarios,
+            known_dir,
+        } => {
+            let scenarios_path = scenarios
+                .map(PathBuf::from)
+                .unwrap_or_else(default_scenarios);
+            let known_path = known_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(default_known_dir);
+            let result = run_judge_run(
+                &reports,
+                combined.as_deref(),
+                baseline.as_deref(),
+                pre_state.as_deref(),
+                &scenarios_path,
+                &known_path,
+            )?;
+            write_json_stdout(&result)?;
+            Ok(0)
+        }
+        Command::ReportInfo { report } => {
+            let info = build_report_info(Path::new(&report))?;
+            write_json_stdout(&info)?;
+            Ok(0)
+        }
+        Command::ScenarioList { scenarios } => {
+            let scenarios_path = scenarios
+                .map(PathBuf::from)
+                .unwrap_or_else(default_scenarios);
+            let result = run_scenario_list(&scenarios_path)?;
+            write_json_stdout(&result)?;
+            Ok(0)
+        }
+        Command::Validate {
+            scenarios,
+            known_dir,
+        } => {
+            let scenarios_path = scenarios
+                .map(PathBuf::from)
+                .unwrap_or_else(default_scenarios);
+            let known_path = known_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(default_known_dir);
+            let result = run_validate(&scenarios_path, &known_path)?;
+            write_json_stdout(&result)?;
+            Ok(0)
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let code = match parse_args(&args) {
+        Ok(command) => match run_command(command) {
+            Ok(code) => code,
+            Err(err) => {
+                eprintln!("testlab: {}", err);
+                2
+            }
+        },
+        Err(err) => {
+            eprintln!("{}", USAGE);
+            eprintln!("error: {}", err);
+            2
+        }
+    };
+    process::exit(code);
+}

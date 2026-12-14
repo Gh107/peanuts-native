@@ -1,0 +1,3 @@
+scenario_id	version	expect	issue	note
+hal.probe	1	FAIL	https://example.invalid/conformance/hal-probe	known FAIL fixture
+mem.alias	1	SKIP	-	known SKIP fixture
