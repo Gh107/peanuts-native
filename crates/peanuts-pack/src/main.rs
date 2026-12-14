@@ -6,7 +6,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use pack_bridge::{
-    app_baseline_window, extract_archive_to_dir, pack_version, rewrite_nso_file, split_shaders_to_dir,
+    app_baseline_window, extract_archive_to_dir, inspect_uepak_json, inspect_unityfs_json,
+    pack_version, parse_spv_pass_spec, rewrite_nso_file, split_shaders_to_dir, spv_passes_run,
 };
 use pnk::ops::{
     compile_profile_file, diff_kit_impact_files, error_json, probe_kit_file, to_json_string,
@@ -18,12 +19,15 @@ fn usage() -> &'static str {
     "peanuts-pack — Peanuts Native Core v2 native build engine CLI
 
 Usage:
-  peanuts-pack split-shaders <input_path> <out_dir> [--mode <auto|dir|romfs|pfs0|nup|nso|file>] [--json]
+  peanuts-pack split-shaders <input_path> <out_dir> [--mode <auto|dir|romfs|pfs0|nup|nso|uepak|ushaderbytecode|unityfs|file>] [--json]
   peanuts-pack extract-archive <archive_path> <out_dir> [--filter <pattern>] [--json]
   peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--json]
   peanuts-pack probe-kit <pnk_path> [--json]
   peanuts-pack compile-profile <runtime_toml> <out_profile_bin> [--baseline <u32>] [--json]
-  peanuts-pack diff-kit <pnk_path> <current_pack_dir> [--json]"
+  peanuts-pack diff-kit <pnk_path> <current_pack_dir> [--json]
+  peanuts-pack spv-pass <in_spv> [<out_spv>] (--pass <id[:arg1,arg2]>... | --passes <spec>) [--json]
+  peanuts-pack inspect-uepak <pak_path> [--key <64_hex_chars>] [--list] [--json]
+  peanuts-pack inspect-unityfs <bundle_path> [--list] [--json]"
 }
 
 struct ParsedArgs {
@@ -280,6 +284,123 @@ fn run_diff_kit(args: &[String]) -> Result<(String, String), PnkError> {
     Ok((json, human))
 }
 
+fn run_spv_pass(args: &[String]) -> Result<(String, String), PnkError> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut out_opt: Option<&str> = None;
+    let mut passes: Vec<(i32, Vec<i64>)> = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PnkError::new("usage", "--out requires a value"))?;
+                out_opt = Some(val.as_str());
+            }
+            "--pass" | "--passes" => {
+                let flag = args[i].as_str();
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PnkError::new("usage", format!("{flag} requires a value")))?;
+                let parsed = parse_spv_pass_spec(val).map_err(|e| PnkError::new("usage", e.message))?;
+                passes.extend(parsed);
+            }
+            opt if opt.starts_with("--") => {
+                return Err(PnkError::new("usage", format!("unknown option {opt}")));
+            }
+            pos => positionals.push(pos),
+        }
+        i += 1;
+    }
+    if positionals.is_empty() || positionals.len() > 2 || passes.is_empty() {
+        return Err(PnkError::new("usage", usage()));
+    }
+    if out_opt.is_some() && positionals.len() == 2 {
+        return Err(PnkError::new("usage", "output path passed twice"));
+    }
+    let out_path = out_opt.or_else(|| positionals.get(1).copied()).map(Path::new);
+    let json = spv_passes_run(Path::new(positionals[0]), out_path, &passes)?;
+    let v: Value = serde_json::from_str(&json).map_err(|e| PnkError::new("json", e.to_string()))?;
+    let human = format!(
+        "spv-pass ok (abi={}, model={}, passes={}, last_return={}, in_bytes={}, out_bytes={})",
+        v["abi_version"].as_i64().unwrap_or(0),
+        v["model"].as_str().unwrap_or("?"),
+        v["passes_applied"].as_array().map(|a| a.len()).unwrap_or(0),
+        v["last_return"].as_i64().unwrap_or(0),
+        v["input_bytes"].as_u64().unwrap_or(0),
+        v["output_bytes"].as_u64().unwrap_or(0),
+    );
+    Ok((json, human))
+}
+
+fn run_inspect_uepak(args: &[String]) -> Result<(String, String), PnkError> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut key_hex: Option<&str> = None;
+    let mut list_entries = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--key" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PnkError::new("usage", "--key requires a hex string"))?;
+                key_hex = Some(val.as_str());
+            }
+            "--list" => list_entries = true,
+            opt if opt.starts_with("--") => {
+                return Err(PnkError::new("usage", format!("unknown option {opt}")));
+            }
+            pos => positionals.push(pos),
+        }
+        i += 1;
+    }
+    if positionals.len() != 1 {
+        return Err(PnkError::new("usage", usage()));
+    }
+    let json = inspect_uepak_json(Path::new(positionals[0]), key_hex, list_entries)?;
+    let v: Value = serde_json::from_str(&json).map_err(|e| PnkError::new("json", e.to_string()))?;
+    let human = format!(
+        "inspect-uepak ok (version={}, encrypted_index={}, files={}, deleted={}, mount={})",
+        v["version"].as_u64().unwrap_or(0),
+        v["encrypted_index"].as_bool().unwrap_or(false),
+        v["entry_count"].as_u64().unwrap_or(0),
+        v["deleted_count"].as_u64().unwrap_or(0),
+        v["mount_point"].as_str().unwrap_or("?"),
+    );
+    Ok((json, human))
+}
+
+fn run_inspect_unityfs(args: &[String]) -> Result<(String, String), PnkError> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut list_nodes = false;
+    for arg in args {
+        match arg.as_str() {
+            "--list" => list_nodes = true,
+            opt if opt.starts_with("--") => {
+                return Err(PnkError::new("usage", format!("unknown option {opt}")));
+            }
+            pos => positionals.push(pos),
+        }
+    }
+    if positionals.len() != 1 {
+        return Err(PnkError::new("usage", usage()));
+    }
+    let json = inspect_unityfs_json(Path::new(positionals[0]), list_nodes)?;
+    let v: Value = serde_json::from_str(&json).map_err(|e| PnkError::new("json", e.to_string()))?;
+    let human = format!(
+        "inspect-unityfs ok (format={}, engine={}, blocks={}, nodes={}, serialized={})",
+        v["version"].as_u64().unwrap_or(0),
+        v["engine_version"].as_str().unwrap_or("?"),
+        v["block_count"].as_u64().unwrap_or(0),
+        v["node_count"].as_u64().unwrap_or(0),
+        v["serialized_node_count"].as_u64().unwrap_or(0),
+    );
+    Ok((json, human))
+}
+
 fn dispatch(subcommand: &str, rest: &[String]) -> Result<(String, String), PnkError> {
     match subcommand {
         "split-shaders" => run_split_shaders(rest),
@@ -288,6 +409,9 @@ fn dispatch(subcommand: &str, rest: &[String]) -> Result<(String, String), PnkEr
         "probe-kit" => run_probe_kit(rest),
         "compile-profile" => run_compile_profile(rest),
         "diff-kit" => run_diff_kit(rest),
+        "spv-pass" => run_spv_pass(rest),
+        "inspect-uepak" => run_inspect_uepak(rest),
+        "inspect-unityfs" => run_inspect_unityfs(rest),
         other => Err(PnkError::new(
             "usage",
             format!("unknown subcommand {other:?}\n\n{}", usage()),

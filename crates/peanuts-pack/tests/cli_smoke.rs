@@ -7,10 +7,19 @@ use std::process::Command;
 
 use archives::romfs::build_romfs;
 use archives::sarc::build_sarc;
+use archives::uepak::{
+    build_uepak_v11, UePakBuildCompression, UePakBuildEntry,
+};
+use archives::unityfs::{
+    build_serialized_file, build_synthetic_text_asset, build_unityfs_bundle, SynthSerializedObject,
+    SynthSerializedType, TypeTreeNode, UnityFsBuildOptions, UnityFsCompression, CLASS_TEXT_ASSET,
+};
 use archives::yaz0::compress_slice as yaz0_compress;
 use pnk_format::{build_pnk_zip, canonical_module_digest};
 use rewriter::build_uncompressed_nso;
-use shader_split::synth::{build_bnsh, build_nvn_ctl, build_nvn_gfx_code};
+use shader_split::synth::{
+    build_bnsh, build_glslc_single, build_nvn_ctl, build_nvn_gfx_code, build_spirv_module,
+};
 use shader_split::ShaderStage;
 
 fn bin_path() -> PathBuf {
@@ -153,9 +162,115 @@ fn cli_exercises_all_six_subcommands_and_error_exit_codes() {
     let diff_json: serde_json::Value = serde_json::from_slice(&diff_res.stdout).unwrap();
     assert_eq!(diff_json["action"], "fresh_install");
 
-    // 5. Usage error exit code == 2
+    // 5. spv-pass, inspect-uepak, inspect-unityfs
+    let spv_in = tmp.join("ps.spv");
+    let spv_out = tmp.join("ps.out.spv");
+    std::fs::write(&spv_in, build_spirv_module(4, &[(1 << 16) | 54])).unwrap();
+    let spv_res = Command::new(&bin)
+        .args([
+            "spv-pass",
+            spv_in.to_str().unwrap(),
+            spv_out.to_str().unwrap(),
+            "--pass",
+            "1",
+            "--pass",
+            "38",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(spv_res.status.success(), "stderr: {}", String::from_utf8_lossy(&spv_res.stderr));
+    let spv_json: serde_json::Value = serde_json::from_slice(&spv_res.stdout).unwrap();
+    assert_eq!(spv_json["ok"], true);
+    assert_eq!(spv_json["model"], "ps");
+    assert!(spv_out.is_file());
+
+    let pak_path = tmp.join("game.pak");
+    std::fs::write(
+        &pak_path,
+        build_uepak_v11(
+            "../../../Game/",
+            &[UePakBuildEntry {
+                path: "Content/Config.ini",
+                data: b"cfg=1",
+                compression: UePakBuildCompression::None,
+                encrypted: false,
+                block_size: 0,
+            }],
+            &["Content/Old.uexp"],
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let pak_res = Command::new(&bin)
+        .args(["inspect-uepak", pak_path.to_str().unwrap(), "--list", "--json"])
+        .output()
+        .unwrap();
+    assert!(pak_res.status.success(), "stderr: {}", String::from_utf8_lossy(&pak_res.stderr));
+    let pak_json: serde_json::Value = serde_json::from_slice(&pak_res.stdout).unwrap();
+    assert_eq!(pak_json["format"], "uepak");
+    assert_eq!(pak_json["entry_count"], 1);
+    assert_eq!(pak_json["deleted_count"], 1);
+
+    let ta_glslc = build_glslc_single(&vs_ctl, &vs_code);
+    let sf = build_serialized_file(
+        22,
+        true,
+        "2022.3.17f1",
+        true,
+        &[SynthSerializedType {
+            class_id: CLASS_TEXT_ASSET,
+            type_hash: [0x11; 16],
+            tree: Some(TypeTreeNode {
+                type_name: "TextAsset".to_string(),
+                name: "Base".to_string(),
+                byte_size: -1,
+                meta_flag: 0,
+                kids: Vec::new(),
+            }),
+        }],
+        &[SynthSerializedObject {
+            path_id: 1,
+            type_index: 0,
+            payload: build_synthetic_text_asset("shader.vfxsb", &ta_glslc, true),
+        }],
+    )
+    .unwrap();
+    let bundle_path = tmp.join("test.bundle");
+    std::fs::write(
+        &bundle_path,
+        build_unityfs_bundle(
+            &UnityFsBuildOptions {
+                format: 8,
+                info_compression: UnityFsCompression::Lz4,
+                block_compression: UnityFsCompression::Lz4,
+                ..Default::default()
+            },
+            &[("archive:/CAB-1/CAB-1", &sf)],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let ufs_res = Command::new(&bin)
+        .args(["inspect-unityfs", bundle_path.to_str().unwrap(), "--list", "--json"])
+        .output()
+        .unwrap();
+    assert!(ufs_res.status.success(), "stderr: {}", String::from_utf8_lossy(&ufs_res.stderr));
+    let ufs_json: serde_json::Value = serde_json::from_slice(&ufs_res.stdout).unwrap();
+    assert_eq!(ufs_json["format"], "unityfs");
+    assert_eq!(ufs_json["node_count"], 1);
+    assert_eq!(ufs_json["serialized_node_count"], 1);
+
+    // 6. Usage error exit code == 2
     let usage_res = Command::new(&bin).args(["unknown-cmd"]).output().unwrap();
     assert_eq!(usage_res.status.code(), Some(2));
+    let spv_usage_res = Command::new(&bin)
+        .args(["spv-pass", spv_in.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(spv_usage_res.status.code(), Some(2));
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

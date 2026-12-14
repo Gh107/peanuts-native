@@ -13,9 +13,11 @@
 //! - `nativeRewriteNso`
 //! - `nativeSplitShaders`
 //! - `nativeExtractArchive`
+//! - `nativeSpvPassesRun`
+//! - `nativeInspectContainer`
 
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
@@ -25,6 +27,8 @@ use archives::nup::{NupNode, NupReader, NupSubtree, NUP_MAGIC, NUP_NONE};
 use archives::pfs0::{Pfs0Reader, PFS0_MAGIC};
 use archives::romfs::{RomFsFileEntry, RomFsReader};
 use archives::sarc::{SarcReader, SARC_MAGIC};
+use archives::uepak::{parse_pak_footer, ShaderCodeArchiveV2Reader, UePakReader};
+use archives::unityfs::{is_serialized_head, UnityFsReader, UNITYFS_MAGIC};
 use archives::yaz0::{Yaz0Reader, YAZ0_MAGIC};
 use archives::ArchiveError;
 use jni::objects::{JClass, JString};
@@ -40,12 +44,21 @@ use rewriter::{load_module, rewrite_module, RewriteOptions, RewriteTarget};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shader_split::{
-    scan_blob, scan_directory, scan_file_path, scan_nup_subtree, scan_pfs0, scan_switch_romfs, write_outputs,
-    ShaderCollector, SplitConfig, DEFAULT_MAX_BLOB_BYTES,
+    scan_blob, scan_directory, scan_file_path, scan_nup_subtree, scan_pfs0, scan_switch_romfs,
+    scan_ue_pak, scan_unityfs, scan_ushaderbytecode_v2, write_outputs, ShaderCollector,
+    SplitConfig, DEFAULT_MAX_BLOB_BYTES,
+};
+use spv_passes::{SpvError, SpvModule, SPVN_ABI_VERSION};
+
+pub use spv_passes::ffi::{
+    spvn_abi, spvn_call, spvn_copy, spvn_data, spvn_free, spvn_new, spvn_res, spvn_source,
+    spvn_why,
 };
 
 pub const PACK_ENGINE_VERSION: &str = "peanuts-pack-rust/0.2.1";
 const MAX_NSO_FILE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_SPV_FILE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_INSPECT_SAMPLES: usize = 64;
 const NSO_MAGIC: [u8; 4] = *b"NSO0";
 
 #[derive(Debug, Serialize)]
@@ -274,6 +287,53 @@ fn scan_pfs0_input(input_path: &Path, collector: &mut ShaderCollector) -> Result
         .map_err(|e| PnkError::new("split", e.to_string()))
 }
 
+fn scan_uepak_input(input_path: &Path, collector: &mut ShaderCollector) -> Result<(), PnkError> {
+    let file = File::open(input_path)
+        .map_err(|e| PnkError::new("io", format!("open {}: {e}", input_path.display())))?;
+    let label = input_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| format!("/{s}"))
+        .unwrap_or_else(|| "/pak".to_string());
+    scan_ue_pak(BufReader::new(file), &label, None, collector, DEFAULT_MAX_BLOB_BYTES)
+        .map_err(|e| PnkError::new("split", e.to_string()))
+}
+
+fn scan_ushaderbytecode_input(
+    input_path: &Path,
+    collector: &mut ShaderCollector,
+) -> Result<(), PnkError> {
+    let file = File::open(input_path)
+        .map_err(|e| PnkError::new("io", format!("open {}: {e}", input_path.display())))?;
+    let label = input_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| format!("/{s}"))
+        .unwrap_or_else(|| "/archive.ushaderbytecode".to_string());
+    scan_ushaderbytecode_v2(BufReader::new(file), &label, collector, DEFAULT_MAX_BLOB_BYTES)
+        .map_err(|e| PnkError::new("split", e.to_string()))
+}
+
+fn scan_unityfs_input(input_path: &Path, collector: &mut ShaderCollector) -> Result<(), PnkError> {
+    let file = File::open(input_path)
+        .map_err(|e| PnkError::new("io", format!("open {}: {e}", input_path.display())))?;
+    let label = input_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| format!("/{s}"))
+        .unwrap_or_else(|| "/bundle.unityfs".to_string());
+    let mut trees = archives::unityfs::TypeTreeCache::new();
+    scan_unityfs(
+        BufReader::new(file),
+        &label,
+        &archives::unityfs::CommonStringTable::empty(),
+        &mut trees,
+        collector,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .map_err(|e| PnkError::new("split", e.to_string()))
+}
+
 /// Pure-Rust implementation of `nativeSplitShaders`:
 /// scans `input_path` (directory, `.romfs`, `.pfs0`/`.nsp`, `.nup`, `.nso`, or single shader/archive blob),
 /// deduplicates shaders streamingly, writes `shader_map.tsv` + `shader_facts.tsv` + `.bin` packages to `out_dir`,
@@ -305,6 +365,23 @@ pub fn split_shaders_to_dir(
             } else if head.starts_with(&NSO_MAGIC) {
                 scan_nso_input(input_path, &mut collector)?;
                 "nso".to_string()
+            } else if head.starts_with(&UNITYFS_MAGIC) {
+                scan_unityfs_input(input_path, &mut collector)?;
+                "unityfs".to_string()
+            } else if meta.len() >= 0x2d
+                && File::open(input_path)
+                    .ok()
+                    .and_then(|mut f| parse_pak_footer(&mut f, meta.len()).ok())
+                    .is_some()
+            {
+                scan_uepak_input(input_path, &mut collector)?;
+                "uepak".to_string()
+            } else if input_path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ushaderbytecode"))
+            {
+                scan_ushaderbytecode_input(input_path, &mut collector)?;
+                "ushaderbytecode".to_string()
             } else if input_path.extension().is_some_and(|ext| ext == "romfs")
                 || (head.len() >= 8
                     && u64::from_le_bytes(head[0..8].try_into().unwrap()) == 0x50
@@ -389,6 +466,36 @@ pub fn split_shaders_to_dir(
                 }
                 scan_nso_input(input_path, &mut collector)?;
                 "nso".to_string()
+            }
+            "uepak" | "pak" => {
+                if !meta.is_file() {
+                    return Err(PnkError::new(
+                        "io",
+                        format!("split_shaders ({}): expected file for mode {mode_trimmed:?}", input_path.display()),
+                    ));
+                }
+                scan_uepak_input(input_path, &mut collector)?;
+                "uepak".to_string()
+            }
+            "ushaderbytecode" => {
+                if !meta.is_file() {
+                    return Err(PnkError::new(
+                        "io",
+                        format!("split_shaders ({}): expected file for mode \"ushaderbytecode\"", input_path.display()),
+                    ));
+                }
+                scan_ushaderbytecode_input(input_path, &mut collector)?;
+                "ushaderbytecode".to_string()
+            }
+            "unityfs" => {
+                if !meta.is_file() {
+                    return Err(PnkError::new(
+                        "io",
+                        format!("split_shaders ({}): expected file for mode \"unityfs\"", input_path.display()),
+                    ));
+                }
+                scan_unityfs_input(input_path, &mut collector)?;
+                "unityfs".to_string()
             }
             "file" | "blob" => {
                 if !meta.is_file() {
@@ -903,6 +1010,606 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSplitShaders(
     })
 }
 
+#[derive(Debug, Serialize)]
+pub struct SpvPassRunSummary {
+    pub ok: bool,
+    pub abi_version: i32,
+    pub model: Option<String>,
+    pub passes_applied: Vec<i32>,
+    pub last_return: i64,
+    pub results: Vec<i64>,
+    pub input_bytes: usize,
+    pub output_bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub out_path: Option<String>,
+}
+
+/// Parses a pass specification string as JSON (`[[1],[13,0,1]]` or `[1,29]`)
+/// or compact comma-separated entries (`"1,13:0:1"`).
+pub fn parse_spv_pass_spec(spec: &str) -> Result<Vec<(i32, Vec<i64>)>, PnkError> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err(PnkError::new("spv_arg", "empty SPIR-V pass specification"));
+    }
+    if trimmed.starts_with('[') {
+        let val: serde_json::Value = serde_json::from_str(trimmed)
+            .map_err(|e| PnkError::new("spv_arg", format!("invalid pass JSON: {e}")))?;
+        let arr = val
+            .as_array()
+            .ok_or_else(|| PnkError::new("spv_arg", "pass JSON must be an array"))?;
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            if let Some(pid) = item.as_i64() {
+                let id = i32::try_from(pid)
+                    .map_err(|_| PnkError::new("spv_arg", format!("pass ID {pid} out of range")))?;
+                out.push((id, Vec::new()));
+            } else if let Some(sub) = item.as_array() {
+                let first = sub
+                    .first()
+                    .and_then(|v| v.as_i64())
+                    .ok_or_else(|| PnkError::new("spv_arg", "pass sub-array missing pass ID"))?;
+                let id = i32::try_from(first).map_err(|_| {
+                    PnkError::new("spv_arg", format!("pass ID {first} out of range"))
+                })?;
+                let mut args = Vec::with_capacity(sub.len().saturating_sub(1));
+                for a in &sub[1..] {
+                    let v = a.as_i64().ok_or_else(|| {
+                        PnkError::new("spv_arg", "pass argument must be an integer")
+                    })?;
+                    args.push(v);
+                }
+                out.push((id, args));
+            } else {
+                return Err(PnkError::new(
+                    "spv_arg",
+                    "pass JSON element must be an integer or [id, args...]",
+                ));
+            }
+        }
+        if out.is_empty() {
+            return Err(PnkError::new("spv_arg", "empty pass list"));
+        }
+        return Ok(out);
+    }
+
+    let mut out = Vec::new();
+    for part in trimmed.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let mut segs = p.split(':');
+        let id_str = segs
+            .next()
+            .ok_or_else(|| PnkError::new("spv_arg", "missing pass ID"))?;
+        let id: i32 = id_str
+            .trim()
+            .parse()
+            .map_err(|_| PnkError::new("spv_arg", format!("invalid pass ID {id_str:?}")))?;
+        let mut args = Vec::new();
+        for a in segs {
+            let v: i64 = a
+                .trim()
+                .parse()
+                .map_err(|_| PnkError::new("spv_arg", format!("invalid pass arg {a:?}")))?;
+            args.push(v);
+        }
+        out.push((id, args));
+    }
+    if out.is_empty() {
+        return Err(PnkError::new("spv_arg", "empty pass list"));
+    }
+    Ok(out)
+}
+
+fn map_spv_err(err: SpvError) -> PnkError {
+    match err {
+        SpvError::InvalidModule(msg) => PnkError::new("spv_parse", msg),
+        SpvError::Fallback {
+            fn_name,
+            line,
+            detail,
+        } => PnkError::new("spv_fallback", format!("{fn_name}:{line}: {detail}")),
+    }
+}
+
+/// Pure-Rust in-memory execution of `spv-passes` pass IDs (`1..=39`) on little-endian SPIR-V.
+pub fn spv_passes_run_bytes(
+    spv_bytes: &[u8],
+    passes: &[(i32, Vec<i64>)],
+) -> Result<(Vec<u8>, SpvPassRunSummary), PnkError> {
+    if passes.is_empty() {
+        return Err(PnkError::new("spv_arg", "at least one pass ID is required"));
+    }
+    let mut module = SpvModule::parse(spv_bytes).map_err(map_spv_err)?;
+    let mut applied = Vec::with_capacity(passes.len());
+    let mut last_return = 0i64;
+    for (pass_id, args) in passes {
+        last_return = module.call_pass(*pass_id, args).map_err(map_spv_err)?;
+        applied.push(*pass_id);
+    }
+    let results = module.res().to_vec();
+    let model = module.model().map(str::to_string);
+    let out_bytes = module.to_bytes();
+    let summary = SpvPassRunSummary {
+        ok: true,
+        abi_version: SPVN_ABI_VERSION,
+        model,
+        passes_applied: applied,
+        last_return,
+        results,
+        input_bytes: spv_bytes.len(),
+        output_bytes: out_bytes.len(),
+        out_path: None,
+    };
+    Ok((out_bytes, summary))
+}
+
+/// Runs `spv-passes` on `in_path`, optionally writes transformed bytes to `out_path`, and returns JSON.
+pub fn spv_passes_run(
+    in_path: &Path,
+    out_path: Option<&Path>,
+    passes: &[(i32, Vec<i64>)],
+) -> Result<String, PnkError> {
+    let meta = fs::metadata(in_path)
+        .map_err(|e| PnkError::new("io", format!("stat {}: {e}", in_path.display())))?;
+    if !meta.is_file() {
+        return Err(PnkError::new(
+            "io",
+            format!("spv_passes_run ({}): not a regular file", in_path.display()),
+        ));
+    }
+    if meta.len() > MAX_SPV_FILE_BYTES {
+        return Err(PnkError::new(
+            "size",
+            format!(
+                "SPIR-V file ({}) exceeds {MAX_SPV_FILE_BYTES} byte limit ({} bytes)",
+                in_path.display(),
+                meta.len()
+            ),
+        ));
+    }
+    let raw = fs::read(in_path)
+        .map_err(|e| PnkError::new("io", format!("read {}: {e}", in_path.display())))?;
+    let (out_bytes, mut summary) = spv_passes_run_bytes(&raw, passes)?;
+    if let Some(dest) = out_path {
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)
+                .map_err(|e| PnkError::new("io", format!("create {}: {e}", parent.display())))?;
+        }
+        fs::write(dest, &out_bytes)
+            .map_err(|e| PnkError::new("io", format!("write {}: {e}", dest.display())))?;
+        summary.out_path = Some(dest.to_string_lossy().into_owned());
+    }
+    to_json_string(&summary)
+}
+
+#[derive(Debug, Serialize)]
+struct ContainerInspectResult {
+    ok: bool,
+    format: String,
+    file_size: u64,
+    entry_count: usize,
+    sample_entries: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encrypted_index: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mount_point: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compression_methods: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deleted_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shader_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shader_map_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compressed_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    player_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    node_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    serialized_node_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package_count: Option<usize>,
+}
+
+fn decode_aes256_key_hex(hex_str: &str) -> Result<[u8; 32], PnkError> {
+    let raw = hex::decode(hex_str.trim())
+        .map_err(|_| PnkError::new("key_arg", "invalid AES-256 hex key"))?;
+    if raw.len() != 32 {
+        return Err(PnkError::new(
+            "key_arg",
+            format!("AES-256 key must be 32 bytes (64 hex chars), got {} bytes", raw.len()),
+        ));
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&raw);
+    Ok(key)
+}
+
+/// Inspects an Unreal Engine `.pak` (v4/v8/v11) with bounded memory and optional AES-256 hex key.
+pub fn inspect_uepak_json(
+    path: &Path,
+    key_hex: Option<&str>,
+    list_entries: bool,
+) -> Result<String, PnkError> {
+    let meta = fs::metadata(path)
+        .map_err(|e| PnkError::new("io", format!("stat {}: {e}", path.display())))?;
+    if !meta.is_file() {
+        return Err(PnkError::new(
+            "io",
+            format!("inspect_uepak ({}): not a regular file", path.display()),
+        ));
+    }
+    let key = match key_hex {
+        Some(h) if !h.trim().is_empty() => Some(decode_aes256_key_hex(h)?),
+        _ => None,
+    };
+    let f = File::open(path)
+        .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+    let mut reader = BufReader::new(f);
+    let footer = parse_pak_footer(&mut reader, meta.len()).map_err(map_archive_err)?;
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| PnkError::new("io", format!("seek {}: {e}", path.display())))?;
+
+    if footer.encrypted_index && key.is_none() {
+        let res = ContainerInspectResult {
+            ok: true,
+            format: "uepak".to_string(),
+            file_size: meta.len(),
+            entry_count: 0,
+            sample_entries: Vec::new(),
+            version: Some(footer.version),
+            encrypted_index: Some(true),
+            mount_point: None,
+            compression_methods: Some(footer.compression_methods),
+            deleted_count: None,
+            shader_count: None,
+            shader_map_count: None,
+            compressed_count: None,
+            player_version: None,
+            engine_version: None,
+            block_count: None,
+            node_count: None,
+            serialized_node_count: None,
+            package_count: None,
+        };
+        return to_json_string(&res);
+    }
+
+    let pak = UePakReader::open_with_key(reader, key.as_ref()).map_err(map_archive_err)?;
+    let limit = if list_entries { usize::MAX } else { MAX_INSPECT_SAMPLES };
+    let names = pak.file_names();
+    let sample_entries = names.iter().take(limit).map(|s| (*s).to_string()).collect();
+    let res = ContainerInspectResult {
+        ok: true,
+        format: "uepak".to_string(),
+        file_size: meta.len(),
+        entry_count: pak.file_count(),
+        sample_entries,
+        version: Some(pak.version()),
+        encrypted_index: Some(pak.is_index_encrypted()),
+        mount_point: Some(pak.mount_point().to_string()),
+        compression_methods: Some(pak.compression_methods().to_vec()),
+        deleted_count: Some(pak.deleted_paths().len()),
+        shader_count: None,
+        shader_map_count: None,
+        compressed_count: None,
+        player_version: None,
+        engine_version: None,
+        block_count: None,
+        node_count: None,
+        serialized_node_count: None,
+        package_count: None,
+    };
+    to_json_string(&res)
+}
+
+/// Inspects a `UnityFS\0` bundle header, block count, and node directory with bounded memory.
+pub fn inspect_unityfs_json(path: &Path, list_nodes: bool) -> Result<String, PnkError> {
+    let meta = fs::metadata(path)
+        .map_err(|e| PnkError::new("io", format!("stat {}: {e}", path.display())))?;
+    if !meta.is_file() {
+        return Err(PnkError::new(
+            "io",
+            format!("inspect_unityfs ({}): not a regular file", path.display()),
+        ));
+    }
+    let f = File::open(path)
+        .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+    let mut bundle = UnityFsReader::open(BufReader::new(f)).map_err(map_archive_err)?;
+    let hdr = bundle.header().clone();
+    let block_count = bundle.blocks().len();
+    let nodes = bundle.nodes().to_vec();
+    let limit = if list_nodes { usize::MAX } else { MAX_INSPECT_SAMPLES };
+    let sample_entries = nodes.iter().take(limit).map(|n| n.path.clone()).collect();
+
+    let mut serialized_count = 0usize;
+    bundle
+        .stream_nodes(|node, reader| {
+            if node.size >= 48 {
+                let mut head = [0u8; 48];
+                reader.read_exact(&mut head)?;
+                if is_serialized_head(&head, node.size) {
+                    serialized_count += 1;
+                }
+            }
+            Ok(())
+        })
+        .map_err(map_archive_err)?;
+
+    let res = ContainerInspectResult {
+        ok: true,
+        format: "unityfs".to_string(),
+        file_size: meta.len(),
+        entry_count: nodes.len(),
+        sample_entries,
+        version: Some(hdr.format),
+        encrypted_index: None,
+        mount_point: None,
+        compression_methods: None,
+        deleted_count: None,
+        shader_count: None,
+        shader_map_count: None,
+        compressed_count: None,
+        player_version: Some(hdr.player_version),
+        engine_version: Some(hdr.engine_version),
+        block_count: Some(block_count),
+        node_count: Some(nodes.len()),
+        serialized_node_count: Some(serialized_count),
+        package_count: None,
+    };
+    to_json_string(&res)
+}
+
+/// Inspects any supported Switch / UE / Unity container (`PFS0`, `RomFS`, `SARC`, `NUP`,
+/// UE `.pak`, `ShaderCodeArchiveV2`, or `UnityFS`) with bounded memory.
+pub fn inspect_container_json(path: &Path) -> Result<String, PnkError> {
+    let meta = fs::metadata(path)
+        .map_err(|e| PnkError::new("io", format!("stat {}: {e}", path.display())))?;
+    if !meta.is_file() {
+        return Err(PnkError::new(
+            "io",
+            format!("inspect_container ({}): not a regular file", path.display()),
+        ));
+    }
+    let head = read_header_prefix(path, 0x50)?;
+
+    if head.starts_with(&NUP_MAGIC) {
+        let f = File::open(path)
+            .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+        let mut nup = NupReader::open(BufReader::new(f)).map_err(map_archive_err)?;
+        let pkg_count = nup.packages().len();
+        let pkg = nup.select_package("").map_err(map_archive_err)?.clone();
+        let mut names = Vec::new();
+        if pkg.root_dir != NUP_NONE {
+            let mut stack = vec![(String::new(), pkg.root_dir)];
+            while let Some((prefix, dir_id)) = stack.pop() {
+                for node in nup.list_dir_nodes(dir_id).map_err(map_archive_err)? {
+                    match node {
+                        NupNode::Dir(sub) => {
+                            let sub_rel = if prefix.is_empty() {
+                                sub.name
+                            } else {
+                                format!("{prefix}/{}", sub.name)
+                            };
+                            stack.push((sub_rel, sub.id));
+                        }
+                        NupNode::File(file) => {
+                            let f_rel = if prefix.is_empty() {
+                                file.name
+                            } else {
+                                format!("{prefix}/{}", file.name)
+                            };
+                            names.push(f_rel);
+                        }
+                    }
+                }
+            }
+        }
+        names.sort();
+        let entry_count = names.len();
+        names.truncate(MAX_INSPECT_SAMPLES);
+        return to_json_string(&ContainerInspectResult {
+            ok: true,
+            format: "nup".to_string(),
+            file_size: meta.len(),
+            entry_count,
+            sample_entries: names,
+            version: None,
+            encrypted_index: None,
+            mount_point: None,
+            compression_methods: None,
+            deleted_count: None,
+            shader_count: None,
+            shader_map_count: None,
+            compressed_count: None,
+            player_version: None,
+            engine_version: None,
+            block_count: None,
+            node_count: None,
+            serialized_node_count: None,
+            package_count: Some(pkg_count),
+        });
+    }
+
+    if head.starts_with(&PFS0_MAGIC) {
+        let f = File::open(path)
+            .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+        let pfs0 = Pfs0Reader::open(BufReader::new(f)).map_err(map_archive_err)?;
+        let entries = pfs0.entries();
+        let sample_entries = entries
+            .iter()
+            .take(MAX_INSPECT_SAMPLES)
+            .map(|e| e.name.clone())
+            .collect();
+        return to_json_string(&ContainerInspectResult {
+            ok: true,
+            format: "pfs0".to_string(),
+            file_size: meta.len(),
+            entry_count: entries.len(),
+            sample_entries,
+            version: None,
+            encrypted_index: None,
+            mount_point: None,
+            compression_methods: None,
+            deleted_count: None,
+            shader_count: None,
+            shader_map_count: None,
+            compressed_count: None,
+            player_version: None,
+            engine_version: None,
+            block_count: None,
+            node_count: None,
+            serialized_node_count: None,
+            package_count: None,
+        });
+    }
+
+    if head.starts_with(&SARC_MAGIC) {
+        let f = File::open(path)
+            .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+        let sarc = SarcReader::open(BufReader::new(f)).map_err(map_archive_err)?;
+        let entries = sarc.entries();
+        let sample_entries = entries
+            .iter()
+            .take(MAX_INSPECT_SAMPLES)
+            .map(|e| e.name.clone())
+            .collect();
+        return to_json_string(&ContainerInspectResult {
+            ok: true,
+            format: "sarc".to_string(),
+            file_size: meta.len(),
+            entry_count: entries.len(),
+            sample_entries,
+            version: None,
+            encrypted_index: None,
+            mount_point: None,
+            compression_methods: None,
+            deleted_count: None,
+            shader_count: None,
+            shader_map_count: None,
+            compressed_count: None,
+            player_version: None,
+            engine_version: None,
+            block_count: None,
+            node_count: None,
+            serialized_node_count: None,
+            package_count: None,
+        });
+    }
+
+    if head.starts_with(&UNITYFS_MAGIC) {
+        return inspect_unityfs_json(path, false);
+    }
+
+    if meta.len() >= 0x2d
+        && File::open(path)
+            .ok()
+            .and_then(|mut f| parse_pak_footer(&mut f, meta.len()).ok())
+            .is_some()
+    {
+        return inspect_uepak_json(path, None, false);
+    }
+
+    if meta.len() >= 28 && head.len() >= 4 && head[0..4] == 2u32.to_le_bytes()
+        && let Ok(f) = File::open(path)
+        && let Ok(arch) = ShaderCodeArchiveV2Reader::open(BufReader::new(f))
+    {
+        let compressed_count = arch
+            .shader_entries()
+            .iter()
+            .filter(|e| e.size != e.raw_size)
+            .count();
+        return to_json_string(&ContainerInspectResult {
+            ok: true,
+            format: "ushaderbytecode_v2".to_string(),
+            file_size: meta.len(),
+            entry_count: arch.shader_count(),
+            sample_entries: Vec::new(),
+            version: Some(2),
+            encrypted_index: None,
+            mount_point: None,
+            compression_methods: None,
+            deleted_count: None,
+            shader_count: Some(arch.shader_count()),
+            shader_map_count: Some(arch.shader_map_entries().len()),
+            compressed_count: Some(compressed_count),
+            player_version: None,
+            engine_version: None,
+            block_count: None,
+            node_count: None,
+            serialized_node_count: None,
+            package_count: None,
+        });
+    }
+
+    if (head.len() >= 8 && u64::from_le_bytes(head[0..8].try_into().unwrap()) == 0x50)
+        || path.extension().is_some_and(|e| e == "romfs")
+    {
+        let f = File::open(path)
+            .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+        let mut romfs = RomFsReader::open(BufReader::new(f)).map_err(map_archive_err)?;
+        let mut entry_count = 0usize;
+        let mut sample_entries = Vec::new();
+        romfs
+            .walk_files(|rel, _| {
+                entry_count += 1;
+                if sample_entries.len() < MAX_INSPECT_SAMPLES {
+                    sample_entries.push(rel.to_string());
+                }
+                Ok(())
+            })
+            .map_err(map_archive_err)?;
+        return to_json_string(&ContainerInspectResult {
+            ok: true,
+            format: "romfs".to_string(),
+            file_size: meta.len(),
+            entry_count,
+            sample_entries,
+            version: None,
+            encrypted_index: None,
+            mount_point: None,
+            compression_methods: None,
+            deleted_count: None,
+            shader_count: None,
+            shader_map_count: None,
+            compressed_count: None,
+            player_version: None,
+            engine_version: None,
+            block_count: None,
+            node_count: None,
+            serialized_node_count: None,
+            package_count: None,
+        });
+    }
+
+    Err(PnkError::new(
+        "archive_format",
+        format!("unrecognized container format: {}", path.display()),
+    ))
+}
+
+/// Panic-safe wrapper for [`inspect_container_json`] returning JSON even on internal panics.
+pub fn inspect_container_json_safe(path: &Path) -> String {
+    catch_unwind(AssertUnwindSafe(|| match inspect_container_json(path) {
+        Ok(json) => json,
+        Err(err) => error_json(&err),
+    }))
+    .unwrap_or_else(|_| "{\"ok\":false,\"code\":\"panic\",\"error\":\"internal panic\"}".to_string())
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeExtractArchive(
     mut env: JNIEnv,
@@ -917,5 +1624,41 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeExtractArchive(
         let out = jstring_to_rust(&mut env, &out_dir)?;
         let flt = jstring_to_rust(&mut env, &filter)?;
         extract_archive_to_dir(Path::new(&arch), Path::new(&out), &flt)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSpvPassesRun(
+    mut env: JNIEnv,
+    _cls: JClass,
+    in_path: JString,
+    out_path: JString,
+    pass_spec: JString,
+) -> jstring {
+    let panic_env = unsafe { env.unsafe_clone() };
+    run_json_op(panic_env, || {
+        let src = jstring_to_rust(&mut env, &in_path)?;
+        let dst = jstring_to_rust(&mut env, &out_path)?;
+        let spec = jstring_to_rust(&mut env, &pass_spec)?;
+        let passes = parse_spv_pass_spec(&spec)?;
+        let out_opt = if dst.trim().is_empty() {
+            None
+        } else {
+            Some(Path::new(&dst))
+        };
+        spv_passes_run(Path::new(&src), out_opt, &passes)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeInspectContainer(
+    mut env: JNIEnv,
+    _cls: JClass,
+    container_path: JString,
+) -> jstring {
+    let panic_env = unsafe { env.unsafe_clone() };
+    run_json_op(panic_env, || {
+        let p = jstring_to_rust(&mut env, &container_path)?;
+        inspect_container_json(Path::new(&p))
     })
 }

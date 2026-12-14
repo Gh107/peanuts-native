@@ -24,6 +24,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shader-split",
+ "spv-passes",
 ]
 
 [[package]]
@@ -380,6 +381,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shader-split",
+ "spv-passes",
 ]
 
 [[package]]

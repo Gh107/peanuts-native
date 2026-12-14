@@ -7,15 +7,26 @@ use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};
 use archives::pfs0::build_pfs0;
 use archives::romfs::build_romfs;
 use archives::sarc::build_sarc;
+use archives::uepak::{
+    build_shader_code_archive_v2, build_uepak_v4, build_uepak_v11, ShaderArchiveV2BuildMap,
+    ShaderArchiveV2BuildShader, ShaderArchiveV2Payload, UePakBuildCompression, UePakBuildEntry,
+};
+use archives::unityfs::{
+    build_serialized_file, build_synthetic_text_asset, build_unityfs_bundle, SynthSerializedObject,
+    SynthSerializedType, TypeTreeNode, UnityFsBuildOptions, UnityFsCompression, CLASS_TEXT_ASSET,
+};
 use archives::yaz0::compress_slice as yaz0_compress;
 use peanuts_pack::{
-    compile_profile_file, diff_kit_impact_files, extract_archive_to_dir, install_kit_file, pack_version,
-    probe_kit_bytes, probe_kit_file, rewrite_nso_file, split_shaders_to_dir,
+    compile_profile_file, diff_kit_impact_files, extract_archive_to_dir, inspect_container_json,
+    inspect_container_json_safe, inspect_uepak_json, inspect_unityfs_json, install_kit_file,
+    pack_version, parse_spv_pass_spec, probe_kit_bytes, probe_kit_file, rewrite_nso_file,
+    split_shaders_to_dir, spv_passes_run, spvn_abi, spvn_call, spvn_free, spvn_new,
 };
 use pnk_format::{build_pnk_zip, canonical_module_digest, TrustPolicy};
 use rewriter::build_uncompressed_nso;
 use shader_split::synth::{
-    build_bahs, build_bnsh, build_glslc_single, build_nvn_cs_code, build_nvn_ctl, build_nvn_gfx_code,
+    build_bahs, build_bnsh, build_glslc_single, build_nvn_cs_code, build_nvn_ctl,
+    build_nvn_gfx_code, build_spirv_module,
 };
 use shader_split::ShaderStage;
 
@@ -356,6 +367,222 @@ fn jni_crate_extract_archive_streaming_and_traversal_guards() {
     std::fs::write(&evil_abs, build_sarc(&[("/etc/passwd", b"PWN")])).unwrap();
     let err_abs = extract_archive_to_dir(&evil_abs, &tmp.join("out_evil_abs"), "").unwrap_err();
     assert_eq!(err_abs.code, "path_traversal");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn jni_crate_spv_passes_and_container_inspection_and_ue_unity_split() {
+    let tmp = std::env::temp_dir().join(format!("peanuts_jni_spv_inspect_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // 1. Re-exported spvn_* C ABI + spv_passes_run
+    assert_eq!(spvn_abi(), 1);
+    let spv = build_spirv_module(4, &[(1 << 16) | 54]);
+    let handle = unsafe { spvn_new(spv.as_ptr(), spv.len()) };
+    assert!(!handle.is_null());
+    let nins = unsafe { spvn_call(handle, 38, std::ptr::null(), 0) }; // P_NINS
+    assert!(nins >= 1);
+    unsafe { spvn_free(handle) };
+
+    let spv_in = tmp.join("frag.spv");
+    let spv_out = tmp.join("frag.out.spv");
+    std::fs::write(&spv_in, &spv).unwrap();
+    let passes = parse_spv_pass_spec("[[1],[38]]").unwrap();
+    let spv_json = spv_passes_run(&spv_in, Some(&spv_out), &passes).expect("spv_passes_run");
+    let spv_val: serde_json::Value = serde_json::from_str(&spv_json).unwrap();
+    assert_eq!(spv_val["ok"], true);
+    assert_eq!(spv_val["model"], "ps");
+    assert_eq!(spv_val["abi_version"], 1);
+    assert!(spv_out.is_file());
+
+    let bad_spv = tmp.join("bad.spv");
+    std::fs::write(&bad_spv, b"NOT_SPIRV").unwrap();
+    let err_spv = spv_passes_run(&bad_spv, None, &passes).unwrap_err();
+    assert_eq!(err_spv.code, "spv_parse");
+
+    // 2. inspect_container_json across PFS0, RomFS, SARC, NUP, UEPak, ShaderCodeArchiveV2, UnityFS
+    let pfs0_path = tmp.join("a.pfs0");
+    std::fs::write(&pfs0_path, build_pfs0(&[("main", b"EXE")])).unwrap();
+    let pfs0_ins: serde_json::Value =
+        serde_json::from_str(&inspect_container_json(&pfs0_path).unwrap()).unwrap();
+    assert_eq!(pfs0_ins["format"], "pfs0");
+    assert_eq!(pfs0_ins["entry_count"], 1);
+
+    let romfs_path = tmp.join("a.romfs");
+    std::fs::write(&romfs_path, build_romfs(&[("Data/x.bin", b"123")])).unwrap();
+    let romfs_ins: serde_json::Value =
+        serde_json::from_str(&inspect_container_json(&romfs_path).unwrap()).unwrap();
+    assert_eq!(romfs_ins["format"], "romfs");
+    assert_eq!(romfs_ins["entry_count"], 1);
+
+    let sarc_path = tmp.join("a.sarc");
+    std::fs::write(&sarc_path, build_sarc(&[("m.bin", b"123")])).unwrap();
+    let sarc_ins: serde_json::Value =
+        serde_json::from_str(&inspect_container_json(&sarc_path).unwrap()).unwrap();
+    assert_eq!(sarc_ins["format"], "sarc");
+    assert_eq!(sarc_ins["entry_count"], 1);
+
+    let nup_path = tmp.join("a.nup");
+    std::fs::write(
+        &nup_path,
+        build_nup(&[NupBuildPackage {
+            title_id: 0x0100_0000_0001_0000,
+            version: 0,
+            kind: NupPackageKind::Base,
+            flags: 0,
+            exefs: &[("main", b"EXE")],
+            romfs: &[("Data/a.bin", b"A")],
+        }]),
+    )
+    .unwrap();
+    let nup_ins: serde_json::Value =
+        serde_json::from_str(&inspect_container_json(&nup_path).unwrap()).unwrap();
+    assert_eq!(nup_ins["format"], "nup");
+    assert_eq!(nup_ins["package_count"], 1);
+
+    // UEPak v11 + ShaderCodeArchiveV2
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x1100_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 50);
+    let mut lslg = Vec::new();
+    lslg.extend_from_slice(b"LSLGSVShader\0\0\0\0");
+    lslg.extend_from_slice(&(vs_code.len() as u32).to_le_bytes());
+    lslg.extend_from_slice(&vs_code);
+    lslg.extend_from_slice(&(vs_ctl.len() as u32).to_le_bytes());
+    lslg.extend_from_slice(&vs_ctl);
+    lslg.extend_from_slice(&[0u8; 24]);
+
+    let ushader = build_shader_code_archive_v2(
+        &[ShaderArchiveV2BuildMap {
+            hash: [0x22; 20],
+            shader_indices: vec![0],
+        }],
+        &[ShaderArchiveV2BuildShader {
+            hash: [0x33; 20],
+            frequency: 0,
+            payload: ShaderArchiveV2Payload::Lz4(&lslg),
+        }],
+    );
+    let ushader_path = tmp.join("Global.ushaderbytecode");
+    std::fs::write(&ushader_path, &ushader).unwrap();
+    let ush_ins: serde_json::Value =
+        serde_json::from_str(&inspect_container_json(&ushader_path).unwrap()).unwrap();
+    assert_eq!(ush_ins["format"], "ushaderbytecode_v2");
+    assert_eq!(ush_ins["shader_count"], 1);
+    assert_eq!(ush_ins["compressed_count"], 1);
+
+    let pak_v11 = build_uepak_v11(
+        "../../../Game/",
+        &[UePakBuildEntry {
+            path: "Content/Global.ushaderbytecode",
+            data: &ushader,
+            compression: UePakBuildCompression::Zlib,
+            encrypted: false,
+            block_size: 0x10000,
+        }],
+        &["Content/Deleted.uexp"],
+        false,
+        None,
+    )
+    .unwrap();
+    let pak_path = tmp.join("chunk0.pak");
+    std::fs::write(&pak_path, &pak_v11).unwrap();
+    let pak_ins: serde_json::Value =
+        serde_json::from_str(&inspect_container_json(&pak_path).unwrap()).unwrap();
+    assert_eq!(pak_ins["format"], "uepak");
+    assert_eq!(pak_ins["version"], 11);
+    assert_eq!(pak_ins["entry_count"], 1);
+    assert_eq!(pak_ins["deleted_count"], 1);
+
+    let key = [0x42u8; 32];
+    let pak_v4_enc = build_uepak_v4(
+        "../../../",
+        &[UePakBuildEntry {
+            path: "Game/Global.ushaderbytecode",
+            data: &ushader,
+            compression: UePakBuildCompression::None,
+            encrypted: true,
+            block_size: 0x1000,
+        }],
+        true,
+        Some(&key),
+    )
+    .unwrap();
+    let pak_enc_path = tmp.join("enc.pak");
+    std::fs::write(&pak_enc_path, &pak_v4_enc).unwrap();
+    let pak_enc_key_ins: serde_json::Value =
+        serde_json::from_str(&inspect_uepak_json(&pak_enc_path, Some(&hex::encode(key)), true).unwrap())
+            .unwrap();
+    assert_eq!(pak_enc_key_ins["encrypted_index"], true);
+    assert_eq!(pak_enc_key_ins["entry_count"], 1);
+
+    // UnityFS with TextAsset GLSLC
+    let ta_glslc = build_glslc_single(&vs_ctl, &vs_code);
+    let ta_payload = build_synthetic_text_asset("effect.vfxsb", &ta_glslc, true);
+    let sf = build_serialized_file(
+        22,
+        true,
+        "2022.3.17f1",
+        true,
+        &[SynthSerializedType {
+            class_id: CLASS_TEXT_ASSET,
+            type_hash: [0x11; 16],
+            tree: Some(TypeTreeNode {
+                type_name: "TextAsset".to_string(),
+                name: "Base".to_string(),
+                byte_size: -1,
+                meta_flag: 0,
+                kids: Vec::new(),
+            }),
+        }],
+        &[SynthSerializedObject {
+            path_id: 1,
+            type_index: 0,
+            payload: ta_payload,
+        }],
+    )
+    .unwrap();
+    let bundle = build_unityfs_bundle(
+        &UnityFsBuildOptions {
+            format: 8,
+            info_compression: UnityFsCompression::Lz4,
+            block_compression: UnityFsCompression::Lz4,
+            ..Default::default()
+        },
+        &[("archive:/CAB-1/CAB-1", &sf)],
+    )
+    .unwrap();
+    let bundle_path = tmp.join("test.bundle");
+    std::fs::write(&bundle_path, &bundle).unwrap();
+    let ufs_ins: serde_json::Value =
+        serde_json::from_str(&inspect_unityfs_json(&bundle_path, true).unwrap()).unwrap();
+    assert_eq!(ufs_ins["format"], "unityfs");
+    assert_eq!(ufs_ins["node_count"], 1);
+    assert_eq!(ufs_ins["serialized_node_count"], 1);
+
+    // Unrecognized container safe JSON
+    let safe_err: serde_json::Value =
+        serde_json::from_str(&inspect_container_json_safe(&bad_spv)).unwrap();
+    assert_eq!(safe_err["ok"], false);
+    assert_eq!(safe_err["code"], "archive_format");
+
+    // 3. split_shaders_to_dir auto-detect on uepak + unityfs
+    let split_pak_out = tmp.join("split_pak");
+    let split_pak: serde_json::Value = serde_json::from_str(
+        &split_shaders_to_dir(&pak_path, &split_pak_out, "auto").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(split_pak["mode"], "uepak");
+    assert_eq!(split_pak["unique_count"], 1);
+
+    let split_ufs_out = tmp.join("split_ufs");
+    let split_ufs: serde_json::Value = serde_json::from_str(
+        &split_shaders_to_dir(&bundle_path, &split_ufs_out, "auto").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(split_ufs["mode"], "unityfs");
+    assert_eq!(split_ufs["unique_count"], 1);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

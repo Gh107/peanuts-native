@@ -23,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 shader-split = { path = "../shader-split" }
 sha2.workspace = true
+spv-passes = { path = "../spv-passes" }
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
