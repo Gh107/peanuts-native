@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 archives = { path = "../archives" }
+ed25519-dalek.workspace = true
 hex.workspace = true
 jni.workspace = true
 pnk.workspace = true
@@ -30,6 +31,3 @@ spv-passes = { path = "../spv-passes" }
 # this library is loaded with dlopen (System.loadLibrary, ctypes), and bionic refuses a dlopened library with static TLS (initial-exec).
 [target.'cfg(target_os = "android")'.dependencies]
 mimalloc.workspace = true
-
-[dev-dependencies]
-ed25519-dalek.workspace = true
