@@ -152,5 +152,173 @@ class Report(unittest.TestCase):
         self.assertIn('| Mario Kart 8 Deluxe (0100152000022000) | PASS | 1/1 → 1/1 | 59.8 → 59.8 | 17.7 → 17.7 | none | same | 0 → 0 |', text)
 
 
+class Telemetry(unittest.TestCase):
+    def test_parse_telemetry_discharging_qualcomm(self):
+        raw = (
+            'bat_status=Discharging\n'
+            'bat_temp=285\n'
+            'bat_current_now=-750000\n'
+            'bat_voltage_now=4000000\n'
+            'VmHWM:\t 1228800 kB\n'
+            'VmRSS:\t 1048576 kB\n'
+            'RssAnon:\t 524288 kB\n'
+            'RssFile:\t 512000 kB\n'
+            'RssShmem:\t 12288 kB\n'
+            'cpu_policy=policy0:3532800:3532800\n'
+            'cpu_policy=policy6:4320000:4320000\n'
+            'gpu_gpuclk=680000000\n'
+            'gpu_max_gpuclk=1100000000\n'
+            'gpu_thermal_pwrlevel=0\n'
+        )
+        t = ds.parse_telemetry(raw)
+        self.assertEqual(t['bat_status'], 'Discharging')
+        self.assertEqual(t['bat_temp_c'], 28.5)
+        self.assertEqual(t['power_w'], 3.0)
+        self.assertEqual(t['rss_mib'], 1024.0)
+        self.assertEqual(t['hwm_mib'], 1200.0)
+        self.assertEqual(t['rss_anon_mib'], 512.0)
+        self.assertFalse(t['cpu_capped'])
+        self.assertEqual(t['gpu_mhz'], 680)
+        self.assertEqual(t['gpu_max_mhz'], 1100)
+        self.assertEqual(t['gpu_thermal_pwrlevel'], 0)
+        self.assertFalse(t['throttled'])
+
+    def test_parse_telemetry_charging_and_caps(self):
+        raw = (
+            'bat_status=Charging\n'
+            'bat_temp=310\n'
+            'bat_current_now=1500000\n'
+            'bat_voltage_now=4200000\n'
+            'cpu_policy=policy0:2400000:3532800\n'
+        )
+        t = ds.parse_telemetry(raw)
+        self.assertNotIn('power_w', t)
+        self.assertEqual(t['bat_temp_c'], 31.0)
+        self.assertTrue(t['cpu_capped'])
+        self.assertTrue(t['throttled'])
+
+    def test_parse_telemetry_ma_mv_and_missing_nodes(self):
+        raw = 'bat_status=Discharging\nbat_current_now=-600\nbat_voltage_now=4000\n'
+        t = ds.parse_telemetry(raw)
+        self.assertEqual(t['power_w'], 2.4)
+        self.assertNotIn('throttled', t)
+
+    def test_parse_env(self):
+        raw = (
+            'bat_status=Discharging\n'
+            'screen_brightness=121\n'
+            'screen_brightness_mode=0\n'
+            'fan_mode=0\n'
+            'performance_mode=null\n'
+            'cpu_policy=policy0:3532800:3532800\n'
+            'gpu_max_gpuclk=1100000000\n'
+            'gpu_thermal_pwrlevel=0\n'
+        )
+        e = ds.parse_env(raw)
+        self.assertEqual(e['bat_status'], 'Discharging')
+        self.assertEqual(e['screen_brightness'], 121)
+        self.assertEqual(e['screen_brightness_mode'], 0)
+        self.assertEqual(e['fan_mode'], 0)
+        self.assertIsNone(e['performance_mode'])
+        self.assertFalse(e['cpu_capped'])
+        self.assertEqual(e['gpu_max_mhz'], 1100)
+
+    def test_read_log_and_judge_run_telemetry(self):
+        log_with_iv = LOG + '[dm] [nvn] frame interval up to frame 3900: >16.7ms 2 / 299 frames, p99 18.20 ms\n'
+        x = ds.read_log(log_with_iv)
+        self.assertEqual(x['interval'], [(3900, 18.20)])
+        route = ds.read_route(ROUTE)
+        tks = [
+            {'at': 0, 's': 0.0, 'frame': 0, 'tel': {'power_w': 9.0, 'bat_temp_c': 25.0, 'rss_mib': 200.0, 'throttled': True}},   # warmup: ignored
+            {'at': 60, 's': 60.0, 'frame': 3600, 'tel': {'power_w': 2.5, 'bat_temp_c': 30.0, 'rss_mib': 500.0, 'hwm_mib': 510.0, 'throttled': False}},
+            {'at': 90, 's': 90.0, 'frame': 5400, 'tel': {'power_w': 3.5, 'bat_temp_c': 32.0, 'rss_mib': 520.0, 'hwm_mib': 530.0, 'throttled': False}},
+            {'at': 100, 's': 100.0, 'frame': 6000, 'tel': {'power_w': 3.0, 'bat_temp_c': 33.5, 'rss_mib': 530.0, 'hwm_mib': 540.0, 'throttled': True}},
+        ]
+        j = ds.judge_run(run(ticks=tks, timing=x['timing'], interval=x['interval']), route)
+        self.assertEqual(j['frame_p99'], 18.20)
+        self.assertEqual(j['power_w'], 3.0)
+        self.assertEqual(j['mw_per_frame'], 50.0)
+        self.assertEqual((j['temp_start_c'], j['temp_end_c'], j['temp_delta_c'], j['temp_peak_c']), (30.0, 33.5, 3.5, 33.5))
+        self.assertEqual((j['rss_start_mib'], j['rss_end_mib'], j['rss_drift_mib'], j['rss_peak_mib']), (500.0, 530.0, 30.0, 540.0))
+        self.assertEqual(j['rss_drift_mib_per_min'], 45.0)
+        self.assertEqual((j['throttled_ticks'], j['throttled_at_s']), (1, 100))
+
+    def test_judge_telemetry_regressions_and_spread(self):
+        route = ds.read_route(ROUTE)
+        base = [
+            run(reached=True, fps=60.0, frame_p95=17.0, frame_p99=18.0, power_w=2.5, mw_per_frame=41.7, temp_delta_c=2.0, temp_end_c=30.0, rss_drift_mib=10.0, rss_peak_mib=500.0, throttled_ticks=0),
+            run(reached=True, fps=59.8, frame_p95=17.2, frame_p99=18.2, power_w=2.6, mw_per_frame=43.5, temp_delta_c=2.2, temp_end_c=30.2, rss_drift_mib=12.0, rss_peak_mib=504.0, throttled_ticks=0),
+        ]
+        # Clean pass
+        st, _, _, _ = ds.judge(base, [dict(base[0])], route)
+        self.assertEqual(st, 'PASS')
+        # Power regression
+        st, why, _, _ = ds.judge(base, [dict(base[0], mw_per_frame=52.0, power_w=3.12)], route)
+        self.assertEqual(st, 'REGRESSION')
+        self.assertTrue(any('mw_per_frame' in w for w in why), why)
+        # Temp regression
+        st, why, _, _ = ds.judge(base, [dict(base[0], temp_delta_c=5.5)], route)
+        self.assertEqual(st, 'REGRESSION')
+        self.assertTrue(any('temp_delta_c' in w for w in why), why)
+        # RSS drift regression
+        st, why, _, _ = ds.judge(base, [dict(base[0], rss_drift_mib=90.0)], route)
+        self.assertEqual(st, 'REGRESSION')
+        self.assertTrue(any('rss_drift_mib' in w for w in why), why)
+        # Throttling is CHANGED, not REGRESSION
+        st, why, _, _ = ds.judge(base, [dict(base[0], throttled_ticks=3)], route)
+        self.assertEqual(st, 'CHANGED')
+        self.assertTrue(any('throttling' in w for w in why), why)
+
+    def test_report_with_telemetry(self):
+        import tempfile
+        route = ds.read_route(ROUTE)
+        b = run(side='baseline', n=1, reached=True, fps=60.0, frame_p50=16.6, frame_p95=17.2, frame_p99=18.1, power_w=2.6, mw_per_frame=43.3, temp_start_c=28.0, temp_end_c=31.0, temp_delta_c=3.0, rss_start_mib=500.0, rss_end_mib=505.0, rss_drift_mib=5.0, rss_peak_mib=512.0)
+        c = dict(b, side='candidate', n=2, power_w=3.4, mw_per_frame=56.7, temp_end_c=34.5, temp_delta_c=6.5, rss_end_mib=620.0, rss_drift_mib=120.0)
+        _, _, _, d = ds.judge([b], [c], route)
+        rep = {
+            'device': {'model': 'AYN Odin3', 'chip': 'CQ8725S', 'ram_gib': 15, 'gpu': 'Adreno 830', 'driver': 'Turnip_V39', 'android': '15', 'env': {'bat_status': 'Discharging', 'fan_mode': 0, 'cpu_capped': False}},
+            'order': 'AB', 'secs': 110.0,
+            'baseline': {'apk': 'a.apk', 'commit': 'aaaa'}, 'candidate': {'apk': 'b.apk', 'commit': 'bbbb'},
+            'games': {'0100000000010000': {'name': 'Super Mario Odyssey', 'status': 'REGRESSION', 'route': route, 'runs': [b, c], 'diff': d}},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            ds.write_report(rep, out)
+            md = (out / 'report.md').read_text(encoding='utf-8')
+            self.assertTrue(pr_ready.TESTED_LINE.search(md))
+            self.assertIn('Power (W / mW/f)', md)
+            self.assertIn('Temp Δ (°C)', md)
+            self.assertIn('RSS drift (MiB)', md)
+            self.assertIn('Env: bat_status=Discharging, fan_mode=0, cpu_capped=False', md)
+            self.assertIn('56.7 mW/f', md)
+
+
+    def test_read_ext_fallback(self):
+        dev = ds.Device('serial', 'dev.nxnative.android.peanutscorev2')
+        calls = []
+        def fake_read(path, as_app=False):
+            calls.append((path, as_app))
+            return b'from-shell' if not as_app else b'from-app'
+        dev.read = fake_read
+        self.assertEqual(dev.read_ext('/sdcard/Android/data/p/files/ctl/status.json'), b'from-shell')
+        self.assertEqual(calls, [('/sdcard/Android/data/p/files/ctl/status.json', False)])
+
+        calls.clear()
+        def fake_read_fallback(path, as_app=False):
+            calls.append((path, as_app))
+            return None if not as_app else b'from-app'
+        dev.read = fake_read_fallback
+        self.assertEqual(dev.read_ext('/sdcard/Android/data/p/files/ctl/status.json'), b'from-app')
+        self.assertEqual(calls, [('/sdcard/Android/data/p/files/ctl/status.json', False), ('/sdcard/Android/data/p/files/ctl/status.json', True)])
+
+    def test_fan_mode_settings_and_cli(self):
+        dev = ds.Device('serial', 'dev.nxnative.android.peanutscorev2')
+        seen = []
+        dev.sh = lambda cmd, timeout=180: (seen.append(cmd), '5' if 'settings get' in cmd else '')[1]
+        self.assertEqual(dev.get_setting('fan_mode'), '5')
+        dev.put_setting('fan_mode', '0')
+        self.assertIn('settings put system fan_mode 0', seen[-1])
+
+
 if __name__ == '__main__':
     unittest.main()

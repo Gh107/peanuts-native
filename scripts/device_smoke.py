@@ -45,7 +45,12 @@ CTL = 'dev.peanuts.ctl.Command'
 TMP = '/data/local/tmp/device-smoke'
 STATE = ('peanuts-recent.json', 'peanuts-playtime.tsv', 'last-exit.txt', 'build-queue.tsv', 'library-cache.json')   # app files a start or a build changes
 TICK = 5.0   # seconds between two "stats" lines
-TOL = {'fps_pct': 5.0, 'p95_pct': 15.0, 'p95_ms': 2.0, 'spread_x': 2.0, 'missing_x': 2.0}   # beyond these and twice the baseline's own spread: REGRESSION
+TOL = {
+    'fps_pct': 5.0, 'p95_pct': 15.0, 'p95_ms': 2.0, 'p99_pct': 15.0, 'p99_ms': 3.0,
+    'mw_per_frame_pct': 10.0, 'mw_per_frame': 8.0,
+    'temp_delta_c': 2.5, 'rss_drift_mib': 64.0,
+    'spread_x': 2.0, 'missing_x': 2.0,
+}   # beyond these and twice the baseline's own spread: REGRESSION
 
 
 class Stop(Exception):
@@ -87,6 +92,130 @@ def load_routes(games, extra):
     return out
 
 
+# ---------------------------------------------------------------- telemetry & env
+
+def _int_or_none(val):
+    if val is None: return None
+    s = str(val).strip()
+    if not s or s.lower() == 'null': return None
+    try: return int(s)
+    except ValueError: return None
+
+
+def parse_telemetry(text):
+    """Parse key=value lines and /proc/<pid>/status fields from a single batched adb shell read."""
+    kv = {}
+    mem_kb = {}
+    policies = []
+    for raw in (text or '').splitlines():
+        ln = raw.strip()
+        if not ln: continue
+        if ':' in ln and not ln.startswith('cpu_policy='):
+            k, _, v = ln.partition(':')
+            k = k.strip()
+            if k in ('VmRSS', 'VmHWM', 'RssAnon', 'RssFile', 'RssShmem'):
+                m = re.match(r'(\d+)\s*kB', v.strip(), re.IGNORECASE)
+                if m: mem_kb[k] = int(m.group(1))
+                continue
+        if '=' in ln:
+            k, _, v = ln.partition('=')
+            k, v = k.strip(), v.strip()
+            if k == 'cpu_policy':
+                parts = v.split(':')
+                if len(parts) == 3:
+                    mx, hw = _int_or_none(parts[1]), _int_or_none(parts[2])
+                    if mx is not None and hw is not None and mx > 0 and hw > 0:
+                        policies.append((parts[0], mx, hw))
+            else:
+                kv[k] = v
+
+    out = {}
+    status = kv.get('bat_status', '').strip()
+    if status and status.lower() != 'null':
+        out['bat_status'] = status
+    temp_raw = _int_or_none(kv.get('bat_temp'))
+    if temp_raw is not None:
+        out['bat_temp_c'] = round(temp_raw / 10.0, 2)
+
+    if status.lower() == 'discharging':
+        cur = _int_or_none(kv.get('bat_current_now'))
+        vol = _int_or_none(kv.get('bat_voltage_now'))
+        if cur is not None and vol is not None and cur != 0 and vol > 0:
+            v_v = vol / 1e6 if vol > 100_000 else vol / 1e3
+            i_a = abs(cur) / 1e6 if abs(cur) >= 10_000 else abs(cur) / 1e3
+            w = v_v * i_a
+            if 0.05 <= w <= 50.0:
+                out['power_w'] = round(w, 3)
+
+    mem_map = {'VmRSS': 'rss_mib', 'VmHWM': 'hwm_mib', 'RssAnon': 'rss_anon_mib', 'RssFile': 'rss_file_mib', 'RssShmem': 'rss_shmem_mib'}
+    for src, dst in mem_map.items():
+        if src in mem_kb:
+            out[dst] = round(mem_kb[src] / 1024.0, 1)
+
+    cpu_capped = None
+    if policies:
+        cpu_capped = any(mx < hw for _, mx, hw in policies)
+        out['cpu_capped'] = cpu_capped
+
+    gpu_clk = _int_or_none(kv.get('gpu_gpuclk') if 'gpu_gpuclk' in kv else kv.get('gpu_clk'))
+    if gpu_clk is not None and gpu_clk > 0:
+        out['gpu_mhz'] = round(gpu_clk / 1e6)
+    gpu_max = _int_or_none(kv.get('gpu_max_gpuclk') if 'gpu_max_gpuclk' in kv else kv.get('gpu_max_clk'))
+    if gpu_max is not None and gpu_max > 0:
+        out['gpu_max_mhz'] = round(gpu_max / 1e6)
+    pwr = _int_or_none(kv.get('gpu_thermal_pwrlevel'))
+    if pwr is not None:
+        out['gpu_thermal_pwrlevel'] = pwr
+
+    if pwr is not None or cpu_capped is not None:
+        out['throttled'] = bool((pwr is not None and pwr > 0) or cpu_capped)
+
+    return out
+
+
+def parse_env(text):
+    """Parse key=value lines from a single batched adb shell environment snapshot."""
+    kv = {}
+    cpu_policies = {}
+    for raw in (text or '').splitlines():
+        ln = raw.strip()
+        if not ln or '=' not in ln: continue
+        k, _, v = ln.partition('=')
+        k, v = k.strip(), v.strip()
+        if k == 'cpu_policy':
+            parts = v.split(':')
+            if len(parts) == 3:
+                mx, hw = _int_or_none(parts[1]), _int_or_none(parts[2])
+                if mx is not None and hw is not None and mx > 0 and hw > 0:
+                    cpu_policies[parts[0]] = [mx, hw]
+        else:
+            kv[k] = v
+
+    def _str_or_none(key):
+        v = kv.get(key, '').strip()
+        return None if not v or v.lower() == 'null' else v
+
+    def _int_or_str(key):
+        v = _str_or_none(key)
+        if v is None: return None
+        iv = _int_or_none(v)
+        return iv if iv is not None else v
+
+    cpu_capped = any(mx < hw for mx, hw in cpu_policies.values()) if cpu_policies else None
+    gpu_max = _int_or_none(kv.get('gpu_max_gpuclk') if 'gpu_max_gpuclk' in kv else kv.get('gpu_max_clk'))
+    return {
+        'bat_status': _str_or_none('bat_status'),
+        'screen_brightness': _int_or_none(kv.get('screen_brightness')),
+        'screen_brightness_mode': _int_or_none(kv.get('screen_brightness_mode')),
+        'fan_mode': _int_or_str('fan_mode'),
+        'performance_mode': _int_or_str('performance_mode'),
+        'cpu_capped': cpu_capped,
+        'cpu_policies': cpu_policies,
+        'gpu_max_mhz': round(gpu_max / 1e6) if gpu_max is not None and gpu_max > 0 else None,
+        'gpu_thermal_pwrlevel': _int_or_none(kv.get('gpu_thermal_pwrlevel')),
+    }
+
+
 # ---------------------------------------------------------------- the device
 
 class Device:
@@ -113,6 +242,11 @@ class Device:
         cmd = (['run-as', self.pkg] if as_app else []) + ['sh', '-c', f'test -f {shlex.quote(path)} && cat {shlex.quote(path)} || echo -n @@absent']
         rc, b = self.adb('exec-out', ' '.join(shlex.quote(x) for x in cmd), data=True)
         return None if b.endswith(b'@@absent') else b
+
+    def read_ext(self, path):
+        """Read a file under /sdcard/Android/data/<pkg>/files: shell first (Android 15 denies run-as there), then run-as."""
+        b = self.read(path)
+        return b if b is not None else self.read(path, True)
 
     def md5(self, path, as_app=False):
         out = (self.app if as_app else self.sh)(f'md5sum {shlex.quote(path)} 2>/dev/null')
@@ -146,14 +280,14 @@ class Device:
         seen = 'pending' if last.get('id') == token else f'last answer {last.get("cmd")} {last.get("id")}'
         if self.diag:
             self.diag.mkdir(parents=True, exist_ok=True)
-            (self.diag / f'no-answer-{cmd}-status.json').write_bytes(self.read(f'{self.files}/ctl/status.json', True) or b'')
+            (self.diag / f'no-answer-{cmd}-status.json').write_bytes(self.read_ext(f'{self.files}/ctl/status.json') or b'')
             (self.diag / f'no-answer-{cmd}-window.txt').write_text(self.sh('dumpsys window | grep -E "mCurrentFocus|mFocusedApp"') + '\n'
                                                                     + self.sh('dumpsys power | grep -E "mWakefulness=|mHoldingDisplaySuspendBlocker"'), encoding='utf-8')
             (self.diag / f'no-answer-{cmd}.png').write_bytes(self.adb('exec-out', 'screencap -p', data=True)[1])
         raise Stop(f'the app did not answer `{cmd}` in {wait} s ({seen})')
 
     def status(self):
-        b = self.read(f'{self.files}/ctl/status.json', True)   # the app's own file: the shell may not read it
+        b = self.read_ext(f'{self.files}/ctl/status.json')   # the app's own file: shell on Android 15, run-as on older builds
         try: return json.loads(b) if b else None
         except ValueError: return None   # written while read: the next read has it whole
 
@@ -165,7 +299,16 @@ class Device:
         if self.apk_sha() == sha: return
         rc, o = self.adb('install', '-r', '-d', apk, timeout=600)
         if rc or self.apk_sha() != sha: raise Stop(f'install of {Path(apk).name} failed: {o.strip()[-200:]}')
+        self.sh(f'pm grant {self.pkg} android.permission.POST_NOTIFICATIONS 2>/dev/null || true')
         self.sh(f'am force-stop {self.pkg}')
+
+    def get_setting(self, key):
+        v = self.sh(f'settings get system {shlex.quote(key)} 2>/dev/null')
+        return None if not v or v.lower() == 'null' else v
+
+    def put_setting(self, key, val):
+        if val is None: return
+        self.sh(f'settings put system {shlex.quote(key)} {shlex.quote(str(val))}')
 
     def game_alive(self):
         return bool(self.sh(f'pidof {self.pkg}:game'))
@@ -173,6 +316,39 @@ class Device:
     def battery_c(self):
         m = re.search(r'temperature: (\d+)', self.sh('dumpsys battery'))
         return int(m.group(1)) / 10 if m else None
+
+    def sample_telemetry(self):
+        cmd = (
+            'for k in status temp current_now voltage_now; do '
+            '[ -r /sys/class/power_supply/battery/$k ] && echo "bat_$k=$(cat /sys/class/power_supply/battery/$k 2>/dev/null)"; '
+            'done; '
+            f'pid=$(pidof {self.pkg}:game 2>/dev/null | awk \'{{print $1}}\'); '
+            'if [ -n "$pid" ] && [ -r "/proc/$pid/status" ]; then '
+            'grep -E \'^(VmRSS|VmHWM|RssAnon|RssFile|RssShmem):\' "/proc/$pid/status" 2>/dev/null; '
+            'fi; '
+            'for p in /sys/devices/system/cpu/cpufreq/policy*; do '
+            '[ -r "$p/scaling_max_freq" ] && [ -r "$p/cpuinfo_max_freq" ] && echo "cpu_policy=${p##*/}:$(cat "$p/scaling_max_freq" 2>/dev/null):$(cat "$p/cpuinfo_max_freq" 2>/dev/null)"; '
+            'done; '
+            'for k in gpuclk max_gpuclk thermal_pwrlevel; do '
+            '[ -r "/sys/class/kgsl/kgsl-3d0/$k" ] && echo "gpu_$k=$(cat "/sys/class/kgsl/kgsl-3d0/$k" 2>/dev/null)"; '
+            'done'
+        )
+        return parse_telemetry(self.sh(cmd))
+
+    def env_snapshot(self):
+        cmd = (
+            '[ -r /sys/class/power_supply/battery/status ] && echo "bat_status=$(cat /sys/class/power_supply/battery/status 2>/dev/null)"; '
+            'for k in screen_brightness screen_brightness_mode fan_mode performance_mode; do '
+            'echo "$k=$(settings get system $k 2>/dev/null)"; '
+            'done; '
+            'for p in /sys/devices/system/cpu/cpufreq/policy*; do '
+            '[ -r "$p/scaling_max_freq" ] && [ -r "$p/cpuinfo_max_freq" ] && echo "cpu_policy=${p##*/}:$(cat "$p/scaling_max_freq" 2>/dev/null):$(cat "$p/cpuinfo_max_freq" 2>/dev/null)"; '
+            'done; '
+            'for k in max_gpuclk thermal_pwrlevel; do '
+            '[ -r "/sys/class/kgsl/kgsl-3d0/$k" ] && echo "gpu_$k=$(cat "/sys/class/kgsl/kgsl-3d0/$k" 2>/dev/null)"; '
+            'done'
+        )
+        return parse_env(self.sh(cmd))
 
     def installed_apk(self):
         paths = [l.removeprefix('package:') for l in self.sh(f'pm path {self.pkg}').splitlines() if l.startswith('package:')]
@@ -207,6 +383,8 @@ class Kept:
         if not self.prefs: raise Stop(f'no shared_prefs read from {dev.pkg}: is it debuggable (run-as)?')
         self.state = {f: dev.read(f'files/{f}', True) for f in STATE}
         self.shared = {f'{dev.files}/ctl.txt': dev.read(f'{dev.files}/ctl.txt')}   # files the shell writes: env-<id>.txt and mods' mod.json join as they are touched
+        self.fan_mode = dev.get_setting('fan_mode')
+        self.screen_timeout = dev.get_setting('screen_off_timeout')
 
     def keep(self, path):
         if path not in self.shared: self.shared[path] = self.dev.read(path)
@@ -231,6 +409,8 @@ class Kept:
         for n, b in self.prefs.items(): step(f'shared_prefs/{n}', lambda n=n, b=b: d.put(b, f'shared_prefs/{n}', as_app=True))
         for f, b in self.state.items(): step(f'files/{f}', lambda f=f, b=b: d.app(f'rm -f files/{f}') if b is None else d.put(b, f'files/{f}', as_app=True))
         for p, b in self.shared.items(): step(p, lambda p=p, b=b: d.sh(f'rm -f {shlex.quote(p)}') if b is None else d.put(b, p))
+        if self.fan_mode is not None: step('fan_mode', lambda: d.put_setting('fan_mode', self.fan_mode))
+        if self.screen_timeout is not None: step('screen_off_timeout', lambda: d.put_setting('screen_off_timeout', self.screen_timeout))
         d.app(f'rm -rf {d.files}/saves-smoke {d.files}/smoke-shots'); d.sh(f'rm -rf {d.files}/saves-smoke {d.files}/smoke-shots {TMP}')
         for n, b in self.prefs.items():
             if d.read(f'shared_prefs/{n}', True) != b: left.append(f'shared_prefs/{n} differs after restore')
@@ -283,14 +463,20 @@ def mods_off(dev, kept, row):
     return off
 
 
-def prepare(dev, gid, minutes, min_free_gb, build_dir):
+def prepare(dev, gid, minutes, min_free_gb, build_dir, fan_mode=None):
     m = re.findall(r'\s(\d+)\s+\d+%', dev.sh(f'df -k {shlex.quote(build_dir)} | tail -1'))
     if m and int(m[-1]) < min_free_gb * 1024 * 1024: raise Stop(f'{build_dir}: less than {min_free_gb} GB free for Prepare')
+    if fan_mode is not None:
+        dev.put_setting('screen_off_timeout', '1800000')
+        dev.sh('input keyevent KEYCODE_WAKEUP')
+        dev.put_setting('fan_mode', fan_mode)
     r = dev.ctl('prepare', title_id=gid)
     if not r.get('ok'): raise Stop(f'Prepare refused: {r.get("error")} {r.get("message") or ""}')
     t0, moved = time.time(), False
     while time.time() - t0 < minutes * 60:
         time.sleep(10)
+        if fan_mode is not None:
+            dev.sh('input keyevent KEYCODE_WAKEUP')
         j = (dev.status() or {}).get('job') or {}
         if (j.get('title_id') or '').upper() != gid: continue
         moved |= j.get('state') in ('pending', 'running', 'paused')   # job.json of an earlier Prepare says done until this one starts
@@ -308,12 +494,19 @@ def put_save(dev, kept, gid, route, saves):
     if seed is not None and not seed.is_dir(): raise Stop(f'no save {route["save"]} for {gid}: {seed} (--saves)')
     files = sorted(p for p in seed.rglob('*') if p.is_file()) if seed else []
     dev.app(f'mkdir -p {copy} {dev.files}/smoke-shots')
+    dev.sh(f'mkdir -p {copy} {dev.files}/smoke-shots')
     for f in files:
         rel, data = f.relative_to(seed).as_posix(), f.read_bytes()
         dst = f'{copy}/{rel}'
+        parent = dst.rsplit('/', 1)[0]
+        want = hashlib.md5(data).hexdigest()
         dev.put(data, f'{TMP}/s')
-        dev.app(f'mkdir -p {shlex.quote(dst.rsplit("/", 1)[0])} && cat {TMP}/s > {shlex.quote(dst)}')
-        if dev.md5(dst, True) != hashlib.md5(data).hexdigest(): raise Stop(f'save file {rel} differs on the device')
+        dev.app(f'mkdir -p {shlex.quote(parent)} && cat {TMP}/s > {shlex.quote(dst)}')
+        if dev.md5(dst, True) != want:
+            dev.sh(f'mkdir -p {shlex.quote(parent)} && umask 022 && cat {TMP}/s > {shlex.quote(dst)}')
+            if dev.md5(dst) != want:
+                raise Stop(f'save file {rel} differs on the device')
+        dev.sh(f'rm -f {TMP}/s')
     env = f'{dev.files}/env-{gid}.txt'
     kept.keep(env)
     lines = [f'DM_SAVE={copy}'] + ([f'DM_KEYS={route["keys"]}'] if route['keys'] else [])
@@ -324,7 +517,7 @@ def put_save(dev, kept, gid, route, saves):
 # ---------------------------------------------------------------- one run
 
 def log_lines(dev, log, start):
-    b = dev.read(log, True) or b''
+    b = dev.read_ext(log) or b''
     lines = b.decode('utf-8', 'replace').splitlines()
     return lines, lines[start:]
 
@@ -345,7 +538,16 @@ def ask(dev, log, n0, line, want, wait=4.0):
 def one_run(dev, gid, route, rd, keep_minutes):
     run = {'exit': None, 'ticks': [], 'error': None}
     r = dev.ctl('play', title_id=gid)
-    if not r.get('ok'): return dict(run, error=f'play refused: {r.get("error")} {r.get("message") or ""}'.strip())
+    if not r.get('ok'):
+        if r.get('error') == 'not_started':
+            for _ in range(10):
+                if dev.game_alive() or ((dev.status() or {}).get('game') or {}).get('running'):
+                    break
+                time.sleep(0.5)
+            else:
+                return dict(run, error=f'play refused: {r.get("error")} {r.get("message") or ""}'.strip())
+        else:
+            return dict(run, error=f'play refused: {r.get("error")} {r.get("message") or ""}'.strip())
     log, t0, n0 = None, None, 0
     started = time.time()
     while time.time() - started < keep_minutes * 60:   # the game process, its log, and the host's start (DM_KEYS count their seconds from it)
@@ -372,10 +574,12 @@ def one_run(dev, gid, route, rd, keep_minutes):
         tick = {'at': t, 's': None, 'frame': None}
         m, n0 = ask(dev, log, n0, 'stats', r'ctl: stats at frame (\d+)')
         if m: tick['s'], tick['frame'] = round(time.time() - t0, 2), int(m.group(1))
+        tel = dev.sample_telemetry()
+        if tel: tick['tel'] = tel
         if t in shots:
             m, n0 = ask(dev, log, n0, f'screenshot {dev.files}/smoke-shots/{rd.name}-{t:g}.png', r'screenshot of frame (\d+).*→ (\S+)')
             if m:
-                b = dev.read(m.group(2)) or dev.read(m.group(2), True)
+                b = dev.read_ext(m.group(2))
                 if b: (rd / f'shot-{t:g}.png').write_bytes(b)
         run['ticks'].append(tick)
     else:
@@ -383,11 +587,14 @@ def one_run(dev, gid, route, rd, keep_minutes):
         if dev.game_alive():
             dev.ctl('game', do='stop', confirm='true')
             for _ in range(20):
-                if not dev.game_alive(): break
+                if not dev.game_alive() and not ((dev.status() or {}).get('game') or {}).get('running'): break
                 time.sleep(1)
+            if dev.game_alive():
+                dev.sh(f'am force-stop {dev.pkg}')
+                time.sleep(2)
             run['exit'] = 'stopped'
         else: run['exit'], run['died_at_s'] = 'died', route['secs']
-    b = dev.read(log, True) or b''
+    b = dev.read_ext(log) or b''
     (rd / 'game.log').write_bytes(b)
     le = dev.read('files/last-exit.txt', True)
     if le: (rd / 'last-exit.txt').write_bytes(le)
@@ -422,6 +629,7 @@ def read_log(text):
         'fence_hangs': sum(bool(re.search(r'fence .* not reached', l)) for l in lines),
         'crash': next((l.strip()[:200] for l in lines if re.search(r'CRASH sig=|Fatal signal|\babort\(\)|\bSIGSEGV\b', l)), None),
         'timing': [(int(a), float(b), float(c)) for a, b, c in re.findall(r'timing up to frame (\d+): frame time p50 ([\d.]+) / p95 ([\d.]+)', text)],
+        'interval': [(int(a), float(b)) for a, b in re.findall(r'frame interval up to frame (\d+):[^\n]*?\bp99 ([\d.]+) ms', text)],
         'pace': [(int(a), float(b), float(c)) for a, b, c in re.findall(r'pace up to frame (\d+) \(([\d.]+) s\):[^\n]*?; ([\d.]+) fps', text)],
     }
 
@@ -429,7 +637,14 @@ def read_log(text):
 def judge_run(run, route):
     """reach, hang and the window's numbers from the ticks: (second, frame) pairs the "stats" answers gave"""
     tk = [t for t in run['ticks'] if t['frame'] is not None]
-    out = {'max_frame': max((t['frame'] for t in tk), default=0), 'reached': None, 'hang_at_s': None, 'fps': None, 'frame_p50': None, 'frame_p95': None}
+    out = {
+        'max_frame': max((t['frame'] for t in tk), default=0), 'reached': None, 'hang_at_s': None,
+        'fps': None, 'frame_p50': None, 'frame_p95': None, 'frame_p99': None,
+        'power_w': None, 'mw_per_frame': None,
+        'temp_start_c': None, 'temp_end_c': None, 'temp_delta_c': None, 'temp_peak_c': None,
+        'rss_start_mib': None, 'rss_end_mib': None, 'rss_peak_mib': None, 'rss_drift_mib': None, 'rss_drift_mib_per_min': None,
+        'throttled_ticks': None, 'throttled_at_s': None,
+    }
     if route['reach']:
         n, s = route['reach']
         out['reached'] = any(t['frame'] >= n and t['at'] <= s for t in tk)
@@ -447,6 +662,45 @@ def judge_run(run, route):
             out['fps'] = round(sum(s * fps for s, fps in pace) / sum(s for s, _ in pace), 2) if pace else round((tb['frame'] - ta['frame']) / (tb['s'] - ta['s']), 1)
             inside = [(p50, p95) for f, p50, p95 in run['timing'] if ta['frame'] < f <= tb['frame']]
             if inside: out['frame_p50'], out['frame_p95'] = round(statistics.median(x for x, _ in inside), 2), round(statistics.median(y for _, y in inside), 2)
+            iv = [p99 for f, p99 in run.get('interval', []) if ta['frame'] < f <= tb['frame']]
+            if iv: out['frame_p99'] = round(statistics.median(iv), 2)
+
+    if run.get('exit') == 'stopped':
+        if route['window']:
+            wa, wb = route['window'][0], sum(route['window'])
+            win_ticks = [t for t in run['ticks'] if wa <= t['at'] <= wb]
+        else:
+            win_ticks = list(run['ticks'])
+    else:
+        win_ticks = []
+
+    powers = [t['tel']['power_w'] for t in win_ticks if (t.get('tel') or {}).get('power_w') is not None]
+    if powers:
+        out['power_w'] = round(statistics.median(powers), 3)
+        if out['fps']:
+            out['mw_per_frame'] = round(out['power_w'] * 1000.0 / out['fps'], 2)
+
+    temps = [t['tel']['bat_temp_c'] for t in win_ticks if (t.get('tel') or {}).get('bat_temp_c') is not None]
+    if temps:
+        out['temp_start_c'], out['temp_end_c'] = temps[0], temps[-1]
+        out['temp_peak_c'] = max(temps)
+        out['temp_delta_c'] = round(temps[-1] - temps[0], 2)
+
+    rss_pts = [(t['at'], t['tel']['rss_mib'], t['tel'].get('hwm_mib')) for t in win_ticks if (t.get('tel') or {}).get('rss_mib') is not None]
+    if rss_pts:
+        out['rss_start_mib'], out['rss_end_mib'] = rss_pts[0][1], rss_pts[-1][1]
+        out['rss_drift_mib'] = round(rss_pts[-1][1] - rss_pts[0][1], 1)
+        peaks = [r for _, r, _ in rss_pts] + [h for _, _, h in rss_pts if h is not None]
+        out['rss_peak_mib'] = max(peaks)
+        dt_min = (rss_pts[-1][0] - rss_pts[0][0]) / 60.0
+        if dt_min > 0:
+            out['rss_drift_mib_per_min'] = round(out['rss_drift_mib'] / dt_min, 2)
+
+    th_pts = [(t['at'], t['tel']['throttled']) for t in win_ticks if (t.get('tel') or {}).get('throttled') is not None]
+    if th_pts:
+        out['throttled_ticks'] = sum(1 for _, v in th_pts if v)
+        out['throttled_at_s'] = next((at for at, v in th_pts if v), None)
+
     return out
 
 
@@ -464,17 +718,36 @@ def judge(base, cand, route):
     kinds = lambda runs: {re.sub(r' \(.*\)$', '', x) for r in runs for x in failures(r, route)}
     bf, known = kinds(base), []
     for k in sorted(kinds(cand)): (known if k in bf else lv['NEW-FAIL']).append(k)
-    def compare(key, worse_up, pct, floor=0.0):
+    def compare(key, worse_up, pct, floor=0.0, gate=True):
         b = [r[key] for r in base if r.get(key) is not None]; c = [r[key] for r in cand if r.get(key) is not None]
         if not b or not c: return None
         bm, cm = statistics.median(b), statistics.median(c)
         spread = round(max(b) - min(b), 3)
         tol = max(abs(bm) * pct / 100, floor, TOL['spread_x'] * spread)
         worse = (cm - bm) if worse_up else (bm - cm)
-        if worse > tol: lv['REGRESSION'].append(f'{key} {bm:g} → {cm:g} (tolerance {tol:.2g})')
-        elif abs(cm - bm) > max(spread, abs(bm) / 100): lv['CHANGED'].append(f'{key} {bm:g} → {cm:g}')   # beyond the baseline's own spread
+        if gate:
+            if worse > tol: lv['REGRESSION'].append(f'{key} {bm:g} → {cm:g} (tolerance {tol:.2g})')
+            elif abs(cm - bm) > max(spread, abs(bm) / 100): lv['CHANGED'].append(f'{key} {bm:g} → {cm:g}')   # beyond the baseline's own spread
+        else:
+            if abs(cm - bm) > max(spread, abs(bm) / 100, floor): lv['CHANGED'].append(f'{key} {bm:g} → {cm:g}')
         return {'baseline': bm, 'candidate': cm, 'spread': spread, 'tolerance': round(tol, 2)}
-    d = {'fps': compare('fps', False, TOL['fps_pct']), 'frame_p95': compare('frame_p95', True, TOL['p95_pct'], TOL['p95_ms'])}
+    d = {
+        'fps': compare('fps', False, TOL['fps_pct']),
+        'frame_p95': compare('frame_p95', True, TOL['p95_pct'], TOL['p95_ms']),
+        'frame_p99': compare('frame_p99', True, TOL['p99_pct'], TOL['p99_ms']),
+        'power_w': compare('power_w', True, TOL['mw_per_frame_pct'], 0.25, gate=False),
+        'mw_per_frame': compare('mw_per_frame', True, TOL['mw_per_frame_pct'], TOL['mw_per_frame']),
+        'temp_delta_c': compare('temp_delta_c', True, 0.0, TOL['temp_delta_c']),
+        'temp_end_c': compare('temp_end_c', True, 0.0, TOL['temp_delta_c'], gate=False),
+        'rss_drift_mib': compare('rss_drift_mib', True, 0.0, TOL['rss_drift_mib']),
+        'rss_peak_mib': compare('rss_peak_mib', True, 10.0, TOL['rss_drift_mib'], gate=False),
+    }
+    if any(r.get('throttled_ticks') is not None for r in base + cand):
+        tb = max((r.get('throttled_ticks') or 0 for r in base), default=0)
+        tc = max((r.get('throttled_ticks') or 0 for r in cand), default=0)
+        d['throttled_ticks'] = {'baseline': tb, 'candidate': tc}
+        if tc > 0 and tb == 0:
+            lv['CHANGED'].append(f'thermal/clock throttling in candidate ({tc} ticks vs 0 in baseline)')
     red_b = set().union(*[r.get('red', {}) for r in base]) if base else set()
     d['new_red'] = sorted(set.intersection(*[set(r.get('red', {})) for r in cand]) - red_b) if cand else []   # in every candidate run: a periodic line one run happens to print is noise
     if d['new_red']: lv['REGRESSION'].append(f'{len(d["new_red"])} new [RED] kind(s): {d["new_red"][0][:120]}')
@@ -492,30 +765,61 @@ def judge(base, cand, route):
 
 def tested_on(rep):
     dv, rows = rep['device'], []
+    tel_keys = ('frame_p99', 'power_w', 'mw_per_frame', 'temp_end_c', 'temp_delta_c', 'rss_drift_mib', 'rss_peak_mib')
+    has_tel = any((g.get('diff') or {}).get(k) is not None for g in rep['games'].values() for k in tel_keys)
     for gid, g in rep['games'].items():
         runs = g.get('runs', [])
         side = lambda s: [r for r in runs if r['side'] == s]
         reach = lambda rs: f'{sum(bool(r.get("reached")) for r in rs)}/{len(rs)}' if g.get('route', {}).get('reach') else '-'
         d = g.get('diff') or {}
         num = lambda k: f'{d[k]["baseline"]:g} → {d[k]["candidate"]:g}' if d.get(k) else '-'
-        rows.append(f'| {g["name"]} ({gid}) | {g["status"]} | {reach(side("baseline"))} → {reach(side("candidate"))} | {num("fps")} | {num("frame_p95")} | '
-                    f'{len(d.get("new_red", [])) or "none"} | {"same" if not (d.get("gates") or {}).get("added") and not (d.get("gates") or {}).get("gone") else "changed"} | '
-                    f'{(d.get("missing_shaders") or {}).get("baseline", "-")} → {(d.get("missing_shaders") or {}).get("candidate", "-")} |')
+        row = (f'| {g["name"]} ({gid}) | {g["status"]} | {reach(side("baseline"))} → {reach(side("candidate"))} | {num("fps")} | {num("frame_p95")} | '
+               f'{len(d.get("new_red", [])) or "none"} | {"same" if not (d.get("gates") or {}).get("added") and not (d.get("gates") or {}).get("gone") else "changed"} | '
+               f'{(d.get("missing_shaders") or {}).get("baseline", "-")} → {(d.get("missing_shaders") or {}).get("candidate", "-")} |')
+        if has_tel:
+            pw = num('power_w')
+            mw = num('mw_per_frame')
+            pwr_cell = f'{pw} W ({mw})' if pw != '-' and mw != '-' else (f'{pw} W' if pw != '-' else (f'{mw} mW/f' if mw != '-' else '-'))
+            td = f'{d["temp_delta_c"]["baseline"]:+g} → {d["temp_delta_c"]["candidate"]:+g}' if d.get('temp_delta_c') else '-'
+            rss = f'{d["rss_drift_mib"]["baseline"]:+g} → {d["rss_drift_mib"]["candidate"]:+g}' if d.get('rss_drift_mib') else '-'
+            row += f' {num("frame_p99")} | {pwr_cell} | {td} | {rss} |'
+        rows.append(row)
     b, c = rep['baseline'], rep['candidate']
     hw = ', '.join(x for x in (dv.get('chip'), dv.get('ram_gib') and f'{dv["ram_gib"]} GiB RAM', dv.get('gpu'), f'driver {dv.get("driver")}', f'Android {dv.get("android")}') if x)
     head = (f'Tested on: {dv.get("model")} ({hw}) with scripts/device_smoke.py: '
             f'baseline {b.get("commit") or b["apk"]} against candidate {c.get("commit") or c["apk"]}, runs {rep["order"]}, {rep["secs"]} s per run')
-    return '\n'.join([head, '', '| Game | Result | Reached (baseline → candidate) | fps in the window | p95 frame time (ms) | New [RED] kinds | [gate] lines | Shaders not in the library |',
-                      '|---|---|---|---|---|---|---|---|', *rows])
+    hdr = '| Game | Result | Reached (baseline → candidate) | fps in the window | p95 frame time (ms) | New [RED] kinds | [gate] lines | Shaders not in the library |'
+    sep = '|---|---|---|---|---|---|---|---|'
+    if has_tel:
+        hdr += ' p99 (ms) | Power (W / mW/f) | Temp Δ (°C) | RSS drift (MiB) |'
+        sep += '---|---|---|---|'
+    return '\n'.join([head, '', hdr, sep, *rows])
 
 
 def write_report(rep, out):
     (out / 'report.json').write_text(json.dumps(rep, indent=1, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
-    md = [tested_on(rep), '']
+    md = [tested_on(rep)]
+    env = (rep.get('device') or {}).get('env')
+    if env:
+        parts = [f'{k}={env[k]}' for k in ('bat_status', 'screen_brightness', 'screen_brightness_mode', 'fan_mode', 'performance_mode', 'cpu_capped') if env.get(k) is not None]
+        if parts: md.append('Env: ' + ', '.join(parts))
+    md.append('')
     for gid, g in rep['games'].items():
         md.append(f'- {g["name"]}: {g["status"]}' + ''.join(f'\n  - {x}' for x in g.get('reasons', [])) + ''.join(f'\n  - known (the baseline too): {x}' for x in g.get('known', [])))
         for r in g.get('runs', []):
+            tel = []
+            if r.get('frame_p99') is not None: tel.append(f'p99 {r["frame_p99"]} ms')
+            if r.get('power_w') is not None:
+                mw = f' ({r["mw_per_frame"]} mW/f)' if r.get('mw_per_frame') is not None else ''
+                tel.append(f'{r["power_w"]} W{mw}')
+            if r.get('temp_start_c') is not None and r.get('temp_end_c') is not None:
+                tel.append(f'bat {r["temp_start_c"]}→{r["temp_end_c"]} °C ({r.get("temp_delta_c", 0):+.1f})')
+            if r.get('rss_start_mib') is not None and r.get('rss_end_mib') is not None:
+                tel.append(f'RSS {r["rss_start_mib"]}→{r["rss_end_mib"]} MiB ({r.get("rss_drift_mib", 0):+.1f}, peak {r.get("rss_peak_mib")})')
+            if r.get('throttled_ticks'):
+                tel.append(f'throttled {r["throttled_ticks"]} ticks (from {r.get("throttled_at_s")} s)')
             md.append(f'  - run {r["n"]} {r["side"]}: {r.get("exit")}, frame {r.get("max_frame")}, fps {r.get("fps")}, p50/p95 {r.get("frame_p50")}/{r.get("frame_p95")} ms'
+                      + (', ' + ', '.join(tel) if tel else '')
                       + (f', {r["error"]}' if r.get('error') else '') + (f', prepared in {r["prepared_s"]} s' if r.get('prepared_s') else ''))
     if rep.get('restore'): md += ['', 'Not put back: ' + '; '.join(rep['restore'])]
     (out / 'report.md').write_text('\n'.join(md) + '\n', encoding='utf-8', newline='\n')
@@ -539,24 +843,46 @@ def run_game(dev, kept, gid, route, a, apks, out, rep):
         for _ in range(a.cool_minutes * 2):   # the device's heat moves frame rates: each run starts below the same battery temperature
             c = dev.battery_c()
             if c is None or c <= a.max_battery_c: break
+            if a.prepare_fan_mode is not None:
+                dev.put_setting('screen_off_timeout', '1800000')
+                dev.sh('input keyevent KEYCODE_WAKEUP')
+                dev.put_setting('fan_mode', a.prepare_fan_mode)
             time.sleep(30)
+        start_battery_c = dev.battery_c()
         prepared = None
-        if (library_row(dev, gid) or {}).get('state') != 'ready': prepared = prepare(dev, gid, a.prepare_minutes, a.min_free_gb, a.build_dir)
+        if (library_row(dev, gid) or {}).get('state') != 'ready':
+            try: prepared = prepare(dev, gid, a.prepare_minutes, a.min_free_gb, a.build_dir, fan_mode=a.prepare_fan_mode)
+            finally:
+                if a.run_fan_mode is not None: dev.put_setting('fan_mode', a.run_fan_mode)
         copy, nfiles = put_save(dev, kept, gid, route, a.saves)
         dev.launcher()
+        if a.run_fan_mode is not None:
+            dev.put_setting('fan_mode', a.run_fan_mode)
+            time.sleep(2)
         r = one_run(dev, gid, route, rd, a.start_minutes)
         if (r.get('error') or '').startswith('play refused') and 'repare' in r['error'] and prepared is None:   # Play asks for Prepare (the pack is another build's): once more after it
-            prepared = prepare(dev, gid, a.prepare_minutes, a.min_free_gb, a.build_dir)
+            try: prepared = prepare(dev, gid, a.prepare_minutes, a.min_free_gb, a.build_dir, fan_mode=a.prepare_fan_mode)
+            finally:
+                if a.run_fan_mode is not None: dev.put_setting('fan_mode', a.run_fan_mode)
             put_save(dev, kept, gid, route, a.saves)
+            if a.run_fan_mode is not None:
+                dev.put_setting('fan_mode', a.run_fan_mode)
+                time.sleep(2)
             r = one_run(dev, gid, route, rd, a.start_minutes)
-        for f in dev.app(f'cd {copy} && find . -type f').splitlines():   # the save as the run left it, beside its log (a later route's save can start from it)
-            b = dev.read(f'{copy}/{f[2:]}', True)
+        saved_list = dev.sh(f'cd {copy} && find . -type f 2>/dev/null') or dev.app(f'cd {copy} && find . -type f 2>/dev/null')
+        for f in saved_list.splitlines():   # the save as the run left it, beside its log (a later route's save can start from it)
+            b = dev.read_ext(f'{copy}/{f[2:]}')
             if b is not None and f.startswith('./'): (rd / 'save' / f[2:]).parent.mkdir(parents=True, exist_ok=True); (rd / 'save' / f[2:]).write_bytes(b)
-        r.update(n=n, side=side, prepared_s=prepared, save_files=nfiles, battery_c=dev.battery_c())
-        r.pop('timing', None); r.pop('pace', None)
+        r.update(n=n, side=side, prepared_s=prepared, save_files=nfiles, battery_start_c=start_battery_c, battery_c=dev.battery_c())
+        r.pop('timing', None); r.pop('interval', None); r.pop('pace', None)
         g['runs'].append(r)
-        print(f'  run {n} {side}: {r.get("exit")} frame {r.get("max_frame")} fps {r.get("fps")}' + (f' ({r["error"]})' if r.get('error') else ''), flush=True)
+        tel_msg = []
+        if r.get('power_w') is not None: tel_msg.append(f'{r["power_w"]} W ({r.get("mw_per_frame")} mW/f)')
+        if r.get('temp_delta_c') is not None: tel_msg.append(f'bat {r["temp_delta_c"]:+.1f} C')
+        if r.get('rss_drift_mib') is not None: tel_msg.append(f'RSS {r["rss_drift_mib"]:+.1f} MiB')
+        print(f'  run {n} {side}: {r.get("exit")} frame {r.get("max_frame")} fps {r.get("fps")}' + (f' [{", ".join(tel_msg)}]' if tel_msg else '') + (f' ({r["error"]})' if r.get('error') else ''), flush=True)
         dev.app(f'rm -rf {dev.files}/saves-smoke')
+        dev.sh(f'rm -rf {dev.files}/saves-smoke')
     base = [r for r in g['runs'] if r['side'] == 'baseline']; cand = [r for r in g['runs'] if r['side'] == 'candidate']
     g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route)
 
@@ -575,13 +901,25 @@ def cmd_run(a):
     if ((dev.status() or {}).get('game') or {}).get('running') and dev.game_alive(): raise Stop(f'a game runs in {a.package} now: the runner waits for no one')
     maker, name = (dev.sh(f'getprop {p}') for p in ('ro.product.manufacturer', 'ro.product.model'))
     mem = re.search(r'MemTotal:\s+(\d+)', dev.sh('cat /proc/meminfo'))
+    env = dev.env_snapshot()
+    if env.get('bat_status') and env['bat_status'].lower() != 'discharging':
+        if a.require_discharging: raise Stop(f'battery status is {env["bat_status"]} (--require-discharging)')
+        print(f'warning: battery status is {env["bat_status"]} (power draw will not be measured)', file=sys.stderr)
+    if env.get('cpu_capped'):
+        if a.require_uncapped: raise Stop('CPU frequencies are capped (--require-uncapped)')
+        print('warning: CPU scaling_max_freq < cpuinfo_max_freq', file=sys.stderr)
+    if env.get('screen_brightness_mode') == 1:
+        print('warning: auto-brightness is enabled (screen_brightness_mode=1)', file=sys.stderr)
     rep = {'schema': 'peanuts-device-smoke/1', 'started': datetime.datetime.now().isoformat(timespec='seconds'), 'order': a.order, 'package': a.package,
            'device': {'model': name if name.lower().startswith(maker.lower()) else f'{maker} {name}'.strip(), 'chip': dev.sh('getprop ro.soc.model'),
-                      'ram_gib': round(int(mem[1]) / 2 ** 20) if mem else None, 'android': dev.sh('getprop ro.build.version.release')},
+                      'ram_gib': round(int(mem[1]) / 2 ** 20) if mem else None, 'android': dev.sh('getprop ro.build.version.release'), 'env': env},
            'baseline': {k: v for k, v in apks['baseline'].items() if k != 'path'}, 'candidate': {k: v for k, v in apks['candidate'].items() if k != 'path'},
            'secs': max(r['secs'] for r in routes.values()), 'games': {}, 'restore': []}
     kept, status = Kept(dev, out), 0
     try:
+        if a.run_fan_mode is not None:
+            dev.put_setting('fan_mode', a.run_fan_mode)
+            rep['device']['env'] = dev.env_snapshot()
         for gid in games:
             print(f'{gid}:', flush=True)
             try: run_game(dev, kept, gid, routes[gid], a, apks, out, rep)
@@ -612,7 +950,7 @@ def cmd_rejudge(a):
             log = out / gid / f'{r["n"]:02d}-{r["side"]}' / 'game.log'
             if not log.is_file(): continue
             r.update(read_log(log.read_text(encoding='utf-8', errors='replace'))); r.update(judge_run(r, route))
-            r.pop('timing', None); r.pop('pace', None)
+            r.pop('timing', None); r.pop('interval', None); r.pop('pace', None)
         base = [r for r in g.get('runs', []) if r['side'] == 'baseline']; cand = [r for r in g.get('runs', []) if r['side'] == 'candidate']
         if base and cand: g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route)
     write_report(rep, out)
@@ -641,6 +979,9 @@ def main(argv):
     r.add_argument('--build-dir', required=True); r.add_argument('--saves'); r.add_argument('--serial'); r.add_argument('--out')
     r.add_argument('--order', default='ABBA'); r.add_argument('--warmup', type=int, default=1); r.add_argument('--prepare-minutes', type=int, default=40); r.add_argument('--start-minutes', type=int, default=10)
     r.add_argument('--min-free-gb', type=float, default=5); r.add_argument('--max-battery-c', type=float, default=38); r.add_argument('--cool-minutes', type=int, default=15)
+    r.add_argument('--require-discharging', action='store_true'); r.add_argument('--require-uncapped', action='store_true')
+    r.add_argument('--prepare-fan-mode', help='Settings.System fan_mode value during Prepare and inter-run cooldown (e.g. 5 for Sport on Odin 3)')
+    r.add_argument('--run-fan-mode', help='Settings.System fan_mode value during timed game runs (e.g. 0 for Off)')
     a = p.parse_args(argv)
     sys.stdout.reconfigure(errors='replace')   # a console in a code page without the report's arrows
     try: return {'run': cmd_run, 'routes': cmd_routes, 'rejudge': cmd_rejudge}[a.cmd](a)
