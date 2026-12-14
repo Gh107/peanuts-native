@@ -602,9 +602,20 @@ NVN(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemoryPoolBu
     return 1;
 }
 static void fl_add(const uint8_t *a, uint64_t n); static void fl_drop(const uint8_t *a, uint64_t n);   // flushed ranges, see nvn_flushed
-NVN(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) { pthread_rwlock_wrlock(&g_pl_use); pl_del((const pool_t *)p); pthread_rwlock_unlock(&g_pl_use); pc_del((const pool_t *)p); shp_del((const pool_t *)p); if (((pool_t *)p)->flags & 0x200 && ((pool_t *)p)->vp) vpool_release((pool_t *)p);
-    if (((pool_t *)p)->mem && !(((pool_t *)p)->flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
- nvn_dirty_remove_range(((pool_t *)p)->mem); mtl_pool_del(((pool_t *)p)->mem); fl_drop(((pool_t *)p)->mem, ((pool_t *)p)->size); } mtl_alias_drop_pool(p); ((pool_t *)p)->magic = 0; }
+static void ft_del_range(const void *base, size_t size);
+NVN(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) {
+    pool_t *o = (pool_t *)p;
+    const uint8_t *mem = o->mem;
+    uint64_t size = o->size;
+    uint32_t flags = o->flags;
+    pthread_rwlock_wrlock(&g_pl_use); pl_del(o); pthread_rwlock_unlock(&g_pl_use);
+    pc_del(o); shp_del(o);
+    if ((flags & 0x200) && o->vp) vpool_release(o);
+    if (mem && !(flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
+        nvn_dirty_remove_range(mem); mtl_pool_del(mem); fl_drop(mem, size); ft_del_range(mem, (size_t)size);
+    }
+    mtl_alias_drop_pool(p); o->magic = 0;
+}
 static void ft_flush(const uint8_t *a, uint64_t n);
 NVN(nvnMemoryPoolFlushMappedRange, void, const NVNmemoryPool *p, ptrdiff_t off, size_t n) {   // see ft_add and nvn_flushed
     const pool_t *o = (const pool_t *)p;
@@ -860,6 +871,22 @@ static void ft_del(uint64_t serial) {
     if (!serial) return;   // (any mode: an entry registered before a live change of DM_VK_TEX_FOLLOW goes too)
     pthread_mutex_lock(&g_ft_mu);
     for (size_t i = 0; i < g_nft; i++) if (g_ft[i].t.serial == serial) { g_ft[i] = g_ft[--g_nft]; break; }
+    pthread_mutex_unlock(&g_ft_mu);
+}
+static void ft_del_range(const void *base, size_t size) {
+    if (!base || !size) return;
+    uintptr_t b0 = (uintptr_t)base;
+    uintptr_t b1 = size > (size_t)(UINTPTR_MAX - b0) ? UINTPTR_MAX : b0 + size;
+    pthread_mutex_lock(&g_ft_mu);
+    for (size_t i = 0; i < g_nft;) {
+        uintptr_t m0 = (uintptr_t)g_ft[i].mem;
+        uintptr_t m1 = g_ft[i].size > (uint64_t)(UINTPTR_MAX - m0) ? UINTPTR_MAX : m0 + (uintptr_t)g_ft[i].size;
+        if (g_ft[i].size && m0 < b1 && b0 < m1) {
+            g_ft[i] = g_ft[--g_nft];
+        } else {
+            i++;
+        }
+    }
     pthread_mutex_unlock(&g_ft_mu);
 }
 // Profile tex_dirty_upload: Tears of the Kingdom fills some textures from the CPU after creating them and publishes them with no NVN flush at all (os::FlushDataCache runs

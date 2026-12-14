@@ -7,6 +7,9 @@
 #include "vka_guest_crop.h"
 #include "game_profile.h"
 #include <dlfcn.h>
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#endif
 
 static void *loader;
 static PFN_vkGetInstanceProcAddr gipa;
@@ -744,7 +747,11 @@ static const char *const direct[] = {
 };
 
 int vka_guest_enabled(void) {
-    return guest_title_selected(getenv("DM_GUEST_VULKAN"), DM_GAME_ID);
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    return guest_title_selected(vka_rt_str(PnConfigStrId_GuestVulkan), DM_GAME_ID);
+#else
+    return guest_title_selected(NULL, DM_GAME_ID);
+#endif
 }
 
 // The host's own entry for a wrapped name (WSI, VI surface, instance, the FPCR / big-stack calls, the ProcAddr pair); NULL for a plain one

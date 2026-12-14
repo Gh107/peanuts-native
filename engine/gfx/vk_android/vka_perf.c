@@ -18,6 +18,22 @@
 #include <dirent.h>
 #include <string.h>
 #include <pthread.h>
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define PERF_CFG_BOOL(field, def) \
+    ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (c_->field ? 1 : 0) : (def); })
+#define PERF_CFG_U32(field, def) \
+    ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->field : (def); })
+#define PERF_LIVE_BOOL(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
+#define PERF_LIVE_I32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
+#else
+#define PERF_CFG_BOOL(field, def) (def)
+#define PERF_CFG_U32(field, def) (def)
+#define PERF_LIVE_BOOL(field, def) (def)
+#define PERF_LIVE_I32(field, def) (def)
+#endif
 uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f);
 
 typedef struct APerformanceHintManager APerformanceHintManager;
@@ -44,7 +60,7 @@ static int64_t g_target = 16666667;
 static int avail(void) {
     if (g_state) return g_state > 0;
     g_state = -1;
-    const char *e = getenv("DM_VK_ADPF"); if (e && !atoi(e)) { VLOG("DM_VK_ADPF=0: no performance hint session"); return 0; }
+    if (!PERF_CFG_BOOL(dev.adpf_enabled, 1)) { VLOG("DM_VK_ADPF=0: no performance hint session"); return 0; }
     void *h = dlopen("libandroid.so", RTLD_NOW);
     if (!h) return 0;
     H.get = dlsym(h, "APerformanceHint_getManager"); H.create = dlsym(h, "APerformanceHint_createSession"); H.target = dlsym(h, "APerformanceHint_updateTargetWorkDuration");
@@ -72,7 +88,7 @@ static void session_update(void) {   // g_mu held
     g_s = NULL; int pipe = 0;
     // DM_VK_ADPF_PIPELINE=0 (restart with the session; default 1): a plain session. With 1 (API 36) the session is made as part of the graphics pipeline, whose reported
     // GPU time is the platform's input for the GPU's clock as well; a session the platform refuses as one (it limits graphics pipeline threads) is made plainly
-    if (H.cfg_create && H.cfg_tids && H.cfg_target && H.cfg_pipeline && H.create_cfg && VKA_ENV("DM_VK_ADPF_PIPELINE", 1)) {
+    if (H.cfg_create && H.cfg_tids && H.cfg_target && H.cfg_pipeline && H.create_cfg && PERF_CFG_BOOL(dev.adpf_pipeline, 1)) {
         void *c = H.cfg_create();
         if (c) { H.cfg_tids(c, g_tid, (size_t)g_nt); H.cfg_target(c, g_target); H.cfg_pipeline(c, 1);
                  // PEANUTS(upstream-candidate): plain ADPF fallback is expected when the platform refuses the graphics-pipeline flag; real session creation failure still logs VRED below
@@ -112,7 +128,7 @@ void vka_perf_thread(int nice) {
 // holds the frame rate low after the phone cools is open (peanuts-docs/reference/frame-rate.md "A dynamic interval that does not step back up after the phone cools on the Vulkan
 // replay"): DM_VK_ADPF_SPAN=100 is that A/B arm, the default stays until a phone run shows it helps
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
-static int span_pct(void) { int vka_floor_adpf(void); int p = VKA_ENV("DM_VK_ADPF_SPAN", -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
+static int span_pct(void) { int vka_floor_adpf(void); int p = PERF_LIVE_I32(adpf_span_pct, -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
@@ -134,7 +150,7 @@ void vka_perf_frame(double period_s) {
     static __thread int64_t wlast; clock_gettime(CLOCK_MONOTONIC, &ts); int64_t w = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec, w0 = wlast; wlast = w;
     int64_t gpu = 0;   // the newest frame whose GPU time is in (it comes in a few frames late)
     int64_t s_start = 0, s_total = 0;   // DM_VK_ADPF_SPAN: that frame's start (CLOCK_MONOTONIC) and its span
-    int with_gpu = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1), pct = with_gpu ? span_pct() : 0;   // (the span goes in the reports with GPU time only)
+    int with_gpu = H.report2 && H.wd_create && H.wd_gpu && PERF_LIVE_BOOL(adpf_gpu, 1), pct = with_gpu ? span_pct() : 0;   // (the span goes in the reports with GPU time only)
     if (with_gpu) {
         static __thread uint64_t reported; uint64_t f = vka_frame();
         for (uint64_t k = 2; k < 14 && k < f; k++) {
@@ -192,7 +208,7 @@ static int pace_thermal(float *headroom) {   // the thermal status (-1: not avai
 int dm_thermal_now(void) {
     static _Atomic int on = -1, cached = -1; static _Atomic uint64_t at;
     int o = atomic_load_explicit(&on, memory_order_relaxed);
-    if (o < 0) { const char *e = getenv("DM_THERMAL_CAP"); o = e && *e && strcmp(e, "0") != 0; atomic_store_explicit(&on, o, memory_order_relaxed); }
+    if (o < 0) { o = vka_rt_thermal_cap() ? 1 : 0; atomic_store_explicit(&on, o, memory_order_relaxed); }
     if (!o) return -1;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
     if (!a || t - a >= 1000000000ull) {   // two threads may both read it at the turn of a second: harmless
@@ -267,7 +283,7 @@ static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
 }
 static void pace_tick(double period_s) {
     static vkpace P; static uint64_t sampled;
-    int ms = VKA_ENV("DM_VK_PACE_LOG", 5000); if (ms <= 0) return;
+    int ms = PERF_LIVE_I32(pace_log_ms, 5000); if (ms <= 0) return;
     uint64_t now = now_ns(), f = vka_frame(), draws = 0, rec = 0, cpu = vka_worker_sub_cpu(); mtl_stats(NULL, &draws); vka_worker_waits(NULL, &rec);
     if (!P.t0) { vkpace_reset(&P, now, f, draws, rec, cpu); sampled = f > 10 ? f - 10 : 0; return; }   // (sampled <= f - 10 from here on: the catch-up below cannot wrap)
     vkpace_frame(&P, period_s);
@@ -279,7 +295,7 @@ static void pace_tick(double period_s) {
     char itv[96], cpus[160], gpus[48]; vkpace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
     float head; int th = pace_thermal(&head);
-    int pct = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1) ? span_pct() : 0;
+    int pct = H.report2 && H.wd_create && H.wd_gpu && PERF_LIVE_BOOL(adpf_gpu, 1) ? span_pct() : 0;
     pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
     char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);
     char flb[48]; if (fl < 0) snprintf(flb, sizeof flb, "%s", fk); else snprintf(flb, sizeof flb, "%s %d %% (%d)", fk, fl, flr);
@@ -347,7 +363,7 @@ static int ts_read(tsnap *s) {
     closedir(d);
     return s->n;
 }
-static int ts_period_ms(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_LONGFRAME_THREADS"); v = e ? atoi(e) : 250; if (v < 0) v = 0; } return v; }
+static int ts_period_ms(void) { static int v = -1; if (v < 0) { v = (int)PERF_CFG_U32(dev.longframe_threads_ms, 250u); if (v < 0) v = 0; } return v; }
 static void ts_busiest(const tsnap *base, const tsnap *now, char *out, size_t n) {   // "busiest threads over <ms>: '<name>' <ms>, …" between two readings
     struct { int tid; uint64_t d; } top[3] = {{0}};
     for (int i = 0; i < now->n; i++) {
