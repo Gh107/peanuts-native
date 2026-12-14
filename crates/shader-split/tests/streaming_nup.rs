@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//
+// Streaming container and oversized media/blob tests across NUP, RomFS, and PFS0.
+
+use std::io::Cursor;
+
+use archives::nup::{build_nup, NupBuildPackage, NupPackageKind, NupReader, NupSubtree};
+use archives::pfs0::{build_pfs0, Pfs0Reader};
+use archives::romfs::{build_romfs, RomFsReader};
+use archives::sarc::build_sarc;
+use archives::uepak::{
+    build_shader_code_archive_v2, build_uepak_v11, ShaderArchiveV2BuildMap,
+    ShaderArchiveV2BuildShader, ShaderArchiveV2Payload, UePakBuildCompression, UePakBuildEntry,
+};
+use archives::unityfs::{
+    build_serialized_file, build_synthetic_shader_v17, build_synthetic_subprogram,
+    build_unityfs_bundle, SynthSerializedObject, SynthSerializedType, UnityFsBuildOptions,
+    UnityFsCompression, CLASS_SHADER,
+};
+use shader_split::synth::{
+    build_bnsh, build_glslc_single, build_nvn_ctl, build_nvn_gfx_code,
+};
+use shader_split::{
+    scan_nup_subtree, scan_pfs0, scan_switch_romfs, ShaderCollector, ShaderStage, SplitConfig,
+    SplitError,
+};
+
+const SMALL_MAX_BLOB: usize = 64 * 1024;
+
+fn build_lslg_record(tag: &[u8; 2], ctl: &[u8], code: &[u8]) -> Vec<u8> {
+    let mut rec = Vec::new();
+    rec.extend_from_slice(b"LSLG");
+    rec.extend_from_slice(tag);
+    rec.extend_from_slice(b"TestShader\0\0");
+    rec.extend_from_slice(&(code.len() as u32).to_le_bytes());
+    rec.extend_from_slice(code);
+    rec.extend_from_slice(&(ctl.len() as u32).to_le_bytes());
+    rec.extend_from_slice(ctl);
+    rec.extend_from_slice(&[0u8; 24]);
+    rec
+}
+
+fn build_unity_pre2019_prog(ctl: &[u8], code: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 0x10 + ctl.len() + code.len()];
+    out[8..12].copy_from_slice(&(ctl.len() as i32).to_le_bytes());
+    out[12..16].copy_from_slice(&(code.len() as i32).to_le_bytes());
+    out[0x10..0x10 + ctl.len()].copy_from_slice(ctl);
+    out[0x10 + ctl.len()..].copy_from_slice(code);
+    out
+}
+
+fn build_oversized_ue_pak() -> Vec<u8> {
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x1111_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 101);
+    let ps_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x2222_0002]);
+    let ps_ctl = build_nvn_ctl(ps_code.len() as u32, None, 0, 102);
+
+    let lslg_vs = build_lslg_record(b"SV", &vs_ctl, &vs_code);
+    let lslg_ps = build_lslg_record(b"SP", &ps_ctl, &ps_code);
+    let ushader = build_shader_code_archive_v2(
+        &[ShaderArchiveV2BuildMap {
+            hash: [0x11; 20],
+            shader_indices: vec![0, 1],
+        }],
+        &[
+            ShaderArchiveV2BuildShader {
+                hash: [0xA1; 20],
+                frequency: 0,
+                payload: ShaderArchiveV2Payload::Stored(&lslg_vs),
+            },
+            ShaderArchiveV2BuildShader {
+                hash: [0xA2; 20],
+                frequency: 3,
+                payload: ShaderArchiveV2Payload::Stored(&lslg_ps),
+            },
+        ],
+    );
+
+    // Three 40 KiB non-shader assets push total .pak size above SMALL_MAX_BLOB (64 KiB)
+    // while keeping each individual entry below the per-entry read cap.
+    let pad_asset = vec![0x5Au8; 40 * 1024];
+    let pak = build_uepak_v11(
+        "../../../BmGame/",
+        &[
+            UePakBuildEntry {
+                path: "Content/ShaderArchive-Main.ushaderbytecode",
+                data: &ushader,
+                compression: UePakBuildCompression::None,
+                encrypted: false,
+                block_size: 0,
+            },
+            UePakBuildEntry {
+                path: "Content/Textures/Tex0.uasset",
+                data: &pad_asset,
+                compression: UePakBuildCompression::None,
+                encrypted: false,
+                block_size: 0,
+            },
+            UePakBuildEntry {
+                path: "Content/Textures/Tex1.uasset",
+                data: &pad_asset,
+                compression: UePakBuildCompression::None,
+                encrypted: false,
+                block_size: 0,
+            },
+            UePakBuildEntry {
+                path: "Content/Textures/Tex2.uasset",
+                data: &pad_asset,
+                compression: UePakBuildCompression::None,
+                encrypted: false,
+                block_size: 0,
+            },
+        ],
+        &[],
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(pak.len() > SMALL_MAX_BLOB);
+    pak
+}
+
+fn build_oversized_unityfs_bundle() -> Vec<u8> {
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x3333_0003]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 201);
+    let ps_code = build_nvn_gfx_code(ShaderStage::Ps, 0x0000_0001, &[0x4444_0004]);
+    let ps_ctl = build_nvn_ctl(ps_code.len() as u32, None, 0, 202);
+
+    let sp_vs = build_synthetic_subprogram(
+        201608170,
+        1,
+        &[],
+        &[],
+        &build_unity_pre2019_prog(&vs_ctl, &vs_code),
+    );
+    let sp_ps = build_synthetic_subprogram(
+        201608170,
+        2,
+        &[],
+        &[],
+        &build_unity_pre2019_prog(&ps_ctl, &ps_code),
+    );
+    let (tree17, hash17, shader_payload) =
+        build_synthetic_shader_v17("Custom/Streamed", 18, &sp_vs, &sp_ps, true);
+
+    let sf17 = build_serialized_file(
+        17,
+        true,
+        "2018.4.2f1",
+        true,
+        &[SynthSerializedType {
+            class_id: CLASS_SHADER,
+            type_hash: hash17,
+            tree: Some(tree17),
+        }],
+        &[SynthSerializedObject {
+            path_id: 1,
+            type_index: 0,
+            payload: shader_payload,
+        }],
+    )
+    .unwrap();
+
+    let ress_junk = vec![0x7Eu8; 96 * 1024];
+    let bundle = build_unityfs_bundle(
+        &UnityFsBuildOptions {
+            format: 8,
+            info_compression: UnityFsCompression::None,
+            block_compression: UnityFsCompression::None,
+            blocks_info_at_end: true,
+            pad_block_start: false,
+            block_size: 32 * 1024,
+            ..Default::default()
+        },
+        &[
+            ("archive:/CAB-1/big.resS", &ress_junk),
+            ("archive:/CAB-1/sf17", &sf17),
+        ],
+    )
+    .unwrap();
+    assert!(bundle.len() > SMALL_MAX_BLOB);
+    bundle
+}
+
+#[test]
+fn nup_streams_oversized_ue_pak_unityfs_and_skips_tfc_media() {
+    let pak = build_oversized_ue_pak();
+    let unityfs = build_oversized_unityfs_bundle();
+
+    // Oversized .ushaderbytecode v2 (> SMALL_MAX_BLOB total, each shader record < SMALL_MAX_BLOB).
+    let mut big_sh_records = Vec::new();
+    for i in 0..5u32 {
+        let words = vec![0x5000_0000 + i; 4096];
+        let code = build_nvn_gfx_code(ShaderStage::Vs, 0, &words);
+        let ctl = build_nvn_ctl(code.len() as u32, None, 0, 300 + i);
+        big_sh_records.push(build_lslg_record(b"SV", &ctl, &code));
+    }
+    let big_sh_entries: Vec<ShaderArchiveV2BuildShader<'_>> = big_sh_records
+        .iter()
+        .enumerate()
+        .map(|(idx, rec)| ShaderArchiveV2BuildShader {
+            hash: [0xB0 + idx as u8; 20],
+            frequency: 0,
+            payload: ShaderArchiveV2Payload::Stored(rec),
+        })
+        .collect();
+    let big_ushader = build_shader_code_archive_v2(
+        &[ShaderArchiveV2BuildMap {
+            hash: [0x22; 20],
+            shader_indices: (0..big_sh_entries.len() as u32).collect(),
+        }],
+        &big_sh_entries,
+    );
+    assert!(big_ushader.len() > SMALL_MAX_BLOB);
+
+    // Oversized SARC (> SMALL_MAX_BLOB total, each member < SMALL_MAX_BLOB).
+    let sarc_vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x6666_0006]);
+    let sarc_vs_ctl = build_nvn_ctl(sarc_vs_code.len() as u32, None, 0, 401);
+    let sarc_bnsh = build_bnsh(&[&[(ShaderStage::Vs, &sarc_vs_ctl, &sarc_vs_code)]]);
+    let sarc_pad = vec![0x33u8; 40 * 1024];
+    let big_sarc = build_sarc(&[
+        ("pad0.bin", &sarc_pad),
+        ("pad1.bin", &sarc_pad),
+        ("fx.bnsh", &sarc_bnsh),
+    ]);
+    assert!(big_sarc.len() > SMALL_MAX_BLOB);
+
+    // Sibling loose shader file and oversized non-shader media files (.tfc, .BK2, .wem).
+    let loose_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x7777_0007]);
+    let loose_ctl = build_nvn_ctl(loose_code.len() as u32, None, 0, 501);
+    let loose_dksh = build_glslc_single(&loose_ctl, &loose_code);
+    let oversized_media = vec![0x99u8; 96 * 1024];
+
+    let nup_img = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0002_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[
+            ("BmGame/CookedSwitch/CharTextures.tfc", &oversized_media),
+            ("BmGame/CookedSwitch/Intro.BK2", &oversized_media),
+            ("BmGame/CookedSwitch/Audio.wem", &oversized_media),
+            ("BmGame/CookedSwitch/pakchunk0.pak", &pak),
+            ("BmGame/CookedSwitch/Archive.ushaderbytecode", &big_ushader),
+            ("Data/StreamingAssets/streamed.bundle", &unityfs),
+            ("Pack/big.sarc", &big_sarc),
+            ("Shader/Sibling.dksh", &loose_dksh),
+        ],
+    }]);
+
+    let mut nup = NupReader::open(Cursor::new(&nup_img)).unwrap();
+    let pkg = nup.select_package("base").unwrap().clone();
+    let mut collector = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut collector, SMALL_MAX_BLOB).unwrap();
+
+    // 2 (pak) + 2 (unityfs) + 5 (big_ushader) + 1 (sarc) + 1 (sibling) = 11 unique shaders.
+    assert_eq!(collector.unique_count(), 11);
+}
+
+#[test]
+fn romfs_streams_oversized_containers_and_skips_tfc() {
+    let pak = build_oversized_ue_pak();
+    let unityfs = build_oversized_unityfs_bundle();
+    let tfc = vec![0x44u8; 96 * 1024];
+
+    let romfs_img = build_romfs(&[
+        ("BmGame/CookedSwitch/Textures.tfc", &tfc),
+        ("BmGame/CookedSwitch/pakchunk0.pak", &pak),
+        ("Data/streamed.bundle", &unityfs),
+    ]);
+    let mut romfs = RomFsReader::open(Cursor::new(&romfs_img)).unwrap();
+    let mut collector = ShaderCollector::new(SplitConfig::default());
+    scan_switch_romfs(&mut romfs, &mut collector, SMALL_MAX_BLOB).unwrap();
+
+    assert_eq!(collector.unique_count(), 4);
+}
+
+#[test]
+fn oversized_unknown_blob_fails_closed_across_containers() {
+    let unknown_blob = vec![0xABu8; 96 * 1024];
+
+    let nup_img = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0003_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Mystery/giant_custom.bin", &unknown_blob)],
+    }]);
+    let mut nup = NupReader::open(Cursor::new(&nup_img)).unwrap();
+    let pkg = nup.select_package("base").unwrap().clone();
+    let mut c_nup = ShaderCollector::new(SplitConfig::default());
+    let err_nup = scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut c_nup, SMALL_MAX_BLOB);
+    assert!(matches!(err_nup, Err(SplitError::MalformedContainer { .. })));
+
+    let romfs_img = build_romfs(&[("Mystery/giant_custom.dat", &unknown_blob)]);
+    let mut romfs = RomFsReader::open(Cursor::new(&romfs_img)).unwrap();
+    let mut c_rom = ShaderCollector::new(SplitConfig::default());
+    let err_rom = scan_switch_romfs(&mut romfs, &mut c_rom, SMALL_MAX_BLOB);
+    assert!(matches!(err_rom, Err(SplitError::MalformedContainer { .. })));
+
+    let pfs0_img = build_pfs0(&[("giant_custom.bin", &unknown_blob)]);
+    let mut pfs0 = Pfs0Reader::open(Cursor::new(&pfs0_img)).unwrap();
+    let mut c_pfs = ShaderCollector::new(SplitConfig::default());
+    let err_pfs = scan_pfs0(&mut pfs0, "main", &mut c_pfs, SMALL_MAX_BLOB);
+    assert!(matches!(err_pfs, Err(SplitError::MalformedContainer { .. })));
+}
