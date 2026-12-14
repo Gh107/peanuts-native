@@ -301,6 +301,7 @@ void *vka_mem_mapped(size_t n);   // no placed maps: a mapped allocation as a se
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max);   // the placed segments by address (guest range and device address); the count
 uint64_t vka_mem_sink(void);   // raw global memory's sink for accesses in no pool (entry 0 of its table); 0 if none
 uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan memory now (and the peak)
+void vka_mem_unmap_stats(uint64_t *total, uint64_t *kept);   // total vkUnmapMemory checks and how many kept the CPU mapping
 
 // ---------- Textures (vka_tex.c) ----------
 typedef struct {

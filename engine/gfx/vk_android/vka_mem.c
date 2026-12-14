@@ -2058,6 +2058,10 @@ int mtl_addr(uint64_t addr, uint64_t len, void **buf, uint64_t *off) {
 }
 uint64_t vka_mem_placed_nolock(void) { return g_placed_bytes; }
 uint64_t vka_mem_placed_bytes(uint64_t *peak) { pthread_rwlock_rdlock(&g_rw); uint64_t n = g_placed_bytes; if (peak) *peak = g_placed_peak; pthread_rwlock_unlock(&g_rw); return n; }
+void vka_mem_unmap_stats(uint64_t *total, uint64_t *kept) {
+    if (total) *total = atomic_load(&g_um_n);
+    if (kept) *kept = atomic_load(&g_um_kept);
+}
 
 // ---------- The process's memory maps ----------
 // Linux lets a process have vm.max_map_count mappings (65,530); past it every mmap, mprotect or munmap that needs one more fails with ENOMEM, in any thread: the alias
