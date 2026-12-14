@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "archives",
     "shader-split",
+    "rewriter",
     "spv-passes",
     "rt-config",
     "rt-gpu-hal",
