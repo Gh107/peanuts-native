@@ -136,7 +136,7 @@ class Wiring(unittest.TestCase):
         for use in ('p.screenModeFree', 'p.screenModeNote', 'p.screenModeHandheld.equals(when)', 'preferHandheld(id, "low_ram")', 'preferHandheld(id, "always")'):
             self.assertIn(use, sm)
         fg = (JAVA / 'dev/peanuts/ui/FontGate.java').read_text(encoding='utf-8')
-        self.assertIn('getDeclaredField("firmwareFonts")', fg)
+        self.assertIn('p.firmwareFonts', fg)
 
     def test_python_reading_gives_the_old_lists(self):
         parsed = {t: tuple(columns(t)) for t in titles()}

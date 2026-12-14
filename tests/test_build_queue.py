@@ -48,7 +48,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('while (!cancelAll && !q.held())', s)
         self.assertIn('waitTurn(q, next)', s)
         # the wait reuses the packer's own pause rule (PackPolicy) with its remembered Go on anyway (#93), and waits for a running game and a build with mods
-        self.assertIn('Upstream.k("PackPolicy"), null, "reason"', s)
+        self.assertIn('dev.peanuts.app.PackPolicy.reason(', s)
         self.assertIn('peanuts_heat.xml', s)
         self.assertIn('":game"', s)
         self.assertIn('ModBuildPipeline.running() != 0', s)

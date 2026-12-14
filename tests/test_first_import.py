@@ -50,17 +50,17 @@ import java.util.ArrayList;
 import java.util.List;
 public final class Game {
     public static final List<Game> LIST = new ArrayList<>();
-    final String titleId, name, gameDir, packDir;
-    Game(String titleId, String name, String gameDir, String packDir) { this.titleId = titleId; this.name = name; this.gameDir = gameDir; this.packDir = packDir; }
-    static List<Game> load(Context c) { return new ArrayList<>(LIST); }
-    static Game put(Context c, Game g) { LIST.removeIf(x -> x.gameDir.equals(g.gameDir)); LIST.add(g); return g; }
+    public final String titleId, name, gameDir, packDir;
+    public Game(String titleId, String name, String gameDir, String packDir) { this.titleId = titleId; this.name = name; this.gameDir = gameDir; this.packDir = packDir; }
+    public static List<Game> load(Context c) { return new ArrayList<>(LIST); }
+    public static Game put(Context c, Game g) { LIST.removeIf(x -> x.gameDir.equals(g.gameDir)); LIST.add(g); return g; }
 }
 ''',
     'dev/peanuts/app/GameList.java': '''package dev.peanuts.app;
 import java.io.File;
 import java.io.IOException;
-final class GameList {
-    static boolean samePath(String a, String b) {
+public final class GameList {
+    public static boolean samePath(String a, String b) {
         if (a == null || b == null) return false;
         try { return new File(a).getCanonicalPath().equals(new File(b).getCanonicalPath()); } catch (IOException e) { return a.equals(b); }
     }
@@ -69,14 +69,14 @@ final class GameList {
     'dev/peanuts/app/PackUi.java': '''package dev.peanuts.app;
 public final class PackUi {
     public static boolean BUSY;
-    static synchronized boolean busy(String titleId) { return BUSY; }
+    public static synchronized boolean busy(String titleId) { return BUSY; }
 }
 ''',
     'dev/peanuts/app/SaveUi.java': '''package dev.peanuts.app;
 import android.content.Context;
 public final class SaveUi {
     public static boolean RUNNING;
-    static boolean gameRunning(Context c, Game g) { return RUNNING; }
+    public static boolean gameRunning(Context c, Game g) { return RUNNING; }
 }
 ''',
     'dev/peanuts/app/Folders.java': '''package dev.peanuts.app;
@@ -85,8 +85,8 @@ import java.util.HashMap;
 import java.util.Map;
 public final class Folders {
     public static final Map<String, String> PICKED = new HashMap<>();
-    static String pickedPack(Context a, String id) { return PICKED.get(id); }
-    static void pickedPack(Context a, String id, String path) { if (path == null) PICKED.remove(id); else PICKED.put(id, path); }
+    public static String pickedPack(Context a, String id) { return PICKED.get(id); }
+    public static void pickedPack(Context a, String id, String path) { if (path == null) PICKED.remove(id); else PICKED.put(id, path); }
 }
 ''',
     'dev/peanuts/app/Prefs.java': '''package dev.peanuts.app;
@@ -95,14 +95,14 @@ import java.util.HashMap;
 import java.util.Map;
 public final class Prefs {
     public static final Map<String, String> FOLDERS = new HashMap<>();
-    static String folder(Context c, String key) { return FOLDERS.get(key); }
-    static void folder(Context c, String key, String path) { if (path == null) FOLDERS.remove(key); else FOLDERS.put(key, path); }
+    public static String folder(Context c, String key) { return FOLDERS.get(key); }
+    public static void folder(Context c, String key, String path) { if (path == null) FOLDERS.remove(key); else FOLDERS.put(key, path); }
 }
 ''',
     'dev/peanuts/app/DumpCheck.java': '''package dev.peanuts.app;
 import java.io.File;
-final class DumpCheck {
-    static File workOf(File dump, String titleId) {
+public final class DumpCheck {
+    public static File workOf(File dump, String titleId) {
         File parent = dump.getAbsoluteFile().getParentFile();
         return new File(parent != null ? parent : dump, titleId + "-work");
     }
@@ -120,15 +120,15 @@ public final class Job {
     private final String state;
     private final File pack;
     private Job(String state, File pack) { this.state = state; this.pack = pack; }
-    static File fileOf(File work) { return new File(new File(work, "ondevice"), "job.json"); }
-    static File remembered(Context c) { return REMEMBERED; }
-    static Job read(File f) throws IOException {
+    public static File fileOf(File work) { return new File(new File(work, "ondevice"), "job.json"); }
+    public static File remembered(Context c) { return REMEMBERED; }
+    public static Job read(File f) throws IOException {
         String[] c = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim().split("\\t");
         if (c.length != 2) throw new IOException(f + " is not a job");
         return new Job(c[0], new File(c[1]));
     }
-    synchronized String state() { return state; }
-    synchronized File pack() { return pack; }
+    public synchronized String state() { return state; }
+    public synchronized File pack() { return pack; }
 }
 ''',
 }
@@ -173,9 +173,9 @@ class Reflection(unittest.TestCase):
                 self.assertRegex(src, p, f'{f.name}: {p}')
 
     def test_reflected_names_are_checked(self):
-        """Every class Upstream.java names is one test_names reads: a new reflective call comes with its check"""
+        """Every class Upstream.java calls is one test_names reads: a new call comes with its check"""
         up = text(OWN / 'pack/Upstream.java')
-        named = set(re.findall(r'k\("(\w+)"\)', up))
+        named = set(re.findall(r'dev\.peanuts\.app\.(\w+)', up))
         self.assertEqual(named, {'PackZip', 'SaveStore', 'Pack', 'BuildCheck', 'PackUi', 'SaveUi', 'Game', 'GameList', 'Folders', 'Prefs', 'DumpCheck', 'Job'})
 
     def test_stubs_match(self):
@@ -184,7 +184,7 @@ class Reflection(unittest.TestCase):
             if not rel.startswith('dev/'):
                 continue
             real = text((OND if rel.endswith(('DumpCheck.java', 'Job.java')) else UP) / Path(rel).name)
-            for sig in re.findall(r'^\s*((?:static |synchronized )+[\w<>]+ \w+\([^)]*\))', src, re.M):
+            for sig in re.findall(r'^\s*((?:public |static |synchronized )+[\w<>]+ \w+\([^)]*\))', src, re.M):
                 self.assertIn(sig.strip(), real, f'{rel}: {sig.strip()}')
 
 

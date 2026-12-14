@@ -27,7 +27,7 @@ class FrameGenerationPerGame(unittest.TestCase):
         self.assertNotIn('Lsfg.on(this)', game)
         self.assertNotIn('Lsfg.on(act)', game)
         self.assertIn('Lsfg.rows(act, box, "", game(), () -> { Lsfg.push(act, game()); refresh(); });', read('SidePanel.java'))
-        self.assertIn('null, () -> {});', read('MainActivity.java'), "Settings' dialog keeps the value for every game")
+        self.assertIn('Lsfg.on(MainActivity.this, null, enabled);', read('MainActivity.java'), "Settings' dialog keeps the value for every game")
         page = read('GameSettings.java')
         self.assertIn('"Frame generation", null).toggle(a, Lsfg.on(a, id), (b, on) -> Lsfg.on(a, id, on))', page)
 

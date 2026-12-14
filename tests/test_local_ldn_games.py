@@ -30,7 +30,9 @@ class Tables(unittest.TestCase):
         profile = (APP / 'main/java/dev/peanuts/app/Profile.java').read_text(encoding='utf-8')
         self.assertIn('p.optionGroups = parseOptionGroups(c.length > 44 ? c[44] : "");', profile)
         self.assertIn('p.localPlay = c.length > 45 ? c[45] : "";', profile)
-        self.assertIn('getDeclaredField("localPlay")', CODE.read_text(encoding='utf-8'))
+        nx = (APP / 'main/java/dev/peanuts/app/NxApp.java').read_text(encoding='utf-8')
+        self.assertIn('p.localPlay', nx)
+        self.assertIn('appProfileLookup', CODE.read_text(encoding='utf-8'))
 
     def test_game_tsv_rows_match_the_jvm_table(self):
         src = TEST.read_text(encoding='utf-8')
