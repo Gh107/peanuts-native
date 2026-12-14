@@ -195,7 +195,7 @@ Eduard-Golub	Graphics		Frame generation without black bands, and type-2 texture 
 kenccc	Graphics		Raw image views per game.	#1106
 kenccc	Tools		EA archives, groundwork for FIFA 18.	#1105
 ltkien0105	Graphics		Shader keys of copied programs and blending that keeps no NaN (Ori and the Will of the Wisps).	#914, #1211
-ltkien0105	Tools		bananative.ps1 hands a whole word to the tool.	#1633
+ltkien0105	Tools		peanuts-packer.ps1 hands a whole word to the tool.	#1633
 ltkien0105	Games		Ori and the Will of the Wisps starts on Qualcomm's driver and no longer crashes at the start, with a host lock a game's own code lacks.	#1212, #1213
 ltkien0105	Graphics		Compute shaders that pin a subgroup size no longer crash Qualcomm's driver.	#2705
 trefeon	Import		Shaders in a game's DLC.	#1032

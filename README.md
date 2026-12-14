@@ -976,7 +976,7 @@ Everyone who brought code, games and tools to Peanuts Native, with what they mad
 
 - **Brought to Peanuts Native:** Ori and the Blind Forest: Definitive Edition
 - **Graphics:** Shader keys of copied programs and blending that keeps no NaN (Ori and the Will of the Wisps). (#914, #1211)
-- **Tools:** bananative.ps1 hands a whole word to the tool. (#1633)
+- **Tools:** peanuts-packer.ps1 hands a whole word to the tool. (#1633)
 - **Games:** Ori and the Will of the Wisps starts on Qualcomm's driver and no longer crashes at the start, with a host lock a game's own code lacks. (#1212, #1213)
 - **Graphics:** Compute shaders that pin a subgroup size no longer crash Qualcomm's driver. (#2705)
 
