@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use pack_bridge::{
     app_baseline_window, extract_archive_to_dir, inspect_uepak_json, inspect_unityfs_json,
-    pack_version, parse_spv_pass_spec, rewrite_nso_file, split_shaders_to_dir, spv_passes_run,
+    pack_version, parse_spv_pass_spec, rewrite_nso_file_with, split_shaders_to_dir, spv_passes_run,
 };
 use pnk::ops::{
     compile_profile_file, diff_kit_impact_files, error_json, probe_kit_file, to_json_string,
@@ -21,7 +21,7 @@ fn usage() -> &'static str {
 Usage:
   peanuts-pack split-shaders <input_path> <out_dir> [--mode <auto|dir|romfs|pfs0|nup|nso|uepak|ushaderbytecode|unityfs|file>] [--json]
   peanuts-pack extract-archive <archive_path> <out_dir> [--filter <pattern>] [--json]
-  peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--json]
+  peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--patches <tsv>] [--match-rules <json>] [--json]
   peanuts-pack probe-kit <pnk_path> [--json]
   peanuts-pack compile-profile <runtime_toml> <out_profile_bin> [--baseline <u32>] [--json]
   peanuts-pack diff-kit <pnk_path> <current_pack_dir> [--json]
@@ -158,6 +158,8 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut module_opt: Option<&str> = None;
     let mut target_opt: Option<&str> = None;
+    let mut patches_opt: Option<&str> = None;
+    let mut rules_opt: Option<&str> = None;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -174,6 +176,14 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
                     .get(i)
                     .ok_or_else(|| PnkError::new("usage", "--target requires a value"))?;
                 target_opt = Some(val.as_str());
+            }
+            "--patches" => {
+                i += 1;
+                patches_opt = Some(args.get(i).ok_or_else(|| PnkError::new("usage", "--patches requires a value"))?.as_str());
+            }
+            "--match-rules" => {
+                i += 1;
+                rules_opt = Some(args.get(i).ok_or_else(|| PnkError::new("usage", "--match-rules requires a value"))?.as_str());
             }
             opt if opt.starts_with("--") => {
                 return Err(PnkError::new("usage", format!("unknown option {opt}")));
@@ -197,11 +207,13 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
         (None, None) => "android",
         (Some(_), Some(_)) => return Err(PnkError::new("usage", "target passed twice")),
     };
-    let sha = rewrite_nso_file(
+    let sha = rewrite_nso_file_with(
         Path::new(positionals[0]),
         Path::new(positionals[1]),
         module_name,
         target,
+        patches_opt.map(Path::new),
+        rules_opt.map(Path::new),
     )?;
     let json = serde_json::json!({
         "ok": true,

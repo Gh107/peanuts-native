@@ -5,8 +5,10 @@ pub mod eh_frame;
 pub mod jtforms;
 pub mod jumptab;
 pub mod nso;
+pub mod nso_match;
 pub mod patches;
 pub mod rewrite;
+pub mod sdkgates;
 pub mod spin;
 pub mod x18fn;
 

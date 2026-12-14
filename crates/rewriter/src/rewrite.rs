@@ -49,6 +49,8 @@ pub struct RewriteOptions<'a> {
     pub patch_ops: Option<&'a PatchManifest>,
     pub allow_raw_cuts: bool,
     pub front_override: Option<usize>,
+    /// Function-matched cuts by module name (`MATCH_CUTS`, e.g. sdk_patches.py's SDK-wide rules), tried when the build has no registered cuts.
+    pub match_rules: Option<&'a BTreeMap<String, Vec<crate::nso_match::MatchRule>>>,
 }
 
 impl<'a> Default for RewriteOptions<'a> {
@@ -60,6 +62,7 @@ impl<'a> Default for RewriteOptions<'a> {
             patch_ops: None,
             allow_raw_cuts: false,
             front_override: None,
+            match_rules: None,
         }
     }
 }
@@ -81,6 +84,8 @@ pub struct RewriteOutput {
     pub key_page_off: usize,
     pub text_end: usize,
     pub build_id: String,
+    /// `<name>.match.tsv`, written for a build without registered cuts when match rules were tried
+    pub match_tsv: Option<String>,
 }
 
 impl RewriteOutput {
@@ -96,6 +101,9 @@ impl RewriteOutput {
         std::fs::write(p("obs.tsv"), self.obs_tsv.as_bytes())?;
         std::fs::write(p("changed.tsv"), self.changed_tsv.as_bytes())?;
         std::fs::write(p("orig.bin"), &self.orig_bin)?;
+        if let Some(m) = &self.match_tsv {
+            std::fs::write(p("match.tsv"), m.as_bytes())?;
+        }
         Ok(())
     }
 }
@@ -536,6 +544,31 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             obs_list.extend(o.iter().cloned());
         }
         rules.extend(tables.rules.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+
+    // Function-matched cuts for a build without registered ones (patch_nso.py "if BUILD_ID not in PATCHES['CUTS']"): the rules of this module name
+    let mut match_tsv: Option<String> = None;
+    let registered = opts.patch_tables.map(|t| t.cuts.contains_key(&build_id)).unwrap_or(false);
+    if !registered {
+        if let Some(rs) = opts.match_rules.and_then(|m| m.get(opts.module_name)) {
+            let mut outcomes = Vec::new();
+            let got = crate::nso_match::resolve(&img, text_end, rs, &mut outcomes).map_err(RewriteError::Internal)?;
+            cuts.extend(got);
+            if !outcomes.is_empty() {
+                let mut t = format!(
+                    "# {} {build_id}: not a registered build. registered: build ID, display version, cuts; patch (the game profile's) or sdk (SDK-wide): name, cut offsets or -, implementation or why not\n",
+                    opts.module_name
+                );
+                for (name, offs, why) in &outcomes {
+                    let o = match offs {
+                        Some(v) if !v.is_empty() => v.iter().map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(","),
+                        _ => "-".to_string(),
+                    };
+                    t.push_str(&format!("sdk\t{name}\t{o}\t{why}\n"));
+                }
+                match_tsv = Some(t);
+            }
+        }
     }
 
     for cut in &cuts {
@@ -1166,9 +1199,28 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         put_word(&mut img, a, b_entry);
     }
 
-    // ---- Observation gates ----
+    // ---- Observation gates: the registered ones, then those the SDK's own symbols name (region_gates, stdalloc_gates) ----
+    {
+        let in_window = |o: usize| windows.iter().any(|w| w[0] <= o && o < *w.last().unwrap() + 4);
+        let (extra, _why_not) = crate::sdkgates::sdk_gates(&img, text_end, &|o| kinds.contains_key(&o) || in_window(o));
+        obs_list.extend(extra);
+    }
     for ob in &obs_list {
         let w = word_at(&img, ob.offset);
+        // site_obs: only an instruction that can be relocated takes a gate
+        if let Some(ci) = jumptab::with_dis(|d| d.one(w, ob.offset)) {
+            let m = ci.mnemonic.as_str();
+            if matches!(m, "adr" | "adrp" | "b" | "bl" | "br" | "blr" | "ret" | "cbz" | "cbnz" | "tbz" | "tbnz")
+                || m.starts_with("b.")
+                || (m.starts_with("ldr") && !ci.op_str.contains('['))
+                || jumptab::has18(&ci)
+            {
+                return Err(RewriteError::Internal(format!(
+                    "observation gate original instruction cannot be relocated {:#x} {} {}",
+                    ob.offset, ci.mnemonic, ci.op_str
+                )));
+            }
+        }
         let hex_w = format!("{w:08x}");
         if hex_w != ob.orig_word_hex {
             return Err(PatchError::ExpectMismatch {
@@ -1481,6 +1533,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     }
 
     Ok(RewriteOutput {
+        match_tsv,
         patched_bin,
         fixups_tsv,
         gates_tsv,

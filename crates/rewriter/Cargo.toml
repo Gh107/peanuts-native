@@ -11,6 +11,7 @@ capstone.workspace = true
 hex.workspace = true
 pnk-patchops.workspace = true
 rayon.workspace = true
+serde_json.workspace = true
 regex.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

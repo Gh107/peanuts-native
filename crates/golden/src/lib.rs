@@ -302,6 +302,96 @@ pub fn fixture_spin_self_loop() -> Vec<u8> {
     build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x55u8; 32])
 }
 
+/// Adds a dynamic table to the `ro` and `data` that `append_mod0_and_eh_frame` made (text of `text_len` bytes): defined symbols
+/// `(name, offset, size)`, imports `(name, GOT slot offset in data)` with their R_AARCH64_JUMP_SLOT relocations (DT_JMPREL, RELA), and
+/// strings put in ro. Symbol table at ro+0x900, its strings right after it (no DT_HASH: the count is (strtab - symtab) / 24).
+pub fn add_dynamic(ro: &mut [u8], text_len: u32, syms: &[(&str, u32, u32)], imports: &[(&str, u32)], ro_strings: &[&[u8]]) {
+    let ro_base = text_len; // image offset of ro (MOD0 is its first word)
+    let data_base = ro_base + ro.len() as u32;
+    let (dyn_at, rela_at, sym_at) = (0x800usize, 0x880usize, 0x900usize);
+    let n = 1 + syms.len() + imports.len();
+    let str_at = sym_at + n * 24;
+    let mut strtab = vec![0u8];
+    let mut sym = vec![0u8; 24]; // the null symbol
+    let mut push = |name: &str, shndx: u16, value: u64, size: u64, strtab: &mut Vec<u8>| {
+        let at = strtab.len() as u32;
+        strtab.extend_from_slice(name.as_bytes());
+        strtab.push(0);
+        sym.extend_from_slice(&at.to_le_bytes());
+        sym.push(0x12); // GLOBAL FUNC
+        sym.push(0);
+        sym.extend_from_slice(&shndx.to_le_bytes());
+        sym.extend_from_slice(&value.to_le_bytes());
+        sym.extend_from_slice(&size.to_le_bytes());
+    };
+    for &(name, off, size) in syms {
+        push(name, 1, off as u64, size as u64, &mut strtab);
+    }
+    let mut rela = Vec::new();
+    for (k, &(name, slot)) in imports.iter().enumerate() {
+        push(name, 0, 0, 0, &mut strtab);
+        let index = (1 + syms.len() + k) as u64;
+        rela.extend_from_slice(&((data_base + slot) as u64).to_le_bytes());
+        rela.extend_from_slice(&((index << 32) | 1026).to_le_bytes());
+        rela.extend_from_slice(&0i64.to_le_bytes());
+    }
+    assert!(ro[dyn_at..].iter().all(|&b| b == 0), "eh_frame reaches the dynamic table");
+    assert!(rela.len() <= sym_at - rela_at && str_at + strtab.len() <= 0xC00);
+    let mut tags: Vec<(i64, u64)> = vec![(5, (ro_base as usize + str_at) as u64), (6, (ro_base as usize + sym_at) as u64), (10, strtab.len() as u64), (11, 24)];
+    if !imports.is_empty() {
+        tags.extend([(23, (ro_base as usize + rela_at) as u64), (2, rela.len() as u64), (20, 7)]);
+    }
+    tags.push((0, 0));
+    assert!(tags.len() * 16 <= rela_at - dyn_at);
+    for (k, (t, v)) in tags.iter().enumerate() {
+        ro[dyn_at + 16 * k..dyn_at + 16 * k + 8].copy_from_slice(&t.to_le_bytes());
+        ro[dyn_at + 16 * k + 8..dyn_at + 16 * k + 16].copy_from_slice(&v.to_le_bytes());
+    }
+    ro[4..8].copy_from_slice(&(dyn_at as i32).to_le_bytes()); // MOD0's dynamic offset, relative to MOD0
+    ro[rela_at..rela_at + rela.len()].copy_from_slice(&rela);
+    ro[sym_at..sym_at + sym.len()].copy_from_slice(&sym);
+    ro[str_at..str_at + strtab.len()].copy_from_slice(&strtab);
+    let mut at = 0xC00;
+    for s in ro_strings {
+        ro[at..at + s.len()].copy_from_slice(s);
+        at += s.len() + 1;
+    }
+}
+
+/// The SDK's address region and allocator functions, named by their symbols (patch_nso.py region_gates and stdalloc_gates): observation gates
+/// 22 and 24 on VammManager::AllocateAddressRegion's and FreeAddressRegion's entries, 23 | x8 << 8 on the one store through the out pointer, and
+/// 25 on both StandardAllocator::Initialize overloads. Hand-written bodies with the shape the gates look for; synthetic, not from any game.
+pub fn fixture_sdk_symbol_gates() -> Vec<u8> {
+    let mut w = vec![NOP; 0x100];
+    let put = |w: &mut Vec<u32>, at: u32, body: &[u32]| w[(at / 4) as usize..(at / 4) as usize + body.len()].copy_from_slice(body);
+    let ask: [u32; 7] = [
+        0xA9BE_7BFD, // stp x29, x30, [sp, #-0x20]!
+        0xAA01_03F3, // mov x19, x1
+        0xAA02_03E0, // mov x0, x2
+        0xD282_0008, // mov x8, #0x1000
+        0xF900_0268, // str x8, [x19]
+        0xA8C2_7BFD, // ldp x29, x30, [sp], #0x20
+        RET,
+    ];
+    let free: [u32; 2] = [0xD280_0000, RET]; // mov x0, #0
+    let init: [u32; 2] = [0xAA02_03E0, RET]; // mov x0, x2
+    let init_b: [u32; 2] = [0xD280_0003, RET]; // mov x3, #0
+    put(&mut w, 0x100, &ask);
+    put(&mut w, 0x140, &free);
+    put(&mut w, 0x180, &init);
+    put(&mut w, 0x1C0, &init_b);
+    let fns = vec![(0x100, 28), (0x140, 8), (0x180, 8), (0x1C0, 8)];
+    let (mut ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
+    let syms = [
+        ("_ZN2nn2os6detail11VammManager21AllocateAddressRegionEPmm", 0x100, 28),
+        ("_ZN2nn2os6detail11VammManager17FreeAddressRegionEm", 0x140, 8),
+        ("_ZN2nn3mem17StandardAllocator10InitializeEPvm", 0x180, 8),
+        ("_ZN2nn3mem17StandardAllocator10InitializeEPvmb", 0x1C0, 8),
+    ];
+    add_dynamic(&mut ro, (w.len() * 4) as u32, &syms, &[], &[]);
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x66u8; 32])
+}
+
 /// Fixture 3: 4 MB synthetic benchmark NSO with thousands of `x18`, `svc`, `tpidr*`, `ldxr`/`stxr`, and spin-wait sites.
 pub fn fixture_benchmark_4mb() -> Vec<u8> {
     let total_words = 1024 * 1024; // 4 MiB text

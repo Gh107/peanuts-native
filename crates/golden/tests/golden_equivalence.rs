@@ -141,3 +141,73 @@ fn patch_ops_expect_verification_and_pattern_matching() {
     assert_eq!(out.diagnostics.len(), 1);
     assert_eq!(out.diagnostics[0].patch_id, "bad_expect");
 }
+
+/// nso_match.py's function fingerprints (MATCH_CUTS) and the Rust ones agree for every complete unwind function of the fixtures.
+#[test]
+fn match_fingerprints_equal_python() {
+    let python = golden::resolve_python().expect("Python interpreter missing for golden parity tests");
+    for (name, nso) in [
+        ("core_rewrites", golden::fixture_core_rewrites()),
+        ("jump_tables", golden::fixture_jump_tables()),
+        ("windows_and_spin", golden::fixture_windows_and_spin()),
+        ("x18_classes", golden::fixture_x18_classes()),
+    ] {
+        let path = std::env::temp_dir().join(format!("peanuts_golden_fp_{name}_{}.nso", std::process::id()));
+        std::fs::write(&path, &nso).unwrap();
+        let script = r#"import sys, json; sys.path.insert(0, sys.argv[2]); import nso, nso_match
+m = nso.load(open(sys.argv[1], 'rb').read()); im = nso_match.Image(bytes(m.image), m.text_end); out = {}
+for s in im.functions:
+    try: out[s] = im.fingerprint(s)
+    except nso_match.MatchError: out[s] = None
+print(json.dumps(out))"#;
+        let out = std::process::Command::new(&python)
+            .arg("-c")
+            .arg(script)
+            .arg(&path)
+            .arg(golden::repo_root().join("packer"))
+            .output()
+            .expect("run python");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let py: std::collections::BTreeMap<String, Option<String>> = serde_json_lite(&String::from_utf8_lossy(&out.stdout));
+        let module = load_module(&nso, "main").unwrap();
+        let rs = rewriter::nso_match::fingerprints(&module.image, module.text_end()).unwrap();
+        assert_eq!(py.len(), rs.len(), "[{name}] function count");
+        for (start, fp) in &rs {
+            assert_eq!(py.get(&start.to_string()), Some(fp), "[{name}] fingerprint of the function at {start:#x}");
+        }
+        let _ = std::fs::remove_file(&path);
+        println!("[MATCH FINGERPRINTS OK] {name}: {} functions", rs.len());
+    }
+}
+
+/// `{"start": "hex" | null, ...}` as json.dumps writes it (no serde in this crate's tests).
+fn serde_json_lite(s: &str) -> std::collections::BTreeMap<String, Option<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let body = s.trim().trim_start_matches('{').trim_end_matches('}');
+    for item in body.split(", ").filter(|x| !x.is_empty()) {
+        let (k, v) = item.split_once(": ").unwrap();
+        let k = k.trim_matches('"').to_string();
+        let v = if v == "null" { None } else { Some(v.trim_matches('"').to_string()) };
+        out.insert(k, v);
+    }
+    out
+}
+
+/// The observation gate numbers a rewrite wrote (`.obs.tsv`'s second column), to check a fixture reached the pass it was made for.
+fn obs_ids(nso: &[u8]) -> Vec<u32> {
+    let (rs_map, _, _) = run_rust_rewriter("main", nso, RewriteTarget::Android);
+    let obs = String::from_utf8_lossy(rs_map.get("main.obs.tsv").map(|v| v.as_slice()).unwrap_or(&[])).to_string();
+    obs.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split('\t').nth(1)).filter_map(|v| v.parse().ok()).collect()
+}
+
+#[test]
+fn golden_parity_sdk_symbol_gates() {
+    // VammManager::AllocateAddressRegion / FreeAddressRegion and both StandardAllocator::Initialize overloads, named by the module's own symbols:
+    // patch_nso.py gates them (22, 23 | x8 << 8, 24, 25, 25) in any build, without a build ID
+    let nso = golden::fixture_sdk_symbol_gates();
+    verify_fixture_parity("sdk_symbol_gates", &nso, RewriteTarget::Android);
+    verify_fixture_parity("sdk_symbol_gates", &nso, RewriteTarget::Apple);
+    let mut ids = obs_ids(&nso);
+    ids.sort();
+    assert_eq!(ids, vec![22, 24, 25, 25, 23 | 8 << 8], "gates of the SDK's symbols");
+}

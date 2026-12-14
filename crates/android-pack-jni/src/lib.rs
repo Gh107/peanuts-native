@@ -156,6 +156,19 @@ pub fn rewrite_nso_file(
     module_name: &str,
     target_str: &str,
 ) -> Result<String, PnkError> {
+    rewrite_nso_file_with(nso_path, out_dir, module_name, target_str, None, None)
+}
+
+/// `rewrite_nso_file` with the rewriter's data: a patch table (`sdk_patches.tsv` or a profile's `patches.tsv`: registered cuts by build ID) and
+/// function-match rules as JSON (`packer/match_rules_json.py`: `{module: [rule, ...]}`), tried for a build the table has no cuts for.
+pub fn rewrite_nso_file_with(
+    nso_path: &Path,
+    out_dir: &Path,
+    module_name: &str,
+    target_str: &str,
+    patches_tsv: Option<&Path>,
+    match_json: Option<&Path>,
+) -> Result<String, PnkError> {
     let target = match target_str {
         "apple" => RewriteTarget::Apple,
         "android" => RewriteTarget::Android,
@@ -187,9 +200,25 @@ pub fn rewrite_nso_file(
     let raw = fs::read(nso_path)
         .map_err(|e| PnkError::new("io", format!("rewrite_nso ({}): {e}", nso_path.display())))?;
     let module = load_module(&raw, module_name).map_err(|e| PnkError::new("nso", e.to_string()))?;
+    let tables = match patches_tsv {
+        Some(p) => Some(
+            rewriter::parse_patches_tsv(&fs::read(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?)
+                .map_err(|e| PnkError::new("patches", format!("{}: {e}", p.display())))?,
+        ),
+        None => None,
+    };
+    let rules = match match_json {
+        Some(p) => Some(
+            rewriter::nso_match::parse_rules_json(&fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?)
+                .map_err(|e| PnkError::new("match_rules", e))?,
+        ),
+        None => None,
+    };
     let opts = RewriteOptions {
         module_name,
         target,
+        patch_tables: tables.as_ref(),
+        match_rules: rules.as_ref(),
         ..Default::default()
     };
     let out = rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
