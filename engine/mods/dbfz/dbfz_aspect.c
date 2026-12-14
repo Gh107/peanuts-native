@@ -11,6 +11,12 @@
 #include <stdatomic.h>
 #include <time.h>
 
+static const char *mod_env_get(const char *key) {
+    if (dbfz_host && dbfz_host->size >= offsetof(dm_mod_host_t, env_get) + sizeof(dbfz_host->env_get) && dbfz_host->env_get)
+        return dbfz_host->env_get(key);
+    return NULL;
+}
+
 #define DBFZ_MAIN_BUILD "39adb54619956c8e93d3a37777f32ece"
 static _Atomic int g_win_w, g_win_h;   // the game window's size as r.SetRes set it last (the UI hook moves only what is drawn into the window itself)
 
@@ -23,8 +29,8 @@ static double parse_shape(const char *e) {
 static double shape(void) {
     static double s = -1;
     if (s >= 0) return s;
-    const char *src = "DM_DBFZ_ASPECT", *e = getenv(src);
-    if (!e || !*e) { src = "DM_VK_PICTURE_ASPECT"; e = getenv(src); }
+    const char *src = "DM_DBFZ_ASPECT", *e = mod_env_get(src);
+    if (!e || !*e) { src = "DM_VK_PICTURE_ASPECT"; e = mod_env_get(src); }
     s = parse_shape(e);
     if (s && (s < 0.4 || s > 4.0)) { LOG("[RED] dbfz aspect: %s=%s is out of range (0.4 to 4): the game's own size", src, e); s = 0; }
     if (s && fabs(s - 16.0 / 9.0) < 0.01) s = 0;
@@ -38,7 +44,7 @@ static double shape(void) {
 // DM_DBFZ_CAM_LOG=<n> (live, DM_CTL env): logs the next n views (FMinimalViewInfo: location +0, rotation +0xc, FOV +0x18, aspect ratio +0x28) with the frame number
 static void cam_log(const uint8_t *vi, int axis) {
     static unsigned n; static char last[16]; static int left;
-    if (!(n++ & 63)) { const char *e = getenv("DM_DBFZ_CAM_LOG"); if (!e) e = ""; if (strncmp(e, last, sizeof last - 1)) { snprintf(last, sizeof last, "%s", e); left = atoi(e); } }
+    if (!(n++ & 63)) { const char *e = mod_env_get("DM_DBFZ_CAM_LOG"); if (!e) e = ""; if (strncmp(e, last, sizeof last - 1)) { snprintf(last, sizeof last, "%s", e); left = atoi(e); } }
     if (left <= 0) return;
     left--; const float *v = (const float *)vi;
     LOG("dbfz cam f%llu loc %.1f %.1f %.1f rot %.2f %.2f %.2f fov %.3f aspect %.4f axis %d", (unsigned long long)vka_frame(), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[10], axis);
@@ -48,7 +54,7 @@ static void view_constrain(uint64_t *r) {
     uint8_t *vi = (uint8_t *)r[20];
     if (!shape()) { cam_log(vi, r[1] ? *(uint8_t *)r[1] : 255); return; }
     if (vi[0x2c] & 1) vi[0x2c] &= (uint8_t)~1;
-    static int axis = -2; if (axis == -2) { const char *e = getenv("DM_DBFZ_AXIS"); axis = e && *e ? atoi(e) : 1; LOG("dbfz aspect: camera letterbox off, aspect axis %d (DM_DBFZ_AXIS)", axis); }
+    static int axis = -2; if (axis == -2) { const char *e = mod_env_get("DM_DBFZ_AXIS"); axis = e && *e ? atoi(e) : 1; LOG("dbfz aspect: camera letterbox off, aspect axis %d (DM_DBFZ_AXIS)", axis); }
     if (axis >= 0 && axis <= 2 && r[1]) { uint8_t *ax = (uint8_t *)r[1]; if (*ax != axis) *ax = (uint8_t)axis; }
     cam_log(vi, r[1] ? *(uint8_t *)r[1] : 255);
     // Character select: its backdrop is a flat 16:9 card filling the fixed menu camera's view (loc 0 800 0, yaw -90, FOV 54) far behind the fighters, so another shape
@@ -62,9 +68,9 @@ static void view_constrain(uint64_t *r) {
     // (a fixed dolly, for measuring), _SHIFT. The view info is a copy made for each projection, so its
     // fields are set afresh every time (the cam log shows the game's own values, never these)
     static unsigned cn; static float zoom = 1.15f, d1 = 680.0f, d2 = 3650.0f, back = -1.0f, shift = -1.0f;
-    if (!(cn++ & 63)) { const char *e = getenv("DM_DBFZ_COVER"); zoom = e && *e ? strtof(e, NULL) : 1.15f;
-                        e = getenv("DM_DBFZ_CS_D1"); d1 = e && *e ? strtof(e, NULL) : 680.0f; e = getenv("DM_DBFZ_CS_D2"); d2 = e && *e ? strtof(e, NULL) : 3650.0f;
-                        e = getenv("DM_DBFZ_CS_BACK"); back = e && *e ? strtof(e, NULL) : -1.0f; e = getenv("DM_DBFZ_CS_SHIFT"); shift = e && *e ? strtof(e, NULL) : -1.0f; }
+    if (!(cn++ & 63)) { const char *e = mod_env_get("DM_DBFZ_COVER"); zoom = e && *e ? strtof(e, NULL) : 1.15f;
+                        e = mod_env_get("DM_DBFZ_CS_D1"); d1 = e && *e ? strtof(e, NULL) : 680.0f; e = mod_env_get("DM_DBFZ_CS_D2"); d2 = e && *e ? strtof(e, NULL) : 3650.0f;
+                        e = mod_env_get("DM_DBFZ_CS_BACK"); back = e && *e ? strtof(e, NULL) : -1.0f; e = mod_env_get("DM_DBFZ_CS_SHIFT"); shift = e && *e ? strtof(e, NULL) : -1.0f; }
     float *v = (float *)vi, *off = (float *)(vi + 0x550);
     int w = g_win_w, h = g_win_h; double win = w > 0 && h > 0 ? (double)w / h : shape(), fw = win / (16.0 / 9.0);   // fw > 1: wider than 16:9
     int pose = v[0] == 0.0f && v[1] == 800.0f && v[2] == 0.0f && v[3] == 0.0f && v[4] == -90.0f && v[5] == 0.0f;
@@ -104,7 +110,7 @@ static void res_parsed(uint64_t *r, int param) {
     // Docked, the game renders 1440 rows instead of 1080 at a picture shape (1920x1440 at 4:3, downsampled to the screen): the Retroid Pocket Nova's Adreno 740 draws a
     // battle in 7-8 ms there (5 ms at 1440x1080), 60 fps held. DM_DBFZ_HEIGHT=<rows> picks another height (1080: the game's own)
     static int want_h = -1;
-    if (want_h < 0) { const char *e = getenv("DM_DBFZ_HEIGHT"); want_h = e && *e ? atoi(e) : 1440; if (want_h < 360 || want_h > 2160) want_h = 1080;
+    if (want_h < 0) { const char *e = mod_env_get("DM_DBFZ_HEIGHT"); want_h = e && *e ? atoi(e) : 1440; if (want_h < 360 || want_h > 2160) want_h = 1080;
                       LOG("dbfz aspect: docked height %d (DM_DBFZ_HEIGHT)", want_h); }
     if (want_h && h == 1080 && s < 16.0 / 9.0) { h = want_h; *ph = h; }   // (wider: the game's 1080 rows, already more pixels than its 1920x1080)
     int32_t nw = (int32_t)lround(h * s / 8.0) * 8;
@@ -127,10 +133,10 @@ static int g_ui_on = 1, g_ui_logleft;
 static void ui_live(void) {
     static unsigned n; static char last[16];
     if (n++ & 255) return;
-    const char *e = getenv("DM_DBFZ_UI"); g_ui_on = !(e && *e == '0');
-    e = getenv("DM_DBFZ_UI_LOG"); if (!e) e = "";
+    const char *e = mod_env_get("DM_DBFZ_UI"); g_ui_on = !(e && *e == '0');
+    e = mod_env_get("DM_DBFZ_UI_LOG"); if (!e) e = "";
     if (strncmp(e, last, sizeof last - 1)) { snprintf(last, sizeof last, "%s", e); if (atoi(e) > 0) g_ui_logleft = atoi(e); }
-    e = getenv("DM_DBFZ_VSCAM"); g_vscam = !(e && *e == '0');
+    e = mod_env_get("DM_DBFZ_VSCAM"); g_vscam = !(e && *e == '0');
 }
 enum { UI_SEEN = 1 << 16 };
 static _Atomic uint64_t g_ui_seen[UI_SEEN];   // address >> 2 << 32 | the y bits written there
@@ -322,7 +328,7 @@ static void ui_hook(uint64_t vs, uint64_t vb, uint32_t stride, uint64_t ib, int 
 }
 static void ui_init(void) {
     const char *e;
-    if ((e = getenv("DM_DBFZ_UI_VS")) && *e) for (const char *p = e; *p && g_ui_nvs < 16; ) { char *q; uint64_t k = strtoull(p, &q, 16); if (q == p) break; g_ui_vs[g_ui_nvs++] = k; p = *q == ',' ? q + 1 : q; }
+    if ((e = mod_env_get("DM_DBFZ_UI_VS")) && *e) for (const char *p = e; *p && g_ui_nvs < 16; ) { char *q; uint64_t k = strtoull(p, &q, 16); if (q == p) break; g_ui_vs[g_ui_nvs++] = k; p = *q == ',' ? q + 1 : q; }
     dbfz_host->vertex_hook(ui_hook);
 }
 

@@ -16,6 +16,7 @@
 // which no server it reaches here presents.
 #include "pn_trust.h"
 #include "pn_nextendo_ca.h"
+#include "../../include/pn_rt_env.h"
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/x509_crt.h>
@@ -56,7 +57,7 @@ static void init(void) {
     mbedtls_x509_crt_parse(&g_nextendo, (const unsigned char *)pn_nextendo_ca_pem, sizeof pn_nextendo_ca_pem);
     for (unsigned i = 0; i < sizeof g_default_pins / sizeof *g_default_pins; i++)
         add_pin(g_default_pins[i].host, strlen(g_default_pins[i].host), g_default_pins[i].key, strlen(g_default_pins[i].key));
-    const char *e = getenv("PN_NEXTENDO_PIN");   // host=key[,host=key...] (the launcher's alone: dev.peanuts.online.OnlineEnv)
+    const char *e = pn_env_get("PN_NEXTENDO_PIN");   // host=key[,host=key...] (the launcher's alone: dev.peanuts.online.OnlineEnv)
     for (const char *p = e; p && *p;) {
         const char *q = strchr(p, ','), *eq = strchr(p, '='); size_t n = q ? (size_t)(q - p) : strlen(p);
         if (eq && eq < p + n) add_pin(p, (size_t)(eq - p), eq + 1, (size_t)(p + n - eq - 1));

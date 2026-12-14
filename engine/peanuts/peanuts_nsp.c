@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "peanuts_nsp.h"
+#include "../include/pn_rt_env.h"
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
@@ -81,7 +82,7 @@ static int fd_part(const char *file, int *fd) {
 }
 
 static int keys_ready(char *why, size_t wn) {
-    const char *kp = getenv("DM_NX_KEYS");
+    const char *kp = pn_env_get("DM_NX_KEYS");
     if (!kp || !*kp) { snprintf(why, wn, "DM_NX_KEYS is not set: it names the keys file (prod.keys) a dump is read with"); return -1; }
     if (nx_keys.loaded && !strcmp(g_keys_path, kp)) return 0;
     g_keys_path[0] = 0;

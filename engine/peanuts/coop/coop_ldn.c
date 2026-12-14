@@ -2,6 +2,7 @@
 // StationConnected 5), the 0x480 NetworkInfo the host builds, scan and connect over the transport, configuration and address classes. Layouts and
 // result codes follow switchbrew. The host is node 0 at 169.254.S.1; a station with node id k is 169.254.S.(k+1).
 #include "coop_int.h"
+#include "../../include/pn_rt_env.h"
 #include <stdio.h>
 
 // nxnative's constant local user (hle_account.c k_uid), the default when DM_UID is unset
@@ -181,7 +182,7 @@ int coop_cfg_parse_ex(coop_cfg *c, const char *coop, const char *uid, const char
     return 1;
 }
 int coop_env_uid(uint8_t out[16]) {
-    const char *c = getenv("DM_COOP"), *u = getenv("DM_UID");
+    const char *c = pn_env_get("DM_COOP"), *u = pn_env_get("DM_UID");
     return c && *c && strcmp(c, "off") && strcmp(c, "0") && u && !parse_uid(u, out);
 }
 coop_node *coop_env_node(const coop_hooks *hooks) {
@@ -190,17 +191,17 @@ coop_node *coop_env_node(const coop_hooks *hooks) {
     if (!done) {
         done = 1;
         coop_cfg c; char err[320] = "", jm[96], msg[360];
-        const char *mode = getenv("DM_COOP"), *inet = getenv("DM_COOP_INTERNET"), *room = getenv("DM_COOP_ROOM"), *relay = getenv("DM_COOP_RELAY");
+        const char *mode = pn_env_get("DM_COOP"), *inet = pn_env_get("DM_COOP_INTERNET"), *room = pn_env_get("DM_COOP_ROOM"), *relay = pn_env_get("DM_COOP_RELAY");
 #ifndef COOP_INTERNET_PLAY
         // LAN only unless built with COOP_INTERNET_PLAY: neither the app, the environment nor a game pack turns on unencrypted internet play or the relay.
         if (inet && *inet && strcmp(inet, "0") && hooks && hooks->log) hooks->log(hooks->user, "DM_COOP_INTERNET ignored: this build plays on the LAN only");
         inet = NULL; relay = NULL;
 #endif
-        const char *join = getenv("DM_COOP_JOIN");   // the launcher's "Join address" under its Link Play switch: auto becomes join:<it>
+        const char *join = pn_env_get("DM_COOP_JOIN");   // the launcher's "Join address" under its Link Play switch: auto becomes join:<it>
         int joined = join && *join && mode && !strcmp(mode, "auto") && strlen(join) < 64;
         if (joined) { snprintf(jm, sizeof jm, "join:%s", join); mode = jm; }
-        int r = coop_cfg_parse_ex(&c, mode, getenv("DM_UID"), inet, room, relay, err, sizeof err);
-        const char *t = getenv("DM_COOP_TCP"), *d = getenv("DM_COOP_DISCOVERY");
+        int r = coop_cfg_parse_ex(&c, mode, pn_env_get("DM_UID"), inet, room, relay, err, sizeof err);
+        const char *t = pn_env_get("DM_COOP_TCP"), *d = pn_env_get("DM_COOP_DISCOVERY");
         c.tcp_only = t && *t && strcmp(t, "0");
         if (d && !strcmp(d, "0")) c.discovery = 0;
         if (hooks) c.hooks = *hooks;
@@ -213,7 +214,7 @@ coop_node *coop_env_node(const coop_hooks *hooks) {
             coop_logf(node, "DM_COOP %s%s%s, port %u, peers: %s, Uid %016llx%016llx%s%s", c.role == COOP_ROLE_HOST ? "host" : c.role == COOP_ROLE_JOIN ? "join " : "auto",
                       c.role == COOP_ROLE_JOIN ? a : "", c.role == COOP_ROLE_AUTO && !c.discovery ? " (DNS-SD off)" : "", c.port,
                       c.scope == COOP_SCOPE_LOOPBACK ? "loopback only" : c.scope == COOP_SCOPE_INTERNET ? "any address that proves the room code" : "loopback, private and link-local addresses only",
-                      (unsigned long long)get64(u), (unsigned long long)get64(u + 8), getenv("DM_UID") ? "" : " (the constant: DM_UID unset)",
+                      (unsigned long long)get64(u), (unsigned long long)get64(u + 8), pn_env_get("DM_UID") ? "" : " (the constant: DM_UID unset)",
                       c.tcp_only ? ", game datagrams over the control link (DM_COOP_TCP)" : "");
             if (c.auth) {
                 char shown[COOP_ROOM_SHOWN]; coop_room_format(c.room, shown);
