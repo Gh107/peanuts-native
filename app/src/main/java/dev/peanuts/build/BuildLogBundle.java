@@ -46,6 +46,7 @@ public final class BuildLogBundle {
     public static final long MAX_AGE = 24L * 3600 * 1000;
     public static final int KEEP = 5;
     private static final Pattern NAME = Pattern.compile("build-log-[0-9A-F]{16}-[0-9]{8}-[0-9]{6}(?:-[0-9a-f]{32})?\\.zip");
+    private static final Pattern RUNTIME_NAME = Pattern.compile("runtime-log-(?:[0-9A-F]{16}|[a-z0-9_-]{1,32})-[0-9]{8}-[0-9]{6}(?:-[0-9a-f]{32})?\\.zip");
     private static final Pattern SECRET = Pattern.compile(".*(KEY|TOKEN|SECRET|PASS|AUTH|COOKIE|CREDENTIAL).*");
 
     private BuildLogBundle() {}
@@ -58,8 +59,27 @@ public final class BuildLogBundle {
         return "build-log-" + BuildLog.title(titleId) + "-" + stamp + "-" + java.util.UUID.randomUUID().toString().replace("-", "") + ".zip";
     }
 
-    /** Whether a name is one {@link #zipName} makes: no folder, no other file of the app's storage */
-    public static boolean validName(String n) { return n != null && NAME.matcher(n).matches(); }
+    /** File name for a centralized runtime log bundle (<title ID> or a safe tag such as selftest/run). */
+    public static String runtimeZipName(String titleIdOrTag, long time) {
+        String id = BuildLog.title(titleIdOrTag);
+        if (id == null) {
+            String raw = titleIdOrTag == null ? "" : titleIdOrTag.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+            if (raw.length() > 32) raw = raw.substring(0, 32);
+            id = raw.isEmpty() ? "run" : raw;
+        }
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date(time));
+        return "runtime-log-" + id + "-" + stamp + "-" + java.util.UUID.randomUUID().toString().replace("-", "") + ".zip";
+    }
+
+    /** Extracts a normalized 16-hex title ID from a run log file name (&lt;title ID&gt;-&lt;stamp&gt;.log), or null. */
+    public static String titleIdFromLogName(String fileName) {
+        if (fileName == null) return null;
+        int dash = fileName.indexOf('-');
+        return dash > 0 ? BuildLog.title(fileName.substring(0, dash)) : null;
+    }
+
+    /** Whether a name is one {@link #zipName} or {@link #runtimeZipName} makes: no folder, no other file of the app's storage */
+    public static boolean validName(String n) { return n != null && (NAME.matcher(n).matches() || RUNTIME_NAME.matcher(n).matches()); }
 
     /** Deletes the bundles in dir older than maxAge, and all but the newest keep; other files are not touched */
     public static void clean(File dir, long now, long maxAge, int keep) {

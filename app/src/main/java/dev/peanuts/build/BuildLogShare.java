@@ -45,8 +45,8 @@ import java.util.regex.Pattern;
  */
 public final class BuildLogShare {
     private static final String TAG = Prepare.TAG, PREFS = "peanuts_buildlog";
-    /** The tags whose lines go into logcat.txt: the build's, the packer's, the launcher's, and the platform's crash reports of the app's processes */
-    private static final Set<String> TAGS = new LinkedHashSet<>(Arrays.asList("peanuts.build", "nxpack", "peanuts", "peanuts-ctl", "AndroidRuntime", "DEBUG", "libc", "System.err"));
+    /** The tags whose lines go into logcat.txt: the build's, the packer's, the launcher's, the host's, and the platform's crash reports of the app's processes */
+    private static final Set<String> TAGS = new LinkedHashSet<>(Arrays.asList("peanuts.build", "nxpack", "peanuts", "nxnative", "peanuts-ctl", "AndroidRuntime", "DEBUG", "libc", "System.err"));
     private static final Pattern LOGCAT = Pattern.compile("^\\S+ \\S+\\s+\\d+\\s+\\d+ [VDIWEF] ([^:]*?)\\s*: .*");
     static final int LOGCAT_LINES = 3000, EXITS_PER_PROCESS = 5;
 
@@ -183,6 +183,38 @@ public final class BuildLogShare {
         return out;
     }
 
+    /** Shared App and Phone section used by both build and runtime log bundle summaries. */
+    static void appendAppAndPhone(BuildLogBundle.Text s, Context c, String titleId, long now) {
+        String meminfo = BuildMemory.readMeminfo();
+        long total = BuildMemory.meminfoMb(meminfo, "MemTotal"), avail = BuildMemory.meminfoMb(meminfo, "MemAvailable");
+        s.head("App");
+        s.kv("package", c.getPackageName());
+        s.kv("version", dev.peanuts.app.BuildConfig.VERSION_NAME + " (" + dev.peanuts.app.BuildConfig.VERSION_CODE + ")");
+        s.kv("build tag", Upstream.buildTag(c));
+        s.kv("commit", dev.peanuts.app.BuildConfig.NX_COMMIT + dev.peanuts.app.BuildConfig.NX_DIRTY + " (" + dev.peanuts.app.BuildConfig.NX_BRANCH + ")");
+        s.kv("pack engine", dev.peanuts.app.BuildConfig.NX_PACK_ENGINE + ("fake".equals(dev.peanuts.app.BuildConfig.NX_PACK_ENGINE) ? " (simulated: a test build, its step logs are made up)" : ""));
+        s.kv("shader chains", dev.peanuts.app.BuildConfig.NX_DMSH_CHAIN + " / " + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + ", translator " + dev.peanuts.app.BuildConfig.NX_XLATE_SOURCE);
+        try { s.kv("installed", BuildLogBundle.time(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime)); } catch (Exception e) { s.kv("installed", "?"); }
+        if (titleId != null) s.kv("build kits", Kits.shareLine(c, titleId, pack(c, titleId)));
+
+        s.head("Phone");
+        s.kv("model", Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")");
+        s.kv("chip", Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL);
+        s.kv("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+        s.kv("memory", "total " + total + " MB, available " + avail + " MB, swap " + BuildMemory.meminfoMb(meminfo, "SwapFree") + " of " + BuildMemory.meminfoMb(meminfo, "SwapTotal") + " MB free");
+        ActivityManager am = c.getSystemService(ActivityManager.class);
+        if (am != null) {
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            s.kv("low memory now", mi.lowMemory + " (Android's threshold " + mi.threshold / 1048576 + " MB)");
+            boolean pack = false, game = false;
+            List<ActivityManager.RunningAppProcessInfo> rp = am.getRunningAppProcesses();
+            if (rp != null) for (ActivityManager.RunningAppProcessInfo p : rp) { if (p.processName.endsWith(":pack")) pack = true; if (p.processName.endsWith(":game")) game = true; }
+            s.kv("processes now", "main" + (pack ? ", :pack (the packer)" : "") + (game ? ", :game" : ""));
+        }
+    }
+
+    /** The bundle's own name: a build log */
     private static String nameOf(List<BuildLogBundle.Job> jobs, File log, String t) {
         for (BuildLogBundle.Job j : jobs) {
             String json = BuildLogBundle.head(j.file, 1 << 20);
@@ -281,32 +313,7 @@ public final class BuildLogShare {
             if (json != null && "failed".equals(BuildLogBundle.field(json, "state"))) { BuildLogBundle.errorBlock(s, json, logText); break; }
         }
 
-        s.head("App");
-        s.kv("package", c.getPackageName());
-        s.kv("version", dev.peanuts.app.BuildConfig.VERSION_NAME + " (" + dev.peanuts.app.BuildConfig.VERSION_CODE + ")");
-        s.kv("build tag", Upstream.buildTag(c));
-        s.kv("commit", dev.peanuts.app.BuildConfig.NX_COMMIT + dev.peanuts.app.BuildConfig.NX_DIRTY + " (" + dev.peanuts.app.BuildConfig.NX_BRANCH + ")");
-        s.kv("pack engine", dev.peanuts.app.BuildConfig.NX_PACK_ENGINE + ("fake".equals(dev.peanuts.app.BuildConfig.NX_PACK_ENGINE) ? " (simulated: a test build, its step logs are made up)" : ""));
-        s.kv("shader chains", dev.peanuts.app.BuildConfig.NX_DMSH_CHAIN + " / " + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + ", translator " + dev.peanuts.app.BuildConfig.NX_XLATE_SOURCE);
-        try { s.kv("installed", BuildLogBundle.time(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime)); } catch (Exception e) { s.kv("installed", "?"); }
-
-        s.kv("build kits", Kits.shareLine(c, t, pack(c, t)));   // an issue from an unsigned build kit is told apart here (Kits.mark)
-
-        s.head("Phone");
-        s.kv("model", Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")");
-        s.kv("chip", Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL);
-        s.kv("android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
-        s.kv("memory", "total " + total + " MB, available " + avail + " MB, swap " + BuildMemory.meminfoMb(meminfo, "SwapFree") + " of " + BuildMemory.meminfoMb(meminfo, "SwapTotal") + " MB free");
-        ActivityManager am = c.getSystemService(ActivityManager.class);
-        if (am != null) {
-            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-            am.getMemoryInfo(mi);
-            s.kv("low memory now", mi.lowMemory + " (Android's threshold " + mi.threshold / 1048576 + " MB)");
-            boolean pack = false, game = false;
-            List<ActivityManager.RunningAppProcessInfo> rp = am.getRunningAppProcesses();
-            if (rp != null) for (ActivityManager.RunningAppProcessInfo p : rp) { if (p.processName.endsWith(":pack")) pack = true; if (p.processName.endsWith(":game")) game = true; }
-            s.kv("processes now", "main" + (pack ? ", :pack (the packer)" : "") + (game ? ", :game" : ""));
-        }
+        appendAppAndPhone(s, c, t, now);
 
         s.head("Build in this app process");
         Map<String, Object> snap = BuildPipeline.snapshot();

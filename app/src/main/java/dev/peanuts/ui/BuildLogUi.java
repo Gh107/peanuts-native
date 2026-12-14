@@ -23,13 +23,13 @@ import dev.peanuts.build.BuildLog;
 import dev.peanuts.build.BuildLogBundle;
 import dev.peanuts.build.BuildLogProvider;
 import dev.peanuts.build.BuildLogShare;
+import dev.peanuts.build.RuntimeLogShare;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -90,10 +90,55 @@ public final class BuildLogUi {
                 text.setText(contents(fm));
                 share.setEnabled(true);
                 save.setEnabled(true);
-                share.setOnClickListener(v -> { d.dismiss(); send(a, fm.zip, fm.name); });
+                share.setOnClickListener(v -> { d.dismiss(); send(a, fm.zip, fm.name, false); });
                 save.setOnClickListener(v -> { d.dismiss(); saveTo(a, fm.zip); });
             });
         }, "peanuts-build-log").start();
+    }
+
+    /**
+     * Centralized runtime log bundle UI: builds runtime-log-*.zip on a worker thread (run log, exit digest, last-exit, session report, logcat, summary)
+     * and offers Share or Save to a folder. Does zero main-thread disk I/O.
+     */
+    public static void shareRuntime(Activity a, String titleId, String name, File runLog, File digest) {
+        Context app = a.getApplicationContext();
+        String shown = name != null && !name.isEmpty() ? name : titleId != null && !titleId.isEmpty() ? titleId : "this session";
+        Sheet.Body box = new Sheet.Body(a);
+        ProgressBar bar = Strip.card(a);
+        bar.setIndeterminate(true);
+        box.group(bar);
+        TextView text = PUi.body(a, "");
+        text.setVisibility(View.GONE);
+        box.add(text, 0);
+        AlertDialog d = PUi.sheet(a, "Runtime log of " + shown, box).setPositiveButton("Share", null).setNeutralButton("Save to a folder", null).setNegativeButton("Cancel", null).show();
+        Button share = d.getButton(AlertDialog.BUTTON_POSITIVE), save = d.getButton(AlertDialog.BUTTON_NEUTRAL);
+        share.setEnabled(false);
+        save.setEnabled(false);
+        new Thread(() -> {
+            BuildLogShare.Made m = null;
+            String error = null;
+            try { m = RuntimeLogShare.make(app, titleId, name, runLog, digest, null, BuildLogShare.outDir(app)); }
+            catch (IOException | RuntimeException e) { error = e.getMessage() == null ? e.toString() : e.getMessage(); Log.w(TAG, "runtime log of " + titleId, e); }
+            BuildLogShare.Made fm = m;
+            String fe = error;
+            MAIN.post(() -> {
+                if (a.isFinishing() || a.isDestroyed() || !d.isShowing()) return;
+                bar.setVisibility(View.GONE);
+                text.setVisibility(View.VISIBLE);
+                if (fm == null || !fm.anything) {
+                    text.setText(fm == null ? "The runtime log could not be made: " + sentence(fe) : "No runtime log of " + shown + " yet.");
+                    share.setVisibility(View.GONE);
+                    save.setVisibility(View.GONE);
+                    d.getButton(AlertDialog.BUTTON_NEGATIVE).setText("OK");
+                    return;
+                }
+                text.setText(contentsRuntime(fm));
+                share.setEnabled(true);
+                save.setEnabled(true);
+                share.setOnClickListener(v -> { d.dismiss(); send(a, fm.zip, fm.name, true); });
+                save.setOnClickListener(v -> { d.dismiss(); saveTo(a, fm.zip); });
+            });
+        }, "peanuts-runtime-log").start();
     }
 
     /** What the sheet says the bundle holds */
@@ -102,23 +147,32 @@ public final class BuildLogUi {
                 + "its model, Android version, memory and free space. No keys, game files or saves." + (m.cut ? " Long logs are cut to their first and last part." : "");
     }
 
+    static String contentsRuntime(BuildLogShare.Made m) {
+        return m.files + " files, " + BuildLogBundle.size(m.bytes) + ". Holds the game log, session report, exit digest, app messages, and a summary of this phone: "
+                + "its model, Android version, memory, and GPU driver. No keys, game files or saves." + (m.cut ? " Long logs are cut to their first and last part." : "");
+    }
+
     private static String sentence(String s) {
         if (s == null || s.isEmpty()) return "unknown reason.";
         return s.endsWith(".") ? s : s + ".";
     }
 
     /** ACTION_SEND of the zip, read-only, on the display the app is on (the Thor's two screens: the chooser comes up where the player tapped) */
-    static void send(Activity a, File zip, String name) {
+    static void send(Activity a, File zip, String name) { send(a, zip, name, false); }
+
+    static void send(Activity a, File zip, String name, boolean runtime) {
         Uri uri = BuildLogProvider.uri(a, zip);
+        String subj = (runtime ? "Peanuts Native runtime log: " : "Peanuts Native build log: ") + name;
+        String chooserTitle = runtime ? "Share the runtime log" : "Share the build log";
         Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
-                .putExtra(Intent.EXTRA_SUBJECT, "Peanuts Native build log: " + name).putExtra(Intent.EXTRA_TITLE, zip.getName());
+                .putExtra(Intent.EXTRA_SUBJECT, subj).putExtra(Intent.EXTRA_TITLE, zip.getName());
         send.setClipData(ClipData.newRawUri(zip.getName(), uri));
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        Intent chooser = Intent.createChooser(send, "Share the build log");
+        Intent chooser = Intent.createChooser(send, chooserTitle);
         try {
             a.startActivity(chooser, onThisDisplay(a));
         } catch (ActivityNotFoundException | SecurityException e) {
-            Log.w(TAG, "share build log: " + e);
+            Log.w(TAG, (runtime ? "share runtime log: " : "share build log: ") + e);
             new Sheet(a).setMessage("No app on this phone can share a file. Save it to a folder instead.")
                     .setPositiveButton("Save to a folder", (x, w) -> saveTo(a, zip)).setNegativeButton("Cancel", null).show();
         }
@@ -148,15 +202,15 @@ public final class BuildLogUi {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             String msg;
-            if (!zip.isFile()) msg = "The build log is no longer there. A build log is kept for a day. Open Share log again.";
+            if (!zip.isFile()) msg = "The log bundle is no longer there. A log bundle is kept for a day. Open Share log again.";
             else try (InputStream in = new FileInputStream(zip); OutputStream out = app.getContentResolver().openOutputStream(to, "w")) {
                 if (out == null) throw new IOException("the folder took no file");
                 byte[] b = new byte[64 << 10];
                 for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
                 msg = "Saved " + zip.getName() + ".";
             } catch (IOException | RuntimeException e) {
-                Log.w(TAG, "save build log: " + e);
-                msg = "The build log was not saved: " + sentence(e.getMessage());
+                Log.w(TAG, "save log bundle: " + e);
+                msg = "The log bundle was not saved: " + sentence(e.getMessage());
             }
             String fm = msg;
             MAIN.post(() -> Toasts.makeText(app, fm, Toast.LENGTH_LONG).show());
@@ -324,16 +378,9 @@ public final class BuildLogUi {
         return digest.isFile() ? digest : null;
     }
 
-    /** A run's log through MainActivity's own Share log, with its digest (digestOf) when there is one */
+    /** A run's log through the centralized runtime ZIP bundler, with its digest beside it when there is one */
     static void shareRun(Activity a, File log, File digest) {
-        try {
-            Method m = a.getClass().getDeclaredMethod("shareLog", File.class, File.class);
-            m.setAccessible(true);
-            m.invoke(a, log, digest);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            Log.w(TAG, "share log: " + e);
-            Toasts.makeText(a, "The log could not be shared from here. Settings › Help › Share log sends it.", Toast.LENGTH_LONG).show();
-        }
+        shareRuntime(a, log == null ? null : BuildLogBundle.titleIdFromLogName(log.getName()), null, log, digest);
     }
 
     // ---- The Prepare card (Ondevice, one PEANUTS line) ----

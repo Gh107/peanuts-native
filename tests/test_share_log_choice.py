@@ -111,14 +111,29 @@ class Wiring(unittest.TestCase):
                 self.assertNotIn(r, text, head + ' reads on the main thread: ' + r)
         for head in taps:
             self.assertIn('LOOK.run(() -> ', body(self.ui, head), head + ' hands its reading to the worker')
+        runtime_sheet = body(self.ui, 'public static void shareRuntime(Activity a, String titleId, String name, File runLog, File digest) {').split('new Thread(')[0]
+        for r in reads:
+            self.assertNotIn(r, runtime_sheet, 'shareRuntime reads on the main thread: ' + r)
         self.assertIn('new OffMain(java.util.concurrent.Executors.newSingleThreadExecutor(', self.ui)
         self.assertIn('MAIN::post)', self.ui)
         self.assertIn('BuildLogShare.make(app, titleId, name, BuildLogShare.outDir(app))', body(self.ui, sheets[0]).split('new Thread(')[1])
 
     def test_upstream_names_it_reads(self):
-        # BuildLogUi reads upstream's run logs and exit record by their names, and shares a run through MainActivity.shareLog(File, File) (reflection)
+        # BuildLogUi reads upstream's run logs and exit record by their names, and routes run logs through shareRuntime
         self.assertIn('void shareLog(File log, File digest) {', self.main)
-        self.assertIn('getDeclaredMethod("shareLog", File.class, File.class)', self.ui)
+        self.assertIn('shareRuntime(', body(self.ui, 'static void shareRun(Activity a, File log, File digest) {'))
+        self.assertIn('dev.peanuts.ui.BuildLogUi.shareRuntime(', self.main)
+        self.assertIn('dev.peanuts.ui.BuildLogUi.shareRuntime(', read(APP / 'main/java/dev/peanuts/app/InGamePanel.java'))
+        self.assertIn('dev.peanuts.ui.BuildLogUi.shareRuntime(', read(APP / 'main/java/dev/peanuts/ingame/PeanutsTab.java'))
+        self.assertIn('BuildLogUi.shareRuntime(', read(UI / 'StartCover.java'))
+        self.assertIn('dev.peanuts.ui.BuildLogUi.result(', read(APP / 'main/java/dev/peanuts/app/GameActivity.java'))
+        for path in (
+            APP / 'main/java/dev/peanuts/app/MainActivity.java',
+            APP / 'main/java/dev/peanuts/app/InGamePanel.java',
+            UI / 'StartCover.java',
+            APP / 'main/java/dev/peanuts/ingame/PeanutsTab.java',
+        ):
+            self.assertNotIn('"nxnative log ', read(path), f'{path.name} must use centralized Peanuts runtime ZIP sharing')
         self.assertIn('return new File(c.getFilesDir(), "last-exit.txt");', self.exit)
         self.assertIn('static File digestOf(File log) { return new File(log.getParentFile(), log.getName().replaceFirst("\\\\.log$", "") + LogProvider.DIGEST); }', self.exit)
         self.assertIn('static final String DIGEST = ".digest.txt";', read(APP / 'main/java/dev/peanuts/app/LogProvider.java'))

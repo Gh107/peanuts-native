@@ -1,14 +1,11 @@
 package dev.peanuts.ui;
 
 import android.app.Activity;
-import android.content.ClipData;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Outline;
-import android.net.Uri;
 import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -375,16 +372,9 @@ public final class StartCover extends FrameLayout implements Choreographer.Frame
         b.setOnFocusChangeListener((v, has) -> v.setForeground(has ? FocusFrame.at(v, frame) : null));
     }
 
-    /** This run's log (the game's newest, which is this run's while it runs) and the digest beside it when there is one, as Settings › Share log sends it */
+    /** This run's log and session report through the centralized runtime ZIP bundler */
     private static void share(Activity a) {
-        File log = BuildLogUi.newestRunLog(a, a.getIntent().getStringExtra("title_id"));
-        if (log == null) { android.widget.Toast.makeText(a, "No log of this game yet.", android.widget.Toast.LENGTH_SHORT).show(); return; }
-        Uri uri = Uri.parse("content://" + a.getPackageName() + ".logs/" + Uri.encode(log.getName()));   // LogProvider's
-        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "nxnative log " + log.getName());
-        send.setClipData(ClipData.newRawUri(log.getName(), uri));
-        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try { a.startActivity(Intent.createChooser(send, "Share " + log.getName())); }
-        catch (RuntimeException e) { android.widget.Toast.makeText(a, "The log could not be shared from here. Settings › Help › Share log sends it.", android.widget.Toast.LENGTH_LONG).show(); }
+        BuildLogUi.shareRuntime(a, a.getIntent().getStringExtra("title_id"), a.getIntent().getStringExtra("name"), null, null);
     }
 
     private static Bitmap cover(Context c, String titleId) {

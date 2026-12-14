@@ -305,6 +305,17 @@ public final class BuildLogJvmTest {
         try (BuildLogBundle.Zip z4 = new BuildLogBundle.Zip(out4)) { z4.text("summary.txt", "x"); }
         check(!out4.exists() && !new File(out4.getPath() + ".part").exists(), "a zip not finished is deleted");
 
+        String rn = BuildLogBundle.runtimeZipName(T.toLowerCase(), 1_700_000_000_000L);
+        check(rn.matches("runtime-log-" + T + "-\\d{8}-\\d{6}-[0-9a-f]{32}\\.zip"), "runtime zip name: " + rn);
+        check(BuildLogBundle.validName(rn), "runtime zip name is accepted by validName");
+        String rnSelf = BuildLogBundle.runtimeZipName("selftest", 1_700_000_000_000L);
+        check(rnSelf.matches("runtime-log-selftest-\\d{8}-\\d{6}-[0-9a-f]{32}\\.zip") && BuildLogBundle.validName(rnSelf), "selftest runtime zip: " + rnSelf);
+        String rnFallback = BuildLogBundle.runtimeZipName(null, 1_700_000_000_000L);
+        check(rnFallback.matches("runtime-log-run-\\d{8}-\\d{6}-[0-9a-f]{32}\\.zip") && BuildLogBundle.validName(rnFallback), "fallback runtime zip: " + rnFallback);
+        check(!BuildLogBundle.validName("../" + rn) && !BuildLogBundle.validName("runtime-log-bad/x-20261214-000000.zip"), "malformed runtime names rejected");
+        check(T.equals(BuildLogBundle.titleIdFromLogName(T.toLowerCase() + "-20261214-213052.log")), "titleIdFromLogName");
+        check(BuildLogBundle.titleIdFromLogName("selftest-20261214-213052.log") == null && BuildLogBundle.titleIdFromLogName(null) == null, "non-title log returns null");
+
         check(BuildLogBundle.allowed("split.log") && BuildLogBundle.allowed("job.json") && BuildLogBundle.allowed("env.txt"), "the text files");
         check(!BuildLogBundle.allowed("patched.bin") && !BuildLogBundle.allowed("dmsh_vk.lib") && !BuildLogBundle.allowed("save.json") && !BuildLogBundle.allowed("game.nsp.log"), "nothing else");
         check(BuildLogBundle.size(512).equals("512 bytes") && BuildLogBundle.size(2048).equals("2 KB") && BuildLogBundle.size(1572864).equals("1.5 MB")
