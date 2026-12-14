@@ -422,6 +422,8 @@ fn adaptive_tex_cache_cap_by_tier_and_pressure() {
     assert_eq!(tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 3000, false), 768);
     assert_eq!(tex_cache_cap_mb(PnDeviceTier::MidRange, 900, 3000, false), 900);
     assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 1197, false), 768);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 1024, false), 768);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 1023, false), 512);
     assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 900, false), 512);
     assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 3000, true), 512);
     assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 600, 900, true), 600);

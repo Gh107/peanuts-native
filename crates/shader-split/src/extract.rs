@@ -1870,7 +1870,13 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
 
     for (rel, f) in files {
         if f.codec != NupCodec::Raw {
-            continue;
+            return Err(SplitError::MalformedContainer {
+                where_label: rel.clone(),
+                reason: format!(
+                    "unsupported NUP file codec {:?} (requires CPython fallback)",
+                    f.codec
+                ),
+            });
         }
         let label = match label_prefix {
             Some(pfx) => {
