@@ -27,7 +27,8 @@ New code goes in Peanuts-only places where that fits:
 
 - `android/app/src/main/java/dev/peanuts/` — launcher side: the `Presentation` on the second display, its view, the
   JNI bridge, the library/build UI, the companion catalog.
-- `android/app/src/peanuts/` — the Peanuts flavor source set (icons, strings, manifest fragment).
+- `android/app/src/peanuts/` — the Peanuts app's clean launcher badge, and the rebrand's notes; every other resource is in
+  `android/app/src/main/res/`.
 - `dm/peanuts/` — host side, plain C: the companion package loader, guest readers, the per-frame tick, input
   injection, the on-device NSP/XCI importer, the `.nup` RomFS provider, the companion runtime port (`dm/peanuts/rt/`).
 - `peanuts/` — companion packages, docs, tests, build/dev scripts.

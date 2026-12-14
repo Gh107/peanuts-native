@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 LAUNCHER = APP / 'main/java/dev/peanuts/app'
 INGAME = APP / 'main/java/dev/peanuts/ingame'
-RES = APP / 'peanuts/res'
+RES = APP / 'main/res'
 UI_FILES = [LAUNCHER / 'InGamePanel.java', INGAME / 'GameMenu.java', INGAME / 'Rail.java', INGAME / 'Look.java', INGAME / 'GameRows.java', INGAME / 'BottomMenu.java', INGAME / 'BottomScreen.java', APP / 'main/java/dev/peanuts/ui/MenuFeel.java',
             APP / 'main/java/dev/peanuts/ui/LayoutChoice.java', APP / 'main/java/dev/peanuts/ui/QuickButton.java', INGAME / 'PlayersTab.java', INGAME / 'PlayersList.java']
 

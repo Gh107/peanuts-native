@@ -8,7 +8,7 @@ the overlay, the in-game menus and the touch controls keep their own look in eve
 
 | What | Where it lives | How the screens get it |
 |---|---|---|
-| The 15 colours (`bn_*`) | One `PeanutsColors.*` style per theme in `src/peanuts/res/values/peanuts_themes.xml`; Custom puts a ground and an accent style on together | Every `bn_*` colour is a colour list that reads a theme attribute, and `Themes` puts the style on every activity's theme before its views are made (`ThemeStart`, one provider per process) |
+| The 15 colours (`bn_*`) | One `PeanutsColors.*` style per theme in `src/main/res/values/peanuts_themes.xml`; Custom puts a ground and an accent style on together | Every `bn_*` colour is a colour list that reads a theme attribute, and `Themes` puts the style on every activity's theme before its views are made (`ThemeStart`, one provider per process) |
 | The background | `Backdrop.paint`, one field over both screens of a dual-screen device (`BackgroundFlow`) | `BananaBackgroundView` asks `Backdrop` first, wherever it is placed |
 | The components | A `ThemeParts.Look` per theme, and for platform widgets a `PeanutsParts.*` style (`values/peanuts_parts.xml`) | The shared builders ask `ThemeParts` for every surface (below); `Themes` puts the parts style on after the colours |
 | The app's mark, the start ring | `pn_icon_<theme>` drawables, `ThemeRing` | Home's header, the bottom screen, a game's start |

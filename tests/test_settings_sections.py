@@ -89,13 +89,13 @@ class Mapping(unittest.TestCase):
         icons = {s[2] for s in sections} | {i for _, i in rows} | {'menu', 'close'}
         icons |= set(re.findall(r'\("[^"]+", "([\w-]+)", "\w+"\)', (UI / 'DeviceScreens.java').read_text(encoding='utf-8')))   # Screens on each kind of device
         icons |= {i for r in by_value() for i in r[2::2]}
-        res = APP / 'peanuts/res/drawable'
+        res = APP / 'main/res/drawable'
         for i in sorted(icons):
             f = res / f'pi_{i.replace("-", "_")}.xml'
             self.assertTrue(f.is_file(), f'{f.name} for the icon {i}')
             xml = f.read_text(encoding='utf-8')
             self.assertIn('?attr/pnIconInk', xml)
-        styles = (APP / 'peanuts/res/values/peanuts_icons.xml').read_text(encoding='utf-8')
+        styles = (APP / 'main/res/values/peanuts_icons.xml').read_text(encoding='utf-8')
         page = (UI / 'Icons.java').read_text(encoding='utf-8')
         for style in re.findall(r'\("(PeanutsIcon\w*)"\)', page):
             self.assertIn(f'<style name="{style}"', styles)

@@ -152,7 +152,7 @@ class Settings(unittest.TestCase):
         sections = read(UI / 'SettingsSections.java')
         self.assertRegex(sections, r'r\("Build folder", "folder-build"\),\s+r\("Saves folder", "folder-saves"\),\s+r\("Frontend pictures", "picture"\),\s+r\("Frontend folder", "external"\)')
         self.assertIn('put(m, "Frontend folder", ', read(UI / 'SettingsHelp.java'))
-        self.assertTrue((APP / 'peanuts/res/drawable/pi_external.xml').is_file() or any(APP.glob('*/res/drawable*/pi_external.xml')))
+        self.assertTrue((APP / 'main/res/drawable/pi_external.xml').is_file() or any(APP.glob('*/res/drawable*/pi_external.xml')))
 
 
 if __name__ == '__main__':

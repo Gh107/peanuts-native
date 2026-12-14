@@ -54,7 +54,7 @@ class Wiring(unittest.TestCase):
     def test_its_icon(self):
         rail = (INGAME / 'Rail.java').read_text(encoding='utf-8')
         self.assertIn('case "Players": return "players";', rail)
-        icon = (APP / 'peanuts/res/drawable/pis_players.xml').read_text(encoding='utf-8')
+        icon = (APP / 'main/res/drawable/pis_players.xml').read_text(encoding='utf-8')
         self.assertIn('generated from icons.py', icon)
 
     def test_reads_the_room_twice_a_second_at_most_while_in_sight(self):

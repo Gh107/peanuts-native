@@ -11,7 +11,7 @@ class CatalogVersion(unittest.TestCase):
     def test_catalogs_name_the_app_version(self):
         with open(os.path.join(ROOT, 'VERSION')) as f:
             ver = f.read().strip()
-        for rel in ('release/games.json', 'android/app/src/peanuts/res/raw/peanuts_games.json'):
+        for rel in ('release/games.json', 'android/app/src/main/res/raw/peanuts_games.json'):
             with open(os.path.join(ROOT, rel), encoding='utf-8') as f:
                 self.assertEqual(json.load(f)['app_version'], ver, f'{rel}: run scripts/games_catalog.py after changing VERSION')
 
