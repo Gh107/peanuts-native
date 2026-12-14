@@ -129,12 +129,9 @@ public final class CompanionVersions {
      * by its own small reflective call - that bridge is package-private to dev.peanuts.build, not reachable from here. */
     private String runningBuildId(String titleId) {
         try {
-            Class<?> prefs = Class.forName("dev.peanuts.app.Prefs");
-            java.lang.reflect.Method m = prefs.getDeclaredMethod("gameEnv", android.content.Context.class, String.class);
-            m.setAccessible(true);
-            Object env = m.invoke(null, act, titleId);
+            String env = dev.peanuts.app.Prefs.gameEnv(act, titleId);
             if (env == null) return null;
-            for (String line : env.toString().split("\n")) {
+            for (String line : env.split("\n")) {
                 String l = line.trim();
                 if (l.startsWith("PN_BUILD_ID=")) { String id = l.substring("PN_BUILD_ID=".length()).trim(); return id.isEmpty() ? null : id; }
             }

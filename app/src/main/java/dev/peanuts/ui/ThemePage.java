@@ -92,13 +92,11 @@ public final class ThemePage extends Activity {
         }
     }
 
-    /** A controller: Settings' focus frame (PadFocus, package-private) */
+    /** A controller: Settings' focus frame (PadFocus) */
     private void watchFocus() {
-        try {   // a controller: Settings' focus frame (PadFocus, package-private)
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
-            m.setAccessible(true);
-            m.invoke(null, getWindow());
-        } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "focus frame: " + e); }
+        try {
+            dev.peanuts.app.PadFocus.watch(getWindow());
+        } catch (RuntimeException e) { Log.w(TAG, "focus frame: " + e); }
     }
 
     /**

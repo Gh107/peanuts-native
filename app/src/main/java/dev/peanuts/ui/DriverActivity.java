@@ -126,11 +126,9 @@ public final class DriverActivity extends Activity {
         setContentView(frame);
         content = PUi.page(this, frame, 760);
         ((View) content.getParent()).setFocusable(false);   // past a long text the page scrolls on; as the focus itself it would grey out whole
-        try {   // a controller: Settings' focus frame (PadFocus, package-private)
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
-            m.setAccessible(true);
-            m.invoke(null, getWindow());
-        } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "focus frame: " + e); }
+        try {   // a controller: Settings' focus frame (PadFocus)
+            dev.peanuts.app.PadFocus.watch(getWindow());
+        } catch (RuntimeException e) { Log.w(TAG, "focus frame: " + e); }
     }
 
     @Override protected void onStart() {
@@ -188,7 +186,7 @@ public final class DriverActivity extends Activity {
                         : "Recommended (" + driverName(drivers, recommended) + ")";
             }
         }
-        catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "gpu drivers: " + e); }
+        catch (RuntimeException e) { Log.w(TAG, "gpu drivers: " + e); }
         String gpu = DriverPort.gpu();
 
         PUi.add(content, PUi.section(this, "On this phone"), PUi.SECTION_GAP);
@@ -208,7 +206,7 @@ public final class DriverActivity extends Activity {
                 : "Look for drivers made for Adreno " + family + ".")), 8);
         LinearLayout sources = PUi.add(content, PUi.listCard(this), 8);
         String[][] all = new String[0][];
-        try { all = DriverPort.sources(); } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "driver sources: " + e); }
+        try { all = DriverPort.sources(); } catch (RuntimeException e) { Log.w(TAG, "driver sources: " + e); }
         View focus = null;
         for (String[] s : all) {
             String about = ABOUT.get(s[0]);
@@ -221,7 +219,7 @@ public final class DriverActivity extends Activity {
         PUi.add(content, PUi.section(this, "From a file"), PUi.SECTION_GAP);
         LinearLayout files = PUi.add(content, PUi.listCard(this), 8);
         List<File> zips = new ArrayList<>();
-        try { zips = DriverPort.zips(this); } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "driver zips: " + e); }
+        try { zips = DriverPort.zips(this); } catch (RuntimeException e) { Log.w(TAG, "driver zips: " + e); }
         for (File z : zips) {
             LinearLayout r = row(z.getName(), "In the app's driver folder.", null);
             Button b = PUi.button(this, "Install", PUi.Kind.TONAL, v -> installFile(z.getName(), () -> DriverPort.install(this, z)));
@@ -254,7 +252,7 @@ public final class DriverActivity extends Activity {
 
     /** A known bad build's line for this phone (KnownDrivers through DriverPort.problem), null for none */
     private String problem(DriverPort.Driver d) {
-        try { return DriverPort.problem(this, d); } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "driver problem: " + e); return null; }
+        try { return DriverPort.problem(this, d); } catch (RuntimeException e) { Log.w(TAG, "driver problem: " + e); return null; }
     }
 
     /** The line under a driver's name with a known problem after it, in the danger colour */
@@ -292,7 +290,7 @@ public final class DriverActivity extends Activity {
         return r;
     }
 
-    private void select(Context c, DriverPort.Driver d, boolean useDefault) throws ReflectiveOperationException {
+    private void select(Context c, DriverPort.Driver d, boolean useDefault) {
         if (gameTitleId == null) {
             DriverPort.select(c, d);
         } else {
@@ -303,7 +301,7 @@ public final class DriverActivity extends Activity {
 
     private void pick(DriverPort.Driver d, boolean useDefault) {
         if (installing) return;
-        try { select(this, d, useDefault); } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "pick driver: " + e); }
+        try { select(this, d, useDefault); } catch (RuntimeException e) { Log.w(TAG, "pick driver: " + e); }
         Haptics.quiet(150);
         render();
     }
@@ -313,7 +311,7 @@ public final class DriverActivity extends Activity {
         PUi.confirmDanger(this, "Remove " + d.name + "?", "Deleted: the app's copy of this driver.\n\nKept: the zip you installed it from, your games, packs and saves. "
                 + "This removes the driver for every game in the app. Games that picked it will use System.", "Remove driver", () -> {
             if (installing) return;
-            try { DriverPort.remove(this, d); } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "remove driver: " + e); }
+            try { DriverPort.remove(this, d); } catch (RuntimeException e) { Log.w(TAG, "remove driver: " + e); }
             render();
         });
     }
@@ -587,7 +585,7 @@ public final class DriverActivity extends Activity {
     private Map<String, String> installedFrom() {
         Map<String, String> out = new HashMap<>();
         List<String> dirs = new ArrayList<>();
-        try { for (DriverPort.Driver d : DriverPort.installed(this)) dirs.add(d.dir.getName()); } catch (ReflectiveOperationException | RuntimeException e) { return out; }
+        try { for (DriverPort.Driver d : DriverPort.installed(this)) dirs.add(d.dir.getName()); } catch (RuntimeException e) { return out; }
         for (Map.Entry<String, ?> e : prefs().getAll().entrySet()) if (e.getValue() instanceof String && dirs.contains(e.getValue())) out.put(e.getKey(), (String) e.getValue());
         return out;
     }

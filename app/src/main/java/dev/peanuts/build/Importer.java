@@ -1,34 +1,26 @@
 package dev.peanuts.build;
 
 import java.io.File;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
+import java.io.IOException;
 import java.util.List;
 
 /**
- * The .nup importer's Java face (dev.peanuts.importer.Native, the JNI over engine/peanuts/import) reached through reflection, so this package compiles and
- * runs without it: without the class, {@link #available()} is false and an NSP/XCI build says so.
- * <pre>
- *   static int keys(String prodKeys);  static String probe(String file);  static String lastError();
- *   static int writeNup(String out, String[] inputs, String baseTitleId, long update, String[] without, Native.Progress cb);  interface Progress { void on(String step, long done, long total); }
- * </pre>
+ * The .nup importer's Java face (dev.peanuts.importer.Native, the JNI over engine/peanuts/import): without the native library, {@link #available()} is false
+ * and an NSP/XCI build says so.
  */
-final class Importer {
+public final class Importer {
     interface Progress { void on(String step, long done, long total); }
-
-    static final String CLASS = "dev.peanuts.importer.Native";
 
     private Importer() {}
 
     static boolean available() {
-        try { Class.forName(CLASS); return true; } catch (Throwable t) { return false; }
+        try { dev.peanuts.importer.Native.lastError(); return true; } catch (Throwable t) { return false; }
     }
 
     static String lastError() {
         try {
-            Object s = Class.forName(CLASS).getMethod("lastError").invoke(null);
-            return s == null ? "" : s.toString();
+            String s = dev.peanuts.importer.Native.lastError();
+            return s == null ? "" : s;
         } catch (Throwable t) {
             return "";
         }
@@ -36,12 +28,29 @@ final class Importer {
 
     /** 0 ok, else the importer's code (lastError says why) */
     static int keys(File prodKeys) throws ReflectiveOperationException {
-        return (Integer) Class.forName(CLASS).getMethod("keys", String.class).invoke(null, prodKeys.getPath());
+        try { return dev.peanuts.importer.Native.keys(prodKeys.getPath()); }
+        catch (LinkageError e) { throw new ReflectiveOperationException(e); }
     }
 
     static String probe(File f) throws ReflectiveOperationException {
-        Object s = Class.forName(CLASS).getMethod("probe", String.class).invoke(null, f.getPath());
-        return s == null ? "" : s.toString();
+        try {
+            String s = dev.peanuts.importer.Native.probe(f.getPath());
+            return s == null ? "" : s;
+        } catch (LinkageError e) { throw new ReflectiveOperationException(e); }
+    }
+
+    public static byte[] readRomfsFileWithKeys(String spec, String clean, int maxBytes, String keysPath) throws IOException {
+        try {
+            byte[] data = dev.peanuts.importer.Native.readRomfsFile(spec, clean, maxBytes);
+            if (data == null && keysPath != null && new File(keysPath).isFile()) {
+                if (dev.peanuts.importer.Native.keys(keysPath) == 0) {
+                    data = dev.peanuts.importer.Native.readRomfsFile(spec, clean, maxBytes);
+                }
+            }
+            return data;
+        } catch (Throwable t) {
+            throw new IOException("cannot read " + clean + " from " + spec + ": " + t.getMessage(), t);
+        }
     }
 
     /** Stop (on), or clear a Stop meant for an earlier import (off, before one starts). An older importer without it: nothing (Stop then waits for the end) */

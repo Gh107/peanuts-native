@@ -13,8 +13,6 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
@@ -288,31 +286,35 @@ public final class RoomBrowser {
         }
     }
 
-    /** One game of the launcher's library: upstream's Game entry (package-private: read through reflection as dev.peanuts.Games does) */
-    private static final class Game {
-        final String titleId, name, gameDir, packDir;
-        final long used;   // when Play last started it (ms), 0: never
+    /** One game of the launcher's library: dev.peanuts.app.Game entry */
+    public static final class Game {
+        public final String titleId, name, gameDir, packDir;
+        public final long used;   // when Play last started it (ms), 0: never
 
-        Game(String titleId, String name, String gameDir, String packDir, long used) {
+        public Game(String titleId, String name, String gameDir, String packDir, long used) {
             this.titleId = titleId; this.name = name; this.gameDir = gameDir; this.packDir = packDir; this.used = used;
         }
     }
 
+    /** Wired by NxApp at startup so standalone RoomBrowser JVM tests compile without Game/Profile */
+    public interface AppLookup {
+        List<Game> games(Context c);
+        String profileName(String titleId);
+    }
+
+    private static volatile AppLookup appLookup;
+
+    public static void setAppLookup(AppLookup lookup) { appLookup = lookup; }
+
     private static List<Game> games(Context c) {
-        List<Game> out = new ArrayList<>();
+        AppLookup lookup = appLookup;
+        if (lookup == null) return Collections.emptyList();
         try {
-            Class<?> game = Class.forName("dev.peanuts.app.Game");
-            Method load = game.getDeclaredMethod("load", Context.class);
-            load.setAccessible(true);
-            Field id = game.getDeclaredField("titleId"), name = game.getDeclaredField("name"), from = game.getDeclaredField("gameDir"),
-                    dir = game.getDeclaredField("packDir"), used = game.getDeclaredField("used");
-            for (Field f : new Field[] {id, name, from, dir, used}) f.setAccessible(true);
-            for (Object g : (List<?>) load.invoke(null, c))
-                out.add(new Game(String.valueOf(id.get(g)), String.valueOf(name.get(g)), (String) from.get(g), (String) dir.get(g), used.getLong(g)));
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return lookup.games(c);
+        } catch (RuntimeException e) {
             Log.w(TAG, "game list unreadable: " + e);
+            return Collections.emptyList();
         }
-        return out;
     }
 
     /** The library's games, title ID (upper case) to name: the app's own list, and the games Home's scan of the game folder found (ScannedGames),
@@ -333,19 +335,13 @@ public final class RoomBrowser {
         return out;
     }
 
-    /** A game's name from this APK's profiles (upstream's Profile, package-private: read through reflection as LibraryScanner does), null when none */
+    /** A game's name from this APK's profiles, null when none */
     static String profileName(String titleId) {
+        AppLookup lookup = appLookup;
+        if (lookup == null) return null;
         try {
-            Class<?> profile = Class.forName("dev.peanuts.app.Profile");
-            Method of = profile.getDeclaredMethod("of", String.class);
-            of.setAccessible(true);
-            Object p = of.invoke(null, titleId);
-            if (p == null) return null;
-            Field name = profile.getDeclaredField("name");
-            name.setAccessible(true);
-            Object n = name.get(p);
-            return n == null || n.toString().isEmpty() ? null : n.toString();
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return lookup.profileName(titleId);
+        } catch (RuntimeException e) {
             Log.w(TAG, "profile name " + titleId + ": " + e);
             return null;
         }

@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory;
 import android.util.Log;
 
 import dev.peanuts.app.DumpLayout;
+import dev.peanuts.app.Game;
+import dev.peanuts.app.Profile;
 import dev.peanuts.PeanutsPrefs;
 
 import org.json.JSONArray;
@@ -14,7 +16,6 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -252,15 +253,11 @@ final class LibraryScanner {
         return null;
     }
 
-    /** Game.ready for a game file and a pack folder that are not in upstream's list (reflection: Game is upstream's); false when it cannot be asked */
+    /** Game.ready for a game file and a pack folder that are not in the list; false when it cannot be asked */
     private static boolean ready(String titleId, File game, File pack) {
         try {
-            Class<?> k = Class.forName("dev.peanuts.app.Game");
-            java.lang.reflect.Constructor<?> ctor = k.getDeclaredConstructor(String.class, String.class, String.class, String.class);
-            java.lang.reflect.Method m = k.getDeclaredMethod("ready", k);
-            ctor.setAccessible(true); m.setAccessible(true);
-            return Boolean.TRUE.equals(m.invoke(null, ctor.newInstance(titleId, "", game.getPath(), pack.getPath())));
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return Game.ready(new Game(titleId, "", game.getPath(), pack.getPath()));
+        } catch (RuntimeException e) {
             return false;
         }
     }
@@ -274,8 +271,6 @@ final class LibraryScanner {
     }
 
     // ---- P1: version truth ----
-
-    private static final String NXP = "dev.peanuts.app.";
 
     /** The update a build of this title takes: the player's choice on its page (its version, else the last entry with its file), else the newest found; null
      *  when there is none, or none goes in (issue #867) */
@@ -315,7 +310,7 @@ final class LibraryScanner {
     static VersionState versionState(Context c, Title t) {
         Source up = update(c, t);
         if (fileGone(t.base) || fileGone(up)) return VersionState.FILE_GONE;
-        if (t.supportedBuilds.isEmpty()) return VersionState.UNKNOWN;   // no profile builds data (the reflective read failed, or game.tsv names none): never blocks Build
+        if (t.supportedBuilds.isEmpty()) return VersionState.UNKNOWN;   // no profile builds data (the reflective read failed, or game.tsv / .pnk names none): never blocks Build
         long v = up != null ? up.version : baseVersion(t);
         if (v < 0) return VersionState.UNKNOWN;   // a version not read (a plaintext NSP's snapshot): as GameSheet.chosenVersionState, never blocks Build
         if (!t.supportedBuilds.containsKey(v)) return VersionState.UNSUPPORTED;
@@ -337,17 +332,11 @@ final class LibraryScanner {
     private static VersionInfo versionInfo(String titleId) {
         VersionInfo info = new VersionInfo();
         try {
-            Class<?> profileClass = Class.forName(NXP + "Profile");
-            Method of = profileClass.getDeclaredMethod("of", String.class); of.setAccessible(true);
-            Object p = of.invoke(null, titleId);
+            Profile p = Profile.of(titleId);
             if (p == null) return info;
-            Method buildMap = profileClass.getDeclaredMethod("buildMap"); buildMap.setAccessible(true);
-            Method display = profileClass.getDeclaredMethod("display", long.class); display.setAccessible(true);
-            Map<?, ?> bm = (Map<?, ?>) buildMap.invoke(p);
-            for (Object k : bm.keySet()) {
-                long v = (Long) k;
-                Object d = display.invoke(p, v);
-                info.builds.put(v, d == null ? null : d.toString());
+            Map<Long, Map<String, String>> bm = p.buildMap();
+            for (Long v : bm.keySet()) {
+                info.builds.put(v, p.display(v));
                 if (v > info.recommended) info.recommended = v;
             }
         } catch (Throwable t) {
@@ -383,17 +372,12 @@ final class LibraryScanner {
         return Collections.singletonList(new Source(d, BASE, id, id, v, "", ""));
     }
 
-    /** The profile's builds (game.tsv build rows: version to module to build ID) through upstream's Profile (reflection, as versionInfo); null when it has none */
+    /** The profile's builds (game.tsv build rows: version to module to build ID) through Profile; null when it has none */
     private static Map<Long, Map<String, String>> profileBuilds(String titleId) {
         try {
-            Class<?> profileClass = Class.forName(NXP + "Profile");
-            Method of = profileClass.getDeclaredMethod("of", String.class); of.setAccessible(true);
-            Object p = of.invoke(null, titleId);
-            if (p == null) return null;
-            Method buildMap = profileClass.getDeclaredMethod("buildMap"); buildMap.setAccessible(true);
-            @SuppressWarnings("unchecked") Map<Long, Map<String, String>> bm = (Map<Long, Map<String, String>>) buildMap.invoke(p);
-            return bm;
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            Profile p = Profile.of(titleId);
+            return p == null ? null : p.buildMap();
+        } catch (RuntimeException e) {
             Log.w("peanuts", "profile builds " + titleId + ": " + e);
             return null;
         }
