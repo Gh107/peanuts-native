@@ -20,7 +20,9 @@ from .doctor import (
 from .errors import EnvironmentProblem, InputError
 from .judge_client import _judge_json
 from .paths import (
+    CERTIFIED_HEADER,
     DEFAULT_BUILD_DIR,
+    DEFAULT_CERTIFIED,
     DEFAULT_HOST_KNOWN,
     DEFAULT_KNOWN_DIR,
     DEFAULT_SCENARIOS,
@@ -125,6 +127,50 @@ def load_host_known_with_local(
     return entries
 
 
+def load_certified(path: Path = DEFAULT_CERTIFIED) -> list[dict[str, str]]:
+    """Parse ``tests/testlab/certified.tsv`` (8 tab-separated columns)."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise InputError(f"cannot read certified devices {path}: {exc}") from exc
+    entries: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for lineno, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        cols = line.split("\t")
+        if tuple(c.strip() for c in cols) == CERTIFIED_HEADER:
+            continue
+        if len(cols) != len(CERTIFIED_HEADER):
+            raise InputError(
+                f"{path}:{lineno}: expected {len(CERTIFIED_HEADER)} tab-separated columns, "
+                f"got {len(cols)}"
+            )
+        row = {
+            key: value.strip()
+            for key, value in zip(CERTIFIED_HEADER, (col.strip() for col in cols))
+        }
+        for key in CERTIFIED_HEADER:
+            if not row[key]:
+                raise InputError(f"{path}:{lineno}: empty {key}")
+        if any(ch.isspace() for ch in row["device_key"]):
+            raise InputError(f"{path}:{lineno}: device_key must not contain whitespace")
+        try:
+            ram_gb = float(row["ram_gb"])
+        except ValueError as exc:
+            raise InputError(f"{path}:{lineno}: ram_gb is not a number") from exc
+        if ram_gb <= 0:
+            raise InputError(f"{path}:{lineno}: ram_gb must be positive")
+        if row["device_key"] in seen:
+            raise InputError(f"{path}:{lineno}: duplicate device_key {row['device_key']!r}")
+        seen.add(row["device_key"])
+        entries.append(row)
+    if not entries:
+        raise InputError(f"{path}: no certified device rows")
+    return entries
+
+
 def _check_host_known_steps(
     entries: dict[tuple[str, str], HostKnownEntry], path: Path
 ) -> None:
@@ -142,8 +188,9 @@ def validate_conformance_inputs(
     known_dir: Path = DEFAULT_KNOWN_DIR,
     host_known_path: Path = DEFAULT_HOST_KNOWN,
     host_known_local: Path | None = None,
+    certified_path: Path = DEFAULT_CERTIFIED,
 ) -> str:
-    """Validate scenarios.toml, known/*.tsv and host-known files."""
+    """Validate scenarios.toml, known/*.tsv, host-known files and certified.tsv."""
     summary = _judge_json(
         [
             "validate",
@@ -162,9 +209,11 @@ def validate_conformance_inputs(
         local_known = load_host_known(host_known_local)
         _check_host_known_steps(local_known, host_known_local)
         host_known.update(local_known)
+    certified = load_certified(certified_path)
     return (
         f"{summary['scenarios']} scenarios, {summary['known_files']} known/*.tsv file(s) "
-        f"({summary['known_rows']} row(s)), {len(host_known)} host-known row(s) valid"
+        f"({summary['known_rows']} row(s)), {len(host_known)} host-known row(s), "
+        f"{len(certified)} certified device(s) valid"
     )
 
 @dataclass
@@ -317,6 +366,7 @@ def _inputs_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
             ctx.repo / "tests" / "conformance" / "known",
             ctx.repo / "tests" / "testlab" / "host-known.tsv",
             ctx.repo / "build" / "testlab" / "host-known.local.tsv",
+            ctx.repo / "tests" / "testlab" / "certified.tsv",
         )
     except InputError as exc:
         _write_log(log_path, f"FAIL: {exc}\n", append=False)

@@ -1,6 +1,6 @@
 """Test lab: off-device verdicts for ``peanuts-conformance/2`` reports.
 
-The runner keeps doctor, the host test levels and the conformance report judge client.
+The runner keeps doctor, host levels, device runs, matrix and certified validation.
 Report judging is performed by the Rust ``conformance-judge`` binary.
 """
 
@@ -10,7 +10,13 @@ import sys as _sys
 import types as _types
 
 from . import (
+    baselines as _baselines,
+)
+from . import (
     cli as _cli,
+)
+from . import (
+    device as _device,
 )
 from . import (
     doctor as _doctor,
@@ -25,7 +31,13 @@ from . import (
     judge_client as _judge_client,
 )
 from . import (
+    matrix as _matrix,
+)
+from . import (
     paths as _paths,
+)
+from . import (
+    state as _state,
 )
 from . import (
     util as _util,
@@ -35,8 +47,12 @@ _MODULES = (
     _paths,
     _errors,
     _util,
+    _state,
     _judge_client,
     _doctor,
+    _baselines,
+    _device,
+    _matrix,
     _host,
     _cli,
 )

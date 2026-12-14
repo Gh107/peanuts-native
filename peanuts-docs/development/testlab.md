@@ -33,3 +33,32 @@ judges reports without a baseline. The verdict table, exit codes and the scenari
 Every run prints one `VERDICT  name  reason` line per step or scenario, a `logs:` line and a final `counts:` line.
 Exit codes are 0 for a clean run, 1 for a new failure or regression and 2 for an environment or input problem. A fix
 comes with a test that failed before it and passes after it.
+
+## Device runs
+
+`python3 scripts/testlab.py run --device [<serial>]` builds `nxconformance` and `libnxhost.so` with the Android NDK
+and Cargo, pushes them to the device and runs the conformance suite over adb. When one device is attached the serial
+can be omitted. `--repeat N` runs the suite N times back to back and combines the medians and spread blocks; the
+default is 3, and `--repeat 1` is a quick check whose tracked-metric regression is `REGRESSION?` with exit 2.
+
+`--sim-mali` sets the `DM_VK_FORCE_SHADOW`, `DM_VK_FORCE_BCN_FALLBACK` and `DM_VK_FORCE_NO_NULL_DESC` flags.
+`--filter <prefix>` runs only the matching scenarios. `--match-baseline-state` sets the device `performance_mode` to
+the value in the baseline sidecar for the run and restores the original value afterwards. `--save-baseline` copies
+the report and its state sidecar to `tests/conformance/baselines/<device_key>.json` only when the run exits 0.
+Reports are written under `build/testlab/reports/` and logs under `build/testlab/logs/`.
+
+The device runner compares a report with `tests/conformance/baselines/<device_key>.json` when that file exists. A
+run whose scenario or device matches a known failure in `tests/conformance/known/` is reported as `KNOWN`; charging
+differences only warn, while a `performance_mode` mismatch or thermal throttling turns a tracked regression into
+`REGRESSION?`. A crash of `nxconformance` without a report is a `NEW-FAIL` for the device run. The committed RP6
+baselines are report fixtures without a build `commit` field; live device reports record the commit they were built
+from.
+
+## Matrix and certified devices
+
+`python3 scripts/testlab.py matrix <report.json or dir ...>` renders a markdown table of saved reports, with real and
+simulated runs in separate tables and an `injected` column.
+
+`tests/testlab/certified.tsv` lists the certified device keys, models, GPUs, drivers, RAM, owners, performance modes
+and notes. `python3 scripts/testlab.py run --level 0` validates its rows together with `scenarios.toml`,
+`tests/conformance/known/` and the host-known files.
