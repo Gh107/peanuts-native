@@ -6,6 +6,7 @@
 // No host header but dm_mod.h and dm_input.h (dm.h brings the platform's): what it needs of the host is declared below, so its test builds on any desktop.
 #include "dm_input.h"
 #include "dm_mod.h"
+#include "pn_rt_env.h"
 #include <dlfcn.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -69,10 +70,14 @@ static int host_vertex_hook(dm_mod_vertex_hook_t fn) {   // one library's: a sec
     vka_vertex_hook = fn;
     return 0;
 }
+static const char *host_env_get(const char *key) {
+    return pn_env_get(key);
+}
 static const dm_mod_host_t g_host = {
     .abi = DM_MOD_ABI, .size = sizeof(dm_mod_host_t), .log = host_log, .module_base = dm_module_base, .guest_x18 = dm_guest_x18, .pad_raw = dm_pad_raw,
     .aoc_usable = dm_aoc_usable, .gate = host_gate, .hooks = host_hooks,
     .main_build = dm_main_build_id, .frame = vka_frame, .vertex_hook = host_vertex_hook, .vp_adjust = vka_vp_adjust_get,
+    .env_get = host_env_get,
 };
 
 // The gates the loaded modules name that nothing serves: 1 for each in need[]
@@ -87,7 +92,7 @@ void dm_mod_load(void) {
     if (!unserved(need)) return;   // the usual run: no mod library is opened
     const char *names = DM_MOD_LIBS;
 #ifndef __ANDROID__
-    if (getenv("DM_MOD_LIBS")) names = getenv("DM_MOD_LIBS");   // a desktop build or a test: the libraries' paths
+    if (pn_env_get("DM_MOD_LIBS")) names = pn_env_get("DM_MOD_LIBS");   // a desktop build or a test: the libraries' paths
 #endif
     char *list = strdup(names), *save = NULL;
     if (!list) { LOG("[RED] mod libraries: no memory for their list"); return; }

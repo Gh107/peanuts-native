@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
+//! Thread-safe, process-lifetime-stable environment snapshot store for C/Rust host boundaries.
+//!
+//! Captures process environment variables via `std::env::vars_os()` once on initialization (and
+//! on explicit [`pn_rt_env_refresh`] calls after launcher `setenv` / `DM_CTL` updates) so runtime
+//! C and Rust subsystems read configuration without calling POSIX `getenv()` concurrently with
+//! `setenv()` or repeatedly scanning `environ`.
+
+use std::collections::HashMap;
+use std::ffi::{CStr, c_char};
+use std::ptr;
+use std::sync::{OnceLock, RwLock};
+
+struct EnvStore {
+    entries: HashMap<String, usize>,
+    overrides: HashMap<String, Option<usize>>,
+    /// Append-only NUL-terminated UTF-8 byte buffers so returned `*const c_char` pointers never move
+    /// or become dangling across `refresh()` or `set_override()`.
+    pool: Vec<Box<[u8]>>,
+    dedup: HashMap<String, usize>,
+}
+
+impl EnvStore {
+    fn from_process_env() -> Self {
+        let mut store = Self {
+            entries: HashMap::new(),
+            overrides: HashMap::new(),
+            pool: Vec::new(),
+            dedup: HashMap::new(),
+        };
+        store.reload_process_env();
+        store
+    }
+
+    fn intern(&mut self, value: &str) -> usize {
+        if let Some(&idx) = self.dedup.get(value) {
+            return idx;
+        }
+        let clean = match value.find('\0') {
+            Some(pos) => &value[..pos],
+            None => value,
+        };
+        if let Some(&idx) = self.dedup.get(clean) {
+            return idx;
+        }
+        let mut bytes = Vec::with_capacity(clean.len() + 1);
+        bytes.extend_from_slice(clean.as_bytes());
+        bytes.push(0);
+        let idx = self.pool.len();
+        self.pool.push(bytes.into_boxed_slice());
+        self.dedup.insert(clean.to_owned(), idx);
+        idx
+    }
+
+    fn reload_process_env(&mut self) {
+        self.entries.clear();
+        for (k_os, v_os) in std::env::vars_os() {
+            let Ok(k) = k_os.into_string() else {
+                continue;
+            };
+            let v = v_os.to_string_lossy();
+            let idx = self.intern(&v);
+            self.entries.insert(k, idx);
+        }
+    }
+
+    fn get_ptr(&self, key: &str) -> *const c_char {
+        if let Some(ovr) = self.overrides.get(key) {
+            return match ovr {
+                Some(idx) => self.pool[*idx].as_ptr().cast::<c_char>(),
+                None => ptr::null(),
+            };
+        }
+        match self.entries.get(key) {
+            Some(idx) => self.pool[*idx].as_ptr().cast::<c_char>(),
+            None => ptr::null(),
+        }
+    }
+
+    fn set_override(&mut self, key: &str, value: Option<&str>) {
+        let slot = value.map(|v| self.intern(v));
+        self.overrides.insert(key.to_owned(), slot);
+    }
+}
+
+static STORE: OnceLock<RwLock<EnvStore>> = OnceLock::new();
+
+fn global_store() -> &'static RwLock<EnvStore> {
+    STORE.get_or_init(|| RwLock::new(EnvStore::from_process_env()))
+}
+
+/// Initializes the single-boundary process environment snapshot if not yet initialized.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_env_init() {
+    let _ = global_store();
+}
+
+/// Re-reads the process environment into the snapshot store while keeping earlier pointers valid
+/// and preserving explicit runtime overrides.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_env_refresh() {
+    if let Some(lock) = STORE.get() {
+        if let Ok(mut guard) = lock.write() {
+            guard.reload_process_env();
+        }
+    } else {
+        let _ = global_store();
+    }
+}
+
+/// Returns a NUL-terminated pointer to the snapshot value for `key`, or `NULL` if unset.
+///
+/// The returned pointer stays valid for the lifetime of the process and must never be freed.
+///
+/// # Safety
+///
+/// `key` must be either null or a valid, NUL-terminated UTF-8 string pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rt_env_get(key: *const c_char) -> *const c_char {
+    if key.is_null() {
+        return ptr::null();
+    }
+    let Ok(k) = unsafe { CStr::from_ptr(key) }.to_str() else {
+        return ptr::null();
+    };
+    if k.is_empty() {
+        return ptr::null();
+    }
+    let Ok(guard) = global_store().read() else {
+        return ptr::null();
+    };
+    guard.get_ptr(k)
+}
+
+/// Sets or clears (`val == NULL`) an explicit override for `key` inside the snapshot store.
+///
+/// # Safety
+///
+/// `key` must be null or a valid NUL-terminated C string; `val` must be null or a valid
+/// NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rt_env_set_override(key: *const c_char, val: *const c_char) {
+    if key.is_null() {
+        return;
+    }
+    let Ok(k) = unsafe { CStr::from_ptr(key) }.to_str() else {
+        return;
+    };
+    if k.is_empty() {
+        return;
+    }
+    let ovr = if val.is_null() {
+        None
+    } else {
+        Some(unsafe { CStr::from_ptr(val) }.to_string_lossy().into_owned())
+    };
+    if let Ok(mut guard) = global_store().write() {
+        guard.set_override(k, ovr.as_deref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn env_store_override_clear_and_pointer_stability() {
+        pn_rt_env_init();
+        let k = CString::new("PN_TEST_ENV_STORE_KEY").unwrap();
+        let v1 = CString::new("alpha_value").unwrap();
+        let v2 = CString::new("beta_value").unwrap();
+
+        unsafe {
+            pn_rt_env_set_override(k.as_ptr(), ptr::null());
+            assert!(pn_rt_env_get(k.as_ptr()).is_null());
+
+            pn_rt_env_set_override(k.as_ptr(), v1.as_ptr());
+            let p1 = pn_rt_env_get(k.as_ptr());
+            assert!(!p1.is_null());
+            assert_eq!(CStr::from_ptr(p1).to_str().unwrap(), "alpha_value");
+
+            pn_rt_env_set_override(k.as_ptr(), v2.as_ptr());
+            let p2 = pn_rt_env_get(k.as_ptr());
+            assert!(!p2.is_null());
+            assert_eq!(CStr::from_ptr(p2).to_str().unwrap(), "beta_value");
+            // Pointer returned before override update must remain valid and unchanged.
+            assert_eq!(CStr::from_ptr(p1).to_str().unwrap(), "alpha_value");
+
+            pn_rt_env_refresh();
+            let p2_after_refresh = pn_rt_env_get(k.as_ptr());
+            assert_eq!(
+                CStr::from_ptr(p2_after_refresh).to_str().unwrap(),
+                "beta_value"
+            );
+
+            pn_rt_env_set_override(k.as_ptr(), ptr::null());
+            assert!(pn_rt_env_get(k.as_ptr()).is_null());
+            assert_eq!(CStr::from_ptr(p1).to_str().unwrap(), "alpha_value");
+        }
+    }
+
+    #[test]
+    fn env_store_handles_null_and_empty_safely() {
+        let empty = CString::new("").unwrap();
+        unsafe {
+            assert!(pn_rt_env_get(ptr::null()).is_null());
+            assert!(pn_rt_env_get(empty.as_ptr()).is_null());
+            pn_rt_env_set_override(ptr::null(), empty.as_ptr());
+            pn_rt_env_set_override(empty.as_ptr(), empty.as_ptr());
+        }
+    }
+}
