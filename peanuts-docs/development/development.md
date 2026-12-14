@@ -162,7 +162,7 @@ Python standard library; LZ4 is loaded when decoding NSO files.
 run on Linux are the `t_android_*` targets of `engine/host/tests/Makefile` (`make -C engine/host/tests GAME=<id> run`).
 
 `.github/workflows/lint-python.yml` lints `scripts/` and the Python tools under
-`dm/` with ruff (rules for bugs, never reformatting) and type-checks them with
+`packer/` with ruff (rules for bugs, never reformatting) and type-checks them with
 pyright in basic mode (`pyproject.toml`). It is a ratchet: today's findings are
 in `packer/lint_python_baseline.tsv`, so it fails only on a new finding, or on
 a fixed one still listed there. Astral's ty, a faster type checker, can replace

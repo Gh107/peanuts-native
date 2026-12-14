@@ -368,3 +368,7 @@ Frame generation needs the user's own `Lossless.dll` (Lossless Scaling for Windo
 3. Start the game. The overlay shows `<game> fps → <presented> fps (LSFG)` once the game's frame rate is steady (Eden's pacer waits about a second, and generates nothing while the game runs under 10 fps). The log: `[nxlaunch] frame generation: on; Lossless.dll from …`, `[vk] frame generation: 25 shaders from …`, `[vk] lsfg: chain WxH, flow …`, `[vk] frame generation: first 1 generated frame(s) …`, and every 15 s `[vk] fps: … (frame generation on)`.
 
 Without a DLL (or on a GPU without what the shaders need), turning it on leaves the game running as before; the overlay says `LSFG unavailable` and the log `[RED] vk: frame generation unavailable: no Lossless.dll …`. With `env.txt` alone: `DM_LSFG=1`, `DM_LSFG_MULT=2`, `DM_LSFG_TARGET=0`, `DM_LSFG_FLOW=75`, `DM_LSFG_DLL=<path>`.
+
+## Test 3: Standalone Conformance Suite (`nxconformance`)
+
+The standalone conformance host binary (`app/host/nxconformance.c`) and Android APK (`dev.nxnative.android.conformance`, built by `.github/workflows/conformance-apk.yml`) run 8 synthetic hardware probes (`hal.probe`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`) in Standard or Simulated Mali Mode without game files or `Lossless.dll`. See [conformance.md](../core/conformance.md) and [frame-generation.md](../core/frame-generation.md).
