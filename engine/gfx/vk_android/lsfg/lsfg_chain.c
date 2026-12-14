@@ -97,8 +97,7 @@ static int lsfg_init_env_no_null(void) {
     int exp = -1;
     int v = atomic_load(&g_env_no_null);
     if (v != -1) return v;
-    const char *e = getenv("DM_VK_FORCE_NO_NULL_DESC");
-    int parsed = (e && atoi(e) != 0) ? 1 : 0;
+    int parsed = vka_rt_force_no_null_desc() ? 1 : 0;
     atomic_compare_exchange_strong(&g_env_no_null, &exp, parsed);
     return atomic_load(&g_env_no_null);
 }

@@ -24,6 +24,22 @@
 #include "../../include/pn_framegen.h"
 #endif
 
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define FG_LIVE_BOOL(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
+#define FG_LIVE_I32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
+#define FG_LIVE_U32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
+static inline const char *fg_lsfg_dll_path(void) { return vka_rt_str(PnConfigStrId_LsfgDll); }
+#else
+#define FG_LIVE_BOOL(field, def) (def)
+#define FG_LIVE_I32(field, def) (def)
+#define FG_LIVE_U32(field, def) (def)
+static inline const char *fg_lsfg_dll_path(void) { return NULL; }
+#endif
+
 static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 0, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable; g_flow: 0 = auto (HAL recommended)
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
@@ -32,20 +48,20 @@ static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu);
 static void settings_init(void) {
     if (atomic_load(&g_force_no_null_desc) == -1) {
         int fexp = -1;
-        const char *fn = getenv("DM_VK_FORCE_NO_NULL_DESC");
-        atomic_compare_exchange_strong(&g_force_no_null_desc, &fexp, (fn && atoi(fn) != 0) ? 1 : 0);
+        int fval = vka_rt_force_no_null_desc() ? 1 : 0;
+        atomic_compare_exchange_strong(&g_force_no_null_desc, &fexp, fval);
 #ifdef NX_LSFG
         if (atomic_load(&g_force_no_null_desc) > 0) lsfg_chain_set_force_dummy(1);
 #endif
     }
     int exp = -1;
     if (atomic_load(&g_on) != -1) return;
-    const char *e;
-    if ((e = getenv("DM_LSFG_MULT"))) atomic_store(&g_mult, atoi(e));
-    if ((e = getenv("DM_LSFG_TARGET"))) atomic_store(&g_target, atoi(e));
-    if ((e = getenv("DM_LSFG_FLOW"))) atomic_store(&g_flow, atoi(e));
-    e = getenv("DM_LSFG");
-    atomic_compare_exchange_strong(&g_on, &exp, e && atoi(e) ? 1 : 0);
+    int en = 0, mult = 2, target = 0, flow = 0;
+    vka_rt_lsfg_env(&en, &mult, &target, &flow);
+    atomic_store(&g_mult, mult);
+    atomic_store(&g_target, target);
+    atomic_store(&g_flow, flow);
+    atomic_compare_exchange_strong(&g_on, &exp, en ? 1 : 0);
 }
 
 // PEANUTS: let window display policy observe initialized requested FG state independently of rendering warm-up.
@@ -105,7 +121,8 @@ static int device_ok(void) {
         if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) fmt_linear[i] = 0;
         if ((!fmt_storage[i] || !fmt_linear[i]) && !miss) miss = "storage images of R8, RGBA8 or RGBA16F";
     }
-    int forced_dummy = atomic_load(&g_force_no_null_desc) > 0;
+    int forced_dummy = atomic_load(&g_force_no_null_desc) > 0 || vka_rt_force_no_null_desc();
+    if (forced_dummy) lsfg_chain_set_force_dummy(1);
 #if defined(PN_HAS_RT_FRAMEGEN) && PN_HAS_RT_FRAMEGEN
     PnLsfgReadinessInput rin = {
         .build_enabled = true,
@@ -138,7 +155,7 @@ static int device_ok(void) {
 static int load(void) {
     if (F.state) return F.state > 0;
     if (!device_ok()) return 0;
-    const char *path = getenv("DM_LSFG_DLL");
+    const char *path = fg_lsfg_dll_path();
     if (!path || !*path) { unavailable("%s", "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher)"); return 0; }
     uint64_t t0 = now_ns();
     int r = lsfg_dll_load(path, &F.mods);
@@ -337,9 +354,9 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         if (!rebuild(e, flow)) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter
-    F.pacer.min_base = (float)VKA_ENV("DM_LSFG_MIN_FPS", 30);   // its floor (live)
+    F.pacer.min_base = (float)FG_LIVE_U32(lsfg_min_fps, 30u);   // its floor (live)
     // DM_VK_FG_REFRESH_CAP=0: no cap (a driver whose display timing reports a refresh the panel does not run at)
-    uint64_t rns = VKA_ENV("DM_VK_FG_REFRESH_CAP", 1) ? vka_refresh_ns() : 0;
+    uint64_t rns = FG_LIVE_BOOL(fg_refresh_cap, 1) ? vka_refresh_ns() : 0;
     uint64_t count = F.count;
     // PEANUTS(upstream-candidate): break FIFO/display_timing slowdown feedback loop in vka_fg_pace_step
     vka_fg_pace_out po = vka_fg_pace_step(&F.pacer, &F.count, &F.warm_streak, LSFG_MAX_GENERATIONS, mult, target, period, rns, mono_s(), F.prev_ng, acq_s, game_wait_s);
@@ -387,7 +404,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     pthread_mutex_lock(&V.qmu); VkResult r = vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence); pthread_mutex_unlock(&V.qmu);
     F.fr[k].held = im;   // the window texture stays alive until this submission is done
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r); ng = 0; }
-    { static int last, left; int d = VKA_ENV("DM_LSFG_DUMP", 0);   // (see fg_dump)
+    { static int last, left; int d = FG_LIVE_I32(lsfg_dump, 0);   // (see fg_dump)
       if (d != last) { last = d; left = d > 0 ? d : 0; }
       if (left > 0 && ng) { left--; fg_dump(k, count, ng); } }
     for (size_t g = 0; g < ng; g++) gen[g] = F.out[g];
