@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Streaming, bounded-memory Nintendo Switch archive and compression readers.
 // Format parsers and bounds-checking invariants refactored from Peanuts Native's

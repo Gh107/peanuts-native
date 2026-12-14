@@ -1,6 +1,6 @@
 // Peanuts Native — Zero-Idle RuntimeExtension Registry
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 use core::ffi::{c_char, c_void, CStr};
 use core::mem::size_of;

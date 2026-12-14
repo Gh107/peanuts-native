@@ -1,6 +1,6 @@
 // Peanuts Native — Software BC1-BC7 Decoder (Rust FFI Bridge & Fallback)
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native vka_bcn_fallback.c by igawa6.
 #if defined(__ANDROID__) || defined(VKA_BCN_HOST_TEST)
 

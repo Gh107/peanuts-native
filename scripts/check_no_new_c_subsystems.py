@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+# Copyright (C) 2026 davdxpx
 """Enforce Core v2 rule: no new standalone C/C++ subsystems under engine/ or app/host/.
 
 Existing baseline C/C++ files recorded in scripts/c_subsystem_baseline.json are allowed

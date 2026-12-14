@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Partition File System (PFS0) streaming reader and fixture builder.
 // Format layout and validation refactored from Peanuts Native's

@@ -1,6 +1,6 @@
 // Peanuts Native — PackService Rust Shader-Split Cutover
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 package dev.peanuts.build;
 

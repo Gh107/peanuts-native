@@ -68,17 +68,17 @@ New standalone C/C++ subsystems under `engine/` or `app/host/` are forbidden (`s
 
 ### Licensing, File Headers & Copyright Attribution
 - **Standard 3-line / 4-line file header:**
-  - 100% newly designed core subsystems & `.pnk` crates (`Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors`, `GPL-3.0-only`):
+  - 100% newly designed core subsystems & `.pnk` crates (`Copyright (C) 2026 davdxpx`, `GPL-3.0-only`):
     ```
     // Peanuts Native — <Short Title>
     // SPDX-License-Identifier: GPL-3.0-only
-    // Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+    // Copyright (C) 2026 davdxpx
     ```
   - Refactored or ported upstream subsystems credit `davdxpx` alongside `igawa6` (preserving existing third-party SPDX notices such as Eden / `lsfg-vk` where applicable):
     ```
     // Peanuts Native — <Short Title>
     // SPDX-License-Identifier: GPL-3.0-only
-    // Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+    // Copyright (C) 2026 davdxpx
     // Based on upstream Peanuts Native <subsystem> by igawa6.
     ```
 - **Compatibility:** Linking `GPL-3.0-only` Rust crates into the Android APK is compatible with the overall GPL-3.0 APK build (which already ships `GPL-3.0-or-later` components such as `libdmsh_xlate.so`, `lsfg`, and `ooz`).

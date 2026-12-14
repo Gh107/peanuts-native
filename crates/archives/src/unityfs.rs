@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Streaming UnityFS asset bundle & SerializedFile (format 17..=22) reader,
 // Shader/TextAsset extractors, and synthetic offline test builders.

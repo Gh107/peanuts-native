@@ -1,6 +1,6 @@
 # Peanuts Native Core v2 — PackService Rust Shader-Split Cutover Tests
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+# Copyright (C) 2026 davdxpx
 """Unit, JVM, and live Cargo contract tests for RustPackCutover, PackService wiring, and conformance-apk.yml."""
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         src = RUST_PACK_CUTOVER_JAVA.read_text(encoding="utf-8")
         self.assertIn("// Peanuts Native — PackService Rust Shader-Split Cutover", src)
         self.assertIn("// SPDX-License-Identifier: GPL-3.0-only", src)
-        self.assertIn("// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors", src)
+        self.assertIn("// Copyright (C) 2026 davdxpx", src)
         self.assertNotIn("import android.", src)
         self.assertNotIn("import dalvik.", src)
         self.assertIn("decideSplit(", src)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Switch/NVN shader container extractors (GLSLC/DKSH, BNSH, BAHS, MSHD, NDSR, SPIR-V)
 // and bounded streaming archive/directory scanners.

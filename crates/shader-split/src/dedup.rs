@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Content-hashed shader deduplication, compute facts, and variation/separable pair generation.
 // Algorithms and semantics refactored from Peanuts Native's

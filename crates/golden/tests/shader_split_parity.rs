@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Byte-for-byte parity tests comparing `crates/archives` and `crates/shader-split`
 // against legacy Python tools (`packer/shader_split.py`, `packer/nsp.py`).

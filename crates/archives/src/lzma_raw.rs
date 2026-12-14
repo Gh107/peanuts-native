@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Pure-Rust streaming LZMA1 raw decoder and minimal uncompressed-literal encoder
 // for UnityFS blocks and block info streams.

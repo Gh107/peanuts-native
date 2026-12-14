@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Unit, streaming-bounds, and adversarial malformed-input tests for AES-256, CityHash64,
 // LZ4 block, UE .pak (v4/v8/v11), and .ushaderbytecode (v2) readers in `crates/archives`.

@@ -1,6 +1,6 @@
 # Peanuts Native Core v2 — WP-20 Companion Host API & PackService Rewrite Cutover Tests
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+# Copyright (C) 2026 davdxpx
 """Verification tests for WP-20: crates/rt-companion FFI & header, peanuts.c/peanuts_services.c
 wiring, NDK clang syntax checks (+/- PN_HAS_RT_COMPANION), and JDK 17 live RustPackCutover
 rewrite-nso parity & fallback behavior."""
@@ -345,7 +345,7 @@ class Wp20CompanionAndRewriteTests(unittest.TestCase):
         for rs_file in sorted((CRATE_DIR / "src").glob("*.rs")):
             src = rs_file.read_text(encoding="utf-8")
             self.assertIn("// SPDX-License-Identifier: GPL-3.0-only", src, str(rs_file))
-            self.assertIn("// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors", src, str(rs_file))
+            self.assertIn("// Copyright (C) 2026 davdxpx", src, str(rs_file))
 
         header = HEADER_PATH.read_text(encoding="utf-8")
         for sym in (

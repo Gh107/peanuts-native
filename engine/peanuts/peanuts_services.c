@@ -1,6 +1,6 @@
 // Peanuts Native — Companion Host Services
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native peanuts_services.c by igawa6.
 // Peanuts Native: what the Android host gives the companion runtime's smaller services (rt/shim/shim_services.cpp calls these through weak references):
 //   pn_host_power        the battery level and charging state, for a package's "@device.battery_pct" / "@device.charging"

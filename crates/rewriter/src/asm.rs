@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 //! AArch64 encoders (`nso_asm.py`) and self-contained instruction decoder/classifier
 //! matching `patch_nso.py` and `rwspin.c`.

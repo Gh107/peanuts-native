@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 //! Function-matched cuts (`packer/nso_match.py`): a rule names a complete unwind function by its size and fingerprints (the SHA-256 of
 //! its words with only relocation addresses normalized, and of its direct callees' bodies or imported names), and gives cuts relative to

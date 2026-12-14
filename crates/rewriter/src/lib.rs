@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 //! Parallel ARM64 NSO/NRO rewriter (`patch_nso.py` + `rwspin.c` replacement).
 

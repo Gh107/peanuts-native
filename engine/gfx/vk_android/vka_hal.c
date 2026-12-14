@@ -1,6 +1,6 @@
 // Peanuts Native — Multi-GPU HAL Dispatch (Rust FFI Bridge & Fallback)
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native vka_hal.c by igawa6.
 #if defined(__ANDROID__) || defined(VKA_HAL_HOST_TEST)
 #include "vka_hal.h"

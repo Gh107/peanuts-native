@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Pure-Rust CityHash64 (CityHash 1.1) compatible with Unreal Engine Core and `packer/uepak.py:city64`.
 

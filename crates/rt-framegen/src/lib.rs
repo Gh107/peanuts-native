@@ -1,6 +1,6 @@
 // Peanuts Native — Frame Generation Runtime Crate
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native frame generation by igawa6 (Eden / lsfg-vk).
 
 pub mod lossless_pe;

@@ -1,6 +1,6 @@
 // Peanuts Native — rt-companion Unit & FFI Header Parity Tests
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 use core::ffi::{c_char, c_void, CStr};
 use std::path::{Path, PathBuf};

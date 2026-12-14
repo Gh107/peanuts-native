@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Streaming SARC archive reader and fixture builder.
 // Format and bounds checks refactored from Peanuts Native's packer/shader_split.py (davdxpx, igawa6).

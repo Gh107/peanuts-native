@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Software BC1-BC7 block decoders ported to safe Rust from engine/gfx/vk_android/vka_bcn_fallback.c (igawa6).
 
 #[repr(u8)]

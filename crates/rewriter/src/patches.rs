@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 //! `patches.tsv` / `sdk_patches.tsv` parser and typed `patch-ops/1` `expect`-verified patch lowerer.
 

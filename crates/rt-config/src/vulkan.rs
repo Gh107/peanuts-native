@@ -1,6 +1,6 @@
 // Peanuts Native — Vulkan Replay Subsystem Configs & Debug Bitmask
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 use std::ffi::CStr;
 use std::os::raw::c_char;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Streaming Nintendo Switch RomFS reader (0x50 header + dir/file hash & metadata traversal).
 // Layout and safety invariants refactored from Peanuts Native's

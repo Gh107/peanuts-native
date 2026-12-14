@@ -1,6 +1,6 @@
 # Peanuts Native Core v2 — Java Bridge & CLI Contract Tests
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+# Copyright (C) 2026 davdxpx
 """Unit and live Rust->Java contract tests for PnkNative, RustPackBridge, and peanuts-pack CLI."""
 
 from __future__ import annotations
