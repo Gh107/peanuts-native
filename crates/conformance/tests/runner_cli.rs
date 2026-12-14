@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+mod common;
+
+use std::fs;
+
+use common::{
+    TempDir, base_report, path_string, repo_root, row, row_mut, run_cli, write_json, write_text,
+};
+use conformance::write_state_sidecar;
+use serde_json::{Value, json};
+
+#[test]
+fn report_info_metadata_and_injected() {
+    let repo = repo_root();
+    let temp = TempDir::new("report-info");
+    let report = base_report(&repo);
+    let path = temp.path().join("report.json");
+    write_json(&path, report.value());
+    let proc = run_cli(&["report-info".into(), path_string(&path)]);
+    assert_eq!(proc.code, 0, "{}", proc.stderr);
+    let info: Value = serde_json::from_str(&proc.stdout).expect("json");
+    assert_eq!(info["device_key"], "qualcommstock");
+    assert_eq!(info["simulated"], false);
+    assert_eq!(info["force_flags"], false);
+    assert_eq!(info["legacy"], false);
+    assert_eq!(info["injected"], "");
+    assert_eq!(info["model"], "Moorechip Retroid Pocket 6");
+    assert_eq!(info["ram_total_mb"], 11265);
+    assert_eq!(info["results"].as_array().expect("results").len(), 9);
+
+    write_state_sidecar(&path, &json!({"injected": " Slow "})).expect("sidecar");
+    let injected = run_cli(&["report-info".into(), path_string(&path)]);
+    assert_eq!(injected.code, 0, "{}", injected.stderr);
+    let injected_info: Value = serde_json::from_str(&injected.stdout).expect("json");
+    assert_eq!(injected_info["injected"], "slow");
+
+    let mut legacy = base_report(&repo);
+    for row in legacy.value_mut()["results"].as_array_mut().expect("rows") {
+        row.as_object_mut().expect("row").remove("metrics");
+    }
+    let legacy_path = temp.path().join("legacy.json");
+    write_json(&legacy_path, legacy.value());
+    let legacy_proc = run_cli(&["report-info".into(), path_string(&legacy_path)]);
+    assert_eq!(legacy_proc.code, 0, "{}", legacy_proc.stderr);
+    let legacy_info: Value = serde_json::from_str(&legacy_proc.stdout).expect("json");
+    assert_eq!(legacy_info["legacy"], true);
+}
+
+#[test]
+fn scenario_list_preserves_toml_order_and_sources() {
+    let proc = run_cli(&["scenario-list".into()]);
+    assert_eq!(proc.code, 0, "{}", proc.stderr);
+    let data: Value = serde_json::from_str(&proc.stdout).expect("json");
+    let ids: Vec<&str> = data["ids"]
+        .as_array()
+        .expect("ids")
+        .iter()
+        .map(|item| item.as_str().expect("id"))
+        .collect();
+    assert_eq!(ids[0], "hal.probe");
+    assert_eq!(ids[8], "fg.chain_smoke");
+    assert_eq!(ids.len(), 9);
+    assert!(
+        data["sources"]["perf.soak"]
+            .as_str()
+            .expect("source")
+            .starts_with("engine/gfx/vk_android/vka_conformance.c:")
+    );
+}
+
+#[test]
+fn validate_reports_counts_and_warnings() {
+    let temp = TempDir::new("validate");
+    let proc = run_cli(&["validate".into()]);
+    assert_eq!(proc.code, 0, "{}", proc.stderr);
+    let data: Value = serde_json::from_str(&proc.stdout).expect("json");
+    assert_eq!(data["scenarios"], 9);
+    assert_eq!(data["known_files"], 1);
+    assert_eq!(data["known_rows"], 0);
+
+    let known = temp.path().join("known");
+    fs::create_dir_all(&known).expect("known dir");
+    write_text(
+        &known.join("any.tsv"),
+        "scenario_id\tversion\texpect\tissue\tnote\nfuture.scenario\t1\tFAIL\t-\t\n",
+    );
+    let warned = run_cli(&["validate".into(), "--known-dir".into(), path_string(&known)]);
+    assert_eq!(warned.code, 0, "{}", warned.stderr);
+    assert!(warned.stderr.contains("testlab: warning:"));
+    assert!(warned.stderr.contains("no scenarios.toml entry"));
+    let warned_data: Value = serde_json::from_str(&warned.stdout).expect("json");
+    assert_eq!(warned_data["known_rows"], 1);
+
+    let missing = run_cli(&[
+        "validate".into(),
+        "--known-dir".into(),
+        path_string(&temp.path().join("missing")),
+    ]);
+    assert_eq!(missing.code, 2);
+    assert!(missing.stderr.contains("known path is not a directory"));
+}
+
+#[test]
+fn judge_run_single_repeated_and_injected() {
+    let repo = repo_root();
+    let temp = TempDir::new("judge-run");
+    let baseline = base_report(&repo);
+    let baseline_path = temp.path().join("baseline.json");
+    write_json(&baseline_path, baseline.value());
+
+    let mut single = base_report(&repo);
+    row_mut(&mut single, "perf.soak")["metrics"]["fps_avg"] = json!(100.176);
+    let single_path = temp.path().join("single.json");
+    write_json(&single_path, single.value());
+    let proc = run_cli(&[
+        "judge-run".into(),
+        path_string(&single_path),
+        "--baseline".into(),
+        path_string(&baseline_path),
+    ]);
+    assert_eq!(proc.code, 0, "{}", proc.stderr);
+    let data: Value = serde_json::from_str(&proc.stdout).expect("json");
+    assert_eq!(data["exit_code"], 2);
+    let soak = data["verdicts"]
+        .as_array()
+        .expect("verdicts")
+        .iter()
+        .find(|row| row["id"] == "perf.soak")
+        .expect("soak");
+    assert_eq!(soak["verdict"], "REGRESSION?");
+    assert!(
+        soak["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("single run: rerun with --repeat 3 to confirm")
+    );
+    assert_eq!(data["spread_lines"].as_array().expect("spread").len(), 0);
+
+    let mut reports = Vec::new();
+    let base_fps = row(&baseline, "perf.soak")["metrics"]["fps_avg"]
+        .as_f64()
+        .expect("base fps");
+    for fps in [base_fps, base_fps - 5.0, base_fps + 5.0] {
+        let mut report = base_report(&repo);
+        row_mut(&mut report, "perf.soak")["metrics"]["fps_avg"] = json!(fps);
+        let path = temp.path().join(format!("run-{}.json", reports.len()));
+        write_json(&path, report.value());
+        reports.push(path);
+    }
+    let combined_path = temp.path().join("combined.json");
+    let combine = run_cli(&[
+        "combine".into(),
+        path_string(&reports[0]),
+        path_string(&reports[1]),
+        path_string(&reports[2]),
+        "--output".into(),
+        path_string(&combined_path),
+    ]);
+    assert_eq!(combine.code, 0, "{}", combine.stderr);
+    write_state_sidecar(
+        &combined_path,
+        &json!({"performance_mode": 0, "charging": false, "injected": "slow"}),
+    )
+    .expect("sidecar");
+    write_state_sidecar(
+        &baseline_path,
+        &json!({"performance_mode": 2, "charging": false}),
+    )
+    .expect("baseline sidecar");
+    let repeated = run_cli(&[
+        "judge-run".into(),
+        path_string(&reports[0]),
+        path_string(&reports[1]),
+        path_string(&reports[2]),
+        "--combined".into(),
+        path_string(&combined_path),
+        "--baseline".into(),
+        path_string(&baseline_path),
+    ]);
+    assert_eq!(repeated.code, 0, "{}", repeated.stderr);
+    let repeated_data: Value = serde_json::from_str(&repeated.stdout).expect("json");
+    assert_eq!(repeated_data["exit_code"], 0);
+    let repeated_soak = repeated_data["verdicts"]
+        .as_array()
+        .expect("verdicts")
+        .iter()
+        .find(|row| row["id"] == "perf.soak")
+        .expect("soak");
+    assert_eq!(repeated_soak["verdict"], "PASS");
+    assert!(
+        repeated_soak["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("3/3 PASS")
+    );
+    assert_eq!(repeated_soak["injected"], "slow");
+    assert_eq!(
+        repeated_data["spread_lines"]
+            .as_array()
+            .expect("spread")
+            .len(),
+        2
+    );
+    assert!(repeated_data["sources"]["perf.soak"].is_string());
+    assert!(
+        repeated_data["state_warn"]
+            .as_str()
+            .expect("state warn")
+            .contains("performance_mode baseline=2 current=0")
+    );
+    let mut thermal_baseline = base_report(&repo);
+    row_mut(&mut thermal_baseline, "perf.soak")["metrics"]["fps_avg"] = json!(1000.0);
+    let thermal_baseline_path = temp.path().join("thermal-baseline.json");
+    write_json(&thermal_baseline_path, thermal_baseline.value());
+    let thermal = run_cli(&[
+        "judge-run".into(),
+        path_string(&reports[0]),
+        path_string(&reports[1]),
+        path_string(&reports[2]),
+        "--combined".into(),
+        path_string(&combined_path),
+        "--baseline".into(),
+        path_string(&thermal_baseline_path),
+        "--pre-state".into(),
+        r#"{"thermal_status": 1}"#.into(),
+    ]);
+    assert_eq!(thermal.code, 0, "{}", thermal.stderr);
+    let thermal_data: Value = serde_json::from_str(&thermal.stdout).expect("json");
+    let thermal_soak = thermal_data["verdicts"]
+        .as_array()
+        .expect("verdicts")
+        .iter()
+        .find(|row| row["id"] == "perf.soak")
+        .expect("soak");
+    assert!(
+        thermal_soak["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("device was thermally throttled")
+    );
+    assert_eq!(thermal_soak["verdict"], "REGRESSION?");
+}

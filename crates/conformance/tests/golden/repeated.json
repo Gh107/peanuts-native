@@ -1,0 +1,290 @@
+[
+  {
+    "name": "repeat any run fails",
+    "code": 1,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "NEW-FAIL  mem.leak_10k  aliased  2/3 PASS, 1/3 FAIL; run 2/3: rss_delta_mb=5.10 > max 4.0\n",
+      "NEW-FAIL  tex.rgba_bcn  native  2/3 PASS, 1/3 FAIL; run 2/3: status=FAIL\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "PASS  perf.soak  aliased  3/3 PASS; status=PASS\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=2 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=7 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat tracked median pass",
+    "code": 1,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "NEW-FAIL  tex.rgba_bcn  native  2/3 PASS, 1/3 FAIL; run 2/3: status=FAIL\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "PASS  perf.soak  aliased  3/3 PASS; status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat tracked median noise",
+    "code": 0,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "PASS  perf.soak  aliased  3/3 PASS; status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat tracked regression",
+    "code": 1,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "REGRESSION  perf.soak  aliased  3/3 PASS; fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat tracked regression state diff",
+    "code": 2,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "REGRESSION?  perf.soak  aliased  3/3 PASS; fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); device state differs from baseline (performance_mode baseline=2 current=0); rerun in the same state or re-baseline\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat tracked regression thermal",
+    "code": 2,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "REGRESSION?  perf.soak  aliased  3/3 PASS; fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); device was thermally throttled\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat known fails",
+    "code": 0,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "KNOWN  tex.rgba_bcn  native  3/3 FAIL; run 1/3: status=FAIL (known FAIL: listed in known); run 2/3: status=FAIL (known FAIL: listed in known); run 3/3: status=FAIL (known FAIL: listed in known)\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "PASS  perf.soak  aliased  3/3 PASS; status=PASS\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=1 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat legacy",
+    "code": 0,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "PASS  perf.soak  aliased  3/3 PASS; status=PASS\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": [
+      "WARN legacy report: 9/9 results have no metrics; budgets and tracked metrics not checked for them\n"
+    ]
+  },
+  {
+    "name": "repeat unknown scenario warnings",
+    "code": 0,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "PASS  perf.soak  aliased  3/3 PASS; status=PASS\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "PASS  future.scenario  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": [
+      "testlab: warning: unknown scenario id \"future.scenario\" has no scenarios.toml entry; judging by status only\n",
+      "testlab: warning: unknown scenario id \"future.scenario\" has no scenarios.toml entry; judging by status only\n",
+      "testlab: warning: unknown scenario id \"future.scenario\" has no scenarios.toml entry; judging by status only\n"
+    ]
+  },
+  {
+    "name": "repeat spread lines",
+    "code": 0,
+    "stdout": [
+      "spread  perf.soak  fps_avg  median 143.07  min 128.07  max 163.07  spread 24.46%\n",
+      "spread  perf.soak  cpu_frame_ms  median 5.90  min 5.78  max 6.08  spread 5.00%\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeat single report",
+    "code": 0,
+    "stdout": [
+      "PASS  hal.probe  native  status=PASS\n",
+      "PASS  hal.adaptive  native  status=PASS\n",
+      "PASS  mem.alias  aliased  status=PASS\n",
+      "PASS  mem.leak_10k  aliased  status=PASS\n",
+      "PASS  tex.rgba_bcn  native  status=PASS\n",
+      "PASS  tex.rt_linger  aliased  status=PASS\n",
+      "PASS  rg.coalesce  aliased  status=PASS\n",
+      "PASS  perf.soak  aliased  status=PASS\n",
+      "PASS  fg.chain_smoke  native  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "single run regression",
+    "code": 2,
+    "stdout": [
+      "PASS  hal.probe  native  status=PASS\n",
+      "PASS  hal.adaptive  native  status=PASS\n",
+      "PASS  mem.alias  aliased  status=PASS\n",
+      "PASS  mem.leak_10k  aliased  status=PASS\n",
+      "PASS  tex.rgba_bcn  native  status=PASS\n",
+      "PASS  tex.rt_linger  aliased  status=PASS\n",
+      "PASS  rg.coalesce  aliased  status=PASS\n",
+      "REGRESSION?  perf.soak  aliased  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); single run: rerun with --repeat 3 to confirm\n",
+      "PASS  fg.chain_smoke  native  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "single run budget failure",
+    "code": 1,
+    "stdout": [
+      "PASS  hal.probe  native  status=PASS\n",
+      "PASS  hal.adaptive  native  status=PASS\n",
+      "PASS  mem.alias  aliased  status=PASS\n",
+      "PASS  mem.leak_10k  aliased  status=PASS\n",
+      "PASS  tex.rgba_bcn  native  status=PASS\n",
+      "PASS  tex.rt_linger  aliased  status=PASS\n",
+      "PASS  rg.coalesce  aliased  status=PASS\n",
+      "NEW-FAIL  perf.soak  aliased  slope_rss_mb=3.00 > max 2.0\n",
+      "PASS  fg.chain_smoke  native  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "single run repeated median regression",
+    "code": 2,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "REGRESSION?  perf.soak  aliased  3/3 PASS; fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); single run: rerun with --repeat 3 to confirm\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "injected repeated regression",
+    "code": 1,
+    "stdout": [
+      "PASS  hal.probe  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "REGRESSION  perf.soak  aliased [injected=slow]  3/3 PASS; fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
+      "PASS  fg.chain_smoke  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0 [injected=slow]\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeated charging diff stays regression",
+    "code": 1,
+    "stdout": [
+      "PASS  hal.probe  native  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased  3/3 PASS; status=PASS\n",
+      "REGRESSION  perf.soak  aliased  3/3 PASS; fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
+      "PASS  fg.chain_smoke  native  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+    ],
+    "stderr": []
+  },
+  {
+    "name": "repeated performance mode and charging gate",
+    "code": 2,
+    "stdout": [
+      "PASS  hal.probe  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  hal.adaptive  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  mem.alias  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  mem.leak_10k  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  tex.rgba_bcn  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  tex.rt_linger  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "PASS  rg.coalesce  aliased [injected=slow]  3/3 PASS; status=PASS\n",
+      "REGRESSION?  perf.soak  aliased [injected=slow]  3/3 PASS; fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); device state differs from baseline (performance_mode baseline=2 current=0); rerun in the same state or re-baseline\n",
+      "PASS  fg.chain_smoke  native [injected=slow]  3/3 PASS; status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0 [injected=slow]\n"
+    ],
+    "stderr": []
+  }
+]
