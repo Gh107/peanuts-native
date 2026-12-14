@@ -65,7 +65,7 @@ void vka_rp_stats(uint64_t *rp, uint64_t *bar_full, uint64_t *bar_scoped, uint64
 ./gradlew apk -PnxApp=conformance -PnxGenericHost=true -PnxPackEngine=fake -PnxLabel="Peanuts Conformance" -PnxVersion="$(tr -d '\r\n' < ../VERSION)"
 ```
 
-This produces `app/out/nxnative-android-conformance.apk` (`24,012,189 B` packaged at `core-0.1.2`, commit `b1a76da6d0a9`). CI builds this artifact on `.github/workflows/conformance-apk.yml` and validates packaging integrity with `scripts/check-apk-holes.py` and `aapt2`.
+This produces `app/out/peanuts-native-conformance.apk` (`24,012,189 B` packaged at `core-0.1.2`, commit `b1a76da6d0a9`). CI builds this artifact on `.github/workflows/conformance-apk.yml` and validates packaging integrity with `scripts/check-apk-holes.py` and `aapt2`.
 
 ### Android host context variables
 
@@ -290,7 +290,7 @@ When a conformance scenario fails or degrades, the scenario ID and `detail` stri
 
 ### Running via Android APK (`dev.peanuts.android.conformance`)
 
-1. Install `nxnative-android-conformance.apk` from CI artifacts or build locally via `./gradlew apk -PnxApp=conformance ...`.
+1. Install `peanuts-native-conformance.apk` from CI artifacts or build locally via `./gradlew apk -PnxApp=conformance ...`.
 2. Open **Peanuts Conformance**, review the pre-captured `peanuts-hal-probe/1` summary (`GPU`, `Backend`, `Memory`), and tap **Run Conformance Suite** (Standard Mode).
 3. Optionally toggle **Simulated Mali Mode** and re-run to verify `ShadowBufferPool`, Rust BCn decoding, and 1x1 dummy descriptor fallback paths.
 4. Tap **Share conformance-report.json** to export the privacy-safe report.
@@ -319,7 +319,7 @@ Every incremental subsystem cutover from `engine/gfx/vk_android/` into `crates/r
 
 The Standalone Conformance Suite connects directly into Peanuts Native's multi-tier verification workflows:
 
-- **`.github/workflows/conformance-apk.yml`**: Builds `dev.peanuts.android.conformance` (`nxnative-android-conformance.apk`) on every qualifying push/PR, runs `scripts/check-apk-holes.py` and `aapt2` manifest checks, and publishes downloadable CI artifacts.
+- **`.github/workflows/conformance-apk.yml`**: Builds `dev.peanuts.android.conformance` (`peanuts-native-conformance.apk`) on every qualifying push/PR, runs `scripts/check-apk-holes.py` and `aapt2` manifest checks, and publishes downloadable CI artifacts.
 - **`.github/workflows/release-preview.yml`**: Generates tagged Conformance preview APKs alongside verified `SHA256SUMS.txt` bundles.
 - **`.github/workflows/rust-core.yml`**: Guards the underlying Rust crates (`cargo test --locked`, `cargo clippy -D warnings`) and host C unit tests (`t_android_texlimit.c`), while runtime GPU PRs attach `peanuts-conformance/2` JSON reports from both Standard Mode and Simulated Mali Mode alongside Tier-4 real-game smoke telemetry (`device_smoke.py`).
 
