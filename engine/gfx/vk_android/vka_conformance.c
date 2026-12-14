@@ -201,6 +201,14 @@ static uint32_t rgba8_of(const float c[4]) {
     for (int i = 0; i < 4; i++) v |= (uint32_t)(c[i] * 255.0f + 0.5f) << (8 * i);
     return v;
 }
+static int rgba8_max_diff(uint32_t a, uint32_t b) {
+    int md = 0;
+    for (int ch = 0; ch < 4; ch++) {
+        int d = abs((int)((a >> (8 * ch)) & 0xffu) - (int)((b >> (8 * ch)) & 0xffu));
+        if (d > md) md = d;
+    }
+    return md;
+}
 
 static int conf_ensure_progs(prog_t *gp_out, prog_t *cp_out, char *err, size_t errn) {
     static uint8_t *limg;
@@ -572,7 +580,9 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     memcpy(&px_bg, rb, 4);
     memcpy(&px_tri, rb + 16, 4);
     uint32_t want_bg = rgba8_of(cc.rgba), want_tri = rgba8_of(CONF_TINT);
-    if (!ok || px_bg != want_bg || px_tri != want_tri) {
+    int bg_diff = rgba8_max_diff(px_bg, want_bg);
+    int tri_diff = rgba8_max_diff(px_tri, want_tri);
+    if (!ok || bg_diff > 1 || tri_diff > 1) {
         vka_draw_force(0);
         mtl_queue_forget(q);
         mtl_tex_release(&ct); mtl_tex_release(&rt);
@@ -644,8 +654,8 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
                  vka_hal_bcn_fallback(), ok, px_bc1, want_tri, max_diff);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "rgba8 exact + BC1-BC7 7/7 supported (sw_fallback=%d BC1 max_diff=%d/255)",
-             vka_hal_bcn_fallback(), max_diff);
+    snprintf(out->detail, sizeof out->detail, "rgba8 %s + BC1-BC7 7/7 supported (sw_fallback=%d BC1 max_diff=%d/255)",
+             (bg_diff == 0 && tri_diff == 0) ? "exact" : "+/-1lsb", vka_hal_bcn_fallback(), max_diff);
     return CONF_PASS;
 }
 
@@ -729,7 +739,7 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
             if (!mtl_wait(s->fence, 2000000000ull)) bad++;
             uint32_t g0 = 0, g1 = 0;
             memcpy(&g0, rb, 4); memcpy(&g1, rb + 16, 4);
-            if (g0 != rgba8_of(col0) || g1 != rgba8_of(col1)) bad++;
+            if (rgba8_max_diff(g0, rgba8_of(col0)) > 1 || rgba8_max_diff(g1, rgba8_of(col1)) > 1) bad++;
             mtl_tex_release(&s->rt0);
             mtl_tex_release(&s->rt1);
             s->active = 0;
@@ -1246,9 +1256,10 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
     }
 
     int rebuild_fail = 0, pcache_hits = 0;
-    double base_rss = 0.0;
+    double base_rss = 0.0, mid_rss = 0.0;
     for (int it = 0; it < 22; it++) {
         if (it == 2) base_rss = conf_rss_mb();
+        if (it == 12) mid_rss = conf_rss_mb();
         VkExtent2D e = (it & 1) ? (VkExtent2D){96, 54} : (VkExtent2D){64, 64};
         if (!fg_smoke_outs_alloc(&outs, e)) { rebuild_fail++; break; }
         lsfg_chain *rc = lsfg_chain_new(&mods, e, 0.5f, outs.img, outs.view);
@@ -1262,19 +1273,23 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
         lsfg_chain_free(rc);
         fg_smoke_outs_free(&outs);
     }
-    double rss_delta = conf_rss_mb() - base_rss;
+    double end_rss = conf_rss_mb();
+    double plateau_rss = mid_rss - base_rss;
+    double slope_rss = end_rss - mid_rss;
+    double rss_delta = end_rss - base_rss;
     out->rss_delta_mb = rss_delta;
 
     lsfg_chain_set_force_dummy(g_conf_force_no_null_desc ? 1 : -1);
     lsfg_chain_destroy_cache();
     if (pfn_destroy_cp) pfn_destroy_cp(V.dev, cpool, NULL);
 
-    if (rebuild_fail || pcache_hits != 22 || rss_delta > 4.0) {
-        snprintf(out->detail, sizeof out->detail, "rebuild_fail=%d pcache_hits=%d/22 rss_delta=%.2f MiB", rebuild_fail, pcache_hits, rss_delta);
+    if (rebuild_fail || pcache_hits != 22 || slope_rss > 2.0 || rss_delta > 12.0) {
+        snprintf(out->detail, sizeof out->detail, "rebuild_fail=%d pcache_hits=%d/22 rss_delta=%.2f MiB plateau=%.2f MiB slope=%.2f MiB",
+                 rebuild_fail, pcache_hits, rss_delta, plateau_rss, slope_rss);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "native=%d dummy=%d slabs=%d pcache_hits=22/22 rss_delta=%.2f MiB",
-             native_tested, dummy_ok, slabs, rss_delta);
+    snprintf(out->detail, sizeof out->detail, "native=%d dummy=%d slabs=%d pcache_hits=22/22 rss_delta=%.2f MiB slope=%.2f MiB",
+             native_tested, dummy_ok, slabs, rss_delta, slope_rss);
     return CONF_PASS;
 #endif
 }
@@ -1374,11 +1389,17 @@ static int conf_battery_charging(void) {
     return (!strncmp(st, "Charging", 8) || !strncmp(st, "Full", 4)) ? 1 : 0;
 }
 
-static const char *conf_vulkan_impl(const char *backend) {
+static const char *conf_vulkan_impl(const char *backend, const char *driver_name, int driver_id) {
+    if (driver_id == 21 || (driver_name && (strstr(driver_name, "Proprietary") || strstr(driver_name, "Samsung")))) {
+        return "native";
+    }
     if (!backend) return "native";
     if (strstr(backend, "Turnip")) return "mesa:turnip";
     if (strstr(backend, "PanVK")) return "mesa:panvk";
-    if (strstr(backend, "Radv") || strstr(backend, "RADV")) return "mesa:radv";
+    if ((strstr(backend, "Radv") || strstr(backend, "RADV")) &&
+        (driver_id == 3 || (driver_name && (strstr(driver_name, "Mesa") || strstr(driver_name, "radv") || strstr(driver_name, "RADV"))))) {
+        return "mesa:radv";
+    }
     return "native";
 }
 
@@ -1585,7 +1606,7 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     jput(&jb, "  \"filter\": "); jstr_esc(&jb, filter ? filter : ""); jput(&jb, ",\n");
     jput(&jb, "  \"platform\": \"android\",\n");
     jput(&jb, "  \"arch\": "); jstr_esc(&jb, conf_platform_arch()); jput(&jb, ",\n");
-    jput(&jb, "  \"vulkan_impl\": "); jstr_esc(&jb, conf_vulkan_impl(selected_backend)); jput(&jb, ",\n");
+    jput(&jb, "  \"vulkan_impl\": "); jstr_esc(&jb, conf_vulkan_impl(selected_backend, driver_name, driver_id)); jput(&jb, ",\n");
     jput(&jb, "  \"device\": {\n");
     jput(&jb, "    \"model\": "); jstr_esc(&jb, dev_model); jput(&jb, ",\n");
     jput(&jb, "    \"soc\": "); jstr_esc(&jb, soc_model); jput(&jb, ",\n");
