@@ -1606,25 +1606,61 @@ fn scan_blob_inner(
     Ok(())
 }
 
-/// Scans a single file on disk using streaming decompression/readers and bounded member reads.
-pub fn scan_file_path(
-    path: &Path,
+fn is_known_non_shader_media_ext(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    const EXTS: &[&str] = &[
+        ".tfc",
+        // Video
+        ".bik", ".bk2", ".usm", ".webm", ".mp4", ".mkv", ".m4v", ".mov", ".avi", ".movie",
+        // Audio / soundbanks
+        ".wav", ".ogg", ".opus", ".mp3", ".flac", ".bnk", ".wem",
+        ".bfstm", ".bwav", ".bfsar", ".bfgrp", ".bfwav", ".awb", ".acb", ".sdat",
+    ];
+    EXTS.iter().any(|ext| lower.ends_with(ext))
+}
+
+fn read_prefix<R: Read>(
+    reader: &mut R,
+    buf: &mut [u8],
+    max_bytes: u64,
+) -> Result<usize, SplitError> {
+    let want = (max_bytes.min(buf.len() as u64)) as usize;
+    let mut got = 0usize;
+    while got < want {
+        let n = reader.read(&mut buf[got..want])?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    Ok(got)
+}
+
+/// Scans a seekable stream (`File`, `RomFS` entry, `PFS0` entry, or `NUP` file node),
+/// streaming containers (`UnityFS`, UE `.pak`, `.ushaderbytecode` v2, `SARC`) before
+/// enforcing `max_blob_bytes` on monolithic files.
+fn scan_reader<R: Read + Seek>(
+    mut reader: R,
+    total_size: u64,
     rel: &str,
+    label: &str,
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
-    let meta = std::fs::metadata(path)?;
-    let mut f = BufReader::new(File::open(path)?);
+    if total_size == 0 {
+        return Ok(());
+    }
+
+    reader.seek(SeekFrom::Start(0))?;
     let mut head = [0u8; 16];
-    let head_len = f.read(&mut head)?;
-    let label = format!("/{rel}");
+    let head_len = read_prefix(&mut reader, &mut head, total_size)?;
 
     if head_len >= 8 && head[0..8] == UNITYFS_MAGIC {
-        f.seek(SeekFrom::Start(0))?;
+        reader.seek(SeekFrom::Start(0))?;
         let mut trees = TypeTreeCache::new();
         return scan_unityfs(
-            f,
-            &label,
+            reader,
+            label,
             &CommonStringTable::empty(),
             &mut trees,
             out,
@@ -1632,23 +1668,25 @@ pub fn scan_file_path(
         );
     }
 
-    if meta.len() >= 0x2d && parse_pak_footer(&mut f, meta.len()).is_ok() {
-        f.seek(SeekFrom::Start(0))?;
-        return scan_ue_pak(f, &label, None, out, max_blob_bytes);
+    if total_size >= 0x2d && parse_pak_footer(&mut reader, total_size).is_ok() {
+        reader.seek(SeekFrom::Start(0))?;
+        return scan_ue_pak(reader, label, None, out, max_blob_bytes);
     }
 
-    if rel.to_ascii_lowercase().ends_with(".ushaderbytecode")
-        || (head_len >= 4
+    let rel_lower = rel.to_ascii_lowercase();
+    let is_ushader = rel_lower.ends_with(".ushaderbytecode")
+        || (total_size >= 28
+            && head_len >= 4
             && head[0..4] == 2u32.to_le_bytes()
-            && ShaderCodeArchiveV2Reader::open(BufReader::new(File::open(path)?))
-                .is_ok_and(|r| r.shader_count() > 0))
-    {
-        f.seek(SeekFrom::Start(0))?;
-        return scan_ushaderbytecode_v2(f, &label, out, max_blob_bytes);
+            && ShaderCodeArchiveV2Reader::open(&mut reader).is_ok_and(|r| r.shader_count() > 0));
+    if is_ushader {
+        reader.seek(SeekFrom::Start(0))?;
+        return scan_ushaderbytecode_v2(reader, label, out, max_blob_bytes);
     }
 
     if head_len >= 4 && head[0..4] == *b"SARC" {
-        let mut sarc = SarcReader::open(File::open(path)?)?;
+        reader.seek(SeekFrom::Start(0))?;
+        let mut sarc = SarcReader::open(reader)?;
         let entries = sarc.entries().to_vec();
         for entry in entries {
             let member = sarc.open_entry(&entry)?.read_to_vec_bounded(max_blob_bytes)?;
@@ -1657,28 +1695,41 @@ pub fn scan_file_path(
         return Ok(());
     }
 
-    if meta.len() > max_blob_bytes as u64 {
+    if total_size > max_blob_bytes as u64 {
+        if is_known_non_shader_media_ext(rel) {
+            return Ok(());
+        }
         return Err(bad(
             rel,
-            format!("file size {} exceeds bounded scan limit {max_blob_bytes}", meta.len()),
+            format!("file size {total_size} exceeds bounded scan limit {max_blob_bytes}"),
         ));
     }
 
-    f.seek(SeekFrom::Start(head_len as u64))?;
+    reader.seek(SeekFrom::Start(head_len as u64))?;
+    let mut buf = Vec::with_capacity(total_size as usize);
+    buf.extend_from_slice(&head[..head_len]);
+    reader.read_to_end(&mut buf)?;
     if head_len >= 16 && head[0..4] == YAZ0_MAGIC {
-        // Stream Yaz0 into a bounded buffer using O(1)-window Yaz0Reader.
-        let mut raw = Vec::with_capacity(meta.len() as usize);
-        raw.extend_from_slice(&head[..head_len]);
-        f.read_to_end(&mut raw)?;
-        let decoded = decompress_slice_with_limit(&raw, max_blob_bytes)?;
-        drop(raw);
-        return scan_blob(&decoded, &label, out);
+        // Decompress Yaz0 within `max_blob_bytes` and drop the compressed buffer before scanning.
+        let decoded = decompress_slice_with_limit(&buf, max_blob_bytes)?;
+        drop(buf);
+        return scan_blob(&decoded, label, out);
     }
 
-    let mut buf = Vec::with_capacity(meta.len() as usize);
-    buf.extend_from_slice(&head[..head_len]);
-    f.read_to_end(&mut buf)?;
-    scan_blob(&buf, &label, out)
+    scan_blob(&buf, label, out)
+}
+
+/// Scans a single file on disk using streaming decompression/readers and bounded member reads.
+pub fn scan_file_path(
+    path: &Path,
+    rel: &str,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
+    let meta = std::fs::metadata(path)?;
+    let f = BufReader::new(File::open(path)?);
+    let label = format!("/{rel}");
+    scan_reader(f, meta.len(), rel, &label, out, max_blob_bytes)
 }
 
 /// Streams a directory tree (`RomFS` folder), scanning each file in deterministic POSIX `/` order.
@@ -1732,14 +1783,9 @@ pub fn scan_switch_romfs<R: Read + Seek>(
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     for (rel, entry) in entries {
-        if entry.size > max_blob_bytes as u64 {
-            return Err(bad(
-                format!("/{rel}"),
-                format!("RomFS file size {} exceeds limit {max_blob_bytes}", entry.size),
-            ));
-        }
-        let bytes = romfs.open_entry(&entry)?.read_to_vec_bounded(max_blob_bytes)?;
-        scan_blob(&bytes, &format!("/{rel}"), out)?;
+        let label = format!("/{rel}");
+        let bounded = BufReader::new(romfs.open_entry(&entry)?);
+        scan_reader(bounded, entry.size, &rel, &label, out, max_blob_bytes)?;
     }
     Ok(())
 }
@@ -1754,13 +1800,13 @@ pub fn scan_pfs0<R: Read + Seek>(
     let mut entries = pfs0.entries().to_vec();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     for entry in entries {
-        let bytes = pfs0.open_entry(&entry)?.read_to_vec_bounded(max_blob_bytes)?;
         let label = if prefix.is_empty() {
             entry.name.clone()
         } else {
             format!("{prefix}/{}", entry.name)
         };
-        scan_blob(&bytes, &label, out)?;
+        let bounded = BufReader::new(pfs0.open_entry(&entry)?);
+        scan_reader(bounded, entry.size, &entry.name, &label, out, max_blob_bytes)?;
     }
     Ok(())
 }
@@ -1813,12 +1859,12 @@ pub fn scan_nup_subtree<R: Read + Seek>(
         if f.codec != NupCodec::Raw {
             continue;
         }
-        let bytes = nup.open_file_node(&f)?.read_to_vec_bounded(max_blob_bytes)?;
         let label = match subtree {
             NupSubtree::Exefs => format!("main/{rel}"),
             _ => format!("/{rel}"),
         };
-        scan_blob(&bytes, &label, out)?;
+        let bounded = BufReader::new(nup.open_file_node(&f)?);
+        scan_reader(bounded, f.size, &rel, &label, out, max_blob_bytes)?;
     }
     Ok(())
 }
