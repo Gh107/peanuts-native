@@ -1,164 +1,320 @@
-# Peanuts Native Core Architecture
+# Peanuts Native Core Architecture Handbook
 
-Peanuts Native is built around a modular Rust core workspace under `crates/`, a decoupled repository layout, portable `.pnk` build kits, typed `cbindgen` C99 ABI headers under `engine/include/`, and machine-enforced CI guardrails.
+Peanuts Native executes Nintendo Switch 1 titles natively on Android ARM64 handhelds and phones without CPU emulation, pairing native execution with a live dual-screen companion on secondary displays. The permanent Peanuts Native core architecture separates a lean, modular Rust and C99 engine (`crates/`, `engine/`, `app/`) from declarative per-game build kits (`.pnk` archives and `games/<title ID>/` profiles), isolating GPU driver quirks behind a typed Vulkan Hardware Abstraction Layer (`crates/rt-gpu-hal`) and enforcing architectural purity through mechanical CI guardrails.
 
 ```text
-+-----------------------------------------------------------------------------+
-| 1. Android App Shell (dev.peanuts.* plain-Java modules)                     |
-|    - GameActivity, Library, PackService (RustPackCutover), ConformanceActivity|
-|    - PnkImporter, PnkStore, PnkCapabilitySheet, FrameGenSheet,              |
-|      CompanionDisplayController                                             |
-+--------------------------------------+--------------------------------------+
-                                       | Direct JNI (PnkNative) + Native
++------------------------------------------------------------------------------+
+| 1. Authoring & Declarative Build Kits (.pnk v1 + davdxpx/pnk-crates)         |
+|    - Mistel Studio / mistel-cli / pnk-check CLI                              |
+|    - Self-verifying .pnk ZIP kits: kit.toml, runtime.toml, patches.toml,     |
+|      anchors.toml, compat.toml, shaders/, seeds/, display/, content/         |
+|    - Ed25519 3-tier trust chain (Official, Trusted Creator, Local/Unsigned)  |
++--------------------------------------+---------------------------------------+
+                                       | .pnk / profile.bin (< 10 ms compile)
                                        v
-+-----------------------------------------------------------------------------+
-| 2. Rust Core & Build Workspace (crates/ + davdxpx/pnk-crates)               |
-|    - Build:  archives, shader-split, spv-passes, rewriter, golden,          |
-|              peanuts-pack, android-pack-jni, pnk, pnk-format, pnk-patchops, |
-|              pnk-profile                                                    |
-|    - Runtime: rt-config, rt-gpu-hal, rt-framegen, rt-companion              |
-+--------------------------------------+--------------------------------------+
-                                       | Deterministic C99 headers (cbindgen)
++------------------------------------------------------------------------------+
+| 2. Android App Shell (dev.peanuts.* plain-Java modules, zero reflection)     |
+|    - MainActivity, GameActivity, Library, ConformanceActivity                |
+|    - PackService (RustPackCutover + RustPackBridge), PnkNative, PnkImporter, |
+|      PnkStore, PnkCapabilitySheet, FrameGenSheet, CompanionDisplayController |
++--------------------------------------+---------------------------------------+
+                                       | Direct JNI (libpeanuts_pack.so +
+                                       | libnxhost.so) + atomic PnLiveControls
                                        v
-+-----------------------------------------------------------------------------+
-| 3. C Runtime Host & Vulkan Replay (engine/peanuts/, engine/host/, engine/gfx)|
-|    - Thin C bridges (vka_rt_config.c, vka_hal.c, vka_shadow.c,              |
-|      vka_bcn_fallback.c, lsfg_dll.c, lsfg_chain.c, peanuts_services.c)      |
-+--------------------------------------+--------------------------------------+
-                                       | Capabilities + quirk-isolated Vulkan
++------------------------------------------------------------------------------+
+| 3. Rust Core & Build Workspace (crates/ + davdxpx/pnk-crates)                |
+|    - Build Engine: archives, shader-split, spv-passes, rewriter, golden,     |
+|                    peanuts-pack, android-pack-jni (mimalloc on Android)      |
+|    - Runtime Core: rt-config, rt-gpu-hal, rt-framegen, rt-companion          |
++--------------------------------------+---------------------------------------+
+                                       | Deterministic cbindgen C99 ABI headers
+                                       | (engine/include/pn_*.h)
                                        v
-+-----------------------------------------------------------------------------+
-| 4. Target GPUs & Drivers                                                    |
-|    - Adreno (Turnip / Qualcomm Stock), ARM Mali (Stock / PanVK),            |
-|      Samsung Xclipse (RADV), and Vulkan 1.2 Generic Fallback                |
-+-----------------------------------------------------------------------------+
++------------------------------------------------------------------------------+
+| 4. C Runtime Host, Vulkan Replay & Target GPUs (engine/)                     |
+|    - Thin C bridges: vka_rt_config.c, vka_hal.c, vka_shadow.c,               |
+|      vka_bcn_fallback.c, lsfg_dll.c, lsfg_chain.c, peanuts_services.c        |
+|    - GPUs: TurnipAdreno | QualcommStock | MaliPanVk | MaliStock |            |
+|            XclipseRadv | GenericFallback (Vulkan 1.2+)                       |
++------------------------------------------------------------------------------+
 ```
 
-## Architecture invariants and design rationale
+## Historical failure diagnosis: why monolithic coupling regressed
 
-Monolithic C and Python subsystems fail at scale when per-game workarounds accumulate in shared draw, texture, and build paths: a change tuned for one game slows or heats up unrelated titles, driver assumptions for one GPU break another, and large titles exceed mobile allocator budgets during asset extraction.
+As Peanuts Native grew to **271 game profiles** and **650+ environment switches**, the inherited monolithic C, Python, and Java layout created four compounding failure modes:
 
-Peanuts Native eliminates those failure modes through six engineering invariants:
+| Subsystem Area | Monolithic Baseline Bottleneck | Structural Consequence |
+|---|---|---|
+| Vulkan Texture Monolith | `vka_tex.c` (~480 KB, 165 env/switch reads, +2,368 lines since `v0.1.5`) | Residency, format remakes, dirty tracking, and Adreno assumptions tangled in one mutable global state pool |
+| Vulkan Draw Monolith | `vka_draw.c` (~404 KB, 247 env/switch reads, +1,435 lines since `v0.1.5`) | Hot-path draw submission executed dense flag branch trees on every draw call for every title |
+| NVN Frontend Monolith | `hle_nvn.c` (~373 KB, 101 env/switch reads, +743 lines since `v0.1.5`) | ABI thunks, command recording, and `g_ft` resource tracking coupled without pool finalize cleanup |
+| Other Engine Monoliths | `vka_pso.c` (245 KB), `vka_mem.c` (198 KB), `vka_exec.c` (197 KB), `vka_spvpatch.c` (194 KB), `hle_thread.c` (158 KB), `hle_fs.c` (152 KB) | Difficult ownership auditing, multi-GB RAM growth during long play runs, and synchronization contention |
+| Switch Sprawl vs Gates | 650+ rows in `env_switches.tsv` with only 4 active Vulkan-only default gates (`257/271` profiles at `baseline = 0`) | Host, NVN, audio, co-op, and packer changes impacted all 271 titles immediately on app release |
+| Python Packer Monoliths | `shader_split.py` (430 KB), `patch_nso.py` (250 KB), `vk_android_spv.py` (132 KB), `pack_android.py` (128 KB) | High heap peaks triggering Scudo OOM crashes on large titles (Ori, Batman), plus embedded CPython and 400 MB PC Conda |
+| Android App Monoliths | `Library.java` (244 KB), `GameActivity.java` (178 KB), `PackService.java` (148 KB), `MainActivity.java` (132 KB), 128+ `Class.forName` calls | UI, build orchestration, and host lifecycle mixed behind fragile runtime string reflection |
 
-1. **Incremental Strangler-Fig migration behind C99 ABIs**: new runtime and build subsystems are authored in Rust under `crates/` and exposed through deterministic `cbindgen` headers in `engine/include/`, allowing progressive replacement without risking mass regressions.
-2. **One core, zero game IDs in shared code**: per-game tuning, binary patch intent, shader tables, and anchor bindings live in portable `.pnk` build kits ([pnk-kits.md](../pnk-kits.md)) and `games/<title ID>/` profiles, never hardcoded in core draw loops.
-3. **One unified shader chain**: GPU differences enter as capability-driven runtime parameters or specialization hints, never as a second parallel shader compiler.
-4. **Single configuration boundary**: startup options and live UI controls flow through `PnEngineConfig`, atomic `PnLiveControls`, and Universal Epoch Gates rather than raw hot-path `getenv()` queries ([runtime-config.md](runtime-config.md)).
-5. **Driver quirks behind `PnGpuBackend`**: Adreno, Qualcomm, Mali, PanVK, Xclipse, and PowerVR behavior is isolated behind `crates/rt-gpu-hal` ([gpu-hal.md](gpu-hal.md)).
-6. **Zero idle cost**: inactive runtime subsystems such as companion extensions incur zero background polling threads and zero per-frame dispatch work.
+Three concrete regressions followed directly from that coupling:
 
-## Core architecture handbook
+1. **Cross-game regressions:** Workarounds for one title landed inside shared C hot paths guarded by ad-hoc `getenv()` / `DM_VK_*` checks. Tuning a heuristic for one engine silently degraded frame pacing or visuals in unrelated games.
+2. **Thermal and power creep:** Between `v0.1.5-1` and later `0.2.x` builds on the same hardware (AYN Thor), *Super Mario Odyssey* sustained SoC temperatures climbed from **~45 C to ~68 C** as +253,000 lines accumulated across runtime files, adding per-draw flag scans, periodic KGSL clock-floor beats, tile-cache-breaking barriers, and always-on background polling.
+3. **Multi-GPU deadlock and mobile OOMs:** Adreno/Turnip capabilities (`VK_EXT_map_memory_placed`, native BC1 to BC7 sampling, `VK_EXT_robustness2` `nullDescriptor`, Vulkan 1.3 core promotion) were assumed throughout generic replay paths, blocking clean ARM Mali, Qualcomm Stock, and Samsung Xclipse support. Meanwhile, unstreamed Python extraction buffers exhausted Android Scudo heap budgets on large Unreal and Unity archives.
 
-| Chapter | Focus |
-|---|---|
-| [README.md](README.md) | Overview, engineering invariants, workspace crates, `cbindgen` ABIs, and CI guardrails |
-| [build-engine.md](build-engine.md) | Rust build engine (`archives`, `shader-split` fast-skip, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`) and golden benchmarks |
-| [runtime-config.md](runtime-config.md) | `PnEngineConfig`, atomic `PnLiveControls`, `PnConfigStrTable`, Universal Epoch Gates, and hot-path `getenv()` enforcement |
-| [thermals-and-efficiency.md](thermals-and-efficiency.md) | Tile-GPU efficiency, `PN_GPU_FLOOR_BEAT=0` clock discipline, live 5-second thermal/RAM scaling, epoch gates, and zero-idle power pacing |
-| [gpu-hal.md](gpu-hal.md) | Multi-backend Vulkan HAL (`crates/rt-gpu-hal`), per-format `bcn_native_mask`, image cache RAM ceilings, `ShadowBufferPool` v2 (`nvn_dirty` write-protect), and Vulkan 1.2 fallback |
-| [frame-generation.md](frame-generation.md) | Lossless Scaling (`crates/rt-framegen`), 1x1 dummy descriptor fallback, `lslab` memory pooling, live thermal flow scaling, `VkPipelineCache`, AFBC layouts, and `FrameGenSheet` |
-| [companion-and-extensions.md](companion-and-extensions.md) | Modular `PnCoreHostApi` extension ABI (`crates/rt-companion`), declarative `.pnk` anchors, `CompanionDisplayController`, and static Java dispatch |
-| [conformance.md](conformance.md) | Standalone `nxconformance` binary, Conformance APK (`dev.peanuts.android.conformance`), `peanuts-conformance/2` telemetry, and 9 synthetic hardware probes |
+## Six non-negotiable architecture invariants
 
-Related build-kit documentation lives in [pnk-kits.md](../pnk-kits.md).
+Every crate, C bridge, Java module, and pull request must uphold six engineering invariants:
+
+1. **Incremental Strangler-Fig migration behind deterministic `cbindgen` C99 ABIs:** New runtime and build subsystems are written in Rust under `crates/` and exposed to C/C++ through generated headers in `engine/include/pn_*.h`. No new standalone C/C++ subsystems may be added under `engine/` or `app/host/` (`scripts/check_no_new_c_subsystems.py`). Once a Rust replacement passes conformance parity and device verification, the superseded legacy C file is retired from `scripts/c_subsystem_baseline.json`.
+2. **One core, zero game IDs in shared code:** Neither `crates/`, shared `engine/` code, `packer/`, `scripts/`, nor `app/src/main/` may branch on Switch title IDs or build IDs (`scripts/check_game_ids.py --new`, `scripts/check_core_purity.py`). All per-game differences enter declaratively via `.pnk` build kits ([core-kit-contract.md](core-kit-contract.md)) and `games/<title ID>/` profiles. Neither core code, kits, nor test fixtures ever carry game dumps, keys, `.nup` files, or compiled game shaders.
+3. **One unified shader chain:** Driver capability differences enter as structured runtime parameters, specialization hints, and capability masks inside the single `DMSH_CHAIN` / `DMSH_VK_CHAIN` pipeline, never as a second parallel shader compiler.
+4. **Single configuration boundary:** Startup policies, engine-family presets, driver rules, and Universal Epoch Gates resolve once at startup into an immutable `PnEngineConfig` struct inside `crates/rt-config`. Hot-path render, NVN, audio, and host loops read typed fields or lock-free `PnLiveControls` atomics and never call `getenv()`, `std::env::var*`, or `VKA_ENV*` (`scripts/check_no_hotpath_env.py`).
+5. **Driver quirks stay behind `PnGpuBackend`:** Turnip, Qualcomm Stock, ARM Mali Stock, Mali PanVK, Samsung Xclipse (SPAL / RADV), and PowerVR / generic fallback behaviors are encapsulated inside `crates/rt-gpu-hal` ([gpu-hal.md](gpu-hal.md)), keeping zero-copy native fast paths untouched on Turnip.
+6. **Zero idle cost:** Subsystems inactive for the current launch (`coop`, `companion`, `online`, `cheats`, `mods`, `overlay`, `shader_watch`, `framegen`) must spawn zero background polling threads and consume zero per-frame CPU cycles (`pn_engine_config_is_zero_idle_cost()`, `pn_companion_is_active()`, `PN_GPU_FLOOR_BEAT=0`).
+
+## Rust workspace (`crates/`) and `davdxpx/pnk-crates`
+
+`crates/Cargo.toml` defines an **11-crate** Cargo workspace (`edition = "2024"`, `rust-version = "1.85"`, `license = "GPL-3.0-only"`, `version = "0.3.0-alpha.1"`). Both `crates/android-pack-jni` and `crates/peanuts-pack` enable `mimalloc` (`local_dynamic_tls`) as the Android global allocator to eliminate bionic Scudo lock contention during parallel instruction rewriting. Container parsing, manifest verification, `patch-ops/1`, and runtime profile compilation live in one shared upstream repository, [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates) (pinned by exact Git revision in `crates/Cargo.toml`), guaranteeing identical validation across Peanuts Native, Mistel Studio, and kit catalog CI.
+
+```text
+  davdxpx/pnk-crates (pinned Git rev in crates/Cargo.toml)
+    pnk-format  |  pnk-patchops  |  pnk-profile  |  pnk
+        |               |                |           |
+        +---------------+----------------+-----------+
+                        |
+        +---------------+-------------------------------+
+        v                                               v
+  [Build & Tooling Crates]                       [Runtime Core Crates]
+  - archives     (O(1) streaming readers)        - rt-config    (PnEngineConfig, Epochs,
+  - shader-split (ShaderCollector + TSV/BTCDBTCD)               PnLiveControls, 46 strings)
+  - spv-passes   (39 SPIR-V passes, spvn_* ABI)  - rt-gpu-hal   (PnGpuBackend, BC1-BC7 SW
+  - rewriter     (ARM64 NSO/NRO + patch-ops/1)                  decode, Adaptive HAL)
+  - golden       (SHA-256 parity + benchmarks)   - rt-framegen  (Lossless PE, lslab, pacer)
+  - peanuts-pack (Host CLI binary)               - rt-companion (PnCoreHostApi, anchors)
+  - android-pack-jni (libpeanuts_pack.so JNI)
+```
+
+### Complete 15-crate architecture inventory
+
+| Crate | Source | Role & Key Symbols | Replaces / Bridges |
+|---|---|---|---|
+| `pnk-format` | `davdxpx/pnk-crates` | Hardened `.pnk` ZIP reader/writer, zero-game-data guard, `kit.toml` / `compat.toml` parsers, Ed25519 trust/cert evaluator, `diff_kits` | Replaces legacy `kits.py` ZIP/TSV checks |
+| `pnk-patchops` | `davdxpx/pnk-crates` | Closed `patch-ops/1` parser (`PatchManifest`, `TypedPatchOp`, `PatchSite`), capability-gated `[[raw_cut]]`, `pnk-anchors/1` parser | Shared with `rewriter` and `rt-companion` |
+| `pnk-profile` | `davdxpx/pnk-crates` | `profile/runtime.toml` (`pnk-runtime/1`) parser, lossless `game.tsv` converter (`convert_game_tsv`), CRC-32 `profile.bin` (`PNKPROF\x01`) compiler | Single profile source across packer & host |
+| `pnk` | `davdxpx/pnk-crates` | Unified loader (`pnk::load`, `PnkKit`), high-level operations (`pnk::ops`), and standalone `pnk-check` CLI | Powers `PnkNative` and catalog CI |
+| `archives` | `crates/archives` | Bounded O(1)-RSS streaming readers (`Yaz0Reader`, `Pfs0Reader`, `RomFsReader`, `NupReader`, `SarcReader`, `UePakReader`, `ShaderCodeArchiveV2Reader`, `UnityFsReader`, `BoundedReader`) | Eliminates Python heap buffering and OOMs |
+| `shader-split` | `crates/shader-split` | `ShaderCollector`, `extract_bnsh`, `extract_bahs`, `extract_glslc`, `extract_mshd`, `extract_spirv_modules`, streaming UE `.pak` / `UnityFS`, writes `shader_*.tsv` + `BTCDBTCD` | Replaces `packer/shader_split.py` |
+| `spv-passes` | `crates/spv-passes` | All 39 SPIR-V post-passes (`P_STRIP_UNUSED_CAPS = 1` .. `P_IO_LOCATIONS = 39`), cycle guards, `spvn_*` C ABI (`catch_unwind`) | Replaces `packer/vk_android_spv.py` + `spvn.c` |
+| `rewriter` | `crates/rewriter` | Parallel Rayon ARM64 NSO/NRO rewriter (`rewrite_module`), `apply_patch_ops` with `ExpectMismatch`, `FrameStepProgram` | Replaces `packer/patch_nso.py` + `rwspin.c` |
+| `golden` | `crates/golden` | Byte-for-byte SHA-256 parity and microbenchmark suite comparing Rust crates against reference Python tools | Hard parity gate before retiring Python code |
+| `peanuts-pack` | `crates/peanuts-pack` | Native host CLI (`split-shaders`, `extract-archive`, `rewrite-nso`, `probe-kit`, `compile-profile`, `diff-kit`, `spv-pass`, `inspect-uepak`, `inspect-unityfs`) | Desktop & CI native packer entry point |
+| `android-pack-jni` | `crates/android-pack-jni` | `cdylib` (`libpeanuts_pack.so`) exporting `PnkNative` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`, `nativeRewriteNso`, `nativeSplitShaders`, etc.) | Bridges `PackService` (`RustPackCutover`) & `PnkImporter` |
+| `rt-config` | `crates/rt-config` | `PnEngineConfig`, 14 `PnEngineFamily` presets, 15 typed policy enums, `PnLiveControls` (210 keys), `PnConfigStrTable` (46 slots), `PnLaunchSession`, `PnEpochGateId` (`1..13`) | Eliminates hot-path `getenv()` & `ctl.txt` polling |
+| `rt-gpu-hal` | `crates/rt-gpu-hal` | `PnGpuBackend` (6 profiles), `PnMemStrategy`, `PN_QUIRK_*` bitmask, per-format `bcn_native_mask`, `PnAdaptiveState`, Rust BC1 to BC7 software decoder | Bridges `vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c` |
+| `rt-framegen` | `crates/rt-framegen` | Safe PE32/PE32+ `Lossless.dll` validator & 25-module SPIR-V extractor, `SlabPlanner` (16 x 16 MiB slabs), `PnLsfgReadiness`, `PnFgPacer` | Bridges `vka_framegen.c` & `lsfg/*` |
+| `rt-companion` | `crates/rt-companion` | Versioned `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`), `CompanionRegistry` (max 32 extensions), `anchors.rs`, zero-idle guard | Bridges `peanuts.c` & `peanuts_services.c` |
+
+## Build and runtime pipelines end-to-end
+
+Every Switch title flows through two decoupled pipelines: an offline or on-device streaming build pipeline (`crates/archives` through `android-pack-jni`) and a policy-specialized native execution pipeline (`crates/rt-config` through `rt-gpu-hal`).
+
+### Streaming build pipeline (`crates/peanuts-pack` and `libpeanuts_pack.so`)
+
+```text
+  Switch Containers (NSP/PFS0, XCI, .nup, RomFS, SARC, Yaz0, UE .pak, UnityFS)
+         |
+         v  O(1) bounded streaming (archives)
+  +----------------------------------------------------------------------+
+  | Fast-Skip & Shader Split (crates/shader-split)                       |
+  | - Skips unsupported container tags before spawning CPython/ooz       |
+  | - Extracts BNSH/BAHS/GLSLC/MSHD/SPIR-V -> shader_*.tsv + BTCDBTCD    |
+  +----------------------------------+-----------------------------------+
+                                     |
+         +---------------------------+---------------------------+
+         v                                                       v
+  +------------------------------+                   +-------------------------------+
+  | SPIR-V Passes (spv-passes)   |                   | ARM64 Rewriter (rewriter)     |
+  | - 39 passes (spvn_* C ABI)   |                   | - rewrite_module (Rayon +     |
+  | - Depth-256 cycle guards     |                   |   mimalloc on Android)        |
+  +--------------+---------------+                   | - patch-ops/1 ExpectMismatch  |
+                 |                                   +---------------+---------------+
+                 +-------------------------+-------------------------+
+                                           v
+                  Verified Game Pack + profile.bin + Multi-GPU .seed
+```
+
+### Runtime initialization and frame loop
+
+1. **Startup configuration (`crates/rt-config`):** `pn_engine_config_from_env` resolves `profile/profile.bin` (compiled from `profile/runtime.toml`), active `engine_baseline` / `engine_holds`, and any diagnostic overrides once into an immutable `PnEngineConfig`. Hot-path Vulkan files (`39` migrated C/H files listed in `scripts/check_no_hotpath_env.py`) read typed fields without ever calling `getenv()`.
+2. **Hardware classification (`crates/rt-gpu-hal`):** `pn_hal_evaluate` inspects `VkDriverId`, vendor ID, extension availability, and per-format BC1 to BC7 capabilities to select a `PnGpuBackend`, `PnMemStrategy` (`PlacedMap`, `ExportedAlias`, or `ShadowBufferPool`), `PN_QUIRK_*` flags, image cache ceiling (`PnDeviceTier`), and LSFG defaults.
+3. **Frame pacing and live telemetry (`vka_perf.c`, `vka_ctl.c`):** Interactive quick-menu toggles update lock-free `PnLiveControls` atomics via `pn_live_controls_apply_kv` without stalling draw threads. Every 5 seconds, `vka_perf.c` feeds live thermal severity and available RAM into `pn_hal_adapt_step`, adjusting LSFG flow budget (`65 -> 55 -> 42 -> pause`) and image cache eviction smoothly.
+4. **Zero-idle extensions (`crates/rt-companion`):** `pn_companion_is_active()` returns `0` when no `PnRuntimeExtension` is registered, causing `peanuts.c` and `peanuts_services.c` to bypass companion ticks with zero locks, allocations, or threads.
+
+## Thermal and power discipline
+
+Native ARM64 execution removes JIT translation wattage, so keeping temperatures near **~45 C** depends on eliminating five engine-layer waste sources:
+
+| Thermal Waste Source | Legacy Culprit | Core Architectural Fix |
+|---|---|---|
+| Per-draw flag scans | 247 `VKA_ENV` reads in `vka_draw.c`; 165 in `vka_tex.c` | Single startup `PnEngineConfig` + atomic `PnLiveControls` ([runtime-config.md](runtime-config.md)) |
+| Unnecessary GPU clock pinning | Periodic KGSL `CP_NOP` clock-floor heartbeats active in menus | `PN_GPU_FLOOR_BEAT=0` (`PnGpuFloorPolicy::Off`) default; reduced SMO power from `3.65 W` to `2.58 to 2.71 W` at `59.8 FPS` |
+| Tile-GPU GMEM / AFBC thrashing | Premature 150-draw pass splits & `VK_IMAGE_LAYOUT_GENERAL` barriers | `VkChunkBaseline600` (600 draws/chunk), `VkUbwcEnabled`, `SHADER_READ_ONLY_OPTIMAL` scoped LSFG transitions |
+| Unbounded pool & texture leaks | Deferred `g_ft` cleanup on `nvnMemoryPoolFinalize` & unindexed caches | `NvnDropPoolFtOnFinalize`, Adaptive-HAL RAM ceilings (`512 MiB` / `768 MiB` / `1024 MiB`), `MAX_SLABS = 16` LSFG `lslab` pool |
+| Idle polling & spin waits | Tight CPU wait loops and always-on co-op/companion checks | `HostPowerAwareSpinFutex`, `HostCoopZeroIdle`, and `pn_engine_config_is_zero_idle_cost()` |
+
+For full telemetry and `perf.soak` measurements, see [thermals-and-efficiency.md](thermals-and-efficiency.md).
+
+## Unified shader chain and `vk_delta.tsv`
+
+Peanuts Native enforces **one unified shader chain** rather than maintaining parallel shader compilers per GPU vendor:
+
+- `packer/dmsh_chain.lock` and `engine/gfx/nvn/dmsh_chain.h` (`DMSH_CHAIN`) fingerprint the translator front half, while `engine/gfx/nvn/dmsh_chain_vk.h` (`DMSH_VK_CHAIN`, `DMSH_VK_ABI`) covers Android Vulkan lowering and SPIR-V post-passes.
+- `crates/spv-passes` replaces Python `packer/vk_android_spv.py` and C `spvn.c` with pure Rust implementing all **39 SPIR-V post-passes** (`P_STRIP_UNUSED_CAPS = 1` through `P_IO_LOCATIONS = 39`, depth-256 cycle guards, `SPIRV_MAGIC = 0x0723_0203`, `MAX_MODULE_BYTES = 256 MiB`) behind the `catch_unwind`-guarded `spvn_*` C ABI (`SPVN_ABI_VERSION = 1`).
+- Driver-specific behavior (such as subgroup constraints, scaled vertex conversion `PN_QUIRK_SCALED_VERTEX_CVT`, or missing native BCn formats) is parameterized via `PnHalProfile` and `PnShaderConfig` instead of forking the translator.
+- When `DMSH_VK_ABI` stays compatible, `vk_delta.tsv` lets devices reuse unchanged translated shaders across app updates so shader refreshes complete in seconds rather than triggering full cold rebuilds.
+
+## Modular companion ABI (`crates/rt-companion`)
+
+Dual-Screen Companion support and per-game native extensions (such as custom course packs) stay decoupled from core host and Vulkan loops behind [pn_core_host_api.h](../../../engine/include/pn_core_host_api.h):
+
+- `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1 = 1`) passes validated read-only and controlled callbacks (`mem_read`, `mem_write`, `log_line`, `frame_count`, `battery_pct`, `romfs_exists`) to registered `PnRuntimeExtension` modules (up to `PN_COMPANION_MAX_EXTENSIONS = 32`).
+- Extension memory offsets and pointer chains move out of C code into `.pnk` `profile/anchors.toml` (`format = "pnk-anchors/1"`, `Code`, `Data`, `PointerChain` capped at depth 8 and `4096 B` size).
+- When `pn_companion_is_active()` returns `0`, `engine/peanuts/peanuts.c` and `peanuts_services.c` skip companion work with zero allocations, zero locks, and zero background threads.
+
+## Kit-to-engine lifecycle (`.pnk` v1)
+
+Per-game intent never lives in shared engine branches; it flows through self-verifying `.pnk` archives (`format = "pnk/1"`) backed by `davdxpx/pnk-crates`:
+
+```text
+  kit.pnk (offset-0 stored kit.toml + optional kit.sig / kit.cert)
+     |
+     +--> PnkNative.probeKit        -> checks ZIP bounds, zero game data, Ed25519 tier
+     +--> PnkNative.diffKitImpact   -> classifies meta | play_only | content |
+     |                                 shaders | code against installed pack
+     +--> PnkCapabilitySheet        -> shows trust tier, holds, Tier-2 opt-in gate
+     +--> PnkNative.installKit      -> extracts verified modules + compiles profile.bin
+                                       (< 10 ms on device, zero PC Gradle rebuild)
+```
+
+- **Three trust tiers:** `Official` (`0`), `Trusted Creator` (`1`), and `Local / Unsigned` (`2`), governing whether `runtime_tuning`, `typed_patches`, `raw_code_cuts`, `content_recipes`, `native_screen_fill`, `custom_readers`, and `anchors` run automatically or require notice / explicit Tier-2 opt-in.
+- **Granular invalidation:** Policy, baseline, or `.seed` updates (`play_only`) recompile `profile/profile.bin` (`PNKPROF\x01`) silently on device without invalidating NSO rewrites or shader caches.
+- **Typed patches (`patch-ops/1`):** Replaces raw hex cuts with bounded operations (`nop`, `ret_const`, `mov_imm`, `fmov_const`, `branch_skip`, `fps_interval`, `fps_step`, `aspect_float`, `drs_bound`, `obs_anchor`, `engine_rule`) verified against `expect` bytes before patching.
+
+See [core-kit-contract.md](core-kit-contract.md) and [pnk-kits.md](../pnk-kits.md) for full container, policy, and PKI specifications.
+
+## Multi-GPU HAL and Android app shell modularization
+
+`crates/rt-gpu-hal` isolates driver capabilities across six `PnGpuBackend` profiles so non-Adreno GPUs gain clean native support without taxing Turnip fast paths:
+
+| `PnGpuBackend` | Driver ID / Target | Default `PnMemStrategy` | Key Quirks & LSFG Defaults |
+|---|---|---|---|
+| `TurnipAdreno` | `VK_DRIVER_ID_MESA_TURNIP` (18) | `PlacedMap` / `ExportedAlias` | Zero quirks on current Turnip; LSFG 75% flow, async compute on |
+| `QualcommStock` | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (8) | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline & LSFG 65% flow, async compute off |
+| `MaliPanVk` | `VK_DRIVER_ID_MESA_PANVK` (20) | `PlacedMap` / `ShadowBufferPool` | `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_NO_NATIVE_BCN` when omitted; LSFG 50% flow, async on |
+| `MaliStock` | `VK_DRIVER_ID_ARM_PROPRIETARY` (9) | `ShadowBufferPool` | `NO_NULL_DESCRIPTOR`, `NO_PLACED_MEMORY`, `NO_NATIVE_BCN`, `PREFER_AFBC_READONLY`, `HOST_SIGNALED_TIMELINE`; LSFG 50% flow, async off |
+| `XclipseRadv` | `VK_DRIVER_ID_MESA_RADV` (3) | `PlacedMap` / `ExportedAlias` | Driver-probed quirk flags; skips blocking 2 s host-event probe; LSFG 65% flow, async on |
+| `GenericFallback` | PowerVR & Vulkan 1.2+ GPUs | `ShadowBufferPool` | Conservative Vulkan 1.2 fallback; LSFG 50% flow, async off |
+
+On the Android side, `app/src/main/java/dev/peanuts/` enforces static Java dispatch (`scripts/check_no_internal_reflection.py` forbids `Class.forName` over `dev.peanuts.*` or `dev.nxnative.*`). Kit handling sits cleanly in `build/PnkNative`, `build/PnkImporter`, `build/PnkStore`, and `ui/PnkCapabilitySheet`; asset splitting and rewriting route through `PackService`, `RustPackBridge`, and `RustPackCutover`; frame generation UI lives in `ui/FrameGenSheet`; companion display lifecycle is scoped to `CompanionDisplayController`; and standalone hardware diagnostics run in `ConformanceActivity` (`app/src/conformance/`).
+
+## C99 ABI headers (`cbindgen` boundary in `engine/include/`)
+
+During Strangler-Fig migration, Rust runtime crates own data definitions and policy logic, publishing deterministic C99/C++17 headers via `cbindgen` into `engine/include/`. Hand-editing generated headers is forbidden; `.github/workflows/rust-core.yml` syntax-checks all four headers with Android NDK `aarch64-linux-android31-clang` (`-std=c11 -Wall -Wextra -Werror`) and `clang++` (`-std=c++17 -Wall -Wextra -Werror`):
+
+| Generated Header | Source Crate | Key ABI Types & Entry Points |
+|---|---|---|
+| [pn_engine_config.h](../../../engine/include/pn_engine_config.h) | `crates/rt-config` | `PN_EPOCH_FLOOR = 0`, `PN_EPOCH_CURRENT = 4`, `PnEngineConfig`, `PnLiveControls`, `PnEpochGateId`, `PnEpochSubsystem`, `PnConfigStrId`, `pn_engine_config_from_env`, `pn_epoch_active`, `pn_live_controls_apply_kv` |
+| [pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h) | `crates/rt-gpu-hal` | `PnGpuBackend`, `PnMemStrategy`, `PnDeviceTier`, `PnLsfgDefaults`, `PN_QUIRK_*`, `pn_hal_evaluate`, `pn_hal_adapt_step`, `pn_bcn_is_nvn_format`, `pn_bcn_format_info`, `pn_bcn_decode_surface` |
+| [pn_framegen.h](../../../engine/include/pn_framegen.h) | `crates/rt-framegen` | `PnPeStatus`, `PnLsfgReadiness`, `PnFgPacer`, `pn_fg_validate_pe_bytes`, `pn_fg_extract_pe_shaders`, `pn_fg_load_lossless_dll`, `pn_fg_evaluate_readiness`, `pn_fg_plan_lsfg_chain`, `pn_fg_pacer_step` |
+| [pn_core_host_api.h](../../../engine/include/pn_core_host_api.h) | `crates/rt-companion` | `PN_CORE_HOST_API_VERSION_1`, `PnCoreHostApi`, `PnRuntimeExtension`, `PnCompanionStatus`, `pn_companion_init`, `pn_companion_register_extension`, `pn_companion_is_active`, `pn_companion_tick_zero_idle` |
+
+Three FFI safety rules apply across every header:
+
+1. **Panic containment:** Every `extern "C"` entry point wraps execution in `std::panic::catch_unwind` and converts failures into deterministic C error codes or safe fallback structs.
+2. **Single-side ownership:** Handles and buffers allocated by Rust are freed exclusively by Rust (`pn_fg_free_lossless_modules`, `spvn_free`); C callers never `free()` Rust-allocated memory.
+3. **No dual-maintenance debt:** Once a migrated subsystem passes conformance parity and device verification, its legacy C implementation is deleted from `scripts/c_subsystem_baseline.json`.
 
 ## Repository layout
 
 | Folder | Role |
 |---|---|
-| `app/` | Android application (`dev.peanuts.app`), feature packages (`dev.peanuts.build`, `dev.peanuts.ui`, `dev.peanuts.ingame`, `dev.peanuts.settings`), conformance flavor (`app/src/conformance/`), and native CLI targets (`app/host/nxconformance.c`) |
-| `crates/` | Rust workspace (`archives`, `shader-split`, `spv-passes`, `rewriter`, `golden`, `android-pack-jni`, `peanuts-pack`, `rt-config`, `rt-gpu-hal`, `rt-framegen`, `rt-companion`) |
-| `engine/` | C host runtime, NVN and Vulkan replay (`engine/gfx/vk_android/`), clock and service glue (`engine/peanuts/`), and `cbindgen` headers (`engine/include/`) |
+| `app/` | Android launcher (`dev.peanuts.app`), modular packages (`dev.peanuts.build`, `dev.peanuts.ui`, `dev.peanuts.ingame`, `dev.peanuts.settings`), conformance flavor (`app/src/conformance/`), and native CLI runners (`app/host/nxconformance.c`) |
+| `crates/` | 11-crate Rust workspace (`archives`, `shader-split`, `spv-passes`, `rewriter`, `golden`, `android-pack-jni`, `peanuts-pack`, `rt-config`, `rt-gpu-hal`, `rt-framegen`, `rt-companion`) |
+| `engine/` | C/C++ runtime host (`engine/host/`), NVN & Vulkan replay (`engine/gfx/`), companion/clock/import glue (`engine/peanuts/`), and `cbindgen` C99 headers (`engine/include/`) |
 | `games/` | Per-title build and runtime profiles (`games/<title ID>/`) |
-| `kits/` | Build kit and mod kit manifests and release notes |
-| `packer/` | Reference Python build pipeline, patch tooling, and documentation generators |
-| `scripts/` | Verification, formatting, credit generation, and CI guardrail scripts |
-| `tests/` | Unit, JNI, parity, documentation style, link, and guardrail test suites |
-| `peanuts-docs/` | Player and developer documentation ([index](../../README.md)) |
+| `kits/` | Build kit and mod kit manifests, release notes, and public signing key (`kits/signing-key.pub`) |
+| `packer/` | Reference Python build pipeline, shader chain (`dmsh_*.py`, `vk_android_*.py`), fuzz harnesses (`packer/fuzz/`), and doc checks (`packer/tests/test_docs.py`) |
+| `scripts/` | Local gate runner (`rust_core_gate.py`), purity/ID/copyright/env/reflection/C-subsystem guardrails, and publish hygiene (`check-publish.sh`) |
+| `tests/` | Unit, JNI, conformance APK, HAL, `ctl`, and guardrail test suites |
+| `peanuts-docs/` | Player, multiplayer, development, reference, and project documentation ([docs index](../../README.md)) |
 
-## Rust build and runtime workspace (`crates/`)
+## Verified 4-SoC multi-GPU hardware baseline matrix (`core-0.1.2`)
 
-`crates/Cargo.toml` defines an 11-crate Cargo workspace (Rust edition 2024, `rust-version = "1.85"`) plus pinned external `.pnk` crates from [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates). Keeping host CLI binaries and Android JNI libraries on the same crates prevents format drift and Scudo heap exhaustion on mobile builds:
+The standalone Conformance APK (`dev.peanuts.android.conformance`, built from commit `b1a76da6d0a9` / tag `core-0.1.2`) executes 9 deterministic synthetic scenarios (`hal.probe`, `hal.adaptive`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`) without proprietary game dumps. Real ARM Mali (`MaliStock`, `MaliPanVk`) and PowerVR gameplay runs are awaiting community verification and should match the Simulated Mali fallback behavior proved across all four tested SoCs:
 
-```text
-  NSP / XCI / .nup / RomFS / UE .pak / UnityFS
-                     |
-                     v
-  +----------------------+      bounded streaming O(1) RSS
-  |   crates/archives    |--->  Yaz0, PFS0, RomFS, NUP, SARC, UE .pak, UnityFS
-  +----------+-----------+
-             |
-             +----------------------------+----------------------------+
-             v                            v                            v
-  +----------------------+     +----------------------+     +----------------------+
-  |  crates/shader-split |     |  crates/spv-passes   |     |    crates/rewriter   |
-  |  ShaderCollector     |     |  39 SPIR-V passes    |     |  rewrite_module      |
-  |  extract_bnsh/bahs/  |     |  spvn_* C ABI        |     |  apply_patch_ops     |
-  +----------+-----------+     +----------+-----------+     +----------+-----------+
-             |                            |                            |
-             +----------------------------+----------------------------+
-                                          |
-                     +--------------------+--------------------+
-                     v                                         v
-          +----------------------+                  +----------------------+
-          | crates/peanuts-pack  |                  |crates/android-pack-jni|
-          | Host CLI binary      |                  | libpeanuts_pack.so   |
-          +----------------------+                  +----------+-----------+
-                                                               |
-                                                               v
-                                                    dev.peanuts.app.PackService
-                                                    (RustPackCutover + CPython fallback)
+| Device / SoC / GPU | Driver / Mode | Conformance Result | Key Verified Metrics & Real Gameplay Observations |
+|---|---|---|---|
+| **AYN Thor** (QCS8550, Adreno 740) | QualcommStock (Standard) | **9/9 PASS** (0 fallback) | `334.34 FPS` (`3.642 s`), `bcn_mask=0x7f`, `1.975 / 2.991 ms` CPU/GPU, `0.574 W`, `+1.461 MiB` RSS; `PN_GPU_FLOOR_BEAT=0` on *Super Mario Odyssey* lowered power from `3.65 W` to `2.58 to 2.71 W` at `59.8 FPS` |
+| **AYN Thor** (QCS8550, Adreno 740) | Simulated Mali (`forceShadow`, `forceBcnFallback`, `forceNoNullDesc`) | **9/9 PASS** (7 fallback) | `333.33 FPS` (`3.391 s`), `bcn_mask=0x00`, `2.019 / 3.000 ms` CPU/GPU, `+0.086 MiB` RSS, `fg.chain_smoke` `22/22` pipeline cache hits (`0.00 MiB` delta), `max_diff = 0/255` software BC1 decode |
+| **Samsung Galaxy S24 FE** (Exynos 2400, Xclipse 940) | SPAL 25.3.3 (Standard) & Mesa RADV 27.0 | **9/9 PASS** (Standard & Simulated Mali) | Standard `254.20 FPS` (hybrid `bcn_mask=0x07`, `tier=mid`, `tex_cache=512MB`); Simulated Mali `248.71 FPS`. Real *Batman: Arkham Asylum* gameplay: `0` `[RED]` errors, `30.2 to 58.9 FPS` (`32 FPS` screenshot, `2.9 W`, `0.8 GB` Game RAM, `243 MiB` images across `652` textures) on SPAL; `0` `[RED]` errors, `PlacedMap`, `bcn_mask=0x7f`, `26.3 to 59.7 FPS` on Mesa RADV 27.0 |
+| **Poco F6** (SM8635, Adreno 735) | QualcommStock (Standard & Simulated Mali) | **9/9 PASS** (Standard & Simulated Mali) | Standard `254.06 FPS` (`bcn_mask=0x7f`); Simulated Mali `246.22 FPS` |
+| **Infinix Note 60 Pro** (SM7635, Adreno 810, API 36) | QualcommStock (Standard & Simulated Mali) | **9/9 PASS** (Standard & Simulated Mali) | Standard `368.04 FPS` (`bcn_mask=0x7f`, `tier=mid`, `quirks=0x2a`, `scaled_vertex_missing_count=0`); Simulated Mali `111.07 FPS` |
+
+### Golden build-engine parity benchmarks (`crates/golden`, commit `31c9beddd`)
+
+Checked on Windows (`cargo test --manifest-path crates/Cargo.toml --release --offline --locked -p golden`, 16/16 tests passed):
+
+| Benchmark Suite | Rust Time | Reference Python Time | Verified Result |
+|---|---:|---:|---|
+| `rewriter` (`core_rewrites`, android) | `0.26 ms` | `397.90 ms` | `1528.05x`, SHA-256 identical |
+| `rewriter` (`windows_and_spin`, android) | `0.41 ms` | `388.78 ms` | `946.62x`, SHA-256 identical |
+| `rewriter` (`jump_tables`, android) | `0.43 ms` | `388.20 ms` | `895.70x`, SHA-256 identical |
+| `rewriter` (`benchmark_4mb`, android) | `144.60 ms` | `21617.46 ms` | `149.50x`, SHA-256 identical |
+| `spv-passes` (500-shader batch) | `24.42 ms` | `222.00 ms` | `9.09x`, 500/500 byte-identical |
+| `uepak` (1,000-entry multi-block v11 `.pak`, 16 MiB) | `39.46 ms` | `45.79 ms` | `1.16x`, 100% SHA-256 + 350/350 `city64` parity |
+| `unityfs` (4 MiB / 29 blocks LZ4) | `5.227 ms` | `11.596 ms` (in-proc) / `295.530 ms` (subproc) | `2.22x` in-proc / `56.54x` subproc |
+| `unityfs` (512 KiB / 8 blocks LZMA1) | `1.763 ms` | `1.303 ms` (in-proc) | Byte-exact vs Python `lzma` + SerializedFile v17/v22 |
+| `shader-split` E2E (`pfs0`/`romfs`/`yaz0`/`shader_split`) | - | - | 3/3 PASS, exact parity |
+
+## Core architecture handbook: 10-chapter index
+
+| # | Chapter | Focus |
+|---|---|---|
+| 1 | [README.md](README.md) | Historical diagnosis, 4-layer architecture, 6 invariants, 15-crate map, `cbindgen` ABIs, and 4-SoC baselines |
+| 2 | [core-kit-contract.md](core-kit-contract.md) | Core-to-Kit contract, `.pnk` bundle anatomy, `profile/runtime.toml`, `patch-ops/1`, `profile.bin`, `pnk-crates`, and 3-tier Ed25519 trust |
+| 3 | [runtime-config.md](runtime-config.md) | `PnEngineConfig`, atomic `PnLiveControls` (210 keys), `PnConfigStrTable` (46 slots), Universal Epoch Gates (`1..13`), and hot-path `getenv()` elimination |
+| 4 | [thermals-and-efficiency.md](thermals-and-efficiency.md) | Tile-GPU efficiency, `PN_GPU_FLOOR_BEAT=0` clock discipline, live 5-second thermal/RAM scaling, and zero-idle power pacing |
+| 5 | [gpu-hal.md](gpu-hal.md) | Multi-backend Vulkan HAL (`crates/rt-gpu-hal`), per-format `bcn_native_mask`, RAM-tier cache ceilings, `ShadowBufferPool`, and Vulkan 1.2 fallback |
+| 6 | [frame-generation.md](frame-generation.md) | Lossless Scaling (`crates/rt-framegen`), 1x1 dummy descriptor fallback, `lslab` memory pooling, live thermal scaling, `VkPipelineCache`, AFBC layouts, and `FrameGenSheet` |
+| 7 | [build-engine.md](build-engine.md) | Native Rust build engine (`archives`, `shader-split` fast-skip, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`) and golden benchmarks |
+| 8 | [companion-and-extensions.md](companion-and-extensions.md) | Modular `PnCoreHostApi` extension ABI (`crates/rt-companion`), declarative `.pnk` anchors, `CompanionDisplayController`, and static Java dispatch |
+| 9 | [conformance.md](conformance.md) | Standalone `nxconformance` binary, Conformance APK (`dev.peanuts.android.conformance`), `peanuts-conformance/2` telemetry, and 9 synthetic probes |
+| 10 | [ci-and-governance.md](ci-and-governance.md) | Strangler-Fig migration discipline, 11-workflow CI matrix, policy/purity/ID/copyright/reflection guardrails, `CODEOWNERS`, and `GPL-3.0-only` licensing |
+
+Related kit specifications live in [pnk-kits.md](../pnk-kits.md) and [BUILD-KITS.md](../BUILD-KITS.md).
+
+## CI guardrails and local verification summary
+
+Architectural boundaries are enforced continuously across eleven GitHub Actions workflows (`.github/workflows/policy.yml`, `rust-core.yml`, `conformance-apk.yml`, `docs.yml`, `game-lane.yml`, `protected-files.yml`, `peanuts.yml`, `catalog.yml`, `fuzz.yml`, `lint-python.yml`, `release-preview.yml`) and can be verified locally before pushing with one unified entry point:
+
+```sh
+python3 scripts/rust_core_gate.py
 ```
 
-| Crate | Responsibility |
+Running `rust_core_gate.py` executes `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets -- -D warnings`, all six static guard scripts (`check_no_hotpath_env.py`, `check_no_new_c_subsystems.py`, `check_no_internal_reflection.py`, `check_copyright_headers.py`, `check_game_ids.py --new`, `check_core_purity.py --check-tree`), 18 Python and JVM unit test suites, and repository-wide LF line-ending verification. See [ci-and-governance.md](ci-and-governance.md) for the complete specification of every workflow, ratchet baseline, and governance rule.
+
+### Local developer quick-start commands
+
+| Task | Command |
 |---|---|
-| `archives` | Streaming O(1) archive readers (`Yaz0Reader`, `Pfs0Reader`, `RomFsReader`, `NupReader`, `SarcReader`, `UePakReader`, `ShaderCodeArchiveV2Reader`, `UnityFsReader`, `BoundedReader`) with OOM, preallocation, and traversal guards |
-| `shader-split` | `ShaderCollector` and format extractors (`extract_bnsh`, `extract_bahs`, `extract_glslc`, `extract_mshd`, `extract_spirv_modules`, streaming UE `.pak` and `UnityFS`), emitting `shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_pairs.tsv`, and `BTCDBTCD` |
-| `spv-passes` | Pure-Rust port of all 39 SPIR-V post-passes and reflection queries with `spvn_*` C ABI and `catch_unwind` FFI guards |
-| `rewriter` | Parallel ARM64 NSO/NRO instruction rewriter (`rewrite_module`) and typed patch engine (`apply_patch_ops`) |
-| `golden` | Deterministic byte-for-byte parity tests and release microbenchmarks comparing Rust and Python outputs |
-| `peanuts-pack` | Native host CLI (`split-shaders`, `extract-archive`, `rewrite-nso`, `probe-kit`, `compile-profile`, `diff-kit`, `spv-pass`, `inspect-uepak`, `inspect-unityfs`) |
-| `android-pack-jni` | Compiles `libpeanuts_pack.so`, bridging Java `PnkNative` and `RustPackBridge` to Rust |
-| `rt-config` | Central `PnEngineConfig`, atomic `PnLiveControls`, `PnConfigStrTable`, and Universal Epoch Gates (`pn_engine_config.h`) |
-| `rt-gpu-hal` | Multi-backend Vulkan HAL, quirk classification, memory strategy selection, and BC1 to BC7 software decoder (`pn_gpu_hal.h`) |
-| `rt-framegen` | Lossless Scaling loader, safe PE32/PE32+ shader extractor, slab planner, readiness evaluator, and closed-loop frame pacer (`pn_framegen.h`) |
-| `rt-companion` | Companion extension host ABI (`PN_CORE_HOST_API_VERSION_1`), `.pnk` `anchors.toml` parser, and zero-idle tick guard (`pn_core_host_api.h`) |
-
-## `cbindgen` C99 ABI headers
-
-Each runtime crate publishes a checked C99 header in `engine/include/` so C runtime files consume Rust types, constants, and functions from a single authoritative source:
-
-- [engine/include/pn_engine_config.h](../../../engine/include/pn_engine_config.h): `PnEngineConfig`, `PnLiveControls`, `PnEpochGateId`, `PnEpochSubsystem`, `PnConfigStrId`, `pn_engine_config_from_env`, `pn_epoch_active`
-- [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h): `PnGpuBackend`, `PnMemStrategy`, `PnLsfgDefaults`, `PN_QUIRK_*` flags, `pn_hal_evaluate`, `pn_bcn_*` decoder exports
-- [engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h): `PnPeStatus`, `PnLsfgReadiness`, `PnFgPacer`, `pn_fg_validate_pe_bytes`, `pn_fg_extract_pe_shaders`, `pn_fg_load_lossless_dll`, `pn_fg_evaluate_readiness`, `pn_fg_plan_lsfg_chain`
-- [engine/include/pn_core_host_api.h](../../../engine/include/pn_core_host_api.h): `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`), `PnRuntimeExtension`, `PnCompanionStatus`, `pn_companion_is_active`, `pn_companion_tick_zero_idle`
-
-## CI/CD pipelines and architecture guardrails
-
-Architectural invariants and core purity (zero game-specific hacks inside shared runtime code) are checked automatically across focused GitHub Actions workflows and Python ratchets (verified at commit `b1a76da6d0a9` / `core-0.1.2`):
-
-| Workflow | Responsibility | Enforced checks |
-|---|---|---|
-| `.github/workflows/policy.yml` | Policy & Architecture Guards | `check_core_purity.py` (layer boundary, per-game core branches, anti-ratchet baselines, LF line endings), `check_game_ids.py --new`, `check_copyright_headers.py`, `check_no_hotpath_env.py`, `check_no_new_c_subsystems.py`, `check_no_internal_reflection.py`, `check-publish.sh` |
-| `.github/workflows/rust-core.yml` | Core Engine & Rust Workspace | `cargo test --locked`, `cargo clippy --all-targets -D warnings`, PR `rustfmt` diff check, `rust_core_gate.py`, native C host test (`t_android_texlimit.c`), Android NDK clang syntax checks |
-| `.github/workflows/conformance-apk.yml` | Android Conformance APK | Standalone `dev.peanuts.android.conformance` build verified via `check-apk-holes.py` and `aapt2` |
-| `.github/workflows/docs.yml` | Docs & Switch Reference | `packer/tests/test_docs.py` and `scripts/docs_style.py` |
-| `.github/workflows/game-lane.yml` | Games & Kits Lane | `pr_ready.py`, per-game `check-profiles.sh`, `kits.py equivalence`, `game-lane` labeling and author review requests |
-| `.github/workflows/protected-files.yml` | Governance & Protected Paths | Enforces `.github/CODEOWNERS` over workflows, `LICENSE`, `VERSION`, signing keys, baselines, and guard scripts (`@igawa6` and `@davdxpx` only) |
-| `.github/workflows/release-preview.yml` | Preview Release Builder | Manual `workflow_dispatch` builder for tagged Conformance preview APKs and verified `SHA256SUMS.txt` bundles |
-
-Key local guardrails runnable directly via `python3 scripts/rust_core_gate.py`:
-
-- `scripts/check_core_purity.py`: blocks mixing `games/` profile changes with `crates/` or `engine/` core edits in one PR without maintainer override, catches per-game branches in core code, prevents baseline/allowlist growth, and enforces LF line endings
-- `scripts/check_game_ids.py --new`: scans shared code (`crates/`, shared `engine/`, `packer/`, `scripts/`, `app/src/main/`) so zero new game title IDs or build IDs enter core logic
-- `scripts/check_copyright_headers.py`: enforces maintainer-only copyright headers (`davdxpx` / `igawa6`) on changed files
-- `scripts/check_no_new_c_subsystems.py`: verifies against `scripts/c_subsystem_baseline.json` that no unapproved C or C++ source files are added under `engine/` or `app/host/`
-- `scripts/check_no_hotpath_env.py`: forbids raw `getenv()`, `std::env::var*`, and `VKA_ENV*` lookups inside `crates/rt-*` (outside `crates/rt-config`) and migrated C runtime files
-- `scripts/check_no_internal_reflection.py`: forbids internal `Class.forName` lookups across `dev.peanuts.*` and `dev.nxnative.*` Java sources
-- `scripts/docs_style.py`: enforces UTF-8/LF line endings and typography rules across `peanuts-docs/**/*.md`
+| Run full local Rust, FFI, and purity gate | `python3 scripts/rust_core_gate.py` |
+| Run Rust workspace tests offline | `cargo test --manifest-path crates/Cargo.toml --workspace --locked --offline` |
+| Run strict Clippy lint (`0` warnings allowed) | `cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets -- -D warnings` |
+| Run Golden parity benchmarks (`crates/golden`) | `cargo test --manifest-path crates/Cargo.toml --release --offline --locked -p golden -- --nocapture` |
+| Regenerate `rt-config` C99 header via `cbindgen` | `cbindgen --config crates/rt-config/cbindgen.toml --crate rt-config --output engine/include/pn_engine_config.h` |
+| Build standalone Conformance APK (`app/`) | `./gradlew apk -PnxApp=conformance -PnxGenericHost=true -PnxPackEngine=fake -PnxLabel="Peanuts Conformance" -PnxVersion="$(tr -d '\r\n' < ../VERSION)"` |
+| Verify Markdown links, anchors, and doc style | `python3 packer/tests/test_docs.py` and `python3 scripts/docs_style.py origin/dev HEAD` |
 
 ## Authorship and licensing
 
-The modular Rust core architecture, `crates/` workspace, `.pnk` integration, GPU HAL, Lossless Scaling pipeline, central configuration ABI, and conformance suite were designed, led, and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**).
+The modular Rust core architecture, `crates/` workspace, `.pnk` integration, multi-GPU HAL, Lossless Scaling pipeline, central configuration ABI, standalone conformance suite, and CI guardrails were designed, led, and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**).
 
-All newly designed core subsystems are authored by `davdxpx`, while refactored or ported C, Python, and Java modules retain attribution to both `davdxpx` and [igawa6](https://github.com/igawa6). See [CONTRIBUTORS.md](../../project/CONTRIBUTORS.md) and [ARCHITECTURE.md](../../project/ARCHITECTURE.md).
+All newly designed core crates and `.pnk` subsystems are licensed under `GPL-3.0-only` (`Copyright (C) 2026 davdxpx`), while refactored or ported C, Python, and Java subsystems retain attribution to both `davdxpx` and [igawa6](https://github.com/igawa6). See [CONTRIBUTORS.md](../../project/CONTRIBUTORS.md), [ARCHITECTURE.md](../../project/ARCHITECTURE.md), and [app/NOTICE.md](../../../app/NOTICE.md).
