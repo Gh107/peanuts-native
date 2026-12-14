@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "archives",
+    "shader-split",
     "rt-config",
     "rt-gpu-hal",
     "rt-framegen",
