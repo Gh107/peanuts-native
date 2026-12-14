@@ -1,3 +1,8 @@
+// Peanuts Native — On-Device Pack Service
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Based on upstream Peanuts Native on-device packer by igawa6.
+
 package dev.peanuts.app;
 
 import android.app.ActivityManager;   // PEANUTS: the previous pack process exit
@@ -34,6 +39,8 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import dev.peanuts.build.BuildMemory;   // PEANUTS
+import dev.peanuts.build.RustPackBridge;
+import dev.peanuts.build.RustPackCutover;
 import java.util.List;
 import java.util.Locale;
 import java.util.LinkedHashMap;   // PEANUTS: builds waiting for a short tool
@@ -60,12 +67,12 @@ import java.util.regex.Pattern;
  * The launcher binds with a Messenger (MSG_REGISTER with replyTo) and gets MSG_STATE messages, data "job" = job.json's text, as the job changes.
  */
 public final class PackService extends Service {
-    static final String ACTION_START = "dev.nxnative.android.pack.START", ACTION_PAUSE = "dev.nxnative.android.pack.PAUSE";
+    public static final String ACTION_START = "dev.nxnative.android.pack.START", ACTION_PAUSE = "dev.nxnative.android.pack.PAUSE";
     /** Go on anyway: the heat pause is lifted (PackPolicy) until the job stops in this service; EXTRA_FROM says who asked */
-    static final String ACTION_GO_ON = "dev.nxnative.android.pack.GO_ON";
-    static final String EXTRA_JOB = "job";
+    public static final String ACTION_GO_ON = "dev.nxnative.android.pack.GO_ON";
+    public static final String EXTRA_JOB = "job";
     /** ACTION_PAUSE's sender, for the logs (a job paused with reason "user"): notification, launcher or adb; missing = an intent from elsewhere */
-    static final String EXTRA_FROM = "from";
+    public static final String EXTRA_FROM = "from";
     static final int MSG_REGISTER = 1, MSG_UNREGISTER = 2, MSG_STATE = 3;
     /** PEANUTS: the in-place shader upgrade (upgrade below, dev.peanuts.build.ShaderUpgrade): asked by a bound client with replyTo, answered with MSG_UPGRADE_DONE */
     static final int MSG_UPGRADE = 4, MSG_UPGRADE_DONE = 5;
@@ -696,6 +703,10 @@ public final class PackService extends Service {
         StorageScan.ReuseLock caches = StorageScan.reuseLock(getNoBackupFilesDir(), j.titleId(), true);   // PEANUTS: the game's build caches are this job's while it runs: Settings › Storage deletes them only before or after (issue #120)
         wake.acquire(7 * 3600_000L);
         try {
+            // PEANUTS: reload profile index in the :pack process when a .pnk kit was installed so Profile.missing and later steps see it
+            if (Profile.of(j.titleId()) == null || dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
+                Profile.reload();
+            }
             // A job of a game this app version does not include (a job.json an APK with its profile made: the launcher remembers it across installs): its steps would
             // run with no profile in tools.zip and stop at an error no one can act on. One sentence instead, and no Retry (the card shows none for FIX_NONE)
             String missing = Profile.missing(j.titleId(), j.name());
@@ -722,9 +733,15 @@ public final class PackService extends Service {
             if (dev.peanuts.build.Kits.remote()) {
                 // PEANUTS: program n of a multi-program game (nextProgram, Ondevice.programDue) has a kit of its own, which the game's build gets with its own
                 // (BuildService.stepKit); one not on the phone yet (a build before that, a download that failed) is fetched here, else the job says why
-                if (j.program() > 0 && dev.peanuts.build.Kits.kit(this, j.titleId()) == null)
+                boolean hasPnk = dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null;
+                if (!hasPnk && j.program() > 0 && dev.peanuts.build.Kits.kit(this, j.titleId()) == null)
                     dev.peanuts.build.Kits.fetch(this, j.titleId(), j.name(), (done, total) -> { }, line -> stepLog(j, line));
-                dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+                if (!hasPnk || dev.peanuts.build.Kits.kit(this, j.titleId()) != null) {
+                    dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+                }
+            }
+            if (dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) {
+                dev.peanuts.build.PnkStore.placeForPack(this, PackNative.repo(), j.titleId());
             }
             int i;
             while ((i = nextStep(j)) >= 0) {   // PEANUTS: nextStep (the rewrite beside)
@@ -1499,7 +1516,13 @@ public final class PackService extends Service {
         try {
             if (autoReason != null || stopReason != null) return "interrupted";
             if (checking && (afterCheck != null || dev.peanuts.build.ReuseCheck.gameRunning(this))) return "interrupted";   // PEANUTS: a job or a game came while the check got ready (the interrupt reaches only a running tool)
-            code = engine.run(tool, argv, log.getPath());
+            if (s.equals("split")) {
+                code = runSplitWithRustCutover(j, dump, upRomfs, upMain, split, tool, argv, log);
+            } else if (s.equals("rewrite")) {
+                code = runRewriteWithRustCutover(j, dump, upRomfs, upMain, pack, tool, argv, log);
+            } else {
+                code = engine.run(tool, argv, log.getPath());
+            }
         } finally {
             inTool = false;
             tail.finish();
@@ -1528,6 +1551,275 @@ public final class PackService extends Service {
         long t = j.stepTotal(i);
         j.stepProgress(s, t > 0 ? t : 1, t > 0 ? t : 1, "");
         return null;
+    }
+
+    /**
+     * Core v2: attempts the `split` step via {@link RustPackCutover} ({@code libpeanuts_pack.so})
+     * and falls back cleanly to CPython {@code packer/shader_split.py} whenever ineligible,
+     * unavailable, failing, empty, or differing from the profile's {@code shader_map.tsv}.
+     */
+    private int runSplitWithRustCutover(
+            Job j, File dump, String upRomfs, String upMain, File split,
+            String tool, String[] argv, File log) throws IOException {
+        boolean hasExtraAddons = false;
+        File splitIn = null;
+        String splitMode = "auto";
+        if (dev.peanuts.build.NspDirect.isDirect(dump)) {
+            hasExtraAddons = !dev.peanuts.build.NspDirect.pythonAocPaths(dump).isEmpty();
+        } else if (Nup.isNup(dump)) {
+            try {
+                if (!Nup.open(dump).of(Nup.ADDON).isEmpty() || !Nup.companions(dump).isEmpty()) {
+                    hasExtraAddons = true;
+                }
+            } catch (IOException ignored) {
+                hasExtraAddons = true;
+            }
+            Nup.Ref romfsRef = Nup.parse(upRomfs);
+            Nup.Ref mainRef = Nup.parse(upMain);
+            if (!hasExtraAddons && romfsRef != null && mainRef != null
+                    && romfsRef.path.equals(mainRef.path)
+                    && java.util.Objects.equals(romfsRef.selector, mainRef.selector)) {
+                splitIn = new File(romfsRef.path);
+                splitMode = romfsRef.selector != null ? "nup:" + romfsRef.selector : "nup";
+            }
+        } else {
+            String[] dlc = new File(dump, "dlc").list();
+            if (dlc != null && dlc.length > 0) {
+                hasExtraAddons = true;
+            } else {
+                File romfsDir = new File(upRomfs);
+                File mainFile = new File(upMain);
+                File romfsRoot = romfsDir.getParentFile();
+                File exefsDir = mainFile.getParentFile();
+                File mainRoot = exefsDir != null ? exefsDir.getParentFile() : null;
+                if (romfsRoot != null && romfsRoot.equals(mainRoot) && romfsDir.isDirectory()) {
+                    splitIn = romfsRoot;
+                    splitMode = "directory";
+                }
+            }
+        }
+        final Map<String, String> envSnapshot;
+        synchronized (PackEngine.ENV) {
+            envSnapshot = new LinkedHashMap<>(PackEngine.ENV);
+        }
+        RustPackCutover.Outcome outcome = RustPackCutover.trySplit(
+                new RustPackBridge(),
+                splitIn,
+                split,
+                splitMode,
+                envSnapshot,
+                hasExtraAddons,
+                engine.simulated(),
+                j.tryAnyway(),
+                line -> stepLog(j, line));
+        if (outcome.usedRust) {
+            if (!j.tryAnyway() && !engine.simulated() && !splitOutputMatchesProfile(j, split)) {
+                stepLog(j, "[rust-pack] fallback: split output does not match profile shader_map.tsv; running CPython shader_split.py");
+                Outputs.begin(split);
+                return engine.run(tool, argv, log.getPath());
+            }
+            stepLog(j, "split: Rust shader-split succeeded in " + outcome.result.elapsedMs + " ms (shaders="
+                    + outcome.result.shaderCount + ", unique=" + outcome.result.uniqueCount
+                    + ", mode=" + outcome.result.mode + ")");
+            return 0;
+        }
+        Outputs.begin(split);
+        stepLog(j, "split: falling back to CPython shader_split.py (" + outcome.reason + ")");
+        return engine.run(tool, argv, log.getPath());
+    }
+
+    /**
+     * Core v2: attempts eligible single-module `rewrite` via {@link RustPackCutover#tryRewrite}
+     * ({@code PnkNative.rewriteNso}) and falls back cleanly to CPython {@code scripts/pack_android.py}
+     * whenever simulated, opted out, multi-module/mod-overlaid, profile/SDK-cut gated, or failing.
+     */
+    private int runRewriteWithRustCutover(
+            Job j, File dump, String upRomfs, String upMain, File pack,
+            String tool, String[] argv, File log) throws IOException {
+        boolean hasModOverlays = !j.modArgs().isEmpty();
+        File mainFile = (!Nup.isNup(dump) && j.program() == 0 && upMain != null) ? new File(upMain) : null;
+        boolean requiresPython = requiresPythonRewrite(j, dump, upRomfs, mainFile);
+        final Map<String, String> envSnapshot;
+        synchronized (PackEngine.ENV) {
+            envSnapshot = new LinkedHashMap<>(PackEngine.ENV);
+        }
+        RustPackCutover.Outcome outcome = RustPackCutover.tryRewrite(
+                new RustPackBridge(),
+                mainFile,
+                pack,
+                "main",
+                "android",
+                envSnapshot,
+                hasModOverlays,
+                engine.simulated(),
+                requiresPython,
+                line -> stepLog(j, line));
+        if (outcome.usedRust) {
+            try {
+                writeRustRewriteKey(j.titleId(), mainFile, pack);
+                stepLog(j, "rewrite: Rust rewriteNso succeeded (module=main, sha256="
+                        + outcome.rewriteResult.patchedSha256 + ")");
+                return 0;
+            } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+                RustPackCutover.cleanRewriteOutputs(pack, "main");
+                stepLog(j, "[rust-pack] fallback: unable to finalize main.android.key (" + e.getMessage()
+                        + "); running CPython pack_android.py");
+                return engine.run(tool, argv, log.getPath());
+            }
+        }
+        stepLog(j, "rewrite: falling back to CPython pack_android.py (" + outcome.reason + ")");
+        return engine.run(tool, argv, log.getPath());
+    }
+
+    private boolean requiresPythonRewrite(Job j, File dump, String upRomfs, File mainFile) {
+        if (engine.simulated() || j.program() > 0 || Nup.isNup(dump) || mainFile == null || !mainFile.isFile()) {
+            return true;
+        }
+        Profile prof = Profile.of(j.titleId());
+        if (prof != null && !prof.variants.isEmpty()) {
+            return true;
+        }
+        File exefsDir = mainFile.getParentFile();
+        String[] siblings = exefsDir != null ? exefsDir.list() : null;
+        if (siblings != null) {
+            for (String name : siblings) {
+                if (!"main".equals(name) && !"main.npdm".equals(name)) {
+                    return true;
+                }
+            }
+        }
+        if (upRomfs != null && hasNrrFiles(new File(upRomfs))) {
+            return true;
+        }
+        try {
+            File repo = PackNative.repo();
+            File profDir = new File(repo, "games/" + j.titleId());
+            if (new File(profDir, "patches.tsv").isFile() || new File(profDir, "patches.py").isFile()) {
+                return true;
+            }
+            File gameTsv = new File(profDir, "game.tsv");
+            if (!gameTsv.isFile()) {
+                return true;
+            }
+            for (String raw : Files.readAllLines(gameTsv.toPath(), StandardCharsets.UTF_8)) {
+                String line = raw.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] cols = raw.split("\t", -1);
+                if ("variant".equals(cols[0]) || "fps_decouple".equals(cols[0])) {
+                    return true;
+                }
+                if ("modules".equals(cols[0])) {
+                    for (int k = 1; k < cols.length; k++) {
+                        String m = cols[k].trim();
+                        if (!m.isEmpty() && !"main".equals(m)) return true;
+                    }
+                }
+            }
+            File sdkTsv = new File(repo, "packer/sdk_patches.tsv");
+            if (sdkTsv.isFile() && hasSdkPatchRowsForBuild(sdkTsv, mainFile)) {
+                return true;
+            }
+            return false;
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            return true;
+        }
+    }
+
+    private static boolean hasNrrFiles(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        File[] kids = dir.listFiles();
+        if (kids == null) return false;
+        for (File k : kids) {
+            if (k.isDirectory()) {
+                if (hasNrrFiles(k)) return true;
+            } else if (k.getName().endsWith(".nrr")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasSdkPatchRowsForBuild(File sdkTsv, File mainFile) throws IOException {
+        byte[] head = new byte[0x60];
+        try (java.io.InputStream in = Files.newInputStream(mainFile.toPath())) {
+            int off = 0;
+            while (off < head.length) {
+                int n = in.read(head, off, head.length - off);
+                if (n < 0) break;
+                off += n;
+            }
+            if (off < 0x50) return true;
+        }
+        String buildId = RewriteKey.buildId(head);
+        if (buildId == null) return true;
+        for (String line : Files.readAllLines(sdkTsv.toPath(), StandardCharsets.UTF_8)) {
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] cols = line.split("\t", -1);
+            if (("cut".equals(cols[0]) || "keep".equals(cols[0])) && cols.length > 1 && buildId.equals(cols[1].trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void writeRustRewriteKey(String titleId, File mainFile, File pack) throws IOException {
+        File repo = PackNative.repo();
+        Map<String, byte[]> tools = new java.util.HashMap<>();
+        File packerDir = new File(repo, "packer");
+        File[] packerFiles = packerDir.listFiles();
+        if (packerFiles != null) {
+            for (File f : packerFiles) {
+                if (f.isFile()) tools.put("packer/" + f.getName(), Files.readAllBytes(f.toPath()));
+            }
+        }
+        File equivDir = new File(packerDir, "rewriter_equiv");
+        File[] equivFiles = equivDir.listFiles();
+        if (equivFiles != null) {
+            for (File f : equivFiles) {
+                if (f.isFile()) tools.put(RewriteKey.EQUIV + f.getName(), Files.readAllBytes(f.toPath()));
+            }
+        }
+        String gd = "games/" + titleId + "/";
+        File gameDir = new File(repo, gd);
+        for (String name : new String[] {"game.tsv", "patches.py", "patches.tsv"}) {
+            File f = new File(gameDir, name);
+            if (f.isFile()) tools.put(gd + name, Files.readAllBytes(f.toPath()));
+        }
+        List<String> keys = RewriteKey.keys(
+                tools,
+                BuildConfig.NX_REWRITER.split(" "),
+                gd,
+                "main",
+                h -> {
+                    byte[] buf = new byte[65536];
+                    try (java.io.InputStream in = Files.newInputStream(mainFile.toPath())) {
+                        int n;
+                        while ((n = in.read(buf)) > 0) h.update(buf, 0, n);
+                    }
+                },
+                null);
+        if (keys.isEmpty()) throw new IOException("RewriteKey returned no keys");
+        if (!pack.isDirectory() && !pack.mkdirs()) throw new IOException("cannot create pack directory " + pack);
+        File tmp = new File(pack, "main.android.key.tmp");
+        File dst = new File(pack, "main.android.key");
+        Files.write(tmp.toPath(), (keys.get(0) + "\n").getBytes(StandardCharsets.UTF_8));
+        Files.move(tmp.toPath(), dst.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /** Quietly checks whether Rust `split` output satisfies the profile's `shader_map.tsv` without mutating `failure`. */
+    private boolean splitOutputMatchesProfile(Job j, File split) {
+        try {
+            File want = new File(PackNative.repo(), "games/" + j.titleId() + "/shader_map.tsv");
+            if (!want.isFile()) return true;
+            File have = new File(split, "shader_map.tsv");
+            if (tableRows(Files.readAllBytes(want.toPath())).equals(tableRows(Files.readAllBytes(have.toPath())))) return true;
+            if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return true;
+            return dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null;
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            return false;
+        }
     }
 
     /** The steps that finished in this run of the job (work()): a step whose outputs are already gone again is not run a third time */
@@ -1575,6 +1867,7 @@ public final class PackService extends Service {
         File have = new File(split, "shader_map.tsv");
         try {
             File want = new File(PackNative.repo(), "games/" + j.titleId() + "/shader_map.tsv");
+            if (!want.isFile() && dev.peanuts.build.PnkStore.installedMeta(this, j.titleId()) != null) return null;
             if (tableRows(Files.readAllBytes(want.toPath())).equals(tableRows(Files.readAllBytes(have.toPath())))) return null;   // PEANUTS: without the comment lines (shader_split.py tables_data, upstream's since Banana Native v0.3.22; table_rows before: the header prose changed with the tool's wording on 2026-10-28, and 86 profiles carry the older prose)
             if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return null;   // a registered build that lacks only the profile's optional shaders (the shaders step leaves them out); PEANUTS: j.version(): or only what another listed version of the game has, checked before any message below
             if (dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null) return null;   // PEANUTS: boot-generated shaders are completed by Build, not missing DLC
