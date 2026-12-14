@@ -11,7 +11,8 @@ use rt_gpu_hal::{
     mem_strategy_name_str, pn_bcn_decode_surface, pn_bcn_format_info, pn_bcn_is_nvn_format,
     pn_hal_adapt_init, pn_hal_adapt_step, pn_hal_backend_name, pn_hal_bcn_needs_fallback,
     pn_hal_bcn_nvn_bit, pn_hal_classify_backend, pn_hal_evaluate, pn_hal_lsfg_defaults,
-    pn_hal_mem_strategy_name, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnBcnFormatInfo,
+    pn_hal_mem_strategy_name, pn_hal_tex_cache_cap_mb, tex_cache_cap_mb, PnAdaptiveAdvice,
+    PnAdaptiveSample, PnAdaptiveState, PnBcnFormatInfo,
     PnBcnTargetFormat, PnDeviceTier, PnGpuBackend, PnHalProbeInput, PnHalProfile, PnMemPressure,
     PnMemStrategy, PnThermalLevel, PN_BCN_MASK_ALL, PN_BCN_MASK_NONE,
     PN_QUIRK_HOST_SIGNALED_TIMELINE, PN_QUIRK_NO_D24_S8, PN_QUIRK_NO_NATIVE_BCN,
@@ -411,6 +412,22 @@ fn xclipse_partial_bcn_without_coarse_feature_and_startup_mem_available_budgetin
     assert_eq!(low_stay.staging_budget_mb, 32);
     assert_eq!(low_stay.packer_recommended_workers, 1);
     assert_eq!(low_stay.packer_mem_budget_mb, 768);
+}
+
+#[test]
+fn adaptive_tex_cache_cap_by_tier_and_pressure() {
+    assert_eq!(tex_cache_cap_mb(PnDeviceTier::LowMem, 256, 3000, false), 512);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::LowMem, 256, 900, true), 512);
+
+    assert_eq!(tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 3000, false), 768);
+    assert_eq!(tex_cache_cap_mb(PnDeviceTier::MidRange, 900, 3000, false), 900);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 1197, false), 512);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 512, 3000, true), 512);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::MidRange, 600, 1200, true), 600);
+
+    assert_eq!(tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, 5983, false), 0);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1024, 1200, false), 1024);
+    assert_eq!(pn_hal_tex_cache_cap_mb(PnDeviceTier::HighEnd, 1280, 4000, true), 1280);
 }
 
 #[test]

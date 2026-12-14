@@ -25,6 +25,7 @@ typedef struct {
     uint64_t img_bytes;                // the cache's own image bytes now (part of mem_total - mem_avail and of heap_usage)
     uint64_t ws_bytes;                 // the bytes of the images of the working set (the scene's, which evicting only uploads again)
     double psi_some10;                 // /proc/pressure/memory "some avg10": the share of the last 10 s some task stalled on memory, in percent (< 0 = not known)
+    uint64_t hal_cap_bytes;            // optional Adaptive-HAL cache ceiling (0 = disabled); working set and VKTL_FLOOR stay protected
 } vktl_in;
 
 // The memory-pressure policy (Linux PSI): Android's lmkd kills the foreground game by how long tasks stall on memory, not by how much is free, so the cache follows it too.
@@ -109,6 +110,12 @@ static inline uint64_t vktl_limit(const vktl_in *in, const vktl_cfg *c, int pres
     } else if (in->heap_size) { uint64_t l = in->heap_size / 2; if (l < lim) lim = l; }   // (no budget: half the heap, which on a unified-memory phone is the RAM)
     if (lim == UINT64_MAX || lim < VKTL_FLOOR) lim = VKTL_FLOOR;
     if (c->psi) lim = vktl_pressure_limit(lim, in, c, pressed);
+    if (in->hal_cap_bytes) {
+        uint64_t cap = in->hal_cap_bytes;
+        if (cap < VKTL_FLOOR) cap = VKTL_FLOOR;
+        if (in->ws_bytes > cap) cap = in->ws_bytes;
+        if (cap < lim) lim = cap;
+    }
     return lim;
 }
 // Prune down to this once over the limit. Under pressure no margin: the 16th exists so one new image does not start another prune, but while the cache holds at what

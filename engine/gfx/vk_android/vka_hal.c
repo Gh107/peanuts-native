@@ -475,6 +475,31 @@ uint8_t vka_hal_device_tier(void) {
     return (uint8_t)atomic_load_explicit(&g_hal_device_tier, memory_order_acquire);
 }
 
+uint64_t vka_hal_tex_cache_cap_bytes(uint64_t mem_avail_bytes, int pressed) {
+    if (!atomic_load_explicit(&g_hal_inited, memory_order_acquire)) return 0ull;
+    uint32_t avail_mb = (uint32_t)(mem_avail_bytes >> 20);
+#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
+    uint32_t cap_mb = pn_hal_tex_cache_cap_mb((PnDeviceTier)g_hal_info.device_tier,
+                                              g_hal_info.tex_cache_budget_mb,
+                                              avail_mb,
+                                              pressed != 0);
+#else
+    uint32_t cap_mb = 0u;
+    int tight = pressed || (avail_mb > 0u && avail_mb < 1536u);
+    uint8_t tier = g_hal_info.device_tier;
+    uint32_t budget = g_hal_info.tex_cache_budget_mb;
+    if (tier == VKA_TIER_LOW_MEM) {
+        cap_mb = 512u;
+    } else if (tier == VKA_TIER_MID_RANGE) {
+        if (tight) cap_mb = (budget > 512u && budget < 640u) ? budget : 512u;
+        else cap_mb = budget > 768u ? budget : 768u;
+    } else {
+        if (tight) cap_mb = budget > 1024u ? budget : 1024u;
+    }
+#endif
+    return (uint64_t)cap_mb << 20;
+}
+
 void vka_hal_adapt_init(vka_adapt_state_t *state, uint32_t base_flow_pct) {
     if (!state) return;
 #if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
