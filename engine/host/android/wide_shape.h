@@ -7,6 +7,7 @@
 // state, so the games share no variable. A callback does nothing on an unset, invalid or 16:9 (within 0.02) shape, and on a main NSO whose build ID is not the one it was verified on.
 #pragma once
 #include "hle.h"
+#include "../../include/pn_rt_env.h"
 #include "dm.h"
 #include <math.h>
 #include <pthread.h>
@@ -43,7 +44,7 @@ static inline double ws_aspect(ws_cfg_t *c, const char *build, const char *tag) 
     if (!atomic_load_explicit(&c->ready, memory_order_acquire)) {
         pthread_mutex_lock(&c->lock);
         if (!atomic_load_explicit(&c->ready, memory_order_relaxed)) {
-            c->aspect = ws_parse_aspect(getenv("DM_VK_PICTURE_ASPECT"));
+            c->aspect = ws_parse_aspect(pn_env_get("DM_VK_PICTURE_ASPECT"));
             if (c->aspect) LOG("%s wide: cameras follow the %.4f picture (%s; restart to change)", tag, c->aspect, c->aspect > WS_K169 ? "Hor+" : "Vert+");
             atomic_store_explicit(&c->ready, 1, memory_order_release);
         }

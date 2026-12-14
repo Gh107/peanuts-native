@@ -31,6 +31,7 @@
 // names the object, its vtable and the cut (UE3_GMALLOC_OBJ, UE3_GMALLOC_VT, UE3_GMALLOC_CUT), which the host fills before any guest code runs. A profile's row of fixed addresses
 // (game.tsv ue_malloc, passed as DM_UE_MALLOC: ue_malloc_row.h) runs only on the main build it was found in (AGENTS.md), and comes first where both are there
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <sys/mman.h>
 #include <stdatomic.h>
 #include <stdbool.h>   // PEANUTS: bool (k_lay's size32, the flags below) came only through plat_apple.h's CoreFoundation, so clang-tidy could not read the file elsewhere (#2029)
@@ -73,7 +74,7 @@ static void *alloc(size_t n, uint32_t a) {
 }
 // DM_UE_FREE_CHECK=1 (diagnostic): a block freed or moved by realloc while it holds the source of a live MapMemory (a thread stack moved into the stack region) is logged with
 // [RED]: UnmapMemory copies the stack back over the source, so a block freed before that is written after its reuse
-static int free_check(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_UE_FREE_CHECK"); v = e && *e == '1'; } return v; }
+static int free_check(void) { static int v = -1; if (v < 0) { const char *e = pn_env_get("DM_UE_FREE_CHECK"); v = e && *e == '1'; } return v; }
 static void check_freed(void *p, const char *how) {
     if (!p || !free_check()) return;
     int dm_map_source_overlap(uint64_t addr, uint64_t size, uint64_t *s, uint64_t *n);   // hle_svc.c
@@ -189,7 +190,7 @@ static void fill(const uint8_t *vtable, int L, const char *what) {
 // PEANUTS: the profile's ue_malloc row of this main build (DM_UE_MALLOC), installed when it parses, fits main and finds the allocator's cut there: 1; else 0, with a [RED] line for a row that is there
 static int row_install(const module_t *m) {
     uint8_t *b = m->base;
-    const char *spec = getenv("DM_UE_MALLOC");
+    const char *spec = pn_env_get("DM_UE_MALLOC");
     if (!spec || !*spec) return 0;
     // what runs when the row is not taken: the rewriter's cut of UE3's GMalloc setup installs the host allocator next, else the game's own allocator stays
     const char *then = m->ue3_gmalloc_obj ? "the rewriter's ue3_gmalloc cut installs the host allocator instead" : "Unreal's own allocator runs";

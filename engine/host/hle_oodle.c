@@ -11,6 +11,7 @@
 // Job file: "DMOJ", u32 count, then per record u32 compressed length, u32 raw length and the compressed bytes. Output: "DMOR", u32 count, then per record u32 decoded length
 // (0 = failed) and the decoded bytes.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <unistd.h>
 
 // OodleLZ_Decompress is found in main by the name its profiler scope passes: the one function whose code takes the address of the NUL-terminated string "OodleLZ_Decompress" (adrp + add),
@@ -149,7 +150,7 @@ static int64_t dec_run(const void *c, int64_t cl, void *r, int64_t rl, void *scr
 static uint32_t rd32(FILE *f) { uint32_t v = 0; if (fread(&v, 4, 1, f) != 1) die("DM_OODLE_JOB: the job file ends early"); return v; }
 
 void dm_oodle_job_maybe(void) {
-    const char *job = getenv("DM_OODLE_JOB");
+    const char *job = pn_env_get("DM_OODLE_JOB");
     if (!job || !*job) return;
     dec_find("DM_OODLE_JOB");
     LOG("DM_OODLE_JOB: %s at main+%#llx", g_dec.name, (unsigned long long)g_dec.off);
@@ -187,7 +188,7 @@ static void write_all(int fd, const void *p, size_t n) {
 // host. LZ5 at the second: LZ5_decompress_safe takes 512 KB of work memory from the game's malloc on every call, a StandardAllocator that nninitStartup sets up (DRAGON QUEST XI S main+0x4530440),
 // and returns -1 before that
 void dm_oodle_serve_maybe(int late) {
-    if (!getenv("DM_OODLE_SERVE")) return;
+    if (!pn_env_get("DM_OODLE_SERVE")) return;
     dec_find("DM_OODLE_SERVE");
     if (late != (g_dec.lz5 != NULL)) return;
     enum { SLACK = 0x10000 };

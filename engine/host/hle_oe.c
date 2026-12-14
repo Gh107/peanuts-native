@@ -2,6 +2,7 @@
 // oe::Initialize is in hle_sdkinit.c, not here.
 // Environment switches: DM_OPMODE=0 handheld / 1 console (default: the profile's op_mode, console unless set; console corresponds to the console-mode render profile); DM_LANG=language code (default en-US; a BCP-47 style tag such as fr-FR is mapped to the console's code, dm_lang_code; the iOS app sets it from the IPA's DMLanguage, main.m).
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <ctype.h>
 #include <unistd.h>
 
@@ -13,7 +14,7 @@
 static _Atomic int g_opmode = -1;
 int dm_opmode(void) {
     int m = g_opmode;
-    if (m < 0) { const char *e = getenv("DM_OPMODE"); int v = e ? atoi(e) : DM_GAME_OPMODE; int exp = -1; atomic_compare_exchange_strong(&g_opmode, &exp, v); m = g_opmode; }
+    if (m < 0) { const char *e = pn_env_get("DM_OPMODE"); int v = e ? atoi(e) : DM_GAME_OPMODE; int exp = -1; atomic_compare_exchange_strong(&g_opmode, &exp, v); m = g_opmode; }
     return m;
 }
 // ---------- System notification queue (AppletMessage): front end state changes → fetched by the game every frame with TryPopNotificationMessage ----------
@@ -118,7 +119,7 @@ HLE_FORCE("_ZN2nn6applet23GetAppletResourceUserIdEv", "applet resource user ID; 
 // Assassin's Creed: The Ezio Collection: the collection menu (program 0) starts each game with "/launcher:off /gamesoundlanguage:en ...", and a game with none shows the menu
 HLE_FORCE_BIG("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: the bytes oe::ExecuteProgram handed over (DM_LAUNCH_PARAM), once", unsigned, h_oe_PopLaunchParam, size_t *out, uint8_t *buf, size_t n) {   // on the big host stack: file I/O and a log line
     static _Atomic int popped; if (out) *out = 0;
-    const char *f = getenv("DM_LAUNCH_PARAM");
+    const char *f = pn_env_get("DM_LAUNCH_PARAM");
     if (!f || !*f || !strcmp(f, "none") || !buf || !n) return 0;
     if (atomic_exchange(&popped, 1)) return 0;   // the first try takes it, also one that fails: a game that asks each frame gets one [RED] line
     FILE *fp = fopen(f, "rb");
@@ -136,7 +137,7 @@ HLE_FORCE_BIG("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: the b
 // (null read in applet::GetPreviousProgramIndex right after the window setup); -1 = launched from the home menu
 // PEANUTS: DM_PREV_PROGRAM, the index of the program whose oe::ExecuteProgram (or ExitProcess, hle_svc.c) started this one (the launcher sets it: GameActivity)
 HLE_FORCE("_ZN2nn2oe23GetPreviousProgramIndexEv", "previous program index: DM_PREV_PROGRAM (the program that started this one), else launched from HOME, -1", int, h_oe_PrevProgram, void) {
-    const char *e = getenv("DM_PREV_PROGRAM"); return e && *e ? atoi(e) : -1; }
+    const char *e = pn_env_get("DM_PREV_PROGRAM"); return e && *e ? atoi(e) : -1; }
 // oe::ExecuteProgram: the host starts once per process and runs one program, so another program (or the same one again) needs a new process. A launcher that can
 // start one registers a callback (nxlaunch.c on Android). It is asked on a plain host thread after audio and graphics are stopped; accepted, the process exits as
 // dm_host_shutdown does and the next program reads the parameter with TryPopLaunchParameter; refused, the game carries on. No callback (Mac, iOS): logged only
@@ -212,7 +213,7 @@ HLE_FORCE_BIG("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the 
 int dm_program_return(int index);
 int dm_program_return(int index) {
     if (!atomic_load(&g_exec_cb)) return 0;
-    LOG("ExitProcess of program %s: program %d starts again through the launcher", getenv("DM_PROGRAM_ID") ? getenv("DM_PROGRAM_ID") : "(profile)", index);
+    LOG("ExitProcess of program %s: program %d starts again through the launcher", pn_env_get("DM_PROGRAM_ID") ? pn_env_get("DM_PROGRAM_ID") : "(profile)", index);
     h_oe_ExecProgram(index, NULL, 0);
     return 0;
 }
@@ -265,7 +266,7 @@ static _Atomic int g_gfx_scale = -1;   // -1 not read yet, 0-2 DM_GRAPHICS_SCALE
 static int gfx_setting(void) {
     int v = g_gfx_scale;
     if (v < 0) {
-        const char *e = getenv("DM_GRAPHICS_SCALE");
+        const char *e = pn_env_get("DM_GRAPHICS_SCALE");
         if (e && *e >= '0' && *e <= '2' && !e[1]) { v = *e - '0'; LOG("oe: graphics scale %d in every operation mode (DM_GRAPHICS_SCALE)", v); }
         else { if (e && *e) LOG("[RED] DM_GRAPHICS_SCALE=%s: must be 0, 1 or 2; the scale follows the operation mode", e); v = 3; }
         int exp = -1; atomic_compare_exchange_strong(&g_gfx_scale, &exp, v); v = g_gfx_scale;
@@ -369,7 +370,7 @@ static void *oe_script(void *arg) {
     return NULL;
 }
 static void oe_script_start(void) {
-    const char *e = getenv("DM_OE_SCRIPT"); if (!e) return;
+    const char *e = pn_env_get("DM_OE_SCRIPT"); if (!e) return;
     pthread_t th; if (pthread_create(&th, NULL, oe_script, strdup(e))) die("DM_OE_SCRIPT thread");
     pthread_detach(th);
 }
@@ -459,7 +460,7 @@ static int dm_lang_code(const char *tag, char out[8]) {
 
 // The language the game is given: DM_LANG through dm_lang_code (en-US when unset), logged once with what it was mapped from
 static void dm_lang(char out[8]) {
-    const char *e = getenv("DM_LANG");
+    const char *e = pn_env_get("DM_LANG");
     if (!e || !*e) { memset(out, 0, 8); strcpy(out, "en-US"); return; }
     int ok = dm_lang_code(e, out);
     static int once;

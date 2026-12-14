@@ -1,6 +1,7 @@
 // Crash state: prints the faulting address, pc, lr (converted to module-relative offsets) and the registers; dispatches page fault hooks.
 // Only signal handling itself lives here: diagnostic features (probes / UI messages / sampling) are in diag.c, and this file does not depend on them (the graphics unit tests link only this file).
 #include "dm.h"
+#include "../include/pn_rt_env.h"
 #include <signal.h>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -314,10 +315,10 @@ void crash_install(void) {
     sigaction(SIGALRM, &sa, 0);
     // Both watchdogs are turned on only when a test explicitly sets DM_WATCH / DM_WATCH_STALL: the product (the player launches from the desktop, no environment variables) turns on neither.
     // Found by reading the code: iOS main.m did setenv DM_WATCH=30 by default → the player's launch was killed by SIGALRM at 30 s; the no-progress watchdog defaulted to 15 s → the pause menu (ticks stopped) was killed at 15 s
-    const char *watch = getenv("DM_WATCH"), *stall = getenv("DM_WATCH_STALL");
+    const char *watch = pn_env_get("DM_WATCH"), *stall = pn_env_get("DM_WATCH_STALL");
     if (watch) alarm(atoi(watch));
     // PEANUTS: DM_STALL_DUMP
-    const char *sdump = getenv("DM_STALL_DUMP");
+    const char *sdump = pn_env_get("DM_STALL_DUMP");
     if (sdump && atoi(sdump) > 0) g_watch_dump_s = (unsigned)atoi(sdump);
     if (watch || stall || g_watch_dump_s) {
         g_watch_stall = watch || stall ? (stall && atoi(stall) > 0 ? (unsigned)atoi(stall) : 15) : 0;

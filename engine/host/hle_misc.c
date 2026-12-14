@@ -1,6 +1,7 @@
 // Miscellaneous service layer: add-on content / shop / error applet / profanity filter / server name resolution / parental controls / software keyboard.
 // On the real device each goes through IPC or a system applet; the host gives results as single-player offline. Pure-computation SDK parts (hash, util, software Opus) are not taken over, the original implementation is used directly.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include "hle_coop.h"
 #include <dirent.h>
 #include <pthread.h>
@@ -20,7 +21,7 @@ static int aoc_int_cmp(const void *a, const void *b) { return *(const int *)a - 
 static void aoc_load(void) {
     if (g_naoc >= 0) return;
     g_naoc = 0;
-    const char *e = getenv("DM_AOC_OWNED"), *dir = getenv("DM_AOC_DIR"); const char *why = "no DM_AOC_DIR";
+    const char *e = pn_env_get("DM_AOC_OWNED"), *dir = pn_env_get("DM_AOC_DIR"); const char *why = "no DM_AOC_DIR";
     if (e && !strcmp(e, "0")) why = "DM_AOC_OWNED=0";
     else if (dir && *dir) {
         why = dir; DIR *d = opendir(dir); struct dirent *ent;

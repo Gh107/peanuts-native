@@ -10,6 +10,7 @@
 // decoder costs the CPU nothing. Only a hardware decoder is taken: Android's own software ones (c2.android.*, OMX.google.*) are not faster than dav1d. MediaCodec gives a picture a few
 // packets after its packet, so a picture carries its packet's time (mav1_picture.has_pts); the end of a stream drains them all. DM_AV1_DAV1D=1 keeps dav1d
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include <unistd.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
@@ -35,7 +36,7 @@ struct mav1 {
 static _Atomic int g_mc_av1 = -1;   // the phone has a hardware AV1 decoder: -1 not known yet (the first stream finds out), 0 no, 1 yes
 // DM_AV1_DAV1D=fp: movies decode on dav1d frame-parallel (mav1_send), never on the phone's hardware decoder. Fire Emblem Fortune's
 // Weave's 2560x1440 movies on the Thor's c2.qti.av1.decoder: 22-23 fps with 521 of 1200 frames dropped (NR14_00), dav1d frame-parallel at 30 fps, 0 dropped in 1,500-1,800. Off by default; DM_AV1_DAV1D=0 keeps the hardware decoder
-static int av1_env(void) { const char *e = getenv("DM_AV1_DAV1D"); return e && *e ? (!strcmp(e, "fp") ? 2 : *e != '0') : -1; }   // -1 unset, 0 hardware (no frame-parallel), 1 dav1d, 2 dav1d frame-parallel
+static int av1_env(void) { const char *e = pn_env_get("DM_AV1_DAV1D"); return e && *e ? (!strcmp(e, "fp") ? 2 : *e != '0') : -1; }   // -1 unset, 0 hardware (no frame-parallel), 1 dav1d, 2 dav1d frame-parallel
 static int fp_dav1d(void) { return av1_env() == 2; }
 static int hw_av1(void) { return av1_env() <= 0 && atomic_load(&g_mc_av1) != 0 && !fp_dav1d(); }
 mav1 *mav1_new(void) { mav1 *a = calloc(1, sizeof *a); if (!a) die("movie: AV1 decoder allocation failed"); a->soft = !hw_av1(); return a; }
@@ -260,7 +261,7 @@ static ssize_t mc_input_slot(mav1 *a) {   // an input buffer, taking pictures ou
 }
 static int decode_dav1d(mav1 *a, const uint8_t *data, size_t n, mav1_picture *out);
 // DM_AV1_MC_FAIL=<n> (a diagnostic, off): the hardware decoder is taken as failed at the n-th packet of each stream, to check the way back to dav1d on a phone whose decoder works
-static uint64_t mc_fail_at(void) { const char *e = getenv("DM_AV1_MC_FAIL"); return e && *e ? strtoull(e, NULL, 10) : 0; }
+static uint64_t mc_fail_at(void) { const char *e = pn_env_get("DM_AV1_MC_FAIL"); return e && *e ? strtoull(e, NULL, 10) : 0; }
 #define MC_STALL 32   // packets in the hardware decoder with no picture out (after the waits for one) at which it is taken as failed
 static _Atomic int g_mc_fails;   // streams whose hardware decoder failed this session; at the second, the session's later streams go to dav1d from their start
 // The hardware decoder failed inside a stream (an error from MediaCodec, an output the host cannot read, no input buffer, or no picture for MC_STALL packets): before, an
@@ -375,16 +376,16 @@ static int decode_dav1d(mav1 *a, const uint8_t *data, size_t n, mav1_picture *ou
     if (!a->dav1d) {
         Dav1dSettings st; dav1d_default_settings(&st);
         int nth = 4;
-        const char *env_th = getenv("DM_DAV1D_THREADS");
+        const char *env_th = pn_env_get("DM_DAV1D_THREADS");
         if (env_th && *env_th) nth = atoi(env_th);
         else { long ncpu = sysconf(_SC_NPROCESSORS_ONLN); if (ncpu >= 8) nth = 8; else if (ncpu >= 4) nth = 4; }
         st.n_threads = nth > 0 ? nth : 4;
-        const char *env_del = getenv("DM_DAV1D_FRAME_DELAY");
+        const char *env_del = pn_env_get("DM_DAV1D_FRAME_DELAY");
         if (env_del && *env_del) st.max_frame_delay = atoi(env_del);
         else st.max_frame_delay = 0;   // 0 = automatic frame multithreading across CPU cores
         st.logger.cookie = a; st.logger.callback = d_log;
         if (dav1d_open(&a->dav1d, &st)) { a->dav1d = NULL; if (!a->red++) LOG("[RED] movie: dav1d could not be opened"); return -1; }
-        static int once; if (!once++) LOG("[movie] AV1: dav1d %s decoding (%s, %d threads, max_frame_delay %d)", dav1d_version(), hw_av1() ? (PLAT_ANDROID ? "a stream the hardware decoder refused or failed" : "a stream VideoToolbox refused") : getenv("DM_AV1_DAV1D") ? "DM_AV1_DAV1D" : "no hardware AV1 decoder", st.n_threads, st.max_frame_delay);
+        static int once; if (!once++) LOG("[movie] AV1: dav1d %s decoding (%s, %d threads, max_frame_delay %d)", dav1d_version(), hw_av1() ? (PLAT_ANDROID ? "a stream the hardware decoder refused or failed" : "a stream VideoToolbox refused") : pn_env_get("DM_AV1_DAV1D") ? "DM_AV1_DAV1D" : "no hardware AV1 decoder", st.n_threads, st.max_frame_delay);
     }
     if (!data || !n) {
         Dav1dPicture p = {0};
@@ -436,7 +437,7 @@ void mav1_set_time(mav1 *a, int64_t ts) {   // the next temporal unit's time, wh
 // timestamp (Dav1dData.m.timestamp). DM_DAV1D_THREADS (task threads, 1-16) and DM_DAV1D_FRAME_DELAY (frames in flight, 1-8); defaults from the Pad 3 A/B (NR14_00 at 50-70 Mbit/s):
 // 8 / 5 dropped 8-24 frames of 300 where 6 / 3 dropped 23-41 and 2 / 1 fell to 9-12 fps
 int mav1_async(const mav1 *a) { return a->soft && fp_dav1d(); }
-static int fp_env(const char *k, int def, int lo, int hi) { const char *e = getenv(k); if (!e || !*e) return def; int v = atoi(e); return v < lo ? lo : v > hi ? hi : v; }
+static int fp_env(const char *k, int def, int lo, int hi) { const char *e = pn_env_get(k); if (!e || !*e) return def; int v = atoi(e); return v < lo ? lo : v > hi ? hi : v; }
 static void fp_threads(int *threads, int *delay) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     *threads = fp_env("DM_DAV1D_THREADS", n >= 8 ? 8 : n >= 6 ? 6 : n >= 4 ? 4 : 2, 1, 16);

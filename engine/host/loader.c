@@ -2,6 +2,7 @@
 // The code area (original text and patch area) is set to read-only+execute as soon as it is copied in, and from then on the loader only writes data: on iOS these two blocks must be embedded as is as signed code segments.
 #include <pthread.h>
 #include "dm.h"
+#include "../include/pn_rt_env.h"
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -72,7 +73,7 @@ void *module_sym(module_t *m, const char *name) {
         const Elf64_Sym *s = &m->symtab[m->symh[j]];
         if (!strcmp(m->strtab + s->st_name, name)) { r = m->base + s->st_value; break; }
     }
-    static int chk = -1; if (chk < 0) chk = getenv("DM_SYMCHECK") != NULL;
+    static int chk = -1; if (chk < 0) chk = pn_env_get("DM_SYMCHECK") != NULL;
     if (chk) { void *l = module_sym_linear(m, name); g_symchk_n++; nq = g_symchk_n;
                if (l != r) { g_symchk_bad++; LOG("[RED] DM_SYMCHECK: %s in %s hash %p ≠ linear %p", name, m->name, r, l); } }
     return r;
@@ -237,7 +238,7 @@ static void *force_lookup(const char *name) {
 }
 // Generic host: the list serves several games, so entries a game does not reference are only noted; with DM_FORCE_STRICT=1 it still fails loudly (for checking a mistyped list)
 static void force_check(void) {
-    unsigned unused = 0; int strict = getenv("DM_FORCE_STRICT") != NULL;
+    unsigned unused = 0; int strict = pn_env_get("DM_FORCE_STRICT") != NULL;
     for (unsigned i = 0; i < g_nforce; i++)
         if (!g_force_hits[i]) { if (strict || g_flag.imports) LOG("forced takeover entry with no reference at all: %s", g_force[i].name); unused++; }
     if (unused && strict) die("forced takeover list is wrong");
@@ -321,18 +322,18 @@ void dm_fps_state_apply(void) {
         if (dm_fps_limit_state) dm_fps_step_fold();
         return;
     }
-    const char *e = getenv("DM_FPS_TARGET"); int t = e ? atoi(e) : DM_GAME_FPS_TARGET;
+    const char *e = pn_env_get("DM_FPS_TARGET"); int t = e ? atoi(e) : DM_GAME_FPS_TARGET;
     if (t != 0 && t != 30 && t != 60) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 30 or 60; using the game's own frame step", e); t = 0; }
     float f = (float)t; memcpy(dm_fps_state, &f, sizeof f);
     // PEANUTS: the elapsed-time frame step on Android: DM_FPS_ELAPSED_STEP=1, which the launcher passes for a profile with fps_step_elapsed 1 (a game whose rewritten
     // clock counts elapsed time). The state page exists only for the main build its frame step names (the profile's patches.tsv step_* rows), so the step stays gated by that build
-    const char *es = getenv("DM_FPS_ELAPSED_STEP");
+    const char *es = pn_env_get("DM_FPS_ELAPSED_STEP");
     if (PLAT_ANDROID && t && es && !strcmp(es, "1")) {
         __atomic_store_n((uint32_t *)(dm_fps_state + 0x3c), 1, __ATOMIC_RELAXED);
     }
     // Render scale of the 3D views (the stubs at Tears of the Kingdom's main+0xd5cc0, Breath of the Wild's main+0x1266880): 1.0 keeps the game's own size and dynamic resolution;
     // another factor fixes the size at that fraction (DM_RENDER_SCALE, 0.5 to 1.0). Independent of the frame step: written at target 0 too
-    const char *rs = getenv("DM_RENDER_SCALE"); float sc = 1.0f;
+    const char *rs = pn_env_get("DM_RENDER_SCALE"); float sc = 1.0f;
     if (rs) { char *end; sc = strtof(rs, &end); if (end == rs || *end || !(sc >= 0.5f && sc <= 1.0f)) { LOG("[RED] DM_RENDER_SCALE=%s: must be 0.5 to 1.0; keeping the game's size", rs); sc = 1.0f; } else LOG("%s: 3D views rendered at %.2f of the game's size (DM_RENDER_SCALE)", g_fps_mod, sc); }
     memcpy(dm_fps_state + 0x10, &sc, sizeof sc);
     char cap[32]; snprintf(cap, sizeof cap, ", capped at %d fps", t);
@@ -492,7 +493,7 @@ int nro_refused(const uint8_t sha256[32]) {   // asked by ro::RegisterModuleInfo
 }
 static FILE *open_nros(const char *dir) {
     char path[1024]; snprintf(path, sizeof path, "%s/nro.tsv", dir);
-    const char *off = getenv("DM_NRO");
+    const char *off = pn_env_get("DM_NRO");
     if (off && !atoi(off)) { LOG("NRO: loading off (DM_NRO=0): every LoadModule fails"); return NULL; }
     return fopen(path, "r");
 }
@@ -515,7 +516,7 @@ static void allocate_modules(int n, FILE *nros) {
 }
 static void preload_nros(const char *dir, FILE *f) {
     char path[1024], line[512]; snprintf(path, sizeof path, "%s/nro.tsv", dir);
-    const char *off = getenv("DM_NRO");
+    const char *off = pn_env_get("DM_NRO");
     if (!f) { if (!(off && !atoi(off))) g_no_nro_tsv = 1; return; }   // logged once if the game turns out to use nn::ro (nro_refused)
     int n0 = g_nmod; size_t data = 0;
     while (fgets(line, sizeof line, f)) {
@@ -610,7 +611,7 @@ void nro_unload(module_t *m) {
 // Module base addresses and host ASLR differ every run, and only the values of the relocation slots change with them: copy the image and, using the same relocation table, replace every slot with an address-independent token --
 // RELATIVE → (0, addend); symbol target falls in some module → (1 + module number, offset within the module); otherwise (host forced take-over / host symbol) → (name FNV, addend); all other bytes as is.
 void loader_hash_log(void) {
-    if (!getenv("DM_LOADHASH")) return;
+    if (!pn_env_get("DM_LOADHASH")) return;
     for (int k = 0; k < g_nmod; k++) {
         module_t *m = &g_mod[k];
         uint8_t *cp = malloc(m->size); memcpy(cp, m->base, m->size);
@@ -658,7 +659,7 @@ void loader_hash_log(void) {
 // seal), and after checking each function's shape: fixed addresses never run on another build. Not on iOS: the text is embedded there as signed code (map_image above)
 static void window_apply(module_t *m) {
     if (strcmp(m->name, "main") || m->nro) return;
-    const char *e = getenv("DM_WINDOW_SIZE");
+    const char *e = pn_env_get("DM_WINDOW_SIZE");
 #ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host reads the profile's own table instead of a static const initialized from the macro
     dm_pf_window_fn_t *rows = g_profile.window_fn;
 #else
@@ -826,7 +827,7 @@ static size_t module_span(module_t *m, const char *dir) {   // what map_image ma
     return fpslocker_reserve(m, image) + (m->patch_off < 0 ? (size_t)-m->patch_off : 0);
 }
 static void arena_reserve(module_t *mods, int n, const char *dir) {
-    const char *e = getenv("DM_MODULE_ARENA"); if (e && !strcmp(e, "0")) { if (g_hook_pack) { g_hook_pack = 0; LOG("[RED] DM_MODULE_ARENA=0: no shared module memory, the hook module's hooks do not take effect"); } return; }   // PEANUTS: the hook-pack part
+    const char *e = pn_env_get("DM_MODULE_ARENA"); if (e && !strcmp(e, "0")) { if (g_hook_pack) { g_hook_pack = 0; LOG("[RED] DM_MODULE_ARENA=0: no shared module memory, the hook module's hooks do not take effect"); } return; }   // PEANUTS: the hook-pack part
     size_t total = 0; for (int i = 0; i < n; i++) total += module_span(&mods[i], dir);
     // PEANUTS: 1 MiB more after the last module, for a companion's helper code (dm_module_arena_tail): with the modules back to back and other mappings
     // on both sides of the arena, no other page within a branch's reach of main is free (Pokemon Sword: main first, three modules after it)
@@ -858,7 +859,7 @@ static uint8_t *module_mmap(const char *name, size_t len, int nro) {   // the ne
 #include "option_patch.h"
 static void option_apply_patches(module_t *m) {
     if (strcmp(m->name, "main") || m->nro) return;
-    const char *spec = getenv("DM_OPTION_PATCHES");
+    const char *spec = pn_env_get("DM_OPTION_PATCHES");
     if (!spec || !*spec) return;
     int n = dm_option_patch(spec, m->build_id, m->base, m->text_end);
     if (n < 0) die("Option code patches failed expected-byte/text check (%d); no option writes applied", n);
@@ -870,11 +871,11 @@ static uint64_t fpslocker_reserve(module_t *m,uint64_t size) {
     if (strcmp(m->name,"main")) return size;
     // arena_reserve sizes the same allocation before map_image consumes it.
     if (m->fpslocker_plan) return size + (m->fpslocker_code_off ? 2 * FPW_AUX_PAGE : 0);
-    const char *spec=getenv("DM_FPSLOCKER_PLAN");if (!spec || !*spec) return size;
+    const char *spec=pn_env_get("DM_FPSLOCKER_PLAN");if (!spec || !*spec) return size;
     struct fpw_plan *p=calloc(1,sizeof *p);if (!p) die("FPSLocker plan allocation");
     int n=fpw_plan_parse(spec,m->build_id,p);if (n<0) die("FPSLocker plan is malformed");
     if (!n) { free(p);die("FPSLocker code plan does not match main build %s",m->build_id); }
-    int owned=getenv("DM_FPSLOCKER_OWNED") && !strcmp(getenv("DM_FPSLOCKER_OWNED"),"1");
+    int owned=pn_env_get("DM_FPSLOCKER_OWNED") && !strcmp(pn_env_get("DM_FPSLOCKER_OWNED"),"1");
     m->fpslocker_plan=p;m->fpslocker_active=!owned;m->fpslocker_clock=p->clock;
     if (!owned && p->aux) { m->fpslocker_code_off=size;m->fpslocker_data_off=size+FPW_AUX_PAGE;size+=2*FPW_AUX_PAGE; }
     return size;
@@ -883,8 +884,8 @@ static uint64_t fpslocker_reserve(module_t *m,uint64_t size) {
 #include "aspect_plan.h"
 static void aspect_apply_plan(module_t *m) {
     if (strcmp(m->name,"main") || m->nro) return;
-    const char *spec=getenv("DM_ASPECT_PLAN");if (!spec || !*spec) return;
-    double shape=asp_shape(getenv("DM_VK_PICTURE_ASPECT"));if (!shape) return;   // 16:9 or no shape: the game as shipped
+    const char *spec=pn_env_get("DM_ASPECT_PLAN");if (!spec || !*spec) return;
+    double shape=asp_shape(pn_env_get("DM_VK_PICTURE_ASPECT"));if (!shape) return;   // 16:9 or no shape: the game as shipped
     struct asp_plan p;int n=asp_plan_parse(spec,m->build_id,&p);
     if (n<0) die("Aspect plan is malformed");
     if (!n) { LOG("[RED] aspect plan: no rows for main build %s; the %.4f picture keeps the game's 16:9 view",m->build_id,shape);return; }
@@ -1045,7 +1046,7 @@ const char *dm_main_dir(void) { return *g_main_dir ? g_main_dir : g_module_dir; 
 // DM_PATCH_VARIANT=<name> (the launcher's Game settings › Aspect ratio: 43 for a native 4:3 mod): a module the pack has under <dir>/<name>/ (pack_android.py
 // rewrite_variants, patch_nso.py VARIANT_CUTS) is loaded from there with its tables; the others, and every module without the switch, from dir
 static const char *variant_dir(const char *dir, const char *name, char *buf, size_t n) {
-    const char *v = getenv("DM_PATCH_VARIANT");
+    const char *v = pn_env_get("DM_PATCH_VARIANT");
     if (!v || !*v || strchr(v, '/') || strchr(v, '.')) return dir;
     char p[1100]; snprintf(p, sizeof p, "%s/%s", dir, v);
     if (access(p, R_OK)) { static int told; if (!told++) LOG("[RED] DM_PATCH_VARIANT=%s: the pack has no %s/ folder (Prepare again makes it): the game runs without the variant", v, v); return dir; }
@@ -1095,7 +1096,7 @@ void load_modules(const char *dir, const char **names, int n) {
     force_check();
     preload_nros(dir, nros);   // mapped now, relocated when the game loads them (hle_ro.c)
     { void hlecount_seal(void); hlecount_seal(); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable
-    if (getenv("DM_SYMCHECK")) LOG("DM_SYMCHECK: %lu symbol lookups at load time, hash and linear disagree %lu", g_symchk_n, g_symchk_bad);
+    if (pn_env_get("DM_SYMCHECK")) LOG("DM_SYMCHECK: %lu symbol lookups at load time, hash and linear disagree %lu", g_symchk_n, g_symchk_bad);
     if (g_flag.bootprof) LOG("① breakdown: mapping (read + copy + seal pages) %.1f ms, dynamic section parsing %.1f ms, gate registration %.1f ms, relocation + forced takeover %.1f ms, total %.1f ms",
                              tm / 1e6, tp / 1e6, tg / 1e6, tr / 1e6, (now_ns() - t0) / 1e6);
 }
@@ -1110,7 +1111,7 @@ void run_module_inits(void) {
         // PEANUTS begin: DM_MOD_INIT_ARRAY=1 (a test switch, off by default): a module without DT_INIT that has an init_array (a mod's own module built with
         // devkitA64, such as Luminescent Platinum's subsdk1: 5 entries, static constructors) gets its entries called here in order. rtld calls DT_INIT only,
         // so by default they do not run, as far as is known on the console either; the switch is for a mod whose globals read as zero without them
-        if (!m->init && !m->nro && m->init_arraysz >= 8 && getenv("DM_MOD_INIT_ARRAY") && *getenv("DM_MOD_INIT_ARRAY") == '1') {
+        if (!m->init && !m->nro && m->init_arraysz >= 8 && pn_env_get("DM_MOD_INIT_ARRAY") && *pn_env_get("DM_MOD_INIT_ARRAY") == '1') {
             LOG("%s: no DT_INIT: its %llu init_array entries are called (DM_MOD_INIT_ARRAY=1)", m->name, (unsigned long long)(m->init_arraysz / 8));
             for (uint64_t k = 0; k < m->init_arraysz / 8; k++) {
                 uint64_t f; memcpy(&f, m->base + m->init_array + 8 * k, 8);

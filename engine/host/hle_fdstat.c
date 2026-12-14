@@ -1,6 +1,7 @@
 // Diagnostic DM_FD_LOG=<seconds>: every this many seconds log one line with "the number and breakdown of file descriptors the process has in use" (whether long play sessions will hit the open file limit: the iOS soft limit defaults to 256, raised to 4096 at startup in host_preload, main.c).
 // fstat each descriptor to determine its type; for regular files / directories get the path (plat_fd_path: fcntl F_GETPATH, /proc/self/fd) and classify by where it points. Read-only, touches no descriptor; no thread is started when the variable is unset.
 #include "hle.h"
+#include "../include/pn_rt_env.h"
 #include "dm.h"
 #include <fcntl.h>
 #include <pthread.h>
@@ -33,6 +34,6 @@ static void *fdstat_main(void *arg) {
     return NULL;
 }
 __attribute__((constructor)) static void fdstat_init(void) {
-    const char *e = getenv("DM_FD_LOG"); int every = e ? atoi(e) : 0; if (every <= 0) return;
+    const char *e = pn_env_get("DM_FD_LOG"); int every = e ? atoi(e) : 0; if (every <= 0) return;
     pthread_t t; if (!pthread_create(&t, NULL, fdstat_main, (void *)(intptr_t)every)) pthread_detach(t);
 }
