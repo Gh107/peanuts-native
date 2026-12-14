@@ -460,6 +460,7 @@ static void sync_chunk_pages(sh_slab_t *s, uint32_t ci, uint64_t mask, uint64_t 
 }
 
 static int protect_chunk_stamp(const void *chunk_addr, size_t chunk_len, uint64_t *stamp_out) {
+    if (!nvn_dirty_span(chunk_addr, chunk_len)) return 0;
     uint64_t f0 = 0, f1 = 0;
     int err0 = 0, err1 = 0;
     uint64_t new_stamp = nvn_dirty_now();
@@ -483,10 +484,15 @@ void vka_shadow_sync_pre(void) {
         sh_slab_t *s = &g_slabs[i];
         if (!s->has_active) continue;
 
-        /* Lazily bind dirty_span if nvn_dirty_add_range occurred after vka_shadow_alloc. */
-        if (!s->dirty_span && s->span_check_epoch != epoch) {
+        /* Lazily bind dirty_span or clear it if the underlying range was retired. */
+        if (s->span_check_epoch != epoch) {
             s->span_check_epoch = epoch;
-            s->dirty_span = nvn_dirty_span((const void *)s->lo, (size_t)(s->hi - s->lo));
+            const void *cur_span = nvn_dirty_span((const void *)s->lo, (size_t)(s->hi - s->lo));
+            if (cur_span != s->dirty_span) {
+                s->dirty_span = cur_span;
+                s->last_clean_clock = 0;
+                if (!cur_span) s->all_prot = 0;
+            }
         }
 
         /* Global clock fast-path: skip entire slab in O(1) when clean and all active chunks protected. */
