@@ -9,6 +9,7 @@
 // stretch and 94-98 ms after 2.6 s of idle GPU: its clock follows load). DM_VK_ADPF_GPU=0 (live) reports CPU time only
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_hal.h"
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <sys/resource.h>
@@ -303,6 +304,23 @@ static void pace_tick(double period_s) {
          "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s",
          (unsigned long long)f, s, itv, nf / s, vkpace_pct(P.gpu_us, P.ng, 50), vkpace_pct(P.gpu_us, P.ng, 90), vkpace_pct(P.span_us, P.ns, 50), vkpace_pct(P.span_us, P.ns, 90),
          nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz, th, (double)head, cpus, gpus);
+    { double fps = s > 0.0 ? nf / s : 0.0;
+      uint32_t frame_t10 = fps > 0.1 ? (uint32_t)(10000.0 / fps) : 0u;
+      uint32_t target_t10 = period_s > 0.0 ? (uint32_t)(period_s * 10000.0) : 166u;
+      vka_hal_live_adapt_tick(th, frame_t10, target_t10); }
+    if (vka_shadow_on()) {
+        static uint64_t sh_sync0, sh_skip0, sh_pg0;
+        uint64_t slabs = 0, syncs = 0, fast_skips = 0, pages_copied = 0, hot_chunks = 0;
+        vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks);
+        uint64_t dsyncs = syncs - sh_sync0, dskips = fast_skips - sh_skip0, dpages = pages_copied - sh_pg0;
+        if (dsyncs > 0 || slabs > 0) {
+            VLOG("shadow pool (%.1f s): slabs=%llu syncs=%llu fast_skips=%llu (%.1f%%) pages_copied=%llu hot_chunks=%llu",
+                 s, (unsigned long long)slabs, (unsigned long long)dsyncs, (unsigned long long)dskips,
+                 dsyncs ? 100.0 * (double)dskips / (double)dsyncs : 0.0,
+                 (unsigned long long)dpages, (unsigned long long)hot_chunks);
+        }
+        sh_sync0 = syncs; sh_skip0 = fast_skips; sh_pg0 = pages_copied;
+    }
     pace_cost(f, nf, draws - P.draws0, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
     vkpace_reset(&P, now, f, draws, rec, cpu);
 }
