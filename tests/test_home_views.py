@@ -82,7 +82,7 @@ class Library(unittest.TestCase):
         self.assertIn('if (!dock) findCaption.setVisibility(findText.isEmpty() ? View.GONE : View.VISIBLE);', show, "the bar: Find's words beside its icon while it filters")
         self.assertIn('column.setMinimumWidth(PUi.dp(a, HEADER_CELL));', self.src, "the dock's buttons in a cell of one width, so the gaps look the same")
         self.assertIn('d.shown(docked && any);', tools)
-        main = (REPO / 'android/app/src/main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        main = (REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         self.assertIn('LinearLayout trailing = dev.peanuts.ui.Library.headerTools(this);', main, 'the hook in buildHome')
         self.assertIn('headerButtons(trailing);', main, 'FAQ, Settings and the user playing now in the same bar')
 
@@ -102,7 +102,7 @@ class Library(unittest.TestCase):
         lib = method(self.src, 'public static LinearLayout headerTools(Activity a) {')
         self.assertIn('HomeBar bar = new HomeBar(a);', lib)
         self.assertLess(lib.index('headerTools.find, headerTools.sort, headerTools.view, headerTools.buildAll'), lib.index('bar.addView(UpdateHint.button(a));'))
-        main = (REPO / 'android/app/src/main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        main = (REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         buttons = main[main.index('private void headerButtons(LinearLayout bar) {'):main.index('// PEANUTS end', main.index('private void headerButtons(LinearLayout bar) {'))]
         order = [buttons.index(w) for w in ('"FAQ"', '"Settings"', 'ProfileButton.make(this')]
         self.assertEqual(order, sorted(order), 'Find, Sort, View, Build all, the update, then FAQ, Settings and the user playing now')

@@ -22,7 +22,7 @@ final class FontGate {
 
     private static boolean firmwareFontsOf(String titleId) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.Profile").getDeclaredMethod("of", String.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("of", String.class);
             m.setAccessible(true);
             Object p = m.invoke(null, titleId);
             if (p == null) return false;

@@ -20,7 +20,7 @@ public final class UiPort {
     /** A Segmented of labels with sel picked; pick gets the index the player picks */
     public static View segmented(Context c, String[] labels, int sel, IntConsumer pick) {
         try {
-            Class<?> k = Class.forName("dev.nxnative.android.Ui$Segmented");
+            Class<?> k = Class.forName("dev.peanuts.app.Ui$Segmented");
             Constructor<?> m = k.getDeclaredConstructor(Context.class, String[].class, int.class, IntConsumer.class);
             m.setAccessible(true);
             return (View) m.newInstance(c, labels, sel, pick);
@@ -33,7 +33,7 @@ public final class UiPort {
     /** Ui.tabs of labels with sel current; pick gets the index of another */
     public static View tabs(Context c, String[] labels, int sel, IntConsumer pick) {
         try {
-            Method m = Class.forName("dev.nxnative.android.Ui").getDeclaredMethod("tabs", Context.class, String[].class, int.class, IntConsumer.class);
+            Method m = Class.forName("dev.peanuts.app.Ui").getDeclaredMethod("tabs", Context.class, String[].class, int.class, IntConsumer.class);
             m.setAccessible(true);
             return (View) m.invoke(null, c, labels, sel, pick);
         } catch (ReflectiveOperationException | RuntimeException e) {

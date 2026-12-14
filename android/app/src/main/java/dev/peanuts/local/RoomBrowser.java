@@ -301,7 +301,7 @@ public final class RoomBrowser {
     private static List<Game> games(Context c) {
         List<Game> out = new ArrayList<>();
         try {
-            Class<?> game = Class.forName("dev.nxnative.android.Game");
+            Class<?> game = Class.forName("dev.peanuts.app.Game");
             Method load = game.getDeclaredMethod("load", Context.class);
             load.setAccessible(true);
             Field id = game.getDeclaredField("titleId"), name = game.getDeclaredField("name"), from = game.getDeclaredField("gameDir"),
@@ -336,7 +336,7 @@ public final class RoomBrowser {
     /** A game's name from this APK's profiles (upstream's Profile, package-private: read through reflection as LibraryScanner does), null when none */
     static String profileName(String titleId) {
         try {
-            Class<?> profile = Class.forName("dev.nxnative.android.Profile");
+            Class<?> profile = Class.forName("dev.peanuts.app.Profile");
             Method of = profile.getDeclaredMethod("of", String.class);
             of.setAccessible(true);
             Object p = of.invoke(null, titleId);

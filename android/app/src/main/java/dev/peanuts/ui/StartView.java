@@ -19,7 +19,7 @@ import android.widget.TextView;
 
 import java.util.Locale;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * A game on its way: its cover in a breathing ring, name, step and a gliding light.

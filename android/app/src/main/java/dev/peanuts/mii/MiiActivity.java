@@ -19,7 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.users.Bottom;
@@ -56,7 +56,7 @@ public final class MiiActivity extends Activity {
         setContentView(root);
         bottom = new Bottom(this, inline);
         if (saved != null) focused = saved.getString("focused");
-        dev.nxnative.android.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
+        dev.peanuts.app.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
     }
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putString("focused", focused); }

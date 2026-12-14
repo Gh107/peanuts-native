@@ -15,9 +15,9 @@ JAVA = REPO / 'android/app/src/main/java'
 MOD_STORE = JAVA / 'dev/peanuts/mods/ModStore.java'
 MOD_BUILD = JAVA / 'dev/peanuts/build/ModBuild.java'
 MODDED_BUILD = JAVA / 'dev/peanuts/build/ModdedBuild.java'
-MAIN = JAVA / 'dev/nxnative/android/MainActivity.java'
-FRONTEND = JAVA / 'dev/nxnative/android/FrontendLaunch.java'
-GAME = JAVA / 'dev/nxnative/android/GameActivity.java'
+MAIN = JAVA / 'dev/peanuts/app/MainActivity.java'
+FRONTEND = JAVA / 'dev/peanuts/app/FrontendLaunch.java'
+GAME = JAVA / 'dev/peanuts/app/GameActivity.java'
 SECTION = JAVA / 'dev/peanuts/settings/ModsSection.java'
 
 DRIVER = r'''
@@ -120,7 +120,7 @@ class WiringTest(unittest.TestCase):
         """The game's screen with a player's pack is started in two places only: MainActivity.startWithDriver (after launch) and FrontendLaunch.play"""
         starts = []
         for f in JAVA.rglob('*.java'):
-            for m in re.finditer(r'new Intent\(this, GameActivity\.class\)|setClassName\([^;\n]*"dev\.nxnative\.android\.GameActivity"', f.read_text()):
+            for m in re.finditer(r'new Intent\(this, GameActivity\.class\)|setClassName\([^;\n]*"dev\.peanuts\.app\.GameActivity"', f.read_text()):
                 starts.append(f.name)
         # ShaderCapture opens the game's screen with its own empty save (ShaderCapture.save), never the player's
         self.assertEqual(sorted(starts), ['FrontendLaunch.java', 'MainActivity.java', 'ShaderCapture.java'])

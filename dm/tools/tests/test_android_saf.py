@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/SaveZipJvmTest.java'
-STUB = '''package dev.nxnative.android;
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/SaveZipJvmTest.java'
+STUB = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa";
     public static final String NX_DMSH_VK_CHAIN = "6607c8d19abc";
@@ -33,7 +33,7 @@ class SaveZipJvm(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             (t / 'run').mkdir()
-            r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.SaveZipJvmTest', str(t / 'run')], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.peanuts.app.SaveZipJvmTest', str(t / 'run')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
             self.assertRegex(r.stdout, r'^ok \d+')
 

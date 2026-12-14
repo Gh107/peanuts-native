@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
 UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/KnownDriversJvmTest.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/KnownDriversJvmTest.java'
 
 
 def read(p):
@@ -57,7 +57,7 @@ class KnownDriversJvm(unittest.TestCase):
             srcs = [SRC / f'{n}.java' for n in ('KnownDrivers', 'Recommend', 'Readiness')] + [REPO / 'android/app/src/main/java/dev/peanuts/online/OnlineEnv.java']   # PEANUTS: Readiness reads OnlineEnv
             r = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *map(str, srcs), str(TEST)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.KnownDriversJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.KnownDriversJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
 

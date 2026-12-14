@@ -28,7 +28,7 @@ import dev.peanuts.ingame.Look;
  * card has its controller's picture (PadKind), name and Ready; an open one shows L and R, breathing, and whether the game needs it. On a device without
  * controls of its own player 1's card offers Play with touch, also over a controller that holds it only as taken over. Cancel and Continue under the cards,
  * with the Switch's B and A; above them, when a game in Handheld asked again, the one-tap switch to Docked (again()). The host takes every controller key while it shows, so nothing here takes the focus: the buttons are for
- * touch. dev.nxnative.android.CtrlScreen shows it and feeds it the host's state.
+ * touch. dev.peanuts.app.CtrlScreen shows it and feeds it the host's state.
  */
 public final class JoinScreen extends FrameLayout {
     /** Its buttons */

@@ -45,7 +45,7 @@ final class NupIcon {
      */
     static byte[] inside(File nup) throws IOException {
         try {
-            Class<?> k = Class.forName("dev.nxnative.android.Nup");
+            Class<?> k = Class.forName("dev.peanuts.app.Nup");
             Method peek = k.getDeclaredMethod("peek", File.class), meta = k.getDeclaredMethod("gameMeta");
             peek.setAccessible(true); meta.setAccessible(true);
             Object m = meta.invoke(peek.invoke(null, nup));

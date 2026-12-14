@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
-MAIN = APP / 'main/java/dev/nxnative/android/MainActivity.java'
+MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'
 TABLE = UI / 'SettingsSections.java'
 ROW = re.compile(r'new P?Ui\.Setting\((?:this|a), "[^"]*", "([^"]+)"')
 

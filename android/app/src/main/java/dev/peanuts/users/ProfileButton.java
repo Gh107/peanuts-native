@@ -13,7 +13,7 @@ import android.widget.TextView;
 
 import java.util.List;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.HomeBar;
 import dev.peanuts.ui.PUi;

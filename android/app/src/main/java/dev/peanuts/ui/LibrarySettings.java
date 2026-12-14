@@ -203,7 +203,7 @@ public final class LibrarySettings {
             card.addView(up.view);
         }
         card.addView(new PUi.Setting(a, "", "Changelog", Haptics.on(Haptics.Word.TICK, v -> UpdatePage.openNotes(a))).chevron(a)
-                .value("What is new in " + dev.nxnative.android.BuildConfig.VERSION_NAME).view);
+                .value("What is new in " + dev.peanuts.app.BuildConfig.VERSION_NAME).view);
         PUi.Setting beta = new PUi.Setting(a, "", "Beta updates", null).value("Also offer a new version on its first day, before it is a full release")
                 .toggle(a, PeanutsPrefs.betaUpdates(a), (b, on) -> { Feel.toggled(b, on); PeanutsPrefs.betaUpdates(a, on); UpdatePage.betaChanged(a, on); });
         beta.view.setOnClickListener(v -> beta.toggle.toggle());
@@ -221,7 +221,7 @@ public final class LibrarySettings {
         card.addView(smoothRow.view);
         smoothBox = new LinearLayout(a);
         smoothBox.setOrientation(LinearLayout.VERTICAL);
-        smoothBox.setBackground(PUi.round(PUi.col(a, dev.nxnative.android.R.color.bn_tint), PUi.dp(a, 14), 0, 0));
+        smoothBox.setBackground(PUi.round(PUi.col(a, dev.peanuts.app.R.color.bn_tint), PUi.dp(a, 14), 0, 0));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         bp.leftMargin = PUi.dp(a, 52); bp.rightMargin = PUi.dp(a, 6); bp.bottomMargin = PUi.dp(a, 6);   // under the switch's title, not its tile
         card.addView(smoothBox, bp);
@@ -448,7 +448,7 @@ public final class LibrarySettings {
         if (dev.peanuts.mods.CheatImportUi.result(a, request, result, data)) return true;   // Mods & Cheats' Add (83, 84 when it started the pick) and a source's Save as a ZIP (93)
         if (request == ThemePage.REQUEST) { if (result == Activity.RESULT_OK) ThemePage.recreate(a); return true; }   // a theme was chosen: Settings comes back in it (87)
         if (GamePictures.result(a, request, result, data)) return true;   // Game options › Pictures: a game's cover or banner (88, 89)
-        if (dev.nxnative.android.CheatsBridge.result(a, request, result, data)) return true;   // Game settings › Cheat files: a cheat file, a folder, an export (83 to 86)
+        if (dev.peanuts.app.CheatsBridge.result(a, request, result, data)) return true;   // Game settings › Cheat files: a cheat file, a folder, an export (83 to 86)
         if (dev.peanuts.amiibo.AmiiboPage.result(a, request, result, data)) return true;   // the game page's amiibo Import (94, 95)
         dev.peanuts.folders.FolderKind kind = dev.peanuts.folders.FolderKinds.ofRequest(request);   // a game, update and DLC, build, frontend pictures or Frontend folder (LibraryFolders)
         if (kind != null) {

@@ -34,13 +34,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import dev.nxnative.android.CheatsBridge;
-import dev.nxnative.android.R;
+import dev.peanuts.app.CheatsBridge;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 
 /**
  * The in-game panel's Mods tab (SPEC-mod-menu.md Package C 1-3, 5-7), in the panel's own look (its dark sheet, the
- * yellow of its selected tab and focus frame, SidePanel's headings and notes as PanelPolish styles them). dev.nxnative.android.ModsPanel puts it between
+ * yellow of its selected tab and focus frame, SidePanel's headings and notes as PanelPolish styles them). dev.peanuts.app.ModsPanel puts it between
  * Controls and General and hands it the panel's box.
  * <ul>
  * <li>The cheats the game started with (the sources that were on: CheatsBridge.merged), grouped as in their files. A row: the name, a chip (Running, Hold ZL, Not
@@ -107,7 +107,7 @@ public final class ModsTab {
 
     // ---- Whether there is a tab, and which tab shows last ----
 
-    /** What a tab of the quick menu shows (dev.nxnative.android.ModsPanel): both halves (one Mods tab, as before the quick menu), the cheats, the mods */
+    /** What a tab of the quick menu shows (dev.peanuts.app.ModsPanel): both halves (one Mods tab, as before the quick menu), the cheats, the mods */
     public static final int BOTH = 0, CHEATS = 1, MODS = 2;
 
     /** Whether the panel has a Mods tab for this game: Settings › App › Mods tab on, the game's Show in the game on, and cheats or mods to show */

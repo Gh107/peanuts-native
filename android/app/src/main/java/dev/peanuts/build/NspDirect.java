@@ -435,7 +435,7 @@ public final class NspDirect {
     /**
      * {@link #readRomfsFile} for a caller that must tell a file the game does not have (null) from one that could not be read (an IOException with the
      * importer's reason: keys not loaded, a file that does not decrypt): a mod port takes null for a file the game lacks and leaves it unedited
-     * (dev.nxnative.android.GameFilesBridge, #1552)
+     * (dev.peanuts.app.GameFilesBridge, #1552)
      */
     public static byte[] readRomfsFileOrFail(String romfsPathOrSpec, String relPath, int maxBytes) throws IOException {
         byte[] data = readRomfsFile(romfsPathOrSpec, relPath, maxBytes);

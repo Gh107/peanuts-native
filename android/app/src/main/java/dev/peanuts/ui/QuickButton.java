@@ -14,7 +14,7 @@ import dev.peanuts.PeanutsPrefs;
  * (the AYN Thor: Home goes to the launcher and closes the game, Back opens the game menu) no button opens the quick menu at once. It is set up from its
  * row by pressing the button; the app's start asks nothing, and the game menu's Quick menu row names the button once one is set. A button games use (A,
  * the shoulders, the sticks' presses, the D-pad, + and −) gets a warning first: while it opens the quick menu, the game no longer gets it. Home stays the
- * game menu's (pressed) and the quick menu's (held). The game's process reads it at the start (dev.nxnative.android.InGamePanel.quickKey).
+ * game menu's (pressed) and the quick menu's (held). The game's process reads it at the start (dev.peanuts.app.InGamePanel.quickKey).
  */
 public final class QuickButton {
     private QuickButton() {}

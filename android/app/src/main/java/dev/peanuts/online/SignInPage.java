@@ -20,7 +20,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.local.LocalPage;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
@@ -92,7 +92,7 @@ final class SignInPage {
     /** A game of the library that plays online: its icon, its name and Tested (or Not tested yet); A or a tap opens its page */
     static View gameRow(Activity a, Runnable close, String titleId, String name) {
         String chip = Nextendo.tested(titleId) ? NextendoText.TESTED : NextendoText.NOT_TESTED;
-        PUi.Setting s = new PUi.Setting(a, "", name, Feel.row(v -> { close.run(); dev.nxnative.android.GamePagePort.open(a, titleId, null); })).value(chip).chevron(a);
+        PUi.Setting s = new PUi.Setting(a, "", name, Feel.row(v -> { close.run(); dev.peanuts.app.GamePagePort.open(a, titleId, null); })).value(chip).chevron(a);
         Bitmap icon = BitmapFactory.decodeFile(new File(dev.peanuts.PeanutsPrefs.iconsDir(a), titleId + ".png").getPath());
         if (icon != null) PUi.tileIcon((TextView) ((LinearLayout) s.view).getChildAt(0), icon);
         else UserFace.rowIcon(a, s.view, "game");
@@ -132,6 +132,6 @@ final class SignInPage {
         }).setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
         d.show();
-        if (d.getWindow() != null) dev.nxnative.android.PadFocus.watch(d.getWindow());
+        if (d.getWindow() != null) dev.peanuts.app.PadFocus.watch(d.getWindow());
     }
 }

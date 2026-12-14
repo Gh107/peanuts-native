@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-NX = REPO / 'android/app/src/main/java/dev/nxnative/android'
+NX = REPO / 'android/app/src/main/java/dev/peanuts/app'
 UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
 
 

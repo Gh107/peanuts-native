@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 SMOOTH = APP / 'main/java/dev/peanuts/smooth'
 UI = APP / 'main/java/dev/peanuts/ui'
-UP = APP / 'main/java/dev/nxnative/android'
+UP = APP / 'main/java/dev/peanuts/app'
 
 
 def read(p):

@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 CTL = APP / 'main/java/dev/peanuts/controllers'
-NX = APP / 'main/java/dev/nxnative/android'
+NX = APP / 'main/java/dev/peanuts/app'
 PAGE = CTL / 'ControllersActivity.java'
 
 

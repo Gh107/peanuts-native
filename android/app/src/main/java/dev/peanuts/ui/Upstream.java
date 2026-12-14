@@ -4,7 +4,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.util.Log;
 
-import dev.nxnative.android.BuildConfig;
+import dev.peanuts.app.BuildConfig;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -17,12 +17,12 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Upstream's launcher classes (dev.nxnative.android, package-private) read through reflection, as dev.peanuts.Games does, so no upstream file needs a hook: the APK's
+ * Upstream's launcher classes (dev.peanuts.app, package-private) read through reflection, as dev.peanuts.Games does, so no upstream file needs a hook: the APK's
  * profiles (BuildConfig.NX_PROFILES, public, with a remote APK's build kit index over it: dev.peanuts.build.Kits.index), a dump's or .nup's title ID (Pack.titleIdOf), a .nup's packages (Nup.open().packages), SAF URIs → paths (PathUtil),
  * the game list and its readiness (Game.load, Game.ready). Everything that reads files runs off the main thread.
  */
 final class Upstream {
-    private static final String P = "dev.nxnative.android.";
+    private static final String P = "dev.peanuts.app.";
     private Upstream() {}
 
     /** Title ID → name of every game this APK runs (NX_PROFILES: one line per game, title ID then name, tab-separated; Profile.java), and every game a build kit added (Kits.index, as Profile.all) */

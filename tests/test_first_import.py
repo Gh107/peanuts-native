@@ -20,14 +20,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
-UP = APP / 'main/java/dev/nxnative/android'
-OND = APP / 'ondevice/java/dev/nxnative/android'
+UP = APP / 'main/java/dev/peanuts/app'
+OND = APP / 'ondevice/java/dev/peanuts/app'
 OWN = APP / 'main/java/dev/peanuts'
 SRC = [OWN / 'pack' / n for n in ('FirstImport.java', 'PackImport.java', 'Upstream.java')]
 REAL = [UP / f'{n}.java' for n in ('PackZip', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Zstd', 'Profile', 'ShaderLibs', 'SaveStore', 'PackFind', 'Streams')]   # Streams: Android 12 (PackZip reads through it)
 TEST = APP / 'jvmtest/java/dev/peanuts/pack/FirstImportJvmTest.java'
 
-BUILD_CONFIG = '''package dev.nxnative.android;
+BUILD_CONFIG = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa\\n0400C3F00006E000\\tMario Kart World\\t0\\tunknown\\t";
     public static final String NX_DMSH_VK_CHAIN = "c0ffee", NX_DMSH_VK_ABI = "abi1", NX_DMSH_VK_ABI_COMPAT = "";
@@ -44,7 +44,7 @@ public final class Log {
     public static int w(String t, String m, Throwable e) { return 0; }
 }
 ''',
-    'dev/nxnative/android/Game.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/Game.java': '''package dev.peanuts.app;
 import android.content.Context;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,7 +56,7 @@ public final class Game {
     static Game put(Context c, Game g) { LIST.removeIf(x -> x.gameDir.equals(g.gameDir)); LIST.add(g); return g; }
 }
 ''',
-    'dev/nxnative/android/GameList.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/GameList.java': '''package dev.peanuts.app;
 import java.io.File;
 import java.io.IOException;
 final class GameList {
@@ -66,20 +66,20 @@ final class GameList {
     }
 }
 ''',
-    'dev/nxnative/android/PackUi.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/PackUi.java': '''package dev.peanuts.app;
 public final class PackUi {
     public static boolean BUSY;
     static synchronized boolean busy(String titleId) { return BUSY; }
 }
 ''',
-    'dev/nxnative/android/SaveUi.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/SaveUi.java': '''package dev.peanuts.app;
 import android.content.Context;
 public final class SaveUi {
     public static boolean RUNNING;
     static boolean gameRunning(Context c, Game g) { return RUNNING; }
 }
 ''',
-    'dev/nxnative/android/Folders.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/Folders.java': '''package dev.peanuts.app;
 import android.content.Context;
 import java.util.HashMap;
 import java.util.Map;
@@ -89,7 +89,7 @@ public final class Folders {
     static void pickedPack(Context a, String id, String path) { if (path == null) PICKED.remove(id); else PICKED.put(id, path); }
 }
 ''',
-    'dev/nxnative/android/Prefs.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/Prefs.java': '''package dev.peanuts.app;
 import android.content.Context;
 import java.util.HashMap;
 import java.util.Map;
@@ -99,7 +99,7 @@ public final class Prefs {
     static void folder(Context c, String key, String path) { if (path == null) FOLDERS.remove(key); else FOLDERS.put(key, path); }
 }
 ''',
-    'dev/nxnative/android/DumpCheck.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/DumpCheck.java': '''package dev.peanuts.app;
 import java.io.File;
 final class DumpCheck {
     static File workOf(File dump, String titleId) {
@@ -109,7 +109,7 @@ final class DumpCheck {
 }
 ''',
     # job.json here is one line, "<state>\\t<pack folder>" (Job.read's own format is JSON; the import asks only state() and pack())
-    'dev/nxnative/android/Job.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/Job.java': '''package dev.peanuts.app;
 import android.content.Context;
 import java.io.File;
 import java.io.IOException;
@@ -203,7 +203,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('PackFind.candidates(picked, AppStorage.pack(a, id), game, id, PackFind.volumeRoot(game))', folders)
         ui = text(OWN / 'ui/PackImportUi.java')
         self.assertIn('File dest = chosen == null ? null : PeanutsPrefs.buildGameDir(chosen, t.titleId);', ui)
-        self.assertIn('File target = dest != null ? new File(dest, "pack") : dev.nxnative.android.AppStorage.pack(a, t.titleId);', ui)
+        self.assertIn('File target = dest != null ? new File(dest, "pack") : dev.peanuts.app.AppStorage.pack(a, t.titleId);', ui)
         # the job Build would go on with: an NSP's .nup goes into the build folder's <title ID> when one applies, and its work folder beside it
         self.assertIn('File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, nupName(r))', svc)
         self.assertIn('File buildDir = dest != null ? dest : PeanutsPrefs.buildGameDir(a, t.titleId);', ui)
@@ -340,7 +340,7 @@ class FirstImportJvm(unittest.TestCase):
             d = Path(d)
             nups = [str(game_nup(d, 22)), str(game_nup(d, 9))]   # the pack's build, another
             stub = d / 'stub'
-            for rel, src in {**STUBS, 'dev/nxnative/android/BuildConfig.java': BUILD_CONFIG}.items():
+            for rel, src in {**STUBS, 'dev/peanuts/app/BuildConfig.java': BUILD_CONFIG}.items():
                 (stub / rel).parent.mkdir(parents=True, exist_ok=True)
                 (stub / rel).write_text(src, encoding='utf-8')
             srcs = [str(p) for p in SRC + REAL + [TEST]] + [str(p) for p in stub.rglob('*.java')]

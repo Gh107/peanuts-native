@@ -16,7 +16,7 @@ import android.view.animation.AnimationUtils;
 import android.widget.CompoundButton;
 import android.widget.Switch;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * The switch of the frosted and glass looks (PeanutsParts.Switch names these two in drawable/pn_parts_switch_track.xml and _thumb.xml). The track draws

@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/RewriteBesidePlan.java'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/RewriteBesidePlanJvmTest.java'
-SERVICE = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java'
+SRC = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/RewriteBesidePlan.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/RewriteBesidePlanJvmTest.java'
+SERVICE = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -23,7 +23,7 @@ class Plan(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='rewrite_beside_'))
         subprocess.run(['javac', '-d', str(cls.tmp / 'classes'), str(SRC), str(TEST)], check=True)
-        r = subprocess.run(['java', '-cp', str(cls.tmp / 'classes'), 'dev.nxnative.android.RewriteBesidePlanJvmTest'], capture_output=True, text=True, check=True)
+        r = subprocess.run(['java', '-cp', str(cls.tmp / 'classes'), 'dev.peanuts.app.RewriteBesidePlanJvmTest'], capture_output=True, text=True, check=True)
         cls.out = dict(l.split(' ', 1) for l in r.stdout.splitlines())
 
     @classmethod

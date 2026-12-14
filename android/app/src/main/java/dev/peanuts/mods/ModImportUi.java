@@ -275,7 +275,7 @@ public final class ModImportUi {
         new Thread(() -> { for (File f : left) ModImporter.deleteTree(f); }, "peanuts-mod-sweep").start();
     }
 
-    // ---- the one path-resolution call every picker in this app makes (dev.nxnative.android.PathUtil, package-private upstream), reached the same
+    // ---- the one path-resolution call every picker in this app makes (dev.peanuts.app.PathUtil, package-private upstream), reached the same
     // way dev.peanuts.ui.Upstream does, so this package needs no cross-package access to dev.peanuts.ui.Upstream for just these two calls ----
 
     private static String treeToPath(Uri u) { return path("treeToPath", u); }
@@ -283,7 +283,7 @@ public final class ModImportUi {
 
     private static String path(String method, Uri u) {
         try {
-            Method m = Class.forName("dev.nxnative.android.PathUtil").getDeclaredMethod(method, Uri.class);
+            Method m = Class.forName("dev.peanuts.app.PathUtil").getDeclaredMethod(method, Uri.class);
             m.setAccessible(true);
             return (String) m.invoke(null, u);
         } catch (ReflectiveOperationException e) {

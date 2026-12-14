@@ -11,10 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 class PresentationDeadline(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
     def test_activity_forwards_current_display_deadline(self):
-        activity = (ROOT / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text()
+        activity = (ROOT / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text()
         begin = activity.index('    private void presentationDeadlineUpdate() {')
         helper = activity[begin:activity.index('    // PEANUTS end', begin)]
-        harness = '''package dev.nxnative.android;
+        harness = '''package dev.peanuts.app;
 class Native {static long deadline; static void presentationDeadlineSet(long ns){deadline=ns;}}
 public class DeadlineTest {
     android.view.Display display;
@@ -44,12 +44,12 @@ public long getPresentationDeadlineNanos(){return deadline;}}''')
             test = Path(td) / 'DeadlineTest.java'
             test.write_text(harness)
             subprocess.run(['javac', '-d', td, str(display), str(test)], check=True)
-            subprocess.run(['java', '-cp', td, 'dev.nxnative.android.DeadlineTest'], check=True)
+            subprocess.run(['java', '-cp', td, 'dev.peanuts.app.DeadlineTest'], check=True)
 
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_jni_64_bit_values_and_unavailable_host(self):
         native = (ROOT / 'android/app/src/main/cpp/nxlaunch.c').read_text()
-        begin = native.index('JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_presentationDeadlineSet(')
+        begin = native.index('JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_presentationDeadlineSet(')
         bridge = native[begin:native.index('\n}', begin)+2]
         harness = '''
 #include <assert.h>
@@ -67,7 +67,7 @@ int main(void) {
     const int64_t values[]={11333333,16666666,INT64_C(5000000000),INT64_MAX,0,-1,INT64_MIN};
     for(unsigned i=0;i<sizeof(values)/sizeof(values[0]);i++) {
         received=UINT64_MAX;
-        Java_dev_nxnative_android_Native_presentationDeadlineSet(NULL,NULL,values[i]);
+        Java_dev_peanuts_app_Native_presentationDeadlineSet(NULL,NULL,values[i]);
 #ifdef AVAILABLE
         assert(received==(values[i]>0 ? (uint64_t)values[i] : 0));
 #else

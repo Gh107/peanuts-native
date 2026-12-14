@@ -54,7 +54,7 @@ public final class ModShadersUi {
     public static boolean before(Activity a, String titleId, File packDir, File gameHome, boolean play, Runnable then) {
         if (running) { Log.i(TAG, "mod shaders: " + titleId + ": another start while they are being translated: dropped"); return true; }
         if (titleId == null || packDir == null || gameHome == null) return false;
-        List<ModStore.Mod> todo = dev.peanuts.mods.ModRuntime.shadersTodo(gameHome, titleId, packDir, dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN);
+        List<ModStore.Mod> todo = dev.peanuts.mods.ModRuntime.shadersTodo(gameHome, titleId, packDir, dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN);
         ArrayList<String> ask = new ArrayList<>();
         for (ModStore.Mod m : todo) if (!failed.contains(m.dir.getPath())) ask.add(m.dir.getPath());
         if (ask.isEmpty()) return false;

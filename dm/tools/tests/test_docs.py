@@ -305,7 +305,7 @@ class Layout(unittest.TestCase):
             self.assertTrue((REPO / new).is_file(), new)
 
     def test_the_apps_faq_link_opens_a_page_here(self):   # MainActivity.WIKI_URL, the Questions and answers row and button, on main
-        src = (REPO / 'android/app/src/main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        src = (REPO / 'android/app/src/main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         m = re.search(r'WIKI_URL = "https://github\.com/igawa6/peanuts-native/(?:blob|tree)/main/([^"]+)"', src)
         assert m is not None, 'MainActivity.WIKI_URL is not a link to this repository on main'
         url = m.group(1)

@@ -23,7 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * Settings in ten sections (SettingsSections) instead of one long page. Upstream's MainActivity.buildSettings builds its rows as before; its last line
@@ -1287,7 +1287,7 @@ public final class SettingsPage {
     /** The app's focus frame in a window of Peanuts' own (PadFocus.watch, package-private) */
     private static void watchFocus(Window w) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", Window.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", Window.class);
             m.setAccessible(true);
             m.invoke(null, w);
         } catch (ReflectiveOperationException ignored) { /* touch still works */ }

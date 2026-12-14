@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/EmulatorSaveJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/EmulatorSaveJvmTest.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -22,7 +22,7 @@ class EmulatorSaveJvm(unittest.TestCase):
             srcs = [SRC / 'EmulatorSave.java', SRC / 'SaveStore.java', TEST]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', d, *map(str, srcs)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.EmulatorSaveJvmTest', work], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.EmulatorSaveJvmTest', work], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
             self.assertIn('PASS', r.stdout)
 

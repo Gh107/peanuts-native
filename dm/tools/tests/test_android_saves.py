@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/LauncherJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/LauncherJvmTest.java'
 PLAT = REPO / 'dm/host/plat/plat_android.c'
-STUB = '''package dev.nxnative.android;
+STUB = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "040074A01BF12000\\tDonkey Kong Bananza\\t22852\\tabcdef012345\\t458752 main=aa";
 }
@@ -149,7 +149,7 @@ class LauncherJvm(unittest.TestCase):
         cls.tmp.cleanup()
 
     def java(self, *args, **kw):
-        return subprocess.run(['java', '-cp', str(self.classes), 'dev.nxnative.android.LauncherJvmTest', *map(str, args)], capture_output=True, text=True, **kw)
+        return subprocess.run(['java', '-cp', str(self.classes), 'dev.peanuts.app.LauncherJvmTest', *map(str, args)], capture_output=True, text=True, **kw)
 
     def test_saves_and_profiles(self):
         with tempfile.TemporaryDirectory() as d:
@@ -161,7 +161,7 @@ class LauncherJvm(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             s = Path(d) / 'saves/040074A01BF12000'; s.mkdir(parents=True); (s / 'slot0.bin').write_text('x')
             (Path(d) / 'src').mkdir(); (Path(d) / 'src/a.bin').write_text('a')
-            h = subprocess.Popen(['java', '-cp', str(self.classes), 'dev.nxnative.android.LauncherJvmTest', 'holdtwice', str(s)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            h = subprocess.Popen(['java', '-cp', str(self.classes), 'dev.peanuts.app.LauncherJvmTest', 'holdtwice', str(s)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             # PEANUTS(upstream-candidate): PIPE creates both streams for this holder process.
             assert h.stdout is not None and h.stdin is not None
             try:

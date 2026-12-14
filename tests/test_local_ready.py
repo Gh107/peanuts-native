@@ -34,7 +34,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (read == null) { run = null; ready = false; }', hold, 'a game without local play starts plainly')
 
     def test_the_launcher_makes_the_player_id_before_every_start(self):
-        launch = body(src(APP / 'main/java/dev/nxnative/android/MainActivity.java'), '    void launch(Game card) {')
+        launch = body(src(APP / 'main/java/dev/peanuts/app/MainActivity.java'), '    void launch(Game card) {')
         self.assertLess(launch.index('dev.peanuts.play.PlayMode.launching(this, card.titleId);'), launch.index('if (needAccess('), 'first thing')
         self.assertIn('        LocalStart.launching(a);\n', body(src(APP / 'main/java/dev/peanuts/play/PlayMode.java'), '    public static void launching(Activity a, String titleId) {'))
         self.assertIn('public static void launching(Context c) { playerId(c, PlayerId.FIRST); }', src(LOCAL / 'LocalStart.java'))
@@ -57,7 +57,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('new Handler(', s[:s.index('static void start(')], 'no Android object while the class loads (LocalGameJvmTest)')
 
     def test_players_tab_from_the_start(self):
-        mp = src(APP / 'main/java/dev/nxnative/android/ModsPanel.java')
+        mp = src(APP / 'main/java/dev/peanuts/app/ModsPanel.java')
         self.assertIn('if (dev.peanuts.local.LocalStart.on() || dev.peanuts.Bridge.localRoomSafe().present || dev.peanuts.play.PlayMode.online().offered()) names.add(PLAYERS);', mp)   # and for online play's card
         self.assertIn('PlayersTab.fill(a, box, v -> style(a, v), device -> InGamePanel.keys(a, device), ', mp, "the code dialog takes each controller's own keys")
         tab = src(TAB)

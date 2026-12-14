@@ -23,8 +23,8 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import dev.nxnative.android.BananaBackgroundView;
-import dev.nxnative.android.R;
+import dev.peanuts.app.BananaBackgroundView;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 
 import java.io.InputStream;
@@ -95,7 +95,7 @@ public final class ThemePage extends Activity {
     /** A controller: Settings' focus frame (PadFocus, package-private) */
     private void watchFocus() {
         try {   // a controller: Settings' focus frame (PadFocus, package-private)
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", android.view.Window.class);
             m.setAccessible(true);
             m.invoke(null, getWindow());
         } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "focus frame: " + e); }

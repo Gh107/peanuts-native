@@ -2,7 +2,7 @@ package dev.peanuts.ctl;
 
 import android.content.Context;
 
-import dev.nxnative.android.BuildConfig;
+import dev.peanuts.app.BuildConfig;
 import dev.peanuts.GameReturn;
 import dev.peanuts.Installer;
 import dev.peanuts.PeanutsPrefs;
@@ -165,7 +165,7 @@ final class Status {
                 m.put("pack", r.pack);
                 String kitMark = dev.peanuts.build.Kits.mark(c, r.titleId, r.pack == null ? null : new File(r.pack));   // "Unsigned kit", "Needs a signed kit", or none
                 m.put("build_kit", !dev.peanuts.build.Kits.remote() ? "bundled" : kitMark == null ? "signed" : kitMark.equals(dev.peanuts.build.Kits.MARK) ? "unsigned" : "needs_signed");
-                String[] save = r.game == null ? null : dev.nxnative.android.GamePagePort.saveFolder(c, r.titleId, r.game);   // where the next start keeps its save
+                String[] save = r.game == null ? null : dev.peanuts.app.GamePagePort.saveFolder(c, r.titleId, r.game);   // where the next start keeps its save
                 m.put("save", save == null ? null : save[0]);
                 m.put("picked", save == null ? null : (Object) Boolean.valueOf(save[1]));
                 Map<String, Object> comp = companion(r.companionRoot, r.titleId);

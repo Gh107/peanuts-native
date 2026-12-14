@@ -25,8 +25,8 @@ except ImportError:
     try: from backports import zstd   # pyright: ignore[reportMissingImports]
     except ImportError: zstd = None
 
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android/ShaderLibs.java'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/ShaderLibsJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app/ShaderLibs.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/ShaderLibsJvmTest.java'
 VK = delta.VK
 GAME = '040074A01BF12000'
 
@@ -434,7 +434,7 @@ class Launcher(unittest.TestCase):
     def tearDownClass(cls): shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def java(self, *a):
-        r = subprocess.run(['java', '-Dstdout.encoding=UTF-8', '-cp', str(self.tmp / 'classes'), 'dev.nxnative.android.ShaderLibsJvmTest', *map(str, a)],
+        r = subprocess.run(['java', '-Dstdout.encoding=UTF-8', '-cp', str(self.tmp / 'classes'), 'dev.peanuts.app.ShaderLibsJvmTest', *map(str, a)],
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.rstrip('\n').split(' ', 1)[1]

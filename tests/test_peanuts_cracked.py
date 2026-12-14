@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 PEANUTS = APP / 'main/java/dev/peanuts'
 UI = PEANUTS / 'ui'
-UP = APP / 'main/java/dev/nxnative/android'
+UP = APP / 'main/java/dev/peanuts/app'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

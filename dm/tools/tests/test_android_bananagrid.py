@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android/BananaGrid.java'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/BananaGridJvmTest.java'
-VIEW = REPO / 'android/app/src/main/java/dev/nxnative/android/BananaBackgroundView.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app/BananaGrid.java'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/BananaGridJvmTest.java'
+VIEW = REPO / 'android/app/src/main/java/dev/peanuts/app/BananaBackgroundView.java'
 
 W, H, D = 1080, 2400, 2.75
 
@@ -26,7 +26,7 @@ class Grid(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def java(self, *args):
-        r = subprocess.run(['java', '-cp', str(self.tmp / 'classes'), 'dev.nxnative.android.BananaGridJvmTest', *map(str, args)], capture_output=True, text=True)
+        r = subprocess.run(['java', '-cp', str(self.tmp / 'classes'), 'dev.peanuts.app.BananaGridJvmTest', *map(str, args)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.split()
 

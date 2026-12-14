@@ -130,7 +130,7 @@ class PlayOnTheTv(unittest.TestCase):
         self.assertLess(start.index('if (pending || up && !stopping) return;'), start.index('startForegroundService('))
 
     def test_picture_hooks(self):
-        game = read('dev/nxnative/android/GameActivity.java')
+        game = read('dev/peanuts/app/GameActivity.java')
         self.assertRegex(game, r'setContentView\(root\);\s+dev\.peanuts\.TvPicture\.fit\(this\);\s+// PEANUTS:')
         changed = game[game.index('public void onConfigurationChanged(Configuration c)'):]
         self.assertRegex(changed[:changed.index('\n    }')], r'dev\.peanuts\.TvPicture\.fit\(this\);\s+// PEANUTS:')

@@ -306,7 +306,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (consent && job == existing && Upstream.jobState(job).equals("failed") && AutoRelax.FIX_ANYWAY.equals(Upstream.jobFix(job)) && !Upstream.jobTryAnyway(job)) {', run)
 
     def test_constants_are_upstream_s(self):
-        text = (JAVA / 'main/java/dev/nxnative/android/PrepareText.java').read_text(encoding='utf-8')
+        text = (JAVA / 'main/java/dev/peanuts/app/PrepareText.java').read_text(encoding='utf-8')
         relax = (BUILD / 'AutoRelax.java').read_text(encoding='utf-8')
         self.assertIn('static final String CAUSE_ADDON = "addon_not_imported";', text)
         self.assertIn('public static final String CAUSE_ADDON = "addon_not_imported";', relax)
@@ -371,7 +371,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('"Import again with DLC"', card)
         self.assertIn('PUi.confirmDanger(a, "Try anyway?"', card, 'Try anyway stays a choice, asked once')
         self.assertIn('r.replaceNup = s.replaceNup; r.deleteOldFirst = s.deleteOldFirst;', lib)
-        main = (JAVA / 'main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        main = (JAVA / 'main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         self.assertNotIn('Remakes the .nup', main)
 
     def test_control_command_is_documented(self):

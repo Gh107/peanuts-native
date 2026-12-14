@@ -60,7 +60,7 @@ class Source(unittest.TestCase):
         s = read(SHEET)
         body = s[s.index('private void rebuild()'):]
         body = body[:body.index('\n    }\n')]
-        self.assertIn('BuiltWith.of(pack, id, dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN, dev.nxnative.android.BuildConfig.NX_DMSH_CHAIN)', body,
+        self.assertIn('BuiltWith.of(pack, id, dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN, dev.peanuts.app.BuildConfig.NX_DMSH_CHAIN)', body,
                       "a built game's Rebuild card says which release made its shaders")
         self.assertLess(body.index('new Thread('), body.index('BuiltWith.of('))
         self.assertIn('String label = BuiltWith.label(r), warning = BuiltWith.warning(r), note = BuiltWith.note(r);', body)

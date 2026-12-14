@@ -324,9 +324,9 @@ final class Prepare {
                 log("prepare: the job failed at " + step + ": " + err + (o.optString("error_detail").isEmpty() ? "" : " (" + o.optString("error_detail").replace('\n', ' ') + ")"));
                 String fix = o.optString("fix"), cause = o.optString("cause");
                 // a game file the split found damaged (issue #561): the same file stops the same way again, so the card offers the game's sheet, not Retry
-                if (dev.nxnative.android.PrepareText.CAUSE_DAMAGED.equals(cause)) throw new BuildListener.Failure(err, BuildListener.FILE_DAMAGED);
+                if (dev.peanuts.app.PrepareText.CAUSE_DAMAGED.equals(cause)) throw new BuildListener.Failure(err, BuildListener.FILE_DAMAGED);
                 // PEANUTS: a guest Vulkan game's other version (#2184): every try stops the same way, so the card offers the game's sheet (add the update it names), not Retry
-                if (dev.nxnative.android.PrepareText.CAUSE_GUEST_VULKAN.equals(cause)) throw new BuildListener.Failure(err, BuildListener.VERSION_UNPLAYABLE);
+                if (dev.peanuts.app.PrepareText.CAUSE_GUEST_VULKAN.equals(cause)) throw new BuildListener.Failure(err, BuildListener.VERSION_UNPLAYABLE);
                 // Not pressed for the player when the cause is theirs to mend (add-on content that was not imported): the build stops with the card's words,
                 // and the card offers Import again with the DLC, and Try anyway as a choice
                 if (AutoRelax.asks(fix, cause, o.optBoolean("try_anyway"))) {
@@ -342,7 +342,7 @@ final class Prepare {
                     if (cancelled) break;   // the build is cancelled (below the loop), and nothing restarts: also when the run's end came in the same moment
                     if (!ended) {
                         log("prepare: the packer still ran the failed job " + RUN_END_MS / 1000 + " s after it failed: not trying anyway now");
-                        throw new BuildListener.Failure(dev.nxnative.android.PrepareText.failureSummary(STEP_TEXT[si], err, o.optString("error_detail")), BuildListener.TOOL_STOPPED);
+                        throw new BuildListener.Failure(dev.peanuts.app.PrepareText.failureSummary(STEP_TEXT[si], err, o.optString("error_detail")), BuildListener.TOOL_STOPPED);
                     }
                     log("prepare: failed with the Try anyway fix (" + err + "): going on with the checks relaxed");
                     Object j = Upstream.jobRead(file);   // as the packer left it
@@ -360,7 +360,7 @@ final class Prepare {
                     continue;
                 }
                 String detail = o.optString("error_detail");
-                throw new BuildListener.Failure(dev.nxnative.android.PrepareText.failureSummary(STEP_TEXT[si], err, detail),
+                throw new BuildListener.Failure(dev.peanuts.app.PrepareText.failureSummary(STEP_TEXT[si], err, detail),
                         BuildWatch.full(err, detail) ? BuildListener.OUT_OF_SPACE : BuildListener.TOOL_STOPPED);   // a full disk: the card's Free up space, then Retry
             }
             BuildPipeline.prepareStage(si, done, total);   // the Builds page's steps, and their times for BuildHistory
@@ -466,7 +466,7 @@ final class Prepare {
     /** A valid version header alone accepted old packs whose decoder silently omitted a whole shader group (issue #78). */
     private boolean needsShaderRepair(File pack, String titleId) throws IOException {
         if (PackNote.without(pack) != null) return false;   // the player's explicit choice to build without add-on content
-        File library = new File(pack, "shaders/v-" + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib");
+        File library = new File(pack, "shaders/v-" + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib");
         if (!library.isFile()) return false;   // the normal version check already rebuilds it
         try {
             Object p = Upstream.packRead(pack);
@@ -584,7 +584,7 @@ final class Prepare {
             }
             if (state.equals("failed")) {
                 String err = o.optString("error"), detail = o.optString("error_detail");
-                throw new BuildListener.Failure(dev.nxnative.android.PrepareText.failureSummary(STEP_TEXT[si], err, detail) + "\n" + MODS_AGAIN,
+                throw new BuildListener.Failure(dev.peanuts.app.PrepareText.failureSummary(STEP_TEXT[si], err, detail) + "\n" + MODS_AGAIN,
                         BuildWatch.full(err, detail) ? BuildListener.OUT_OF_SPACE : BuildListener.TOOL_STOPPED);   // a full disk, as a build's
             }
             BuildPipeline.prepareStage(si, done, total);   // the Builds page's steps, and their times for BuildHistory

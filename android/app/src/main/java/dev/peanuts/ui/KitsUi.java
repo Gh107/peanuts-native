@@ -105,17 +105,17 @@ final class KitsUi {
     static LinearLayout version(Activity a, String title, String below, java.util.List<KitNotes.Note> notes, boolean mod) {
         LinearLayout e = new LinearLayout(a);
         e.setOrientation(LinearLayout.VERTICAL);
-        e.setBackground(PUi.round(PUi.col(a, dev.nxnative.android.R.color.bn_tint), PUi.dp(a, 16), 0, 0));
+        e.setBackground(PUi.round(PUi.col(a, dev.peanuts.app.R.color.bn_tint), PUi.dp(a, 16), 0, 0));
         e.setPadding(PUi.dp(a, 16), PUi.dp(a, 12), PUi.dp(a, 16), PUi.dp(a, 12));
-        if (title != null) e.addView(PUi.text(a, title, 15, dev.nxnative.android.R.color.bn_text, 700), PUi.wrap());
+        if (title != null) e.addView(PUi.text(a, title, 15, dev.peanuts.app.R.color.bn_text, 700), PUi.wrap());
         if (below != null) e.addView(PUi.small(a, below), PUi.wrap());
         java.util.List<KitNotes.Note> told = new java.util.ArrayList<>();
-        for (KitNotes.Note n : notes) if (n.kind.equals(KitNotes.ABOUT)) PUi.add(e, PUi.text(a, n.text, 15, dev.nxnative.android.R.color.bn_text_2, 400), 3); else told.add(n);
+        for (KitNotes.Note n : notes) if (n.kind.equals(KitNotes.ABOUT)) PUi.add(e, PUi.text(a, n.text, 15, dev.peanuts.app.R.color.bn_text_2, 400), 3); else told.add(n);
         String kind = "";
         for (int i = 0; i < told.size(); i++) {
             KitNotes.Note n = told.get(i);
             String head = heading(n.kind, mod);
-            if (!n.kind.equals(kind) && !head.isEmpty()) PUi.add(e, PUi.text(a, head, 13, dev.nxnative.android.R.color.bn_accent, 700), 8);
+            if (!n.kind.equals(kind) && !head.isEmpty()) PUi.add(e, PUi.text(a, head, 13, dev.peanuts.app.R.color.bn_accent, 700), 8);
             kind = n.kind;
             PUi.add(e, PUi.body(a, n.text), head.isEmpty() ? 8 : 3);
             String by = KitNotes.by(n.authors);

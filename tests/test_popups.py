@@ -44,7 +44,7 @@ class Wiring(unittest.TestCase):
             self.assertNotIn('import android', read(s), s.name)
 
     def test_four_finger_tap(self):
-        g = read(APP / 'main/java/dev/nxnative/android/GameActivity.java')
+        g = read(APP / 'main/java/dev/peanuts/app/GameActivity.java')
         body = g[g.index('private void fourFingerTap()'):]
         body = body[:body.index('\n    }\n')]
         self.assertNotIn('Toast', body, 'a pop-up over the game, not a toast')
@@ -93,7 +93,7 @@ class Wiring(unittest.TestCase):
         # in the launcher Peanuts' own look (David 2026-12-05: look A, pills that join into one shape, a top size per device; E2-E4 as recommended)
         p = read(UI / 'Popups.java')
         pills = read(UI / 'PopupPills.java')
-        self.assertIn('a instanceof dev.nxnative.android.GameActivity', p, 'the in-game look only over the game')
+        self.assertIn('a instanceof dev.peanuts.app.GameActivity', p, 'the in-game look only over the game')
         self.assertIn('PopupPills.at(a, ', p)
         for x in ('R.color.bn_card), dp(24), PUi.col(a, R.color.bn_card_stroke)', 'setElevation(PUi.dp(a, 6))', 'R.color.bn_text, 500', 'R.color.bn_text_2, 400'):
             self.assertIn(x, pills, "the dock's bar: " + x)

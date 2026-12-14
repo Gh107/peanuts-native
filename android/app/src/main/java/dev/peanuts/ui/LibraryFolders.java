@@ -13,7 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.folders.FolderKind;
 import dev.peanuts.folders.FolderKinds;
 import dev.peanuts.folders.FolderList;

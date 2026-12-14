@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-PKG = REPO / 'android/app/src/main/java/dev/nxnative/android'
+PKG = REPO / 'android/app/src/main/java/dev/peanuts/app'
 
 
 def body(src, start, end):

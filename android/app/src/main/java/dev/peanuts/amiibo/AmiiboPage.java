@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.Icons;
 import dev.peanuts.ui.PUi;

@@ -12,7 +12,7 @@ DOT = re.compile('"(?:[^"' + BS + BS + ']|' + BS + BS + '.)*(?:' + MID + '|' + B
 class Separators(unittest.TestCase):
     def test_no_middle_dot_in_string_literals(self):
         hits = []
-        for f in sorted(OWN.rglob('*.java')):
+        for f in sorted(p for p in OWN.rglob('*.java') if p.relative_to(OWN).parts[0] != 'app'):   # app: the former dev.nxnative.android
             for n, line in enumerate(f.read_text(encoding='utf-8').splitlines(), 1):
                 code = line.split('//', 1)[0]
                 if not code.lstrip().startswith(('*', '/*')) and DOT.search(code):

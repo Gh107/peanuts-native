@@ -283,11 +283,11 @@ public final class BuildLogShare {
 
         s.head("App");
         s.kv("package", c.getPackageName());
-        s.kv("version", dev.nxnative.android.BuildConfig.VERSION_NAME + " (" + dev.nxnative.android.BuildConfig.VERSION_CODE + ")");
+        s.kv("version", dev.peanuts.app.BuildConfig.VERSION_NAME + " (" + dev.peanuts.app.BuildConfig.VERSION_CODE + ")");
         s.kv("build tag", Upstream.buildTag(c));
-        s.kv("commit", dev.nxnative.android.BuildConfig.NX_COMMIT + dev.nxnative.android.BuildConfig.NX_DIRTY + " (" + dev.nxnative.android.BuildConfig.NX_BRANCH + ")");
-        s.kv("pack engine", dev.nxnative.android.BuildConfig.NX_PACK_ENGINE + ("fake".equals(dev.nxnative.android.BuildConfig.NX_PACK_ENGINE) ? " (simulated: a test build, its step logs are made up)" : ""));
-        s.kv("shader chains", dev.nxnative.android.BuildConfig.NX_DMSH_CHAIN + " / " + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + ", translator " + dev.nxnative.android.BuildConfig.NX_XLATE_SOURCE);
+        s.kv("commit", dev.peanuts.app.BuildConfig.NX_COMMIT + dev.peanuts.app.BuildConfig.NX_DIRTY + " (" + dev.peanuts.app.BuildConfig.NX_BRANCH + ")");
+        s.kv("pack engine", dev.peanuts.app.BuildConfig.NX_PACK_ENGINE + ("fake".equals(dev.peanuts.app.BuildConfig.NX_PACK_ENGINE) ? " (simulated: a test build, its step logs are made up)" : ""));
+        s.kv("shader chains", dev.peanuts.app.BuildConfig.NX_DMSH_CHAIN + " / " + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + ", translator " + dev.peanuts.app.BuildConfig.NX_XLATE_SOURCE);
         try { s.kv("installed", BuildLogBundle.time(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime)); } catch (Exception e) { s.kv("installed", "?"); }
 
         s.kv("build kits", Kits.shareLine(c, t, pack(c, t)));   // an issue from an unsigned build kit is told apart here (Kits.mark)
@@ -350,8 +350,8 @@ public final class BuildLogShare {
                     if (x != null) s.kv("  " + st, x.optString("state") + ", " + x.optLong("done") + " of " + x.optLong("total") + (x.optInt("starts") > 1 ? ", started " + x.optInt("starts") + " times" : ""));
                 }
                 JSONObject apk = o.optJSONObject("apk");
-                boolean other = apk == null || !dev.nxnative.android.BuildConfig.NX_PACK_ENGINE.equals(apk.optString("engine")) || !dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN.equals(apk.optString("dmsh_vk_chain"))
-                        || !dev.nxnative.android.BuildConfig.NX_DMSH_CHAIN.equals(apk.optString("dmsh_chain")) || !dev.nxnative.android.BuildConfig.NX_XLATE_SOURCE.equals(apk.optString("xlate_source"));
+                boolean other = apk == null || !dev.peanuts.app.BuildConfig.NX_PACK_ENGINE.equals(apk.optString("engine")) || !dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN.equals(apk.optString("dmsh_vk_chain"))
+                        || !dev.peanuts.app.BuildConfig.NX_DMSH_CHAIN.equals(apk.optString("dmsh_chain")) || !dev.peanuts.app.BuildConfig.NX_XLATE_SOURCE.equals(apk.optString("xlate_source"));
                 s.kv("made by", apk == null ? "an older app" : "engine " + apk.optString("engine") + ", version code " + apk.optInt("version_code") + (other ? " (ANOTHER app version: its shaders are made again)" : " (this app version)"));
                 s.kv("created", BuildLogBundle.time(o.optLong("created")));
                 s.kv("updated", BuildLogBundle.time(o.optLong("updated")) + " (" + Math.max(0, (now - o.optLong("updated")) / 60000) + " min ago)");

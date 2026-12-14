@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android/Profile.java'
-SETTINGS = REPO / 'android/app/src/main/java/dev/nxnative/android/GameSettings.java'   # PEANUTS
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/ProfileOptionsJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app/Profile.java'
+SETTINGS = REPO / 'android/app/src/main/java/dev/peanuts/app/GameSettings.java'   # PEANUTS
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/ProfileOptionsJvmTest.java'
 GRADLE = REPO / 'android/app/build.gradle'
 # PEANUTS: Ocarina of Time (0400486024DEC000, four option rows with implies= / needs=) is a Switch 2 profile Peanuts Native does not carry: its rows are a
 # fixture below, and the Switch 1 profiles' option rows (Persona 5 Royal, Luigi's Mansion 3) are checked as they are
@@ -20,7 +20,7 @@ OOT_ROWS = ('option\tDM_TEST_MAX_RES\tMax resolution\tKeeps the 3D scene at full
             'option\tDM_TEST_FPS_STEP\tUnlocked frame rate\tGame logic follows real time, so speed holds when fps changes. Does not raise fps\trestart\tneeds=TEST_MARKER\n'
             'option\tDM_VK_OQ_SPLIT_PASS\tKeep cave walls (Qualcomm)\tFixes walls and rocks that vanish on Death Mountain Trail with Qualcomm\'s driver.\trestart\n')
 
-STUB = '''package dev.nxnative.android;
+STUB = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";
 }
@@ -79,7 +79,7 @@ class ProfileOptionsJvm(unittest.TestCase):
             stub.write_text(STUB)
             subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC), str(TEST), str(stub)],
                            check=True, capture_output=True, text=True)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.ProfileOptionsJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.ProfileOptionsJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
 

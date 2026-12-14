@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[3]
 APP = REPO / 'android/app/src'
 PEA = APP / 'main/java/dev/peanuts'
 OV = PEA / 'overlay'
-NX = APP / 'main/java/dev/nxnative/android'
+NX = APP / 'main/java/dev/peanuts/app'
 TEST = APP / 'jvmtest/java/dev/peanuts/overlay/FrameStatsJvmTest.java'
 ANDROID_JAR = Path.home() / 'Library/Android/sdk/platforms/android-36/android.jar'
 

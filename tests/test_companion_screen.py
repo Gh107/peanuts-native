@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 PEANUTS = REPO / 'android/app/src/main/java/dev/peanuts'
 JVMTEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts'
-GAME = REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java'
+GAME = REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

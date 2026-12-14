@@ -14,7 +14,7 @@ BARS = SRC / 'dev/peanuts/ui/SystemBars.java'
 MANIFEST = REPO / 'android/app/src/main/AndroidManifest.xml'
 # The game's windows hide the bars in every orientation themselves: the game, its companion on the built-in display, the companion's page over the game
 # and Arrange screens. The black cover of Screens off hides them with its own flags
-OWN = {'dev/nxnative/android/GameActivity.java', 'dev/peanuts/CompanionScreen.java', 'dev/peanuts/CompanionDialog.java',
+OWN = {'dev/peanuts/app/GameActivity.java', 'dev/peanuts/CompanionScreen.java', 'dev/peanuts/CompanionDialog.java',
        'dev/peanuts/ArrangeScreens.java', 'dev/peanuts/ui/SystemBars.java'}
 
 
@@ -31,7 +31,7 @@ class Helper(unittest.TestCase):
         self.src = read(BARS)
 
     def test_installed_in_every_process_but_the_games(self):
-        app = read(SRC / 'dev/nxnative/android/NxApp.java')
+        app = read(SRC / 'dev/peanuts/app/NxApp.java')
         self.assertIn('dev.peanuts.ui.SystemBars.install(this);', app)
         install = self.src[self.src.index('public static void install('):self.src.index('public static void watch(')]
         self.assertIn('p.endsWith(":game")) return;', install)
@@ -47,7 +47,7 @@ class Helper(unittest.TestCase):
         fit = self.src[self.src.index('static void fit('):]
         self.assertRegex(fit, r'orientation == Configuration\.ORIENTATION_LANDSCAPE\) \{\s*c\.setSystemBarsBehavior\(WindowInsetsController\.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE\);'
                               r'\s*c\.hide\(WindowInsets\.Type\.systemBars\(\)\);\s*\} else \{\s*c\.show\(WindowInsets\.Type\.systemBars\(\)\);')
-        game = read(SRC / 'dev/nxnative/android/GameActivity.java')
+        game = read(SRC / 'dev/peanuts/app/GameActivity.java')
         self.assertIn('c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);', game, 'the same swipe as the game')
 
 
@@ -59,7 +59,7 @@ class EveryWindow(unittest.TestCase):
             name = re.search(r'android:name="([^"]+)"', attrs).group(1)
             proc = re.search(r'android:process="([^"]+)"', attrs)
             if proc and proc.group(1).endswith(':game'):
-                cls = name if '.' in name.lstrip('.') else 'dev.nxnative.android' + name
+                cls = name if '.' in name.lstrip('.') else 'dev.peanuts.app' + name
                 path = cls.replace('.', '/') + '.java'
                 self.assertIn(path, OWN, name + ' runs in the game process: it must hide the bars itself')
 

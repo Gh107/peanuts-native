@@ -179,7 +179,7 @@ class Source(unittest.TestCase):
     def test_the_layouts_are_upstreams(self):
         """The walk finds a version's package where upstream's DumpLayout does (root, versions): the same three places, the same version folders"""
         walk = (UI / 'LibraryWalk.java').read_text(encoding='utf-8')
-        up = (REPO / 'android/app/src/main/java/dev/nxnative/android/DumpLayout.java').read_text(encoding='utf-8')
+        up = (REPO / 'android/app/src/main/java/dev/peanuts/app/DumpLayout.java').read_text(encoding='utf-8')
         for line in ('for (String r : new String[] {"", "program/0", "program/0/program"}) {',
                      'if (new File(d, "exefs").isDirectory() || new File(d, "romfs").isDirectory()) return d;',
                      r'u.getName().matches("\\d+") && new File(root(u), "exefs/main").isFile()'):
@@ -196,7 +196,7 @@ class Source(unittest.TestCase):
         # a dump folder with no updates/<version> takes its main's build's version (GitHub issue #370)
         self.assertIn('if (v == 0) v = Math.max(0, LibraryWalk.versionOf(LibraryWalk.mainBuildId(d), profileBuilds(id)));', s)
         self.assertIn('Method buildMap = profileClass.getDeclaredMethod("buildMap");', s)
-        self.assertIn('Map<Long, Map<String, String>> buildMap() {', (REPO / 'android/app/src/main/java/dev/nxnative/android/Profile.java').read_text(encoding='utf-8'))
+        self.assertIn('Map<Long, Map<String, String>> buildMap() {', (REPO / 'android/app/src/main/java/dev/peanuts/app/Profile.java').read_text(encoding='utf-8'))
 
     def test_probe_cache_versioned(self):
         """Probe cache keys carry a version suffix so stale pre-v2 (64-title truncated) caches re-probe once after an update"""

@@ -16,7 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * Home's top right: one bar for all of its buttons (Find, Sort, View, Build all, the app's update, FAQ, Settings and the user playing now), a capsule in the

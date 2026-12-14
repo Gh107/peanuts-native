@@ -44,7 +44,7 @@ public final class Nextendo {
 
     static final String TAG = "peanuts-online";
     static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY + " " + NextendoSession.PRESENCE + " " + NextendoFriends.SCOPE + " " + NextendoHistory.SCOPE + " " + NextendoProfile.SCOPE;
-    private static final String CLIENT_ID = dev.nxnative.android.BuildConfig.NEXTENDO_CLIENT_ID;
+    private static final String CLIENT_ID = dev.peanuts.app.BuildConfig.NEXTENDO_CLIENT_ID;
     private static final int BROWSER_MS = 5 * 60_000;
     private static final long RENEW_BELOW_MS = 12 * 3600_000L;
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -85,7 +85,7 @@ public final class Nextendo {
      * no Nextendo account row or question, sign-in, consent, presence, friends, history, token renewal, catalog or status fetch, and no Nextendo online start;
      * the stored sign-ins stay as they are. Peanuts Online's surfaces follow OnlineArea.anyProvider
      */
-    public static boolean on() { return dev.nxnative.android.BuildConfig.NEXTENDO; }
+    public static boolean on() { return dev.peanuts.app.BuildConfig.NEXTENDO; }
 
     /** The build carries a Nextendo application (the release reads it from NX_NEXTENDO_CLIENT_ID; a test build gives its own with -PnxNextendoClientId; any other build has none) */
     public static boolean configured() { return !CLIENT_ID.isEmpty(); }
@@ -196,7 +196,7 @@ public final class Nextendo {
     static String onlinePlay(String titleId) {
         if (titleId == null) return "";
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.Profile").getDeclaredMethod("of", String.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("of", String.class);
             m.setAccessible(true);
             Object p = m.invoke(null, titleId.toUpperCase(java.util.Locale.ROOT));
             if (p == null) return "";

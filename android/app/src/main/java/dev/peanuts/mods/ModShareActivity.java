@@ -81,7 +81,7 @@ public final class ModShareActivity extends Activity {
             end("Not added", "This zip cannot be read. It may be damaged or still downloading. Nothing was added.");
             return;
         }
-        List<String[]> games = dev.nxnative.android.GamePagePort.games(this), built = new ArrayList<>();
+        List<String[]> games = dev.peanuts.app.GamePagePort.games(this), built = new ArrayList<>();
         List<String> ids = new ArrayList<>();
         for (String[] g : games) {
             if (!ids.contains(g[0])) ids.add(g[0]);

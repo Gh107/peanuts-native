@@ -22,7 +22,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.BottomPanel;
 import dev.peanuts.ui.BottomScreen;
 import dev.peanuts.ui.Feel;
@@ -123,7 +123,7 @@ public final class LocalPage {
     public LocalPage themed() {
         if (root.getParent() instanceof ViewGroup) ((ViewGroup) root.getParent()).removeView(root);
         FrameLayout f = new FrameLayout(a);
-        f.addView(new dev.nxnative.android.BananaBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        f.addView(new dev.peanuts.app.BananaBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         f.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         d.setContentView(f);
@@ -248,7 +248,7 @@ public final class LocalPage {
     /** The launcher's focus frame in a window of its own (PadFocus.watch, package-private: as SettingsPage and DriverActivity reach it) */
     private static void padFocus(Window w) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", Window.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", Window.class);
             m.setAccessible(true);
             m.invoke(null, w);
         } catch (ReflectiveOperationException ignored) { /* touch still works */ }

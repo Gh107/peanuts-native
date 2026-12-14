@@ -11,13 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 NXLAUNCH = ROOT / 'android/app/src/main/cpp/nxlaunch.c'
 HID = ROOT / 'dm/host/hle_hid.c'
 MAIN = ROOT / 'dm/host/main.c'
-READINESS = ROOT / 'android/app/src/main/java/dev/nxnative/android/Readiness.java'
+READINESS = ROOT / 'android/app/src/main/java/dev/peanuts/app/Readiness.java'
 
 
 class Wiring(unittest.TestCase):
     def test_start_drops_them_before_its_own_lines(self):
         t = NXLAUNCH.read_text(encoding='utf-8')
-        start = t[t.index('JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start('):]
+        start = t[t.index('JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_start('):]
         start = start[:start.index('\n}\n')]
         self.assertLess(start.index('drop_online_env();'), start.index('setenv(kv, eq + 1, 1); log_env(kv, eq + 1);'))
 

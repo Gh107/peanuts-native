@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'android/app/src'
 ONLINE = APP / 'main/java/dev/peanuts/online'
 USERS = APP / 'main/java/dev/peanuts/users/UsersPage.java'
-MAIN = APP / 'main/java/dev/nxnative/android/MainActivity.java'
+MAIN = APP / 'main/java/dev/peanuts/app/MainActivity.java'
 PLAY = APP / 'main/java/dev/peanuts/play/PlayMode.java'
 
 
@@ -39,7 +39,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (Nextendo.CANCELLED.equals(why)) { changed.run(); return; }', src(ONLINE / 'OnlineAccount.java'))
 
     def test_a_sign_in_survives_peanuts_coming_back(self):
-        self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/nxnative/android/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
+        self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/peanuts/app/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
         a = src(ONLINE / 'OnlineAccount.java')
         self.assertIn('Feel.button(v -> Nextendo.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
         self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 4, "Nextendo.cancelSignIn: its definition and the Cancel buttons (a wide screen's card, a phone's button, the Friends and Play history pages' Sign in again), nothing else")
@@ -85,7 +85,7 @@ class Wiring(unittest.TestCase):
     def test_a_page_with_its_own_second_screen_keeps_it_lit(self):
         lp = src(APP / 'main/java/dev/peanuts/local/LocalPage.java')
         themed = lp[lp.index('    public LocalPage themed() {'):]
-        self.assertIn('new dev.nxnative.android.BananaBackgroundView(a)', themed[:600], "the theme's backdrop, the view Update and Who's playing use")
+        self.assertIn('new dev.peanuts.app.BananaBackgroundView(a)', themed[:600], "the theme's backdrop, the view Update and Who's playing use")
         show = lp[lp.index('    public void show(View first) {'):]
         self.assertLess(show.index('BottomScreen.pageFocus(a, true);'), show.index('d.show();'), 'lit before the owner loses the focus to the page')
         self.assertIn('d.setOnDismissListener(x -> BottomScreen.pageClosed(a));', show)

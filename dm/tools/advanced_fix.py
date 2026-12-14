@@ -14,7 +14,7 @@ import advanced_switches   # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 TABLE = REPO / 'dm/tools/advanced_fix.tsv'
 RULES = REPO / 'dm/tools/log_rules.tsv'
-LOGDIGEST = REPO / 'android/app/src/main/java/dev/nxnative/android/LogDigest.java'
+LOGDIGEST = REPO / 'android/app/src/main/java/dev/peanuts/app/LogDigest.java'
 WIKI = REPO / 'peanuts-docs/players/troubleshooting/start-and-crashes.md'
 COLS = ['rule_id', 'advanced_id', 'value', 'scope', 'sentence']
 BEGIN = '<!-- fix-table:begin (dm/tools/advanced_fix.py) -->'

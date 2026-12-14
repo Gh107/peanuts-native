@@ -114,7 +114,7 @@ public final class LocalStart {
     /** Whether the game's Link Play is set to join (its lines then stay off for a Local start; the sheet says so). LinkPlay is upstream's, package-private */
     public static boolean linkPlaySet(Context c, String titleId) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.LinkPlay").getDeclaredMethod("env", Context.class, String.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.LinkPlay").getDeclaredMethod("env", Context.class, String.class);
             m.setAccessible(true);
             for (Object l : (List<?>) m.invoke(null, c, titleId)) if (String.valueOf(l).startsWith("DM_COOP=join:")) return true;
         } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "LinkPlay.env: " + e); }

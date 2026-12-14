@@ -1,5 +1,5 @@
 """The full check of a build's kept shaders on the Android side (issue #120, peanuts-docs/development/INCREMENTAL-BUILD.md "The full check, later"):
-android/app/src/ondevice/java/dev/nxnative/android/PackService.java checkKept and android/app/src/main/java/dev/peanuts/build/ReuseCheck.java. They need
+android/app/src/ondevice/java/dev/peanuts/app/PackService.java checkKept and android/app/src/main/java/dev/peanuts/build/ReuseCheck.java. They need
 Android to run, so these tests read how they are wired, each for a fault a review found. No game files."""
 import re
 import shutil
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PACK = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java'
+PACK = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java'
 CHECK = REPO / 'android/app/src/main/java/dev/peanuts/build/ReuseCheck.java'
 PREPARE = REPO / 'android/app/src/main/java/dev/peanuts/build/Prepare.java'
 
@@ -328,7 +328,7 @@ class CachesInUse(unittest.TestCase):
             self.assertLess(take, body.index('wake.acquire('), start)
             fin = body.rindex('} finally {')
             self.assertIn('if (caches != null) caches.close();', body[fin:], start)
-        scan = (REPO / 'android/app/src/main/java/dev/nxnative/android/StorageScan.java').read_text(encoding='utf-8')
+        scan = (REPO / 'android/app/src/main/java/dev/peanuts/app/StorageScan.java').read_text(encoding='utf-8')
         delete = scan[scan.index('    static Result delete('):scan.index('\n    }\n', scan.index('    static Result delete('))]
         self.assertLess(delete.index('reuseLock(r.noBackup, it.file.getName(), false)'), delete.index('deleteTree('))
 

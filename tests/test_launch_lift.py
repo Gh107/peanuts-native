@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 PN = APP / 'main/java/dev/peanuts'
 UI = PN / 'ui'
-UP = APP / 'main/java/dev/nxnative/android'
+UP = APP / 'main/java/dev/peanuts/app'
 ANIM = APP / 'peanuts/res/anim'
 
 

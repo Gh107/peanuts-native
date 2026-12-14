@@ -78,12 +78,15 @@
             android:theme="@style/Theme.Banana"
             android:launchMode="singleTask"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <!-- The launcher icon: launchers keep it, and pinned shortcuts their main activity, by the class name they saved, so the LAUNCHER filter
+             is on an alias under MainActivity's name from before the rename -->
+        <activity-alias android:name="dev.nxnative.android.MainActivity" android:targetActivity=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
         <!-- Emulator frontends (FRONTENDS.md): reached only by the exported alias <application ID>.Launch (dev.nxnative.android.peanuts/.Launch); draws nothing of its own -->
         <activity
             android:name=".FrontendLaunch"
@@ -92,6 +95,8 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Game shortcuts pinned before the rename start FrontendLaunch by its old name -->
+        <activity-alias android:name="dev.nxnative.android.FrontendLaunch" android:targetActivity=".FrontendLaunch" android:exported="false" />
         <!-- No intent filters: Android 15 checks an explicit intent against an exported component's filters when it has any (and never matches one with no
              action, Daijisho's -e game {file.path}), so the frontends' alias has none and takes every form (FRONTENDS.md) -->
         <activity-alias

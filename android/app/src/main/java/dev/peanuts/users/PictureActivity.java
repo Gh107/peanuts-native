@@ -19,7 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.mii.MiiEditor;
 import dev.peanuts.mii.MiiStore;
 import dev.peanuts.ui.Feel;
@@ -77,7 +77,7 @@ public final class PictureActivity extends Activity {
         root.addView(inline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(root);
         bottom = new Bottom(this, inline);
-        dev.nxnative.android.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
+        dev.peanuts.app.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
     }
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putString("source", pick.source); out.putInt("bg", pick.background); }

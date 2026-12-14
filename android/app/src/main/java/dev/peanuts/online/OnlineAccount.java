@@ -14,7 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.local.LocalPage;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;

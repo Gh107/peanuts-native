@@ -19,7 +19,7 @@ TAB = INGAME / 'PlayersTab.java'
 LIST = INGAME / 'PlayersList.java'
 STATE = PEA / 'local/RoomState.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/ingame/PlayersListJvmTest.java'
-MODS_PANEL = APP / 'main/java/dev/nxnative/android/ModsPanel.java'
+MODS_PANEL = APP / 'main/java/dev/peanuts/app/ModsPanel.java'
 HOLD = PEA / 'GameHold.java'
 
 

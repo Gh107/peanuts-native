@@ -32,9 +32,9 @@ public final class SectionUi {
     public SectionUi(Context c) {
         this.c = c;
         try {
-            ui = Class.forName("dev.nxnative.android.Ui");
-            setting = Class.forName("dev.nxnative.android.Ui$Setting");
-            kind = Class.forName("dev.nxnative.android.Ui$Kind");
+            ui = Class.forName("dev.peanuts.app.Ui");
+            setting = Class.forName("dev.peanuts.app.Ui$Setting");
+            kind = Class.forName("dev.peanuts.app.Ui$Kind");
         } catch (ClassNotFoundException e) {
             ui = null;
         }

@@ -23,7 +23,7 @@ import dev.peanuts.PeanutsPrefs;
 import dev.peanuts.ui.AmiiboShow;
 
 /**
- * The game's amiibo stand watched from the game's screen (dev.nxnative.android.InGamePanel attaches it), only in a game the player turned amiibo on for
+ * The game's amiibo stand watched from the game's screen (dev.peanuts.app.InGamePanel attaches it), only in a game the player turned amiibo on for
  * (AmiiboSwitch): in any other nothing is started and nothing is read. A waiting thread sleeps in the host until the game opens or closes its amiibo library
  * (Bridge.amiiboWaitLib: nfp's Initialize and Finalize), and only while it is open and the game is in front is the stand read, every 150 ms (AmiiboStand.now;
  * igawa6's review of #713: games without amiibo pay nothing). While the game searches, the quick menu's amiibo tab lights up. When it has searched for 0.4 s,

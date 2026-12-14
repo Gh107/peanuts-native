@@ -23,7 +23,7 @@ import nup  # noqa: E402
 import nup_meta  # noqa: E402  # pyright: ignore[reportMissingImports]  # scripts/ is added to sys.path above.
 
 IMPORT = REPO / 'dm/peanuts/import'
-UPSTREAM = REPO / 'android/app/src/main/java/dev/nxnative/android'
+UPSTREAM = REPO / 'android/app/src/main/java/dev/peanuts/app'
 UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
 JVMTEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/NupIconJvmTest.java'
 ICON = b'\xff\xd8\xff\xe0' + bytes(range(256)) * 12 + b'\xff\xd9'   # a JPEG by its first bytes
@@ -91,7 +91,7 @@ class Icon(unittest.TestCase):
                 self.assertEqual(n.read(n.node('update/131072/romfs/b.txt')), b'hello')
 
     # the generated class upstream's Nup reaches through Pack and Profile (as dm/tools/tests/test_nup.py stands it in)
-    STUB = '''package dev.nxnative.android;
+    STUB = '''package dev.peanuts.app;
 public final class BuildConfig {
     public static final String NX_PROFILES = "";
     public static final String NX_DMSH_VK_CHAIN = "";
@@ -103,7 +103,7 @@ public final class BuildConfig {
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
     def test_jvm(self):
         with tempfile.TemporaryDirectory(prefix='nupiconjvm_') as t:
-            stub = Path(t) / 'stub/dev/nxnative/android'; stub.mkdir(parents=True); (stub / 'BuildConfig.java').write_text(self.STUB)
+            stub = Path(t) / 'stub/dev/peanuts/app'; stub.mkdir(parents=True); (stub / 'BuildConfig.java').write_text(self.STUB)
             # upstream's Nup and only what it needs (-sourcepath: the launcher's sources, which javac reads as Nup reaches them); NupIcon reaches it by reflection
             subprocess.run(['javac', '-encoding', 'UTF-8', '-nowarn', '-sourcepath', os.pathsep.join([str(REPO / 'android/app/src/main/java'), str(Path(t) / 'stub')]), '-d', str(Path(t) / 'classes'),
                             str(UPSTREAM / 'Nup.java'), str(UI / 'NupIcon.java'), str(JVMTEST)], check=True)

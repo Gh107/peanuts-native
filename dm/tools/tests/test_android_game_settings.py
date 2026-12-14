@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
 
 # A row's title, one line at the normal font scale on a 1080-wide phone (about 22 characters with a switch at its end)
 MAX_TITLE = 22

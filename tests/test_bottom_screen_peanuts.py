@@ -14,7 +14,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 UI = REPO / 'android/app/src/main/java/dev/peanuts/ui'
-MAIN = REPO / 'android/app/src/main/java/dev/nxnative/android'
+MAIN = REPO / 'android/app/src/main/java/dev/peanuts/app'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/ui/BackgroundTapJvmTest.java'
 
 

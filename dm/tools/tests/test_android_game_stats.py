@@ -40,7 +40,7 @@ class Wiring(unittest.TestCase):
             self.assertIn(k, s)
 
     def test_top_overlay_hides(self):
-        a = (REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text()
+        a = (REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text()
         for k in ('GameScreen.hidesOverlay(this)', 'GameScreen.buildTag('):
             self.assertIn(k, a)
         self.assertIn('Hud.hideForStats(c) && statsShowing()', (UI / 'GameScreen.java').read_text())
@@ -55,7 +55,7 @@ class Wiring(unittest.TestCase):
             self.assertIn(k, s)
 
     def test_controls(self):
-        a = (REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text()
+        a = (REPO / 'android/app/src/main/java/dev/peanuts/app/GameActivity.java').read_text()
         for k in ('dev.peanuts.ui.GameControls.host(controlsHost = peanutsControls())', 'dev.peanuts.ui.GameControls.clear(controlsHost)', 'Native.graphicsModeSet(-1, 1 - m)', 'Native.fpsCapSet(v)',
                   'Lsfg.rows(act, box, frameGenNow(), titleId(), () -> Lsfg.push(act, titleId()))', 'if (p) pause(); else unpause();'):
             self.assertIn(k, a)

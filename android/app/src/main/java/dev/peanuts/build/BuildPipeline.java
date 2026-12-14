@@ -483,8 +483,8 @@ public final class BuildPipeline {
         try {
             android.content.pm.PackageInfo i = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
             List<String> parts = new java.util.ArrayList<>();
-            parts.add("app " + i.versionName + " " + i.getLongVersionCode() + " " + i.lastUpdateTime + " " + dev.nxnative.android.BuildConfig.NX_COMMIT + " "
-                    + dev.nxnative.android.BuildConfig.NX_DMSH_VK_CHAIN + " " + dev.nxnative.android.BuildConfig.NX_REWRITER);
+            parts.add("app " + i.versionName + " " + i.getLongVersionCode() + " " + i.lastUpdateTime + " " + dev.peanuts.app.BuildConfig.NX_COMMIT + " "
+                    + dev.peanuts.app.BuildConfig.NX_DMSH_VK_CHAIN + " " + dev.peanuts.app.BuildConfig.NX_REWRITER);
             parts.add(titleId + " " + packDir.getAbsolutePath());
             String pack = PackFits.tree(packDir, 3, 20000, java.util.Collections.emptySet()), g = PackFits.game(game);
             if (pack == null || g == null) return null;

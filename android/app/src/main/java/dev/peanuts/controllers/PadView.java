@@ -27,7 +27,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * The player's controller drawn big and live (PadArt's planes: traced from photos, tilted forward so the shoulder buttons show on the real top edge): the

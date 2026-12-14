@@ -13,13 +13,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Upstream's launcher classes (dev.nxnative.android: MainActivity's pages, Game, GameSettings, Ondevice's Prepare card, Job, Prefs and the settings beside it;
+ * Upstream's launcher classes (dev.peanuts.app: MainActivity's pages, Game, GameSettings, Ondevice's Prepare card, Job, Prefs and the settings beside it;
  * all package-private) reached through reflection, as dev.peanuts.ui.Upstream and dev.peanuts.build.Upstream do, so the control commands call the launcher's
  * own methods and upstream's files need no change for them. Every name here is one of upstream's: a rename shows as a command's error
  * ("upstream changed: ..."), not as a compile error.
  */
 final class Up {
-    private static final String PKG = "dev.nxnative.android.";
+    private static final String PKG = "dev.peanuts.app.";
 
     private Up() {}
 

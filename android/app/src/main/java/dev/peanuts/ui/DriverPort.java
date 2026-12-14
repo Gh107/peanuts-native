@@ -17,14 +17,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Upstream's GPU driver classes (dev.nxnative.android GpuDriver, DriverFetch, DriverZip, GpuGl, all package-private) read through reflection, as Upstream
+ * Upstream's GPU driver classes (dev.peanuts.app GpuDriver, DriverFetch, DriverZip, GpuGl, all package-private) read through reflection, as Upstream
  * does for the launcher's: the installed drivers and the pick, an install through GpuDriver.install (so DriverZip's checks stay the only way in), a removal,
  * the download sources (DriverFetch.REPOS, the one list) and the GPU's name. Nothing here touches the network; installs and file reads go off the main thread.
  */
 final class DriverPort {
     private DriverPort() {}
 
-    private static final String P = "dev.nxnative.android.";
+    private static final String P = "dev.peanuts.app.";
 
     /** An installed driver: its folder and its meta.json's facts; info is upstream's GpuDriver.Info for it */
     static final class Driver {

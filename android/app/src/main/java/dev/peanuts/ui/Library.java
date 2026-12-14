@@ -39,7 +39,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 import dev.peanuts.build.BuildListener;
 import dev.peanuts.build.BuildPipeline;
@@ -529,7 +529,7 @@ public final class Library {
     static void openSheet(Activity a, String titleId) { GameSheet.open(a, titleId); }
 
     /** A game the scan found: its name and the file or folder its page stands for until a build lists it (the .nup, the dump folder, else the base's file);
-     *  null when the scan does not know it (dev.nxnative.android.GamePagePort.openBuild) */
+     *  null when the scan does not know it (dev.peanuts.app.GamePagePort.openBuild) */
     public static String[] scannedGame(String titleId) {
         for (LibraryScanner.Title t : lastTitles) {
             if (!t.titleId.equalsIgnoreCase(titleId)) continue;
@@ -729,7 +729,7 @@ public final class Library {
     private static void removeEntry(Activity act, String gameDir) {
         act.runOnUiThread(() -> {
             try {
-                Class<?> g = Class.forName("dev.nxnative.android.Game");
+                Class<?> g = Class.forName("dev.peanuts.app.Game");
                 java.lang.reflect.Method load = g.getDeclaredMethod("load", Context.class), save = g.getDeclaredMethod("save", Context.class, List.class);
                 java.lang.reflect.Field dir = g.getDeclaredField("gameDir");
                 load.setAccessible(true); save.setAccessible(true); dir.setAccessible(true);
@@ -773,7 +773,7 @@ public final class Library {
      *  exception defaults to true: "might be a stand-in" is the safe guess, since treating one as a stand-in only ever means leaving it alone */
     private static boolean pickedNupStandIn(Context ctx, String gameDir) {
         try {
-            Class<?> k = Class.forName("dev.nxnative.android.PickedNup");
+            Class<?> k = Class.forName("dev.peanuts.app.PickedNup");
             Method is = k.getDeclaredMethod("is", Context.class, String.class); is.setAccessible(true);
             return Boolean.TRUE.equals(is.invoke(null, ctx, gameDir));
         } catch (Throwable t) { return true; }
@@ -785,10 +785,10 @@ public final class Library {
     private static boolean readableOutsideApp(Context ctx, String gameDir) {
         try {
             if (android.os.Environment.isExternalStorageManager()) return true;
-            Class<?> appStorage = Class.forName("dev.nxnative.android.AppStorage");
+            Class<?> appStorage = Class.forName("dev.peanuts.app.AppStorage");
             Method root = appStorage.getDeclaredMethod("root", Context.class); root.setAccessible(true);
             File appRoot = (File) root.invoke(null, ctx);
-            Class<?> copyPlan = Class.forName("dev.nxnative.android.CopyPlan");
+            Class<?> copyPlan = Class.forName("dev.peanuts.app.CopyPlan");
             Method inApp = copyPlan.getDeclaredMethod("inApp", File.class, String.class); inApp.setAccessible(true);
             return Boolean.TRUE.equals(inApp.invoke(null, appRoot, gameDir));
         } catch (Throwable t) { return false; }
@@ -867,7 +867,7 @@ public final class Library {
             LibraryScanner.Title t = new LibraryScanner.Title(e.titleId);
             File game = new File(e.gameDir);
             t.name = e.name.isEmpty() ? e.titleId : e.name;
-            boolean plainNsp = dev.nxnative.android.DumpLayout.plainNsp(game);
+            boolean plainNsp = dev.peanuts.app.DumpLayout.plainNsp(game);
             t.base = new LibraryScanner.Source(game, LibraryScanner.BASE, e.titleId, e.titleId, plainNsp ? -1 : 0, "", "");
             t.base.plainNsp = plainNsp;
             t.home = dev.peanuts.build.NspDirect.gameHome(game);
@@ -1076,7 +1076,7 @@ public final class Library {
         for (LibraryScanner.Title t : lastTitles) if (t.launch != null && samePath(t.launch.getPath(), dump.getPath())) { if (id == null || id.isEmpty()) id = t.titleId; if (name == null) name = t.name; break; }
         if (id == null || id.isEmpty()) return false;   // upstream's own check says what is wrong with the dump
         BuildRequest r = new BuildRequest(id.toUpperCase(Locale.ROOT), name != null ? name : dump.getName(), dump, null, null, null, null);
-        r.plainNsp = dev.nxnative.android.DumpLayout.plainNsp(dump);
+        r.plainNsp = dev.peanuts.app.DumpLayout.plainNsp(dump);
         r.gameDir = PeanutsPrefs.homeFor(a, dump);   // the game folder that holds the file, else the first (issue #546)
         r.buildDestination = PeanutsPrefs.chosenBuildDir(a, r.titleId);
         Library l = current != null && current.a == a ? current : null;

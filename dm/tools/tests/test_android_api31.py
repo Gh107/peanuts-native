@@ -85,7 +85,7 @@ class Api31(unittest.TestCase):
                         continue
                     bad.append(f'{f.relative_to(SRC)}:{n}: register through dev.peanuts.InternalBroadcast.register')
         self.assertEqual(bad, [], '\n'.join(bad))
-        for rel, count in (('main/java/dev/nxnative/android/Updater.java', 1), ('ondevice/java/dev/nxnative/android/PackService.java', 1),
+        for rel, count in (('main/java/dev/peanuts/app/Updater.java', 1), ('ondevice/java/dev/peanuts/app/PackService.java', 1),
                            ('main/java/dev/peanuts/build/BuildService.java', 1), ('main/java/dev/peanuts/ctl/GameLink.java', 1),
                            ('main/java/dev/peanuts/ui/BottomScreen.java', 2)):
             self.assertEqual((SRC / rel).read_text(encoding='utf-8').count('dev.peanuts.InternalBroadcast.register('), count, rel)
@@ -105,19 +105,19 @@ class Api31(unittest.TestCase):
         for rel, needle in (('main/java/dev/peanuts/Companion.java', 'new android.content.Intent(STATE).setPackage(c.getPackageName())'),
                             ('main/java/dev/peanuts/ui/AppScreens.java', 'new Intent(STATE).setPackage(a.getPackageName())'),
                             ('main/java/dev/peanuts/ctl/Ctl.java', 'new Intent(GameLive.ACTION).setPackage(app.getPackageName())'),
-                            ('main/java/dev/nxnative/android/Updater.java', 'new Intent(app.getPackageName() + ACTION).setPackage(app.getPackageName())')):
+                            ('main/java/dev/peanuts/app/Updater.java', 'new Intent(app.getPackageName() + ACTION).setPackage(app.getPackageName())')):
             self.assertIn(needle, (SRC / rel).read_text(encoding='utf-8'), rel)
 
     def test_streams_guard(self):
         """Each helper makes the platform call from API 33 (no other path runs there)"""
-        s = (SRC / 'main/java/dev/nxnative/android/Streams.java').read_text(encoding='utf-8')
+        s = (SRC / 'main/java/dev/peanuts/app/Streams.java').read_text(encoding='utf-8')
         for call in ('if (SDK >= 33) return in.readAllBytes();', 'if (SDK >= 33) return in.readNBytes(max);', 'if (SDK >= 33) return in.readNBytes(b, off, len);'):
             self.assertIn(call, s)
         self.assertIn('Class.forName("android.os.Build$VERSION").getField("SDK_INT")', s)
 
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
     def test_streams_android12_paths(self):
-        test = r'''package dev.nxnative.android;
+        test = r'''package dev.peanuts.app;
 import java.io.*;
 import java.util.Arrays;
 public final class StreamsApi31JvmTest {
@@ -148,10 +148,10 @@ public final class StreamsApi31JvmTest {
         with tempfile.TemporaryDirectory() as d:
             t = Path(d) / 'StreamsApi31JvmTest.java'
             t.write_text(test, encoding='utf-8')
-            r = subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(Path(d) / 'classes'), str(SRC / 'main/java/dev/nxnative/android/Streams.java'), str(t)],
+            r = subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(Path(d) / 'classes'), str(SRC / 'main/java/dev/peanuts/app/Streams.java'), str(t)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run(['java', '-cp', str(Path(d) / 'classes'), 'dev.nxnative.android.StreamsApi31JvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', str(Path(d) / 'classes'), 'dev.peanuts.app.StreamsApi31JvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('OK', r.stdout)
 

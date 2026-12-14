@@ -13,7 +13,7 @@ import android.view.accessibility.AccessibilityManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * The app's short notes ("Details copied", "Removed ..."): every screen calls Toasts.makeText(context, text, Toast.LENGTH_SHORT or LONG).show() where it

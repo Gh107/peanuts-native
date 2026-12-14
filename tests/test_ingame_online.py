@@ -18,7 +18,7 @@ def src(p):
 
 class Wiring(unittest.TestCase):
     def test_tab_and_card(self):
-        m = src('dev/nxnative/android/ModsPanel.java')
+        m = src('dev/peanuts/app/ModsPanel.java')
         self.assertIn('|| dev.peanuts.play.PlayMode.online().offered()) names.add(PLAYERS);', m)
         self.assertIn('dev.peanuts.ingame.PlayersTab.fill(a, box, v -> style(a, v), device -> InGamePanel.keys(a, device), dev.peanuts.ingame.OnlineCard.CARD);', m)
         t = src('dev/peanuts/ingame/PlayersTab.java')
@@ -38,7 +38,7 @@ class Wiring(unittest.TestCase):
         c = src('dev/peanuts/ingame/OnlineCard.java')
         self.assertIn('@Override public String key() { return wanted() ? OnlineCard.key() : null; }', c)
         self.assertIn('dev.peanuts.Bridge.onlineStateSafe()', c)
-        self.assertIn('restart.setOnClickListener(v -> dev.nxnative.android.CheatsBridge.restart((Activity) c));', c)
+        self.assertIn('restart.setOnClickListener(v -> dev.peanuts.app.CheatsBridge.restart((Activity) c));', c)
         self.assertIn('if (Boolean.TRUE.equals(couldNow) && c instanceof Activity) {', c)
         re_ = c[c.index('    private static void recheck('):]
         self.assertLess(re_.index('new Thread('), re_.index('RoomBrowser.local('), 'the fresh check reads files off the UI thread')

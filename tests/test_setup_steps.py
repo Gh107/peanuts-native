@@ -91,7 +91,7 @@ class Wiring(unittest.TestCase):
         settings = src(UI / 'SettingsPage.java')
         on_back = between(settings, 'public static boolean onBack(Activity a) {', '\n    }\n')
         self.assertIn('if (SetupPage.onBack(a)) return true;', on_back, 'B in the setup: the step before (no new upstream hook)')
-        main = (APP / 'main/java/dev/nxnative/android/MainActivity.java').read_text(encoding='utf-8')
+        main = (APP / 'main/java/dev/peanuts/app/MainActivity.java').read_text(encoding='utf-8')
         self.assertNotIn('SetupPage', main, 'no upstream file changes for the setup')
         page = src(UI / 'SetupPage.java')
         self.assertNotIn('"Start"', page)
@@ -115,7 +115,7 @@ class ProgressCard(unittest.TestCase):
     def test_a_hidden_card_does_not_rebuild_home(self):
         # The setup page hides upstream's progress card (SetupPage.chrome). Read from the view, show() took it for a newly shown card on every tick
         # and rebuilt Home once a second, and the setup's buttons lost their taps after an update that left a build job behind
-        ondevice = (APP / 'ondevice/java/dev/nxnative/android/Ondevice.java').read_text(encoding='utf-8')
+        ondevice = (APP / 'ondevice/java/dev/peanuts/app/Ondevice.java').read_text(encoding='utf-8')
         show = between(ondevice, '        void show() {', '\n        }\n')
         self.assertIn('boolean was = shown;', show)
         self.assertNotIn('getVisibility()', show)

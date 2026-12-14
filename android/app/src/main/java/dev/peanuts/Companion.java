@@ -586,7 +586,7 @@ public final class Companion {
     /** Settings › Screens › Companion on a TV, unless Play on the TV is on: then a TV takes the game, and the companion stays on the device */
     private static boolean companionOnTv(Activity game) { return PeanutsPrefs.tvCompanion(game) && !PeanutsPrefs.tvPlay(game); }
 
-    /** The second display for the game's in-game menu on the bottom screen (dev.nxnative.android.InGamePanel), as secondDisplay */
+    /** The second display for the game's in-game menu on the bottom screen (dev.peanuts.app.InGamePanel), as secondDisplay */
     public static Display second(Activity game, DisplayManager dm) { return secondDisplay(game, dm); }
 
     /** The companion's page over the game (CompanionDialog), from the in-game menu's Companion row; null while it is closed */

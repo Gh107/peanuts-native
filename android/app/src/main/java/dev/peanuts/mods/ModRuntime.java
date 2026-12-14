@@ -66,7 +66,7 @@ public final class ModRuntime {
     private static boolean pickedStandIn(Context c, File f) {
         if (c == null || f == null) return false;
         try {
-            Class<?> k = Class.forName("dev.nxnative.android.PickedNup");
+            Class<?> k = Class.forName("dev.peanuts.app.PickedNup");
             java.lang.reflect.Method is = k.getDeclaredMethod("is", Context.class, File.class);
             is.setAccessible(true);
             return Boolean.TRUE.equals(is.invoke(null, c, f));
@@ -158,7 +158,7 @@ public final class ModRuntime {
     public static String cheatsEnv(Context c, File gameHome, String titleId) { return cheatsEnv(c, gameHome, titleId, null); }
 
     /** The enabled mods' cheats folders for a start of packDir, first mod first: what the launcher merges into upstream's cheat list when the game has one
-     *  (dev.nxnative.android.ModCheats), in place of the staged folder below */
+     *  (dev.peanuts.app.ModCheats), in place of the staged folder below */
     public static List<File> cheatsDirs(File gameHome, String titleId, File packDir) { return ModStore.enabledCheatsDirs(forStart(gameHome, titleId, packDir)); }
 
     /** As above for a start of packDir: a code mod's cheats only with its build ({@link #forStart}) */

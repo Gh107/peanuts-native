@@ -92,7 +92,7 @@ public final class OnlineCard {
             restart.setFocusable(true);
             restart.setClickable(true);
             restart.setContentDescription(NextendoText.RESTART + ". " + NextendoText.RESTART_LINE);
-            restart.setOnClickListener(v -> dev.nxnative.android.CheatsBridge.restart((Activity) c));
+            restart.setOnClickListener(v -> dev.peanuts.app.CheatsBridge.restart((Activity) c));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.topMargin = Look.dp(c, 8);
             card.addView(restart, lp);

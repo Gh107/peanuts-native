@@ -4,7 +4,7 @@ One-line additions to upstream files (PEANUTS.md rule 2).
 
 ## 1. GameSettings.java: the Companion section (one line)
 
-File: `android/app/src/main/java/dev/nxnative/android/GameSettings.java`, in `static void build(MainActivity a, LinearLayout content, Game g, Runnable again, Runnable close)`,
+File: `android/app/src/main/java/dev/peanuts/app/GameSettings.java`, in `static void build(MainActivity a, LinearLayout content, Game g, Runnable again, Runnable close)`,
 after the Advanced section's Extra environment row and before the `Section[] all = ...` line. It is the last row of the Game tab's Game options card:
 
 ```java

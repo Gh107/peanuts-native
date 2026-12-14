@@ -1,4 +1,4 @@
-"""The Players window (a game's controller applet, dev.peanuts.controllers.JoinScreen through dev.nxnative.android.CtrlScreen): its state and words
+"""The Players window (a game's controller applet, dev.peanuts.controllers.JoinScreen through dev.peanuts.app.CtrlScreen): its state and words
 (JoinState), the controller kinds and their pictures (PadKind, res drawable pad_*), the UI text rules, and that nothing in it takes the keys' focus (the
 host takes every controller key while it shows). The JVM part is skipped without a JDK."""
 import re
@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 CTL = APP / 'main/java/dev/peanuts/controllers'
 STATE, KIND, SCREEN, SETUP, STEPS = CTL / 'JoinState.java', CTL / 'PadKind.java', CTL / 'JoinScreen.java', CTL / 'PadSetup.java', CTL / 'SetupSteps.java'
-CTRL = APP / 'main/java/dev/nxnative/android/CtrlScreen.java'
+CTRL = APP / 'main/java/dev/peanuts/app/CtrlScreen.java'
 TEST = APP / 'jvmtest/java/dev/peanuts/controllers/ControllersJvmTest.java'
 DRAW = APP / 'peanuts/res/drawable'
 
@@ -45,7 +45,7 @@ class Source(unittest.TestCase):
 
     def test_smart_players(self):
         """TV or hands (PadOrder.tv through GameActivity), player 1 just used stays (pad_join_keep), touch over a taken-over controller, repeats dropped"""
-        act = (APP / 'main/java/dev/nxnative/android/GameActivity.java').read_text(encoding='utf-8')
+        act = (APP / 'main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         self.assertIn('order.tv(onTv())', act)
         self.assertIn('rotationWatch.displaysChanged = ', act, 'docking or a TV connected while the game runs')
         self.assertIn('public void release(int id) { Native.deviceRemoved(id);', act)
@@ -65,13 +65,13 @@ class Source(unittest.TestCase):
     def test_page_is_wired(self):
         man = (APP / 'main/AndroidManifest.xml').read_text(encoding='utf-8')
         self.assertIn('android:name="dev.peanuts.controllers.ControllersActivity"', man)
-        game = (APP / 'main/java/dev/nxnative/android/GameActivity.java').read_text(encoding='utf-8')
+        game = (APP / 'main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         self.assertIn('padSetup(p.id); int pl = Native.deviceAdded(', game, 'the setup reaches the host before the controller takes a player')
         self.assertIn('for (int id : pads) padSetup(id);', game, 'a change on the page reaches a running game when it is back')
         self.assertIn('Native.deviceSetup(id, s.map, s.dzLeft, s.dzRight, s.rangeLeft, s.rangeRight)', game)
-        self.assertIn('PadSetup.RUMBLE[', (APP / 'main/java/dev/nxnative/android/Rumble.java').read_text(encoding='utf-8'))
-        self.assertIn('"Controllers", true, () -> {', (APP / 'main/java/dev/nxnative/android/InGamePanel.java').read_text(encoding='utf-8'))
-        self.assertIn('dev.peanuts.controllers.ControllersActivity.open(a, ', (APP / 'main/java/dev/nxnative/android/InGamePanel.java').read_text(encoding='utf-8'))
+        self.assertIn('PadSetup.RUMBLE[', (APP / 'main/java/dev/peanuts/app/Rumble.java').read_text(encoding='utf-8'))
+        self.assertIn('"Controllers", true, () -> {', (APP / 'main/java/dev/peanuts/app/InGamePanel.java').read_text(encoding='utf-8'))
+        self.assertIn('dev.peanuts.controllers.ControllersActivity.open(a, ', (APP / 'main/java/dev/peanuts/app/InGamePanel.java').read_text(encoding='utf-8'))
         page = (CTL / 'ControllersActivity.java').read_text(encoding='utf-8')
         self.assertIn('b.setFocusable(false); row.addView(b, spaced(row));', page, "the set-up's buttons are for touch: every controller press is an answer")
         self.assertIn('SETTLE_MS = 700', page, 'one press never fills two steps')

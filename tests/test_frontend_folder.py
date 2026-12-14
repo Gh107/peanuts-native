@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
-UP = APP / 'main/java/dev/nxnative/android'
+UP = APP / 'main/java/dev/peanuts/app'
 LAUNCH = APP / 'main/java/dev/peanuts/launch'
 UI = APP / 'main/java/dev/peanuts/ui'
 FOLDERS = APP / 'main/java/dev/peanuts/folders'

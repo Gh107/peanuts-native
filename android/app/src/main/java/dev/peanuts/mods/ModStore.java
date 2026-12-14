@@ -286,7 +286,7 @@ public final class ModStore {
     /**
      * Whether packDir, the pack a start of the game loads, is the build with mods of exactly the code mods that are on (codeMods: {@link #enabledCodeMods}):
      * the folder the app gives that variant, packs/&lt;variant id&gt; in its storage or &lt;title ID&gt;/mod-&lt;hash&gt;/pack in the build folder
-     * (dev.nxnative.android.AppStorage.pack), or one that holds the variant's mark with that id (".variant", dev.peanuts.build.ModdedBuild.markVariant).
+     * (dev.peanuts.app.AppStorage.pack), or one that holds the variant's mark with that id (".variant", dev.peanuts.build.ModdedBuild.markVariant).
      * Any other pack, the game's own first of all, runs the game's own code. No code mods on: false
      */
     public static boolean playsVariant(String titleId, List<Mod> codeMods, File packDir) {

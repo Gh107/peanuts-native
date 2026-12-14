@@ -2,7 +2,7 @@
 
 How a Peanuts-built game starts from outside the app: a home screen shortcut, or an emulator frontend
 (ES-DE, Daijisho, Beacon, Pegasus, or anything that runs `am start`). Both paths reuse upstream's own
-emulator-frontend entry point (`peanuts-docs/development/android/FRONTENDS.md`, `dev.nxnative.android.FrontendLaunch`), so there is
+emulator-frontend entry point (`peanuts-docs/development/android/FRONTENDS.md`, `dev.peanuts.app.FrontendLaunch`), so there is
 one launch contract, not two: a title ID or a game file, resolved against the library, started if it is
 ready, or handed to Home if it is not.
 
@@ -16,7 +16,7 @@ shortcut later starts the game directly if it is ready, or opens Home with that 
 build, keys, or firmware fonts.
 
 The shortcut's intent carries only the game's title ID, never a file path, and it is always explicit (it
-names `dev.nxnative.android.FrontendLaunch` directly, never a broad action another app could also answer).
+names `dev.peanuts.app.FrontendLaunch` directly, never a broad action another app could also answer).
 `FrontendLaunch` looks that title ID up again in the library's own list before doing anything, so a
 shortcut (or anything else that starts this exact component with an unknown title ID) can never reach a
 file outside the library. If the game or its pack is later moved, the shortcut keeps working: it follows
@@ -216,7 +216,7 @@ player chooses there, "From the game" and "Remove" stay until "Fetch from the fr
   `FrontendEntry`, one marked line in `FrontendLaunch.onCreate`) are Peanuts additions.
 - `FrontendLaunch`, the resolution logic (`ready`, `byTitleId`, `pickedGame`, the URI/path handling), the
   `<applicationId>.Launch` and `<applicationId>.Open` aliases, and the whole "what happens" behaviour are
-  upstream's (`peanuts-docs/development/android/FRONTENDS.md`, `android/app/src/main/java/dev/nxnative/android/FrontendLaunch.java`,
+  upstream's (`peanuts-docs/development/android/FRONTENDS.md`, `android/app/src/main/java/dev/peanuts/app/FrontendLaunch.java`,
   `Shortcuts.java`). Peanuts' alias only gives frontends a second, build-stable name for the same code; it
   adds no new resolution logic and no new file-access path.
 - The library already registers every Peanuts-built game into upstream's own game list

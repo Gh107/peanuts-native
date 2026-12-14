@@ -1,6 +1,6 @@
 package dev.peanuts.local;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 

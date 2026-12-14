@@ -151,7 +151,7 @@ class Controller(unittest.TestCase):
         self.assertIn('new BottomPanel.KeyGlyph(', p)
         self.assertIn('PUi.back(a, Feel.button(v -> d.cancel()))', p)
         self.assertIn('d.setOnCancelListener(x -> { if (back != null) back.run(); });', p)
-        self.assertIn('Class.forName("dev.nxnative.android.PadFocus").getDeclaredMethod("watch", Window.class)', p)   # the focus frame
+        self.assertIn('Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", Window.class)', p)   # the focus frame
 
     def test_each_page_has_the_boards_buttons(self):
         t = src('PlayTogether.java')

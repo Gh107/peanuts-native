@@ -1,4 +1,4 @@
-"""PEANUTS: the run log's version lines (android/app/src/main/java/dev/nxnative/android/RunVersions.java, noted by GameActivity.versionNotes): the game file's
+"""PEANUTS: the run log's version lines (android/app/src/main/java/dev/peanuts/app/RunVersions.java, noted by GameActivity.versionNotes): the game file's
 versions and the one the pack runs, the pack's version / main build / the app that made it, and each DLC's title ID, version, name and whether the game got it.
 The JVM part (RunVersionsJvmTest) is skipped without a JDK."""
 import re
@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
-TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/RunVersionsJvmTest.java'
+SRC = REPO / 'android/app/src/main/java/dev/peanuts/app'
+TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/app/RunVersionsJvmTest.java'
 
 
 class Wiring(unittest.TestCase):
@@ -33,7 +33,7 @@ class Jvm(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC / 'RunVersions.java'), str(TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.RunVersionsJvmTest'], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.app.RunVersionsJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue(r.stdout.startswith('ok '), r.stdout)
 

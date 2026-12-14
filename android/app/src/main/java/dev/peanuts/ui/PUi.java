@@ -1,6 +1,6 @@
 package dev.peanuts.ui;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -27,7 +27,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 /**
- * PEANUTS: a verbatim copy of dev.nxnative.android.Ui (package-private upstream) on the same resources, so Peanuts screens look the same without an upstream edit.
+ * PEANUTS: a verbatim copy of dev.peanuts.app.Ui (package-private upstream) on the same resources, so Peanuts screens look the same without an upstream edit.
  * Check against upstream: diff Ui.java PUi.java | grep -v "^[<>] *\(package\|import dev\|public\)".
  * The launcher's building blocks, in code like the rest of the launcher (no layouts, no AndroidX), in the banana palette (res/values/colors.xml, values-night for dark
  * mode; themes.xml's Theme.Banana). One small design system so every screen looks the same:

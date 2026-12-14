@@ -15,7 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 
 /**
  * The jump by letter (HomeOrder.letters, HomeOrder.jump). By touch: a rail of the letters a long list sorted by name has, at the page's right edge (Grid,

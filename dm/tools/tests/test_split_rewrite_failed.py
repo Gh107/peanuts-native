@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 TOOLS = REPO / 'dm/gfx/tools'
-PACK = REPO / 'android/app/src/ondevice/java/dev/nxnative/android/PackService.java'
+PACK = REPO / 'android/app/src/ondevice/java/dev/peanuts/app/PackService.java'
 PHRASE = 'the rewrite beside the split failed'
 ENV = ('DM_GAME', 'PN_REWRITE_BESIDE_DONE', 'DM_UE_HOST', 'DM_UE_HOST_LIB', 'DM_UE_MODULES', 'DM_OODLE_HOST', 'DM_OODLE_MODULES', 'DM_SPLIT_DECODER_OFF', 'DM_OODLE_OOZ', 'DM_OODLE_OOZ_LIB')
 

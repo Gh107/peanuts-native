@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 UI = APP / 'main/java/dev/peanuts/ui'
-BANANA = APP / 'main/java/dev/nxnative/android'
+BANANA = APP / 'main/java/dev/peanuts/app'
 TEST = APP / 'jvmtest/java/dev/peanuts/ui/AmbientJvmTest.java'
 
 

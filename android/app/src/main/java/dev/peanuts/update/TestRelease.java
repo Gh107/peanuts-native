@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Map;
 
-import dev.nxnative.android.BuildConfig;
+import dev.peanuts.app.BuildConfig;
 
 /**
  * A release in a folder in place of GitHub, for trying the update on a device without one (peanuts-docs/development/UPDATES.md, Trying it): test builds only, never the

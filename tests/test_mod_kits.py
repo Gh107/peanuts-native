@@ -33,7 +33,7 @@ public class Context {
     public Context getApplicationContext() { return this; }
     public InputStream open(String path) throws IOException { return new FileInputStream(new File(assets, path)); }
 }''',
-    'dev/nxnative/android/BuildConfig.java': '''package dev.nxnative.android;
+    'dev/peanuts/app/BuildConfig.java': '''package dev.peanuts.app;
 public final class BuildConfig { public static final String NX_KITS = "bundled", VERSION_NAME = "0.1.11", NX_KITS_KEY = "key", NX_PROFILES = "", NX_DMSH_VK_CHAIN = ""; public static final boolean NX_MOD_KITS = true; }''',
 }
 
@@ -288,7 +288,7 @@ class Wiring(unittest.TestCase):
         self.assertNotRegex(s[s.index('private void checkKits()'):s.index('private void changeKit(')], r'changeKit|ModKits\.apply', 'a check never applies')
         self.assertEqual(s.count('PortInstall.convert('), 1)
         self.assertIn('confirm((x, w) -> convert(m, of))', s, 'a conversion only after its question')
-        self.assertIn('ModsSection.convertAsk(', read(APP / 'src/main/java/dev/nxnative/android/MainActivity.java'), 'Play asks before it starts such a mod')
+        self.assertIn('ModsSection.convertAsk(', read(APP / 'src/main/java/dev/peanuts/app/MainActivity.java'), 'Play asks before it starts such a mod')
         self.assertIn('else if (dev.peanuts.build.ModKits.fetches()) card.addView(KitsUi.modRow(a));', read(JAVA / 'ui/LibrarySettings.java'))
         self.assertIn('r("Mod kits", "kit")', read(JAVA / 'ui/SettingsSections.java'))
 

@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 APP = REPO / 'android/app/src'
 BUILD = APP / 'main/java/dev/peanuts/build'
 UI = APP / 'main/java/dev/peanuts/ui'
-UP = APP / 'main/java/dev/nxnative/android'
+UP = APP / 'main/java/dev/peanuts/app'
 SRC = [BUILD / n for n in ('BuildHistory.java', 'BuildTime.java', 'BuildListener.java', 'BuildPercent.java')]
 TEST = APP / 'jvmtest/java/dev/peanuts/build/BuildHistoryJvmTest.java'
 
@@ -104,7 +104,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('public static void openBuild(android.app.Activity act, String titleId)', read(UP / 'GamePagePort.java'))
         self.assertIn('getDeclaredMethod("onResumeViews")', read(UP / 'GamePagePort.java'), 'back on Home the file access card shows only without the access')
         ctl = read(APP / 'main/java/dev/peanuts/ctl/Ctl.java')
-        self.assertIn('dev.nxnative.android.GamePagePort.openBuild(a, id);', ctl, "nav to=game: a game without a build opens at its Build area")
+        self.assertIn('dev.peanuts.app.GamePagePort.openBuild(a, id);', ctl, "nav to=game: a game without a build opens at its Build area")
         self.assertIn('CtlPort.openBuilds(a, tab);', ctl, 'nav to=builds')
 
     def test_a_stop_at_the_companion_is_ready(self):

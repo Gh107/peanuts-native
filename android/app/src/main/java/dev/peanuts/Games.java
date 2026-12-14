@@ -8,7 +8,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The launcher's game list (dev.nxnative.android.Game, package-private) read through reflection, so no upstream class needs a hook. */
+/** The launcher's game list (dev.peanuts.app.Game, package-private) read through reflection, so no upstream class needs a hook. */
 final class Games {
     static final class Entry {
         final String titleId, name, gameDir, packDir;
@@ -22,7 +22,7 @@ final class Games {
     static List<Entry> load(Context c) {
         List<Entry> out = new ArrayList<>();
         try {
-            Class<?> game = Class.forName("dev.nxnative.android.Game");
+            Class<?> game = Class.forName("dev.peanuts.app.Game");
             Method load = game.getDeclaredMethod("load", Context.class);
             load.setAccessible(true);
             Field titleId = field(game, "titleId"), name = field(game, "name"), gameDir = field(game, "gameDir"), packDir = field(game, "packDir");

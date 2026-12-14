@@ -19,7 +19,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
-import dev.nxnative.android.R;
+import dev.peanuts.app.R;
 import dev.peanuts.PeanutsPrefs;
 import dev.peanuts.Screens;
 import dev.peanuts.ui.Feel;
@@ -92,7 +92,7 @@ public final class WhoPlaysActivity extends Activity {
     private List<UsersPort.User> users;
     private final java.util.Map<String, View> cards = new java.util.HashMap<>();
     private Bottom bottom;
-    private dev.nxnative.android.BananaBackgroundView bananas;
+    private dev.peanuts.app.BananaBackgroundView bananas;
     private LinearLayout alwaysHolder;   // "Always X" under the cards, made anew for the picked user
 
     @SuppressWarnings("deprecation")   // the untyped overload, the only one before API 33
@@ -112,7 +112,7 @@ public final class WhoPlaysActivity extends Activity {
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
         FrameLayout frame = new FrameLayout(this);
-        bananas = new dev.nxnative.android.BananaBackgroundView(this);
+        bananas = new dev.peanuts.app.BananaBackgroundView(this);
         frame.addView(bananas, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));   // the app's drifting peanuts, as on Home
         root.addView(frame, new LinearLayout.LayoutParams(wide ? 0 : ViewGroup.LayoutParams.MATCH_PARENT, wide ? ViewGroup.LayoutParams.MATCH_PARENT : 0, 1));
         FrameLayout inline = new FrameLayout(this);
@@ -121,7 +121,7 @@ public final class WhoPlaysActivity extends Activity {
         bottom = new Bottom(this, inline);
         frame.addView(top(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         bottom.set(Bottom.onSecondScreen(this) ? this::panel : null);   // one screen: the cards play on a tap, Always is under them
-        dev.nxnative.android.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
+        dev.peanuts.app.PadFocus.watch(getWindow());   // a controller's focus frame, as on Home and in Settings
     }
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putString("picked", picked); }
@@ -233,7 +233,7 @@ public final class WhoPlaysActivity extends Activity {
     private UsersPort.User user(String uid) { UsersPort.User u = find(uid); return u != null ? u : users.get(0); }
 
     /** Whether this user has a save of the game: a file in their folder of its save (UserSaves.has: the game's save folder, a picked one as well) */
-    private boolean hasSave(String uid) { return tid != null && dev.nxnative.android.UserSaves.has(this, tid, uid); }
+    private boolean hasSave(String uid) { return tid != null && dev.peanuts.app.UserSaves.has(this, tid, uid); }
 
     // ---- The second screen: the game or the picked user, Play as or Continue as, for touch ----
 

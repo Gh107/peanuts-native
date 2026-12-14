@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 MII = REPO / 'android/app/src/main/java/dev/peanuts/mii'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/peanuts/mii/MiiEditStateJvmTest.java'
-SOURCES = [MII / n for n in ('MiiStore.java', 'MiiImport.java', 'MiiEditState.java')] + [MII.parents[1] / 'nxnative/android/Streams.java']   # MiiImport reads its head through Streams (Android 12)
+SOURCES = [MII / n for n in ('MiiStore.java', 'MiiImport.java', 'MiiEditState.java')] + [MII.parents[1] / 'peanuts/app/Streams.java']   # MiiImport reads its head through Streams (Android 12)
 EDITOR = MII / 'MiiEditor.java'
 
 

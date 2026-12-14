@@ -50,7 +50,7 @@ public final class FolderKinds {
     private static String savesBefore;
 
     /**
-     * The Saves folder (issue #1270: PeanutsPrefs.saveDir, dev.nxnative.android.DefaultSaves): one folder, where each game's save goes in a folder named after
+     * The Saves folder (issue #1270: PeanutsPrefs.saveDir, dev.peanuts.app.DefaultSaves): one folder, where each game's save goes in a folder named after
      * its title ID, so a sync app such as Syncthing can reach them. Setting it, picking another or turning it off copies every game's save across first (never
      * deleting, and never over a save unasked: two different saves are asked about); a game that runs, a copy that fails, or the old folder out of reach leaves
      * the setting as it was. A game with a save folder of its own (Folders) keeps that one.
@@ -74,7 +74,7 @@ public final class FolderKinds {
             new FolderKind.Hooks() {
                 @Override public void added(Activity a, String path, Runnable done) {
                     String before = savesBefore;
-                    String why = dev.nxnative.android.DefaultSaves.refuse(path);
+                    String why = dev.peanuts.app.DefaultSaves.refuse(path);
                     if (why != null) {
                         PeanutsPrefs.saveDir(a, before);
                         PUi.explain(a, "Not a saves folder", why, path).setPositiveButton("OK", null).setOnDismissListener(x -> done.run()).show();
@@ -83,31 +83,31 @@ public final class FolderKinds {
                     // LibraryFolders.picked stored the new folder before this hook: the old one is put back until the last answer, so a game started meanwhile
                     // plays where it did (DefaultSaves.changed); the new one is stored only once the saves are in place
                     PeanutsPrefs.saveDir(a, before);
-                    dev.nxnative.android.DefaultSaves.changed(a, before, path, ok -> { PeanutsPrefs.saveDir(a, ok ? path : before); done.run(); });
+                    dev.peanuts.app.DefaultSaves.changed(a, before, path, ok -> { PeanutsPrefs.saveDir(a, ok ? path : before); done.run(); });
                 }
                 @Override public void removing(Activity a, String path, Runnable remove) {
                     // out of reach: nothing can be copied back, so it stops, as a game's start does. The folder itself gone or no All files access (unreachable): a
                     // folder gone for good can still be turned off, after a warning that the app's older copies play then. Only one game's folder in it gone:
                     // that game's card fixes it (Fix the saves folder); turning off without a copy would leave every other game on its older copy
-                    String gone = dev.nxnative.android.DefaultSaves.outOfReach(a, path);
+                    String gone = dev.peanuts.app.DefaultSaves.outOfReach(a, path);
                     if (gone != null) {
-                        boolean folder = dev.nxnative.android.DefaultSaves.unreachable(a, path) != null;
+                        boolean folder = dev.peanuts.app.DefaultSaves.unreachable(a, path) != null;
                         android.app.AlertDialog.Builder b = PUi.explain(a, folder ? "Saves folder out of reach" : "A game's save folder is gone",
-                                gone + (folder ? "" : " Its card on Home has \"Fix the saves folder\", which puts its save back first.") + " " + dev.nxnative.android.DefaultSaves.NOT_CHANGED, path)
+                                gone + (folder ? "" : " Its card on Home has \"Fix the saves folder\", which puts its save back first.") + " " + dev.peanuts.app.DefaultSaves.NOT_CHANGED, path)
                                 .setPositiveButton("OK", null);
                         if (folder) b.setNeutralButton("Turn off anyway", (d, w) -> PUi.confirmDanger(a, "Turn off without copying?",
                                         "The saves in " + path + " cannot be read now, so none is copied back. Each game then plays its copy in the app's storage, which may be "
                                         + "older, or a new empty save. Nothing is deleted: once the folder is back, set it again, and each game with two different saves is asked about.",
-                                        "Turn off anyway", () -> { dev.nxnative.android.DefaultSaves.forget(a, path); remove.run(); }));
+                                        "Turn off anyway", () -> { dev.peanuts.app.DefaultSaves.forget(a, path); remove.run(); }));
                         b.show();
                         return;
                     }
                     PUi.confirmDanger(a, "Turn off the saves folder?", "Each game's save is copied back into the app's storage and plays from there. A game with a different "
                             + "save in each place asks which one to keep. The saves in " + path + " stay as they are: nothing is deleted.", "Turn off",
-                            () -> dev.nxnative.android.DefaultSaves.changed(a, path, null, ok -> { if (ok) remove.run(); }));
+                            () -> dev.peanuts.app.DefaultSaves.changed(a, path, null, ok -> { if (ok) remove.run(); }));
                 }
                 @Override public CharSequence state(Context c, String path) {
-                    int n = dev.nxnative.android.DefaultSaves.count(path);
+                    int n = dev.peanuts.app.DefaultSaves.count(path);
                     return n == 0 ? "No saves in it yet" : n == 1 ? "Saves of 1 game" : "Saves of " + n + " games";
                 }
                 @Override public String removeLabel() { return "Turn off"; }

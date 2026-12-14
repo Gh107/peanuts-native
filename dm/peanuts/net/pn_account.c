@@ -67,7 +67,7 @@ static void id_init(void) {   // at the first sign-in, after start has set the e
 }
 // A game token renewed during the run: Nextendo's game token lasts 24 hours and a start takes one with 4 left, so a run that outlives it would fail its next
 // sign-in (after a disconnect, or a new online session). The game's process asks Nextendo for a new one before the old one runs out and hands it here
-// (dev.nxnative.android.Native.nextendoToken, nxlaunch.c); the next id_token carries it. Never logged. It does not read the environment itself: a call before
+// (dev.peanuts.app.Native.nextendoToken, nxlaunch.c); the next id_token carries it. Never logged. It does not read the environment itself: a call before
 // start has set it would have settled the account (PID) on none for the whole run, so id_init stays the first sign-in's
 __attribute__((visibility("default"))) void nxhost_nextendo_token(const char *t) {
     if (!token_ok(t)) { LOG("[RED] online: account: a renewed game token that is not one (its length or characters): the old one stays"); return; }

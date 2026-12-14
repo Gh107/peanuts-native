@@ -41,7 +41,7 @@ import dev.peanuts.local.RoomState;
  * marked, the names as the game set them. The host also sees the room code, when each other player joined (PlayersList.joined, T1), and Remove on every
  * other row, asked once inline (Bridge.localKick), with the
  * result under the list. While there is no room, a line in the list's place: waiting for the game's local play, or why the room was left (PlayersList).
- * dev.nxnative.android.ModsPanel adds the tab while the run has Peanuts Local (LocalStart.on, or a co-op node: Bridge.localRoomSafe().present) and hands it the panel's box. The room is
+ * dev.peanuts.app.ModsPanel adds the tab while the run has Peanuts Local (LocalStart.on, or a co-op node: Bridge.localRoomSafe().present) and hands it the panel's box. The room is
  * read at most twice a second and only while the tab is in sight; in a run started without choosing (LocalGame), before a room, the tab shows in the same
  * look a card (ready, or no Wi-Fi, or why the last room ended), the rooms nearby as rows with a mark whether each shows up in the game, and a row for a room
  * code the list does not find, in the same words for every game; the list is built again only when what it shows changed, the controller's focus

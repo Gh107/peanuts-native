@@ -34,7 +34,7 @@ public final class CatalogActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(PUi.col(this, dev.nxnative.android.R.color.bn_bg));
+        frame.setBackgroundColor(PUi.col(this, dev.peanuts.app.R.color.bn_bg));
         setContentView(frame);
         LinearLayout content = PUi.page(this, frame, 640);
         content.addView(PUi.header(this, PUi.back(this, v -> finish()), "Dual-screen companions", PUi.button(this, "Refresh", PUi.Kind.TONAL, v -> load())));

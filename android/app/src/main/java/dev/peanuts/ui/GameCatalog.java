@@ -65,7 +65,7 @@ final class GameCatalog {
         List<Entry> out = new ArrayList<>();
         int id = c.getResources().getIdentifier("peanuts_games", "raw", c.getPackageName());
         if (id != 0) try (InputStream in = c.getResources().openRawResource(id)) {
-            JSONObject j = new JSONObject(new String(dev.nxnative.android.Streams.readAll(in), StandardCharsets.UTF_8));
+            JSONObject j = new JSONObject(new String(dev.peanuts.app.Streams.readAll(in), StandardCharsets.UTF_8));
             appVersion = j.optString("app_version", "");
             JSONArray games = j.getJSONArray("games");
             for (int i = 0; i < games.length(); i++) {
@@ -152,7 +152,7 @@ final class GameCatalog {
     static Facts facts(String titleId) {
         Facts f = new Facts();
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.Profile").getDeclaredMethod("of", String.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("of", String.class);
             m.setAccessible(true);
             Object p = m.invoke(null, titleId);
             if (p == null) return f;

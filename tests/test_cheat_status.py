@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 NXLAUNCH = ROOT / 'android/app/src/main/cpp/nxlaunch.c'
-NATIVE = ROOT / 'android/app/src/main/java/dev/nxnative/android/Native.java'
+NATIVE = ROOT / 'android/app/src/main/java/dev/peanuts/app/Native.java'
 INC = ROOT / 'dm/peanuts/peanuts_cheats.inc'
 
 
@@ -28,8 +28,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('private static native byte[] cheatStatusUtf8();', native)
         self.assertIn('static native int cheatsReload();', native)
         launch = NXLAUNCH.read_text(encoding='utf-8')
-        self.assertIn('Java_dev_nxnative_android_Native_cheatStatusUtf8', launch)
-        self.assertIn('Java_dev_nxnative_android_Native_cheatsReload', launch)
+        self.assertIn('Java_dev_peanuts_app_Native_cheatStatusUtf8', launch)
+        self.assertIn('Java_dev_peanuts_app_Native_cheatsReload', launch)
 
 
 class Bridge(unittest.TestCase):
@@ -60,13 +60,13 @@ int nxhost_cheats_reload(void) { return 7; }
 int main(void) {
 #ifdef AVAILABLE
     memset(want, 'x', sizeof want - 1); memcpy(want, "Money\ton\tcode\t\n", 15);
-    char *s = Java_dev_nxnative_android_Native_cheatStatusUtf8(NULL, NULL);
+    char *s = Java_dev_peanuts_app_Native_cheatStatusUtf8(NULL, NULL);
     assert(s && !strcmp(s, want));
-    assert(Java_dev_nxnative_android_Native_cheatsReload(NULL, NULL) == 7);
+    assert(Java_dev_peanuts_app_Native_cheatsReload(NULL, NULL) == 7);
 #else
-    char *s = Java_dev_nxnative_android_Native_cheatStatusUtf8(NULL, NULL);
+    char *s = Java_dev_peanuts_app_Native_cheatStatusUtf8(NULL, NULL);
     assert(s && !*s);
-    assert(Java_dev_nxnative_android_Native_cheatsReload(NULL, NULL) == -2);
+    assert(Java_dev_peanuts_app_Native_cheatsReload(NULL, NULL) == -2);
 #endif
     free(s);
     return 0;
@@ -89,7 +89,7 @@ int main(void) {
     def test_utf8_status(self):
         native = NATIVE.read_text(encoding='utf-8')
         line = next(l for l in native.splitlines() if 'static String cheatStatus()' in l)
-        harness = '''package dev.nxnative.android;
+        harness = '''package dev.peanuts.app;
 public class StatusTest {
     static byte[] bytes;
     private static byte[] cheatStatusUtf8() { return bytes; }
@@ -109,7 +109,7 @@ public class StatusTest {
             test = Path(td) / 'StatusTest.java'
             test.write_text(harness, encoding='utf-8')
             subprocess.run(['javac', '-encoding', 'UTF-8', '-d', td, str(test)], check=True)
-            subprocess.run(['java', '-cp', td, 'dev.nxnative.android.StatusTest'], check=True)
+            subprocess.run(['java', '-cp', td, 'dev.peanuts.app.StatusTest'], check=True)
 
 
 if __name__ == '__main__':
