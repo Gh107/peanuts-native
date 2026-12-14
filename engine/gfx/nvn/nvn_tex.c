@@ -6,6 +6,7 @@
 // Linear storage counts pixel rows, also for block-compressed formats. The block depth nibble and the pixel rows were found by digitalhivehub against the original
 // NVN driver (nxnative PR #11) and taken from MacNativeGames 3c482a7, with the shapes of t_tex_layout.
 #include "nvn_tex.h"
+#include "../../include/pn_rt_env.h"
 #include <stdlib.h>   // PEANUTS: getenv (sparse3d_std_on)
 #include <string.h>
 
@@ -98,7 +99,7 @@ static int sparse_tile_h(unsigned bpb) { return bpb == 1 ? 5 : bpb == 2 || bpb =
 // (log2 5 / 5 / 4 / 4 / 4). Laid out with the automatic 1-GOB block height instead (128x32x16-texel tiles of BC6H), Metroid Prime Remastered's 512x256x368 BC6H / DXT1 light
 // volumes, whose tiles the game maps from pages it filled in the standard shape, were deswizzled scattered over the volume: the volumetric fog and the arm came out unlit.
 // Sizes are unchanged for whole tiles (t_tex S3). DM_SPARSE3D_STD=0 keeps the automatic layout (the comparison switch)
-static int sparse3d_std_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_SPARSE3D_STD"); on = !e || atoi(e) != 0; } return on; }   // DM_SPARSE3D_STD=0: the old layout
+static int sparse3d_std_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_SPARSE3D_STD"); on = !e || atoi(e) != 0; } return on; }   // DM_SPARSE3D_STD=0: the old layout
 static int sparse3d_tile(unsigned bpb, unsigned *th, unsigned *td) {
     if (bpb == 1 || bpb == 2) { *th = 2; *td = 5; return 1; }
     if (bpb == 4) { *th = 2; *td = 4; return 1; }
