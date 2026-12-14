@@ -1,0 +1,17 @@
+[package]
+name = "golden"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Automated byte-exact equivalence and timing harness comparing patch_nso.py vs crates/rewriter"
+
+[dependencies]
+archives = { path = "../archives" }
+hex.workspace = true
+pnk-patchops.workspace = true
+pnk-profile.workspace = true
+rewriter = { path = "../rewriter" }
+shader-split = { path = "../shader-split" }
+spv-passes = { path = "../spv-passes" }
+sha2.workspace = true

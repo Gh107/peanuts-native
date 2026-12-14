@@ -5,6 +5,7 @@ members = [
     "shader-split",
     "rewriter",
     "spv-passes",
+    "golden",
     "rt-config",
     "rt-gpu-hal",
     "rt-framegen",
