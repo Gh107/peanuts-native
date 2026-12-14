@@ -12,6 +12,16 @@
 // Single producer (the replay thread), single consumer (the encoder thread); the consumer spins for a short while when the ring runs empty and then sleeps on a futex.
 #if defined(__ANDROID__)
 #include "vka.h"
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define ENC_LIVE_BOOL(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (int)(def); })
+#define ENC_LIVE_U32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (uint32_t)atomic_load_explicit(&l_->field, memory_order_relaxed) : (uint32_t)(def); })
+#else
+#define ENC_LIVE_BOOL(field, def) ((int)(def))
+#define ENC_LIVE_U32(field, def) ((uint32_t)(def))
+#endif
 #include <linux/futex.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -517,10 +527,10 @@ void vka_enc_sync(void) {
 void vka_enc_start(VkCommandBuffer cb) {
     vka_enc_sync();
     extern int vka_gp_active;
-    if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
-    { int bt = VKA_ENV("DM_VK_ENC_BATCH", 4096); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // live: from this submission
-    { int us = VKA_ENV("DM_VK_ENC_SPIN", 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
-    { int tb = VKA_ENV("DM_VK_ENC_TAIL", 16384); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
+    if (!ENC_LIVE_BOOL(enc_enabled, 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
+    { uint32_t bt = ENC_LIVE_U32(enc_batch, 4096u); g_batch = bt > (1u << 20) ? (1u << 20) : bt; }   // live: from this submission
+    { uint32_t us = ENC_LIVE_U32(enc_spin_us, 200u); atomic_store_explicit(&g_spin_ns, (uint64_t)(us > 100000u ? 100000u : us) * 1000, memory_order_relaxed); }   // live: from this submission
+    { uint32_t tb = ENC_LIVE_U32(enc_tail_every, 16384u); atomic_store_explicit(&g_tail_every, tb > (1u << 20) ? (1u << 20) : tb, memory_order_relaxed); }   // live: from this submission
     atomic_store(&g_ecb, cb);
 }
 // Before vkEndCommandBuffer, a submit, or any other use of the command buffer or its pool: every call made

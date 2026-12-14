@@ -13,6 +13,13 @@
 #include "vka_memu_abi.h"
 #include "vka_memu_helpers_spv.h"
 #include "vka_spvpatch.h"
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"
+#define MEMU_LIVE_U32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (uint32_t)atomic_load_explicit(&l_->field, memory_order_relaxed) : (uint32_t)(def); })
+#else
+#define MEMU_LIVE_U32(field, def) ((uint32_t)(def))
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -158,7 +165,7 @@ int vka_memu_arena(VkCommandBuffer cb, VkBuffer *buf, VkBuffer *ctl, uint32_t *c
         for (int i = 0; i < NARENA && k < 0; i++) if (!g_ar[i].buf) k = i;
         if (k < 0) { VRED_ONCE("mesh draws through compute: more than %d submissions in flight with them; the draws of this one are skipped", NARENA); return 0; }
         arena *a = &g_ar[k];
-        uint32_t maxw = (uint32_t)((uint64_t)VKA_ENV("DM_VK_MESH_EMU_MB", 256) << 18), want = 4u << 20;   // (words: 16 MiB to start)
+        uint32_t maxw = (uint32_t)((uint64_t)MEMU_LIVE_U32(mesh_emu_mb, 256u) << 18), want = 4u << 20;   // (words: 16 MiB to start)
         uint32_t rng = V.props.limits.maxStorageBufferRange / 4; if (rng && maxw > rng) maxw = rng;   // (bound whole as a storage buffer)
         if (maxw < want) want = maxw;
         if (a->buf && a->cp && a->cp[VKA_MEMU_CTL_ASKED] > a->words && a->words < maxw) {   // the last submission asked for more: larger, up to the limit
