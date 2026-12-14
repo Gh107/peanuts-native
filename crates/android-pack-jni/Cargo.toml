@@ -1,0 +1,35 @@
+[package]
+name = "android-pack-jni"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
+description = "Thin JNI cdylib bridge (libpeanuts_pack.so) for PackService"
+
+[lib]
+name = "peanuts_pack"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+archives = { path = "../archives" }
+hex.workspace = true
+jni.workspace = true
+pnk.workspace = true
+pnk-format.workspace = true
+rewriter = { path = "../rewriter" }
+rt-config = { path = "../rt-config" }
+serde.workspace = true
+serde_json.workspace = true
+shader-split = { path = "../shader-split" }
+sha2.workspace = true
+spv-passes = { path = "../spv-passes" }
+
+# Android's allocator (scudo) serializes the rewriter's many small allocations across threads: on an AYN Thor
+# (Snapdragon 8 Gen 2) about 60% of a large main's rewrite went to its locks and atomics. The workspace takes it with local_dynamic_tls:
+# this library is loaded with dlopen (System.loadLibrary, ctypes), and bionic refuses a dlopened library with static TLS (initial-exec).
+[target.'cfg(target_os = "android")'.dependencies]
+mimalloc.workspace = true
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
