@@ -1,0 +1,14 @@
+[package]
+name = "spv-passes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
+description = "Safe Rust SPIR-V post-passes and C ABI replacing vk_android_spv.py and spvn.c"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+thiserror.workspace = true
