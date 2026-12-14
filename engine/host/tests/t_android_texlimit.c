@@ -370,6 +370,18 @@ int main(void) {
       CHECK(!vktl_dead_kind(f, old, 0, 0, 0, 1, 1), "an image that can be uploaded again is the limit's business, not this rule's");
       CHECK(!vktl_dead_kind(f, old, 1, 1, 0, 1, 1) && !vktl_dead_kind(f, old, 1, 0, 1, 1, 1), "held / busy or still in flight: live");
       CHECK(!vktl_dead_kind(f, 0, 1, 0, 0, 1, 1) && !vktl_dead_kind(5, 9, 1, 0, 0, 1, 1), "never used, or a frame counter behind it: live"); }
+    // Adaptive-HAL image cache ceiling: bounds MidRange/tight bloat while preserving active ws_bytes and VKTL_FLOOR.
+    { vktl_in base = {.mem_total = 7322 * MIB, .mem_avail = 1197 * MIB, .img_bytes = 800 * MIB, .ws_bytes = 300 * MIB, .psi_some10 = 0.0};
+      uint64_t uncap = vktl_limit(&base, &fix, 0);
+      CHECK(uncap == 800 * MIB + 1197 * MIB - 512 * MIB, "without hal_cap_bytes, MidRange RAM rule reaches %llu MiB", (unsigned long long)(uncap >> 20));
+      vktl_in mid_norm = base; mid_norm.hal_cap_bytes = 768 * MIB;
+      CHECK(vktl_limit(&mid_norm, &fix, 0) == 768 * MIB, "MidRange hal_cap 768 MiB caps bloat");
+      vktl_in mid_tight = base; mid_tight.hal_cap_bytes = 512 * MIB;
+      CHECK(vktl_limit(&mid_tight, &fix, 1) == 512 * MIB, "MidRange tight hal_cap 512 MiB caps bloat");
+      vktl_in ws_win = base; ws_win.ws_bytes = 680 * MIB; ws_win.hal_cap_bytes = 512 * MIB;
+      CHECK(vktl_limit(&ws_win, &fix, 0) == 680 * MIB, "active working set above hal_cap_bytes stays protected");
+      vktl_in floor_clamp = base; floor_clamp.hal_cap_bytes = 256 * MIB;
+      CHECK(vktl_limit(&floor_clamp, &fix, 0) == VKTL_FLOOR, "hal_cap_bytes below VKTL_FLOOR clamps to floor"); }
     if (!fails) printf("t_android_texlimit: ok\n");
     return fails != 0;
 }

@@ -373,6 +373,11 @@ uint8_t pn_hal_bcn_nvn_bit(int32_t nvn_format);
 
 bool pn_hal_bcn_needs_fallback(uint8_t effective_mask, int32_t nvn_format);
 
+uint32_t pn_hal_tex_cache_cap_mb(PnDeviceTier device_tier,
+                                 uint32_t tex_cache_budget_mb,
+                                 uint32_t mem_avail_mb,
+                                 bool pressed);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
