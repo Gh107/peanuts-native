@@ -1,10 +1,10 @@
-name: rust-core
+name: Core Engine & Rust Workspace
 
 on:
   push:
-    branches: [dev, core-v2, core-0.1.0]
+    branches: [main, dev, core-v2]
   pull_request:
-    branches: [dev, core-v2, core-0.1.0]
+    branches: [main, dev, core-v2]
   workflow_dispatch:
 
 permissions:
@@ -81,6 +81,13 @@ jobs:
           fi
       - name: Check Rust formatting (rustfmt edition 2024)
         run: cargo fmt --manifest-path crates/Cargo.toml -p spv-passes -- --check
+      - name: Check Rust formatting on changed files (pull requests)
+        if: github.event_name == 'pull_request'
+        run: |
+          mapfile -t rs_files < <(git diff --name-only "${{ github.event.pull_request.base.sha }}..HEAD" -- 'crates/**/*.rs')
+          if [ "${#rs_files[@]}" -gt 0 ]; then
+            rustfmt --edition 2024 --check "${rs_files[@]}"
+          fi
       - name: Configure JDK 17 and Android SDK env
         run: |
           if [ -n "${JAVA_HOME_17_X64:-}" ]; then
@@ -92,6 +99,13 @@ jobs:
           fi
       - name: Run unified Rust core gate
         run: python3 scripts/rust_core_gate.py
+      - name: Compile and run native host C texture limit test
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -D_GNU_SOURCE \
+            -I engine/gfx/vk_android -I engine/include -I engine/gfx/nvn/include \
+            -I third_party/vulkan-headers/include \
+            engine/host/tests/t_android_texlimit.c -o "$RUNNER_TEMP/t_android_texlimit"
+          "$RUNNER_TEMP/t_android_texlimit"
       - name: Syntax-check C ABI & conformance files with Android NDK clang
         run: |
           NDK_ROOT=""

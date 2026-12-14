@@ -8,7 +8,7 @@
 #   to review it in a comment that mentions them: GitHub requests reviews only from accounts with access to the repository, and a mention reaches
 #   every account. Nothing of the pull request is checked out or run: its file names and patches come from the API, the kit notes from its base
 #   branch, game_lane.py from the default branch, whose copy of this file pull_request_target runs. Values reach the scripts as environment variables.
-name: game-lane
+name: Games & Kits Lane
 
 on:
   pull_request:
@@ -112,7 +112,7 @@ jobs:
             gh api "repos/$REPO/labels" -f name=game-lane -f color=0e8a16 -f description="Changes one game's files only (CONTRIBUTING.md, The game lane)" > /dev/null
           gh api "repos/$REPO/issues/$PR/labels" -f 'labels[]=game-lane' > /dev/null
           who=''
-          if gh api -X GET -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/peanuts/kits/games/$game.tsv" -f ref="$BASE" > "$tmp/notes" 2> /dev/null; then
+          if gh api -X GET -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/kits/games/$game.tsv" -f ref="$BASE" > "$tmp/notes" 2> /dev/null; then
             who=$(python3 scripts/game_lane.py authors "$tmp/notes" | grep -vixF -- "$AUTHOR" | sed 's/^/@/' | paste -sd ' ' || true)
           fi
           [ -n "$who" ] || { echo "no other author named in its kit notes: the maintainer reviews it"; exit 0; }

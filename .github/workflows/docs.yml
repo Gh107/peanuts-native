@@ -1,0 +1,59 @@
+name: Docs & Switch Reference
+
+on:
+  pull_request:
+    branches: [main, dev, core-v2]
+    paths:
+      - 'peanuts-docs/**'
+      - 'CONTRIBUTING.md'
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'engine/**'
+      - 'crates/**'
+      - 'games/**'
+      - 'scripts/docs_style.py'
+      - 'packer/tests/test_docs.py'
+      - '.github/workflows/docs.yml'
+  push:
+    branches: [main, dev, core-v2]
+    paths:
+      - 'peanuts-docs/**'
+      - 'CONTRIBUTING.md'
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'scripts/docs_style.py'
+      - 'packer/tests/test_docs.py'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  docs-verify:
+    name: Markdown Links, Anchors, and Style
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check Markdown links, anchors, and doc indexes
+        run: python3 packer/tests/test_docs.py
+      - name: Check docs style on branch diff
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/docs_style.py "${{ github.event.pull_request.base.sha }}" HEAD

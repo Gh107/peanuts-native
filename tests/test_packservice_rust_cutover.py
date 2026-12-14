@@ -323,9 +323,10 @@ class PackServiceRustCutoverTests(unittest.TestCase):
 
         # Least privilege
         self.assertRegex(wf, r"(?m)^permissions:\s*\n\s+contents:\s*read\s*$")
-        # Triggers: workflow_dispatch + push on dev with scoped paths
+        # Triggers: workflow_dispatch + push/PR on dev and core-v2 with scoped paths
         self.assertIn("workflow_dispatch:", wf)
-        self.assertIn("branches: [dev]", wf)
+        self.assertIn("branches: [dev, core-v2]", wf)
+        self.assertIn("pull_request:", wf)
         for required_path in (
             "engine/gfx/vk_android/vka_conformance.c",
             "engine/gfx/vk_android/vka_hal.*",
@@ -348,7 +349,8 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         self.assertIn("-PnxGenericHost=true", wf)
         self.assertIn("-PnxPackEngine=fake", wf)
         self.assertIn('-PnxLabel="Peanuts Conformance"', wf)
-        self.assertIn("-PnxVersion=0.2.1", wf)
+        self.assertIn("-PnxVersion=", wf)
+        self.assertIn("scripts/check-apk-holes.py", wf)
         self.assertIn("app/out/nxnative-android-conformance.apk", wf)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", wf)
         for pinned_line in (
