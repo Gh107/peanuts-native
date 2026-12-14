@@ -633,6 +633,7 @@ static void sh_save(unsigned slot) {   // the slot's last use is done: its segme
 }
 static int g_sub_cont;
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
+static void dcp_sub_reset(unsigned k);
 void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture prepare, not only when replaying the first handle
     int cont = g_sub_cont; g_sub_cont = 0;
     if (!cont) vka_shadow_discard();
@@ -668,6 +669,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     sh_save(k);   // the slot's segment timestamps, kept for reports whose effects run later (carried to a signal), before this use resets them
     uint64_t done = vka_done();
     for (unsigned i = 0; i < NSLOT; i++) if (g_slot_ts[i] && g_slot[i].fence <= done) gpu_slot_done(i);
+    dcp_sub_reset(k);
     g_cb = g_slot[k].cb;
     vk.vkResetCommandBuffer(g_cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -1362,13 +1364,38 @@ static VkImage sconv_image(VkFormat f, uint32_t w, uint32_t h) { return sconv_im
 // PEANUTS(upstream-candidate) begin: key dcp_pipeline by (format, ms) and select sampler2DMS shader for multisample depth resolve
 static struct { VkFormat f; int ms; VkPipeline p; } g_dcp[16]; static int g_ndcp;
 static VkPipelineLayout g_dcp_lay; static VkDescriptorSetLayout g_dcp_dsl; static VkShaderModule g_dcp_vs, g_dcp_fs, g_dcpm_fs; static VkSampler g_dcp_smp;
+enum { DCP_MAXPOOLS = 4 };
+static VkDescriptorPool g_dcp_pool[NSLOT][DCP_MAXPOOLS]; static int g_dcp_npool[NSLOT], g_dcp_cur_pool[NSLOT];
+static void dcp_sub_reset(unsigned k) {
+    for (int i = 0; i < g_dcp_npool[k]; i++) vk.vkResetDescriptorPool(V.dev, g_dcp_pool[k][i], 0);
+    g_dcp_cur_pool[k] = 0;
+}
+static VkDescriptorSet dcp_alloc_set(void) {
+    if (!g_dcp_dsl) return VK_NULL_HANDLE;
+    unsigned k = (g_slot_i - 1) % NSLOT;
+    for (;;) {
+        int i = g_dcp_cur_pool[k];
+        if (i == g_dcp_npool[k]) {
+            if (i == DCP_MAXPOOLS) { VRED_ONCE("scaled depth copy: descriptor pools exhausted in one submission"); return VK_NULL_HANDLE; }
+            VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256};
+            VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = 1, .pPoolSizes = &ps};
+            if (vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dcp_pool[k][i])) { VRED_ONCE("scaled depth copy: descriptor pool not made"); return VK_NULL_HANDLE; }
+            g_dcp_npool[k]++;
+        }
+        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_dcp_pool[k][i], .descriptorSetCount = 1, .pSetLayouts = &g_dcp_dsl};
+        VkDescriptorSet s = VK_NULL_HANDLE; VkResult r = vk.vkAllocateDescriptorSets(V.dev, &ai, &s);
+        if (!r) return s;
+        if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) { VRED_ONCE("scaled depth copy: vkAllocateDescriptorSets %d", r); return VK_NULL_HANDLE; }
+        g_dcp_cur_pool[k]++;
+    }
+}
 static VkPipeline dcp_pipeline(VkFormat f, int ms) {
     for (int i = 0; i < g_ndcp; i++) if (g_dcp[i].f == f && g_dcp[i].ms == ms) return g_dcp[i].p;
-    if (g_ndcp == 16 || !V.push_desc) return VK_NULL_HANDLE;
+    if (g_ndcp == 16) return VK_NULL_HANDLE;
     VkResult r = 0;
     if (!g_dcp_lay) {
         VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
-        VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 1, .pBindings = &b};
+        VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0, .bindingCount = 1, .pBindings = &b};
         VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT, 0, 6 * sizeof(float)};
         VkShaderModuleCreateInfo mv = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_vert, .pCode = vka_rot_vert};
         VkShaderModuleCreateInfo mf = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_depthcopy_frag, .pCode = vka_depthcopy_frag};
@@ -1425,9 +1452,17 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = dr, .layerCount = 1, .pDepthAttachment = &a};
         VkDescriptorImageInfo ii = {g_dcp_smp, sv, VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+        VkDescriptorSet dcp_set = VK_NULL_HANDLE;
+        if (!V.push_desc) {
+            dcp_set = dcp_alloc_set();
+            if (!dcp_set) return 0;
+            wr.dstSet = dcp_set;
+            vk.vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
+        }
         vk.vkCmdBeginRendering(g_cb, &ri);
         vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-        vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dcp_lay, 0, 1, &wr);
+        if (V.push_desc) vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dcp_lay, 0, 1, &wr);
+        else vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dcp_lay, 0, 1, &dcp_set, 0, NULL);
         vk.vkCmdPushConstants(g_cb, g_dcp_lay, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
         vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &dr);
         vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
