@@ -117,7 +117,7 @@ jobs:
         run: |
           mkdir -p out-release
           APK="out-release/peanuts-native-conformance-${{ inputs.tag }}.apk"
-          cp app/out/nxnative-android-conformance.apk "$APK"
+          cp app/out/peanuts-native-conformance.apk "$APK"
           python3 scripts/check-apk-holes.py "$APK"
           AAPT2="$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -n 1)"
           if [ -x "$AAPT2" ]; then

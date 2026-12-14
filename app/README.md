@@ -76,7 +76,7 @@ micromamba create -p <dump drive>\peanuts-env -f android\environment.yml
 
 ```sh
 packer/android/build.sh <work dir>                                   # once (and after a change to dm_pack.c, the translator or the pins): <work dir>/stage
-cd app && ./gradlew -PnxPackStage=<work dir>/stage apk         # → app/out/nxnative-android.apk
+cd app && ./gradlew -PnxPackStage=<work dir>/stage apk         # → app/out/peanuts-native.apk
 ```
 
 Every APK carries the packer that prepares a game on the phone (ONDEVICE.md, In the APK): CPython 3.14 and the repository's tools, the translator and SPIRV-Tools; `-PnxPackStage` (or `NX_PACK_STAGE` in the environment) names the stage `packer/android/build.sh` makes, and Gradle stops and says what to run without it. `-PnxPackEngine=fake` builds a simulated packer instead, for work on the screens (its packs are placeholders that never start). Size (2026-11-03): 23.8 MB, of which the packer is 20.9 MB (`libpython3.14.so` 5.8, `python.zip` 6.0, `libdmsh_xlate.so` 4.2, SPIRV-Tools 2.75, `tools.zip` 2.1, `libnxpack.so` 0.01, all stored); without it the APK was 2.8 MB.
