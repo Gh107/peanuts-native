@@ -149,7 +149,7 @@ class Tools(unittest.TestCase):
         for data in a.values():
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 self.assertEqual(len(z.namelist()), 2)
-                self.assertTrue(all(n == 'kit.tsv' or re.fullmatch(r'dm/games/[0-9A-F]{16}/mod_ports/[a-z0-9-]+\.tsv', n) for n in z.namelist()), z.namelist())
+                self.assertTrue(all(n == 'kit.tsv' or re.fullmatch(re.escape(kits.KIT_GAMES) + r'[0-9A-F]{16}/mod_ports/[a-z0-9-]+\.tsv', n) for n in z.namelist()), z.namelist())
                 self.assertEqual({i.compress_type for i in z.infolist()}, {zipfile.ZIP_STORED}, 'stored: no computer\'s own compression in the bytes')
         with tempfile.TemporaryDirectory() as t:
             d = self.tree(t)

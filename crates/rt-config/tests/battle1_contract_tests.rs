@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Battle 1 Runtime Config Contract & Key Matrix Tests
+// Peanuts Native — Battle 1 Runtime Config Contract & Key Matrix Tests
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

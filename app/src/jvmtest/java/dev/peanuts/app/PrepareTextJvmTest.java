@@ -187,7 +187,7 @@ public final class PrepareTextJvmTest {
                 + "build log with a bug report.") && f.fix.equals(PrepareText.FIX_UPDATE) && f.id.equals(PrepareText.ID_TOOL_BUG), "a bug in a tool: no Retry: " + f.text);
         plain(said, "an exception's card");
         // the Hades build of 0.1.10: a profile without shader_groups (games/game.py's KeyError), Retry offered and tried nine times
-        f = PrepareText.toolStopped(step, 1, "[RED] KeyError: '/data/data/dev.nxnative.android.peanuts/files/pack/0713c1c492aa248f/repo/dm/games/0100535012974000/game.tsv "
+        f = PrepareText.toolStopped(step, 1, "[RED] KeyError: '/data/data/dev.nxnative.android.peanuts/files/pack/0713c1c492aa248f/repo/games/0100535012974000/game.tsv "
                 + "has no key shader_groups' (game.py:30)", log);
         plain(f.text, "a profile without a key");
         check(f.id.equals(PrepareText.ID_PROFILE_KEY) && f.fix.equals(PrepareText.FIX_UPDATE) && f.text.equals(step + " stopped: this app version's setup for this game lacks "

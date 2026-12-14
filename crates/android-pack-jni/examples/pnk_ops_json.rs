@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Live JSON Contract Fixture Generator
+// Peanuts Native — Live JSON Contract Fixture Generator
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native packer architecture by igawa6.
@@ -6,13 +6,14 @@
 use std::fs;
 use std::path::PathBuf;
 
+use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};
 use archives::romfs::build_romfs;
 use archives::sarc::build_sarc;
 use archives::yaz0::compress_slice as yaz0_compress;
 use ed25519_dalek::SigningKey;
 use peanuts_pack::{
     compile_profile_file, diff_kit_impact_files, extract_archive_to_dir, install_kit_file, probe_kit_file,
-    rewrite_nso_file, split_shaders_to_dir,
+    rewrite_nso_file, rewrite_pack_modules, split_shaders_to_dir,
 };
 use pnk::ops::error_json;
 use pnk_format::{build_pnk_zip, canonical_module_digest, key_id_hex, sign_kit_toml, TrustPolicy};
@@ -158,6 +159,61 @@ fn main() {
         format!("{{\"ok\":true,\"patched_sha256\":\"{sha}\"}}"),
     )
     .unwrap();
+
+    // Multi-module .nup + patches.tsv + sdk_patches.tsv fixture for rewritePack JSON contract tests.
+    let mut sdk_text = vec![0u8; 0x1000];
+    sdk_text[0..4].copy_from_slice(&0x1400_0002u32.to_le_bytes());
+    sdk_text[4..8].copy_from_slice(&0x1000u32.to_le_bytes());
+    sdk_text[0x100..0x104].copy_from_slice(&0xD503_201Fu32.to_le_bytes());
+    sdk_text[0x104..0x108].copy_from_slice(&0xD65F_03C0u32.to_le_bytes());
+    let sdk_nso = build_uncompressed_nso(&sdk_text, &ro, &vec![0u8; 0x1000], 0, [0x55u8; 32]);
+
+    let pack_nup_path = out_dir.join("fixture_pack.nup");
+    fs::write(
+        &pack_nup_path,
+        build_nup(&[NupBuildPackage {
+            title_id: 0x0100_0000_0001_0000,
+            version: 65536,
+            kind: NupPackageKind::Update,
+            flags: 0,
+            exefs: &[("main", &nso), ("sdk", &sdk_nso)],
+            romfs: &[("Data/info.txt", b"ok")],
+        }]),
+    )
+    .unwrap();
+
+    let game_dir = out_dir.join("fixture_game");
+    fs::create_dir_all(&game_dir).unwrap();
+    let main_bid = "44".repeat(16);
+    let sdk_bid = "55".repeat(16);
+    fs::write(
+        game_dir.join("game.tsv"),
+        format!("title_id\t0x0100000000010000\nmodules\tmain sdk\nbuild\tv65536\t1.0.0\tmain={main_bid}\tsdk={sdk_bid}\n"),
+    )
+    .unwrap();
+    fs::write(
+        game_dir.join("patches.tsv"),
+        format!("format\t1\ncut\t{main_bid}\t0x100\t210000d4\t1f2003d5\tsvc cut\n"),
+    )
+    .unwrap();
+    let sdk_tsv_path = out_dir.join("fixture_sdk_patches.tsv");
+    fs::write(
+        &sdk_tsv_path,
+        format!("format\t1\ncut\t{sdk_bid}\t0x100\t1f2003d5\t1f2003d5\tsdk keep-nop cut\n"),
+    )
+    .unwrap();
+
+    let pack_out = out_dir.join("rewrite_pack_out");
+    let pack_json = rewrite_pack_modules(
+        &format!("{}#update/65536", pack_nup_path.display()),
+        &pack_out,
+        &game_dir,
+        Some(&sdk_tsv_path),
+        "",
+        None,
+    )
+    .unwrap();
+    fs::write(out_dir.join("rewrite_pack_ok.json"), pack_json).unwrap();
 }
 
 fn ed25519_pubkey(seed: &[u8; 32]) -> [u8; 32] {

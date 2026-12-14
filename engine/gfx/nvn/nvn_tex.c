@@ -7,6 +7,7 @@
 // NVN driver (nxnative PR #11) and taken from MacNativeGames 3c482a7, with the shapes of t_tex_layout.
 #include "nvn_tex.h"
 #include <stdlib.h>   // PEANUTS: getenv (sparse3d_std_on)
+#include <string.h>
 
 typedef struct { uint8_t bpb, bw, bh; } fmt_t;   // Bytes per block, block width, block height (for uncompressed formats block width and height = 1)
 
@@ -282,4 +283,37 @@ int nvn_tbuf_rows(uint64_t n, uint32_t bpb, uint32_t align, uint32_t *w, uint32_
     uint64_t r = (uint64_t)*w * bpb; r = (r + align - 1) / align * align;
     *row = (uint32_t)r;
     return *h == 1 || r == (uint64_t)NVN_TBUF_ROW * bpb;   // several rows must lie back to back, as the wrapped address assumes
+}
+
+size_t nvn_tex_linear_stride(const nvn_texdesc *d, const nvn_texlayout *l, size_t fallback) {
+    if (d->stride) return d->stride;
+    if (d->height && (d->flags & 0x50)) return (size_t)(l->layer_size / d->height);
+    return fallback;
+}
+
+int nvn_tex_write_linear(const nvn_texdesc *d, const nvn_texlayout *l, unsigned level, unsigned layer0,
+                         int xoffset, int yoffset, int zoffset, int width, int height, int depth,
+                         size_t row_stride, uint8_t *dst_base, const uint8_t *src,
+                         size_t *out_stride, size_t *out_src_stride,
+                         void (*prepare)(void *dst, size_t len)) {
+    int bw, bh, bpb = nvn_fmt_bpb(d->format, &bw, &bh);
+    int nz = depth ? depth : 1;
+    if (!bpb || !(d->flags & 0x50) || d->target != 1 || level || layer0 || zoffset || nz != 1 || bw != 1 || bh != 1 ||
+        xoffset < 0 || yoffset < 0 || width < 0 || height < 0 ||
+        (uint64_t)xoffset + (uint64_t)width > d->width || (uint64_t)yoffset + (uint64_t)height > d->height)
+        return -1;
+    if (!width || !height) return 0;
+    size_t stride = nvn_tex_linear_stride(d, l, 0);
+    size_t bytes = (size_t)width * (size_t)bpb, x = (size_t)xoffset * (size_t)bpb;
+    size_t src_stride = row_stride ? row_stride : bytes;
+    if (out_stride) *out_stride = stride;
+    if (out_src_stride) *out_src_stride = src_stride;
+    if (x + bytes > stride || src_stride < bytes) return -2;
+    size_t dst_off = (size_t)yoffset * stride + x;
+    size_t span = (size_t)(height - 1) * stride + bytes;
+    if (dst_off + span > l->size) return -2;
+    uint8_t *dst = dst_base + dst_off;
+    if (prepare) prepare(dst, span);
+    for (int y = 0; y < height; y++) memcpy(dst + (size_t)y * stride, src + (size_t)y * src_stride, bytes);
+    return 1;
 }

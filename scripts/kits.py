@@ -206,7 +206,7 @@ def tools_files(repo, g, mode, r, files=None, apk=True):
     inc = [ant(p.replace('$it', g)) for m, scope, p in r['include'] if m == mode and (apk or scope == 'all')]
     out = {}
     for sub, f in (files if files is not None else walk(repo, g)).items():
-        path = f'games/{g}/{sub}'
+        path = f'{TOOLS_GAMES}{g}/{sub}'
         if any(x.match(path) for x in inc) and not any(x.match(path) for x in r['exclude']):
             out[path] = f
     return out

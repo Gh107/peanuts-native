@@ -3,7 +3,7 @@ name: conformance-apk
 on:
   workflow_dispatch:
   push:
-    branches: [core-v2]
+    branches: [dev]
     paths:
       - 'engine/gfx/vk_android/vka_conformance.c'
       - 'engine/gfx/vk_android/vka_hal.*'

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 //! Function-matched cuts (`packer/nso_match.py`): a rule names a complete unwind function by its size and fingerprints (the SHA-256 of
 //! its words with only relocation addresses normalized, and of its direct callees' bodies or imported names), and gives cuts relative to
 //! its start. A rule applies only when exactly one function matches; a patch of several implementations only when exactly one of them does.
@@ -446,4 +449,243 @@ pub fn resolve(image: &[u8], text_end: usize, rules: &[MatchRule], outcomes: &mu
         }
     }
     Ok(cuts)
+}
+
+/// Built-in SDK-wide `MATCH_CUTS` rules matching `packer/sdk_patches.py`.
+pub fn builtin_sdk_match_rules() -> BTreeMap<String, Vec<MatchRule>> {
+    const NODE_AREA: &str = "AddressRegionManager node area 1 GB → 62 MB";
+    const ALIGNMENT: &str = "AllocateAddressRegion: regions of 4 MB and more aligned to 2 MB, as SDK 20";
+
+    let mov = |old: &str, value: u32| -> String {
+        let b0 = u32::from_str_radix(&old[..2], 16).unwrap();
+        let b3 = u32::from_str_radix(&old[6..8], 16).unwrap();
+        let rd = b0 & 31;
+        if b3 == 0x32 {
+            format!("orr w{rd},wzr,#{value:#x}")
+        } else {
+            format!("mov w{rd},#{value:#x}")
+        }
+    };
+
+    let node = |size: usize,
+                fingerprints: &[&str],
+                limit: usize,
+                limit_old: &str,
+                limit_new: &str,
+                occupied: usize,
+                occupied_old: &str,
+                occupied_new: &str|
+     -> MatchRule {
+        MatchRule {
+            name: NODE_AREA.to_string(),
+            functions: vec![MatchFn {
+                size,
+                fingerprints: fingerprints.iter().map(|s| (*s).to_string()).collect(),
+                cuts: vec![
+                    (
+                        limit,
+                        limit_old.to_string(),
+                        limit_new.to_string(),
+                        format!(
+                            "AddressRegionManager constructor: node area limit {} → {}",
+                            mov(limit_old, 0x3fe0_0000),
+                            mov(limit_new, 0x3e0_0000)
+                        ),
+                    ),
+                    (
+                        occupied,
+                        occupied_old.to_string(),
+                        occupied_new.to_string(),
+                        format!(
+                            "AddressRegionManager constructor: length of the node area registered as an occupied region {} → {}",
+                            mov(occupied_old, 0x3fe0_0000),
+                            mov(occupied_new, 0x3e0_0000)
+                        ),
+                    ),
+                ],
+            }],
+            multi: false,
+        }
+    };
+
+    let align = |size: usize, fingerprints: &[&str], old_32m: &str, old_1g: &str, old_4m: &str| -> MatchRule {
+        MatchRule {
+            name: ALIGNMENT.to_string(),
+            functions: vec![MatchFn {
+                size,
+                fingerprints: fingerprints.iter().map(|s| (*s).to_string()).collect(),
+                cuts: vec![
+                    (
+                        0x64,
+                        old_32m.to_string(),
+                        "0b04a052".to_string(),
+                        format!(
+                            "AllocateAddressRegion: alignment of regions from 32 MB to 1 GB {} → mov w11,#0x200000 (2 MB, as SDK 20)",
+                            mov(old_32m, 0x200_0000)
+                        ),
+                    ),
+                    (
+                        0x6c,
+                        old_1g.to_string(),
+                        "0a04a052".to_string(),
+                        format!(
+                            "AllocateAddressRegion: alignment of regions of 1 GB and more {} → mov w10,#0x200000 (2 MB, as SDK 20)",
+                            mov(old_1g, 0x4000_0000)
+                        ),
+                    ),
+                    (
+                        0x70,
+                        old_4m.to_string(),
+                        "0804a052".to_string(),
+                        format!(
+                            "AllocateAddressRegion: alignment of regions from 4 MB to 32 MB {} → mov w8,#0x200000 (2 MB, as SDK 20)",
+                            mov(old_4m, 0x40_0000)
+                        ),
+                    ),
+                ],
+            }],
+            multi: false,
+        }
+    };
+
+    let sdk_rules = vec![
+        node(
+            276,
+            &["5c81bb821d119d00ffcda6c3a4f1b827fc08c084fa53995e3a6262b5bf37cded"],
+            0x10,
+            "e9230b32",
+            "097ca052",
+            0xb0,
+            "e9230b32",
+            "097ca052",
+        ),
+        node(
+            272,
+            &["6fe2b1b95eced45e081611b786a8ff80b656bdcad6bd58082ee3264f5163ec44"],
+            0x10,
+            "e8230b32",
+            "087ca052",
+            0xac,
+            "e9230b32",
+            "097ca052",
+        ),
+        node(
+            272,
+            &[
+                "3ab9bc1471da6658c861c809d8aa43b3be34fd78a65f7136cb346e442a52968b",
+                "14660c33f9b064a429405d34d1ab0d1b8fd3867d5b335e2831afb59c2a399746",
+            ],
+            0x10,
+            "08fca752",
+            "087ca052",
+            0xac,
+            "09fca752",
+            "097ca052",
+        ),
+        node(
+            240,
+            &[
+                "cd7fb0efd387e5676d349376acf368b706116e089c30485f2d33970d9fb23145",
+                "d16909674e7f982f2fe1c765f7cd366341c2aaa9eb56a28c52a48d3c1057a126",
+                "3549234b3e27a013791bbd834b5ff7dd501a5826c4216c80961bd996eef556ea",
+            ],
+            0x10,
+            "08fca752",
+            "087ca052",
+            0xa4,
+            "09fca752",
+            "097ca052",
+        ),
+        node(
+            244,
+            &["b02f0514e2cc25a65261ec23cefa9a1fe7b244b3db741f183deb334935541eee"],
+            0x10,
+            "08fca752",
+            "087ca052",
+            0x7c,
+            "09fca752",
+            "097ca052",
+        ),
+        node(
+            276,
+            &["8960fe237061c387226a3775daf750a646dd0ee12eccf3d1340248683a6a7d78"],
+            0x10,
+            "08fca752",
+            "087ca052",
+            0x7c,
+            "09fca752",
+            "097ca052",
+        ),
+        node(
+            328,
+            &["5f2f7a70fa5c25aeb7020f75dc785fd6ffe6c2f5c72d8fcb30e0ea9a0bb4bbc5"],
+            0x18,
+            "08fca752",
+            "087ca052",
+            0xa4,
+            "09fca752",
+            "097ca052",
+        ),
+        node(
+            300,
+            &["224e86858a769644c9ebfe39c77e214c7ac5f853c156118dd3136eba25ed64bf"],
+            0x18,
+            "08fca752",
+            "087ca052",
+            0xa4,
+            "09fca752",
+            "097ca052",
+        ),
+        node(
+            332,
+            &["6d2c1d5b09b45ecc467fb4a5d7a4c7c88015ba19798969418def4eaf83e6774d"],
+            0x18,
+            "08fca752",
+            "087ca052",
+            0xa4,
+            "09fca752",
+            "097ca052",
+        ),
+        align(
+            352,
+            &[
+                "006abd214d94c93386735550cee4fe7708bc1f0d1812663123cfa3b9611f1533",
+                "42167e4d3c710e11937e45a9e420fdd0ed9a410386c17da4d1d896b847d3b0d6",
+            ],
+            "eb030732",
+            "ea030232",
+            "e8030a32",
+        ),
+        align(
+            360,
+            &["b8c0853dcad6b42ca2d504945c9944dd913a991297499e700a97a85bcf5a77c2"],
+            "0b40a052",
+            "0a00a852",
+            "0808a052",
+        ),
+        align(
+            352,
+            &[
+                "4bec18d9a1f8c73408e95b54d971b2ae87ccb5451b185e3378c05801ad03fa39",
+                "57ad718ebd4e8ebf49a3199c62e1ba2002867df5d124cfee6b4d30aeffee0b8d",
+            ],
+            "0b40a052",
+            "0a00a852",
+            "0808a052",
+        ),
+        align(
+            388,
+            &[
+                "bb9debe722dc0807c947365b7acfb1aa84f82af125e981f31b1d02b44d8032c8",
+                "58845d068f4e828c39e03f66fbe03487387404183b0bcc14068eb45b571d2c02",
+            ],
+            "0b40a052",
+            "0a00a852",
+            "0808a052",
+        ),
+    ];
+
+    let mut out = BTreeMap::new();
+    out.insert("sdk".to_string(), sdk_rules);
+    out
 }

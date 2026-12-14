@@ -60,6 +60,8 @@ Add-on content: `<index>.nsp` in `DM_AOC_DIR` (symlink or file) points to the ad
 
 `DM_ROMFS_OVERLAY` works as before: a mod's folder is checked first, ahead of the direct NSP RomFS.
 
+A mod port's edits of the game's own text archives read them through the same reader (`GameFilesBridge.romfsFile`, `NspDirect.readRomfsFileOrFail`, #1552).
+
 ## What it does not read directly
 
 Direct mode refuses (with an actionable error message; use `.nup` import instead):

@@ -60,7 +60,7 @@ typedef struct { uint32_t magic, nstage; NVNshaderData sd[6]; uint64_t serial; }
 
 typedef struct { uint32_t magic, fenced; uint64_t fence; } sync_t;   /* fenced 2: by WindowAcquireTexture; PEANUTS: 3 from a GL fence, fence = the GL layer's handle (hle_nvn.c GL interop) */                           FITS(sync_t, NVNsync);
 typedef struct { const pool_t *pool; int64_t off; } ev_builder_t;                             FITS(ev_builder_t, NVNeventBuilder);
-typedef struct { uint32_t magic; volatile uint32_t *val; } ev_t;                              FITS(ev_t, NVNevent);
+typedef struct { uint32_t magic; volatile uint32_t *val; const pool_t *pool; int64_t off; } ev_t; FITS(ev_t, NVNevent);
 
 typedef struct { NVNdevice *dev; void *native; int32_t ntex, interval; NVNtexture *tex[4]; } win_builder_t;
 FITS(win_builder_t, NVNwindowBuilder);
@@ -83,6 +83,8 @@ typedef struct {
     int32_t tex_base, samp_base;         // Host-table bases of the texture / sampler pool this command buffer last bound (hle_nvn.c dpool_add; 0 = the first pool of its kind)
     size_t ctl_size;                     // Bytes in the last control memory block supplied by the game (the host records no control commands)
     int64_t copy_row, copy_img;          // PEANUTS: the last SetCopyRowStride / SetCopyImageStride recorded (0: none, tightly packed), for the bytes a buffer ↔ texture copy names (hle_nvn.c copy_span)
+    uint64_t mem_size;                   // GetCommandMemorySize: used + free as of the last segment switch (AddCommandMemory, a host-lent segment, a lent room's tail given back), then fixed until the next one, as on NVN.
+                                         // One aligned store per switch: a thread reading it while another records into the buffer sees a steady value (hle_nvn.c, at GetCommandMemorySize)
 } cmd_t;                                                                                   FITS(cmd_t, NVNcommandBuffer);
 
 // ---------- State objects (defaults follow the NVN / GL defaults) ----------
@@ -276,7 +278,7 @@ int prog_key_ready(const prog_t *p, unsigned stage);   // PEANUTS: the key was m
 void nvn_ctl_lens(const void *control, uint32_t *nctl, uint32_t *ncode);   // a control section's bytes in the shader key and its code area's length (NVN or NVN2), hle_nvn.c
 void mtl_reg_samp(int id, const samp_par *p);
 void mtl_prog_release(prog_t *p);
-void mtl_prog_forget(const prog_t *p);   // program finalize, submit lock held: drop it from every queue's bindings
+void mtl_prog_forget(const prog_t *p, uint64_t serial);   // program finalize, submit lock held: drop it from every queue's bindings (serial: the one it retires, or 0; nvn_progsnap.h nvn_prog_bound_gone)
 void mtl_prog_prefetch(const prog_t *p);   // loads a new program's shader libraries in the background (nvn_mtl.m)
 // New serial (> 0, globally increasing)
 uint64_t nvn_new_serial(void);

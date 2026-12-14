@@ -11,6 +11,7 @@
 #include "vka_fd_alias.h"
 #include "../../peanuts/peanuts_memory_probe.h"   // PEANUTS: guest-buffer remap probe (#47)
 #include "vka_tlsig.h"
+#include "vka_compwake.h"
 #include "vk_android.h"   // PEANUTS: vka_guest_enabled
 #include "vka_auto.h"
 #include "vka_hal.h"
@@ -88,6 +89,22 @@ uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropert
 }
 
 static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name) { for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1; return 0; }
+
+static uint32_t read_ram_total_mb(void) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 8192u;
+    char line[256];
+    uint32_t mb = 8192u;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long kb = 0;
+        if (sscanf(line, "MemTotal: %lu kB", &kb) == 1 && kb > 0ul) {
+            mb = (uint32_t)((kb + 512ul) / 1024ul);
+            break;
+        }
+    }
+    fclose(f);
+    return mb ? mb : 8192u;
+}
 
 static void *completion_main(void *arg);
 static void tl_host_init(void);   // "Host-signalled timelines" below
@@ -420,17 +437,25 @@ static int init_once(void) {
     int has_tl = f12.timelineSemaphore || (x_tl && f_tl.timelineSemaphore);
     int has_dr = dev_v13 ? f13.dynamicRendering : (x_dr && f_dr.dynamicRendering);
     if (!has_tl || !has_dr) { VRED("the device lacks timeline semaphores (%d) or dynamic rendering (%d)", has_tl, has_dr); return 0; }
-    int bcn_native = (int)f2.features.textureCompressionBC;
-    if (bcn_native) {
-        static const VkFormat bcn_req[] = {
+    uint8_t bcn_mask = 0u;
+    if (f2.features.textureCompressionBC) {
+        static const VkFormat bcn_req[7] = {
             VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK,
             VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK,
         };
+        const VkFormatFeatureFlags bcn_feats = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
         for (size_t i = 0; i < sizeof bcn_req / sizeof *bcn_req; i++) {
             VkFormatProperties fp;
             vk.vkGetPhysicalDeviceFormatProperties(V.pd, bcn_req[i], &fp);
-            if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) { bcn_native = 0; break; }
+            if ((fp.optimalTilingFeatures & bcn_feats) == bcn_feats) bcn_mask |= (uint8_t)(1u << i);
         }
+    }
+    int bcn_native = bcn_mask != 0u;
+    int has_d24_s8 = 0;
+    {
+        VkFormatProperties fp_d24;
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_D24_UNORM_S8_UINT, &fp_d24);
+        has_d24_s8 = (fp_d24.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
     }
     fxfb.geometryStreams = VK_FALSE; V.xfb = x_xfb && fxfb.transformFeedback;   // PEANUTS: transform feedback (vka_tf.c): captures of stream 0 only
     V.fb_loop = x_fbl && ffbl.attachmentFeedbackLoopLayout && ffbd.attachmentFeedbackLoopDynamicState;   // PEANUTS: feedback loops (vka_draw.c)
@@ -472,7 +497,7 @@ static int init_once(void) {
     if (V.xfb && !(vk.vkCmdBindTransformFeedbackBuffersEXT && vk.vkCmdBeginTransformFeedbackEXT && vk.vkCmdEndTransformFeedbackEXT)) V.xfb = 0;   // PEANUTS: transform feedback (vka_tf.c)
     if (V.fb_loop && !vk.vkCmdSetAttachmentFeedbackLoopEnableEXT) V.fb_loop = 0;   // PEANUTS: feedback loops
     VLOG("attachment feedback loops (VK_EXT_attachment_feedback_loop_layout + _dynamic_state): %s", V.fb_loop ? "on: a draw sampling its own attachment says so (DM_VK_FB_LOOP=0: off)" :
-         x_fbl ? "extensions without the features" : !want_fbl ? "off (DM_VK_FB_LOOP=0)" : "not on this device");
+         x_fbl ? "extensions without the features" : !want_fbl ? "off (DM_VK_FB_LOOP=0 or DM_VK_NO_FB_LOOP=1)" : "not on this device");
     fp_wrap_compiles();
     vka_shader_addr64_hook(f2.features.shaderInt64);   // PEANUTS: under the pool-reads hook (vka_shader.c csm_addr64)
     vka_shader_pfb_hook();   // (over the FPCR wrapper: the module it makes is the rewritten one)
@@ -591,10 +616,11 @@ static int init_once(void) {
 #else
     int vsc = -1;
 #endif
-    V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+    int scaled_missing = 0;
     {   static const VkFormat sc[] = {VK_FORMAT_R8G8_USCALED, VK_FORMAT_R8G8B8A8_USCALED, VK_FORMAT_R16G16_SSCALED, VK_FORMAT_R16G16_USCALED, VK_FORMAT_R16G16B16A16_SSCALED, VK_FORMAT_R16G16B16A16_USCALED};
-        int no = 0; for (unsigned i = 0; i < sizeof sc / sizeof *sc; i++) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, sc[i], &fp); no += !(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT); }
-        VLOG("scaled vertex formats: the driver lists %d of %u without VERTEX_BUFFER; %s (DM_VK_VIN_SCALED_CVT=%d: the other way)", no, (unsigned)(sizeof sc / sizeof *sc),
+        for (unsigned i = 0; i < sizeof sc / sizeof *sc; i++) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, sc[i], &fp); scaled_missing += !(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT); }
+        V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : ((scaled_missing > 0) || (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && V.qcom_old));
+        VLOG("scaled vertex formats: the driver lists %d of %u without VERTEX_BUFFER; %s (DM_VK_VIN_SCALED_CVT=%d: the other way)", scaled_missing, (unsigned)(sizeof sc / sizeof *sc),
              V.vin_scaled_cvt ? "fetched as integers and converted in the vertex shader" : "used as they are", !V.vin_scaled_cvt); }   // (the value that turns it the other way)
     auto_log(&(vka_auto_in){.driver_id = V.driver_id, .qcom_old = V.qcom_old, .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
@@ -639,7 +665,26 @@ static int init_once(void) {
          V.push_desc ? "yes" : "no", V.max_push, V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no", V.idx8 ? "yes" : "no", V.divisor ? "yes" : "no", V.logic_op ? "yes" : "no",
          V.dual_src ? "yes" : "no", V.geom ? "yes" : "no", V.tess ? "yes" : "no", (unsigned long long)V.ub_align, (unsigned long long)V.ub_range, (unsigned long long)V.sb_align, V.subgroup_size, V.subgroup_min, V.subgroup_max);
     void vka_driver_notes(void); vka_driver_notes();   // what driver_open did before the log was open (the Turnip UBWC hint)
-    vka_hal_init(V.driver_id, V.props.vendorID, V.props.apiVersion, V.placed, V.fd_alias, bcn_native);
+    vka_hal_caps_in_t hal_caps = {
+        .driver_id = V.driver_id,
+        .vendor_id = V.props.vendorID,
+        .device_id = V.props.deviceID,
+        .api_version = V.props.apiVersion,
+        .placed = V.placed,
+        .fd_alias = V.fd_alias,
+        .bcn_native = bcn_native,
+        .bcn_native_mask = bcn_mask,
+        .bcn_mask_probed = 1,
+        .scaled_vertex_missing = (uint8_t)(scaled_missing > 255 ? 255 : scaled_missing),
+        .scaled_vertex_probed = 1,
+        .has_d24_s8 = has_d24_s8,
+        .has_sampler_minmax = V.minmax,
+        .has_sparse_binding = (int)f2.features.sparseBinding,
+        .max_push_constants_size = V.props.limits.maxPushConstantsSize,
+        .subgroup_size = V.subgroup_size,
+        .ram_total_mb = read_ram_total_mb(),
+    };
+    vka_hal_init_caps(&hal_caps);
     vka_shadow_init();
     if (vka_hal_mem_strategy() != VKA_MEM_SHADOW && !V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
@@ -839,6 +884,7 @@ static after_rec *g_after;
 static uint64_t g_fence, g_submitted, g_done;
 static pthread_mutex_t g_fmu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_fcv = PTHREAD_COND_INITIALIZER, g_scv = PTHREAD_COND_INITIALIZER;
+static int g_comp_idle;   // the completion thread sleeps on g_scv (under g_fmu): vka_fence_post wakes it only then
 
 uint64_t vka_fence_last(void) { return __atomic_load_n(&g_fence, __ATOMIC_ACQUIRE); }   // PEANUTS(upstream-candidate)
 uint64_t vka_fence_next(void) { pthread_mutex_lock(&g_fmu); uint64_t f = g_fence + 1; __atomic_store_n(&g_fence, f, __ATOMIC_RELEASE); pthread_mutex_unlock(&g_fmu); return f; }   // PEANUTS(upstream-candidate)
@@ -852,7 +898,8 @@ void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *, int)) 
     }
     g_post[fence % POST_RING] = (post_rec){fence, ops, n, run};
     if (fence > g_submitted) g_submitted = fence;
-    pthread_cond_broadcast(&g_scv); pthread_mutex_unlock(&g_fmu);
+    vkcw_wake(&g_scv, g_comp_idle);   // only while it sleeps (vka_compwake.h)
+    pthread_mutex_unlock(&g_fmu);
 }
 void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *, int)) {
     if (run) run(ops, n); else free(ops);
@@ -1146,7 +1193,7 @@ static void *completion_main(void *arg) {
     uint64_t stall_t0 = 0, stall_at = 0; int stall_logged = 0, parts_logged = 0;
     for (;;) {
         pthread_mutex_lock(&g_fmu);
-        while (g_done >= g_submitted) pthread_cond_wait(&g_scv, &g_fmu);
+        vkcw_sleep(&g_scv, &g_fmu, &g_comp_idle, &g_done, &g_submitted);   // (g_comp_idle: vka_fence_post; vka_compwake.h)
         // Wait for the next fence, not the last one handed to the queue: each fence is published (and its waiters woken) when the GPU reaches it. Waiting for the last one
         // held every earlier fence back until all work queued at that moment had run: Donkey Kong Bananza waits for its previous frame's last fence after queueing two
         // submissions of the next frame, so its wait ended only when those were done too. DM_VK_DONE_LAST=1 (live) waits for the last one, as before, for A/B runs
@@ -1397,6 +1444,11 @@ void vka_up_throttle(void) {
     double cap_mb = 256.0;
 #endif
     double cap = cap_mb * 1048576.0;
+    {   // Every batch's staging taken as still in flight first: under the cap there is nothing to wait for and no timeline query.
+        VkDeviceSize all = 0;
+        pthread_mutex_lock(&g_smu); for (sblk *b = g_busy; b; b = b->next) if (b->up) all += b->size; pthread_mutex_unlock(&g_smu);
+        if ((double)all <= cap) return;
+    }
     for (;;) {
         uint64_t udone = up_done(), oldest = UINT64_MAX; VkDeviceSize fl = 0;
         pthread_mutex_lock(&g_smu);

@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Atomic Live Controls (Quick-Menu & ctl.txt)
+// Peanuts Native — Atomic Live Controls (Quick-Menu & ctl.txt)
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

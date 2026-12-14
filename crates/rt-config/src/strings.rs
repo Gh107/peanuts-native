@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Startup & Live Configuration String Table
+// Peanuts Native — Startup & Live Configuration String Table
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

@@ -20,6 +20,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_qsched.h"
+#include "vka_cmdhandle.h"
 #include "../nvn/nvn_mtl.h"
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,7 @@ enum { J_SUB = 1, J_PRESENT, J_FORGET, J_WAIT, J_PROG_FORGET };
 typedef struct {
     int kind;
     uint64_t serial, fence, frame; int origin_ll;   // J_SUB: the queue, its window origin, the fence reserved for it, the game's frame when it submitted; J_WAIT: the queue, the fence it waits for
+    uint64_t prog_serial;                        // J_PROG_FORGET: the serial the finalize retires, or 0 (mtl_prog_forget)
     const uint8_t **h; int nh;                   // J_SUB: the command handles, in order
     qs_wsnap *ws; int nws;                       // J_SUB: what the syncs of its WAIT_SYNC records held when it was submitted
     int w0done, w0kind; volatile uint32_t *w0word; uint32_t w0mode, w0value; uint64_t w0fence;   // J_SUB: its first wait, when no event signal comes before it (qs_sub.w0kind)
@@ -355,7 +357,7 @@ static void *worker_main(void *arg) {
             vka_rp_queue_forget(j.serial);
         } else if (j.kind == J_PROG_FORGET) {   // the program's address (job_t.serial); a park still open is released first, as for a queue finalized
             if (qon) { qs_force_all(&g_qs, QS_WHY_PROG); qs_publish(); }
-            vka_rp_prog_forget((const prog_t *)(uintptr_t)j.serial);
+            vka_rp_prog_forget((const prog_t *)(uintptr_t)j.serial, j.prog_serial);
         }
         uint64_t t2 = wns(); g_busy_ns += t2 - t1; if (j.kind == J_SUB) { g_sub_ns += t2 - t1; atomic_fetch_add_explicit(&g_sub_all, t2 - t1, memory_order_relaxed); atomic_fetch_add_explicit(&g_sub_cpu_all, thread_cpu_ns() - c1, memory_order_relaxed); }
         if (j.kind == J_PRESENT && j.ticket % 300 == 0) {
@@ -396,8 +398,10 @@ static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, i
         op_hdr h; memcpy(&h, p, sizeof h);
         const void *a = p + 8;
         if (h.op == OP_END) return;
-        if (h.op == OP_JUMP) { memcpy(&p, a, 8); continue; }
-        if (h.op == OP_CALL) { uint64_t t; memcpy(&t, a, 8); if (depth < 16) fence_syncs((const uint8_t *)(uintptr_t)t, fence, depth + 1, j, cap); }
+        if (h.op == OP_JUMP) { memcpy(&p, a, 8); if (vka_cmd_bad(p)) { VRED_ONCE("submit: a JUMP to %p, which names no record: the list ends there", (const void *)p); return; } continue; }
+        if (h.op == OP_CALL) { uint64_t t; memcpy(&t, a, 8);
+            if (vka_cmd_bad((const void *)(uintptr_t)t)) VRED_ONCE("submit: a CALL to %p, which names no record: not followed", (const void *)(uintptr_t)t);
+            else if (depth < 16) fence_syncs((const uint8_t *)(uintptr_t)t, fence, depth + 1, j, cap); }
         if (h.op == OP_FENCE_SYNC) { sync_t *s; memcpy(&s, a, 8); s->fence = fence; s->fenced = 1; }
         if (h.op == OP_WAIT_SYNC && j) {
             const sync_t *s; memcpy(&s, a, 8);
@@ -418,7 +422,7 @@ static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, i
 void mtl_queue_activate(uint64_t serial) { if (up()) g_pend_serial = serial; else { uint64_t f = vka_fp_host(NULL); vka_rp_queue_activate(serial); vka_fp_back(f); } }
 void mtl_set_queue_origin_lower_left(int on) { if (up()) g_pend_origin = on != 0; else vka_rp_set_queue_origin(on); }
 void mtl_queue_forget(uint64_t serial) { if (up()) { job_t j = {J_FORGET}; j.serial = serial; push(&j); } else { uint64_t f = vka_fp_host(NULL); vka_rp_queue_forget(serial); vka_fp_back(f); } }
-void mtl_prog_forget(const prog_t *p) { if (up()) { job_t j = {J_PROG_FORGET}; j.serial = (uint64_t)(uintptr_t)p; push(&j); } else { uint64_t f = vka_fp_host(NULL); vka_rp_prog_forget(p); vka_fp_back(f); } }
+void mtl_prog_forget(const prog_t *p, uint64_t serial) { if (up()) { job_t j = {J_PROG_FORGET}; j.serial = (uint64_t)(uintptr_t)p; j.prog_serial = serial; push(&j); } else { uint64_t f = vka_fp_host(NULL); vka_rp_prog_forget(p, serial); vka_fp_back(f); } }
 void mtl_sub_begin(void) {
     if (!up()) { uint64_t f = vka_fp_host(NULL); vka_rp_sub_begin(0); vka_fp_back(f); return; }   // PEANUTS: inline reserves at commit
     g_in_sub = 1; g_cur.nh = 0;
@@ -434,8 +438,13 @@ uint64_t mtl_sub_commit(void) {
     g_in_sub = 0;
     job_t j = {J_SUB}; j.serial = g_pend_serial; j.origin_ll = g_pend_origin; j.nh = g_cur.nh;
     j.h = malloc((size_t)(j.nh ? j.nh : 1) * sizeof *j.h); if (j.nh) memcpy(j.h, g_cur.h, (size_t)j.nh * sizeof *j.h);
+    { int bad, bi; const uint8_t *bv; int n = j.nh; j.nh = vka_cmd_keep(j.h, n, &bad, &bi, &bv);   // a handle that names no record would fault in the walk below (vka_cmdhandle.h)
+      if (bad) VRED_ONCE("submit: command handle %d of %d is %p, which names no record: left out (%d of this submission)", bi, n, (const void *)bv, bad); }
     j.fence = vka_fence_next(); j.frame = vka_frame();
-    int cap = 0; for (int i = 0; i < j.nh; i++) fence_syncs(j.h[i], j.fence, 0, &j, &cap);
+    if (nvn_recorded_cmd_sync()) {
+        int cap = 0;
+        for (int i = 0; i < j.nh; i++) fence_syncs(j.h[i], j.fence, 0, &j, &cap);
+    }
     push(&j);
     return j.fence;
 }

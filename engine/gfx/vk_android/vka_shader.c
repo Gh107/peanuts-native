@@ -8,6 +8,7 @@
 #include "vka.h"
 #include "vka_memu_spv.h"
 #include "../nvn/nvn_mtl.h"
+#include "../nvn/nvn_progsnap.h"   // BindProgram records' program copies
 #include "../nvn/dmsh_chain.h"
 #include "../nvn/dmsh_chain_vk.h"
 #include "game_profile.h"
@@ -1271,11 +1272,21 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
     if (!p || !p->serial) return 0;
     pthread_mutex_lock(&g_mu); prent *e = pr_find(p->serial); if (e) *out = e->ps; pthread_mutex_unlock(&g_mu);
     if (e) return 1;
+    // memory that is no program (finalized, freed or reused by the game; BindProgram records hold copies, nvn_progsnap.h): its stages are not read, its draws are skipped
+    if (!nvn_prog_is_program(p)) {
+        out->bad |= VKA_BAD_MISSING; static _Atomic int n;
+        if (atomic_fetch_add(&n, 1) < 4) VRED("a draw names program memory that holds no program (magic %08x, serial %llu): its draws are skipped", p->magic, (unsigned long long)p->serial);
+        return 1;
+    }
     pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu);
     if (!ok) return 0;
     for (unsigned i = 0; i < p->nstage && i < 6; i++) {   // (a program has at most 6 shaders: hle_nvn.c nvnProgramSetShaders)
         uint8_t md[8];
-        if (!prog_key(p, i, md)) continue;
+        if (!prog_key(p, i, md)) {   // a stage without shader data (no control section): the program cannot draw
+            out->bad |= VKA_BAD_MISSING; static _Atomic int n;
+            if (atomic_fetch_add(&n, 1) < 8) VRED("program serial %llu stage %u has no shader data (no control section): its draws are skipped", (unsigned long long)p->serial, i);
+            continue;
+        }
         uint64_t key = vka_shlib_key(md);
         const vka_shlib *L; const dmsh_vk_entry *en = lib_find(key, &L);   // PEANUTS: or a mod's library (lib_find)
         if (!en) {

@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Native Packer CLI Smoke Tests
+// Peanuts Native — Native Packer CLI Smoke Tests
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

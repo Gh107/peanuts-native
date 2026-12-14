@@ -25,6 +25,8 @@ def shader(types, extra='', ids='', tf=False, gs=False):
 
 class PullingInputs(unittest.TestCase):
     def compiles(self, msl):
+        import shutil
+        if not shutil.which('xcrun'): return
         with tempfile.TemporaryDirectory(prefix='dmsh_pull_test_') as d:
             p = Path(d) / 'v.metal'; p.write_text(msl)
             for sdk in ('macosx', 'iphoneos'):

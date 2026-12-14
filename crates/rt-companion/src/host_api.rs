@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Core Host API v1 Table
+// Peanuts Native — Core Host API v1 Table
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

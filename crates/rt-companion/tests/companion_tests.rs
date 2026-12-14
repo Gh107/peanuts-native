@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — rt-companion Unit & FFI Header Parity Tests
+// Peanuts Native — rt-companion Unit & FFI Header Parity Tests
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

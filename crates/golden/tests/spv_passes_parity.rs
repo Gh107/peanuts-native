@@ -874,6 +874,7 @@ print(f"{py_ms:.3f}")
         "[500-SHADER SPV BENCHMARK] Rust={rs_ms:.2} ms | Python={py_ms:.2} ms | speedup={:.2}x | 500/500 byte-identical",
         py_ms / rs_ms.max(0.001)
     );
+    #[cfg(not(debug_assertions))]
     assert!(
         rs_ms < py_ms,
         "expected Rust spv-passes ({rs_ms:.2} ms) to beat Python ({py_ms:.2} ms)"

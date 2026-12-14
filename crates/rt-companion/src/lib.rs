@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Companion Host API & Extension Registry
+// Peanuts Native — Companion Host API & Extension Registry
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

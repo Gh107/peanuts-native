@@ -137,6 +137,18 @@ class ConformanceApkTests(unittest.TestCase):
         self.assertIn("int nxhost_conformance_run(", vka_conf)
         self.assertIn("vka_hal_reapply_overrides(", vka_conf)
         self.assertIn('\\"simulation\\"', vka_conf)
+        self.assertIn("rgba8_max_diff(", vka_conf)
+        self.assertIn("slope_rss > 2.0", vka_conf)
+        self.assertIn("driver_id == 21", vka_conf)
+        for sym in (
+            '"hal.adaptive"',
+            "run_hal_adaptive",
+            "vka_hal_adapt_init",
+            "vka_hal_adapt_step",
+            "vka_hal_bcn_mask",
+            "bcn_mask=0x%02x",
+        ):
+            self.assertIn(sym, vka_conf)
 
         nxlaunch = (ROOT / "app" / "src" / "main" / "cpp" / "nxlaunch.c").read_text(encoding="utf-8")
         self.assertIn("#pragma weak nxhost_conformance_run", nxlaunch)

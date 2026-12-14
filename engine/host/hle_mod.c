@@ -26,7 +26,7 @@ extern dm_mod_vertex_hook_t vka_vertex_hook;
 dm_mod_vp_adjust_t *vka_vp_adjust_get(void);
 int gate_obs_present(int id), gate_obs_attached(int id), gate_obs_max(void);
 void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param));
-#define LOG(...) do { flockfile(stderr); fprintf(stderr, "[dm] " __VA_ARGS__); fputc('\n', stderr); funlockfile(stderr); } while (0)   // as dm.h's
+#define LOG(fmt, ...) ((void)fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__))   // as dm.h's: one fprintf call, its arguments evaluated before stderr's lock is taken (#2314)
 enum { GATES = 256 };   // more than any gate number (OBS_MAX, a gate's low 8 bits)
 
 static const dm_mod_hooks_t *g_hooks[MOD_MAX];

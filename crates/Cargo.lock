@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "android-pack-jni"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "archives",
  "ed25519-dalek",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "archives"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "miniz_oxide",
  "sha2",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "golden"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "archives",
  "hex",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "peanuts-pack"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "android-pack-jni",
  "archives",
@@ -583,7 +583,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rewriter"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "capstone",
  "hex",
@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "rt-companion"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -606,18 +606,18 @@ dependencies = [
 
 [[package]]
 name = "rt-config"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "pnk-profile",
 ]
 
 [[package]]
 name = "rt-framegen"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 
 [[package]]
 name = "rt-gpu-hal"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 
 [[package]]
 name = "rustc_version"
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "shader-split"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "archives",
  "hex",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "spv-passes"
-version = "0.2.0-spike"
+version = "0.3.0-alpha.1"
 dependencies = [
  "thiserror 2.0.21",
 ]

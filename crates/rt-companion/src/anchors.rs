@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — .pnk Anchors Manifest Parser & Validator
+// Peanuts Native — .pnk Anchors Manifest Parser & Validator
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

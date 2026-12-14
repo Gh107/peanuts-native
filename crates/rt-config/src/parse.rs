@@ -468,6 +468,10 @@ impl PnEngineConfig {
         }
         if let Some(v) = get_nonempty("DM_VK_FB_LOOP") {
             self.dev.fb_loop = parse_c_bool(&v).unwrap_or(true);
+        } else if let Some(v) = get_nonempty("DM_VK_NO_FB_LOOP")
+            && parse_c_i32(&v) == Some(1)
+        {
+            self.dev.fb_loop = false;
         }
         if let Some(v) = get_nonempty("DM_VK_UBWC_RAWVIEW") {
             self.dev.ubwc_rawview = parse_c_bool(&v).unwrap_or(true);
@@ -804,6 +808,9 @@ impl PnEngineConfig {
         }
 
         // ---- PnExecConfig (`vka_exec.c`, `vka_nanscan.c`) ----
+        if let Some(v) = get_nonempty("DM_VK_MESH_SCAN_ALWAYS") {
+            self.exec.mesh_scan_always = parse_c_bool(&v).unwrap_or(false);
+        }
         if let Some(v) = get_nonempty("DM_VK_OCCLUSION") {
             self.exec.occlusion = parse_c_bool(&v).unwrap_or(true);
         } else if let Some(v) = get_nonempty("DM_VK_NO_OCCLUSION") {

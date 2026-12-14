@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-only"
 authors = ["davdxpx"]
-description = "Core v2 native CLI for shader splitting, archive extraction, NSO rewriting, and .pnk kit ops"
+description = "Native CLI for shader splitting, archive extraction, NSO rewriting, and .pnk kit ops"
 
 [[bin]]
 name = "peanuts-pack"

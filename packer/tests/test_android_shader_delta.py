@@ -418,7 +418,7 @@ class Abi(unittest.TestCase):
 
     def test_build_uses_these(self):
         src = (REPO / 'packer/vk_android_build.py').read_text()
-        self.assertIn("'tools/vk_android_delta.py'", src, 'vk_android_delta.py decides what a build reuses: it is one of DMSH_VK_CHAIN\'s files')
+        self.assertIn("'packer/vk_android_delta.py'", src, 'vk_android_delta.py decides what a build reuses: it is one of DMSH_VK_CHAIN\'s files')
         self.assertIn('delta.HEAD.pack(', src)
 
 
@@ -705,7 +705,7 @@ class RequireAll(unittest.TestCase):
     def test_mkw_manifest(self):
         """Mario Kart World's manifest: its one shader that builds nowhere is "-", so a phone build of that version is complete without it"""
         # PEANUTS: the profile is a Switch 2 one Peanuts Native does not carry; its manifest (six lines) as it was
-        m = delta.parse_manifest("# The Android shader library delta manifest (packer/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader's library entry in\n"
+        m = delta.parse_manifest("# The Android shader library delta manifest (dm/gfx/tools/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader's library entry in\n"   # kit format
                                  '# the version below, from a full Mac build; "-" for a shader that did not build. Hashes only. "from" rows: shaders a phone with that older library translates\n'
                                  'version\tc1eff1d2d8c1\n'
                                  'game\t0400C3F00006E000\n'

@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Companion Host Services
+// Peanuts Native — Companion Host Services
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native peanuts_services.c by igawa6.

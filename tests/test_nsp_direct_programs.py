@@ -54,8 +54,8 @@ class OtherPrograms(unittest.TestCase):
             classes.mkdir()
             (root / 'BuildConfig.java').write_text(BUILD_CONFIG_STUB, encoding='utf-8')
             (root / 'ProgramsJvmTest.java').write_text(RUNNER, encoding='utf-8')
-            (root / 'Importer.java').write_text('package dev.peanuts.build;\nfinal class Importer { static final String CLASS = "dev.peanuts.importer.Native"; }\n',
-                                                encoding='utf-8')
+            (root / 'Importer.java').write_text('package dev.peanuts.build;\nfinal class Importer {\n    static final String CLASS = "dev.peanuts.importer.Native";\n'
+                                                '    static String lastError() { return ""; }\n}\n', encoding='utf-8')
             srcs = [BUILD / 'Compressed.java', BUILD / 'NspDirect.java',
                     *(UP / f'{n}.java' for n in ('Nup', 'Nsp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs')),
                     root / 'BuildConfig.java', root / 'ProgramsJvmTest.java', root / 'Importer.java']

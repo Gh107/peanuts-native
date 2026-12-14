@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Android Pack JNI Bridge
+// Peanuts Native — Android Pack JNI Bridge
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native packer architecture by igawa6.
@@ -11,11 +11,13 @@
 //! - `nativeCompileProfile`
 //! - `nativeDiffKitImpact`
 //! - `nativeRewriteNso`
+//! - `nativeRewritePack`
 //! - `nativeSplitShaders`
 //! - `nativeExtractArchive`
 //! - `nativeSpvPassesRun`
 //! - `nativeInspectContainer`
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -23,7 +25,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 use archives::bounded::{copy_stream_bounded, STREAM_BUF_SIZE};
-use archives::nup::{NupNode, NupReader, NupSubtree, NUP_MAGIC, NUP_NONE};
+use archives::nup::{NupFileRecord, NupNode, NupPackage, NupPackageKind, NupReader, NupSubtree, NUP_MAGIC, NUP_NONE};
 use archives::pfs0::{Pfs0Reader, PFS0_MAGIC};
 use archives::romfs::{RomFsFileEntry, RomFsReader};
 use archives::sarc::{SarcReader, SARC_MAGIC};
@@ -85,6 +87,28 @@ struct ExtractArchiveResult {
     extracted_files: usize,
     total_bytes: u64,
     elapsed_ms: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RewritePackModuleSummary {
+    pub name: String,
+    pub build_id: String,
+    pub input_sha256: String,
+    pub patched_sha256: String,
+    pub elapsed_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RewritePackResult {
+    pub ok: bool,
+    pub target: String,
+    pub total_elapsed_ms: u64,
+    pub modules_count: usize,
+    pub modules: Vec<RewritePackModuleSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<RewritePackModuleSummary>,
 }
 
 /// Pure-Rust implementation of `nativeVersion`.
@@ -178,6 +202,21 @@ pub fn rewrite_nso_file_with(
     match_json: Option<&Path>,
     game_tsv: Option<&Path>,
 ) -> Result<String, PnkError> {
+    rewrite_nso_file_with_variant(nso_path, out_dir, module_name, target_str, patches_tsv, match_json, game_tsv, None)
+}
+
+/// [`rewrite_nso_file_with`] with an optional patch variant (`DM_PATCH_VARIANT`).
+#[allow(clippy::too_many_arguments)]
+pub fn rewrite_nso_file_with_variant(
+    nso_path: &Path,
+    out_dir: &Path,
+    module_name: &str,
+    target_str: &str,
+    patches_tsv: &[&Path],
+    match_json: Option<&Path>,
+    game_tsv: Option<&Path>,
+    variant: Option<&str>,
+) -> Result<String, PnkError> {
     let target = match target_str {
         "apple" => RewriteTarget::Apple,
         "android" => RewriteTarget::Android,
@@ -212,19 +251,12 @@ pub fn rewrite_nso_file_with(
     let tables = if patches_tsv.is_empty() {
         None
     } else {
-        // one table: the first file's rows, then each further file's without its format row
-        let mut text = String::new();
-        for (k, p) in patches_tsv.iter().enumerate() {
-            let s = fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?;
-            for line in s.lines() {
-                if k > 0 && line.split('\t').next() == Some("format") {
-                    continue;
-                }
-                text.push_str(line);
-                text.push('\n');
-            }
+        let mut merged = rewriter::PatchTables::default();
+        for p in patches_tsv {
+            let parsed = rewriter::parse_patches_tsv_file(p).map_err(|e| PnkError::new("patches", e.to_string()))?;
+            merged.merge(parsed).map_err(|e| PnkError::new("patches", e.to_string()))?;
         }
-        Some(rewriter::parse_patches_tsv(text.as_bytes()).map_err(|e| PnkError::new("patches", e.to_string()))?)
+        Some(merged)
     };
     let builds = match game_tsv {
         Some(p) => Some(rewriter::parse_game_tsv_builds(
@@ -245,12 +277,613 @@ pub fn rewrite_nso_file_with(
         patch_tables: tables.as_ref(),
         match_rules: rules.as_ref(),
         profile_builds: builds.as_deref(),
+        variant,
         ..Default::default()
     };
     let out = rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
     out.write_to_dir(out_dir, module_name)
         .map_err(|e| PnkError::new("io", format!("write {}: {e}", out_dir.display())))?;
     Ok(hex::encode(Sha256::digest(&out.patched_bin)))
+}
+
+enum PackModuleSource {
+    Dir(PathBuf),
+    Nup {
+        path: PathBuf,
+        pkg: NupPackage,
+    },
+}
+
+fn is_valid_module_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn parse_game_tsv_modules(text: &str) -> Vec<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols[0].trim() == "modules" {
+            return cols[1..]
+                .iter()
+                .flat_map(|c| c.split_whitespace())
+                .map(str::to_string)
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+fn parse_game_tsv_variants(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols[0].trim() != "variant" {
+            continue;
+        }
+        let name = cols.get(1).map(|s| s.trim()).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let raw_mods = cols
+            .get(2)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("main");
+        let mods = raw_mods
+            .replace(',', " ")
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        out.push((name.to_string(), mods));
+    }
+    out
+}
+
+fn select_nup_exefs_package<R: Read + Seek>(
+    nup: &NupReader<R>,
+    selector: &str,
+) -> Result<NupPackage, PnkError> {
+    let pkg = nup
+        .select_package(selector)
+        .map_err(|e| PnkError::new("archive", format!("select NUP package {selector:?}: {e}")))?
+        .clone();
+    if selector.is_empty() && pkg.exefs_dir == NUP_NONE && pkg.kind == NupPackageKind::Update {
+        if let Some(base) = nup
+            .packages()
+            .iter()
+            .find(|p| p.kind == NupPackageKind::Base && p.program_index == pkg.program_index)
+        {
+            if base.exefs_dir != NUP_NONE {
+                return Ok(base.clone());
+            }
+        }
+    }
+    if pkg.exefs_dir == NUP_NONE {
+        return Err(PnkError::new(
+            "archive",
+            format!("NUP package {selector:?} has no exefs directory"),
+        ));
+    }
+    Ok(pkg)
+}
+
+fn resolve_pack_source(dump_spec: &str) -> Result<PackModuleSource, PnkError> {
+    let trimmed = dump_spec.trim();
+    if trimmed.is_empty() {
+        return Err(PnkError::new("rewrite_arg", "dumpPath is empty"));
+    }
+    let direct = Path::new(trimmed);
+    if direct.is_dir() {
+        let exefs_dir = if !direct.join("main").is_file() && direct.join("exefs").is_dir() {
+            direct.join("exefs")
+        } else {
+            direct.to_path_buf()
+        };
+        return Ok(PackModuleSource::Dir(exefs_dir));
+    }
+
+    let (nup_path, selector) = if direct.is_file() {
+        (direct.to_path_buf(), String::new())
+    } else if let Some((path_part, sel_part)) = trimmed.rsplit_once('#') {
+        let np = Path::new(path_part);
+        if !np.is_file() {
+            return Err(PnkError::new(
+                "io",
+                format!("rewrite_pack ({}): NUP file not found", np.display()),
+            ));
+        }
+        (np.to_path_buf(), sel_part.trim().to_string())
+    } else {
+        return Err(PnkError::new(
+            "io",
+            format!("rewrite_pack ({trimmed}): dump path does not exist"),
+        ));
+    };
+
+    let head = read_header_prefix(&nup_path, 4)?;
+    if !head.starts_with(&NUP_MAGIC) {
+        return Err(PnkError::new(
+            "archive_format",
+            format!("rewrite_pack ({}): expected NUP container", nup_path.display()),
+        ));
+    }
+    let file = File::open(&nup_path)
+        .map_err(|e| PnkError::new("io", format!("open {}: {e}", nup_path.display())))?;
+    let nup = NupReader::open(BufReader::new(file))
+        .map_err(|e| PnkError::new("archive", format!("open NUP {}: {e}", nup_path.display())))?;
+    let pkg = select_nup_exefs_package(&nup, &selector)?;
+    Ok(PackModuleSource::Nup {
+        path: nup_path,
+        pkg,
+    })
+}
+
+fn nup_lookup_exefs_file(
+    nup: &mut NupReader<BufReader<File>>,
+    pkg: &NupPackage,
+    mod_name: &str,
+) -> Result<Option<NupFileRecord>, PnkError> {
+    match nup.find_in_package(pkg, NupSubtree::Exefs, mod_name) {
+        Ok(NupNode::File(f)) => Ok(Some(f)),
+        Ok(NupNode::Dir(_)) => Ok(None),
+        Err(ArchiveError::NotFound { .. }) => Ok(None),
+        Err(e) => Err(map_archive_err(e)),
+    }
+}
+
+fn module_exists_in_source(
+    src: &PackModuleSource,
+    nup: &mut Option<NupReader<BufReader<File>>>,
+    mod_name: &str,
+) -> Result<bool, PnkError> {
+    match src {
+        PackModuleSource::Dir(dir) => Ok(dir.join(mod_name).is_file()),
+        PackModuleSource::Nup { pkg, .. } => {
+            let reader = nup
+                .as_mut()
+                .ok_or_else(|| PnkError::new("archive", "missing NUP reader"))?;
+            Ok(nup_lookup_exefs_file(reader, pkg, mod_name)?.is_some())
+        }
+    }
+}
+
+fn build_id_from_head(head: &[u8]) -> Option<String> {
+    if head.len() >= 0x50 && (&head[0..4] == b"NSO0" || &head[0x10..0x14] == b"NRO0") {
+        Some(hex::encode(&head[0x40..0x50]))
+    } else {
+        None
+    }
+}
+
+fn read_module_build_id(
+    src: &PackModuleSource,
+    nup: &mut Option<NupReader<BufReader<File>>>,
+    mod_name: &str,
+) -> Result<Option<String>, PnkError> {
+    match src {
+        PackModuleSource::Dir(dir) => {
+            let p = dir.join(mod_name);
+            let head = read_header_prefix(&p, 0x60)?;
+            Ok(build_id_from_head(&head))
+        }
+        PackModuleSource::Nup { pkg, .. } => {
+            let reader = nup
+                .as_mut()
+                .ok_or_else(|| PnkError::new("archive", "missing NUP reader"))?;
+            let Some(file_rec) = nup_lookup_exefs_file(reader, pkg, mod_name)? else {
+                return Ok(None);
+            };
+            let mut stream = reader.open_file_node(&file_rec).map_err(map_archive_err)?;
+            let mut head = [0u8; 0x60];
+            let mut total = 0usize;
+            while total < head.len() {
+                let n = stream
+                    .read(&mut head[total..])
+                    .map_err(|e| PnkError::new("io", format!("read header {mod_name}: {e}")))?;
+                if n == 0 {
+                    break;
+                }
+                total += n;
+            }
+            Ok(build_id_from_head(&head[..total]))
+        }
+    }
+}
+
+fn read_module_bytes(
+    src: &PackModuleSource,
+    nup: &mut Option<NupReader<BufReader<File>>>,
+    mod_name: &str,
+) -> Result<Vec<u8>, PnkError> {
+    match src {
+        PackModuleSource::Dir(dir) => {
+            let p = dir.join(mod_name);
+            let meta = fs::metadata(&p)
+                .map_err(|e| PnkError::new("io", format!("rewrite_pack ({}): {e}", p.display())))?;
+            if !meta.is_file() {
+                return Err(PnkError::new(
+                    "io",
+                    format!("rewrite_pack ({}): not a regular file", p.display()),
+                ));
+            }
+            if meta.len() > MAX_NSO_FILE_BYTES {
+                return Err(PnkError::new(
+                    "size",
+                    format!(
+                        "rewrite_pack ({}) exceeds {MAX_NSO_FILE_BYTES} byte limit ({} bytes)",
+                        p.display(),
+                        meta.len()
+                    ),
+                ));
+            }
+            fs::read(&p).map_err(|e| PnkError::new("io", format!("read {}: {e}", p.display())))
+        }
+        PackModuleSource::Nup { pkg, .. } => {
+            let reader = nup
+                .as_mut()
+                .ok_or_else(|| PnkError::new("archive", "missing NUP reader"))?;
+            let file_rec = nup_lookup_exefs_file(reader, pkg, mod_name)?.ok_or_else(|| {
+                PnkError::new("io", format!("missing exefs/{mod_name} in NUP package"))
+            })?;
+            if file_rec.size > MAX_NSO_FILE_BYTES {
+                return Err(PnkError::new(
+                    "size",
+                    format!(
+                        "rewrite_pack (exefs/{mod_name}) exceeds {MAX_NSO_FILE_BYTES} byte limit ({} bytes)",
+                        file_rec.size
+                    ),
+                ));
+            }
+            let mut stream = reader.open_file_node(&file_rec).map_err(map_archive_err)?;
+            let mut raw = Vec::with_capacity(file_rec.size as usize);
+            stream
+                .read_to_end(&mut raw)
+                .map_err(|e| PnkError::new("io", format!("read exefs/{mod_name} from NUP: {e}")))?;
+            if raw.len() as u64 != file_rec.size {
+                return Err(PnkError::new(
+                    "archive",
+                    format!(
+                        "short read for exefs/{mod_name} in NUP (got {}, expected {})",
+                        raw.len(),
+                        file_rec.size
+                    ),
+                ));
+            }
+            let digest: [u8; 32] = Sha256::digest(&raw).into();
+            if digest != file_rec.sha256 {
+                return Err(PnkError::new(
+                    "archive",
+                    format!("SHA-256 mismatch for exefs/{mod_name} in NUP"),
+                ));
+            }
+            Ok(raw)
+        }
+    }
+}
+
+fn select_pack_modules(
+    src: &PackModuleSource,
+    nup: &mut Option<NupReader<BufReader<File>>>,
+    game_modules: &[String],
+    builds: &[rewriter::ProfileBuild],
+    modules_csv: &str,
+) -> Result<Vec<String>, PnkError> {
+    let trimmed = modules_csv.trim();
+    if !trimmed.is_empty() {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        for part in trimmed.split(',') {
+            let m = part.trim();
+            if m.is_empty() {
+                continue;
+            }
+            if !is_valid_module_name(m) {
+                return Err(PnkError::new(
+                    "rewrite_arg",
+                    format!("invalid module name {m:?}"),
+                ));
+            }
+            if seen.insert(m.to_string()) {
+                out.push(m.to_string());
+            }
+        }
+        if out.is_empty() {
+            return Err(PnkError::new("rewrite_arg", "modulesCsv resolved to empty list"));
+        }
+        return Ok(out);
+    }
+
+    if game_modules.is_empty() {
+        return Err(PnkError::new(
+            "rewrite_arg",
+            "game.tsv has no modules row and modulesCsv is empty",
+        ));
+    }
+    for m in game_modules {
+        if !is_valid_module_name(m) {
+            return Err(PnkError::new(
+                "rewrite_arg",
+                format!("invalid module name in game.tsv: {m:?}"),
+            ));
+        }
+    }
+
+    let mut have = Vec::new();
+    for m in game_modules {
+        if module_exists_in_source(src, nup, m)? {
+            have.push(m.clone());
+        }
+    }
+    if have.len() == game_modules.len() {
+        return Ok(game_modules.to_vec());
+    }
+
+    for row in builds {
+        let want: Vec<String> = game_modules
+            .iter()
+            .filter(|m| row.modules.contains_key(*m))
+            .cloned()
+            .collect();
+        if !want.is_empty() && want == have {
+            let mut all_match = true;
+            for m in &want {
+                let Some(bid) = read_module_build_id(src, nup, m)? else {
+                    all_match = false;
+                    break;
+                };
+                if row.modules.get(m).map(String::as_str) != Some(bid.as_str()) {
+                    all_match = false;
+                    break;
+                }
+            }
+            if all_match {
+                return Ok(have);
+            }
+        }
+    }
+
+    if have.iter().any(|m| m == "main") {
+        Ok(have)
+    } else {
+        Ok(game_modules.to_vec())
+    }
+}
+
+fn track_module_outputs(out_dir: &Path, mod_name: &str, written_files: &mut Vec<PathBuf>) {
+    for ext in [
+        "patched.bin",
+        "fixups.tsv",
+        "gates.tsv",
+        "sites.tsv",
+        "cuts.tsv",
+        "obs.tsv",
+        "changed.tsv",
+        "orig.bin",
+        "match.tsv",
+        "android.key",
+    ] {
+        written_files.push(out_dir.join(format!("{mod_name}.{ext}")));
+    }
+}
+
+fn cleanup_written_pack_outputs(written_files: &[PathBuf], created_dirs: &[PathBuf]) {
+    for p in written_files {
+        let _ = fs::remove_file(p);
+    }
+    for d in created_dirs.iter().rev() {
+        let _ = fs::remove_dir(d);
+    }
+}
+
+/// Pure-Rust multi-module pack rewriter supporting `exefs/` directories, `.nup` (`path` or `path#selector`),
+/// `game.tsv`, `patches.tsv`, `sdk_patches.tsv` (+ built-in SDK match rules), and `DM_PATCH_VARIANT` / `game.tsv` variants.
+pub fn rewrite_pack_modules(
+    dump_spec: &str,
+    out_pack_dir: &Path,
+    game_dir: &Path,
+    sdk_patches_tsv: Option<&Path>,
+    modules_csv: &str,
+    variant: Option<&str>,
+) -> Result<String, PnkError> {
+    let t0 = Instant::now();
+    if game_dir.join("patches.py").is_file() {
+        return Err(PnkError::new(
+            "patches_py",
+            format!("{}: patches.py requires CPython rewriter", game_dir.display()),
+        ));
+    }
+
+    let game_tsv_path = game_dir.join("game.tsv");
+    let game_tsv_text = fs::read_to_string(&game_tsv_path)
+        .map_err(|e| PnkError::new("io", format!("read {}: {e}", game_tsv_path.display())))?;
+    let builds = rewriter::parse_game_tsv_builds(&game_tsv_text);
+    let game_modules = parse_game_tsv_modules(&game_tsv_text);
+    let game_variants = parse_game_tsv_variants(&game_tsv_text);
+
+    let explicit_variant = variant.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(v) = explicit_variant
+        && !v.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return Err(PnkError::new(
+            "rewrite_arg",
+            format!("variant name {v:?} must be ASCII alphanumeric"),
+        ));
+    }
+
+    let mut tables = rewriter::PatchTables::default();
+    if let Some(sdk_path) = sdk_patches_tsv
+        && !sdk_path.as_os_str().is_empty()
+        && sdk_path.is_file()
+    {
+        let parsed = rewriter::parse_patches_tsv_file(sdk_path)
+            .map_err(|e| PnkError::new("patches", e.to_string()))?;
+        tables
+            .merge(parsed)
+            .map_err(|e| PnkError::new("patches", e.to_string()))?;
+    }
+    let patches_tsv_path = game_dir.join("patches.tsv");
+    if patches_tsv_path.is_file() {
+        let parsed = rewriter::parse_patches_tsv_file(&patches_tsv_path)
+            .map_err(|e| PnkError::new("patches", e.to_string()))?;
+        tables
+            .merge(parsed)
+            .map_err(|e| PnkError::new("patches", e.to_string()))?;
+    }
+    let sdk_match_rules = rewriter::nso_match::builtin_sdk_match_rules();
+
+    let source = resolve_pack_source(dump_spec)?;
+    let mut nup_reader = match &source {
+        PackModuleSource::Nup { path, .. } => {
+            let file = File::open(path)
+                .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+            Some(
+                NupReader::open(BufReader::new(file))
+                    .map_err(|e| PnkError::new("archive", format!("open NUP {}: {e}", path.display())))?,
+            )
+        }
+        PackModuleSource::Dir(_) => None,
+    };
+
+    let selected_modules =
+        select_pack_modules(&source, &mut nup_reader, &game_modules, &builds, modules_csv)?;
+    for mod_name in &selected_modules {
+        if !module_exists_in_source(&source, &mut nup_reader, mod_name)? {
+            return Err(PnkError::new(
+                "io",
+                format!("missing required module {mod_name:?} in {dump_spec}"),
+            ));
+        }
+    }
+
+    if explicit_variant.is_none() {
+        for (v_name, v_mods) in &game_variants {
+            if !v_name.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Err(PnkError::new(
+                    "rewrite_arg",
+                    format!("variant name {v_name:?} is not ASCII alphanumeric"),
+                ));
+            }
+            for vm in v_mods {
+                if !selected_modules.iter().any(|m| m == vm) {
+                    return Err(PnkError::new(
+                        "rewrite_arg",
+                        format!("variant {v_name} names module {vm}, which is not in selected modules"),
+                    ));
+                }
+            }
+        }
+    }
+
+    let out_existed = out_pack_dir.exists();
+    fs::create_dir_all(out_pack_dir)
+        .map_err(|e| PnkError::new("io", format!("create {}: {e}", out_pack_dir.display())))?;
+    let mut created_dirs = Vec::new();
+    if !out_existed {
+        created_dirs.push(out_pack_dir.to_path_buf());
+    }
+    let mut written_files = Vec::new();
+
+    let mut rewrite_one = |mod_name: &str,
+                           dest_dir: &Path,
+                           var_opt: Option<&str>,
+                           written: &mut Vec<PathBuf>|
+     -> Result<RewritePackModuleSummary, PnkError> {
+        let m0 = Instant::now();
+        let raw = read_module_bytes(&source, &mut nup_reader, mod_name)?;
+        let input_sha256 = hex::encode(Sha256::digest(&raw));
+        let module = load_module(&raw, mod_name).map_err(|e| PnkError::new("nso", e.to_string()))?;
+        drop(raw);
+        let opts = RewriteOptions {
+            module_name: mod_name,
+            target: RewriteTarget::Android,
+            patch_tables: Some(&tables),
+            match_rules: Some(&sdk_match_rules),
+            profile_builds: Some(&builds),
+            variant: var_opt,
+            ..Default::default()
+        };
+        let out = rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
+        let patched_sha256 = hex::encode(Sha256::digest(&out.patched_bin));
+        let build_id = out.build_id.clone();
+
+        // Remove stale android.key and stale match.tsv before writing new outputs.
+        let _ = fs::remove_file(dest_dir.join(format!("{mod_name}.android.key")));
+        if out.match_tsv.is_none() {
+            let _ = fs::remove_file(dest_dir.join(format!("{mod_name}.match.tsv")));
+        }
+        track_module_outputs(dest_dir, mod_name, written);
+        out.write_to_dir(dest_dir, mod_name)
+            .map_err(|e| PnkError::new("io", format!("write {}: {e}", dest_dir.display())))?;
+
+        let elapsed_ms = u64::try_from(m0.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Ok(RewritePackModuleSummary {
+            name: mod_name.to_string(),
+            build_id,
+            input_sha256,
+            patched_sha256,
+            elapsed_ms,
+            variant: var_opt.map(str::to_string),
+        })
+    };
+
+    let mut modules_out = Vec::with_capacity(selected_modules.len());
+    for mod_name in &selected_modules {
+        match rewrite_one(mod_name, out_pack_dir, explicit_variant, &mut written_files) {
+            Ok(summary) => modules_out.push(summary),
+            Err(err) => {
+                cleanup_written_pack_outputs(&written_files, &created_dirs);
+                return Err(err);
+            }
+        }
+    }
+
+    let mut variants_out = Vec::new();
+    if explicit_variant.is_none() {
+        for (v_name, v_mods) in &game_variants {
+            let v_dir = out_pack_dir.join(v_name);
+            let v_existed = v_dir.exists();
+            if let Err(e) = fs::create_dir_all(&v_dir) {
+                cleanup_written_pack_outputs(&written_files, &created_dirs);
+                return Err(PnkError::new("io", format!("create {}: {e}", v_dir.display())));
+            }
+            if !v_existed {
+                created_dirs.push(v_dir.clone());
+            }
+            for vm in v_mods {
+                match rewrite_one(vm, &v_dir, Some(v_name.as_str()), &mut written_files) {
+                    Ok(summary) => variants_out.push(summary),
+                    Err(err) => {
+                        cleanup_written_pack_outputs(&written_files, &created_dirs);
+                        return Err(err);
+                    }
+                }
+            }
+        }
+    }
+
+    let total_elapsed_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let res = RewritePackResult {
+        ok: true,
+        target: "android".to_string(),
+        total_elapsed_ms,
+        modules_count: modules_out.len(),
+        modules: modules_out,
+        variants: variants_out,
+    };
+    to_json_string(&res)
 }
 
 fn read_header_prefix(path: &Path, max_len: usize) -> Result<Vec<u8>, PnkError> {
@@ -1045,6 +1678,39 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewriteNso(
         let tgt = jstring_to_rust(&mut env, &target)?;
         let sha = rewrite_nso_file(Path::new(&nso), Path::new(&out), &name, &tgt)?;
         Ok(format!("{{\"ok\":true,\"patched_sha256\":\"{sha}\"}}"))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewritePack(
+    mut env: JNIEnv,
+    _cls: JClass,
+    dump_path: JString,
+    out_pack_dir: JString,
+    game_dir: JString,
+    sdk_patches_tsv_path: JString,
+    modules_csv: JString,
+    variant: JString,
+) -> jstring {
+    let panic_env = unsafe { env.unsafe_clone() };
+    run_json_op(panic_env, || {
+        let dump = jstring_to_rust(&mut env, &dump_path)?;
+        let out = jstring_to_rust(&mut env, &out_pack_dir)?;
+        let game = jstring_to_rust(&mut env, &game_dir)?;
+        let sdk_tsv = jstring_to_rust(&mut env, &sdk_patches_tsv_path)?;
+        let mods = jstring_to_rust(&mut env, &modules_csv)?;
+        let var = jstring_to_rust(&mut env, &variant)?;
+        let sdk_opt = if sdk_tsv.trim().is_empty() {
+            None
+        } else {
+            Some(Path::new(sdk_tsv.trim()))
+        };
+        let var_opt = if var.trim().is_empty() {
+            None
+        } else {
+            Some(var.trim())
+        };
+        rewrite_pack_modules(&dump, Path::new(&out), Path::new(&game), sdk_opt, &mods, var_opt)
     })
 }
 

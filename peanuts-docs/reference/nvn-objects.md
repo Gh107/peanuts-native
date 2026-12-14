@@ -53,6 +53,14 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Found on:** [New Pokemon Snap](../../games/0100F4300BF2C000/README.md).
 - **Check:** the game's resource pipeline reads the builder back at startup; the getters are a general NVN host behavior, no profile is needed.
 
+### An event's getters return its storage
+
+- **Symptom:** `[RED] NVN unimplemented function called: nvnEventGetMemoryPool` and `... nvnEventGetMemoryOffset`, then `CRASH sig=11 addr=0x4` on a game thread as it reads through the null answer.
+- **Cause:** `ev_t` kept only the address of the event's value, and the two getters were not hooked.
+- **Fix:** `nvnEventInitialize` keeps the builder's pool and offset in `ev_t`; `nvnEventGetMemoryPool` and `nvnEventGetMemoryOffset` return them.
+- **Found on:** Assassin's Creed Revelations (`0100670014482002`, program 2 of The Ezio Collection), right after `nvnEventInitialize` at start.
+- **Check:** `engine/gfx/tests/t_nvn.c` reads both back after `nvnEventInitialize`; a general NVN host behavior, no profile is needed.
+
 ### Heaps cut from a pool at alignment relative to its GPU address
 
 - **Symptom:** a null write as soon as the main thread starts recording a command buffer (13 Sentinels: a constructor at `main+0x2fa9a0` runs on `this = 0` when the prologue enters its first battle).
@@ -207,6 +215,14 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Check:** `make -C engine/host/tests GAME=<id> run` (`t_nvn_progkeys`: a copy finds the original's keys; finalizing or setting shaders on a copy leaves them; the owner's new `SetShaders` and `Finalize` drop them; the table key is never the pointer map's empty slot or tombstone).
 - **Found on:** Ori and the Will of the Wisps (`01008DD013200000`, 1.2.1, Unity 2018.4.24f1, SDK 9.4.0; no profile in this repository yet): 32 vertex shaders, half the draws, on Turnip.
 
+### Replaying a program the game finalized after binding it (Vulkan replay)
+
+- **Symptom:** Android: after minutes of play, `[RED] vk: shader 0000000000000000 (program stage N) is not in the shader library` once or a few times, then `CRASH sig=11` on the `vk-replay` thread at an address just above the guest base (`0x4000000003`, `0x4000000006`), in `keys_hash` called from `prog_key` and `vka_prog_shaders` at a BindProgram record (`vka_draw.c` `vka_state_op`). Earlier in the log: `finalized program … dropped from queue bindings`.
+- **Cause:** NVN reads a program object only when it is bound, so the game may finalize it and reuse its memory as soon as the bind is recorded. The BindProgram record held only the object's address, and the replay worker, up to a frame behind the game, read the object at the record. The finalize had already dropped the replay's entry for the serial (`mtl_prog_release`) and the stage keys (`pk_drop`), so the replay made the keys again from whatever the heap had put there: a stage with no control section (key 0) and a control section at a small value, which faulted.
+- **Fix:** every game (`hle_nvn.c` `nvnCommandBufferBindProgram`, `nvn_progsnap.h`). The record carries its own copy of the program and of the keys `nvnProgramSetShaders` made, as records with textures carry copies of the texture objects; `prog_key` takes a key from the copy first. A finalize drops from the queues' bindings the copies of the serial it retires (`vka_exec.c` `prog_unbind`; a copy of the object retires none, as with [the keys](#drawing-with-a-copy-of-a-program-object)). The replay reads no program memory that is not a program (`vka_shader.c` `vka_prog_shaders`: its draws are skipped), and a stage without a control section has no key instead of key 0.
+- **Check:** `make -C engine/host/tests GAME=<id> run` (`t_nvn_progsnap`: a bind recorded, the program finalized and its memory filled as the game's heap did; the record still names serial, stages and keys as bound, and the bindings a finalize drops).
+- **Found on:** Assassin's Creed Brotherhood (`0100670014482001`, program 1 of Assassin's Creed: The Ezio Collection, build `2B59D6C677258A2A`; no profile in this repository yet): two crashes, after 10 and 3 minutes of play, Turnip T30; with the fix, 15.5 minutes of play with no crash.
+
 ### Dead texture serials kept in a ghost table
 
 - **Symptom:** the serial table grows by about 10 entries a frame (276,000 after 25,000 frames).
@@ -279,6 +295,14 @@ Games read this count as a position in their own command memory and size their h
 - **Check:** Super Mario Bros. Wonder and Super Mario Odyssey checked unchanged after the reset.
 - **Found on:** [Fire Emblem: Three Houses](../../games/010055D009F78000/README.md) (the count from `AddCommandMemory`); [Super Mario Bros. Wonder](../../games/010015100B514000/README.md) (host segments counted).
 
+### `GetCommandMemorySize` read while another thread records
+
+- **Symptom:** `CRASH sig=11 addr=0x50` in the game's own code, inside a `std::sort` (an unguarded partition loop `ldr x8, [xN, #-8]!` / `ldr x0, [x8, #0x10]`), the walking pointer one slot below the array's first element. On Super Smash Bros. Ultimate: `pc=main+0x385201c`, 19 s in, at the menus, once in three runs.
+- **Cause:** the sort's comparator orders objects by `nvnCommandBufferGetCommandMemorySize` of their command buffer (`[main+0x5941428]`, the game's NVN function table: `nvnthf_360`), while the game's worker threads record into those buffers. On NVN the size is the command memory last added and changes only at `AddCommandMemory`; the host computed it at each call as used + free, `used + (end - cur)`, and a record moves `cur` and `used` in two separate stores (`cmd_alloc_keep`). A thread reading between them saw the size drop by that record's size and come back, so the comparator was not a consistent order, and an unguarded partition loop that relies on one ran off the array.
+- **Fix** (`hle_nvn.c`, `nvn_obj.h`): `cmd_t.mem_size` is stored at every segment switch (`AddCommandMemory`, and a host-lent segment, `cmd_new_segment`) as used + free at that moment, and again when a lent room's tail goes back at `EndRecording` (`cmdarena_end`: free becomes 0), each with one atomic store, and `GetCommandMemorySize` returns it. The values are the same as before between records (used + free does not change while recording into one segment); only the transient ones are gone. `t_nvn` checks the size after `AddCommandMemory`, after a record, and that it still equals used + free.
+- **Check:** Super Smash Bros. Ultimate 13.0.5 on an AYN Thor (Adreno 740), each start taken to Smash › Rulesets: before, the crash in about one start in three; with the fix, none in 20 starts, 12 on Turnip (Mesa 27.0.0-devel, `git-2648b2059f`) and 8 on Qualcomm's driver (2026-12-01). `t_nvn` needs a Mac (Metal) and has not run here.
+- **Found on:** [Super Smash Bros. Ultimate](../../games/01006A800016E000/README.md) (13.0.5).
+
 ### Prerecorded lists in slots of their measured size
 
 - **Symptom:** `CRASH sig=10` in `mtl_exec` after minutes of play, the fault address equal to `x19` and shaped like `0x1000000003`.
@@ -302,6 +326,13 @@ Games read this count as a position in their own command memory and size their h
 - **Fix:** the host calls the callback through `cmd_cb_call` (`hle_nvn.c`). A fault hook (`cmd_cb_fault`) takes a branch to 0 from a call (`BLR`, or `BL` to code that branched on to 0) in the first 0x100 bytes of the callback the thread is in back to the instruction after the call, as if the handler added nothing, and `cmd_alloc_keep` lends a host segment at once ([Host-lent command memory segments](#host-lent-command-memory-segments)). The first such call is logged once (`the game's memory callback … called a null function`). A null call deeper in the callback, or anywhere else, still crashes. Every game; no profile key. `t_nvn` 5e.
 - **Found on:** [Super Smash Bros. Ultimate](../../games/01006A800016E000/README.md) 13.0.5, entering Adventure (World of Light) on Android (GitHub issue #1424). Mario Tennis Aces' first match frame crashes in the same dispatcher (pull request #1303).
 
+### A submitted command handle that names no record (Vulkan replay)
+
+- **Symptom:** a host `CRASH sig=11 addr=0x1` on the game's submitting thread, the backtrace `fence_syncs` ← `mtl_sub_commit` (`vka_worker.c`) ← `h_nvnQueueSubmitCommands` (`hle_nvn.c`); `fault maps: > 0x1 is in no mapping`.
+- **Cause:** a handle in the array the game passes to `nvnQueueSubmitCommands` held the value 1. Every handle the host makes is a record pointer (`nvnCommandBufferEndRecording` returns the recording's first record): 8-byte aligned, above the zero page, in command memory the game mapped or in a segment the host lent. The host took the guest's array as it is, and the first read of the first record's header faulted before anything was queued, so this is not a race with the replay worker. Who wrote the 1 is not known (the game's own data, or a count past the end of its array): open.
+- **Fix:** a handle that is in the zero page, not 8-byte aligned, or in memory the guest has not mapped (`dm_guest_unmapped`) is left out of the submission with `[RED] … submit: command handle <i> of <n> is <value>, which names no record: left out` (`vka_cmdhandle.h`, `mtl_sub_commit`); the inline replay (`vka_rp_exec`) leaves it out too. A JUMP or CALL target of that kind is not followed (`fence_syncs`, `exec` and its look-aheads `mdx_scan`, `memu_walk`): the list ends at such a JUMP, as the copy of a list already does (`cmd_copy_list`). Every game: no handle the host makes is left out. This keeps the process alive; it is not the cause's fix. The list left out also leaves out its fences and signals, so a wait on them may time out, and an aligned bad pointer outside the guest's alias region and heap still passes the check. Test: `engine/host/tests/t_android_cmdhandle.c`.
+- **Found on:** Assassin's Creed: The Ezio Collection's Revelations (`0100670014482002`, no profile on `dev` yet), once, after 307 s on Qualcomm's driver 676.53; not seen in 603 s on Turnip. With this check, a later Revelations run on the same driver logged `submit: command handle 42 of 92 is 0x102, which names no record: left out (5 of this submission)` at 244 s and played on with no crash until it was stopped at 275 s: the bad values differ from run to run.
+
 ## Queues and syncs
 
 ### Bindings belong to each queue
@@ -318,6 +349,13 @@ Games read this count as a position in their own command memory and size their h
 - **Cause:** Pokémon Legends: Z-A fences once per frame from a command buffer and waits on it; Unreal's RHI records the call in its command buffers too.
 - **Fix:** a record (`OP_FENCE_SYNC`) fences the sync at replay with the fence value of the submission segment being encoded, so it signals once everything before it has completed (the replay fences the sync with the submission that reaches it).
 - **Found on:** [Pokémon Legends: Z-A](../../games/0100F43008C44000/README.md) (19.3.11; one boot); [Octopath Traveler 0](../../games/01005270232F2000/README.md) (new with Unreal).
+
+### A dependency scan only after recording a fence or wait
+
+- **Symptom:** an NVN title that never records fences or waits still spends submit-thread time walking every command list on Android.
+- **Cause:** the Vulkan worker's pre-submit walk fences sync objects and snapshots dependencies. It used to scan even before the game had recorded any of the three commands it needed to find. Event signals alone are handled by replay, and affect the pre-submit walk only if a wait follows.
+- **Fix:** recording `OP_FENCE_SYNC`, `OP_WAIT_SYNC` or `OP_WAIT_EVENT` enables the walk for the lifetime of the process. Before that, including for copies and calls of existing lists, there cannot be a relevant command to find. Capture replay bypasses the NVN recorders, so decoding these commands also enables the walk before the first affected submission. Queue-level waits and the replay's ordering are unchanged.
+- **Found on:** [Breath of the Wild](../../games/01007EF00011E000/README.md), 1.9.0, AYN Thor with Turnip 27.0.0-R2.
 
 ### GPU event and sync waits order work across queues on the Vulkan replay
 
@@ -387,6 +425,14 @@ Games read this count as a position in their own command memory and size their h
 - **Found on:** [Fire Emblem: Three Houses](../../games/010055D009F78000/README.md): KTGL's loader (effect banks, face models). Windowed Mac run after the fix: first load 6.1 s, frame pacing unchanged.
 - **Note:** how it was found on the device: `Documents/env.txt` with `DM_WATCH=50` (thread table at 50 s: only the yield-polling main thread used CPU) and `DM_FSLOG=<absolute path>` (the reads came in bursts, with stalls of 4 / 24 / 13 s right after the effect banks).
 
+### A NULL sync object passed to the sync calls
+
+- **Symptom:** the host faulted in `nvnSyncWait`, `nvnQueueWaitSync` or `nvnQueueFenceSync` when the game gave a NULL `NVNsync`.
+- **Cause:** the three functions read or wrote the sync object with no check. A pointer below `0x10000` is no sync object. An earlier port of the game crashed this way after a battle. The guest cause is not known.
+- **Fix:** `sync_low` (`engine/gfx/nvn/hle_nvn.c`) tests the pointer first in the three functions. `nvnSyncWait` returns already signaled, `nvnQueueWaitSync` returns 1 and `nvnQueueFenceSync` writes nothing. Each function logs one `[RED]` line with its guest caller, and `nvn_sync_low_n` counts the calls. A real sync object takes the same path as before.
+- **Check:** `engine/gfx/tests/t_nvn.c` has the cases (a NULL sync, a pointer at `0xfff8`, and a real sync that still waits). They are compile-checked only: they run on a Mac.
+- **Found on:** [Mario + Rabbids Sparks of Hope](../../games/0100317013770000/README.md), in an earlier port, after a battle.
+
 ## CPU-written textures
 
 ### CPU deswizzle copies use slice and row offsets
@@ -444,6 +490,14 @@ Games read this count as a position in their own command memory and size their h
 - **Fix:** `WriteTexels` now records the texture, and it resolves like a packaged one: uploaded from guest memory, re-uploaded when its pages are dirtied (`mtl_tex_cpu_written`).
 - **Note:** Mario's frames got slightly brighter where materials sample the default white texture.
 - **Found on:** [Fire Emblem Engage](../../games/0100A6301214E000/README.md) (video frames and default textures), [Super Mario Bros. Wonder](../../games/010015100B514000/README.md) (fallback textures), Unity games (fallback textures; the source names no other).
+
+### Linear texture writes on Android
+
+- **Symptom:** Tsukihime's movie plays audio and decodes frames, but the picture is black on Android.
+- **Cause:** The block-linear `WriteTexels` path rejects the layout of the linear video textures. The decoded pixels never reach the texture storage.
+- **Fix:** Copy the rows at the pitch calculated by `nvn_tex_layout` and notify Vulkan of the CPU write. Use the same pitch for Vulkan uploads and readback when the builder omits it. This adapts [nxnative's linear-write fix](https://github.com/seedds/nxnative/commit/9d607760b13511d4e761c763ce973230d9d0b3a9).
+- **Found on:** TSUKIHIME -A piece of blue glass moon-, international Switch release, update 1.0.2.
+- **Check:** `t_tex_layout` covers linear stride resolution and linear `WriteTexels` (full 1920x1080 write, partial writes with padding, explicit stride precedence, and undersized stride / invalid region rejection).
 
 ### `WriteTexels` regions written in place by block-linear address
 
@@ -738,6 +792,15 @@ Games read this count as a position in their own command memory and size their h
 - **Symptom:** an abort in device setup when `nvnTexturePoolGetSize` / `nvnSamplerPoolGetSize` returned 0.
 - **Fix:** implemented: `nvnTexturePoolGetSize` / `nvnSamplerPoolGetSize` and their memory pool / offset getters; `nvnCommandBufferFenceSync`, which Unreal's RHI records in its command buffers ([Fence syncs recorded in command buffers](#fence-syncs-recorded-in-command-buffers)); `nvnTextureGetTextureAddress` (pool address + offset, as `nvnMemoryPoolGetBufferAddress`); `nvnCommandBufferGetCommandMemorySize` (used + free, as in NVN; `GetCommandMemoryFree` is what is left in the current segment).
 - **Found on:** [Octopath Traveler 0](../../games/01005270232F2000/README.md) (the pool getters and `nvnCommandBufferFenceSync`, new with Unreal); [DRAGON QUEST XI S](../../games/01006C300E9F0000/README.md) (Unreal Engine 4.18: `nvnTextureGetTextureAddress`, `nvnCommandBufferGetCommandMemorySize`).
+
+<!-- PEANUTS(upstream-candidate) begin -->
+### Texture builder channel getter leaves outputs unset
+
+- **Symptom:** repeated `nvnTextureBuilderGetSwizzle` unimplemented-call warnings; the caller's four output values remain unset.
+- **Cause:** `TextureBuilderSetSwizzle` and `TextureGetSwizzle` existed, but the builder getter was still a void stub. Prime 4 copies the returned stack values into its texture descriptor at `main+0x1eaf3c` (build `8275fbe1ec5191c279f3a943ad8524f4`).
+- **Fix:** return the stored channel mapping, or R/G/B/A after `SetDefaults`, using the same packed values as the setter. Regression cases cover default, two explicit mappings and reset; the actual functions also pass a small C fixture on macOS and Android. The full `t_nvn` suite is blocked on this Mac by its SDK lacking Metal 4 declarations. A connection to the visor artifacts has not been established.
+- **Found on:** [Metroid Prime 4: Beyond](https://github.com/igawa6/peanuts-native/pull/1156).
+<!-- PEANUTS end -->
 
 ### Builder storage getters
 

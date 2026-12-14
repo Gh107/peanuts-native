@@ -1,13 +1,17 @@
-// Peanuts Native Core v2 — Typed Java Bridge for Rust Build Engine
+// Peanuts Native — Typed Java Bridge for Rust Build Engine
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
 package dev.peanuts.build;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -22,6 +26,15 @@ public final class RustPackBridge {
         String splitShaders(String inputPath, String outDir, String mode);
         String extractArchive(String archivePath, String outDir, String filter);
         String rewriteNso(String nsoPath, String outDir, String moduleName, String target);
+        default String rewritePack(
+                String dumpPath,
+                String outPackDir,
+                String gameDir,
+                String sdkPatchesTsvPath,
+                String modulesCsv,
+                String variant) {
+            return "{\"ok\":false,\"code\":\"native_unavailable\",\"error\":\"rewritePack is not implemented\"}";
+        }
         String compileProfile(String runtimeTomlPath, String outProfileBinPath);
     }
 
@@ -36,6 +49,16 @@ public final class RustPackBridge {
 
         @Override public String rewriteNso(String nsoPath, String outDir, String moduleName, String target) {
             return PnkNative.rewriteNso(nsoPath, outDir, moduleName, target);
+        }
+
+        @Override public String rewritePack(
+                String dumpPath,
+                String outPackDir,
+                String gameDir,
+                String sdkPatchesTsvPath,
+                String modulesCsv,
+                String variant) {
+            return PnkNative.rewritePack(dumpPath, outPackDir, gameDir, sdkPatchesTsvPath, modulesCsv, variant);
         }
 
         @Override public String compileProfile(String runtimeTomlPath, String outProfileBinPath) {
@@ -81,6 +104,53 @@ public final class RustPackBridge {
 
         public RewriteResult(String patchedSha256) {
             this.patchedSha256 = patchedSha256;
+        }
+    }
+
+    /** Per-module summary inside `nativeRewritePack`. */
+    public static final class RewritePackModuleResult {
+        public final String name;
+        public final String buildId;
+        public final String inputSha256;
+        public final String patchedSha256;
+        public final long elapsedMs;
+        public final String variant;
+
+        public RewritePackModuleResult(
+                String name,
+                String buildId,
+                String inputSha256,
+                String patchedSha256,
+                long elapsedMs,
+                String variant) {
+            this.name = name;
+            this.buildId = buildId;
+            this.inputSha256 = inputSha256;
+            this.patchedSha256 = patchedSha256;
+            this.elapsedMs = elapsedMs;
+            this.variant = variant == null ? "" : variant;
+        }
+    }
+
+    /** Result of `nativeRewritePack`. */
+    public static final class RewritePackResult {
+        public final String target;
+        public final long totalElapsedMs;
+        public final int modulesCount;
+        public final List<RewritePackModuleResult> modules;
+        public final List<RewritePackModuleResult> variants;
+
+        public RewritePackResult(
+                String target,
+                long totalElapsedMs,
+                int modulesCount,
+                List<RewritePackModuleResult> modules,
+                List<RewritePackModuleResult> variants) {
+            this.target = target;
+            this.totalElapsedMs = totalElapsedMs;
+            this.modulesCount = modulesCount;
+            this.modules = Collections.unmodifiableList(new ArrayList<>(modules));
+            this.variants = Collections.unmodifiableList(new ArrayList<>(variants));
         }
     }
 
@@ -173,6 +243,23 @@ public final class RustPackBridge {
         return parseRewriteJson(backend.rewriteNso(nsoPath.getPath(), outDir.getPath(), moduleName, target));
     }
 
+    public RewritePackResult rewritePack(
+            String dumpPath,
+            File outPackDir,
+            File gameDir,
+            File sdkPatchesTsv,
+            String modulesCsv,
+            String variant) throws PackBridgeException {
+        Objects.requireNonNull(dumpPath, "dumpPath");
+        Objects.requireNonNull(outPackDir, "outPackDir");
+        Objects.requireNonNull(gameDir, "gameDir");
+        String sdkPath = sdkPatchesTsv == null ? "" : sdkPatchesTsv.getPath();
+        String mods = modulesCsv == null ? "" : modulesCsv;
+        String var = variant == null ? "" : variant;
+        return parseRewritePackJson(
+                backend.rewritePack(dumpPath, outPackDir.getPath(), gameDir.getPath(), sdkPath, mods, var));
+    }
+
     public CompileResult compileProfile(File runtimeTomlFile, File outProfileBinFile) throws PackBridgeException {
         Objects.requireNonNull(runtimeTomlFile, "runtimeTomlFile");
         Objects.requireNonNull(outProfileBinFile, "outProfileBinFile");
@@ -213,6 +300,38 @@ public final class RustPackBridge {
         } catch (JSONException e) {
             throw new PackBridgeException("json", "Invalid rewriteNso payload: " + e.getMessage());
         }
+    }
+
+    public static RewritePackResult parseRewritePackJson(String json) throws PackBridgeException {
+        JSONObject obj = requireOkObject(json);
+        try {
+            String target = obj.optString("target", "android");
+            long totalElapsedMs = obj.optLong("total_elapsed_ms", 0L);
+            int modulesCount = obj.getInt("modules_count");
+            JSONArray modArr = obj.getJSONArray("modules");
+            List<RewritePackModuleResult> modules = parsePackModuleList(modArr);
+            List<RewritePackModuleResult> variants = obj.has("variants") && !obj.isNull("variants")
+                    ? parsePackModuleList(obj.getJSONArray("variants"))
+                    : Collections.emptyList();
+            return new RewritePackResult(target, totalElapsedMs, modulesCount, modules, variants);
+        } catch (JSONException e) {
+            throw new PackBridgeException("json", "Invalid rewritePack payload: " + e.getMessage());
+        }
+    }
+
+    private static List<RewritePackModuleResult> parsePackModuleList(JSONArray arr) throws JSONException {
+        List<RewritePackModuleResult> out = new ArrayList<>(arr.length());
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject m = arr.getJSONObject(i);
+            out.add(new RewritePackModuleResult(
+                    m.getString("name"),
+                    m.getString("build_id"),
+                    m.getString("input_sha256"),
+                    m.getString("patched_sha256"),
+                    m.optLong("elapsed_ms", 0L),
+                    m.optString("variant", "")));
+        }
+        return out;
     }
 
     public static CompileResult parseCompileJson(String json) throws PackBridgeException {

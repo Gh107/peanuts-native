@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
 //! Synthetic ARM64 NSO fixture builders and SHA-256 parity comparison helpers for `crates/golden`.
 
 use std::collections::BTreeMap;
@@ -5,17 +8,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use rewriter::asm::{enc_adrp, enc_blr, NOP, RET};
+use rewriter::asm::{enc_addi, enc_adrp, enc_b, enc_bl, enc_blr, enc_br, enc_ldrx, enc_strx, NOP, RET};
 use rewriter::{build_uncompressed_nso, load_module, rewrite_module, RewriteOptions, RewriteOutput, RewriteTarget};
 use sha2::{Digest, Sha256};
 
-/// Resolves the Python interpreter at runtime via `$PYTHON`, falling back to `python3` then `python` on `PATH`.
+const PREFERRED_DEVENV_PYTHON: &str = r"D:\David\Development\OpenSource\devenv\py\Scripts\python.exe";
+
+/// Resolves the Python interpreter at runtime, preferring `$PYTHON`, then `D:\David\Development\OpenSource\devenv\py\Scripts\python.exe`,
+/// then `python3` / `python` on `PATH`.
 pub fn resolve_python() -> Result<String, String> {
     if let Ok(py) = std::env::var("PYTHON") {
         let trimmed = py.trim();
         if !trimmed.is_empty() {
             return Ok(trimmed.to_string());
         }
+    }
+    if Path::new(PREFERRED_DEVENV_PYTHON).is_file() {
+        return Ok(PREFERRED_DEVENV_PYTHON.to_string());
     }
     for cand in ["python3", "python"] {
         if let Ok(out) = Command::new(cand)
@@ -27,7 +36,7 @@ pub fn resolve_python() -> Result<String, String> {
             return Ok(cand.to_string());
         }
     }
-    Err("no working Python interpreter found (checked $PYTHON, python3, python on PATH)".to_string())
+    Err("no working Python interpreter found (checked $PYTHON, devenv python, python3, python on PATH)".to_string())
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -540,4 +549,493 @@ pub fn run_rust_rewriter(
 
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+fn enc_adr(rd: u32, pc: i64, target: i64) -> u32 {
+    let imm = target - pc;
+    let u = imm as u32;
+    0x1000_0000 | ((u & 3) << 29) | (((u >> 2) & 0x7FFFF) << 5) | (rd & 31)
+}
+
+fn put_words(buf: &mut [u32], byte_off: u32, ws: &[u32]) {
+    let idx = (byte_off / 4) as usize;
+    buf[idx..idx + ws.len()].copy_from_slice(ws);
+}
+
+/// Adds dynamic tags (`DT_SYMTAB`, `DT_STRTAB`, optional `DT_JMPREL`, `DT_RELA`, `DT_RELR`) into `ro` starting at `0x800`.
+pub fn add_dynamic_ex(
+    ro: &mut [u8],
+    text_len: u32,
+    syms: &[(&str, u32, u32)],
+    imports: &[(&str, u32)],
+    rela_entries: &[(u64, u64, i64)],
+    relr_entries: &[u64],
+) {
+    let ro_base = text_len;
+    let data_base = ro_base + ro.len() as u32;
+    let (dyn_at, jmprel_at) = (0x800usize, 0x8C0usize);
+    let n = 1 + syms.len() + imports.len();
+    let mut strtab = vec![0u8];
+    let mut sym = vec![0u8; 24];
+    let mut push = |name: &str, shndx: u16, value: u64, size: u64, strtab: &mut Vec<u8>| {
+        let at = strtab.len() as u32;
+        strtab.extend_from_slice(name.as_bytes());
+        strtab.push(0);
+        sym.extend_from_slice(&at.to_le_bytes());
+        sym.push(0x12);
+        sym.push(0);
+        sym.extend_from_slice(&shndx.to_le_bytes());
+        sym.extend_from_slice(&value.to_le_bytes());
+        sym.extend_from_slice(&size.to_le_bytes());
+    };
+    for &(name, off, size) in syms {
+        push(name, 1, off as u64, size as u64, &mut strtab);
+    }
+    let mut jmprel = Vec::new();
+    for (k, &(name, slot)) in imports.iter().enumerate() {
+        push(name, 0, 0, 0, &mut strtab);
+        let index = (1 + syms.len() + k) as u64;
+        jmprel.extend_from_slice(&((data_base + slot) as u64).to_le_bytes());
+        jmprel.extend_from_slice(&((index << 32) | 1026).to_le_bytes());
+        jmprel.extend_from_slice(&0i64.to_le_bytes());
+    }
+    let mut rela = Vec::new();
+    for &(off, info, add) in rela_entries {
+        rela.extend_from_slice(&off.to_le_bytes());
+        rela.extend_from_slice(&info.to_le_bytes());
+        rela.extend_from_slice(&add.to_le_bytes());
+    }
+    let mut relr = Vec::new();
+    for &entry in relr_entries {
+        relr.extend_from_slice(&entry.to_le_bytes());
+    }
+
+    let align8 = |v: usize| (v + 7) & !7;
+    let rela_at = align8(jmprel_at + jmprel.len());
+    let relr_at = align8(rela_at + rela.len());
+    let sym_at = align8(relr_at + relr.len());
+    let str_at = align8(sym_at + sym.len());
+
+    assert!(ro[dyn_at..].iter().all(|&b| b == 0), "eh_frame overlaps dynamic table");
+    assert_eq!(sym.len(), n * 24);
+    assert!(str_at + strtab.len() <= 0xD00);
+
+    let mut tags: Vec<(i64, u64)> = vec![
+        (5, (ro_base as usize + str_at) as u64),
+        (6, (ro_base as usize + sym_at) as u64),
+        (10, strtab.len() as u64),
+        (11, 24),
+    ];
+    if !imports.is_empty() {
+        tags.extend([
+            (23, (ro_base as usize + jmprel_at) as u64),
+            (2, jmprel.len() as u64),
+            (20, 7),
+        ]);
+    }
+    if !rela.is_empty() {
+        tags.extend([
+            (7, (ro_base as usize + rela_at) as u64),
+            (8, rela.len() as u64),
+            (9, 24),
+        ]);
+    }
+    if !relr.is_empty() {
+        tags.extend([(36, (ro_base as usize + relr_at) as u64), (35, relr.len() as u64)]);
+    }
+    tags.push((0, 0));
+    assert!(tags.len() * 16 <= jmprel_at - dyn_at);
+    for (k, (t, v)) in tags.iter().enumerate() {
+        ro[dyn_at + 16 * k..dyn_at + 16 * k + 8].copy_from_slice(&t.to_le_bytes());
+        ro[dyn_at + 16 * k + 8..dyn_at + 16 * k + 16].copy_from_slice(&v.to_le_bytes());
+    }
+    ro[4..8].copy_from_slice(&(dyn_at as i32).to_le_bytes());
+    ro[jmprel_at..jmprel_at + jmprel.len()].copy_from_slice(&jmprel);
+    ro[rela_at..rela_at + rela.len()].copy_from_slice(&rela);
+    ro[relr_at..relr_at + relr.len()].copy_from_slice(&relr);
+    ro[sym_at..sym_at + sym.len()].copy_from_slice(&sym);
+    ro[str_at..str_at + strtab.len()].copy_from_slice(&strtab);
+}
+
+/// Synthetic NSO covering `ue_cvar` (UE 4.18 ctor, UE 4.2x register, UE 5 base ctor, UE 5.8.1 x2 ctor, UTF-16 & UTF-32).
+pub fn fixture_ue_cvar() -> Vec<u8> {
+    let mut w = vec![NOP; 0x400]; // 0x1000 text
+    let text_len = 0x1000u32;
+    let ro_base = text_len;
+    let data_base = ro_base + 0x1000;
+    let ctor = 0x800u32;
+    put_words(&mut w, ctor, &[RET]);
+
+    let (n_fps, n_sync, n_pool, n_proj) = (ro_base + 0x400, ro_base + 0x440, ro_base + 0x480, ro_base + 0x4E0);
+    let (obj1, obj2, obj3, obj4) = (data_base + 0x100, data_base + 0x200, data_base + 0x300, data_base + 0x400);
+
+    // fn1 at 0x100: register_form (t.MaxFPS)
+    let fn1 = [
+        enc_ldrx(8, 0, 0),
+        enc_adrp(1, 0x104, n_fps as i64).unwrap(),
+        enc_addi(1, 1, n_fps & 0xFFF, 0),
+        enc_blr(8),
+        enc_adrp(19, 0x110, obj1 as i64).unwrap(),
+        enc_addi(19, 19, obj1 & 0xFFF, 0),
+        enc_ldrx(8, 0, 0),
+        enc_blr(8),
+        enc_strx(0, 19, 2),
+        RET,
+    ];
+    put_words(&mut w, 0x100, &fn1);
+
+    // fn2 at 0x200: ctor_form (rhi.SyncInterval)
+    let fn2 = [
+        enc_adrp(19, 0x200, obj2 as i64).unwrap(),
+        enc_addi(19, 19, obj2 & 0xFFF, 0),
+        enc_adrp(1, 0x208, n_sync as i64).unwrap(),
+        enc_addi(1, 1, n_sync & 0xFFF, 0),
+        0xAA13_03E0, // mov x0, x19
+        enc_bl(0x214, ctor as i64).unwrap(),
+        RET,
+    ];
+    put_words(&mut w, 0x200, &fn2);
+
+    // fn3 at 0x300: register_form + base_ctor + UTF-32 (r.Streaming.PoolSize)
+    let fn3 = [
+        enc_ldrx(8, 0, 0),
+        enc_adrp(1, 0x304, n_pool as i64).unwrap(),
+        enc_addi(1, 1, n_pool & 0xFFF, 0),
+        enc_blr(8),
+        enc_adrp(19, 0x310, obj3 as i64).unwrap(),
+        enc_addi(19, 19, obj3 & 0xFFF, 0),
+        0xAA00_03E1, // mov x1, x0
+        0xAA13_03E0, // mov x0, x19
+        enc_bl(0x320, ctor as i64).unwrap(),
+        enc_ldrx(8, 0, 0),
+        enc_blr(8),
+        enc_strx(0, 19, 2),
+        RET,
+    ];
+    put_words(&mut w, 0x300, &fn3);
+
+    // fn4 at 0x400: ctor_x2_form (Project.FrameRateLimit)
+    let fn4 = [
+        enc_adrp(19, 0x400, (obj4 - 0x150) as i64).unwrap(),
+        enc_addi(19, 19, (obj4 - 0x150) & 0xFFF, 0),
+        enc_adrp(2, 0x408, n_proj as i64).unwrap(),
+        enc_addi(2, 2, n_proj & 0xFFF, 0),
+        enc_addi(0, 19, 0x150, 0),
+        0x2A1F_03E1, // mov w1, wzr
+        enc_bl(0x418, ctor as i64).unwrap(),
+        RET,
+    ];
+    put_words(&mut w, 0x400, &fn4);
+
+    let fns = vec![
+        (0x100, fn1.len() as u32 * 4),
+        (0x200, fn2.len() as u32 * 4),
+        (0x300, fn3.len() as u32 * 4),
+        (0x400, fn4.len() as u32 * 4),
+        (ctor, 4),
+    ];
+    let (mut ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
+    let write_u16 = |ro: &mut [u8], off: usize, s: &str| {
+        let mut p = off;
+        for u in s.encode_utf16().chain(std::iter::once(0)) {
+            ro[p..p + 2].copy_from_slice(&u.to_le_bytes());
+            p += 2;
+        }
+    };
+    let write_u32 = |ro: &mut [u8], off: usize, s: &str| {
+        let mut p = off;
+        for u in s.chars().map(|c| c as u32).chain(std::iter::once(0)) {
+            ro[p..p + 4].copy_from_slice(&u.to_le_bytes());
+            p += 4;
+        }
+    };
+    write_u16(&mut ro, 0x400, "t.MaxFPS");
+    write_u16(&mut ro, 0x440, "rhi.SyncInterval");
+    write_u32(&mut ro, 0x480, "r.Streaming.PoolSize");
+    write_u16(&mut ro, 0x4E0, "Project.FrameRateLimit");
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x81u8; 32])
+}
+
+/// Synthetic NSO covering `ue_malloc` (`FMallocBinned3` + relocated RTTI + `OBS_UE_MALLOC` + `tls_pair` + `self_stores`).
+pub fn fixture_ue_malloc() -> Vec<u8> {
+    let mut w = vec![NOP; 0x400]; // 0x1000 text
+    let text_len = 0x1000u32;
+    let ro_base = text_len;
+    let data_base = ro_base + 0x1000;
+
+    let (getter, dtor0, dtor1, stub, ctor) = (0x100u32, 0x140u32, 0x180u32, 0x1C0u32, 0x200u32);
+    let (tls_alloc, tls_free, tls_plt, caller) = (0x300u32, 0x340u32, 0x380u32, 0x400u32);
+
+    let (name_off, rtti_name_off) = (ro_base + 0xD20, ro_base + 0xD40);
+    let (tls_slot_rel, vt_off, rtti_off, gm_off, got_self_off, obj_off) = (
+        0x10u32,
+        data_base + 0x110,
+        data_base + 0x400,
+        data_base + 0x508,
+        data_base + 0x510,
+        data_base + 0x600,
+    );
+
+    put_words(
+        &mut w,
+        getter,
+        &[enc_adrp(0, getter as i64, name_off as i64).unwrap(), enc_addi(0, 0, name_off & 0xFFF, 0), RET],
+    );
+    for d in [dtor0, dtor1] {
+        put_words(
+            &mut w,
+            d,
+            &[
+                enc_adrp(8, d as i64, vt_off as i64).unwrap(),
+                enc_addi(8, 8, vt_off & 0xFFF, 0),
+                enc_strx(8, 0, 0),
+                RET,
+            ],
+        );
+    }
+    put_words(&mut w, stub, &[RET]);
+    put_words(
+        &mut w,
+        ctor,
+        &[
+            0xAA00_03F3, // mov x19, x0
+            enc_adrp(8, (ctor + 4) as i64, vt_off as i64).unwrap(),
+            enc_addi(8, 8, vt_off & 0xFFF, 0),
+            enc_strx(8, 0, 0),
+            enc_adrp(8, (ctor + 16) as i64, gm_off as i64).unwrap(),
+            enc_strx(19, 8, (gm_off & 0xFFF) / 8),
+            enc_adrp(8, (ctor + 24) as i64, gm_off as i64).unwrap(),
+            enc_addi(8, 8, gm_off & 0xFFF, 0),
+            enc_adrp(9, (ctor + 32) as i64, got_self_off as i64).unwrap(),
+            enc_ldrx(9, 9, (got_self_off & 0xFFF) / 8),
+            enc_strx(8, 9, 0),
+            RET,
+        ],
+    );
+    for cb in [tls_alloc, tls_free] {
+        put_words(
+            &mut w,
+            cb,
+            &[
+                enc_adrp(0, cb as i64, obj_off as i64).unwrap(),
+                enc_addi(0, 0, obj_off & 0xFFF, 0),
+                enc_b((cb + 8) as i64, stub as i64).unwrap(),
+            ],
+        );
+    }
+    let tls_slot_abs = data_base + tls_slot_rel;
+    put_words(
+        &mut w,
+        tls_plt,
+        &[
+            enc_adrp(16, tls_plt as i64, tls_slot_abs as i64).unwrap(),
+            0xF940_0211 | ((tls_slot_abs & 0xFFF) / 8) << 10,
+            enc_addi(16, 16, tls_slot_abs & 0xFFF, 0),
+            enc_br(17),
+        ],
+    );
+    put_words(
+        &mut w,
+        caller,
+        &[
+            enc_adrp(0, caller as i64, obj_off as i64).unwrap(),
+            enc_addi(0, 0, obj_off & 0xFFF, 0),
+            enc_bl((caller + 8) as i64, ctor as i64).unwrap(),
+            enc_adr(0, (caller + 12) as i64, tls_alloc as i64),
+            enc_adr(1, (caller + 16) as i64, tls_free as i64),
+            enc_b((caller + 20) as i64, tls_plt as i64).unwrap(),
+            RET,
+        ],
+    );
+
+    let fns = vec![
+        (getter, 12),
+        (dtor0, 16),
+        (dtor1, 16),
+        (stub, 4),
+        (ctor, 48),
+        (tls_alloc, 12),
+        (tls_free, 12),
+        (tls_plt, 16),
+        (caller, 28),
+    ];
+    let (mut ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
+
+    // Slot 19 layout: [dtor0, dtor1] + [stub]*17 + [getter] + [stub]*3 (23 slots total)
+    let mut slots = vec![dtor0, dtor1];
+    slots.extend(std::iter::repeat_n(stub, 17));
+    slots.push(getter);
+    slots.extend(std::iter::repeat_n(stub, 3));
+    let mut rela = Vec::new();
+    for (k, &v) in slots.iter().enumerate() {
+        rela.push(((vt_off + 8 * k as u32) as u64, 1027u64, v as i64));
+    }
+    rela.push(((vt_off - 8) as u64, 1027u64, rtti_off as i64));
+    rela.push(((rtti_off + 8) as u64, 1027u64, rtti_name_off as i64));
+
+    add_dynamic_ex(
+        &mut ro,
+        text_len,
+        &[],
+        &[("_ZN2nn2os32SetMemoryAllocatorForThreadLocalEPFPvmmEPFvS1_mE", tls_slot_rel)],
+        &rela,
+        &[],
+    );
+    let mut p = (name_off - ro_base) as usize;
+    for u in "Binned3".encode_utf16().chain(std::iter::once(0)) {
+        ro[p..p + 2].copy_from_slice(&u.to_le_bytes());
+        p += 2;
+    }
+    let rn = b"14FMallocBinned3\0";
+    let rnp = (rtti_name_off - ro_base) as usize;
+    ro[rnp..rnp + rn.len()].copy_from_slice(rn);
+
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x82u8; 32])
+}
+
+/// Synthetic NSO covering `fps_target` (8 readers via direct global and GOT slot + stores of 60 and 30).
+pub fn fixture_fps_target() -> Vec<u8> {
+    let mut w = vec![NOP; 0x400];
+    let text_len = 0x1000u32;
+    let ro_base = text_len;
+    let data_base = ro_base + 0x1000;
+    let (got, global, field) = (data_base + 0x108, data_base + 0x5D8, 0x1DCu32);
+
+    let movz = |d: u32, v: u32| -> u32 {
+        let hw = if v > 0xFFFF { 1 } else { 0 };
+        let imm = if v > 0xFFFF { v >> 16 } else { v } & 0xFFFF;
+        0x5280_0000 | (hw << 21) | (imm << 5) | d
+    };
+    let fmov_s_w = |d: u32, n: u32| 0x1E27_0000 | (n << 5) | d;
+    let scvtf = |d: u32, n: u32| 0x5E21_D800 | (n << 5) | d;
+    let fdiv = |d: u32, n: u32, m: u32| 0x1E20_1800 | (m << 16) | (n << 5) | d;
+    let ldr_s = |t: u32, n: u32, off: u32| 0xBD40_0000 | ((off / 4) << 10) | (n << 5) | t;
+    let str_w = |t: u32, n: u32, off: u32| 0xB900_0000 | ((off / 4) << 10) | (n << 5) | t;
+
+    let mut fns = Vec::new();
+    let mut at = 0x100u32;
+    for k in 0..8usize {
+        let use_got = k % 2 == 1;
+        let conv_to = if k == 2 { 3 } else { 0 };
+        let mut body = if use_got {
+            vec![
+                enc_adrp(8, at as i64, got as i64).unwrap(),
+                enc_ldrx(8, 8, (got & 0xFFF) / 8),
+                enc_ldrx(8, 8, 0),
+            ]
+        } else {
+            vec![
+                enc_adrp(8, at as i64, global as i64).unwrap(),
+                enc_addi(8, 8, global & 0xFFF, 0),
+                enc_ldrx(8, 8, 0),
+            ]
+        };
+        body.extend([
+            ldr_s(0, 8, field),
+            movz(9, 0x4270_0000),
+            fmov_s_w(1, 9),
+            scvtf(conv_to, 0),
+            fdiv(2, 1, conv_to),
+            RET,
+        ]);
+        put_words(&mut w, at, &body);
+        fns.push((at, body.len() as u32 * 4));
+        at += 0x40;
+    }
+    for val in [60u32, 30u32] {
+        let body = [
+            movz(9, val),
+            enc_adrp(8, (at + 4) as i64, global as i64).unwrap(),
+            enc_addi(8, 8, global & 0xFFF, 0),
+            enc_ldrx(8, 8, 0),
+            str_w(9, 8, field),
+            RET,
+        ];
+        put_words(&mut w, at, &body);
+        fns.push((at, body.len() as u32 * 4));
+        at += 0x40;
+    }
+
+    let (mut ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
+    add_dynamic_ex(&mut ro, text_len, &[], &[], &[(got as u64, 1027, global as i64)], &[]);
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x83u8; 32])
+}
+
+/// Synthetic NSO covering `loader_census` (`DT_RELA` RELATIVE/ABS64/GLOB_DAT, `DT_RELR` address+bitmap, proc loader + external loads).
+pub fn fixture_loader_census() -> Vec<u8> {
+    let mut w = vec![NOP; 0x400];
+    let text_len = 0x1000u32;
+    let ro_base = text_len;
+    let data_base = ro_base + 0x1000;
+    let (s_gl1, s_gl2, s_nvn) = (ro_base + 0xD00, ro_base + 0xD20, ro_base + 0xD40);
+    let (got_gl1, global_gl1, slot_gl2, slot_nvn) = (data_base + 0x100, data_base + 0x110, data_base + 0x200, data_base + 0x208);
+
+    let get_proc = 0x800u32;
+    put_words(&mut w, get_proc, &[RET]);
+
+    let loader_fn = [
+        // slot via GOT: adrp+add x0 -> bl -> adrp+ldr -> str x0, [got_val]
+        enc_adrp(0, 0x100, s_gl1 as i64).unwrap(),
+        enc_addi(0, 0, s_gl1 & 0xFFF, 0),
+        enc_bl(0x108, get_proc as i64).unwrap(),
+        enc_adrp(8, 0x10C, got_gl1 as i64).unwrap(),
+        enc_ldrx(8, 8, (got_gl1 & 0xFFF) / 8),
+        enc_strx(0, 8, 0),
+        // direct store into global: adrp+add x0 -> bl -> adrp -> str x0, [page, #off]
+        enc_adrp(0, 0x118, s_gl2 as i64).unwrap(),
+        enc_addi(0, 0, s_gl2 & 0xFFF, 0),
+        enc_bl(0x120, get_proc as i64).unwrap(),
+        enc_adrp(9, 0x124, slot_gl2 as i64).unwrap(),
+        enc_strx(0, 9, (slot_gl2 & 0xFFF) / 8),
+        // via hoisted page reg x19: adrp x19 -> ... -> adrp+add x0 -> bl -> str x0, [x19, #off]
+        enc_adrp(19, 0x12C, slot_nvn as i64).unwrap(),
+        enc_adrp(0, 0x130, s_nvn as i64).unwrap(),
+        enc_addi(0, 0, s_nvn & 0xFFF, 0),
+        enc_bl(0x138, get_proc as i64).unwrap(),
+        enc_strx(0, 19, (slot_nvn & 0xFFF) / 8),
+        RET,
+    ];
+    put_words(&mut w, 0x100, &loader_fn);
+
+    let user_fn = [
+        // load gl1 through relocated GOT slot
+        enc_adrp(8, 0x200, got_gl1 as i64).unwrap(),
+        enc_ldrx(8, 8, (got_gl1 & 0xFFF) / 8),
+        enc_ldrx(8, 8, 0),
+        // load gl2 directly
+        enc_adrp(9, 0x20C, slot_gl2 as i64).unwrap(),
+        enc_ldrx(9, 9, (slot_gl2 & 0xFFF) / 8),
+        // load nvn via csel
+        enc_adrp(10, 0x214, slot_nvn as i64).unwrap(),
+        enc_addi(10, 10, slot_nvn & 0xFFF, 0),
+        0xAA0A_03EB, // mov x11, x10
+        0x9A8B_014C, // csel x12, x10, x11, eq
+        enc_ldrx(12, 12, 0),
+        RET,
+    ];
+    put_words(&mut w, 0x200, &user_fn);
+
+    let fns = vec![(0x100, loader_fn.len() as u32 * 4), (0x200, user_fn.len() as u32 * 4), (get_proc, 4)];
+    let (mut ro, mut data) = append_mod0_and_eh_frame(&mut w, &fns);
+
+    // Put in-place values at data+0x300 (RELR address) and data+0x310 (RELR bitmap bit 1 -> +0x10 from base+8? Wait: base = data+0x300, base+8, bit 0 is base+8+0*8=data+0x308! Let's check!)
+    // In loader_census.py: e = data+0x300 (bit0=0) -> out[0x300] = val, where = 0x308. Next e = 0b101 (bit 1 -> b=0: where+0 = 0x308; bit 2 -> b=1: where+8 = 0x310).
+    let relr_base = data_base + 0x300;
+    data[0x300..0x308].copy_from_slice(&0x1111_2222u64.to_le_bytes());
+    data[0x308..0x310].copy_from_slice(&0x3333_4444u64.to_le_bytes());
+    data[0x310..0x318].copy_from_slice(&0x5555_6666u64.to_le_bytes());
+
+    let syms = [("exported_sym", 0x200u32, 4u32)];
+    let rela = [
+        (got_gl1 as u64, 1027u64, global_gl1 as i64),     // R_AARCH64_RELATIVE
+        ((data_base + 0x400) as u64, (1u64 << 32) | 257, 4), // R_AARCH64_ABS64 on exported_sym + 4
+        ((data_base + 0x408) as u64, (1u64 << 32) | 1025, 0), // R_AARCH64_GLOB_DAT on exported_sym
+    ];
+    let relr = [relr_base as u64, 0b110u64]; // bit 1 -> b=0 (0x308), bit 2 -> b=1 (0x310)
+    add_dynamic_ex(&mut ro, text_len, &syms, &[], &rela, &relr);
+
+    ro[0xD00..0xD0F].copy_from_slice(b"glCreateShader\0");
+    ro[0xD20..0xD2D].copy_from_slice(b"glUseProgram\0");
+    ro[0xD40..0xD58].copy_from_slice(b"nvnDeviceGetProcAddress\0");
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x84u8; 32])
 }

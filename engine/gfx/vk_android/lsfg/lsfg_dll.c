@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — LSFG DLL Loader (Rust FFI Bridge & Standalone Fallback)
+// Peanuts Native — LSFG DLL Loader (Rust FFI Bridge & Standalone Fallback)
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native lsfg_dll.c by igawa6.

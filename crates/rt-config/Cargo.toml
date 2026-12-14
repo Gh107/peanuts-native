@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Central typed EngineConfig, LiveControls, LaunchSession, and Universal Epoch Gates for Peanuts Native Core v2"
+description = "Central typed EngineConfig, LiveControls, LaunchSession, and Universal Epoch Gates for Peanuts Native"
 
 [lib]
 crate-type = ["staticlib", "rlib"]

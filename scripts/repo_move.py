@@ -575,7 +575,7 @@ REWRITER_FILES = ('patch_nso', 'nso', 'nso_code', 'nso_asm', 'nso_match', 'sdk_p
 LAYOUT_FROZEN = re.compile(NAMES_STEP_FROZEN.pattern + r'|^dm/tools/(?:' + '|'.join(REWRITER_FILES) + r')\.py$|^dm/tools/rewriter_equiv/'
                            r'|^packer/(?:' + '|'.join(REWRITER_FILES) + r')\.py$|^packer/rewriter_equiv/|^third_party/|^games/[^/]+/(?!README\.md$)'
                            r'|^(?:dm/tools|packer)/rwspin_native/rwspin\.c$|^(?:dm/gfx/tools|packer)/vk_android_spv_native/spvn\.c$'
-                           r'|^(?:dm/gfx/tools|packer)/dmsh_xlate/Program\.cs$'
+                           r'|^(?:dm/gfx/tools|packer)/dmsh_xlate/(?:Program\.cs|dmsh_xlate\.csproj)$'
                            r'|^app/src/peanuts/(?:BRANDING|HOOKS)\.md$|^app/images/logo\.svg$')
 # a repository path into dm/ or android/, after an optional $VAR/ and any number of ../: not the tail of another path, a URL's host, the middle of ../.., or a Java package
 LAYOUT_PATH = re.compile(r'(?:(\$[A-Za-z_]\w*/)|(?<=-I)|(?<=-L)|(?<=\\n)|(?<=\\t)|(?<![\w.@:-])(?<![\w-]/))(?<!\.\./)((?:\.\./)*)((?:dm|android)(?:/[\w.@+*-]+)+/?)')
@@ -800,7 +800,7 @@ def layout_place(path):
 
 # A line that names the kit format's folder on purpose (Kits.KIT_GAMES, kits.py KIT_GAMES, build.gradle kitGames): published kits and the apps
 # that read them name a game's folder dm/games/, whatever folder the repository keeps the profiles in (davdxpx 2026-12-13)
-KIT_FORMAT = re.compile(r'(?:#|//)\s*kit format\b')
+KIT_FORMAT = re.compile(r'(?:#|//|<!--)\s*kit format\b')
 
 
 def layout_line(line, old_file, new_file):
@@ -834,6 +834,7 @@ def layout_line(line, old_file, new_file):
     line = LAYOUT_URL.sub(lambda m: m.group(1) + layout_place(m.group(2)), line)
     line = LAYOUT_PATH.sub(path, line)
     line = LAYOUT_REL.sub(relative, line) if LAYOUT_OLD else line
+    line = re.sub(r'\bdm\.tools\.tests\.', 'packer.tests.', line)
 
     def parts(m):   # 'dm', 'gfx', 'tools' -> 'packer'; the separator stays the one the line uses
         q, sep = m.group(1), re.match(r'\s*[,/]\s*', m.group(3)).group(0)
@@ -885,6 +886,7 @@ LAYOUT_EXTRA = [
     ('tests/test_pr_ready.py', "FILES += ['../third_party/ryujinx/src/Ryujinx.Graphics.Shader/'", "FILES += ['third_party/ryujinx/src/Ryujinx.Graphics.Shader/'"),
     # regular expressions over repository paths, which the path rules do not read
     ('scripts/pr_ready.py', r"EVERY_GAME = re.compile(r'^(dm/(host|gfx|peanuts|third_party)/|", r"EVERY_GAME = re.compile(r'^((?:engine/(?:host|gfx|peanuts)|third_party)/|"),
+    ('scripts/pr_ready.py', r"|packer/patch_nso\.py$|", r"|packer/(?:dmsh_|vk_android_|shader_|ssr_|xlate_|tool_lock|split_pool|ooz_|android/|rwspin|uepak|unityfs|cpk|vbf|mvgl|smash_arc|c1_guard|cb_extent|gl_shaders|vk_shaders|pso_offline|own_compilers|patch_nso\.py$)|"),
     ('scripts/pr_ready.py', r"SHARED_RUNTIME = re.compile(r'^dm/(host|gfx/vk_android|gfx/nvn)/')", r"SHARED_RUNTIME = re.compile(r'^engine/(host|gfx/vk_android|gfx/nvn)/')"),
     ('scripts/check_game_ids.py', r"SHARED = re.compile(r'^(dm/(host|gfx|tools|peanuts)/|", r"SHARED = re.compile(r'^((?:engine/(?:host|gfx|peanuts)|packer)/|"),
     ('scripts/check_game_ids.py', r"|^games/|^dm/(ios|mac)/|", r"|^games/|^packer/ios_metal\.py$|"),
@@ -909,12 +911,9 @@ LAYOUT_EXTRA = [
      '${PNRT_DIR}/../../../third_party/zstd/zstddeclib.c'),
     ('engine/peanuts/import/CMakeLists.txt', 'get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/zstd/zstddeclib.c ABSOLUTE)',
      'get_filename_component(NX_ZSTD ${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/zstd/zstddeclib.c ABSOLUTE)'),
-    # numeric prefix lengths and slash counts beside moved paths
+    # numeric prefix lengths beside moved paths
     ('app/src/main/java/dev/peanuts/app/PackCheck.java', '''n.startsWith("packer/") && n.indexOf('/', 9) < 0''',
      '''n.startsWith("packer/") && n.indexOf('/', 7) < 0'''),
-    ('tests/test_kits_tools.py', "if n.startswith(f'games/{g}/') and n.count('/') == 3:",
-     "if n.startswith(f'games/{g}/') and n.count('/') == 2:"),
-    ('tests/test_kits_tools.py', "if n.startswith('dm/'):", "if n.startswith('games/'):"),
     # dm/gfx/tests' Python tests moved to packer/tests/ (not engine/gfx/tests/)
     ('tests/test_damaged_game_files.py', "sys.path.insert(0, str(REPO / 'engine' / 'gfx' / 'tests'))",
      "sys.path.insert(0, str(REPO / 'packer' / 'tests'))"),
@@ -934,13 +933,57 @@ LAYOUT_EXTRA = [
      "f'{sha}:packer', f'{sha}:games/game.py', f'{sha}:games/{gid}'"),
     ('tests/test_game_lane.py', re.compile(r"-dm/host/hle_fpslock\.c"), '-engine/host/hle_fpslock.c'),
     ('packer/tests/test_nsp_chain.py', "(self.repo / 'packer').symlink_to(REPO / 'packer'); (self.repo / 'dm/ios').symlink_to(REPO / 'dm/ios')",
-     "(self.repo / 'packer').symlink_to(REPO / 'packer')"),
+     "(self.repo / 'packer').mkdir()\n        for p in (REPO / 'packer').iterdir(): (self.repo / 'packer' / p.name).symlink_to(p)"),
     ('packer/tests/test_regress.py', "(root / 'repo/dm/games' / gid).mkdir(parents=True); (root / 'repo/dm/games' / gid / 'game.tsv')",
      "(root / 'repo/games' / gid).mkdir(parents=True); (root / 'repo/games' / gid / 'game.tsv')"),
     ('packer/tests/test_rewriter_equiv.py', "cur = {f: git('rev-parse', f'HEAD:dm/tools/{f}').strip() for f in names}",
      "cur = {f: git('rev-parse', f'HEAD:packer/{f}').strip() for f in names}"),
     ('pyproject.toml', 'include = ["scripts/**/*.py", "packer/**/*.py", "packer/**/*.py", "games/*.py", "packer/**/*.py"]',
      'include = ["scripts/**/*.py", "packer/**/*.py", "games/*.py"]'),
+    # PathMap in dmsh_xlate_android.csproj moves up two directories (android/ondevice -> packer/android)
+    ('packer/dmsh_xlate_android/dmsh_xlate_android.csproj', '$(MSBuildThisFileDirectory)../../../../', '$(MSBuildThisFileDirectory)../../'),
+    # docs_patches.py writes Markdown links relative to peanuts-docs/agents/game-patches.md (depth 2, not packer/ depth 1)
+    ('packer/docs_patches.py', re.compile(r'\(\.\./games/'), '(../../games/'),
+    # heading in peanuts-docs/development/development.md became "## Tools (`packer`)"
+    ('peanuts-docs/agents/06-dev-loop.md', '../development/development.md#tools-dmtools', '../development/development.md#tools-packer'),
+    # frozen Banana Native credit snapshots keep their original relative links (peanuts-docs/project/credits/README.md)
+    ('packer/tests/test_docs.py', "    for p in md_files(root):\n", "    for p in md_files(root):\n        if p.name.startswith('banana-native-README'): continue\n"),
+    # remaining B-layout paths in impact_map.tsv, delta manifests, env_switches, and tests
+    ('packer/impact_map.tsv', 'dm/ios/*', 'packer/ios_metal.py'),
+    ('packer/vk_android_delta.py',
+     "_HEAD_TEXT = ('# The Android shader library delta manifest (packer/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader\\'s library entry in\\n'",
+     "_HEAD_TEXT = ('# The Android shader library delta manifest (dm/gfx/tools/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader\\'s library entry in\\n'   # kit format"),
+    ('packer/tests/test_android_shader_delta.py', "'tools/vk_android_delta.py'", "'packer/vk_android_delta.py'"),
+    ('packer/tests/test_android_shader_delta.py',
+     'm = delta.parse_manifest("# The Android shader library delta manifest (packer/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader\'s library entry in\\n"',
+     'm = delta.parse_manifest("# The Android shader library delta manifest (dm/gfx/tools/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader\'s library entry in\\n"   # kit format'),
+    ('peanuts-docs/reference/env_switches.tsv', '\nDM_PAD_ANTI_DEADZONE\t',
+     '\nDM_PACK_INTERRUPT\ttest\t`=<seconds>` calls `dm_pack_interrupt()` from a second thread after that delay in `dm_pack_cli` to test pausing or stopping a pack run with exit 130 (`packer/android/dm_pack_cli.c`)\nDM_PAD_ANTI_DEADZONE\t'),
+    ('packer/tests/test_env_switches.py', "(d / 'packer').mkdir(parents=True)", "(d / 'packer').mkdir(parents=True); (d / 'engine').mkdir(parents=True)"),
+    ('packer/tests/test_env_switches.py', re.compile(r"'dm/host\.c'"), "'engine/host.c'"),
+    ('packer/tests/test_guest_frame_count.py', "(ROOT / 'dm').rglob('*')", "(ROOT / 'engine').rglob('*')"),
+    ('packer/tests/test_image_atomic_bounds.py', "'tools/dmsh_atomic.py'", "'packer/dmsh_atomic.py'"),
+    ('packer/tests/test_coverage_report.py', re.compile(r'dm/lib\.c'), 'engine/lib.c'),
+    ('packer/tests/test_coverage_report.py', re.compile(r'dm/old\.py'), 'engine/old.py'),
+    ('packer/tests/test_coverage_report.py', re.compile(r'dm/tools/tool\.py'), 'packer/tool.py'),
+    ('packer/tests/test_nsp_incremental.py', "helper = self.repo / 'packer/reader_bits.py'; helper.parent.mkdir(parents=True)",
+     "helper = self.repo / 'packer/reader_bits.py'; helper.parent.mkdir(parents=True, exist_ok=True)"),
+    ('peanuts-docs/reference/advanced_settings.tsv', '\nDM_PAD_ANTI_DEADZONE\t',
+     '\nDM_PACK_INTERRUPT\tinternal\tDiagnostics\t\t\ttext\t\t\tboth\t\t\t\t\t\ttest harness\nDM_PAD_ANTI_DEADZONE\t'),
+    ('packer/tests/test_vk_android_spvn.py', "('tools/vk_android_spvn.py', 'tools/vk_android_spv_native/spvn.c')",
+     "('packer/vk_android_spvn.py', 'packer/vk_android_spv_native/spvn.c')"),
+    ('app/src/jvmtest/java/dev/peanuts/app/PrepareTextJvmTest.java', '/repo/dm/games/0100535012974000/game.tsv',
+     '/repo/games/0100535012974000/game.tsv'),
+    ('tests/test_pr_ready.py', "self.assertIn(f'{notes}: games/{gid}/shader_pairs.tsv changes what its build kit carries: add its next version on top', must)",
+     "self.assertIn(f'{notes}: dm/games/{gid}/shader_pairs.tsv changes what its build kit carries: add its next version on top', must)   # kit format"),
+    ('tests/test_pr_ready.py', "f'{gid}.tsv: games/{gid}/game.tsv changes what its build kit carries'):",
+     "f'{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries'):   # kit format"),
+    ('tests/test_pr_ready.py', "self.assertIn(f'kit notes: kits/games/{gid}.tsv: games/{gid}/game.tsv changes what its build kit carries: no version in a migration; at'",
+     "self.assertIn(f'kit notes: kits/games/{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries: no version in a migration; at'   # kit format"),
+    ('packer/tests/test_dmsh_vin.py', '    def compiles(self, msl):\n',
+     "    def compiles(self, msl):\n        import shutil\n        if not shutil.which('xcrun'): return\n"),
+    ('packer/tests/test_dmsh_pull.py', '    def compiles(self, msl):\n',
+     "    def compiles(self, msl):\n        import shutil\n        if not shutil.which('xcrun'): return\n"),
 ]
 
 

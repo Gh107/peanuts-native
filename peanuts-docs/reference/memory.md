@@ -217,6 +217,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** none. To judge the room left, read the live regions and their holes in the `DM_REGIONS` table, not the mark, or run with a smaller alias region (`DM_ALIAS_SIZE`): if the game goes on with the end of the table pinned at the top, the holes are serving it. A real exhaustion is what [Size-aligned regions exhaust the alias address space](#size-aligned-regions-exhaust-the-alias-address-space) and [Size-class alignment doubles Unity's regions](#size-class-alignment-doubles-unitys-regions) describe: a request no hole fits.
 - **Found on:** [SUPER ROBOT WARS Y](../../games/010063301BD50000/README.md#memory): every one of 228 regions placed above the top skipped a hole that would have held it, and with the alias region cut to 3 GB the end stayed at +2.99 GB for about 10 minutes of battle demos with no failure.
 
+### Refused address-region requests left no line in the log
+
+- **Symptom:** two battle loads aborted in the SDK after a loop of refused `AllocateAddressRegion` requests. The log did not name the refused request.
+- **Cause:** the rewriter's gate at the entry of the SDK's `AllocateAddressRegion` runs `region_ask`, and the gate at the success store runs `region_got`. A refused request (Result `0x1803` no room, or `0x1003`) never reaches the success store, so nothing logged it.
+- **Fix:** `region_ask` (`engine/host/hle_svc.c`) takes a request that is still pending when the same thread asks again as refused. It logs `[mem] address region refused (inferred)` with the size, the guest caller, the SDK API and the count, on the 1st, 10th, 100th ... refusal. `region_got` clears the pending flag first. Log only: no behaviour, gate or `patch_nso.py` change. A refusal with no later request on that thread is not reported.
+- **Found on:** [Mario + Rabbids Sparks of Hope](../../games/0100317013770000/README.md) on a Retroid Pocket Nova (2026-11-25), before the `address_space 39` layout: two battle loads.
+
 ## Engine allocators
 
 ### StandardAllocators over 12 to 62 GB of address space
@@ -580,6 +587,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Xenoblade Chronicles 2](../../games/0100E95004038000/README.md) 2.1.0 (AYN Thor, Turnip 27.0.0-R2: VRAM flat at 1,004 MiB vs 2,125 MiB OOM at minute 6, >8,192 evicted), [Xenoblade Chronicles: Definitive Edition](../../games/0100FF500E34A000/README.md) 1.1.2 (Odin 2: flat 538 MiB, >2,048 evicted), and [Xenoblade Chronicles 3](../../games/010074F013262000/README.md) 2.2.1 (Odin 2: flat 607 MiB, >1,024 evicted), all with stock `DM_VK_TEX_TRACK=1`.
 - **Check:** `engine/gfx/tests/t_dirty_maps.c` exercises `nvn_dirty_unprotect_unused()` on interior pages of a released texture and verifies neighboring protected pages remain tracked.
 
+### A linear texture's write-back across placed parts (Android)
+
+- **Symptom:** a course's first load draws black or garbled textures for a moment; the log has `[RED] vk: linear texture serial … (format …) cannot be copied back into its storage` and the CPU keeps what the storage held.
+- **Cause:** `vka_tex_writeback` asked `vka_addr` for the whole range in one placed segment (`addr + len <= segment.hi`). A pool placed by parts, a part joined or given back inside the run, or any other split left the storage in several segments, so the whole-range ask failed and the copy-back was refused.
+- **Fix:** `vka_tex_writeback` copies per contiguous run of rows: `vka_addr_run` answers for the segment that holds the address and how much of the range it covers, one `VkBufferImageCopy` covers the run's rows, and each run is copied into its own buffer (one `vkCmdCopyImageToBuffer` per segment). Only a run that ends inside a row, or a row not in placed memory at all, is refused now, and the line names the segments around the storage (`vka_mem_describe`).
+- **Found on:** Mario Golf: Super Rush (`0100C9C00E25C000`, profile in a pull request of its own): a 1024x1024 R8G8B8A8_SNORM linear texture the game GPU-writes and reads back for the course's aerial view.
+
 ### Joins for textures grow one segment until a join is refused (Android)
 
 <!-- PEANUTS(upstream-candidate) begin: textures placed without a join -->
@@ -749,3 +763,10 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Change:** `engine/peanuts/peanuts_memory_probe.h` allocates a buffer with guest usage and the selected guest memory type, writes through an ordinary map, remaps at an aligned reserved address, checks both ends, writes back and verifies those bytes through another ordinary map. Both readiness and launch test advertised support. Failure tries the existing exported-memory alias probe; only a passing alias is selected. Without either path, readiness fails with `memory.placedProbe` instead of reporting the advertised feature as usable. A small successful probe does not promise every larger allocation or guest address will map.
 - **Checks:** `python3 -m unittest peanuts.tests.test_placed_memory_probe`; `python3 packer/tests/test_android_readiness.py`. Mock drivers cover rejected remaps, wrong addresses, lost bytes, initial-map and unmap failures, cleanup and a valid remap. Readiness checks cover a failed advertised feature and a tested alias rescuing it. The probe passed during a Three Houses launch on AYN Thor/Turnip V39; no Mali device was available, so neither a working Mali fallback nor corrected Sword rendering is claimed.
 <!-- PEANUTS end -->
+
+### Relocate the legacy SDK thread-stack allocator
+
+- **Symptom:** The game aborts when its first worker thread tries to map a stack outside the Android guest reservation.
+- **Cause:** SDK 0.12.17 sets fixed stack bounds before the stack-region GetInfo types existed.
+- **Fix:** After Horizon startup, use the host stack reservation only if the exported resource manager lies in writable SDK data and the initialized page bounds and guard match the legacy layout.
+- **Found on:** Minecraft: Story Mode - The Complete Adventure 1.0.0.

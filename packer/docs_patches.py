@@ -509,7 +509,7 @@ def switches(gs):   # [(key, value, [games])] of every profile key set away from
 
 DUP = set()
 def name(g): return g.get('name', g.id) + (f' ({g.id})' if g.id in DUP else '')
-def note(g): return f'[{name(g)}](../games/{g.id}/README.md)'
+def note(g): return f'[{name(g)}](../../games/{g.id}/README.md)'
 
 
 def version(builds, bid, owner=None):   # "1.4.3 main" from the build rows (of the owning profile first)
@@ -663,7 +663,7 @@ def page():
          '## Translator rules keyed by a shader\'s code', '',
          *[f'- {link(p, n)}: {c} (**{arrow(e)}**, {status(e)}: {e["why"]})' for p, n, c, e in shaders], '',
          '## Profile switches', '',
-         'Profile keys (`game.tsv`) whose value changes what the host does, set away from their default ([keys](../games/README.md)); the rarest first. Sizes, layouts and the '
+         'Profile keys (`game.tsv`) whose value changes what the host does, set away from their default ([keys](../../games/README.md)); the rarest first. Sizes, layouts and the '
          'controller layout are left out.', '',
          '| Key and value | Games | Binding | Why |', '|---|---|---|---|',
          *[f'| `{k} {v}` | {", ".join(note(g) for g in gl)} | {arrow(e)}, {status(e)} | {e["why"]} |' for k, v, gl, e in sw], '',
@@ -675,15 +675,15 @@ def page():
          f'### Option rows: {sum(e["class"] == "choice" for _, _, e in lopt)} choice, {sum(e["class"] == "repair" for _, _, e in lopt)} repair', '',
          '`option` rows of a `DM_` switch, and `recommend` rows of a setting that is one (`pso_async`).', '',
          '| Game | Row | Class | What it does | Why | Retired by |', '|---|---|---|---|---|---|',
-         *[f'| [{gname.get(t, t)}](../games/{t}/README.md) | `{r}` | {e["class"]} | {e["what"]} | {e["why"]} | {e.get("retire", chr(0x2014))} |' for t, r, e in lopt], '',
+         *[f'| [{gname.get(t, t)}](../../games/{t}/README.md) | `{r}` | {e["class"]} | {e["what"]} | {e["why"]} | {e.get("retire", chr(0x2014))} |' for t, r, e in lopt], '',
          f'### Profile code: {sum(e["class"] == "enhance" for _, _, e in lpat)} enhance, {sum(e["class"] == "repair" for _, _, e in lpat)} repair', '',
          '| Game | Patch | Class | Why | Retired by |', '|---|---|---|---|---|',
-         *[f'| [{gname.get(t, t)}](../games/{t}/README.md) | {w} | {e["class"]} | {e["why"]} | {e.get("retire", chr(0x2014))} |' for t, w, e in lpat if e["class"] != 'compat'], '',
+         *[f'| [{gname.get(t, t)}](../../games/{t}/README.md) | {w} | {e["class"]} | {e["why"]} | {e.get("retire", chr(0x2014))} |' for t, w, e in lpat if e["class"] != 'compat'], '',
          f'### Profile code, the game\'s own defects: {sum(e["class"] == "compat" for _, _, e in lpat)} compat', '',
          'Patches of a defect in the game\'s own code that the console\'s scheduling or load timing makes rare and another device can lose. No host, translator or rewriter work '
          'retires them; their only open work is their binding (a build\'s offsets to a fingerprint of the game\'s function). Not repairs: they are not counted toward the repair target.', '',
          '| Game | Patch | Why (the evidence) |', '|---|---|---|',
-         *[f'| [{gname.get(t, t)}](../games/{t}/README.md) | {w} | {e["why"]} |' for t, w, e in lpat if e["class"] == 'compat'], '']
+         *[f'| [{gname.get(t, t)}](../../games/{t}/README.md) | {w} | {e["why"]} |' for t, w, e in lpat if e["class"] == 'compat'], '']
     return '\n'.join(L).rstrip() + '\n'
 
 

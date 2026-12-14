@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Multi-GPU HAL & Software BCn Interface
+// Peanuts Native — Multi-GPU HAL & Software BCn Interface
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native vka_hal.h by igawa6.
@@ -44,6 +44,33 @@ typedef enum {
 #define PN_QUIRK_SCALED_VERTEX_CVT (1 << 6)
 #define PN_QUIRK_PANEL_REFRESH_CAP (1 << 7)
 #endif
+#ifndef PN_QUIRK_NO_D24_S8
+#define PN_QUIRK_NO_D24_S8 (1 << 8)
+#define PN_QUIRK_SMALL_PUSH_CONSTANTS (1 << 9)
+#define PN_QUIRK_NO_SPARSE_BINDING (1 << 10)
+#endif
+
+#define VKA_BCN_MASK_ALL 0x7Fu
+#define VKA_BCN_MASK_NONE 0x00u
+
+typedef enum {
+    VKA_TIER_LOW_MEM = 0,
+    VKA_TIER_MID_RANGE = 1,
+    VKA_TIER_HIGH_END = 2,
+} vka_device_tier_t;
+
+typedef enum {
+    VKA_THERMAL_COOL = 0,
+    VKA_THERMAL_WARM = 1,
+    VKA_THERMAL_HOT = 2,
+    VKA_THERMAL_CRITICAL = 3,
+} vka_thermal_level_t;
+
+typedef enum {
+    VKA_MEM_PRESSURE_NORMAL = 0,
+    VKA_MEM_PRESSURE_TIGHT = 1,
+    VKA_MEM_PRESSURE_CRITICAL = 2,
+} vka_mem_pressure_t;
 
 typedef struct {
     vka_backend_class_t backend;
@@ -58,10 +85,64 @@ typedef struct {
     int prefer_slab_aliasing;
     int prefer_afbc_readonly_layouts;
     int inited;
+    uint8_t bcn_native_mask;
+    uint8_t device_tier;
+    uint32_t tex_cache_budget_mb;
+    uint32_t staging_budget_mb;
+    uint32_t packer_recommended_workers;
+    uint32_t packer_mem_budget_mb;
 } vka_hal_info_t;
 
-// Initializes HAL dispatch once during device init (reads DM_VK_FORCE_SHADOW and DM_VK_FORCE_BCN_FALLBACK).
+typedef struct {
+    int driver_id;
+    uint32_t vendor_id;
+    uint32_t device_id;
+    uint32_t api_version;
+    int placed;
+    int fd_alias;
+    int bcn_native;
+    uint8_t bcn_native_mask;
+    int bcn_mask_probed;
+    uint8_t scaled_vertex_missing;
+    int scaled_vertex_probed;
+    int has_d24_s8;
+    int has_sampler_minmax;
+    int has_sparse_binding;
+    uint32_t max_push_constants_size;
+    uint32_t subgroup_size;
+    uint32_t ram_total_mb;
+} vka_hal_caps_in_t;
+
+typedef struct {
+    int32_t temp_c_tenths;
+    uint8_t android_thermal_status;
+    uint32_t avail_ram_mb;
+    uint32_t total_ram_mb;
+    uint32_t frame_ms_tenths;
+    uint32_t target_frame_ms_tenths;
+} vka_adapt_sample_t;
+
+typedef struct {
+    uint8_t thermal_level;
+    uint8_t mem_pressure;
+    uint32_t base_flow_pct;
+    uint8_t consecutive_cool_ticks;
+    uint8_t consecutive_relief_ticks;
+} vka_adapt_state_t;
+
+typedef struct {
+    uint8_t thermal_level;
+    uint8_t mem_pressure;
+    uint32_t lsfg_flow_pct;
+    uint32_t staging_burst_pct;
+    uint8_t cache_trim_level;
+    uint32_t gpu_floor_cap_pct;
+    int pause_lsfg;
+} vka_adapt_advice_t;
+
+// Initializes HAL dispatch once during device init (reads runtime HAL force flags).
 void vka_hal_init(int driver_id, uint32_t vendor_id, uint32_t api_version, int placed, int fd_alias, int bcn_native);
+void vka_hal_init_caps(const vka_hal_caps_in_t *caps);
 // Re-evaluates HAL memory strategy and BCn fallback overrides using saved probe state (used by conformance mode).
 void vka_hal_reapply_overrides(int force_shadow, int force_bcn_fallback);
 
@@ -72,6 +153,11 @@ uint32_t vka_hal_quirks(void);
 uint32_t vka_hal_recommended_flow_pct(void);
 int vka_hal_bcn_native(void);
 int vka_hal_bcn_fallback(void);
+uint8_t vka_hal_bcn_mask(void);
+int vka_hal_bcn_needs_fallback(int nvn_format);
+uint8_t vka_hal_device_tier(void);
+void vka_hal_adapt_init(vka_adapt_state_t *state, uint32_t base_flow_pct);
+int vka_hal_adapt_step(vka_adapt_state_t *state, const vka_adapt_sample_t *sample, vka_adapt_advice_t *out);
 const char *vka_hal_backend_name(void);
 const char *vka_hal_mem_name(void);
 

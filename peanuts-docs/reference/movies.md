@@ -56,6 +56,14 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 - **Fix:** the two-argument constructor is taken over as a CPU-mode decoder (mode 1) with format 3 as NV12 and 2 as ABGR (`h_movie_Decoder3` in `hle_movie.c`), and its decoders report 0x20 as `GetOutputBufferSize`'s second output (`out_align`). The host's NV12 already has the SDK 3 layout (`md_nv12`).
 - **Found on:** [Hyrule Warriors: Definitive Edition](../../games/0100AE00096EA000/README.md) (SDK 3.5.1, H.264 MP4 movies through its own player): the title's background and the opening movie play.
 
+### SDK 11's `movie::Decoder` base-object constructor with a priority
+
+- **Symptom:** a call through a null pointer in the host's `movie::Decoder::Configure` right after the game starts its first movie (`CRASH sig=11 addr=0 pc=0 lr=libnxhost.so+… = h_movie_Configure`; the faulting `blr` goes through the unset `find_i32`).
+- **Cause:** the engine is an NRO the game loads at run time, and that NRO builds its decoder through `Decoder::C2(DecoderType, DecoderOutputFormat, DecoderMode, int)` (`_ZN5movie7DecoderC2ENS_11DecoderTypeENS_19DecoderOutputFormatENS_11DecoderModeEi`), the base-object constructor with SDK 11's priority. The host takes over the SDK 4 forms ([SDK 4's](#sdk-4s-moviedecoder-constructor-without-a-priority)) but not this one, so the SDK built its own decoder and the host's `Configure` read that object as its own: `md_syms` never ran and its `find_i32` was null.
+- **Fix:** `HLE_FORCE` on the four-argument `C2` with a handler of its own (`h_movie_Decoder4_c2_prio`; the macro derives the C name from the handler), the same body as the SDK 4 `C2`.
+- **Found on:** Mario Golf: Super Rush (`0100C9C00E25C000`, profile in a pull request of its own; 4.0.0, SDK 11.4.0: the 1920x1080 AVC opening movie decodes, then the title and a match).
+- **Check:** the run's log has `[movie] Configure: MediaData width 1920 height 1080` and `[movie] Start`, and no `UNIMPL` movie line. A registration is not unit-tested on its own; the decode paths are `t_movie_vpx` and `t_movie_avc`.
+
 ### The complete-object destructor
 
 - **Cause:** the game calls the complete-object destructor `movie::Decoder::~Decoder` (`D1`); the SDK's own one destroyed the host object as a `DecoderImpl`.

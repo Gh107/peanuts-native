@@ -79,6 +79,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Dying Light Platinum Edition](../../games/01008C8012920000/README.md) (SDK 12.3; `main+0x1e1ce94` while starting), in reported runs on an AYN Odin 3: it boots to its menus.
 - **Without a `Uid`:** the same list for the current user (`_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdEiiRKNS0_12FriendFilterE`) reports an empty list and a failure, as the `Friend` overload. Tomb Raider: Definitive Edition (0100092021C80000; GitHub pull requests #1831, #1851) asks for it while starting and did not boot without the hook; with it the game reaches gameplay in the author's runs on a OnePlus Pad 2 (Turnip T30 and Qualcomm's 762.41 driver).
 
+### SDK 12's `friends::GetPlayHistoryRegistrationKey` without a `Uid`
+
+- **Symptom:** `nn::diag` abort with Result `0xe15` (`sm`, not registered) under `nn::friends::GetPlayHistoryRegistrationKey`, right after `[RED] sf: the game connects to service friend:u itself, which the host does not serve`, within a second of the first frames.
+- **Cause:** the overload without the `Uid` (`EPNS0_26PlayHistoryRegistrationKeyEb`), which the host did not take over: the SDK's `friends::detail::ipc::Initialize` opened `friend:u` itself.
+- **Fix:** `hle_friends.c` takes it over like the overload with a `Uid`, for the user the game starts with (`DM_USER`, else the first): a local key while a co-op node exists, else a failure, as the other friends calls that need the service do ([Account, friends, play data and Nintendo Account calls](#account-friends-play-data-and-nintendo-account-calls)).
+- **Found on:** Hotline Miami and Hotline Miami 2: Wrong Number, programs 1 and 2 of Hotline Miami Collection (SDK 12.3.3; both start and play past it).
+
 ### SDK 6's `account::OpenPreselectedUser` returns a Result
 
 - **Symptom:** the first loading screen never ends; `DM_FS=1` shows `save:/system` "not found" and no `fs mount save`.
@@ -230,6 +237,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** SDK 20 file system calls that reach a service.
 - **Fix:** cache storage: `OpenCacheStorageList` / `ReadCacheStorageList` report none, `CreateCacheStorage` / `MountCacheStorage` use a host folder beside the temporary storage. `fs::IsSaveDataExisting(ApplicationId, Uid)` for another title (it asks for Breath of the Wild's save: none) and `MountSaveDataReadOnly`.
 - **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md) (1.4.3, the same `sdk` build as Breath of the Wild 1.9.0).
+
+### Read-only mount of this program's save data
+
+- **Symptom:** every launch repeats first-boot setup (such as the EULA) and character select shows all 30 slots as `?` (neither base nor DLC characters unlock), with `[RED] fs read-only mount of another program's save data save: program 01002c000b552000, the host has none` in the log.
+- **Cause:** `nn::fs::MountSaveDataReadOnly` (`hle_fs.c` `h_fs_MountSaveRO`) returned `ResultTargetNotFound` (`0x7d402`) unconditionally as if every call targeted another title, even when `app` was `0` or the running title's own `DM_GAME_PROGRAM_ID`.
+- **Fix:** when `app` is `0` or `DM_GAME_PROGRAM_ID`, `h_fs_MountSaveRO` mounts `user_save_dir(uid)` read-only via `mount_ex(name, dd, 1, 0, 1)` (`RES_TARGET_NOT_FOUND` if the save folder does not exist yet), and `h_fs_SaveExisting` also maps `app == 0` to `DM_GAME_PROGRAM_ID`. Only other `ApplicationId` values still return `RES_TARGET_NOT_FOUND` with `[RED]`. Test: `engine/host/tests/t_fs.c`.
+- **Found on:** Taiko no Tatsujin: Drum 'n' Fun! (`01002C000B552000`, Android, Retroid Pocket G2).
 
 ### Device save data on the account save's directory
 
@@ -926,6 +940,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** while a co-op node exists ([above](#opt-in-ldn-sessions-and-virtual-udp-sockets)), `hle_friends.c` makes a key in the console's layout (Ryujinx's `FriendService`, command 10700: type 0x101, the bool argument, the user's UUID at 0x10, then an HMAC that nothing here checks, left zero) and both `AddPlayHistory` overloads succeed (`hle_friends.c`, `hle_offline.c`); without a node they fail as before. The UUID is FNV-1a over the Uid and `DM_UID`, so it differs between devices whose first users share a Uid.
 - **Found on:** [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md) 4.0.1, local play between two Android devices (2026-11-29).
 - **Check:** `t_net_coop` (`engine/host/tests`).
+
+### Local wireless crashes in SetWirelessControllerRestriction
+
+- **Symptom:** Super Smash Bros. Ultimate, started with Peanuts Local (host or join), crashes when it opens Local Wireless: a null read at `sdk+0x2bd944`, called from `main+0x16a5f34`, right after the log's `h_ldn_Init -> 0` and `h_ldn_State -> 0x1`.
+- **Cause:** the game calls `nn::ldn::SetWirelessControllerRestriction` after `nn::ldn::Initialize`. `Initialize` is hooked and that call was not, so it ran the SDK's own code, which loads a service object that only the SDK's own `Initialize` makes.
+- **Fix:** hooked (`hle_offline.c`): it succeeds while a co-op node exists ([above](#opt-in-ldn-sessions-and-virtual-udp-sockets)) and fails without one, as the other `nn::ldn` calls do. There is no radio to share with wireless controllers here, so it sets nothing.
+- **Found on:** [Super Smash Bros. Ultimate](../../games/01006A800016E000/README.md), local play between an AYN Thor (host) and a Galaxy S26 Ultra (station), 0.1.11 with this hook (2026-12-10).
+- **Check:** `t_net_coop` (`engine/host/tests`); `h_ldn_WlCtl -> 0` in each device's log.
 
 ### Local play drops a player in the middle of a race on devices with different panels
 

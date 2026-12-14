@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Zero-Idle RuntimeExtension Registry
+// Peanuts Native — Zero-Idle RuntimeExtension Registry
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

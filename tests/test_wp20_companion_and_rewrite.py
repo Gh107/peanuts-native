@@ -194,6 +194,125 @@ public final class Wp20RewriteCutoverJvmTest {
         check(okLogs.stream().anyMatch(l -> l.contains("[rust-pack] rewriteNso start:")), "missing start log");
         check(okLogs.stream().anyMatch(l -> l.contains("[rust-pack] rewriteNso ok:")), "missing ok log");
 
+        // 7. Multi-module .nup + patches.tsv + sdk_patches.tsv rewritePack cutover checks
+        Path packNup = tmp.resolve("ops/fixture_pack.nup");
+        Path gameDir = tmp.resolve("ops/fixture_game");
+        Path sdkTsv = tmp.resolve("ops/fixture_sdk_patches.tsv");
+        Path packCliOut = tmp.resolve("ops/rewrite_pack_out");
+        String packCliJson = Files.readString(tmp.resolve("ops/rewrite_pack_ok.json"), StandardCharsets.UTF_8);
+
+        check(RustPackCutover.decideRewritePack(
+                packNup.toString() + "#update/65536", gameDir.toFile(), "", "", null, false, false, false).eligible,
+                ".nup#update/65536 must be eligible");
+        check(RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "main,sdk", "", null, false, false, false).eligible,
+                ".nup default selector must be eligible");
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "", "", optOutEnv, false, false, false).eligible,
+                "PN_RUST_REWRITE=0 must disable rewritePack");
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "", "", nupFdEnv, false, false, false).eligible,
+                "DM_NUP_FD must disable rewritePack");
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "", "", null, true, false, false).eligible,
+                "mod overlays must disable rewritePack");
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "", "", null, false, true, false).eligible,
+                "simulated must disable rewritePack");
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "", "", null, false, false, true).eligible,
+                "requiresPython must disable rewritePack");
+
+        Path pyGameDir = tmp.resolve("py_game");
+        Files.createDirectories(pyGameDir);
+        Files.writeString(pyGameDir.resolve("game.tsv"), "modules\tmain\n", StandardCharsets.UTF_8);
+        Files.writeString(pyGameDir.resolve("patches.py"), "CUTS = {}\n", StandardCharsets.UTF_8);
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), pyGameDir.toFile(), "", "", null, false, false, false).eligible,
+                "patches.py must disable rewritePack");
+
+        // Opt-out must not call backend
+        final boolean[] packCalled = {false};
+        RustPackBridge packGuardBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { return ""; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String rewritePack(String d, String o, String g, String s, String m, String v) {
+                packCalled[0] = true;
+                return packCliJson;
+            }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        RustPackCutover.Outcome packOptOut = RustPackCutover.tryRewritePack(
+                packGuardBridge, packNup.toString(), tmp.resolve("noop_pack").toFile(), gameDir.toFile(),
+                sdkTsv.toFile(), "", "", optOutEnv, false, false, false, null);
+        check(!packCalled[0] && !packOptOut.usedRust && packOptOut.fellBack, "opt-out must not call backend");
+
+        // Fallback on SHA mismatch cleans all modules
+        Path badPackOut = tmp.resolve("bad_pack_out");
+        Files.createDirectories(badPackOut);
+        Files.writeString(badPackOut.resolve("main.android.key"), "stale-main-key", StandardCharsets.UTF_8);
+        Files.writeString(badPackOut.resolve("sdk.android.key"), "stale-sdk-key", StandardCharsets.UTF_8);
+        RustPackBridge badPackBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { return ""; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String rewritePack(String d, String o, String g, String s, String m, String v) {
+                try {
+                    for (File f : packCliOut.toFile().listFiles()) {
+                        if (f.isFile()) {
+                            Files.copy(f.toPath(), badPackOut.resolve(f.getName()), StandardCopyOption.REPLACE_EXISTING);
+                        }
+                    }
+                    Files.write(badPackOut.resolve("sdk.patched.bin"), new byte[] {1, 2, 3, 4});
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+                return packCliJson;
+            }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        RustPackCutover.Outcome badPackOutcome = RustPackCutover.tryRewritePack(
+                badPackBridge, packNup.toString() + "#update/65536", badPackOut.toFile(), gameDir.toFile(),
+                sdkTsv.toFile(), "", "", null, false, false, false, null);
+        check(!badPackOutcome.usedRust && badPackOutcome.fellBack, "SHA mismatch must fall back");
+        check("invalid_output".equals(badPackOutcome.errorCode), "expected invalid_output on SHA mismatch");
+        check(!Files.exists(badPackOut.resolve("main.patched.bin")), "main.patched.bin must be cleaned");
+        check(!Files.exists(badPackOut.resolve("sdk.patched.bin")), "sdk.patched.bin must be cleaned");
+        check(!Files.exists(badPackOut.resolve("main.android.key")), "main.android.key must be cleaned");
+        check(!Files.exists(badPackOut.resolve("sdk.android.key")), "sdk.android.key must be cleaned");
+
+        // Live multi-module rewritePack succeeds and passes output validation
+        Path okPackOut = tmp.resolve("ok_pack_out");
+        Files.createDirectories(okPackOut);
+        RustPackBridge okPackBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { return ""; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String rewritePack(String d, String o, String g, String s, String m, String v) {
+                try {
+                    for (File f : packCliOut.toFile().listFiles()) {
+                        if (f.isFile()) {
+                            Files.copy(f.toPath(), okPackOut.resolve(f.getName()), StandardCopyOption.REPLACE_EXISTING);
+                        }
+                    }
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+                return packCliJson;
+            }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        List<String> packLogs = new ArrayList<>();
+        RustPackCutover.Outcome okPackOutcome = RustPackCutover.tryRewritePack(
+                okPackBridge, packNup.toString() + "#update/65536", okPackOut.toFile(), gameDir.toFile(),
+                sdkTsv.toFile(), "", "", null, false, false, false, packLogs::add);
+        check(okPackOutcome.usedRust && !okPackOutcome.fellBack, "live rewritePack must succeed: " + okPackOutcome.reason);
+        check(okPackOutcome.rewritePackResult != null && okPackOutcome.rewritePackResult.modulesCount == 2,
+                "expected 2 modules in rewritePackResult");
+        check(packLogs.stream().anyMatch(l -> l.contains("[rust-pack] rewritePack start:")), "missing start log");
+        check(packLogs.stream().anyMatch(l -> l.contains("[rust-pack] rewritePack ok:")), "missing ok log");
+
         System.out.println("wp20_rewrite_ok");
     }
 }
@@ -337,8 +456,12 @@ class Wp20CompanionAndRewriteTests(unittest.TestCase):
             'ENV_RUST_REWRITE = "PN_RUST_REWRITE"',
             "decideRewrite(",
             "tryRewrite(",
+            "decideRewritePack(",
+            "tryRewritePack(",
             "cleanRewriteOutputs(",
+            "cleanRewritePackOutputs(",
             "[rust-pack] rewriteNso",
+            "[rust-pack] rewritePack",
         ):
             self.assertIn(token, cutover_src)
 
@@ -346,10 +469,14 @@ class Wp20CompanionAndRewriteTests(unittest.TestCase):
         for token in (
             'else if (s.equals("rewrite"))',
             "runRewriteWithRustCutover(",
-            "RustPackCutover.tryRewrite(",
+            "RustPackCutover.tryRewritePack(",
+            "hasNrrFilesInNup(",
+            "writeRustRewriteKeys(",
+            "writeAtomicKeyFile(",
             "falling back to CPython pack_android.py",
         ):
             self.assertIn(token, pack_src)
+        self.assertNotIn("Class.forName(", pack_src)
 
     def test_live_rewrite_cutover_and_peanuts_pack_parity_on_jdk17(self) -> None:
         javac = _find_jdk_tool("javac")

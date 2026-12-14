@@ -73,7 +73,8 @@ public final class ProfilePairs {
         if (at + size > length - tail + e) throw new IOException("tools.zip has a damaged central directory");
         ByteBuffer cd = read(ch, start + at, (int) size);
 
-        String dir = "games/" + titleId + "/", kitDir = "dm/games/" + titleId + "/";   // kit format
+        String dir = "games/" + titleId + "/";
+        String kitDir = "dm/games/" + titleId + "/";   // kit format
         InputStream[] tables = new InputStream[names.length];
         for (int i = 0, p = 0; i < count; i++) {
             if (p + 46 > size || cd.getInt(p) != 0x02014b50) throw new IOException("tools.zip has a damaged central directory");
@@ -106,7 +107,8 @@ public final class ProfilePairs {
 
     /** The game's files named in names from a zip read from its start, as fromStream reads it; null for each one the zip lacks */
     static InputStream[] entries(InputStream zip, String titleId, String[] names) throws IOException {
-        String dir = "games/" + titleId + "/", kitDir = "dm/games/" + titleId + "/";   // kit format
+        String dir = "games/" + titleId + "/";
+        String kitDir = "dm/games/" + titleId + "/";   // kit format
         InputStream[] tables = new InputStream[names.length];
         try (ZipInputStream z = new ZipInputStream(zip)) {
             int found = 0;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified Core v2 quality gate for local runs and CI."""
+"""Unified Rust core quality gate for local runs and CI."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ LF_CHECK_ROOTS = [
     "scripts/check_no_new_c_subsystems.py",
     "scripts/check_no_internal_reflection.py",
     "scripts/c_subsystem_baseline.json",
-    "scripts/core_v2_gate.py",
+    "scripts/rust_core_gate.py",
     "tests/test_check_no_hotpath_env.py",
     "tests/test_no_new_c_subsystems.py",
     "tests/test_no_internal_reflection.py",
@@ -89,7 +89,7 @@ LF_CHECK_ROOTS = [
     "tests/test_conformance_apk.py",
     "tests/test_ctl.py",
     "tests/test_wp20_companion_and_rewrite.py",
-    ".github/workflows/core-v2.yml",
+    ".github/workflows/rust-core.yml",
     ".github/workflows/conformance-apk.yml",
 ]
 
@@ -127,7 +127,7 @@ def run_step(name: str, cmd: list[str], env: dict[str, str]) -> int:
 
 
 def check_lf_only() -> int:
-    print("=== CRLF Check (Core v2 files) ===", flush=True)
+    print("=== CRLF Check (Rust core files) ===", flush=True)
     bad: list[str] = []
     for rel in LF_CHECK_ROOTS:
         p = REPO / rel
@@ -151,7 +151,7 @@ def check_lf_only() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Peanuts Native Core v2 quality gates.")
+    parser = argparse.ArgumentParser(description="Run Peanuts Native Rust core quality gates.")
     parser.add_argument("--offline", action="store_true", help="Pass --offline to cargo commands")
     parser.add_argument(
         "--check-publish",
@@ -210,7 +210,7 @@ def main() -> int:
         return rc
 
     rc = run_step(
-        "4. Core v2 Python & JVM unit tests",
+        "4. Rust core Python & JVM unit tests",
         [py, "-m", "unittest", "-v", *UNITTEST_MODULES],
         env,
     )
@@ -231,7 +231,7 @@ def main() -> int:
         if rc != 0:
             return rc
 
-    print("ALL CORE V2 GATES PASSED")
+    print("ALL RUST CORE GATES PASSED")
     return 0
 
 

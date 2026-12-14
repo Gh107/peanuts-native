@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Frame Generation Unit & FFI Tests
+// Peanuts Native — Frame Generation Unit & FFI Tests
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

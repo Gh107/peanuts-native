@@ -22,7 +22,8 @@ public final class RuntimeShaderMap {
 
     private static Set<Long> runtimeKeys(InputStream tools, String titleId) throws IOException {
         Set<Long> keys = new HashSet<>();
-        String name = "games/" + titleId + "/shader_map.tsv", kitName = "dm/games/" + titleId + "/shader_map.tsv";   // kit format
+        String name = "games/" + titleId + "/shader_map.tsv";
+        String kitName = "dm/games/" + titleId + "/shader_map.tsv";   // kit format
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 if (!name.equals(e.getName()) && !kitName.equals(e.getName())) continue;
@@ -47,7 +48,8 @@ public final class RuntimeShaderMap {
      * its Language Select screen) would never compile them (issue #111).
      */
     static String captureKeys(InputStream tools, String titleId) throws IOException {
-        String name = "games/" + titleId + "/game.tsv", kitName = "dm/games/" + titleId + "/game.tsv";   // kit format
+        String name = "games/" + titleId + "/game.tsv";
+        String kitName = "dm/games/" + titleId + "/game.tsv";   // kit format
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 if (!name.equals(e.getName()) && !kitName.equals(e.getName())) continue;
@@ -130,7 +132,9 @@ public final class RuntimeShaderMap {
 
     /** The shipped shader map describes the package build, not every registered older game version. */
     static boolean matchesBuild(InputStream tools, String titleId, java.util.List<String> actual) throws IOException {
-        String name = "games/" + titleId + "/game.tsv", kitName = "dm/games/" + titleId + "/game.tsv", primary = null;   // kit format
+        String name = "games/" + titleId + "/game.tsv";
+        String kitName = "dm/games/" + titleId + "/game.tsv";   // kit format
+        String primary = null;
         java.util.Map<String, String[]> builds = new java.util.HashMap<>();
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
@@ -171,7 +175,9 @@ public final class RuntimeShaderMap {
         Set<Long> keys = new HashSet<>(), optional = new HashSet<>();
         java.util.List<String[]> tagged = new java.util.ArrayList<>();   // {key, source} of the rows whose source may name a version
         java.util.List<String> versions = new java.util.ArrayList<>();
-        String root = "games/" + titleId + "/", kitRoot = "dm/games/" + titleId + "/", pkg = null;   // kit format
+        String root = "games/" + titleId + "/";
+        String kitRoot = "dm/games/" + titleId + "/";   // kit format
+        String pkg = null;
         boolean found = false, selected = false;
         try (ZipInputStream zip = new ZipInputStream(tools)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {

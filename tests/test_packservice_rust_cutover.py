@@ -20,7 +20,7 @@ RUST_PACK_BRIDGE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/RustPackBrid
 RUST_PACK_CUTOVER_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/RustPackCutover.java"
 PACK_SERVICE_JAVA = ROOT / "app/src/ondevice/java/dev/peanuts/app/PackService.java"
 CONFORMANCE_WORKFLOW_YML = ROOT / ".github/workflows/conformance-apk.yml"
-CORE_V2_WORKFLOW_YML = ROOT / ".github/workflows/core-v2.yml"
+CORE_WORKFLOW_YML = ROOT / ".github/workflows/rust-core.yml"
 
 # Reuse minimal pure-Java org.json stubs matching tests/test_rust_pack_bridge.py
 from tests.test_rust_pack_bridge import (  # noqa: E402
@@ -163,6 +163,39 @@ public final class RustPackCutoverJvmTest {
         check(RustPackCutover.isValidShaderMap(liveOutDir.resolve("shader_map.tsv").toFile()), "shader_map.tsv must be valid");
         check(okLogs.stream().anyMatch(l -> l.contains("[rust-pack] shader-split ok:")), "missing ok summary log");
 
+        // 7. rewritePack decision & cleanup checks
+        Path gameDir = tmp.resolve("ops/fixture_game");
+        Path packNup = tmp.resolve("ops/fixture_pack.nup");
+        check(RustPackCutover.decideRewritePack(
+                packNup.toString() + "#update/65536", gameDir.toFile(), "", "", null, false, false, false).eligible,
+                ".nup#selector rewritePack must be eligible");
+        Map<String, String> rewriteOptOut = new LinkedHashMap<>();
+        rewriteOptOut.put("PN_RUST_REWRITE", "0");
+        check(!RustPackCutover.decideRewritePack(
+                packNup.toString(), gameDir.toFile(), "", "", rewriteOptOut, false, false, false).eligible,
+                "PN_RUST_REWRITE=0 must disable rewritePack");
+
+        Path packErrOut = tmp.resolve("pack_err_out");
+        Files.createDirectories(packErrOut);
+        Files.writeString(packErrOut.resolve("main.patched.bin"), "corrupt", StandardCharsets.UTF_8);
+        Files.writeString(packErrOut.resolve("sdk.android.key"), "stale", StandardCharsets.UTF_8);
+        RustPackBridge packErrBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String splitShaders(String i, String o, String m) { return ""; }
+            @Override public String extractArchive(String a, String o, String f) { return ""; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return ""; }
+            @Override public String rewritePack(String d, String o, String g, String s, String m, String v) {
+                return "{\"ok\":false,\"code\":\"patches\",\"error\":\"bad patch\"}";
+            }
+            @Override public String compileProfile(String r, String o) { return ""; }
+        });
+        RustPackCutover.Outcome packErrOutcome = RustPackCutover.tryRewritePack(
+                packErrBridge, packNup.toString() + "#update/65536", packErrOut.toFile(), gameDir.toFile(),
+                null, "main,sdk", "", null, false, false, false, null);
+        check(!packErrOutcome.usedRust && packErrOutcome.fellBack, "rewritePack !ok must fall back");
+        check("patches".equals(packErrOutcome.errorCode), "expected patches code");
+        check(!Files.exists(packErrOut.resolve("main.patched.bin")), "partial main.patched.bin must be cleaned");
+        check(!Files.exists(packErrOut.resolve("sdk.android.key")), "stale sdk.android.key must be cleaned");
+
         System.out.println("cutover_ok");
     }
 }
@@ -187,7 +220,7 @@ def _find_jdk_tool(name: str) -> str | None:
 class PackServiceRustCutoverTests(unittest.TestCase):
     def test_cutover_java_is_pure_java_with_locked_header(self) -> None:
         src = RUST_PACK_CUTOVER_JAVA.read_text(encoding="utf-8")
-        self.assertIn("// Peanuts Native Core v2 — PackService Rust Shader-Split Cutover", src)
+        self.assertIn("// Peanuts Native — PackService Rust Shader-Split Cutover", src)
         self.assertIn("// SPDX-License-Identifier: GPL-3.0-only", src)
         self.assertIn("// Copyright (C) 2026 davdxpx", src)
         self.assertNotIn("import android.", src)
@@ -205,19 +238,23 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         self.assertIn("runSplitWithRustCutover(", src)
         self.assertIn("splitOutputMatchesProfile(", src)
         self.assertIn("RustPackCutover.trySplit(", src)
+        self.assertIn("runRewriteWithRustCutover(", src)
+        self.assertIn("RustPackCutover.tryRewritePack(", src)
+        self.assertIn("hasNrrFilesInNup(", src)
+        self.assertIn("writeRustRewriteKeys(", src)
         self.assertIn('engine.run(tool, argv, log.getPath())', src)
         self.assertIn("j.tryAnyway()", src)
         self.assertIn("falling back to CPython shader_split.py", src)
 
     def test_conformance_apk_workflow_security_triggers_and_artifact(self) -> None:
         wf = CONFORMANCE_WORKFLOW_YML.read_text(encoding="utf-8")
-        core_wf = CORE_V2_WORKFLOW_YML.read_text(encoding="utf-8")
+        core_wf = CORE_WORKFLOW_YML.read_text(encoding="utf-8")
 
         # Least privilege
         self.assertRegex(wf, r"(?m)^permissions:\s*\n\s+contents:\s*read\s*$")
-        # Triggers: workflow_dispatch + push on core-v2 with scoped paths
+        # Triggers: workflow_dispatch + push on dev with scoped paths
         self.assertIn("workflow_dispatch:", wf)
-        self.assertIn("branches: [core-v2]", wf)
+        self.assertIn("branches: [dev]", wf)
         for required_path in (
             "engine/gfx/vk_android/vka_conformance.c",
             "engine/gfx/vk_android/vka_hal.*",

@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Native Packer CLI
+// Peanuts Native — Native Packer CLI
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
@@ -7,7 +7,8 @@ use std::process::ExitCode;
 
 use pack_bridge::{
     app_baseline_window, extract_archive_to_dir, inspect_uepak_json, inspect_unityfs_json,
-    pack_version, parse_spv_pass_spec, rewrite_nso_file_with, split_shaders_to_dir, spv_passes_run,
+    pack_version, parse_spv_pass_spec, rewrite_nso_file_with_variant, rewrite_pack_modules,
+    split_shaders_to_dir, spv_passes_run,
 };
 use pnk::ops::{
     compile_profile_file, diff_kit_impact_files, error_json, probe_kit_file, to_json_string,
@@ -16,12 +17,13 @@ use pnk_format::{PnkError, TrustPolicy};
 use serde_json::Value;
 
 fn usage() -> &'static str {
-    "peanuts-pack — Peanuts Native Core v2 native build engine CLI
+    "peanuts-pack — Peanuts Native native build engine CLI
 
 Usage:
   peanuts-pack split-shaders <input_path> <out_dir> [--mode <auto|dir|romfs|pfs0|nup|nso|uepak|ushaderbytecode|unityfs|file>] [--json]
   peanuts-pack extract-archive <archive_path> <out_dir> [--filter <pattern>] [--json]
-  peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--patches <tsv>]... [--match-rules <json>] [--game-tsv <game.tsv>] [--json]
+  peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--patches <tsv>]... [--match-rules <json>] [--game-tsv <game.tsv>] [--variant <name>] [--json]
+  peanuts-pack rewrite-pack <dump_path> <out_pack_dir> <game_dir> [--sdk-patches <tsv>] [--modules <csv>] [--variant <name>] [--json]
   peanuts-pack probe-kit <pnk_path> [--json]
   peanuts-pack compile-profile <runtime_toml> <out_profile_bin> [--baseline <u32>] [--json]
   peanuts-pack diff-kit <pnk_path> <current_pack_dir> [--json]
@@ -161,6 +163,7 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
     let mut patches: Vec<&Path> = Vec::new();
     let mut game_opt: Option<&str> = None;
     let mut rules_opt: Option<&str> = None;
+    let mut variant_opt: Option<&str> = None;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -190,6 +193,10 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
                 i += 1;
                 game_opt = Some(args.get(i).ok_or_else(|| PnkError::new("usage", "--game-tsv requires a value"))?.as_str());
             }
+            "--variant" => {
+                i += 1;
+                variant_opt = Some(args.get(i).ok_or_else(|| PnkError::new("usage", "--variant requires a value"))?.as_str());
+            }
             opt if opt.starts_with("--") => {
                 return Err(PnkError::new("usage", format!("unknown option {opt}")));
             }
@@ -212,7 +219,7 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
         (None, None) => "android",
         (Some(_), Some(_)) => return Err(PnkError::new("usage", "target passed twice")),
     };
-    let sha = rewrite_nso_file_with(
+    let sha = rewrite_nso_file_with_variant(
         Path::new(positionals[0]),
         Path::new(positionals[1]),
         module_name,
@@ -220,6 +227,7 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
         &patches,
         rules_opt.map(Path::new),
         game_opt.map(Path::new),
+        variant_opt,
     )?;
     let json = serde_json::json!({
         "ok": true,
@@ -229,6 +237,64 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
     })
     .to_string();
     let human = format!("rewrite-nso ok (module={module_name}, target={target}, patched_sha256={sha})");
+    Ok((json, human))
+}
+
+fn run_rewrite_pack(args: &[String]) -> Result<(String, String), PnkError> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut sdk_patches_opt: Option<&str> = None;
+    let mut modules_csv: &str = "";
+    let mut variant_opt: Option<&str> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--sdk-patches" => {
+                i += 1;
+                sdk_patches_opt = Some(
+                    args.get(i)
+                        .ok_or_else(|| PnkError::new("usage", "--sdk-patches requires a value"))?
+                        .as_str(),
+                );
+            }
+            "--modules" => {
+                i += 1;
+                modules_csv = args
+                    .get(i)
+                    .ok_or_else(|| PnkError::new("usage", "--modules requires a value"))?
+                    .as_str();
+            }
+            "--variant" => {
+                i += 1;
+                variant_opt = Some(
+                    args.get(i)
+                        .ok_or_else(|| PnkError::new("usage", "--variant requires a value"))?
+                        .as_str(),
+                );
+            }
+            opt if opt.starts_with("--") => {
+                return Err(PnkError::new("usage", format!("unknown option {opt}")));
+            }
+            pos => positionals.push(pos),
+        }
+        i += 1;
+    }
+    if positionals.len() != 3 {
+        return Err(PnkError::new("usage", usage()));
+    }
+    let json = rewrite_pack_modules(
+        positionals[0],
+        Path::new(positionals[1]),
+        Path::new(positionals[2]),
+        sdk_patches_opt.map(Path::new),
+        modules_csv,
+        variant_opt,
+    )?;
+    let v: Value = serde_json::from_str(&json).map_err(|e| PnkError::new("json", e.to_string()))?;
+    let human = format!(
+        "rewrite-pack ok (modules={}, elapsed={}ms)",
+        v["modules_count"].as_u64().unwrap_or(0),
+        v["total_elapsed_ms"].as_u64().unwrap_or(0),
+    );
     Ok((json, human))
 }
 
@@ -424,6 +490,7 @@ fn dispatch(subcommand: &str, rest: &[String]) -> Result<(String, String), PnkEr
         "split-shaders" => run_split_shaders(rest),
         "extract-archive" => run_extract_archive(rest),
         "rewrite-nso" => run_rewrite_nso(rest),
+        "rewrite-pack" => run_rewrite_pack(rest),
         "probe-kit" => run_probe_kit(rest),
         "compile-profile" => run_compile_profile(rest),
         "diff-kit" => run_diff_kit(rest),

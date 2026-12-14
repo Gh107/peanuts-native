@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — LSFG Compute Chain (AFBC-Friendly Scoped Barriers)
+// Peanuts Native — LSFG Compute Chain (AFBC-Friendly Scoped Barriers)
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native lsfg_chain.c by igawa6.

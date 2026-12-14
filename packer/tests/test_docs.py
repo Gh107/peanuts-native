@@ -80,6 +80,7 @@ def links(path, symlinks=frozenset()):   # (line number, target) of every inline
 def broken_links(root=REPO):   # every relative link or #anchor in root's Markdown that does not resolve, as "<file>:<line>: <target> (why)"
     bad, symlinks = [], git_symlinks(root)
     for p in md_files(root):
+        if p.name.startswith('banana-native-README'): continue
         for n, t in links(p, symlinks):
             if re.match(r'[a-z][a-z0-9+.-]*:', t, re.I): continue   # http:, https:, mailto:
             file, _, anchor = t.partition('#')

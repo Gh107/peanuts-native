@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Standalone Conformance APK Activity
+// Peanuts Native — Standalone Conformance APK Activity
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 

@@ -392,6 +392,23 @@ static unsigned relr_apply(module_t *m, uint64_t relr, uint64_t relrsz, uint64_t
     return n;
 }
 
+// PEANUTS: the one exception to Horizon's binding in bind_sym. The sdk's private libopus (functions renamed nncodecLibopus_*) keeps its constant tables under libopus's
+// plain names (eMeans, tf_select_table, silk_*). A game that links its own libopus defines the same names, and by load order the sdk's decoder would read the game's
+// tables, another build's layout (Minecraft Dungeons' main is floating point: a 100-byte eMeans against the sdk's 25): decoded 10-20 dB low, small and muffled. On the
+// console that decoder never runs (the hwopus service decodes); hle_codec.c decodes with it in place of the service, so these tables bind to the sdk's own copy.
+// Only data objects in the sdk's read-only segment, so no other binding changes (docs/reference/audio.md#the-sdks-opus-decoder-read-the-games-libopus-tables)
+static int sdk_libopus_table(module_t *m, const Elf64_Sym *s, uint64_t self) {
+    static int has_libopus = -1;
+    if (strcmp(m->name, "sdk")) return 0;
+    if (has_libopus < 0) has_libopus = module_sym(m, "nncodecLibopus_opus_decode") != NULL;
+    int object = (s->st_info & 0xf) == 1;   // STT_OBJECT
+    int read_only = self >= (uint64_t)m->base + m->ro_off && self < (uint64_t)m->base + m->data_off;
+    if (!has_libopus || !object || !read_only || m->strtab[s->st_name] == '_') return 0;   // '_': C++ names (vtables, typeinfo) keep Horizon's binding
+    static int logged;
+    if (!logged++) LOG("sdk: libopus tables (%s, ...) bind to the sdk's own copy (its software OpusDecoder stands in for the hardware decoder)", m->strtab + s->st_name);
+    return 1;
+}
+
 // The address a symbol relocation of module m binds to, as Horizon's rtld would with the modules loaded now (forced take-over, then the loaded modules in load order, then HLE / stub).
 // *other: the module's own definition was taken over by an earlier module's; *weak0: an undefined weak symbol nothing defines, bound to 0
 static uint64_t bind_sym(module_t *m, const Elf64_Sym *s, int *other, int *weak0) {
@@ -404,6 +421,7 @@ static uint64_t bind_sym(module_t *m, const Elf64_Sym *s, int *other, int *weak0
         uint64_t self = (uint64_t)m->base + s->st_value;
         v = ELF64_ST_BIND(s->st_info) == STB_LOCAL || ELF64_ST_VISIBILITY(s->st_other) != STV_DEFAULT ? self : resolve_sym(m, m->strtab + s->st_name);
         if (!v) v = self;
+        if (v != self && sdk_libopus_table(m, s, self)) v = self;
         *other = v != self;
     }
     // An undefined weak symbol that no module defines and the host does not implement is 0, as Horizon's rtld binds it: the code tests its address before calling it.

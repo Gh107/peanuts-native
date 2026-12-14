@@ -601,6 +601,20 @@ int main(void) {
     }
     // PEANUTS end
 
+    printf("⑪ Read-only mount of this program's save data (MountSaveDataReadOnly, IsSaveDataExisting)\n");
+    {   g_nmnt = 0;
+        CHECK(h_fs_SaveExisting(DM_GAME_PROGRAM_ID, NULL) == 1, "IsSaveDataExisting answers yes for this program");
+        CHECK(h_fs_SaveExisting(0, NULL) == 1, "IsSaveDataExisting treats app=0 as this program");
+        CHECK(h_fs_SaveExisting(DM_GAME_PROGRAM_ID + 1, NULL) == 0, "IsSaveDataExisting answers no for another program");
+        CHECK(h_fs_MountSaveRO("ro_other", DM_GAME_PROGRAM_ID + 1, NULL) == RES_TARGET_NOT_FOUND && !mnt_find("ro_other"), "MountSaveDataReadOnly refuses another program and leaves no mount");
+        CHECK(h_fs_MountSaveRO("savero", DM_GAME_PROGRAM_ID, NULL) == RES_OK && read_fs("savero:/a", got, sizeof got) && !strcmp(got, "pending"), "MountSaveDataReadOnly mounts this program's committed save read-only (a = %s)", got);
+        CHECK(write_save("savero:/a", "nope") != RES_OK, "writing through the read-only save mount fails");
+        h_fs_Unmount("savero");
+        CHECK(!mnt_find("savero"), "Unmount releases the read-only save mount");
+        CHECK(h_fs_MountSaveRO("savero0", 0, NULL) == RES_OK && read_fs("savero0:/a", got, sizeof got) && !strcmp(got, "pending"), "MountSaveDataReadOnly treats app=0 as this program");
+        h_fs_Unmount("savero0");
+    }
+
     char cmd[1200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", root); system(cmd);
     printf("== %d checks, %d failed ==\n", checks, fails);
     return fails != 0;

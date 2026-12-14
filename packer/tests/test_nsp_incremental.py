@@ -592,7 +592,7 @@ class SplitShaders(Base):
     def test_transitive_reader_dependency_changes_reextract(self):
         (self.repo / 'packer/shader_split.py').write_text('import reader\n')
         (self.repo / 'packer/reader.py').write_text('from reader_bits import FORMAT\n')
-        helper = self.repo / 'packer/reader_bits.py'; helper.parent.mkdir(parents=True)
+        helper = self.repo / 'packer/reader_bits.py'; helper.parent.mkdir(parents=True, exist_ok=True)
         helper.write_text('FORMAT = 1\n')
         g = self.own(); self.go(g)
         helper.write_text('FORMAT = 2\n')

@@ -492,6 +492,13 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Fix:** `mgfx_effect` reads version 5 too, taking each shader through `glslc_shaders`; an XNB effect may end in zeros. The 7 `.dx11.mgfxo` files in `Resources` (MonoGame's stock effects) are version 5 as well: 5 hold GLSLC outputs and are read the same way, `EnvironmentMapEffect` and `SkinnedEffect` hold only DirectX bytecode and give no shader.
 - **Found on:** [Bastion](../../games/010038600B27E000/README.md): 72 shaders, 24 pixel shaders in `Content/Effects` (no vertex shader: SpriteBatch's own pairs with them) and 48 in `Resources`.
 
+### MGFX version 10 effects (MonoGame 3.8.1+)
+
+- **Symptom:** the split ends with `unreadable: /Content/<name>.xnb: an XNB effect without an MGFX version 5, 8 or 10 effect of NVN shaders` for every effect, and only SpriteBatch's shaders in `main` are found (`shaders: 5`).
+- **Cause:** a newer MonoGame writes MGFX version 10 (`MGFX`, `0x0a`, profile `0x28`, u32 effect key). It is version 8's layout with every count and index widened to u32: the constant buffer count, each buffer's parameter count and `{u32 parameter, u16 offset}` entries, the shader count, the parameter, struct member and element counts, the annotation counts, the technique and pass counts, and each pass's vertex and pixel shader index (`0xffffffff` for none). The shader records (u8 stage, u32 length, control section and code area, then u8-counted samplers, constant buffer indices and attributes) are unchanged. The XNB's effect ends in a second `MGFX`.
+- **Fix:** `mgfx_effect` reads version 10 with `count()` in place of the u8 reads, and accepts the trailing `MGFX`. All 31 effects parse to their end.
+- **Found on:** Kynseed (`0100783020A1A000`): 101 shaders (58 pixel, 43 vertex; 37 from `Content`, 64 from `main`).
+
 ### Unity 2020.3 Shader objects in UnityFS bundles
 
 - **How it is stored:** Unity 2020.3 keeps each shader's compiled programs in its `Shader` object (class 48), in UnityFS bundles (`StreamingAssets/aa`) and in the player's own serialized files (`data.unity3d`, `Resources/unity default resources`).

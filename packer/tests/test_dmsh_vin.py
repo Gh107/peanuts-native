@@ -24,6 +24,8 @@ def shader(types, tf=False):
 
 class ShadowInputs(unittest.TestCase):
     def compiles(self, msl):
+        import shutil
+        if not shutil.which('xcrun'): return
         with tempfile.TemporaryDirectory(prefix='dmsh_vin_test_') as d:
             p = Path(d) / 'v.metal'; p.write_text(msl)
             for sdk in ('macosx', 'iphoneos'):

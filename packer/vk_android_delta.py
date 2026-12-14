@@ -136,7 +136,7 @@ def library_hashes(path, zstd, nj=8):
 
 # ---- the manifest: games/<id>/vk_delta.tsv
 MANIFEST = 'vk_delta.tsv'
-_HEAD_TEXT = ('# The Android shader library delta manifest (packer/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader\'s library entry in\n'
+_HEAD_TEXT = ('# The Android shader library delta manifest (dm/gfx/tools/vk_android_delta.py, android/SHADERS.md#delta-updates): the hash of every shader\'s library entry in\n'   # kit format
               '# the version below, from a full Mac build; "-" for a shader that did not build. Hashes only. "from" rows: shaders a phone with that older library translates\n')
 _ROW = {'version': re.compile(r'[0-9a-f]{12}'), 'game': re.compile(r'[0-9A-F]{16}'), 'inputs': re.compile(r'[0-9a-f]{12}')}
 _KEY_ROW = re.compile(r'([0-9a-f]{16})\t([0-9a-f]{%d}|-)' % HASH_LEN)

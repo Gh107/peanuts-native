@@ -219,7 +219,7 @@ void hid_keys_init(void) {
 //   to a file (a buffer texture's storage, which the pass dump's tbuf lines print, holds what the GPU wrote: buffer textures are views of the pool), "drag <x0> <y0> <x1> <y1> [seconds=0.3]" moves one finger in a straight line between the two normalized picture
 //   points over that time and lifts it (the touch screen's pans and swipes, hle_touch.c gesture_sample), "dump" logs what each guest thread waits on and the graphics wait points
 //   (crash_dump_now, as the iOS app's DM_LOG_PORT dump; scripts/regress.py asks for it before stopping a hung game), "fps <n>" sets the frame rate cap while the game runs
-//   (0 = the game's own, 15 to 60: hle_fpslock.c dm_fps_target_set), "#…" is ignored.
+//   (0 = the game's own, 15 to 60: hle_fpslock.c dm_fps_target_set), "p<n> on|off|<keys>[~hold]" drives player n's controller (players_script: local co-op; PEANUTS(upstream-candidate)), "#…" is ignored.
 //   Look at a screen, decide, press, look again: menus whose timing moves from run to run (loading) need no blind timed script.
 // On Android (the launcher sets DM_CTL=<app files>/ctl.txt, tools/nxctl.sh appends to it) the reader starts at the file's end, so a previous run's lines are not
 // replayed; "env" lines go to the replay (dm_gfx_ctl_env: applied at the next frame boundary, VKA_ENV switches read again), and the replay takes "capture <n>",
@@ -227,6 +227,7 @@ void hid_keys_init(void) {
 #if defined(__ANDROID__)
 void dm_gfx_ctl_env(const char *key, const char *val); int dm_gfx_ctl(const char *line);
 #endif
+static void players_script(int p, char *keys);   // PEANUTS(upstream-candidate): DM_CTL p<n> lines
 static void *ctl_main(void *arg) {
     const char *path = arg; long off = 0; char line[1100];
 #if defined(__ANDROID__)
@@ -241,6 +242,7 @@ static void *ctl_main(void *arg) {
                 off += (long)n; line[--n] = 0; if (n && line[n - 1] == '\r') line[--n] = 0;
                 if (!n || line[0] == '#') continue;
                 if (!strcmp(line, "dump")) { crash_dump_now("DM_CTL dump"); continue; }
+                if (line[0] == 'p' && line[1] >= '2' && line[1] < '1' + DM_PLAYERS && line[2] == ' ') { players_script(line[1] - '1', line + 3); continue; }   // PEANUTS(upstream-candidate)
                 if (!strncmp(line, "shot ", 5)) { dm_gfx_shot_at(1, line + 5); LOG("DM_CTL: screenshot of the next frame → %s", line + 5); continue; }
                 if (!strncmp(line, "peek ", 5)) { void dm_ctl_peek(uint64_t a, int n); char *e2; uint64_t a = strtoull(line + 5, &e2, 16); dm_ctl_peek(a, (int)strtol(e2, NULL, 0)); continue; }
                 if (!strncmp(line, "memdump ", 8)) { void dm_ctl_memdump(uint64_t a, uint64_t n, const char *path); char *e2, *e3; uint64_t a = strtoull(line + 8, &e2, 16), n = strtoull(e2, &e3, 0);
@@ -346,8 +348,13 @@ static void note_merged(void) {   // logs the players whose npad the game does n
         else LOG("hid: player %d's controller is not used: the game supports no npad %d", p + 1, p);
     }
 }
-void dm_pad_players(uint32_t mask) {
-    mask = (mask | 1u) & ((1u << DM_PLAYERS) - 1);
+// PEANUTS(upstream-candidate) begin: DM_CTL p<n> lines, a scripted player for local co-op
+// The front end's controllers and those DM_CTL's p<n> lines connect (players_script): a front end reporting its controllers again does not drop a scripted player
+static _Atomic uint32_t g_front_players = 1, g_sc_players;
+static void players_apply(void);
+void dm_pad_players(uint32_t mask) { atomic_store(&g_front_players, mask); players_apply(); }
+static void players_apply(void) {
+    uint32_t mask = (atomic_load(&g_front_players) | atomic_load(&g_sc_players) | 1u) & ((1u << DM_PLAYERS) - 1);
     uint32_t old = atomic_exchange(&g_players, mask);
     for (int p = 1; p < DM_PLAYERS; p++) if ((old ^ mask) >> p & 1) {
         if (!(mask >> p & 1)) dm_pad_set_player(p, 0, 0, 0, 0, 0);   // a controller that went away leaves nothing pressed
@@ -355,6 +362,19 @@ void dm_pad_players(uint32_t mask) {
     }
     note_merged();
 }
+// DM_CTL "p<n> on" connects player n's controller with no physical one behind it, "p<n> off" lets it go, "p<n> <keys>[~hold]" connects it and presses as a key line does, on that
+// player's controller path (a physical controller on the same player overwrites it)
+static void players_script(int p, char *keys) {
+    uint32_t bit = 1u << p;
+    if (!strcmp(keys, "off")) { atomic_fetch_and(&g_sc_players, ~bit); players_apply(); LOG("DM_CTL: player %d disconnected", p + 1); return; }
+    if (!(atomic_fetch_or(&g_sc_players, bit) & bit)) { players_apply(); LOG("DM_CTL: player %d connected (scripted)", p + 1); }
+    if (!strcmp(keys, "on")) return;
+    key_step st = {0, 0.15, 0}; char *h = strchr(keys, '~'); if (h) { *h = 0; st.hold = atof(h + 1); }
+    parse_keys(keys, &st);
+    LOG("DM_CTL: player %d press %#llx (hold %.2f s)", p + 1, (unsigned long long)st.btn, st.hold);
+    dm_pad_set_player(p, st.btn, st.lx, st.ly, st.rx, st.ry); usleep((useconds_t)(st.hold * 1e6)); dm_pad_set_player(p, 0, 0, 0, 0, 0);
+}
+// PEANUTS end
 // The players the game reads (bit p: player p + 1's npad is supported; all of them in a one-player game, where further controllers feed player 1), for the front end's
 // pad_slot_fill. The front end's callback moves its controllers on players the game does not read to free ones it reads: when the supported npads change and when the
 // controller applet opens (on a Switch the applet is where controllers are assigned to players)

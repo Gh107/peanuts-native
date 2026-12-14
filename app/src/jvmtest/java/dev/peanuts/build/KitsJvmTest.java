@@ -388,15 +388,15 @@ public final class KitsJvmTest {
         check(refused(() -> Kits.importFile(c, new ByteArrayInputStream(own), apkTables), "lacks the app's patches.tsv"), "a kit file without the app's patch tables");
         check(!Kits.importFile(c, new ByteArrayInputStream(withTables.apply(tables)), apkTables).checked && Kits.isUnchecked(c, ID), "the app's own patch tables: taken, not checked");
         Map<String, byte[]> keyFiles = Kits.keyFiles(c, ID);
-        check(keyFiles.size() == 2 && new String(keyFiles.get("games/" + ID + "/patches.tsv"), StandardCharsets.UTF_8).equals(tables)
-                && new String(keyFiles.get("games/" + ID + "/game.tsv"), StandardCharsets.UTF_8).equals("name\tThe APK's\n"), "the key's files are the kit's on the phone (PackCheck)");
+        check(keyFiles.size() == 2 && new String(keyFiles.get(Kits.TOOLS_GAMES + ID + "/patches.tsv"), StandardCharsets.UTF_8).equals(tables)
+                && new String(keyFiles.get(Kits.TOOLS_GAMES + ID + "/game.tsv"), StandardCharsets.UTF_8).equals("name\tThe APK's\n"), "the key's files are the kit's on the phone (PackCheck)");
         check(Kits.removeUnchecked(c) == 1, "removed again");
         keyFiles = Kits.keyFiles(c, ID);
-        check(keyFiles.size() == 1 && keyFiles.containsKey("games/" + ID + "/game.tsv"), "a kit without patch tables: game.tsv alone, so the key hashes none: " + keyFiles.keySet());
+        check(keyFiles.size() == 1 && keyFiles.containsKey(Kits.TOOLS_GAMES + ID + "/game.tsv"), "a kit without patch tables: game.tsv alone, so the key hashes none: " + keyFiles.keySet());
         check(Kits.keyFiles(c, "0100FFFFFFFFF000") == null, "no kit on the phone: the key cannot be told");
 
         // placing a kit with patch tables: the kit's patches.tsv in the folder, never a copy the unpacked tools had, and none when the kit has none
-        File tgame = new File(root, "trepo/games/" + ID);
+        File tgame = new File(root, "trepo/" + Kits.TOOLS_GAMES + ID);
         tgame.mkdirs();
         Files.write(new File(tgame, "game.tsv").toPath(), "name\tThe APK's\n".getBytes(StandardCharsets.UTF_8));
         Files.write(new File(tgame, "patches.py").toPath(), "# the APK's\n".getBytes(StandardCharsets.UTF_8));
@@ -667,7 +667,7 @@ public final class KitsJvmTest {
         Kits.declineUnsigned(c, sha(changedAgain));
         check(Arrays.equals(Files.readAllBytes(Kits.kit(c, ID).toPath()), changedGame), "declining another file keeps the one in use");
         // placing it: its tables over the folder, the APK's code kept, never a .py of the kit
-        File ugame = new File(root, "urepo/games/" + ID);
+        File ugame = new File(root, "urepo/" + Kits.TOOLS_GAMES + ID);
         ugame.mkdirs();
         Files.write(new File(ugame, "patches.py").toPath(), "# the APK's\n".getBytes(StandardCharsets.UTF_8));
         Kits.place(c, new File(root, "urepo"), ID);

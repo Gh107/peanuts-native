@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — LSFG Runtime Header
+// Peanuts Native — LSFG Runtime Header
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native lsfg.h by igawa6.

@@ -159,7 +159,8 @@ public final class ModPort {
     /** The recipes of a game in a zip that has them at games/&lt;title ID&gt;/mod_ports/ (a mod kit) */
     public static List<ModPort> load(InputStream toolsZip, String titleId) throws IOException {
         String up = titleId.toUpperCase(Locale.ROOT);
-        String dir = "games/" + up + "/mod_ports/", kitDir = "dm/games/" + up + "/mod_ports/";   // kit format
+        String dir = "games/" + up + "/mod_ports/";
+        String kitDir = "dm/games/" + up + "/mod_ports/";   // kit format
         List<ModPort> out = new ArrayList<>();
         try (ZipInputStream z = new ZipInputStream(toolsZip)) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {

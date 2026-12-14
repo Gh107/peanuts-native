@@ -14,6 +14,13 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 
 ## Textures and formats
 
+### A delayed worker claims a part beyond the next Vulkan upload batch
+
+- **Symptom:** Parallel texture deswizzling can run a part outside the active batch. The smaller batch can report an extra completion while a valid part is still running.
+- **Cause:** The worker reads the batch size and claims the index through separate atomics. A worker that pauses before claiming index 2 in a four-part batch can resume when a later two-part batch has exhausted its valid indices. The claim still sees index 2 and succeeds using the old bound. The caller can then release the part descriptors while a worker still uses them.
+- **Fix:** Publish the part count and next index in one atomic cursor. Each successful claim validates both fields. The owner waits for every claimed part to finish before replacing the descriptors. `packer/tests/test_vka_upload_batch.py` forces the four-to-two transition.
+- **Found on:** Tape to Tape 1.0.0 bring-up. The host test confirmed the worker race in isolation. The cause of the Qualcomm presentation exits remains open.
+
 ### Rotating texture pools select the wrong image
 
 - **Symptom:** A stationary dialog flashes rectangles and its font atlas alternates with a much smaller texture when the game rotates descriptor pools.
@@ -797,6 +804,14 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Check:** `t_present_crop`: the window's crop wins, the layer crop is used without one, one larger than the texture is ignored, and a real `nvnQueuePresentTexture` queues the layer crop (that check fails with the old call). On an iPhone 15 Pro in handheld mode Link's Awakening's picture fills the screen's height.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../games/01006BB00C6F0000/README.md#rendering) (1.1.0, handheld mode on the iPhone).
 
+### A block-compressed texture is read back decoded on request
+
+- **Symptom:** a companion that wants a picture the game keeps as a static compressed sprite (FINAL FANTASY VI's world map, 800x800, VkFormat 137 = BC3) cannot get it from the texture readback: R8 and RGBA8 only, so a request for it answers NOT_FOUND by size and MISMATCH by address, and the page keeps "No map here" on the world map.
+- **Cause:** none wrong; the extension never covered block formats, and a module cannot read the pixels from guest memory (the texture's storage holds Tegra block-linear bytes, and finding the NVN texture behind a Unity sprite is not a stable chain).
+- **Fix:** a Peanuts request flag, `EDEN_DSMOD_TEXTURE_DECODE_BLOCKS`: with format RGBA8 the picker also takes a BC1 to BC5 image (`VKA_RB_F_BC*`, `vka_rb_format_class`), `vka_rb_record` copies its blocks, and the callback decodes them (`shim/pn_bc_decode.h`) to R, G, B, A bytes. General (no game rule); costs nothing until a module asks. Eden's runtime answers the unknown bit INVALID, so the companion keeps its fallback there ([PORT.md](../../engine/peanuts/rt/PORT.md)).
+- **Check:** `svc_test` (the broker with a BC3 image: a mismatch without the flag, decoded with it, INVALID for R8, the decoder's BC1 / BC4 rules). On the Duo (Turnip and the system driver) the world map reads once a session (`world map read (800x800 ..., 1 candidates)`) and the companion's picture matches the game's own, rows flipped as for any Unity texture.
+- **Found on:** FINAL FANTASY VI (`0100AA001415E000`; its profile and note are a separate pull request; world map, Duo, Turnip and the system driver).
+
 ## Blend, depth and stencil
 
 ### Ten attachment records for eight colors and depth-stencil
@@ -1071,6 +1086,14 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
   - Not covered: lines (refused, red line); indirect-count multi-draws of mesh draws (skipped); a task dispatch past 65,535 workgroups (cut); storage writes of a later draw in the same pass that a mesh shader reads (the look-ahead runs it before them).
 - **Check:** `t_android_memu` (`engine/host/tests`): hand-written task, triangle, points and per-primitive fixtures converted and passed by `spirv-val`; with `DM_VK_MEMU_LIB=<dmsh_vk.lib>` every task and mesh module of a library (OoT: 20 task and 500 mesh modules at both GL depth values, 15 pixel shaders, all valid). The compute forms were also run against the original modules in a SPIR-V interpreter (one workgroup, random inputs, mesh-only and task configurations): 490 of the 500 mesh modules (10 too large for the interpreter) and all 20 task modules give bit-identical outputs. Not yet on the phone.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md#found-on-this-game) on Turnip V39 (no mesh shading).
+
+### Mesh draws through compute looked ahead in games with no mesh draws (Android)
+
+- **Symptom:** (Android, Vulkan, mesh draws through compute on) the replay thread spends about 4 % of its time in the mesh look-ahead (`vka_exec.c` `memu_scan`, `memu_walk`) in a game that records no mesh draw at all: Tears of the Kingdom's replay thread profile.
+- **Cause:** `memu_before_draw` looked ahead at the first draw of every submission, whether or not the game had ever recorded a mesh draw; the walk found none and stopped at the next barrier not kept, dispatch or copy.
+- **Fix:** no look-ahead before the game has recorded a mesh draw (`hle_nvn.c` `nvn_mesh_recorded`, set by `rec_draw` for `NVN_PRIM_MESH`, direct and indirect; `vka_memu_ahead.h`): a mesh draw is recorded before its submission is replayed, so none can be ahead before then. `DM_VK_MESH_SCAN_ALWAYS=1` (live): look ahead anyway, as before.
+- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../games/0100F2C0115B6000/README.md) on a Lenovo TB520FU with Turnip.
+- **Check:** `t_android_memuahead` (no mesh draw recorded, one recorded, the switch, mesh draws through compute off). On the tablet (a build of `dev` 9a70c629 with this change and other open changes), Tears of the Kingdom in the open world at its 30 cap, mesh draws through compute on (no mesh shaders on Turnip there): a `simpleperf` profile of the replay thread (`vk-replay`) over 10 s with `DM_VK_MESH_SCAN_ALWAYS=1`, then 10 s with the default, has 835 samples of 19,723 (4.2 %) in `memu_walk`, `memu_scan` and `memu_before_draw` before and 14 of 19,587 after. The game holds 30 fps either way; the 5 s pace lines move with the scene (4,200 to 5,300 draws a window) more than by this.
 
 ### Mesh draws through compute: white streaks where a depth prepass and an EQUAL pass meet
 
@@ -1549,6 +1572,13 @@ The Vulkan layer (`engine/gfx/vk/hle_vk.m`) was written for Hades; Super Mario G
 - **Cause:** two geometry shaders (GX points and lines expanded to quads) are not translated (Metal has no geometry stage).
 - **Found on:** [Super Mario Galaxy](../../games/010099C022B96000/README.md).
 
+### The bind log filled with one frequent shader pair (Android)
+
+- **Symptom:** `DM_VK_BIND_LOG=<shader key>` logs the bindings of 12 draws and no more. A rarer pair of shaders that shares one shader with a frequent pair never appears in the log.
+- **Cause:** `draw_body` (`vka_draw.c`) counted the 12 logged draws for all shaders together. One frequent (vertex, pixel) pair used all 12.
+- **Fix:** `draw_body` counts for each (vertex, pixel) pair: `DM_VK_BIND_LOG_N` draws for each pair (default 12), for up to 64 pairs, then the old shared limit of 12. Each logged draw has a head line (`bind log: draw vs <key> ps <key>`, its draw count, colour target 0, whether a pass is open). The first 8 words of each uniform buffer of the pixel stage are logged as floats. With `DM_VK_BIND_LOG` not set, nothing changes.
+- **Found on:** [Mario + Rabbids Sparks of Hope](../../games/0100317013770000/README.md) on a Retroid Pocket Nova (2026-11-24): the vertex shader `1ccc79259434b0ce` with the pixel shader `4ee0c8b51bec5171` used the 12 draws in every launch, so the composite pass (`b9583398dfea89da`, the same vertex shader) never appeared.
+
 ## Guest Vulkan on Android
 
 <!-- PEANUTS: the guest Vulkan pass-through (engine/gfx/vk_android/vka_guest.c), first run with Hades on Turnip -->
@@ -1904,7 +1934,7 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 
 - **Symptom:** (Android) `[RED] vk: vertex attribute format 0x27 feeds a float input` and geometry whose integer attributes (bone indices, packed data) are wrong.
 - **Cause:** the translator declares every vertex input a float `vec4`; a shader that uses one as integer bit-casts it, and Maxwell's fetch puts the integer itself in the register. Vulkan feeds a float input only a float, normalized or scaled format: a USCALED stand-in hands over the bits of the converted float (5 → `0x40a00000`).
-- **Fix:** the replay rewrites the pipeline's vertex module (`vka_spv_vin_retype`, `engine/gfx/vk_android/vka_spvpatch.c`): those inputs become `uvec4` / `ivec4`, each load bit-cast back to float, and the attribute keeps its integer format. `t_android_spvpatch` validates the rewrite with spirv-val. `nvn_mtl.m` reaches the same bits by converting on the CPU (`vconv_int`).
+- **Fix:** the replay rewrites the pipeline's vertex module (`vka_spv_vin_retype`, `engine/gfx/vk_android/vka_spvpatch.c`): those inputs become `uvec4` / `ivec4`, each load bit-cast back to float, and the attribute keeps its integer format. The check that refuses unexpected uses of a retyped input skips pure-literal SPIR-V operands (`OpCompositeExtract`, `OpVectorShuffle`, `OpCompositeInsert`, `OpSwitch` case literals, control and memory masks, `OpLine`, `OpExtInst` opcode) so compacted low input IDs such as `%3` do not false-positive against literal indices or case values. `t_android_spvpatch` validates the rewrite with spirv-val. `nvn_mtl.m` reaches the same bits by converting on the CPU (`vconv_int`).
 - **Found on:** [Donkey Kong Bananza](../../games/040074A01BF12000/README.md): formats 0x27, 0x0F, 0x17 and 0x03 (RGBA8UI, RG8UI, RG32UI, R8UI).
 
 ### GPU time counted the wait for the recording on the Vulkan replay

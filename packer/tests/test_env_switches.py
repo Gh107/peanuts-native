@@ -25,8 +25,7 @@ class LedgerOptions(unittest.TestCase):
     def test_ledger_names_are_no_reads(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
-            (d / 'packer').mkdir(parents=True)
-            (d / 'engine').mkdir(parents=True)
+            (d / 'packer').mkdir(parents=True); (d / 'engine').mkdir(parents=True)
             (d / 'packer/docs_patches.py').write_text("OPTION_LEDGER = [('0100000000010000', 'DM_ONLY_OPT', {}), ('0100000000020000', 'DM_BOTH_OPT', {})]\nX = 'DM_NOT_OPT'\n", encoding='utf-8')
             (d / 'engine/host.c').write_text('read("DM_BOTH_OPT");\n', encoding='utf-8')
             (d / 'docs').mkdir()

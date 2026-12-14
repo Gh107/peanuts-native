@@ -106,6 +106,26 @@ static void mem_init(void) {
     pthread_once(&once, mem_init_once);
 }
 
+// Older SDKs initialize fixed stack bounds before the stack-region GetInfo types existed.
+#if defined(__ANDROID__)
+void dm_legacy_stack_region(void) {
+    for (int i = 0; i < g_nmod; i++) {
+        module_t *sdk = &g_mod[i];
+        if (strcmp(sdk->name, "sdk")) continue;
+
+        const char *name = "_ZN2nn2os6detail26g_OsResourceManagerStorageE";
+        uint64_t *stack = guest_legacy_stack(sdk->base, sdk->data_off, sdk->key_page_off, module_sym(sdk, name));
+        if (!stack) return;
+        mem_init();
+        const uint64_t sdk_page = 0x1000;
+        stack[1] = (uint64_t)(uintptr_t)g_stack / sdk_page;
+        stack[2] = stack[1] + g_stack_cap / sdk_page + stack[3];
+        LOG("legacy SDK stack allocator uses the host's stack region");
+        return;
+    }
+}
+#endif
+
 // Application memory pool = the 3285 MB the Switch (4 GB model) gives applications. At startup (main+0x1b66160) the game sets the whole total reported by QueryMemoryInfo as the heap, retrying with 2 MB less on failure,
 // and hands the whole block to its own StandardAllocator (main+0x32137a0) -- so heap size = pool − image footprint, it has only as much as the host reports.
 // Previously 3 GB was reported here and SetHeapSize never failed: the heap was about 150 MB smaller than on the real device, at the run entry peak the main heap had only about 18 MB left, and under high local load a timing shift made a 128 KB request return null,
@@ -434,6 +454,8 @@ static void *alias_windows_thread(void *arg) {
 typedef struct { uint64_t off, size, via; char who[40]; } region_t;   // via: the outermost sdk return address on the way (the SDK API the request came through)
 static region_t *g_rgn; static int g_nrgn, g_rgn_cap; static pthread_mutex_t g_rgn_lock = PTHREAD_MUTEX_INITIALIZER;   // grows as needed: Unity 6 takes all its memory as regions
 static _Thread_local uint64_t t_rgn_size, t_rgn_via; static _Thread_local char t_rgn_who[40];
+static _Thread_local int t_rgn_pending;    // PEANUTS: set by region_ask, cleared by region_got (the success store); still set at the next ask = that request was refused
+static _Atomic uint64_t g_rgn_refused;     // PEANUTS: refused requests inferred so far, all threads
 // Where a request at an sdk function's entry gate returns to in the game: buf gets "main+0x…", *via the outermost sdk return address on the way (0 = none)
 static void guest_caller(const uint64_t *r, char *buf, size_t n, uint64_t *via) {
     // at the function's entry the return address is the x30 the gate block pushed (at the block's sp, regs[99]: x29, x30; entry.S), x30 itself holds the gate's own
@@ -450,9 +472,17 @@ static void guest_caller(const uint64_t *r, char *buf, size_t n, uint64_t *via) 
 }
 static void region_ask(uint64_t *r, int param) {
     (void)param;
+    if (t_rgn_pending) {   // PEANUTS: the previous request on this thread never reached the success store (Result 0x1803 no room / 0x1003)
+        uint64_t n = atomic_fetch_add(&g_rgn_refused, 1) + 1, p = 1;
+        while (p < n && p <= UINT64_MAX / 10) p *= 10;
+        if (p == n) LOG("[mem] address region refused (inferred): %.2f GB asked, returning to %s, via sdk+%#llx; %llu refused so far",
+                        t_rgn_size / 1073741824.0, t_rgn_who, (unsigned long long)t_rgn_via, (unsigned long long)n);
+    }
     t_rgn_size = r[2]; guest_caller(r, t_rgn_who, sizeof t_rgn_who, &t_rgn_via);
+    t_rgn_pending = 1;   // PEANUTS
 }
 static void region_got(uint64_t *r, int param) {
+    t_rgn_pending = 0;   // PEANUTS
     mem_init();
     uint64_t a = param >= 0 && param < 31 ? r[param] : 0, ab = (uint64_t)(uintptr_t)g_alias;
     if (a < ab || a - ab >= g_alias_cap) return;

@@ -49,6 +49,8 @@ void dm_applet_enter(const char *name) { (void)name; applet_depth++; applet_open
 void dm_applet_leave(void) { applet_closes_at_depth0 += --applet_depth == 0; }
 
 static uint64_t buttons_of(uint32_t id, uint32_t style) { NpadState s; fill(&s, id, style); return s.attributes ? s.buttons & 0xffff : 0; }
+static uint64_t p2_seen;   // PEANUTS(upstream-candidate): DM_CTL p<n> lines
+static void p2_hold(void) { p2_seen = buttons_of(1, STYLE_FULLKEY); }   // what No2 reads while a DM_CTL p2 press is held
 static int32_t lx_of(uint32_t id) { NpadState s; fill(&s, id, STYLE_FULLKEY); return s.lx; }
 static void ids(const uint32_t *v, uint64_t n) { h_hid_SetIds(v, n); }
 
@@ -156,6 +158,17 @@ static void t_npads(void) {
     // Player 2 goes away: No2 disconnected, its input released
     dm_pad_players(0x1);
     CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0 && atomic_load(&g_pad_btn[1]) == 0, "a disconnected player's npad and input are cleared");
+
+    // DM_CTL p2 lines: a scripted player 2 with no controller behind it (PEANUTS(upstream-candidate))
+    { char on[] = "on", a[] = "A~0.2", off[] = "off";
+      players_script(1, on);
+      CHECK(h_hid_GetStyle(&(uint32_t){1}) == STYLE_FULLKEY, "p2 on: player 2 connected");
+      dm_pad_players(0x1);
+      CHECK(h_hid_GetStyle(&(uint32_t){1}) == STYLE_FULLKEY, "the front end reporting its controllers again keeps the scripted player 2");
+      script_hold = p2_hold; players_script(1, a); script_hold = NULL;
+      CHECK(p2_seen == DM_BTN_A && atomic_load(&g_pad_btn[1]) == 0, "p2 A: No2 reads A while it is held, nothing after");
+      players_script(1, off);
+      CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0, "p2 off: player 2 disconnected"); }
 
     // Handheld mode: player 1 on Handheld, player 2 on No2 (No1 stays empty)
     g_mode = 0; dm_pad_players(0x3); dm_pad_set_player(1, DM_BTN_L, 0, 0, 0, 0);

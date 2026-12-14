@@ -565,10 +565,14 @@ public final class ModsSection {
         ModImportUi.pick(a, titleId, () -> ModImportUi.pickFolder(a, LibrarySettings.REQ_MOD_FOLDER), () -> ModImportUi.pickZip(a, LibrarySettings.REQ_MOD_ZIP));
     }
 
-    /** The game's own RomFS files for a mod port's texts (dev.peanuts.mods.ModPort): the built game's; null before it is built */
+    /**
+     * The game's own RomFS files for a mod port's texts (dev.peanuts.mods.ModPort): the built game's; null before it is built. A game played from its NSP or
+     * XCI files is read by the importer with the player's keys, loaded in this process before the first read (ImporterPort.ensureKeys, #1552)
+     */
     private dev.peanuts.mods.ModPort.GameFiles gameFiles() {
         File g = game, p = pack;
-        return g == null || p == null ? null : path -> dev.peanuts.app.GameFilesBridge.romfsFile(g, p, path);
+        android.content.Context app = a.getApplicationContext();
+        return g == null || p == null ? null : path -> dev.peanuts.app.GameFilesBridge.romfsFile(g, p, path, () -> dev.peanuts.ui.ImporterPort.ensureKeys(app));
     }
 
     /** The folder picker's result. a: the activity that got it (the one the pick was started in may have been made again meanwhile) */

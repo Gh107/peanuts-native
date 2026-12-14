@@ -208,6 +208,17 @@ public class JSONObject {
         Object v = map.get(k);
         return v instanceof Boolean ? (Boolean) v : fallback;
     }
+
+    public JSONArray getJSONArray(String k) {
+        Object v = map.get(k);
+        if (!(v instanceof JSONArray)) throw new JSONException("Missing array: " + k);
+        return (JSONArray) v;
+    }
+
+    public JSONArray optJSONArray(String k) {
+        Object v = map.get(k);
+        return v instanceof JSONArray ? (JSONArray) v : null;
+    }
 }
 """
 
@@ -220,6 +231,11 @@ public class JSONArray {
     private final List<Object> items = new ArrayList<>();
     void putRaw(Object v) { items.add(v); }
     public int length() { return items.size(); }
+    public JSONObject getJSONObject(int index) {
+        Object v = items.get(index);
+        if (!(v instanceof JSONObject)) throw new JSONException("Not a JSONObject at " + index);
+        return (JSONObject) v;
+    }
 }
 """
 
@@ -257,12 +273,21 @@ public final class RustPackBridgeJvmTest {
             check("native_unavailable".equals(expected.code), "unexpected extract code: " + expected.code);
         }
 
+        try {
+            RustPackBridge.parseRewritePackJson(
+                    PnkNative.rewritePack("missing.nup", "out", "game", "", "", ""));
+            throw new AssertionError("Expected native_unavailable for rewritePack");
+        } catch (RustPackBridge.PackBridgeException expected) {
+            check("native_unavailable".equals(expected.code), "unexpected rewritePack code: " + expected.code);
+        }
+
         // 2. Live Rust->Java JSON contract parsing from pnk_ops_json.
         String splitOkJson = read(opsDir, "split_ok.json");
         String splitErrJson = read(opsDir, "split_err.json");
         String extractOkJson = read(opsDir, "extract_ok.json");
         String extractErrJson = read(opsDir, "extract_err.json");
         String rewriteOkJson = read(opsDir, "rewrite_ok.json");
+        String rewritePackOkJson = read(opsDir, "rewrite_pack_ok.json");
         String compileOkJson = read(opsDir, "compile.json");
 
         RustPackBridge.SplitResult sr = RustPackBridge.parseSplitJson(splitOkJson);
@@ -295,6 +320,14 @@ public final class RustPackBridgeJvmTest {
         RustPackBridge.RewriteResult rr = RustPackBridge.parseRewriteJson(rewriteOkJson);
         check(rr.patchedSha256 != null && rr.patchedSha256.length() == 64, "bad sha256");
 
+        RustPackBridge.RewritePackResult rpr = RustPackBridge.parseRewritePackJson(rewritePackOkJson);
+        check(rpr.modulesCount == 2 && rpr.modules.size() == 2, "expected 2 pack modules");
+        check("main".equals(rpr.modules.get(0).name), "expected first module main");
+        check("sdk".equals(rpr.modules.get(1).name), "expected second module sdk");
+        check(rpr.modules.get(0).buildId.length() == 32, "bad buildId");
+        check(rpr.modules.get(0).inputSha256.length() == 64, "bad inputSha256");
+        check(rpr.modules.get(0).patchedSha256.length() == 64, "bad patchedSha256");
+
         RustPackBridge.CompileResult cr = RustPackBridge.parseCompileJson(compileOkJson);
         check("0100000000010000".equals(cr.titleId), "bad titleId");
         check("nintendo_sead_v1".equals(cr.enginePreset), "bad preset");
@@ -305,12 +338,14 @@ public final class RustPackBridgeJvmTest {
             @Override public String splitShaders(String in, String out, String mode) { return splitOkJson; }
             @Override public String extractArchive(String arch, String out, String flt) { return extractOkJson; }
             @Override public String rewriteNso(String nso, String out, String mod, String tgt) { return rewriteOkJson; }
+            @Override public String rewritePack(String d, String o, String g, String s, String m, String v) { return rewritePackOkJson; }
             @Override public String compileProfile(String rt, String out) { return compileOkJson; }
         });
 
         check(bridge.splitShaders(new File("in.romfs"), new File("out"), null).uniqueCount == 2, "bridge split");
         check(bridge.extractArchive(new File("in.romfs"), new File("out"), null).extractedFiles == 1, "bridge extract");
         check(bridge.rewriteNso(new File("main.nso"), new File("out"), "main", "android").patchedSha256.length() == 64, "bridge rewrite");
+        check(bridge.rewritePack("in.nup", new File("out"), new File("game"), null, "", "").modulesCount == 2, "bridge rewritePack");
         check(bridge.compileProfile(new File("runtime.toml"), new File("profile.bin")).bytesWritten > 0, "bridge compile");
 
         System.out.println("ok");
@@ -330,8 +365,10 @@ class RustPackBridgeTests(unittest.TestCase):
         self.assertIn("SPDX-License-Identifier: GPL-3.0-only", bridge_src)
         self.assertIn("nativeSplitShaders", native_src)
         self.assertIn("nativeExtractArchive", native_src)
+        self.assertIn("nativeRewritePack", native_src)
         self.assertIn("splitShaders(", native_src)
         self.assertIn("extractArchive(", native_src)
+        self.assertIn("rewritePack(", native_src)
         self.assertIn('license = "GPL-3.0-only"', cli_toml)
 
     @unittest.skipUnless(
@@ -419,6 +456,36 @@ class RustPackBridgeTests(unittest.TestCase):
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["mode"], "romfs")
             self.assertEqual(payload["unique_count"], 2)
+
+            cli_pack_out = d / "cli_rewrite_pack"
+            cli_pack_cmd = [
+                "cargo",
+                "run",
+                "--manifest-path",
+                str(ROOT / "crates/Cargo.toml"),
+                "-p",
+                "peanuts-pack",
+                "--locked",
+                "--offline",
+                "--",
+                "rewrite-pack",
+                f"{ops_dir / 'fixture_pack.nup'}#update/65536",
+                str(cli_pack_out),
+                str(ops_dir / "fixture_game"),
+                "--sdk-patches",
+                str(ops_dir / "fixture_sdk_patches.tsv"),
+                "--json",
+            ]
+            cli_pack_res = subprocess.run(cli_pack_cmd, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(cli_pack_res.returncode, 0, cli_pack_res.stdout + cli_pack_res.stderr)
+            pack_payload = json.loads(cli_pack_res.stdout)
+            self.assertTrue(pack_payload["ok"])
+            self.assertEqual(pack_payload["modules_count"], 2)
+            for mod in ("main", "sdk"):
+                self.assertEqual(
+                    (cli_pack_out / f"{mod}.patched.bin").read_bytes(),
+                    (ops_dir / "rewrite_pack_out" / f"{mod}.patched.bin").read_bytes(),
+                )
 
 
 if __name__ == "__main__":

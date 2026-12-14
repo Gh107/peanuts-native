@@ -1,17 +1,17 @@
-name: core-v2
+name: rust-core
 
 on:
   push:
-    branches: [core-v2, "core-v2-*"]
+    branches: [dev]
   pull_request:
-    branches: [core-v2]
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: core-v2-${{ github.event.pull_request.number || github.ref }}
+  group: rust-core-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -19,8 +19,8 @@ defaults:
     shell: bash
 
 jobs:
-  core-v2-gate:
-    name: Core v2 Rust, FFI, and Conformance Gate
+  rust-core-gate:
+    name: Rust Core, FFI, and Conformance Gate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -42,9 +42,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             crates/target
-          key: ${{ runner.os }}-cargo-core-v2-${{ hashFiles('crates/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-rust-core-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-core-v2-
+            ${{ runner.os }}-cargo-rust-core-
       - name: Install Python dependencies for golden rewriter parity
         run: python -m pip install capstone lz4
       - name: Ensure Rust toolchain, clippy, rustfmt, and cbindgen
@@ -64,8 +64,8 @@ jobs:
           if [ -z "${ANDROID_HOME:-}" ] && [ -d "/usr/local/lib/android/sdk" ]; then
             echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
           fi
-      - name: Run unified Core v2 gate
-        run: python3 scripts/core_v2_gate.py
+      - name: Run unified Rust core gate
+        run: python3 scripts/rust_core_gate.py
       - name: Syntax-check C ABI & conformance files with Android NDK clang
         run: |
           NDK_ROOT=""

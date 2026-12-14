@@ -39,6 +39,7 @@ public final class PeanutsPrefs {
 IMPORTER_STUB = """package dev.peanuts.build;
 public final class Importer {
     public static final String CLASS = "dev.peanuts.importer.Native";
+    static String lastError() { return ""; }
 }
 """
 

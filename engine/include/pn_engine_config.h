@@ -2396,6 +2396,10 @@ typedef struct PnExecConfig {
      * `DM_VK_OCCLUSION` / `!DM_VK_NO_OCCLUSION`: count samples-passed queries on GPU (default `true`).
      */
     bool occlusion;
+    /**
+     * `DM_VK_MESH_SCAN_ALWAYS`: look-ahead mesh draw scan even before first mesh draw (default `false`).
+     */
+    bool mesh_scan_always;
 } PnExecConfig;
 
 /**

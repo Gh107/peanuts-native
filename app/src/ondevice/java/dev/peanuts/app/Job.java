@@ -189,10 +189,20 @@ public final class Job {
     }
     // PEANUTS end
 
+    boolean splitComplete() {
+        return Outputs.complete(new File(dir(), "split"), dev.peanuts.build.NspDirect.isDirect(dump()));
+    }
+
+    /** An unfinished job may have retained a split made before NUP and folder DLC were scanned. */
+    synchronized boolean staleSplit() {
+        File split = new File(dir(), "split");
+        return !"done".equals(state()) && Outputs.complete(split, true) && !splitComplete();
+    }
+
     /** Starts the chain's steps over with this APK's versions; the caller deletes their outputs */
     synchronized void resetChainSteps() throws JSONException {
-        // the split is the dump's and stays valid, but a finished job deleted it: then it is made again too
-        int from = Outputs.complete(new File(dir(), "split")) ? FIRST_CHAIN_STEP : FIRST_CHAIN_STEP - 1;
+        // Direct NSP/XCI splits could already include DLC; older NUP and folder splits must be redone.
+        int from = splitComplete() ? FIRST_CHAIN_STEP : FIRST_CHAIN_STEP - 1;
         for (int i = from; i < STEPS.length; i++) o.getJSONObject("steps").put(STEPS[i], new JSONObject().put("state", "pending").put("done", 0).put("total", 0).put("stage", ""));
         o.remove("shader_cache");
         o.put("apk", apk());

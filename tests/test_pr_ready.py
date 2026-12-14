@@ -848,7 +848,7 @@ class PrReady(unittest.TestCase):
         self.write(f'games/{gid}/shader_pairs.tsv', '# kind: evidence\n')
         self.commit('a table the kit carries')
         must = self.run_it()[1]
-        self.assertIn(f'{notes}: games/{gid}/shader_pairs.tsv changes what its build kit carries: add its next version on top', must)
+        self.assertIn(f'{notes}: dm/games/{gid}/shader_pairs.tsv changes what its build kit carries: add its next version on top', must)   # kit format
         self.assertIn(f'kits.py next --only {gid}', must)
         top = '# kit notes\tformat 1\nversion\t1.0.1\t2026-12-05\t0.1.11\nshaders\tNew shader list.'
         self.write(notes, top + '\n' + first.split('\n', 1)[1])
@@ -944,14 +944,14 @@ class PrReady(unittest.TestCase):
         body.write_text('Moves the case.\n\nIdentical output: profile.bin and the pack of every game compared byte for byte.\n', encoding='utf-8')
         code, must, out = self.run_it(body=str(body))
         self.assertEqual(code, 1, out)   # no label: unchanged
-        for want in ('split: new switch DM_NEW', 'split: engine change (engine/host/hle_x.c', f'{gid}.tsv: games/{gid}/game.tsv changes what its build kit carries'):
+        for want in ('split: new switch DM_NEW', 'split: engine change (engine/host/hle_x.c', f'{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries'):   # kit format
             self.assertIn(want, must)
         code, must, out = self.run_it(body=str(body), extra=['--labels', 'bug,migration'])
         self.assertEqual(code, 0, out)
         notes = out.split('migration notes (3)', 1)[1].split('not checked', 1)[0]
         self.assertIn('split: new switch DM_NEW', notes)
         self.assertIn('split: engine change (engine/host/hle_x.c', notes)
-        self.assertIn(f'kit notes: kits/games/{gid}.tsv: games/{gid}/game.tsv changes what its build kit carries: no version in a migration; at'
+        self.assertIn(f'kit notes: kits/games/{gid}.tsv: dm/games/{gid}/game.tsv changes what its build kit carries: no version in a migration; at'   # kit format
                       ' release, kits.py next writes one combined version per game', notes)
         code, must, out = self.run_it(extra=['--labels', 'migration', '--body-file', str(body)])
         self.assertEqual(code, 0, out)   # --body-file is --body

@@ -39,6 +39,25 @@ pub const PN_QUIRK_NO_PLACED_MEMORY: u32 = 1 << 5;
 pub const PN_QUIRK_SCALED_VERTEX_CVT: u32 = 1 << 6;
 /// Display / driver reports a 60 Hz panel cap or constrained refresh window.
 pub const PN_QUIRK_PANEL_REFRESH_CAP: u32 = 1 << 7;
+/// Driver lacks `VK_FORMAT_D24_UNORM_S8_UINT` depth-stencil attachment support.
+pub const PN_QUIRK_NO_D24_S8: u32 = 1 << 8;
+/// Driver reports `maxPushConstantsSize` below 256 bytes.
+pub const PN_QUIRK_SMALL_PUSH_CONSTANTS: u32 = 1 << 9;
+/// Driver lacks `sparseBinding` feature support.
+pub const PN_QUIRK_NO_SPARSE_BINDING: u32 = 1 << 10;
+
+/// Bitmask covering all 7 BCn format families (bits 0..6 = BC1..BC7).
+pub const PN_BCN_MASK_ALL: u8 = 0x7F;
+/// Bitmask indicating no native BCn format support.
+pub const PN_BCN_MASK_NONE: u8 = 0;
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PnDeviceTier {
+    LowMem = 0,
+    MidRange = 1,
+    HighEnd = 2,
+}
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +92,16 @@ pub struct PnHalProbeInput {
     pub force_shadow: bool,
     pub force_bcn_fallback: bool,
     pub force_no_null_desc: bool,
+    pub bcn_native_mask: u8,
+    pub bcn_mask_probed: bool,
+    pub scaled_vertex_missing: u8,
+    pub scaled_vertex_probed: bool,
+    pub has_d24_s8: bool,
+    pub has_sampler_minmax: bool,
+    pub has_sparse_binding: bool,
+    pub max_push_constants_size: u32,
+    pub subgroup_size: u32,
+    pub ram_total_mb: u32,
 }
 
 impl Default for PnHalProbeInput {
@@ -89,6 +118,16 @@ impl Default for PnHalProbeInput {
             force_shadow: false,
             force_bcn_fallback: false,
             force_no_null_desc: false,
+            bcn_native_mask: PN_BCN_MASK_ALL,
+            bcn_mask_probed: false,
+            scaled_vertex_missing: 0,
+            scaled_vertex_probed: false,
+            has_d24_s8: true,
+            has_sampler_minmax: true,
+            has_sparse_binding: true,
+            max_push_constants_size: 256,
+            subgroup_size: 64,
+            ram_total_mb: 8192,
         }
     }
 }
@@ -113,6 +152,12 @@ pub struct PnHalProfile {
     pub bcn_native: bool,
     pub bcn_fallback: bool,
     pub lsfg_defaults: PnLsfgDefaults,
+    pub bcn_native_mask: u8,
+    pub device_tier: PnDeviceTier,
+    pub tex_cache_budget_mb: u32,
+    pub staging_budget_mb: u32,
+    pub packer_recommended_workers: u32,
+    pub packer_mem_budget_mb: u32,
 }
 
 pub fn classify_backend(driver_id: i32, vendor_id: u32, _api_version: u32) -> PnGpuBackend {
@@ -158,6 +203,24 @@ pub fn lsfg_defaults_for_backend(
     }
 }
 
+pub const fn bcn_nvn_bit(nvn_format: i32) -> u8 {
+    match nvn_format {
+        0x41 | 0x42 | 0x45 | 0x46 => 1 << 0,
+        0x43 | 0x47 => 1 << 1,
+        0x44 | 0x48 => 1 << 2,
+        0x49 | 0x4A => 1 << 3,
+        0x4B | 0x4C => 1 << 4,
+        0x4F | 0x50 => 1 << 5,
+        0x4D | 0x4E => 1 << 6,
+        _ => 0,
+    }
+}
+
+pub const fn bcn_needs_fallback(effective_mask: u8, nvn_format: i32) -> bool {
+    let bit = bcn_nvn_bit(nvn_format);
+    bit != 0 && (effective_mask & bit) == 0
+}
+
 pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
     let backend = classify_backend(input.driver_id, input.vendor_id, input.api_version);
     let mem_strategy = if input.force_shadow {
@@ -170,7 +233,18 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
         PnMemStrategy::ShadowBufferPool
     };
 
-    let bcn_fallback = !input.has_bcn_native || input.force_bcn_fallback;
+    let effective_bcn_mask = if input.force_bcn_fallback {
+        PN_BCN_MASK_NONE
+    } else if input.bcn_mask_probed {
+        input.bcn_native_mask & PN_BCN_MASK_ALL
+    } else if input.has_bcn_native {
+        PN_BCN_MASK_ALL
+    } else {
+        PN_BCN_MASK_NONE
+    };
+    let bcn_native = effective_bcn_mask != 0;
+    let bcn_fallback = effective_bcn_mask != PN_BCN_MASK_ALL;
+
     let lsfg_defaults = lsfg_defaults_for_backend(
         backend,
         input.has_null_descriptor,
@@ -181,11 +255,20 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
     if !input.has_null_descriptor || input.force_no_null_desc {
         quirks |= PN_QUIRK_NO_NULL_DESCRIPTOR;
     }
-    if !input.has_bcn_native || input.force_bcn_fallback {
+    if effective_bcn_mask != PN_BCN_MASK_ALL {
         quirks |= PN_QUIRK_NO_NATIVE_BCN;
     }
     if !input.has_placed {
         quirks |= PN_QUIRK_NO_PLACED_MEMORY;
+    }
+    if !input.has_d24_s8 {
+        quirks |= PN_QUIRK_NO_D24_S8;
+    }
+    if input.max_push_constants_size > 0 && input.max_push_constants_size < 256 {
+        quirks |= PN_QUIRK_SMALL_PUSH_CONSTANTS;
+    }
+    if !input.has_sparse_binding {
+        quirks |= PN_QUIRK_NO_SPARSE_BINDING;
     }
 
     match backend {
@@ -193,9 +276,10 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
             quirks |= PN_QUIRK_HOST_SIGNALED_TIMELINE | PN_QUIRK_PREFER_AFBC_READONLY;
         }
         PnGpuBackend::QualcommStock => {
-            quirks |= PN_QUIRK_SCALED_VERTEX_CVT
-                | PN_QUIRK_SLOW_DYNAMIC_PIPELINE
-                | PN_QUIRK_PREFER_AFBC_READONLY;
+            quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY;
+            if !input.scaled_vertex_probed {
+                quirks |= PN_QUIRK_SCALED_VERTEX_CVT;
+            }
         }
         PnGpuBackend::MaliStock => {
             quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY;
@@ -211,13 +295,42 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
         }
     }
 
+    if input.scaled_vertex_probed && input.scaled_vertex_missing > 0 {
+        quirks |= PN_QUIRK_SCALED_VERTEX_CVT;
+    }
+
+    let ram_mb = if input.ram_total_mb == 0 {
+        8192
+    } else {
+        input.ram_total_mb
+    };
+    let (
+        device_tier,
+        tex_cache_budget_mb,
+        staging_budget_mb,
+        packer_recommended_workers,
+        packer_mem_budget_mb,
+    ) = if ram_mb <= 4096 {
+        (PnDeviceTier::LowMem, 256, 32, 1, 768)
+    } else if ram_mb <= 8192 {
+        (PnDeviceTier::MidRange, 512, 64, 2, 1536)
+    } else {
+        (PnDeviceTier::HighEnd, 1024, 96, 4, 3072)
+    };
+
     PnHalProfile {
         backend,
         mem_strategy,
         quirks,
-        bcn_native: input.has_bcn_native,
+        bcn_native,
         bcn_fallback,
         lsfg_defaults,
+        bcn_native_mask: effective_bcn_mask,
+        device_tier,
+        tex_cache_budget_mb,
+        staging_budget_mb,
+        packer_recommended_workers,
+        packer_mem_budget_mb,
     }
 }
 
@@ -299,4 +412,14 @@ pub extern "C" fn pn_hal_mem_strategy_name(strategy: PnMemStrategy) -> *const c_
         PnMemStrategy::ShadowBufferPool => b"ShadowBufferPool\0",
     };
     s.as_ptr().cast()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_bcn_nvn_bit(nvn_format: i32) -> u8 {
+    bcn_nvn_bit(nvn_format)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_bcn_needs_fallback(effective_mask: u8, nvn_format: i32) -> bool {
+    bcn_needs_fallback(effective_mask, nvn_format)
 }

@@ -2565,21 +2565,25 @@ def mgfx_effect(d, p, label):
     indices, u8 count + attributes {name, u8 usage, u8 index, i16 location}}; the bytecode is u32 control length, the control section, u32 code length, the code area. Then the parameters and the
     techniques and passes, read to the end so that a misread shows: a pass names its vertex and pixel shader by index, 255 for none. → [(label, stage, ctl, code)], or None when the header is not
     version 8's or its first shader is not an NVN one (four bytes 'MGFX' anywhere in a main).
+    Version 10 (Kynseed: MonoGame 3.8.1+, 31 XNB files in Content) is version 8's layout with u32 counts (constant buffers, their parameters, shaders, parameters, annotations, techniques, passes) and
+    u32 pass shader indices (0xffffffff for none), and the XNB effect ends in a second 'MGFX'.
     Version 5 (Bastion: MonoGame 3.0's EffectReader, 24 XNB files in Content/Effects and 7 .dx11.mgfxo files in Resources) has no effect key and no constant buffer names, each shader's
     bytecode is a whole GLSLC output of one stage, and its shaders are written in MonoGame's DirectX layout: no sampler names and no attribute list"""
-    v5 = d[p + 4:p + 5] == b'\x05'
-    if d[p + 4:p + 5] != b'\x08' and not v5: return None
+    v5, v10 = d[p + 4:p + 5] == b'\x05', d[p + 4:p + 5] == b'\x0a'
+    if d[p + 4:p + 5] != b'\x08' and not v5 and not v10: return None
     r = _Rd(d, p + (6 if v5 else 10))
+    count = (lambda: r.un('<I')) if v10 else r.u8   # version 10 writes every count and shader index as u32
+    none = 0xffffffff if v10 else 255
     try:
-        for _ in range(r.u8()):
+        for _ in range(count()):
             if not v5: r.str()
-            r.raw(2); r.raw(3 * r.u8())
-        if d[r.p + 6:r.p + 10] != b'\x91\x68\x86\x19' if v5 else d[r.p + 10:r.p + 14] != CTL_MAGIC: return None   # shader count, then the first shader's stage, length (and control length)
-    except IndexError: return None
+            r.raw(2); r.raw((6 if v10 else 3) * count())
+        if d[r.p + 6:r.p + 10] != b'\x91\x68\x86\x19' if v5 else d[r.p + (13 if v10 else 10):r.p + (17 if v10 else 14)] != CTL_MAGIC: return None   # shader count, then the first shader's stage, length (and control length)
+    except (IndexError, struct.error): return None   # a stray 'MGFX' whose version-10 counts run past the data
     def no_annotations():
-        if r.u8(): red(f'{label} MGFX @{p:#x}: annotations (MonoGame writes none)')
+        if count(): red(f'{label} MGFX @{p:#x}: annotations (MonoGame writes none)')
     out = []
-    for i in range(r.u8()):
+    for i in range(count()):
         vs, n = r.u8(), r.un('<I')
         if r.p + n > len(d):   # a shader whose length runs past the data: a stray 'MGFX' in other content, not an effect
             if label.endswith('.xnb'): red(f'{label} MGFX @{p:#x}: shader {i} claims {n:#x} bytes past the end of the file')
@@ -2606,7 +2610,7 @@ def mgfx_effect(d, p, label):
         if not v5:
             for _ in range(r.u8()): r.str(); r.raw(4)
     def params():   # {u8 class, u8 type, name, semantic, annotations, u8 rows, u8 columns, elements, struct members, the value when it has neither} each → how many
-        n = r.u8()
+        n = count()
         for _ in range(n):
             typ = r.raw(2)[1]; r.str(); r.str(); no_annotations()
             rows, cols = r.u8(), r.u8()
@@ -2615,21 +2619,22 @@ def mgfx_effect(d, p, label):
             elif typ == 4: r.str()
         return n
     params()
-    for _ in range(r.u8()):   # techniques
+    for _ in range(count()):   # techniques
         r.str(); no_annotations()
-        for _ in range(r.u8()):   # passes: name, annotations, vertex / pixel shader index, then the blend, depth-stencil and rasterizer states when present
-            r.str(); no_annotations(); v, f = r.u8(), r.u8()
-            if v != 255 and v >= len(out) or f != 255 and f >= len(out): red(f'{label} MGFX @{p:#x}: a pass names shader {v} / {f} of {len(out)}')
+        for _ in range(count()):   # passes: name, annotations, vertex / pixel shader index, then the blend, depth-stencil and rasterizer states when present
+            r.str(); no_annotations(); v, f = count(), count()
+            if v != none and v >= len(out) or f != none and f >= len(out): red(f'{label} MGFX @{p:#x}: a pass names shader {v} / {f} of {len(out)}')
             for n in (18, 25, 12):
                 if r.u8(): r.raw(n)
     # in Bastion's 24 XNB files the length in front of 'MGFX' (EffectReader reads that many bytes) runs to the file's end, about 0xff0 bytes past the effect, all zeros
-    if r.p > len(d) or label.endswith('.xnb') and d[r.p:].strip(b'\0'): red(f'{label} MGFX @{p:#x}: the effect ends at {r.p:#x}, the file at {len(d):#x}')
+    tail = d[r.p:].strip(b'\0')   # version 10's XNB effects end in a second 'MGFX'
+    if r.p > len(d) or label.endswith('.xnb') and tail and not (v10 and tail == MGFX): red(f'{label} MGFX @{p:#x}: the effect ends at {r.p:#x}, the file at {len(d):#x}')
     return out
 
 def mgfx_shaders(d, label):
     out = []
     for m in re.finditer(MGFX, d): out += mgfx_effect(d, m.start(), label) or []
-    if label.endswith('.xnb') and b'EffectReader' in d[:0x200] and not out: red(f'{label}: an XNB effect without an MGFX version 5 or 8 effect of NVN shaders')
+    if label.endswith('.xnb') and b'EffectReader' in d[:0x200] and not out: red(f'{label}: an XNB effect without an MGFX version 5, 8 or 10 effect of NVN shaders')
     return out
 
 def rel_targets(img):
@@ -5287,11 +5292,21 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
     romfs_l, main_l, pkg, mapout, factsout = sys.argv[1:6]
     pairsout = sys.argv[6] if len(sys.argv) > 6 else None
     psopairsout = sys.argv[7] if len(sys.argv) > 7 else None   # pso_pairs.tsv: supplemental BAHS program variations and legacy Unity pass-input covers
-    dlc_n, dlc_v = zip(*dlc_roots(sys.argv[8])) if len(sys.argv) > 8 and sys.argv[8] else ((), ())   # extra content has no ExeFS; each root is the extracted DLC index, or is given it (dlc_roots) (PEANUTS: path_list, was split(','))
+    if len(sys.argv) > 8 and sys.argv[8] == '--dump':   # PEANUTS (#1570): the add-ons the game dump holds (a folder or a .nup), found by pack_dump, each with its index
+        if len(sys.argv) != 10: red('--dump requires one game dump path')
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+        import pack_dump
+        try: app, _, found = pack_dump.scan(Path(sys.argv[9]))
+        except pack_dump.Error as e: red(str(e))
+        addons = [(str(pack_dump.dlc_index(tid, app)), str(found[tid])) for tid in sorted(found)]
+    else:   # extra content has no ExeFS; each root is the extracted DLC index, or is given it (dlc_roots) (PEANUTS: path_list, was split(','))
+        addons = dlc_roots(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else []
+    dlc_n, dlc_v = zip(*addons) if addons else ((), ())
     # Several versions (base game + update): the RomFS and main arguments are comma-separated and paired one to one; the output is their union (keys are content hashes, shaders shared by versions appear once).
     # The first version's source column is unchanged; later versions are prefixed with their workspace directory name (e.g. v327680): /v327680/Shader/…, main@v327680. They sort after the first version, so existing rows keep their package indices.
     romfs_v, main_v = [nup.default_romfs(r) for r in path_list(romfs_l)], path_list(main_l)   # PEANUTS: path_list (was split(',')): a path may hold a comma
-    dlc_v = [nup.default_romfs(r) for r in dlc_v]
+    dlc_v = [nup.default_romfs(root) for _, root in addons]
     if len(romfs_v) != len(main_v): red(f'{len(romfs_v)} RomFS and {len(main_v)} main: they must pair one to one')
     os.environ['DM_SPLIT_MAINS'] = '\n'.join(main_v[::-1])   # PEANUTS: the newest main first, for the readers that need main in the pool's workers (ea_main_image)
     files, results, common, dumps, nros = [], [], None, [], []
@@ -5356,7 +5371,9 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
     zdicts = {k: v for r in romfs_v + dlc_v for k, v in zs_dicts(r).items()}   # Tears of the Kingdom's zstd dictionaries (zs_dicts)
     J = int(os.environ.get('J', '8'))
     rd = os.environ.get('DM_SPLIT_RESUME')   # the phone's split (PackService): kept results from a stopped run
-    inputs = sys.argv[1:3] + sys.argv[8:]   # the inputs only (RomFS, main and DLC; not the output paths), and main's size and time with the jobs: main gives Unity's common strings to every scan
+    # the inputs only (RomFS, main and DLC; not the output paths), and main's size and time with the jobs: main gives Unity's common strings to every scan. With --dump
+    # (#1570) the add-ons it found, each with its index (the index tags their files); else the argument as given, so a kept split of such a call stays valid
+    inputs = sys.argv[1:3] + ([f'{n}={r}' for n, r in zip(dlc_n, dlc_v)] if sys.argv[8:9] == ['--dump'] else sys.argv[8:])
     mains = [(m, 'main') for m in main_v]
     targeted = os.environ.get('DM_SPLIT_TARGETED') == '1'
     out = None

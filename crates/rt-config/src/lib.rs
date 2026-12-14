@@ -1,5 +1,5 @@
 //! `rt-config`: Single startup configuration boundary, atomic live controls, launch session,
-//! and Universal Epoch Gate resolution for Peanuts Native Core v2.
+//! and Universal Epoch Gate resolution for Peanuts Native.
 
 pub mod epochs;
 pub mod live;

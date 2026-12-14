@@ -31,13 +31,6 @@ The project lives at `github.com/igawa6/peanuts-native`. Pull requests go to `de
 
 `PEANUTS.md` is the status log: what was built and checked, by date. `VERSION` is the app's version.
 
-**Modularization direction:** this layout is Stage 1. `dm/` stays where it is for now so `DMSH_VK_CHAIN` does not change
-for players. Next (Stage 2) is decoupling shader/rewrite cache keys from repository paths, replacing internal
-`Class.forName` reflection bridges across `dev.peanuts.*` with direct calls, and splitting `dm/` into `engine/`,
-`games/`, `tools/packer/`, `third_party/`, and `app/`. Stage 3 introduces a unified Rust Cargo workspace under `crates/`
-for shared `.pnk` v1 kit crates, a native Rust build engine, and a modular Rust runtime core with a Multi-GPU HAL
-(`Turnip`, `Qualcomm`, `Mali`/`PanVK`, `Xclipse`), leading to a standalone `peanuts-kits` repository.
-
 ## Where to start
 
 | Task | Read first |
@@ -81,9 +74,8 @@ for shared `.pnk` v1 kit crates, a native Rust build engine, and a modular Rust 
   change that could reach the chain.
 - **Some old names stay on purpose.** The application IDs `dev.nxnative.android[.<app>]` (updates, saves and
   permissions depend on them), the aliases `dev.nxnative.android.MainActivity` and `.FrontendLaunch` (the launcher
-  icon and pinned shortcuts), preference keys such as `bananas_popped`, the `DM_*` switches, the kit format, and the
-  native library names `libnx*`. Do not rename them. `dm/` also stays untouched in Stage 1 because `DMSH_CHAIN` hashes
-  paths under `dm/`; it moves only after Stage 2 decouples cache keys from file paths.
+  icon and pinned shortcuts), preference keys such as `bananas_popped`, the `DM_*` switches, the kit entry prefix
+  `dm/games/` (<!-- kit format -->published kits keep it), and the native library names `libnx*`. Do not rename them.
 - **Our code calls our code directly.** No new `Class.forName` or class-name strings between the app's own packages:
   the compiler then catches a rename.
 - **Where a finding goes, once.** A fact about one game goes in its note, in its section, marked current or

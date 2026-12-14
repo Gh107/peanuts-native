@@ -128,7 +128,7 @@ class NativeSameAsPython(unittest.TestCase):
     def test_in_the_digest(self):
         """The library makes the modules too, so its sources move DMSH_VK_CHAIN as vk_android_spv.py does (peanuts-docs/development/android/SHADERS.md, Versions)"""
         src = (ROOT / 'packer/vk_android_build.py').read_text()
-        for f in ('tools/vk_android_spvn.py', 'tools/vk_android_spv_native/spvn.c'): self.assertIn(f"'{f}'", src)
+        for f in ('packer/vk_android_spvn.py', 'packer/vk_android_spv_native/spvn.c'): self.assertIn(f"'{f}'", src)
         self.assertIn("include 'packer/vk_android_spv_native/spvn.c'", (ROOT / 'app/build.gradle').read_text())
 
 

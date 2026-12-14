@@ -20,6 +20,44 @@ enum { OpExtInst = 12, OpName = 5, OpMemberName = 6, OpEntryPoint = 15, OpTypeIn
 enum { DecLocation = 30, SCInput = 1 };
 enum { OpConstantFalse = 42, OpSpecConstantTrue = 48, OpSpecConstantFalse = 49, OpSpecConstant = 50, OpSpecConstantComposite = 51, OpSpecConstantOp = 52, DecSpecId = 1 };
 
+// Words per case literal in OpSwitch: 2 when the selector is a 64-bit integer, 1 otherwise
+static uint32_t spv_switch_words(const uint32_t *w, size_t nw, size_t first_fn, uint32_t sel, uint32_t t_u64, uint32_t t_i64) {
+    if (!t_u64 && !t_i64) return 1;
+    for (size_t j = 5; j < nw;) {
+        uint32_t op = w[j] & 0xffff, len = w[j] >> 16;
+        if (!len || j + len > nw) break;
+        if ((j >= first_fn || op == 1u /* OpUndef */ || op == 43u /* OpConstant */ || op == 46u /* OpConstantNull */ || op == OpSpecConstant || op == OpSpecConstantOp)
+            && op != OpFunction && op != OpVariable && len >= 3 && w[j + 2] == sel && (w[j + 1] == t_u64 || w[j + 1] == t_i64))
+            return 2;
+        j += len;
+    }
+    return 1;
+}
+
+// Whether operand word k (1..len-1) of a function-body instruction is a pure literal rather than an SSA id
+static int spv_op_literal(uint32_t op, uint32_t k, const uint32_t *in, uint32_t sw) {
+    switch (op) {
+    case 8u: return k >= 2;                                              // OpLine
+    case OpExtInst: return k == 4;                                       // OpExtInst instruction number
+    case OpFunction: return k == 3;                                      // OpFunction FunctionControl
+    case OpLoad: return k == 4 || (k == 5 && (in[4] & 2u));              // OpLoad MemoryOperands [, Aligned]
+    case 62u: case 63u: return k == 3 || (k == 4 && (in[3] & 2u));       // OpStore, OpCopyMemory MemoryOperands [, Aligned]
+    case 79u: return k >= 5;                                             // OpVectorShuffle component indices
+    case 81u: return k >= 4;                                             // OpCompositeExtract indices
+    case 82u: return k >= 5;                                             // OpCompositeInsert indices
+    case 87u: case 88u: case 91u: case 92u: case 95u: case 98u:          // OpImage{Sample{,Proj}{Implicit,Explicit}Lod,Fetch,Read} ImageOperands
+        return k == 5;
+    case 89u: case 90u: case 93u: case 94u: case 96u: case 97u:          // OpImage{Sample{,Proj}Dref{Implicit,Explicit}Lod,{,Dref}Gather} ImageOperands
+        return k == 6;
+    case 99u: return k == 4;                                             // OpImageWrite ImageOperands
+    case 246u: return k >= 3;                                            // OpLoopMerge LoopControl + parameters
+    case 247u: return k == 2;                                            // OpSelectionMerge SelectionControl
+    case 250u: return k >= 4;                                            // OpBranchConditional branch weights
+    case 251u: return k >= 3 && ((k - 3) % (sw + 1)) < sw;               // OpSwitch case literals (sw words each)
+    default: return 0;
+    }
+}
+
 typedef struct { uint32_t *w; size_t n, cap; } vec_t;
 static int put(vec_t *v, uint32_t x) {
     if (v->n == v->cap) { size_t c = v->cap ? 2 * v->cap : 4096; uint32_t *p = realloc(v->w, c * 4); if (!p) return 0; v->w = p; v->cap = c; }
@@ -39,7 +77,7 @@ uint32_t *vka_spv_vin_retype(const uint32_t *w, size_t nw, uint32_t umask, uint3
     // Pass 1: locations, the types, the Input variables
     uint32_t *loc = calloc(bound, 4); if (!loc) FAIL("out of memory");
     for (uint32_t i = 0; i < bound; i++) loc[i] = ~0u;
-    uint32_t t_f32 = 0, t_u32 = 0, t_i32 = 0, t_v4f = 0, t_v4u = 0, t_v4i = 0, p_in_v4f = 0;
+    uint32_t t_f32 = 0, t_u32 = 0, t_i32 = 0, t_u64 = 0, t_i64 = 0, t_v4f = 0, t_v4u = 0, t_v4i = 0, p_in_v4f = 0;
     uint32_t p_in[2][2] = {{0}};   // [uint/int][scalar/vec4] Input pointers that exist
     size_t first_fn = nw;
     for (size_t i = 5; i < nw;) {
@@ -48,6 +86,7 @@ uint32_t *vka_spv_vin_retype(const uint32_t *w, size_t nw, uint32_t umask, uint3
         if (op == OpDecorate && len >= 4 && w[i + 2] == DecLocation && w[i + 1] < bound) loc[w[i + 1]] = w[i + 3];
         else if (op == OpTypeFloat && len >= 3 && w[i + 2] == 32) t_f32 = w[i + 1];
         else if (op == OpTypeInt && len >= 4 && w[i + 2] == 32) { if (w[i + 3]) t_i32 = w[i + 1]; else t_u32 = w[i + 1]; }
+        else if (op == OpTypeInt && len >= 4 && w[i + 2] == 64) { if (w[i + 3]) t_i64 = w[i + 1]; else t_u64 = w[i + 1]; }
         else if (op == OpTypeVector && len >= 4 && w[i + 3] == 4) {
             if (w[i + 2] == t_f32 && t_f32) t_v4f = w[i + 1]; else if (w[i + 2] == t_u32 && t_u32) t_v4u = w[i + 1]; else if (w[i + 2] == t_i32 && t_i32) t_v4i = w[i + 1]; }
         else if (op == OpTypePointer && len >= 4 && w[i + 2] == SCInput) {
@@ -117,10 +156,14 @@ uint32_t *vka_spv_vin_retype(const uint32_t *w, size_t nw, uint32_t umask, uint3
             uint32_t x[4] = {4u << 16 | cop, ft, r, tmp}; if (!put_n(&o, x, 4)) FAIL("out of memory");
             i += len; continue;
         }
-        // Any other use of a retyped variable or chain (a call argument, a copy): not understood, refused. Debug names, decorations and the entry point's interface are fine
+        // Any other use of a retyped variable or chain (a call argument, a copy): not understood, refused. Debug names, decorations and the entry point's interface are fine.
+        // Skip pure-literal SPIR-V operands so compacted low input IDs cannot collide with indices, switch case values, or control/memory masks.
         if (op != OpName && op != OpMemberName && op != OpEntryPoint && op != OpDecorate && op != OpMemberDecorate && op != OpDecorateId && op != OpDecorateString && op != OpMemberDecorateString
-            && i >= first_fn)
-            for (uint32_t k = 1; k < len; k++) if (!(op == OpExtInst && k == 4) && w[i + k] < bound && cls[w[i + k]] && op != OpVariable) FAIL("opcode %u uses a retyped input (id %u)", op, w[i + k]);
+            && i >= first_fn && op != OpVariable) {
+            uint32_t sw = (op == 251u && len > 3) ? spv_switch_words(w, nw, first_fn, w[i + 1], t_u64, t_i64) : 1;
+            for (uint32_t k = 1; k < len; k++)
+                if (!spv_op_literal(op, k, in, sw) && w[i + k] < bound && cls[w[i + k]]) FAIL("opcode %u uses a retyped input (id %u)", op, w[i + k]);
+        }
         if (!put_n(&o, in, len)) FAIL("out of memory");
         i += len;
     }

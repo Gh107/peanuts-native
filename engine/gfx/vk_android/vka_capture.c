@@ -10,6 +10,7 @@
 #if defined(__ANDROID__)
 #include "vka_capture.h"
 #include "../nvn/nvn_hmap.h"
+#include "../nvn/nvn_progsnap.h"
 #include "../../host/plat/plat.h"
 #include <errno.h>
 #include <math.h>
@@ -352,7 +353,7 @@ static int cap_enc_obj(void *ctx, int kind, uint64_t *field, uint8_t *payload, u
             }
             *field = cap_tex_obj((const tex_t *)(uintptr_t)v); return 1;
         case CAP_K_PROG: {
-            const prog_t *p = (const prog_t *)(uintptr_t)v; uint64_t k[2] = {v, p->serial};
+            const prog_t *p = (const prog_t *)(uintptr_t)v; uint64_t k[2] = {p->magic == PROG_SNAP_MAGIC ? 0 : v, p->serial};   // a BindProgram record's copy: one entry per serial (nvn_progsnap.h)
             void *have = nvn_hm_get(&g_cap_prog, k); if (have) { *field = cap_obj(CAP_K_PROG, (uint64_t)(uintptr_t)have - 1); return 1; }
             uint32_t idx = g_cap_nprog++; nvn_hm_put(&g_cap_prog, k, (void *)(uintptr_t)(idx + 1));
             cap_prog o = {idx, p->nstage, p->serial, {{0}}, 0, {0}, {0}};

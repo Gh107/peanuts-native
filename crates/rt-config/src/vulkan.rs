@@ -1,4 +1,4 @@
-// Peanuts Native Core v2 — Vulkan Replay Subsystem Configs & Debug Bitmask
+// Peanuts Native — Vulkan Replay Subsystem Configs & Debug Bitmask
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
@@ -577,6 +577,8 @@ pub struct PnExecConfig {
     pub nanscan_draws_to: u32,
     /// `DM_VK_OCCLUSION` / `!DM_VK_NO_OCCLUSION`: count samples-passed queries on GPU (default `true`).
     pub occlusion: bool,
+    /// `DM_VK_MESH_SCAN_ALWAYS`: look-ahead mesh draw scan even before first mesh draw (default `false`).
+    pub mesh_scan_always: bool,
 }
 
 impl Default for PnExecConfig {
@@ -595,6 +597,7 @@ impl Default for PnExecConfig {
             nanscan_draws_from: 0,
             nanscan_draws_to: u32::MAX,
             occlusion: true,
+            mesh_scan_always: false,
         }
     }
 }
