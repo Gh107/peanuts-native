@@ -2,9 +2,9 @@ name: rust-core
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, core-v2, core-0.1.0]
   pull_request:
-    branches: [dev]
+    branches: [dev, core-v2, core-0.1.0]
   workflow_dispatch:
 
 permissions:
@@ -19,8 +19,34 @@ defaults:
     shell: bash
 
 jobs:
+  copyright-guard:
+    name: Maintainer Copyright Header Guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Enforce maintainer-only copyright headers (davdxpx / igawa6)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python3 scripts/check_copyright_headers.py \
+              --base "${{ github.event.pull_request.base.sha }}" \
+              --pr-author "${{ github.event.pull_request.user.login }}"
+          else
+            python3 scripts/check_copyright_headers.py
+          fi
+          python3 -m unittest -v tests/test_copyright_headers.py
+
   rust-core-gate:
     name: Rust Core, FFI, and Conformance Gate
+    needs: [copyright-guard]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

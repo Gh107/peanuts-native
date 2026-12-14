@@ -741,10 +741,17 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
 
     // 2. BC1-BC7 capability & BC1 draw+readback check
     static const int bcn_nvns[] = {0x42 /* BC1 */, 0x43 /* BC2 */, 0x44 /* BC3 */, 0x49 /* BC4 */, 0x4B /* BC5 */, 0x50 /* BC6H */, 0x4D /* BC7 */};
-    int bcn_ok = 0;
+    int bcn_ok = 0, bcn_native_cnt = 0;
     vka_fmt fmt_tmp;
-    for (size_t i = 0; i < sizeof bcn_nvns / sizeof *bcn_nvns; i++) if (vka_fmt_of(bcn_nvns[i], &fmt_tmp)) bcn_ok++;
-    if (bcn_ok < (int)(sizeof bcn_nvns / sizeof *bcn_nvns)) {
+    for (size_t i = 0; i < sizeof bcn_nvns / sizeof *bcn_nvns; i++) {
+        if (vka_fmt_of(bcn_nvns[i], &fmt_tmp)) {
+            bcn_ok++;
+            if (!vka_hal_bcn_needs_fallback(bcn_nvns[i])) bcn_native_cnt++;
+        }
+    }
+    int bc1_ok = vka_fmt_of(0x42, &fmt_tmp);
+    int bc1_native = bc1_ok && !vka_hal_bcn_needs_fallback(0x42);
+    if (bcn_ok == 0 || !bc1_ok || (bcn_ok < (int)(sizeof bcn_nvns / sizeof *bcn_nvns) && !bc1_native)) {
         vka_draw_force(0);
         mtl_queue_forget(q);
         mtl_tex_release(&ct); mtl_tex_release(&rt);
@@ -801,8 +808,13 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
                  vka_hal_bcn_fallback(), ok, px_bc1, want_tri, max_diff);
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "rgba8 %s + BC1-BC7 7/7 supported (bcn_mask=0x%02x sw_fallback=%d BC1 max_diff=%d/255)",
-             (bg_diff == 0 && tri_diff == 0) ? "exact" : "+/-1lsb", (unsigned)vka_hal_bcn_mask(), vka_hal_bcn_fallback(), max_diff);
+    if (bcn_native_cnt > 0 && bcn_native_cnt < (int)(sizeof bcn_nvns / sizeof *bcn_nvns)) {
+        snprintf(out->detail, sizeof out->detail, "rgba8 %s + BC1-BC7 %d/7 hybrid (bcn_mask=0x%02x sw_fallback=%d BC1 max_diff=%d/255)",
+                 (bg_diff == 0 && tri_diff == 0) ? "exact" : "+/-1lsb", bcn_native_cnt, (unsigned)vka_hal_bcn_mask(), vka_hal_bcn_fallback(), max_diff);
+    } else {
+        snprintf(out->detail, sizeof out->detail, "rgba8 %s + BC1-BC7 7/7 supported (bcn_mask=0x%02x sw_fallback=%d BC1 max_diff=%d/255)",
+                 (bg_diff == 0 && tri_diff == 0) ? "exact" : "+/-1lsb", (unsigned)vka_hal_bcn_mask(), vka_hal_bcn_fallback(), max_diff);
+    }
     return CONF_PASS;
 }
 

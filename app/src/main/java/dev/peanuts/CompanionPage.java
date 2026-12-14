@@ -113,11 +113,16 @@ final class CompanionPage {
 
     void start() {
         if (!started) { started = true; if (showing++ == 0) { try { Bridge.present(true); } catch (UnsatisfiedLinkError ignored) { } } }
+        ui.removeCallbacksAndMessages(null);
         poll();
     }
-    void stop() {
+    /** Pauses polling and presentation presence while hidden without tearing down the brightness observer. */
+    void pause() {
         if (started) { started = false; if (--showing == 0) { try { Bridge.present(false); } catch (UnsatisfiedLinkError ignored) { } } }
         ui.removeCallbacksAndMessages(null);
+    }
+    void stop() {
+        pause();
         if (brightnessObserver != null) { try { getContext().getContentResolver().unregisterContentObserver(brightnessObserver); } catch (RuntimeException ignored) { } brightnessObserver = null; }
     }
 

@@ -240,6 +240,24 @@ class HalRtMigrationTests(unittest.TestCase):
                         f"{label} failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
                     )
 
+    def test_live_adapt_shadow_telemetry_and_radv_timeline_skip(self) -> None:
+        vka_hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
+        vka_hal_c = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
+        vka_perf_c = (VKA_DIR / "vka_perf.c").read_text(encoding="utf-8")
+        vka_fg_c = (VKA_DIR / "vka_framegen.c").read_text(encoding="utf-8")
+        vka_dev_c = (VKA_DIR / "vka_dev.c").read_text(encoding="utf-8")
+
+        for sym in ("vka_hal_live_adapt_tick", "vka_hal_live_lsfg_flow_pct", "vka_hal_live_lsfg_paused"):
+            self.assertIn(sym, vka_hal_h)
+            self.assertIn(sym, vka_hal_c)
+
+        self.assertIn("vka_hal_live_adapt_tick(", vka_perf_c)
+        self.assertIn("vka_shadow_stats(", vka_perf_c)
+        self.assertIn("vka_hal_live_lsfg_flow_pct()", vka_fg_c)
+        self.assertIn("vka_hal_live_lsfg_paused()", vka_fg_c)
+        self.assertIn("VK_DRIVER_ID_MESA_RADV", vka_dev_c)
+        self.assertIn("skipped host-event probe on Mesa RADV", vka_dev_c)
+
 
 if __name__ == "__main__":
     unittest.main()

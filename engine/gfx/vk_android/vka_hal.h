@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES 1
 #endif
@@ -156,8 +156,12 @@ int vka_hal_bcn_fallback(void);
 uint8_t vka_hal_bcn_mask(void);
 int vka_hal_bcn_needs_fallback(int nvn_format);
 uint8_t vka_hal_device_tier(void);
+uint64_t vka_hal_tex_cache_cap_bytes(uint64_t mem_avail_bytes, int pressed);
 void vka_hal_adapt_init(vka_adapt_state_t *state, uint32_t base_flow_pct);
 int vka_hal_adapt_step(vka_adapt_state_t *state, const vka_adapt_sample_t *sample, vka_adapt_advice_t *out);
+void vka_hal_live_adapt_tick(int android_thermal_status, uint32_t frame_ms_tenths, uint32_t target_frame_ms_tenths);
+uint32_t vka_hal_live_lsfg_flow_pct(void);
+int vka_hal_live_lsfg_paused(void);
 const char *vka_hal_backend_name(void);
 const char *vka_hal_mem_name(void);
 
@@ -169,12 +173,15 @@ int vka_bcn_fallback_decode(int nvn_format, uint32_t w, uint32_t h, uint32_t d,
 
 #if defined(__ANDROID__)
 int vka_bcn_fallback_vkfmt(int nvn_format, VkFormat *vk_out, VkFormat *view_out, uint8_t *srgb_out, uint8_t *bpb_out);
+#endif
 
+#if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
 // ShadowBufferPool (vka_shadow.c): zero overhead when vka_hal_mem_strategy() != VKA_MEM_SHADOW.
 void vka_shadow_init(void);
 int vka_shadow_on(void);
 int vka_shadow_alloc(uintptr_t lo, uintptr_t hi, VkBuffer *buf, VkDeviceMemory *mem, VkDeviceAddress *bda, uint8_t **mapped_out);
 void vka_shadow_free_seg(uintptr_t lo, uintptr_t hi, VkBuffer buf, VkDeviceMemory mem, uint8_t *mapped, int waited);
+void vka_shadow_begin_sub(void);
 void vka_shadow_note_read(uint64_t addr, uint64_t len);
 void vka_shadow_note_read_all(void);
 void vka_shadow_note_write(uint64_t addr, uint64_t len);
@@ -183,6 +190,7 @@ void vka_shadow_mark_pending(uint64_t pending_fence);
 int vka_shadow_commit(uint64_t fence);
 void vka_shadow_discard(void);
 void vka_shadow_sync_post(uint64_t fence);
+void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks);
 #endif
 
 #ifdef __cplusplus

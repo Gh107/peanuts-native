@@ -306,7 +306,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     settings_init();
     *hold = 0; *out_period = 0;
     int raw_flow = atomic_load(&g_flow);
-    int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_recommended_flow_pct();
+    int flow = raw_flow > 0 ? raw_flow : (int)vka_hal_live_lsfg_flow_pct();
     if (flow < 25) flow = 25;
     if (flow > 100) flow = 100;
     int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target);
@@ -317,6 +317,15 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         return 0;
     }
     if (!load()) { vka_fps_fg(-1, 1); return 0; }
+    if (vka_hal_live_lsfg_paused()) {
+        F.warm_streak = 0; F.prev_ng = 0;
+        if (atomic_exchange(&g_state, 2) != 2) {
+            reason("%s", "paused (thermal or memory pressure)");
+            VLOG("frame generation: paused by adaptive controller (thermal or memory pressure)");
+        }
+        vka_fps_fg(2, 1);
+        return 0;
+    }
     // The game's frame period is never shorter than the host's frame limit allows (hle_fpslock.c): a game that asks for interval 1 (16.7 ms) but is held to 30 fps has two
     // refreshes of a 60 Hz panel a frame, room for one generated frame, and its output rate is 60, not 120. Donkey Kong Bananza's presents ride the host's tick
     // (DM_PRESENT_INTERVAL=display, 8.3 ms at 120 Hz) whatever its limit

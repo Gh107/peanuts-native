@@ -438,17 +438,17 @@ static int init_once(void) {
     int has_dr = dev_v13 ? f13.dynamicRendering : (x_dr && f_dr.dynamicRendering);
     if (!has_tl || !has_dr) { VRED("the device lacks timeline semaphores (%d) or dynamic rendering (%d)", has_tl, has_dr); return 0; }
     uint8_t bcn_mask = 0u;
-    if (f2.features.textureCompressionBC) {
-        static const VkFormat bcn_req[7] = {
-            VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK,
-            VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK,
-        };
-        const VkFormatFeatureFlags bcn_feats = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
-        for (size_t i = 0; i < sizeof bcn_req / sizeof *bcn_req; i++) {
-            VkFormatProperties fp;
-            vk.vkGetPhysicalDeviceFormatProperties(V.pd, bcn_req[i], &fp);
-            if ((fp.optimalTilingFeatures & bcn_feats) == bcn_feats) bcn_mask |= (uint8_t)(1u << i);
-        }
+    // Probe each BC1-BC7 format directly: drivers like Exynos 2400 Xclipse 940 SPAL report
+    // textureCompressionBC=false because BC4-BC7 are unsupported even though BC1-BC3 are native.
+    static const VkFormat bcn_req[7] = {
+        VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK,
+        VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK,
+    };
+    const VkFormatFeatureFlags bcn_feats = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    for (size_t i = 0; i < sizeof bcn_req / sizeof *bcn_req; i++) {
+        VkFormatProperties fp;
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, bcn_req[i], &fp);
+        if ((fp.optimalTilingFeatures & bcn_feats) == bcn_feats) bcn_mask |= (uint8_t)(1u << i);
     }
     int bcn_native = bcn_mask != 0u;
     int has_d24_s8 = 0;
@@ -780,6 +780,11 @@ static void tl_host_init(void) {
     int th_cfg = -1;
 #endif
     double ms = 0;
+    if (th_cfg < 0 && V.driver_id == VK_DRIVER_ID_MESA_RADV) {
+        V.tl_host = 0;
+        VLOG("timelines: skipped host-event probe on Mesa RADV: the GPU signals the timelines (DM_VK_TL_HOST=1: host-signalled)");
+        return;
+    }
     int probed = th_cfg < 0, waits = probed ? tl_zero_query_waits(&ms) : 0;
     V.tl_host = probed ? waits : (th_cfg != 0);
     pthread_t th;

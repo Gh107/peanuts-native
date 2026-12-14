@@ -65,15 +65,15 @@ class Windows(unittest.TestCase):
         self.assertIn('if (current == this) { current = null; Companion.screenGone(); }', self.screen)
         close = self.screen[self.screen.index('static void close()'):]
         self.assertLess(close.index('current = null;'), close.index('s.finish()'))   # Companion's own close is no "gone"
-        companion = (PEANUTS / 'Companion.java').read_text(encoding='utf-8')
-        gone = companion[companion.index('static void screenGone()'):]
+        companion = (PEANUTS / 'CompanionDisplayController.java').read_text(encoding='utf-8')
+        gone = companion[companion.index('void screenGone()'):]
         self.assertIn('screenUp = false;', gone[:gone.index('}')])
 
 
 class Placement(unittest.TestCase):
     """Recents (a phone's starts the task on its own display), Home, a display that goes away: the game goes back to its display, the companion where it belongs"""
     def setUp(self):
-        self.companion = (PEANUTS / 'Companion.java').read_text(encoding='utf-8')
+        self.companion = (PEANUTS / 'CompanionDisplayController.java').read_text(encoding='utf-8')
         self.screen = (PEANUTS / 'CompanionScreen.java').read_text(encoding='utf-8')
 
     def test_the_game_reports_each_return_to_the_front(self):
@@ -84,24 +84,24 @@ class Placement(unittest.TestCase):
         self.assertIn('// PEANUTS:', hook[0])
 
     def test_back_and_on_top_decide_with_screenplace(self):
-        back = self.companion[self.companion.index('public static void back(Activity game)'):self.companion.index('public static void gameOnTop')]
-        self.assertIn('place(game);', back)
-        self.assertNotIn('show(game', back)   # the companion is shown only once the game is on its display
-        place = self.companion[self.companion.index('private static void place(Activity game)'):self.companion.index('private static boolean moveHome')]
+        back = self.companion[self.companion.index('public void back()'):self.companion.index('public void gameOnTop')]
+        self.assertIn('place();', back)
+        self.assertNotIn('show()', back)   # the companion is shown only once the game is on its display
+        place = self.companion[self.companion.index('private void place()'):self.companion.index('private static boolean moveHome')]
         self.assertIn('ScreenPlace.decide(', place)
         self.assertIn('else if (!CompanionScreen.inFront() && ', place)   # paused behind the launcher (AYN Recents, Home): brought forward
         self.assertIn('setLaunchDisplayId(id)', self.companion[self.companion.index('private static boolean moveHome'):])
 
     def test_home_is_the_start_display_and_forgotten_with_it(self):
-        start = self.companion[self.companion.index('public static void start(Activity game, String gameName)'):self.companion.index('public static void stop()')]
+        start = self.companion[self.companion.index('public void start()'):self.companion.index('public void stop()')]
         self.assertIn('home = displayOf(game);', start)
         self.assertIn('if (id == home) home = Display.INVALID_DISPLAY;', start)
-        self.assertIn('place(game); }, DISPLAY_SETTLE_MS)', start)
+        self.assertIn('place(); }, DISPLAY_SETTLE_MS)', start)
 
     def test_without_per_display_focus_the_built_in_display_stays_on_top(self):
-        refocus = self.companion[self.companion.index('static void refocusGame()'):self.companion.index('static void screenGone()')]
+        refocus = self.companion[self.companion.index('void refocusGame()'):self.companion.index('void screenGone()')]
         self.assertIn('if (!perDisplay ||', refocus)
-        touched = self.companion[self.companion.index('static void screenTouched()'):]
+        touched = self.companion[self.companion.index('void screenTouched()'):]
         self.assertIn('if (perDisplay || !screenWanted() || s == null || CompanionScreen.onTop()', touched[:touched.index('screenToFront();')])
         self.assertIn('Companion.screenTouched();', self.screen)
         self.assertIn('screenToFront();', touched[:touched.index('private static void screenToFront()')])
