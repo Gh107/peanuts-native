@@ -1,6 +1,6 @@
 // Peanuts Native — Rust SPIR-V Post-Passes
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Refactored SPIR-V pass pipeline from `packer/vk_android_spv.py` and
 // `packer/vk_android_spv_native/spvn.c` by davdxpx, igawa6.

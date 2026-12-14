@@ -1,6 +1,6 @@
 // Peanuts Native — LSFG Runtime Header
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native lsfg.h by igawa6.
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later

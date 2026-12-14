@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Streaming NUP container index reader (SPEC 1.0-draft) and layered RomFS lookup.
 // Format and validation semantics refactored from Peanuts Native's

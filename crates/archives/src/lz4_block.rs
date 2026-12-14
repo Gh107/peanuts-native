@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Pure-Rust bounded LZ4 raw block decompressor and compressor (for test fixtures and parity).
 // Zero external dependencies; enforces the theoretical 255x LZ4 expansion bound.

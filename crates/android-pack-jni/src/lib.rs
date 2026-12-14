@@ -1,6 +1,6 @@
 // Peanuts Native — Android Pack JNI Bridge
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native packer architecture by igawa6.
 
 //! Thin JNI bridge (`libpeanuts_pack.so`) exporting the Core v2 `.pnk` kit operations,

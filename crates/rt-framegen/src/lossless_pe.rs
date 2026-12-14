@@ -1,6 +1,6 @@
 // Peanuts Native — Lossless Scaling PE & SPIR-V Extractor
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native lsfg_dll by igawa6 (Eden / lsfg-vk).
 
 use core::ffi::{c_char, CStr};

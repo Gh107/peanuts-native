@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Synthetic Switch/NVN, GLSLC/DKSH, BNSH, BAHS, and SPIR-V shader blob builders
 // for unit tests and golden byte-equivalence verification.

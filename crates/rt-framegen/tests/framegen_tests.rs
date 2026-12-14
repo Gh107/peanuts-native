@@ -1,6 +1,6 @@
 // Peanuts Native — Frame Generation Unit & FFI Tests
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 use core::ffi::CStr;
 use std::ffi::CString;

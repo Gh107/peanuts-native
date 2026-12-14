@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 //! Unreal Engine 4 / 5 `FMallocBinned3` discovery (`packer/ue_malloc.py`).
 //!

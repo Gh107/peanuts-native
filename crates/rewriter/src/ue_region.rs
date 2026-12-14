@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 //! Unreal Engine 4 / 5's engine address region in main (`packer/ue_region.py`), found by the engine's own code without a build ID: observation
 //! gate OBS_UE_REGION goes on the store of the region's size right before nninitStartup reserves it, the size register in the gate number's upper

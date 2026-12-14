@@ -1,6 +1,6 @@
 # Peanuts Native Core v2 — Conformance APK and LS-2 tests
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+# Copyright (C) 2026 davdxpx
 
 import os
 import pathlib

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Pure-Rust AES-256-ECB block encryption and decryption (FIPS 197).
 // Used for Unreal Engine .pak encrypted index and block payloads without external dependencies.

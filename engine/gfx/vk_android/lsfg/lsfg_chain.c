@@ -1,6 +1,6 @@
 // Peanuts Native — LSFG Compute Chain (AFBC-Friendly Scoped Barriers)
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native lsfg_chain.c by igawa6.
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later

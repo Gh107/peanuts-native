@@ -1,6 +1,6 @@
 // Peanuts Native — Companion Host API & Extension Registry
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 //! Core v2 modular companion and native extension runtime boundary (`rt-companion`):
 //! - [`PnCoreHostApi`] v1 C ABI function-pointer table

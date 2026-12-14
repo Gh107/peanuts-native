@@ -1,6 +1,6 @@
 // Peanuts Native — Multi-GPU HAL & Software BCn Interface
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native vka_hal.h by igawa6.
 #pragma once
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Multi-GPU HAL backend classification, memory strategy selection, quirk bitflags, and LSFG defaults
 // refactored from engine/gfx/vk_android/vka_hal.c and vka_readiness.c (igawa6).
 

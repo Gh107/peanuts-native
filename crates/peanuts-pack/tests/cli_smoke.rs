@@ -1,6 +1,6 @@
 // Peanuts Native — Native Packer CLI Smoke Tests
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 
 use std::path::PathBuf;
 use std::process::Command;

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+# Copyright (C) 2026 davdxpx
 """Unit tests for the Core v2 no-new-C-subsystems CI guardrail."""
 
 from __future__ import annotations

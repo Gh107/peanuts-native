@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Golden parity and benchmark tests comparing Rust `archives::lzma_raw` + `archives::unityfs`
 // byte-for-byte against `packer/unityfs.py`.

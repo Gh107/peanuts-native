@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Peanuts Native Core v2 — Internal Reflection CI Guardrail
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+# Copyright (C) 2026 davdxpx
 """Enforce Core v2 rule: no internal Class.forName(...) reflection in Java sources.
 
 Scans app/src/main/java and app/src/ondevice/java for Class.forName(...) calls

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Multi-GPU HAL and BC1-BC7 fallback primitives (incorporating driver tables from igawa6).
 
 pub mod bcn;

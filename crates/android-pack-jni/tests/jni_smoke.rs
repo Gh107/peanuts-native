@@ -1,6 +1,6 @@
 // Peanuts Native — Android Pack JNI Smoke Tests
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Based on upstream Peanuts Native packer architecture by igawa6.
 
 use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};

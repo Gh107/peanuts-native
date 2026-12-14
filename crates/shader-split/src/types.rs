@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 //
 // Core Switch/NVN shader constants, hashing, validation, and BTCDBTCD record formatting.
 // Algorithms and binary layouts refactored from Peanuts Native's

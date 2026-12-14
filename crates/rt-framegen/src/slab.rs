@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+// Copyright (C) 2026 davdxpx
 // Lifetime-aliased memory slab planner for the LSFG compute DAG
 // (mipmaps -> alpha[0..6] -> beta -> gamma[0..6] -> delta[4..6] -> generate).
 
