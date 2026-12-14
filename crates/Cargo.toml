@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "rt-gpu-hal",
     "rt-config",
+    "rt-gpu-hal",
+    "rt-framegen",
 ]
 
 [workspace.package]
