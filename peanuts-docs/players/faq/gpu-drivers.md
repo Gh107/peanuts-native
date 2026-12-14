@@ -141,25 +141,9 @@ ran Crash Bandicoot N. Sane Trilogy at 60 fps (log median) and The Legend of Zel
 mode at 48 fps: 60 for its first minute, then 40 to 58 as the phone grew hot and lowered its clocks. On a PowerVR GPU the
 system driver is the only one.
 
-On a Mali or Immortalis GPU, the device's own driver has no placed memory maps. Games need them to show their picture:
-without them the screen stays black while the game runs. So on these devices **System** is no way out, and not every
-PanVK build has them either. Under **Add a driver** the app says so: "Games need a PanVK build with placed memory maps,
-and not every build has them. Check the release notes for your GPU model." **PanVK faux123** says its builds have them
-on Mali-G57 and G77 from v1.1.5.
+On a Mali or Immortalis GPU, the device's own driver has no placed memory maps (`VK_EXT_map_memory_placed`), and often lacks `nullDescriptor` or native BC1 to BC7 support. Previously **System** left the screen black; PanVK builds with placed memory maps (such as **PanVK faux123** from v1.1.5 on Mali-G57 and G77) are still recommended where available, and **the Multi-GPU HAL fallback paths** add `ShadowBufferPool` non-UMA uploads, Rust software BC1 to BC7 decoding, Vulkan 1.2 device support, and the 1x1 dummy descriptor fallback for frame generation.
 
-The check before a game starts tells you which case you are in (**Not ready for this game**):
-
-- with **System**: the phone's own Mali driver has no placed memory maps;
-- with a PanVK build that did not load: the phone's own Mali driver ran instead;
-- with a PanVK build that loaded but lacks them: pick another PanVK build.
-
-Its button **Start anyway (black screen)** starts the game anyway.
-
-After you install a PanVK build, open Settings › Help › **Readiness check**. The line **GPU and driver** must end in
-"custom driver" and the driver's name. If it ends in "the system's driver", the build did not load on this device.
-
-Mali devices are not among the devices the app is tested on, so a report helps: the Readiness check's **Copy report**
-and the game's log.
+Simulated Stock-Mali mode (`ShadowBufferPool`, Rust BCn decode, and 1x1 dummy descriptor fallback) passed 8/8 probes in the [Standalone Conformance Suite](../../development/core/conformance.md) on an AYN Thor (Android 13) on 2026-12-13. Real Mali hardware (`MaliStock` and `MaliPanVk`) should behave identically through these fallback paths and is awaiting community device verification; reports from Mali users running the Conformance APK (`conformance-report.json`), **Readiness check**'s **Copy report**, and game logs help confirm real-hardware behavior. See [gpu-hal.md](../../development/core/gpu-hal.md).
 
 ## Picking and removing
 
@@ -263,6 +247,8 @@ Settings › Help › **Graphics self-test** ("Needs no game") draws a test pict
 colour that changes, on the driver picked in Settings. It ends in **PASS** or **FAIL** with a return code. Back
 returns, and **Share log** then sends the log of that run. The on-screen controls are drawn over the test picture, so
 you can try their layout there too. A FAIL on **System** with a PASS on a custom driver means: use the custom one.
+
+For deeper Vulkan HAL, memory fallback, BCn texture decoding, and frame-generation diagnostics without game files, the app also provides the [Standalone Conformance Suite](../../development/core/conformance.md) (`dev.nxnative.android.conformance`).
 
 ### A driver made things worse. What can I try?
 

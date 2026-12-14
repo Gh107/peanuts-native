@@ -23,7 +23,7 @@ Using Peanuts Native: setting it up, playing, the settings, and what to do when 
 | [Building games](faq/building.md) | Building, the queue and its notifications, Rebuild, Import again, Prepare again, build kits, a PC or a Mac |
 | [Playing](faq/playing.md) | Starting and stopping, controls, frame rate, resolution, upscaling, screen modes, the overlay, a TV |
 | [Saves and users](faq/saves-and-users.md) | Saves, backups and imports, users and their own saves, Miis |
-| [GPU drivers](faq/gpu-drivers.md) | The system driver and custom drivers, installing and picking one, the checks |
+| [GPU drivers](faq/gpu-drivers.md) | The system driver and custom drivers, installing and picking one, the checks, and Multi-GPU HAL / Mali support |
 | [Second screen companions](faq/companions.md) | What a companion is, installing, updating and removing one, what the second screen shows |
 | [Mods and cheats](faq/mods-and-cheats.md) | Mods, builds with mods, mod kits, cheats |
 | [Updates](faq/updates.md) | Updating the app, beta updates, build kit and mod kit updates |

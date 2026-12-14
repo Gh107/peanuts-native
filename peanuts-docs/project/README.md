@@ -2,7 +2,7 @@
 
 | Page | Covers |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | One core for every game: what a profile may do, and how shared code changes are checked |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | One core for every game: what a profile may do, Rust core modularization, and how shared code changes are checked |
 | [RELEASING.md](RELEASING.md) | Version numbers, tags, version codes, hotfix branches and the beta channel |
 | [CONTRIBUTORS.md](CONTRIBUTORS.md) | Everyone who brought code, games and tools, with what they made |
 | [README.github.md](README.github.md) | The front page as GitHub shows it |

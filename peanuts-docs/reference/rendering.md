@@ -2382,3 +2382,7 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Cause:** A recording can switch guest blocks with AddCommandMemory. Its handle stays in the first block. Treating all bytes from that handle through the last jump as one range makes an unrelated grant in the gap release the live host segment. Two command lists then jump to the same segment and the later one overwrites the first list's tail.
 - **Fix:** In hostseg_take limit the origin to the current recording within the latest guest grant. The byte count resets on a guest grant. Chained host segments inherit the original range. The t_nvn regression checks that a grant in the gap preserves the report and a grant covering the actual jump releases the tail.
 - **Found on:** Borderlands 3 Ultimate Edition 1.0.3, AYN Odin3, Android 15, Turnip Gen8 V41. The Spendopticon reproduced this on a 0.2.0 build.
+
+## Graphics HAL and Lossless Scaling frame generation
+
+Peanuts Native consolidates Vulkan backend detection, `ShadowBufferPool` non-UMA fallbacks, Rust BC1 to BC7 software texture decoding (`crates/rt-gpu-hal`), Vulkan 1.2 fallback support, and Lossless Scaling frame generation (`crates/rt-framegen`, 1x1 dummy descriptor fallback when `nullDescriptor` is absent, `lslab` memory pooling, and AFBC-friendly shader-read layouts). See [gpu-hal.md](../development/core/gpu-hal.md), [frame-generation.md](../development/core/frame-generation.md), and [conformance.md](../development/core/conformance.md).
