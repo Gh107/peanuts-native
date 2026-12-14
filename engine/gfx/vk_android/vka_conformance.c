@@ -78,6 +78,28 @@ static double conf_rss_mb(void) {
     return (double)res_p * (double)(pg > 0 ? pg : 4096) / 1048576.0;
 }
 
+static void conf_rss_breakdown_mb(double *anon_mb, double *file_mb, double *shmem_mb) {
+    double anon = 0.0, file = 0.0, shmem = 0.0;
+    FILE *f = fopen("/proc/self/status", "r");
+    if (f) {
+        char line[128];
+        while (fgets(line, sizeof line, f)) {
+            long val = 0;
+            if (!strncmp(line, "RssAnon:", 8) && sscanf(line + 8, "%ld", &val) == 1) {
+                anon = (double)val / 1024.0;
+            } else if (!strncmp(line, "RssFile:", 8) && sscanf(line + 8, "%ld", &val) == 1) {
+                file = (double)val / 1024.0;
+            } else if (!strncmp(line, "RssShmem:", 9) && sscanf(line + 9, "%ld", &val) == 1) {
+                shmem = (double)val / 1024.0;
+            }
+        }
+        fclose(f);
+    }
+    if (anon_mb) *anon_mb = anon;
+    if (file_mb) *file_mb = file;
+    if (shmem_mb) *shmem_mb = shmem;
+}
+
 static double conf_temp_c(void) {
     for (int z = 0; z < 16; z++) {
         char path[64], type[48] = "";
@@ -612,6 +634,10 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
 
     uint64_t placed0 = vka_mem_placed_bytes(NULL);
     double rss0 = conf_rss_mb();
+    double anon0 = 0.0, file0 = 0.0, shmem0 = 0.0;
+    conf_rss_breakdown_mb(&anon0, &file0, &shmem0);
+    uint64_t um_n0 = 0, um_kept0 = 0;
+    vka_mem_unmap_stats(&um_n0, &um_kept0);
 
     for (int i = 0; i < 10000; i++) {
         mtl_pool_add(mem, sz);
@@ -626,15 +652,24 @@ static conf_status_t run_mem_leak_10k(ANativeWindow *w, conf_res_t *out) {
 
     uint64_t placed1 = vka_mem_placed_bytes(NULL);
     double rss1 = conf_rss_mb();
+    double anon1 = 0.0, file1 = 0.0, shmem1 = 0.0;
+    conf_rss_breakdown_mb(&anon1, &file1, &shmem1);
+    uint64_t um_n1 = 0, um_kept1 = 0;
+    vka_mem_unmap_stats(&um_n1, &um_kept1);
     double drift = rss1 - rss0;
+    double d_anon = anon1 - anon0, d_file = file1 - file0, d_shmem = shmem1 - shmem0;
+    uint64_t d_um_n = um_n1 >= um_n0 ? um_n1 - um_n0 : 0;
+    uint64_t d_um_kept = um_kept1 >= um_kept0 ? um_kept1 - um_kept0 : 0;
     out->rss_delta_mb = drift;
     int placed_leaked = placed1 > placed0;
+    snprintf(out->detail, sizeof out->detail,
+             "10,000 cycles rss_delta=%.2f MiB (anon=%.2f file=%.2f shmem=%.2f) placed_delta=%llu B um_kept=%llu/%llu",
+             drift, d_anon, d_file, d_shmem,
+             (unsigned long long)(placed1 - placed0),
+             (unsigned long long)d_um_kept, (unsigned long long)d_um_n);
     if (placed_leaked || drift > 4.0) {
-        snprintf(out->detail, sizeof out->detail, "10,000 cycles rss_delta=%.2f MiB placed_delta=%llu B",
-                 drift, (unsigned long long)(placed1 - placed0));
         return CONF_FAIL;
     }
-    snprintf(out->detail, sizeof out->detail, "10,000 cycles rss_delta=%.2f MiB placed_delta=0 B", drift);
     return CONF_PASS;
 }
 
