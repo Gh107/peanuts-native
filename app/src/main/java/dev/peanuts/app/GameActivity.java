@@ -1376,7 +1376,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         peanutsCtl = null;
         runningDisplayMode.clear(this);   // PEANUTS: release this game window's display request
         rotationWatch.pause();   // PEANUTS: #811 (onPause did it already; a destroy without one keeps no listener)
-        dev.peanuts.Companion.stop();   // PEANUTS
+        dev.peanuts.Companion.stop(this);   // PEANUTS
         dev.peanuts.launch.PlayTime.flush(this);   // PEANUTS: total play time, what is still in memory
         if (isFinishing()) dev.peanuts.online.OnlineBeat.end(this);   // PEANUTS: the online start's end to Nextendo
         TextInput.gone(this);
@@ -1439,7 +1439,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (!step.compareAndSet(0, 1) || activeInstance != a || a.isFinishing()) return;
                 ExitWatch.stopped();
                 dev.peanuts.launch.PlayTime.flush(a);
-                dev.peanuts.Companion.stop();
+                dev.peanuts.Companion.stop(a);
                 synchronized (GameActivity.class) {
                     if (saveLock != null) { try { saveLock.close(); } catch (Exception ignored) { /* the process ends: the lock goes with it */ } saveLock = null; saveLocked = null; }
                 }
@@ -1996,7 +1996,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     @Override protected void onStop() {
         if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); }
-        if (!isChangingConfigurations()) dev.peanuts.Companion.away();   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
+        if (!isChangingConfigurations()) dev.peanuts.Companion.away(this);   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
         super.onStop();
     }
     @Override public void onConfigurationChanged(Configuration c) {
