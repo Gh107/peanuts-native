@@ -361,10 +361,12 @@ fn spin_region1(
         } else {
             None
         };
-        let dec = decode_insn(w, a as u64);
+        // spin_word: Capstone's view of the word, as patch_nso.py reads it
+        let sw = crate::jumptab::spin_word(img, a);
+        let lock0 = sw.as_ref().map(|x| x.lock0).unwrap_or(0);
         let lk = if rmw.is_none()
-            && (dec.lock0 == 1
-                || (dec.lock0 == 2
+            && (lock0 == 1
+                || (lock0 == 2
                     && img.get(a + 11).copied() == Some(0x54)
                     && (img.get(a + 4).copied().unwrap_or(0) & 0x1F) == 0x1F))
         {
@@ -409,11 +411,7 @@ fn spin_region1(
                 succ: vec![a + 4 * seq.count],
                 ld: false,
             }
-        } else if stores && dec.is_spin_store {
-            let mut uses = RegSet::gs(dec.spin_store_base as u32);
-            if dec.spin_store_val >= 0 {
-                uses = uses.or(RegSet::gx(dec.spin_store_val as u32));
-            }
+        } else if let (true, Some(uses)) = (stores, sw.as_ref().and_then(|x| x.store)) {
             SpinNode {
                 kind: SpinNodeKind::Stc,
                 base: -1,
@@ -426,29 +424,21 @@ fn spin_region1(
                 ld: false,
             }
         } else {
-            let (kind, succ) = if dec.is_direct_branch() {
-                let tgt = dec.target(a as i64) as usize;
-                let s = if dec.kind == InsnKind::BranchUncond {
-                    vec![tgt]
-                } else {
-                    vec![tgt, a + 4]
-                };
-                (SpinNodeKind::Br, s)
-            } else if matches!(dec.kind, InsnKind::Adr | InsnKind::Adrp) {
-                (SpinNodeKind::Pc, vec![a + 4])
-            } else if matches!(
-                dec.kind,
-                InsnKind::AluOrOther
-                    | InsnKind::LoadMem
-                    | InsnKind::LoadAcq
-                    | InsnKind::LoadExcl
-                    | InsnKind::Barrier
-                    | InsnKind::HintNop
-            ) {
-                (SpinNodeKind::Ok, vec![a + 4])
-            } else {
+            let Some(sw) = sw else {
                 bad.insert(a);
                 continue;
+            };
+            let (kind, succ) = match sw.kind {
+                1 => {
+                    let tgt = sw.target as usize;
+                    (SpinNodeKind::Br, if sw.is_b { vec![tgt] } else { vec![tgt, a + 4] })
+                }
+                2 => (SpinNodeKind::Pc, vec![a + 4]),
+                3 => (SpinNodeKind::Ok, vec![a + 4]),
+                _ => {
+                    bad.insert(a);
+                    continue;
+                }
             };
             SpinNode {
                 kind,
@@ -456,10 +446,10 @@ fn spin_region1(
                 k: 0,
                 insns: vec![(a, w)],
                 pre: 0,
-                uses: dec.reads,
-                defs: dec.writes,
+                uses: sw.uses,
+                defs: sw.defs,
                 succ,
-                ld: dec.is_ld_mnemonic,
+                ld: sw.ld,
             }
         };
 

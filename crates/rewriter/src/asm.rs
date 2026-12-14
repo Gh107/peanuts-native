@@ -677,7 +677,9 @@ fn decode_dp_reg(w: u32, d: &mut DecodedInsn) {
             }
             let op = (w >> 10) & 0x3F;
             if (w & 0x4000_0000) == 0 {
-                if op != 2 && op != 3 && !(8..=11).contains(&op) {
+                // udiv / sdiv, lslv / lsrv / asrv / rorv, crc32b/h/w/x and crc32cb/ch/cw/cx (the x forms with sf = 1, the others sf = 0)
+                let crc = (16..=23).contains(&op) && ((op & 3) == 3) == (sf != 0);
+                if op != 2 && op != 3 && !(8..=11).contains(&op) && !crc {
                     return;
                 }
                 d.kind = InsnKind::AluOrOther;
@@ -755,6 +757,44 @@ fn decode_ldst(w: u32, addr: u64, d: &mut DecodedInsn) {
     let size = w >> 30;
     let vv = (w >> 26) & 1;
     let opc = (w >> 22) & 3;
+
+    if (w >> 31) == 0 && matches!((w >> 23) & 0x7F, 0x18..=0x1B) {
+        // AdvSIMD load/store multiple structures (ld1-ld4 / st1-st4) and single structure (ld1-ld4 lane, ld1r-ld4r / st1-st4 lane),
+        // with no offset or post-indexed: [Xn|SP] and, post-indexed, Xm (Rm = 31 is the immediate form). Capstone names Xn and Xm.
+        let post = ((w >> 23) & 1) != 0;
+        let single = ((w >> 24) & 1) != 0;
+        if !post && (w >> 16) & if single { 0x1F } else { 0x3F } != 0 {
+            return;
+        }
+        let l = (w >> 22) & 1;
+        let sz = (w >> 10) & 3;
+        let q = (w >> 30) & 1;
+        if !single {
+            // opcode: ld4/st4 0, ld1/st1 x4 2, ld3/st3 4, ld1/st1 x3 6, ld1/st1 x1 7, ld2/st2 8, ld1/st1 x2 10; .1d needs ld1/st1
+            let op = (w >> 12) & 0xF;
+            if (w >> 21) & 1 != 0 || !matches!(op, 0 | 2 | 4 | 6 | 7 | 8 | 10) || (sz == 3 && q == 0 && matches!(op, 0 | 4 | 8)) {
+                return;
+            }
+        } else {
+            let op = (w >> 13) & 7;
+            let s_bit = (w >> 12) & 1;
+            let ok = match op {
+                0 | 1 => true,
+                2 | 3 => sz & 1 == 0,
+                4 | 5 => sz == 0 || (sz == 1 && s_bit == 0),
+                _ => l == 1 && s_bit == 0,
+            };
+            if !ok {
+                return;
+            }
+        }
+        d.kind = InsnKind::AluOrOther;
+        let use_rm = post && rm != 31;
+        d.gp_fields = if use_rm { GpFields::RN.or(GpFields::RM) } else { GpFields::RN };
+        d.reads = RegSet::gs(rn).or(if use_rm { RegSet::gx(rm) } else { RegSet::EMPTY });
+        d.writes = if post { RegSet::gs(rn) } else { RegSet::EMPTY };
+        return;
+    }
 
     if (w & 0x3B00_0000) == 0x3900_0000 {
         // Unsigned immediate
@@ -1098,6 +1138,29 @@ fn decode_branch_sys(w: u32, d: &mut DecodedInsn) {
 fn decode_simd_fp(w: u32, d: &mut DecodedInsn) {
     // Handle common FP<->GP transfer instructions so x18 moves/conversions are caught accurately
     // fmov wd/xd, sn/dn | fmov sd/dd, wn/xn | scvtf/ucvtf | fcvtzs/fcvtzu | fcmp
+    if (w & 0x5F20_0000) == 0x1E00_0000 && (w >> 22) & 3 != 2 {
+        // Conversion between floating point and fixed point: scvtf / ucvtf Vd, Rn, #fbits (rmode 0, opcode 2 / 3) and
+        // fcvtzs / fcvtzu Rd, Vn, #fbits (rmode 3, opcode 0 / 1)
+        let rd = w & 31;
+        let rn = (w >> 5) & 31;
+        let rmode = (w >> 19) & 3;
+        let opcode = (w >> 16) & 7;
+        if (w >> 31) == 0 && (w >> 15) & 1 == 0 {
+            return; // a 32-bit register takes at most 32 fraction bits: unallocated
+        }
+        if rmode == 0 && matches!(opcode, 2 | 3) {
+            d.kind = InsnKind::AluOrOther;
+            d.gp_fields = GpFields::RN;
+            d.reads = RegSet::gx(rn);
+            d.writes = RegSet::vr(rd);
+        } else if rmode == 3 && matches!(opcode, 0 | 1) {
+            d.kind = InsnKind::AluOrOther;
+            d.gp_fields = GpFields::RD;
+            d.reads = RegSet::vr(rn);
+            d.writes = RegSet::gx(rd);
+        }
+        return;
+    }
     if (w & 0x5F20_0000) == 0x1E20_0000 {
         let rd = w & 31;
         let rn = (w >> 5) & 31;

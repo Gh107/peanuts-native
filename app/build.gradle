@@ -599,6 +599,9 @@ if (nxRust) {
             pb.directory(repo)
             pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', cc.absolutePath)
             pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_AR', ar.absolutePath)
+            // the C the crates build with cc-rs (capstone-sys: the rewriter's disassembler) needs the NDK's compiler for the target too
+            pb.environment().put('CC_aarch64_linux_android', cc.absolutePath)
+            pb.environment().put('AR_aarch64_linux_android', ar.absolutePath)
             pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384')
             def p = pb.redirectErrorStream(true).start()
             def outText = p.inputStream.text

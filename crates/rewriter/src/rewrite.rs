@@ -13,6 +13,7 @@ use crate::asm::{
     enc_subi, pick_scratch, InsnKind, NOP,
 };
 use crate::eh_frame::{data_blocks, function_starts};
+use crate::{jumptab, x18fn};
 use crate::nso::Module;
 use crate::patches::{apply_patch_ops, AppliedCut, ObsEntry, PatchApplyContext, PatchDiagnostic, PatchError, PatchTables};
 use crate::spin::{emit_spin_pc, find_all_spin_regions, spin_rebranch, SpinNodeKind, SpinRegion, SPIN_WIN};
@@ -460,252 +461,21 @@ fn trinity_completer_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> 
     out
 }
 
-#[inline]
-fn is_excl_ld(w: u32) -> bool {
-    // ldxr/ldaxr (32/64), ldxrb/ldaxrb, ldxrh/ldaxrh, ldxp/ldaxp
-    (w & 0x3FC0_8000) == 0x0840_0000 && ((w >> 23) & 1) == 0 && ((w >> 22) & 1) == 1
-        && ((((w >> 30) & 3) >= 2 && (w & 0x0020_0000) == 0)
-            || (((w >> 30) & 3) < 2 && (w & 0x0020_8000) == 0)
-            || (((w >> 30) & 3) >= 2 && (w & 0x0020_8000) == 0x0020_0000))
-        && (w & 0x3FFF_FC00) != 0x085F_7C00 // handled cleanly below
-        || matches!(
-            w & 0x3FE0_FC00,
-            0x085F_7C00 // ldxr/ldaxr/ldxrb/ldaxrb/ldxrh/ldaxrh (o2=0,l=1,o1=0,rs=31)
-        )
-        || ((w & 0xBFE0_8000) == 0x8860_0000) // ldxp / ldaxp
-}
-
-#[inline]
-fn is_excl_st(w: u32) -> bool {
-    (w & 0x3FE0_0000) == 0x0800_0000 // stxr / stlxr / stxp / stlxp / stxrb / stxrh
-        && ((w >> 22) & 1) == 0
-        && ((w >> 23) & 1) == 0
-}
-
-#[inline]
-fn insn_uses_x18(img: &[u8], off: usize) -> bool {
-    let w = word_at(img, off);
-    decode_insn(w, off as u64).gp_fields.uses_x18(w)
-}
-
-fn find_windows(img: &[u8], fa: usize, fb: usize) -> Vec<Vec<usize>> {
-    let mut out = Vec::new();
-    let mut addrs = Vec::new();
-    let mut a = fa;
-    while a + 4 <= fb {
-        addrs.push(a);
-        a += 4;
-    }
-    let words: Vec<u32> = addrs.iter().map(|&o| word_at(img, o)).collect();
-    for i in 0..words.len() {
-        let dec = decode_insn(words[i], addrs[i] as u64);
-        if dec.kind != InsnKind::LoadExcl {
-            continue;
-        }
-        let mut j = i;
-        while j < words.len() && decode_insn(words[j], addrs[j] as u64).kind != InsnKind::StoreExcl {
-            j += 1;
-        }
-        if j >= words.len() || j - i >= 16 {
-            continue;
-        }
-        if (i + 1..j).any(|k| decode_insn(words[k], addrs[k] as u64).kind == InsnKind::LoadExcl) {
-            continue;
-        }
-        if j + 1 < words.len() && decode_insn(words[j + 1], addrs[j + 1] as u64).kind == InsnKind::BranchCbz {
-            j += 1;
-        }
-        if (i..=j).any(|k| insn_uses_x18(img, addrs[k])) {
-            out.push(addrs[i..=j].to_vec());
-        }
-    }
-    let _ = (is_excl_ld, is_excl_st);
-    out
-}
-
-type JumpTableMatch = (Option<(usize, usize)>, Option<Vec<usize>>, bool);
 type ScanChunkResult = (Vec<(usize, SiteKind)>, Vec<(usize, usize)>);
 
-fn try_resolve_jump_table(
-    img: &[u8],
-    fa: usize,
-    fb: usize,
-    j_idx: usize,
-    addrs: &[usize],
-) -> Option<JumpTableMatch> {
-    // 1. Byte/halfword form: adr x18, #L; ldrb/ldrh wIdx, ...; add x18, x18, xIdx, lsl #2; br x18
-    let j_addr = addrs[j_idx];
-    let ctx_start = j_idx.saturating_sub(16);
-    let mut base: Option<usize> = None;
-    let mut width: Option<usize> = None;
-
-    for k in (ctx_start..j_idx).rev() {
-        let w = word_at(img, addrs[k]);
-        let dec = decode_insn(w, addrs[k] as u64);
-        if dec.kind == InsnKind::Adr && (w & 31) == 18 {
-            base = Some(dec.pc_rel_target_off as usize);
-            break;
-        }
-    }
-    for k in (ctx_start..j_idx).rev() {
-        let w = word_at(img, addrs[k]);
-        // add x18, x18, xM, lsl #2 (0x8B00_0A52) or add x18, x18, wM, uxtw #2 (0x8B20_4A52)
-        if (w & 0xFFE0_FFFF) == 0x8B00_0A52 || (w & 0xFFE0_FFFF) == 0x8B20_4A52 {
-            let idx_reg = (w >> 16) & 31;
-            for q in (ctx_start..j_idx).rev() {
-                let qw = word_at(img, addrs[q]);
-                let qdec = decode_insn(qw, addrs[q] as u64);
-                if qdec.kind == InsnKind::LoadMem && (qw & 31) == idx_reg {
-                    let size = qw >> 30;
-                    if size == 0 {
-                        // ldrb / ldrsb
-                        width = Some(256);
-                        break;
-                    } else if size == 1 {
-                        // ldrh / ldrsh
-                        width = Some(65536);
-                        break;
-                    }
-                }
-            }
-            break;
-        }
-    }
-    if let (Some(b), Some(w)) = (base, width) {
-        return Some((Some((b, w)), None, false));
-    }
-
-    // 2. Offset table form: cmp wI, #N; b.hi ...; ldrsw xT, [xB, xI, lsl #2]; add x18, xT, xB; br x18
-    // Find `add x18, xT, xB` (64-bit shifted reg LSL #0): 0x8B00_0012
-    for ka in (ctx_start..j_idx).rev() {
-        let aw = word_at(img, addrs[ka]);
-        if (aw & 0xFFE0_FC1F) == 0x8B00_0012 && (aw & 31) == 18 {
-            let t_reg = (aw >> 5) & 31;
-            let rb = (aw >> 16) & 31;
-            // Search ldrsw xT, [xB, xI, lsl #2]: 0xB8A0_7800 | (i << 16) | (rb << 5) | t_reg
-            // ldrsw reg offset: size=10, V=0, opc=10 -> 0xB8A0_4800 / 0xB8A0_6800 / 0xB8A0_7800 (option=3 uxtx/lsl #2 or option=2 uxtw #2)
-            for kl in (ctx_start..ka).rev() {
-                let lw = word_at(img, addrs[kl]);
-                if (lw & 0xFFE0_4C00) == 0xB8A0_4800
-                    && (lw & 31) == t_reg
-                    && ((lw >> 5) & 31) == rb
-                    && ((lw >> 12) & 1) == 1
-                {
-                    let ix_reg = (lw >> 16) & 31;
-                    // Search back in ctx for cmp wI, #imm12
-                    let mut tracked = BTreeSet::from([ix_reg]);
-                    let mut cmp_idx = None;
-                    for ci in (ctx_start..kl).rev() {
-                        let cw = word_at(img, addrs[ci]);
-                        // mov wD, wS == orr wD, wzr, wS -> 0x2A00_03E0
-                        if (cw & 0xFFE0_FFE0) == 0x2A00_03E0 && tracked.contains(&(cw & 31)) {
-                            tracked.insert((cw >> 16) & 31);
-                            continue;
-                        }
-                        // cmp wR, #imm12 -> subs wzr, wR, #imm12 -> 0x7100_001F
-                        if (cw & 0xFF80_001F) == 0x7100_001F && tracked.contains(&((cw >> 5) & 31)) {
-                            cmp_idx = Some(ci);
-                            break;
-                        }
-                    }
-                    if let Some(ci) = cmp_idx {
-                        let cw = word_at(img, addrs[ci]);
-                        let imm12 = (cw >> 10) & 0xFFF;
-                        let sh = (cw >> 22) & 1;
-                        let bound = if sh != 0 { imm12 << 12 } else { imm12 };
-                        let n = (bound + 1) as usize;
-                        // Search writer chain of rb back up to 256 insns for `add xB, xB, #lo` after `adrp xB`
-                        let mut lo: Option<usize> = None;
-                        let mut page: Option<usize> = None;
-                        let back_lim = kl.saturating_sub(256);
-                        for p in (back_lim..kl).rev() {
-                            let pw = word_at(img, addrs[p]);
-                            let pdec = decode_insn(pw, addrs[p] as u64);
-                            if !pdec.writes.contains(rb) {
-                                continue;
-                            }
-                            if lo.is_none() && (pw & 0xFF80_03FF) == (0x9100_0000 | (rb << 5) | rb) {
-                                let imm = ((pw >> 10) & 0xFFF) as usize;
-                                let sh2 = (pw >> 22) & 1;
-                                lo = Some(if sh2 != 0 { imm << 12 } else { imm });
-                                continue;
-                            }
-                            if lo.is_some() && pdec.kind == InsnKind::Adrp && (pw & 31) == rb {
-                                page = Some(pdec.pc_rel_target_off as usize);
-                                break;
-                            }
-                            break;
-                        }
-                        if let (Some(pg), Some(l)) = (page, lo) {
-                            let tb = pg + l;
-                            if tb + 4 * n <= img.len() {
-                                let targets: Vec<usize> = (0..n)
-                                    .map(|i| {
-                                        let entry = i32::from_le_bytes([
-                                            img[tb + 4 * i],
-                                            img[tb + 4 * i + 1],
-                                            img[tb + 4 * i + 2],
-                                            img[tb + 4 * i + 3],
-                                        ]);
-                                        ((tb as i64) + (entry as i64)) as usize
-                                    })
-                                    .collect();
-                                return Some((None, Some(targets), false));
-                            }
-                        }
-                    }
-                    break;
-                }
-            }
-            break;
-        }
-    }
-
-    // 3. Tail call at end of function: `ldr x18, [xN, #imm]; ... br x18`
-    if j_idx + 1 == addrs.len() {
-        for k in (0..j_idx).rev() {
-            let pw = word_at(img, addrs[k]);
-            let pdec = decode_insn(pw, addrs[k] as u64);
-            if pdec.writes.contains(18) {
-                let is_ldr_x18 = (pw & 0xFFC0_001F) == 0xF940_0012;
-                if is_ldr_x18 {
-                    return Some((None, None, true));
-                }
-                break;
-            }
-        }
-    }
-    let _ = (fa, fb, j_addr);
-    None
+/// `dis(word, a)` with details: the instruction at a (None when Capstone cannot decode it), and its word.
+fn cs_ins(img: &[u8], a: usize) -> Result<(Option<jumptab::Ins>, u32), RewriteError> {
+    let w = word_at(img, a);
+    Ok((jumptab::with_dis(|d| d.one(w, a)), w))
 }
 
-fn retry_block_for(
-    img: &[u8],
-    addrs: &[usize],
-    k: usize,
-    wseg: &[usize],
-) -> Option<(Vec<usize>, Vec<usize>)> {
-    let w = word_at(img, addrs[k]);
-    let dec = decode_insn(w, addrs[k] as u64);
-    let t = dec.target(addrs[k] as i64) as usize;
-    let tail_pos = wseg.iter().position(|&a| a >= t)?;
-    let tail = wseg[tail_pos..].to_vec();
-    let first_tail_w = word_at(img, tail[0]);
-    if decode_insn(first_tail_w, tail[0] as u64).kind != InsnKind::StoreExcl {
-        return None;
+/// The word at a with x18 / w18 replaced by s when its text names them (`if has18(x): w = subst(x, S)`).
+fn cs_subst_if18(img: &[u8], a: usize, s: u32) -> Result<u32, RewriteError> {
+    let (ins, w) = cs_ins(img, a)?;
+    match ins {
+        Some(i) if jumptab::has18(&i) => jumptab::with_dis(|d| jumptab::subst(d, &i, w, s)).map_err(RewriteError::Internal),
+        _ => Ok(w),
     }
-    let min_p = k.saturating_sub(7);
-    for p in (min_p..k).rev() {
-        let pw = word_at(img, addrs[p]);
-        let pdec = decode_insn(pw, addrs[p] as u64);
-        if pdec.kind == InsnKind::LoadExcl {
-            return Some((addrs[p..=k].to_vec(), tail));
-        }
-        if pdec.is_control_flow() || pdec.kind == InsnKind::StoreExcl {
-            return None;
-        }
-    }
-    None
 }
 
 /// Formats a signed value the way Python's `f"{v:#x}"` does (`-0x2000000`, not two's complement).
@@ -865,12 +635,21 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             let mut o = lo;
             while o + 4 <= hi {
                 let w = word_at(&img, o);
-                let dec = decode_insn(w, o as u64);
                 let t = w >> 24;
-                if matches!(t, 0x16 | 0x17 | 0x54 | 0x34 | 0x35 | 0xB4 | 0xB5 | 0x36 | 0x37 | 0xB6 | 0xB7)
-                    && dec.is_direct_branch()
-                {
-                    let d = dec.branch_rel_bytes;
+                if matches!(t, 0x16 | 0x17 | 0x54 | 0x34 | 0x35 | 0xB4 | 0xB5 | 0x36 | 0x37 | 0xB6 | 0xB7) {
+                    // scan_piece's displacement from the word's bits: only a backward one (the sign bit set) can be a candidate; a branch to
+                    // itself or forward counts as +4, and b.cond with bit 4 set (bc.cond) is no candidate
+                    let d: i64 = if t == 0x16 || t == 0x17 {
+                        ((w & 0x3FF_FFFF) as i64 - (1 << 26)) * 4
+                    } else if t & 0x7E == 0x36 {
+                        if w & 0x4_0000 != 0 { (((w >> 5) & 0x3FFF) as i64 - (1 << 14)) * 4 } else { 4 }
+                    } else if t == 0x54 {
+                        if w & 0x80_0000 != 0 && w & 0x10 == 0 { (((w >> 5) & 0x7_FFFF) as i64 - (1 << 19)) * 4 } else { 4 }
+                    } else if w & 0x80_0000 != 0 {
+                        (((w >> 5) & 0x7_FFFF) as i64 - (1 << 19)) * 4
+                    } else {
+                        4
+                    };
                     if -(SPIN_WIN as i64) <= d && d <= 0 {
                         spin.push(((o as i64 + d) as usize, o));
                     }
@@ -891,7 +670,8 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                     kl.push((o, SiteKind::Ctr(w & 31)));
                 } else if (w & 0xFFE0_FFFF) == 0xCB20_63FF && ((w >> 16) & 31) != 18 {
                     kl.push((o, SiteKind::SpAlign((w >> 16) & 31)));
-                } else if dec.gp_fields.uses_x18(w) {
+                } else if jumptab::x18_candidate(w) && jumptab::with_dis(|d| d.has18_word(w, o)) {
+                    // x18_words: Capstone's text of the word names x18 / w18 (has18)
                     kl.push((o, SiteKind::X18));
                 }
                 o += 4;
@@ -932,110 +712,26 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         .collect();
     funcs.sort_unstable();
     funcs.dedup();
-
-    struct FnResult {
-        windows: Vec<Vec<usize>>,
-        retries: Vec<(Vec<usize>, usize, Vec<usize>, usize)>,
-        #[allow(dead_code)]
-        rmid: BTreeSet<usize>,
-        tailcalls: Vec<usize>,
-        jumps: Vec<(usize, (usize, usize))>,
-        tabjumps: Vec<(usize, Vec<usize>)>,
-    }
-
-    let fn_results: Vec<Result<FnResult, RewriteError>> = funcs
-        .par_iter()
-        .map(|&(fa, fb)| {
-            let mut addrs = Vec::new();
-            let mut a = fa;
-            while a + 4 <= fb {
-                addrs.push(a);
-                a += 4;
-            }
-            let ws = find_windows(&img, fa, fb);
-            let mut fn_done: BTreeSet<usize> = ws.iter().flatten().copied().collect();
-            let mut tailcalls = Vec::new();
-            let mut jumps = Vec::new();
-            let mut tabjumps = Vec::new();
-
-            for (j_idx, &addr) in addrs.iter().enumerate() {
-                let w = word_at(&img, addr);
-                let dec = decode_insn(w, addr as u64);
-                if dec.kind == InsnKind::BranchReg && ((w >> 5) & 31) == 18 {
-                    match try_resolve_jump_table(&img, fa, fb, j_idx, &addrs) {
-                        Some((Some(jb), _, _)) => jumps.push((addr, jb)),
-                        Some((_, Some(tj), _)) => tabjumps.push((addr, tj)),
-                        Some((_, _, true)) => tailcalls.push(addr),
-                        _ => {
-                            return Err(RewriteError::Internal(format!("unresolved br x18 jump table at {addr:#x}")));
-                        }
-                    }
-                }
-            }
-
-            let inwin: BTreeSet<usize> = ws.iter().flatten().copied().collect();
-            let heads: BTreeSet<usize> = ws.iter().map(|w| w[0]).collect();
-            let mut retries = Vec::new();
-            let mut rmid = BTreeSet::new();
-
-            for (k, &addr) in addrs.iter().enumerate() {
-                let w = word_at(&img, addr);
-                let dec = decode_insn(w, addr as u64);
-                if dec.is_direct_branch() || dec.kind == InsnKind::BranchCall {
-                    let t = dec.target(addr as i64) as usize;
-                    if inwin.contains(&t) && !heads.contains(&t) {
-                        let wseg = ws.iter().find(|wseg| wseg.contains(&t)).unwrap();
-                        if dec.kind != InsnKind::BranchCall && wseg[0] <= addr && addr <= *wseg.last().unwrap() {
-                            continue;
-                        }
-                        if dec.kind == InsnKind::BranchCall || dec.kind == InsnKind::BranchUncond {
-                            return Err(RewriteError::Internal(format!("branch into window at {addr:#x}")));
-                        }
-                        let (rb, tail) = retry_block_for(&img, &addrs, k, wseg)
-                            .ok_or_else(|| RewriteError::Internal(format!("branch into window at {addr:#x}")))?;
-                        if rb.iter().any(|y| fn_done.contains(y)) {
-                            return Err(RewriteError::Internal(format!("retry block overlaps window at {:#x}", rb[0])));
-                        }
-                        fn_done.extend(rb.iter().copied());
-                        rmid.extend(rb[1..].iter().copied());
-                        retries.push((rb, addr + 4, tail, *wseg.last().unwrap() + 4));
-                    }
-                }
-            }
-
-            Ok(FnResult { windows: ws, retries, rmid, tailcalls, jumps, tabjumps })
-        })
-        .collect();
-
+    let sites18: Vec<usize> = kinds.iter().filter(|&(_, k)| *k == SiteKind::X18).map(|(&a, _)| a).collect();
+    // nso_code.fde_ranges as a dict: the jump_scheduled_offsets bounds
+    let fde_map: BTreeMap<usize, usize> = crate::eh_frame::fde_ranges(&img).into_iter().collect();
+    let ro_seg = (module.segments[1].0, module.segments[1].1);
+    let merged = x18fn::analyse_all(&img, &funcs, &sites18, ro_seg, &fde_map, &func_of, &code_ranges)
+        .map_err(RewriteError::Internal)?;
+    let windows: Vec<Vec<usize>> = merged.windows;
+    let retries: Vec<(Vec<usize>, usize, Vec<usize>, usize)> = merged.retries;
+    let jumps: Vec<(usize, (usize, usize))> = merged.jumps;
+    let tabjumps: Vec<(usize, Vec<usize>)> = merged.tabjumps;
+    let tailcalls: BTreeSet<usize> = merged.tailcalls;
     let mut done: BTreeSet<usize> = BTreeSet::new();
-    let mut windows: Vec<Vec<usize>> = Vec::new();
-    let mut retries: Vec<(Vec<usize>, usize, Vec<usize>, usize)> = Vec::new();
-    let mut jumps: Vec<(usize, (usize, usize))> = Vec::new();
-    let mut tabjumps: Vec<(usize, Vec<usize>)> = Vec::new();
-    let mut tailcalls: BTreeSet<usize> = BTreeSet::new();
-    let mut jump_map: HashMap<usize, (usize, usize)> = HashMap::new();
-    let mut tabjump_map: HashMap<usize, Vec<usize>> = HashMap::new();
-
-    for res in fn_results {
-        let r = res?;
-        for wseg in r.windows {
-            done.extend(wseg.iter().copied());
-            windows.push(wseg);
-        }
-        for (rb, ft, tail, wft) in r.retries {
-            done.extend(rb.iter().copied());
-            retries.push((rb, ft, tail, wft));
-        }
-        for (a, jb) in r.jumps {
-            jump_map.insert(a, jb);
-            jumps.push((a, jb));
-        }
-        for (a, tj) in r.tabjumps {
-            tabjump_map.insert(a, tj.clone());
-            tabjumps.push((a, tj));
-        }
-        tailcalls.extend(r.tailcalls);
+    for w in &windows {
+        done.extend(w.iter().copied());
     }
+    for (rb, _, _, _) in &retries {
+        done.extend(rb.iter().copied());
+    }
+    let jump_map: HashMap<usize, (usize, usize)> = jumps.iter().cloned().collect();
+    let tabjump_map: HashMap<usize, Vec<usize>> = tabjumps.iter().cloned().collect();
 
     let mut emitter = PatchEmitter {
         target: opts.target,
@@ -1053,11 +749,11 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     // ---- Emit windows ----
     for wseg in &windows {
         emitter.use_area(wseg[0]);
-        let mut used_mask = 0u32;
+        let mut used_mask = 0u64;
         for &a in wseg {
-            used_mask |= decode_insn(word_at(&img, a), a as u64).gp_regs_in();
+            used_mask |= cs_ins(&img, a)?.0.map(|i| jumptab::regs_in(&i)).unwrap_or(0);
         }
-        let sc = pick_scratch(used_mask, 2).ok_or_else(|| RewriteError::Internal("no scratch regs for window".into()))?;
+        let sc = jumptab::pick(used_mask, 2).ok_or_else(|| RewriteError::Internal("no scratch regs for window".into()))?;
         let (s_reg, t_reg) = (sc[0], sc[1]);
         let lo = wseg[0];
         let hi = *wseg.last().unwrap() + 4;
@@ -1077,11 +773,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         for (k, &x_addr) in wseg.iter().enumerate() {
             let orig_w = word_at(&img, x_addr);
             let dec = decode_insn(orig_w, x_addr as u64);
-            let mut w = if dec.gp_fields.uses_x18(orig_w) {
-                dec.gp_fields.subst_x18(orig_w, s_reg)
-            } else {
-                orig_w
-            };
+            let mut w = cs_subst_if18(&img, x_addr, s_reg)?;
             if dec.is_direct_branch() {
                 let tgt = dec.target(x_addr as i64) as usize;
                 let newt = if lo <= tgt && tgt < hi {
@@ -1122,11 +814,11 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     // ---- Emit retries ----
     for (rb, ft, tail, wft) in &retries {
         emitter.use_area(rb[0]);
-        let mut used_mask = 0u32;
+        let mut used_mask = 0u64;
         for &a in rb.iter().chain(tail.iter()) {
-            used_mask |= decode_insn(word_at(&img, a), a as u64).gp_regs_in();
+            used_mask |= cs_ins(&img, a)?.0.map(|i| jumptab::regs_in(&i)).unwrap_or(0);
         }
-        let sc = pick_scratch(used_mask, 2).ok_or_else(|| RewriteError::Internal("no scratch regs for retry".into()))?;
+        let sc = jumptab::pick(used_mask, 2).ok_or_else(|| RewriteError::Internal("no scratch regs for retry".into()))?;
         let (s_reg, t_reg) = (sc[0], sc[1]);
         let start = emitter.here();
 
@@ -1150,11 +842,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             for &a in seg {
                 let orig_w = word_at(&img, a);
                 let dec = decode_insn(orig_w, a as u64);
-                let mut w = if dec.gp_fields.uses_x18(orig_w) {
-                    dec.gp_fields.subst_x18(orig_w, s_reg)
-                } else {
-                    orig_w
-                };
+                let mut w = cs_subst_if18(&img, a, s_reg)?;
                 let pc = emitter.here();
                 if matches!(dec.kind, InsnKind::BranchCond | InsnKind::BranchCbz | InsnKind::BranchTbz) {
                     let tgt = dec.target(a as i64) as usize;
@@ -1213,7 +901,14 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         let w = word_at(&img, a);
         let dec = decode_insn(w, a as u64);
         let st: i64 = match kind {
-            SiteKind::X18 => match dec.kind {
+            SiteKind::X18 => {
+                let ci = cs_ins(&img, a)?.0.ok_or_else(|| RewriteError::Internal(format!("{a:x}: x18 site Capstone cannot decode")))?;
+                let rin = jumptab::regs_in(&ci);
+                let m = ci.mnemonic.as_str();
+                if matches!(m, "ret" | "b" | "bl") || (m == "ldr" && !ci.op_str.contains('[')) {
+                    return Err(RewriteError::Internal(format!("{a:x} {} {}", ci.mnemonic, ci.op_str)));
+                }
+                match dec.kind {
                 InsnKind::BranchReg if tailcalls.contains(&a) => {
                     let s = emitter.here();
                     emitter.emit_tp(16);
@@ -1292,7 +987,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                     s
                 }
                 InsnKind::BranchCbz | InsnKind::BranchTbz => {
-                    let sc = pick_scratch(dec.gp_regs_in(), 2).unwrap();
+                    let sc = jumptab::pick(rin, 2).unwrap();
                     let (s_reg, t_reg) = (sc[0], sc[1]);
                     let tgt = dec.target(a as i64);
                     let start = emitter.here();
@@ -1350,8 +1045,8 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                     bump("blr");
                     start
                 }
-                _ if dec.writes_sp => {
-                    let sc = pick_scratch(dec.gp_regs_in(), 2).unwrap();
+                _ if jumptab::starts_sp(&ci.op_str) => {
+                    let sc = jumptab::pick(rin, 2).unwrap();
                     let (s_reg, t_reg) = (sc[0], sc[1]);
                     let start = emitter.here();
                     emitter.emit(enc_stp(s_reg, t_reg, 31, -16));
@@ -1359,7 +1054,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                     emitter.emit_slot_addr(t_reg, s_reg, "K18").map_err(RewriteError::Internal)?;
                     emitter.emit(enc_ldrx(s_reg, t_reg, 0));
                     emitter.emit(enc_addi(t_reg, 31, 0, 0));
-                    emitter.emit(dec.gp_fields.subst_x18(w, s_reg));
+                    emitter.emit(jumptab::with_dis(|d| jumptab::subst(d, &ci, w, s_reg)).map_err(RewriteError::Internal)?);
                     emitter.emit(enc_ldp(s_reg, t_reg, t_reg, -16));
                     let b_ft = enc_b(emitter.here(), (a + 4) as i64).map_err(RewriteError::Internal)?;
                     emitter.emit(b_ft);
@@ -1367,24 +1062,28 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                     start
                 }
                 _ => {
-                    let sc = pick_scratch(dec.gp_regs_in(), 2).unwrap();
+                    let sc = jumptab::pick(rin, 2).unwrap();
                     let (s_reg, t_reg) = (sc[0], sc[1]);
-                    let dlt = dec.sp_writeback_delta;
+                    let dlt = jumptab::sp_delta(&ci).map_err(RewriteError::Internal)?;
+                    if dlt != 0 && dlt < -96 {
+                        return Err(RewriteError::Internal(format!("sp delta {dlt} at {a:x}")));
+                    }
                     let save = if dlt == 0 { -16 } else { -112 };
                     let start = emitter.here();
                     emitter.emit(enc_stp(s_reg, t_reg, 31, save));
                     emitter.emit_tp(t_reg);
                     emitter.emit_slot_addr(t_reg, s_reg, "K18").map_err(RewriteError::Internal)?;
                     emitter.emit(enc_ldrx(s_reg, t_reg, 0));
-                    emitter.emit(dec.gp_fields.subst_x18(w, s_reg));
+                    emitter.emit(jumptab::with_dis(|d| jumptab::subst(d, &ci, w, s_reg)).map_err(RewriteError::Internal)?);
                     emitter.emit(enc_strx(s_reg, t_reg, 0));
-                    emitter.emit(enc_ldp(s_reg, t_reg, 31, save - dlt));
+                    emitter.emit(enc_ldp(s_reg, t_reg, 31, save - dlt as i32));
                     let b_ft = enc_b(emitter.here(), (a + 4) as i64).map_err(RewriteError::Internal)?;
                     emitter.emit(b_ft);
                     bump("plain");
                     start
                 }
-            },
+            }
+            }
             SiteKind::TpidrR | SiteKind::TpidrroR => {
                 let slot = if kind == SiteKind::TpidrR { "KTLS" } else { "KTLR" };
                 let n = w & 31;

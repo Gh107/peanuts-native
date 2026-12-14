@@ -2,10 +2,13 @@
 
 pub mod asm;
 pub mod eh_frame;
+pub mod jtforms;
+pub mod jumptab;
 pub mod nso;
 pub mod patches;
 pub mod rewrite;
 pub mod spin;
+pub mod x18fn;
 
 pub use nso::{build_uncompressed_nso, load_module, lz4_block_decompress, Module, NsoError};
 pub use patches::{

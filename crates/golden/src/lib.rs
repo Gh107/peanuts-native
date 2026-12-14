@@ -261,6 +261,47 @@ pub fn fixture_jump_tables() -> Vec<u8> {
     build_uncompressed_nso(&text, &ro, &data, 0x2000, [0x23u8; 32])
 }
 
+/// x18 in instruction classes the rewriter's own decoder did not name: AdvSIMD structure loads and stores, a fixed-point conversion, crc32x,
+/// smulh / umulh, ldapur / stlur, sysl and an exclusive pair (encodings checked against Capstone 5; synthetic, not from any game).
+pub fn fixture_x18_classes() -> Vec<u8> {
+    let mut w = vec![NOP; 0x100];
+    let f = 0x100u32;
+    let body: [u32; 13] = [
+        0x4CDF_8E58, // ld2 {v24.2d, v25.2d}, [x18], #32
+        0x0C00_8A42, // st2 {v2.2s, v3.2s}, [x18]
+        0x4D40_8241, // ld1 {v1.s}[2], [x18]
+        0x0D40_CA43, // ld1r {v3.2s}, [x18]
+        0x4C00_0A40, // st4 {v0.4s, v1.4s, v2.4s, v3.4s}, [x18]
+        0x1E18_CAB2, // fcvtzs w18, s21, #0xe
+        0x9AD2_4C20, // crc32x w0, w1, x18
+        0x9B50_00F2, // smulh x18, x7, x16
+        0x9BD2_69D7, // umulh x23, x14, x18
+        0xD954_A25B, // ldapur x27, [x18, #-0xb6]
+        0xD914_8242, // stlur x2, [x18, #-0xb8]
+        0xD52C_DA72, // sysl x18, #4, c13, c10, #3
+        0x886B_C9C6, // ldaxp w6, w18, [x14] (no store-exclusive within 16 instructions: no window)
+    ];
+    let i = (f / 4) as usize;
+    w[i..i + body.len()].copy_from_slice(&body);
+    w[i + body.len()] = RET;
+    let fns = vec![(f, 4 * (body.len() as u32 + 1))];
+    let (ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x44u8; 32])
+}
+
+/// A loop of one instruction on a register (ldr w8, [x0]; cbnz w8, .): no spin wait, since patch_nso.py's scan takes only backward branches.
+pub fn fixture_spin_self_loop() -> Vec<u8> {
+    let mut w = vec![NOP; 0x100];
+    let f = 0x100u32;
+    let i = (f / 4) as usize;
+    w[i] = 0xB940_0008; // ldr w8, [x0]
+    w[i + 1] = 0x3500_0008; // cbnz w8, .
+    w[i + 2] = RET;
+    let fns = vec![(f, 12)];
+    let (ro, data) = append_mod0_and_eh_frame(&mut w, &fns);
+    build_uncompressed_nso(&words_to_bytes(&w), &ro, &data, 0x2000, [0x55u8; 32])
+}
+
 /// Fixture 3: 4 MB synthetic benchmark NSO with thousands of `x18`, `svc`, `tpidr*`, `ldxr`/`stxr`, and spin-wait sites.
 pub fn fixture_benchmark_4mb() -> Vec<u8> {
     let total_words = 1024 * 1024; // 4 MiB text

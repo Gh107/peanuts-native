@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use golden::{
-    fixture_benchmark_4mb, fixture_core_rewrites, fixture_core_rewrites_with_bss, fixture_jump_tables, fixture_windows_and_spin, repo_root,
+    fixture_benchmark_4mb, fixture_core_rewrites, fixture_core_rewrites_with_bss, fixture_spin_self_loop, fixture_x18_classes, fixture_jump_tables, fixture_windows_and_spin, repo_root,
     resolve_python, run_python_patch_nso, run_rust_rewriter, sha256_hex,
 };
 use pnk_patchops::parse_patches;
@@ -67,6 +67,20 @@ fn golden_parity_far_layout_negative_patch_off() {
     let nso = fixture_core_rewrites_with_bss(0x0720_0000);
     verify_fixture_parity("far_layout", &nso, RewriteTarget::Android);
     verify_fixture_parity("far_layout", &nso, RewriteTarget::Apple);
+}
+
+#[test]
+fn golden_parity_x18_instruction_classes() {
+    // patch_nso.py takes every word whose Capstone text names x18 / w18 as a site (has18) and substitutes by Capstone's text (subst)
+    let nso = fixture_x18_classes();
+    verify_fixture_parity("x18_classes", &nso, RewriteTarget::Android);
+    verify_fixture_parity("x18_classes", &nso, RewriteTarget::Apple);
+}
+
+#[test]
+fn golden_parity_spin_self_loop_is_no_spin_wait() {
+    let nso = fixture_spin_self_loop();
+    verify_fixture_parity("spin_self_loop", &nso, RewriteTarget::Android);
 }
 
 #[test]
