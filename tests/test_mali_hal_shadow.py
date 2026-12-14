@@ -135,6 +135,7 @@ class TestMaliHalShadow(unittest.TestCase):
 
         exec_src = (VKA_DIR / "vka_exec.c").read_text(encoding="utf-8")
         for sym in (
+            "vka_shadow_begin_sub()",
             "vka_shadow_sync_pre()",
             "vka_shadow_mark_pending(",
             "vka_shadow_commit(",
@@ -144,6 +145,28 @@ class TestMaliHalShadow(unittest.TestCase):
             "vka_shadow_note_write(",
         ):
             self.assertIn(sym, exec_src)
+
+        hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
+        for sym in (
+            "vka_shadow_begin_sub(void);",
+            "vka_shadow_stats(",
+        ):
+            self.assertIn(sym, hal_h)
+
+        shadow_src = (VKA_DIR / "vka_shadow.c").read_text(encoding="utf-8")
+        for sym in (
+            "nvn_dirty.h",
+            "nvn_dirty_span(",
+            "nvn_dirty_now(",
+            "nvn_dirty_protect(",
+            "nvn_dirty_since_span(",
+            "nvn_dirty_bounds_since(",
+            "dm_guest_write_prepare(",
+            "vka_shadow_begin_sub(",
+            "vka_shadow_stats(",
+        ):
+            self.assertIn(sym, shadow_src)
+        self.assertNotIn("memcmp(", shadow_src, "vka_shadow.c v2 must use write-only memcpy, not memcmp")
 
         tex_src = (VKA_DIR / "vka_tex.c").read_text(encoding="utf-8")
         for sym in (
@@ -382,6 +405,317 @@ int main(void) {
             self.assertEqual(comp.returncode, 0, f"host C test compile failed:\n{comp.stdout}\n{comp.stderr}")
             run = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
             self.assertEqual(run.returncode, 0, f"host C test failed:\n{run.stdout}\n{run.stderr}")
+
+    def _shadow_v2_test_c(self) -> str:
+        return r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "vka_hal.h"
+#include "../nvn/nvn_dirty.h"
+
+typedef struct {
+    PFN_vkCreateBuffer vkCreateBuffer;
+    PFN_vkDestroyBuffer vkDestroyBuffer;
+    PFN_vkGetBufferMemoryRequirements vkGetBufferMemoryRequirements;
+    PFN_vkAllocateMemory vkAllocateMemory;
+    PFN_vkFreeMemory vkFreeMemory;
+    PFN_vkBindBufferMemory vkBindBufferMemory;
+    PFN_vkMapMemory vkMapMemory;
+    PFN_vkUnmapMemory vkUnmapMemory;
+    PFN_vkGetBufferDeviceAddress vkGetBufferDeviceAddress;
+} vka_shadow_test_vk_t;
+
+typedef struct {
+    VkDevice dev;
+    uint32_t guest_type;
+    int bda;
+} vka_shadow_test_V_t;
+
+enum { TEST_PAGES = 128, TEST_BYTES = TEST_PAGES * 4096 };
+static uint8_t g_guest[TEST_BYTES];
+static uint8_t g_shadow_mem[TEST_BYTES * 2];
+static size_t g_shadow_bump;
+static uint64_t g_mock_done;
+static int g_mock_tracked;
+static uint64_t g_mock_clock = 1;
+static uint64_t g_mock_mp_fails;
+static uint64_t g_mock_protect_calls;
+static uint64_t g_mock_write_prep_calls;
+static uint64_t g_mock_gen[TEST_PAGES];
+static uint8_t g_mock_prot[TEST_PAGES];
+static int g_mock_span_token;
+
+static VKAPI_ATTR VkResult VKAPI_CALL mock_create_buf(VkDevice d, const VkBufferCreateInfo *ci, const VkAllocationCallbacks *a, VkBuffer *b) {
+    (void)d; (void)a;
+    *b = (VkBuffer)(uintptr_t)(ci->size ? 0x1001 : 0);
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR void VKAPI_CALL mock_destroy_buf(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a) { (void)d; (void)b; (void)a; }
+static VKAPI_ATTR void VKAPI_CALL mock_get_reqs(VkDevice d, VkBuffer b, VkMemoryRequirements *mr) {
+    (void)d; (void)b;
+    mr->size = TEST_BYTES;
+    mr->alignment = 4096;
+    mr->memoryTypeBits = 1u;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mock_alloc_mem(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *a, VkDeviceMemory *m) {
+    (void)d; (void)a;
+    if (g_shadow_bump + ai->allocationSize > sizeof g_shadow_mem) g_shadow_bump = 0;
+    uint8_t *ptr = &g_shadow_mem[g_shadow_bump];
+    g_shadow_bump += (size_t)ai->allocationSize;
+    *m = (VkDeviceMemory)(uintptr_t)ptr;
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR void VKAPI_CALL mock_free_mem(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) { (void)d; (void)m; (void)a; }
+static VKAPI_ATTR VkResult VKAPI_CALL mock_bind_mem(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { (void)d; (void)b; (void)m; (void)o; return VK_SUCCESS; }
+static VKAPI_ATTR VkResult VKAPI_CALL mock_map_mem(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize sz, VkMemoryMapFlags f, void **pp) {
+    (void)d; (void)o; (void)sz; (void)f;
+    *pp = (void *)(uintptr_t)m;
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR void VKAPI_CALL mock_unmap_mem(VkDevice d, VkDeviceMemory m) { (void)d; (void)m; }
+static VKAPI_ATTR VkDeviceAddress VKAPI_CALL mock_bda(VkDevice d, const VkBufferDeviceAddressInfo *i) { (void)d; (void)i; return 0xdead0000ull; }
+
+vka_shadow_test_vk_t vk = {
+    .vkCreateBuffer = mock_create_buf,
+    .vkDestroyBuffer = mock_destroy_buf,
+    .vkGetBufferMemoryRequirements = mock_get_reqs,
+    .vkAllocateMemory = mock_alloc_mem,
+    .vkFreeMemory = mock_free_mem,
+    .vkBindBufferMemory = mock_bind_mem,
+    .vkMapMemory = mock_map_mem,
+    .vkUnmapMemory = mock_unmap_mem,
+    .vkGetBufferDeviceAddress = mock_bda,
+};
+vka_shadow_test_V_t V = {.dev = (VkDevice)(uintptr_t)1, .guest_type = 0, .bda = 1};
+
+static int g_mock_strategy = VKA_MEM_SHADOW;
+vka_mem_strategy_t vka_hal_mem_strategy(void) { return (vka_mem_strategy_t)g_mock_strategy; }
+uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags req, VkMemoryPropertyFlags pref) { (void)req; (void)pref; return (bits & 1u) ? 0u : UINT32_MAX; }
+uint64_t vka_done(void) { return g_mock_done; }
+uint64_t dm_guest_unmapped(uintptr_t addr, uint64_t len) { (void)addr; (void)len; return 0; }
+uint64_t dm_guest_read_mapped(void *dst, uintptr_t a, size_t n) { memcpy(dst, (const void *)a, n); return 0; }
+
+void dm_guest_write_prepare(void *addr, size_t len) {
+    g_mock_write_prep_calls++;
+    uintptr_t a = (uintptr_t)addr, lo = (uintptr_t)g_guest, hi = lo + sizeof g_guest;
+    if (a + len <= lo || a >= hi) return;
+    uintptr_t ov0 = a > lo ? a : lo, ov1 = a + len < hi ? a + len : hi;
+    uint32_t p0 = (uint32_t)((ov0 - lo) >> 12), p1 = (uint32_t)((ov1 - 1 - lo) >> 12);
+    for (uint32_t p = p0; p <= p1; p++) {
+        if (g_mock_prot[p]) {
+            g_mock_prot[p] = 0;
+            g_mock_gen[p] = ++g_mock_clock;
+            g_mock_clock++;
+        }
+    }
+}
+
+uint64_t nvn_dirty_now(void) { return g_mock_clock; }
+const void *nvn_dirty_span(const void *addr, size_t len) {
+    uintptr_t a = (uintptr_t)addr, lo = (uintptr_t)g_guest;
+    if (!g_mock_tracked || a < lo || a + len > lo + sizeof g_guest) return NULL;
+    return &g_mock_span_token;
+}
+void nvn_dirty_protect(const void *addr, size_t len) {
+    g_mock_protect_calls++;
+    uintptr_t a = (uintptr_t)addr, lo = (uintptr_t)g_guest;
+    if (!g_mock_tracked || !len || a < lo || a + len > lo + sizeof g_guest) return;
+    uint32_t p0 = (uint32_t)((a - lo) >> 12), p1 = (uint32_t)((a + len - 1 - lo) >> 12);
+    for (uint32_t p = p0; p <= p1; p++) g_mock_prot[p] = 1;
+}
+int nvn_dirty_since_span(const void *span, const void *addr, size_t len, uint64_t stamp) {
+    if (!span || !len) return 1;
+    uintptr_t a = (uintptr_t)addr, lo = (uintptr_t)g_guest;
+    if (a < lo || a + len > lo + sizeof g_guest) return 1;
+    uint32_t p0 = (uint32_t)((a - lo) >> 12), p1 = (uint32_t)((a + len - 1 - lo) >> 12);
+    for (uint32_t p = p0; p <= p1; p++) if (g_mock_gen[p] > stamp) return 1;
+    return 0;
+}
+int nvn_dirty_bounds_since(const void *span, const void *addr, size_t len, uint64_t stamp, size_t *lo_out, size_t *hi_out) {
+    *lo_out = 0; *hi_out = len;
+    if (!span || !len) return 1;
+    uintptr_t a = (uintptr_t)addr, lo = (uintptr_t)g_guest;
+    if (a < lo || a + len > lo + sizeof g_guest) return 1;
+    uint32_t p0 = (uint32_t)((a - lo) >> 12), p1 = (uint32_t)((a + len - 1 - lo) >> 12);
+    uint32_t f = UINT32_MAX, l = 0;
+    for (uint32_t p = p0; p <= p1; p++) if (g_mock_gen[p] > stamp) { if (f == UINT32_MAX) f = p; l = p; }
+    if (f == UINT32_MAX) return 0;
+    *lo_out = (size_t)(f - p0) << 12;
+    *hi_out = ((size_t)(l - p0 + 1u) << 12);
+    if (*hi_out > len) *hi_out = len;
+    return 1;
+}
+void nvn_dirty_mp_fail(uint64_t *fails, int *err) { *fails = g_mock_mp_fails; *err = 0; }
+
+static void guest_cpu_write(uint32_t page_idx, uint8_t val) {
+    if (g_mock_prot[page_idx]) {
+        g_mock_prot[page_idx] = 0;
+        g_mock_gen[page_idx] = ++g_mock_clock;
+        g_mock_clock++;
+    }
+    memset(g_guest + ((size_t)page_idx << 12), val, 4096);
+}
+
+int main(void) {
+    vka_shadow_init();
+    assert(vka_shadow_on() == 1);
+
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkDeviceAddress bda = 0;
+    uint8_t *mapped = NULL;
+    uint64_t slabs = 0, syncs = 0, skips = 0, pages = 0, hot = 0;
+
+    /* 1. Untracked slab fallback (dirty_span == NULL): cross-sub sync + mid-sub chunk() skip */
+    g_mock_tracked = 0;
+    memset(g_guest, 0x11, sizeof g_guest);
+    assert(vka_shadow_alloc((uintptr_t)g_guest, (uintptr_t)g_guest + sizeof g_guest, &buf, &mem, &bda, &mapped) == 1);
+    vka_shadow_begin_sub();
+    vka_shadow_note_read((uint64_t)(uintptr_t)g_guest, 8192);
+    memset(g_guest, 0x22, 4096);
+    vka_shadow_sync_pre();
+    assert(mapped[0] == 0x22);
+    vka_shadow_stats(&slabs, &syncs, &skips, &pages, &hot);
+    assert(slabs == 1 && pages == 2 && hot == 0);
+    /* Mid-submission chunk() split must NOT re-copy already-synced pages */
+    vka_shadow_sync_pre();
+    uint64_t pages_after_split = 0;
+    vka_shadow_stats(NULL, NULL, NULL, &pages_after_split, NULL);
+    assert(pages_after_split == pages);
+    /* Next submission copies updated data */
+    vka_shadow_begin_sub();
+    memset(g_guest, 0x33, 4096);
+    vka_shadow_sync_pre();
+    assert(mapped[0] == 0x33);
+
+    /* 2. Lazy dirty_span bind + global clock fast-path */
+    g_mock_tracked = 1;
+    vka_shadow_begin_sub();
+    vka_shadow_sync_pre(); /* lazily binds dirty_span, protects chunk 0 */
+    assert(g_mock_protect_calls >= 1);
+    assert(g_mock_prot[0] == 1);
+
+    vka_shadow_stats(NULL, NULL, &skips, &pages, NULL);
+    uint64_t skips0 = skips, pages0 = pages;
+    vka_shadow_begin_sub();
+    vka_shadow_sync_pre();
+    vka_shadow_stats(NULL, NULL, &skips, &pages, NULL);
+    assert(skips == skips0 + 1);
+    assert(pages == pages0);
+
+    /* 3. Bounds-limited partial dirty copy + COLD -> HOT after 4 dirty submissions */
+    uint64_t prot_before_hot = g_mock_protect_calls;
+    for (int sub = 0; sub < 4; sub++) {
+        vka_shadow_begin_sub();
+        guest_cpu_write(0, (uint8_t)(0x40 + sub));
+        uint64_t p_before = 0;
+        vka_shadow_stats(NULL, NULL, NULL, &p_before, NULL);
+        vka_shadow_sync_pre();
+        uint64_t p_after = 0;
+        vka_shadow_stats(NULL, NULL, NULL, &p_after, &hot);
+        assert(mapped[0] == (uint8_t)(0x40 + sub));
+        assert(p_after - p_before == 1); /* page 1 in same chunk skipped by bounds_since */
+    }
+    assert(hot == 1);
+    assert(g_mock_protect_calls == prot_before_hot + 3); /* 4th dirty sub stops calling protect */
+
+    /* 4. HOT chunk skips mid-submission chunk() splits, copies once per submission, cools after 60 */
+    uint64_t p_hot0 = 0;
+    vka_shadow_stats(NULL, NULL, NULL, &p_hot0, NULL);
+    vka_shadow_sync_pre(); /* same submission -> skip */
+    uint64_t p_hot1 = 0;
+    vka_shadow_stats(NULL, NULL, NULL, &p_hot1, NULL);
+    assert(p_hot1 == p_hot0);
+
+    uint64_t prot_before_cool = g_mock_protect_calls;
+    for (int sub = 0; sub < 60; sub++) {
+        vka_shadow_begin_sub();
+        vka_shadow_sync_pre();
+    }
+    vka_shadow_stats(NULL, NULL, NULL, NULL, &hot);
+    assert(hot == 0);
+    assert(g_mock_protect_calls == prot_before_cool + 1);
+    assert(g_mock_prot[0] == 1);
+
+    /* 5. sync_post calls dm_guest_write_prepare BEFORE copying shadow -> guest */
+    uint64_t prep_before = g_mock_write_prep_calls;
+    g_mock_prot[2] = 1;
+    vka_shadow_begin_sub();
+    vka_shadow_note_write((uint64_t)(uintptr_t)(g_guest + 2 * 4096), 4096);
+    assert(vka_shadow_commit(10) == 1);
+    memset(mapped + 2 * 4096, 0x7a, 4096);
+    vka_shadow_sync_post(10);
+    assert(g_mock_write_prep_calls > prep_before);
+    assert(g_mock_prot[2] == 0);
+    assert(g_guest[2 * 4096] == 0x7a);
+
+    vka_shadow_free_seg((uintptr_t)g_guest, (uintptr_t)g_guest + sizeof g_guest, buf, mem, mapped, 1);
+    vka_shadow_stats(&slabs, NULL, NULL, NULL, &hot);
+    assert(slabs == 0 && hot == 0);
+    return 0;
+}
+"""
+
+    @unittest.skipUnless(NDK_CC.is_file(), "Android NDK clang not found")
+    def test_ndk_link_shadow_v2_symbols(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            test_c = tmp_dir / "shadow_ndk_link.c"
+            out_elf = tmp_dir / "shadow_ndk_link"
+            test_c.write_text(self._shadow_v2_test_c(), encoding="utf-8")
+            cmd = [
+                str(NDK_CC),
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror=implicit-function-declaration",
+                "-std=gnu11",
+                "-DVKA_SHADOW_HOST_TEST",
+                "-DVK_NO_PROTOTYPES=1",
+                f"-I{ROOT / 'third_party' / 'vulkan-headers' / 'include'}",
+                f"-I{VKA_DIR}",
+                f"-I{ROOT / 'engine' / 'gfx' / 'nvn'}",
+                str(VKA_DIR / "vka_shadow.c"),
+                str(test_c),
+                "-o",
+                str(out_elf),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, f"NDK link failed:\n{res.stdout}\n{res.stderr}")
+            self.assertTrue(out_elf.is_file())
+
+    @unittest.skipUnless(HOST_CC is not None, "No host C compiler installed")
+    def test_host_shadow_v2_behavior(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            test_c = tmp_dir / "shadow_host_test.c"
+            exe = tmp_dir / ("shadow_host_test.exe" if os.name == "nt" else "shadow_host_test")
+            test_c.write_text(self._shadow_v2_test_c(), encoding="utf-8")
+            cmd = [
+                HOST_CC,
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror=implicit-function-declaration",
+                "-std=gnu11",
+                "-DVKA_SHADOW_HOST_TEST",
+                "-DVK_NO_PROTOTYPES=1",
+                f"-I{ROOT / 'third_party' / 'vulkan-headers' / 'include'}",
+                f"-I{VKA_DIR}",
+                f"-I{ROOT / 'engine' / 'gfx' / 'nvn'}",
+                str(VKA_DIR / "vka_shadow.c"),
+                str(test_c),
+                "-lpthread",
+                "-o",
+                str(exe),
+            ]
+            comp = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(comp.returncode, 0, f"host shadow v2 compile failed:\n{comp.stdout}\n{comp.stderr}")
+            run = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 0, f"host shadow v2 test failed:\n{run.stdout}\n{run.stderr}")
 
 
 if __name__ == "__main__":

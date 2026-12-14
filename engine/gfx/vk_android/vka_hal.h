@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES 1
 #endif
@@ -169,12 +169,15 @@ int vka_bcn_fallback_decode(int nvn_format, uint32_t w, uint32_t h, uint32_t d,
 
 #if defined(__ANDROID__)
 int vka_bcn_fallback_vkfmt(int nvn_format, VkFormat *vk_out, VkFormat *view_out, uint8_t *srgb_out, uint8_t *bpb_out);
+#endif
 
+#if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
 // ShadowBufferPool (vka_shadow.c): zero overhead when vka_hal_mem_strategy() != VKA_MEM_SHADOW.
 void vka_shadow_init(void);
 int vka_shadow_on(void);
 int vka_shadow_alloc(uintptr_t lo, uintptr_t hi, VkBuffer *buf, VkDeviceMemory *mem, VkDeviceAddress *bda, uint8_t **mapped_out);
 void vka_shadow_free_seg(uintptr_t lo, uintptr_t hi, VkBuffer buf, VkDeviceMemory mem, uint8_t *mapped, int waited);
+void vka_shadow_begin_sub(void);
 void vka_shadow_note_read(uint64_t addr, uint64_t len);
 void vka_shadow_note_read_all(void);
 void vka_shadow_note_write(uint64_t addr, uint64_t len);
@@ -183,6 +186,7 @@ void vka_shadow_mark_pending(uint64_t pending_fence);
 int vka_shadow_commit(uint64_t fence);
 void vka_shadow_discard(void);
 void vka_shadow_sync_post(uint64_t fence);
+void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skips, uint64_t *pages_copied, uint64_t *hot_chunks);
 #endif
 
 #ifdef __cplusplus
