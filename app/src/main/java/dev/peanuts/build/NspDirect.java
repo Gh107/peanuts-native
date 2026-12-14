@@ -3,7 +3,6 @@ package dev.peanuts.build;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -401,11 +400,16 @@ public final class NspDirect {
     }
 
     private static volatile Reader testReader;
+    private static volatile Reader nativeReader;
     private static volatile String keysPath;
 
     public static void setReaderForTest(Reader r) { testReader = r; }
 
+    public static void setNativeReader(Reader r) { nativeReader = r; }
+
     public static void setKeysPath(String path) { keysPath = path; }
+
+    public static String getKeysPath() { return keysPath; }
 
     /**
      * Reads up to {@code maxBytes} of {@code relPath} from a direct NSP/XCI RomFS (either a {@code nsp:...} spec or
@@ -416,20 +420,9 @@ public final class NspDirect {
         String clean = rel(relPath);
         Reader r = testReader;
         if (r != null) return r.read(spec, clean, maxBytes);
-        try {
-            Class<?> cls = Class.forName(Importer.CLASS);
-            Method m = cls.getMethod("readRomfsFile", String.class, String.class, int.class);
-            byte[] data = (byte[]) m.invoke(null, spec, clean, maxBytes);
-            if (data == null && keysPath != null && new File(keysPath).isFile()) {
-                Method km = cls.getMethod("keys", String.class);
-                if (((Integer) km.invoke(null, keysPath)) == 0) {
-                    data = (byte[]) m.invoke(null, spec, clean, maxBytes);
-                }
-            }
-            return data;
-        } catch (Throwable t) {
-            throw new IOException("cannot read " + clean + " from " + spec + ": " + t.getMessage(), t);
-        }
+        Reader nr = nativeReader;
+        if (nr == null) throw new IOException("cannot read " + clean + " from " + spec + ": native reader unavailable");
+        return nr.read(spec, clean, maxBytes);
     }
 
     /**

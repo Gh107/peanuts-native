@@ -13,13 +13,12 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.peanuts.Bridge;
+import dev.peanuts.app.BuildCheck;
+import dev.peanuts.app.Pack;
 
 /**
  * What a pack made by an earlier build of the app gets at a game's start, without a rebuild. One thing now: main.orig.bin, the game's own bytes of the code the
@@ -37,7 +36,7 @@ import dev.peanuts.Bridge;
  */
 public final class PackUpgrade {
     // PREFS: a file of its own. The game's process writes it, and the launcher keeps "peanuts" (its folders and choices) in memory and writes it whole
-    private static final String TAG = "peanuts", PREFS = "peanuts_pack", KEY = "origfill_", UPSTREAM = "dev.peanuts.app.";
+    private static final String TAG = "peanuts", PREFS = "peanuts_pack", KEY = "origfill_";
     private static final AtomicBoolean ran = new AtomicBoolean();
 
     private PackUpgrade() {}
@@ -79,7 +78,7 @@ public final class PackUpgrade {
                     + (late ? "; the companion runtime had started already" + (waits ? " (the work took too long)" : "") + ", so it is used from the next start"
                             : "; the companion runtime reads it at this start"));
             note(app, id, null, null);
-        } catch (IOException | ReflectiveOperationException | RuntimeException | OutOfMemoryError e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
             part.delete();
             String why = e instanceof OutOfMemoryError ? "the app ran out of memory reading the game's main" : e.getMessage() == null ? e.toString() : e.getMessage();
             Log.w(TAG, "pack " + id + ": main.orig.bin not made: " + why + ". Companions read main's code as rewritten and a companion's direct actions (its load plan) stay off"
@@ -92,42 +91,20 @@ public final class PackUpgrade {
      * The game's main of the pack's version, through upstream's own readers (Pack.gameVersion, BuildCheck.mod: a dump folder's file, or a .nup's, read whole and
      * checked against its SHA-256). label[0] gets its name for the log
      */
-    private static OrigFill.Module main(File game, File pack, String[] label) throws IOException, ReflectiveOperationException {
-        Class<?> packK = Class.forName(UPSTREAM + "Pack");
-        Object pk = call(packK, null, "read", new Class<?>[] {File.class}, pack);
-        String version = String.valueOf(call(packK, pk, "gameVersion", new Class<?>[] {File.class}, game));
-        Object mod = call(Class.forName(UPSTREAM + "BuildCheck"), null, "mod", new Class<?>[] {File.class, String.class, String.class}, game, version, "main");
-        label[0] = String.valueOf(get(mod, "label"));
-        Object error = get(mod, "error"), file = get(mod, "file"), nup = get(mod, "nup"), node = get(mod, "node");
-        if (error != null) throw new IOException(error.toString());
-        if (file != null) {
-            File f = (File) file;
+    private static OrigFill.Module main(File game, File pack, String[] label) throws IOException {
+        Pack pk = Pack.read(pack);
+        String version = pk.gameVersion(game);
+        BuildCheck.Mod mod = BuildCheck.mod(game, version, "main");
+        label[0] = mod.label;
+        if (mod.error != null) throw new IOException(mod.error);
+        if (mod.file != null) {
+            File f = mod.file;
             if (!f.isFile()) throw new IOException("the game's file is not there (" + f + ")");
             return () -> new BufferedInputStream(new FileInputStream(f), 1 << 16);
         }
-        if (nup == null || node == null || Boolean.TRUE.equals(get(node, "dir"))) throw new IOException("the game has no " + label[0] + " (" + game.getName() + ")");
-        byte[] all = (byte[]) call(nup.getClass(), nup, "read", new Class<?>[] {node.getClass(), long.class}, node, -1L);
+        if (mod.nup == null || mod.node == null || mod.node.dir) throw new IOException("the game has no " + label[0] + " (" + game.getName() + ")");
+        byte[] all = mod.nup.read(mod.node, -1L);
         return () -> new ByteArrayInputStream(all);
-    }
-
-    private static Object call(Class<?> k, Object self, String name, Class<?>[] types, Object... args) throws IOException, ReflectiveOperationException {
-        Method m = k.getDeclaredMethod(name, types);
-        m.setAccessible(true);
-        try {
-            return m.invoke(self, args);
-        } catch (InvocationTargetException e) {
-            Throwable c = e.getCause();
-            if (c instanceof IOException) throw (IOException) c;
-            if (c instanceof RuntimeException) throw (RuntimeException) c;
-            if (c instanceof Error) throw (Error) c;
-            throw new ReflectiveOperationException(name + ": " + c, c);
-        }
-    }
-
-    private static Object get(Object self, String field) throws ReflectiveOperationException {
-        Field f = self.getClass().getDeclaredField(field);
-        f.setAccessible(true);
-        return f.get(self);
     }
 
     // ---- What the game's Companion section says ----

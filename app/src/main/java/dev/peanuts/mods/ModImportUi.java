@@ -13,7 +13,6 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Method;
 import java.util.Map;
 
 /**
@@ -65,7 +64,7 @@ public final class ModImportUi {
      *  storage and {@link ModImporter} never writes into it. {@code progress} and {@code done} are called on the main thread. */
     public static void importFolder(Activity a, Uri tree, File modsRoot, String titleId, String displayName, Map<String, String> gameBuilds, ModPort.GameFiles gameFiles, ProgressUi progress, Callback done) {
         String path = treeToPath(tree);
-        if (path == null) { done.onDone(false, path("refused", tree)); return; }
+        if (path == null) { done.onDone(false, dev.peanuts.app.PathUtil.refused(tree)); return; }
         File staging = new File(path);
         progress.onProgress(0, 0, "Checking free space…");
         ModImportHold.hold(a);   // the process stays while the page goes (ModImportHold)
@@ -278,18 +277,8 @@ public final class ModImportUi {
     // ---- the one path-resolution call every picker in this app makes (dev.peanuts.app.PathUtil, package-private upstream), reached the same
     // way dev.peanuts.ui.Upstream does, so this package needs no cross-package access to dev.peanuts.ui.Upstream for just these two calls ----
 
-    private static String treeToPath(Uri u) { return path("treeToPath", u); }
-    private static String documentToPath(Uri u) { return path("documentToPath", u); }
-
-    private static String path(String method, Uri u) {
-        try {
-            Method m = Class.forName("dev.peanuts.app.PathUtil").getDeclaredMethod(method, Uri.class);
-            m.setAccessible(true);
-            return (String) m.invoke(null, u);
-        } catch (ReflectiveOperationException e) {
-            return null;
-        }
-    }
+    private static String treeToPath(Uri u) { return dev.peanuts.app.PathUtil.treeToPath(u); }
+    private static String documentToPath(Uri u) { return dev.peanuts.app.PathUtil.documentToPath(u); }
 
     // ---- tiny dialog bits (PUi lives in dev.peanuts.ui and this package deliberately does not depend on it) ----
 

@@ -12,6 +12,7 @@ import android.provider.OpenableColumns;
 import android.util.Log;
 
 import dev.peanuts.app.BuildConfig;
+import dev.peanuts.app.Game;
 import dev.peanuts.PeanutsPrefs;
 
 import org.json.JSONArray;
@@ -24,7 +25,6 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -56,7 +56,6 @@ import java.util.concurrent.Executors;
  */
 public final class FrontendFolder {
     private static final String TAG = "peanuts";
-    private static final String P = "dev.peanuts.app.";
     private static final long SETTLE_MS = 1500;   // a build saves the list a few times in a row: one run after the last
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final ExecutorService ONE = Executors.newSingleThreadExecutor(r -> new Thread(r, "peanuts-frontend-folder"));
@@ -128,10 +127,10 @@ public final class FrontendFolder {
 
     // ---- The run ----
 
-    /** One game of Home's list that this app runs: its title ID and name, and upstream's Game object (for Game.ready) */
+    /** One game of Home's list that this app runs: its title ID and name, and Game object (for Game.ready) */
     private static final class Listed {
-        final String titleId, name; final Object game;
-        Listed(String titleId, String name, Object game) { this.titleId = titleId; this.name = name; this.game = game; }
+        final String titleId, name; final Game game;
+        Listed(String titleId, String name, Game game) { this.titleId = titleId; this.name = name; this.game = game; }
     }
 
     /** The folders turned off or swapped are cleared, then the folder is brought up to date with Home's list, then the Settings row is told. On the folder's thread */
@@ -159,7 +158,7 @@ public final class FrontendFolder {
         Map<String, Listed> games;
         try {
             games = listed(c);
-        } catch (ReflectiveOperationException | JSONException | RuntimeException e) {
+        } catch (JSONException | RuntimeException e) {
             Log.w(TAG, "[frontend] Home's list did not read whole, the folder stays as it is: " + e);
             return;
         }
@@ -218,16 +217,13 @@ public final class FrontendFolder {
      * strictly, card by card as Game.fromJson reads one: a list that does not read whole (Game.load would give the cards before the damage, or none) throws, so
      * no entry is taken away for a game that is still on Home
      */
-    private static Map<String, Listed> listed(Context c) throws ReflectiveOperationException, JSONException {
-        Class<?> k = Class.forName(P + "Game");
-        Method fromJson = k.getDeclaredMethod("fromJson", JSONObject.class);
-        fromJson.setAccessible(true);
+    private static Map<String, Listed> listed(Context c) throws JSONException {
         JSONArray list = new JSONArray(c.getSharedPreferences(LIST_PREFS, Context.MODE_MULTI_PROCESS).getString(LIST_KEY, "[]"));
         Map<String, String> profiles = profiles();
         Map<String, Listed> out = new LinkedHashMap<>();
         for (int i = 0; i < list.length(); i++) {
             JSONObject o = list.getJSONObject(i);
-            Object g = fromJson.invoke(null, o);   // throws as Game.load would stop: a card without its title ID, name, game or pack
+            Game g = Game.fromJson(o);   // throws as Game.load would stop: a card without its title ID, name, game or pack
             String tid = o.getString("title_id").toUpperCase(Locale.ROOT);
             if (!profiles.containsKey(tid) || out.containsKey(tid)) continue;
             String n = o.getString("name");
@@ -248,12 +244,10 @@ public final class FrontendFolder {
     }
 
     /** Game.ready(g): its pack fits this game build and this app's shader library (reads the pack) */
-    private static boolean ready(Object g) {
+    private static boolean ready(Game g) {
         try {
-            Method m = Class.forName(P + "Game").getDeclaredMethod("ready", g.getClass());
-            m.setAccessible(true);
-            return Boolean.TRUE.equals(m.invoke(null, g));
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return Game.ready(g);
+        } catch (RuntimeException e) {
             Log.w(TAG, "[frontend] readiness unknown: " + e);
             return false;
         }

@@ -1291,12 +1291,10 @@ public final class SettingsPage {
         f.start();
     }
 
-    /** The app's focus frame in a window of Peanuts' own (PadFocus.watch, package-private) */
+    /** The app's focus frame in a window of Peanuts' own (PadFocus.watch) */
     private static void watchFocus(Window w) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PadFocus").getDeclaredMethod("watch", Window.class);
-            m.setAccessible(true);
-            m.invoke(null, w);
-        } catch (ReflectiveOperationException ignored) { /* touch still works */ }
+            dev.peanuts.app.PadFocus.watch(w);
+        } catch (RuntimeException ignored) { /* touch still works */ }
     }
 }

@@ -18,19 +18,20 @@ import java.nio.charset.StandardCharsets;
 public final class LdnGames {
     private LdnGames() {}
 
+    /** Wired by NxApp at startup so standalone LdnGames JVM tests compile without Profile */
+    private static volatile java.util.function.Function<String, String> appProfileLookup;
+
+    public static void setAppProfileLookup(java.util.function.Function<String, String> lookup) { appProfileLookup = lookup; }
+
     /** A game's local_play value ("" without the row, or without a profile): Profile.of(titleId).localPlay. The JVM test puts its own table here */
     static java.util.function.Function<String, String> profile = LdnGames::localPlayOf;
 
     private static String localPlayOf(String titleId) {
+        java.util.function.Function<String, String> f = appProfileLookup;
+        if (f == null) return "";
         try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.Profile").getDeclaredMethod("of", String.class);
-            m.setAccessible(true);
-            Object p = m.invoke(null, titleId);
-            if (p == null) return "";
-            java.lang.reflect.Field f = p.getClass().getDeclaredField("localPlay");
-            f.setAccessible(true);
-            Object v = f.get(p);
-            return v == null ? "" : v.toString();
+            String v = f.apply(titleId);
+            return v == null ? "" : v;
         } catch (Throwable t) { return ""; }
     }
 

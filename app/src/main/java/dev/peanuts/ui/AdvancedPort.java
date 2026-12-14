@@ -6,22 +6,19 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
+import dev.peanuts.app.AdvancedSettings;
+import dev.peanuts.app.AdvancedTable;
+import dev.peanuts.app.MainActivity;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * Upstream's Advanced page for Settings' search (SettingsSearch, SettingsPage): its rows that match a query, by its own search
- * (AdvancedTable.visible: every word in a row's name, label, "try this if" line or fix words; the player's rows, no developer ones), and the page opened
- * with that query typed into its search field (MainActivity.openAdvanced). By reflection: these are package-private in dev.peanuts.app. Nothing is
- * found when they change; tests/test_settings_search.py checks the names against upstream's source.
+ * Advanced page helpers for Settings' search (SettingsSearch, SettingsPage).
  */
 final class AdvancedPort {
     private AdvancedPort() {}
-
-    private static final String P = "dev.peanuts.app.";
 
     /** One of Advanced's rows: its title and its "try this if" line */
     static final class Hit {
@@ -33,20 +30,11 @@ final class AdvancedPort {
     static List<Hit> find(Context c, String query) {
         if (SettingsSearch.words(query).length == 0) return Collections.emptyList();
         try {
-            Method table = Class.forName(P + "AdvancedSettings").getDeclaredMethod("table", Context.class);
-            table.setAccessible(true);
-            Method visible = Class.forName(P + "AdvancedTable").getDeclaredMethod("visible", List.class, String.class, boolean.class, String.class);
-            visible.setAccessible(true);
-            Class<?> row = Class.forName(P + "AdvancedTable$Row");
-            Method title = row.getDeclaredMethod("title");
-            title.setAccessible(true);
-            Field tryIf = row.getDeclaredField("tryIf");
-            tryIf.setAccessible(true);
-            List<?> hits = (List<?>) visible.invoke(null, table.invoke(null, c), null, false, query);
+            List<AdvancedTable.Row> hits = AdvancedTable.visible(AdvancedSettings.table(c), null, false, query);
             List<Hit> out = new ArrayList<>();
-            for (Object r : hits) out.add(new Hit(String.valueOf(title.invoke(r)), String.valueOf(tryIf.get(r))));
+            for (AdvancedTable.Row r : hits) out.add(new Hit(String.valueOf(r.title()), String.valueOf(r.tryIf)));
             return out;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError e) {
             android.util.Log.w("peanuts", "settings search: Advanced's rows are not reachable: " + e);
             return Collections.emptyList();
         }
@@ -54,11 +42,10 @@ final class AdvancedPort {
 
     /** Settings' Advanced page, with the query in its search field; false when it could not be opened */
     static boolean open(Activity a, String query) {
+        if (!(a instanceof MainActivity)) return false;
         try {
-            Method m = a.getClass().getDeclaredMethod("openAdvanced", String.class, String.class);
-            m.setAccessible(true);
-            m.invoke(a, null, null);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            ((MainActivity) a).openAdvanced(null, null);
+        } catch (RuntimeException e) {
             android.util.Log.w("peanuts", "settings search: Advanced did not open: " + e);
             return false;
         }

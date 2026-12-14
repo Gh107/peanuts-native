@@ -112,13 +112,11 @@ public final class CheatPick {
         return p == null ? null : new File(p).getName();
     }
 
-    /** A document's path on the device (dev.peanuts.app.PathUtil, package-private there, as ModImportUi reaches it), null when it has none */
+    /** A document's path on the device (dev.peanuts.app.PathUtil), null when it has none */
     private static String path(String method, Uri u) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.PathUtil").getDeclaredMethod(method, Uri.class);
-            m.setAccessible(true);
-            return (String) m.invoke(null, u);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return "treeToPath".equals(method) ? dev.peanuts.app.PathUtil.treeToPath(u) : dev.peanuts.app.PathUtil.documentToPath(u);
+        } catch (RuntimeException e) {
             return null;
         }
     }

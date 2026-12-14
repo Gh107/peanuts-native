@@ -240,12 +240,13 @@ final class Status {
                 counts.put(k, one);
             }
             m.put("counts", counts);
-            m.put("percent", Math.round(((Number) Up.call(j, "overall")).doubleValue() * 100));
-            long eta = ((Number) Up.call(j, "shadersEta")).longValue();
-            String etaText = Up.str(Up.call(Up.k("Job"), null, "etaText", new Class<?>[] {long.class}, eta));
+            dev.peanuts.app.Job job = (dev.peanuts.app.Job) j;
+            m.put("percent", Math.round(job.overall() * 100));
+            long eta = job.shadersEta();
+            String etaText = Up.str(dev.peanuts.app.Job.etaText(eta));
             m.put("eta_s", eta >= 0 ? (Object) eta : null);
             m.put("eta", etaText.isEmpty() ? null : etaText);
-            m.put("text", Up.str(Up.call(j.getClass(), j, "statusText", new Class<?>[] {boolean.class}, alive)));   // the card's line
+            m.put("text", Up.str(job.statusText(alive)));   // the card's line
             if (state.equals("failed")) {
                 m.put("error", o.optString("error"));
                 m.put("error_detail", Up.jobText(j, "errorDetail"));

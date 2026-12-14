@@ -111,13 +111,11 @@ public final class LocalStart {
     /** The device's LAN IPv4 others reach it at (LanAddress.of), null when there is none */
     public static RoomCode.Endpoint hostAddress(Context c) { return LanAddress.of(c); }
 
-    /** Whether the game's Link Play is set to join (its lines then stay off for a Local start; the sheet says so). LinkPlay is upstream's, package-private */
+    /** Whether the game's Link Play is set to join (its lines then stay off for a Local start; the sheet says so). */
     public static boolean linkPlaySet(Context c, String titleId) {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.LinkPlay").getDeclaredMethod("env", Context.class, String.class);
-            m.setAccessible(true);
-            for (Object l : (List<?>) m.invoke(null, c, titleId)) if (String.valueOf(l).startsWith("DM_COOP=join:")) return true;
-        } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "LinkPlay.env: " + e); }
+            for (String l : dev.peanuts.app.LinkPlay.env(c, titleId)) if (String.valueOf(l).startsWith("DM_COOP=join:")) return true;
+        } catch (RuntimeException e) { Log.w(TAG, "LinkPlay.env: " + e); }
         return false;
     }
 
