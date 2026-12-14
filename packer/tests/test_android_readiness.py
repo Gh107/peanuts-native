@@ -111,5 +111,26 @@ class ReadinessJvm(unittest.TestCase):
                 self.assertNotIn('[FAIL]', r.stdout, 'a required row fails on the tested phone, where the games run: a false failure')
 
 
+class VkPushDescriptorLayoutLifetimeTests(unittest.TestCase):
+    def test_push_descriptor_set_layouts_not_destroyed_while_pipeline_layout_live(self) -> None:
+        vk_dir = REPO / 'engine/gfx/vk_android'
+        for path in sorted(vk_dir.glob('*.c')):
+            src = path.read_text(encoding='utf-8', errors='replace')
+            for match in re.finditer(r'VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR', src):
+                window = src[match.start():match.start() + 1800]
+                if 'vkCreatePipelineLayout' not in window:
+                    continue
+                create_idx = window.index('vkCreatePipelineLayout')
+                after_create = window[create_idx:create_idx + 450]
+                destroy_match = re.search(r'vkDestroyDescriptorSetLayout\s*\(', after_create)
+                if destroy_match:
+                    between = after_create[:destroy_match.start()]
+                    if 'if (rc)' not in between and 'if (r)' not in between:
+                        self.fail(
+                            f'{path.name}: destroys push-descriptor VkDescriptorSetLayout unconditionally '
+                            f'right after vkCreatePipelineLayout'
+                        )
+
+
 if __name__ == '__main__':
     unittest.main()

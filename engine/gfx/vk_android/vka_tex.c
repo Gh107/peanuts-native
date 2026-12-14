@@ -3311,6 +3311,7 @@ static int tiled_wb_kind(const vka_img *im) {
 
 static VkPipeline g_tiled_wb_pipe;
 static VkPipelineLayout g_tiled_wb_layout;
+static VkDescriptorSetLayout g_tiled_wb_dsl;
 static int tiled_wb_pipeline(void) {
     static int attempted;
     if (attempted) return g_tiled_wb_pipe != VK_NULL_HANDLE;
@@ -3322,14 +3323,16 @@ static int tiled_wb_pipeline(void) {
     VkDescriptorSetLayoutCreateInfo di = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
         .bindingCount = 2, .pBindings = bindings};
-    VkDescriptorSetLayout set;
-    if (vk.vkCreateDescriptorSetLayout(V.dev, &di, NULL, &set)) return 0;
+    if (vk.vkCreateDescriptorSetLayout(V.dev, &di, NULL, &g_tiled_wb_dsl)) return 0;
     VkPushConstantRange push = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 9 * sizeof(uint32_t)};
     VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1, .pSetLayouts = &set, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
+        .setLayoutCount = 1, .pSetLayouts = &g_tiled_wb_dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
     VkResult rc = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_tiled_wb_layout);
-    vk.vkDestroyDescriptorSetLayout(V.dev, set, NULL);
-    if (rc) return 0;
+    if (rc) {
+        vk.vkDestroyDescriptorSetLayout(V.dev, g_tiled_wb_dsl, NULL);
+        g_tiled_wb_dsl = VK_NULL_HANDLE;
+        return 0;
+    }
     VkShaderModuleCreateInfo si = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         .codeSize = sizeof SPV_BLOCK_LINEAR, .pCode = SPV_BLOCK_LINEAR};
     VkShaderModule module;
@@ -3337,6 +3340,8 @@ static int tiled_wb_pipeline(void) {
     if (rc) {
         vk.vkDestroyPipelineLayout(V.dev, g_tiled_wb_layout, NULL);
         g_tiled_wb_layout = VK_NULL_HANDLE;
+        vk.vkDestroyDescriptorSetLayout(V.dev, g_tiled_wb_dsl, NULL);
+        g_tiled_wb_dsl = VK_NULL_HANDLE;
         return 0;
     }
     VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -3349,6 +3354,8 @@ static int tiled_wb_pipeline(void) {
         g_tiled_wb_pipe = VK_NULL_HANDLE;
         vk.vkDestroyPipelineLayout(V.dev, g_tiled_wb_layout, NULL);
         g_tiled_wb_layout = VK_NULL_HANDLE;
+        vk.vkDestroyDescriptorSetLayout(V.dev, g_tiled_wb_dsl, NULL);
+        g_tiled_wb_dsl = VK_NULL_HANDLE;
     }
     return rc == VK_SUCCESS;
 }
@@ -3434,6 +3441,7 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     #define B2T_SKIP(why, ...) do { if (atomic_fetch_add(&skip_log, 1) < 16) VLOG("buffer -> texture copy into serial %llu %ux%u format %#x level %u layer %u: not mirrored into its storage: " why, \
         (unsigned long long)(im ? im->serial : 0), im ? im->w : 0, im ? im->h : 0, t ? t->d.format : 0, level, layer, ##__VA_ARGS__); return 0; } while (0)
     if (!V.push_desc) B2T_SKIP("no push descriptors");
+    if (!sbuf) B2T_SKIP("no source buffer");
     if (!im || !t) B2T_SKIP("no image or texture");
     if (im->par) B2T_SKIP("a level child image");
     if (!t->mem || !t->pool) B2T_SKIP("no storage (mem %p pool %p)", (void *)t->mem, (const void *)t->pool);
@@ -3462,7 +3470,7 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     if (groups > V.props.limits.maxComputeWorkGroupCount[0]) B2T_SKIP("%llu workgroups, limit %u", (unsigned long long)groups, V.props.limits.maxComputeWorkGroupCount[0]);
     if (!tiled_wb_pipeline()) B2T_SKIP("the block-linear pipeline was not made");
     VkDeviceSize align = V.props.limits.minStorageBufferOffsetAlignment, dst_off = 0, so = soff; VkBuffer dst;
-    if (!vka_addr((uintptr_t)t->mem + base, bytes, &dst, &dst_off, NULL)) B2T_SKIP("the level storage %p + %#llx (%#llx bytes) is not in placed guest RAM", (void *)t->mem, (unsigned long long)base, (unsigned long long)bytes);   // PEANUTS(upstream-candidate): the level alone, not all of the texture: what a lazily placed pool has placed in one piece
+    if (!vka_addr((uintptr_t)t->mem + base, bytes, &dst, &dst_off, NULL) || !dst) B2T_SKIP("the level storage %p + %#llx (%#llx bytes) is not in placed guest RAM", (void *)t->mem, (unsigned long long)base, (unsigned long long)bytes);   // PEANUTS(upstream-candidate): the level alone, not all of the texture: what a lazily placed pool has placed in one piece
     if (dst_off % 4) B2T_SKIP("storage offset %#llx not 4-byte aligned", (unsigned long long)dst_off);
     VkDeviceSize dst_base = dst_off / align * align, dst_bytes = dst_off - dst_base + bytes, src_base = so / align * align, src_bytes = so - src_base + span;
     if (dst_bytes > V.props.limits.maxStorageBufferRange || src_bytes > V.props.limits.maxStorageBufferRange) B2T_SKIP("storage range %#llx / source range %#llx over the limit %#x", (unsigned long long)dst_bytes, (unsigned long long)src_bytes, V.props.limits.maxStorageBufferRange);
