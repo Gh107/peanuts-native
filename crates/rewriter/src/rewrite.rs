@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+
 //! Complete ARM64 NSO/NRO rewriter (`patch_nso.py` equivalent).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -15,7 +18,9 @@ use crate::asm::{
 use crate::eh_frame::{data_blocks, function_starts};
 use crate::{jumptab, x18fn};
 use crate::nso::Module;
-use crate::patches::{apply_patch_ops, AppliedCut, ObsEntry, PatchApplyContext, PatchDiagnostic, PatchError, PatchTables};
+use crate::patches::{
+    apply_patch_ops, AppliedCut, FrameStepCtx, ObsEntry, PatchApplyContext, PatchDiagnostic, PatchError, PatchTables,
+};
 use crate::spin::{emit_spin_pc, find_all_spin_regions, spin_rebranch, SpinNodeKind, SpinRegion, SPIN_WIN};
 
 #[derive(Debug, Error)]
@@ -54,6 +59,8 @@ pub struct RewriteOptions<'a> {
     /// The game profile's `game.tsv` build rows (`parse_game_tsv_builds`; patch_nso.py with DM_GAME): a build of this module listed there writes no
     /// `<name>.match.tsv`, and the table lists the module's listed builds that have cuts.
     pub profile_builds: Option<&'a [crate::patches::ProfileBuild]>,
+    /// Optional patch variant name (`DM_PATCH_VARIANT`, e.g. `"43"` or `"60"`), selecting `VARIANT_CUTS` for the build.
+    pub variant: Option<&'a str>,
 }
 
 impl<'a> Default for RewriteOptions<'a> {
@@ -67,6 +74,7 @@ impl<'a> Default for RewriteOptions<'a> {
             front_override: None,
             match_rules: None,
             profile_builds: None,
+            variant: None,
         }
     }
 }
@@ -520,7 +528,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         img.resize(img.len() + bss, 0);
     }
 
-    let (file_image_len, key_page_off, mut image_size, patch_off, back_off) = if far {
+    let (file_image_len, key_page_off, mut image_size, mut patch_off, back_off) = if far {
         let fil = (img.len() + 0x3FFF) & !0x3FFF;
         let kpo = (img.len() + bss + 0x3FFF) & !0x3FFF;
         let isz = kpo + 0x4000;
@@ -532,9 +540,18 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         let po = (img.len() + 0xFFFF) & !0xFFFF;
         (0, kpo, 0, po as isize, 0)
     };
-    let _ = &mut image_size;
 
     let build_id = module.build_id_hex16();
+    let frame_step = if opts.module_name == "main" {
+        opts.patch_tables.and_then(|t| t.frame_steps.get(&build_id))
+    } else {
+        None
+    };
+    let fs_clock = frame_step.is_some_and(|p| p.reads_state());
+    if !far && fs_clock && key_page_off + 0x8000 > patch_off as usize {
+        patch_off = ((key_page_off + 0x8000 + 0xFFFF) & !0xFFFF) as isize;
+    }
+
     let mut cuts: Vec<AppliedCut> = Vec::new();
     let mut obs_list: Vec<ObsEntry> = Vec::new();
     let mut rules: BTreeMap<String, String> = BTreeMap::new();
@@ -550,13 +567,38 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         rules.extend(tables.rules.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
 
+    if let Some(var) = opts.variant.filter(|v| !v.is_empty())
+        && let Some(vc) = opts.patch_tables.and_then(|t| t.variant_cuts.get(var)).and_then(|m| m.get(&build_id))
+    {
+        let have: BTreeSet<usize> = cuts.iter().map(|c| c.offset).collect();
+        let overlap: Vec<usize> = vc.iter().map(|c| c.offset).filter(|o| have.contains(o)).collect();
+        if !overlap.is_empty() {
+            return Err(PatchError::Invalid(format!(
+                "variant {var} cuts overlap the build's own CUTS at {overlap:?}"
+            ))
+            .into());
+        }
+        cuts.extend(vc.iter().cloned());
+    }
+
     // Function-matched cuts for a build without registered ones (patch_nso.py "if BUILD_ID not in PATCHES['CUTS']"): the rules of this module name
     let mut match_tsv: Option<String> = None;
     let registered = opts.patch_tables.map(|t| t.cuts.contains_key(&build_id)).unwrap_or(false);
     if !registered {
-        let mut outcomes = Vec::new();
-        if let Some(rs) = opts.match_rules.and_then(|m| m.get(opts.module_name)) {
-            let got = crate::nso_match::resolve(&img, text_end, rs, &mut outcomes).map_err(RewriteError::Internal)?;
+        let mut patch_outcomes = Vec::new();
+        if let Some(rs) = opts.patch_tables.and_then(|t| t.match_cuts.get(opts.module_name)) {
+            let got = crate::nso_match::resolve(&img, text_end, rs, &mut patch_outcomes).map_err(RewriteError::Internal)?;
+            cuts.extend(got);
+        }
+        let mut sdk_outcomes = Vec::new();
+        let builtin_sdk = if opts.match_rules.is_none() && opts.module_name == "sdk" {
+            Some(crate::nso_match::builtin_sdk_match_rules())
+        } else {
+            None
+        };
+        let sdk_rules = opts.match_rules.or(builtin_sdk.as_ref());
+        if let Some(rs) = sdk_rules.and_then(|m| m.get(opts.module_name)) {
+            let got = crate::nso_match::resolve(&img, text_end, rs, &mut sdk_outcomes).map_err(RewriteError::Internal)?;
             cuts.extend(got);
         }
         // the profile's build rows: this module's builds the game was brought up on (own), and those of them with cuts (known), in row order
@@ -571,7 +613,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
                 }
             }
         }
-        if !own.contains(&build_id) && (!known.is_empty() || !outcomes.is_empty()) {
+        if !own.contains(&build_id) && (!known.is_empty() || !patch_outcomes.is_empty() || !sdk_outcomes.is_empty()) {
             let mut t = format!(
                 "# {} {build_id}: not a registered build. registered: build ID, display version, cuts; patch (the game profile's) or sdk (SDK-wide): name, cut offsets or -, implementation or why not\n",
                 opts.module_name
@@ -579,12 +621,14 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             for (bid, disp, n) in &known {
                 t.push_str(&format!("registered\t{bid}\t{disp}\t{n}\n"));
             }
-            for (name, offs, why) in &outcomes {
-                let o = match offs {
-                    Some(v) if !v.is_empty() => v.iter().map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(","),
-                    _ => "-".to_string(),
-                };
-                t.push_str(&format!("sdk\t{name}\t{o}\t{why}\n"));
+            for (kind, outcomes) in [("patch", &patch_outcomes), ("sdk", &sdk_outcomes)] {
+                for (name, offs, why) in outcomes {
+                    let o = match offs {
+                        Some(v) if !v.is_empty() => v.iter().map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(","),
+                        _ => "-".to_string(),
+                    };
+                    t.push_str(&format!("{kind}\t{name}\t{o}\t{why}\n"));
+                }
             }
             match_tsv = Some(t);
         }
@@ -616,6 +660,41 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         let (applied, diags) = apply_patch_ops(&mut img, &ctx, manifest);
         cuts.extend(applied);
         diagnostics.extend(diags);
+    }
+
+    // ---- Unreal console variables in main (ue_cvar.rs) ----
+    let ue_cvars = if opts.module_name == "main" {
+        crate::ue_cvar::find_all(&img, text_end, ro_off, data_off).0
+    } else {
+        Vec::new()
+    };
+
+    // ---- Target frame rate in main (fps_target.rs) ----
+    let fps_target = if opts.module_name == "main" {
+        crate::fps_target::find(&img, text_end, ro_off, data_off).0
+    } else {
+        None
+    };
+
+    // ---- Unreal's FMallocBinned3 (any module: ue_malloc.rs) ----
+    let (ue_malloc, ue_malloc_why) = crate::ue_malloc::find(&img, text_end, ro_off, data_off);
+    let ue_tls = ue_malloc.as_ref().and_then(|m| crate::ue_malloc::tls_pair(&img, text_end, &m.calls));
+    let ue_self = ue_malloc
+        .as_ref()
+        .map(|m| crate::ue_malloc::self_stores(&img, text_end, &m.calls))
+        .unwrap_or((0, 0));
+    if let Some(ref um) = ue_malloc {
+        let new_hex = hex::encode(NOP.to_le_bytes());
+        for &call_off in &um.calls {
+            let orig_hex = hex::encode(&img[call_off..call_off + 4]);
+            cuts.push(AppliedCut {
+                offset: call_off,
+                orig_hex,
+                new_hex: new_hex.clone(),
+                reason: format!("{ue_malloc_why}: the constructor call at {call_off:#x} → nop, gate OBS_UE_MALLOC on it (ue_malloc.py)"),
+            });
+            put_word(&mut img, call_off, NOP);
+        }
     }
 
     // ---- Unreal's engine address region (main: ue_region.rs finds the store of its size right before nninitStartup reserves it, without a build ID) ----
@@ -1221,11 +1300,27 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         put_word(&mut img, a, b_entry);
     }
 
-    // ---- Observation gates: the registered ones, then those the SDK's own symbols name (region_gates, stdalloc_gates) ----
+    // ---- Observation gates: the registered ones, then those the SDK's own symbols name (region_gates, stdalloc_gates), FMallocBinned3, and ue_region ----
     {
         let in_window = |o: usize| windows.iter().any(|w| w[0] <= o && o < *w.last().unwrap() + 4);
         let (extra, _why_not) = crate::sdkgates::sdk_gates(&img, text_end, &|o| kinds.contains_key(&o) || in_window(o));
         obs_list.extend(extra);
+        if let Some(ref um) = ue_malloc {
+            for &call_off in &um.calls {
+                if kinds.contains_key(&call_off) || in_window(call_off) {
+                    return Err(RewriteError::Internal(format!(
+                        "FMallocBinned3 gate conflicts with a rewrite site {call_off:#x}"
+                    )));
+                }
+                obs_list.push(ObsEntry {
+                    offset: call_off,
+                    oid: crate::ue_malloc::OBS_UE_MALLOC,
+                    orig_word_hex: format!("{NOP:08x}"),
+                    reason: "FMallocBinned3 constructor call (cut): the object in x0; the host puts its allocator's vtable in (hle_uemalloc.c)"
+                        .to_string(),
+                });
+            }
+        }
         // Unreal's engine region: the gate on the store of its size, which the callback changes in that register and x1, the size the call asks for
         if let Some((off, reg, x1_mov)) = ue_region {
             if kinds.contains_key(&off) || in_window(off) {
@@ -1287,6 +1382,111 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         put_word(&mut img, ob.offset, b_entry);
         bump("obs");
     }
+
+    // ---- Frame step in whole vsyncs (FRAME_STEP / step_* rows) ----
+    let mut fs_state_off = 0usize;
+    let mut render_scale = 0u8;
+    let mut use_fs_state = false;
+    if fs_clock {
+        fs_state_off = key_page_off + 0x4000;
+        if far {
+            image_size = fs_state_off + 0x4000;
+        }
+        if fs_state_off % 0x1000 != 0
+            || (!far && fs_state_off + 0x48 > patch_off as usize)
+            || (fs_state_off < img.len() && img[fs_state_off..].iter().any(|&b| b != 0))
+        {
+            return Err(RewriteError::Internal("frame step state page".into()));
+        }
+    }
+    if let Some(prog) = frame_step {
+        emitter.use_area(0);
+        let put_kind = if fs_clock { "frame_step" } else { "stub" };
+        struct Ctx<'a> {
+            img: &'a mut Vec<u8>,
+            emitter: &'a mut PatchEmitter,
+            cuts: &'a mut Vec<AppliedCut>,
+            kinds: &'a BTreeMap<usize, SiteKind>,
+            windows: &'a [Vec<usize>],
+            stats: &'a mut BTreeMap<String, usize>,
+            put_kind: &'static str,
+            fs_state_off: Option<i64>,
+            used_state: bool,
+            render_scale: u8,
+        }
+        impl<'a> FrameStepCtx for Ctx<'a> {
+            fn here(&self) -> i64 {
+                self.emitter.here()
+            }
+            fn emit(&mut self, word: u32) {
+                self.emitter.emit(word);
+            }
+            fn site(&self, offset: usize, orig_hex: &str) -> Result<(), PatchError> {
+                let ob = hex::decode(orig_hex).map_err(|e| PatchError::Invalid(e.to_string()))?;
+                if offset + ob.len() > self.img.len() || self.img[offset..offset + ob.len()] != ob[..] {
+                    return Err(PatchError::ExpectMismatch {
+                        offset,
+                        found: hex::encode(&self.img[offset..offset + ob.len().min(self.img.len() - offset)]),
+                        expected: orig_hex.to_string(),
+                    });
+                }
+                for o in (offset..offset + ob.len()).step_by(4) {
+                    let in_win = self.windows.iter().any(|seg| seg[0] <= o && o < *seg.last().unwrap() + 4);
+                    if self.kinds.contains_key(&o) || in_win {
+                        return Err(PatchError::Invalid(format!("frame step site is a rewrite site {o:#x}")));
+                    }
+                }
+                Ok(())
+            }
+            fn put(&mut self, offset: usize, words: &[u32], reason: &str) -> Result<(), PatchError> {
+                let end = offset + 4 * words.len();
+                let old = self.img[offset..end].to_vec();
+                for (i, &w) in words.iter().enumerate() {
+                    put_word(self.img, offset + 4 * i, w);
+                }
+                let new_b = self.img[offset..end].to_vec();
+                self.cuts.push(AppliedCut {
+                    offset,
+                    orig_hex: hex::encode(&old),
+                    new_hex: hex::encode(&new_b),
+                    reason: reason.to_string(),
+                });
+                *self.stats.entry(self.put_kind.to_string()).or_insert(0) += 1;
+                Ok(())
+            }
+            fn state(&mut self) -> Result<i64, PatchError> {
+                let Some(s) = self.fs_state_off else {
+                    return Err(PatchError::Invalid("frame step stub unexpectedly requested state page".into()));
+                };
+                self.used_state = true;
+                Ok(s)
+            }
+            fn set_render_scale(&mut self, val: u8) {
+                self.render_scale = val;
+            }
+        }
+        let mut ctx = Ctx {
+            img: &mut img,
+            emitter: &mut emitter,
+            cuts: &mut cuts,
+            kinds: &kinds,
+            windows: &windows,
+            stats: &mut stats,
+            put_kind,
+            fs_state_off: if fs_clock { Some(fs_state_off as i64) } else { None },
+            used_state: false,
+            render_scale: 0,
+        };
+        prog.execute(&mut ctx)?;
+        render_scale = ctx.render_scale;
+        use_fs_state = ctx.used_state || render_scale != 0;
+        if fs_clock != use_fs_state {
+            return Err(RewriteError::Internal("frame step reads_state".into()));
+        }
+    }
+    let mut bump = |k: &str| {
+        *stats.entry(k.to_string()).or_insert(0) += 1;
+    };
 
     // ---- Parallel Spin Wait Search & Emission ----
     let mut spin_touched: BTreeSet<usize> = kinds.keys().copied().collect();
@@ -1497,6 +1697,38 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     }
     if opts.target == RewriteTarget::Android {
         let _ = writeln!(fixups_tsv, "# TARGET_ANDROID\t1");
+    }
+    if fs_state_off != 0 && use_fs_state {
+        let _ = writeln!(fixups_tsv, "# FPS_STATE_OFF\t{fs_state_off:#x}");
+    }
+    if ue_self.0 != 0 {
+        let _ = writeln!(fixups_tsv, "# UE_MALLOC_SELF\t{:#x}", ue_self.0);
+        let _ = writeln!(fixups_tsv, "# UE_MALLOC_SELF_PTR\t{:#x}", ue_self.1);
+    }
+    if let Some((alloc, free)) = ue_tls {
+        let _ = writeln!(fixups_tsv, "# UE_TLS_ALLOC\t{alloc:#x}");
+        let _ = writeln!(fixups_tsv, "# UE_TLS_FREE\t{free:#x}");
+    }
+    if let Some(ref um) = ue_malloc {
+        let _ = writeln!(fixups_tsv, "# UE_MALLOC_VT\t{:#x}", um.vt);
+        let _ = writeln!(fixups_tsv, "# UE_MALLOC_SLOT\t{:#x}", um.slot);
+    }
+    if let Some((ptr, field)) = fps_target {
+        let _ = writeln!(fixups_tsv, "# FPS_TARGET_PTR\t{ptr:#x}");
+        let _ = writeln!(fixups_tsv, "# FPS_TARGET_FIELD\t{field:#x}");
+    }
+    for (n, o) in &ue_cvars {
+        let _ = writeln!(fixups_tsv, "# UE_CVAR:{n}\t{o:#x}");
+    }
+    if render_scale != 0 {
+        let _ = writeln!(fixups_tsv, "# RENDER_SCALE\t1");
+    }
+    if opts.module_name == "main"
+        && let Some(caps) = opts.patch_tables.and_then(|t| t.capabilities.get(&build_id))
+    {
+        for cap in caps {
+            let _ = writeln!(fixups_tsv, "# {cap}\t1");
+        }
     }
     let _ = writeln!(fixups_tsv, "# BUILD_ID\t{build_id}");
 
