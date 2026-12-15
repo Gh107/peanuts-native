@@ -85,20 +85,60 @@ public final class GpuDriver {
         else Prefs.of(c).edit().putString(k, v).commit();
     }
 
-    /** The driver a game starts with: its own pick, else the recommended one for this phone (Prefs.recommendedDriver: only one installed here), else the default; null = the
-     *  system's (also when the picked one was removed) */
-    public static Info selected(Context c, String titleId) {
-        String s = choice(c, titleId);
-        if (s == null) s = Prefs.recommendedDriver(c, titleId);
+    /** Pure resolution of a program's driver choice before global fallback: target choice, fallback card choice, target recommended, then fallback recommended. */
+    static String resolveChoice(String titleId, String fallbackTitleId,
+            java.util.function.Function<String, String> choiceOf,
+            java.util.function.Function<String, String> recommendedOf) {
+        String s = titleId == null ? null : choiceOf.apply(titleId);
+        boolean hasFallback = fallbackTitleId != null && !fallbackTitleId.isEmpty()
+                && (titleId == null || !fallbackTitleId.equalsIgnoreCase(titleId));
+        if (s == null && hasFallback) s = choiceOf.apply(fallbackTitleId);
+        if (s == null && titleId != null) s = recommendedOf.apply(titleId);
+        if (s == null && hasFallback) s = recommendedOf.apply(fallbackTitleId);
+        return s;
+    }
+
+    /** Pure resolution of the effective driver folder name (null = system driver), applying {@link #SYSTEM} and global default fallback. */
+    static String resolveDriverName(String titleId, String fallbackTitleId,
+            java.util.function.Function<String, String> choiceOf,
+            java.util.function.Function<String, String> recommendedOf,
+            String globalDriver) {
+        String s = resolveChoice(titleId, fallbackTitleId, choiceOf, recommendedOf);
+        if (s == null) return globalDriver != null && !globalDriver.isEmpty() && !SYSTEM.equals(globalDriver) ? globalDriver : null;
+        return SYSTEM.equals(s) ? null : s;
+    }
+
+    private static Info infoForChoice(Context c, String s) {
         if (s == null) return selected(c);
         if (s.equals(SYSTEM)) return null;
         for (Info i : installed(c)) if (i.dir.getName().equals(s)) return i;
         return null;
     }
 
+    /** The driver a game starts with: its own pick, else the recommended one for this phone (Prefs.recommendedDriver: only one installed here), else the default; null = the
+     *  system's (also when the picked one was removed) */
+    public static Info selected(Context c, String titleId) {
+        String s = choice(c, titleId);
+        if (s == null) s = Prefs.recommendedDriver(c, titleId);
+        return infoForChoice(c, s);
+    }
+
+    /** The driver a game starts with, falling back to {@code fallbackTitleId} when {@code titleId} has no explicit choice of its own. */
+    public static Info selected(Context c, String titleId, String fallbackTitleId) {
+        if (fallbackTitleId == null || fallbackTitleId.isEmpty() || fallbackTitleId.equalsIgnoreCase(titleId)) {
+            return selected(c, titleId);
+        }
+        String s = resolveChoice(titleId, fallbackTitleId, id -> choice(c, id), id -> Prefs.recommendedDriver(c, id));
+        return infoForChoice(c, s);
+    }
+
     /** The host's switch for a run of a game (before env.txt, whose lines win) and a line for the log */
     static String env(Context c, String titleId, List<String> env) {
-        Info i = selected(c, titleId);
+        return env(c, titleId, null, env);
+    }
+
+    static String env(Context c, String titleId, String fallbackTitleId, List<String> env) {
+        Info i = selected(c, titleId, fallbackTitleId);
         if (i == null) return "GPU driver: system";
         env.add("DM_VK_DRIVER=" + i.dir.getPath());
         return "GPU driver: " + i.label() + " (" + i.dir + ")";
@@ -106,8 +146,12 @@ public final class GpuDriver {
 
     // PEANUTS begin: match the launch driver's overrides before creating a Vulkan device.
     static boolean launchesSystem(Context c, String titleId) {
+        return launchesSystem(c, titleId, null);
+    }
+
+    static boolean launchesSystem(Context c, String titleId, String fallbackTitleId) {
         List<String> lines = new ArrayList<>();
-        env(c, titleId, lines);
+        env(c, titleId, fallbackTitleId, lines);
         lines.addAll(AdvancedSettings.lines(c, titleId, GameActivity.PROTECTED));
         File files = c.getExternalFilesDir(null);
         lines.addAll(driverFileLines(new File(files, "env.txt")));

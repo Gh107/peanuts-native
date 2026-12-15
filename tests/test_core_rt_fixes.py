@@ -253,6 +253,43 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("DY_SET1(dt, dt_on,", block)
         self.assertIn("DY_SET1(dw, (uint32_t)(dt_on && d->ds.dw),", block)
 
+    def test_nvn_bind_program_host_arena_and_cb_enabled(self) -> None:
+        hle_c = (ROOT / "engine/gfx/nvn/hle_nvn.c").read_text(encoding="utf-8")
+        progsnap_h = (ROOT / "engine/gfx/nvn/nvn_progsnap.h").read_text(encoding="utf-8")
+        obj_h = (ROOT / "engine/gfx/nvn/nvn_obj.h").read_text(encoding="utf-8")
+
+        self.assertIn("nvn_snap_arena_t", progsnap_h)
+        self.assertIn("nvn_prog_snap_cached", progsnap_h)
+        self.assertIn("uint8_t cb_disabled;", obj_h)
+
+        bind_block = re.search(
+            r"NVN\(nvnCommandBufferBindProgram,.*?\n\}",
+            hle_c,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(bind_block, "nvnCommandBufferBindProgram missing in hle_nvn.c")
+        self.assertIn("pk_bind_snap(g, key, &ok)", bind_block.group(0))
+        self.assertIn("REC(c, OP_BIND_PROGRAM, p_bind_program)", bind_block.group(0))
+        self.assertIn("o->cb_disabled", hle_c)
+        self.assertIn(
+            "NVN_NOPROTO(nvnCommandBufferSetCommandMemoryCallbackEnabled, void, NVNcommandBuffer *c, uint32_t on) { CB(c)->cb_disabled = !B(on); }",
+            hle_c,
+        )
+
+    def test_android_execute_program_driver_fallback(self) -> None:
+        gpu_driver = (ROOT / "app/src/main/java/dev/peanuts/app/GpuDriver.java").read_text(encoding="utf-8")
+        game_act = (ROOT / "app/src/main/java/dev/peanuts/app/GameActivity.java").read_text(encoding="utf-8")
+        prog_sw = (ROOT / "app/src/main/java/dev/peanuts/app/ProgramSwitchActivity.java").read_text(encoding="utf-8")
+        main_act = (ROOT / "app/src/main/java/dev/peanuts/app/MainActivity.java").read_text(encoding="utf-8")
+
+        self.assertIn("resolveChoice(", gpu_driver)
+        self.assertIn("public static Info selected(Context c, String titleId, String fallbackTitleId)", gpu_driver)
+        self.assertIn("driverFallbackId()", game_act)
+        self.assertIn("peanuts_driver_fallback_id", game_act)
+        self.assertIn("peanuts_driver_fallback_id", main_act)
+        self.assertIn("switched.cardId", main_act)
+        self.assertIn("final String token, paramFile, who, cardId;", prog_sw)
+
 
 if __name__ == "__main__":
     unittest.main()
