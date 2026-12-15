@@ -637,6 +637,19 @@ static int init_once(void) {
     V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV, 0);
+    // PEANUTS: Qualcomm Stock (Adreno 840) can retain internal maps across vkUnmapMemory on PlacedMap; prefer ExportedAlias when available.
+    if ((V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY || (V.driver_id == 0 && V.props.vendorID == 0x5143u)) &&
+        x_fd && vka_fd_enabled()) {
+        if (!V.fd_alias) {
+            char why[160];
+            V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
+            VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
+        }
+        if (V.fd_alias && V.placed) {
+            VLOG("guest placed memory: disabled in favor of exported alias on QualcommStock (DM_VK_FD_ALIAS=0: use placed)");
+            V.placed = V.placed_range = V.unmap_reserve = 0;
+        }
+    }
     // PEANUTS begin: an advertised placed-map feature can still reject guest pool remaps (#47, PanVK).
     if (placed && V.placed) {
         char why[160]; V.placed = peanuts_placed_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
