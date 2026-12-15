@@ -272,8 +272,13 @@ pub const fn tex_cache_cap_mb(
 
 pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
     let backend = classify_backend(input.driver_id, input.vendor_id, input.api_version);
+    // Qualcomm Stock drivers (Adreno 840 0x8034a02c) can retain internal file mappings across
+    // vkUnmapMemory on PlacedMap allocations; prefer DMA-BUF ExportedAlias when both work.
+    let prefer_fd_alias = backend == PnGpuBackend::QualcommStock && input.has_fd_alias;
     let mem_strategy = if input.force_shadow {
         PnMemStrategy::ShadowBufferPool
+    } else if prefer_fd_alias {
+        PnMemStrategy::ExportedAlias
     } else if input.has_placed {
         PnMemStrategy::PlacedMap
     } else if input.has_fd_alias {

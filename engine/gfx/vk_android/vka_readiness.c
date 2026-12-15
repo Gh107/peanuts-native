@@ -259,13 +259,13 @@ static int has_dev_ext(const VkExtensionProperties *de, uint32_t nde, const char
 // Unadvertised placed maps remain supported (vka_dev.c vka_placed_probe: Qualcomm 512.863).
 static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int v12, int bda_ext, int map2_ext, int fd_ext, int advertised, outbuf *o, int *fd_alias) {
     mem_probe_res res;
-    probe_memory_impl(gipa, inst, pd, v12, bda_ext, map2_ext, fd_ext, advertised, 0, &res);
+    probe_memory_impl(gipa, inst, pd, v12, bda_ext, map2_ext, fd_ext, advertised, 1, &res);
     if (res.dev_err) { put(o, "memory.placedUsable=0\nmemory.placedProbe=%s\n", res.why_placed); return 0; }
     put(o, "placed.probe.map2Available=%d\n", res.map2_avail);
     put(o, "memory.placedUsable=%d\nmemory.placedProbe=%s\n", res.placed_ok, res.why_placed);
-    if (!res.placed_ok && fd_ext && vka_fd_enabled()) {
+    if (fd_ext && vka_fd_enabled()) {
         *fd_alias = res.fd_alias;
-        put(o, "memory.fdAlias=%d\nmemory.fdAliasProbe=%s\n", *fd_alias, res.why_fd);
+        if (!res.placed_ok) put(o, "memory.fdAlias=%d\nmemory.fdAliasProbe=%s\n", *fd_alias, res.why_fd);
     }
     if (!res.placed_ok && !*fd_alias) {
         put(o, "memory.shadowPool=%d\nmemory.shadowPoolProbe=%s\n", res.shadow_pool, res.why_shadow);
@@ -458,7 +458,9 @@ static const char *hal_select_backend(int driver_id, uint32_t vendor_id, uint32_
     if (driver_id == VK_DRIVER_ID_MESA_PANVK) return "MaliPanVk";
     if (driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY ||
         (driver_id == VK_DRIVER_ID_MESA_RADV && (vendor_id == 0x144d || vendor_id == 0x1002))) return "XclipseRadv";
+    if (driver_id == 7 /* VK_DRIVER_ID_IMAGINATION_PROPRIETARY */) return "PowerVr";
     if (vendor_id == 0x13b5) return "MaliStock";
+    if (vendor_id == 0x1010) return "PowerVr";
     if (vendor_id == 0x5143) return "QualcommStock";
     return "GenericFallback";
 }
@@ -603,7 +605,6 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     mem_probe_res mres;
     probe_memory_impl(gipa, inst, pd, v12, bda_ext, map2_ext, fd_ext, placed_ext, 1, &mres);
     int placed_hidden = !placed_ext && mres.placed_ok;
-    const char *mem_strategy = mres.placed_ok ? "PlacedMap" : mres.fd_alias ? "ExportedAlias" : "ShadowBufferPool";
 
     // Driver, subgroup, and maintenance3 properties (works on Vulkan 1.1+ via SubgroupProperties + KHR_driver_properties)
     VkPhysicalDeviceDriverProperties pdr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -671,6 +672,10 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     for (uint32_t i = 0; i < mp.memoryHeapCount; i++) if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local_bytes += mp.memoryHeaps[i].size;
 
     const char *backend = hal_select_backend((v12 || drv_ext) ? (int)pdr.driverID : 0, p.vendorID, p.apiVersion);
+    const char *mem_strategy = (!strcmp(backend, "QualcommStock") && mres.fd_alias) ? "ExportedAlias"
+                             : mres.placed_ok ? "PlacedMap"
+                             : mres.fd_alias ? "ExportedAlias"
+                             : "ShadowBufferPool";
     const char *tier = v13 ? "1.3+" : v11 ? "1.1/1.2" : "1.0";
     const char *custom_tag = vka_driver_tag();
 

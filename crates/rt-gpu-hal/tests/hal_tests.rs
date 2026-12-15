@@ -461,6 +461,41 @@ fn powervr_and_malistock_image_aliasing_quirks() {
     });
     assert_eq!(mali.backend, PnGpuBackend::MaliStock);
     assert_ne!(mali.quirks & PN_QUIRK_NO_IMAGE_ALIASING, 0);
+
+    // Qualcomm Stock prefers ExportedAlias when both PlacedMap and fd_alias work (avoids KGSL vkUnmapMemory retention).
+    let adreno840 = evaluate_hal(&PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        vendor_id: VK_VENDOR_QUALCOMM,
+        device_id: 0x4405_0a31,
+        has_placed: true,
+        has_fd_alias: true,
+        has_bcn_native: true,
+        has_null_descriptor: true,
+        ram_total_mb: 15559,
+        ram_available_mb: 9898,
+        ..Default::default()
+    });
+    assert_eq!(adreno840.backend, PnGpuBackend::QualcommStock);
+    assert_eq!(adreno840.mem_strategy, PnMemStrategy::ExportedAlias);
+
+    // Without fd_alias, QualcommStock still uses PlacedMap; Turnip keeps PlacedMap when both exist.
+    let qcom_placed_only = evaluate_hal(&PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        vendor_id: VK_VENDOR_QUALCOMM,
+        has_placed: true,
+        has_fd_alias: false,
+        ..Default::default()
+    });
+    assert_eq!(qcom_placed_only.mem_strategy, PnMemStrategy::PlacedMap);
+
+    let turnip_both = evaluate_hal(&PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_MESA_TURNIP,
+        vendor_id: VK_VENDOR_QUALCOMM,
+        has_placed: true,
+        has_fd_alias: true,
+        ..Default::default()
+    });
+    assert_eq!(turnip_both.mem_strategy, PnMemStrategy::PlacedMap);
 }
 
 #[test]
