@@ -57,7 +57,7 @@ default is 3, and `--repeat 1` is a quick check whose tracked-metric regression 
 
 `--sim-mali` sets the `DM_VK_FORCE_SHADOW`, `DM_VK_FORCE_BCN_FALLBACK` and `DM_VK_FORCE_NO_NULL_DESC` flags.
 `--filter <prefix>` runs only the matching scenarios. `--inject <name>` builds with a compile-time
-`TESTLAB_INJECT_<NAME>` injection (`leak`, `slow` or `bcn`) in `build/testlab/android-inject-<name>`, writes
+`TESTLAB_INJECT_<NAME>` injection (`leak`, `slow`, `bcn` or `clear`) in `build/testlab/android-inject-<name>`, writes
 `injected=<name>` into the report sidecar and labels verdicts `[injected=<name>]`; an injected report cannot be used
 as a baseline and `--save-baseline` with `--inject` is refused. `--match-baseline-state` sets the device `performance_mode` to
 the value in the baseline sidecar for the run and restores the original value afterwards. `--save-baseline` copies
