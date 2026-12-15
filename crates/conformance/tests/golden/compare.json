@@ -12,7 +12,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -92,6 +93,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -110,7 +119,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -190,6 +200,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -208,7 +226,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -288,6 +307,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -306,7 +333,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -386,6 +414,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -404,7 +440,8 @@
       "NEW-FAIL  rg.coalesce  aliased  status=FAIL\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -484,6 +521,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -502,7 +547,8 @@
       "NEW-FAIL  rg.coalesce  aliased  status=FAIL\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -582,6 +628,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -600,7 +654,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -680,6 +735,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -698,7 +761,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -778,6 +842,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -796,7 +868,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -876,6 +949,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -894,7 +975,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -974,6 +1056,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -992,7 +1082,8 @@
       "PASS  rg.coalesce  shadow [sim]  status=PASS-FALLBACK\n",
       "PASS  perf.soak  shadow [sim]  status=PASS-FALLBACK\n",
       "PASS  fg.chain_smoke  dummy_desc [sim]  status=PASS-FALLBACK\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  shadow [sim]  status=PASS-FALLBACK\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1072,6 +1163,14 @@
       "    \"simulated\": true,\n",
       "    \"reason\": \"status=PASS-FALLBACK\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"shadow\",\n",
+      "    \"simulated\": true,\n",
+      "    \"reason\": \"status=PASS-FALLBACK\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -1106,7 +1205,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=1 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=1 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1186,6 +1286,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -1204,7 +1312,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=1 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=1 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1284,6 +1393,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -1302,7 +1419,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg skipped: missing metric; tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1319,7 +1437,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms skipped: missing metric\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1336,7 +1455,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms skipped: missing metric\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1353,7 +1473,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1370,7 +1491,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  fps_avg=137.61 (baseline 153.07, 10.10% worse > 10%)\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1387,7 +1509,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1404,7 +1527,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  cpu_frame_ms=6.79 (baseline 5.90, 15.10% worse > 15%)\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1421,7 +1545,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "NEW-FAIL  perf.soak  aliased  slope_rss_mb=3.00 > max 2.0\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1438,7 +1563,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 12% (max(scenarios.toml 10%, 2 x baseline spread 6.00% = 12.00%) = 12% (baseline spread))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1455,7 +1581,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  fps_avg=122.46 (baseline 153.07, 20.00% worse > 12% [rule: max(scenarios.toml 10%, 2 x baseline spread 6.00% = 12.00%) = 12% (baseline spread)]); tracked fps_avg tolerance 12% (max(scenarios.toml 10%, 2 x baseline spread 6.00% = 12.00%) = 12% (baseline spread))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1472,7 +1599,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  fps_avg=122.46 (baseline 153.07, 20.00% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 2.00% = 4.00%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 2.00% = 4.00%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.00% = 2.00%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1489,7 +1617,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 2.00% = 4.00%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.00% = 2.00%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1506,7 +1635,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "FIXED  perf.soak  aliased  known FAIL but now PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=1 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=1 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1514,7 +1644,7 @@
     "name": "legacy compare baseline",
     "code": 0,
     "stdout": [
-      "WARN legacy report: 9/9 results have no metrics; budgets and tracked metrics not checked for them\n",
+      "WARN legacy report: 10/10 results have no metrics; budgets and tracked metrics not checked for them\n",
       "PASS  hal.probe  native  status=PASS\n",
       "PASS  hal.adaptive  native  status=PASS\n",
       "PASS  mem.alias  aliased  status=PASS\n",
@@ -1524,7 +1654,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1542,7 +1673,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION?  perf.soak  aliased  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); device state differs from baseline (performance_mode baseline=2 current=0); rerun in the same state or re-baseline\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1560,7 +1692,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1578,7 +1711,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1658,6 +1792,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": null\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": null\n",
       "  }\n",
       "]\n"
     ],
@@ -1679,7 +1821,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1696,7 +1839,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION  perf.soak  aliased  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1714,7 +1858,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "NEW-FAIL  perf.soak  aliased  slope_rss_mb=3.00 > max 2.0\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1731,7 +1876,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION?  perf.soak  aliased  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); device was thermally throttled\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1748,7 +1894,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "NEW-FAIL  perf.soak  aliased  slope_rss_mb=3.00 > max 2.0\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=1 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1765,7 +1912,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "REGRESSION?  perf.soak  aliased  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml)); device was thermally throttled\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=8 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=1 PASS=9 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1782,7 +1930,8 @@
       "PASS  rg.coalesce  aliased [injected=slow]  status=PASS\n",
       "REGRESSION  perf.soak  aliased [injected=slow]  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native [injected=slow]  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0 [injected=slow]\n"
+      "PASS  gfx.clear.readback  aliased [injected=slow]  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0 [injected=slow]\n"
     ],
     "stderr": []
   },
@@ -1862,6 +2011,14 @@
       "    \"simulated\": false,\n",
       "    \"reason\": \"status=PASS\",\n",
       "    \"injected\": \"slow\"\n",
+      "  },\n",
+      "  {\n",
+      "    \"verdict\": \"PASS\",\n",
+      "    \"id\": \"gfx.clear.readback\",\n",
+      "    \"path\": \"aliased\",\n",
+      "    \"simulated\": false,\n",
+      "    \"reason\": \"status=PASS\",\n",
+      "    \"injected\": \"slow\"\n",
       "  }\n",
       "]\n"
     ],
@@ -1881,7 +2038,8 @@
       "PASS  rg.coalesce  aliased [injected=slow]  status=PASS\n",
       "REGRESSION  perf.soak  aliased [injected=slow]  fps_avg=100.18 (baseline 153.07, 34.56% worse > 10% [rule: max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)]); tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native [injected=slow]  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=8 SKIP=0 NOT-RUN=0 [injected=slow]\n"
+      "PASS  gfx.clear.readback  aliased [injected=slow]  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=1 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0 [injected=slow]\n"
     ],
     "stderr": []
   },
@@ -1899,7 +2057,8 @@
       "PASS  rg.coalesce  aliased  status=PASS\n",
       "PASS  perf.soak  aliased  status=PASS; tracked fps_avg tolerance 10% (max(scenarios.toml 10%, 2 x baseline spread 1.31% = 2.63%) = 10% (scenarios.toml)); tracked cpu_frame_ms tolerance 15% (max(scenarios.toml 15%, 2 x baseline spread 1.03% = 2.07%) = 15% (scenarios.toml))\n",
       "PASS  fg.chain_smoke  native  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0\n"
+      "PASS  gfx.clear.readback  aliased  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0\n"
     ],
     "stderr": []
   },
@@ -1923,7 +2082,7 @@
     "name": "injected legacy warning",
     "code": 0,
     "stdout": [
-      "WARN legacy report: 9/9 results have no metrics; budgets and tracked metrics not checked for them [injected=leak]\n",
+      "WARN legacy report: 10/10 results have no metrics; budgets and tracked metrics not checked for them [injected=leak]\n",
       "PASS  hal.probe  native [injected=leak]  status=PASS\n",
       "PASS  hal.adaptive  native [injected=leak]  status=PASS\n",
       "PASS  mem.alias  aliased [injected=leak]  status=PASS\n",
@@ -1933,7 +2092,8 @@
       "PASS  rg.coalesce  aliased [injected=leak]  status=PASS\n",
       "PASS  perf.soak  aliased [injected=leak]  status=PASS\n",
       "PASS  fg.chain_smoke  native [injected=leak]  status=PASS\n",
-      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=9 SKIP=0 NOT-RUN=0 [injected=leak]\n"
+      "PASS  gfx.clear.readback  aliased [injected=leak]  status=PASS\n",
+      "counts: KNOWN=0 NEW-FAIL=0 FIXED=0 NEW-SKIP=0 REGRESSION=0 REGRESSION?=0 PASS=10 SKIP=0 NOT-RUN=0 [injected=leak]\n"
     ],
     "stderr": []
   }

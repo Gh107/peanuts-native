@@ -104,7 +104,8 @@ class HostKnownTests(unittest.TestCase):
                 )
             self.assertIn("not in the STEPS table", str(ctx.exception))
         summary = testlab.validate_conformance_inputs()
-        self.assertIn("9 scenarios", summary)
+        scenarios = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
+        self.assertIn(f"{len(scenarios)} scenarios", summary)
         self.assertIn("30 host-known", summary)
 
 

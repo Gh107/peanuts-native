@@ -19,7 +19,7 @@ use conformance::{
 };
 use serde_json::{Value, json};
 
-const ALL_IDS: [&str; 9] = [
+const ALL_IDS: [&str; 10] = [
     "hal.probe",
     "hal.adaptive",
     "mem.alias",
@@ -29,6 +29,7 @@ const ALL_IDS: [&str; 9] = [
     "rg.coalesce",
     "perf.soak",
     "fg.chain_smoke",
+    "gfx.clear.readback",
 ];
 
 fn rp6(repo: &Path) -> Report {
@@ -337,6 +338,28 @@ fn c_limits_match_scenarios_toml() {
         );
         assert_eq!(scenario.budgets.len(), 6);
     }
+    {
+        let scenario = scenarios
+            .get("gfx.clear.readback")
+            .expect("gfx.clear.readback");
+        let body = scenario_body(&c_source, "run_gfx_clear_readback");
+        assert!(body.contains("pn_gfx_clear_readback_check("));
+        assert!(body.contains("if (!ok || !readback_ok || out->full_px_diff > "));
+        assert_eq!(budget_rule(scenario, "readback_ok")["eq"], json!(1));
+        assert_limit(
+            scenario,
+            "full_px_diff",
+            "max",
+            number_after(body, "out->full_px_diff > "),
+        );
+        assert_limit(
+            scenario,
+            "scissor_px_diff",
+            "max",
+            number_after(body, "out->scissor_px_diff > "),
+        );
+        assert_eq!(scenario.budgets.len(), 3);
+    }
 }
 
 #[test]
@@ -417,6 +440,10 @@ fn metric_sets() -> (MetricSetMap, MetricSetMap) {
                 "slope_rss_mb",
             ]),
         ),
+        (
+            "gfx.clear.readback",
+            set(&["full_px_diff", "scissor_px_diff", "readback_ok"]),
+        ),
     ]
     .into_iter()
     .collect();
@@ -474,6 +501,10 @@ fn metric_sets() -> (MetricSetMap, MetricSetMap) {
                 "slope_rss_mb",
             ]),
         ),
+        (
+            "gfx.clear.readback",
+            set(&["full_px_diff", "scissor_px_diff", "readback_ok"]),
+        ),
     ]
     .into_iter()
     .collect();
@@ -529,7 +560,7 @@ fn real_baseline_all_pass() {
             .iter()
             .map(|row| row.verdict.as_str())
             .collect::<Vec<_>>(),
-        vec!["PASS"; 9]
+        vec!["PASS"; 10]
     );
     assert!(verdicts.iter().all(|row| row.reason == "status=PASS"));
 }
@@ -544,7 +575,7 @@ fn pass_fallback_and_sim_marker() {
             .iter()
             .map(|row| row.verdict.as_str())
             .collect::<Vec<_>>(),
-        vec!["PASS"; 9]
+        vec!["PASS"; 10]
     );
     let statuses: Vec<&str> = report
         .results()
@@ -556,6 +587,7 @@ fn pass_fallback_and_sim_marker() {
         vec![
             "PASS",
             "PASS",
+            "PASS-FALLBACK",
             "PASS-FALLBACK",
             "PASS-FALLBACK",
             "PASS-FALLBACK",
@@ -1078,17 +1110,17 @@ fn rejudge_fixture_matrix() {
     let temp = TempDir::new("rejudge-variants");
     type FixtureCase<'a> = (&'a str, i32, &'a [(&'a str, usize)]);
     let cases: [FixtureCase; 7] = [
-        ("rp6-qualcommstock.json", 0, &[("PASS", 9)]),
-        ("rp6-budget-broken.json", 1, &[("NEW-FAIL", 1), ("PASS", 8)]),
-        ("rp6-device-fail.json", 1, &[("NEW-FAIL", 1), ("PASS", 8)]),
+        ("rp6-qualcommstock.json", 0, &[("PASS", 10)]),
+        ("rp6-budget-broken.json", 1, &[("NEW-FAIL", 1), ("PASS", 9)]),
+        ("rp6-device-fail.json", 1, &[("NEW-FAIL", 1), ("PASS", 9)]),
         (
             "rp6-missing-metric.json",
             1,
-            &[("NEW-FAIL", 1), ("PASS", 8)],
+            &[("NEW-FAIL", 1), ("PASS", 9)],
         ),
-        ("rp6-skip-after-pass.json", 0, &[("SKIP", 1), ("PASS", 8)]),
-        ("rp6-fps-down-20.json", 0, &[("PASS", 9)]),
-        ("rp6-simulated.json", 0, &[("PASS", 9)]),
+        ("rp6-skip-after-pass.json", 0, &[("SKIP", 1), ("PASS", 9)]),
+        ("rp6-fps-down-20.json", 0, &[("PASS", 10)]),
+        ("rp6-simulated.json", 0, &[("PASS", 10)]),
     ];
     for (name, expected_code, counts) in cases {
         let path = write_variant(&temp, &repo, name);
@@ -1115,7 +1147,7 @@ fn rejudge_proof_commands() {
     let base = write_variant(&temp, &repo, "rp6-qualcommstock.json");
     let proc = run_cli(&["rejudge".into(), base]);
     assert_eq!(proc.code, 0);
-    assert_eq!(proc.stdout.matches("PASS  ").count(), 9);
+    assert_eq!(proc.stdout.matches("PASS  ").count(), 10);
     assert_eq!(proc.stderr, "");
     let broken = run_cli(&[
         "rejudge".into(),
@@ -1162,10 +1194,10 @@ fn compare_with_baseline_verdicts() {
         base.clone(),
     ]);
     assert_eq!(same.code, 0);
-    assert_eq!(same.stdout.matches("PASS  ").count(), 9);
+    assert_eq!(same.stdout.matches("PASS  ").count(), 10);
     let no_baseline = run_cli(&["compare".into(), base]);
     assert_eq!(no_baseline.code, 0);
-    assert_eq!(no_baseline.stdout.matches("PASS  ").count(), 9);
+    assert_eq!(no_baseline.stdout.matches("PASS  ").count(), 10);
 }
 
 #[test]
@@ -1258,7 +1290,7 @@ fn json_output_is_a_list_of_verdict_objects() {
     assert_eq!(proc.code, 1);
     let data: Value = serde_json::from_str(&proc.stdout).expect("json");
     let items = data.as_array().expect("list");
-    assert_eq!(items.len(), 9);
+    assert_eq!(items.len(), 10);
     let first_keys: HashSet<&str> = items[0]
         .as_object()
         .expect("obj")
@@ -1372,7 +1404,7 @@ fn missing_scenarios_are_new_fail_unless_filtered() {
     );
     assert!(!not_run.stdout.contains("NEW-FAIL  "));
     assert!(not_run.stdout.contains("PASS=2"));
-    assert!(not_run.stdout.contains("NOT-RUN=7"));
+    assert!(not_run.stdout.contains("NOT-RUN=8"));
 
     let mut empty = rp6(&repo);
     empty.value_mut()["results"] = json!([]);
