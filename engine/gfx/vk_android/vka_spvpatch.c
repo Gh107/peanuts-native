@@ -17,7 +17,7 @@
 enum { OpExtInst = 12, OpName = 5, OpMemberName = 6, OpEntryPoint = 15, OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23, OpTypePointer = 32, OpFunction = 54,
        OpVariable = 59, OpLoad = 61, OpAccessChain = 65, OpInBoundsAccessChain = 66, OpDecorate = 71, OpMemberDecorate = 72, OpConvertSToF = 111, OpConvertUToF = 112, OpBitcast = 124,
        OpDecorateId = 332, OpDecorateString = 5632, OpMemberDecorateString = 5633 };
-enum { DecLocation = 30, SCInput = 1 };
+enum { DecLocation = 30, DecIndex = 31, SCInput = 1 };
 enum { OpConstantFalse = 42, OpSpecConstantTrue = 48, OpSpecConstantFalse = 49, OpSpecConstant = 50, OpSpecConstantComposite = 51, OpSpecConstantOp = 52, DecSpecId = 1 };
 
 // Words per case literal in OpSwitch: 2 when the selector is a 64-bit integer, 1 otherwise
@@ -2485,3 +2485,77 @@ done:
     return o.w;   // NULL when the module declares no Int64
 }
 // PEANUTS end
+
+// Synthesize a runtime dual-source fragment module from base SPIR-V when MOD_DUAL is absent:
+// rewrite the unique SCOutput variable at Location 1 (with no DecIndex) to Location 0, Index 1.
+uint32_t *vka_spv_dual_src(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn) {
+#define FAIL_DS(...) do { if (err && errn) snprintf(err, errn, __VA_ARGS__); goto fail_ds; } while (0)
+    uint32_t *loc = NULL; uint8_t *has_idx = NULL, *idx_val = NULL; vec_t o = {0};
+    if (!w || nw < 5 || w[0] != 0x07230203) { if (err && errn) snprintf(err, errn, "not SPIR-V"); return NULL; }
+    uint32_t bound = w[3];
+    if (!bound) { if (err && errn) snprintf(err, errn, "empty id bound"); return NULL; }
+    if (!(loc = malloc((size_t)bound * sizeof *loc)) ||
+        !(has_idx = calloc(bound, 1)) ||
+        !(idx_val = calloc(bound, 1))) {
+        free(loc); free(has_idx); free(idx_val);
+        if (err && errn) snprintf(err, errn, "out of memory");
+        return NULL;
+    }
+    for (uint32_t i = 0; i < bound; i++) loc[i] = ~0u;
+    size_t first_fn = nw;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        if (!len || i + len > nw) FAIL_DS("bad instruction at word %zu", i);
+        if (op == OpDecorate && len == 4 && w[i + 1] < bound) {
+            if (w[i + 2] == DecLocation) loc[w[i + 1]] = w[i + 3];
+            else if (w[i + 2] == DecIndex) {
+                has_idx[w[i + 1]] = 1;
+                idx_val[w[i + 1]] = w[i + 3] ? 1u : 0u;
+            }
+        } else if (op == OpFunction && first_fn == nw) {
+            first_fn = i;
+        }
+        i += len;
+    }
+    uint32_t out0_id = 0, out1_id = 0;
+    int n_out1 = 0, any_idx1 = 0;
+    for (size_t i = 5; i < first_fn;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        if (op == OpVariable && len >= 4 && w[i + 3] == SCOutput && w[i + 2] < bound) {
+            uint32_t id = w[i + 2];
+            if (has_idx[id] && idx_val[id]) any_idx1 = 1;
+            if (loc[id] == 0u && !has_idx[id]) out0_id = id;
+            else if (loc[id] == 1u) { out1_id = id; n_out1++; }
+        }
+        i += len;
+    }
+    if (any_idx1) FAIL_DS("already has Index 1 output");
+    if (!out0_id) FAIL_DS("no Location 0 output");
+    if (!out1_id || n_out1 != 1) FAIL_DS("requires unique Location 1 output (found %d)", n_out1);
+    if (has_idx[out1_id]) FAIL_DS("Location 1 output already has Index decoration");
+
+    if (!put_n(&o, w, 5)) FAIL_DS("out of memory");
+    int rewritten = 0;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
+        const uint32_t *in = w + i;
+        if (!rewritten && i < first_fn && op == OpDecorate && len == 4 &&
+            in[1] == out1_id && in[2] == DecLocation && in[3] == 1u) {
+            uint32_t d_loc[4] = {4u << 16 | OpDecorate, out1_id, DecLocation, 0u};
+            uint32_t d_idx[4] = {4u << 16 | OpDecorate, out1_id, DecIndex, 1u};
+            if (!put_n(&o, d_loc, 4) || !put_n(&o, d_idx, 4)) FAIL_DS("out of memory");
+            rewritten = 1;
+        } else {
+            if (!put_n(&o, in, len)) FAIL_DS("out of memory");
+        }
+        i += len;
+    }
+    if (!rewritten) FAIL_DS("Location 1 decoration not rewritten");
+    if (out_nw) *out_nw = o.n;
+    free(loc); free(has_idx); free(idx_val);
+    return o.w;
+fail_ds:
+    free(loc); free(has_idx); free(idx_val); free(o.w);
+    return NULL;
+#undef FAIL_DS
+}

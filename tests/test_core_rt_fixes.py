@@ -2,7 +2,9 @@
 idle co-op panel pacing fix, and conformance soak plateau/slope check."""
 
 from pathlib import Path
+import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -198,6 +200,45 @@ class CoreRtStructuralTests(unittest.TestCase):
         ):
             self.assertIn(needle, body)
         self.assertNotIn("out->rss_delta_mb > 4.0", body)
+
+    def test_tbdr_no_midpass_split_and_runtime_dual_src(self) -> None:
+        hal_h = (ROOT / "engine/gfx/vk_android/vka_hal.h").read_text(encoding="utf-8")
+        hal_c = (ROOT / "engine/gfx/vk_android/vka_hal.c").read_text(encoding="utf-8")
+        exec_c = (ROOT / "engine/gfx/vk_android/vka_exec.c").read_text(encoding="utf-8")
+        spv_c = (ROOT / "engine/gfx/vk_android/vka_spvpatch.c").read_text(encoding="utf-8")
+        shader_c = (ROOT / "engine/gfx/vk_android/vka_shader.c").read_text(encoding="utf-8")
+        draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
+
+        self.assertIn("PN_QUIRK_NO_MIDPASS_SPLIT", hal_h)
+        self.assertIn("vka_hal_no_midpass_split", hal_h)
+        self.assertIn("PN_QUIRK_NO_MIDPASS_SPLIT", hal_c)
+        self.assertIn("vka_hal_no_midpass_split()", exec_c)
+        self.assertIn("vka_spv_dual_src", spv_c)
+        self.assertIn("vka_shader_has_dual", shader_c)
+        self.assertIn("vka_shader_has_dual((vka_shader *)fs)", draw_c)
+
+        compile_db = ROOT / "app/.cxx/RelWithDebInfo/1b411p47/arm64-v8a/compile_commands.json"
+        if not compile_db.exists():
+            self.skipTest("compile_commands.json not present")
+        entries = json.loads(compile_db.read_text(encoding="utf-8"))
+        for target in ("vka_hal.c", "vka_exec.c", "vka_spvpatch.c", "vka_shader.c", "vka_draw.c"):
+            ent = next(e for e in entries if e["file"].replace("\\", "/").endswith("/" + target))
+            raw = [a.strip('"') for a in shlex.split(ent["command"], posix=False)]
+            args = []
+            skip = False
+            for a in raw:
+                if skip:
+                    skip = False
+                    continue
+                if a == "-o":
+                    skip = True
+                    continue
+                if a == "-c":
+                    continue
+                args.append(a)
+            args.append("-fsyntax-only")
+            res = subprocess.run(args, cwd=ent["directory"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"{target} failed:\n{res.stderr}")
 
 
 if __name__ == "__main__":

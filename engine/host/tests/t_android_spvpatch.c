@@ -1194,6 +1194,51 @@ int main(void) {
             printf("t_android_spvpatch: %d modules with Int64 in %s: %d rewritten (%d conversions), %d refused, %d invalid\n", with, idir, done, conv, refused, bad);
         }
     }
+    // Runtime dual-source synthesis (vka_spv_dual_src): Location 1 output becomes Location 0, Index 1
+    {
+        static const uint32_t FS_TWO_OUT[] = {
+            0x07230203u, 0x00010000u, 0x00080001u, 11u, 0u,
+            (2u << 16) | 17u, 1u,                                 // OpCapability Shader
+            (3u << 16) | 14u, 0u, 1u,                             // OpMemoryModel Logical GLSL450
+            (7u << 16) | 15u, 4u, 1u, 0x6e69616du, 0u, 8u, 9u,    // OpEntryPoint Fragment %1 "main" %8 %9
+            (3u << 16) | 16u, 1u, 7u,                             // OpExecutionMode %1 OriginUpperLeft
+            (4u << 16) | 71u, 8u, 30u, 0u,                        // OpDecorate %8 Location 0
+            (4u << 16) | 71u, 9u, 30u, 1u,                        // OpDecorate %9 Location 1
+            (2u << 16) | 19u, 2u,                                 // OpTypeVoid %2
+            (3u << 16) | 33u, 3u, 2u,                             // OpTypeFunction %3 %2
+            (3u << 16) | 22u, 4u, 32u,                            // OpTypeFloat %4 32
+            (4u << 16) | 23u, 5u, 4u, 4u,                         // OpTypeVector %5 %4 4
+            (4u << 16) | 32u, 6u, 3u, 5u,                         // OpTypePointer %6 Output %5
+            (4u << 16) | 59u, 6u, 8u, 3u,                         // OpVariable %6 %8 Output
+            (4u << 16) | 59u, 6u, 9u, 3u,                         // OpVariable %6 %9 Output
+            (5u << 16) | 54u, 2u, 1u, 0u, 3u,                     // OpFunction %2 %1 None %3
+            (2u << 16) | 248u, 10u,                               // OpLabel %10
+            (1u << 16) | 253u,                                    // OpReturn
+            (1u << 16) | 56u,                                     // OpFunctionEnd
+        };
+        char err[128] = "";
+        size_t on = 0;
+        uint32_t *o = vka_spv_dual_src(FS_TWO_OUT, sizeof FS_TWO_OUT / 4, &on, err, sizeof err);
+        CHECK(o != NULL && on == sizeof FS_TWO_OUT / 4 + 4, "vka_spv_dual_src rewrote Location 1 (%s)", err);
+        if (o) {
+            int loc0_out9 = 0, idx1_out9 = 0;
+            for (size_t i = 5; i < on;) {
+                uint32_t op = o[i] & 0xffffu, len = o[i] >> 16;
+                if (op == 71u && len == 4 && o[i + 1] == 9u && o[i + 2] == 30u && o[i + 3] == 0u) loc0_out9++;
+                if (op == 71u && len == 4 && o[i + 1] == 9u && o[i + 2] == 31u && o[i + 3] == 1u) idx1_out9++;
+                i += len;
+            }
+            CHECK(loc0_out9 == 1 && idx1_out9 == 1, "out1 decorated with Location 0 + Index 1 (%d/%d)", loc0_out9, idx1_out9);
+            if (val) CHECK(validate(o, on, "dual_src"), "dual_src SPIR-V valid");
+            uint32_t *o2 = vka_spv_dual_src(o, on, &on, err, sizeof err);
+            CHECK(o2 == NULL && err[0] != 0, "already dual-source module refused (%s)", err);
+            free(o2);
+            free(o);
+        }
+        uint32_t *ref = vka_spv_dual_src(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, &on, err, sizeof err);
+        CHECK(ref == NULL && err[0] != 0, "single-output module refused (%s)", err);
+        free(ref);
+    }
     // PEANUTS end
     printf("t_android_spvpatch: %s%s\n", g_fail ? "FAILED" : "ok", val ? "" : " (no spirv-val: structure only)");
     return g_fail != 0;
