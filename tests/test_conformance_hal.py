@@ -56,6 +56,18 @@ class ConformanceHalWiringTests(unittest.TestCase):
         self.assertIn('add_executable(nxconformance EXCLUDE_FROM_ALL nxconformance.c)', cmake)
         self.assertIn('target_link_libraries(nxconformance PRIVATE nxhost)', cmake)
 
+    def test_clear_readback_omits_metrics_on_fence_timeout(self):
+        src = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')
+        m = re.search(r'static conf_status_t run_gfx_clear_readback\(.*?\n\}', src, re.DOTALL)
+        self.assertIsNotNone(m, 'run_gfx_clear_readback() missing')
+        body = m.group(0)
+        self.assertIn(
+            'if (ok) out->metrics_mask |= CM_FULL_PX_DIFF | CM_SCISSOR_PX_DIFF | CM_READBACK_OK;',
+            body,
+        )
+        self.assertEqual(body.count('CM_FULL_PX_DIFF | CM_SCISSOR_PX_DIFF | CM_READBACK_OK'), 1)
+        self.assertIn('ok ? "done" : "timed out"', body)
+
     def test_jni_and_selftest_decoupling(self):
         nx = (ROOT / 'app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8')
         for sym in ('#pragma weak nxhost_vk_hal_probe', '#pragma weak nxhost_vk_conformance',
