@@ -213,30 +213,34 @@ def _parse_impl(path: Path) -> tuple[list[str], list[str]]:
         raise InputError(
             f"{_display(path)}: duplicate NVN definition: {', '.join(sorted(duplicates))}"
         )
+    if not definitions:
+        raise InputError(
+            f"{_display(path)}: no NVN definitions found "
+            "(expected NVN(...) or NVN_NOPROTO(...))"
+        )
 
     noops: list[str] = []
     match = _NOP_ARRAY_RE.search(stripped)
-    if match:
-        open_index = stripped.find("{", match.start())
-        body = _brace_body(stripped, open_index)
-        if body is None:
-            raise InputError(f"{_display(path)}: g_nops initializer is not terminated")
-        try:
-            literals = _string_literals(body)
-        except ValueError as exc:
-            raise InputError(f"{_display(path)}: g_nops: {exc}") from exc
-        noop_seen: set[str] = set()
-        for name in literals:
-            if not _IDENT.match(name):
-                raise InputError(
-                    f"{_display(path)}: g_nops entry is not an NVN entry point name: {name!r}"
-                )
-            if name in noop_seen:
-                raise InputError(
-                    f"{_display(path)}: duplicate g_nops entry: {name}"
-                )
-            noop_seen.add(name)
-            noops.append(name)
+    if match is None:
+        raise InputError(f"{_display(path)}: g_nops table not found")
+    open_index = stripped.find("{", match.start())
+    body = _brace_body(stripped, open_index)
+    if body is None:
+        raise InputError(f"{_display(path)}: g_nops initializer is not terminated")
+    try:
+        literals = _string_literals(body)
+    except ValueError as exc:
+        raise InputError(f"{_display(path)}: g_nops: {exc}") from exc
+    noop_seen: set[str] = set()
+    for name in literals:
+        if not _IDENT.match(name):
+            raise InputError(
+                f"{_display(path)}: g_nops entry is not an NVN entry point name: {name!r}"
+            )
+        if name in noop_seen:
+            raise InputError(f"{_display(path)}: duplicate g_nops entry: {name}")
+        noop_seen.add(name)
+        noops.append(name)
     return definitions, noops
 
 
@@ -458,6 +462,10 @@ def render_text(report: dict) -> str:
             f"env switches: {env['switch_count']} in {env['profile_count']} profiles; "
             f"profile keys: {keys['key_value_count']} key=value rows "
             f"({keys['key_count']} keys) in {keys['profile_count']} profiles"
+        ),
+        (
+            'note: "implemented" means an NVN/NVN_NOPROTO definition exists; '
+            "its body may be empty or return a constant."
         ),
         "",
         "env switches by switch:",

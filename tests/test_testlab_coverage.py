@@ -189,6 +189,54 @@ class NvnCoverageTests(unittest.TestCase):
                 testlab.nvn_coverage(root)
         self.assertIn("cannot read", str(ctx.exception))
 
+    def test_missing_nvn_names_is_an_input_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _nvn_root(root)
+            (root / "engine" / "gfx" / "nvn" / "names.txt").unlink()
+            with self.assertRaises(testlab.InputError) as ctx:
+                testlab.nvn_coverage(root)
+        self.assertIn("cannot read", str(ctx.exception))
+
+    def test_missing_g_nops_table_is_an_input_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _nvn_root(root)
+            _write(
+                root / "engine" / "gfx" / "nvn" / "hle_nvn.c",
+                NVN_IMPL.split("static const char *const g_nops")[0],
+            )
+            with self.assertRaises(testlab.InputError) as ctx:
+                testlab.nvn_coverage(root)
+        self.assertIn("g_nops table not found", str(ctx.exception))
+
+    def test_unterminated_g_nops_table_is_an_input_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _nvn_root(root)
+            _write(
+                root / "engine" / "gfx" / "nvn" / "hle_nvn.c",
+                NVN_IMPL.split('"nvnNoopTwo",')[0] + '"nvnNoopTwo",\n',
+            )
+            with self.assertRaises(testlab.InputError) as ctx:
+                testlab.nvn_coverage(root)
+        self.assertIn("not terminated", str(ctx.exception))
+
+    def test_no_nvn_definitions_is_an_input_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _nvn_root(root)
+            _write(
+                root / "engine" / "gfx" / "nvn" / "hle_nvn.c",
+                "#define NVN(name, ret, ...) ret h_##name(__VA_ARGS__)\n"
+                "static const char *const g_nops[] = {\n"
+                '    "nvnNoopOne",\n'
+                "};\n",
+            )
+            with self.assertRaises(testlab.InputError) as ctx:
+                testlab.nvn_coverage(root)
+        self.assertIn("no NVN definitions", str(ctx.exception))
+
 
 class CensusTests(unittest.TestCase):
     def test_env_switches_and_profile_keys_from_fixture(self):
@@ -323,6 +371,11 @@ class CommandTests(unittest.TestCase):
             "profiles: 3 total; env switches: 6 in 2 profiles; "
             "profile keys: 4 key=value rows (4 keys) in 2 profiles",
         )
+        self.assertEqual(
+            lines[2],
+            'note: "implemented" means an NVN/NVN_NOPROTO definition exists; '
+            "its body may be empty or return a constant.",
+        )
         self.assertIn("  DM_VK_FOO  profiles=2  0100000000000001, 0100000000000002", lines)
         self.assertIn("  core_preempt=lock  profiles=1  0100000000000001", lines)
 
@@ -356,6 +409,20 @@ class CommandTests(unittest.TestCase):
                 rc = testlab.main(["coverage", "--root", str(root)])
         self.assertEqual(rc, 2)
         self.assertIn("cannot read", err.getvalue())
+
+    def test_missing_g_nops_returns_two(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _full_root(root)
+            _write(
+                root / "engine" / "gfx" / "nvn" / "hle_nvn.c",
+                NVN_IMPL.split("static const char *const g_nops")[0],
+            )
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                rc = testlab.main(["coverage", "--root", str(root)])
+        self.assertEqual(rc, 2)
+        self.assertIn("g_nops table not found", err.getvalue())
 
 
 if __name__ == "__main__":

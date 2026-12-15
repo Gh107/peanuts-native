@@ -32,9 +32,10 @@ switch-to-profile census. The census lists the `DM_*` / `DMSH_VK_*` env switches
 `game.tsv` rows (`option`, `option_patch`, `fastboot_env`, `game_env`) and the profile keys set away from
 their `games/game.py` defaults, with the profiles that use each. The text output puts the summary counts
 first; every list is sorted, and `--json` emits the same data plus the sorted NVN name lists. `--root DIR`
-inspects another checkout. The counts describe the source files statically: two NVN definitions are under
-`#if defined(__ANDROID__)` and the runtime reports semantic implementations plus the empty `g_nops` together.
-Tests: `tests/test_testlab_coverage.py`.
+inspects another checkout. "Implemented" means a non-stub `NVN` / `NVN_NOPROTO` definition exists; its body
+may be empty or return a constant, so it does not guarantee the feature works. The counts describe the source
+files statically: two NVN definitions are under `#if defined(__ANDROID__)` and the runtime reports semantic
+implementations plus the empty `g_nops` together. Tests: `tests/test_testlab_coverage.py`.
 
 ## Conformance reports
 
