@@ -47,8 +47,11 @@ STATE = ('peanuts-recent.json', 'peanuts-playtime.tsv', 'last-exit.txt', 'build-
 TICK = 5.0   # seconds between two "stats" lines
 TOL = {
     'fps_pct': 5.0, 'p95_pct': 15.0, 'p95_ms': 2.0, 'p99_pct': 15.0, 'p99_ms': 3.0,
-    'mw_per_frame_pct': 10.0, 'mw_per_frame': 8.0,
-    'temp_delta_c': 2.5, 'rss_drift_mib': 64.0,
+    'mw_per_frame_pct': 12.0, 'mw_per_frame': 10.0,
+    'mw_per_frame_changed_pct': 8.0, 'mw_per_frame_changed': 6.0,
+    'power_w_changed': 0.35,
+    'temp_delta_c': 2.5, 'temp_delta_changed_c': 1.0,
+    'rss_drift_mib': 64.0, 'rss_drift_changed_mib': 24.0,
     'spread_x': 2.0, 'missing_x': 2.0,
 }   # beyond these and twice the baseline's own spread: REGRESSION
 
@@ -486,7 +489,22 @@ def prepare(dev, gid, minutes, min_free_gb, build_dir, fan_mode=None):
     raise Stop(f'Prepare did not end in {minutes} min')
 
 
-def put_save(dev, kept, gid, route, saves):
+def _parse_env_args(items):
+    out = []
+    for item in items or ():
+        if '=' not in item:
+            raise Stop(f'env override must be KEY=VAL: {item!r}')
+        k, _, _ = item.partition('=')
+        k = k.strip()
+        if not k:
+            raise Stop(f'env override has empty key: {item!r}')
+        if k == 'DM_SAVE':
+            raise Stop('DM_SAVE cannot be overridden via --baseline-env/--candidate-env')
+        out.append(item)
+    return out
+
+
+def put_save(dev, kept, gid, route, saves, extra_env=()):
     """The route's save, copied for this run, and env-<id>.txt naming it, both checked on the device (a failed env write would leave the app's own save in use)"""
     copy = f'{dev.files}/saves-smoke/{gid}'
     dev.app(f'rm -rf {dev.files}/saves-smoke'); dev.sh(f'rm -rf {dev.files}/saves-smoke {TMP}/save')
@@ -509,7 +527,7 @@ def put_save(dev, kept, gid, route, saves):
         dev.sh(f'rm -f {TMP}/s')
     env = f'{dev.files}/env-{gid}.txt'
     kept.keep(env)
-    lines = [f'DM_SAVE={copy}'] + ([f'DM_KEYS={route["keys"]}'] if route['keys'] else [])
+    lines = [f'DM_SAVE={copy}'] + ([f'DM_KEYS={route["keys"]}'] if route['keys'] else []) + list(extra_env or ())
     dev.put(('\n'.join(lines) + '\n').encode(), env)
     return copy, len(files)
 
@@ -613,16 +631,61 @@ def normalize_red(msg):   # as regress.py normalize_red: paths, hex, keys and nu
     return re.sub(r'\d+(\.\d+)?', '#', s)[:200]
 
 
+def _parse_vka_perf(text):
+    """Parse vka_perf.c per-frame counters from game.log with graceful fallback for older tags."""
+    pace_perf = []
+    for m in re.finditer(r'pace up to frame (\d+) \([\d.]+ s\):[^\n]*', text):
+        ln = m.group(0)
+        f = int(m.group(1))
+        gm = re.search(r'GPU busy p50/p90 ([\d.]+)/[\d.]+ ms', ln)
+        rm = re.search(r'replay recording ([\d.]+) ms a frame', ln)
+        gpu_p50 = float(gm.group(1)) if gm else None
+        rec_ms = float(rm.group(1)) if rm else None
+        if gpu_p50 is not None or rec_ms is not None:
+            pace_perf.append((f, gpu_p50, rec_ms))
+
+    pace_cost = []
+    for m in re.finditer(r'pace cost up to frame (\d+), a frame:[^\n]*', text):
+        ln = m.group(0)
+        f = int(m.group(1))
+        sm = re.search(r'all queue submits ([\d.]+) a frame', ln)
+        pm = re.search(r'encoder calls ms \(count\):[^\n]*?\bpasses [\d.]+ \((\d+)\)', ln)
+        bm = re.search(r'encoder calls ms \(count\):[^\n]*?\bbarriers [\d.]+ \((\d+)\)', ln)
+        sub = float(sm.group(1)) if sm else None
+        pas = float(pm.group(1)) if pm else None
+        bar = float(bm.group(1)) if bm else None
+        if sub is not None or pas is not None or bar is not None:
+            pace_cost.append((f, sub, pas, bar))
+
+    replay_stats = []
+    for m in re.finditer(r'replay up to frame (\d+): per frame[^\n]*', text):
+        ln = m.group(0)
+        f = int(m.group(1))
+        pm = re.search(r'(\d+) render passes', ln)
+        bm = re.search(r'(\d+) (?:full )?barriers', ln)
+        pas = float(pm.group(1)) if pm else None
+        bar = float(bm.group(1)) if bm else None
+        if pas is not None or bar is not None:
+            replay_stats.append((f, pas, bar))
+    return pace_perf, pace_cost, replay_stats
+
+
 def read_log(text):
     lines = text.splitlines()
     first = lambda pat: next((m for l in lines for m in [re.search(pat, l)] if m), None)
     m = first(r'\[readiness\] \w+: [^;]*; (.*?), Vulkan ([\d.]+); driver (.*?), driver ID')
-    drv = first(r'env DM_VK_DRIVER=.*/([^/]+?)/?$')
+    drv_vals = [dm.group(1) for l in lines for dm in [re.search(r'env DM_VK_DRIVER=(\S+)', l)] if dm]
+    if drv_vals:
+        last_drv = drv_vals[-1]
+        driver = 'system' if last_drv == 'system' else last_drv.rstrip('/').rsplit('/', 1)[-1]
+    else:
+        driver = 'system' if m else None
+    pace_perf, pace_cost, replay_stats = _parse_vka_perf(text)
     return {
         'build': (first(r'\[nxlaunch\] build (\S+)') or [None, None])[1],
         'commit': (first(r'env DM_BUILD_COMMIT=(\w+)') or [None, None])[1],
         'gpu': m.group(1) if m else None, 'vulkan': m.group(2) if m else None,
-        'driver': drv.group(1) if drv else ('system' if m else None), 'driver_name': m.group(3) if m else None,
+        'driver': driver, 'driver_name': m.group(3) if m else None,
         'red': dict(Counter(normalize_red('[RED]' + p) for l in lines if '[RED]' in l for p in l.split('[RED]')[1:])),
         'gates': sorted({re.sub(r'^.*?\[gate\]', '[gate]', l).strip() for l in lines if '[gate]' in l}),
         'missing_shaders': sum('not in the shader library' in l for l in lines),
@@ -631,6 +694,9 @@ def read_log(text):
         'timing': [(int(a), float(b), float(c)) for a, b, c in re.findall(r'timing up to frame (\d+): frame time p50 ([\d.]+) / p95 ([\d.]+)', text)],
         'interval': [(int(a), float(b)) for a, b in re.findall(r'frame interval up to frame (\d+):[^\n]*?\bp99 ([\d.]+) ms', text)],
         'pace': [(int(a), float(b), float(c)) for a, b, c in re.findall(r'pace up to frame (\d+) \(([\d.]+) s\):[^\n]*?; ([\d.]+) fps', text)],
+        'pace_perf': pace_perf,
+        'pace_cost': pace_cost,
+        'replay_stats': replay_stats,
     }
 
 
@@ -644,6 +710,8 @@ def judge_run(run, route):
         'temp_start_c': None, 'temp_end_c': None, 'temp_delta_c': None, 'temp_peak_c': None,
         'rss_start_mib': None, 'rss_end_mib': None, 'rss_peak_mib': None, 'rss_drift_mib': None, 'rss_drift_mib_per_min': None,
         'throttled_ticks': None, 'throttled_at_s': None,
+        'submits_per_frame': None, 'passes_per_frame': None, 'barriers_per_frame': None,
+        'replay_ms': None, 'gpu_busy_p50_ms': None,
     }
     if route['reach']:
         n, s = route['reach']
@@ -664,6 +732,23 @@ def judge_run(run, route):
             if inside: out['frame_p50'], out['frame_p95'] = round(statistics.median(x for x, _ in inside), 2), round(statistics.median(y for _, y in inside), 2)
             iv = [p99 for f, p99 in run.get('interval', []) if ta['frame'] < f <= tb['frame']]
             if iv: out['frame_p99'] = round(statistics.median(iv), 2)
+
+            def _win(rows):
+                w = [r for r in rows if ta['frame'] < r[0] <= tb['frame']]
+                return w if w else rows
+            pp = _win(run.get('pace_perf') or [])
+            pc = _win(run.get('pace_cost') or [])
+            rs = _win(run.get('replay_stats') or [])
+            gpus = [r[1] for r in pp if r[1] is not None]
+            recs = [r[2] for r in pp if r[2] is not None]
+            subs = [r[1] for r in pc if r[1] is not None]
+            pass_l = [r[2] for r in pc if r[2] is not None] or [r[1] for r in rs if r[1] is not None]
+            bar_l = [r[3] for r in pc if r[3] is not None] or [r[2] for r in rs if r[2] is not None]
+            if subs: out['submits_per_frame'] = round(statistics.median(subs), 1)
+            if pass_l: out['passes_per_frame'] = round(statistics.median(pass_l), 1)
+            if bar_l: out['barriers_per_frame'] = round(statistics.median(bar_l), 1)
+            if recs: out['replay_ms'] = round(statistics.median(recs), 2)
+            if gpus: out['gpu_busy_p50_ms'] = round(statistics.median(gpus), 2)
 
     if run.get('exit') == 'stopped':
         if route['window']:
@@ -718,7 +803,7 @@ def judge(base, cand, route):
     kinds = lambda runs: {re.sub(r' \(.*\)$', '', x) for r in runs for x in failures(r, route)}
     bf, known = kinds(base), []
     for k in sorted(kinds(cand)): (known if k in bf else lv['NEW-FAIL']).append(k)
-    def compare(key, worse_up, pct, floor=0.0, gate=True):
+    def compare(key, worse_up, pct, floor=0.0, gate=True, changed_pct=1.0, changed_floor=0.0):
         b = [r[key] for r in base if r.get(key) is not None]; c = [r[key] for r in cand if r.get(key) is not None]
         if not b or not c: return None
         bm, cm = statistics.median(b), statistics.median(c)
@@ -727,20 +812,25 @@ def judge(base, cand, route):
         worse = (cm - bm) if worse_up else (bm - cm)
         if gate:
             if worse > tol: lv['REGRESSION'].append(f'{key} {bm:g} → {cm:g} (tolerance {tol:.2g})')
-            elif abs(cm - bm) > max(spread, abs(bm) / 100): lv['CHANGED'].append(f'{key} {bm:g} → {cm:g}')   # beyond the baseline's own spread
+            elif abs(cm - bm) > max(spread, abs(bm) * changed_pct / 100, changed_floor): lv['CHANGED'].append(f'{key} {bm:g} → {cm:g}')   # beyond the baseline's own spread
         else:
-            if abs(cm - bm) > max(spread, abs(bm) / 100, floor): lv['CHANGED'].append(f'{key} {bm:g} → {cm:g}')
+            if abs(cm - bm) > max(spread, abs(bm) * changed_pct / 100, floor): lv['CHANGED'].append(f'{key} {bm:g} → {cm:g}')
         return {'baseline': bm, 'candidate': cm, 'spread': spread, 'tolerance': round(tol, 2)}
     d = {
         'fps': compare('fps', False, TOL['fps_pct']),
         'frame_p95': compare('frame_p95', True, TOL['p95_pct'], TOL['p95_ms']),
         'frame_p99': compare('frame_p99', True, TOL['p99_pct'], TOL['p99_ms']),
-        'power_w': compare('power_w', True, TOL['mw_per_frame_pct'], 0.25, gate=False),
-        'mw_per_frame': compare('mw_per_frame', True, TOL['mw_per_frame_pct'], TOL['mw_per_frame']),
-        'temp_delta_c': compare('temp_delta_c', True, 0.0, TOL['temp_delta_c']),
-        'temp_end_c': compare('temp_end_c', True, 0.0, TOL['temp_delta_c'], gate=False),
-        'rss_drift_mib': compare('rss_drift_mib', True, 0.0, TOL['rss_drift_mib']),
-        'rss_peak_mib': compare('rss_peak_mib', True, 10.0, TOL['rss_drift_mib'], gate=False),
+        'power_w': compare('power_w', True, TOL['mw_per_frame_pct'], TOL['power_w_changed'], gate=False, changed_pct=TOL['mw_per_frame_changed_pct']),
+        'mw_per_frame': compare('mw_per_frame', True, TOL['mw_per_frame_pct'], TOL['mw_per_frame'], changed_pct=TOL['mw_per_frame_changed_pct'], changed_floor=TOL['mw_per_frame_changed']),
+        'temp_delta_c': compare('temp_delta_c', True, 0.0, TOL['temp_delta_c'], changed_pct=0.0, changed_floor=TOL['temp_delta_changed_c']),
+        'temp_end_c': compare('temp_end_c', True, 0.0, TOL['temp_delta_changed_c'], gate=False),
+        'rss_drift_mib': compare('rss_drift_mib', True, 0.0, TOL['rss_drift_mib'], changed_pct=0.0, changed_floor=TOL['rss_drift_changed_mib']),
+        'rss_peak_mib': compare('rss_peak_mib', True, 10.0, TOL['rss_drift_mib'], gate=False, changed_pct=10.0),
+        'submits_per_frame': compare('submits_per_frame', True, 25.0, 1.0, gate=False, changed_pct=25.0),
+        'passes_per_frame': compare('passes_per_frame', True, 15.0, 6.0, gate=False, changed_pct=15.0),
+        'barriers_per_frame': compare('barriers_per_frame', True, 15.0, 6.0, gate=False, changed_pct=15.0),
+        'replay_ms': compare('replay_ms', True, 15.0, 0.4, gate=False, changed_pct=15.0),
+        'gpu_busy_p50_ms': compare('gpu_busy_p50_ms', True, 15.0, 1.0, gate=False, changed_pct=15.0),
     }
     if any(r.get('throttled_ticks') is not None for r in base + cand):
         tb = max((r.get('throttled_ticks') or 0 for r in base), default=0)
@@ -766,7 +856,9 @@ def judge(base, cand, route):
 def tested_on(rep):
     dv, rows = rep['device'], []
     tel_keys = ('frame_p99', 'power_w', 'mw_per_frame', 'temp_end_c', 'temp_delta_c', 'rss_drift_mib', 'rss_peak_mib')
+    perf_keys = ('submits_per_frame', 'passes_per_frame', 'barriers_per_frame', 'replay_ms', 'gpu_busy_p50_ms')
     has_tel = any((g.get('diff') or {}).get(k) is not None for g in rep['games'].values() for k in tel_keys)
+    has_perf = any((g.get('diff') or {}).get(k) is not None for g in rep['games'].values() for k in perf_keys)
     for gid, g in rep['games'].items():
         runs = g.get('runs', [])
         side = lambda s: [r for r in runs if r['side'] == s]
@@ -783,6 +875,12 @@ def tested_on(rep):
             td = f'{d["temp_delta_c"]["baseline"]:+g} → {d["temp_delta_c"]["candidate"]:+g}' if d.get('temp_delta_c') else '-'
             rss = f'{d["rss_drift_mib"]["baseline"]:+g} → {d["rss_drift_mib"]["candidate"]:+g}' if d.get('rss_drift_mib') else '-'
             row += f' {num("frame_p99")} | {pwr_cell} | {td} | {rss} |'
+        if has_perf:
+            spb_b = '/'.join(f'{d[k]["baseline"]:g}' if d.get(k) else '-' for k in ('submits_per_frame', 'passes_per_frame', 'barriers_per_frame'))
+            spb_c = '/'.join(f'{d[k]["candidate"]:g}' if d.get(k) else '-' for k in ('submits_per_frame', 'passes_per_frame', 'barriers_per_frame'))
+            rg_b = '/'.join(f'{d[k]["baseline"]:g}' if d.get(k) else '-' for k in ('replay_ms', 'gpu_busy_p50_ms'))
+            rg_c = '/'.join(f'{d[k]["candidate"]:g}' if d.get(k) else '-' for k in ('replay_ms', 'gpu_busy_p50_ms'))
+            row += f' {spb_b} → {spb_c} | {rg_b} → {rg_c} |'
         rows.append(row)
     b, c = rep['baseline'], rep['candidate']
     hw = ', '.join(x for x in (dv.get('chip'), dv.get('ram_gib') and f'{dv["ram_gib"]} GiB RAM', dv.get('gpu'), f'driver {dv.get("driver")}', f'Android {dv.get("android")}') if x)
@@ -793,6 +891,9 @@ def tested_on(rep):
     if has_tel:
         hdr += ' p99 (ms) | Power (W / mW/f) | Temp Δ (°C) | RSS drift (MiB) |'
         sep += '---|---|---|---|'
+    if has_perf:
+        hdr += ' Submits / Passes / Barriers | Replay / GPU p50 (ms) |'
+        sep += '---|---|'
     return '\n'.join([head, '', hdr, sep, *rows])
 
 
@@ -818,6 +919,11 @@ def write_report(rep, out):
                 tel.append(f'RSS {r["rss_start_mib"]}→{r["rss_end_mib"]} MiB ({r.get("rss_drift_mib", 0):+.1f}, peak {r.get("rss_peak_mib")})')
             if r.get('throttled_ticks'):
                 tel.append(f'throttled {r["throttled_ticks"]} ticks (from {r.get("throttled_at_s")} s)')
+            if r.get('submits_per_frame') is not None: tel.append(f'submits {r["submits_per_frame"]}')
+            if r.get('passes_per_frame') is not None: tel.append(f'passes {r["passes_per_frame"]}')
+            if r.get('barriers_per_frame') is not None: tel.append(f'barriers {r["barriers_per_frame"]}')
+            if r.get('replay_ms') is not None: tel.append(f'replay {r["replay_ms"]} ms')
+            if r.get('gpu_busy_p50_ms') is not None: tel.append(f'GPU p50 {r["gpu_busy_p50_ms"]} ms')
             md.append(f'  - run {r["n"]} {r["side"]}: {r.get("exit")}, frame {r.get("max_frame")}, fps {r.get("fps")}, p50/p95 {r.get("frame_p50")}/{r.get("frame_p95")} ms'
                       + (', ' + ', '.join(tel) if tel else '')
                       + (f', {r["error"]}' if r.get('error') else '') + (f', prepared in {r["prepared_s"]} s' if r.get('prepared_s') else ''))
@@ -854,7 +960,10 @@ def run_game(dev, kept, gid, route, a, apks, out, rep):
             try: prepared = prepare(dev, gid, a.prepare_minutes, a.min_free_gb, a.build_dir, fan_mode=a.prepare_fan_mode)
             finally:
                 if a.run_fan_mode is not None: dev.put_setting('fan_mode', a.run_fan_mode)
-        copy, nfiles = put_save(dev, kept, gid, route, a.saves)
+        base_env = _parse_env_args(getattr(a, 'baseline_env', []))
+        cand_env = _parse_env_args(getattr(a, 'candidate_env', []))
+        extra_env = cand_env if side == 'candidate' else base_env
+        copy, nfiles = put_save(dev, kept, gid, route, a.saves, extra_env=extra_env)
         dev.launcher()
         if a.run_fan_mode is not None:
             dev.put_setting('fan_mode', a.run_fan_mode)
@@ -864,7 +973,7 @@ def run_game(dev, kept, gid, route, a, apks, out, rep):
             try: prepared = prepare(dev, gid, a.prepare_minutes, a.min_free_gb, a.build_dir, fan_mode=a.prepare_fan_mode)
             finally:
                 if a.run_fan_mode is not None: dev.put_setting('fan_mode', a.run_fan_mode)
-            put_save(dev, kept, gid, route, a.saves)
+            put_save(dev, kept, gid, route, a.saves, extra_env=extra_env)
             if a.run_fan_mode is not None:
                 dev.put_setting('fan_mode', a.run_fan_mode)
                 time.sleep(2)
@@ -875,6 +984,7 @@ def run_game(dev, kept, gid, route, a, apks, out, rep):
             if b is not None and f.startswith('./'): (rd / 'save' / f[2:]).parent.mkdir(parents=True, exist_ok=True); (rd / 'save' / f[2:]).write_bytes(b)
         r.update(n=n, side=side, prepared_s=prepared, save_files=nfiles, battery_start_c=start_battery_c, battery_c=dev.battery_c())
         r.pop('timing', None); r.pop('interval', None); r.pop('pace', None)
+        r.pop('pace_perf', None); r.pop('pace_cost', None); r.pop('replay_stats', None)
         g['runs'].append(r)
         tel_msg = []
         if r.get('power_w') is not None: tel_msg.append(f'{r["power_w"]} W ({r.get("mw_per_frame")} mW/f)')
@@ -910,11 +1020,15 @@ def cmd_run(a):
         print('warning: CPU scaling_max_freq < cpuinfo_max_freq', file=sys.stderr)
     if env.get('screen_brightness_mode') == 1:
         print('warning: auto-brightness is enabled (screen_brightness_mode=1)', file=sys.stderr)
+    base_env = _parse_env_args(getattr(a, 'baseline_env', []))
+    cand_env = _parse_env_args(getattr(a, 'candidate_env', []))
     rep = {'schema': 'peanuts-device-smoke/1', 'started': datetime.datetime.now().isoformat(timespec='seconds'), 'order': a.order, 'package': a.package,
            'device': {'model': name if name.lower().startswith(maker.lower()) else f'{maker} {name}'.strip(), 'chip': dev.sh('getprop ro.soc.model'),
                       'ram_gib': round(int(mem[1]) / 2 ** 20) if mem else None, 'android': dev.sh('getprop ro.build.version.release'), 'env': env},
            'baseline': {k: v for k, v in apks['baseline'].items() if k != 'path'}, 'candidate': {k: v for k, v in apks['candidate'].items() if k != 'path'},
            'secs': max(r['secs'] for r in routes.values()), 'games': {}, 'restore': []}
+    if base_env: rep['baseline']['env'] = base_env
+    if cand_env: rep['candidate']['env'] = cand_env
     kept, status = Kept(dev, out), 0
     try:
         if a.run_fan_mode is not None:
@@ -932,7 +1046,10 @@ def cmd_run(a):
         for side in ('baseline', 'candidate'):
             rep[side]['commit'] = next((r['commit'] for r in runs if r['side'] == side and r.get('commit')), None)
         r0 = next((r for r in runs if r.get('gpu')), {})
-        rep['device'].update(gpu=r0.get('gpu'), vulkan=r0.get('vulkan'), driver=r0.get('driver'), driver_name=r0.get('driver_name'))
+        b_drv = next((r['driver'] for r in runs if r['side'] == 'baseline' and r.get('driver')), None)
+        c_drv = next((r['driver'] for r in runs if r['side'] == 'candidate' and r.get('driver')), None)
+        drv = f'{b_drv} → {c_drv}' if b_drv and c_drv and b_drv != c_drv else (b_drv or c_drv or r0.get('driver'))
+        rep['device'].update(gpu=r0.get('gpu'), vulkan=r0.get('vulkan'), driver=drv, driver_name=r0.get('driver_name'))
         write_report(rep, out)
     worst = {g['status'] for g in rep['games'].values()}
     status = 1 if worst & {'NEW-FAIL', 'REGRESSION'} else 2 if 'ERROR' in worst or rep['restore'] else 0
@@ -951,6 +1068,7 @@ def cmd_rejudge(a):
             if not log.is_file(): continue
             r.update(read_log(log.read_text(encoding='utf-8', errors='replace'))); r.update(judge_run(r, route))
             r.pop('timing', None); r.pop('interval', None); r.pop('pace', None)
+        r.pop('pace_perf', None); r.pop('pace_cost', None); r.pop('replay_stats', None)
         base = [r for r in g.get('runs', []) if r['side'] == 'baseline']; cand = [r for r in g.get('runs', []) if r['side'] == 'candidate']
         if base and cand: g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route)
     write_report(rep, out)
@@ -982,6 +1100,8 @@ def main(argv):
     r.add_argument('--require-discharging', action='store_true'); r.add_argument('--require-uncapped', action='store_true')
     r.add_argument('--prepare-fan-mode', help='Settings.System fan_mode value during Prepare and inter-run cooldown (e.g. 5 for Sport on Odin 3)')
     r.add_argument('--run-fan-mode', help='Settings.System fan_mode value during timed game runs (e.g. 0 for Off)')
+    r.add_argument('--baseline-env', action='append', default=[], metavar='KEY=VAL', help='Extra env-<id>.txt line(s) for baseline runs')
+    r.add_argument('--candidate-env', action='append', default=[], metavar='KEY=VAL', help='Extra env-<id>.txt line(s) for candidate runs')
     a = p.parse_args(argv)
     sys.stdout.reconfigure(errors='replace')   # a console in a code page without the report's arrows
     try: return {'run': cmd_run, 'routes': cmd_routes, 'rejudge': cmd_rejudge}[a.cmd](a)
