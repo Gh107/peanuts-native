@@ -3894,10 +3894,16 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (mesh) DY.topo = DY.pr = ~0u;
     else DY_SET1(topo, (uint32_t)(topo), vk.vkCmdSetPrimitiveTopology(g_cb, DY.topo));
     int hd = R.df != VK_FORMAT_UNDEFINED, hs = R.sf != VK_FORMAT_UNDEFINED;
-    DY_SET1(dt, (uint32_t)(hd && d->ds.dt), vk.vkCmdSetDepthTestEnable(g_cb, DY.dt));
-    DY_SET1(dw, (uint32_t)(hd && d->ds.dt && d->ds.dw), vk.vkCmdSetDepthWriteEnable(g_cb, DY.dw));
+    uint32_t dt_on = (uint32_t)(hd && d->ds.dt);
+    DY_SET1(dt, dt_on, vk.vkCmdSetDepthTestEnable(g_cb, DY.dt));
+    DY_SET1(dw, (uint32_t)(dt_on && d->ds.dw), vk.vkCmdSetDepthWriteEnable(g_cb, DY.dw));
     uint32_t dfv = eq_relax && d->ds.df == NVN_DEPTH_FUNC_EQUAL ? NVN_DEPTH_FUNC_LEQUAL : d->ds.df;   // mesh_cut
-    DY_SET1(dc, (uint32_t)(dfv >= 1 && dfv <= 8 ? (VkCompareOp)(dfv - 1) : VK_COMPARE_OP_ALWAYS), vk.vkCmdSetDepthCompareOp(g_cb, DY.dc));
+    // PEANUTS: when depth testing is disabled (or the pass has no depth attachment), emit
+    // VK_COMPARE_OP_ALWAYS: older Arm Mali Vulkan 1.3 drivers (e.g. Mali-G57 r40p0) still evaluate
+    // dynamic depthCompareOp with depthTestEnable == VK_FALSE, culling draws against z = 0.0.
+    uint32_t dc_op = !dt_on ? (uint32_t)VK_COMPARE_OP_ALWAYS
+                            : (uint32_t)(dfv >= 1 && dfv <= 8 ? (VkCompareOp)(dfv - 1) : VK_COMPARE_OP_ALWAYS);
+    DY_SET1(dc, dc_op, vk.vkCmdSetDepthCompareOp(g_cb, DY.dc));
     DY_SET1(dbt, (uint32_t)(VK_FALSE), vk.vkCmdSetDepthBoundsTestEnable(g_cb, DY.dbt));
     DY_SET1(stt, (uint32_t)(hs && d->ds.st), vk.vkCmdSetStencilTestEnable(g_cb, DY.stt));
     #define SOP(x) ((x) >= 1 && (x) <= 8 ? (VkStencilOp)((x) - 1) : VK_STENCIL_OP_KEEP)
