@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -125,6 +126,7 @@ GPU1:
             )
             self.assertEqual([p.name for p in found], ["a_icd.json", "b_icd.json", "env_icd.json"])
 
+    @unittest.skipIf(os.name == "nt", "POSIX shell shim / /usr/bin PATH test")
     def test_vulkan_capability_reports_summary(self):
         with tempfile.TemporaryDirectory() as td:
             icd_dir = Path(td) / "icd.d"
@@ -157,7 +159,7 @@ GPU1:
             venv_py.write_text("#!/bin/sh\n", encoding="utf-8")
             env = {"PATH": "", "TESTLAB_PYTHON": ""}
             found = testlab.find_lz4_python(
-                repo, env, has_packages=lambda py: py.endswith(".venv/bin/python3")
+                repo, env, has_packages=lambda py: Path(py).as_posix().endswith(".venv/bin/python3")
             )
             self.assertEqual(found, str(venv_py))
             self.assertIsNone(testlab.find_lz4_python(repo, env, has_packages=lambda py: False))
@@ -171,6 +173,7 @@ GPU1:
             )
             self.assertEqual(found, str(other))
 
+    @unittest.skipIf(os.name == "nt", "POSIX shell shim / /usr/bin PATH test")
     def test_adb_capability_with_fake_run(self):
         with tempfile.TemporaryDirectory() as td:
             bindir = Path(td) / "bin"
