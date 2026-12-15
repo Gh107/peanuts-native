@@ -17,9 +17,9 @@ pub mod warnings;
 pub use combine::{combine_reports, format_report_json, judge_repeated_reports, spread_lines_for};
 pub use error::InputError;
 pub use judge::{
-    ACTIONABLE, JudgeOptions, PASS_STATUSES, VERDICTS, VerdictRow, exit_code, format_json,
-    format_text, gate_state_diffs, injected_tag, injected_tags, judge_budgets, judge_report,
-    judge_status, judge_tracked, row_is_legacy,
+    ACTIONABLE, DEFAULT_SPREAD_CAP_PCT, JudgeOptions, PASS_STATUSES, VERDICTS, VerdictRow,
+    exit_code, format_json, format_text, gate_state_diffs, injected_tag, injected_tags,
+    judge_budgets, judge_report, judge_status, judge_tracked, row_is_legacy,
 };
 pub use known::{KnownEntries, KnownEntry, load_known, parse_known_file};
 pub use report::{

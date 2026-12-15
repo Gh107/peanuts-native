@@ -27,6 +27,11 @@ pub const VERDICTS: &[&str] = &[
 ];
 pub const ACTIONABLE: &[&str] = &["NEW-FAIL", "NEW-SKIP", "REGRESSION"];
 
+/// Default upper bound for a tracked-metric regression tolerance widened by
+/// the baseline's repeat spread. A tracked rule can override it with
+/// `spread_cap_pct` in scenarios.toml.
+pub const DEFAULT_SPREAD_CAP_PCT: f64 = 30.0;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct VerdictRow {
     pub verdict: String,
@@ -253,22 +258,38 @@ pub fn judge_tracked(
         let allowed_pct;
         if let Some(base_spread) = base_spread {
             let doubled = 2.0 * base_spread;
-            let source;
-            if doubled > regress_pct {
-                allowed_pct = doubled;
-                source = "baseline spread";
+            let derived = doubled.max(regress_pct);
+            let cap_pct = rule
+                .get("spread_cap_pct")
+                .and_then(|value| as_number(Some(value)))
+                .unwrap_or(DEFAULT_SPREAD_CAP_PCT);
+            let source = if doubled > regress_pct {
+                "baseline spread"
             } else {
-                allowed_pct = regress_pct;
-                source = "scenarios.toml";
-            }
-            let note = format!(
-                "max(scenarios.toml {}%, 2 x baseline spread {:.2}% = {:.2}%) = {}% ({})",
-                fmt_pct(Some(regress_pct_value)),
-                base_spread,
-                doubled,
-                fmt_pct_number(allowed_pct),
-                source
-            );
+                "scenarios.toml"
+            };
+            let note = if derived > cap_pct {
+                allowed_pct = cap_pct;
+                format!(
+                    "max(scenarios.toml {}%, 2 x baseline spread {:.2}% = {:.2}%) = {}% ({}; tolerance capped at {}%)",
+                    fmt_pct(Some(regress_pct_value)),
+                    base_spread,
+                    doubled,
+                    fmt_pct_number(derived),
+                    source,
+                    fmt_pct_number(cap_pct)
+                )
+            } else {
+                allowed_pct = derived;
+                format!(
+                    "max(scenarios.toml {}%, 2 x baseline spread {:.2}% = {:.2}%) = {}% ({})",
+                    fmt_pct(Some(regress_pct_value)),
+                    base_spread,
+                    doubled,
+                    fmt_pct_number(allowed_pct),
+                    source
+                )
+            };
             notes.push(format!(
                 "tracked {} tolerance {}% ({})",
                 metric,

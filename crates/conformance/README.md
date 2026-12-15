@@ -47,7 +47,10 @@ Per scenario, the first matching verdict wins:
 - `FIXED`: listed as `FAIL`/`SKIP` in the known list and now passing.
 - `NEW-SKIP`: skipped now, passing in the baseline, and not listed as `SKIP`.
 - `REGRESSION`: passes but a tracked metric is worse than the baseline beyond
-  `regress_pct`, or `max(regress_pct, 2 x baseline spread)` with a spread block.
+  `regress_pct`, or `min(max(regress_pct, 2 x baseline spread), spread_cap_pct)`
+  with a spread block. `spread_cap_pct` is an optional tracked-rule key in
+  `scenarios.toml` and defaults to 30%; when it lowers the tolerance the reason
+  text says `tolerance capped at X%`.
 - `REGRESSION?`: a tracked regression that is unconfirmed because of a single
   run (`--single-run`), thermal throttling or a `performance_mode` mismatch.
 - `PASS`: every other passing row.

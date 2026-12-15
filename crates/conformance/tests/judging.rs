@@ -118,8 +118,8 @@ fn tracked_rules_contract() {
     assert_eq!(
         tracked,
         vec![
-            &json!({"metric": "fps_avg", "better": "higher", "regress_pct": 10}),
-            &json!({"metric": "cpu_frame_ms", "better": "lower", "regress_pct": 15}),
+            &json!({"metric": "fps_avg", "better": "higher", "regress_pct": 10, "spread_cap_pct": 30}),
+            &json!({"metric": "cpu_frame_ms", "better": "lower", "regress_pct": 15, "spread_cap_pct": 30}),
         ]
     );
 }

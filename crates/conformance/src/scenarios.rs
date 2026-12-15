@@ -199,6 +199,18 @@ fn validate_rule(rule: &Value, where_: &str, tracked: bool) -> Result<(), InputE
                 quote_str(metric)
             )));
         }
+        if let Some(cap) = table.get("spread_cap_pct") {
+            match as_number(Some(cap)) {
+                Some(value) if value > 0.0 => {}
+                _ => {
+                    return Err(InputError::new(format!(
+                        "{}: tracked rule {} has invalid 'spread_cap_pct' (must be a positive number)",
+                        where_,
+                        quote_str(metric)
+                    )));
+                }
+            }
+        }
         return Ok(());
     }
     if !["min", "max", "eq"]
