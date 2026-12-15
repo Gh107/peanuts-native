@@ -84,10 +84,13 @@ a tracked-metric regression is reported as `REGRESSION?` with exit 2 and
 show as `WARN` lines: charging is informational and never softens a verdict; only a `performance_mode` mismatch or
 thermal throttling turns a tracked regression into `REGRESSION?`. `--save-baseline` copies the report and state
 sidecar into `tests/conformance/baselines/` only when the run exits 0; a run with `NEW-FAIL`, `NEW-SKIP`,
-`REGRESSION` or `REGRESSION?` is refused and the existing baseline stays unchanged. A crash of `nxconformance`
-without a report is reported as `NEW-FAIL` with exit 1. A scenario declared in `scenarios.toml` but absent from an
-unfiltered report is `NEW-FAIL`; with `--filter` set the absent scenarios are listed as `NOT-RUN` and do not affect
-the exit code, while an empty report or a filter matching nothing exits 2.
+`REGRESSION` or `REGRESSION?` is refused and the existing baseline stays unchanged. When a tracked metric's spread
+in the report being saved would derive a tolerance above `spread_cap_pct`, `--save-baseline` prints a
+`testlab: warning:` line and adds it to the baseline note so the wide-spread baseline can be recaptured; the cap
+still applies if it is saved. A crash of `nxconformance` without a report is reported as `NEW-FAIL` with exit 1. A
+scenario declared in `scenarios.toml` but absent from an unfiltered report is `NEW-FAIL`; with `--filter` set the
+absent scenarios are listed as `NOT-RUN` and do not affect the exit code, while an empty report or a filter
+matching nothing exits 2.
 
 ```sh
 python3 scripts/testlab.py run --device [<serial>] --match-baseline-state

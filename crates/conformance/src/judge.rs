@@ -27,11 +27,6 @@ pub const VERDICTS: &[&str] = &[
 ];
 pub const ACTIONABLE: &[&str] = &["NEW-FAIL", "NEW-SKIP", "REGRESSION"];
 
-/// Default upper bound for a tracked-metric regression tolerance widened by
-/// the baseline's repeat spread. A tracked rule can override it with
-/// `spread_cap_pct` in scenarios.toml.
-pub const DEFAULT_SPREAD_CAP_PCT: f64 = 30.0;
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct VerdictRow {
     pub verdict: String,
@@ -259,10 +254,7 @@ pub fn judge_tracked(
         if let Some(base_spread) = base_spread {
             let doubled = 2.0 * base_spread;
             let derived = doubled.max(regress_pct);
-            let cap_pct = rule
-                .get("spread_cap_pct")
-                .and_then(|value| as_number(Some(value)))
-                .unwrap_or(DEFAULT_SPREAD_CAP_PCT);
+            let cap_pct = rule.spread_cap_pct();
             let source = if doubled > regress_pct {
                 "baseline spread"
             } else {
@@ -342,6 +334,46 @@ pub fn judge_tracked(
         }
     }
     (reasons, notes)
+}
+
+pub fn baseline_spread_warnings(
+    report: &Report,
+    scenarios: &crate::scenarios::Scenarios,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for row in report.results() {
+        let Some(sid) = row.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(scenario) = scenarios.get(sid) else {
+            continue;
+        };
+        for rule in &scenario.tracked {
+            let metric = rule.metric();
+            let Some(spread_pct) = baseline_spread_pct(row, metric) else {
+                continue;
+            };
+            let Some(regress_pct) = rule.regress_pct() else {
+                continue;
+            };
+            let doubled = 2.0 * spread_pct;
+            let derived = doubled.max(regress_pct);
+            let cap_pct = rule.spread_cap_pct();
+            if derived > cap_pct {
+                warnings.push(format!(
+                    "baseline spread {} {} {:.2}% gives tolerance {}% (2 x spread {:.2}%), above the spread cap {}%; tolerance will be capped at {}%; consider recapturing",
+                    sid,
+                    metric,
+                    spread_pct,
+                    fmt_pct_number(derived),
+                    doubled,
+                    fmt_pct_number(cap_pct),
+                    fmt_pct_number(cap_pct)
+                ));
+            }
+        }
+    }
+    warnings
 }
 
 pub fn judge_report(

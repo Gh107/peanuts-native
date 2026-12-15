@@ -17,7 +17,7 @@ pub mod warnings;
 pub use combine::{combine_reports, format_report_json, judge_repeated_reports, spread_lines_for};
 pub use error::InputError;
 pub use judge::{
-    ACTIONABLE, DEFAULT_SPREAD_CAP_PCT, JudgeOptions, PASS_STATUSES, VERDICTS, VerdictRow,
+    ACTIONABLE, JudgeOptions, PASS_STATUSES, VERDICTS, VerdictRow, baseline_spread_warnings,
     exit_code, format_json, format_text, gate_state_diffs, injected_tag, injected_tags,
     judge_budgets, judge_report, judge_status, judge_tracked, row_is_legacy,
 };
@@ -26,7 +26,9 @@ pub use report::{
     REPORT_SCHEMA, Report, device_key, driver_backend, load_report, report_has_force_flags,
     report_has_simulated,
 };
-pub use scenarios::{Rule, SCENARIOS_SCHEMA, Scenario, Scenarios, load_scenarios};
+pub use scenarios::{
+    DEFAULT_SPREAD_CAP_PCT, Rule, SCENARIOS_SCHEMA, Scenario, Scenarios, load_scenarios,
+};
 pub use state::{
     STATE_SCHEMA, compare_device_states, format_state_warn, load_state_sidecar, report_injected,
     state_injected, state_path_for, state_thermal_throttled, write_state_sidecar,

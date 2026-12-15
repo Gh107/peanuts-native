@@ -61,8 +61,9 @@ default is 3, and `--repeat 1` is a quick check whose tracked-metric regression 
 `injected=<name>` into the report sidecar and labels verdicts `[injected=<name>]`; an injected report cannot be used
 as a baseline and `--save-baseline` with `--inject` is refused. `--match-baseline-state` sets the device `performance_mode` to
 the value in the baseline sidecar for the run and restores the original value afterwards. `--save-baseline` copies
-the report and its state sidecar to `tests/conformance/baselines/<device_key>.json` only when the run exits 0.
-Reports are written under `build/testlab/reports/` and logs under `build/testlab/logs/`.
+the report and its state sidecar to `tests/conformance/baselines/<device_key>.json` only when the run exits 0, and
+warns when a tracked metric's spread would derive a tolerance above `spread_cap_pct` so the baseline can be
+recaptured. Reports are written under `build/testlab/reports/` and logs under `build/testlab/logs/`.
 
 The device runner compares a report with `tests/conformance/baselines/<device_key>.json` when that file exists. A
 run whose scenario or device matches a known failure in `tests/conformance/known/` is reported as `KNOWN`; charging

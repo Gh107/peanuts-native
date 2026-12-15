@@ -11,10 +11,10 @@ use common::{
     repo_root, row, row_mut, run_cli, simulated_report, write_json,
 };
 use conformance::{
-    JudgeOptions, KnownEntries, KnownEntry, Report, VerdictRow, WarningSink, combine_reports,
-    compare_device_states, exit_code, format_state_warn, format_text, judge_repeated_reports,
-    judge_report, load_scenarios, load_state_sidecar, spread_lines_for, state_path_for,
-    state_thermal_throttled, write_state_sidecar,
+    JudgeOptions, KnownEntries, KnownEntry, Report, VerdictRow, WarningSink,
+    baseline_spread_warnings, combine_reports, compare_device_states, exit_code, format_state_warn,
+    format_text, judge_repeated_reports, judge_report, load_scenarios, load_state_sidecar,
+    spread_lines_for, state_path_for, state_thermal_throttled, write_state_sidecar,
 };
 use serde_json::{Value, json};
 
@@ -541,6 +541,103 @@ fn baseline_spread_tolerance_uses_rule_cap_when_declared() {
     assert_eq!(result.verdict, "REGRESSION");
     assert!(result.reason.contains("60.00% worse > 50%"));
     assert!(result.reason.contains("tolerance capped at 50%"));
+}
+
+#[allow(clippy::approx_constant)] // 6.28 is the archived report value, not 2*pi.
+#[test]
+fn wide_spread_sim_baseline_still_flags_6ms_slow_injection() {
+    // Values from the RP6 injection-recipe proof: the first simulated-Mali
+    // baseline capture (fps_avg spread 165.58%, cpu_frame_ms 72.24%) and the
+    // 6 ms slow-injection report judged against it (61.91 vs 146.75 fps).
+    let repo = repo_root();
+    let mut baseline = rp6_sim(&repo);
+    let base_row = row_mut(&mut baseline, "perf.soak");
+    base_row["metrics"]["fps_avg"] = json!(146.75);
+    base_row["metrics"]["cpu_frame_ms"] = json!(6.149);
+    base_row["spread"] = json!({
+        "fps_avg": {
+            "min": 143.64,
+            "median": 146.75,
+            "max": 386.63,
+            "spread_pct": 165.5809
+        },
+        "cpu_frame_ms": {
+            "min": 1.838,
+            "median": 6.149,
+            "max": 6.28,
+            "spread_pct": 72.2394
+        }
+    });
+    let mut current = rp6_sim(&repo);
+    let current_row = row_mut(&mut current, "perf.soak");
+    current_row["metrics"]["fps_avg"] = json!(61.91);
+    current_row["metrics"]["cpu_frame_ms"] = json!(9.059);
+    current_row["spread"] = json!({
+        "fps_avg": {
+            "min": 61.47,
+            "median": 61.91,
+            "max": 62.09,
+            "spread_pct": 1.0015
+        },
+        "cpu_frame_ms": {
+            "min": 9.018,
+            "median": 9.059,
+            "max": 9.166,
+            "spread_pct": 1.6337
+        }
+    });
+    let verdicts = judge(
+        &repo,
+        &current,
+        Some(&baseline),
+        &JudgeOptions::default(),
+        &KnownEntries::new(),
+    );
+    assert_eq!(exit_code(&verdicts), 1);
+    let result = by_id(&verdicts)["perf.soak"].clone();
+    assert_eq!(result.verdict, "REGRESSION");
+    assert!(result.reason.contains("fps_avg=61.91"));
+    assert!(result.reason.contains("57.81% worse > 30%"));
+    assert!(result.reason.contains("tolerance capped at 30%"));
+    assert!(
+        result
+            .reason
+            .contains("2 x baseline spread 165.58% = 331.16%")
+    );
+}
+
+#[test]
+fn baseline_spread_warnings_flag_capped_wide_spreads() {
+    let repo = repo_root();
+    let scenarios = load_scenarios_default(&repo);
+    let mut wide = rp6_sim(&repo);
+    row_mut(&mut wide, "perf.soak")["spread"] = json!({
+        "fps_avg": {"spread_pct": 165.5809},
+        "cpu_frame_ms": {"spread_pct": 72.2394}
+    });
+    let warnings = baseline_spread_warnings(&wide, &scenarios);
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("perf.soak fps_avg 165.58%"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("tolerance will be capped at 30%"))
+    );
+    let narrow = rp6_sim(&repo);
+    assert!(baseline_spread_warnings(&narrow, &scenarios).is_empty());
+    let mut over_half = rp6_sim(&repo);
+    row_mut(&mut over_half, "perf.soak")["spread"] = json!({
+        "fps_avg": {"spread_pct": 20.0}
+    });
+    let warnings = baseline_spread_warnings(&over_half, &scenarios);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("fps_avg 20.00%"));
+    assert!(warnings[0].contains("tolerance 40%"));
+    assert!(warnings[0].contains("above the spread cap 30%"));
 }
 
 #[test]
