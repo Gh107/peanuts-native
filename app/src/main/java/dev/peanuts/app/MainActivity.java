@@ -1628,12 +1628,26 @@ public final class MainActivity extends Activity {
         b.show();
     }
 
+    private String listIdFor(Game g) {
+        String listId = g.titleId;
+        boolean held = false;
+        String byDir = null;
+        for (Game x : Game.load(this)) {
+            if (x.titleId.equalsIgnoreCase(g.titleId)) held = true;
+            else if (x.gameDir.equals(g.gameDir) && byDir == null) byDir = x.titleId;
+        }
+        if (!held && byDir != null) listId = byDir;
+        return listId;
+    }
+
     private void start(Game g) {
+        String listId = listIdFor(g);
+        String fallbackId = listId.equalsIgnoreCase(g.titleId) ? null : listId;
         // PEANUTS begin: recommend Turnip before a system-driver launch, or warn before a known bad driver build's, each with a one-launch bypass.
-        if (GpuDriver.launchesSystem(this, g.titleId) && Readiness.customDriversFit(Prefs.facts(this, Recommend.SYSTEM))) {   // only where a custom driver can load: a Mali, Xclipse or PowerVR GPU has its system driver alone
+        if (GpuDriver.launchesSystem(this, g.titleId, fallbackId) && Readiness.customDriversFit(Prefs.facts(this, Recommend.SYSTEM))) {   // only where a custom driver can load: a Mali, Xclipse or PowerVR GPU has its system driver alone
             new dev.peanuts.ui.Sheet(this).setTitle("Turnip recommended")
                     .setMessage("You're about to play with the system GPU driver. We recommend Turnip for better game compatibility and stability."
-                            + (GpuDriver.selected(this, g.titleId) != null ? "\n\nAn extra driver setting is forcing the system driver. Change that setting to use your selected driver." : ""))
+                            + (GpuDriver.selected(this, g.titleId, fallbackId) != null ? "\n\nAn extra driver setting is forcing the system driver. Change that setting to use your selected driver." : ""))
                     .setPositiveButton("Choose driver", (d, w) -> {
                         gameSettings(g);
                         dev.peanuts.ui.DriverActivity.openForGame(this, g.titleId, g.name);
@@ -1643,7 +1657,7 @@ public final class MainActivity extends Activity {
             return;
         }
         // A known bad build (KnownDrivers) on this GPU: asked at each start, the player decides
-        KnownDrivers.Bad bad = GpuDriver.launchesSystem(this, g.titleId) ? null : GpuDriver.problem(this, GpuDriver.selected(this, g.titleId));
+        KnownDrivers.Bad bad = GpuDriver.launchesSystem(this, g.titleId, fallbackId) ? null : GpuDriver.problem(this, GpuDriver.selected(this, g.titleId, fallbackId));
         if (bad != null) {
             new dev.peanuts.ui.Sheet(this).setTitle(KnownDrivers.NOTICE_TITLE)
                     .setMessage(KnownDrivers.notice(bad))
@@ -1673,13 +1687,12 @@ public final class MainActivity extends Activity {
             intent.putExtra("oe_launch_param", switched.paramFile);
             if (switched.fromProgram >= 0) intent.putExtra("oe_prev_program", switched.fromProgram);   // PEANUTS: oe::GetPreviousProgramIndex
             if (switched.who != null) intent.putExtra(dev.peanuts.users.WhoPlays.EXTRA, switched.who);
+            if (switched.cardId != null && !switched.cardId.isEmpty() && !switched.cardId.equalsIgnoreCase(g.titleId))
+                intent.putExtra("peanuts_driver_fallback_id", switched.cardId);
         }
         // PEANUTS begin: the title ID the list holds for this game. A card whose edition switch is on starts program 1 as a game of its own (Edition.forPlay: another
         // title ID, the same game folder), which the list does not hold: a shortcut, the way back to the game and a control command's Play name the list's entry
-        String listId = g.titleId;
-        { boolean held = false; String byDir = null;
-          for (Game x : Game.load(this)) { if (x.titleId.equalsIgnoreCase(g.titleId)) held = true; else if (x.gameDir.equals(g.gameDir) && byDir == null) byDir = x.titleId; }
-          if (!held && byDir != null) listId = byDir; }
+        String listId = listIdFor(g);
         if (!listId.equals(g.titleId)) intent.putExtra("peanuts_list_id", listId);
         // PEANUTS end
         dev.peanuts.ctl.Ctl.started(listId, g.gameDir, g.packDir);   // PEANUTS: a control command's Play learns that the game was started, and with which pack

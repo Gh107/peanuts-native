@@ -60,7 +60,8 @@ public final class ProgramSwitchActivity extends Activity {
         if (problem != null) { showError(req, card, "Cannot start " + target.name, problem); return; }
         gameEnv(target);
         final Game t = target;
-        runOnUiThread(() -> launch(req, t, req.getStringExtra("param_file")));
+        final String cid = card.titleId;
+        runOnUiThread(() -> launch(req, t, req.getStringExtra("param_file"), cid));
     }
 
     /**
@@ -82,11 +83,12 @@ public final class ProgramSwitchActivity extends Activity {
      * The checked start goes to Home, which starts it as Play does (MainActivity.startWithDriver, the one start of a player's pack besides FrontendLaunch.play). Home
      * is exported: it takes the start only with this one-time token (take), never from the intent's own extras
      */
-    private void launch(Intent req, Game target, String paramFile) {
+    private void launch(Intent req, Game target, String paramFile, String cardId) {
         if (isFinishing() || isDestroyed()) return;
+        String originId = cardId != null && !cardId.isEmpty() ? cardId : req.getStringExtra("card_id");
         Handoff start = new Handoff(java.util.UUID.randomUUID().toString(), target, paramFile != null ? paramFile : "none",
                 req.getStringExtra(dev.peanuts.users.WhoPlays.EXTRA), req.getIntExtra("display_id", Display.INVALID_DISPLAY),
-                req.getBooleanExtra("no_pause", false), req.getBooleanExtra("show_when_locked", false), req.getIntExtra("from_program", -1));
+                req.getBooleanExtra("no_pause", false), req.getBooleanExtra("show_when_locked", false), req.getIntExtra("from_program", -1), originId);
         handed.set(start);
         startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra(TOKEN, start.token));
         finish();
@@ -95,15 +97,15 @@ public final class ProgramSwitchActivity extends Activity {
 
     /** A start the relay checked, for Home (take): the program, its launch parameter file ("none": no parameter), the user, the display of the program before */
     static final class Handoff {
-        final String token, paramFile, who;
+        final String token, paramFile, who, cardId;
         final Game game;
         final int display;
         final boolean noPause, showWhenLocked;
         final int fromProgram;   // PEANUTS: the program that asked (oe::GetPreviousProgramIndex, DM_PREV_PROGRAM), -1 unknown
 
-        Handoff(String token, Game game, String paramFile, String who, int display, boolean noPause, boolean showWhenLocked, int fromProgram) {
+        Handoff(String token, Game game, String paramFile, String who, int display, boolean noPause, boolean showWhenLocked, int fromProgram, String cardId) {
             this.token = token; this.game = game; this.paramFile = paramFile; this.who = who; this.display = display; this.noPause = noPause; this.showWhenLocked = showWhenLocked;
-            this.fromProgram = fromProgram;
+            this.fromProgram = fromProgram; this.cardId = cardId;
         }
     }
 
@@ -125,7 +127,7 @@ public final class ProgramSwitchActivity extends Activity {
             if (isFinishing() || isDestroyed()) return;
             dev.peanuts.ui.Sheet b = new dev.peanuts.ui.Sheet(this).setTitle(title).setMessage(message).setCancelable(false)
                     .setNegativeButton("Close", (d, w) -> finish());
-            if (menu != null && Profile.missing(menu.titleId, menu.name) == null) b.setPositiveButton("Return to " + menu.name, (d, w) -> launch(req, menu, null));
+            if (menu != null && Profile.missing(menu.titleId, menu.name) == null) b.setPositiveButton("Return to " + menu.name, (d, w) -> launch(req, menu, null, card.titleId));
             b.show();
         });
     }

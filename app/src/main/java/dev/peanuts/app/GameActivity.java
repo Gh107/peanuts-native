@@ -289,7 +289,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (progress > 0) {
             int total = (int) (progress >>> 32), done = (int) progress;
             if (prewarmCover == null) {
-                GpuDriver.Info drv = GpuDriver.selected(this, titleId());
+                GpuDriver.Info drv = GpuDriver.selected(this, titleId(), driverFallbackId());
                 prewarmCover = new dev.peanuts.ui.PrepareCover(this, titleId(), getIntent().getStringExtra("name"), drv == null ? null : drv.label(),
                         Native::prewarmSkip, this::end);
                 rootView.addView(prewarmCover, rootView.indexOfChild(pausedView), new FrameLayout.LayoutParams(-1, -1));
@@ -415,7 +415,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     private void skipShow(int pct) {
         if (dev.peanuts.smooth.Smooth.hides(this, dev.peanuts.smooth.SmoothItems.SKIP)) { Native.note("skipped work: " + pct + " % of draws; the notice is off (Smooth Experience)"); return; }   // PEANUTS
-        GpuDriver.Info drv = GpuDriver.selected(this, titleId());
+        GpuDriver.Info drv = GpuDriver.selected(this, titleId(), driverFallbackId());
         String st = Native.skipStatus();
         Native.note("skipped work: notice shown (" + pct + " % of draws; driver: " + (drv == null ? "system" : drv.label()) + ")");
         TextView h = new TextView(this);
@@ -761,8 +761,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (prof != null && prof.thermalCap) env.add("DM_THERMAL_CAP=1");   // PEANUTS: thermal_cap: rates above 30 hold 30 while the phone is hot (opt-in; an env.txt DM_THERMAL_CAP=0 comes later and wins)
         if (prof != null && prof.elapsedFrameStep) env.add("DM_FPS_ELAPSED_STEP=1");   // fps_step_elapsed: the host steps the game clock by elapsed time at a cap (loader.c dm_fps_state_apply; an env.txt line comes later and wins)
         if (Prefs.steps(id) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: one step a frame at the cap of 60 (the in-game panel changes it live)
-        String gpuNote = GpuDriver.env(this, id, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
-        dev.peanuts.overlay.Hud.driver(GpuDriver.selected(this, id) != null ? GpuDriver.selected(this, id).label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));   // PEANUTS: the overlay's DRV row
+        String fallbackId = driverFallbackId();
+        String gpuNote = GpuDriver.env(this, id, fallbackId, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
+        GpuDriver.Info hudDrv = GpuDriver.selected(this, id, fallbackId);
+        dev.peanuts.overlay.Hud.driver(hudDrv != null ? hudDrv.label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));   // PEANUTS: the overlay's DRV row
         String ts = Prefs.gpuTs(this, id);   // Game settings › GPU timing; unset: the profile's gpu_timestamps (a DM_NVN_GPU_TS line of env.txt or the game's own lines comes later and wins)
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
         // PEANUTS: the Xbox button label swap (DM_XBOX_LABELS, DM_PAD_LABELLED=2) is removed (owner 2026-11-26); both stay as Advanced switches
@@ -846,9 +848,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** The driver choice the check's environment loads: the launcher's own (Prefs.driverChoice), the system driver for a user line DM_VK_DRIVER=system, else null (Recommend.probedChoice) */
     private String probedChoice(String[] denv, String id) {
         String line = GameLaunchPolicy.lastEnvEntry(denv, "DM_VK_DRIVER=");
-        GpuDriver.Info i = GpuDriver.selected(this, id);
+        GpuDriver.Info i = GpuDriver.selected(this, id, driverFallbackId());
         String own = i == null ? null : "DM_VK_DRIVER=" + i.dir.getPath();
-        return Recommend.probedChoice(line, own, Prefs.driverChoice(this, id));
+        return Recommend.probedChoice(line, own, i == null ? Recommend.SYSTEM : i.dir.getName());
     }
     private volatile boolean probeDone;
 
@@ -866,7 +868,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rChecks = l;
         readinessLine = Readiness.summary(id, f, l);
         // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
-        GpuDriver.Info picked = GpuDriver.selected(this, id);
+        GpuDriver.Info picked = GpuDriver.selected(this, id, driverFallbackId());
         boolean ownPick = picked != null && picked.dir.getName().equals(probedChoice);
         KnownDrivers.Bad bad = ownPick ? KnownDrivers.find(f, null, picked.name, picked.description, picked.version) : KnownDrivers.find(f, null);
         badDriverLine = bad == null ? null : KnownDrivers.logLine(bad, ownPick ? picked.label() : null);
@@ -885,7 +887,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 failTitles.add(c.title);
                 placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
             }
-            GpuDriver.Info drv = GpuDriver.selected(this, id);
+            GpuDriver.Info drv = GpuDriver.selected(this, id, driverFallbackId());
             String driverLabel = drv == null ? null : drv.label();
             boolean custom = Readiness.customDriversFit(f);   // the custom drivers are Adreno drivers: no help on another GPU (its reported vendor ID)
             // PEANUTS: Android 12 (API 31/32): the app runs there, games need Android 13 (Readiness's android.sdk row fails only below 33): said plainly, in place of the rest
@@ -1395,7 +1397,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     if (saveLock != null) { try { saveLock.close(); } catch (Exception ignored) { /* the process ends: the lock goes with it */ } saveLock = null; saveLocked = null; }
                 }
                 android.content.Intent cur = a.getIntent();
-                String card = cur.getStringExtra("peanuts_list_id");
+                String card = cur.getStringExtra("peanuts_driver_fallback_id");
+                if (card == null || card.isEmpty()) card = cur.getStringExtra("peanuts_list_id");
                 int display = a.getDisplay() != null ? a.getDisplay().getDisplayId() : android.view.Display.DEFAULT_DISPLAY;
                 android.content.Intent sw = new android.content.Intent(a, ProgramSwitchActivity.class)
                         .putExtra("old_pid", android.os.Process.myPid())
@@ -1733,6 +1736,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     // PEANUTS end
 
     private String titleId() { return String.valueOf(getIntent().getStringExtra("title_id")); }
+
+    /** Originating card title ID across multi-program switches so unconfigured subprograms inherit its GPU driver pick. */
+    private String driverFallbackId() {
+        android.content.Intent i = getIntent();
+        if (i == null) return null;
+        String id = i.getStringExtra("peanuts_driver_fallback_id");
+        if (id != null && !id.isEmpty()) return id;
+        String listId = i.getStringExtra("peanuts_list_id");
+        return listId != null && !listId.isEmpty() ? listId : null;
+    }
 
     /**
      * Once per install: how the in-game panel opens, now that it has no visible button (a pill at the right edge for 8 s, touches pass through it). Settings ›
