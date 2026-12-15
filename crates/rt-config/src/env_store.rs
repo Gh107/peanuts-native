@@ -79,6 +79,20 @@ impl EnvStore {
         }
     }
 
+    fn get_override_str(&self, key: &str) -> Option<Option<String>> {
+        let ovr = self.overrides.get(key)?;
+        match ovr {
+            Some(idx) => {
+                let s = unsafe { CStr::from_ptr(self.pool[*idx].as_ptr().cast::<c_char>()) }
+                    .to_str()
+                    .ok()
+                    .map(str::to_owned);
+                Some(s)
+            }
+            None => Some(None),
+        }
+    }
+
     fn set_override(&mut self, key: &str, value: Option<&str>) {
         let slot = value.map(|v| self.intern(v));
         self.overrides.insert(key.to_owned(), slot);
@@ -91,6 +105,18 @@ fn global_store() -> &'static RwLock<EnvStore> {
     STORE.get_or_init(|| RwLock::new(EnvStore::from_process_env()))
 }
 
+pub(crate) fn get_var(key: &str) -> Option<String> {
+    if key.is_empty() {
+        return None;
+    }
+    if let Ok(guard) = global_store().read()
+        && let Some(ovr) = guard.get_override_str(key)
+    {
+        return ovr;
+    }
+    std::env::var(key).ok()
+}
+
 /// Initializes the single-boundary process environment snapshot if not yet initialized.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_env_init() {
@@ -101,6 +127,8 @@ pub extern "C" fn pn_rt_env_init() {
 /// and preserving explicit runtime overrides.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_env_refresh() {
+    // Intended for single-threaded startup and launcher handoff transitions (`main`,
+    // `nxhost_env_changed`); post-startup updates should use `pn_rt_env_set_override`.
     if let Some(lock) = STORE.get() {
         if let Ok(mut guard) = lock.write() {
             guard.reload_process_env();

@@ -156,7 +156,7 @@ static void game_env_init(void) {
     else free(s);   // no accepted entry points into the copy
 }
 static const char *const *game_env(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, game_env_init); return g_env_kv; }
-HLE_FORCE("getenv", "the game profile's game_env answers its names; the SDK's own pn_env_get(an empty environ on Horizon) the rest", char *, g_getenv, const char *name) {
+HLE_FORCE("getenv", "the game profile's game_env answers its names; the SDK's own getenv (an empty environ on Horizon) the rest", char *, g_getenv, const char *name) {
     static char *(*orig)(const char *);
     size_t n = name ? strlen(name) : 0;
     for (const char *const *p = game_env(); n && *p; p++) if (!strncmp(*p, name, n) && (*p)[n] == '=') return (char *)*p + n + 1;

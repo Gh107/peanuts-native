@@ -174,12 +174,15 @@ public final class PnkNative {
             String sigHex,
             String pubkeyHex,
             String installedJson) {
+        if (feedJson == null || sigHex == null || pubkeyHex == null) {
+            return "{\"ok\":false,\"error\":\"null feed argument\",\"signature_verified\":false,\"channel\":\"\",\"generated_at\":\"\",\"entries\":[]}";
+        }
         if (!load()) return unavailableJson();
         try {
             return nativeVerifyAndFilterFeed(
-                    feedJson == null ? "" : feedJson,
-                    sigHex == null ? "" : sigHex,
-                    pubkeyHex == null ? "" : pubkeyHex,
+                    feedJson,
+                    sigHex,
+                    pubkeyHex,
                     installedJson == null ? "[]" : installedJson);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();

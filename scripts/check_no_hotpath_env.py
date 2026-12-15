@@ -31,6 +31,7 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/gfx/vk_android/lsfg/lsfg_dll.c",
     "engine/gfx/vk_android/lsfg/lsfg_pacer.c",
     "engine/gfx/vk_android/vka_bind.c",
+    "engine/gfx/vk_android/vka_ctl.c",
     "engine/gfx/vk_android/vka_fps.c",
     "engine/gfx/vk_android/vka_gl.c",
     "engine/gfx/vk_android/vka_rcgpu.c",
@@ -249,6 +250,7 @@ MIGRATED_C_FILES: tuple[str, ...] = (
 )
 
 ALLOWED_PREFIXES: tuple[str, ...] = ("crates/rt-config/",)
+VKA_ENV_PROVIDER_FILES: frozenset[str] = frozenset({"engine/gfx/vk_android/vka_ctl.c"})
 RUST_RUNTIME_DIR_PREFIX = "crates/rt-"
 C_SUFFIXES: tuple[str, ...] = (".c", ".cc", ".cpp", ".h", ".hpp", ".inc")
 RUST_SUFFIX = ".rs"
@@ -275,11 +277,12 @@ class Violation:
 
 
 class CodeStripper:
-    """Strips C/C++/Rust comments and string literals while preserving line numbers."""
+    """Strips C/C++/Rust comments, char literals, and string/raw-string literals while preserving line numbers."""
 
     def __init__(self, is_rust: bool = False) -> None:
         self.is_rust = is_rust
         self.block_depth = 0
+        self.raw_hashes: int | None = None
 
     def strip_line(self, line: str) -> str:
         out: list[str] = []
@@ -287,6 +290,16 @@ class CodeStripper:
         n = len(line)
         in_str = False
         while i < n:
+            if self.raw_hashes is not None:
+                if line[i] == '"':
+                    end = i + 1 + self.raw_hashes
+                    if end <= n and all(line[j] == "#" for j in range(i + 1, end)):
+                        self.raw_hashes = None
+                        i = end
+                        continue
+                i += 1
+                continue
+
             if self.block_depth > 0:
                 if self.is_rust and line.startswith("/*", i):
                     self.block_depth += 1
@@ -315,6 +328,29 @@ class CodeStripper:
                 self.block_depth += 1
                 i += 2
                 continue
+            if self.is_rust and ch == "r" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+                h = 0
+                while i + 1 + h < n and line[i + 1 + h] == "#":
+                    h += 1
+                if i + 1 + h < n and line[i + 1 + h] == '"':
+                    self.raw_hashes = h
+                    out.append('""')
+                    i += 2 + h
+                    continue
+            if ch == "'":
+                if i + 2 < n and line[i + 1] != "\\" and line[i + 2] == "'":
+                    out.append("''")
+                    i += 3
+                    continue
+                if i + 1 < n and line[i + 1] == "\\":
+                    j = i + 3
+                    limit = min(n, i + 16)
+                    while j < limit and line[j] != "'":
+                        j += 1
+                    if j < limit and line[j] == "'":
+                        out.append("''")
+                        i = j + 1
+                        continue
             if ch == '"':
                 in_str = True
                 out.append('""')
@@ -356,6 +392,8 @@ def scan_file(root: Path, rel_posix: str) -> list[Violation]:
         if not code:
             continue
         for kind, pattern in FORBIDDEN_PATTERNS:
+            if kind == "VKA_ENV" and rel_posix in VKA_ENV_PROVIDER_FILES:
+                continue
             if pattern.search(code):
                 violations.append(
                     Violation(
@@ -369,20 +407,25 @@ def scan_file(root: Path, rel_posix: str) -> list[Violation]:
 
 
 def load_migrated_manifest(root: Path, manifest: Path | None) -> list[str]:
-    items = list(MIGRATED_C_FILES)
+    strict_builtin = root.resolve() == ROOT.resolve() and manifest is None
+    items: list[tuple[str, bool]] = [(p, strict_builtin) for p in MIGRATED_C_FILES]
     if manifest is not None and manifest.is_file():
         for raw in manifest.read_text(encoding="utf-8").splitlines():
             line = raw.split("#", 1)[0].strip().replace("\\", "/")
             if line:
-                items.append(line)
+                items.append((line, True))
     # Deduplicate preserving order.
     seen: set[str] = set()
     ordered: list[str] = []
-    for item in items:
+    for item, must_exist in items:
         norm = item.lstrip("./")
-        if norm not in seen and (root / norm).is_file():
+        if norm in seen:
+            continue
+        if (root / norm).is_file():
             seen.add(norm)
             ordered.append(norm)
+        elif must_exist:
+            raise FileNotFoundError(f"migrated manifest entry missing on disk: {norm}")
     return ordered
 
 

@@ -5,12 +5,12 @@
 //! and Switch containers (`NupReader`, `Pfs0Reader`, `RomFsReader`, or directories)
 //! without extracting container payloads to disk.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::Path;
 
-use archives::nup::{NupNode, NupReader, NUP_MAGIC, NUP_NONE};
+use archives::nup::{NupNode, NupPackage, NupPackageKind, NupReader, NUP_MAGIC, NUP_NONE};
 use archives::pfs0::{Pfs0Reader, PFS0_MAGIC};
 use archives::romfs::RomFsReader;
 use pnk_format::{TrustPolicy, MAX_ARCHIVE_BYTES, MAX_PATH_BYTES};
@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 
 /// Default per-entry size ceiling for planned overlay targets (64 MiB).
 pub const DEFAULT_MAX_OVERLAY_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_NUP_DEPTH: usize = 64;
+const MAX_NUP_VISITED_DIRS: usize = 65_536;
 
 /// Operation requested for a single overlay target path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -184,15 +186,32 @@ fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<Candida
         .map_err(|e| format!("read .pnk {}: {e}", pnk_path.display()))?;
     let kit = pnk::load(&bytes, &TrustPolicy::default())
         .map_err(|e| format!("load .pnk {}: [{}] {}", pnk_path.display(), e.code, e.message))?;
+    let window = crate::app_baseline_window();
+    if kit.manifest.abi.engine_baseline < window.floor
+        || kit.manifest.abi.engine_baseline > window.current
+    {
+        return Err(format!(
+            ".pnk {} engine_baseline {} outside active epoch window [{}..={}]",
+            pnk_path.display(),
+            kit.manifest.abi.engine_baseline,
+            window.floor,
+            window.current
+        ));
+    }
 
     let mut max_override: Option<u64> = None;
-    let mut out = Vec::new();
+    let mut out: Vec<CandidateEntry> = Vec::new();
+    let mut spec_index_by_norm: HashMap<String, usize> = HashMap::new();
     if let Some(spec_bytes) = kit.container.get("content/overlay.json") {
         let spec_str = std::str::from_utf8(spec_bytes)
             .map_err(|e| format!("content/overlay.json is not UTF-8: {e}"))?;
         let parsed = parse_overlay_spec_json(spec_str)?;
         max_override = parsed.max_entry_bytes;
         for e in parsed.entries {
+            let idx = out.len();
+            if let Ok(norm) = normalize_rel_path(&e.target_rel_path) {
+                spec_index_by_norm.entry(norm).or_insert(idx);
+            }
             out.push(CandidateEntry {
                 raw_path: e.target_rel_path,
                 op: e.op,
@@ -206,6 +225,14 @@ fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<Candida
     for (entry_path, payload) in &kit.container.entries {
         if let Some(rel) = entry_path.strip_prefix("content/") {
             if rel == "overlay.json" || rel.is_empty() {
+                continue;
+            }
+            if let Ok(norm) = normalize_rel_path(rel)
+                && let Some(&idx) = spec_index_by_norm.get(&norm)
+            {
+                if out[idx].byte_size.is_none() {
+                    out[idx].byte_size = Some(payload.len() as u64);
+                }
                 continue;
             }
             out.push(CandidateEntry {
@@ -304,8 +331,22 @@ fn scan_nup_subtree_metadata<R: std::io::Read + std::io::Seek>(
     if start_dir == NUP_NONE {
         return Ok(());
     }
-    let mut stack = vec![(prefix_root.to_string(), start_dir)];
-    while let Some((prefix, dir_id)) = stack.pop() {
+    let mut visited = HashSet::new();
+    let mut stack = vec![(prefix_root.to_string(), start_dir, 0usize)];
+    while let Some((prefix, dir_id, depth)) = stack.pop() {
+        if depth > MAX_NUP_DEPTH {
+            return Err(format!(
+                "NUP directory depth exceeds limit ({MAX_NUP_DEPTH})"
+            ));
+        }
+        if !visited.insert(dir_id) {
+            return Err(format!("NUP directory cycle detected at dir_id {dir_id}"));
+        }
+        if visited.len() > MAX_NUP_VISITED_DIRS {
+            return Err(format!(
+                "NUP directory count exceeds limit ({MAX_NUP_VISITED_DIRS})"
+            ));
+        }
         let nodes = nup
             .list_dir_nodes(dir_id)
             .map_err(|e| format!("NUP list_dir_nodes: {e}"))?;
@@ -317,7 +358,7 @@ fn scan_nup_subtree_metadata<R: std::io::Read + std::io::Seek>(
                     } else {
                         format!("{prefix}/{}", sub.name)
                     };
-                    stack.push((sub_rel, sub.id));
+                    stack.push((sub_rel, sub.id, depth + 1));
                 }
                 NupNode::File(file) => {
                     *base_entries_scanned += 1;
@@ -334,6 +375,43 @@ fn scan_nup_subtree_metadata<R: std::io::Read + std::io::Seek>(
                 }
             }
         }
+    }
+    Ok(())
+}
+
+fn scan_nup_package_metadata<R: std::io::Read + std::io::Seek>(
+    nup: &mut NupReader<R>,
+    pkg: &NupPackage,
+    targets: &BTreeSet<String>,
+    base_entries_scanned: &mut usize,
+    matched_sizes: &mut BTreeMap<String, u64>,
+) -> Result<(), String> {
+    if pkg.romfs_dir != NUP_NONE || pkg.exefs_dir != NUP_NONE {
+        scan_nup_subtree_metadata(
+            nup,
+            pkg.romfs_dir,
+            "",
+            targets,
+            base_entries_scanned,
+            matched_sizes,
+        )?;
+        scan_nup_subtree_metadata(
+            nup,
+            pkg.exefs_dir,
+            "exefs",
+            targets,
+            base_entries_scanned,
+            matched_sizes,
+        )?;
+    } else if pkg.root_dir != NUP_NONE {
+        scan_nup_subtree_metadata(
+            nup,
+            pkg.root_dir,
+            "",
+            targets,
+            base_entries_scanned,
+            matched_sizes,
+        )?;
     }
     Ok(())
 }
@@ -361,35 +439,32 @@ fn scan_input_base(input_path: &Path, targets: &BTreeSet<String>) -> Result<Scan
             .select_package("")
             .map_err(|e| format!("select NUP package {}: {e}", input_path.display()))?
             .clone();
+        let base_pkg = if pkg.kind == NupPackageKind::Update {
+            nup.packages()
+                .iter()
+                .find(|p| p.kind == NupPackageKind::Base && p.program_index == pkg.program_index)
+                .cloned()
+        } else {
+            None
+        };
         let mut base_entries_scanned = 0usize;
         let mut matched_sizes = BTreeMap::new();
-        if pkg.romfs_dir != NUP_NONE || pkg.exefs_dir != NUP_NONE {
-            scan_nup_subtree_metadata(
+        if let Some(base) = base_pkg.as_ref() {
+            scan_nup_package_metadata(
                 &mut nup,
-                pkg.romfs_dir,
-                "",
-                targets,
-                &mut base_entries_scanned,
-                &mut matched_sizes,
-            )?;
-            scan_nup_subtree_metadata(
-                &mut nup,
-                pkg.exefs_dir,
-                "exefs",
-                targets,
-                &mut base_entries_scanned,
-                &mut matched_sizes,
-            )?;
-        } else if pkg.root_dir != NUP_NONE {
-            scan_nup_subtree_metadata(
-                &mut nup,
-                pkg.root_dir,
-                "",
+                base,
                 targets,
                 &mut base_entries_scanned,
                 &mut matched_sizes,
             )?;
         }
+        scan_nup_package_metadata(
+            &mut nup,
+            &pkg,
+            targets,
+            &mut base_entries_scanned,
+            &mut matched_sizes,
+        )?;
         return Ok(ScannedBase {
             container_kind: "nup".to_string(),
             base_entries_scanned,
@@ -585,9 +660,17 @@ pub fn plan_streaming_overlay(
         let base_present = base_bytes.is_some();
         let checked_bytes = match vc.op {
             OverlayOp::Delete => 0,
-            OverlayOp::Add | OverlayOp::Replace => {
-                vc.byte_size.unwrap_or_else(|| base_bytes.unwrap_or(0))
-            }
+            OverlayOp::Add => match vc.byte_size {
+                Some(sz) => sz,
+                None => {
+                    rejected.push(RejectedOverlayEntry {
+                        raw_path: vc.norm_path,
+                        reason: "add operation requires known byte_size".to_string(),
+                    });
+                    continue;
+                }
+            },
+            OverlayOp::Replace => vc.byte_size.unwrap_or_else(|| base_bytes.unwrap_or(0)),
         };
 
         if checked_bytes > vc.effective_limit {
@@ -873,6 +956,93 @@ mod tests {
         assert_eq!(vn["planned_files"][0]["source"], "pnk");
         assert_eq!(vn["planned_files"][0]["base_present"], true);
         assert_eq!(vn["planned_files"][0]["base_bytes"], 8);
+
+        // 5. .pnk with both content/overlay.json AND content/Data/patch.bin reconciles cleanly without self-conflict
+        let overlay_spec_bytes = serde_json::json!({
+            "entries": [
+                { "target_rel_path": "Data/patch.bin", "op": "replace", "max_bytes": 4096 }
+            ]
+        })
+        .to_string()
+        .into_bytes();
+        let combo_sha = canonical_module_digest(&[
+            ("content/Data/patch.bin", content_patch),
+            ("content/overlay.json", overlay_spec_bytes.as_slice()),
+        ]);
+        let combo_toml = format!(
+            "format = \"pnk/1\"\nid = \"peanuts/0100000000010000\"\ntitle_id = \"0100000000010000\"\n\
+             name = \"ComboOverlay\"\nversion = \"1.0.0\"\n[abi]\ncore_api = 2\nmin_app = \"0.3.0\"\n\
+             profile_schema = 8\nshader_chain = 2\nengine_baseline = 4\n[game]\nprogram_id = \"0100000000010000\"\n\
+             engine = \"custom\"\n[capabilities]\nruntime_tuning = true\ncontent_recipes = true\n\
+             [modules]\nprofile = {{ sha256 = \"{prof_sha}\", impact = \"play\" }}\n\
+             content = {{ sha256 = \"{combo_sha}\", impact = \"content\" }}\n"
+        );
+        let combo_zip = build_pnk_zip(
+            combo_toml.as_bytes(),
+            None,
+            &[
+                ("profile/runtime.toml", rt, false),
+                ("content/overlay.json", overlay_spec_bytes.as_slice(), false),
+                ("content/Data/patch.bin", content_patch, false),
+            ],
+        )
+        .unwrap();
+        let combo_pnk = tmp.join("combo.pnk");
+        fs::write(&combo_pnk, &combo_zip).unwrap();
+        let vc: serde_json::Value = serde_json::from_str(&plan_streaming_overlay_json(
+            combo_pnk.to_str().unwrap(),
+            nup_path.to_str().unwrap(),
+            "",
+        ))
+        .unwrap();
+        assert_eq!(vc["ok"], true, "vc={vc}");
+        assert_eq!(vc["conflicts"].as_array().unwrap().len(), 0);
+        assert_eq!(vc["planned_files"].as_array().unwrap().len(), 1);
+        assert_eq!(vc["planned_files"][0]["planned_bytes"], content_patch.len() as u64);
+
+        // 6. Update+Base NUP resolves Base-only files when Update package is selected
+        let multi_nup = tmp.join("layered.nup");
+        fs::write(
+            &multi_nup,
+            build_nup(&[
+                NupBuildPackage {
+                    title_id: 0x0100_0000_0001_0000,
+                    version: 0,
+                    kind: NupPackageKind::Base,
+                    flags: 0,
+                    exefs: &[],
+                    romfs: &[("Data/base_only.bin", b"BASE_DATA"), ("Data/patch.bin", b"OLD")],
+                },
+                NupBuildPackage {
+                    title_id: 0x0100_0000_0001_0000,
+                    version: 65536,
+                    kind: NupPackageKind::Update,
+                    flags: 0,
+                    exefs: &[],
+                    romfs: &[("Data/patch.bin", b"UPDATED_BYTES")],
+                },
+            ]),
+        )
+        .unwrap();
+        let layered_spec = serde_json::json!({
+            "entries": [
+                { "target_rel_path": "Data/base_only.bin", "op": "replace" },
+                { "target_rel_path": "Data/new_file.bin", "op": "add" }
+            ]
+        })
+        .to_string();
+        let vl: serde_json::Value = serde_json::from_str(&plan_streaming_overlay_json(
+            "",
+            multi_nup.to_str().unwrap(),
+            &layered_spec,
+        ))
+        .unwrap();
+        assert_eq!(vl["ok"], true, "vl={vl}");
+        assert_eq!(vl["planned_files"].as_array().unwrap().len(), 1);
+        assert_eq!(vl["planned_files"][0]["base_present"], true);
+        assert_eq!(vl["planned_files"][0]["base_bytes"], 9);
+        assert_eq!(vl["rejected"].as_array().unwrap().len(), 1);
+        assert!(vl["rejected"][0]["reason"].as_str().unwrap().contains("requires known byte_size"));
 
         let _ = fs::remove_dir_all(&tmp);
     }

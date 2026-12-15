@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-use std::env;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -259,9 +258,9 @@ where
     STARTUP_INIT.store(true, Ordering::Release);
 }
 
-/// Refreshes the startup string table from `std::env::var`.
+/// Refreshes the startup string table from the single-boundary `env_store` snapshot.
 pub fn refresh_strings_from_env() {
-    refresh_strings_with(|k| env::var(k).ok());
+    refresh_strings_with(crate::env_store::get_var);
 }
 
 fn ensure_strings_initialized() {

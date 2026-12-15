@@ -120,7 +120,7 @@ public final class PnkFeed {
         if (bytes.length > MAX_CACHED_FEED_BYTES) {
             throw new IOException("Feed JSON exceeds " + (MAX_CACHED_FEED_BYTES >> 20) + " MiB limit.");
         }
-        File parent = cacheFile.getParentFile();
+        File parent = cacheFile.getAbsoluteFile().getParentFile();
         if (parent != null) {
             Files.createDirectories(parent.toPath());
         }
