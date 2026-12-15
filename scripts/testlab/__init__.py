@@ -16,6 +16,9 @@ from . import (
     cli as _cli,
 )
 from . import (
+    coverage as _coverage,
+)
+from . import (
     device as _device,
 )
 from . import (
@@ -48,6 +51,7 @@ _MODULES = (
     _errors,
     _util,
     _state,
+    _coverage,
     _judge_client,
     _doctor,
     _baselines,
