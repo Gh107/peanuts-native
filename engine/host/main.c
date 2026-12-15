@@ -3,7 +3,7 @@
 #include "front.h"
 #include "pack_modules.h"
 #include "game_args.h"
-#include "pn_rt_env.h"
+#include "../include/pn_rt_env.h"
 #include "../gfx/nvn/dmsh_chain.h"
 #include <stdatomic.h>
 #include <sys/resource.h>

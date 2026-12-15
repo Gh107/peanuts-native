@@ -253,14 +253,35 @@ static void *ctl_main(void *arg) {
                 if (!strncmp(line, "cvarf ", 6)) { void dm_ctl_cvar_f32(uint64_t off, float v); char *e2; uint64_t off = strtoull(line + 6, &e2, 16); dm_ctl_cvar_f32(off, strtof(e2, NULL)); continue; }
                 // PEANUTS: online play's keys (PN_ONLINE*, PN_NEXTENDO_*) are the launcher's alone (dev.peanuts.online.OnlineEnv); the host reads some at first use, so a
                 // control line must not set them during the run either
-                if (!strncmp(line, "env ", 4)) { const char *k = line + 4; while (*k == ' ') k++;
+                if (!strncmp(line, "env ", 4)) {
+                    char *k = line + 4;
+                    while (*k == ' ') k++;
                     if (!strncmp(k, "PN_ONLINE", 9) || !strncmp(k, "PN_NEXTENDO_", 12)) {
-                        LOG("[RED] DM_CTL: env %.*s: online play's keys are the launcher's, not taken", (int)strcspn(k, "= "), k); continue; } }   // the key alone: never its value
+                        LOG("[RED] DM_CTL: env %.*s: online play's keys are the launcher's, not taken", (int)strcspn(k, "= "), k);   // the key alone: never its value
+                        continue;
+                    }
 #if defined(__ANDROID__)
-                if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; dm_gfx_ctl_env(line + 4, eq + 1); } continue; }
+                    char *eq = strchr(k, '='); if (eq) { *eq = 0; dm_gfx_ctl_env(k, eq + 1); }
+#else
+                    char *eq = strchr(k, '=');
+                    if (eq) {
+                        *eq = 0;
+                        if (eq[1]) {
+                            setenv(k, eq + 1, 1);
+                            pn_env_set_override(k, eq + 1);
+                            LOG("DM_CTL: env %s=%s", k, eq + 1);
+                        } else {
+                            unsetenv(k);
+                            pn_env_set_override(k, NULL);
+                            LOG("DM_CTL: env %s cleared", k);
+                        }
+                    }
+#endif
+                    continue;
+                }
+#if defined(__ANDROID__)
                 if (dm_gfx_ctl(line)) continue;
 #endif
-                if (!strncmp(line, "env ", 4)) { char *eq = strchr(line + 4, '='); if (eq) { *eq = 0; setenv(line + 4, eq + 1, 1); pn_env_set_override(line + 4, eq + 1); LOG("DM_CTL: env %s=%s", line + 4, eq + 1); } continue; }
                 if (!strncmp(line, "drag ", 5)) {   // one finger, a step every 8 ms
                     float x0, y0, x1, y1, s = 0.3f; if (sscanf(line + 5, "%f %f %f %f %f", &x0, &y0, &x1, &y1, &s) < 4) { LOG("[RED] DM_CTL drag wants x0 y0 x1 y1 [seconds]"); continue; }
                     int n = (int)(s / 0.008f); if (n < 2) n = 2;

@@ -166,15 +166,7 @@ final class GameLaunchPolicy {
         return false;
     }
 
-    /** Determines which user switch source supplied {@code key} (last wins). */
-    static String resolveSwitchSource(String key, List<String> gameEnvLines, List<String> perGameFileLines) {
-        String from = "env.txt";
-        if (hasEnvKey(gameEnvLines, key)) from = "the game's settings";
-        if (hasEnvKey(perGameFileLines, key)) from = "env-" + "<id>"; // caller passes specific label if needed
-        return from;
-    }
-
-    /** Overload that formats the exact per-game env filename when {@code key} comes from {@code perGameFileLines}. */
+    /** Determines which user switch source supplied {@code key} (last wins) and formats the per-game env filename. */
     static String resolveSwitchSource(String key, String titleId, List<String> gameEnvLines, List<String> perGameFileLines) {
         String from = "env.txt";
         if (hasEnvKey(gameEnvLines, key)) from = "the game's settings";

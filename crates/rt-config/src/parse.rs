@@ -3,7 +3,6 @@
 //! `crates/rt-config` is the ONLY runtime crate permitted to read environment variables.
 //! `profile/runtime.toml` parsing delegates directly to `pnk-profile` (single TOML parser).
 
-use std::env;
 use std::fmt;
 use std::panic::catch_unwind;
 
@@ -359,7 +358,7 @@ impl PnEngineConfig {
     /// Keeps all features off unless explicitly requested by the environment.
     pub fn from_env(baseline: u32, holds_mask: u64) -> Self {
         let mut cfg = Self::with_baseline(baseline, holds_mask);
-        cfg.apply_env_with(|key| env::var(key).ok());
+        cfg.apply_env_with(crate::env_store::get_var);
         cfg
     }
 
@@ -1387,7 +1386,9 @@ pub extern "C" fn pn_engine_config_from_env(baseline: u32, holds_mask: u64) -> P
 
 #[inline]
 fn env_nonempty(key: &str) -> Option<String> {
-    env::var(key).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+    crate::env_store::get_var(key)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
 }
 
 /// Reads `NXHOST_VK_SELFTEST` directly from the process environment without latching global config.

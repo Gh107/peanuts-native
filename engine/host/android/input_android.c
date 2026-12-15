@@ -7,7 +7,7 @@
 #include "../pad_join.h"
 #include "input_android.h"
 #include "pad_motion.h"
-#include "pn_rt_env.h"
+#include "../../include/pn_rt_env.h"
 #include <android/looper.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -25,6 +25,7 @@ static pad_slots g_slots;
 static int g_labelled[DM_PLAYERS];
 static nxin_pad g_pad[DM_PLAYERS];
 static float g_dz = -1, g_adz_l = -1, g_adz_r = -1;   // PEANUTS(upstream-candidate)
+static _Atomic int g_pad_motion_off = -1;
 static nxin_touch g_touch; static int g_touch_init;
 static uint64_t g_shake_btn;
 static pad_motion_cal g_pm_cal[DM_PLAYERS];   // each controller's rest offset of the gyro (pad_motion.h), under g_mu
@@ -276,7 +277,14 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
 static int g_env_ready, g_touch_log = -1;   // under g_mu
 static int touch_log(void) { if (!g_env_ready) return 0; if (g_touch_log < 0) g_touch_log = pn_env_get("DM_TOUCH_LOG") != NULL; return g_touch_log; }
 static int g_feel_said, g_layout_said;   // under g_mu: logged since the last change
-void nxhost_input_env_changed(void) { pn_env_refresh(); pthread_mutex_lock(&g_mu); g_env_ready = 1; g_touch_log = -1; g_layout_said = 0; pthread_mutex_unlock(&g_mu); }
+void nxhost_input_env_changed(void) {
+    pn_env_refresh();
+    pthread_mutex_lock(&g_mu);
+    g_env_ready = 1; g_touch_log = -1; g_layout_said = 0;
+    g_dz = -1; g_adz_l = -1; g_adz_r = -1; g_map_on = -1;
+    pthread_mutex_unlock(&g_mu);
+    atomic_store_explicit(&g_pad_motion_off, -1, memory_order_relaxed);
+}
 static void log_said(void) {   // under g_mu
     static const char *const how[3] = {"finger point", "contact area", "both"};
     const nxin_touch *t = &g_touch;
@@ -515,7 +523,14 @@ void nxhost_motion_rotation(int r) { atomic_store(&g_rotation, r & 3); }
 static int env_off(const char *n) { const char *e = pn_env_get(n); return e && !strcmp(e, "0"); }
 
 // ---- A controller's own motion sensors (the launcher's PadMotion.java reads them): the six-axis sensor of the player the device has ----
-static int pad_motion_off(void) { static int off = -1; if (off < 0) off = env_off("DM_MOTION") || env_off("DM_PAD_MOTION"); return off; }
+static int pad_motion_off(void) {
+    int off = atomic_load_explicit(&g_pad_motion_off, memory_order_relaxed);
+    if (off < 0) {
+        off = env_off("DM_MOTION") || env_off("DM_PAD_MOTION");
+        atomic_store_explicit(&g_pad_motion_off, off, memory_order_relaxed);
+    }
+    return off;
+}
 bool nxhost_input_motion(int device, const float acc[3], const float gyro[3]) {
     if (pad_motion_off()) return false;
     pthread_mutex_lock(&g_mu);

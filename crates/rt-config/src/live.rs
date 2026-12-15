@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
-use std::env;
 use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -1971,7 +1970,7 @@ pub unsafe extern "C" fn pn_live_controls_from_env(out: *mut PnLiveControls) {
             return;
         }
         unsafe {
-            out.write(PnLiveControls::from_env_with(|k| env::var(k).ok()));
+            out.write(PnLiveControls::from_env_with(crate::env_store::get_var));
         }
     }));
 }
@@ -1988,7 +1987,7 @@ pub unsafe extern "C" fn pn_live_controls_sync_env(ctl: *mut PnLiveControls) {
             return;
         }
         unsafe {
-            (*ctl).apply_env_with(|k| env::var(k).ok());
+            (*ctl).apply_env_with(crate::env_store::get_var);
             (*ctl).bump_generation();
         }
     }));

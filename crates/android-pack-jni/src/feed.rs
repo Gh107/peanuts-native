@@ -3,7 +3,8 @@
 
 //! Signed `.pnk` community/official feed verification and epoch-window diffing.
 
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,7 @@ pub enum FeedActionKind {
     Update,
     UpToDate,
     IncompatibleEpoch,
+    DowngradeBlocked,
 }
 
 /// Evaluated action record for a single feed kit entry.
@@ -94,6 +96,91 @@ fn is_exact_hex(s: &str, expected_len: usize) -> bool {
     s.len() == expected_len && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64, bool)> {
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
+    if stripped.is_empty() {
+        return None;
+    }
+    let (core, is_release) = match stripped.split_once('-') {
+        Some((c, _pre)) => (c, false),
+        None => (stripped, true),
+    };
+    let mut parts = core.split('.');
+    let major: u64 = parts.next()?.parse().ok()?;
+    let minor: u64 = match parts.next() {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    let patch: u64 = match parts.next() {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch, is_release))
+}
+
+fn compare_semver(lhs: &str, rhs: &str) -> Option<Ordering> {
+    let a = parse_semver_triple(lhs)?;
+    let b = parse_semver_triple(rhs)?;
+    Some((a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)))
+}
+
+fn is_valid_rfc3339_timestamp(raw: &str) -> bool {
+    let s = raw.trim();
+    let b = s.as_bytes();
+    if b.len() < 20 {
+        return false;
+    }
+    let digit_at = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    let parse_two = |i: usize| -> Option<u32> {
+        if digit_at(i) && digit_at(i + 1) {
+            Some(u32::from(b[i] - b'0') * 10 + u32::from(b[i + 1] - b'0'))
+        } else {
+            None
+        }
+    };
+    if !(0..4).all(digit_at)
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !matches!(b[10], b'T' | b't')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return false;
+    }
+    let Some(month) = parse_two(5) else { return false; };
+    let Some(day) = parse_two(8) else { return false; };
+    let Some(hour) = parse_two(11) else { return false; };
+    let Some(min) = parse_two(14) else { return false; };
+    let Some(sec) = parse_two(17) else { return false; };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return false;
+    }
+    let mut i = 19usize;
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let frac_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == frac_start {
+            return false;
+        }
+    }
+    if i == b.len() - 1 && matches!(b[i], b'Z' | b'z') {
+        return true;
+    }
+    if i + 6 == b.len() && matches!(b[i], b'+' | b'-') && b[i + 3] == b':' {
+        if let (Some(oh), Some(om)) = (parse_two(i + 1), parse_two(i + 4)) {
+            return oh <= 23 && om <= 59;
+        }
+    }
+    false
+}
+
 fn decode_fixed_hex<const N: usize>(raw_hex: &str, label: &str) -> Result<[u8; N], String> {
     let trimmed = raw_hex.trim();
     let decoded = hex::decode(trimmed).map_err(|e| format!("invalid {label} hex: {e}"))?;
@@ -134,6 +221,15 @@ pub fn filter_and_diff_feed(
             manifest.version
         ));
     }
+    if manifest.channel.trim().is_empty() {
+        return Err("empty feed manifest channel".to_string());
+    }
+    if !is_valid_rfc3339_timestamp(&manifest.generated_at) {
+        return Err(format!(
+            "invalid feed generated_at timestamp {:?}",
+            manifest.generated_at
+        ));
+    }
     if epoch_floor > epoch_current {
         return Err(format!(
             "invalid epoch window [{epoch_floor}..={epoch_current}]"
@@ -152,6 +248,7 @@ pub fn filter_and_diff_feed(
         installed_by_title.insert(item.title_id.to_ascii_uppercase(), item);
     }
 
+    let mut seen_titles: HashSet<String> = HashSet::with_capacity(manifest.kits.len());
     let mut entries = Vec::with_capacity(manifest.kits.len());
     for kit in &manifest.kits {
         if !is_exact_hex(&kit.title_id, 16) {
@@ -159,6 +256,13 @@ pub fn filter_and_diff_feed(
                 "invalid feed entry title_id {:?}: expected 16 hex characters",
                 kit.title_id
             ));
+        }
+        let tid_upper = kit.title_id.to_ascii_uppercase();
+        if !seen_titles.insert(tid_upper.clone()) {
+            return Err(format!("duplicate feed entry title_id {}", kit.title_id));
+        }
+        if kit.kit_version.trim().is_empty() {
+            return Err(format!("empty kit_version for feed entry {}", kit.title_id));
         }
         if !is_exact_hex(&kit.sha256, 64) {
             return Err(format!(
@@ -173,8 +277,19 @@ pub fn filter_and_diff_feed(
                 kit.title_id
             ));
         }
+        let url_trimmed = kit.download_url.trim();
+        if !url_trimmed.starts_with("https://")
+            || url_trimmed.len() <= "https://".len()
+            || url_trimmed["https://".len()..].starts_with('/')
+            || url_trimmed.contains(char::is_whitespace)
+        {
+            return Err(format!(
+                "invalid download_url {:?} for feed entry {}: expected https:// URL",
+                kit.download_url, kit.title_id
+            ));
+        }
 
-        let existing = installed_by_title.get(&kit.title_id.to_ascii_uppercase()).copied();
+        let existing = installed_by_title.get(&tid_upper).copied();
         let installed_version = existing.map(|i| i.kit_version.clone());
 
         let (action, reason) = if kit.engine_baseline < epoch_floor {
@@ -196,6 +311,22 @@ pub fn filter_and_diff_feed(
         } else if let Some(inst) = existing {
             if inst.kit_version == kit.kit_version && inst.sha256.eq_ignore_ascii_case(&kit.sha256) {
                 (FeedActionKind::UpToDate, None)
+            } else if kit.engine_baseline < inst.engine_baseline {
+                (
+                    FeedActionKind::DowngradeBlocked,
+                    Some(format!(
+                        "engine_baseline {} is lower than installed {}",
+                        kit.engine_baseline, inst.engine_baseline
+                    )),
+                )
+            } else if compare_semver(&kit.kit_version, &inst.kit_version) == Some(Ordering::Less) {
+                (
+                    FeedActionKind::DowngradeBlocked,
+                    Some(format!(
+                        "kit_version {} is older than installed {}",
+                        kit.kit_version, inst.kit_version
+                    )),
+                )
             } else {
                 (FeedActionKind::Update, None)
             }
@@ -511,5 +642,41 @@ mod tests {
         }];
         let report = filter_and_diff_feed(&manifest, &installed, 2, 4).unwrap();
         assert_eq!(report.entries[0].action, FeedActionKind::Update);
+    }
+
+    #[test]
+    fn downgrade_rollback_is_blocked_and_manifest_validation_enforced() {
+        let mut manifest: PnkFeedManifest = serde_json::from_str(&sample_manifest_json(1)).unwrap();
+
+        let installed = vec![
+            InstalledKitState {
+                title_id: "0100000000010000".to_string(),
+                kit_version: "2.0.0".to_string(),
+                sha256: "1111111111111111111111111111111111111111111111111111111111111111".to_string(),
+                engine_baseline: 4,
+            },
+            InstalledKitState {
+                title_id: "0100000000020000".to_string(),
+                kit_version: "1.0.0".to_string(),
+                sha256: "2222222222222222222222222222222222222222222222222222222222222222".to_string(),
+                engine_baseline: 4,
+            },
+        ];
+        let report = filter_and_diff_feed(&manifest, &installed, 2, 4).unwrap();
+        assert_eq!(report.entries[0].action, FeedActionKind::DowngradeBlocked);
+        assert!(report.entries[0].reason.as_deref().unwrap().contains("older than installed"));
+        assert_eq!(report.entries[1].action, FeedActionKind::DowngradeBlocked);
+        assert!(report.entries[1].reason.as_deref().unwrap().contains("lower than installed"));
+
+        let mut dup = manifest.clone();
+        dup.kits.push(manifest.kits[0].clone());
+        assert!(filter_and_diff_feed(&dup, &[], 2, 4).unwrap_err().contains("duplicate"));
+
+        let mut bad_url = manifest.clone();
+        bad_url.kits[0].download_url = "file:///data/local/tmp/evil.pnk".to_string();
+        assert!(filter_and_diff_feed(&bad_url, &[], 2, 4).unwrap_err().contains("https://"));
+
+        manifest.generated_at = "not-a-timestamp".to_string();
+        assert!(filter_and_diff_feed(&manifest, &[], 2, 4).unwrap_err().contains("generated_at"));
     }
 }

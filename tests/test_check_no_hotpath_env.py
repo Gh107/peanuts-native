@@ -83,6 +83,38 @@ class CheckNoHotpathEnvTest(unittest.TestCase):
             (5, "VKA_ENV"),
         ])
 
+    def test_char_literal_and_rust_raw_string_handling(self) -> None:
+        self.write(
+            "engine/host/sample_char.c",
+            "\n".join(
+                [
+                    "int f(int ch) { if (ch == '\"') { return getenv(\"X\") != 0; } return 0; }",
+                ]
+            )
+            + "\n",
+        )
+        self.write(
+            "crates/rt-sample/src/lib.rs",
+            "\n".join(
+                [
+                    "pub const DOC: &str = r#\"",
+                    "std::env::var(\"IGNORED_IN_RAW_STRING\")",
+                    "\"#;",
+                    "pub fn leak<'a>() { let _ = std::env::var(\"REAL\"); }",
+                ]
+            )
+            + "\n",
+        )
+        c_manifest = self.write("c_manifest.txt", "engine/host/sample_char.c\n")
+        _, violations = lint.run_check(self.tmp, manifest=c_manifest)
+        self.assertEqual(
+            [(v.path, v.line, v.kind) for v in violations],
+            [
+                ("engine/host/sample_char.c", 1, "getenv()"),
+                ("crates/rt-sample/src/lib.rs", 4, "std::env::var"),
+            ],
+        )
+
     def test_cli_exit_codes_and_repo_passes(self) -> None:
         bad = self.write("engine/host/hle_coop.c", 'void f(void) { getenv("DM_COOP"); }\n')
         env = dict(os.environ, PYTHONUTF8="1")

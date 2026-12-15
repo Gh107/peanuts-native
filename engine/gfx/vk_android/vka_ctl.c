@@ -16,6 +16,7 @@
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #endif
+#include "../../include/pn_rt_env.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,7 +54,7 @@ static const char *ovr_find(const char *key, int *found) {   // under g_emu
 static int str_get(const char *key, char *out, size_t n) {   // 1 = set (out holds the value)
     pthread_mutex_lock(&g_emu);
     int found; const char *v = ovr_find(key, &found);
-    if (!found) v = getenv(key);
+    if (!found) v = pn_env_get(key);
     int r = v && *v; if (r) snprintf(out, n, "%s", v);
     pthread_mutex_unlock(&g_emu);
     return r;
@@ -365,15 +366,14 @@ static void apply(void) {
     pthread_mutex_unlock(&g_emu);
     atomic_fetch_add(&vka_env_gen, 1);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    {
+    if (n > 0) {
         struct PnLiveControls *live = vka_rt_live();
-        if (live && n > 0) {
-            for (int i = 0; i < n; i++) {
-                pn_rt_env_set_override(p[i].key, p[i].val[0] ? p[i].val : NULL);
-                ctl_sync_live_key(live, p[i].key, p[i].val[0] ? p[i].val : NULL);
-            }
-            atomic_fetch_add_explicit(&live->generation, 1u, memory_order_acq_rel);
+        for (int i = 0; i < n; i++) {
+            const char *val = p[i].val[0] ? p[i].val : NULL;
+            pn_rt_env_set_override(p[i].key, val);
+            if (live) ctl_sync_live_key(live, p[i].key, val);
         }
+        if (live) atomic_fetch_add_explicit(&live->generation, 1u, memory_order_acq_rel);
     }
 #endif
     (void)pre;   // the present reads DM_VK_PRETRANSFORM through VKA_ENV and makes a new swapchain when it changed (vka_present.c)
@@ -450,7 +450,9 @@ static struct { int on, w, h, fmt, flip; uint64_t frame; } g_rec_shot;
 static char g_ctl_dir[1024];
 static void ctl_dir(void) {
     if (g_ctl_dir[0]) return;
-    const char *c = getenv("DM_CTL"); snprintf(g_ctl_dir, sizeof g_ctl_dir, "%s", c && *c ? c : getenv("HOME") ? getenv("HOME") : "/data/local/tmp/x");
+    const char *c = pn_env_get("DM_CTL");
+    const char *home = pn_env_get("HOME");
+    snprintf(g_ctl_dir, sizeof g_ctl_dir, "%s", c && *c ? c : home && *home ? home : "/data/local/tmp/x");
     char *s = strrchr(g_ctl_dir, '/'); if (s) *s = 0;
 }
 void dm_gfx_shot_at(long k, const char *path) {   // the Mac's "shot <path>" too (k: frames ahead; the next frame here)

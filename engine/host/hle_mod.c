@@ -6,7 +6,7 @@
 // No host header but dm_mod.h and dm_input.h (dm.h brings the platform's): what it needs of the host is declared below, so its test builds on any desktop.
 #include "dm_input.h"
 #include "dm_mod.h"
-#include "pn_rt_env.h"
+#include "../include/pn_rt_env.h"
 #include <dlfcn.h>
 #include <stdarg.h>
 #include <stdio.h>

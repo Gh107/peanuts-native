@@ -22,7 +22,7 @@
 pub mod feed;
 pub mod streaming_overlay;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -2188,8 +2188,27 @@ pub fn inspect_container_json(path: &Path) -> Result<String, PnkError> {
         let pkg = nup.select_package("").map_err(map_archive_err)?.clone();
         let mut names = Vec::new();
         if pkg.root_dir != NUP_NONE {
-            let mut stack = vec![(String::new(), pkg.root_dir)];
-            while let Some((prefix, dir_id)) = stack.pop() {
+            let mut visited = HashSet::new();
+            let mut stack = vec![(String::new(), pkg.root_dir, 0usize)];
+            while let Some((prefix, dir_id, depth)) = stack.pop() {
+                if depth > 64 {
+                    return Err(PnkError::new(
+                        "archive",
+                        "NUP directory depth exceeds limit (64)",
+                    ));
+                }
+                if !visited.insert(dir_id) {
+                    return Err(PnkError::new(
+                        "archive",
+                        format!("NUP directory cycle detected at dir_id {dir_id}"),
+                    ));
+                }
+                if visited.len() > 65_536 {
+                    return Err(PnkError::new(
+                        "archive",
+                        "NUP directory count exceeds limit (65536)",
+                    ));
+                }
                 for node in nup.list_dir_nodes(dir_id).map_err(map_archive_err)? {
                     match node {
                         NupNode::Dir(sub) => {
@@ -2198,7 +2217,7 @@ pub fn inspect_container_json(path: &Path) -> Result<String, PnkError> {
                             } else {
                                 format!("{prefix}/{}", sub.name)
                             };
-                            stack.push((sub_rel, sub.id));
+                            stack.push((sub_rel, sub.id, depth + 1));
                         }
                         NupNode::File(file) => {
                             let f_rel = if prefix.is_empty() {
