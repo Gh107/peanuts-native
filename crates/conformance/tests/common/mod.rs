@@ -37,6 +37,10 @@ pub fn load_scenarios_default(repo: &Path) -> Scenarios {
     load_scenarios(&scenarios_path(repo)).expect("scenarios.toml loads")
 }
 
+pub fn scenario_count(repo: &Path) -> usize {
+    load_scenarios_default(repo).len()
+}
+
 pub fn baseline_path(repo: &Path, key: &str) -> PathBuf {
     baselines_dir(repo).join(format!("{}.json", key))
 }

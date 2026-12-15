@@ -17,9 +17,7 @@ pub use bcn::{
     decode_bc7_block, decode_surface, is_bcn_nvn_format, pn_bcn_decode_surface,
     pn_bcn_format_info, pn_bcn_is_nvn_format, PnBcnFormatInfo, PnBcnTargetFormat,
 };
-pub use clear_readback::{
-    check_clear_readback, pn_gfx_clear_readback_check, rgba8_max_diff,
-};
+pub use clear_readback::{check_clear_readback, pn_gfx_clear_readback_check, rgba8_max_diff};
 pub use hal::{
     backend_name_str, bcn_needs_fallback, bcn_nvn_bit, classify_backend, evaluate_hal,
     lsfg_defaults_for_backend, mem_strategy_name_str, pn_hal_backend_name,

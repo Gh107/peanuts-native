@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, hal.adaptive, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -995,7 +995,7 @@ static conf_status_t run_gfx_clear_readback(ANativeWindow *w, conf_res_t *out) {
     out->full_px_diff = (int)full_diff;
     out->scissor_px_diff = (int)scissor_diff;
     out->readback_ok = (ok && readback_ok) ? 1 : 0;
-    out->metrics_mask |= CM_FULL_PX_DIFF | CM_SCISSOR_PX_DIFF | CM_READBACK_OK;
+    if (ok) out->metrics_mask |= CM_FULL_PX_DIFF | CM_SCISSOR_PX_DIFF | CM_READBACK_OK;
     mtl_queue_forget(q);
     mtl_tex_release(&rt);
     conf_pool_destroy(&pool);

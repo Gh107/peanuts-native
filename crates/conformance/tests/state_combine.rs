@@ -785,7 +785,10 @@ fn combine_reports_median_and_spread() {
         json!(3)
     );
     assert_eq!(combined.value()["summary"]["failed"], json!(1));
-    assert_eq!(combined.value()["summary"]["passed"], json!(9));
+    assert_eq!(
+        combined.value()["summary"]["passed"],
+        json!(scenarios.len() - 1)
+    );
     assert_eq!(combined.value()["summary"]["duration_sec"], json!(3.0));
     assert_eq!(
         combined.value()["summary"]["total_duration_sec"],
@@ -1057,8 +1060,9 @@ fn legacy_expected_warning(missing: usize, total: usize) -> String {
 }
 
 #[test]
-fn rejudge_metrics_stripped_rp6_is_9_pass_with_one_warn() {
+fn rejudge_metrics_stripped_rp6_is_all_pass_with_one_warn() {
     let repo = repo_root();
+    let total = load_scenarios_default(&repo).len();
     let temp = TempDir::new("legacy-rejudge");
     let path = temp.path().join("release-report.json");
     let report = legacy_report(&repo);
@@ -1070,7 +1074,7 @@ fn rejudge_metrics_stripped_rp6_is_9_pass_with_one_warn() {
         .iter()
         .filter(|line| line.contains("legacy report"))
         .collect();
-    let expected = legacy_expected_warning(10, 10);
+    let expected = legacy_expected_warning(total, total);
     assert_eq!(warns, vec![&expected.as_str()]);
     assert_eq!(result.stdout.matches("WARN legacy report:").count(), 1);
     assert_eq!(
@@ -1078,16 +1082,22 @@ fn rejudge_metrics_stripped_rp6_is_9_pass_with_one_warn() {
             .iter()
             .filter(|line| line.starts_with("PASS  "))
             .count(),
-        10
+        total
     );
     assert!(!result.stdout.contains("NEW-FAIL  "));
-    assert!(lines.last().expect("counts").contains("PASS=10"));
+    assert!(
+        lines
+            .last()
+            .expect("counts")
+            .contains(&format!("PASS={}", total))
+    );
     assert_eq!(result.stderr, "");
 }
 
 #[test]
 fn compare_metrics_stripped_rp6_against_baseline() {
     let repo = repo_root();
+    let total = load_scenarios_default(&repo).len();
     let temp = TempDir::new("legacy-compare");
     let path = temp.path().join("release-report.json");
     let report = legacy_report(&repo);
@@ -1100,15 +1110,16 @@ fn compare_metrics_stripped_rp6_against_baseline() {
         path_string(&baseline_path),
     ]);
     assert_eq!(result.code, 0, "{}", result.stderr);
-    let expected = legacy_expected_warning(10, 10);
+    let expected = legacy_expected_warning(total, total);
     assert_eq!(result.stdout.matches(&expected).count(), 1);
-    assert_eq!(result.stdout.matches("PASS  ").count(), 10);
+    assert_eq!(result.stdout.matches("PASS  ").count(), total);
     assert!(!result.stdout.contains("NEW-FAIL  "));
 }
 
 #[test]
 fn legacy_json_output_keeps_warn_on_stderr() {
     let repo = repo_root();
+    let total = load_scenarios_default(&repo).len();
     let temp = TempDir::new("legacy-json");
     let path = temp.path().join("release-report.json");
     let report = legacy_report(&repo);
@@ -1117,15 +1128,16 @@ fn legacy_json_output_keeps_warn_on_stderr() {
     assert_eq!(result.code, 0);
     let data: Value = serde_json::from_str(&result.stdout).expect("json");
     let items = data.as_array().expect("list");
-    assert_eq!(items.len(), 10);
+    assert_eq!(items.len(), total);
     assert!(items.iter().all(|item| item["verdict"] == "PASS"));
-    let expected = legacy_expected_warning(10, 10);
+    let expected = legacy_expected_warning(total, total);
     assert_eq!(result.stderr.matches(&expected).count(), 1);
 }
 
 #[test]
 fn one_legacy_result_skips_its_budgets_only() {
     let repo = repo_root();
+    let total = load_scenarios_default(&repo).len();
     let temp = TempDir::new("legacy-one");
     let mut report = rp6(&repo);
     row_mut(&mut report, "mem.leak_10k")
@@ -1136,10 +1148,10 @@ fn one_legacy_result_skips_its_budgets_only() {
     write_json(&path, report.value());
     let result = run_cli(&["rejudge".into(), path_string(&path)]);
     assert_eq!(result.code, 0, "{}", result.stderr);
-    let expected = legacy_expected_warning(1, 10);
+    let expected = legacy_expected_warning(1, total);
     assert_eq!(result.stdout.matches(&expected).count(), 1);
     assert!(result.stdout.contains("PASS  mem.leak_10k"));
-    assert_eq!(result.stdout.matches("PASS  ").count(), 10);
+    assert_eq!(result.stdout.matches("PASS  ").count(), total);
 }
 
 #[test]
@@ -1161,6 +1173,7 @@ fn metrics_object_missing_budget_key_stays_new_fail() {
 fn legacy_repeat_keeps_metrics_absent_and_warns_once() {
     let repo = repo_root();
     let scenarios = load_scenarios_default(&repo);
+    let total = scenarios.len();
     let reports = vec![
         legacy_report(&repo),
         legacy_report(&repo),
@@ -1182,7 +1195,7 @@ fn legacy_repeat_keeps_metrics_absent_and_warns_once() {
     );
     assert_eq!(
         warnings.deferred().to_vec(),
-        vec![legacy_expected_warning(10, 10)]
+        vec![legacy_expected_warning(total, total)]
     );
     assert!(verdicts.iter().all(|row| row.verdict == "PASS"));
     assert_eq!(exit_code(&verdicts), 0);
