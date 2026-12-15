@@ -842,6 +842,46 @@ VkShaderModule vka_shader_module(vka_shader *s, int variant) {
     if (variant < 0 || variant > VKA_MOD_TERRAIN_NORMAL) return VK_NULL_HANDLE; // PEANUTS (PR #164)
     if (s->mods[variant]) return s->mods[variant];
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, variant == VKA_MOD_TERRAIN_NORMAL ? DMSH_VK_MOD_UINT_MIXED : variant); // PEANUTS (PR #164)
+    if (!m && variant == DMSH_VK_MOD_DUAL) {
+        if (s->e->stage != DMSH_VK_STAGE_FS || (s->e->fout_mask & 3u) != 3u ||
+            __atomic_load_n(&s->dual_fail, __ATOMIC_ACQUIRE))
+            return VK_NULL_HANDLE;
+        const dmsh_vk_module *bm = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
+        char err[256] = "";
+        size_t nb = 0;
+        uint32_t *w = bm ? lib_words(s->lib, s->e, bm, &nb, err, sizeof err) : NULL;
+        if (w) prep_words(s->e, s->key, &w, &nb);
+        size_t on = 0;
+        uint32_t *o = w ? vka_spv_dual_src(w, nb / 4, &on, err, sizeof err) : NULL;
+        free(w);
+        VkShaderModule mod = VK_NULL_HANDLE;
+        if (o) {
+            VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
+            VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
+            if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; }
+            free(o);
+        }
+        if (!mod) {
+            __atomic_store_n(&s->dual_fail, 1, __ATOMIC_RELEASE);
+            static _Atomic int nf;
+            if (atomic_fetch_add(&nf, 1) < 8)
+                VLOG("pixel shader %016llx: runtime dual-source variant skipped (%s)", (unsigned long long)s->key, err);
+            return VK_NULL_HANDLE;
+        }
+        pthread_mutex_lock(&g_mu);
+        if (s->mods[DMSH_VK_MOD_DUAL]) {
+            pthread_mutex_unlock(&g_mu);
+            vk.vkDestroyShaderModule(V.dev, mod, NULL);
+            return s->mods[DMSH_VK_MOD_DUAL];
+        }
+        s->mods[DMSH_VK_MOD_DUAL] = mod;
+        pthread_mutex_unlock(&g_mu);
+        static _Atomic int okc;
+        if (atomic_fetch_add(&okc, 1) < 16)
+            VLOG("pixel shader %016llx: runtime dual-source variant made (Location 1 -> Location 0 Index 1)",
+                 (unsigned long long)s->key);
+        return mod;
+    }
     if (!m) return VK_NULL_HANDLE;
     const char *why = NULL; char err[256];
     VkShaderModule mod = spv_module(s->lib, s->e, m, s->key, &why, err, sizeof err, NULL, variant); // PEANUTS (PR #164)
@@ -852,6 +892,11 @@ VkShaderModule vka_shader_module(vka_shader *s, int variant) {
     if (variant == VKA_MOD_TERRAIN_NORMAL) VLOG("single-sample terrain normal: centroid input on %s", V.props.deviceName); // PEANUTS (PR #164)
     pthread_mutex_unlock(&g_mu);
     return mod;
+}
+int vka_shader_has_dual(vka_shader *s) {
+    if (!s || s->e->stage != DMSH_VK_STAGE_FS) return 0;
+    if (vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_DUAL)) return 1;
+    return vka_shader_module(s, DMSH_VK_MOD_DUAL) != VK_NULL_HANDLE;
 }
 // A geometry shader that writes memory, with those writes made by one run per primitive (vka_spv_gs_claim: the Adreno 840 runs a geometry shader several times for each
 // primitive, each run writing memory). out NULL: only counts them. Made from the base module after the one-invocation subgroup rewrite
@@ -1058,8 +1103,19 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = "";
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, k.variant);
     size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
-    if (!m) snprintf(err, sizeof err, "no module of variant %d", k.variant);
-    if (w) prep_words(s->e, s->key, &w, &nb);
+    if (!m && k.variant == DMSH_VK_MOD_DUAL) {
+        const dmsh_vk_module *bm = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
+        w = bm ? lib_words(s->lib, s->e, bm, &nb, err, sizeof err) : NULL;
+        if (w) {
+            prep_words(s->e, s->key, &w, &nb);
+            size_t dn = 0;
+            uint32_t *dw = vka_spv_dual_src(w, nb / 4, &dn, err, sizeof err);
+            free(w); w = dw; nb = dn * 4;
+        }
+    } else {
+        if (!m) snprintf(err, sizeof err, "no module of variant %d", k.variant);
+        if (w) prep_words(s->e, s->key, &w, &nb);
+    }
     size_t on = 0; uint32_t *o;
     if (w && (k.vin_u | k.vin_s)) { o = vka_spv_vin_retype(w, nb / 4, k.vin_u, k.vin_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && (k.fout_u | k.fout_s)) { o = vka_spv_fout_retype(w, nb / 4, k.fout_u, k.fout_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
