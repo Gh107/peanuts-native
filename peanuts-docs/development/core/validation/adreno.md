@@ -6,6 +6,7 @@ Qualcomm Adreno GPUs span both `QualcommStock` (`VK_DRIVER_ID_QUALCOMM_PROPRIETA
 
 | Device | SoC / API / Hz | GPU & Driver Build | Wave | Mode | Result | `bcn_mask` | `mem_strategy` | `perf.soak` FPS (CPU / GPU ms) | `mem.leak_10k` RSS Delta |
 |---|---|---|---|---|---:|---|---|---|---|
+| `vivo iPA2693` | `SM8850` / API 37 / `90 Hz` | Adreno 840 (`0x8034a02c`, ID 8) | `0.1.3` | Std | **8/9 PASS** (`mem.leak_10k`) | `0x7f` | `PlacedMap` | **1533.34** (`0.50 / 0.65 ms`) | `+4.94 MiB` (`file=+4.94`, `um_kept=79/79`) |
 | `samsung SM-S948B` | `SM8850` / API 37 / `120 Hz` | Adreno 840 (`0x8034a013`, ID 8) | `0.1.2` | Std | **8/9 PASS** (1 fail) | `0x7f` | `PlacedMap` | **1394.77** (`0.52 / 0.72 ms`) | `+5.03 MiB` (`placed_delta=0 B`, `+12.8 C` soak) |
 | `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.0` | Std | `7/9` (`rt_linger` fail) | `0x7f` | `ExportedAlias` | **306.12** (`1.36 / 3.27 ms`) | `+0.20 MiB` (`0 B`) |
 | `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.0` | SimMali | `7/9` (`rt_linger` fail) | fallback | `ShadowBufferPool` | **301.37** (`1.37 / 3.32 ms`) | `0.00 MiB` (`0 B`) |
@@ -33,7 +34,7 @@ Qualcomm Adreno GPUs span both `QualcommStock` (`VK_DRIVER_ID_QUALCOMM_PROPRIETA
 
 On `samsung SM-S948B` (`Android 17` / API 37, `3660 / 11084 MiB` RAM), the stock Qualcomm driver `0x8034a013` now exposes `VK_EXT_map_memory_placed` natively, selecting `QualcommStock` + `PlacedMap` (`quirks=0x0a`, `bcn_mask=0x7f`, `tier=high`, `tex_cache=1024 MiB`, `staging=96 MiB`, `workers=4`). Eight of nine conformance scenarios passed, with `perf.soak` hitting **1394.77 FPS** (`0.519 ms` CPU / `0.717 ms` GPU, `+12.8 C` thermal rise across `4185` frames).
 
-`mem.leak_10k` reported `placed_delta=0 B` yet total RSS grew `+5.03 MiB` (exceeding the `4.00 MiB` pass ceiling). Because `VkDeviceMemory` placed allocations balanced at `0 B`, commit `f5b0a0ec6` added `/proc/self/smaps_rollup` breakdown (`anon`, `file`, `shmem`) plus `vkUnmapMemory` retention counters (`um_kept / um_n`) directly into `mem.leak_10k` so `core-0.1.3` separates kernel/driver ashmem retention from guest mapping leaks. Commit `vka_conformance` signed delta formatting further protects against unsigned underflow when deferred frees drop `placed1 < placed0`.
+`mem.leak_10k` reported `placed_delta=0 B` yet total RSS grew `+5.03 MiB` (exceeding the `4.00 MiB` pass ceiling). Because `VkDeviceMemory` placed allocations balanced at `0 B`, commit `f5b0a0ec6` added `/proc/self/smaps_rollup` breakdown (`anon`, `file`, `shmem`) plus `vkUnmapMemory` retention counters (`um_kept / um_n`) directly into `mem.leak_10k`. A follow-up `core-0.1.3` run on `vivo iPA2693` (`SM8850`, Adreno 840 `0x8034a02c`, `1533.34 FPS`, `fd_alias_usable: true`) confirmed the exact mechanism: **`rss_delta=4.94 MiB (anon=0.00 file=4.94 shmem=0.00) placed_delta=0 B um_kept=79/79`** — Qualcomm's Stock driver retained all `79` CPU `file` mappings (`79 x 64 KiB`) across `vkUnmapMemory` on `PlacedMap`. Commit `8abfd7cde` updates `rt-gpu-hal`, `vka_hal.c`, `vka_dev.c`, and `vka_readiness.c` to prefer `ExportedAlias` over `PlacedMap` on `QualcommStock` when `fd_alias` is usable (retaining `DM_VK_FD_ALIAS=0` opt-out and leaving `TurnipAdreno` on `PlacedMap`).
 
 ### Adreno 735 (`SM8635`) Stock prewarm threshold vs Turnip
 
