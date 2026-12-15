@@ -282,7 +282,9 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
                          : caps->bcn_mask_probed ? (uint8_t)(caps->bcn_native_mask & VKA_BCN_MASK_ALL)
                          : caps->bcn_native ? VKA_BCN_MASK_ALL : 0u;
         prof.backend = pn_hal_classify_backend((int32_t)caps->driver_id, caps->vendor_id, caps->api_version);
+        int prefer_fd = prof.backend == PnGpuBackend_QualcommStock && caps->fd_alias;
         prof.mem_strategy = force_shadow ? PnMemStrategy_ShadowBufferPool
+                          : prefer_fd    ? PnMemStrategy_ExportedAlias
                           : caps->placed ? PnMemStrategy_PlacedMap
                           : caps->fd_alias ? PnMemStrategy_ExportedAlias
                                            : PnMemStrategy_ShadowBufferPool;
@@ -318,7 +320,9 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
     };
 #else
     vka_backend_class_t backend = classify_backend(caps->driver_id, caps->vendor_id, caps->api_version);
+    int prefer_fd = backend == VKA_BACKEND_QUALCOMM_STOCK && caps->fd_alias;
     vka_mem_strategy_t mem = force_shadow   ? VKA_MEM_SHADOW
+                           : prefer_fd      ? VKA_MEM_FD_ALIAS
                            : caps->placed   ? VKA_MEM_PLACED
                            : caps->fd_alias ? VKA_MEM_FD_ALIAS
                                             : VKA_MEM_SHADOW;
