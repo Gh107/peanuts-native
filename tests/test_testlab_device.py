@@ -74,6 +74,7 @@ class DeviceRunRepeatTests(unittest.TestCase):
         build_error: Exception | None = None,
         shell_rc: int = 0,
         pull_ok: bool = True,
+        device_model: str = "Retroid Pocket 6",
     ):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
@@ -105,6 +106,8 @@ class DeviceRunRepeatTests(unittest.TestCase):
                     return completed(cmd, 0, "1 file pulled\n")
                 if any("--out" in part for part in rendered):
                     return completed(cmd, 0, f"__TESTLAB_RC__={shell_rc}\n")
+                if "getprop" in rendered and "ro.product.model" in rendered:
+                    return completed(cmd, 0, f"{device_model}\n")
                 if "performance_mode" in rendered:
                     if "put" in rendered:
                         state_mode_now["value"] = int(rendered[-1])
@@ -287,6 +290,19 @@ class DeviceRunRepeatTests(unittest.TestCase):
                 for cmd in events
             )
         )
+
+    def test_preflight_ignores_baseline_for_different_device_model(self):
+        baseline = rp6()
+        baseline_state = {"performance_mode": 2, "charging": False, "powered": True}
+        rc, _out, err, events, _saved, _state, _sidecar = self._run_device(
+            [rp6(), rp6(), rp6()],
+            baseline=baseline,
+            baseline_state=baseline_state,
+            state_mode=None,
+            device_model="Pixel 10",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertIn(["__BUILD__"], events)
 
     def test_match_baseline_state_sets_and_restores_performance_mode(self):
         baseline = rp6()
@@ -634,10 +650,12 @@ class CertifiedTests(unittest.TestCase):
             self.assertEqual(entry["ram_gb"], "12")
             self.assertEqual(entry["owner"], "virizar")
             self.assertEqual(entry["perf_mode"], "high")
+        self.assertIn("powervr", by_key)
+        self.assertIn("powervr-sim", by_key)
         summary = testlab.validate_conformance_inputs()
         self.assertIn("9 scenarios", summary)
         self.assertIn("30 host-known", summary)
-        self.assertIn("2 certified device(s) valid", summary)
+        self.assertIn(f"{len(entries)} certified device(s) valid", summary)
 
     def test_certified_validation_rejects_bad_rows(self):
         header = "\t".join(testlab.CERTIFIED_HEADER) + "\n"

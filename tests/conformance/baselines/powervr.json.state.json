@@ -1,0 +1,57 @@
+{
+  "format": "peanuts-testlab-state/1",
+  "captured_at": "2026-12-15T15:42:14Z",
+  "performance_mode": null,
+  "battery_level": 94,
+  "charging": false,
+  "powered": false,
+  "battery_temp_c": 25.7,
+  "thermal_status": 0,
+  "screen_on": true,
+  "runs": [
+    {
+      "format": "peanuts-testlab-state/1",
+      "captured_at": "2026-12-15T15:42:14Z",
+      "performance_mode": null,
+      "battery_level": 94,
+      "charging": false,
+      "powered": false,
+      "battery_temp_c": 25.7,
+      "thermal_status": 0,
+      "screen_on": true
+    },
+    {
+      "format": "peanuts-testlab-state/1",
+      "captured_at": "2026-12-15T15:42:22Z",
+      "performance_mode": null,
+      "battery_level": 94,
+      "charging": false,
+      "powered": false,
+      "battery_temp_c": 25.7,
+      "thermal_status": 0,
+      "screen_on": true
+    },
+    {
+      "format": "peanuts-testlab-state/1",
+      "captured_at": "2026-12-15T15:42:28Z",
+      "performance_mode": null,
+      "battery_level": 94,
+      "charging": false,
+      "powered": false,
+      "battery_temp_c": 25.7,
+      "thermal_status": 0,
+      "screen_on": true
+    }
+  ],
+  "end_state": {
+    "format": "peanuts-testlab-state/1",
+    "captured_at": "2026-12-15T15:42:34Z",
+    "performance_mode": null,
+    "battery_level": 94,
+    "charging": false,
+    "powered": false,
+    "battery_temp_c": 25.7,
+    "thermal_status": 0,
+    "screen_on": true
+  }
+}
