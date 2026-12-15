@@ -167,8 +167,9 @@ passed as `--baseline`. Device runs already default to `--repeat 3`, which is wh
 
 To add a new injection name, put the guarded code (`#ifdef TESTLAB_INJECT_<NAME>`) in an existing engine file, add
 the lowercase `<name>` to `INJECTIONS` in `scripts/testlab/paths.py`, list it in the `--inject` help in
-`scripts/testlab/cli.py` and the CMake `TESTLAB_INJECT` help in `app/host/CMakeLists.txt`, and update the
-name/guard assertions in `tests/test_testlab_inject.py`. The build reads the name from `--inject` and passes
+`scripts/testlab/cli.py`, the CMake `TESTLAB_INJECT` help in `app/host/CMakeLists.txt` and
+`peanuts-docs/development/testlab.md`, and update the name/guard assertions in `tests/test_testlab_inject.py`.
+The build reads the name from `--inject` and passes
 `-DTESTLAB_INJECT_<NAME>=1` to `nxhost` and `nxconformance`; `scripts/testlab/device.py` validates it against
 `INJECTIONS` before touching the device.
 
