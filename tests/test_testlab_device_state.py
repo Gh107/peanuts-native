@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -165,7 +166,7 @@ class DeviceStateParsingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bindir = Path(td) / "bin"
             bindir.mkdir()
-            adb = bindir / "adb"
+            adb = bindir / ("adb.cmd" if os.name == "nt" else "adb")
             adb.write_text("#!/bin/sh\n", encoding="utf-8")
             adb.chmod(0o755)
 

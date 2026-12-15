@@ -25,12 +25,12 @@ def completed(cmd, rc, out="", err=""):
 
 
 class HostKnownTests(unittest.TestCase):
-    def test_default_host_known_has_clippy_and_31_peanuts_files(self):
+    def test_default_host_known_has_30_peanuts_files(self):
         known = testlab.load_host_known(testlab.DEFAULT_HOST_KNOWN)
-        self.assertIn(("rust_clippy", "archives/src/uepak.rs:2711"), known)
+        self.assertNotIn(("rust_clippy", "archives/src/uepak.rs:2711"), known)
         peanuts = [key for key in known if key[0] == "peanuts_tests"]
-        self.assertEqual(len(peanuts), 31)
-        self.assertEqual(len(known), 32)
+        self.assertEqual(len(peanuts), 30)
+        self.assertEqual(len(known), 30)
         self.assertFalse(any("ecryptfs" in entry.reason for entry in known.values()))
 
     def test_optional_local_host_known_file_merges(self):
@@ -105,7 +105,7 @@ class HostKnownTests(unittest.TestCase):
             self.assertIn("not in the STEPS table", str(ctx.exception))
         summary = testlab.validate_conformance_inputs()
         self.assertIn("9 scenarios", summary)
-        self.assertIn("32 host-known", summary)
+        self.assertIn("30 host-known", summary)
 
 
 class ParserTests(unittest.TestCase):

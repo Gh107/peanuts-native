@@ -30,7 +30,8 @@ def judge_binary_path(env: dict[str, str] | None = None) -> Path:
             target = _CODE_REPO / "crates" / target
     else:
         target = _CODE_REPO / "crates" / "target"
-    return target / "release" / "conformance-judge"
+    exe = "conformance-judge.exe" if os.name == "nt" else "conformance-judge"
+    return target / "release" / exe
 
 def _judge_sources() -> list[Path]:
     crate = _CODE_REPO / "crates" / "conformance"
