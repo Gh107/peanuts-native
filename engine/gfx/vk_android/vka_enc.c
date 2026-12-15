@@ -73,8 +73,14 @@ static long fwait(_Atomic uint32_t *a, uint32_t v) { struct timespec t = {1, 0};
 static void fwake(_Atomic uint32_t *a) { syscall(SYS_futex, (uint32_t *)a, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0); }
 // Waits (low power) until *a may have changed from old: the exclusive monitor on its cache line wakes WFE when another core writes it (the event stream bounds the wait)
 static inline uint64_t wait_change(_Atomic uint64_t *a, uint64_t old) {
+#if defined(__aarch64__)
     uint64_t v; __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(a) : "memory");
     if (v == old) __asm__ volatile("wfe" ::: "memory");
+#else
+    // x86_64 desktop has no WFE: spin briefly with pause and let the caller recheck
+    uint64_t v = atomic_load_explicit(a, memory_order_acquire);
+    if (v == old) __asm__ volatile("pause" ::: "memory");
+#endif
     return v;
 }
 static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
@@ -454,7 +460,11 @@ static _Atomic uint32_t g_tail_every = 16384;
 static uint64_t g_kn[E_N], g_kt[E_N], g_ktn[E_N];
 static _Atomic int g_enc_tid;
 int vka_enc_tid(void) { return atomic_load_explicit(&g_enc_tid, memory_order_relaxed); }
+#if defined(__aarch64__)
 static inline uint64_t enc_cnt(void) { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
+#else
+static inline uint64_t enc_cnt(void) { return mono_ns(); }
+#endif
 #define KADD(a, i, v) __atomic_store_n(&(a)[i], (a)[i] + (v), __ATOMIC_RELAXED)
 static void *enc_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-enc"); vka_fp_host("vk-enc");
@@ -555,7 +565,11 @@ void vka_enc_pace(char *b, size_t n, double frames) {
     enum { G_PUSH, G_DRAW, G_PIPE, G_VTX, G_SETS, G_STATE, G_PASS, G_BAR, G_COPY, G_DISP, G_QRY, G_OWN, G_N };   // PEANUTS: query opcodes (#263)
     static const char *gn[G_N] = {"push descriptors", "draws", "pipelines", "vertex/index buffers", "sets+constants", "dynamic state", "passes", "barriers", "copies/clears", "dispatches", "queries", "part submits"};
     double ms[G_N] = {0}, cnt[G_N] = {0};
+#if defined(__aarch64__)
     uint64_t f; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+#else
+    uint64_t f = 1000000000ull;   // enc_cnt() counts nanoseconds
+#endif
     for (int i = 0; i < E_N; i++) {
         uint64_t kn = __atomic_load_n(&g_kn[i], __ATOMIC_RELAXED), kt = __atomic_load_n(&g_kt[i], __ATOMIC_RELAXED), ktn = __atomic_load_n(&g_ktn[i], __ATOMIC_RELAXED);
         uint64_t dn = kn - ln[i], dt = kt - lt[i], dtn = ktn - ltn[i]; ln[i] = kn; lt[i] = kt; ltn[i] = ktn;

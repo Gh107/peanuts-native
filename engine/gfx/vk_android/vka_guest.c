@@ -24,9 +24,14 @@ static PFN_vkCreateGraphicsPipelines compile_pipelines __attribute__((used));  /
 // PEANUTS (Hades): every entry the guest gets for a call that can reach the driver's compiler, device creation or WSI runs on the big
 // host stack (dm_bigstack_enter carries x0-x7) with the host's FPCR (vka_fpenv.h, as vka_gl.c's HOOK): the driver's compiler and the threads it starts at
 // device creation must not inherit the game's flush-to-zero FPCR. Hades creates ~1,900 pipelines a minute on game threads.
+#if defined(__aarch64__)
 #define GUEST_BIGSTACK(fn) extern const char fn##_bs[];                                              \
     __asm__(".text\n.p2align 2\n.hidden " #fn "_bs\n" #fn "_bs:\n"                                  \
             "    adrp x16, " #fn "\n    add x16, x16, :lo12:" #fn "\n    b dm_bigstack_enter\n");
+#else
+// x86_64 desktop: no ARM64 guest or big stack gate, so the proc-name symbol is the function itself
+#define GUEST_BIGSTACK(fn) extern const char fn##_bs[]; __asm__(".hidden " #fn "_bs\n.set " #fn "_bs, " #fn "\n");
+#endif
 #define FP_IN uint64_t fp_ = vka_fp_enter(vka_fp_guest())
 #define FP_OUT vka_fp_leave(fp_)
 static VkResult fp_vkCreateGraphicsPipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *out) __attribute__((used));

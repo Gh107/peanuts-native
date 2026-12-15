@@ -8,7 +8,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include <time.h>
-#if defined(__ANDROID__) && defined(__aarch64__)
+// x86_64: the desktop replay compiles against Android shim headers and keeps the Android platform layer
+#if defined(__ANDROID__) && (defined(__aarch64__) || defined(__x86_64__))
 #include <ucontext.h>
 #define PLAT_APPLE 0
 #define PLAT_ANDROID 1
@@ -90,7 +91,12 @@ PLAT_FN uint64_t plat_slot_key_entry(unsigned slot);         // what the loader 
 PLAT_FN void plat_slot_check(uint64_t k18_entry);            // the main thread reaches the K18 slot through that entry, as the rewritten code will (dies otherwise)
 typedef struct { void *slot18, *slottls, *slottlr, *slotgate; } plat_slots_t;   // = PLAT_SLOT_* order (the key page entries are offsets into it)
 plat_slots_t *plat_slots_own(void);   // this thread's block, made on first use and freed when the thread exits
+#if defined(__aarch64__)
 static inline plat_slots_t *plat_slots_peek(void) { void **tp; __asm__ volatile("mrs %0, tpidr_el0" : "=r"(tp)); return (plat_slots_t *)tp[2]; }   // Bionic's TLS_SLOT_APP; NULL before the first set
+#else
+// x86_64 desktop: no ARM64 guest or Bionic TLS slot exists, so a read finds no slots and writes go to plat_slots_own()
+static inline plat_slots_t *plat_slots_peek(void) { return NULL; }
+#endif
 static inline plat_slots_t *plat_slots(void) { plat_slots_t *s = plat_slots_peek(); return s ? s : plat_slots_own(); }
 // A read never allocates (signal handlers read the slots) and gives NULL on a thread that never set one, as an unset pthread key does on Apple
 #define dm_slot_get(s) (plat_slots_peek() ? plat_slots_peek()->slot##s : NULL)
@@ -140,6 +146,7 @@ PLAT_FN void plat_on_signal(int sig, void (*fn)(void *), void *ctx);       // fn
 
 // ---- Signal contexts ----
 // Registers of a signal handler's ucontext_t (crash.c, probe.c, the pause signal of hle_thread.c)
+#if defined(__aarch64__)
 #include <asm/sigcontext.h>
 struct fpsimd_context *plat_uc_fpsimd(ucontext_t *uc);
 uint64_t plat_uc_esr(ucontext_t *uc);
@@ -153,6 +160,20 @@ uint64_t plat_uc_esr(ucontext_t *uc);
 #define PLAT_UC_FPSR(uc) (plat_uc_fpsimd(uc)->fpsr)
 #define PLAT_UC_FPCR(uc) (plat_uc_fpsimd(uc)->fpcr)
 #define PLAT_UC_ESR(uc) plat_uc_esr(uc)
+#else
+// x86_64 desktop: no ARM64 guest runs, so its signal context carries no guest registers; these accessors keep the same shape as the host tests' x86_64 branch
+static const __uint128_t pn_uc_x86_v[32] __attribute__((unused));
+#define PLAT_UC_X(uc, i) ((void)(uc), (void)(i), (uint64_t)0)
+#define PLAT_UC_FP(uc) 0
+#define PLAT_UC_LR(uc) 0
+#define PLAT_UC_SP(uc) ((uc)->uc_mcontext.gregs[REG_RSP])
+#define PLAT_UC_PC(uc) ((uc)->uc_mcontext.gregs[REG_RIP])
+#define PLAT_UC_CPSR(uc) 0
+#define PLAT_UC_V(uc) (pn_uc_x86_v)
+#define PLAT_UC_FPSR(uc) 0
+#define PLAT_UC_FPCR(uc) 0
+#define PLAT_UC_ESR(uc) 0
+#endif
 
 // ---- Files ----
 PLAT_FN int plat_fd_path(int fd, char *out, size_t n);   // the path an open descriptor names; 0 = found
@@ -183,4 +204,3 @@ PLAT_FN void plat_sha256(const void *p, size_t n, uint8_t out[32]);
 
 // A stable sort (BSD mergesort)
 PLAT_FN int plat_sort_stable(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
-
