@@ -1299,8 +1299,18 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     if (row % f->bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, f->bpb); return; }
     uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
     VkBuffer b; VkDeviceSize o;
-    if (!vka_gpu_addr(c->src, span, &b, &o)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }   // PEANUTS: resolve virtual pool buffers
-    vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
+    vka_span stg = {0};
+    VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
+    if (!vka_gpu_addr(c->src, span, &b, &o)) {
+        if (to_tex && span <= (64u << 20) && vka_scratch(span, al * 16, &stg) && stg.ptr && vka_cpu_read_gpu(c->src, span, stg.ptr)) {
+            b = stg.buf; o = stg.off;
+            static _Atomic int nstg;
+            if (atomic_fetch_add(&nstg, 1) < 8) VLOG("buffer -> texture copy: staged %llu bytes from unplaced/virtual source %#llx", (unsigned long long)span, (unsigned long long)c->src);
+        } else {
+            static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return;
+        }
+    }   // PEANUTS: resolve virtual pool buffers, stage unplaced/virtual b2t sources
+    vka_span s = {0};
     int bounce = o % al != 0 || (img % row) != 0;   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
     if (bounce) {
         size_t wb = (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
