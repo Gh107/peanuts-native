@@ -40,17 +40,18 @@ budgets = [
   { metric = "kept", eq = 3, when = { feature_on = 1 } },
 ]
 tracked = [
-  { metric = "fps_avg", better = "higher", regress_pct = 10 },
-  { metric = "cpu_frame_ms", better = "lower", regress_pct = 15 },
+  { metric = "fps_avg", better = "higher", regress_pct = 10, spread_cap_pct = 30 },
+  { metric = "cpu_frame_ms", better = "lower", regress_pct = 15, spread_cap_pct = 30 },
 ]
 ```
 
 A budget rule needs `metric` and at least one of `min`, `max` or `eq` (inclusive); `when` applies it only when all
 listed metrics equal the given values. `tracked` rules compare against the same device key's baseline, never an
-absolute number. A row whose status is `SKIP` is never budget-judged. Keep the numbers in `scenarios.toml` equal to the
-on-device limits in `vka_conformance.c`; `c_limits_match_scenarios_toml` in `crates/conformance/tests/judging.rs`
-extracts each numeric limit from the C function and compares it with the matching budget. Do not raise a budget to
-make a failing scenario pass: fix the code or record a known failure.
+absolute number. `spread_cap_pct` is optional on a tracked rule; it caps the tolerance widened by the baseline's
+repeat spread and defaults to 30. A row whose status is `SKIP` is never budget-judged. Keep the numbers in
+`scenarios.toml` equal to the on-device limits in `vka_conformance.c`; `c_limits_match_scenarios_toml` in
+`crates/conformance/tests/judging.rs` extracts each numeric limit from the C function and compares it with the
+matching budget. Do not raise a budget to make a failing scenario pass: fix the code or record a known failure.
 
 ## 3. Add known entries
 
@@ -75,8 +76,10 @@ baseline `performance_mode` for the run and restores the original value afterwar
 performance_mode you found it in, do not commit a serial, and never mix real and simulated baselines.
 
 `run --device` defaults to `--repeat 3`: it records medians and each tracked metric's spread (`spread_pct`),
-widening the regression tolerance to `max(regress_pct, 2 x baseline spread)`. An explicit `--repeat 1` is a quick
-single-run check: a tracked-metric regression is reported as `REGRESSION?` with exit 2 and
+widening the regression tolerance to `min(max(regress_pct, 2 x baseline spread), spread_cap_pct)`. `spread_cap_pct`
+is declared per tracked rule in `tests/conformance/scenarios.toml` and defaults to 30 when omitted; a reason whose
+tolerance the cap lowered says `tolerance capped at X%`. An explicit `--repeat 1` is a quick single-run check:
+a tracked-metric regression is reported as `REGRESSION?` with exit 2 and
 `single run: rerun with --repeat 3 to confirm`; budget failures stay `NEW-FAIL` with exit 1. Device state differences
 show as `WARN` lines: charging is informational and never softens a verdict; only a `performance_mode` mismatch or
 thermal throttling turns a tracked regression into `REGRESSION?`. `--save-baseline` copies the report and state

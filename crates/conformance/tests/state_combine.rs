@@ -13,8 +13,8 @@ use common::{
 use conformance::{
     JudgeOptions, KnownEntries, KnownEntry, Report, VerdictRow, WarningSink, combine_reports,
     compare_device_states, exit_code, format_state_warn, format_text, judge_repeated_reports,
-    judge_report, load_state_sidecar, spread_lines_for, state_path_for, state_thermal_throttled,
-    write_state_sidecar,
+    judge_report, load_scenarios, load_state_sidecar, spread_lines_for, state_path_for,
+    state_thermal_throttled, write_state_sidecar,
 };
 use serde_json::{Value, json};
 
@@ -454,6 +454,119 @@ fn no_spread_block_keeps_existing_reason_format() {
     assert!(result.reason.contains("20.00% worse > 10%"));
     assert!(!result.reason.contains("rule:"));
     assert!(!result.reason.contains("tolerance"));
+}
+
+#[test]
+fn baseline_spread_tolerance_default_cap_bounds_widening() {
+    let repo = repo_root();
+    let mut baseline = rp6(&repo);
+    row_mut(&mut baseline, "perf.soak")["spread"] = json!({
+        "fps_avg": {"spread_pct": 60.0},
+        "cpu_frame_ms": {"spread_pct": 60.0},
+    });
+    let mut current = rp6(&repo);
+    set_fps(&mut current, base_fps(&repo) * 0.75);
+    let result = by_id(&judge(
+        &repo,
+        &current,
+        Some(&baseline),
+        &JudgeOptions::default(),
+        &KnownEntries::new(),
+    ))["perf.soak"]
+        .clone();
+    assert_eq!(result.verdict, "PASS");
+    assert!(result.reason.contains("tracked fps_avg tolerance 30%"));
+    assert!(
+        result
+            .reason
+            .contains("2 x baseline spread 60.00% = 120.00%")
+    );
+    assert!(result.reason.contains("tolerance capped at 30%"));
+    set_fps(&mut current, base_fps(&repo) * 0.6);
+    let result = by_id(&judge(
+        &repo,
+        &current,
+        Some(&baseline),
+        &JudgeOptions::default(),
+        &KnownEntries::new(),
+    ))["perf.soak"]
+        .clone();
+    assert_eq!(result.verdict, "REGRESSION");
+    assert!(result.reason.contains("40.00% worse > 30%"));
+    assert!(result.reason.contains("tolerance capped at 30%"));
+}
+
+#[test]
+fn baseline_spread_tolerance_uses_rule_cap_when_declared() {
+    let repo = repo_root();
+    let temp = TempDir::new("spread-cap-rule");
+    let text = fs::read_to_string(common::scenarios_path(&repo)).expect("scenarios");
+    let custom = temp.path().join("scenarios.toml");
+    fs::write(
+        &custom,
+        text.replace("spread_cap_pct = 30", "spread_cap_pct = 50"),
+    )
+    .expect("custom scenarios");
+    let scenarios = load_scenarios(&custom).expect("load custom scenarios");
+    let mut baseline = rp6(&repo);
+    row_mut(&mut baseline, "perf.soak")["spread"] = json!({
+        "fps_avg": {"spread_pct": 60.0},
+    });
+    let mut current = rp6(&repo);
+    set_fps(&mut current, base_fps(&repo) * 0.6);
+    let mut warnings = WarningSink::new();
+    let verdicts = judge_report(
+        &current,
+        &scenarios,
+        &KnownEntries::new(),
+        Some(&baseline),
+        &JudgeOptions::default(),
+        &mut warnings,
+    );
+    let result = by_id(&verdicts)["perf.soak"].clone();
+    assert_eq!(result.verdict, "PASS");
+    assert!(result.reason.contains("tracked fps_avg tolerance 50%"));
+    assert!(result.reason.contains("tolerance capped at 50%"));
+    set_fps(&mut current, base_fps(&repo) * 0.4);
+    let mut warnings = WarningSink::new();
+    let verdicts = judge_report(
+        &current,
+        &scenarios,
+        &KnownEntries::new(),
+        Some(&baseline),
+        &JudgeOptions::default(),
+        &mut warnings,
+    );
+    let result = by_id(&verdicts)["perf.soak"].clone();
+    assert_eq!(result.verdict, "REGRESSION");
+    assert!(result.reason.contains("60.00% worse > 50%"));
+    assert!(result.reason.contains("tolerance capped at 50%"));
+}
+
+#[test]
+fn scenario_spread_cap_pct_must_be_positive_number() {
+    let repo = repo_root();
+    let temp = TempDir::new("spread-cap-invalid");
+    let text = fs::read_to_string(common::scenarios_path(&repo)).expect("scenarios");
+    for bad in ["0", "\"thirty\"", "-1"] {
+        let custom = temp.path().join("scenarios.toml");
+        fs::write(
+            &custom,
+            text.replacen(
+                "spread_cap_pct = 30",
+                &format!("spread_cap_pct = {}", bad),
+                1,
+            ),
+        )
+        .expect("custom scenarios");
+        let err = load_scenarios(&custom).expect_err("invalid spread_cap_pct");
+        assert!(
+            err.to_string().contains("spread_cap_pct"),
+            "{}: {}",
+            bad,
+            err
+        );
+    }
 }
 
 fn three_reports(repo: &Path) -> Vec<Report> {
