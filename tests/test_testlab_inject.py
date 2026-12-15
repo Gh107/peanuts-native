@@ -346,7 +346,7 @@ class InjectionReportingTests(unittest.TestCase):
             )
             self.assertEqual(rc, 1, err)
             verdict_lines = [line for line in out.splitlines() if line[:1].isupper()]
-            self.assertEqual(len(verdict_lines), 9)
+            self.assertEqual(len(verdict_lines), len(changed["results"]))
             for line in verdict_lines:
                 self.assertIn("[injected=slow]", line)
             self.assertIn("[injected=slow]", out.splitlines()[-1])

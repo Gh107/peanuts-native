@@ -785,7 +785,7 @@ fn combine_reports_median_and_spread() {
         json!(3)
     );
     assert_eq!(combined.value()["summary"]["failed"], json!(1));
-    assert_eq!(combined.value()["summary"]["passed"], json!(8));
+    assert_eq!(combined.value()["summary"]["passed"], json!(9));
     assert_eq!(combined.value()["summary"]["duration_sec"], json!(3.0));
     assert_eq!(
         combined.value()["summary"]["total_duration_sec"],
@@ -1070,7 +1070,7 @@ fn rejudge_metrics_stripped_rp6_is_9_pass_with_one_warn() {
         .iter()
         .filter(|line| line.contains("legacy report"))
         .collect();
-    let expected = legacy_expected_warning(9, 9);
+    let expected = legacy_expected_warning(10, 10);
     assert_eq!(warns, vec![&expected.as_str()]);
     assert_eq!(result.stdout.matches("WARN legacy report:").count(), 1);
     assert_eq!(
@@ -1078,10 +1078,10 @@ fn rejudge_metrics_stripped_rp6_is_9_pass_with_one_warn() {
             .iter()
             .filter(|line| line.starts_with("PASS  "))
             .count(),
-        9
+        10
     );
     assert!(!result.stdout.contains("NEW-FAIL  "));
-    assert!(lines.last().expect("counts").contains("PASS=9"));
+    assert!(lines.last().expect("counts").contains("PASS=10"));
     assert_eq!(result.stderr, "");
 }
 
@@ -1100,9 +1100,9 @@ fn compare_metrics_stripped_rp6_against_baseline() {
         path_string(&baseline_path),
     ]);
     assert_eq!(result.code, 0, "{}", result.stderr);
-    let expected = legacy_expected_warning(9, 9);
+    let expected = legacy_expected_warning(10, 10);
     assert_eq!(result.stdout.matches(&expected).count(), 1);
-    assert_eq!(result.stdout.matches("PASS  ").count(), 9);
+    assert_eq!(result.stdout.matches("PASS  ").count(), 10);
     assert!(!result.stdout.contains("NEW-FAIL  "));
 }
 
@@ -1117,9 +1117,9 @@ fn legacy_json_output_keeps_warn_on_stderr() {
     assert_eq!(result.code, 0);
     let data: Value = serde_json::from_str(&result.stdout).expect("json");
     let items = data.as_array().expect("list");
-    assert_eq!(items.len(), 9);
+    assert_eq!(items.len(), 10);
     assert!(items.iter().all(|item| item["verdict"] == "PASS"));
-    let expected = legacy_expected_warning(9, 9);
+    let expected = legacy_expected_warning(10, 10);
     assert_eq!(result.stderr.matches(&expected).count(), 1);
 }
 
@@ -1136,10 +1136,10 @@ fn one_legacy_result_skips_its_budgets_only() {
     write_json(&path, report.value());
     let result = run_cli(&["rejudge".into(), path_string(&path)]);
     assert_eq!(result.code, 0, "{}", result.stderr);
-    let expected = legacy_expected_warning(1, 9);
+    let expected = legacy_expected_warning(1, 10);
     assert_eq!(result.stdout.matches(&expected).count(), 1);
     assert!(result.stdout.contains("PASS  mem.leak_10k"));
-    assert_eq!(result.stdout.matches("PASS  ").count(), 9);
+    assert_eq!(result.stdout.matches("PASS  ").count(), 10);
 }
 
 #[test]
@@ -1182,7 +1182,7 @@ fn legacy_repeat_keeps_metrics_absent_and_warns_once() {
     );
     assert_eq!(
         warnings.deferred().to_vec(),
-        vec![legacy_expected_warning(9, 9)]
+        vec![legacy_expected_warning(10, 10)]
     );
     assert!(verdicts.iter().all(|row| row.verdict == "PASS"));
     assert_eq!(exit_code(&verdicts), 0);

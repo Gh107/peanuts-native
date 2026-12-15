@@ -27,7 +27,7 @@ fn report_info_metadata_and_injected() {
     assert_eq!(info["injected"], "");
     assert_eq!(info["model"], "Moorechip Retroid Pocket 6");
     assert_eq!(info["ram_total_mb"], 11265);
-    assert_eq!(info["results"].as_array().expect("results").len(), 9);
+    assert_eq!(info["results"].as_array().expect("results").len(), 10);
 
     write_state_sidecar(&path, &json!({"injected": " Slow "})).expect("sidecar");
     let injected = run_cli(&["report-info".into(), path_string(&path)]);
@@ -60,7 +60,8 @@ fn scenario_list_preserves_toml_order_and_sources() {
         .collect();
     assert_eq!(ids[0], "hal.probe");
     assert_eq!(ids[8], "fg.chain_smoke");
-    assert_eq!(ids.len(), 9);
+    assert_eq!(ids[9], "gfx.clear.readback");
+    assert_eq!(ids.len(), 10);
     assert!(
         data["sources"]["perf.soak"]
             .as_str()
@@ -75,7 +76,7 @@ fn validate_reports_counts_and_warnings() {
     let proc = run_cli(&["validate".into()]);
     assert_eq!(proc.code, 0, "{}", proc.stderr);
     let data: Value = serde_json::from_str(&proc.stdout).expect("json");
-    assert_eq!(data["scenarios"], 9);
+    assert_eq!(data["scenarios"], 10);
     assert_eq!(data["known_files"], 1);
     assert_eq!(data["known_rows"], 0);
 

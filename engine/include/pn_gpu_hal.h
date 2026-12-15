@@ -371,6 +371,25 @@ bool pn_bcn_decode_surface(int32_t nvn_format,
                            uintptr_t dst_len,
                            uintptr_t dst_row_bytes);
 
+/**
+ * C ABI for the `gfx.clear.readback` scenario.
+ *
+ * Writes the full-clear and scissored-clear channel differences into
+ * `full_px_diff` and `scissor_px_diff` and returns whether both are within
+ * `max_diff`. Null output pointers are allowed (the matching difference is
+ * still computed and reported through the return value).
+ *
+ * # Safety
+ * Each non-null output pointer must be valid and writable for an `i32`.
+ */
+bool pn_gfx_clear_readback_check(uint32_t observed_full,
+                                 uint32_t observed_scissor,
+                                 uint32_t expected_full,
+                                 uint32_t expected_scissor,
+                                 int32_t max_diff,
+                                 int32_t *full_px_diff,
+                                 int32_t *scissor_px_diff);
+
 PnGpuBackend pn_hal_classify_backend(int32_t driver_id, uint32_t vendor_id, uint32_t api_version);
 
 struct PnLsfgDefaults pn_hal_lsfg_defaults(PnGpuBackend backend,
