@@ -9,9 +9,11 @@ scenario catches a bug with a compile-time injection.
 New logic goes in Rust, exposed through a thin C ABI; C is only for the harness in `vka_conformance.c` (the
 scenario's `run_*` function, command recording and metric fields). `crates/conformance` is the off-device judge
 and has no C ABI or link into `libnxhost.so`; unless you add that wiring, put the scenario's check logic in an
-existing Rust crate that already has a C ABI and is linked into the host (`crates/rt-gpu-hal` is the one
-`vka_conformance.c` already uses; export the function through `engine/include/pn_gpu_hal.h`, regenerated with
-`cbindgen`). Guard the call with the crate's `PN_HAS_*` macro and return `CONF_SKIP` when the Rust library is not
+existing Rust crate that already has a C ABI and is linked into the host (`crates/rt-gpu-hal` is the one the host
+already links; `gfx.clear.readback` is its first direct use from `vka_conformance.c`). Export the function through
+`engine/include/pn_gpu_hal.h`, regenerated from `crates/rt-gpu-hal` with `cargo install cbindgen` once and
+`cbindgen --config cbindgen.toml --crate rt-gpu-hal --output ../../engine/include/pn_gpu_hal.h`. Guard the call with
+the crate's `PN_HAS_*` macro and return `CONF_SKIP` when the Rust library is not
 linked so the C file still compiles standalone. Do not add a new `.c`, `.cpp` or `.h` file under `engine/` or
 `app/host/`: `scripts/check_no_new_c_subsystems.py` rejects that. Keep all messages in English and never commit a
 device serial or local path.
@@ -28,6 +30,8 @@ device serial or local path.
 - Keep the on-device numeric limits as literals in the C run function (for example `out->diff > 1`), even when the
   Rust helper also checks them: `c_limits_match_scenarios_toml` in `crates/conformance/tests/judging.rs` reads the
   literal from the C function body to compare it with `scenarios.toml`.
+- Size the command buffer from the sum of the scenario's `conf_rec` records (`4096` is the common value);
+  `conf_rec` returns `NULL` on overflow.
 - Return `CONF_PASS`, `CONF_FAIL`, `CONF_SKIP` or `CONF_PASS_FALLBACK`; put a short human-readable result in
   `out->detail` and the measured values in the metric fields. Set `out->path` and `out->simulated` when the scenario
   is a fallback path.
@@ -67,7 +71,8 @@ Adding a scenario also touches the conformance test fixtures and callers that ha
 
 - `ALL_IDS`, `metric_sets()` and the `c_limits_match_scenarios_toml` checks in
   `crates/conformance/tests/judging.rs`; the counts and ids in `tests/runner_cli.rs` and
-  `tests/state_combine.rs`.
+  `tests/state_combine.rs`; the tests derive the scenario count from `scenarios.toml`, so
+  `cargo test -p conformance` flags only the places that still name a new id.
 - One result row for the new scenario in both committed baseline reports under `tests/conformance/baselines/`
   (the tests load them as report fixtures), in the same shape the device run emits.
 - The expected CLI outputs under `crates/conformance/tests/golden/`: regenerate them with
@@ -102,7 +107,8 @@ performance_mode you found it in, do not commit a serial, and never mix real and
 For a new scenario with no `tracked` rules, a full `--save-baseline` is not required: run the scenario on the device,
 then copy just its result row from the saved report into both baseline files so the fixture stays complete. Only
 re-baseline every row with `--save-baseline` when all values are meant to move, and update the tests that assert the
-previous baseline numbers when you do.
+previous baseline numbers when you do. Recount the baseline's `summary` (`passed`, `passed_fallback`, `failed`,
+`skipped`) for the new rule when you copy its row.
 
 `run --device` defaults to `--repeat 3`: it records medians and each tracked metric's spread (`spread_pct`),
 widening the regression tolerance to `min(max(regress_pct, 2 x baseline spread), spread_cap_pct)`. `spread_cap_pct`
@@ -153,11 +159,18 @@ python3 scripts/testlab.py run --device [<serial>] --inject leak --match-baselin
 python3 scripts/testlab.py run --device [<serial>] --sim-mali --inject bcn --match-baseline-state
 ```
 
-`--inject <name>` validates the name (`leak`, `slow`, `bcn`), builds into a separate directory
+`--inject <name>` validates the name (`leak`, `slow`, `bcn`, `clear`), builds into a separate directory
 `build/testlab/android-inject-<name>` so the normal build is never overwritten, and writes `injected=<name>` into the
 report's state sidecar. `--save-baseline` with `--inject` is refused with exit 2, and an injected report cannot be
 passed as `--baseline`. Device runs already default to `--repeat 3`, which is what a tracked metric such as
 `perf.soak` `fps_avg` needs.
+
+To add a new injection name, put the guarded code (`#ifdef TESTLAB_INJECT_<NAME>`) in an existing engine file, add
+the lowercase `<name>` to `INJECTIONS` in `scripts/testlab/paths.py`, list it in the `--inject` help in
+`scripts/testlab/cli.py` and the CMake `TESTLAB_INJECT` help in `app/host/CMakeLists.txt`, and update the
+name/guard assertions in `tests/test_testlab_inject.py`. The build reads the name from `--inject` and passes
+`-DTESTLAB_INJECT_<NAME>=1` to `nxhost` and `nxconformance`; `scripts/testlab/device.py` validates it against
+`INJECTIONS` before touching the device.
 
 Run every injection on both configurations. A path-specific bug must be caught only where its code runs: for example
 the BCn fallback injection makes `tex.rgba_bcn` fail with `bc1_max_diff > 2` on simulated Mali while stock with

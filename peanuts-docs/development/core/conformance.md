@@ -22,9 +22,10 @@ The Standalone Conformance & Hardware Compatibility Lab provides a deterministic
                                          |
                                          v
   +-------------------------------------------------------------------------------+
-  | Scenario Registry: engine/gfx/vk_android/vka_conformance.c (k_scenarios[9])   |
+  | Scenario Registry: engine/gfx/vk_android/vka_conformance.c (k_scenarios[])    |
   | hal.probe | hal.adaptive | mem.alias | mem.leak_10k | tex.rgba_bcn |          |
-  | tex.rt_linger | rg.coalesce | perf.soak | fg.chain_smoke                    |
+  | tex.rt_linger | rg.coalesce | perf.soak | fg.chain_smoke |                    |
+  | gfx.clear.readback                                                            |
   +--------------------------------------+----------------------------------------+
                                          |
                                          v
@@ -37,7 +38,7 @@ The Standalone Conformance & Hardware Compatibility Lab provides a deterministic
 Real Switch game testing (`device_smoke.py` and gameplay playtests) remains mandatory before release, yet relying on commercial games alone creates four severe bottlenecks for multi-GPU bring-up and Rust modularization:
 
 1. **Eliminating game noise and RNG**: Commercial titles introduce asynchronous asset streaming, shader compilation warm-state variance, dynamic resolution scaling, save-state drift, and input jitter. Synthetic NVN command buffers (`conf_rec` / `OP_*`) and embedded SPIR-V modules (`vka_selftest_spv.h`) isolate single subsystems deterministically.
-2. **Zero-dump community accessibility**: Contributors testing ARM Mali (`MaliStock`, `MaliPanVk`), Samsung Xclipse (SPAL or Mesa RADV), Qualcomm proprietary drivers, or PowerVR devices do not need Switch game dumps, decryption keys, or firmware to capture full driver profiles and run all nine probes in ~3.5 to 4.1 seconds.
+2. **Zero-dump community accessibility**: Contributors testing ARM Mali (`MaliStock`, `MaliPanVk`), Samsung Xclipse (SPAL or Mesa RADV), Qualcomm proprietary drivers, or PowerVR devices do not need Switch game dumps, decryption keys, or firmware to capture full driver profiles and run all probes in ~3.5 to 4.1 seconds.
 3. **Rapid fault localization**: When a device renders corrupted textures or leaks memory, running `hal.probe`, `mem.alias`, `tex.rgba_bcn`, and `fg.chain_smoke` pinpoints in seconds whether the root cause is memory aliasing, partial BCn format support, missing `nullDescriptor`, or render-pass splitting.
 4. **C-to-Rust parity gating**: Every migrated crate (`rt-gpu-hal`, `rt-framegen`, `rt-config`) exercises the exact same scenarios and thresholds against hardware and simulated fallback modes.
 
@@ -86,7 +87,7 @@ Before invoking `nxhost_conformance_run`, `ConformanceActivity.java` populates s
 
 `ConformanceActivity` exposes two primary modes plus one-tap `conformance-report.json` sharing via `LogProvider`:
 
-1. **Standard Mode**: Runs all nine scenarios against the device's real Vulkan driver, `PnGpuBackend`, `PnMemStrategy`, and hardware `bcn_native_mask`.
+1. **Standard Mode**: Runs all scenarios against the device's real Vulkan driver, `PnGpuBackend`, `PnMemStrategy`, and hardware `bcn_native_mask`.
 2. **Simulated Mali Mode**: Invokes `nxhost_conformance_run(filter, out_path, 1, 1, 1)`, setting `DM_VK_FORCE_SHADOW=1`, `DM_VK_FORCE_BCN_FALLBACK=1`, and `DM_VK_FORCE_NO_NULL_DESC=1` (`vka_hal_reapply_overrides` + `lsfg_chain_set_force_dummy(1)`). This forces `ShadowBufferPool`, Rust `BC1` to `BC7` software decoding, and the 1x1 dummy descriptor LSFG fallback on any Snapdragon or Xclipse phone.
 
 To prevent simulated fallback passes on Qualcomm hardware from being miscounted as real ARM Mali hardware passes in compatibility matrices, `vka_conformance.c` records three orthogonal fields per scenario:
@@ -220,7 +221,7 @@ Every run emits a privacy-safe JSON document containing zero Switch keys, title 
 }
 ```
 
-## Per-scenario specification (`k_scenarios[9]`)
+## Per-scenario specification (`k_scenarios[]`)
 
 | # | Scenario ID | Version | Category | Pass Threshold / Primary Check |
 |---|---|---|---|---|
@@ -233,6 +234,7 @@ Every run emits a privacy-safe JSON document containing zero Switch keys, title 
 | 7 | `rg.coalesce` | `1` | `rendergraph` | 4 draws + 3 barriers: pixel exact, `rp_delta == 1`, `bar_kept_delta == 3` (`DM_VK_BAR_KEEP=1`) |
 | 8 | `perf.soak` | `1` | `perf` | 1,000 draws/frame >= `3.0 s` & `30` frames: no timeout, `slope_rss <= 2.0 MiB`, `rss_delta <= 12.0 MiB` |
 | 9 | `fg.chain_smoke` | `1` | `perf` | Native + dummy fallback, `1 <= slabs <= 8`, `pcache_hits == 22/22`, `slope <= 2.0`, `rss_delta <= 12.0 MiB` |
+| 10 | `gfx.clear.readback` | `1` | `textures` | Full `RGBA8` clear red + `64,64,128,128` scissored white clear: readback `full_px_diff <= 1`, `scissor_px_diff <= 1`, `readback_ok == 1` |
 
 ### Detailed execution and diagnostic semantics
 
@@ -247,6 +249,7 @@ Every run emits a privacy-safe JSON document containing zero Switch keys, title 
 7. **`rg.coalesce` (`run_rg_coalesce`)**: Records 4 textured triangle draws separated by 3 `OP_BARRIER` (`0x1fff`) commands into a `256x256` RT and reads `vka_rp_stats(&rp, &bf, &bs, &bk)`. Fails if readback pixel `!= want`, `rp_delta != 1` (accidental RenderPass split), or (`DM_VK_BAR_KEEP=1` and `bar_kept_delta != 3`).
 8. **`perf.soak` (`run_perf_soak`)**: Runs `WARMUP_FRAMES = 32` followed by a sustained `1,000`-draw-call/frame single-RenderPass loop (`>= 3.0 s` and `>= 30` frames by default, tunable via `DM_CONF_SOAK_SEC` and `DM_CONF_SOAK_FRAMES`). Samples power every `200 ms`, midpoint RSS (`rss_mid`) at `50%` duration, and CPU/GPU thermal zones, failing on GPU timeout, `slope_rss > 2.0 MiB`, or `rss_delta > 12.0 MiB`.
 9. **`fg.chain_smoke` (`run_fg_chain_smoke`)**: Skips cleanly if `NX_LSFG` is disabled or the GPU lacks `shaderFloat16`, storage extended formats, or `R8`/`RGBA8`/`RGBA16F` storage + linear filtering. Otherwise exercises the native `nullDescriptor` path (when available), forces the 1x1 dummy descriptor fallback (`lsfg_chain_set_force_dummy(1)`), and runs `22` consecutive alternating extent rebuilds (`64x64` <-> `96x54`), verifying `22/22` `VkPipelineCache` hits and bounded RSS.
+10. **`gfx.clear.readback` (`run_gfx_clear_readback`)**: Records a `1280x720` `RGBA8` target clear to red, then a `64,64,128,128` scissored clear to white, copies texels `(1200,650)` and `(100,100)` to a readback buffer and waits up to `2 s` (`mtl_wait`). Compares the texels with `rgba8_of` expected values through `pn_gfx_clear_readback_check` (per-channel tolerance `<= 1`), emitting `full_px_diff`, `scissor_px_diff` and `readback_ok` only when the fence completes. Returns `SKIP` when the Rust `rt-gpu-hal` library is not linked (`PN_HAS_RT_GPU_HAL` off).
 
 ## Four-SoC hardware verification matrix (`core-0.1.2`)
 
@@ -285,6 +288,7 @@ When a conformance scenario fails or degrades, the scenario ID and `detail` stri
 | `rg.coalesce` | `rp > 1` or `bar_kept != 3` | `vka_draw.c` / `vka_exec.c`: accidental RenderPass split or dropped `DM_VK_BAR_KEEP` optimization |
 | `perf.soak` | `timed_out=1`, `slope_rss > 2.0 MiB`, `rss_delta > 12.0 MiB` | `vka_dev.c` queue submission hang, per-frame descriptor/buffer leak, or GPU thermal stall |
 | `fg.chain_smoke` | `dummy=0`, `slabs > 8`, `pcache_hits < 22/22` | `lsfg_chain.c`: broken 1x1 dummy descriptor fallback, `lslab` pool overflow, or `g_pcache` eviction |
+| `gfx.clear.readback` | `full_px_diff > 1`, `scissor_px_diff > 1`, `readback_ok == 0`, `fence=timed out` | `vka_exec.c` (`clear_color`, `vka_clear_outside`, scissor rectangle) or `crates/rt-gpu-hal/src/clear_readback.rs` RGBA8 comparator |
 
 ## Contributor and community test workflow
 
@@ -310,7 +314,7 @@ DM_VK_FORCE_SHADOW=1 DM_VK_FORCE_BCN_FALLBACK=1 DM_VK_FORCE_NO_NULL_DESC=1 \
 
 Every incremental subsystem cutover from `engine/gfx/vk_android/` into `crates/rt-*` uses the Conformance Suite as a deterministic behavioral parity gate:
 
-1. **Baseline capture**: Run all matching scenarios (`hal.*`, `mem.*`, `tex.*`, `rg.*`, `fg.chain_smoke`) on the existing C path in both Standard Mode and Simulated Mali Mode.
+1. **Baseline capture**: Run all matching scenarios (`hal.*`, `mem.*`, `tex.*`, `rg.*`, `fg.chain_smoke`, `gfx.clear.readback`) on the existing C path in both Standard Mode and Simulated Mali Mode.
 2. **Rust bridge validation**: Compile with the `PN_HAS_RT_*` Rust crate enabled and re-run the identical scenario suite over `nxconformance` and `ConformanceActivity`.
 3. **Zero-regression threshold**: Verify `0` failed scenarios, `0` memory leaks across `mem.leak_10k` (`rss_delta <= 4.0 MiB`) and `tex.rt_linger` (`rss_delta <= 8.0 MiB`), `pcache_hits == 22/22` in `fg.chain_smoke`, and no regression in `perf.soak` frame times.
 4. **Tier-4 confirmation**: Attach the `peanuts-conformance/2` JSON report alongside `device_smoke.py` commercial gameplay telemetry before landing runtime core PRs.
