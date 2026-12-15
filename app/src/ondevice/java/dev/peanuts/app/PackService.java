@@ -46,8 +46,6 @@ import java.util.Locale;
 import java.util.LinkedHashMap;   // PEANUTS: builds waiting for a short tool
 import java.util.Map;   // PEANUTS
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The on-device job (ONDEVICE.md "The service and the screen"): a foreground service of type dataSync in its own process (:pack), started by the launcher's
@@ -83,11 +81,6 @@ public final class PackService extends Service {
     /** Starts of one step the process may not live through before the job fails (Job.start) */
     private static final int MAX_STARTS = 3;   // PEANUTS: was 2; the later starts run with fewer workers (Job.memLevel, BuildMemory)
     private static final int NOTE_CHECK = NOTE + 8;   // PEANUTS: the full check's own (checkKept): under NOTE it took a failed or finished build's notification and removed it
-    private static final Pattern PROGRESS = Pattern.compile("^progress:? (\\d+)(?: |/)(\\d+)(?: (\\S+))?");
-    /** PEANUTS: vk_android_build.py's summary, "shaders <all>: ok <built>, <failure> <n>, ..." (Job.shadersFailed) */
-    private static final Pattern BUILT = Pattern.compile("^shaders (\\d+): ok (\\d+)\\b");
-    /** A tool's "stage: <what it is doing now>" line (Job.stepNote) */
-    private static final Pattern STAGE = Pattern.compile("^stage: (.+)$");
 
     private final List<Messenger> clients = new CopyOnWriteArrayList<>();
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper(), this::handle));
@@ -437,7 +430,7 @@ public final class PackService extends Service {
 
     /** One line, with the time, in logcat (nxpack) and in the current step's log (ondevice/logs/<step>.log) */
     private void stepLog(Job j, String what) {
-        String line = "[pack] " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + " " + what;
+        String line = PackJobPlanner.formatStepLogLine(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()), what);
         Log.i(TAG, line);
         if (j == null) return;
         int i = j.current();
@@ -494,14 +487,14 @@ public final class PackService extends Service {
 
     /** PEANUTS: an env.txt value for a worker count, kept to the memory plan's counts */
     private String capped(String key, String value, BuildMemory.Plan mem) {
-        if (key.equals("DMSH_VK_XLATE_J")) return BuildMemory.cap(value, mem.xlate);
-        if (key.equals("PN_REWRITE_J")) return BuildMemory.cap(value, mem.workers);   // PEANUTS: the rewrite's forks, as the split's workers (found in review)
-        if (key.equals("J") || key.equals("DMSH_VK_WORKERS") || key.equals("DMSH_VK_PROCS")) return BuildMemory.cap(value, mem.workers);
-        return value;
+        return PackJobPlanner.capWorkerEnvValue(key, value, mem.workers, mem.xlate, n -> BuildMemory.cap(value, n));
     }
 
     /** PEANUTS: the memory now, for the step log */
-    private String memLine() { String m = BuildMemory.readMeminfo(); return "memory " + BuildMemory.meminfoMb(m, "MemAvailable") + " of " + BuildMemory.meminfoMb(m, "MemTotal") + " MB free"; }
+    private String memLine() {
+        String m = BuildMemory.readMeminfo();
+        return PackJobPlanner.formatMemLine(BuildMemory.meminfoMb(m, "MemAvailable"), BuildMemory.meminfoMb(m, "MemTotal"));
+    }
 
     /** PEANUTS: only logged (a running step cannot change its workers); RUNNING_LOW and up is what comes before a kill */
     @Override public void onTrimMemory(int level) {
@@ -528,15 +521,14 @@ public final class PackService extends Service {
         Job j = job;
         boolean working = worker != null && worker.isAlive();
         if (r != null && !r.equals(was)) {
-            String why = r.equals("battery") ? "battery below " + PackPolicy.BATTERY_MIN + " % and not charging" : "thermal status " + PackPolicy.thermalName(thermal)
-                    + (heatOverride ? " (critical or worse pauses even after Go on anyway)" : " (SEVERE or worse pauses; it goes on at LIGHT or better, or at MODERATE after " + PackPolicy.COOL_MS / 1000 + " s)");   // PEANUTS: #803
+            String why = PackJobPlanner.formatPauseReasonSummary(r, PackPolicy.BATTERY_MIN, PackPolicy.thermalName(thermal), heatOverride, PackPolicy.COOL_MS / 1000);   // PEANUTS: #803
             // PEANUTS begin: the heat pause's start, its count, and the step it holds instead of ending (#803)
             if (r.equals("thermal")) {
                 heatSince = SystemClock.elapsedRealtime();
                 if (working && j != null && j != checkJob) j.heatPauses(++heatPauses);
             }
             int at = j == null ? -1 : j.current();
-            boolean hold = r.equals("thermal") && inTool && !checking && at >= 0 && !PackPolicy.heatStops(Job.STEPS[at]);
+            boolean hold = r.equals("thermal") && PackJobPlanner.isStepHoldEligible(inTool, checking, at, Job.STEPS, at >= 0 && PackPolicy.heatStops(Job.STEPS[at]));
             if (working) stepLog(j, "pausing: " + r + ": " + why + "; " + readings() + (r.equals("thermal") ? " (heat pause " + heatPauses + " of this run)" : ""));
             // PEANUTS end
             else Log.i(TAG, "pausing: " + r + " (no job running): " + readings());
@@ -619,10 +611,7 @@ public final class PackService extends Service {
 
     /** Job.next(), but while the rewrite runs beside: the next step after it that is to do, the pack excepted (it needs the rewritten modules); none: the rewrite (joinBeside) */
     private int nextStep(Job j) {
-        int i = j.next();
-        if (beside == null || i < 0 || !Job.STEPS[i].equals("rewrite")) return i;
-        for (int k = i + 1; k < Job.STEPS.length; k++) if (!Job.STEPS[k].equals("pack") && !"done".equals(j.stepState(Job.STEPS[k]))) return k;
-        return i;
+        return PackJobPlanner.nextStepIndex(j.next(), beside != null, Job.STEPS, j::stepState);
     }
 
     /** Waits for the rewrite beside: null when it ended well (the loop marks it done), its failure as step() gives one, or "interrupted" on a stop or pause */
@@ -641,8 +630,10 @@ public final class PackService extends Service {
         if (besideTail != null) besideTail.finish();
         Tail tail = besideTail;
         besideTail = null;
-        long end = b.ended > 0 ? b.ended : SystemClock.elapsedRealtime(), sec = (end - b.began) / 1000, waited = (SystemClock.elapsedRealtime() - end) / 1000;
-        stepLog(j, "rewrite: the tool ended with code " + code + " after " + sec / 60 + " min " + sec % 60 + " s, beside the split and the shaders" + (waited > 1 ? " (" + waited / 60 + " min " + waited % 60 + " s before they were done)" : ""));
+        long now = SystemClock.elapsedRealtime();
+        long end = b.ended > 0 ? b.ended : now, waitedMs = now - end;
+        stepLog(j, "rewrite: the tool ended with code " + code + " after " + PackJobPlanner.formatElapsedMinSec(end - b.began)
+                + ", beside the split and the shaders" + (waitedMs >= 2000 ? " (" + PackJobPlanner.formatElapsedMinSec(waitedMs) + " before they were done)" : ""));
         try { Files.deleteIfExists(b.pidFile.toPath()); } catch (IOException ignored) { }
         if (code == 0) return null;
         besideFailed = true;
@@ -1078,9 +1069,9 @@ public final class PackService extends Service {
         String title = d.getString(dev.peanuts.mods.ModShaders.KEY_TITLE, ""), pack = d.getString(dev.peanuts.mods.ModShaders.KEY_PACK, "");
         ArrayList<String> mods = d.getStringArrayList(dev.peanuts.mods.ModShaders.KEY_MODS);
         if (to == null) return;
-        String busy = mods == null || mods.isEmpty() || !title.matches("[0-9A-Fa-f]{16}") ? "nothing to translate"
-                : engine.simulated() ? "a simulated packer" : worker != null ? "a build or a full check runs" : null;
-        if (busy != null || shortTool != null) { modShadersDone(to, dev.peanuts.mods.ModShaders.BUSY, busy != null ? busy : shortTool + " runs"); return; }
+        String busy = PackJobPlanner.busyShortToolReason(mods == null || mods.isEmpty(), "nothing to translate",
+                !title.matches("[0-9A-Fa-f]{16}"), engine.simulated(), worker != null, shortTool);
+        if (busy != null) { modShadersDone(to, dev.peanuts.mods.ModShaders.BUSY, busy); return; }
         shortTool = "mod shaders";
         File log = dev.peanuts.mods.ModShaders.logFile(getFilesDir(), title);
         modShadersRunning = true;
@@ -1228,41 +1219,21 @@ public final class PackService extends Service {
         switch (s) {
             case "rewrite":
                 tool = "scripts/pack_android.py";
-                argv = new String[] {dump.getPath(), "--version", v, "--out", pack.getPath(), "--code-only", "-j", "1", "--in-process"};
-                if (j.program() > 0) { argv = java.util.Arrays.copyOf(argv, argv.length + 2); argv[argv.length - 2] = "--program"; argv[argv.length - 1] = String.valueOf(j.program()); }   // PEANUTS
                 // PEANUTS begin: a modded variant build's extra argv (--modules/--mod-exefs/--mod-patches), carried on the job as mod_args
                 // (Job.modArgs, dev.peanuts.build.ModdedBuild/Prepare.runModded). Empty for a normal job, so this never changes an unmodded argv.
-                String modArgs = j.modArgs();
-                if (!modArgs.isEmpty()) {
-                    String[] extra = modArgs.split("\n");
-                    String[] withMods = java.util.Arrays.copyOf(argv, argv.length + extra.length);
-                    System.arraycopy(extra, 0, withMods, argv.length, extra.length);
-                    argv = withMods;
-                }
+                argv = PackJobPlanner.buildRewriteArgv(dump.getPath(), v, pack.getPath(), j.program(), j.modArgs());
                 // PEANUTS end
                 break;
-            case "split":
+            case "split": {
                 // only outputs a stopped run may have half written: the split writes them all at its end; what it kept is in Job.splitScan. The marker goes first
                 Outputs.begin(split);
                 Job.deleteTree(splitTmp);   // left by an older build, which wrote into split.tmp/ and renamed it
                 tool = "packer/shader_split.py";
-                argv = new String[] {upRomfs, upMain, new File(split, "pkg").getPath(),
-                        new File(split, "shader_map.tsv").getPath(), new File(split, "shader_facts.tsv").getPath(), new File(split, "shader_pairs.tsv").getPath(),
-                        new File(split, "pso_pairs.tsv").getPath()};
-                // PEANUTS begin: direct NSP/XCI add-ons for shader_split.py (joined by LIST_SEP '\u001f' so commas in paths stay intact)
-                if (dev.peanuts.build.NspDirect.isDirect(dump)) {
-                    List<String> aocPaths = dev.peanuts.build.NspDirect.pythonAocPaths(dump);
-                    if (!aocPaths.isEmpty()) {
-                        argv = java.util.Arrays.copyOf(argv, argv.length + 1);
-                        argv[argv.length - 1] = String.join("\u001f", aocPaths);
-                    }
-                } else {
-                    argv = java.util.Arrays.copyOf(argv, argv.length + 2);
-                    argv[argv.length - 2] = "--dump";
-                    argv[argv.length - 1] = dump.getPath();
-                }
-                // PEANUTS end
+                boolean directNsp = dev.peanuts.build.NspDirect.isDirect(dump);
+                List<String> aocPaths = directNsp ? dev.peanuts.build.NspDirect.pythonAocPaths(dump) : null;
+                argv = PackJobPlanner.buildSplitArgv(upRomfs, upMain, split, directNsp, aocPaths, dump);
                 break;
+            }
             case "shaders": {
                 // the split went (a finished job deletes it; an APK update then translates again), or it is not complete (no marker; also an older build's split/): split first
                 if (!j.splitComplete()) {
@@ -1280,7 +1251,6 @@ public final class PackService extends Service {
                 String bad = j.tryAnyway() ? null : splitMatchesProfile(j, split);
                 if (bad != null) return bad;
                 tool = engine.simulated() ? "packer/vk_android_build.py" : "engine/peanuts/reuse/shader_reuse.py";   // PEANUTS: vk_android_build.py run by a wrapper that keeps the older library's shaders whose translation is the same (issue #120)
-                argv = new String[] {"--target", "vulkan", new File(split, "pkg").getPath(), lib.getPath()};
                 // a profile with a selected set (shader_seen.tsv): only its keys, with their paired pixel shaders, as the Mac's selected build (peanuts-docs/development/android/SHADERS.md "Selected shaders")
                 selected = selection(j);
                 // a split without some of the profile's optional shaders (shader_optional.tsv, splitMatchesProfile): the key list is the map's (or the selection's) other
@@ -1317,19 +1287,7 @@ public final class PackService extends Service {
                     j.stepState("split", "pending");
                     return "interrupted";
                 }
-                if (selected != null) {
-                    String[] a = java.util.Arrays.copyOf(argv, argv.length + selected.size());
-                    for (int k = 0; k < selected.size(); k++) a[argv.length + k] = selected.get(k);
-                    argv = a;
-                }
-                // PEANUTS begin: the full check: the same tool, arguments and environment, with --check first (shader_reuse.py full_check)
-                if (checking) {
-                    String[] a = new String[argv.length + 1];
-                    a[0] = "--check";
-                    System.arraycopy(argv, 0, a, 1, argv.length);
-                    argv = a;
-                }
-                // PEANUTS end
+                argv = PackJobPlanner.buildShadersArgv(split, lib, selected, checking);
                 break;
             }
             case "pack": {
@@ -1345,19 +1303,10 @@ public final class PackService extends Service {
                     return "interrupted";   // work() sets this step pending and goes on with the first step not done
                 }
                 tool = "scripts/pack_android.py";
-                argv = new String[] {dump.getPath(), "--version", v, "--out", pack.getPath(), "--shader-cache", j.shaderCache().getPath(), "--keep-code", "-j", "1", "--in-process",
-                        "--made-by", "app " + BuildConfig.VERSION_NAME};   // the pack's own marker: the launcher updates its code by itself when only the tools change (Ondevice.ownPack)
-                if (j.program() > 0) { argv = java.util.Arrays.copyOf(argv, argv.length + 2); argv[argv.length - 2] = "--program"; argv[argv.length - 1] = String.valueOf(j.program()); }   // PEANUTS
                 // PEANUTS begin: a build with code mods packs with the same extra argv as its rewrite step (Job.modArgs): pack.tsv's modules row is then the
                 // variant's (the host loads the modules that row names, main.c pack_modules), where it listed the game's own and the added module of
                 // Luminescent Platinum for Pokemon Brilliant Diamond (subsdk1, rewritten and in the pack) was never loaded. --keep-code rewrites nothing
-                String packModArgs = j.modArgs();
-                if (!packModArgs.isEmpty()) {
-                    String[] extra = packModArgs.split("\n");
-                    String[] withMods = java.util.Arrays.copyOf(argv, argv.length + extra.length);
-                    System.arraycopy(extra, 0, withMods, argv.length, extra.length);
-                    argv = withMods;
-                }
+                argv = PackJobPlanner.buildPackArgv(dump.getPath(), v, pack.getPath(), j.shaderCache().getPath(), BuildConfig.VERSION_NAME, j.program(), j.modArgs());
                 // PEANUTS end
                 break;
             }
@@ -1367,9 +1316,9 @@ public final class PackService extends Service {
         File logs = new File(od, "logs");
         logs.mkdirs();
         File log = new File(logs, (checking ? "check" : s) + ".log");   // PEANUTS: the full check's own log (checkKept)
-        String head = "== " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + " " + Prefs.buildTag(this) + ", engine " + BuildConfig.NX_PACK_ENGINE + ": "
-                + tool + " " + (selected == null ? String.join(" ", argv)
-                        : String.join(" ", java.util.Arrays.copyOf(argv, argv.length - selected.size())) + " <" + selected.size() + " keys of " + keysFrom + ">") + "\n";
+        String head = PackJobPlanner.formatStepCommandHeader(
+                new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()),
+                Prefs.buildTag(this), BuildConfig.NX_PACK_ENGINE, tool, argv, selected, keysFrom);
         Files.write(log.toPath(), head.getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
         if (otherVersionsNote != null) Files.write(log.toPath(), ("shaders: " + otherVersionsNote + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);   // PEANUTS
         if (s.equals("shaders") && !checking) {   // a failed shader's kept result would fail every Retry the same way: those shaders are translated again (ShaderResults)   // PEANUTS: !checking
@@ -1378,16 +1327,14 @@ public final class PackService extends Service {
             for (ShaderResults.Failed f : again) b.append("[retry] translating again, it failed before: ").append(f).append('\n');
             if (b.length() > 0) Files.write(log.toPath(), b.toString().getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
-        int workers = Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
         // PEANUTS: worker counts for this phone's memory (BuildMemory): 16 GB keeps CpuCores' count and 4 translator calls, an 8 GB phone 2 and 2, each earlier kill of this
         // job's process halves them. ondevice/env.txt BUILD_RAM_MB=<mb> stands in for the phone's total memory (a test of the 8 GB plan on a larger phone)
         String meminfo = BuildMemory.readMeminfo();
-        long ramMb = BuildMemory.meminfoMb(meminfo, "MemTotal"), availMb = BuildMemory.meminfoMb(meminfo, "MemAvailable");
-        File envRam = new File(od, "env.txt");
-        if (envRam.isFile()) for (String l : Files.readAllLines(envRam.toPath(), StandardCharsets.UTF_8)) if (l.startsWith("BUILD_RAM_MB=")) { try { ramMb = Long.parseLong(l.substring(13).trim()); } catch (NumberFormatException e) { /* ignored */ } }
+        long ramMb = PackJobPlanner.readBuildRamOverrideMb(new File(od, "env.txt"), BuildMemory.meminfoMb(meminfo, "MemTotal"));
+        long availMb = BuildMemory.meminfoMb(meminfo, "MemAvailable");
         final BuildMemory.Plan mem = BuildMemory.plan(ramMb, availMb, j.memLevel(), engine.simulated() ? 4 : CpuCores.shaderWorkers());
         final int shaderWorkers = mem.workers;
-        workers = Math.min(workers, Math.max(1, mem.workers * 2));
+        int workers = PackJobPlanner.computeGeneralWorkers(Runtime.getRuntime().availableProcessors(), mem.workers);
         stepLog(j, s + ": " + mem.why);
         if (j.memLevel() > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
         PackEngine.setenv("DM_GAME", j.titleId());
@@ -1487,10 +1434,9 @@ public final class PackService extends Service {
         }
         // PEANUTS end
         // Tests: ondevice/env.txt, KEY=VALUE lines, overrides any of the above for the tools (e.g. DMSH_VK_XLATE_J=6 to compare the translator's threads)
-        File envFile = new File(od, "env.txt");
-        if (envFile.isFile()) for (String l : Files.readAllLines(envFile.toPath(), StandardCharsets.UTF_8)) {
-            int eq = l.indexOf('=');
-            if (eq > 0 && !l.startsWith("#")) { PackEngine.setenv(l.substring(0, eq).trim(), capped(l.substring(0, eq).trim(), l.substring(eq + 1).trim(), mem));  /* PEANUTS: an env.txt count never goes over the memory plan */ Files.write(log.toPath(), ("[env.txt] " + l.trim() + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND); }
+        for (PackJobPlanner.EnvAssignment ea : PackJobPlanner.readEnvAssignments(new File(od, "env.txt"))) {
+            PackEngine.setenv(ea.key, capped(ea.key, ea.value, mem));   /* PEANUTS: an env.txt count never goes over the memory plan */
+            Files.write(log.toPath(), ("[env.txt] " + ea.trimmedLine + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
         if (s.equals("shaders") && !checking) { j.shadersMissing(0, 0); j.shadersFailed(0, 0); }   // the step's own count (Tail), not an earlier run's // PEANUTS: shadersFailed; !checking
         Tail tail = new Tail(j, checking ? "check" : s, log);   // PEANUTS: the check's progress goes to a step of its own, not the done shaders step's
@@ -1529,8 +1475,7 @@ public final class PackService extends Service {
             if (held) unhold();   // PEANUTS: a tool that could not hold ended its step; the job waits before the next one (waitWhileAuto, #803)
         }
         Log.i(TAG, s + ": exit " + code);
-        long sec = (SystemClock.elapsedRealtime() - began) / 1000;
-        stepLog(j, s + ": the tool ended with code " + code + " after " + sec / 60 + " min " + sec % 60 + " s");   // PEANUTS: the logs had a time only where a step began
+        stepLog(j, s + ": the tool ended with code " + code + " after " + PackJobPlanner.formatElapsedMinSec(SystemClock.elapsedRealtime() - began));   // PEANUTS: the logs had a time only where a step began
         if (code == PackEngine.INTERRUPTED) return "interrupted";
         if (checking && code == 3) return null;   // PEANUTS: shader_reuse.py full_check's DIFFER: the check is done (it replaced the library where the pack held it), no tool failure
         if (code != 0) {
@@ -1712,43 +1657,10 @@ public final class PackService extends Service {
             if (upRomfs != null && hasNrrFilesInNup(upRomfs)) {
                 return true;
             }
-        } else if (upRomfs != null && hasNrrFiles(new File(upRomfs))) {
+        } else if (upRomfs != null && PackJobPlanner.hasNrrFiles(new File(upRomfs))) {
             return true;
         }
-        try {
-            if (new File(gameDir, "patches.py").isFile()) {
-                return true;
-            }
-            File gameTsv = new File(gameDir, "game.tsv");
-            if (!gameTsv.isFile()) {
-                return true;
-            }
-            for (String raw : Files.readAllLines(gameTsv.toPath(), StandardCharsets.UTF_8)) {
-                String line = raw.trim();
-                if (line.isEmpty() || line.startsWith("#")) continue;
-                String[] cols = raw.split("\t", -1);
-                if ("fps_decouple".equals(cols[0].trim())) {
-                    return true;
-                }
-            }
-            return false;
-        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
-            return true;
-        }
-    }
-
-    private static boolean hasNrrFiles(File dir) {
-        if (dir == null || !dir.isDirectory()) return false;
-        File[] kids = dir.listFiles();
-        if (kids == null) return false;
-        for (File k : kids) {
-            if (k.isDirectory()) {
-                if (hasNrrFiles(k)) return true;
-            } else if (k.getName().endsWith(".nrr")) {
-                return true;
-            }
-        }
-        return false;
+        return PackJobPlanner.requiresPythonRewriteConfig(gameDir);
     }
 
     private static boolean hasNrrFilesInNup(String upRomfs) {
@@ -1787,27 +1699,8 @@ public final class PackService extends Service {
             RustPackBridge.RewritePackResult result) throws IOException {
         File repo = PackNative.repo();
         String titleId = j.titleId();
-        Map<String, byte[]> tools = new java.util.HashMap<>();
-        File packerDir = new File(repo, "packer");
-        File[] packerFiles = packerDir.listFiles();
-        if (packerFiles != null) {
-            for (File f : packerFiles) {
-                if (f.isFile()) tools.put("packer/" + f.getName(), Files.readAllBytes(f.toPath()));
-            }
-        }
-        File equivDir = new File(packerDir, "rewriter_equiv");
-        File[] equivFiles = equivDir.listFiles();
-        if (equivFiles != null) {
-            for (File f : equivFiles) {
-                if (f.isFile()) tools.put(RewriteKey.EQUIV + f.getName(), Files.readAllBytes(f.toPath()));
-            }
-        }
+        Map<String, byte[]> tools = PackJobPlanner.loadRewriteToolBytes(repo, titleId, RewriteKey.EQUIV);
         String gd = "games/" + titleId + "/";
-        File gameDir = new File(repo, gd);
-        for (String name : new String[] {"game.tsv", "patches.py", "patches.tsv"}) {
-            File f = new File(gameDir, name);
-            if (f.isFile()) tools.put(gd + name, Files.readAllBytes(f.toPath()));
-        }
         String[] rewriter = BuildConfig.NX_REWRITER.split(" ");
         String versionStr = String.valueOf(j.version());
         if (!pack.isDirectory() && !pack.mkdirs()) throw new IOException("cannot create pack directory " + pack);
@@ -1816,10 +1709,7 @@ public final class PackService extends Service {
         for (RustPackBridge.RewritePackModuleResult m : result.modules) {
             String key = computeRewriteKeyForModule(tools, rewriter, gd, dump, versionStr, m.name);
             baseKeys.put(m.name, key);
-            String line = (m.variant != null && !m.variant.isEmpty())
-                    ? key + " variant=" + m.variant + "\n"
-                    : key + "\n";
-            writeAtomicKeyFile(pack, m.name, line);
+            PackJobPlanner.writeAtomicKeyFile(pack, m.name, PackJobPlanner.formatKeyFileLine(key, m.variant));
         }
         for (RustPackBridge.RewritePackModuleResult vm : result.variants) {
             String baseKey = baseKeys.get(vm.name);
@@ -1829,7 +1719,7 @@ public final class PackService extends Service {
             }
             File vDir = new File(pack, vm.variant);
             if (!vDir.isDirectory() && !vDir.mkdirs()) throw new IOException("cannot create variant directory " + vDir);
-            writeAtomicKeyFile(vDir, vm.name, baseKey + " variant=" + vm.variant + "\n");
+            PackJobPlanner.writeAtomicKeyFile(vDir, vm.name, PackJobPlanner.formatKeyFileLine(baseKey, vm.variant));
         }
     }
 
@@ -1849,19 +1739,6 @@ public final class PackService extends Service {
             throw new IOException("RewriteKey returned no keys for " + modName);
         }
         return keys.get(0);
-    }
-
-    private static void writeAtomicKeyFile(File dir, String modName, String content) throws IOException {
-        File tmp = new File(dir, modName + ".android.key.tmp");
-        File dst = new File(dir, modName + ".android.key");
-        Files.write(tmp.toPath(), content.getBytes(StandardCharsets.UTF_8));
-        try {
-            Files.move(tmp.toPath(), dst.toPath(),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-            Files.move(tmp.toPath(), dst.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
     }
 
     /** Quietly checks whether Rust `split` output satisfies the profile's `shader_map.tsv` without mutating `failure`. */
@@ -1892,11 +1769,7 @@ public final class PackService extends Service {
         File cache = j.shaderCache();   // before the check: a library the pack held that went is no longer the job's
         List<String> gone = j.dropMissing();
         if (!gone.isEmpty()) {
-            stepLog(j, "outputs missing " + when + ": " + String.join(", ", gone) + " recorded done, but "
-                    + (gone.contains("rewrite") ? "the pack folder " + j.pack() + " has no complete " + String.join(", ", j.codeModules()) + " (patched.bin and its key)" : "")
-                    + (gone.contains("rewrite") && gone.contains("shaders") ? " and " : "")
-                    + (gone.contains("shaders") ? "no shader library v-" + BuildConfig.NX_DMSH_VK_CHAIN + " in " + cache : "")
-                    + ": running " + (gone.size() == 1 ? "it" : "them") + " again (finished shader results are kept)");
+            stepLog(j, PackJobPlanner.formatMissingOutputsSummary(when, gone, j.pack(), j.codeModules(), BuildConfig.NX_DMSH_VK_CHAIN, cache));
             save(j, true);
         }
         return gone;
@@ -1913,9 +1786,7 @@ public final class PackService extends Service {
      * vk_android_build.py builds the keys of the profile's map from the split's package: another map means a dump with other shaders (modified, or incomplete).
      */
     private static java.util.List<String> tableRows(byte[] b) {   // PEANUTS: a table's rows without its comment lines
-        java.util.List<String> out = new java.util.ArrayList<>();
-        for (String l : new String(b, StandardCharsets.UTF_8).split("\n")) if (!l.startsWith("#")) out.add(l);
-        return out;
+        return PackJobPlanner.tableRows(b);
     }
 
     private String splitMatchesProfile(Job j, File split) {
@@ -2084,71 +1955,24 @@ public final class PackService extends Service {
      */
     private String splitUnread(Job j) {
         // a file the split could not read is not the dump's fault when the phone ran out of memory reading it: say what happened (its "unreadable:" lines)
-        List<String> skipped = splitSkipped(new File(new File(j.dir(), "logs"), "split.log"));
-        String mem = null;
-        for (String w : skipped) if (w.contains("MemoryError")) { mem = w; break; }
-        String log = "Log: " + new File(new File(j.dir(), "logs"), "split.log");
-        if (mem != null) {
-            failure = new PrepareText.Failure("The phone ran out of memory while finding the shaders. Close other apps, then tap Retry.", "Left out: " + mem + "\n" + log, PrepareText.FIX_RETRY);
-            return "the phone ran out of memory while finding the shaders in " + mem.replaceFirst(":.*", "") + " (its shaders were left out). Close other apps, then Retry";
-        }
-        // PEANUTS: the rewrite beside the split failed (rewrite_wait.py): the game's own decoder had no modules, so every compressed file went. Before the decoder's
-        // branch, whose words its line would match ("own decoder"): neither the dump's fault nor a format the app cannot unpack
-        String rw = null;
-        for (String w : skipped) if (w.contains("the rewrite beside the split failed")) { rw = w; break; }
-        if (rw != null) {
-            failure = new PrepareText.Failure("Rewriting the game's code stopped, so the app could not unpack the game's compressed files to find its shaders. This is not a fault of your game files. "
-                    + PrepareText.RETRY_SHARE, "Not unpacked: " + String.join("\n", skipped) + "\nLog: " + new File(new File(j.dir(), "logs"), "rewrite.log") + "\n" + log, PrepareText.FIX_RETRY);
-            return "the rewrite beside the split failed, so the game's own decoder could not unpack " + skipped.size() + (skipped.size() == 1 ? " file" : " files") + " of " + j.name()
-                    + " (" + rw + "): see rewrite.log, not the dump's fault";
-        }
-        // PEANUTS begin: files compressed with the game's own decoder that the app could not run are the app's limit, not a damaged dump (Pokemon Legends: Arceus's 678 GFPAK archives)
-        String dec = null;
-        for (String w : skipped) if (w.contains("own decoder") || w.contains("host failed on a")) { dec = w; break; }
-        if (dec != null) {
-            // Retry runs the same decoder on the same files: nothing to offer but the log, for a later app version (2026-11-24: Retry was offered, and the card
-            // ended in the tool's own line, "the game's decoder in the Mac host failed on a 284517 1729136 byte stream; ---- host output ----")
-            failure = new PrepareText.Failure("This game cannot be built on the phone yet. " + (skipped.size() == 1 ? "One of its compressed files uses" : skipped.size() + " of its compressed files use")
-                    + " a format this app version cannot unpack, which is not a fault of your game files. Share the build log so a later version can add it.",
-                    "Not unpacked: " + String.join("\n", skipped) + "\n" + log, PrepareText.FIX_NONE);
-            return "the split could not decode " + skipped.size() + (skipped.size() == 1 ? " compressed file" : " compressed files") + " of " + j.name() + " (" + dec
-                    + "): the app's limit, not the dump's";
-        }
-        // PEANUTS end
-        if (!skipped.isEmpty()) {
-            failure = new PrepareText.Failure("The app could not read " + (skipped.size() == 1 ? "one of the game's files, which may be damaged" : String.format(Locale.getDefault(),
-                    "%,d of the game's files, which may be damaged", skipped.size())) + ". Dump the game again, then tap Retry.", "Not read: " + String.join("\n", skipped) + "\n" + log, PrepareText.FIX_RETRY);
-            return "the split could not read " + skipped.size() + (skipped.size() == 1 ? " file" : " files") + " of the dump (" + skipped.get(0)
-                    + "), so its shaders are not the ones this app knows for " + j.name() + ". The file may be damaged: dump the game again, then Retry";
-        }
-        return null;
+        File splitLog = new File(new File(j.dir(), "logs"), "split.log");
+        List<String> skipped = splitSkipped(splitLog);
+        String plural = skipped.size() <= 1 ? "" : String.format(Locale.getDefault(), "%,d", skipped.size());
+        PackJobPlanner.SplitUnreadSummary summary = PackJobPlanner.analyzeSplitUnread(
+                skipped, j.name(), PrepareText.RETRY_SHARE, splitLog, new File(new File(j.dir(), "logs"), "rewrite.log"), plural);
+        if (summary == null) return null;
+        failure = new PrepareText.Failure(summary.cardMessage, summary.cardDetail, summary.noRetry ? PrepareText.FIX_NONE : PrepareText.FIX_RETRY);
+        return summary.returnMessage;
     }
 
     /** The files the last split left out and why: its "unreadable: <file>: <reason>" lines after the log's last "== " header (shader_split.py); empty when none or no log */
     static List<String> splitSkipped(File log) {
-        List<String> out = new java.util.ArrayList<>();
-        try {
-            for (String l : Files.readAllLines(log.toPath(), StandardCharsets.UTF_8)) {
-                if (l.startsWith("== ")) out.clear();
-                else if (l.startsWith("unreadable: ")) out.add(l.substring(12).trim());
-            }
-        } catch (IOException | RuntimeException e) {
-            Log.w(TAG, "split log: " + e);
-        }
-        return out;
+        return PackJobPlanner.splitSkipped(log, msg -> Log.w(TAG, msg));
     }
 
     /** Whether the split's package holds the code of every selected shader: a package written with DM_SPLIT_SELECTED lists its keys in pkg/selected.txt; a full one has none */
     static boolean splitHolds(File split, List<String> selected) {
-        File f = new File(new File(split, "pkg"), "selected.txt");
-        if (!f.isFile()) return true;
-        if (selected == null) return false;
-        try {
-            java.util.Set<String> have = new java.util.HashSet<>(Files.readAllLines(f.toPath(), StandardCharsets.UTF_8));
-            return have.containsAll(selected);
-        } catch (IOException e) {
-            return false;
-        }
+        return PackJobPlanner.splitHolds(split, selected);
     }
 
     /** Reads the step's log as it grows: progress lines into the job, the reason for a failure's message (the last [RED] line, or a traceback's: PrepareText.StopReason) */
@@ -2206,19 +2030,20 @@ public final class PackService extends Service {
             while ((nl = partial.indexOf("\n", start)) >= 0) {   // PEANUTS: compact the consumed prefix once per chunk
                 String line = partial.substring(start, nl).trim();
                 start = nl + 1;
-                Matcher m = PROGRESS.matcher(line), st = STAGE.matcher(line);
-                if (m.find()) {
-                    j.stepProgress(step, Long.parseLong(m.group(1)), Long.parseLong(m.group(2)), m.group(3));
-                    changed = true;
-                } else if (st.find()) {
-                    j.stepNote(step, st.group(1).trim());
-                    changed = true;
+                PackJobPlanner.LogEvent ev = PackJobPlanner.parseLogLine(line, step);
+                if (ev != null) {
+                    if (ev.kind == PackJobPlanner.LogEvent.Kind.PROGRESS) {
+                        j.stepProgress(step, ev.first, ev.second, ev.text);
+                        changed = true;
+                    } else if (ev.kind == PackJobPlanner.LogEvent.Kind.STAGE) {
+                        j.stepNote(step, ev.text);
+                        changed = true;
+                    } else if (ev.kind == PackJobPlanner.LogEvent.Kind.BUILT) {   // PEANUTS: the library's summary line: shaders that did not translate or validate (Try anyway writes the library without them)
+                        j.shadersFailed(ev.first, ev.second);
+                        changed = true;
+                    }
                 } else if (line.startsWith(HELD_LINE)) {   // PEANUTS: the tool is held now (holdTaken, #803)
                     holdTaken(j);
-                } else if (step.equals("shaders") && (m = BUILT.matcher(line)).find()) {   // PEANUTS: the library's summary line: shaders that did not translate or validate (Try anyway writes the library without them)
-                    long of = Long.parseLong(m.group(1));
-                    j.shadersFailed(of - Long.parseLong(m.group(2)), of);
-                    changed = true;
                 } else if (stop.line(line)) {
                     long[] miss = PrepareText.missingShaders(line);   // Try anyway: shaders this game version lacks, said once the game is ready (Ondevice.addGame)
                     if (miss != null && !step.equals("check")) { j.shadersMissing(miss[0], miss[1]); changed = true; }   // PEANUTS: not from the full check (checkKept), whose job is done
@@ -2312,12 +2137,12 @@ public final class PackService extends Service {
         if (j == null) return b.setContentTitle("Building " + name + sim).setContentText("Starting…").build();
         if ((checking || checkRunning) && j == job) return b.setContentTitle("Checking " + name + "'s shaders").setContentText(dev.peanuts.build.ReuseCheck.NOTE).setOngoing(true).build();   // PEANUTS: checkKept
         String state = j.state();
-        int pct = (int) Math.round(j.overall() * 100);
+        int pct = PackJobPlanner.overallPercent(j.overall());
         int i = j.current();
         if (state.equals("done")) return b.setContentTitle(name + " is ready to play" + sim).setContentText("Open " + getString(R.string.app_name) + " and tap Play.")   /* PEANUTS: the app's own name */.setAutoCancel(true).build();
         boolean running = state.equals("running") && worker != null;
         boolean waiting = state.equals("paused") && worker != null;   // the policy's pause: it goes on by itself
-        b.setContentTitle((running ? "Building " + name : waiting ? "Waiting to build " + name : state.equals("failed") ? "Building " + name + " stopped" : "Paused: " + name) + sim);
+        b.setContentTitle(PackJobPlanner.formatNotificationTitle(name, state, worker != null, engine.simulated()));
         Intent pause = new Intent(this, PackService.class).setAction(ACTION_PAUSE).putExtra(EXTRA_FROM, "notification");
         Notification.Action pauseAction = new Notification.Action.Builder(null, "Pause",
                 PendingIntent.getService(this, 1, pause, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build();
@@ -2326,7 +2151,7 @@ public final class PackService extends Service {
             boolean again = j.canGoOn() && j.hotAgain();   // PEANUTS: repeated heat pauses: Go on anyway first, and why (#803)
             if (again) why += "\n" + PackPolicy.HOT_AGAIN;   // PEANUTS
             b.setContentText(again ? PackPolicy.HOT_AGAIN : PrepareText.capital(Job.reasonText(j.reason())) + ".").setStyle(new Notification.BigTextStyle().bigText(j.stepText() + ", " + pct + " %\n" + why))   // PEANUTS: again
-                    .setSubText("Step " + (i + 1) + " of " + Job.STEPS.length + ", " + pct + " %").setOngoing(true);   // PEANUTS: the Pause action after Go on anyway when it comes first
+                    .setSubText(PackJobPlanner.formatStepSubText(i, Job.STEPS.length, pct)).setOngoing(true);   // PEANUTS: the Pause action after Go on anyway when it comes first
             Notification.Action goOnAction = null;   // PEANUTS
             if (j.canGoOn()) {
                 Intent goOn = new Intent(this, PackService.class).setAction(ACTION_GO_ON).putExtra(EXTRA_FROM, "notification");
@@ -2343,7 +2168,7 @@ public final class PackService extends Service {
             long d = j.stepDone(i), t = j.stepTotal(i);
             if (t > 1) b.setProgress((int) Math.min(t, Integer.MAX_VALUE), (int) Math.min(d, t), false);
             else b.setProgress(100, pct, false);
-            b.setContentText(j.stepText() + j.quietText()).setSubText("Step " + (i + 1) + " of " + Job.STEPS.length + ", " + pct + " %").setOngoing(true).addAction(pauseAction);   // PEANUTS: build text in the player's words (0.1.8)
+            b.setContentText(j.stepText() + j.quietText()).setSubText(PackJobPlanner.formatStepSubText(i, Job.STEPS.length, pct)).setOngoing(true).addAction(pauseAction);   // PEANUTS: build text in the player's words (0.1.8)
         } else {
             String why = state.equals("failed") ? j.failureSummary() : "Paused: " + Job.reasonText(j.reason()) + ".";
             b.setContentText(j.stepText() + ", " + pct + " %").setStyle(new Notification.BigTextStyle().bigText(j.stepText() + ", " + pct + " %\n" + why)).setOngoing(false);
