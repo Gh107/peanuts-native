@@ -1,3 +1,5 @@
 device_key	model	gpu	driver	ram_gb	owner	perf_mode	notes
 qualcommstock	Retroid Pocket 6	Adreno (TM) 740	Qualcomm Technologies Inc. Adreno Vulkan Driver	12	virizar	high	RP6 stock Qualcomm driver; high = settings put system performance_mode 2
 qualcommstock-sim	Retroid Pocket 6	Adreno (TM) 740	Qualcomm Technologies Inc. Adreno Vulkan Driver	12	virizar	high	RP6 simulated Mali via DM_VK_FORCE_*; high = settings put system performance_mode 2
+powervr	Google Pixel 10	PowerVR D-Series DXT-48-1536 MC1	PowerVR D-Series Vulkan Driver	12	g0giberry	default	Pixel 10 Tensor G5 PowerVR HAL baseline (ExportedAlias, hybrid BC1-BC5 HW / BC6H-BC7 SW)
+powervr-sim	Google Pixel 10	PowerVR D-Series DXT-48-1536 MC1	PowerVR D-Series Vulkan Driver	12	g0giberry	default	Pixel 10 simulated Mali via DM_VK_FORCE_* (ShadowBufferPool, full SW BCn)
