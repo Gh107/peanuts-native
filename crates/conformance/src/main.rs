@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 
 use conformance::value::quote_str;
 use conformance::{
-    InputError, JudgeOptions, Report, WarningSink, combine_reports, compare_device_states,
-    exit_code, format_json, format_report_json, format_state_warn, format_text, injected_tag,
-    judge_repeated_reports, judge_report, load_known, load_scenarios, load_state_sidecar,
-    parse_known_file, report_injected, row_is_legacy, spread_lines_for, state_thermal_throttled,
+    InputError, JudgeOptions, Report, WarningSink, baseline_spread_warnings, combine_reports,
+    compare_device_states, exit_code, format_json, format_report_json, format_state_warn,
+    format_text, injected_tag, judge_repeated_reports, judge_report, load_known, load_scenarios,
+    load_state_sidecar, parse_known_file, report_injected, row_is_legacy, spread_lines_for,
+    state_thermal_throttled,
 };
 
 const USAGE: &str = "usage: conformance-judge <compare|rejudge|combine|judge-run|report-info|scenario-list|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
@@ -625,6 +626,7 @@ fn run_judge_run(
     } else {
         Vec::new()
     };
+    let baseline_warnings = baseline_spread_warnings(&combined_report, &scenarios);
     let mut sources = serde_json::Map::new();
     for (id, scenario) in scenarios.iter() {
         sources.insert(id.to_string(), Value::String(scenario.source.clone()));
@@ -635,6 +637,7 @@ fn run_judge_run(
         "warnings": warnings.deferred(),
         "state_warn": format_state_warn(&state_diffs),
         "spread_lines": spread_lines,
+        "baseline_warnings": baseline_warnings,
         "sources": sources,
         "exit_code": code,
     }))

@@ -222,6 +222,23 @@ class DeviceRunRepeatTests(unittest.TestCase):
         self.assertNotIn("SER1", json.dumps(state))
         self.assertIsNotNone(report_state)
 
+    def test_save_baseline_warns_when_spread_would_be_capped(self):
+        reports = []
+        for fps in (100.0, 150.0, 300.0):
+            report = rp6()
+            row(report, "perf.soak")["metrics"]["fps_avg"] = fps
+            reports.append(report)
+        rc, out, err, _events, saved, _state, _report_state = self._run_device(
+            reports, extra_args=("--repeat", "3", "--save-baseline")
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertIn(
+            "testlab: warning: baseline spread perf.soak fps_avg", err
+        )
+        self.assertIn("tolerance will be capped at 30%", err)
+        self.assertIn("warning: baseline spread perf.soak fps_avg", out)
+        self.assertIsNotNone(saved)
+
     def test_repeat_one_still_writes_state_sidecar_without_spread(self):
         rc, out, err, _events, _saved, _state, report_state = self._run_device(
             [rp6()], extra_args=("--repeat", "1")

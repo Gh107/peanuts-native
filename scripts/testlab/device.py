@@ -665,6 +665,10 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                 shutil.copyfile(report_path, saved_path)
                 write_state_sidecar(saved_path, state_doc)
                 baseline_note += f"; saved baseline {_display_path(saved_path)}"
+                for warning in judged.get("baseline_warnings") or []:
+                    text = f"warning: {warning}"
+                    print(f"testlab: {text}", file=sys.stderr)
+                    baseline_note += f"; {text}"
         sys.stdout.write(
             format_device_run(
                 verdicts,
