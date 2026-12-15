@@ -240,6 +240,19 @@ class CoreRtStructuralTests(unittest.TestCase):
             res = subprocess.run(args, cwd=ent["directory"], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"{target} failed:\n{res.stderr}")
 
+    def test_depth_compare_op_always_when_depth_test_disabled(self) -> None:
+        draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
+        m = re.search(
+            r"uint32_t dt_on = \(uint32_t\)\(hd && d->ds\.dt\);.*?DY_SET1\(dc,\s*dc_op,",
+            draw_c,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m, "dt_on / dc_op guard missing in vka_draw.c")
+        block = m.group(0)
+        self.assertIn("!dt_on ? (uint32_t)VK_COMPARE_OP_ALWAYS", block)
+        self.assertIn("DY_SET1(dt, dt_on,", block)
+        self.assertIn("DY_SET1(dw, (uint32_t)(dt_on && d->ds.dw),", block)
+
 
 if __name__ == "__main__":
     unittest.main()
