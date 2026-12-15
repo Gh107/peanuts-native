@@ -39,6 +39,13 @@ def device_baseline(
     path = baseline_path_for(key, baselines_dir)
     return key, (path if path.is_file() else None)
 
+def _model_matches(baseline_model: str, device_model: str) -> bool:
+    b = baseline_model.strip().lower()
+    d = device_model.strip().lower()
+    if not b or not d:
+        return False
+    return b == d or b.endswith(f" {d}")
+
 def find_preflight_baseline(
     adb: str,
     serial: str,
@@ -67,26 +74,23 @@ def find_preflight_baseline(
         candidates.append((path, info, key))
     if not candidates:
         return None, None, None
-    if len(candidates) > 1:
+    model = ""
+    try:
+        proc = run(
+            [adb, "-s", serial, "shell", "getprop", "ro.product.model"],
+            env=env,
+            timeout=10,
+        )
+        if getattr(proc, "returncode", 1) == 0:
+            model = (proc.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired):
         model = ""
-        try:
-            proc = run(
-                [adb, "-s", serial, "shell", "getprop", "ro.product.model"],
-                env=env,
-                timeout=10,
-            )
-            if getattr(proc, "returncode", 1) == 0:
-                model = (proc.stdout or "").strip()
-        except (OSError, subprocess.TimeoutExpired):
-            model = ""
-        if model:
-            matched = [
-                item
-                for item in candidates
-                if str(item[1].get("model", "")).strip() == model
-            ]
-            if matched:
-                candidates = matched
+    if model:
+        candidates = [
+            item
+            for item in candidates
+            if _model_matches(str(item[1].get("model", "")), model)
+        ]
     if len(candidates) != 1:
         return None, None, None
     path, info, _key = candidates[0]
