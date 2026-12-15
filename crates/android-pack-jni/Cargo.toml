@@ -13,7 +13,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 archives = { path = "../archives" }
-ed25519-dalek.workspace = true
 hex.workspace = true
 jni.workspace = true
 pnk.workspace = true
@@ -25,6 +24,9 @@ serde_json.workspace = true
 shader-split = { path = "../shader-split" }
 sha2.workspace = true
 spv-passes = { path = "../spv-passes" }
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
 
 # Android's allocator (scudo) serializes the rewriter's many small allocations across threads: on an AYN Thor
 # (Snapdragon 8 Gen 2) about 60% of a large main's rewrite went to its locks and atomics. The workspace takes it with local_dynamic_tls:
