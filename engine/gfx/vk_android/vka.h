@@ -495,6 +495,8 @@ uint32_t vka_bindless_tex_slots(void);        // PEANUTS: the pool's sampled-ima
 VkDescriptorSetLayout vka_bindless_layout(void);
 void vka_barrier_at(VkCommandBuffer cb, const char *file, int line);   // a full memory barrier (the replay orders every transfer op after the previous one)
 void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags src, VkAccessFlags src_acc, VkPipelineStageFlags dst, VkAccessFlags dst_acc, const char *file, int line);   // PEANUTS: stage-scoped memory barrier
+void vka_ub_trk_clear(VkCommandBuffer cb);   // PEANUTS: reset tracked GPU buffer reads on full barrier of the active command buffer
+void vka_ub_trk_mark_all(void);              // PEANUTS: mark unknown/global GPU memory access (dispatches, indirect, global memory)
 void vka_xp_ts(VkCommandBuffer cb, int site);   // DM_VK_XP_TS experiment (vka_tex.c)
 #define vka_barrier(cb) vka_barrier_at(cb, __FILE_NAME__, __LINE__)   // the site names the step that ends there in DM_VK_GPUPROF's report (vka_gprof.c)
 #define vka_barrier_stages(cb, s, sa, d, da) vka_barrier_stages_at(cb, s, sa, d, da, __FILE_NAME__, __LINE__)   // PEANUTS
