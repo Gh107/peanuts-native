@@ -1192,15 +1192,14 @@ NVN(nvnProgramFinalize, void, NVNprogram *p) {
 // shaders (vka_shader.c pr_find), not by the NVNprogram's address (nvn_progkeys.h): keyed by address, a copy of the object had no keys and made them at its first draw
 // from the control section, which NVN guarantees only during SetShaders: Ori and the Will of the Wisps (Unity 2018.4) drew with copies whose sections it had reused, and
 // 32 vertex shaders got keys no split has. owner: the object SetShaders ran on (nvn_pk_may_drop)
-typedef struct { uint8_t key[6][8]; uint8_t ok; const prog_t *owner; } prog_keys_t;
+typedef struct { uint8_t key[6][8]; uint8_t ok; const prog_t *owner; const prog_snap_t *snap; } prog_keys_t;
 static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER; static plat_ptrmap_t *g_pk;   // a dedicated table (keys not shared with other side tables)
+static nvn_snap_arena_t g_snap_arena; static const prog_snap_t *g_zero_snap;   // immutable host program snapshots, guarded by g_pk_mu (lock order: g_sub_mu -> g_pk_mu)
 static const void *pk_id(const prog_t *p) { return nvn_pk_id(p->serial); }
-static prog_keys_t *pk_get(const prog_t *p, int make) {
-    pthread_mutex_lock(&g_pk_mu);
-    if (!g_pk) g_pk = plat_ptrmap_create();
-    prog_keys_t *k = (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p));
-    if (!k && make) { k = calloc(1, sizeof *k); plat_ptrmap_set(g_pk, pk_id(p), k); }
-    pthread_mutex_unlock(&g_pk_mu);
+static prog_keys_t *pk_get_locked(const prog_t *p, int make) {
+    if (!g_pk && make) g_pk = plat_ptrmap_create();
+    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
+    if (!k && make) { k = calloc(1, sizeof *k); if (k) plat_ptrmap_set(g_pk, pk_id(p), k); }
     return k;
 }
 // Whether p may drop the keys its serial finds (as pk_drop decides); also when there are none left
@@ -1210,13 +1209,25 @@ static int pk_owned_by(const prog_t *p) {
     pthread_mutex_unlock(&g_pk_mu);
     return r;
 }
-// The keys SetShaders made for p's serial, copied for a BindProgram record (nvn_progsnap.h); 0 = none
-static uint8_t pk_copy(const prog_t *p, uint8_t key[6][8]) {
+// Resolve or allocate an immutable host snapshot for an initialized program (nvn_progsnap.h); on arena exhaustion, fill key_out/ok_out for inline fallback
+static const prog_snap_t *pk_bind_snap(const prog_t *g, uint8_t key_out[6][8], uint8_t *ok_out) {
     pthread_mutex_lock(&g_pk_mu);
-    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL; uint8_t ok = k ? k->ok : 0;
-    if (k) memcpy(key, k->key, sizeof k->key);
+    const prog_snap_t *snap = NULL;
+    if (g->serial) {
+        prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(g)) : NULL;
+        if (k) {
+            snap = nvn_prog_snap_cached(&g_snap_arena, &k->snap, g, (const uint8_t (*)[8])k->key, k->ok);
+            if (!snap) { memcpy(key_out, k->key, sizeof k->key); *ok_out = k->ok; }
+        } else {
+            snap = nvn_prog_snap_cached(&g_snap_arena, NULL, g, NULL, 0);
+        }
+    } else if (!g->nstage) {
+        snap = nvn_prog_snap_cached(&g_snap_arena, &g_zero_snap, g, NULL, 0);
+    } else {
+        snap = nvn_prog_snap_cached(&g_snap_arena, NULL, g, NULL, 0);
+    }
     pthread_mutex_unlock(&g_pk_mu);
-    return ok;
+    return snap;
 }
 static void pk_drop(const prog_t *p) {
     pthread_mutex_lock(&g_pk_mu);
@@ -1264,18 +1275,39 @@ static int keys_hash(const NVNshaderData *sd, int mapped, uint8_t out[8]) {
 __attribute__((weak)) void nvn_tf_ctl_note(const uint8_t key[8], const void *control) { (void)key; (void)control; }
 // PEANUTS: whether nvnProgramSetShaders made the stage's key (prog_key would otherwise hash the stage's code now, which is not known to be readable or
 // written yet at that time: the reason the key is left to the first draw). For the Android replay's program list (vka_shader.c mtl_prog_prefetch)
-int prog_key_ready(const prog_t *p, unsigned st) { if (st >= p->nstage) return 0; prog_keys_t *k = pk_get(p, 0); return k && (k->ok >> st & 1); }
+int prog_key_ready(const prog_t *p, unsigned st) {
+    if (st >= p->nstage || st >= 6) return 0;
+    pthread_mutex_lock(&g_pk_mu);
+    prog_keys_t *k = pk_get_locked(p, 0);
+    int r = k && (k->ok >> st & 1);
+    pthread_mutex_unlock(&g_pk_mu);
+    return r;
+}
 int prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
-    if (st >= p->nstage) return 0;
-    if (nvn_prog_snap_key(p, st, key)) return 1;   // a BindProgram record's copy carries the keys SetShaders made
-    prog_keys_t *k = pk_get(p, 1);
+    if (st >= p->nstage || st >= 6) return 0;
+    if (nvn_prog_snap_key(p, st, key)) return 1;   // a BindProgram record's snapshot carries the keys SetShaders made
+    pthread_mutex_lock(&g_pk_mu);
+    prog_keys_t *k = pk_get_locked(p, 0);
+    if (k && (k->ok >> st & 1)) { memcpy(key, k->key[st], 8); pthread_mutex_unlock(&g_pk_mu); return 1; }
+    pthread_mutex_unlock(&g_pk_mu);
+    uint8_t tmp[8];
     // a stage without a control section has no key (0: the replay skips the program's draws); it used to get key 0, logged as a missing shader 0000000000000000
-    if (!(k->ok >> st & 1)) { if (!keys_hash(&p->sd[st], 0, k->key[st])) return 0; nvn_tf_ctl_note(k->key[st], p->sd[st].control); /* PEANUTS: transform feedback layout (above) */ k->ok |= (uint8_t)(1u << st); }
-    memcpy(key, k->key[st], 8);
+    if (!keys_hash(&p->sd[st], 0, tmp)) return 0;
+    nvn_tf_ctl_note(tmp, p->sd[st].control);   // PEANUTS: transform feedback layout (above)
+    pthread_mutex_lock(&g_pk_mu);
+    k = pk_get_locked(p, 1);
+    if (k) { memcpy(k->key[st], tmp, 8); k->ok |= (uint8_t)(1u << st); }
+    pthread_mutex_unlock(&g_pk_mu);
+    memcpy(key, tmp, 8);
     return 1;
 }
 // The Android frame replayer (vka_replay.c): a captured program's stage keys (its shader data is not in the capture)
-void nvn_prog_keys_set(const prog_t *p, const uint8_t key[6][8], uint8_t ok) { prog_keys_t *k = pk_get(p, 1); memcpy(k->key, key, sizeof k->key); k->ok = ok; }
+void nvn_prog_keys_set(const prog_t *p, const uint8_t key[6][8], uint8_t ok) {
+    pthread_mutex_lock(&g_pk_mu);
+    prog_keys_t *k = pk_get_locked(p, 1);
+    if (k) { memcpy(k->key, key, sizeof k->key); k->ok = ok; k->snap = NULL; }
+    pthread_mutex_unlock(&g_pk_mu);
+}
 NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData *sd) {
     prog_t *o = (prog_t *)p;
     if (n < 0 || n > 6) { LOG("[RED] ProgramSetShaders stage count %d", n); return 0; }
@@ -1284,15 +1316,14 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
     static int dump = -1; if (dump < 0) dump = pn_env_get("DM_NVN_SHDUMP") != NULL;
     static const char *trace; static int trace_init;
     if (!trace_init) { trace = pn_env_get("DM_NVN_PROGTRACE"); trace_init = 1; }
-    prog_keys_t *k = pk_get(o, 1);
-    k->ok = 0; k->owner = o;   // PEANUTS(upstream-candidate): the record's owner (nvn_pk_may_drop)
+    uint8_t key[6][8] = {{0}}; uint8_t ok = 0;
     for (int i = 0; i < n; i++) {
-        if (keys_hash(&sd[i], 1, k->key[i])) { k->ok |= (uint8_t)(1u << i); nvn_tf_ctl_note(k->key[i], sd[i].control); /* PEANUTS: transform feedback layout (above) */ }
+        if (keys_hash(&sd[i], 1, key[i])) { ok |= (uint8_t)(1u << i); nvn_tf_ctl_note(key[i], sd[i].control); /* PEANUTS: transform feedback layout (above) */ }
         // Diagnostic: trace the loader of selected shader keys (comma-separated hex).
-        if (trace && (k->ok & (1u << i))) {
-            char key[17]; for (int j = 0; j < 8; j++) snprintf(key + j * 2, 3, "%02x", k->key[i][j]);
-            if (strstr(trace, key)) {
-                LOG("[nvn] ProgramSetShaders key=%s control=%p code=%#llx", key, sd[i].control, (unsigned long long)sd[i].data);
+        if (trace && (ok & (1u << i))) {
+            char hex[17]; for (int j = 0; j < 8; j++) snprintf(hex + j * 2, 3, "%02x", key[i][j]);
+            if (strstr(trace, hex)) {
+                LOG("[nvn] ProgramSetShaders key=%s control=%p code=%#llx", hex, sd[i].control, (unsigned long long)sd[i].data);
                 dm_backtrace((uint64_t)__builtin_frame_address(0));
             }
         }
@@ -1300,6 +1331,10 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
         // (an NVN2 section is 0xd8 bytes: only those are read, the rest of the copy is zero; a Maxwell one is 0x880 or more)
         if (dump && sd[i].control) { void *c = calloc(1, 0x880); if (c) { memcpy(c, sd[i].control, nvn2_ctl(sd[i].control) ? 0xd8 : 0x880); o->sd[i].control = c; } }
     }
+    pthread_mutex_lock(&g_pk_mu);
+    prog_keys_t *k = pk_get_locked(o, 1);
+    if (k) { memcpy(k->key, key, sizeof k->key); k->ok = ok; k->owner = o; k->snap = NULL; }   // PEANUTS(upstream-candidate): the record's owner (nvn_pk_may_drop)
+    pthread_mutex_unlock(&g_pk_mu);
     OLOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)p, n, n ? (unsigned long long)sd[0].data : 0ull);
     mtl_prog_prefetch(o);   // its libraries load in the background now, not at its first draw
     return 1;
@@ -1453,7 +1488,7 @@ NVN(nvnQueueFinish, void, NVNqueue *q) { (void)q; atomic_fetch_add_explicit(&nvn
 #define OP_RESERVE 16
 
 NVN(nvnCommandBufferInitialize, NVNboolean, NVNcommandBuffer *c, NVNdevice *d) {
-    memset(c, 0, sizeof(cmd_t)); CB(c)->magic = MAGIC('C', 'M', 'D', 'B'); CB(c)->dev = d; return 1;
+    memset(c, 0, sizeof(cmd_t)); CB(c)->magic = MAGIC('C', 'M', 'D', 'B'); CB(c)->dev = d; CB(c)->cb_disabled = 0; return 1;
 }
 NVN(nvnCommandBufferFinalize, void, NVNcommandBuffer *c) { CB(c)->magic = 0; }
 NVN(nvnCommandBufferSetMemoryCallback, void, NVNcommandBuffer *c, PFNNVNCOMMANDBUFFERMEMORYCALLBACKPROC cb) { CB(c)->cb = cb; }
@@ -1646,7 +1681,7 @@ static uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
     size = (size + 7) & ~7u;
     for (int tries = 0, declined = 0; !o->cur || o->cur + size + keep > o->end; tries++) {
         // The game's callback cannot supply enough (newer-SDK games hand out small chunks sized for real-device commands, or disable the callback and manage memory themselves): continue recording in a host segment instead of aborting
-        int lend = !o->cb || tries == 2 || declined;
+        int lend = !o->cb || o->cb_disabled || tries == 2 || declined;
         if (lend && size + keep <= HOSTSEG_SMALL && cmdarena_reopen(o)) break;   // PEANUTS: #807
         if (lend) {
             static int once; if (!once++) LOG("[nvn] command memory: the game's callback did not add enough (cb=%p, need %u bytes), using a host-lent segment", (void *)o->cb, size + keep);
@@ -1825,13 +1860,28 @@ NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, 
     *REC(c, OP_SCISSOR, p_scissor) = (p_scissor){x, y, w, h}; }
 NVN(nvnCommandBufferSetDepthRange, void, NVNcommandBuffer *c, float n, float f) {
     *REC(c, OP_DEPTH_RANGE, p_depth_range) = (p_depth_range){n, f}; }
-// The record binds its own copy of the program and its keys (nvn_progsnap.h): the game may finalize the program and reuse its memory before the replay reads the record
+// The record holds only p_bind_program (24 bytes) pointing to an immutable host snapshot (nvn_progsnap.h):
+// the game may finalize the program and reuse its memory, or reuse command memory, without invalidating prerecorded or in-flight lists
 NVN(nvnCommandBufferBindProgram, void, NVNcommandBuffer *c, const NVNprogram *p, int stages) {
+    const prog_t *g = (const prog_t *)p;
+    if (!g || g->magic != PROG_MAGIC) {
+        p_bind_program *r = REC(c, OP_BIND_PROGRAM, p_bind_program);
+        r->prog = g; r->stages = stages;
+        if (g) { static int red;
+            if (red++ < 4) LOG("[RED] BindProgram of an object that is no initialized program (magic %08x): recorded as is; the replay skips its draws while it is not one", g->magic); }
+        return;
+    }
+    uint8_t key[6][8] = {{0}}; uint8_t ok = 0;
+    const prog_snap_t *snap = pk_bind_snap(g, key, &ok);
+    if (snap) {
+        p_bind_program *r = REC(c, OP_BIND_PROGRAM, p_bind_program);
+        r->prog = &snap->p; r->stages = stages;
+        return;
+    }
+    static int cap_once;
+    if (!cap_once++) LOG("[RED] program snapshot arena exhausted (%u MB cap); falling back to inline record snapshot", NVN_SNAP_ARENA_CAP >> 20);
     p_bind_program *r = (p_bind_program *)rec(c, OP_BIND_PROGRAM, SNAP_OFF(p_bind_program) + sizeof(prog_snap_t));
-    const prog_t *g = (const prog_t *)p; uint8_t key[6][8]; uint8_t ok = g && g->magic == PROG_MAGIC ? pk_copy(g, key) : 0;
     r->prog = nvn_prog_snap((prog_snap_t *)((uint8_t *)r + SNAP_OFF(p_bind_program)), g, ok ? (const uint8_t (*)[8])key : NULL, ok); r->stages = stages;
-    if (g && r->prog == g) { static int red;
-        if (red++ < 4) LOG("[RED] BindProgram of an object that is no initialized program (magic %08x): recorded as is; the replay skips its draws while it is not one", g->magic); }
 }
 static void bind_state(NVNcommandBuffer *c, int kind, const void *st, size_t n) { p_bind_state *r = rec(c, OP_BIND_STATE, offsetof(p_bind_state, bytes) + n); r->kind = kind; memcpy(r->bytes, st, n); }   // only the state's own bytes (nvn_obj.h p_bind_state)
 NVN(nvnCommandBufferBindBlendState, void, NVNcommandBuffer *c, const NVNblendState *st) { bind_state(c, 0, st, sizeof(blend_st)); }
@@ -3313,7 +3363,7 @@ NVN(nvnCommandBufferGetControlMemorySize, size_t, const NVNcommandBuffer *c) { r
 // array's front on a size that changed mid-sort and read 0x40 + 0x10 (SIGSEGV at main+0x385201c, 19 s in, at the menus). On NVN the size changes only when memory is added
 NVN(nvnCommandBufferGetCommandMemoryFree, size_t, const NVNcommandBuffer *c) { const cmd_t *m = (const cmd_t *)c; return m->cur && m->end > m->cur ? (size_t)(m->end - m->cur) : 0; }
 NVN(nvnCommandBufferGetCommandMemorySize, size_t, const NVNcommandBuffer *c) { return (size_t)__atomic_load_n(&((const cmd_t *)c)->mem_size, __ATOMIC_RELAXED); }
-NVN_NOPROTO(nvnCommandBufferSetCommandMemoryCallbackEnabled, void, NVNcommandBuffer *c, uint32_t on) { (void)c; (void)on; }
+NVN_NOPROTO(nvnCommandBufferSetCommandMemoryCallbackEnabled, void, NVNcommandBuffer *c, uint32_t on) { CB(c)->cb_disabled = !B(on); }
 
 // nvnProgramSetShadersExt (NVN 55): each stage is 0x18 bytes = NVNshaderData{data, control} + one 8-byte extension field (filled from SMBW main 0x1074ff0).
 // The host identifies stages by the control section and does not use the extension field: convert to plain NVNshaderData and hand it to SetShaders.

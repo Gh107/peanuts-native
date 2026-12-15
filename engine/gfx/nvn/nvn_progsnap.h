@@ -1,23 +1,83 @@
-// A program as nvnCommandBufferBindProgram saw it, copied into the BindProgram record (hle_nvn.c), with the stage keys nvnProgramSetShaders made. NVN reads a program
+// A program as nvnCommandBufferBindProgram saw it, held in an immutable host-allocated chunked arena (hle_nvn.c), with the stage keys nvnProgramSetShaders made. NVN reads a program
 // object only when it is bound: the game may finalize it, free it and reuse its memory as soon as the bind is recorded. The Vulkan replay runs on its own thread up
 // to a frame behind the game, and it read the program object itself at its BindProgram record: Assassin's Creed Brotherhood finalized programs during play and its
 // heap reused their memory before the replay got there, so the replay read a nonsense stage list (a NULL control section, then one at 0x4000000003) and crashed
-// hashing it (keys_hash). The record now holds its own copy, as records with textures do (hle_nvn.c tex_snap). Free of locks, so engine/host/tests/t_nvn_progsnap.c can check it
+// hashing it (keys_hash). The record points to an immutable host snapshot instead of embedding 168 bytes inside guest command memory (which overflowed tiny UE4.18 PSO
+// command buffers). Free of locks, so engine/host/tests/t_nvn_progsnap.c can check it
 #pragma once
+#include <stdlib.h>
 #include "nvn_obj.h"
 
 #define PROG_MAGIC MAGIC('P', 'R', 'O', 'G')        // nvnProgramInitialize
-#define PROG_SNAP_MAGIC MAGIC('P', 'R', 'G', 'S')   // a copy in a BindProgram record
+#define PROG_SNAP_MAGIC MAGIC('P', 'R', 'G', 'S')   // a snapshot of an initialized program
 typedef struct { prog_t p; uint8_t key[6][8]; uint8_t ok; } prog_snap_t;   // ok: bit i = key[i] was made at SetShaders
 
 // What the record binds: the copy s of the game's program p with the keys made at SetShaders (key may be NULL with ok 0: none made), or p itself when p is not an
 // initialized program at record time (the replay checks it again: nvn_prog_is_program)
 static inline const prog_t *nvn_prog_snap(prog_snap_t *s, const prog_t *p, const uint8_t (*key)[8], uint8_t ok) {
     if (!p || p->magic != PROG_MAGIC) return p;
+    memset(s, 0, sizeof *s);
     memcpy(&s->p, p, sizeof s->p); s->p.magic = PROG_SNAP_MAGIC;
-    if (key) memcpy(s->key, key, sizeof s->key); else memset(s->key, 0, sizeof s->key);
+    if (key) memcpy(s->key, key, sizeof s->key);
     s->ok = key ? ok : 0;
     return &s->p;
+}
+
+// Immutable host-allocated chunked arena for prog_snap_t entries: chunks are linked and never realloc-moved, so const prog_snap_t * pointers remain valid for the
+// entire process lifetime (prerecorded PSOs called hours later). Caller holds its lock.
+#define NVN_SNAP_CHUNK_SLOTS 1024u
+#define NVN_SNAP_ARENA_CAP   (64u << 20)
+typedef struct nvn_snap_chunk {
+    struct nvn_snap_chunk *next;
+    uint32_t used;
+    prog_snap_t slots[NVN_SNAP_CHUNK_SLOTS];
+} nvn_snap_chunk_t;
+
+typedef struct {
+    nvn_snap_chunk_t *head, *cur;
+    size_t bytes, cap;   // cap 0 defaults to NVN_SNAP_ARENA_CAP
+    uint64_t allocs, hits;
+} nvn_snap_arena_t;
+
+static inline prog_snap_t *nvn_snap_arena_alloc(nvn_snap_arena_t *a) {
+    if (!a->cur || a->cur->used >= NVN_SNAP_CHUNK_SLOTS) {
+        size_t cap = a->cap ? a->cap : NVN_SNAP_ARENA_CAP;
+        if (a->bytes + sizeof(nvn_snap_chunk_t) > cap) return NULL;
+        nvn_snap_chunk_t *ch = (nvn_snap_chunk_t *)malloc(sizeof *ch);
+        if (!ch) return NULL;
+        ch->next = NULL; ch->used = 0;
+        if (a->cur) a->cur->next = ch; else a->head = ch;
+        a->cur = ch;
+        a->bytes += sizeof *ch;
+    }
+    a->allocs++;
+    return &a->cur->slots[a->cur->used++];
+}
+
+static inline void nvn_snap_arena_free(nvn_snap_arena_t *a) {
+    nvn_snap_chunk_t *ch = a->head;
+    while (ch) { nvn_snap_chunk_t *next = ch->next; free(ch); ch = next; }
+    memset(a, 0, sizeof *a);
+}
+
+static inline int nvn_prog_snap_matches(const prog_snap_t *s, const prog_t *p, uint8_t ok) {
+    if (!s || !p || s->p.magic != PROG_SNAP_MAGIC || p->magic != PROG_MAGIC) return 0;
+    if (s->p.serial != p->serial || s->p.nstage != p->nstage || p->nstage > 6 || s->ok != ok) return 0;
+    return !p->nstage || memcmp(s->p.sd, p->sd, (size_t)p->nstage * sizeof p->sd[0]) == 0;
+}
+
+static inline const prog_snap_t *nvn_prog_snap_cached(nvn_snap_arena_t *a, const prog_snap_t **cached, const prog_t *p, const uint8_t (*key)[8], uint8_t ok) {
+    if (!p || p->magic != PROG_MAGIC) return NULL;
+    uint8_t eff_ok = key ? ok : 0;
+    if (cached && nvn_prog_snap_matches(*cached, p, eff_ok)) {
+        a->hits++;
+        return *cached;
+    }
+    prog_snap_t *s = nvn_snap_arena_alloc(a);
+    if (!s) return NULL;
+    nvn_prog_snap(s, p, key, eff_ok);
+    if (cached) *cached = s;
+    return s;
 }
 // The key of stage st from a record's copy: 1 when the copy carries it; 0 when p is no copy or SetShaders did not make that key (prog_key then makes it as before)
 static inline int nvn_prog_snap_key(const prog_t *p, unsigned st, uint8_t out[8]) {
