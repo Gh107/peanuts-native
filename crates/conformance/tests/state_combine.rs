@@ -666,6 +666,52 @@ fn scenario_spread_cap_pct_must_be_positive_number() {
     }
 }
 
+#[test]
+fn scenario_spread_cap_pct_must_not_be_below_regress_pct() {
+    let repo = repo_root();
+    let temp = TempDir::new("spread-cap-below-regress");
+    let text = fs::read_to_string(common::scenarios_path(&repo)).expect("scenarios");
+    let below = temp.path().join("scenarios-below.toml");
+    fs::write(
+        &below,
+        text.replacen(
+            "regress_pct = 10, spread_cap_pct = 30",
+            "regress_pct = 10, spread_cap_pct = 5",
+            1,
+        ),
+    )
+    .expect("custom scenarios");
+    let err = load_scenarios(&below).expect_err("cap below regress_pct");
+    assert!(err.to_string().contains("spread_cap_pct"), "{}", err);
+    assert!(err.to_string().contains("regress_pct"), "{}", err);
+
+    let default_cap = temp.path().join("scenarios-default-cap.toml");
+    fs::write(
+        &default_cap,
+        text.replacen(
+            "regress_pct = 10, spread_cap_pct = 30",
+            "regress_pct = 40",
+            1,
+        ),
+    )
+    .expect("custom scenarios");
+    let err = load_scenarios(&default_cap).expect_err("default cap below regress_pct");
+    assert!(err.to_string().contains("spread_cap_pct"), "{}", err);
+    assert!(err.to_string().contains("regress_pct"), "{}", err);
+
+    let equal = temp.path().join("scenarios-equal.toml");
+    fs::write(
+        &equal,
+        text.replacen(
+            "regress_pct = 10, spread_cap_pct = 30",
+            "regress_pct = 30, spread_cap_pct = 30",
+            1,
+        ),
+    )
+    .expect("custom scenarios");
+    load_scenarios(&equal).expect("cap equal to regress_pct is valid");
+}
+
 fn three_reports(repo: &Path) -> Vec<Report> {
     let base = rp6(repo);
     let base_fps = row(&base, "perf.soak")["metrics"]["fps_avg"]
