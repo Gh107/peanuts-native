@@ -248,7 +248,7 @@ Three FFI safety rules apply across every header:
 
 ## Verified multi-GPU hardware baseline matrix and validation ledger
 
-The standalone Conformance APK (`dev.peanuts.android.conformance`) executes 9 deterministic synthetic scenarios (`hal.probe`, `hal.adaptive`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`) without proprietary game dumps. Across `core-0.1.0` through `core-0.1.2`, **32 Conformance JSON reports**, **17 playtest/diagnostic logs**, and **5 on-device build bundles** verified real Qualcomm Adreno, ARM Mali, and Samsung Xclipse silicon alongside Simulated Mali stress mode. Full wave timelines, device breakdowns, and real-game playtest logs are recorded in [validation/README.md](validation/README.md).
+The standalone Conformance APK (`dev.peanuts.android.conformance`) executes the deterministic synthetic scenarios (`hal.probe`, `hal.adaptive`, `mem.alias`, `mem.leak_10k`, `tex.rgba_bcn`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `fg.chain_smoke`, `gfx.clear.readback`) without proprietary game dumps. Across `core-0.1.0` through `core-0.1.2`, **32 Conformance JSON reports**, **17 playtest/diagnostic logs**, and **5 on-device build bundles** verified real Qualcomm Adreno, ARM Mali, and Samsung Xclipse silicon alongside Simulated Mali stress mode. Full wave timelines, device breakdowns, and real-game playtest logs are recorded in [validation/README.md](validation/README.md).
 
 | Device / SoC / GPU | Driver / Mode | Conformance Result | Key Verified Metrics & Real Gameplay Observations |
 |---|---|---|---|
@@ -286,7 +286,7 @@ Checked on Windows (`cargo test --manifest-path crates/Cargo.toml --release --of
 | 6 | [frame-generation.md](frame-generation.md) | Lossless Scaling (`crates/rt-framegen`), 1x1 dummy descriptor fallback, `lslab` memory pooling, live thermal scaling, `VkPipelineCache`, AFBC layouts, and `FrameGenSheet` |
 | 7 | [build-engine.md](build-engine.md) | Native Rust build engine (`archives`, `shader-split` fast-skip, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`) and golden benchmarks |
 | 8 | [companion-and-extensions.md](companion-and-extensions.md) | Modular `PnCoreHostApi` extension ABI (`crates/rt-companion`), declarative `.pnk` anchors, `CompanionDisplayController`, and static Java dispatch |
-| 9 | [conformance.md](conformance.md) | Standalone `nxconformance` binary, Conformance APK (`dev.peanuts.android.conformance`), `peanuts-conformance/2` telemetry, and 9 synthetic probes |
+| 9 | [conformance.md](conformance.md) | Standalone `nxconformance` binary, Conformance APK (`dev.peanuts.android.conformance`), `peanuts-conformance/2` telemetry, and the synthetic probes |
 | 10 | [ci-and-governance.md](ci-and-governance.md) | Strangler-Fig migration discipline, 11-workflow CI matrix, policy/purity/ID/copyright/reflection guardrails, `CODEOWNERS`, and `GPL-3.0-only` licensing |
 | 11 | [validation/README.md](validation/README.md) | Multi-GPU field-testing ledger (`core-0.1.0` to `core-0.1.3`), wave timeline, Adreno/Mali/Xclipse reports, and real-game playtest/build logs |
 
