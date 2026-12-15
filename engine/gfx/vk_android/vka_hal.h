@@ -54,6 +54,9 @@ typedef enum {
 #define PN_QUIRK_NO_IMAGE_ALIASING (1 << 11)
 #define PN_QUIRK_NO_SAMPLER_MINMAX (1 << 12)
 #endif
+#ifndef PN_QUIRK_NO_MIDPASS_SPLIT
+#define PN_QUIRK_NO_MIDPASS_SPLIT (1 << 13)
+#endif
 
 #define VKA_BCN_MASK_ALL 0x7Fu
 #define VKA_BCN_MASK_NONE 0x00u
@@ -157,6 +160,9 @@ vka_mem_strategy_t vka_hal_mem_strategy(void);
 uint32_t vka_hal_quirks(void);
 static inline int vka_hal_no_image_aliasing(void) {
     return (vka_hal_quirks() & PN_QUIRK_NO_IMAGE_ALIASING) != 0u;
+}
+static inline int vka_hal_no_midpass_split(void) {
+    return (vka_hal_quirks() & PN_QUIRK_NO_MIDPASS_SPLIT) != 0u;
 }
 uint32_t vka_hal_recommended_flow_pct(void);
 int vka_hal_bcn_native(void);

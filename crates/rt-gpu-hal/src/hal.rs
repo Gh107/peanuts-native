@@ -51,6 +51,8 @@ pub const PN_QUIRK_NO_SPARSE_BINDING: u32 = 1 << 10;
 pub const PN_QUIRK_NO_IMAGE_ALIASING: u32 = 1 << 11;
 /// Driver lacks `VK_EXT_sampler_filter_minmax`.
 pub const PN_QUIRK_NO_SAMPLER_MINMAX: u32 = 1 << 12;
+/// Tile-based GPU where mid-pass render-pass splits with LOAD_OP_LOAD cause costly tile store+reload; default DM_VK_CHUNK_PASS=0 when unset.
+pub const PN_QUIRK_NO_MIDPASS_SPLIT: u32 = 1 << 13;
 
 /// Bitmask covering all 7 BCn format families (bits 0..6 = BC1..BC7).
 pub const PN_BCN_MASK_ALL: u8 = 0x7F;
@@ -341,10 +343,11 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
         PnGpuBackend::MaliStock => {
             quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE
                 | PN_QUIRK_PREFER_AFBC_READONLY
-                | PN_QUIRK_NO_IMAGE_ALIASING;
+                | PN_QUIRK_NO_IMAGE_ALIASING
+                | PN_QUIRK_NO_MIDPASS_SPLIT;
         }
         PnGpuBackend::MaliPanVk => {
-            quirks |= PN_QUIRK_PREFER_AFBC_READONLY;
+            quirks |= PN_QUIRK_PREFER_AFBC_READONLY | PN_QUIRK_NO_MIDPASS_SPLIT;
         }
         PnGpuBackend::XclipseRadv => {
             quirks |= PN_QUIRK_PREFER_AFBC_READONLY;
@@ -352,7 +355,8 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
         PnGpuBackend::PowerVr => {
             quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE
                 | PN_QUIRK_PREFER_AFBC_READONLY
-                | PN_QUIRK_NO_IMAGE_ALIASING;
+                | PN_QUIRK_NO_IMAGE_ALIASING
+                | PN_QUIRK_NO_MIDPASS_SPLIT;
         }
         PnGpuBackend::GenericFallback => {
             quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY;
