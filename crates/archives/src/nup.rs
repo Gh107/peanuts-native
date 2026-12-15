@@ -648,7 +648,10 @@ impl<R: Read + Seek> NupReader<R> {
                 detail: format!("dir {dir_id} children ({first_kid}..{kids_end}) > nkids ({})", self.nkids),
             });
         }
-        let name = self.read_pool_name(no, nl, true)?;
+        let is_root = self.packages.iter().any(|p| {
+            p.root_dir == dir_id || p.romfs_dir == dir_id || p.exefs_dir == dir_id
+        });
+        let name = self.read_pool_name(no, nl, is_root)?;
         Ok(NupDirRecord {
             id: dir_id,
             name,
@@ -768,7 +771,7 @@ impl<R: Read + Seek> NupReader<R> {
     /// Lists direct child nodes of `dir_id` on disk via `Read + Seek`.
     pub fn list_dir_nodes(&mut self, dir_id: u32) -> Result<Vec<NupNode>, ArchiveError> {
         let dir = self.read_dir(dir_id)?;
-        let mut out = Vec::with_capacity(dir.kid_count as usize);
+        let mut out = Vec::with_capacity((dir.kid_count as usize).min(4096));
         for i in 0..dir.kid_count as u64 {
             let child_id = self.read_kid_id(dir.first_kid as u64 + i)?;
             if (child_id as u64) < self.dir_count {
