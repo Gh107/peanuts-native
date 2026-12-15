@@ -299,7 +299,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **1.33 `main`** `39adb546…` ([patches.tsv:10](../../games/0100A250097F0000/patches.tsv#L10))
   - gate 37 at `+0x1e63a34`: r.SetRes parsed (ldr w9,[sp,#4]); x29 the frame (width at x29-0x24, height at x29-0x28)
   - gate 293 at `+0x18c87e0`: camera projection: bConstrainAspectRatio about to be read (ldrb w8,[x20,#0x2c]); x20 the view info, x1 the aspect axis constraint
-  - host [dbfz_aspect.c:14](../../engine/mods/dbfz/dbfz_aspect.c#L14): build check
+  - host [dbfz_aspect.c:20](../../engine/mods/dbfz/dbfz_aspect.c#L20): build check
 
 ### DRAGON BALL: Sparking! ZERO
 
