@@ -566,6 +566,20 @@ fn real_baseline_all_pass() {
 }
 
 #[test]
+fn scenario_row_missing_from_older_baseline_is_not_new_fail() {
+    let repo = repo_root();
+    let current = rp6(&repo);
+    let mut older = rp6(&repo);
+    older.value_mut()["results"]
+        .as_array_mut()
+        .expect("results")
+        .retain(|row| row["id"] != "gfx.clear.readback");
+    let verdicts = by_id(&judge(&repo, &current, Some(&older), &KnownEntries::new()));
+    assert_eq!(verdicts["gfx.clear.readback"].verdict, "PASS");
+    assert_eq!(verdicts["gfx.clear.readback"].reason, "status=PASS");
+}
+
+#[test]
 fn pass_fallback_and_sim_marker() {
     let repo = repo_root();
     let report = simulated_report(&repo);
@@ -1401,7 +1415,12 @@ fn missing_scenarios_are_new_fail_unless_filtered() {
     );
     assert!(!not_run.stdout.contains("NEW-FAIL  "));
     assert!(not_run.stdout.contains("PASS=2"));
-    assert!(not_run.stdout.contains("NOT-RUN=8"));
+    let not_run_count = common::scenario_count(&repo) - filtered.results().len();
+    assert!(
+        not_run
+            .stdout
+            .contains(&format!("NOT-RUN={}", not_run_count))
+    );
 
     let mut empty = rp6(&repo);
     empty.value_mut()["results"] = json!([]);
