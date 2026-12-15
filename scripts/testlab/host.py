@@ -344,18 +344,18 @@ def _crlf_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
         failures = [step.name]
     return StepOutcome(failures=failures, log=log_path, exit_code=proc.returncode)
 
-def _core_v2_gate_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
-    gate = ctx.repo / "scripts" / "core_v2_gate.py"
+def _rust_core_gate_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
+    gate = ctx.repo / "scripts" / "rust_core_gate.py"
     if not gate.is_file():
         _write_log(
             log_path,
-            "OK: scripts/core_v2_gate.py is not present on this base; skipped\n",
+            "OK: scripts/rust_core_gate.py is not present on this base; skipped\n",
             append=False,
         )
         return StepOutcome(
             exit_code=0,
             log=log_path,
-            note="scripts/core_v2_gate.py not present; skipped",
+            note="scripts/rust_core_gate.py not present; skipped",
         )
     return _simple_command_step(step, log_path, ctx)
 
@@ -607,8 +607,8 @@ def execute_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
         return _simple_command_step(step, log_path, ctx)
     if step.kind == "crlf":
         return _crlf_step(step, log_path, ctx)
-    if step.kind == "core_v2_gate":
-        return _core_v2_gate_step(step, log_path, ctx)
+    if step.kind == "rust_core_gate":
+        return _rust_core_gate_step(step, log_path, ctx)
     if step.kind == "inputs":
         return _inputs_step(step, log_path, ctx)
     if step.kind == "rust_tests":
@@ -667,14 +667,14 @@ STEPS: tuple[Step, ...] = (
         (PYTHON, "scripts/check_no_internal_reflection.py"),
         "no internal reflection guard",
     ),
-    Step("crlf_guard", (0, 1), "crlf", description="LF-only core v2 guard"),
+    Step("crlf_guard", (0, 1), "crlf", description="LF-only rust core guard"),
     Step("conformance_inputs", (0, 1), "inputs", description="scenarios.toml + known/*.tsv validation"),
     Step(
-        "core_v2_gate",
+        "rust_core_gate",
         (0, 1),
-        "core_v2_gate",
-        (PYTHON, "scripts/core_v2_gate.py"),
-        "core v2 gate when present",
+        "rust_core_gate",
+        (PYTHON, "scripts/rust_core_gate.py"),
+        "rust core gate when present",
     ),
     Step(
         "rust_fmt",

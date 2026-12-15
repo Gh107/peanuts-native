@@ -636,7 +636,7 @@ class CertifiedTests(unittest.TestCase):
             self.assertEqual(entry["perf_mode"], "high")
         summary = testlab.validate_conformance_inputs()
         self.assertIn("9 scenarios", summary)
-        self.assertIn("32 host-known", summary)
+        self.assertIn("30 host-known", summary)
         self.assertIn("2 certified device(s) valid", summary)
 
     def test_certified_validation_rejects_bad_rows(self):

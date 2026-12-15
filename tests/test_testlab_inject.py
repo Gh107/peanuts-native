@@ -105,7 +105,7 @@ class BuildInjectionTests(unittest.TestCase):
         repo.mkdir(parents=True)
         (repo / "VERSION").write_text("0.2.1\n", encoding="utf-8")
         ndk = base / "ndk"
-        llvm = ndk / "toolchains" / "llvm" / "prebuilt" / "linux-x86_64" / "bin"
+        llvm = ndk / "toolchains" / "llvm" / "prebuilt" / testlab._ndk_host_tag() / "bin"
         llvm.mkdir(parents=True)
         (llvm / "aarch64-linux-android33-clang").write_text("#!/bin/sh\n", encoding="utf-8")
         (llvm / "llvm-ar").write_text("#!/bin/sh\n", encoding="utf-8")

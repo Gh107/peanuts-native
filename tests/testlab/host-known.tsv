@@ -1,5 +1,4 @@
 step	test_id	reason	issue
-rust_clippy	archives/src/uepak.rs:2711	clippy::nonminimal_bool under -D warnings on core-v2 tip (nblk_enc == 1 && !entry.encrypted)	-
 peanuts_tests	tests/test_build_percent.py	Wiring.test_prepare_weighs_the_job expects the old Profile call source	-
 peanuts_tests	tests/test_driver_page.py	Wiring.test_installs_through_upstream expects the old GpuDriver.install call	-
 peanuts_tests	tests/test_frontend_folder.py	UpstreamNames tests expect the old syncNow and Game.fromJson source	-
@@ -7,7 +6,6 @@ peanuts_tests	tests/test_home_idle.py	StaleCheck.test_list_reads_no_pack expects
 peanuts_tests	tests/test_host_defaults_on.py	Replay regex expects old VKA_ENV defaults for DM_VK_IMG_FAMILY and DM_VK_TBUF_STATIC	-
 peanuts_tests	tests/test_library_walk.py	Source.test_the_scanner_walks_with_it expects the old buildMap reflection	-
 peanuts_tests	tests/test_mod_play_gate.py	WiringTest.test_home_play_does_not_start_the_normal_pack_while_code_mods_wait source substring not found	-
-peanuts_tests	tests/test_mod_shaders_java.py	Wiring.test_names_agree expects old getenv DM_VK_SHLIB_MODS source	-
 peanuts_tests	tests/test_nsp_direct_java.py	NspDirectJvmTest.test_jvm cannot read RomFS from nsp: native reader unavailable	-
 peanuts_tests	tests/test_packservice_rust_cutover.py	ModuleNotFoundError: No module named 'tests' when run as a script (passes under python -m unittest)	-
 peanuts_tests	tests/test_page_place.py	Hooks.test_advanced_back and test_back_from_game_returns_to_library_place ValueError substring not found	-

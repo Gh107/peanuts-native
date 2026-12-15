@@ -12,7 +12,7 @@ when levels 0 and 1 can run and 2 otherwise.
 
 `python3 scripts/testlab.py run --level 0` is the fast check: the testlab unit tests, the no-new-C,
 copyright, game-ID, core-purity, hotpath, reflection and CRLF guards, the conformance scenarios and
-known-file validation, and `scripts/core_v2_gate.py` when that script is present.
+known-file validation, and `scripts/rust_core_gate.py` when that script is present.
 
 `python3 scripts/testlab.py run --level 1` adds Rust formatting, tests and clippy, the `tests/test_*.py` loop, the
 importer ctest and runtime profile checks. It needs a Python interpreter with the `capstone` and `lz4` modules for
