@@ -3205,8 +3205,20 @@ static void img_dead_sweep_locked(uint64_t cur_frame) {
     int32_t dv = TEX_LIVE_I32(img_dead, -1);
     int on = dv < 0 ? tex_epoch_default(PnEpochGateId_VkImgDead) : (dv != 0);
 #else
+    int32_t dv = -1;
     int on = tex_epoch_default(2u);
 #endif
+    int pressure = 0;
+    if (dv < 0 && !on) {
+        uint32_t avail_mb = vka_hal_mem_avail_mb();
+        uint64_t used_b = g_img_bytes + vka_imem_zbytes();
+        int low_avail = avail_mb > 0u && avail_mb < 1536u;
+        uint64_t cap_b = vka_hal_tex_cache_cap_bytes((uint64_t)avail_mb << 20, g_psi.pressed || low_avail);
+        if (g_psi.pressed || low_avail || (cap_b > 0u && used_b > cap_b)) {
+            on = 1;
+            pressure = 1;
+        }
+    }
     static vka_img **dead; static int cap; int nd = 0, n1 = 0, n2 = 0; uint64_t b1 = 0, b2 = 0;
     if (cap < g_nlive) { vka_img **d = realloc(dead, (size_t)(g_nlive + 256) * sizeof *d); if (!d) return; dead = d; cap = g_nlive + 256; }
     uint64_t done_fence = vka_done();
@@ -3231,7 +3243,7 @@ static void img_dead_sweep_locked(uint64_t cur_frame) {
     static _Atomic int nlog;   // (a line per sweep that found any, the first 64)
     if (atomic_fetch_add(&nlog, 1) < 64)
         VLOG("dead GPU-written images: %d superseded (%.1f MiB), %d orphaned (%.1f MiB)%s; %d live, %.0f MiB of images (DM_VK_IMG_DEAD=%d)",
-             n2, b2 / 1048576.0, n1, b1 / 1048576.0, on ? ", evicted" : ", kept", g_nlive, after / 1048576.0, on);
+             n2, b2 / 1048576.0, n1, b1 / 1048576.0, pressure ? ", evicted (mem pressure)" : on ? ", evicted" : ", kept", g_nlive, after / 1048576.0, on);
 }
 // PEANUTS end
 // Linear textures the GPU wrote in this submission. Metal makes a linear texture on the pool buffer, so what the GPU renders there is in guest memory for the CPU to read
