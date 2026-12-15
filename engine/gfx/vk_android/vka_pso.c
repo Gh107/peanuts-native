@@ -6,6 +6,8 @@
 // so the next start builds from it. Layouts follow dmsh_abi_vk.h: set 0 the per-draw records of every stage (push descriptors when they fit), set 1 the pools (vka_tex.c)
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_hal.h"
+#include "../../include/pn_rt_env.h"
 #include "vk_android.h"   // PEANUTS: startup pipeline prewarm
 #include "../../peanuts/peanuts_swhot.h"   // PEANUTS: Smoother next start (learning on): the pipelines a game's runs used (sw_*)
 #include "../../peanuts/peanuts_swtf.h"   // PEANUTS: and the transform feedback capture pipelines they made (sw_tf_*)
@@ -230,7 +232,7 @@ static _Atomic uint64_t g_save_ns_total, g_hy_draws, g_pw_wait_ns;
 // PEANUTS: startup pipeline prewarm and its progress counters.
 static void pw_load(void); static void pw_start(int wait); static int pw_save(void);
 static void cw_start(void);   // PEANUTS: the compute warm-up (cw_main)
-static void pcl_open(void); static void pcl_save(int force); static void pcl_fold(void); static void pp_prepare(void); static _Atomic int g_pcl_due;   // PEANUTS: the shader parts' cache and the preparing step (below)
+static void pcl_open(void); static void pcl_save(int force); static void pcl_fold(void); static void pcl_maybe_reclaim(uint64_t now); static void pp_prepare(void); static _Atomic int g_pcl_due;   // PEANUTS: the shader parts' cache and the preparing step (below)
 static int g_pw_startup;
 static _Atomic int g_pw_start_total = -1;   // -1 before the startup phase is decided
 static _Atomic uint32_t g_pw_processed;
@@ -401,6 +403,7 @@ static void *saver_main(void *a) {
 void vka_pso_save(int force) {
     if (!g_pc) return;
     uint64_t t = now_ns();
+    if (!force) pcl_maybe_reclaim(t);
     if (force != 1) {
         uint64_t made = __atomic_load_n(&g_made, __ATOMIC_RELAXED);   // PEANUTS: below
         if (made == g_saved_at && !atomic_load(&g_pcl_due) && !atomic_load(&g_sw_dirty)) return;   // PEANUTS: g_pcl_due (the shader parts' cache has something to save), g_sw_dirty (Smoother next start)
@@ -423,6 +426,7 @@ void vka_pso_save(int force) {
     pthread_mutex_lock(&g_save_mu); save_now(); pthread_mutex_unlock(&g_save_mu);
 }
 // PEANUTS: the Android front end calls this after the profile and pack are loaded, before entering guest code.
+static _Atomic int g_pp_done, g_pf_busy;
 void vka_pso_prepare_launch(void) {
     vka_rt_config_init((uint32_t)DM_GAME_BASELINE, 0);
     int prewarm_set = 0;
@@ -443,6 +447,7 @@ void vka_pso_prepare_launch(void) {
     }
     pp_prepare();   // PEANUTS: the shader parts of the profile's programs, before the game starts (below)
     pcl_fold();   // PEANUTS: then the in-game parts cache (below)
+    atomic_store_explicit(&g_pp_done, 1, memory_order_release);
     atomic_store(&g_pw_start_total, 0);
 }
 
@@ -802,6 +807,9 @@ static pthread_cond_t g_lib_cv = PTHREAD_COND_INITIALIZER;
 // their own cache (g_pcl, pcl_open), saved apart from the pipelines' cache (pcl_save: every 30 s of the preparing step and at its end, then when the background thread has caught up)
 enum { LM_MAKE, LM_FETCH, LM_DISCARD };
 static VkPipelineCache g_pcl; static _Atomic uint64_t g_pcl_made, g_ft_n, g_ft_miss, g_ft_ns, g_ft_max_ns;
+static pthread_rwlock_t g_pcl_rw = PTHREAD_RWLOCK_INITIALIZER;
+static size_t g_pcl_bytes;
+static uint64_t g_pcl_fold_ns, g_pcl_last_act_ns, g_pcl_last_act_cnt, g_pcl_chk_ns;
 static _Atomic uint64_t g_ft_pre_miss, g_ft_fs_miss;   // PEANUTS: the fetches that missed by part: pre-rasterization (or both in one library), fragment shader (its pre-rasterization part found)
 #define GPL_YES ((VkPipeline)(uintptr_t)1)
 // PEANUTS: the in-game parts cache. Once the game runs (pcl_ingame, after the preparing step) the main parts cache is only read: a part it holds is made from it
@@ -809,24 +817,39 @@ static _Atomic uint64_t g_ft_pre_miss, g_ft_fs_miss;   // PEANUTS: the fetches t
 // and wrote the whole main cache while the game ran: Tears of the Kingdom's 418 MB seven times in seven minutes, and a frame-path fetch waited 78-129 ms behind
 // the copy (vkGetPipelineCacheData holds the driver's cache). The next start merges the delta into the main cache before the game (pcl_open, pcl_fold)
 static VkPipelineCache g_pcl_dt; static _Atomic int g_pcl_ig;
-static VkResult parts_create(VkPipelineCache pc, const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p) {
-    if (!pc || pc != g_pcl || !atomic_load_explicit(&g_pcl_ig, memory_order_acquire)) return vk.vkCreateGraphicsPipelines(V.dev, pc, 1, ci, NULL, p);
+static VkResult parts_create(int cache_mode, const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p) {
+    if (cache_mode < 0) return vk.vkCreateGraphicsPipelines(V.dev, VK_NULL_HANDLE, 1, ci, NULL, p);
+    if (cache_mode == 0) return vk.vkCreateGraphicsPipelines(V.dev, g_pc, 1, ci, NULL, p);
+    int ig = atomic_load_explicit(&g_pcl_ig, memory_order_acquire);
+    pthread_rwlock_rdlock(&g_pcl_rw);
+    VkPipelineCache pcl = g_pcl;
+    if (!pcl) {
+        pthread_rwlock_unlock(&g_pcl_rw);
+        VkPipelineCache fb = (ig && g_pcl_dt) ? g_pcl_dt : g_pc;
+        return vk.vkCreateGraphicsPipelines(V.dev, fb, 1, ci, NULL, p);
+    }
+    if (!ig) {
+        VkResult r = vk.vkCreateGraphicsPipelines(V.dev, pcl, 1, ci, NULL, p);
+        pthread_rwlock_unlock(&g_pcl_rw);
+        return r;
+    }
     VkGraphicsPipelineCreateInfo c = *ci; c.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
-    VkResult r = vk.vkCreateGraphicsPipelines(V.dev, g_pcl, 1, &c, NULL, p);
+    VkResult r = vk.vkCreateGraphicsPipelines(V.dev, pcl, 1, &c, NULL, p);
+    pthread_rwlock_unlock(&g_pcl_rw);
     if (r != VK_PIPELINE_COMPILE_REQUIRED) return r;   // (made from the main cache, or refused)
     *p = VK_NULL_HANDLE;
-    return vk.vkCreateGraphicsPipelines(V.dev, g_pcl_dt, 1, ci, NULL, p);   // (a fetch keeps its FAIL flag: from the delta or not at all)
+    return vk.vkCreateGraphicsPipelines(V.dev, g_pcl_dt ? g_pcl_dt : g_pc, 1, ci, NULL, p);   // (a fetch keeps its FAIL flag: from the delta or not at all)
 }
 // PEANUTS end
 static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPipelineCreateInfo *ci, VkGraphicsPipelineLibraryFlagsEXT part, int *refused, uint64_t vs, uint64_t fs, int how) {   // PEANUTS: how
     uint64_t h = fnv(key, klen, 1469598103934665603ull);
     int shp = kind == L_PRE || kind == L_PREFS;
     // PEANUTS begin
-    VkPipelineCache pc = (shp || kind == L_FS) && g_pcl ? g_pcl : g_pc;
+    int pmode = (shp || kind == L_FS) ? 1 : 0;
     if (how == LM_DISCARD) {
         VkGraphicsPipelineLibraryCreateInfoEXT li = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT, .pNext = shp && (g_pre_adapt & A_NORI) ? NULL : ci->pNext, .flags = part};
         ci->pNext = &li; ci->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | (g_pre_adapt & A_RETAIN ? VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT : 0);
-        VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(pc, ci, &p);   // PEANUTS: parts_create (the in-game cache)
+        VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(pmode, ci, &p);   // PEANUTS: parts_create (the in-game cache)
         ci->pNext = li.pNext;
         if (!r && p) { vk.vkDestroyPipeline(V.dev, p, NULL); atomic_fetch_add(&g_pcl_made, 1); return GPL_YES; }
         return VK_NULL_HANDLE;
@@ -848,7 +871,7 @@ static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPip
                                   | (how == LM_FETCH ? VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT : 0);   // PEANUTS: LM_FETCH
     uint64_t t0 = now_ns();
     int bs = how == LM_FETCH ? -1 : build_begin(g_lib_name[kind], vs, fs);   // PEANUTS: (a fetch compiles nothing)
-    VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(shp && (g_pre_adapt & A_NOCACHE) ? VK_NULL_HANDLE : pc, ci, &p);   // PEANUTS: pc, parts_create (the in-game cache)
+    VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(shp && (g_pre_adapt & A_NOCACHE) ? -1 : pmode, ci, &p);   // PEANUTS: parts_create (the in-game cache)
     if (bs >= 0) build_end(bs);   // PEANUTS
     ci->pNext = li.pNext;
     double ms_ = (now_ns() - t0) / 1e6;
@@ -2106,6 +2129,7 @@ static void pcl_open(void) {
     if (r && n) { ci.initialDataSize = 0; ci.pInitialData = NULL; n = 0; atomic_store(&g_pairs_done, 0); atomic_store(&g_learn_done, 0); r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl); }
     if (r) g_pcl = VK_NULL_HANDLE;
     if (!n) { atomic_store(&g_pairs_done, 0); atomic_store(&g_learn_done, 0); }
+    g_pcl_bytes = g_pcl ? n : 0;
     free(data);
     // PEANUTS: the parts the last runs compiled while the game ran (<parts>.delta, pcl_save): merged into the main cache, which pcl_fold saves before the game. A delta that
     // does not read or merge: the learned programs it held count as not prepared (the stamp's learn_main), so this start prepares them again
@@ -2139,7 +2163,7 @@ static void pcl_save(int force) {
         pthread_mutex_unlock(&g_pl_mu);
         if (cp) { char tmp[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", g_pl_path); if (pc_write_atomic(g_pl_path, tmp, cp, nl * sizeof *cp)) g_learn_saved = nl; free(cp); }
     }
-    if (!g_pcl || !g_pcl_path[0]) return;
+    if ((!g_pcl && !(atomic_load(&g_pcl_ig) && g_pcl_dt)) || !g_pcl_path[0]) return;
     uint64_t made = atomic_load(&g_pcl_made);
     if (made == g_pcl_saved) return;
     // (the copy holds the driver's cache for its 250 MB: a fetch on the frame path waited 78 ms for one. Not every minute: when the background thread has caught
@@ -2150,19 +2174,26 @@ static void pcl_save(int force) {
     g_pcl_save_ns = t;
     uint32_t ld = atomic_load(&g_learn_done);
     pstamp st = {PSTAMP_MAGIC, vka_shader_lib_id(), g_pairs_id, atomic_load(&g_pairs_done), ld, (uint32_t)(atomic_load(&g_prep_depth_zero) > 0), (ig ? g_learn_main : ld) | PSTAMP_LM_SET};   // (read before the copy: no more than it holds)   // PEANUTS: learn_main
-    VkPipelineCache c = ig ? g_pcl_dt : g_pcl; const char *path = ig ? g_pcd_path : g_pcl_path;   // PEANUTS
+    const char *path = ig ? g_pcd_path : g_pcl_path;   // PEANUTS
     size_t n = 0; void *d = NULL; VkResult gr = VK_INCOMPLETE;
+    if (!ig) pthread_rwlock_rdlock(&g_pcl_rw);
+    VkPipelineCache c = ig ? g_pcl_dt : g_pcl;
+    if (!c) {
+        if (!ig) pthread_rwlock_unlock(&g_pcl_rw);
+        return;
+    }
     for (int tr = 0; tr < 3 && gr == VK_INCOMPLETE; tr++) {
         size_t q = 0; if (vk.vkGetPipelineCacheData(V.dev, c, &q, NULL) || !q) { gr = VK_ERROR_UNKNOWN; break; }
         n = q + q / 4; free(d); d = malloc(n); if (!d) { gr = VK_ERROR_OUT_OF_HOST_MEMORY; break; }
         gr = vk.vkGetPipelineCacheData(V.dev, c, &n, d);
     }
+    if (!ig) pthread_rwlock_unlock(&g_pcl_rw);
     if (gr == VK_SUCCESS) {
         char tmp[1300], sp[1200], stt[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", path); snprintf(sp, sizeof sp, "%s.done", g_pcl_path); snprintf(stt, sizeof stt, "%s.done.tmp", g_pcl_path);
         if (!ig) unlink(sp);   // (a cache file without its stamp is walked again: never a stamp ahead of its file)   // PEANUTS: a delta is written before its stamp instead (an older stamp holds less)
         if (pc_write_atomic(path, tmp, d, n) && pc_write_atomic(sp, stt, &st, sizeof st)) {
             g_pcl_saved = made;
-            if (!ig) { g_learn_main = ld; if (g_pcd_path[0]) unlink(g_pcd_path); g_pcl_fold = 0; }   // PEANUTS: the main file holds the merged delta now
+            if (!ig) { g_learn_main = ld; if (g_pcd_path[0]) unlink(g_pcd_path); g_pcl_fold = 0; g_pcl_bytes = n; }   // PEANUTS: the main file holds the merged delta now
             VLOG("shader parts cache: %zu bytes written to %s (%u of the profile's programs and %u of the game's own prepared), %.0f ms", n, path, st.pairs_done, st.learn_done, (now_ns() - t) / 1e6);
         } else VRED_ONCE("shader parts cache not written to %s", path);
     }
@@ -2178,8 +2209,47 @@ static void pcl_fold(void) {
     if (g_pcl_fold) { VRED_ONCE("shader parts cache: the main file was not written: no in-game cache this run"); return; }
     if (atomic_load(&g_pcl_ig) || !PSO_CFG_GET(pso_parts_delta, true)) return;
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    if (!vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl_dt)) atomic_store_explicit(&g_pcl_ig, 1, memory_order_release);
-    else g_pcl_dt = VK_NULL_HANDLE;
+    if (!vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl_dt)) {
+        g_pcl_fold_ns = now_ns();
+        g_pcl_last_act_ns = g_pcl_fold_ns;
+        g_pcl_last_act_cnt = atomic_load(&g_ft_n) + atomic_load(&g_ft_miss);
+        atomic_store_explicit(&g_pcl_ig, 1, memory_order_release);
+    } else g_pcl_dt = VK_NULL_HANDLE;
+}
+static void pcl_maybe_reclaim(uint64_t now) {
+    static int inited, enabled = 1;
+    if (!inited) {
+        inited = 1;
+        const char *s = pn_env_get("DM_VK_PSO_PARTS_RECLAIM");
+        if (s && atoi(s) == 0) enabled = 0;
+    }
+    if (!enabled) return;
+    if (now - g_pcl_chk_ns < 5000000000ull) return;
+    g_pcl_chk_ns = now;
+    if (!atomic_load_explicit(&g_pcl_ig, memory_order_acquire) || !g_pcl_dt || g_pcl_fold) return;
+    if (!atomic_load_explicit(&g_pp_done, memory_order_acquire) || atomic_load_explicit(&g_pf_busy, memory_order_acquire)) return;
+    if (g_pcl_bytes < (32u << 20)) return;
+    if (!g_pcl_fold_ns || now - g_pcl_fold_ns < 60000000000ull) return;
+    uint64_t cnt = atomic_load(&g_ft_n) + atomic_load(&g_ft_miss);
+    if (cnt != g_pcl_last_act_cnt) {
+        g_pcl_last_act_cnt = cnt;
+        g_pcl_last_act_ns = now;
+        return;
+    }
+    uint32_t avail_mb = vka_hal_mem_avail_mb();
+    uint64_t idle_ns = (avail_mb > 0u && avail_mb < 2048u) ? 15000000000ull : 30000000000ull;
+    if (now - g_pcl_last_act_ns < idle_ns) return;
+    if (!vk.vkDestroyPipelineCache) return;
+    pthread_rwlock_wrlock(&g_pcl_rw);
+    VkPipelineCache old = g_pcl;
+    g_pcl = VK_NULL_HANDLE;
+    pthread_rwlock_unlock(&g_pcl_rw);
+    if (!old) return;
+    double mib = (double)g_pcl_bytes / (1024.0 * 1024.0);
+    double idle_s = (double)(now - g_pcl_last_act_ns) / 1e9;
+    g_pcl_bytes = 0;
+    vk.vkDestroyPipelineCache(V.dev, old, NULL);
+    VLOG("shader parts cache: reclaimed %.1f MiB main cache after %.0fs idle (avail %u MiB; delta cache active)", mib, idle_s, avail_mb);
 }
 // The shader parts of one program, compiled into the driver's cache (or found there). 1 = made; 0 = not a program of this kind (a missing shader, mesh, compute) or refused
 static int prog_parts(const prec *r) {
@@ -2248,6 +2318,11 @@ static void *pp_main(void *a) {
         uint64_t dpp = now_ns() - t0; if (pm && dpp < 3000000ull) atomic_fetch_add(&g_pp_quick, 1);   // PEANUTS: under 3 ms: found in the driver's cache (a kept cache walked again)
         atomic_fetch_add(&g_pp_ns, dpp);
         atomic_fetch_add(&g_pw_processed, 1);
+        if ((i & 15u) == 15u) {
+            uint8_t th = vka_hal_live_thermal();
+            uint32_t av = mem_avail_mb();
+            if (th >= VKA_THERMAL_HOT || (av > 0u && av < 1536u)) usleep(20000);
+        }
     }
     return NULL;
 }
@@ -2264,7 +2339,13 @@ static void pp_prepare(void) {
     g_pp_total = (uint32_t)(g_npairs - g_pp_base_pairs) + (uint32_t)(g_nlearn - g_pp_base_learn);
     if (!g_pp_total) return;
     pg_open();
-    int nt = PSO_CFG_GET(pso_prep_threads, 4); nt = nt < 1 ? 1 : nt > PP_MAXT ? PP_MAXT : nt;
+    int nt = PSO_CFG_GET(pso_prep_threads, 4);
+    if (!pn_env_get("DM_VK_PSO_PREP_THREADS")) {
+        uint32_t avail_mb = vka_hal_mem_avail_mb();
+        int cap = (avail_mb > 0u && avail_mb < 4096u) ? 1 : (avail_mb > 0u && avail_mb < 8192u) ? 2 : 3;
+        if (nt > cap) nt = cap;
+    }
+    nt = nt < 1 ? 1 : nt > PP_MAXT ? PP_MAXT : nt;
     uint64_t t0 = now_ns(), last = t0;
     VLOG("preparing shaders: the shader parts of %u programs (%u of the profile, %u set by the game in earlier runs) on %d threads, before the game starts", g_pp_total,
          (unsigned)(g_npairs - g_pp_base_pairs), (unsigned)(g_nlearn - g_pp_base_learn), nt);
@@ -2313,6 +2394,7 @@ static void *pf_main(void *a) {
         pthread_mutex_lock(&g_pf_mu);
         while (!g_pf_head) pthread_cond_wait(&g_pf_cv, &g_pf_mu);
         pf_job *j = g_pf_head; g_pf_head = j->next; if (!g_pf_head) g_pf_tail = &g_pf_head;
+        atomic_store_explicit(&g_pf_busy, 1, memory_order_release);
         pthread_mutex_unlock(&g_pf_mu);
         while (!V.dev) usleep(50000);   // (a program set before the device is there)
         pc_open();
@@ -2332,7 +2414,7 @@ static void *pf_main(void *a) {
         pthread_mutex_unlock(&g_pl_mu);
         if (isnew) {
             atomic_fetch_add(&g_pf_new, 1);
-            if (gpl_on() && g_pcl && PSO_LIVE_GET(pso_prefetch, true)) {
+            if (gpl_on() && (g_pcl || (atomic_load(&g_pcl_ig) && g_pcl_dt)) && PSO_LIVE_GET(pso_prefetch, true)) {
                 while (atomic_load(&g_as_depth) > 0) { usleep(2000); pause_point(); }
                 uint64_t t0 = now_ns();
                 int tok = gate_enter(0, 0);
@@ -2344,6 +2426,7 @@ static void *pf_main(void *a) {
                 if (idle) atomic_store(&g_pcl_due, 1);   // caught up: what it compiled is saved at the next save (vka_pso_save)
             }
         }
+        atomic_store_explicit(&g_pf_busy, 0, memory_order_release);
         free(j);
     }
     return NULL;
