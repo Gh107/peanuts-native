@@ -1533,9 +1533,63 @@ const GOLDEN_FILES: [&str; 4] = [
     "repeated.json",
 ];
 
+#[cfg(windows)]
+fn normalize_windows_golden_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let matched = ["<tmp>\\", "<repo>\\"]
+            .iter()
+            .find(|prefix| text[i..].starts_with(**prefix));
+        if let Some(prefix) = matched {
+            out.push_str(&prefix[..prefix.len() - 1]);
+            out.push('/');
+            i += prefix.len();
+            while i < bytes.len() {
+                let ch = bytes[i] as char;
+                if ch.is_whitespace() || matches!(ch, ':' | '"' | '\'' | ')') {
+                    break;
+                }
+                out.push(if ch == '\\' { '/' } else { ch });
+                i += 1;
+            }
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    let mut lines_out = String::with_capacity(out.len());
+    for line in out.split_inclusive('\n') {
+        if line.contains("cannot read report ") && line.contains(" (os error 2)") {
+            if let Some((head, _)) = line.split_once(" (os error 2)") {
+                if let Some((prefix, _)) = head.rsplit_once(": ") {
+                    lines_out.push_str(prefix);
+                    lines_out.push_str(": No such file or directory (os error 2)");
+                    if line.ends_with('\n') {
+                        lines_out.push('\n');
+                    }
+                    continue;
+                }
+            }
+        }
+        lines_out.push_str(line);
+    }
+    lines_out
+}
+
 fn normalize(text: &str, repo: &Path, temp: &TempDir) -> String {
     let text = text.replace(&path_string(temp.path()), "<tmp>");
-    text.replace(&path_string(repo), "<repo>")
+    let text = text.replace(&path_string(repo), "<repo>");
+    #[cfg(windows)]
+    {
+        normalize_windows_golden_text(&text)
+    }
+    #[cfg(not(windows))]
+    {
+        text
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
