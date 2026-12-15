@@ -1192,7 +1192,7 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) chunk_draws;
     /**
-     * `DM_VK_CHUNK_PASS`: draws per in-pass chunk split in `vka_exec.c` (default `150`, `0` = off).
+     * `DM_VK_CHUNK_PASS`: draws per in-pass chunk split in `vka_exec.c` (`-1` = HAL default, `0` = off).
      */
     PN_ATOMIC(int32_t) chunk_pass_draws;
     /**
