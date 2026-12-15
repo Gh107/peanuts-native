@@ -734,6 +734,14 @@ int vka_hal_live_lsfg_paused(void) {
     return atomic_load_explicit(&g_live_lsfg_paused, memory_order_acquire) ? 1 : 0;
 }
 
+uint8_t vka_hal_live_thermal(void) {
+    return (uint8_t)atomic_load_explicit(&g_live_thermal_lvl, memory_order_acquire);
+}
+
+uint32_t vka_hal_mem_avail_mb(void) {
+    return read_ram_available_mb();
+}
+
 const char *vka_hal_backend_name(void) {
 #if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
     return pn_hal_backend_name((PnGpuBackend)vka_hal_backend());
