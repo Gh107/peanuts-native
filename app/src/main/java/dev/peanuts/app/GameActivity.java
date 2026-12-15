@@ -36,13 +36,11 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -552,11 +550,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (new File(dir.getPath() + x).exists()) { saveHow = "recovering"; return dir; }
             if (!dir.isDirectory() && !dir.mkdirs() || !dir.canWrite()) throw new IOException("cannot create " + dir);
             if (chosen == null) DefaultSaves.played(this, id, dir);   // PEANUTS: a game that plays from the saves folder lives there from now on
-            if (chosen != null) { saveHow = isEmpty(dir) ? "chosen, new" : "chosen"; return dir; }
-            if (!isEmpty(dir)) { saveHow = "existing"; return dir; }
-            if (!isEmpty(priv)) { copyTree(priv, dir); saveHow = "migrated"; return dir; }
+            if (chosen != null) { saveHow = GameLaunchPolicy.isEmptyDir(dir) ? "chosen, new" : "chosen"; return dir; }
+            if (!GameLaunchPolicy.isEmptyDir(dir)) { saveHow = "existing"; return dir; }
+            if (!GameLaunchPolicy.isEmptyDir(priv)) { GameLaunchPolicy.copyTree(priv, dir); saveHow = "migrated"; return dir; }
             File seed = new File(root, "save-seed/" + id);
-            if (!isEmpty(seed)) { copyTree(seed, dir); saveHow = "seeded"; return dir; }
+            if (!GameLaunchPolicy.isEmptyDir(seed)) { GameLaunchPolicy.copyTree(seed, dir); saveHow = "seeded"; return dir; }
             return dir;
         } catch (IOException | RuntimeException e) {
             // PEANUTS: a save in the saves folder of Settings › Library (shared storage, an SD card) that cannot be made or written stops the start, as a
@@ -565,8 +563,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (chosen == null && sf != null && !sf.isEmpty() && SaveStore.inside(dir, new File(sf)))
                 throw new IOException("The save folder " + dir + " in the saves folder cannot be used (" + e.getMessage() + "). " + DefaultSaves.NOT_STARTED);
             saveNote = "save folder " + dir + " unusable (" + e.getMessage() + "), using the app's private folder";
-            saveHow = isEmpty(priv) ? "new" : "existing";
-            return mkdirs(priv);
+            saveHow = GameLaunchPolicy.isEmptyDir(priv) ? "new" : "existing";
+            return GameLaunchPolicy.ensureDir(priv);
         }
     }
 
@@ -596,8 +594,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    private static boolean isEmpty(File d) { String[] l = d.list(); return l == null || l.length == 0; }
-
     // PEANUTS begin: the save backed up before the first start of another app version, pack or save folder (issue #514: SaveStore.beforeNewBuild), under the save's
     // lock (saveDir took it) and before the host has the save. Where Back up saves puts its copies (the shared save-backups/<id>, else the app's own when backups
     // go out as a .zip: SaveUi.target), so Restore saves lists it. A test run's own save, and a save whose commit the host finishes at mount, get none. A backup
@@ -613,7 +609,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             List<SaveStore.Backup> made = SaveStore.beforeNewBuild(save, new ArrayList<>(UserSaveDirs.others(save).values()), backups,
                     new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()), new File(getFilesDir(), "save-starts/" + saveId + ".txt"), start);
             if (made.isEmpty()) return;
-            note = "backed up before the first start of this build: " + made.get(0).dir + (made.size() > 1 ? " and " + (made.size() - 1) + " more" : "");
+            List<File> dirs = new ArrayList<>(made.size());
+            for (SaveStore.Backup bk : made) dirs.add(bk.dir);
+            note = GameLaunchPolicy.formatBackupNote(dirs);
         } catch (IOException | RuntimeException e) {
             String why = e.getMessage() != null ? e.getMessage() : e.toString();
             // the game's own pack while code mods are on (Play without mods): the start #514 lost saves to, so it does not go on without the copy (start's catch: fail)
@@ -623,17 +621,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             note = "not backed up before the first start after an update or a pack change (" + why + ")";
             dev.peanuts.ui.Toasts.makeText(this, "Your save could not be backed up before the first start after an update or a pack change: " + why, Toast.LENGTH_LONG).show();
         }
-        saveNote = saveNote == null ? note : saveNote + "; " + note;
+        saveNote = GameLaunchPolicy.appendSaveNote(saveNote, note);
     }
     // PEANUTS end
-
-    private static void copyTree(File from, File to) throws IOException {
-        if (from.isDirectory()) {
-            if (!to.isDirectory() && !to.mkdirs()) throw new IOException("cannot create " + to);
-            File[] l = from.listFiles();
-            if (l != null) for (File f : l) copyTree(f, new File(to, f.getName()));
-        } else Files.copy(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-    }
 
     // ---- The readiness check before the host starts (Readiness.java, app/README.md "Readiness check"): the Vulkan facts of the driver this game starts with, against the
     // host's needs and the game's readiness.tsv. Required items missing: a dialog names them with the GPU and driver, and the player goes back or tries anyway; degraded
@@ -658,12 +648,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     /** Where a user line with this key came from, for the [RED] line: the last of env.txt, the game's settings, env-<id>.txt that has it */
     private String switchFrom(String key, File files, String id) {
-        String from = "env.txt";
-        if (has(envLines(Prefs.gameEnv(this, id)), key)) from = "the game's settings";
-        if (has(quietEnv(new File(files, "env-" + id + ".txt")), key)) from = "env-" + id + ".txt";
-        return from;
+        return GameLaunchPolicy.resolveSwitchSource(key, id, envLines(Prefs.gameEnv(this, id)), quietEnv(new File(files, "env-" + id + ".txt")));
     }
-    private static boolean has(List<String> lines, String key) { for (String kv : lines) if (kv.substring(0, kv.indexOf('=')).trim().equals(key)) return true; return false; }
 
     /**
      * The environment the launcher's settings give the game, in start()'s order before the user's lines (which come after and win): Game resolution, frame generation,
@@ -673,12 +659,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** The display's refresh rate in whole Hz (60, 90, 120...), 60 when it can't be read */
     private int displayHz() {
         android.view.Display d = getDisplay();
-        int hz = d == null ? 60 : Math.round(d.getRefreshRate());
-        return hz >= 30 && hz <= 240 ? hz : 60;
+        return GameLaunchPolicy.normalizeDisplayHz(d == null ? 60 : Math.round(d.getRefreshRate()));
     }
 
     private int capDisplayHz(int maximum) {
-        return Math.max(60, Math.min(maximum, Math.max(displayHz(), Prefs.displayMaxHz(getDisplay()))));   // PEANUTS: the menus' display rule (Prefs.displayMaxHz)
+        return GameLaunchPolicy.capDisplayHz(displayHz(), Prefs.displayMaxHz(getDisplay()), maximum);   // PEANUTS: the menus' display rule (Prefs.displayMaxHz)
     }
     /** PEANUTS: the frame limit a stored one runs at on this game's display: a 90 or 120 above the display's highest refresh rate is kept and runs at that rate (fps cap audit B5) */
     private int onScreen(int stored) { return FrameRateCaps.onScreen(stored, Prefs.displayMaxHz(getDisplay())); }
@@ -731,7 +716,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             else if (fv != null) {   // PEANUTS: a cap without a variant of its own (Ys X: Nordics' 30; its 60 starts one) starts the game's own code at that cap, not Game owned
                 fpsVariantMissing = true;
                 fpsModeAtStart = FrameRateCaps.GAME_OWNED;
-                String note = "[nxlaunch] frame rate: the build has no complete " + fv + " variant (pack.tsv variant row and " + fv + "/main.patched.bin): started Game owned";
+                String note = GameLaunchPolicy.formatFpsVariantMissingNote(fv);
                 // PEANUTS: the 60 only the default (FrameRateCaps.defaultLimit), not the player's pick: the log line alone, no toast (the game as it is works)
                 List<String> to = Prefs.chosenFpsCap(this, id) ? unknownNotes : quietNotes;
                 if (!to.contains(note)) to.add(note);   // settingsEnv runs for the readiness check too
@@ -798,7 +783,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (fpsVariantAtStart != null) {   // PEANUTS: the frame rate's variant (its code; its RomFS overlay goes in with the start's other overlays) wins over an aspect variant: one main a run
             env.add("DM_PATCH_VARIANT=" + fpsVariantAtStart);
             env.add("DM_PRESENT_INTERVAL=display");   // the variant is made for one frame a display tick (Animal Crossing: New Horizons' mod sets the swap interval to 1)
-            if (variant != null) shapeNote = "[nxlaunch] aspect ratio: the " + variant + " variant is not started with the frame rate's " + fpsVariantAtStart + " variant";
+            if (variant != null) shapeNote = GameLaunchPolicy.formatAspectConflictNote(variant, fpsVariantAtStart);
             variant = null;
         }
         if (variant != null) {   // Game settings › Aspect ratio: the pack's native-aspect modules (<pack>/<variant>/, loader.c) and the picture shown at that aspect
@@ -812,7 +797,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             android.graphics.Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
             String shape = ScreenShape.ratio(b.width(), b.height(), orientationFixed());
             if (shape != null) env.add("DM_VK_PICTURE_ASPECT=" + shape);
-            shapeNote = ("[nxlaunch] aspect ratio: screen shape, window " + b.width() + "x" + b.height() + (orientationFixed() ? " (landscape)" : "") + (shape == null ? ": about 16:9, nothing passed" : " -> " + shape));
+            shapeNote = GameLaunchPolicy.formatScreenShapeNote(b.width(), b.height(), orientationFixed(), shape);
         }
         int picSize = Prefs.pictureSize(this, id);   // the in-game panel's Picture size; 100 (the default) is not passed
         if (picSize < PictureFit.SIZE_MAX) env.add("DM_VK_PICTURE_SIZE=" + picSize);
@@ -860,18 +845,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     /** The driver choice the check's environment loads: the launcher's own (Prefs.driverChoice), the system driver for a user line DM_VK_DRIVER=system, else null (Recommend.probedChoice) */
     private String probedChoice(String[] denv, String id) {
-        String line = null;
-        for (String kv : denv) if (kv.startsWith("DM_VK_DRIVER=")) line = kv;
+        String line = GameLaunchPolicy.lastEnvEntry(denv, "DM_VK_DRIVER=");
         GpuDriver.Info i = GpuDriver.selected(this, id);
         String own = i == null ? null : "DM_VK_DRIVER=" + i.dir.getPath();
         return Recommend.probedChoice(line, own, Prefs.driverChoice(this, id));
     }
     private volatile boolean probeDone;
 
-    private List<String> quietEnv(File f) {
-        try { return f.isFile() ? envLines(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)) : new ArrayList<>(); }
-        catch (IOException | SecurityException e) { return new ArrayList<>(); }
-    }
+    private List<String> quietEnv(File f) { return GameLaunchPolicy.readEnvFileQuiet(f); }
 
     private void readinessDecide(String id, String vulkan) {
         Profile p = Profile.of(id);
@@ -894,56 +875,46 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         try { Files.write(new File(getExternalFilesDir(null), "readiness-" + id + ".txt").toPath(), report.getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { /* the screen's report leaves it out */ }
         readinessDone = true;
         List<Readiness.Check> fails = Readiness.of(l, Readiness.Status.FAIL), warns = Readiness.of(l, Readiness.Status.WARNING);
-        String gpu = "GPU: " + Readiness.gpu(f) + "\nMemory: " + f.get("ram_gib") + " GiB as Android reports it.";
+        String gpu = GameLaunchPolicy.formatGpuSummary(Readiness.gpu(f), f.get("ram_gib"));
         // The notice is short (what is missing, by name); Details has each item's sentence, the GPU and Copy report
         if (!fails.isEmpty()) {
             if (dev.peanuts.build.ShaderCapture.active(this)) { fail(readinessLine); return; }   // PEANUTS: report preparation failure to Build, no Play prompt
-            StringBuilder m = new StringBuilder("Missing: ");
-            for (Readiness.Check c : fails) m.append(c.title).append(", ");
-            m.setLength(m.length() - 2);
-            // Without placed memory maps the GPU sees none of the game's memory: draws are off (vka_draw.c), so the result is certain, not "may"
+            List<String> failTitles = new ArrayList<>(fails.size());
             boolean placed = false;
-            for (Readiness.Check c : fails) placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
+            for (Readiness.Check c : fails) {
+                failTitles.add(c.title);
+                placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
+            }
             GpuDriver.Info drv = GpuDriver.selected(this, id);
+            String driverLabel = drv == null ? null : drv.label();
             boolean custom = Readiness.customDriversFit(f);   // the custom drivers are Adreno drivers: no help on another GPU (its reported vendor ID)
             // PEANUTS: Android 12 (API 31/32): the app runs there, games need Android 13 (Readiness's android.sdk row fails only below 33): said plainly, in place of the rest
             boolean android12 = Build.VERSION.SDK_INT < 33 && Readiness.failed(fails, "android.sdk");
-            if (android12) m.append(android12Note(custom));   // PEANUTS
-            else if (placed && dev.peanuts.ui.MaliDriver.arm(f)) m.append(dev.peanuts.ui.MaliDriver.advice(drv == null ? null : drv.label(), f));   // PEANUTS: on Mali a PanVK build with placed maps, never System (#262)
-            else if (placed && drv == null && !custom) m.append(".\n\nThis GPU's own driver has no placed memory maps, so nothing is drawn: the screen stays black while the game runs. "
-                    + "The custom drivers the app can install are for Adreno GPUs only, so this phone cannot draw the game yet.");
-            else if (placed) m.append(".\n\nWith this GPU driver (").append(drv == null ? "System" : drv.label()).append(") nothing is drawn: the screen stays black while the game runs. ")
-                    .append(drv == null ? "Pick a custom driver that has placed memory maps" : "Pick System (the phone's own driver)")
-                    .append(" in Settings › GPU driver, or in this game's Game settings.");
-            else m.append(custom ? ".\n\nThe game may stop or draw wrongly. A custom GPU driver (Settings › GPU driver) may help." : ".\n\nThe game may stop or draw wrongly.");
-            readinessDialog("Not ready for this game", m.toString(), details(fails, warns, gpu), report, placed ? "Start anyway (black screen)" : "Try anyway", true);
+            String maliAdvice = !android12 && placed && dev.peanuts.ui.MaliDriver.arm(f) ? dev.peanuts.ui.MaliDriver.advice(driverLabel, f) : null;   // PEANUTS: on Mali a PanVK build with placed maps, never System (#262)
+            String msg = GameLaunchPolicy.readinessFailureMessage(failTitles, android12, placed, custom, driverLabel, maliAdvice);
+            readinessDialog("Not ready for this game", msg, details(fails, warns, gpu), report, placed ? "Start anyway (black screen)" : "Try anyway", true);
         } else {   // warnings only ("Ready, with limits"): no notice at the start, it stopped every start; the log has the line (readinessLine) and Settings › Readiness check the details
             start();
         }
     }
 
     // PEANUTS begin: Android 12's start-up notice (readinessDecide), after the "Missing: ..." list
-    static String android12Note(boolean adreno) {
-        return "\n\nAndroid 12: games need Android 13 or newer"
-                + (adreno ? ", or a Snapdragon GPU driver that provides Vulkan 1.3 (Settings › GPU driver). Without one the game may stop at start or draw nothing."
-                          : ". The custom GPU drivers are for Snapdragon (Adreno) GPUs only, so they cannot help on this phone.")
-                + "\n\nThe rest of the app works on Android 12: library, settings, imports and saves.";
-    }
+    static String android12Note(boolean adreno) { return GameLaunchPolicy.android12Note(adreno); }
     // PEANUTS end
 
     /** The Details of the start-up notice: each failure and warning with its sentence, then the GPU and memory */
     private static String details(List<Readiness.Check> fails, List<Readiness.Check> warns, String gpu) {
         StringBuilder m = new StringBuilder();
-        for (Readiness.Check c : fails) m.append("✕ ").append(c.title).append(": ").append(c.message).append("\n\n");
-        for (Readiness.Check c : warns) m.append("! ").append(c.title).append(": ").append(c.message).append("\n\n");
+        for (Readiness.Check c : fails) GameLaunchPolicy.appendCheckEntry(m, "\u2715", c.title, c.message);
+        for (Readiness.Check c : warns) GameLaunchPolicy.appendCheckEntry(m, "!", c.title, c.message);
         return m.append(gpu).toString();
     }
 
     /** What the notice was about (the warnings, the GPU and driver): "Don't show again" holds until one of them changes */
     private static String warnKey(Map<String, String> f, List<Readiness.Check> warns) {
-        StringBuilder s = new StringBuilder(Readiness.gpu(f));
-        for (Readiness.Check c : warns) s.append('|').append(c.title);
-        return Integer.toHexString(s.toString().hashCode());
+        List<String> titles = new ArrayList<>(warns.size());
+        for (Readiness.Check c : warns) titles.add(c.title);
+        return GameLaunchPolicy.readinessWarnKey(Readiness.gpu(f), titles);
     }
 
     /**
@@ -1043,8 +1014,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             extra.removeAll(dev.peanuts.build.GameEnv.own(this, false));   // the app's own lines that earlier versions wrote here (OwnEnv): set below, not the player's
             user.addAll(extra);   // the game's own lines (its Game settings): after env.txt, so they win for this game
             List<String[]> fromFiles = new ArrayList<>();   // for the log's [adv] lines
-            for (String l : envTxt) fromFiles.add(new String[] {l, "env.txt"});
-            for (String l : extra) fromFiles.add(new String[] {l, "Extra environment"});
+            GameLaunchPolicy.appendEnvSourcePairs(fromFiles, envTxt, "env.txt");
+            GameLaunchPolicy.appendEnvSourcePairs(fromFiles, extra, "Extra environment");
             advNotes = AdvancedSettings.notes(this, id, PROTECTED, fromFiles);
             user.addAll(guard(userEnv(new File(files, "env-" + id + ".txt")), "env-" + id + ".txt", testApp()));   // and env-<title ID>.txt (adb), the same for one game
             // the save is the application's: a program pack (a Switch 2 Edition's program 1, its pack.tsv's application row) keeps the game's save, as on the console;
@@ -1053,10 +1024,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             File save = dev.peanuts.build.ShaderCapture.save(this);   // PEANUTS: a preparation boot never opens the player's save
             if (save == null) { save = saveDir(files, game, saveId); beforeNewBuild(save, game, id, saveId, packDir); }   // PEANUTS: beforeNewBuild (#514)
             SaveGuard.start(this);   // the quick menu's Save guard watches the save from its lock on (the Peanuts tab; none for a preparation boot)
-            File temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));   // PEANUTS: save is chosen above
+            File temp = GameLaunchPolicy.ensureDir(new File(files, "temp/" + id)), root = GameLaunchPolicy.ensureDir(new File(files, "root"));   // PEANUTS: save is chosen above
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so
             // every link failed there and no game saw its DLC (peanuts-docs/reference/packing.md "DLC links in shared storage"). Their targets stay where they are
-            File aoc = aocLinks(mkdirs(new File(getFilesDir(), "aoc/" + id)), game, pack, nupFd);
+            File aoc = aocLinks(GameLaunchPolicy.ensureDir(new File(getFilesDir(), "aoc/" + id)), game, pack, nupFd);
             Pack.removeDir(new File(files, "aoc/" + id));   // the folder earlier builds used (empty, or links on a device that took them)
             log = new File(LogProvider.dir(this), id + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
             pruneLogs(id);
@@ -1133,28 +1104,22 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             env.addAll(dev.peanuts.mods.ModRuntime.sdcardEnv(modHome, id, packDir));   // PEANUTS: the SD card, with the mods' SD card files first (Cobalt)
             File fpsRomfs = fpsVariantAtStart == null ? null : pack.variantRomfs(fpsVariantAtStart);   // PEANUTS: the frame rate variant's game data (made by the pack step from the player's own files), first: its code needs it
             if (fpsRomfs != null) {
-                String chain = null;
-                for (String kv : env) if (kv.startsWith(SceneRes.ENV + "=")) chain = kv.substring(SceneRes.ENV.length() + 1);   // the line in force so far (the mods' or the scene's): kept after it
                 // PEANUTS: the enabled mods' copies of the variant's files, merged into the variant's (VariantMerge), ahead of it: else the variant's copy hid the mod's whole file
                 dev.peanuts.mods.VariantMerge.Result merged = dev.peanuts.mods.VariantMerge.merge(fpsRomfs, pack.variantOriginals(fpsVariantAtStart),
                         dev.peanuts.mods.ModRuntime.romfsDirs(modHome, id, packDir),   // PEANUTS: direct NSP/XCI mod home
                         new File(getFilesDir(), "mods_stage/" + id.toUpperCase(java.util.Locale.ROOT) + "/variant-romfs"), fpsVariantAtStart);
                 for (String n : merged.notes) if (!quietNotes.contains(n)) quietNotes.add(n);
-                env.add(SceneRes.ENV + "=" + (merged.root != null ? merged.root.getPath() + ":" : "") + fpsRomfs.getPath() + (chain != null && !chain.isEmpty() ? ":" + chain : ""));
+                String prefix = (merged.root != null ? merged.root.getPath() + ":" : "") + fpsRomfs.getPath();
+                GameLaunchPolicy.appendOverlayChain(env, SceneRes.ENV, prefix, null);
             }
             // The UI at the picture's shape (pack_android.py ui_overlay): the game's widgets re-anchored for a shape other than 16:9, a RomFS overlay made from the player's
             // files. Its one file (a patch pak of its own name) is in no other root, so it goes after the line in force so far (the mods', the scene's, the variant's)
             String uiOverlay = Pack.uiOverlay(pack, packDir, env);
-            if (uiOverlay != null) {
-                String chain = null;
-                for (String kv : env) if (kv.startsWith(SceneRes.ENV + "=")) chain = kv.substring(SceneRes.ENV.length() + 1);
-                env.add(SceneRes.ENV + "=" + (chain != null && !chain.isEmpty() ? chain + ":" : "") + uiOverlay);
-            }
+            if (uiOverlay != null) GameLaunchPolicy.appendOverlayChain(env, SceneRes.ENV, null, uiOverlay);
             String modCheats = dev.peanuts.mods.ModRuntime.cheatsEnv(this, modHome, id, packDir);   // PEANUTS: mods beside the game; a code mod's cheats only with its build
             if (modCheats != null && !cheatsMerged) env.add(modCheats);   // PEANUTS: not beside upstream's own DM_CHEATS, which holds the mods' cheats then (cheatsEnv, ModCheats): the later line won, and the panel listed cheats the host did not run
             String resNote = resPresets.isEmpty() ? null   // the choice in force, for the log: which preset (or Advanced), and the window and scene it gave
-                    : "[nxlaunch] resolution " + Prefs.resolutionChoice(this, id) + (Prefs.resPreset(this, id).isEmpty() ? " (nothing chosen: the earlier settings' match or the default)" : "")
-                    + ": window " + Prefs.startWindow(this, id) + ", scene " + (sceneName.isEmpty() ? "the game's own palette" : sceneName);
+                    : GameLaunchPolicy.formatResolutionNote(Prefs.resolutionChoice(this, id), Prefs.resPreset(this, id), Prefs.startWindow(this, id), sceneName);
             pinStart();   // Use fast cores (Game settings, Settings)
             skipStart();
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
@@ -1169,22 +1134,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             pruneLaunchParams(getCacheDir(), oeParam);
             dev.peanuts.build.ShaderCapture.environment(this, env);   // PEANUTS: isolated silent capture, after user overrides
             for (String k : Readiness.unknownSwitches(user, KNOWN_SWITCHES)) unknownNotes.add(Readiness.unknownLine(k, switchFrom(k, files, id), KNOWN_SWITCHES));
-            boolean stretch = false;
-            String testCrash = null;
-            int picSize = PictureFit.SIZE_MAX;
-            float picAspect = 16f / 9f;
-            String ctl = null;
-            for (String kv : env) {   // the last line wins, as for the host
-                if (kv.startsWith("DM_OVERLAY=")) overlayEnv = !kv.substring(11).trim().equals("0");
-                if (kv.startsWith("DM_VK_STRETCH=")) stretch = envOn(kv.substring(14));
-                if (kv.startsWith("DM_VK_PICTURE_SIZE=")) picSize = PictureFit.size((int) envNum(kv.substring(19)));
-                if (kv.startsWith("DM_VK_PICTURE_ASPECT=")) {   // w:h, as the present reads it
-                    String[] wh = kv.substring(21).trim().split(":");
-                    try { if (wh.length == 2 && Integer.parseInt(wh[0]) > 0 && Integer.parseInt(wh[1]) > 0) picAspect = Integer.parseInt(wh[0]) / (float) Integer.parseInt(wh[1]); } catch (NumberFormatException e) { /* the present ignores it too */ }
-                }
-                if (kv.startsWith("DM_CTL=")) ctl = kv.substring(7).trim();
-                if (kv.startsWith("DM_TEST_CRASH=")) testCrash = kv.substring(14).trim();
-            }
+            GameLaunchPolicy.EnvOverrides ov = GameLaunchPolicy.parseEnvOverrides(env, PictureFit.SIZE_MAX, 16f / 9f);
+            if (ov.overlayEnv != null) overlayEnv = ov.overlayEnv;
+            boolean stretch = ov.stretch;
+            String testCrash = ov.testCrash;
+            int picSize = ov.hasPicSize ? PictureFit.size(ov.picSizeRaw) : PictureFit.SIZE_MAX;
+            float picAspect = ov.picAspect;
+            String ctl = ov.ctl;
             runCtl = ctl == null || ctl.isEmpty() ? null : ctl;
             controls.setAspect(picAspect);
             controls.setPicture(runStretch = stretch, runPictureSize = picSize);
@@ -1202,8 +1158,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
             if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
             if (badDriverLine != null) Native.note(badDriverLine);   // PEANUTS: a known bad driver build (KnownDrivers)
-            Native.note("[nxlaunch] game: " + game + (nupFd >= 0 ? " (.nup used where it is, descriptor " + nupFd + ")" : Nup.isNup(game) ? " (.nup)" : dev.peanuts.build.NspDirect.isDirect(game) ? " (direct NSP/XCI)" : " (folder)") + ", DM_ROMFS " + romfs   // PEANUTS: direct NSP/XCI label
-                    + ", pack " + packDir);
+            Native.note(GameLaunchPolicy.formatGameSourceNote(game, nupFd, Nup.isNup(game), dev.peanuts.build.NspDirect.isDirect(game), romfs, packDir));   // PEANUTS: direct NSP/XCI label
             Native.note("[nxlaunch] save: " + save + " (" + saveHow + ")" + (saveNote != null ? "; " + saveNote : ""));
             if (cheatNote != null) Native.note(cheatNote);
             // PEANUTS: -PnxGenericHost=true loads libnxhost.so (one for every title), not libnxhost_<id>.so
@@ -1221,8 +1176,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (String n : quietNotes) Native.note(n);   // PEANUTS
             { String t = dev.peanuts.smooth.DevView.startToast(this, unknownNotes); if (t != null) android.widget.Toast.makeText(this, t.replace("[RED] ", ""), android.widget.Toast.LENGTH_LONG).show(); }   // PEANUTS: Developer view off: a switch nothing reads goes to the log only
             if (!refused.isEmpty()) {
-                String msg = "not taken: " + String.join(", ", refused) + ": the launcher sets the game's paths (DM_SAVE, DM_ROMFS, DM_TEMP, DM_ROOT, DM_AOC_DIR, HOME) and online play's keys (PN_ONLINE*, PN_NEXTENDO_*)"   // PEANUTS: online play's keys (OnlineEnv)
-                        + (testApp() ? "; DM_SAVE is taken from env-<title ID>.txt only" : "");
+                String msg = GameLaunchPolicy.formatRefusedEnvMessage(refused, testApp());
                 Native.note("[RED] env: " + msg);
                 if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Environment lines " + msg, android.widget.Toast.LENGTH_LONG).show();   // PEANUTS: Developer view off: the log only
             }
@@ -1254,8 +1208,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** The run's live control file (DM_CTL), null when an env line turned it off: the in-game panel's changes then apply at the next start */
     private static String runCtl;
     /** A numeric switch's value as the host reads it: a number other than 0 is on */
-    static boolean envOn(String v) { return envNum(v) != 0; }
-    static double envNum(String v) { try { return Double.parseDouble(v.trim()); } catch (NumberFormatException e) { return 0; } }
+    static boolean envOn(String v) { return GameLaunchPolicy.envOn(v); }
+    static double envNum(String v) { return GameLaunchPolicy.envNum(v); }
 
     /** Whether the running game takes live switches (DM_CTL): the in-game panel says "applies at the next start" otherwise */
     boolean live() { return hostRunning && runCtl != null; }
@@ -1407,10 +1361,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     // never runs beside the game (SaveUi asks SaveStore.inUse); the process ending releases it ----
     /** Launch parameter files of earlier switches (oe-launch-*.bin in the cache), except the one this start reads; a file younger than 30 s may be a start's still on its way */
     private static void pruneLaunchParams(File cacheDir, String keep) {
-        File[] list = cacheDir == null ? null : cacheDir.listFiles((d, name) -> name.startsWith("oe-launch-") && name.endsWith(".bin"));
-        if (list == null) return;
-        long cutoff = System.currentTimeMillis() - 30_000L;
-        for (File f : list) if (!f.getAbsolutePath().equals(keep) && f.lastModified() < cutoff && !f.delete()) android.util.Log.w("nxnative", "cannot delete " + f);
+        for (File f : GameLaunchPolicy.pruneLaunchParams(cacheDir, keep, System.currentTimeMillis() - 30_000L)) {
+            android.util.Log.w("nxnative", "cannot delete " + f);
+        }
     }
 
     /**
@@ -1501,17 +1454,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     static boolean testApp() { return true; }   // NX_PLAY was false in every Peanuts build, the release too; Banana Native's play app (-PnxPlay) is gone
 
-    private static File mkdirs(File d) throws IOException {
-        if (!d.isDirectory() && !d.mkdirs()) throw new IOException("cannot create " + d);
-        return d;
-    }
-
-    /**
-     * DM_AOC_DIR/<index> → each DLC's RomFS folder in the game folder, or DM_AOC_DIR/<index>.nup → the .nup (hle_fs.c aoc_dir; Pack.aocLinks), as symbolic links in
-     * app storage. A .nup used where it is (nupFd ≥ 0): the link's target is fd:<n>/<name>, which the host reads with readlink (nothing is at that path).
-     * A link that cannot be made, or a pack.tsv aoc row whose DLC the game's folder or .nup has not got (Pack.aocLinks skipped), is a [RED] line in the run's
-     * log (aocProblems): the game runs without that DLC
-     */
     private File aocLinks(File dir, File game, Pack pack, int nupFd) {
         List<String> skipped = new ArrayList<>();
         Map<String, String> links = pack.aocLinks(game, skipped);
@@ -1519,7 +1461,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         for (String p : Pack.makeAocLinks(dir, links, t -> nupFd >= 0 ? PickedPath.forHost(t, game, nupFd) : t, (target, path) -> {
             try { Os.symlink(target, path); } catch (ErrnoException e) { throw new IOException(android.system.OsConstants.errnoName(e.errno) + " (" + e.getMessage() + ")"); }
         })) aocProblems.add("[RED] [nxlaunch] DLC: " + p);
-        aocLine = "[nxlaunch] DLC: " + links.size() + " link" + (links.size() == 1 ? "" : "s") + " in DM_AOC_DIR " + dir + (links.isEmpty() ? "" : " " + links.keySet());
+        aocLine = GameLaunchPolicy.formatAocSummaryLine(links.size(), dir, links.keySet());
         aocMap = links;   // PEANUTS: versionNotes says which DLC file each link gave the game
         return dir;
     }
@@ -1580,31 +1522,22 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     // (TESTING.md, Diagnostic switches: chmod 666 after writing it). The run goes on without the switches and the log says why
     private String envProblem;
     private List<String> userEnv(File f) {
-        if (!f.exists()) return new ArrayList<>();
-        try {
-            return envLines(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
-        } catch (IOException | SecurityException e) {
-            envProblem = f + " exists but cannot be read (" + e + "): no switches from it this run; after writing it with adb, chmod 666 it";
-            return new ArrayList<>();
-        }
+        String[] problem = new String[1];
+        List<String> lines = GameLaunchPolicy.readUserEnvFile(f, problem);
+        if (problem[0] != null) envProblem = problem[0];
+        return lines;
     }
 
     /** KEY=VALUE lines; blank lines and # comments skipped */
-    static List<String> envLines(String text) {
-        List<String> out = new ArrayList<>();
-        for (String l : text.split("\n")) {
-            l = l.trim();
-            if (!l.isEmpty() && !l.startsWith("#") && l.indexOf('=') > 0) out.add(l);
-        }
-        return out;
-    }
+    static List<String> envLines(String text) { return GameLaunchPolicy.envLines(text); }
 
     /** The newest KEEP_LOGS logs of this game are kept (each game's logs are <title ID>-<time>.log: one game's runs never push another's out) */
     private void pruneLogs(String id) {
         File[] logs = LogProvider.dir(this).listFiles((d, n) -> n.startsWith(id + "-") && n.endsWith(".log"));
-        if (logs == null || logs.length < KEEP_LOGS) return;
-        Arrays.sort(logs, Comparator.comparingLong(File::lastModified));
-        for (int i = 0; i <= logs.length - KEEP_LOGS; i++) { logs[i].delete(); ExitWatch.digestOf(logs[i]).delete(); }   // and its digest (the notice's), if any
+        for (File f : GameLaunchPolicy.selectLogsToPrune(logs, KEEP_LOGS)) {
+            f.delete();
+            ExitWatch.digestOf(f).delete();   // and its digest (the notice's), if any
+        }
     }
 
     /** The last lines of the log over the surface, once a second: until the game's first frame, then only with the setting on (TouchControls.showLog), or after a crash */
@@ -1613,29 +1546,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private void tail() {
         if (log == null) return;
         if (stopped || paused) { ui.postDelayed(this::tail, 2000); return; }   // the log does not move while the game is suspended
-        try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
-            long n = r.length(), from = Math.max(0, n - 2048);
-            byte[] b = new byte[(int) (n - from)];
-            r.seek(from);
-            r.readFully(b);
-            String text = new String(b, StandardCharsets.UTF_8);
-            // PEANUTS: look for the first-frame lines in everything written since the last look, not only the last 2 KB shown: a game whose long stats lines follow them
-            // within the second (Ys X: Nordics) kept the log over the picture for the whole run
-            if (!drawing && tailSeen < from) {
-                long s0 = Math.max(tailSeen, from - (1 << 18)); byte[] m = new byte[(int) (from - s0)]; r.seek(s0); r.readFully(m);
-                String more = new String(m, StandardCharsets.UTF_8);
-                if (more.contains("[nvn] frame ") || more.contains("[longframe]") || more.contains("window frame rate") || more.contains("[vk] fps: ")) drawing = true;   // PEANUTS: [vk] fps: a guest Vulkan game logs no NVN line
-            }
-            tailSeen = n;
-            // PEANUTS end
-            if (text.contains("[nvn] frame ") || text.contains("[longframe]") || text.contains("window frame rate") || text.contains("[vk] fps: ")) drawing = true;   // the host logs these once frames are presented   // PEANUTS: [vk] fps: counted at each present (vka_fps.c), also a guest Vulkan game's
+        try {
+            GameLaunchPolicy.TailRead r = GameLaunchPolicy.readLogTail(log, tailSeen, drawing);
+            tailSeen = r.newSeen;
+            if (r.firstFrameSeen) drawing = true;   // PEANUTS: [vk] fps: counted at each present (vka_fps.c), also a guest Vulkan game's
+            String text = r.rawText;
+            long from = r.fromOffset;
             if (LogDigest.runFailed(text, from > 0)) failed = true;   // PEANUTS(upstream-candidate): not a game's own "[game] … FATAL" line (LogDigest.runFailed)
             overlay.setVisibility(!drawing || failed || TouchControls.showLog(this) ? View.VISIBLE : View.GONE);
             dev.peanuts.ui.StartCover.tail(this, overlay, drawing, failed, TouchControls.showLog(this));   // PEANUTS: the start screen goes at the first frame, a failure shows its card
-            String[] lines = text.split("\n");
-            StringBuilder s = new StringBuilder();
-            for (int i = Math.max(from > 0 ? 1 : 0, lines.length - 8); i < lines.length; i++) s.append(lines[i]).append('\n');
-            overlay.setText(s.toString().trim());
+            overlay.setText(r.displayText);
         } catch (IOException ignored) { /* next time */ }
         ui.postDelayed(this::tail, dev.peanuts.ui.StartCover.next(1000));   // PEANUTS: every 250 ms while the start screen waits for the first frame
     }
@@ -1707,15 +1627,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** PEANUTS: the rates the host holds now (Native.fpsCapStatus' second), as SidePanel.refresh takes them: none in a build without a cap, -1 (not known: the last run's,
      *  or the profile's) until the game presents (its main is not known before) */
     /** PEANUTS: whether the thermal cap holds rates above 30 at 30 now (Native.fpsCapStatus' fifth; a profile's thermal_cap) */
-    static boolean heldForHeat() {
-        try { String[] f = Native.fpsCapStatus().split(" "); return f.length > 4 && f[4].equals("1"); } catch (RuntimeException e) { return false; }
-    }
-    static int liveRates() {
-        try {
-            String[] f = Native.fpsCapStatus().split(" ");
-            return Integer.parseInt(f[0]) < 0 ? 0 : Integer.parseInt(f[2]) > 0 ? Integer.parseInt(f[1]) : -1;
-        } catch (RuntimeException e) { return -1; }
-    }
+    static boolean heldForHeat() { return GameLaunchPolicy.isHeldForHeat(safeFpsCapStatus()); }
+    static int liveRates() { return GameLaunchPolicy.parseLiveRates(safeFpsCapStatus()); }
+    private static String safeFpsCapStatus() { try { return Native.fpsCapStatus(); } catch (RuntimeException e) { return null; } }
     private dev.peanuts.ui.GameControls.Host peanutsControls() {
         GameActivity act = this;
         return new dev.peanuts.ui.GameControls.Host() {
@@ -1761,9 +1675,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 boolean pending = fpsRestartRequired(v) || (v == FrameRateCaps.GAME_OWNED) != gameOwnedAtStart();
                 if (!pending) return onScreen(v);   // PEANUTS: a stored 120 on a 60 Hz display runs at 60
                 // the limit the host holds now (fpsCapStatus' fourth: a pick applied live since the start), else the start's
-                String[] f = Native.fpsCapStatus().split(" ");
-                int held = f.length > 3 ? Integer.parseInt(f[3]) : 0;
-                return held > 0 ? held : fpsModeAtStart;
+                return GameLaunchPolicy.parseCapRunningFallback(safeFpsCapStatus(), fpsModeAtStart);
             }
             @Override public int capRate(int v) {
                 if (Prefs.limited(titleId())) return v == FrameRateCaps.GAME_OWNED ? 0 : v <= 0 ? 60 : v;
@@ -1786,12 +1698,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (!Prefs.limited(titleId())) return null;
                 int v = cap();
                 boolean pending = fpsRestartRequired(v) || (v == FrameRateCaps.GAME_OWNED) != gameOwnedAtStart();
-                String restart = pending ? "Restart the game to apply " + Prefs.paceLabel(v) + ". " : "";
-                // PEANUTS: "Above 60 fps is experimental" only where something above 60 is offered; the display's limit when it greys a cap or holds a stored one lower
-                String high = FrameRateCaps.above60(Prefs.paceOffered(act, titleId())) ? "Above 60 fps is experimental. " : "";
-                String runs = Prefs.screenRunsNote(act, titleId()), why = Prefs.screenNote(act, titleId());
-                if (fpsVariantMissing) restart = Prefs.FPS_VARIANT_MISSING + " " + restart;   // PEANUTS: the cap's variant is not in the build (Profile.fpsVariant)
-                return restart + (runs != null ? runs + " " : why != null ? why + " " : "") + high + "Switching to or from Game owned applies on the next start.";
+                return GameLaunchPolicy.formatCapNote(false, Prefs.HEAT_TEXT, true, pending, Prefs.paceLabel(v),
+                        fpsVariantMissing, Prefs.FPS_VARIANT_MISSING, Prefs.screenRunsNote(act, titleId()),
+                        Prefs.screenNote(act, titleId()), FrameRateCaps.above60(Prefs.paceOffered(act, titleId())));
             }
         };
     }
@@ -1832,9 +1741,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private void panelHint(FrameLayout root) {
         if (Prefs.panelHinted(this)) return;
         Prefs.panelHinted(this, true);
-        int how = Prefs.panelPad(this);
-        String pad = how == PadPanel.OPEN_OFF ? "" : how == PadPanel.OPEN_HOME ? "\nController: press Home" : how == PadPanel.OPEN_MINUS_PLUS ? "\nController: hold − and +"
-                : "\nController: press Home, or hold − and +";
+        String pad = GameLaunchPolicy.panelHintPadLine(Prefs.panelPad(this), PadPanel.OPEN_OFF, PadPanel.OPEN_HOME, PadPanel.OPEN_MINUS_PLUS);
         TextView h = new TextView(this);
         h.setText("Menu: swipe in from the right edge, or press Back" + pad);
         h.setTextColor(Color.WHITE);
