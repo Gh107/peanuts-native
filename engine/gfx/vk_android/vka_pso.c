@@ -2159,6 +2159,9 @@ static void pcl_open(void) {
     // and each one prepared every program again: Tears of the Kingdom's 20,016 in 303 s. Over DM_VK_PSO_PARTS_KEEP_MB (default 640; 0 = never kept) it starts empty,
     // so stale parts cannot pile up toward the 1024 MiB read limit (pl_slurp)
     size_t keep_max = (size_t)PSO_CFG_GET(pso_parts_keep_mb, 640u) << 20; int kept = 0;
+    const char *keep_env = pn_env_get("DM_VK_PSO_PARTS_KEEP_MB");
+    if ((!keep_env || !*keep_env) && keep_max > (192u << 20)) keep_max = (192u << 20);
+    size_t orig_n = n;
     if (st && sn == sizeof *st && st->magic == PSTAMP_MAGIC) {
         atomic_store(&g_prep_depth_zero, st->depth_zero ? 1 : 0);   // (the last run's depth mode holds whatever the cache)
         if (n && st->lib == vka_shader_lib_id() && st->pairs_id == g_pairs_id) { pdone = st->pairs_done; ldone = st->learn_done; uint32_t lm = st->learn_main & PSTAMP_LM_SET ? st->learn_main & ~PSTAMP_LM_SET : ldone; g_learn_main = lm <= ldone ? lm : ldone; }   // PEANUTS: an older host's stamp (no flag): all in the main file
@@ -2167,6 +2170,8 @@ static void pcl_open(void) {
     } else if (n && n <= keep_max) kept = 1; else n = 0;   // PEANUTS: kept (above)
     if (kept) VLOG("shader parts cache %s (%zu bytes) is of another shader library or list, or its stamp is gone: kept, the lists are walked again; the parts of unchanged "
                    "shaders are found in it, not compiled (over DM_VK_PSO_PARTS_KEEP_MB it starts empty)", g_pcl_path, n);
+    else if (orig_n > keep_max && !n)
+        VLOG("shader parts cache %s (%.1f MiB) exceeded %.0f MiB cap on stamp mismatch: rebuilding cleanly", g_pcl_path, (double)orig_n / 1048576.0, (double)keep_max / 1048576.0);
     free(st);
     if (atomic_load(&g_prep_depth_zero) < 0) {   // PEANUTS: a first start: the depth mode from this device's prewarm list or the profile's seed, else near = 0, so the parts are not prepared for the other one
         int dz = PSO_CFG_GET(pso_prep_depth0, -1); const char *src = "DM_VK_PSO_PREP_DEPTH0";
