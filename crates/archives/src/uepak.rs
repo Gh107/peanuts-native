@@ -2708,7 +2708,7 @@ pub fn build_uepak_v11(
                 encoded_entries.extend_from_slice(&stored_total.to_le_bytes());
             }
         }
-        if !(nblk_enc == 1 && !entry.encrypted) {
+        if nblk_enc != 1 || entry.encrypted {
             for sz in unpadded_sizes {
                 encoded_entries.extend_from_slice(&(sz as u32).to_le_bytes());
             }
