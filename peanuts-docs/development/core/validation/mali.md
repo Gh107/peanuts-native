@@ -16,6 +16,8 @@ ARM Mali devices test `MaliStock` (`VK_DRIVER_ID_ARM_PROPRIETARY`, `driver_id = 
 | `Xiaomi 2412DPC0AG` | `MT6899` / API 37 / `120 Hz` | Mali-G720 MC7 (`0xc401000`, ID 9) | `0.1.2` (run 2) | **9/9 PASS-FALLBACK** | `0x00` / `ShadowBufferPool` | **178.90** (`2.00 / 5.59 ms`) | `0.00 MiB` (`0 B`) | `+0.09 MiB` (`slope 0.01 MiB`) |
 | `Xiaomi 2412DPC0AG` | `MT6899` / API 37 / `120 Hz` | Mali-G720 MC7 (`0xc401000`, ID 9) | `0.1.3` (Std) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **185.66** (`1.53 / 5.39 ms`) | `0.00 MiB` (`0 B`) | `+0.07 MiB` (`slope 0.00 MiB`) |
 | `Xiaomi 2412DPC0AG` | `MT6899` / API 37 / `120 Hz` | Mali-G720 MC7 (`0xc401000`, ID 9) | `0.1.3` (SimMali) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **148.19** (`2.19 / 6.75 ms`) | `0.00 MiB` (`0 B`) | `+0.06 MiB` (`slope 0.00 MiB`) |
+| `Xiaomi 2511FPC34I` | `MT6899` / API 36 / `120 Hz` | Mali-G720 MC8 (`0xc401000`, ID 9) | `0.1.3` (Std) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **105.93** (`2.51 / 9.44 ms`) | `0.00 MiB` (`0 B`) | `+0.14 MiB` (`slope 0.09 MiB`) |
+| `Xiaomi 2511FPC34I` | `MT6899` / API 36 / `120 Hz` | Mali-G720 MC8 (`0xc401000`, ID 9) | `0.1.3` (SimMali) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **104.47** (`2.46 / 9.57 ms`) | `0.00 MiB` (`0 B`) | `+0.07 MiB` (`slope 0.00 MiB`) |
 
 ## Key ARM Mali findings
 
