@@ -156,7 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--inject",
         default="",
         metavar="NAME",
-        help="build with a compile-time TESTLAB_INJECT_<NAME> regression injection (leak, slow, bcn)",
+        help="build with a compile-time TESTLAB_INJECT_<NAME> regression injection (leak, slow, bcn, clear)",
     )
     return parser
 

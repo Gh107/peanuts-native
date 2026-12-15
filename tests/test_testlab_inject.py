@@ -49,7 +49,7 @@ BATTERY_TEXT = (
 
 class InjectionValidationTests(unittest.TestCase):
     def test_normalize_and_names(self):
-        self.assertEqual(testlab.INJECTIONS, ("leak", "slow", "bcn"))
+        self.assertEqual(testlab.INJECTIONS, ("leak", "slow", "bcn", "clear"))
         self.assertEqual(testlab.normalize_injection(""), "")
         self.assertEqual(testlab.normalize_injection(None), "")
         self.assertEqual(testlab.normalize_injection("LEAK"), "leak")
@@ -521,6 +521,7 @@ class InjectionSourceTests(unittest.TestCase):
         self.assertIn("#ifdef TESTLAB_INJECT_LEAK", tex)
         self.assertIn("#ifdef TESTLAB_INJECT_SLOW", exe)
         self.assertIn("#ifdef TESTLAB_INJECT_BCN", bcn)
+        self.assertIn("#ifdef TESTLAB_INJECT_CLEAR", exe)
         for path in (
             REPO / "engine/gfx/vk_android/vka_tex.c",
             REPO / "engine/gfx/vk_android/vka_exec.c",
