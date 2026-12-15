@@ -95,6 +95,11 @@
 #define PN_QUIRK_NO_SAMPLER_MINMAX (1 << 12)
 
 /**
+ * Tile-based GPU where mid-pass render-pass splits with LOAD_OP_LOAD cause costly tile store+reload; default DM_VK_CHUNK_PASS=0 when unset.
+ */
+#define PN_QUIRK_NO_MIDPASS_SPLIT (1 << 13)
+
+/**
  * Bitmask covering all 7 BCn format families (bits 0..6 = BC1..BC7).
  */
 #define PN_BCN_MASK_ALL 127
