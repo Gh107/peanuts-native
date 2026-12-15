@@ -1,8 +1,8 @@
 """Run the guest-buffer probe against drivers that advertise broken mapping behavior."""
-import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -112,7 +112,7 @@ int main(void){
  mp.memoryTypes[0].propertyFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
  char why[160];
  for(alias_mode=0;alias_mode<=1;alias_mode++){
-  int ok=vka_fd_probe(&f,(VkPhysicalDevice)1,(VkDevice)1,&mp,0,why,sizeof why);
+  int ok=vka_fd_probe(&f,(VkPhysicalDevice)1,(VkDevice)1,&mp,0,0,why,sizeof why);
   assert(ok==alias_mode);
   assert(strcmp(why,alias_mode?"passed bidirectional fixed alias and mprotect":"failed bidirectional fixed alias and mprotect")==0);
   assert(!buffers&&!memories&&maps==unmaps&&!mapped&&backing_fd<0);
@@ -127,23 +127,23 @@ int main(void){
 '''
 
 class PlacedMemoryProbeTest(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
+    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('cc'), 'Linux C compiler required')
     def test_advertised_but_broken_maps(self):
         source = (ROOT / 'engine/gfx/vk_android/vka_fd_alias.h').read_text()
         usage = source[source.index('static VkBufferUsageFlags vka_guest_usage'):source.index('typedef struct')]
         with tempfile.TemporaryDirectory(prefix='peanuts-placed-') as td:
             p = Path(td)
             (p / 'test.c').write_text(HARNESS.replace('USAGE', usage))
-            subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-I'+str(ROOT),
+            subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(ROOT),
                             '-I'+str(ROOT / 'third_party/vulkan-headers/include'), str(p / 'test.c'), '-o', str(p / 'test')], check=True)
             subprocess.run([str(p / 'test')], check=True)
 
-    @unittest.skipUnless(os.name == 'posix' and shutil.which('cc'), 'POSIX C compiler required')
+    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('cc'), 'Linux C compiler required')
     def test_fd_alias_probe_rejects_non_aliasing_export(self):
         with tempfile.TemporaryDirectory(prefix='peanuts-fd-alias-') as td:
             p = Path(td)
             (p / 'test.c').write_text(FD_HARNESS)
-            subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-I'+str(ROOT),
+            subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I'+str(ROOT),
                             '-I'+str(ROOT / 'third_party/vulkan-headers/include'), str(p / 'test.c'), '-o', str(p / 'test')], check=True)
             subprocess.run([str(p / 'test')], check=True)
 
