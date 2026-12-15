@@ -1121,6 +1121,11 @@ static void clear_color(const p_clear_color *c) {
     uint32_t lv, l0, nl; rt_range(im, v, hv, &lv, &l0, &nl);
     if (lv >= im->levels || !nl) return;
     VkRect2D rc; int part = scissored(im, lv, &rc);
+#ifdef TESTLAB_INJECT_CLEAR
+    // Testlab injection: ignore the bound scissor and clear the whole target, so a
+    // scissored clear writes outside its rectangle (gfx.clear.readback reads the wrong texel).
+    if (part) { uint32_t w, h; level_size(im, lv, &w, &h); rc = (VkRect2D){{0, 0}, {w, h}}; part = 0; }
+#endif
     if (!rc.extent.width) return;
     vka_fmt fl = f; fl.srgb = 0;   // in a pass the attachment is the sRGB view: the clear colour stays linear there
     vka_pclear pc = {c->index, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part, {.color = color_value(&f, c->rgba)}, {.color = color_value(&fl, c->rgba)}};

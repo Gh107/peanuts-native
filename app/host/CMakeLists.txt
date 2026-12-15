@@ -11,7 +11,7 @@ project(nxhost C ASM)
 
 # Testlab injection: build-time regression injections. Empty (the default) compiles the
 # engine unchanged; a name adds -DTESTLAB_INJECT_<NAME>=1 to nxhost and nxconformance.
-set(TESTLAB_INJECT "" CACHE STRING "Testlab regression injection name (e.g. leak, slow, bcn); empty for a normal build")
+set(TESTLAB_INJECT "" CACHE STRING "Testlab regression injection name (e.g. leak, slow, bcn, clear); empty for a normal build")
 set(TESTLAB_INJECT_DEFINE "")
 if(NOT TESTLAB_INJECT STREQUAL "")
   string(TOUPPER "${TESTLAB_INJECT}" TESTLAB_INJECT_UPPER)
