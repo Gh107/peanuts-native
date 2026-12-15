@@ -517,6 +517,11 @@ class CliHelpTests(unittest.TestCase):
         self.assertIn("Exit codes: 0", text)
         self.assertIn("1 at least one (NEW-FAIL takes precedence", text)
         self.assertIn("2 input problem", text)
+        self.assertIn(
+            "min(max(regress_pct, 2 x baseline spread), spread_cap_pct)", text
+        )
+        self.assertIn("spread_cap_pct defaults to 30", text)
+        self.assertIn("tolerance capped at X%", text)
 
 
 class JudgeClientTimeoutTests(unittest.TestCase):

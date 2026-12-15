@@ -19,7 +19,9 @@ Per scenario, the first matching verdict wins:
   FIXED       listed in known as FAIL/SKIP but now passes
   NEW-SKIP    SKIP now, baseline had PASS/PASS-FALLBACK, not listed as SKIP in known
   REGRESSION  passes but a tracked metric is worse than baseline by more than regress_pct
-              (or max(regress_pct, 2 x baseline spread) when the baseline has a spread block)
+              (or min(max(regress_pct, 2 x baseline spread), spread_cap_pct) when the
+              baseline has a spread block; spread_cap_pct defaults to 30 and the reason
+              says "tolerance capped at X%" when the cap lowers the tolerance)
   REGRESSION? same as REGRESSION, but a performance_mode mismatch with the baseline,
               thermal throttling, or a single run (--repeat 1) leaves it unconfirmed:
               rerun in the same performance_mode or with --repeat 3, or re-baseline
