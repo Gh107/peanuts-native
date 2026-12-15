@@ -20,6 +20,9 @@
 #ifndef VK_DRIVER_ID_MESA_RADV
 #define VK_DRIVER_ID_MESA_RADV 3
 #endif
+#ifndef VK_DRIVER_ID_IMAGINATION_PROPRIETARY
+#define VK_DRIVER_ID_IMAGINATION_PROPRIETARY 7
+#endif
 #ifndef VK_DRIVER_ID_QUALCOMM_PROPRIETARY
 #define VK_DRIVER_ID_QUALCOMM_PROPRIETARY 8
 #endif
@@ -123,6 +126,7 @@ static vka_hal_info_t g_hal_info = {
 static vka_backend_class_t classify_backend(int driver_id, uint32_t vendor_id, uint32_t api_version) {
     (void)api_version;
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) return VKA_BACKEND_TURNIP;
+    if (driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY) return VKA_BACKEND_POWERVR;
     if (driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) return VKA_BACKEND_QUALCOMM_STOCK;
     if (driver_id == VK_DRIVER_ID_ARM_PROPRIETARY) return VKA_BACKEND_MALI_STOCK;
     if (driver_id == VK_DRIVER_ID_MESA_PANVK) return VKA_BACKEND_MALI_PANVK;
@@ -130,6 +134,7 @@ static vka_backend_class_t classify_backend(int driver_id, uint32_t vendor_id, u
         (driver_id == VK_DRIVER_ID_MESA_RADV && (vendor_id == 0x144du || vendor_id == 0x1002u))) {
         return VKA_BACKEND_XCLIPSE;
     }
+    if (vendor_id == 0x1010u) return VKA_BACKEND_POWERVR;
     if (vendor_id == 0x13b5u) return VKA_BACKEND_MALI_STOCK;
     if (vendor_id == 0x5143u) return VKA_BACKEND_QUALCOMM_STOCK;
     return VKA_BACKEND_GENERIC_FALLBACK;
@@ -150,6 +155,7 @@ static uint32_t recommended_flow_for_backend(vka_backend_class_t backend, int *a
         if (async_out) *async_out = 1;
         return 50u;
     case VKA_BACKEND_MALI_STOCK:
+    case VKA_BACKEND_POWERVR:
     case VKA_BACKEND_GENERIC_FALLBACK:
     default:
         if (async_out) *async_out = 0;
@@ -168,6 +174,7 @@ static uint32_t compute_quirks(vka_backend_class_t backend, const vka_hal_caps_i
         q |= PN_QUIRK_SMALL_PUSH_CONSTANTS;
     }
     if (!caps->has_sparse_binding) q |= PN_QUIRK_NO_SPARSE_BINDING;
+    if (!caps->has_sampler_minmax) q |= PN_QUIRK_NO_SAMPLER_MINMAX;
     switch (backend) {
     case VKA_BACKEND_TURNIP:
         q |= PN_QUIRK_HOST_SIGNALED_TIMELINE | PN_QUIRK_PREFER_AFBC_READONLY;
@@ -177,11 +184,14 @@ static uint32_t compute_quirks(vka_backend_class_t backend, const vka_hal_caps_i
         if (!caps->scaled_vertex_probed) q |= PN_QUIRK_SCALED_VERTEX_CVT;
         break;
     case VKA_BACKEND_MALI_STOCK:
-        q |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY;
+        q |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY | PN_QUIRK_NO_IMAGE_ALIASING;
         break;
     case VKA_BACKEND_MALI_PANVK:
     case VKA_BACKEND_XCLIPSE:
         q |= PN_QUIRK_PREFER_AFBC_READONLY;
+        break;
+    case VKA_BACKEND_POWERVR:
+        q |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY | PN_QUIRK_NO_IMAGE_ALIASING;
         break;
     case VKA_BACKEND_GENERIC_FALLBACK:
     default:
@@ -734,6 +744,7 @@ const char *vka_hal_backend_name(void) {
     case VKA_BACKEND_MALI_STOCK: return "MaliStock";
     case VKA_BACKEND_MALI_PANVK: return "MaliPanVk";
     case VKA_BACKEND_XCLIPSE: return "XclipseRadv";
+    case VKA_BACKEND_POWERVR: return "PowerVr";
     case VKA_BACKEND_GENERIC_FALLBACK: default: return "GenericFallback";
     }
 #endif

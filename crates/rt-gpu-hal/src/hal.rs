@@ -7,6 +7,7 @@ use core::ffi::c_char;
 
 /// Vulkan driver IDs matching `VkDriverId`.
 pub const VK_DRIVER_ID_MESA_RADV: i32 = 3;
+pub const VK_DRIVER_ID_IMAGINATION_PROPRIETARY: i32 = 7;
 pub const VK_DRIVER_ID_QUALCOMM_PROPRIETARY: i32 = 8;
 pub const VK_DRIVER_ID_ARM_PROPRIETARY: i32 = 9;
 pub const VK_DRIVER_ID_MESA_TURNIP: i32 = 18;
@@ -15,6 +16,7 @@ pub const VK_DRIVER_ID_SAMSUNG_PROPRIETARY: i32 = 21;
 
 /// PCI / Vulkan vendor IDs used when driver ID is unknown or zero.
 pub const VK_VENDOR_AMD: u32 = 0x1002;
+pub const VK_VENDOR_IMG: u32 = 0x1010;
 pub const VK_VENDOR_ARM: u32 = 0x13b5;
 pub const VK_VENDOR_SAMSUNG: u32 = 0x144d;
 pub const VK_VENDOR_QUALCOMM: u32 = 0x5143;
@@ -45,6 +47,10 @@ pub const PN_QUIRK_NO_D24_S8: u32 = 1 << 8;
 pub const PN_QUIRK_SMALL_PUSH_CONSTANTS: u32 = 1 << 9;
 /// Driver lacks `sparseBinding` feature support.
 pub const PN_QUIRK_NO_SPARSE_BINDING: u32 = 1 << 10;
+/// Driver has fragile `VK_IMAGE_CREATE_ALIAS_BIT` / aliased image memory handling; skip zero-shared & family aliasing.
+pub const PN_QUIRK_NO_IMAGE_ALIASING: u32 = 1 << 11;
+/// Driver lacks `VK_EXT_sampler_filter_minmax`.
+pub const PN_QUIRK_NO_SAMPLER_MINMAX: u32 = 1 << 12;
 
 /// Bitmask covering all 7 BCn format families (bits 0..6 = BC1..BC7).
 pub const PN_BCN_MASK_ALL: u8 = 0x7F;
@@ -68,6 +74,7 @@ pub enum PnGpuBackend {
     MaliPanVk = 3,
     XclipseRadv = 4,
     GenericFallback = 5,
+    PowerVr = 6,
 }
 
 #[repr(u8)]
@@ -165,6 +172,7 @@ pub struct PnHalProfile {
 pub fn classify_backend(driver_id: i32, vendor_id: u32, _api_version: u32) -> PnGpuBackend {
     match driver_id {
         VK_DRIVER_ID_MESA_TURNIP => PnGpuBackend::TurnipAdreno,
+        VK_DRIVER_ID_IMAGINATION_PROPRIETARY => PnGpuBackend::PowerVr,
         VK_DRIVER_ID_QUALCOMM_PROPRIETARY => PnGpuBackend::QualcommStock,
         VK_DRIVER_ID_ARM_PROPRIETARY => PnGpuBackend::MaliStock,
         VK_DRIVER_ID_MESA_PANVK => PnGpuBackend::MaliPanVk,
@@ -175,6 +183,7 @@ pub fn classify_backend(driver_id: i32, vendor_id: u32, _api_version: u32) -> Pn
             PnGpuBackend::XclipseRadv
         }
         _ => match vendor_id {
+            VK_VENDOR_IMG => PnGpuBackend::PowerVr,
             VK_VENDOR_ARM => PnGpuBackend::MaliStock,
             VK_VENDOR_QUALCOMM => PnGpuBackend::QualcommStock,
             _ => PnGpuBackend::GenericFallback,
@@ -193,6 +202,7 @@ pub fn lsfg_defaults_for_backend(
         PnGpuBackend::MaliStock => (50, false),
         PnGpuBackend::MaliPanVk => (50, true),
         PnGpuBackend::XclipseRadv => (65, true),
+        PnGpuBackend::PowerVr => (50, false),
         PnGpuBackend::GenericFallback => (50, false),
     };
     PnLsfgDefaults {
@@ -309,6 +319,9 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
     if !input.has_sparse_binding {
         quirks |= PN_QUIRK_NO_SPARSE_BINDING;
     }
+    if !input.has_sampler_minmax {
+        quirks |= PN_QUIRK_NO_SAMPLER_MINMAX;
+    }
 
     match backend {
         PnGpuBackend::TurnipAdreno => {
@@ -321,13 +334,20 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
             }
         }
         PnGpuBackend::MaliStock => {
-            quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY;
+            quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE
+                | PN_QUIRK_PREFER_AFBC_READONLY
+                | PN_QUIRK_NO_IMAGE_ALIASING;
         }
         PnGpuBackend::MaliPanVk => {
             quirks |= PN_QUIRK_PREFER_AFBC_READONLY;
         }
         PnGpuBackend::XclipseRadv => {
             quirks |= PN_QUIRK_PREFER_AFBC_READONLY;
+        }
+        PnGpuBackend::PowerVr => {
+            quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE
+                | PN_QUIRK_PREFER_AFBC_READONLY
+                | PN_QUIRK_NO_IMAGE_ALIASING;
         }
         PnGpuBackend::GenericFallback => {
             quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_PREFER_AFBC_READONLY;
@@ -396,6 +416,7 @@ pub fn backend_name_str(backend: PnGpuBackend) -> &'static str {
         PnGpuBackend::MaliStock => "MaliStock",
         PnGpuBackend::MaliPanVk => "MaliPanVk",
         PnGpuBackend::XclipseRadv => "XclipseRadv",
+        PnGpuBackend::PowerVr => "PowerVr",
         PnGpuBackend::GenericFallback => "GenericFallback",
     }
 }
@@ -454,6 +475,7 @@ pub extern "C" fn pn_hal_backend_name(backend: PnGpuBackend) -> *const c_char {
         PnGpuBackend::MaliStock => b"MaliStock\0",
         PnGpuBackend::MaliPanVk => b"MaliPanVk\0",
         PnGpuBackend::XclipseRadv => b"XclipseRadv\0",
+        PnGpuBackend::PowerVr => b"PowerVr\0",
         PnGpuBackend::GenericFallback => b"GenericFallback\0",
     };
     s.as_ptr().cast()
