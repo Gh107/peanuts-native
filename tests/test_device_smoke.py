@@ -253,7 +253,7 @@ class Telemetry(unittest.TestCase):
         st, _, _, _ = ds.judge(base, [dict(base[0])], route)
         self.assertEqual(st, 'PASS')
         # Power regression
-        st, why, _, _ = ds.judge(base, [dict(base[0], mw_per_frame=52.0, power_w=3.12)], route)
+        st, why, _, _ = ds.judge(base, [dict(base[0], mw_per_frame=53.5, power_w=3.21)], route)
         self.assertEqual(st, 'REGRESSION')
         self.assertTrue(any('mw_per_frame' in w for w in why), why)
         # Temp regression
@@ -318,6 +318,49 @@ class Telemetry(unittest.TestCase):
         self.assertEqual(dev.get_setting('fan_mode'), '5')
         dev.put_setting('fan_mode', '0')
         self.assertIn('settings put system fan_mode 0', seen[-1])
+
+    def test_parse_env_args(self):
+        self.assertEqual(ds._parse_env_args(['DM_VK_CHUNK=600', 'DM_VK_DRIVER=/a/b']), ['DM_VK_CHUNK=600', 'DM_VK_DRIVER=/a/b'])
+        for bad in (['NO_EQUALS'], ['=val'], ['DM_SAVE=/tmp/x']):
+            with self.assertRaises(ds.Stop):
+                ds._parse_env_args(bad)
+
+    def test_driver_override_wins(self):
+        log_drv = LOG + '[nxlaunch] env DM_VK_DRIVER=/data/user/0/app/files/gpu_drivers/mainline-turnip-V32\n'
+        self.assertEqual(ds.read_log(log_drv)['driver'], 'mainline-turnip-V32')
+        log_sys = LOG + '[nxlaunch] env DM_VK_DRIVER=system\n'
+        self.assertEqual(ds.read_log(log_sys)['driver'], 'system')
+
+    def test_vka_perf_counters_and_fallback(self):
+        log = LOG + (
+            '[dm] [vk] pace up to frame 4000 (5.0 s): interval 1 100 %; 59.8 fps; GPU busy p50/p90 12.1/21.0 ms, recording start to GPU end p50/p90 14.0/15.0 ms; replay recording 3.3 ms a frame (its CPU 3.1), 713 draws\n'
+            '[dm] [vk] pace cost up to frame 4000, a frame: recording 3.3 ms = draws 2.4; all queue submits 5.5 a frame: their lock 0.0 ms; encoder calls ms (count): draws 0.80 (713), passes 0.25 (114), barriers 0.03 (115)\n'
+        )
+        x = ds.read_log(log)
+        route = ds.read_route(ROUTE)
+        tks = ticks((0, 0), (60, 3600), (100, 6000))
+        j = ds.judge_run(run(ticks=tks, **x), route)
+        self.assertEqual((j['submits_per_frame'], j['passes_per_frame'], j['barriers_per_frame']), (5.5, 114.0, 115.0))
+        self.assertEqual((j['replay_ms'], j['gpu_busy_p50_ms']), (3.3, 8.1))
+        # Fallback to replay up to frame when encoder calls are absent
+        fb_log = LOG + '[dm] [vk] replay up to frame 4000: per frame 712 draws, 54 render passes, 9 clears / copies (8 in a pass), 87 full barriers, 52 inline uniform updates, 1.0 submissions (2.0 parts)\n'
+        j_fb = ds.judge_run(run(ticks=tks, **ds.read_log(fb_log)), route)
+        self.assertEqual((j_fb['passes_per_frame'], j_fb['barriers_per_frame']), (54.0, 87.0))
+        self.assertIsNone(j_fb['submits_per_frame'])
+
+    def test_odin3_aa_noise_floor_calibration(self):
+        route = ds.read_route(ROUTE)
+        base = [
+            run(reached=True, fps=59.8, frame_p95=17.17, frame_p99=17.48, power_w=4.585, mw_per_frame=76.67, temp_delta_c=1.0, temp_end_c=33.0, rss_drift_mib=19.5, rss_peak_mib=3064.8, submits_per_frame=5.5, passes_per_frame=114.0, barriers_per_frame=115.0),
+            run(reached=True, fps=59.8, frame_p95=17.13, frame_p99=17.43, power_w=4.654, mw_per_frame=77.83, temp_delta_c=0.0, temp_end_c=35.0, rss_drift_mib=-3.6, rss_peak_mib=2789.8, submits_per_frame=5.5, passes_per_frame=114.0, barriers_per_frame=115.0),
+        ]
+        aa_cand = [
+            run(reached=True, fps=59.8, frame_p95=17.13, frame_p99=17.36, power_w=4.664, mw_per_frame=77.99, temp_delta_c=0.0, temp_end_c=33.0, rss_drift_mib=-4.2, rss_peak_mib=2792.8, submits_per_frame=5.5, passes_per_frame=114.0, barriers_per_frame=115.0),
+            run(reached=True, fps=59.8, frame_p95=17.14, frame_p99=17.43, power_w=5.129, mw_per_frame=85.77, temp_delta_c=0.0, temp_end_c=34.0, rss_drift_mib=-3.7, rss_peak_mib=2787.5, submits_per_frame=5.5, passes_per_frame=114.0, barriers_per_frame=115.0),
+        ]
+        self.assertEqual(ds.judge(base, aa_cand, route)[0], 'PASS')
+        self.assertEqual(ds.judge(base, [dict(aa_cand[0], submits_per_frame=2.0)], route)[0], 'CHANGED')
+        self.assertEqual(ds.judge(base, [dict(aa_cand[0], mw_per_frame=92.0, power_w=5.5)], route)[0], 'REGRESSION')
 
 
 if __name__ == '__main__':
