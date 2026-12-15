@@ -291,11 +291,12 @@ static struct {
     struct { uint64_t lo, hi; } e[UB_TRK_MAX];
     int n, overflow;
     uint64_t lo, hi, elided;
+    uint32_t win_flushes, win_elided, backoff;
 } g_ub_trk;
 static _Atomic(VkCommandBuffer) g_ub_trk_cb;
 static int g_ub_prebar_elide = 1;
 static void ub_trk_reset_local(void) {
-    g_ub_trk.n = 0; g_ub_trk.overflow = 0; g_ub_trk.lo = UINT64_MAX; g_ub_trk.hi = 0;
+    g_ub_trk.n = 0; g_ub_trk.overflow = (g_ub_prebar_elide == 1 && g_ub_trk.backoff > 0u) ? 1 : 0; g_ub_trk.lo = UINT64_MAX; g_ub_trk.hi = 0;
 }
 void vka_ub_trk_clear(VkCommandBuffer cb) {
     if (cb && cb == atomic_load_explicit(&g_ub_trk_cb, memory_order_acquire)) ub_trk_reset_local();
@@ -333,8 +334,8 @@ static int ub_trk_overlaps_q(const vka_ub_q *q) {
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     atomic_store_explicit(&g_ub_trk_cb, cb, memory_order_release);
+    { const char *s = pn_env_get("DM_VK_UB_PREBAR_ELIDE"); g_ub_prebar_elide = !s ? 1 : atoi(s); if (g_ub_prebar_elide != 1) g_ub_trk.backoff = 0; }
     ub_trk_reset_local();
-    { const char *s = pn_env_get("DM_VK_UB_PREBAR_ELIDE"); g_ub_prebar_elide = (!s || atoi(s) != 0); }
     rp_miss_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
@@ -404,7 +405,31 @@ static void ub_apply(uint64_t addr, void *out, size_t size) { vka_ub_apply(&UB.q
 static void ub_flush(void) {
     if (!UB.q.n) return;
     // PEANUTS: deferred uniform updates keep several shadows (vka_ub_defer.h)
-    int need_pre = !g_ub_prebar_elide || !vka_bar_scoped() || ub_trk_overlaps_q(&UB.q);
+    int elide_on = g_ub_prebar_elide > 0 && vka_bar_scoped();
+    int need_pre = 1;
+    if (elide_on) {
+        if (g_ub_prebar_elide == 1 && g_ub_trk.backoff > 0u) {
+            g_ub_trk.backoff--;
+            need_pre = 1;
+        } else {
+            need_pre = ub_trk_overlaps_q(&UB.q);
+            if (g_ub_prebar_elide == 1) {
+                g_ub_trk.win_flushes++;
+                if (!need_pre) g_ub_trk.win_elided++;
+                if (g_ub_trk.win_flushes >= 256u) {
+                    if (g_ub_trk.win_elided * 10u < g_ub_trk.win_flushes) {
+                        g_ub_trk.backoff = 4096u;
+                        g_ub_trk.overflow = 1;
+                        static _Atomic int nbo;
+                        if (!atomic_exchange(&nbo, 1))
+                            VLOG("ub_flush: auto-backoff enabled (%u/%u elided in probe window; re-probing every 4096 flushes)", g_ub_trk.win_elided, g_ub_trk.win_flushes);
+                    }
+                    g_ub_trk.win_flushes = 0;
+                    g_ub_trk.win_elided = 0;
+                }
+            }
+        }
+    }
     int n = UB.q.n; vka_ub_reset(&UB.q);
     uint64_t last_d = 0, last_n = 0;
     // PEANUTS begin: stage-scoped barriers and batched staging for inline uniform buffer copies; elide pre-copy WAR barrier when untouched since last full barrier
