@@ -170,6 +170,8 @@ int vka_hal_adapt_step(vka_adapt_state_t *state, const vka_adapt_sample_t *sampl
 void vka_hal_live_adapt_tick(int android_thermal_status, uint32_t frame_ms_tenths, uint32_t target_frame_ms_tenths);
 uint32_t vka_hal_live_lsfg_flow_pct(void);
 int vka_hal_live_lsfg_paused(void);
+uint8_t vka_hal_live_thermal(void);
+uint32_t vka_hal_mem_avail_mb(void);
 const char *vka_hal_backend_name(void);
 const char *vka_hal_mem_name(void);
 
