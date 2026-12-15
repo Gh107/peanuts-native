@@ -788,7 +788,12 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // such a view: without this bit its 2D view was refused outright, "no view of shape 0x1", and it read as unbound)
     if (is3d && (u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) fl |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
     // Zero-shared images (below): a large GPU-content image the caller makes (g_zwant: vka_tex_get, its content ST_ZERO) is made to alias the zeroed memory of its create info
-    int zs = g_zwant && TEX_LIVE_BOOL(zshare, 1) && vkz_candidate(t->L.size, (uint64_t)(4.0 * 1048576.0),
+    int no_alias = vka_hal_no_image_aliasing();
+    if (g_zwant && no_alias) {
+        static _Atomic int n_na;
+        if (!atomic_exchange(&n_na, 1)) VLOG("image memory aliasing (zero-shared/family) disabled by HAL quirk");
+    }
+    int zs = !no_alias && g_zwant && TEX_LIVE_BOOL(zshare, 1) && vkz_candidate(t->L.size, (uint64_t)(4.0 * 1048576.0),
                                                                     vkz_max(f->kind >= 3, V.driver_id == VK_DRIVER_ID_MESA_TURNIP, (int64_t)TEX_LIVE_F32(zshare_max_mb_bits, -1.0f)), res, im->samples, is3d, compressed(f),
                                                                     (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY)) != 0);
     if (zs) fl |= VK_IMAGE_CREATE_ALIAS_BIT;
@@ -799,7 +804,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // and write the same plain bytes. A compressed alias would read the metadata (Adreno's UBWC flags) another size left at those bytes, and re-initializing an alias when
     // another one wrote last would need every use of every image followed; without the extension each image keeps memory of its own, as before
     uint32_t flw = 0, flh = 0;
-    int fcand = !zs && !res && !g_rswant && !tbuf && !is_vid && f->kind <= 2 && V.comp_ctl && ifam_on() && g_ifam.n && im->levels == 1 && im->layers == 1 && im->samples == 1 && !base && ifam_shape(t)
+    int fcand = !no_alias && !zs && !res && !g_rswant && !tbuf && !is_vid && f->kind <= 2 && V.comp_ctl && ifam_on() && g_ifam.n && im->levels == 1 && im->layers == 1 && im->samples == 1 && !base && ifam_shape(t)
                 && vkif_family(&g_ifam, (uint64_t)(uintptr_t)t->pool, t->off, d->format, im->w, im->h, &flw, &flh);
     VkImageCompressionControlEXT ficc = {VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT, .flags = VK_IMAGE_COMPRESSION_DISABLED_EXT};
     if (fcand && !(rawv && V.comp_ctl)) fli.pNext = &ficc;   // (a raw-view image is uncompressed already: icc)

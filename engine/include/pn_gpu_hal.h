@@ -7,10 +7,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#define VK_DRIVER_ID_IMAGINATION_PROPRIETARY 7
+
 /**
  * PCI / Vulkan vendor IDs used when driver ID is unknown or zero.
  */
 #define VK_VENDOR_AMD 4098
+
+#define VK_VENDOR_IMG 4112
 
 #define VK_VENDOR_ARM 5045
 
@@ -79,6 +83,16 @@
  * Driver lacks `sparseBinding` feature support.
  */
 #define PN_QUIRK_NO_SPARSE_BINDING (1 << 10)
+
+/**
+ * Driver has fragile `VK_IMAGE_CREATE_ALIAS_BIT` / aliased image memory handling; skip zero-shared & family aliasing.
+ */
+#define PN_QUIRK_NO_IMAGE_ALIASING (1 << 11)
+
+/**
+ * Driver lacks `VK_EXT_sampler_filter_minmax`.
+ */
+#define PN_QUIRK_NO_SAMPLER_MINMAX (1 << 12)
 
 /**
  * Bitmask covering all 7 BCn format families (bits 0..6 = BC1..BC7).
@@ -157,6 +171,7 @@ enum PnGpuBackend
     PnGpuBackend_MaliPanVk = 3,
     PnGpuBackend_XclipseRadv = 4,
     PnGpuBackend_GenericFallback = 5,
+    PnGpuBackend_PowerVr = 6,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
