@@ -28,6 +28,10 @@ Qualcomm Adreno GPUs span both `QualcommStock` (`VK_DRIVER_ID_QUALCOMM_PROPRIETA
 | Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.1` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **251.18** (`2.23 / 3.98 ms`) | `0.00 MiB` (`0 B`) |
 | Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.2` | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **254.06** (`2.20 / 3.94 ms`) | `+0.20 MiB` (`0 B`) |
 | Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.2` | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **246.22** (`2.28 / 4.06 ms`) | `+0.14 MiB` (`0 B`) |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.3` (`46e03daf5`) | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **228.9** (`2.76 / 4.37 ms`) | `-0.02 MiB` (`0 B`) |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.3` (`46e03daf5`) | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **240.6** (`2.52 / 4.16 ms`) | `+0.03 MiB` (`0 B`) |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.4` (`7011ebca3`) | Std | **9/9 PASS** | `0x7f` | `ExportedAlias` | **220.98** (`2.29 / 4.53 ms`) | `-0.98 MiB` (`0 B`) |
+| Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.4` (`7011ebca3`) | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **225.09** (`2.21 / 4.44 ms`) | `+0.15 MiB` (`0 B`) |
 | `vivo V2404` | `SM7550` / API 36 / `60 Hz` | Adreno 720 (`0x802a4001`, ID 8) | `0.1.0` | Std | **8/8 PASS** | `0x7f` | `ExportedAlias` | **194.54** (`2.20 / 5.14 ms`) | `0.00 MiB` (`0 B`) |
 
 ## Key engineering observations across Adreno devices
@@ -44,6 +48,7 @@ In Poco F6 field playtests ([playtests-and-builds.md](playtests-and-builds.md)),
 
 1. `QualcommStock` automatically disables background pipeline prewarm (`DM_VK_PREWARM=0`, `prewarm: off`) on driver versions below `512.800`, keeping all `285` recorded pipeline keys from compiling ahead of gameplay on *Sonic x Shadow Generations* so the main thread skipped draws while compiling `231` pipelines asynchronously.
 2. `TurnipAdreno` (`Mesa 27.0.0-devel`, Vulkan `1.4.367`) enabled `PlacedMap` (`quirks=0x0c`), prewarmed `33` pipelines ahead in `0.0 s`, and shifted the thermal/power ceiling cleanly until CPU thermal throttling (`throttle red`: big/prime cores dropped from `2803 / 3014 MHz` to `1401 / 1324 MHz`).
+3. On `core-0.1.4` (`7011ebca3`), a `40+ min` Poco F6 comparison on *NieR:Automata The End of YoRHa Edition* (`0100B8E016F76000`) measured **`32.9 FPS` median** (`4.2..60.3`, GPU busy p50 **`16.5 ms`** median, `0` `[RED]`) on `Turnip-Peanuts-A6xx-A7xx-2648b2059f` vs **`25.4 FPS` median** (`3.6..60.1`, GPU busy p50 **`25.0 ms`** median / `42.6 ms` max, `0` `[RED]`) on `Turnip 27.0.0-R2`.
 
 ### Odin 3 (`SM8750`) and AYN Thor (`QCS8550`) ABBA baseline telemetry
 

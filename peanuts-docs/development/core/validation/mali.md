@@ -22,6 +22,8 @@ ARM Mali devices test `MaliStock` (`VK_DRIVER_ID_ARM_PROPRIETARY`, `driver_id = 
 | `Xiaomi 2412DPC0AG` | `MT6899` / API 37 / `120 Hz` | Mali-G720 MC7 (`0xc401000`, ID 9) | `0.1.4` (SimMali) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **161.82** (`2.17 / 6.18 ms`) | `0.00 MiB` (`0 B`) | `+0.08 MiB` (`slope 0.01 MiB`) |
 | `TECNO LJ9` | `MT6897` / API 36 / `60 Hz` | Mali-G615 MC6 (`0xb001000`, ID 9) | `0.1.4` (Std) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **77.79** (`5.05 / 12.85 ms`) | `0.00 MiB` (`0 B`) | `+0.16 MiB` (`slope 0.01 MiB`) |
 | `TECNO LJ9` | `MT6897` / API 36 / `60 Hz` | Mali-G615 MC6 (`0xb001000`, ID 9) | `0.1.4` (SimMali) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **66.61** (`6.50 / 15.01 ms`) | `0.00 MiB` (`0 B`) | `+0.12 MiB` (`slope 0.03 MiB`) |
+| **Anbernic RG406V** (`malistock`) | `T820` / API 33 | Mali-G57 MC4 (`v1.r40p0-01eac0`, ID 9) | `0.1.5-dev` (`99c496e95`, repeat-3) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **41.48** (`11.64 / 24.11 ms`, spread `2.51%`) | `0.00 MiB` (`0 B`) | `0.00 MiB` (`slope 0.00 MiB`) |
+| **Anbernic RG406V** (`malistock-sim`) | `T820` / API 33 | Mali-G57 MC4 (`v1.r40p0-01eac0`, SimMali) | `0.1.5-dev` (`764fd060c`, repeat-3) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **42.06** (`11.47 / 23.77 ms`, spread `1.05%`) | `0.00 MiB` (`0 B`) | `0.00 MiB` (`slope 0.00 MiB`) |
 
 ## Key ARM Mali findings
 
@@ -49,3 +51,14 @@ Every non-Mali device tested in `core-0.1.1` and `core-0.1.2` also ran the **Sim
 | AYN Thor (`QCS8550`, **SimMali** `0.1.2`) | `QualcommStock` (forced fallback) | **9/9 PASS-FALLBACK** | `333.33 FPS` | `+0.086 MiB` | `0.00 MiB` (`22/22` hits) |
 | Xiaomi `24129PN74G` (**SimMali** `0.1.1`) | `QualcommStock` (forced fallback) | **9/9 PASS-FALLBACK** | `285.29 FPS` | `0.00 MiB` (`0 B`) | `0.00 MiB` (`slope 0.00`) |
 | OnePlus `CPH2691` (**SimMali** `0.1.1`) | `QualcommStock` (forced fallback) | **9/9 PASS-FALLBACK** | `215.86 FPS` | `0.00 MiB` (`0 B`) | `+0.02 MiB` (`slope 0.01`) |
+
+### Anbernic RG406V (`Mali-G57 MC4`) Test Lab Certification and Extended Real-Game Runs (`0.3.0-core.1.5-dev`)
+
+On `Anbernic RG406V` (`T820`, `Mali-G57 MC4` `v1.r40p0-01eac0`, `8 GB` RAM, API 33), `scripts/testlab.py` certified both `malistock` and `malistock-sim` baselines ([certified.tsv](../../../../tests/testlab/certified.tsv)), and live regression injections caught `TESTLAB_INJECT=leak` (`NEW-FAIL mem.leak_10k`, `rss_delta=9.95 MiB > 4.0`) and `TESTLAB_INJECT=bcn` under `--sim-mali` (`NEW-FAIL tex.rgba_bcn`, `bc1_max_diff=7 > 2`).
+
+Extended Stock Mali (`MaliStock`, `ShadowBufferPool`) vs `PanVK_faux123 v2.0.0` (`MaliPanVk`, `PlacedMap`, native `bcn_mask=0x7f`) runs on `0.3.0-core.1.5-dev`:
+
+1. **Live Rust `shader-split` (`NSO0` + vendored `Zstd`) on *Super Mario Bros. Wonder.nup*:** `peanuts-pack split-shaders` (`99c496e95`) extracted **`47,899` total / `12,817` unique** shaders (`12,817 / 12,817` `dm_ctl_sha16` match including **`40 / 40`** `exefs/main` shaders and `.sarc.zs` archives) in **`143.7 s`** (`143,740 ms`) on RG406V vs `9m 54s` in CPython (~`4.1x` speedup; Rust groups non-`main` outputs under `*_other.bin` packages).
+2. ***Super Mario Odyssey* (`0100000000010000`, `v1.4.1`):** Stock Mali (`5,014+` frames into the 3D airship cutscene) ran `60 FPS` title / **`25.3 FPS` median** (`20.4..60.2`, `28.8 ms` GPU p50, `1,112 -> 2,546 MiB` footprint, `0` game `[RED]` lines). Under `PanVK_faux123 v2.0.0`, `0.3.0-core.1.5-dev` booted cleanly to the title screen at **`60.0 FPS` median** (`59.8..60.4`, `2,214+` frames, `5.4 ms` GPU p50, `0` game `[RED]` lines), with no `InitSystem` crash.
+3. ***Super Mario Bros. Wonder* (`010015100B514000`, `v1.2.0`):** Stock Mali Docked (`30.0 FPS` median, `23.8 ms` GPU p50, `988 -> 1,203 MiB`) matched Handheld (`30.0 FPS` median, `23.6 ms` GPU p50, `990 -> 1,212 MiB`) cleanly with `0` game `[RED]` lines; `PanVK_faux123 v2.0.0` rendered cleanly at **`24.9 FPS` median** (`31.6 ms` GPU p50, `855 -> 1,222 MiB`, `0` game `[RED]`).
+4. ***Mario vs. Donkey Kong* (`0100B99019412000`, `v0`, direct NSP):** On-device direct import finished in `15.76 s` and Rust `rewritePack` rewrote `3` modules in **`12.7 s`** (`12,709 ms`), while `nsp-direct.tsv` sent `split` to CPython (`6m 56s`, `12,691` shaders, `40` `main`). Stock Mali ran at **`47.8 FPS` median** (`35.7..50.7`, `6.3 ms` GPU p50, `644 -> 749 MiB`, `0` game `[RED]`) vs `PanVK_faux123 v2.0.0` at **`30.2 FPS` median** (`30.0..60.0`, `8.3 ms` GPU p50, `592 -> 714 MiB`, `0` game `[RED]`).
