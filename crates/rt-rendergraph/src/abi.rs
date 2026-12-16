@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Render graph C ABI v1 (render-core-v2 spec 06, section ABI): pass-level hazard tracking with a
-// watch set that the replay checks per draw without calling into Rust.
+// Render graph C ABI 1.0: pass-level hazard tracking with a watch set that the replay checks per
+// draw without calling into Rust.
 //
 // `bool` fields and arguments are C `_Bool`: only 0 or 1.
 
@@ -16,7 +16,7 @@ use crate::vk_bits::*;
 pub const PN_RG_ABI_MAJOR: u32 = 1;
 pub const PN_RG_ABI_MINOR: u32 = 0;
 
-/// Rule bits for `PnRgConfig::rule_mask` (spec 06, Rules). ABI 1.0 implements none of them yet:
+/// Rule bits for `PnRgConfig::rule_mask`. ABI 1.0 implements none of them yet:
 /// every load and store stays conservative until a rule lands.
 pub const PN_RG_RULE_L1_DISCARD: u32 = 1 << 0;
 pub const PN_RG_RULE_L2_CLEAR: u32 = 1 << 1;
@@ -53,7 +53,7 @@ pub const PN_RG_CB_FLUSH: u32 = 1;
 
 pub const PN_RG_MAX_ATTACHMENTS: usize = 9;
 
-/// Split policy per backend, filled from `rt-gpu-hal` (spec 06, Merging and split points).
+/// Split policy per backend, filled from `rt-gpu-hal`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct PnSubmitPolicy {
@@ -222,7 +222,8 @@ unsafe fn slice<'a, T>(p: *const T, n: u32) -> Option<&'a [T]> {
 
 /// Opaque instance: one per replay thread. Only the thread that created it may use it; a call
 /// from any other thread touches nothing but an atomic counter, and the owner poisons the
-/// instance at its next call (spec 06: other threads report full barriers through a flag).
+/// instance at its next call. Other threads report the full barriers they record through a flag
+/// that the replay thread passes on with `pn_rg_full_barrier`.
 pub struct PnRenderGraph {
     owner: ThreadId,
     foreign_calls: AtomicU64,
