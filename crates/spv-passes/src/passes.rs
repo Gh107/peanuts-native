@@ -2474,8 +2474,8 @@ impl SpvModule {
             newptr.push(self.add_type(OP_TYPE_POINTER, &[SC_OUTPUT, ut])?);
             ptr_of.insert(var, ut);
         }
-        let mut chains: Vec<(usize, u32)> = Vec::new();
-        for (k, x) in self.ins.iter().enumerate() {
+        let mut chains: Vec<(u32, u32)> = Vec::new();
+        for x in &self.ins {
             let op = opc(x);
             if (op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN)
                 && ptr_of.contains_key(&at(x, 3, "retype_outputs", line!())?)
@@ -2488,15 +2488,24 @@ impl SpvModule {
                         "colour output access chain to non-float",
                     ));
                 };
-                chains.push((k, c));
+                chains.push((at(x, 2, "retype_outputs", line!())?, c));
             }
         }
-        for (k, c) in chains {
+        // add_type inserts declarations before the functions, so the chains are found again by result id, not by index
+        let mut chain_ptr: FastMap<u32, u32> = FastMap::default();
+        for (res, c) in chains {
             let ut = utype(self, c)?;
-            let res = at(&self.ins[k], 2, "retype_outputs", line!())?;
             ptr_of.insert(res, ut);
             let pty = self.add_type(OP_TYPE_POINTER, &[SC_OUTPUT, ut])?;
-            self.ins[k][1] = pty;
+            chain_ptr.insert(res, pty);
+        }
+        for x in &mut self.ins {
+            let op = opc(x);
+            if (op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN) && x.len() > 2 {
+                if let Some(&pty) = chain_ptr.get(&x[2]) {
+                    x[1] = pty;
+                }
+            }
         }
         let want_vars: FastSet<u32> = want.iter().map(|w| w.0).collect();
         let mut out = Vec::with_capacity(self.ins.len());

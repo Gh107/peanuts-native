@@ -882,3 +882,63 @@ print(f"{py_ms:.3f}")
 
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// retype_outputs on the real pixel shaders of tests/fixtures/spvn (they reach their colour outputs through access chains, which the
+/// synthetic module above does not): the same locations retyped and the same bytes as the Python, or a refusal in both.
+#[test]
+fn retype_outputs_fixtures_vs_python() {
+    let python = find_python();
+    let repo = repo_root();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(repo.join("tests/fixtures/spvn"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".ps.spv"))
+        .collect();
+    files.sort();
+    assert!(files.len() >= 5, "pixel shader fixtures missing");
+    let locs: Vec<u32> = (0..8).collect();
+    let rs: Vec<String> = files
+        .iter()
+        .map(|f| {
+            let mut m = SpvModule::parse(&std::fs::read(f).unwrap()).unwrap();
+            match m.retype_outputs(&locs) {
+                Ok(r) => format!("{r:?} {}", sha256_hex(&m.to_bytes())),
+                Err(_) => "refused".to_string(),
+            }
+        })
+        .collect();
+    let script = r#"
+import hashlib, sys
+sys.path.insert(0, sys.argv[1] + '/packer')
+import vk_android_spv as spv
+for f in sys.argv[2:]:
+    m = spv.Module(open(f, 'rb').read())
+    try: r = spv.retype_outputs(m, range(8)); print(f"{r} {hashlib.sha256(m.data()).hexdigest()}")
+    except ValueError: print('refused')
+"#;
+    let out = Command::new(&python)
+        .arg("-c")
+        .arg(script)
+        .arg(&repo)
+        .args(&files)
+        .env("PYTHONUTF8", "1")
+        .output()
+        .expect("failed to execute python retype_outputs script");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let py: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        rs, py,
+        "retype_outputs differs from the Python on {files:?}"
+    );
+    assert!(
+        rs.iter().all(|r| r != "refused"),
+        "every fixture is retyped"
+    );
+}
