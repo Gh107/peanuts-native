@@ -54,6 +54,36 @@ impl PnRgBarrier {
     }
 }
 
+/// One watched resource. A draw use of `key` is a hit when the use writes (and the resource has
+/// a pending write or read), or when it reads at a stage or with an access that the pending
+/// write is not yet visible to. This is exactly the tracker's own test in `check_mid_pass_draw`.
+///
+/// The replay's full per-draw check also covers what the list cannot: every use is a hit when
+/// `PnRgBegin::watch_all` is set, a writing draw when `writes_hit` is set, and a pool read at a
+/// stage outside `pool_synced_stages`. Uses of the pass's own attachments are never in the list.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PnRgWatch {
+    pub key: PnRgResKey,
+    pub synced_stages: u32,
+    pub synced_access: u32,
+    pub pending_write: bool,
+    pub pending_read: bool,
+}
+
+impl PnRgWatch {
+    /// The check the replay performs in C, as a reference for tests.
+    #[inline]
+    pub fn hit(&self, stage: u32, access: u32, is_write: bool) -> bool {
+        if is_write {
+            self.pending_write || self.pending_read
+        } else {
+            self.pending_write
+                && ((stage & !self.synced_stages) != 0 || (access & !self.synced_access) != 0)
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct PnRgStats {
@@ -93,7 +123,7 @@ struct LearnedTarget {
     buf_war: bool,
 }
 
-pub struct PnRenderGraph {
+pub struct HazardTracker {
     entries: [ResEntry; MAX_TRACKED],
     len: usize,
     wildcard: WildcardState,
@@ -104,13 +134,13 @@ pub struct PnRenderGraph {
     stats: PnRgStats,
 }
 
-impl Default for PnRenderGraph {
+impl Default for HazardTracker {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl PnRenderGraph {
+impl HazardTracker {
     pub const fn new() -> Self {
         const EMPTY_ENTRY: ResEntry = ResEntry {
             key: PnRgResKey { handle: 0, kind: 0 },
@@ -174,6 +204,72 @@ impl PnRenderGraph {
 
     pub fn stats(&self) -> PnRgStats {
         self.stats
+    }
+
+    /// Resources a draw inside the current pass must not touch without asking the tracker:
+    /// every tracked resource with a pending write or a pending read, with the stages and
+    /// accesses its pending write is already visible to. Sorted by (kind, handle).
+    pub fn watch_entries(&self, out: &mut Vec<PnRgWatch>) {
+        out.clear();
+        out.extend(
+            self.entries[..self.len]
+                .iter()
+                .filter(|e| e.write_stage != 0 || e.read_stage != 0)
+                .map(|e| {
+                    let pending_write = e.write_stage != 0;
+                    PnRgWatch {
+                        key: e.key,
+                        synced_stages: if pending_write {
+                            e.synced_dst_stage
+                        } else {
+                            u32::MAX
+                        },
+                        synced_access: if pending_write {
+                            e.synced_dst_access
+                        } else {
+                            u32::MAX
+                        },
+                        pending_write,
+                        pending_read: e.read_stage != 0,
+                    }
+                }),
+        );
+        out.sort_unstable_by_key(|w| (w.key.kind, w.key.handle));
+    }
+
+    /// Overflowed resources (beyond `MAX_TRACKED`) have pending writes or reads: any use may hit.
+    #[inline]
+    pub fn wildcard_pending(&self) -> bool {
+        self.wildcard.write_stage != 0 || self.wildcard.read_stage != 0
+    }
+
+    /// Stages for which every pending write is already visible to shader reads, so a draw
+    /// that reads through a texture or buffer pool at those stages needs no barrier.
+    pub fn pool_synced_stages(&self) -> u32 {
+        let mut synced = u32::MAX;
+        for e in &self.entries[..self.len] {
+            if e.write_stage != 0 {
+                synced &= if e.synced_dst_access & PN_RG_ACC_SHADER_READ != 0 {
+                    e.synced_dst_stage
+                } else {
+                    0
+                };
+            }
+        }
+        if self.wildcard.write_stage != 0 {
+            synced &= if self.wildcard.synced_dst_access & PN_RG_ACC_SHADER_READ != 0 {
+                self.wildcard.synced_dst_stage
+            } else {
+                0
+            };
+        }
+        synced
+    }
+
+    /// A draw that writes memory must ask the tracker first (buffer write-after-read).
+    #[inline]
+    pub fn buffer_war_pending(&self) -> bool {
+        self.pending_buf_read_stage != 0
     }
 
     fn find_idx(&self, key: PnRgResKey) -> Option<usize> {
@@ -389,9 +485,9 @@ impl PnRenderGraph {
             }
             src_stage |= PN_RG_STAGE_ALL_GRAPHICS;
             src_access |= PN_RG_ACC_SHADER_WRITE;
-            for i in 0..self.len {
-                src_stage |= self.entries[i].write_stage | self.entries[i].read_stage;
-                src_access |= self.entries[i].write_access;
+            for e in &self.entries[..self.len] {
+                src_stage |= e.write_stage | e.read_stage;
+                src_access |= e.write_access;
             }
             src_stage |= self.wildcard.write_stage | self.wildcard.read_stage;
             src_access |= self.wildcard.write_access;
@@ -666,8 +762,7 @@ impl PnRenderGraph {
 
         if pool_stages != 0 {
             let mut any_unsynced_write = false;
-            for i in 0..self.len {
-                let e = &self.entries[i];
+            for e in &self.entries[..self.len] {
                 if e.write_stage != 0
                     && ((pool_stages & !e.synced_dst_stage) != 0
                         || (PN_RG_ACC_SHADER_READ & !e.synced_dst_access) != 0)
@@ -747,6 +842,11 @@ impl PnRenderGraph {
         bar
     }
 
+    /// A write by an operation outside a pass (copy, clear, dispatch, transfer).
+    pub fn record_write(&mut self, key: PnRgResKey, stage: u32, access: u32) {
+        self.upsert_write(key, stage, access);
+    }
+
     pub fn record_image_write(&mut self, key: PnRgResKey, stage: u32, access: u32) {
         self.upsert_write(key, stage, access);
         self.stats.clears_deferred += 1;
@@ -822,12 +922,12 @@ impl PnRenderGraph {
         }
         let mut src_stage = 0u32;
         let mut src_access = 0u32;
-        for i in 0..self.len {
-            if self.entries[i].write_stage != 0 {
-                src_stage |= self.entries[i].write_stage;
-                src_access |= self.entries[i].write_access;
+        for e in &self.entries[..self.len] {
+            if e.write_stage != 0 {
+                src_stage |= e.write_stage;
+                src_access |= e.write_access;
             }
-            src_stage |= self.entries[i].read_stage;
+            src_stage |= e.read_stage;
         }
         if self.wildcard.write_stage != 0 {
             src_stage |= self.wildcard.write_stage;
@@ -922,7 +1022,7 @@ mod tests {
 
     #[test]
     fn independent_passes_elide_barriers() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         let b1 = rg.on_pass_end(&[img(1)], None, false, &[], 0, false, false, false);
         assert!(!b1.emit);
         let b2 = rg.prepare_pass_begin(
@@ -939,7 +1039,7 @@ mod tests {
 
     #[test]
     fn dependent_fragment_sample_narrows_without_ta_stall() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], Some(img(2)), true, &[], 0, false, false, false);
         let b = rg.prepare_pass_begin(
             0x200,
@@ -960,7 +1060,7 @@ mod tests {
 
     #[test]
     fn same_target_reattach_narrows_to_attachment_stages() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], Some(img(2)), true, &[], 0, false, false, false);
         let b = rg.prepare_pass_begin(
             0x300,
@@ -978,7 +1078,7 @@ mod tests {
 
     #[test]
     fn rare_vertex_shader_sample_includes_ta_stage() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], None, false, &[], 0, false, false, false);
         let b = rg.prepare_pass_begin(
             0x400,
@@ -995,7 +1095,7 @@ mod tests {
 
     #[test]
     fn multi_stage_visibility_tracks_synced_dst_per_stage() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], None, false, &[], 0, false, false, false);
 
         // First reader: FRAGMENT_SHADER -> emits barrier.
@@ -1033,7 +1133,7 @@ mod tests {
 
     #[test]
     fn war_execution_only_barrier() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(
             &[img(2)],
             None,
@@ -1056,7 +1156,7 @@ mod tests {
 
     #[test]
     fn readonly_depth_avoids_raw_but_tracks_war() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], Some(img(2)), false, &[], 0, false, false, false);
         // Sampling read-only depth in fragment shader needs no barrier.
         let b1 = rg.prepare_pass_begin(
@@ -1077,7 +1177,7 @@ mod tests {
 
     #[test]
     fn shader_writes_flushes_immediately() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         let b = rg.on_pass_end(&[img(1)], None, false, &[], 0, true, false, false);
         assert!(b.emit);
         assert_vuid(&b);
@@ -1088,7 +1188,7 @@ mod tests {
 
     #[test]
     fn mid_pass_draw_hazard_learns_target_for_next_frame() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         let target_hash = 0xDEAD_BEEF_1234_5678u64;
 
         // Frame 1: Pass 1 writes img(1).
@@ -1114,7 +1214,7 @@ mod tests {
 
     #[test]
     fn bindless_pool_reads_sync_pending_writes() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], None, false, &[], 0, false, false, false);
         let b = rg.prepare_pass_begin(
             0x800,
@@ -1130,7 +1230,7 @@ mod tests {
 
     #[test]
     fn fam_mem_aliasing_and_overflow_wildcard() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[fam(0xABCD)], None, false, &[], 0, false, false, false);
         // Different Image handle but same FamMem key -> must sync.
         let b = rg.prepare_pass_begin(
@@ -1164,7 +1264,7 @@ mod tests {
 
     #[test]
     fn flush_stages_preserves_write_visibility_for_other_stages() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], None, false, &[], 0, false, false, false);
         let b1 = rg.flush_stages(
             PN_RG_STAGE_TRANSFER,
@@ -1190,7 +1290,7 @@ mod tests {
 
     #[test]
     fn kept_barrier_defers_without_shader_writes() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         let b1 = rg.on_pass_end(&[img(1)], None, false, &[], 0, false, true, false);
         assert!(!b1.emit);
         assert!(rg.has_pending());
@@ -1212,7 +1312,7 @@ mod tests {
 
     #[test]
     fn kept_barrier_war_flushes_on_writing_draw() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], None, false, &[], 0, false, true, false);
         let b = rg.prepare_pass_begin(0xC00, &[color_att(img(2))], &[], 0, true);
         assert!(b.emit);
@@ -1232,7 +1332,7 @@ mod tests {
 
     #[test]
     fn kept_barrier_war_flushes_on_transfer_or_compute_write() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], None, false, &[], 0, false, true, false);
         let b = rg.flush_stages(PN_RG_STAGE_TRANSFER, PN_RG_ACC_TRANSFER_WRITE);
         assert!(b.emit);
@@ -1247,7 +1347,7 @@ mod tests {
 
     #[test]
     fn pass_begin_samples_own_previously_written_attachment() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], None, false, &[], 0, false, false, false);
         let b = rg.prepare_pass_begin(
             0xD00,
@@ -1271,7 +1371,7 @@ mod tests {
 
     #[test]
     fn pass_begin_reattaching_written_depth_syncs_fragment_feedback() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         rg.on_pass_end(&[img(1)], Some(img(2)), true, &[], 0, false, false, false);
         let b = rg.prepare_pass_begin(0xE00, &[depth_att(img(2))], &[], 0, false);
         assert!(b.emit);
@@ -1286,7 +1386,7 @@ mod tests {
 
     #[test]
     fn mid_pass_vert_and_buf_war_splits_are_learned() {
-        let mut rg = PnRenderGraph::new();
+        let mut rg = HazardTracker::new();
         let vert_hash = 0xF00D_0001u64;
         let war_hash = 0xF00D_0002u64;
 
