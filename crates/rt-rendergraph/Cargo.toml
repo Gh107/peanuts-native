@@ -1,0 +1,12 @@
+[package]
+name = "rt-rendergraph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Core v2 Render Graph & Barrier Narrowing state machine for TBDR GPUs"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
