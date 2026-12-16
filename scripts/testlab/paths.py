@@ -43,7 +43,7 @@ CERTIFIED_HEADER = ("device_key", "model", "gpu", "driver", "ram_gb", "owner", "
 
 VERDICTS = ("KNOWN", "NEW-FAIL", "FIXED", "NEW-SKIP", "REGRESSION", "REGRESSION?", "PASS", "SKIP")
 
-INJECTIONS = ("leak", "slow", "bcn", "clear")
+INJECTIONS = ("leak", "slow", "bcn", "clear", "devlost")
 
 HOST_VERDICTS = ("NEW-FAIL", "KNOWN", "FIXED", "PASS")
 

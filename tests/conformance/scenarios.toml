@@ -105,3 +105,13 @@ budgets = [
   { metric = "full_px_diff", max = 1 },
   { metric = "scissor_px_diff", max = 1 },
 ]
+
+[scenario."hal.watchdog"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_hal_watchdog"
+# new: older reports and baselines do not have it (no row there); a baseline that has it makes it required
+new = true
+budgets = [
+  { metric = "wd_named", eq = 4 },
+  { metric = "wd_max_age_ms", max = 450 },
+]

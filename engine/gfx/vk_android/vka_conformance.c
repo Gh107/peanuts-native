@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, hal.adaptive, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -8,6 +8,9 @@
 #include "vka_selftest_spv.h"
 #if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
 #include "../../include/pn_gpu_hal.h"
+#endif
+#if defined(TESTLAB_INJECT_DEVLOST) && defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+#include "../../include/pn_engine_config.h"   // (hal.watchdog's injected device loss keeps the host running: hang_exit)
 #endif
 #ifdef NX_LSFG
 #include "lsfg/lsfg.h"
@@ -72,6 +75,9 @@ typedef enum {
 #define CM_BCN_COPY_MAX_DIFF (1ull << 35)
 #define CM_SLOW_PATH_WAITS   (1ull << 36)
 #define CM_MIRROR_OK         (1ull << 37)
+#define CM_WD_NAMED          (1ull << 38)
+#define CM_WD_MAX_AGE_MS     (1ull << 39)
+#define CM_WD_CRUMB_OK       (1ull << 40)
 
 typedef struct {
     uint64_t rp_delta;
@@ -118,6 +124,9 @@ typedef struct {
     int bcn_copy_max_diff;
     int slow_path_waits;
     int mirror_ok;
+    int wd_named;
+    int wd_max_age_ms;
+    int wd_crumb_ok;
     char path[32];
     char detail[256];
 } conf_res_t;
@@ -1119,6 +1128,129 @@ done:
     return st;
 }
 
+// hal.watchdog: the stall watchdog (vka_dev.c, DM_VK_WATCHDOG) at a test threshold of 300 ms, checked every 50 ms. For each blocking call kind this runner can reach,
+// a one-shot stall of 800 ms is put into the next such call (inside the stamped call, as a driver's would be), the call is made, and the dump must name that kind with
+// an age within the threshold plus two check periods (the scale of the exit check: 5 s and 1 s give a dump by 7 s). Reached here: a replay submission
+// (vkQueueSubmit), the completion thread's timeline wait (vkWaitSemaphores), a fence wait (vkWaitForFences) and a game thread's wait for a GPU fence (mtl_wait).
+// The stall goes into the next call of that kind on whatever thread makes it, and the dump names the oldest stamp: a check that the call is named, not of which thread.
+// Acquire, present and pipeline creation (no swapchain here) go through the same wrappers
+static int wd_wait_dump(uint64_t dumps0, int ms) {   // waits for a dump after dumps0
+    for (int i = 0; i < ms / 10 && vka_wd_dumps() == dumps0; i++) { struct timespec ts = {0, 10000000L}; nanosleep(&ts, NULL); }
+    return vka_wd_dumps() != dumps0;
+}
+static conf_status_t run_hal_watchdog(ANativeWindow *w, conf_res_t *out) {
+    (void)w;
+    if (!ensure_vka(out)) return CONF_SKIP;
+    enum { THRESH = 300, PERIOD = 50, STALL = 800 };
+    vka_wd_test_config(THRESH, PERIOD);
+    struct timespec settle = {0, 600000000L}; nanosleep(&settle, NULL);   // (the checker, in 500 ms slices while it was off, picks up the period)
+    static const int kinds[] = {VKA_WD_SUBMIT, VKA_WD_WAIT_SEMAPHORES, VKA_WD_WAIT_FENCES, VKA_WD_GUEST_WAIT};
+    static const char *const names[] = {"vkQueueSubmit", "vkWaitSemaphores", "vkWaitForFences", "guest fence wait"};
+    int named = 0, max_age = 0; char bad[160] = "";
+    VkFence fence = VK_NULL_HANDLE;
+    VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
+    if (vk.vkCreateFence(V.dev, &fi, NULL, &fence)) fence = VK_NULL_HANDLE;
+    uint8_t cmd[64]; uint8_t *p;
+    uint64_t q = nvn_new_serial();
+    mtl_queue_activate(q);
+    for (int k = 0; k < (int)(sizeof kinds / sizeof *kinds); k++) {
+        uint64_t d0 = vka_wd_dumps(), f = 0;
+        int got;
+        if (kinds[k] != VKA_WD_GUEST_WAIT) vka_wd_test_stall(kinds[k], STALL);
+        if (kinds[k] == VKA_WD_SUBMIT || kinds[k] == VKA_WD_WAIT_SEMAPHORES) {
+            // An empty submission: its vkQueueSubmit (on the replay thread, or this one inline), or the completion thread's timeline wait for it, takes the stall.
+            // This thread looks for the dump before it waits for the fence itself, so its own wait is no stall of the same age
+            p = conf_rec(cmd, cmd + sizeof cmd, OP_END, NULL, 0);
+            if (!p) { snprintf(bad, sizeof bad, "command buffer overflow"); break; }
+            mtl_sub_begin(); mtl_exec(cmd);
+            f = mtl_sub_commit();
+            got = wd_wait_dump(d0, STALL + 2000);
+            mtl_wait(f, 5000000000ull);
+        } else if (kinds[k] == VKA_WD_GUEST_WAIT) {   // a wait for the next fence, not submitted yet: a real stall of this thread (no injection)
+            vka_wait_done(vka_fence_last() + 1, (uint64_t)STALL * 1000000ull);
+            got = wd_wait_dump(d0, 500);
+        } else {   // vkWaitForFences on a signalled fence, from this thread
+            if (!fence) { snprintf(bad, sizeof bad, "no fence"); break; }
+            vk.vkWaitForFences(V.dev, 1, &fence, VK_TRUE, 1000000000ull);
+            got = wd_wait_dump(d0, 500);
+        }
+        int call = 0; uint64_t age = vka_wd_last(&call);
+        if (!got || call != kinds[k]) {
+            if (!bad[0]) snprintf(bad, sizeof bad, "%s: %s", names[k], got ? "a dump named another call" : "no dump");
+            vka_wd_test_stall(VKA_WD_NONE, 0);
+            continue;
+        }
+        named++; if ((int)age > max_age) max_age = (int)age;
+        if (age > THRESH + 2 * PERIOD + 50 && !bad[0]) snprintf(bad, sizeof bad, "%s named at %llu ms (limit %d)", names[k], (unsigned long long)age, THRESH + 2 * PERIOD + 50);
+        struct timespec gap = {(STALL + 100) / 1000, (long)((STALL + 100) % 1000) * 1000000L}; nanosleep(&gap, NULL);   // (the stalled call returns before the next case)
+    }
+    vka_wd_test_stall(VKA_WD_NONE, 0);   // (a case that broke off leaves no stall armed)
+    // Breadcrumbs: one draw pass, waited for; the record the GPU wrote after it must name that pass (the frame and the replay's pass serial)
+    int crumb_ok = 0; uint32_t crumb[4] = {0}, want_pass = 0, want_frame = 0;
+    if (!bad[0]) {
+        char err[200] = ""; prog_t gp, cp; conf_pool_t pool;
+        if (!conf_ensure_progs(&gp, &cp, err, sizeof err)) snprintf(bad, sizeof bad, "shader lib error: %s", err);
+        else if (!conf_pool_create(&pool, 8u << 20, "conformance hal.watchdog")) { snprintf(bad, sizeof bad, "pool alloc failed"); mtl_prog_release(&gp); mtl_prog_release(&cp); }
+        else {
+            vka_draw_force(1);
+            uint8_t *vbuf = pool.base + (2u << 20), *ubo = pool.base + (3u << 20), *tex_mem = pool.base + (4u << 20);
+            tex_t rt; conf_make_tex2d(&rt, pool.base, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
+            for (int i = 0; i < 64 * 64; i++) { uint32_t v = 0xffffffffu; memcpy(tex_mem + 4 * i, &v, 4); }
+            tex_t ct; conf_make_tex2d(&ct, tex_mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_LINEAR, 256);
+            mtl_tex_cpu_written(&ct); mtl_reg_tex(409, &ct, NULL);
+            samp_par sp = {0}; sp.minf = sp.magf = NVN_MIN_FILTER_LINEAR; sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_REPEAT; sp.lod_max = 1000; sp.aniso = 1;
+            mtl_reg_samp(11, &sp);
+            static const float tri[3][4] = {{-0.8f, -0.8f, 0.5f, 0.5f}, {0.8f, -0.8f, 0.5f, 0.5f}, {0.0f, 0.8f, 0.5f, 0.5f}};
+            memcpy(vbuf, tri, sizeof tri);
+            float u[8] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f}; memcpy(ubo, u, sizeof u);
+            uint8_t dc[2048]; const uint8_t *dend = dc + sizeof dc;
+            p_set_rt srt = {0}; srt.n = 1; srt.color[0] = &rt;
+            p_scissor all = {0, 0, 1 << 16, 1 << 16};
+            uint8_t *dp = dc;
+            dp = conf_rec(dp, dend, OP_SET_RT, &srt, sizeof srt);
+            dp = conf_rec(dp, dend, OP_SCISSOR, &all, sizeof all);
+            dp = vka_samp_id_rec(11, VK_FORMAT_R8G8B8A8_UNORM) ? rec_tri_draw_state(dp, dend, &gp, vbuf, ubo, 409, 11, 64, 64) : NULL;
+            dp = conf_rec(dp, dend, OP_END, NULL, 0);
+            if (!dp) snprintf(bad, sizeof bad, "breadcrumb draw not recorded");
+            else {
+                mtl_sub_begin(); mtl_exec(dc);
+                uint64_t df = mtl_sub_commit();
+                if (!mtl_wait(df, 3000000000ull)) snprintf(bad, sizeof bad, "breadcrumb draw did not finish");
+                extern uint64_t vka_n_rp; uint64_t vka_frame(void);
+                want_pass = (uint32_t)vka_n_rp; want_frame = (uint32_t)vka_frame();
+                crumb_ok = vka_wd_crumb(crumb) && crumb[1] == want_pass && crumb[0] == want_frame;
+                if (!crumb_ok && !bad[0]) snprintf(bad, sizeof bad, "breadcrumb frame %u pass %u, want frame %u pass %u", crumb[0], crumb[1], want_frame, want_pass);
+            }
+            vka_draw_force(0);
+            mtl_tex_release(&ct); mtl_tex_release(&rt);
+            mtl_prog_release(&gp); mtl_prog_release(&cp);
+            conf_pool_destroy(&pool);
+        }
+    }
+    out->wd_crumb_ok = crumb_ok; out->metrics_mask |= CM_WD_CRUMB_OK;
+#ifdef TESTLAB_INJECT_DEVLOST
+    // The exit check of a lost device: declared for real (the replay submits nothing more), with the host kept running so the report is written. The log's
+    // "GPU hang: the last pass the GPU finished (breadcrumb)" line must name the pass in this scenario's detail
+    if (crumb_ok) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+        struct PnLiveControls *live = vka_rt_live();
+        if (live) atomic_store_explicit(&live->hang_exit, false, memory_order_release);
+#endif
+        vka_device_lost("an injected device loss (testlab devlost)");
+        snprintf(bad, sizeof bad, "injected device loss after frame %u pass %u", want_frame, want_pass);
+    }
+#endif
+    mtl_queue_forget(q);
+    if (fence) vk.vkDestroyFence(V.dev, fence, NULL);
+    vka_wd_test_config(0, 0);
+    out->wd_named = named; out->wd_max_age_ms = max_age;
+    out->metrics_mask |= CM_WD_NAMED | CM_WD_MAX_AGE_MS;
+    if (bad[0]) { snprintf(out->detail, sizeof out->detail, "%d of 4 named, %s", named, bad); return CONF_FAIL; }
+    snprintf(out->detail, sizeof out->detail, "4 of 4 blocking call kinds named, the latest at %d ms (threshold %d ms, check period %d ms); breadcrumb frame %u pass %u",
+             max_age, THRESH, PERIOD, crumb[0], crumb[1]);
+    return CONF_PASS;
+}
+
 static conf_status_t run_gfx_clear_readback(ANativeWindow *w, conf_res_t *out) {
     (void)w;
     if (!ensure_vka(out)) return CONF_SKIP;
@@ -2011,6 +2143,7 @@ static const conf_scenario_t k_scenarios[] = {
     {"perf.soak",     1, "perf",        "Synthetic 1,000-draw-call/frame loop measuring frame ms, FPS, RSS drift, temp delta",   run_perf_soak},
     {"fg.chain_smoke",1, "perf",        "LSFG chain dummy-descriptor 1x1 fallback, slab pooling, pcache reuse & rebuild RSS",    run_fg_chain_smoke},
     {"gfx.clear.readback", 1, "textures", "Full and scissored RGBA8 colour clear with texel readback (self-test clear/readback check)", run_gfx_clear_readback},
+    {"hal.watchdog",  1, "hal",         "Stall watchdog: an injected stall in each blocking call kind is named in its dump within the threshold and one check period", run_hal_watchdog},
 };
 
 static int filter_matches(const char *filter, const char *id) {
@@ -2078,6 +2211,10 @@ static void jmetrics(jbuf_t *b, const char *id, const conf_res_t *r) {
         if (m & CM_BCN_COPY_MAX_DIFF) JM_ITEM(b, first, "\"bcn_copy_max_diff\": %d", r->bcn_copy_max_diff);
         if (m & CM_SLOW_PATH_WAITS) JM_ITEM(b, first, "\"slow_path_waits\": %d", r->slow_path_waits);
         if (m & CM_MIRROR_OK) JM_ITEM(b, first, "\"mirror_ok\": %d", r->mirror_ok);
+    } else if (!strcmp(id, "hal.watchdog")) {
+        if (m & CM_WD_NAMED) JM_ITEM(b, first, "\"wd_named\": %d", r->wd_named);
+        if (m & CM_WD_MAX_AGE_MS) JM_ITEM(b, first, "\"wd_max_age_ms\": %d", r->wd_max_age_ms);
+        if (m & CM_WD_CRUMB_OK) JM_ITEM(b, first, "\"wd_crumb_ok\": %d", r->wd_crumb_ok);
     } else if (!strcmp(id, "tex.rt_linger")) {
         if (m & CM_ITERATIONS) JM_ITEM(b, first, "\"iterations\": %d", r->iterations);
         if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);

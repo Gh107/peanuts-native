@@ -49,7 +49,7 @@ BATTERY_TEXT = (
 
 class InjectionValidationTests(unittest.TestCase):
     def test_normalize_and_names(self):
-        self.assertEqual(testlab.INJECTIONS, ("leak", "slow", "bcn", "clear"))
+        self.assertEqual(testlab.INJECTIONS, ("leak", "slow", "bcn", "clear", "devlost"))
         self.assertEqual(testlab.normalize_injection(""), "")
         self.assertEqual(testlab.normalize_injection(None), "")
         self.assertEqual(testlab.normalize_injection("LEAK"), "leak")

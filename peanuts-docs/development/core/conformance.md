@@ -235,6 +235,8 @@ Every run emits a privacy-safe JSON document containing zero Switch keys, title 
 | 8 | `perf.soak` | `1` | `perf` | 1,000 draws/frame >= `3.0 s` & `30` frames: no timeout, `slope_rss <= 2.0 MiB`, `rss_delta <= 12.0 MiB` |
 | 9 | `fg.chain_smoke` | `1` | `perf` | Native + dummy fallback, `1 <= slabs <= 8`, `pcache_hits == 22/22`, `slope <= 2.0`, `rss_delta <= 12.0 MiB` |
 | 10 | `gfx.clear.readback` | `1` | `textures` | Full `RGBA8` clear red + `64,64,128,128` scissored white clear: readback `full_px_diff <= 1`, `scissor_px_diff <= 1`, `readback_ok == 1` |
+| 11 | `tex.bcn_copy` | `1` | `textures` | Buffer -> texture copies into block-linear BC1/BC3 (row stride, 8x8 part, GPU-copied and GPU-written sources, 4x4 into a 2x2 mip on the software path, BC3): 7 drawn texels `bcn_copy_max_diff <= 1`; `mirror_ok == 1` (first block in the block-linear storage) where the pool is placed; `slow_path_waits` informational. `new = true` in `scenarios.toml` |
+| 12 | `hal.watchdog` | `1` | `hal` | Stall watchdog at a test threshold of 300 ms / 50 ms checks: an injected stall in `vkQueueSubmit`, `vkWaitSemaphores`, `vkWaitForFences` and a game thread's fence wait is named, `wd_named == 4`, `wd_max_age_ms <= 450`. `new = true` |
 
 ### Detailed execution and diagnostic semantics
 
