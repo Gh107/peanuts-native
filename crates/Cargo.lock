@@ -41,6 +41,7 @@ dependencies = [
 name = "archives"
 version = "0.3.0-alpha.1"
 dependencies = [
+ "cc",
  "miniz_oxide",
  "sha2",
  "thiserror 2.0.21",

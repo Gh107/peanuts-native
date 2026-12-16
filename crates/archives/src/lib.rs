@@ -11,6 +11,7 @@ pub mod cityhash;
 pub mod error;
 pub mod lz4_block;
 pub mod lzma_raw;
+pub mod nso;
 pub mod nup;
 pub mod pfs0;
 pub mod romfs;
@@ -18,6 +19,7 @@ pub mod sarc;
 pub mod uepak;
 pub mod unityfs;
 pub mod yaz0;
+pub mod zstd_dec;
 
 pub use aes256::{Aes256Key, aes256_ecb_decrypt, aes256_ecb_encrypt_padded};
 pub use bounded::{BoundedReader, copy_stream_bounded};
@@ -28,6 +30,7 @@ pub use lzma_raw::{
     DEFAULT_MAX_DICT_SIZE, DEFAULT_MAX_OUTPUT_SIZE, LzmaDecoder, LzmaProps, LzmaRawReader,
     decompress_raw_with_props, decompress_unity_lzma, encode_lzma1_uncompressed_literals,
 };
+pub use nso::{NSO_MAGIC, decompress_nso_image};
 pub use nup::{
     NupBuildPackage, NupCodec, NupDirRecord, NupFileRecord, NupNode, NupPackage, NupPackageKind,
     NupReader, NupSubtree, NupSuperblock, build_nup,
@@ -64,4 +67,7 @@ pub use yaz0::{
     Yaz0Header, Yaz0Reader, compress_slice as yaz0_compress,
     decompress_reader as yaz0_decompress_reader, decompress_slice as yaz0_decompress,
     decompress_slice_with_limit as yaz0_decompress_with_limit,
+};
+pub use zstd_dec::{
+    ZSTD_MAGIC, decompress_slice_with_limit as zstd_decompress_with_limit,
 };
