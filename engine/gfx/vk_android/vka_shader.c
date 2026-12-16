@@ -719,7 +719,7 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
               uint32_t *o = vka_spv_cs_img_ubo(w, *nb / 4, ci->ubo_binds, ci->ubo_regs, ci->n_ubo, ci->c0_bind, ci->ns_binds, ci->n_ns, ci->used_mask, s2, 32, &ns, &on, e2, sizeof e2);
               if (o) { free(w); w = o; *nb = on * 4; } }
     // Bypass bogus non-c0 UBO size checks in multi-target global-memory helpers so they reach their GMEM_MAP fallback (vka_spv_gmem_bypass)
-    if (w && e && VKA_ENV("DM_VK_GMEM_BYPASS", 1)) {
+    if (w && e && SHADER_CFG_GET(gmem_bypass, true)) {
         const dmsh_vk_bind *b = vka_shlib_binds(L, e);
         uint32_t base = e->stage == DMSH_VK_STAGE_CS ? 0 : (uint32_t)e->stage * DMSH_VK_STAGE_BINDINGS, gmem_b = ~0u;
         uint64_t cm = 0, sm = 0;

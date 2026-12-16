@@ -3757,7 +3757,7 @@ NVN(nvnCommandBufferWaitSync, void, NVNcommandBuffer *c, const NVNsync *s) {
 NVN(nvnCommandBufferReportValue, void, NVNcommandBuffer *c, uint32_t v, NVNbufferAddress a) {
     // PEANUTS: DM_NVN_REPORT_VALUE_TS=1 (off by default; nvn_gpu_ts.h): a 16-byte report, the GPU time at +8 under the value at +0, for a game that times its GPU work
     // from +8 of two value reports. A timestamp counter report at the same address first, then the value written over its +0 (both replays apply them in order)
-    static int rvts = -1; if (rvts < 0) { rvts = nvn_report_value_ts(getenv("DM_NVN_REPORT_VALUE_TS")); if (rvts) LOG("[nvn] value reports carry the GPU time at +8 (DM_NVN_REPORT_VALUE_TS)"); }
+    static int rvts = -1; if (rvts < 0) { rvts = nvn_report_value_ts(pn_env_get("DM_NVN_REPORT_VALUE_TS")); if (rvts) LOG("[nvn] value reports carry the GPU time at +8 (DM_NVN_REPORT_VALUE_TS)"); }
     if (rvts) h_nvnCommandBufferReportCounter(c, NVN_COUNTER_TYPE_TIMESTAMP, a);
     shp_bind(SHK_REPORT, a, 4);
     uint8_t *p = cmd_alloc(CB(c), 24); put_hdr(p, OP_SIGNAL_EVENT, 24);

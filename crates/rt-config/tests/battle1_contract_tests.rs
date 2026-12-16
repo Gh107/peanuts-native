@@ -1072,7 +1072,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
 
-    let overrides: [(&str, &str); 210] = [
+    let overrides: [(&str, &str); 216] = [
         ("DM_FPS_LIMIT", "45"),
         ("DM_FPS_TARGET", "60"),
         ("DM_FPS_HOLD", "0"),
@@ -1283,6 +1283,12 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_UPSCALE_DEBUG", "jx=-1,jy=-1,mx=-1,my=-1,mv=-1,unjitter=0,reset=1"),
         ("DM_VK_GSR2_TUNE", "5"),
         ("DM_VK_GSR2_OVR", "vrej=0.5,vlo=0.2,kfov=0.8,minlerp=0.4,hmin=0.2"),
+        ("DM_VK_UB_STATS", "1000"),
+        ("DM_VK_UBM_HASH", "0"),
+        ("DM_VK_UB_INC", "0"),
+        ("DM_VK_REUP_SAME", "0"),
+        ("DM_VK_REUP_LOG", "500"),
+        ("DM_VK_GAR_MEMO", "0"),
     ];
 
     assert_eq!(overrides.len(), ALL_LIVE_KEYS.len());
@@ -1410,6 +1416,12 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.gsr2_tune.load(Ordering::Acquire), 5);
     assert_eq!(f32::from_bits(live.gsr2_ovr_vrej_bits.load(Ordering::Acquire)), 0.5);
     assert_eq!(f32::from_bits(live.gsr2_ovr_kfov_bits.load(Ordering::Acquire)), 0.8);
+    assert_eq!(live.ub_stats_ms.load(Ordering::Acquire), 1000);
+    assert!(!live.ubm_hash.load(Ordering::Acquire));
+    assert_eq!(live.ub_inc.load(Ordering::Acquire), 0);
+    assert_eq!(live.reup_same.load(Ordering::Acquire), 0);
+    assert_eq!(live.reup_log_ms.load(Ordering::Acquire), 500);
+    assert!(!live.gar_memo.load(Ordering::Acquire));
 
     // Unknown keys return false
     assert!(!live.apply_kv("DM_UNKNOWN_KEY_1234", Some("1")));
@@ -1434,6 +1446,10 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.gsr2_tune.load(Ordering::Acquire), -1);
     assert_eq!(live.tex_stats_count.load(Ordering::Acquire), 0);
     assert!(f32::from_bits(live.gsr2_ovr_vrej_bits.load(Ordering::Acquire)).is_nan());
+    assert_eq!(live.ub_inc.load(Ordering::Acquire), -1);
+    assert_eq!(live.reup_same.load(Ordering::Acquire), -1);
+    assert!(live.ubm_hash.load(Ordering::Acquire));
+    assert!(live.gar_memo.load(Ordering::Acquire));
 
     // Verify FFI live control helpers and generation increments
     let mut ffi_live = PnLiveControls::new();

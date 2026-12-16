@@ -26,7 +26,7 @@
  */
 #define PN_EPOCH_CURRENT 4
 
-#define CONFIG_STR_COUNT 46
+#define CONFIG_STR_COUNT 47
 
 #define PN_DBG_BOOT_PROF 1
 
@@ -249,6 +249,14 @@ enum PnEpochGateId
      * Epoch 4 (Packer): low-power `dm_spin_wait` rewriter lowering.
      */
     PnEpochGateId_PackerRewriterSpinWait = 13,
+    /**
+     * Epoch 3 (Vulkan): skip re-uploading a tracked texture whose written bytes did not change (`DM_VK_REUP_SAME`).
+     */
+    PnEpochGateId_VkReupSame = 14,
+    /**
+     * Epoch 3 (Vulkan): build uniform shadows from the previous clean shadow in the pass (`DM_VK_UB_INC`).
+     */
+    PnEpochGateId_VkUbInc = 15,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -773,6 +781,7 @@ enum PnConfigStrId
     PnConfigStrId_Fsr3Out = 43,
     PnConfigStrId_GuestVulkan = 44,
     PnConfigStrId_OneLane = 45,
+    PnConfigStrId_Ir3ShaderDebug = 46,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -1356,6 +1365,26 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(uint32_t) gsr2_ovr_hmin_bits;
     /**
+     * `DM_VK_PSO_PREFETCH` as a mode: `0` = off, `1` = paced background compiles, other = unpaced (default `1`).
+     */
+    PN_ATOMIC(int32_t) pso_prefetch_mode;
+    /**
+     * `DM_VK_UB_STATS`: uniform-buffer shadow stats log interval in ms (`<= 0` = off, default `0`).
+     */
+    PN_ATOMIC(int32_t) ub_stats_ms;
+    /**
+     * `DM_VK_UB_INC`: `-1` = epoch gate `VkUbInc`, `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) ub_inc;
+    /**
+     * `DM_VK_REUP_SAME`: `-1` = epoch gate `VkReupSame`, `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) reup_same;
+    /**
+     * `DM_VK_REUP_LOG`: texture re-upload log interval in ms (`<= 0` = off, default `0`).
+     */
+    PN_ATOMIC(int32_t) reup_log_ms;
+    /**
      * `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
      */
     PN_ATOMIC(bool) fps_hold;
@@ -1759,6 +1788,14 @@ typedef struct PnLiveControls {
      * `DM_VK_ADPF_GPU`: include GPU work duration in ADPF frame reports (default `true`).
      */
     PN_ATOMIC(bool) adpf_gpu;
+    /**
+     * `DM_VK_UBM_HASH`: 512-slot hashed uniform shadow memo instead of the 8-slot scan (default `true`).
+     */
+    PN_ATOMIC(bool) ubm_hash;
+    /**
+     * `DM_VK_GAR_MEMO`: memoize the replay thread's GPU address range translations (default `true`).
+     */
+    PN_ATOMIC(bool) gar_memo;
 } PnLiveControls;
 
 /**
@@ -1825,6 +1862,8 @@ typedef struct PnGpuPolicyConfig {
     bool img_dead_sweep;
     bool img_decl_remake;
     bool img_gpu_once;
+    bool reup_same;
+    bool ub_inc;
     uint32_t tex_residency_mb;
     /**
      * Cool baseline chunk size (`v0.1.5-1` = 600 draws) to avoid premature GMEM render-pass splits.
@@ -2006,6 +2045,10 @@ typedef struct PnVulkanDevConfig {
      * `DM_VK_TU_FLUSHALL`: whether Turnip `TU_DEBUG=flushall` diagnostic logging is enabled (default `false`).
      */
     bool tu_flushall;
+    /**
+     * `DM_VK_IR3_NOPREAMBLE`: set at all (any value), log the `IR3_SHADER_DEBUG` Turnip got (default `false`).
+     */
+    bool ir3_nopreamble;
     /**
      * `DM_VK_GPL`: enable `VK_EXT_graphics_pipeline_library` (default `true`).
      */
@@ -2517,6 +2560,10 @@ typedef struct PnShaderConfig {
      */
     bool cs_img_ubo;
     /**
+     * `DM_VK_GMEM_BYPASS`: bypass non-`c[0]` uniform-buffer bounds checks in global-memory helpers (default `true`).
+     */
+    bool gmem_bypass;
+    /**
      * `DM_VK_FOUT_COMPS`: track fragment output component masks (default `true`).
      */
     bool fout_comps;
@@ -2579,7 +2626,7 @@ typedef struct PnLaunchSession {
     bool companion_requested;
 } PnLaunchSession;
 
-#define PnConfigStrId_ALL { PnConfigStrId_Temp, PnConfigStrId_Home, PnConfigStrId_TuDebug, PnConfigStrId_GlslcCapture, PnConfigStrId_ProfilePairs, PnConfigStrId_ProfilePrograms, PnConfigStrId_ProfileManifest, PnConfigStrId_Pcache, PnConfigStrId_PrewarmFile, PnConfigStrId_PeekDump, PnConfigStrId_DrawSkipKey, PnConfigStrId_BindLog, PnConfigStrId_DispatchSkipKey, PnConfigStrId_TexStatsTable, PnConfigStrId_SbPeek, PnConfigStrId_UbPeek, PnConfigStrId_TexPeek, PnConfigStrId_RangeWatch, PnConfigStrId_DispObj, PnConfigStrId_Bisect, PnConfigStrId_SkipFs, PnConfigStrId_DispatchSkip, PnConfigStrId_NanscanDump, PnConfigStrId_RtLog, PnConfigStrId_PictureAspect, PnConfigStrId_NdsrInput, PnConfigStrId_GpuFloorVia, PnConfigStrId_Prewarm, PnConfigStrId_Driver, PnConfigStrId_Ctl, PnConfigStrId_NvnGpuTs, PnConfigStrId_PlaceJoinMb, PnConfigStrId_MemFilebackKinds, PnConfigStrId_TmpDir, PnConfigStrId_ShlibMods, PnConfigStrId_Shlib, PnConfigStrId_ShlibCheck, PnConfigStrId_NvnShdump, PnConfigStrId_SpvOverride, PnConfigStrId_NvnCapture, PnConfigStrId_BuildCommit, PnConfigStrId_TexStats, PnConfigStrId_LsfgDll, PnConfigStrId_Fsr3Out, PnConfigStrId_GuestVulkan, PnConfigStrId_OneLane, }
+#define PnConfigStrId_ALL { PnConfigStrId_Temp, PnConfigStrId_Home, PnConfigStrId_TuDebug, PnConfigStrId_GlslcCapture, PnConfigStrId_ProfilePairs, PnConfigStrId_ProfilePrograms, PnConfigStrId_ProfileManifest, PnConfigStrId_Pcache, PnConfigStrId_PrewarmFile, PnConfigStrId_PeekDump, PnConfigStrId_DrawSkipKey, PnConfigStrId_BindLog, PnConfigStrId_DispatchSkipKey, PnConfigStrId_TexStatsTable, PnConfigStrId_SbPeek, PnConfigStrId_UbPeek, PnConfigStrId_TexPeek, PnConfigStrId_RangeWatch, PnConfigStrId_DispObj, PnConfigStrId_Bisect, PnConfigStrId_SkipFs, PnConfigStrId_DispatchSkip, PnConfigStrId_NanscanDump, PnConfigStrId_RtLog, PnConfigStrId_PictureAspect, PnConfigStrId_NdsrInput, PnConfigStrId_GpuFloorVia, PnConfigStrId_Prewarm, PnConfigStrId_Driver, PnConfigStrId_Ctl, PnConfigStrId_NvnGpuTs, PnConfigStrId_PlaceJoinMb, PnConfigStrId_MemFilebackKinds, PnConfigStrId_TmpDir, PnConfigStrId_ShlibMods, PnConfigStrId_Shlib, PnConfigStrId_ShlibCheck, PnConfigStrId_NvnShdump, PnConfigStrId_SpvOverride, PnConfigStrId_NvnCapture, PnConfigStrId_BuildCommit, PnConfigStrId_TexStats, PnConfigStrId_LsfgDll, PnConfigStrId_Fsr3Out, PnConfigStrId_GuestVulkan, PnConfigStrId_OneLane, PnConfigStrId_Ir3ShaderDebug, }
 
 #ifdef __cplusplus
 extern "C" {

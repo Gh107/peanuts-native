@@ -294,6 +294,8 @@ pub struct PnGpuPolicyConfig {
     pub img_dead_sweep: bool,
     pub img_decl_remake: bool,
     pub img_gpu_once: bool,
+    pub reup_same: bool,
+    pub ub_inc: bool,
     pub tex_residency_mb: u32,
     /// Cool baseline chunk size (`v0.1.5-1` = 600 draws) to avoid premature GMEM render-pass splits.
     pub chunk_draws: u32,
@@ -316,6 +318,8 @@ impl Default for PnGpuPolicyConfig {
             img_dead_sweep: true,
             img_decl_remake: true,
             img_gpu_once: true,
+            reup_same: true,
+            ub_inc: true,
             tex_residency_mb: 0,
             chunk_draws: 600,
             chunk_pass_draws: 600,
@@ -512,6 +516,8 @@ impl PnEngineConfig {
             PnTexLingerPolicy::Off
         };
         self.gpu.img_gpu_once = epoch_active(b, PnEpochGateId::VkImgGpuOnce, h);
+        self.gpu.reup_same = epoch_active(b, PnEpochGateId::VkReupSame, h);
+        self.gpu.ub_inc = epoch_active(b, PnEpochGateId::VkUbInc, h);
         self.gpu.chunk_draws = if epoch_active(b, PnEpochGateId::VkChunkBaseline600, h) {
             600
         } else {

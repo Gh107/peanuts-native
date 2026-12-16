@@ -32,6 +32,10 @@ fn extract_tsv_env_pairs(tsv: &str) -> HashMap<String, String> {
     env
 }
 
+/// Profiles whose `game.tsv` uses a key the pinned `pnk-profile` converter does not know yet (game id, key).
+/// Each entry must still be refused; once the converter learns the key, the entry has to go.
+const KNOWN_CONVERT_GAPS: &[(&str, &str)] = &[("0100F3400332C000", "android_thread_tuning")];
+
 #[test]
 fn all_271_game_tsvs_convert_serialize_and_load_into_rt_config() {
     let games_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -46,7 +50,7 @@ fn all_271_game_tsvs_convert_serialize_and_load_into_rt_config() {
         .filter(|p| p.is_dir() && p.join("game.tsv").is_file())
         .collect();
     dirs.sort();
-    assert_eq!(dirs.len(), 271, "expected 271 game profiles, found {}", dirs.len());
+    assert_eq!(dirs.len(), 282, "expected 282 game profiles, found {}", dirs.len());
 
     let mut failures = Vec::new();
     let mut saw_handheld = 0usize;
@@ -59,9 +63,15 @@ fn all_271_game_tsvs_convert_serialize_and_load_into_rt_config() {
     for dir in &dirs {
         let game_id = dir.file_name().unwrap().to_string_lossy().to_string();
         let bytes = std::fs::read(dir.join("game.tsv")).unwrap();
-        let conv = match convert_game_tsv(&game_id, &bytes) {
-            Ok(c) => c,
-            Err(e) => {
+        let gap = KNOWN_CONVERT_GAPS.iter().find(|(id, _)| *id == game_id);
+        let conv = match (convert_game_tsv(&game_id, &bytes), gap) {
+            (Ok(_), Some((_, key))) => {
+                failures.push(format!("{game_id}: converts now: remove it ({key}) from KNOWN_CONVERT_GAPS"));
+                continue;
+            }
+            (Ok(c), None) => c,
+            (Err(e), Some((_, key))) if e.to_string().contains(key) => continue,
+            (Err(e), _) => {
                 failures.push(format!("{game_id}: convert: {e}"));
                 continue;
             }

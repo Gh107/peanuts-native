@@ -1449,8 +1449,17 @@ static uint64_t g_ubs_n, g_ubs_bytes, g_ubs_memo, g_ubs_place, g_ubs_copy, g_ubs
 uint64_t g_ubs_ov_calls, g_ubs_ov_scan;   // (vka_tex.c vka_tex_gw_overlay)
 static void ubs_note(uint64_t sz) { g_ubs_n++; g_ubs_bytes += sz; g_ubs_b[sz <= 256 ? 0 : sz <= 1024 ? 1 : sz <= 4096 ? 2 : sz <= 16384 ? 3 : sz <= 65536 ? 4 : 5]++; }
 uint64_t now_ns(void); uint64_t vka_frame(void);
+// PEANUTS: DM_VK_UB_INC (live, default 1 behind a default gate, env_switches.tsv): unset, a game whose baseline is below the gate's epoch keeps 0
+static int ub_inc_on(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    int v = DRAW_LIVE_I32(ub_inc, -1);
+    return v < 0 ? (vka_rt_cfg() ? vka_rt_epoch_active(PnEpochGateId_VkUbInc) != 0 : 1) : (v != 0);
+#else
+    return 1;
+#endif
+}
 static void ubs_tick(void) {
-    int ms = VKA_ENV("DM_VK_UB_STATS", 0); if (ms <= 0) return;
+    int ms = DRAW_LIVE_I32(ub_stats_ms, 0); if (ms <= 0) return;
     static uint64_t t0, f0; uint64_t now = now_ns(), f = vka_frame(); if (!t0) { t0 = now; f0 = f; return; }
     if (now - t0 < (uint64_t)ms * 1000000ull) return;
     double nf = f > f0 ? (double)(f - f0) : 1;
@@ -1468,7 +1477,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         uint64_t sz = run && run < size ? run : size;
         // PEANUTS: a shadow made earlier in this pass is reused while no update since touched its range and no other write was recorded (vka_ub_defer.h memo)
         uint64_t oth = vka_tex_gw_other();
-        UB.q.m_hash = VKA_ENV("DM_VK_UBM_HASH", 1);   // (live: a slot made either way is checked whole by its key)
+        UB.q.m_hash = DRAW_LIVE_BOOL(ubm_hash, 1);   // (live: a slot made either way is checked whole by its key)
         int mi = vka_ub_memo_find(&UB.q, addr, sz, oth);
         if (mi >= 0) { g_ubs_memo++; *bi = (VkDescriptorBufferInfo){UB.m_span[mi].buf, UB.m_span[mi].off, sz}; return 1; }
         ubs_note(sz);   // PEANUTS: DM_VK_UB_STATS
@@ -1476,7 +1485,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         // PEANUTS: DM_VK_UB_INC (live, default 1): from the newest clean shadow of the same range in this pass, with the queue's updates over it (vka_ub_memo_prev), instead of
         // guest memory with every pending write over it applied in order (vka_tex_gw_read walks the whole pending list: Batman: Arkham Asylum, 2,500 shadows a frame over
         // a list of 130-300 entries, about a third of the replay's frame on the Retroid, 2026-12-03)
-        int pi = VKA_ENV("DM_VK_UB_INC", 1) ? vka_ub_memo_prev(&UB.q, addr, sz, oth) : -1, clean;
+        int pi = ub_inc_on() ? vka_ub_memo_prev(&UB.q, addr, sz, oth) : -1, clean;
         if (pi >= 0) { memcpy(s.ptr, UB.m_span[pi].ptr, (size_t)sz); ub_apply(addr, s.ptr, (size_t)sz); clean = 1; g_ubs_inc++; }
         else { clean = vka_tex_gw_read(addr, sz, s.ptr); if (!clean && !cpu_read(addr, s.ptr, (size_t)sz)) memset(s.ptr, 0, (size_t)sz); }
         mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s; UB.q.m[mi].clean = clean;
@@ -2847,7 +2856,7 @@ static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int 
                 uint64_t sz = !r[i].size || r[i].size > V.ub_range ? (r[i].size ? V.ub_range : (65536 < V.ub_range ? 65536 : V.ub_range)) : r[i].size;
                 if (ub_overlaps(r[i].addr, sz)) {
                     // PEANUTS: DM_VK_UB_INC: a clean shadow of this range made in the pass with no other write since says no pending opaque write or copy is over it
-                    if (VKA_ENV("DM_VK_UB_INC", 1) && vka_ub_memo_prev(&UB.q, r[i].addr, sz, vka_tex_gw_other()) >= 0) { g_ubs_hz_skip++; continue; }
+                    if (ub_inc_on() && vka_ub_memo_prev(&UB.q, r[i].addr, sz, vka_tex_gw_other()) >= 0) { g_ubs_hz_skip++; continue; }
                     if (!vka_tex_gw_read(r[i].addr, sz, NULL)) return 1;
                 }
             }

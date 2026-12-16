@@ -67,7 +67,7 @@ pub use vulkan::{
 mod tests {
     use super::*;
     use crate::epochs::{
-        epoch_window_status_with_floor, gate_hold_bit, resolve_epoch_gate_with_floor,
+        epoch_window_status_with_floor, find_gate, gate_hold_bit, resolve_epoch_gate_with_floor,
     };
     use std::collections::HashMap;
     use std::mem::{align_of, size_of};
@@ -390,9 +390,9 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<AtomicBool>(), size_of::<bool>());
         assert_eq!(align_of::<AtomicBool>(), align_of::<bool>());
 
-        // 22 * 8 (176) + 131 * 4 (524) + 101 * 1 (101) = 801 -> 808 bytes aligned to 8.
+        // 22 * 8 (176) + 136 * 4 (544) + 103 * 1 (103) = 823 -> 824 bytes aligned to 8.
         assert_eq!(align_of::<PnLiveControls>(), 8);
-        assert_eq!(size_of::<PnLiveControls>(), 808);
+        assert_eq!(size_of::<PnLiveControls>(), 824);
 
         assert_eq!(size_of::<PnEpochGateId>(), size_of::<u32>());
         assert_eq!(size_of::<PnEpochSubsystem>(), size_of::<u8>());
@@ -522,5 +522,54 @@ thermal_cap_30fps = true
             checked_in, generated,
             "engine/include/pn_engine_config.h is out of date; regenerate with cbindgen"
         );
+    }
+
+    #[test]
+    fn dev_sync_switches_keep_dev_defaults_and_gates() {
+        let ctl = PnLiveControls::new();
+        assert_eq!(ctl.pso_prefetch_mode.load(Ordering::Relaxed), 1);
+        assert_eq!(ctl.ub_stats_ms.load(Ordering::Relaxed), 0);
+        assert_eq!(ctl.reup_log_ms.load(Ordering::Relaxed), 0);
+        assert_eq!(ctl.ub_inc.load(Ordering::Relaxed), -1);
+        assert_eq!(ctl.reup_same.load(Ordering::Relaxed), -1);
+        assert!(ctl.ubm_hash.load(Ordering::Relaxed));
+        assert!(ctl.gar_memo.load(Ordering::Relaxed));
+
+        assert!(ctl.apply_kv("DM_VK_PSO_PREFETCH", Some("2")));
+        assert_eq!(ctl.pso_prefetch_mode.load(Ordering::Relaxed), 2);
+        assert!(ctl.pso_prefetch.load(Ordering::Relaxed));
+        ctl.apply_kv("DM_VK_PSO_PREFETCH", Some("0"));
+        assert_eq!(ctl.pso_prefetch_mode.load(Ordering::Relaxed), 0);
+        assert!(!ctl.pso_prefetch.load(Ordering::Relaxed));
+        ctl.apply_kv("DM_VK_UB_INC", Some("0"));
+        assert_eq!(ctl.ub_inc.load(Ordering::Relaxed), 0);
+        ctl.apply_kv("DM_VK_REUP_SAME", Some("-1"));
+        assert_eq!(ctl.reup_same.load(Ordering::Relaxed), 1);
+        ctl.apply_kv("DM_VK_REUP_SAME", None);
+        assert_eq!(ctl.reup_same.load(Ordering::Relaxed), -1);
+        ctl.apply_kv("DM_VK_UB_STATS", Some("2000"));
+        assert_eq!(ctl.ub_stats_ms.load(Ordering::Relaxed), 2000);
+        ctl.apply_kv("DM_VK_GAR_MEMO", Some("0"));
+        assert!(!ctl.gar_memo.load(Ordering::Relaxed));
+
+        for gate in [PnEpochGateId::VkReupSame, PnEpochGateId::VkUbInc] {
+            assert!(!pn_epoch_active(2, gate as u32, 0));
+            assert!(pn_epoch_active(3, gate as u32, 0));
+            assert_eq!(find_gate(gate).map(|g| (g.epoch, g.old_default)), Some((3, 0)));
+        }
+        let old = pn_engine_config_for_baseline(2, 0);
+        assert!(!old.gpu.reup_same && !old.gpu.ub_inc);
+        let cur = pn_engine_config_for_baseline(3, 0);
+        assert!(cur.gpu.reup_same && cur.gpu.ub_inc);
+
+        let mut env = HashMap::new();
+        env.insert("DM_VK_IR3_NOPREAMBLE", "");
+        env.insert("DM_VK_GMEM_BYPASS", "0");
+        let mut cfg = PnEngineConfig::default();
+        assert!(!cfg.dev.ir3_nopreamble && cfg.shader.gmem_bypass);
+        cfg.apply_env_with(|k| env.get(k).map(|v| (*v).to_owned()));
+        assert!(cfg.dev.ir3_nopreamble);
+        assert!(!cfg.shader.gmem_bypass);
+        assert_eq!(PnConfigStrId::Ir3ShaderDebug.env_key(), "IR3_SHADER_DEBUG");
     }
 }

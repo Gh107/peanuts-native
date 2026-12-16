@@ -84,7 +84,7 @@ Every crate, C bridge, Java module, and pull request must uphold six engineering
         v                                               v
   [Build & Tooling Crates]                       [Runtime Core Crates]
   - archives     (O(1) streaming readers)        - rt-config    (PnEngineConfig, Epochs,
-  - shader-split (ShaderCollector + TSV/BTCDBTCD)               PnLiveControls, 46 strings)
+  - shader-split (ShaderCollector + TSV/BTCDBTCD)               PnLiveControls, 47 strings)
   - spv-passes   (39 SPIR-V passes, spvn_* ABI)  - rt-gpu-hal   (PnGpuBackend, BC1-BC7 SW
   - rewriter     (ARM64 NSO/NRO + patch-ops/1)                  decode, Adaptive HAL)
   - golden       (SHA-256 parity + benchmarks)   - rt-framegen  (Lossless PE, lslab, pacer)
@@ -107,7 +107,7 @@ Every crate, C bridge, Java module, and pull request must uphold six engineering
 | `golden` | `crates/golden` | Byte-for-byte SHA-256 parity and microbenchmark suite comparing Rust crates against reference Python tools | Hard parity gate before retiring Python code |
 | `peanuts-pack` | `crates/peanuts-pack` | Native host CLI (`split-shaders`, `extract-archive`, `rewrite-nso`, `probe-kit`, `compile-profile`, `diff-kit`, `spv-pass`, `inspect-uepak`, `inspect-unityfs`) | Desktop & CI native packer entry point |
 | `android-pack-jni` | `crates/android-pack-jni` | `cdylib` (`libpeanuts_pack.so`) exporting `PnkNative` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`, `nativeRewriteNso`, `nativeSplitShaders`, etc.) | Bridges `PackService` (`RustPackCutover`) & `PnkImporter` |
-| `rt-config` | `crates/rt-config` | `PnEngineConfig`, 14 `PnEngineFamily` presets, 15 typed policy enums, `PnLiveControls` (210 keys), `PnConfigStrTable` (46 slots), `PnLaunchSession`, `PnEpochGateId` (`1..13`) | Eliminates hot-path `getenv()` & `ctl.txt` polling |
+| `rt-config` | `crates/rt-config` | `PnEngineConfig`, 14 `PnEngineFamily` presets, 15 typed policy enums, `PnLiveControls` (216 keys), `PnConfigStrTable` (47 slots), `PnLaunchSession`, `PnEpochGateId` (`1..15`) | Eliminates hot-path `getenv()` & `ctl.txt` polling |
 | `rt-gpu-hal` | `crates/rt-gpu-hal` | `PnGpuBackend` (6 profiles), `PnMemStrategy`, `PN_QUIRK_*` bitmask, per-format `bcn_native_mask`, `PnAdaptiveState`, Rust BC1 to BC7 software decoder | Bridges `vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c` |
 | `rt-framegen` | `crates/rt-framegen` | Safe PE32/PE32+ `Lossless.dll` validator & 25-module SPIR-V extractor, `SlabPlanner` (16 x 16 MiB slabs), `PnLsfgReadiness`, `PnFgPacer` | Bridges `vka_framegen.c` & `lsfg/*` |
 | `rt-companion` | `crates/rt-companion` | Versioned `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`), `CompanionRegistry` (max 32 extensions), `anchors.rs`, zero-idle guard | Bridges `peanuts.c` & `peanuts_services.c` |
@@ -280,7 +280,7 @@ Checked on Windows (`cargo test --manifest-path crates/Cargo.toml --release --of
 |---|---|---|
 | 1 | [README.md](README.md) | Historical diagnosis, 4-layer architecture, 6 invariants, 15-crate map, `cbindgen` ABIs, and hardware baselines |
 | 2 | [core-kit-contract.md](core-kit-contract.md) | Core-to-Kit contract, `.pnk` bundle anatomy, `profile/runtime.toml`, `patch-ops/1`, `profile.bin`, `pnk-crates`, and 3-tier Ed25519 trust |
-| 3 | [runtime-config.md](runtime-config.md) | `PnEngineConfig`, atomic `PnLiveControls` (210 keys), `PnConfigStrTable` (46 slots), Universal Epoch Gates (`1..13`), and hot-path `getenv()` elimination |
+| 3 | [runtime-config.md](runtime-config.md) | `PnEngineConfig`, atomic `PnLiveControls` (216 keys), `PnConfigStrTable` (47 slots), Universal Epoch Gates (`1..15`), and hot-path `getenv()` elimination |
 | 4 | [thermals-and-efficiency.md](thermals-and-efficiency.md) | Tile-GPU efficiency, `PN_GPU_FLOOR_BEAT=0` clock discipline, live 5-second thermal/RAM scaling, and zero-idle power pacing |
 | 5 | [gpu-hal.md](gpu-hal.md) | Multi-backend Vulkan HAL (`crates/rt-gpu-hal`), per-format `bcn_native_mask`, RAM-tier cache ceilings, `ShadowBufferPool`, and Vulkan 1.2 fallback |
 | 6 | [frame-generation.md](frame-generation.md) | Lossless Scaling (`crates/rt-framegen`), 1x1 dummy descriptor fallback, `lslab` memory pooling, live thermal scaling, `VkPipelineCache`, AFBC layouts, and `FrameGenSheet` |

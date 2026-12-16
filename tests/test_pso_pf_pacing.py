@@ -32,6 +32,9 @@ static _Atomic int g_as_depth = 0;
 static _Atomic uint64_t g_opt_waiting = 0;
 static _Atomic int g_pw_running = 0;
 static _Atomic int g_pcl_due = 0;
+static _Atomic int g_pcl_ig = 0;   // the in-game delta cache (pcl_fold) and the reclaim's busy flag (pcl_maybe_reclaim)
+static void *g_pcl_dt = NULL;
+static _Atomic int g_pf_busy = 0;
 static _Atomic uint64_t g_pcl_made = 0;
 static _Atomic uint64_t g_pf_set = 0, g_pf_new = 0, g_pf_made = 0, g_pf_ns = 0;
 static _Atomic uint32_t g_pairs_done = 0, g_learn_done = 0;
@@ -41,11 +44,8 @@ static _Atomic uint64_t g_usleep_total_us = 0;
 
 static int gpl_on(void) { return g_gpl; }
 static int vka_classic_rp(void) { return 0; }
-static int VKA_ENV(const char *name, int def) {
-    (void)def;
-    if (!strcmp(name, "DM_VK_PSO_PREFETCH")) return atomic_load(&g_prefetch_mode);
-    return 1;
-}
+static int pso_live_pso_prefetch_mode(void) { return atomic_load(&g_prefetch_mode); }
+#define PSO_LIVE_GET(field, def) ((void)(def), pso_live_##field())
 static void vka_fp_host(const char *n) { (void)n; }
 static void pause_point(void) {}
 static void pc_open(void) {}

@@ -281,7 +281,7 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
           g_bwant = b > g_pg && !(b & (b - 1)) ? b - 1 : 0;
           e = pn_env_get("DM_DIRTY_BLOCK_AT"); g_block_at = e ? strtoull(e, NULL, 0) : 8192;
           if (!g_block_at) g_bmask = g_bwant;
-          e = getenv("DM_DIRTY_FAULT_SITES"); g_fs_ms = e ? atoi(e) : 0;   // PEANUTS
+          e = pn_env_get("DM_DIRTY_FAULT_SITES"); g_fs_ms = e ? atoi(e) : 0;   // PEANUTS
 #ifdef __ANDROID__
           e = pn_env_get("DM_DIRTY_FAULT_RUN_KB"); { size_t kb = e ? strtoul(e, NULL, 0) : 128; g_frun = (kb << 10) >> g_shift; } } dm_fault_hook_register(on_fault); dm_guest_write_prep_register(prep_write); }   // PEANUTS: 128 KiB each way (256 KiB span) avoids 2 MiB collateral re-upload storms in packed texture pools
 #else

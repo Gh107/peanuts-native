@@ -46,7 +46,7 @@ pub struct PnLiveControls {
     /// `DM_VK_TEX_STATS`: up to 8 fragment shader keys to inspect sampled textures.
     pub tex_stats_keys: [AtomicU64; 8],
 
-    // ---- 32-bit atomic controls (131 fields: generation + 24 quick-menu + 106 Vulkan live controls) ----
+    // ---- 32-bit atomic controls (136 fields: generation + 24 quick-menu + 111 Vulkan live controls) ----
     /// Monotonic generation bumped when any control updates, replacing `vka_env_gen`.
     pub generation: AtomicU32,
 
@@ -311,8 +311,18 @@ pub struct PnLiveControls {
     pub gsr2_ovr_minlerp_bits: AtomicU32,
     /// `DM_VK_GSR2_OVR` `hmin=` IEEE-754 f32 bits (default `0.1`).
     pub gsr2_ovr_hmin_bits: AtomicU32,
+    /// `DM_VK_PSO_PREFETCH` as a mode: `0` = off, `1` = paced background compiles, other = unpaced (default `1`).
+    pub pso_prefetch_mode: AtomicI32,
+    /// `DM_VK_UB_STATS`: uniform-buffer shadow stats log interval in ms (`<= 0` = off, default `0`).
+    pub ub_stats_ms: AtomicI32,
+    /// `DM_VK_UB_INC`: `-1` = epoch gate `VkUbInc`, `0` = off, `1` = on.
+    pub ub_inc: AtomicI32,
+    /// `DM_VK_REUP_SAME`: `-1` = epoch gate `VkReupSame`, `0` = off, `1` = on.
+    pub reup_same: AtomicI32,
+    /// `DM_VK_REUP_LOG`: texture re-upload log interval in ms (`<= 0` = off, default `0`).
+    pub reup_log_ms: AtomicI32,
 
-    // ---- Boolean atomic controls (101 fields: 17 quick-menu + 84 Vulkan live controls) ----
+    // ---- Boolean atomic controls (103 fields: 17 quick-menu + 86 Vulkan live controls) ----
     /// `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
     pub fps_hold: AtomicBool,
     /// `DM_FPS_HOLD60`: hold fixed-step frameworks at one step per frame at 60 fps.
@@ -516,6 +526,10 @@ pub struct PnLiveControls {
     pub fg_refresh_cap: AtomicBool,
     /// `DM_VK_ADPF_GPU`: include GPU work duration in ADPF frame reports (default `true`).
     pub adpf_gpu: AtomicBool,
+    /// `DM_VK_UBM_HASH`: 512-slot hashed uniform shadow memo instead of the 8-slot scan (default `true`).
+    pub ubm_hash: AtomicBool,
+    /// `DM_VK_GAR_MEMO`: memoize the replay thread's GPU address range translations (default `true`).
+    pub gar_memo: AtomicBool,
 }
 
 impl PnLiveControls {
@@ -687,6 +701,11 @@ impl PnLiveControls {
             gsr2_ovr_kfov_bits: AtomicU32::new(1.0f32.to_bits()),
             gsr2_ovr_minlerp_bits: AtomicU32::new(0.3f32.to_bits()),
             gsr2_ovr_hmin_bits: AtomicU32::new(0.1f32.to_bits()),
+            pso_prefetch_mode: AtomicI32::new(1),
+            ub_stats_ms: AtomicI32::new(0),
+            ub_inc: AtomicI32::new(-1),
+            reup_same: AtomicI32::new(-1),
+            reup_log_ms: AtomicI32::new(0),
 
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
@@ -772,6 +791,8 @@ impl PnLiveControls {
             force_no_null_desc: AtomicBool::new(false),
             fg_refresh_cap: AtomicBool::new(true),
             adpf_gpu: AtomicBool::new(true),
+            ubm_hash: AtomicBool::new(true),
+            gar_memo: AtomicBool::new(true),
         }
     }
 
@@ -1118,6 +1139,7 @@ impl PnLiveControls {
             }
             "DM_VK_PSO_PREFETCH" => {
                 self.pso_prefetch.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pso_prefetch_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
             "DM_VK_CS_ASYNC" => {
                 self.cs_async.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
@@ -1422,6 +1444,15 @@ impl PnLiveControls {
             "DM_VK_IMG_GPU_ONCE" => {
                 self.img_gpu_once.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
+            "DM_VK_REUP_SAME" => {
+                self.reup_same.store(v.and_then(parse_c_bool).map_or(-1, i32::from), Ordering::Release);
+            }
+            "DM_VK_REUP_LOG" => {
+                self.reup_log_ms.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+            }
+            "DM_VK_GAR_MEMO" => {
+                self.gar_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
             "DM_VK_MEMLOG" => {
                 let secs = v.and_then(|s| parse_opt_f32(s, "img")).unwrap_or(0.0);
                 self.memlog_img_s_bits.store(secs.to_bits(), Ordering::Release);
@@ -1639,6 +1670,15 @@ impl PnLiveControls {
             }
             "DM_VK_ADPF_GPU" => {
                 self.adpf_gpu.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_UB_STATS" => {
+                self.ub_stats_ms.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+            }
+            "DM_VK_UBM_HASH" => {
+                self.ubm_hash.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_UB_INC" => {
+                self.ub_inc.store(v.and_then(parse_c_bool).map_or(-1, i32::from), Ordering::Release);
             }
             "DM_VK_ADPF_SPAN" => {
                 let pct = v.and_then(parse_c_i32).map(|p| if p < 0 { -1 } else { p.clamp(0, 100) }).unwrap_or(-1);
@@ -1939,6 +1979,12 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_UPSCALE_DEBUG",
     "DM_VK_GSR2_TUNE",
     "DM_VK_GSR2_OVR",
+    "DM_VK_UB_STATS",
+    "DM_VK_UBM_HASH",
+    "DM_VK_UB_INC",
+    "DM_VK_REUP_SAME",
+    "DM_VK_REUP_LOG",
+    "DM_VK_GAR_MEMO",
 ];
 
 /// Initializes `out` in-place with safe cool default `PnLiveControls` (no-op if `out` is null).

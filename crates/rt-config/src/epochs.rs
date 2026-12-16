@@ -52,6 +52,10 @@ pub enum PnEpochGateId {
     PackerTargetedShaderSplit = 12,
     /// Epoch 4 (Packer): low-power `dm_spin_wait` rewriter lowering.
     PackerRewriterSpinWait = 13,
+    /// Epoch 3 (Vulkan): skip re-uploading a tracked texture whose written bytes did not change (`DM_VK_REUP_SAME`).
+    VkReupSame = 14,
+    /// Epoch 3 (Vulkan): build uniform shadows from the previous clean shadow in the pass (`DM_VK_UB_INC`).
+    VkUbInc = 15,
 }
 
 impl TryFrom<u32> for PnEpochGateId {
@@ -72,6 +76,8 @@ impl TryFrom<u32> for PnEpochGateId {
             11 => Ok(Self::HostAudioOwnClock),
             12 => Ok(Self::PackerTargetedShaderSplit),
             13 => Ok(Self::PackerRewriterSpinWait),
+            14 => Ok(Self::VkReupSame),
+            15 => Ok(Self::VkUbInc),
             _ => Err(()),
         }
     }
@@ -190,6 +196,20 @@ pub const EPOCH_GATES: &[PnEpochGateInfo] = &[
         id: PnEpochGateId::PackerRewriterSpinWait,
         subsystem: PnEpochSubsystem::Packer,
         epoch: 4,
+        old_default: 0,
+        retired: false,
+    },
+    PnEpochGateInfo {
+        id: PnEpochGateId::VkReupSame,
+        subsystem: PnEpochSubsystem::Vulkan,
+        epoch: 3,
+        old_default: 0,
+        retired: false,
+    },
+    PnEpochGateInfo {
+        id: PnEpochGateId::VkUbInc,
+        subsystem: PnEpochSubsystem::Vulkan,
+        epoch: 3,
         old_default: 0,
         retired: false,
     },

@@ -5432,8 +5432,17 @@ VkSampler vka_samp_default(void) {
 // storage. The hash is mem_hash (64-bit FNV-1a over 8-byte words); a changed page that hashes the same would keep the older content until its next write
 enum { SB_PG = 4096, SB_MAXPG = 16384 };
 static uint64_t g_same_skips, g_same_parts, g_same_bytes;
+// PEANUTS: DM_VK_REUP_SAME (live, default 1 behind a default gate, env_switches.tsv): unset, a game whose baseline is below the gate's epoch keeps 0
+static int reup_same_on(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    int32_t v = TEX_LIVE_I32(reup_same, -1);
+    return v < 0 ? (tex_epoch_default(PnEpochGateId_VkReupSame) != 0) : (v != 0);
+#else
+    return tex_epoch_default(14u) != 0;
+#endif
+}
 static int same_ok(vka_img *im) {
-    if (!VKA_ENV("DM_VK_REUP_SAME", 1) || im->vpool || im->vbind || im->vtrack || im->is_video || im->gpu_owned || !im->mem || vka_nan_on()) return 0;
+    if (!reup_same_on() || im->vpool || im->vbind || im->vtrack || im->is_video || im->gpu_owned || !im->mem || vka_nan_on()) return 0;
     if (dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return 0;
     uint64_t seen; uint8_t *gc = gw_content(im->mem, im->L.size, &seen); if (gc) { free(gc); return 0; }
     return 1;
@@ -5507,7 +5516,7 @@ static void same_note(vka_img *im, size_t lo, size_t hi, uint64_t st) {
 // MB a second, and the share whose written range held the same bytes as at its previous re-upload (a game rewriting unchanged data, or a write beside the texture in a shared page).
 // Under g_tmu, on the replay thread. The hash reads the written range of the storage once per re-upload (skipped where the guest unmapped a page)
 static void reup_note(vka_img *im, size_t lo, size_t hi) {
-    if (VKA_ENV("DM_VK_REUP_LOG", 0) <= 0 || hi <= lo) return;
+    if (TEX_LIVE_I32(reup_log_ms, 0) <= 0 || hi <= lo) return;
     im->dg_n++; im->dg_bytes += hi - lo;
     if (dm_guest_unmapped((uintptr_t)im->mem + lo, hi - lo)) { im->dg_hash = 0; return; }
     uint64_t hsh = mem_hash(im->mem + lo, hi - lo) ^ ((uint64_t)lo << 20) ^ hi;
@@ -5516,7 +5525,7 @@ static void reup_note(vka_img *im, size_t lo, size_t hi) {
 }
 static int reup_cmp(const void *a, const void *b) { uint64_t x = (*(vka_img *const *)a)->dg_bytes, y = (*(vka_img *const *)b)->dg_bytes; return x < y ? 1 : x > y ? -1 : 0; }
 static void reup_print(void) {
-    int ms = VKA_ENV("DM_VK_REUP_LOG", 0); if (ms <= 0) return;
+    int ms = TEX_LIVE_I32(reup_log_ms, 0); if (ms <= 0) return;
     static uint64_t t0; uint64_t now = now_ns(); if (!t0) { t0 = now; return; }
     if (now - t0 < (uint64_t)ms * 1000000ull) return;
     double s = (now - t0) / 1e9; t0 = now;

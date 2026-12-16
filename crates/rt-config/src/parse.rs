@@ -481,6 +481,7 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_TU_FLUSHALL") {
             self.dev.tu_flushall = parse_c_bool(&v).unwrap_or(true);
         }
+        self.dev.ir3_nopreamble = get("DM_VK_IR3_NOPREAMBLE").is_some();
         if let Some(v) = get_nonempty("DM_VK_GPL") {
             self.dev.gpl = parse_c_bool(&v).unwrap_or(true);
         }
@@ -955,6 +956,9 @@ impl PnEngineConfig {
         }
         if let Some(v) = get_nonempty("DM_VK_CS_IMG_UBO") {
             self.shader.cs_img_ubo = parse_c_bool(&v).unwrap_or(true);
+        }
+        if let Some(v) = get_nonempty("DM_VK_GMEM_BYPASS") {
+            self.shader.gmem_bypass = parse_c_bool(&v).unwrap_or(true);
         }
         if let Some(v) = get_nonempty("DM_VK_ONE_LANE") {
             let (mode, nkeys) = parse_one_lane(&v, &mut self.shader.one_lane_keys);

@@ -542,6 +542,13 @@ static int init_once(void) {
         VLOG("DM_VK_TU_FLUSHALL: TU_DEBUG=%s", tu_dbg ? tu_dbg : "(unset)");
     }
 #endif
+    // PEANUTS: DM_VK_IR3_NOPREAMBLE=1 (a game option) has the launcher put IR3_SHADER_DEBUG=nopreamble in the environment (GameActivity.settingsEnv): say what Turnip got
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    if (cfg && cfg->dev.ir3_nopreamble && V.driver_id == VK_DRIVER_ID_MESA_TURNIP) {
+        const char *ir3_dbg = vka_rt_str(PnConfigStrId_Ir3ShaderDebug);
+        VLOG("DM_VK_IR3_NOPREAMBLE: IR3_SHADER_DEBUG=%s", ir3_dbg ? ir3_dbg : "(unset)");
+    }
+#endif
     // PEANUTS (PR #164): PurpleVK T30 reports 30.2 MHz on this A650, but its timestamp queries read the 19.2 MHz always-on counter (measured against CLOCK_MONOTONIC).
     if (V.driver_id == VK_DRIVER_ID_MESA_TURNIP && V.props.driverVersion == 0x06802063 &&
         strstr(pdr.driverInfo, "git-62ac221a33") && strstr(V.props.deviceName, "Adreno (TM) 650") &&

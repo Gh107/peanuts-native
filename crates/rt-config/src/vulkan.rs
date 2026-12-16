@@ -231,6 +231,8 @@ pub struct PnVulkanDevConfig {
     pub rc_gpu: bool,
     /// `DM_VK_TU_FLUSHALL`: whether Turnip `TU_DEBUG=flushall` diagnostic logging is enabled (default `false`).
     pub tu_flushall: bool,
+    /// `DM_VK_IR3_NOPREAMBLE`: set at all (any value), log the `IR3_SHADER_DEBUG` Turnip got (default `false`).
+    pub ir3_nopreamble: bool,
     /// `DM_VK_GPL`: enable `VK_EXT_graphics_pipeline_library` (default `true`).
     pub gpl: bool,
     /// `DM_VK_GATE_EVENT`: use host VkEvent for CPU-waited gates (default `true`; `0` aliases `event_wait=3`).
@@ -278,6 +280,7 @@ impl Default for PnVulkanDevConfig {
             ubwc_rawview: true,
             rc_gpu: false,
             tu_flushall: false,
+            ir3_nopreamble: false,
             gpl: true,
             gate_event: true,
             gpu_floor_kgsl: true,
@@ -682,6 +685,8 @@ pub struct PnShaderConfig {
     pub table_pool: bool,
     /// `DM_VK_CS_IMG_UBO`: rewrite compute UBO_PTR storage image arrays to scalar `IMG_UBO` (default `true`).
     pub cs_img_ubo: bool,
+    /// `DM_VK_GMEM_BYPASS`: bypass non-`c[0]` uniform-buffer bounds checks in global-memory helpers (default `true`).
+    pub gmem_bypass: bool,
     /// `DM_VK_FOUT_COMPS`: track fragment output component masks (default `true`).
     pub fout_comps: bool,
     /// `DM_VK_GS_CLAIM`: wrap geometry shader memory writes in per-primitive claim (default `true`).
@@ -706,6 +711,7 @@ impl Default for PnShaderConfig {
             shlib_check: false,
             table_pool: true,
             cs_img_ubo: true,
+            gmem_bypass: true,
             fout_comps: true,
             gs_claim: true,
         }

@@ -23,7 +23,7 @@ Peanuts Native enforces a strict declarative boundary between the core engine an
                                        v
 +------------------------------------------------------------------------------+
 | Runtime Control Plane (crates/rt-config -> PnEngineConfig / PnLiveControls)  |
-| - Resolves engine_family preset + 15 typed policy enums + Epoch Gates (1..13)|
+| - Resolves engine_family preset + 15 typed policy enums + Epoch Gates (1..15)|
 | - Separates immutable startup config from PnLiveControls & PnLaunchSession   |
 +------------------------------------------------------------------------------+
 ```
@@ -45,7 +45,7 @@ The Core-to-Kit Contract replaces that flat switch bag with typed intent (`profi
 | Plane | Rust / C99 Type | Mutability & Owner | Contents |
 |---|---|---|---|
 | **Startup Core Snapshot** | `PnEngineConfig` (`engine/include/pn_engine_config.h`) | Immutable after launch; resolved once by `crates/rt-config` | `PnGameIdentity`, `PnMemoryLayout`, `PnPacingPolicy`, `PnDisplayDefaults`, `PnGpuPolicyConfig`, `PnNvnPolicyConfig`, `PnHostPolicyConfig`, `PnPowerPolicyConfig`, `PnActiveFeatures`, `PnDebugConfig`, Vulkan sub-structs, and `baseline_epoch` |
-| **Live Quick-Menu Controls** | `PnLiveControls` (`vka_ctl.c` + `crates/rt-config/src/live.rs`) | Lock-free `PN_ATOMIC(uint32_t)` / `PN_ATOMIC(bool)` + monotonic `generation` | 210 registered live keys (`ALL_LIVE_KEYS`) covering FPS caps, upscalers (FSR, FSR3, NDSR, GSR2, DLSS), CRT modes, LSFG parameters, GPU clock floor beat, rumble/deadzone, and `PN_DBG_*` mask via `pn_live_controls_apply_kv` |
+| **Live Quick-Menu Controls** | `PnLiveControls` (`vka_ctl.c` + `crates/rt-config/src/live.rs`) | Lock-free `PN_ATOMIC(uint32_t)` / `PN_ATOMIC(bool)` + monotonic `generation` | 216 registered live keys (`ALL_LIVE_KEYS`) covering FPS caps, upscalers (FSR, FSR3, NDSR, GSR2, DLSS), CRT modes, LSFG parameters, GPU clock floor beat, rumble/deadzone, and `PN_DBG_*` mask via `pn_live_controls_apply_kv` |
 | **Per-Launch User Context** | `PnLaunchSession` (`crates/rt-config/src/session.rs`) | Owned by launcher/user profile; never stored inside `.pnk` kits | `PnGameLanguage`, `user_uid_lo`/`user_uid_hi`, `dlc_owned`, `cheats_enabled`, `PnCoopMode` & co-op transport flags, `online_enabled`, `res_scale_pct`, clock offset/fixed time, `PnControllerLayout`, `rumble_enabled`, `amiibo_enabled`, `audio_follow_enabled`, `companion_requested` |
 
 ### Engine-family presets and the 15 typed policy enums
@@ -83,7 +83,7 @@ On top of the family preset, `crates/rt-config/src/policy.rs` enforces **15 type
 
 Every behavior-changing core default across Vulkan, NVN, Host, and Packer registers a numbered gate in `crates/rt-config/src/epochs.rs` (`PnEpochSubsystem`: `Vulkan`, `Nvn`, `Host`, `Packer`; `PN_EPOCH_FLOOR = 0`, `PN_EPOCH_CURRENT = 4`):
 
-| Epoch | `PnEpochGateId` (`1..13`) | Subsystem | Controlled Core Behavior |
+| Epoch | `PnEpochGateId` (`1..15`) | Subsystem | Controlled Core Behavior |
 |---|---|---|---|
 | `1` | `VkImgDeclRemake` | `Vulkan` | Declarative image remake (`DM_VK_IMG_DECL_REMAKE`) |
 | `2` | `VkImgDead` | `Vulkan` | Dead image sweep (`DM_VK_IMG_DEAD`) |
@@ -98,6 +98,8 @@ Every behavior-changing core default across Vulkan, NVN, Host, and Packer regist
 | `4` | `HostAudioOwnClock` | `Host` | Default `own` audio clock follower |
 | `4` | `PackerTargetedShaderSplit` | `Packer` | Targeted shader split when build matches registered profile manifest |
 | `4` | `PackerRewriterSpinWait` | `Packer` | Low-power `dm_spin_wait` rewriter lowering |
+| `3` | `VkReupSame` | `Vulkan` | Skip re-uploading unchanged written texture ranges (`DM_VK_REUP_SAME`) |
+| `3` | `VkUbInc` | `Vulkan` | Incremental uniform-buffer shadows (`DM_VK_UB_INC`) |
 
 In `kit.toml`, `[abi].engine_baseline` pins the highest verified epoch for that game, while optional `engine_holds` (`{ gate, reason }`) pause individual gates via a 64-bit `holds_mask` evaluated in O(1) time by `pn_epoch_active(baseline, gate_id, holds_mask)`. At probe time, `pn_epoch_window_status` classifies the kit against `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]` into `BelowFloor`, `InWindow` (or `in_window_with_holds:<count>`), or `AboveCurrent`:
 
