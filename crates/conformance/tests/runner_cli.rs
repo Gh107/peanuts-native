@@ -53,7 +53,7 @@ fn report_info_metadata_and_injected() {
 #[test]
 fn scenario_list_preserves_toml_order_and_sources() {
     let repo = repo_root();
-    let count = common::scenario_count(&repo);
+    let count = common::load_scenarios_default(&repo).len();   // (every entry, `new` ones included)
     let proc = run_cli(&["scenario-list".into()]);
     assert_eq!(proc.code, 0, "{}", proc.stderr);
     let data: Value = serde_json::from_str(&proc.stdout).expect("json");
@@ -64,8 +64,9 @@ fn scenario_list_preserves_toml_order_and_sources() {
         .map(|item| item.as_str().expect("id"))
         .collect();
     assert_eq!(ids[0], "hal.probe");
-    assert_eq!(ids[8], "fg.chain_smoke");
-    assert_eq!(ids[9], "gfx.clear.readback");
+    assert_eq!(ids[5], "tex.bcn_copy");
+    assert_eq!(ids[9], "fg.chain_smoke");
+    assert_eq!(ids[10], "gfx.clear.readback");
     assert_eq!(ids.len(), count);
     assert!(
         data["sources"]["perf.soak"]
@@ -82,7 +83,7 @@ fn validate_reports_counts_and_warnings() {
     let proc = run_cli(&["validate".into()]);
     assert_eq!(proc.code, 0, "{}", proc.stderr);
     let data: Value = serde_json::from_str(&proc.stdout).expect("json");
-    assert_eq!(data["scenarios"], common::scenario_count(&repo));
+    assert_eq!(data["scenarios"], common::load_scenarios_default(&repo).len());
     assert_eq!(data["known_files"], 1);
     assert_eq!(data["known_rows"], 0);
 

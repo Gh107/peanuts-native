@@ -94,7 +94,8 @@ fn known_entry(sid: &str, version: i64, expect: &str, issue: &str, note: &str) -
 fn all_scenarios_with_versions() {
     let repo = repo_root();
     let scenarios = load_scenarios_default(&repo);
-    let mut ids: Vec<&str> = scenarios.ids().collect();
+    // (ALL_IDS: the scenarios every checked-in report has; a `new` one joins once all baselines have it)
+    let mut ids: Vec<&str> = scenarios.iter().filter(|(_, s)| !s.new).map(|(id, _)| id).collect();
     ids.sort_unstable();
     let mut expected = ALL_IDS.to_vec();
     expected.sort_unstable();
@@ -1879,4 +1880,122 @@ fn single_run_flag_marks_tracked_regression_only() {
     assert!(budget.stdout.contains("slope_rss_mb=3.00 > max 2.0"));
     assert!(!budget.stdout.contains("REGRESSION?  perf.soak"));
     assert!(!budget.stdout.contains("single run:"));
+}
+
+#[test]
+fn new_scenarios_are_not_run_until_a_baseline_has_them() {
+    let repo = repo_root();
+    let scenarios = load_scenarios_default(&repo);
+    let scenario = scenarios.get("tex.bcn_copy").expect("tex.bcn_copy");
+    assert!(scenario.new);
+    assert!(!scenarios.get("mem.alias").expect("mem.alias").new);
+    let c_source = fs::read_to_string(repo.join("engine/gfx/vk_android/vka_conformance.c"))
+        .expect("vka_conformance.c");
+    let body = scenario_body(&c_source, "run_tex_bcn_copy");
+    assert!(body.contains("if (d > 1 && bad < 0)"));
+    assert_limit(scenario, "bcn_copy_max_diff", "max", 1.0);
+
+    let temp = TempDir::new("new-scenarios");
+    let old = rp6(&repo);
+    assert!(old.results().iter().all(|row| row["id"] != "tex.bcn_copy"));
+    let old_path = temp.path().join("old.json");
+    write_json(&old_path, old.value());
+    // An older report alone, and against an older baseline: no row, nothing actionable
+    let alone = run_cli(&["rejudge".into(), path_string(&old_path)]);
+    assert_eq!(alone.code, 0, "{}", alone.stderr);
+    assert!(!alone.stdout.contains("tex.bcn_copy"));
+    let same = run_cli(&[
+        "compare".into(),
+        path_string(&old_path),
+        "--baseline".into(),
+        path_string(&old_path),
+    ]);
+    assert_eq!(same.code, 0, "{}", same.stderr);
+
+    // A baseline that has it makes it required
+    let mut with = rp6(&repo);
+    with.value_mut()["results"]
+        .as_array_mut()
+        .expect("results")
+        .push(json!({"id": "tex.bcn_copy", "version": 1, "status": "PASS-FALLBACK", "path": "bcn_transcode",
+                     "simulated": false, "metrics": {"bcn_copy_max_diff": 0.0, "slow_path_waits": 1.0}}));
+    let with_path = temp.path().join("with.json");
+    write_json(&with_path, with.value());
+    let missing = run_cli(&[
+        "compare".into(),
+        path_string(&old_path),
+        "--baseline".into(),
+        path_string(&with_path),
+    ]);
+    assert_eq!(missing.code, 1);
+    assert!(missing
+        .stdout
+        .contains("NEW-FAIL  tex.bcn_copy  -  scenario missing from report"));
+
+    // A new row against a baseline without it: judged, and said once (stderr only, exit code unchanged)
+    let fresh = run_cli(&[
+        "compare".into(),
+        path_string(&with_path),
+        "--baseline".into(),
+        path_string(&old_path),
+    ]);
+    assert_eq!(fresh.code, 0, "{}", fresh.stderr);
+    assert!(fresh.stdout.contains("PASS  tex.bcn_copy"));
+    assert_eq!(
+        fresh
+            .stderr
+            .matches("new scenario(s) not in the baseline, judged by status and budgets only: tex.bcn_copy")
+            .count(),
+        1
+    );
+    let same_new = run_cli(&[
+        "compare".into(),
+        path_string(&with_path),
+        "--baseline".into(),
+        path_string(&with_path),
+    ]);
+    assert!(!same_new.stderr.contains("new scenario(s)"));
+
+    // A row that is there is judged strictly, baseline or not
+    let ok = run_cli(&["rejudge".into(), path_string(&with_path)]);
+    assert_eq!(ok.code, 0, "{}", ok.stderr);
+    assert!(ok.stdout.contains("PASS  tex.bcn_copy"));
+    with.value_mut()["results"]
+        .as_array_mut()
+        .expect("results")
+        .last_mut()
+        .expect("row")["metrics"]["bcn_copy_max_diff"] = json!(7.0);
+    write_json(&with_path, with.value());
+    let bad = run_cli(&["rejudge".into(), path_string(&with_path)]);
+    assert_eq!(bad.code, 1);
+    assert!(bad.stdout.contains("NEW-FAIL  tex.bcn_copy"));
+}
+
+#[test]
+fn new_flag_goes_once_every_baseline_has_the_scenario() {
+    // `new = true` only bridges baselines recorded before the scenario: once every checked-in baseline has it, the flag must go (it would hide a missing row)
+    let repo = repo_root();
+    let scenarios = load_scenarios_default(&repo);
+    let dir = repo.join("tests/conformance/baselines");
+    let mut baselines = Vec::new();
+    for entry in fs::read_dir(&dir).expect("baselines") {
+        let path = entry.expect("entry").path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        if name.ends_with(".json") && !name.ends_with(".state.json") {
+            let value: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+            baselines.push((name, value));
+        }
+    }
+    assert!(!baselines.is_empty());
+    for (sid, scenario) in scenarios.iter() {
+        if !scenario.new {
+            continue;
+        }
+        let lacking: Vec<&str> = baselines
+            .iter()
+            .filter(|(_, v)| !v["results"].as_array().expect("results").iter().any(|r| r["id"] == sid))
+            .map(|(n, _)| n.as_str())
+            .collect();
+        assert!(!lacking.is_empty(), "every baseline has {}: remove `new = true` from scenarios.toml", sid);
+    }
 }

@@ -534,9 +534,27 @@ pub fn judge_report(
             injected: options.injected.clone(),
         });
     }
-    for (sid, _scenario) in scenarios.iter() {
+    // A `new` scenario this report has and its baseline lacks is judged by status and budgets only (no tracked comparison): said once per report, so it stays visible
+    // until the baseline is recorded again
+    if baseline.is_some() {
+        let unbaselined: Vec<&str> = scenarios
+            .iter()
+            .filter(|(sid, scenario)| scenario.new && present.contains(*sid) && !baseline_rows.contains_key(*sid))
+            .map(|(sid, _)| sid)
+            .collect();
+        if !unbaselined.is_empty() {
+            warnings.warn(format!(
+                "new scenario(s) not in the baseline, judged by status and budgets only: {}",
+                unbaselined.join(", ")
+            ));
+        }
+    }
+    for (sid, scenario) in scenarios.iter() {
         if present.contains(sid) {
             continue;
+        }
+        if scenario.new && !baseline_rows.contains_key(sid) {
+            continue; // newer than the build that wrote the report and its baseline: no row, nothing to judge
         }
         let (verdict, path, reason) = if filtered {
             (

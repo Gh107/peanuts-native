@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +22,9 @@ sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
 
 SCENARIOS = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
+# The scenarios every checked-in report has: a `new = true` entry is judged only where a report or its baseline has it
+with open(CONFORMANCE / "scenarios.toml", "rb") as _f:
+    ESTABLISHED = [sid for sid, e in tomllib.load(_f)["scenario"].items() if not e.get("new")]
 
 
 def completed(cmd, rc=0, out="", err=""):
@@ -1049,7 +1053,7 @@ class BaselineVariantTests(unittest.TestCase):
             sim_path = write("sim.json", rp6_sim())
             rc, out, err = self._run(["rejudge", str(sim_path)])
             self.assertEqual(rc, 0, err)
-            self.assertEqual(out.count("PASS  "), len(SCENARIOS))
+            self.assertEqual(out.count("PASS  "), len(ESTABLISHED))
             self.assertEqual(testlab.report_info(sim_path)["device_key"], "qualcommstock-sim")
 
             legacy = rp6()

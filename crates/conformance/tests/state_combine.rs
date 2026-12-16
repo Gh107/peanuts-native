@@ -787,7 +787,7 @@ fn combine_reports_median_and_spread() {
     assert_eq!(combined.value()["summary"]["failed"], json!(1));
     assert_eq!(
         combined.value()["summary"]["passed"],
-        json!(scenarios.len() - 1)
+        json!(common::scenario_count(&repo) - 1)
     );
     assert_eq!(combined.value()["summary"]["duration_sec"], json!(3.0));
     assert_eq!(
@@ -1062,7 +1062,7 @@ fn legacy_expected_warning(missing: usize, total: usize) -> String {
 #[test]
 fn rejudge_metrics_stripped_rp6_is_all_pass_with_one_warn() {
     let repo = repo_root();
-    let total = load_scenarios_default(&repo).len();
+    let total = common::scenario_count(&repo);
     let temp = TempDir::new("legacy-rejudge");
     let path = temp.path().join("release-report.json");
     let report = legacy_report(&repo);
@@ -1097,7 +1097,7 @@ fn rejudge_metrics_stripped_rp6_is_all_pass_with_one_warn() {
 #[test]
 fn compare_metrics_stripped_rp6_against_baseline() {
     let repo = repo_root();
-    let total = load_scenarios_default(&repo).len();
+    let total = common::scenario_count(&repo);
     let temp = TempDir::new("legacy-compare");
     let path = temp.path().join("release-report.json");
     let report = legacy_report(&repo);
@@ -1119,7 +1119,7 @@ fn compare_metrics_stripped_rp6_against_baseline() {
 #[test]
 fn legacy_json_output_keeps_warn_on_stderr() {
     let repo = repo_root();
-    let total = load_scenarios_default(&repo).len();
+    let total = common::scenario_count(&repo);
     let temp = TempDir::new("legacy-json");
     let path = temp.path().join("release-report.json");
     let report = legacy_report(&repo);
@@ -1137,7 +1137,7 @@ fn legacy_json_output_keeps_warn_on_stderr() {
 #[test]
 fn one_legacy_result_skips_its_budgets_only() {
     let repo = repo_root();
-    let total = load_scenarios_default(&repo).len();
+    let total = common::scenario_count(&repo);
     let temp = TempDir::new("legacy-one");
     let mut report = rp6(&repo);
     row_mut(&mut report, "mem.leak_10k")
@@ -1173,7 +1173,7 @@ fn metrics_object_missing_budget_key_stays_new_fail() {
 fn legacy_repeat_keeps_metrics_absent_and_warns_once() {
     let repo = repo_root();
     let scenarios = load_scenarios_default(&repo);
-    let total = scenarios.len();
+    let total = common::scenario_count(&repo);
     let reports = vec![
         legacy_report(&repo),
         legacy_report(&repo),

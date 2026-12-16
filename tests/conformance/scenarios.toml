@@ -6,6 +6,9 @@ schema = "peanuts-testlab-scenarios/1"
 #   metric (required), any of min/max/eq (inclusive), optional `when` = all listed
 #   metrics equal the given values, else the rule is not applied. A row whose
 #   status is SKIP is never budget-judged.
+# `new = true` marks a scenario added after some baselines were recorded: a report
+#   that lacks it gets no row for it unless its baseline has the scenario (then NEW-FAIL,
+#   as for any missing scenario). Rows that are present are judged as strictly as any other.
 
 [scenario."hal.probe"]
 version = 1
@@ -39,6 +42,15 @@ source = "engine/gfx/vk_android/vka_conformance.c:run_tex_rgba_bcn"
 budgets = [
   { metric = "rgba8_ok", eq = 1 },
   { metric = "bc1_max_diff", max = 2 },
+]
+
+[scenario."tex.bcn_copy"]
+version = 1
+source = "engine/gfx/vk_android/vka_conformance.c:run_tex_bcn_copy"
+# new: older reports and baselines do not have it (no row there); a baseline that has it makes it required
+new = true
+budgets = [
+  { metric = "bcn_copy_max_diff", max = 1 },
 ]
 
 [scenario."tex.rt_linger"]

@@ -61,6 +61,9 @@ pub struct Scenario {
     pub source: String,
     pub budgets: Vec<Rule>,
     pub tracked: Vec<Rule>,
+    /// `new = true`: added after some baselines were recorded. A report without it gets no row for it,
+    /// unless its baseline has the scenario (then it is missing, as for any other).
+    pub new: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -397,6 +400,18 @@ pub fn load_scenarios(path: &Path) -> Result<Scenarios, InputError> {
                 )));
             }
         };
+        let new = match entry.get("new") {
+            None => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => {
+                return Err(InputError::new(format!(
+                    "{}:{}: scenario {} new must be true or false",
+                    where_path,
+                    scenario_key_line(&text, sid, Some("new")),
+                    quote_str(sid)
+                )));
+            }
+        };
         let budgets_line = scenario_key_line(&text, sid, Some("budgets"));
         let budgets_where = format!("{}:{}", where_path, budgets_line);
         let mut budgets = Vec::new();
@@ -419,6 +434,7 @@ pub fn load_scenarios(path: &Path) -> Result<Scenarios, InputError> {
                 source,
                 budgets,
                 tracked,
+                new,
             },
         );
     }
