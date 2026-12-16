@@ -7,6 +7,7 @@ Qualcomm Adreno GPUs span both `QualcommStock` (`VK_DRIVER_ID_QUALCOMM_PROPRIETA
 | Device | SoC / API / Hz | GPU & Driver Build | Wave | Mode | Result | `bcn_mask` | `mem_strategy` | `perf.soak` FPS (CPU / GPU ms) | `mem.leak_10k` RSS Delta |
 |---|---|---|---|---|---:|---|---|---|---|
 | `vivo iPA2693` | `SM8850` / API 37 / `90 Hz` | Adreno 840 (`0x8034a02c`, ID 8) | `0.1.3` | Std | **8/9 PASS** (`mem.leak_10k`) | `0x7f` | `PlacedMap` | **1533.34** (`0.50 / 0.65 ms`) | `+4.94 MiB` (`file=+4.94`, `um_kept=79/79`) |
+| `samsung SM-S911B` | `SM8550` / API 37 / `120 Hz` | Adreno 740 (`0x802a4001`, ID 8) | `0.1.4` | Std | **9/9 PASS** (`0` fallback) | `0x7f` | `QualcommStock` / `ExportedAlias` | **235.94** (`2.204 / 4.238 ms`) | `-0.438 MiB` (`um_kept=0/0`, `fg.chain_smoke=-0.012 MiB`) |
 | `samsung SM-S948B` | `SM8850` / API 37 / `120 Hz` | Adreno 840 (`0x8034a013`, ID 8) | `0.1.2` | Std | **8/9 PASS** (1 fail) | `0x7f` | `PlacedMap` | **1394.77** (`0.52 / 0.72 ms`) | `+5.03 MiB` (`placed_delta=0 B`, `+12.8 C` soak) |
 | `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.0` | Std | `7/9` (`rt_linger` fail) | `0x7f` | `ExportedAlias` | **306.12** (`1.36 / 3.27 ms`) | `+0.20 MiB` (`0 B`) |
 | `Xiaomi 24129PN74G` | `SM8750` / API 37 / `120 Hz` | Adreno 830 (`0x8032004b`, ID 8) | `0.1.0` | SimMali | `7/9` (`rt_linger` fail) | fallback | `ShadowBufferPool` | **301.37** (`1.37 / 3.32 ms`) | `0.00 MiB` (`0 B`) |
