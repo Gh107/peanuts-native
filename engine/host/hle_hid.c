@@ -656,7 +656,11 @@ HLE_FORCE("_ZN2nn3hid14DisconnectNpadERKj", "disconnect a controller: the front 
         if (!atomic_exchange(&said, 1)) LOG("hid: the game disconnects npad %#x, the console's own controls: they stay connected, as on a console (said once)", *id);
         return;
     }
-    LOG("hid: the game disconnects npad %#x (player %d)", id ? *id : 0, p + 1);
+    static _Atomic uint64_t disc_log[DM_PLAYERS + 1];
+    int b = (p >= 0 && p < DM_PLAYERS) ? p : DM_PLAYERS;
+    uint64_t dc = atomic_fetch_add_explicit(&disc_log[b], 1u, memory_order_relaxed);
+    if (dc < 8u) LOG("hid: the game disconnects npad %#x (player %d)", id ? *id : 0, p + 1);
+    else if (dc == 8u) LOG("hid: the game disconnects npad %#x (player %d): suppressing further disconnect logs for this player", id ? *id : 0, p + 1);
     void (*fn)(int, int, int) = atomic_load(&g_assign_fn);
     if (p >= 0 && fn) { fn(DM_PAD_DISCONNECT, p, 0); style_changed(id ? *id : 0); }
 }
