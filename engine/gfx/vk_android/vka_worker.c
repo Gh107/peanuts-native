@@ -384,7 +384,9 @@ static int up(void) {
 static void push(const job_t *j) {
     uint64_t t0 = wns();
     pthread_mutex_lock(&g_mu);
-    while (g_qin - g_qout >= NJOB || (j->kind == J_PRESENT && g_pres_in - g_pres_out >= (uint64_t)g_frames)) pthread_cond_wait(&g_cv, &g_mu);
+    uint64_t wd = 0;   // (the game's thread waits for the replay worker: a watchdog stamp while it does)
+    while (g_qin - g_qout >= NJOB || (j->kind == J_PRESENT && g_pres_in - g_pres_out >= (uint64_t)g_frames)) { if (!wd) wd = vka_wd_enter(VKA_WD_WORKER_ROOM); pthread_cond_wait(&g_cv, &g_mu); }
+    vka_wd_leave(wd);
     { uint64_t w = wns() - t0; g_room_ns += w; atomic_fetch_add_explicit(&g_room_all, w, memory_order_relaxed); }
     g_q[g_qin % NJOB] = *j; g_qin++; if (j->kind == J_PRESENT) g_pres_in++;
     pthread_cond_broadcast(&g_cv);

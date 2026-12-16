@@ -1796,6 +1796,10 @@ typedef struct PnLiveControls {
      * `DM_VK_GAR_MEMO`: memoize the replay thread's GPU address range translations (default `true`).
      */
     PN_ATOMIC(bool) gar_memo;
+    /**
+     * `DM_VK_WATCHDOG`: IEEE-754 f32 bits for the stall watchdog's threshold in seconds; `0` = off (default `0.0`).
+     */
+    PN_ATOMIC(uint32_t) watchdog_s_bits;
 } PnLiveControls;
 
 /**

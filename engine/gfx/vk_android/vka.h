@@ -254,6 +254,18 @@ void vka_up_throttle(void);                         // waits while more than DM_
 void vka_up_stats(uint64_t *batches, uint64_t *waits, double *wait_ms);
 VkCommandBuffer vka_rp_cb(void);                    // the replay's command buffer being recorded (vka_exec.c; NULL: none)
 int vka_rp_flush_wait(void);                        // flush g_cb mid-submission, wait for GPU completion, and reopen g_cb (1 = ready)
+// Stall watchdog and GPU breadcrumbs (vka_dev.c, DM_VK_WATCHDOG): a blocking boundary stamps its thread with the call it waits in (enter returns what to put back)
+enum { VKA_WD_NONE, VKA_WD_SUBMIT, VKA_WD_WAIT_FENCES, VKA_WD_WAIT_SEMAPHORES, VKA_WD_ACQUIRE, VKA_WD_PRESENT, VKA_WD_GRAPHICS_PIPELINES, VKA_WD_COMPUTE_PIPELINES,
+       VKA_WD_GUEST_WAIT, VKA_WD_WORKER_ROOM, VKA_WD_N };
+uint64_t vka_wd_enter(int call);
+void vka_wd_leave(uint64_t was);
+void vka_wd_presented(void);                                     // a frame reached vkQueuePresentKHR
+void vka_wd_pass_done(VkCommandBuffer cb, uint64_t pass);       // breadcrumb after a pass, outside a render pass (vka_draw.c vka_rp_end)
+int vka_wd_crumb(uint32_t out[4]);                               // the last breadcrumb the GPU wrote: frame and pass serial (low 32 bits)
+void vka_wd_test_config(uint64_t thresh_ms, uint64_t period_ms); // conformance test only: threshold and check period (0, 0 = DM_VK_WATCHDOG, 1 s)
+void vka_wd_test_stall(int call, uint32_t ms);                   // conformance test only: the next stamped call of that kind sleeps ms
+uint64_t vka_wd_last(int *call);                                 // the last dump's call and its age in ms
+uint64_t vka_wd_dumps(void);
 // Counters of software-decoded BCn copies and block-linear write-backs (vka_exec.c; one line per summary window, vka_swbcn_line): copies decoded, of them waited for a GPU-written
 // source, refused texture → buffer copies, refused block / texel or block reinterpreting texture copies, rendered levels not written back into their storage,
 // decoded copies not mirrored into storage because their source is not in placed guest RAM

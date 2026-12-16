@@ -1315,6 +1315,7 @@ static int present_one(const pq_item *it) {
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // PEANUTS: texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("present submission %d", r); return 0; }
+    if (!pr || pr == VK_SUBOPTIMAL_KHR) vka_wd_presented();   // (the watchdog's "no present" clock)
     if (pr == VK_ERROR_OUT_OF_DATE_KHR) g_recreate = 1;
     else if (pr == VK_SUBOPTIMAL_KHR) suboptimal();
     else if (pr) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkQueuePresentKHR %d", pr); }
@@ -1382,7 +1383,11 @@ uint64_t vka_present_reserve(void) {
     { static _Atomic uint64_t plast; uint64_t pn = now_ns(), p0 = atomic_exchange_explicit(&plast, pn, memory_order_relaxed); if (p0 && pn > p0) vka_floor_present(pn - p0); }   // PEANUTS: actual game-frame present interval for host-DCVS floor_auto
     pthread_mutex_lock(&g_pmu);
     if (!g_thread_up) { uint64_t tk = ++g_pq_in; g_pq_read = g_pq_done = g_pq_fill = tk; pres_note(tk, -1); pthread_mutex_unlock(&g_pmu); return tk; }
-    while (g_pq_in - g_pq_read >= PQ) pthread_cond_wait(&g_pcv, &g_pmu);
+    if (g_pq_in - g_pq_read >= PQ) {   // (the game's thread waits for the present thread: a watchdog stamp)
+        uint64_t wd = vka_wd_enter(VKA_WD_WORKER_ROOM);
+        while (g_pq_in - g_pq_read >= PQ) pthread_cond_wait(&g_pcv, &g_pmu);
+        vka_wd_leave(wd);
+    }
     uint64_t tk = ++g_pq_in;
     pthread_mutex_unlock(&g_pmu);
     return tk;

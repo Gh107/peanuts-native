@@ -61,6 +61,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_EVENT_WAIT",
     "DM_VK_HANG_S",
     "DM_VK_HANG_EXIT",
+    "DM_VK_WATCHDOG",
     "DM_VK_TL_POLL",
     "DM_VK_DONE_LAST",
     "DM_VK_MEMLOG",
@@ -1072,7 +1073,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
 
-    let overrides: [(&str, &str); 216] = [
+    let overrides: [(&str, &str); 217] = [
         ("DM_FPS_LIMIT", "45"),
         ("DM_FPS_TARGET", "60"),
         ("DM_FPS_HOLD", "0"),
@@ -1124,6 +1125,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_PACE_PANEL", "0"),
         ("DM_VK_HANG_S", "10.0"),
         ("DM_VK_HANG_EXIT", "0"),
+        ("DM_VK_WATCHDOG", "5"),
         ("DM_VK_TL_POLL", "1"),
         ("DM_VK_DONE_LAST", "1"),
         ("DM_VK_UPLOAD_INFLIGHT_MB", "512.0"),
@@ -1301,6 +1303,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
 
     // Spot-check critical live fields across all categories
     assert_eq!(live.fps_limit(), 45);
+    assert_eq!(f32::from_bits(live.watchdog_s_bits.load(Ordering::Acquire)), 5.0);
     assert_eq!(live.fps_target.load(Ordering::Acquire), 60);
     assert!(!live.overlay_visible.load(Ordering::Acquire));
     assert!(live.picture_stretch.load(Ordering::Acquire));
@@ -1429,6 +1432,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     // Reverting every live key with None clears everything cleanly back to defaults
     live.apply_env_with(|_| None);
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
+    assert_eq!(f32::from_bits(live.watchdog_s_bits.load(Ordering::Acquire)), 0.0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
     assert!(!live.picture_stretch.load(Ordering::Acquire));
     assert_eq!(live.picture_size_pct.load(Ordering::Acquire), 100);

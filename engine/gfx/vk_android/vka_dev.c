@@ -159,6 +159,7 @@ static VkResult VKAPI_CALL fp_ccp(VkDevice d, VkPipelineCache c, uint32_t n, con
     if (g_compile_trace) compile_trace("compute-pipeline", begin, end, r, n, 0);
     return r;
 }
+static void wd_wrap(void);   // the watchdog's stamps on the blocking driver calls (below, with the hang handling)
 static void fp_wrap_compiles(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     const struct PnEngineConfig *cfg = vka_rt_cfg();
@@ -500,6 +501,7 @@ static int init_once(void) {
     VLOG("attachment feedback loops (VK_EXT_attachment_feedback_loop_layout + _dynamic_state): %s", V.fb_loop ? "on: a draw sampling its own attachment says so (DM_VK_FB_LOOP=0: off)" :
          x_fbl ? "extensions without the features" : !want_fbl ? "off (DM_VK_FB_LOOP=0 or DM_VK_NO_FB_LOOP=1)" : "not on this device");
     fp_wrap_compiles();
+    wd_wrap();
     vka_shader_addr64_hook(f2.features.shaderInt64);   // PEANUTS: under the pool-reads hook (vka_shader.c csm_addr64)
     vka_shader_pfb_hook();   // (over the FPCR wrapper: the module it makes is the rewritten one)
     if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
@@ -947,9 +949,11 @@ int vka_wait_done(uint64_t fence, uint64_t timeout_ns) {
     struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
     uint64_t ns = (uint64_t)dl.tv_nsec + (timeout_ns > 3600000000000ull ? 3600000000000ull : timeout_ns);
     dl.tv_sec += (time_t)(ns / 1000000000ull); dl.tv_nsec = (long)(ns % 1000000000ull);
+    uint64_t wd = vka_wd_enter(VKA_WD_GUEST_WAIT);
     pthread_mutex_lock(&g_fmu);
     while (g_done < fence) if (pthread_cond_timedwait(&g_fcv, &g_fmu, &dl)) break;
     int ok = g_done >= fence; pthread_mutex_unlock(&g_fmu);
+    vka_wd_leave(wd);
     vka_worker_cpu_wait_end(cw);
     return ok;
 }
@@ -1114,6 +1118,201 @@ int vka_gate_drain(uint64_t timeout_ns) {
     return left;
 }
 
+// ---------- Stall watchdog and GPU breadcrumbs (DM_VK_WATCHDOG=<seconds>, live; 0 = off, the default) ----------
+// A freeze with no [RED] line (video and input stop, audio runs on) leaves nothing to go on. Each blocking boundary stamps its thread's slot with what it waits in and
+// since when: the driver calls through vk.* (submissions, fence and timeline waits, acquire, present, pipeline creation: wrapped only while the switch is on, the table holds
+// the driver's own pointers otherwise), a game thread's wait for a
+// fence (vka_wait_done) and its wait for room in the replay worker's queue (vka_worker.c). A checker thread looks once a second: a call older than the threshold, or no
+// present for that long after the first one, gives one dump per stall: every thread's blocking call and its age, the time since the last present, RSS, the thermal
+// level, then the report a GPU hang prints (the submissions held, how far the GPU got, the queue trace). The GPU hang handling above covers fences that stop; this covers
+// the CPU and the driver. Breadcrumbs: after each pass (vka_wd_pass_done, vka_draw.c vka_rp_end) a small host-visible buffer gets the frame and the replay's pass serial,
+// written by the GPU in order; a lost device's report then names the last pass the GPU finished. Both only while DM_VK_WATCHDOG is set
+static const char *const wd_call_name[VKA_WD_N] = {"none", "vkQueueSubmit", "vkWaitForFences", "vkWaitSemaphores", "vkAcquireNextImageKHR", "vkQueuePresentKHR",
+                                                   "vkCreateGraphicsPipelines", "vkCreateComputePipelines", "a wait for a GPU fence", "a wait for the replay worker or the present thread (queue full)"};
+enum { WD_NSLOT = 64 };
+#define WD_STAMPED (1ull << 55)   // vka_wd_enter's return: a stamp was made (the start's ms never reach bit 55)
+typedef struct { _Atomic uint64_t word; int tid; char name[16]; } wd_slot_t;   // word: the call (top 8 bits) and its start in ms of CLOCK_MONOTONIC (the rest); 0 = not waiting
+static wd_slot_t g_wd[WD_NSLOT]; static _Atomic int g_wd_n;
+static __thread wd_slot_t *t_wd; static __thread int t_wd_full;
+static _Atomic int g_wd_on;                                   // the checker's last reading of DM_VK_WATCHDOG (so a stamp costs one load while it is off)
+static _Atomic uint64_t g_wd_present_ms, g_wd_thresh_ms, g_wd_period_ms;   // (thresh / period: 0 = from DM_VK_WATCHDOG / 1000 ms; set by vka_wd_test_config)
+static _Atomic uint64_t g_wd_test;                            // a one-shot stall for the conformance test: call (top 8 bits) and ms
+static _Atomic uint64_t g_wd_last;                            // the last dump: call (top 8 bits), its age in ms (vka_wd_last)
+static _Atomic uint64_t g_wd_dumps;
+static uint64_t wd_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull; }
+uint64_t vka_wd_enter(int call) {
+    if (!atomic_load_explicit(&g_wd_on, memory_order_relaxed)) return 0;
+    if (!t_wd) {
+        if (t_wd_full) return 0;
+        int i = atomic_fetch_add(&g_wd_n, 1);
+        if (i >= WD_NSLOT) { t_wd_full = 1; VRED_ONCE("watchdog: more than %d threads made blocking calls: the later ones are not watched", WD_NSLOT); return 0; }
+        t_wd = &g_wd[i]; t_wd->tid = (int)gettid(); pthread_getname_np(pthread_self(), t_wd->name, sizeof t_wd->name);
+    }
+    uint64_t was = atomic_load_explicit(&t_wd->word, memory_order_relaxed);
+    atomic_store_explicit(&t_wd->word, (uint64_t)call << 56 | (wd_ms() & ((1ull << 56) - 1)), memory_order_release);
+    uint64_t tst = atomic_load_explicit(&g_wd_test, memory_order_relaxed);
+    if (tst && (int)(tst >> 56) == call && atomic_compare_exchange_strong(&g_wd_test, &tst, 0)) {   // (the conformance test's stall: in the stamped call, as a driver's would be)
+        uint64_t ms = tst & 0xffffffffu; struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L}; nanosleep(&ts, NULL);
+    }
+    return was | WD_STAMPED;   // (a nested call puts the outer one back)
+}
+void vka_wd_leave(uint64_t was) { if (was && t_wd) atomic_store_explicit(&t_wd->word, was & ~WD_STAMPED, memory_order_release); }
+void vka_wd_presented(void) { if (atomic_load_explicit(&g_wd_on, memory_order_relaxed)) atomic_store_explicit(&g_wd_present_ms, wd_ms(), memory_order_relaxed); }   // (off: no clock read; on: counted from the first present after it)
+static void wd_install(int on);
+void vka_wd_test_config(uint64_t thresh_ms, uint64_t period_ms) {   // (0, 0: back to DM_VK_WATCHDOG at the checker's next look)
+    atomic_store(&g_wd_thresh_ms, thresh_ms); atomic_store(&g_wd_period_ms, period_ms);
+    if (thresh_ms) { wd_install(1); atomic_store_explicit(&g_wd_on, 1, memory_order_relaxed); }
+}
+void vka_wd_test_stall(int call, uint32_t ms) { atomic_store(&g_wd_test, (uint64_t)call << 56 | ms); }
+uint64_t vka_wd_last(int *call) { uint64_t l = atomic_load(&g_wd_last); if (call) *call = (int)(l >> 56); return l & ((1ull << 56) - 1); }
+uint64_t vka_wd_dumps(void) { return atomic_load(&g_wd_dumps); }
+static uint64_t wd_setting_ms(void) {   // DM_VK_WATCHDOG in ms, 0 = off (a test's vka_wd_test_config turns it on with its own threshold)
+    uint64_t t = atomic_load(&g_wd_thresh_ms); if (t) return t;
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    struct PnLiveControls *live = vka_rt_live();
+    double s = live ? (double)dev_live_f32(&live->watchdog_s_bits, 0.0f) : 0.0;
+#else
+    double s = 0.0;
+#endif
+    return s > 0 ? (uint64_t)(s * 1000.0) : 0;
+}
+
+// Breadcrumbs: one 16-byte record the GPU overwrites after each pass, {frame, pass serial (vka_n_rp), 0, 0} (low 32 bits each), in host-coherent memory that stays mapped.
+// The op range of the pass comes with the command IR; the frame and the pass serial find the pass in the frame's pass lines
+static VkBuffer g_crumb_buf; static VkDeviceMemory g_crumb_mem; static volatile uint32_t *g_crumb; static int g_crumb_tried;
+static int crumb_ready(void) {   // (made on first use, on the replay thread)
+    if (g_crumb || g_crumb_tried) return g_crumb != NULL;
+    g_crumb_tried = 1;
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 16, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    if (vk.vkCreateBuffer(V.dev, &bi, NULL, &g_crumb_buf)) { VRED_ONCE("watchdog: no breadcrumb buffer"); return 0; }
+    VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, g_crumb_buf, &mr);
+    uint32_t t = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = t};
+    void *p = NULL;
+    if (t == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &g_crumb_mem) || vk.vkBindBufferMemory(V.dev, g_crumb_buf, g_crumb_mem, 0) || vk.vkMapMemory(V.dev, g_crumb_mem, 0, 16, 0, &p)) {
+        VRED_ONCE("watchdog: no host-visible breadcrumb memory");
+        if (g_crumb_mem) vk.vkFreeMemory(V.dev, g_crumb_mem, NULL);
+        vk.vkDestroyBuffer(V.dev, g_crumb_buf, NULL); g_crumb_buf = VK_NULL_HANDLE; g_crumb_mem = VK_NULL_HANDLE;
+        return 0;
+    }
+    memset(p, 0, 16); g_crumb = p;
+    return 1;
+}
+void vka_wd_pass_done(VkCommandBuffer cb, uint64_t pass) {
+    if (!cb || !atomic_load_explicit(&g_wd_on, memory_order_relaxed) || !crumb_ready()) return;
+    // after everything recorded before it (an execution dependency only: the record is not read on the device), outside a render pass
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 0, NULL);
+    uint64_t vka_frame(void);
+    uint32_t rec[4] = {(uint32_t)vka_frame(), (uint32_t)pass, 0, 0};
+    vk.vkCmdUpdateBuffer(cb, g_crumb_buf, 0, sizeof rec, rec);
+}
+int vka_wd_crumb(uint32_t out[4]) {   // the last breadcrumb the GPU wrote (0: none yet, or off)
+    if (!g_crumb) return 0;
+    for (int i = 0; i < 4; i++) out[i] = g_crumb[i];
+    return out[0] || out[1];
+}
+static void crumb_report(void) {
+    uint32_t c[4];
+    if (vka_wd_crumb(c)) VRED("GPU hang: the last pass the GPU finished (breadcrumb): frame %u, pass %u (the replay's pass serial)", c[0], c[1]);
+    else if (g_crumb) VRED("GPU hang: no breadcrumb written yet (no pass finished since the watchdog was on)");
+}
+
+static long wd_rss_kb(void) {
+    FILE *f = fopen("/proc/self/status", "re"); if (!f) return -1;
+    char l[128]; long kb = -1;
+    while (fgets(l, sizeof l, f)) if (!strncmp(l, "VmRSS:", 6)) { kb = strtol(l + 6, NULL, 10); break; }
+    fclose(f); return kb;
+}
+void vka_exec_hang_report(uint64_t fence);
+void vka_exec_stall_parts(void);
+static void wd_dump(uint64_t now, uint64_t thresh, int why_present, int worst_call, uint64_t worst_age) {
+    atomic_fetch_add(&g_wd_dumps, 1);
+    atomic_store(&g_wd_last, (uint64_t)worst_call << 56 | worst_age);
+    uint64_t pm = atomic_load(&g_wd_present_ms);
+    char since[48];
+    if (pm) snprintf(since, sizeof since, "the last present %.1f s ago", (now - pm) / 1000.0); else snprintf(since, sizeof since, "no present since the watchdog went on");
+    VRED("Stall: %s (watchdog, DM_VK_WATCHDOG %.1f s): %s; RSS %ld MiB; thermal level %u",
+         why_present ? "no present" : wd_call_name[worst_call], thresh / 1000.0, since, wd_rss_kb() / 1024, (unsigned)vka_hal_live_thermal());
+    int n = atomic_load(&g_wd_n); if (n > WD_NSLOT) n = WD_NSLOT;
+    for (int i = 0; i < n; i++) {
+        uint64_t w = atomic_load_explicit(&g_wd[i].word, memory_order_acquire);
+        if (!w) continue;
+        uint64_t start = w & ((1ull << 56) - 1); int call = (int)(w >> 56);
+        VRED("Stall: thread %d (%s) in %s for %.1f s", g_wd[i].tid, g_wd[i].name, call < VKA_WD_N ? wd_call_name[call] : "?", now > start ? (now - start) / 1000.0 : 0.0);
+    }
+    VRED("Stall: the GPU-hang report follows (the device is not declared lost)");
+    vka_exec_stall_parts();
+    vka_exec_hang_report(vka_done() + 1);
+    crumb_report();
+}
+static void *wd_main(void *arg) {
+    (void)arg; pthread_setname_np(pthread_self(), "vk-watchdog");
+    int stalled = 0;   // a stall is going on and was dumped: one dump per stall, until no call is over the threshold and presents come again
+    uint64_t last = 0;
+    for (;;) {
+        // In 50 ms slices while on or under a test period (a new period takes effect at once), 500 ms while off: an idle game is not woken 20 times a second for nothing
+        int fast = atomic_load_explicit(&g_wd_on, memory_order_relaxed) || atomic_load(&g_wd_period_ms);
+        struct timespec ts = {0, fast ? 50000000L : 500000000L}; nanosleep(&ts, NULL);
+        uint64_t period = atomic_load(&g_wd_period_ms); if (!period) period = 1000;
+        uint64_t t = wd_ms(); if (t - last < period) continue;
+        last = t;
+        uint64_t thresh = wd_setting_ms();
+        if (thresh) wd_install(1);   // (wrappers in before the stamps count, out after they stop)
+        if (thresh && !atomic_load(&g_wd_on)) atomic_store(&g_wd_present_ms, 0);   // (the "no present" clock starts at the first present after it was switched on)
+        atomic_store_explicit(&g_wd_on, thresh ? 1 : 0, memory_order_relaxed);
+        if (!thresh) wd_install(0);
+        if (!thresh || vka_hung()) { stalled = 0; continue; }
+        uint64_t now = wd_ms(), worst_age = 0, worst_word = 0;
+        int n = atomic_load(&g_wd_n); if (n > WD_NSLOT) n = WD_NSLOT;
+        for (int i = 0; i < n; i++) {
+            uint64_t w = atomic_load_explicit(&g_wd[i].word, memory_order_acquire), start = w & ((1ull << 56) - 1);
+            if (w && now > start && now - start > worst_age) { worst_age = now - start; worst_word = w; }
+        }
+        uint64_t pm = atomic_load(&g_wd_present_ms);
+        if (worst_age > thresh) { if (!stalled) { stalled = 1; wd_dump(now, thresh, 0, (int)(worst_word >> 56), worst_age); } }
+        else if (pm && now - pm > thresh) { if (!stalled) { stalled = 1; wd_dump(now, thresh, 1, 0, now - pm); } }
+        else stalled = 0;
+    }
+    return NULL;
+}
+static void wd_start(void) {   // once per process (a second device setup keeps the one checker)
+    static _Atomic int started; if (atomic_exchange(&started, 1)) return;
+    pthread_t th; if (!pthread_create(&th, NULL, wd_main, NULL)) pthread_detach(th); else VRED("watchdog: cannot start its thread");
+}
+// The wrapped driver calls (installed once by wd_wrap, after the table is loaded: on top of any other wrapper)
+#define WD_CALLS(X) \
+    X(VKA_WD_SUBMIT, vkQueueSubmit, (VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f), (q, n, s, f)) \
+    X(VKA_WD_WAIT_FENCES, vkWaitForFences, (VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t), (d, n, f, all, t)) \
+    X(VKA_WD_WAIT_SEMAPHORES, vkWaitSemaphores, (VkDevice d, const VkSemaphoreWaitInfo *wi, uint64_t t), (d, wi, t)) \
+    X(VKA_WD_ACQUIRE, vkAcquireNextImageKHR, (VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore sem, VkFence f, uint32_t *i), (d, s, t, sem, f, i)) \
+    X(VKA_WD_PRESENT, vkQueuePresentKHR, (VkQueue q, const VkPresentInfoKHR *pi), (q, pi)) \
+    X(VKA_WD_GRAPHICS_PIPELINES, vkCreateGraphicsPipelines, (VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *p), (d, c, n, ci, a, p)) \
+    X(VKA_WD_COMPUTE_PIPELINES, vkCreateComputePipelines, (VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *p), (d, c, n, ci, a, p))
+#define WD_WRAP(id, f, params, args) static PFN_##f wd_real_##f; \
+    static VkResult VKAPI_CALL wd_##f params { uint64_t w_ = vka_wd_enter(id); VkResult r_ = wd_real_##f args; vka_wd_leave(w_); return r_; }
+WD_CALLS(WD_WRAP)
+#undef WD_WRAP
+// The table's slots change while other threads call through them: each slot is one aligned pointer, swapped with an atomic store (single-copy atomic on AArch64), and a
+// call already in a wrapper goes on to the driver's function it saved. Off, the table holds the driver's own pointers: no wrapper in the path
+static pthread_mutex_t g_wd_inst_mu = PTHREAD_MUTEX_INITIALIZER; static int g_wd_inst;
+static void wd_install(int on) {
+    pthread_mutex_lock(&g_wd_inst_mu);
+    if (on != g_wd_inst) {
+#define WD_SWAP(id, f, params, args) if (wd_real_##f) __atomic_store_n(&vk.f, on ? (PFN_##f)wd_##f : wd_real_##f, __ATOMIC_RELEASE);
+        WD_CALLS(WD_SWAP)
+#undef WD_SWAP
+        g_wd_inst = on;
+        VLOG("watchdog: %s", on ? "on: the blocking driver calls are stamped (DM_VK_WATCHDOG)" : "off: the driver's own entry points again");
+    }
+    pthread_mutex_unlock(&g_wd_inst_mu);
+}
+static void wd_wrap(void) {   // at device creation: the driver's pointers (after the KHR fallbacks and the FPCR wrappers) are kept; the wrappers go in while the switch is on
+#define WD_KEEP(id, f, params, args) wd_real_##f = vk.f;
+    WD_CALLS(WD_KEEP)
+#undef WD_KEEP
+    wd_start();
+}
+
 // ---------- GPU hangs ----------
 // A fence that makes no progress for DM_VK_HANG_S seconds (default 6) is a hang: the GPU, or the driver's queue, will not get there. Then nothing more is submitted (mtl_sub_begin
 // records no command buffer, vka_submit refuses, the present drops its frames), every fence reads as done with its CPU-side effects run, pool memory the GPU may still read is
@@ -1183,6 +1382,7 @@ static void hang_declare(uint64_t want, uint64_t at, double s, const char *what)
     VRED("GPU hang: %s; fence %llu not reached in %.1f s (the timeline at %llu, %llu handed to the queue, %llu reserved): nothing more is submitted, every fence reads as done",
          what, (unsigned long long)want, s, (unsigned long long)at, (unsigned long long)vka_fence_queued(), (unsigned long long)vka_fence_last());
     vka_exec_hang_report(at + 1);
+    crumb_report();   // (with DM_VK_WATCHDOG: the last pass the GPU finished)
     if (strstr(what, "-4") && !atomic_exchange(&g_fault_reported, 1)) fault_report();   // (a lost device: the driver may know where the GPU faulted)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();

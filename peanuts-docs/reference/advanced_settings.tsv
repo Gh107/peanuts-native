@@ -25,6 +25,7 @@ DM_AOC_DIR	internal	Diagnostics			text			both						Mac or iOS only
 DM_AOC_OVERLAY_<n>	internal	Diagnostics			text			both						numbered family
 DM_AOC_OWNED	developer	Game			text			both						
 DM_APP_POOL_MB	developer	Diagnostics			text			both						
+DM_APP_VERSION	developer	Diagnostics			text			both						
 DM_ASPECT_PLAN	developer	Graphics			text			both						
 DM_AUDIO	internal	Audio			text			both						Mac or iOS only
 DM_AUDIO_CLOCK	developer	Audio			text		Per profile: own when the game profile sets audio_clock own, frames otherwise	both						
@@ -46,6 +47,8 @@ DM_CHEATS_DEBUG	developer	Diagnostics			text			both
 DM_CHEATS_ON	developer	Packing			text			both						
 DM_CODEC_STATS	developer	Diagnostics			text			both						
 DM_CODEC_THREAD	developer	Performance			text			both						
+DM_CONF_SOAK_FRAMES	internal	Diagnostics			text			both						test harness
+DM_CONF_SOAK_SEC	internal	Diagnostics			text			both						test harness
 DM_COOP	developer	Game			text			both						
 DM_COOP_DISCOVERY	internal	Game			text			both						set by Play together [PEANUTS]
 DM_COOP_INTERNET	internal	Game			text			both						LAN-only build: needs COOP_INTERNET_PLAY [PEANUTS]
@@ -391,6 +394,9 @@ DM_VK_FB_LOOP	developer	Diagnostics			text			both
 DM_VK_FD_ALIAS	developer	Graphics			text			both						
 DM_VK_FG	internal	Graphics			text			both						prefix in a skip list, not a switch
 DM_VK_FG_REFRESH_CAP	developer	Graphics			text			both						
+DM_VK_FORCE_BCN_FALLBACK	internal	Diagnostics			text			both						test harness
+DM_VK_FORCE_NO_NULL_DESC	internal	Diagnostics			text			both						test harness
+DM_VK_FORCE_SHADOW	internal	Diagnostics			text			both						test harness
 DM_VK_FOUT_COMPS	developer	Graphics			text			both						
 DM_VK_FRAME_RATE	developer	Memory			text			both						
 DM_VK_FRAME_RATE_HOLD	developer	Memory			text			both						
@@ -643,6 +649,7 @@ DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qu
 DM_VK_VIN_SCALED_CVT	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both						
 DM_VK_VIN_SKIP	developer	Graphics			text			both						
 DM_VK_VWIN	developer	Graphics			text			both						
+DM_VK_WATCHDOG	developer	Diagnostics			text			both						
 DM_VK_WORKER	developer	Graphics			text			both						
 DM_VK_WORKER_FRAMES	developer	Memory			text			both						
 DM_VK_XFB	developer	Graphics			text			both						
