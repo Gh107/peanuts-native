@@ -1248,47 +1248,51 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     mtl_queue_activate(q);
 
     enum { WARMUP_FRAMES = 32 };
+    const uint64_t WARMUP_MIN_NS = 1500000000ull;
+    uint64_t t_warmup0 = conf_mono_ns();
     uint64_t t_start = 0, t_pw = 0, ops0 = 0, subs0 = 0, rec0 = 0;
     double rss_pre = conf_rss_mb(), rss0 = 0.0, rss_mid = 0.0, temp0 = conf_temp_c(), pw_sum = 0.0;
-    int frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0;
+    int frames = 0, warmup_frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0;
     for (;;) {
         mtl_set_frame((uint64_t)(frames + 1));
-        if (frames == WARMUP_FRAMES) {
-            t_start = conf_mono_ns();
-            vka_exec_counts(&ops0, &subs0, &rec0);
-            rss0 = conf_rss_mb();
-            double pw = conf_power_w();
-            if (pw > 0.0) { pw_sum += pw; pw_n++; }
-            t_pw = t_start;
-        }
         mtl_sub_begin(); mtl_exec(cmd);
         uint64_t f = mtl_sub_commit();
         if (!mtl_wait(f, 5000000000ull)) { timed_out = 1; break; }
         frames++;
-        if (frames >= WARMUP_FRAMES && t_start) {
-            uint64_t now = conf_mono_ns();
-            if (now - t_pw >= 200000000ull) {
+        uint64_t now = conf_mono_ns();
+        if (!t_start) {
+            if (frames >= WARMUP_FRAMES && (now - t_warmup0) >= WARMUP_MIN_NS) {
+                t_start = now;
+                warmup_frames = frames;
+                vka_exec_counts(&ops0, &subs0, &rec0);
+                rss0 = conf_rss_mb();
                 double pw = conf_power_w();
                 if (pw > 0.0) { pw_sum += pw; pw_n++; }
-                t_pw = now;
+                t_pw = t_start;
             }
-            double el = (double)(now - t_start) / 1e9;
-            if (!mid_taken && el >= target_sec * 0.5) {
-                rss_mid = conf_rss_mb();
-                mid_taken = 1;
-            }
-            if (frames >= min_frames + WARMUP_FRAMES && el >= target_sec) break;
+            continue;
         }
+        if (now - t_pw >= 200000000ull) {
+            double pw = conf_power_w();
+            if (pw > 0.0) { pw_sum += pw; pw_n++; }
+            t_pw = now;
+        }
+        double el = (double)(now - t_start) / 1e9;
+        if (!mid_taken && el >= target_sec * 0.5) {
+            rss_mid = conf_rss_mb();
+            mid_taken = 1;
+        }
+        if ((frames - warmup_frames) >= min_frames && el >= target_sec) break;
     }
     mtl_finish();
-    if (frames >= WARMUP_FRAMES) {
+    if (t_start) {
         double pw = conf_power_w();
         if (pw > 0.0) { pw_sum += pw; pw_n++; }
     }
     uint64_t ops1 = 0, subs1 = 0, rec1 = 0;
     vka_exec_counts(&ops1, &subs1, &rec1);
     double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;
-    int measured_frames = frames > WARMUP_FRAMES ? frames - WARMUP_FRAMES : frames;
+    int measured_frames = t_start ? (frames - warmup_frames) : frames;
     double rss1 = conf_rss_mb(), temp1 = conf_temp_c();
     double base_rss = rss0 > 0.0 ? rss0 : rss_pre;
     if (!mid_taken) rss_mid = base_rss;
@@ -1308,7 +1312,7 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     out->plateau_rss_mb = plateau_rss;
     out->slope_rss_mb = slope_rss;
     out->timed_out = timed_out ? 1 : 0;
-    int measured_phase = frames > WARMUP_FRAMES && t_start != 0;
+    int measured_phase = t_start != 0 && measured_frames > 0;
     int base_rss_sampled = base_rss > 0.0;
     int rss1_sampled = rss1 > 0.0;
     int mid_sampled = mid_taken && rss_mid > 0.0;
