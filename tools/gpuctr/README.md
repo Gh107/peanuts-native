@@ -46,6 +46,19 @@ To get bytes per frame, divide a window's bytes by the frames the game presented
 
 The counters count everything the GPU does in the window, including other apps' work and the system compositor.
 
+## In device_smoke.py
+
+`scripts/device_smoke.py run ... --gpu-counters tools/gpuctr/build/gpuctr.bin` uploads the binary, takes one short sample (a device that refuses the counters stops the run there, with gpuctr's error), and samples one line a second over each run's route window. Each run then has, in `report.json`:
+
+| Key | Unit |
+|---|---|
+| `ext_rd_mb_per_frame`, `ext_wr_mb_per_frame` | MB read from / written to external memory per frame |
+| `gpu_mcy_per_frame`, `frag_mcy_per_frame`, `tiler_mcy_per_frame` | million active cycles per frame |
+
+A value is the counter's rate over its windows divided by the game's frame rate in the route window; a counter the GPU lacks is `na`. Each run's raw lines are in `gpuctr.txt` beside its log. Baseline and candidate are compared like the other numbers: more external memory traffic than 10 % and twice the baseline's own spread is a REGRESSION, other changes beyond the spread are CHANGED.
+
+`device_smoke.py` gives no verdict on runs whose GPU drivers differ (the launcher's pick, the driver's name or its version, from the game log's readiness line): the game is ERROR with the drivers listed. Two drivers compared on purpose, with different `DM_VK_DRIVER` lines in `--baseline-env` and `--candidate-env`, still get a verdict.
+
 ## Checked on
 
 - Anbernic RG406V (Unisoc T820, Mali-G57 MC4, Android 13, kernel 5.4, SELinux enforcing, not rooted), 2026-12-16: works from `adb shell` (`u:r:shell:s0`) and as `dev.peanuts.android.test` through `run-as` (`runas_app`). Super Mario Bros. Wonder's title screen at 30 fps: 40 windows of 1 s, on average 830 MB/s read, 554 MB/s written, 296 M GPU active cycles/s, 1066 M fragment cycles/s (4 cores), 6.4 M tiler cycles/s.

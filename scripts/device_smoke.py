@@ -5,6 +5,7 @@
 #
 # Usage: python3 scripts/device_smoke.py run --package <app id> --baseline <apk> --candidate <apk> --games <id>[,<id>...] --build-dir <folder on the device>
 #                [--saves <folder>] [--route <id>=<smoke.tsv>] [--order ABBA] [--serial <adb serial>] [--out <folder>]
+#                [--gpu-counters <tools/gpuctr build>]   (Mali: external memory bytes and GPU cycles per frame over the route's window, tools/gpuctr/README.md)
 #        python3 scripts/device_smoke.py routes [--games <id>,...] [--route <id>=<smoke.tsv>]   (each route as a phone plays it, or what is wrong with it)
 #        python3 scripts/device_smoke.py rejudge <out folder>   (a stored run read and judged again from its saved logs)
 #
@@ -45,6 +46,9 @@ CTL = 'dev.peanuts.ctl.Command'
 TMP = '/data/local/tmp/device-smoke'
 STATE = ('peanuts-recent.json', 'peanuts-playtime.tsv', 'last-exit.txt', 'build-queue.tsv', 'library-cache.json')   # app files a start or a build changes
 TICK = 5.0   # seconds between two "stats" lines
+GPUCTR = f'{TMP}/gpuctr'   # tools/gpuctr: the Mali hardware-counter sampler (--gpu-counters)
+GPUCTR_KEYS = {'ext_rd_by': ('ext_rd_mb_per_frame', 1e6), 'ext_wr_by': ('ext_wr_mb_per_frame', 1e6), 'gpu_cy': ('gpu_mcy_per_frame', 1e6),
+               'frag_cy': ('frag_mcy_per_frame', 1e6), 'tiler_cy': ('tiler_mcy_per_frame', 1e6)}   # its window keys: the run's key per frame, and its unit
 TOL = {
     'fps_pct': 5.0, 'p95_pct': 15.0, 'p95_ms': 2.0, 'p99_pct': 15.0, 'p99_ms': 3.0,
     'mw_per_frame_pct': 12.0, 'mw_per_frame': 10.0,
@@ -225,6 +229,7 @@ class Device:
     def __init__(self, serial, pkg, diag=None):
         self.serial, self.pkg, self.diag = serial, pkg, diag   # diag: a folder for what the device showed when a command got no answer
         self.files = f'/sdcard/Android/data/{pkg}/files'
+        self.gpuctr = False   # tools/gpuctr is on the device (--gpu-counters)
 
     def adb(self, *a, timeout=180, data=False):
         cmd = ['adb'] + (['-s', self.serial] if self.serial else []) + [str(x) for x in a]
@@ -586,9 +591,13 @@ def one_run(dev, gid, route, rd, keep_minutes):
     if route['reach']: at.add(route['reach'][1])
     if route['window']: at |= {route['window'][0], sum(route['window'])}
     shots = set(route['shots'])
+    sampler = None
     for t in sorted(x for x in at if x <= route['secs']):
         time.sleep(max(0.0, t0 + t - time.time()))
         if not dev.game_alive(): run['exit'] = 'died'; run['died_at_s'] = round(time.time() - t0, 1); break
+        if dev.gpuctr and route['window'] and t == route['window'][0]:   # the counters over the route's window, one line a second (one fewer: it starts late, and must end before Stop)
+            sampler = subprocess.Popen(['adb'] + (['-s', dev.serial] if dev.serial else []) + ['shell', f'{GPUCTR} 1000 {max(1, int(route["window"][1]) - 1)}'],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         tick = {'at': t, 's': None, 'frame': None}
         m, n0 = ask(dev, log, n0, 'stats', r'ctl: stats at frame (\d+)')
         if m: tick['s'], tick['frame'] = round(time.time() - t0, 2), int(m.group(1))
@@ -612,6 +621,12 @@ def one_run(dev, gid, route, rd, keep_minutes):
                 time.sleep(2)
             run['exit'] = 'stopped'
         else: run['exit'], run['died_at_s'] = 'died', route['secs']
+    if sampler:
+        try: text = sampler.communicate(timeout=30)[0]
+        except subprocess.TimeoutExpired: sampler.kill(); text = sampler.communicate()[0]
+        text = text.decode('utf-8', 'replace').replace('\r\n', '\n')
+        (rd / 'gpuctr.txt').write_text(text, encoding='utf-8', newline='\n')
+        run['gpuctr'] = parse_gpuctr(text)
     b = dev.read_ext(log) or b''
     (rd / 'game.log').write_bytes(b)
     le = dev.read('files/last-exit.txt', True)
@@ -670,10 +685,37 @@ def _parse_vka_perf(text):
     return pace_perf, pace_cost, replay_stats
 
 
+def parse_gpuctr(text):
+    """tools/gpuctr's window lines: each counter's sum over the windows and the windows' milliseconds (None without a window line). A counter
+    that any window gives as `na` (this GPU lacks it) stays 'na'."""
+    sums, ms = {}, 0
+    for ln in text.split('\n')[:-1]:   # whole lines only: a sampler stopped mid-line leaves a cut last one
+        kv = dict(re.findall(r'(\w+)=(\w+)', ln.strip()))
+        if not ln.startswith('gpuctr t_ms=') or not all(k in kv for k in ('dt_ms', *GPUCTR_KEYS)): continue
+        ms += int(kv['dt_ms'])
+        for k in GPUCTR_KEYS:
+            v = kv.get(k, 'na')
+            sums[k] = 'na' if v == 'na' or sums.get(k) == 'na' else sums.get(k, 0) + int(v)
+    return dict(sums, ms=ms) if ms else None
+
+
+def driver_id(run):
+    """The GPU driver a run used: the launcher's pick and the readiness line's name and version. None before the readiness line (a run that ended
+    early names only the pick, which would read as another driver)."""
+    return (run.get('driver'), run.get('driver_name'), run.get('driver_version')) if run.get('driver_name') else None
+
+
+def drivers_on_purpose(rep):
+    """--baseline-env / --candidate-env pick different DM_VK_DRIVER lines: the run compares two drivers on purpose"""
+    pick = lambda side: [x for x in (rep.get(side) or {}).get('env') or () if x.startswith('DM_VK_DRIVER=')][-1:]
+    return pick('baseline') != pick('candidate')
+
+
 def read_log(text):
     lines = text.splitlines()
     first = lambda pat: next((m for l in lines for m in [re.search(pat, l)] if m), None)
     m = first(r'\[readiness\] \w+: [^;]*; (.*?), Vulkan ([\d.]+); driver (.*?), driver ID')
+    mv = first(r'\[readiness\] .*?, driver ID \d+, version (\S+)')
     drv_vals = [dm.group(1) for l in lines for dm in [re.search(r'env DM_VK_DRIVER=(\S+)', l)] if dm]
     if drv_vals:
         last_drv = drv_vals[-1]
@@ -685,7 +727,7 @@ def read_log(text):
         'build': (first(r'\[nxlaunch\] build (\S+)') or [None, None])[1],
         'commit': (first(r'env DM_BUILD_COMMIT=(\w+)') or [None, None])[1],
         'gpu': m.group(1) if m else None, 'vulkan': m.group(2) if m else None,
-        'driver': driver, 'driver_name': m.group(3) if m else None,
+        'driver': driver, 'driver_name': m.group(3) if m else None, 'driver_version': mv.group(1) if mv else None,
         'red': dict(Counter(normalize_red('[RED]' + p) for l in lines if '[RED]' in l for p in l.split('[RED]')[1:])),
         'gates': sorted({re.sub(r'^.*?\[gate\]', '[gate]', l).strip() for l in lines if '[gate]' in l}),
         'missing_shaders': sum('not in the shader library' in l for l in lines),
@@ -712,6 +754,7 @@ def judge_run(run, route):
         'throttled_ticks': None, 'throttled_at_s': None,
         'submits_per_frame': None, 'passes_per_frame': None, 'barriers_per_frame': None,
         'replay_ms': None, 'gpu_busy_p50_ms': None,
+        **{k: None for k, _ in GPUCTR_KEYS.values()},
     }
     if route['reach']:
         n, s = route['reach']
@@ -749,6 +792,11 @@ def judge_run(run, route):
             if bar_l: out['barriers_per_frame'] = round(statistics.median(bar_l), 1)
             if recs: out['replay_ms'] = round(statistics.median(recs), 2)
             if gpus: out['gpu_busy_p50_ms'] = round(statistics.median(gpus), 2)
+            g = run.get('gpuctr')
+            if g and out['fps']:   # the counters' rate over their own windows, over the game's frame rate in the route's window
+                for k, (key, unit) in GPUCTR_KEYS.items():
+                    v = g.get(k, 'na')
+                    out[key] = 'na' if v == 'na' else round(v * 1000.0 / g['ms'] / out['fps'] / unit, 3)
 
     if run.get('exit') == 'stopped':
         if route['window']:
@@ -798,13 +846,17 @@ def failures(run, route):
     return f
 
 
-def judge(base, cand, route):
+def judge(base, cand, route, drivers_compared=False):
+    drivers = sorted({driver_id(r) for r in base + cand} - {None}, key=str)
+    if len(drivers) > 1 and not drivers_compared:   # two drivers nobody asked for measure the drivers, not the change: no verdict
+        return 'ERROR', ['GPU drivers differ between the runs: ' + ' | '.join(' '.join(str(x) for x in d if x) for d in drivers)], [], {'drivers': [list(d) for d in drivers]}
     lv = {'NEW-FAIL': [], 'REGRESSION': [], 'CHANGED': []}
     kinds = lambda runs: {re.sub(r' \(.*\)$', '', x) for r in runs for x in failures(r, route)}
     bf, known = kinds(base), []
     for k in sorted(kinds(cand)): (known if k in bf else lv['NEW-FAIL']).append(k)
     def compare(key, worse_up, pct, floor=0.0, gate=True, changed_pct=1.0, changed_floor=0.0):
-        b = [r[key] for r in base if r.get(key) is not None]; c = [r[key] for r in cand if r.get(key) is not None]
+        num = lambda r: isinstance(r.get(key), (int, float)) and not isinstance(r.get(key), bool)   # `na` (a counter the GPU lacks) is no number
+        b = [r[key] for r in base if num(r)]; c = [r[key] for r in cand if num(r)]
         if not b or not c: return None
         bm, cm = statistics.median(b), statistics.median(c)
         spread = round(max(b) - min(b), 3)
@@ -831,7 +883,13 @@ def judge(base, cand, route):
         'barriers_per_frame': compare('barriers_per_frame', True, 15.0, 6.0, gate=False, changed_pct=15.0),
         'replay_ms': compare('replay_ms', True, 15.0, 0.4, gate=False, changed_pct=15.0),
         'gpu_busy_p50_ms': compare('gpu_busy_p50_ms', True, 15.0, 1.0, gate=False, changed_pct=15.0),
+        'ext_rd_mb_per_frame': compare('ext_rd_mb_per_frame', True, 10.0, 0.5, changed_pct=3.0),   # external memory traffic: what Render Core v2 sets out to cut
+        'ext_wr_mb_per_frame': compare('ext_wr_mb_per_frame', True, 10.0, 0.5, changed_pct=3.0),
+        'gpu_mcy_per_frame': compare('gpu_mcy_per_frame', True, 15.0, 0.2, gate=False, changed_pct=5.0),
+        'frag_mcy_per_frame': compare('frag_mcy_per_frame', True, 15.0, 0.5, gate=False, changed_pct=5.0),
+        'tiler_mcy_per_frame': compare('tiler_mcy_per_frame', True, 15.0, 0.05, gate=False, changed_pct=5.0),
     }
+    d['drivers'] = [list(x) for x in drivers]
     if any(r.get('throttled_ticks') is not None for r in base + cand):
         tb = max((r.get('throttled_ticks') or 0 for r in base), default=0)
         tc = max((r.get('throttled_ticks') or 0 for r in cand), default=0)
@@ -924,6 +982,9 @@ def write_report(rep, out):
             if r.get('barriers_per_frame') is not None: tel.append(f'barriers {r["barriers_per_frame"]}')
             if r.get('replay_ms') is not None: tel.append(f'replay {r["replay_ms"]} ms')
             if r.get('gpu_busy_p50_ms') is not None: tel.append(f'GPU p50 {r["gpu_busy_p50_ms"]} ms')
+            if r.get('ext_rd_mb_per_frame') is not None:
+                tel.append(f'memory read/written {r["ext_rd_mb_per_frame"]}/{r.get("ext_wr_mb_per_frame")} MB a frame, '
+                           f'GPU/fragment/tiler {r.get("gpu_mcy_per_frame")}/{r.get("frag_mcy_per_frame")}/{r.get("tiler_mcy_per_frame")} Mcycles a frame')
             md.append(f'  - run {r["n"]} {r["side"]}: {r.get("exit")}, frame {r.get("max_frame")}, fps {r.get("fps")}, p50/p95 {r.get("frame_p50")}/{r.get("frame_p95")} ms'
                       + (', ' + ', '.join(tel) if tel else '')
                       + (f', {r["error"]}' if r.get('error') else '') + (f', prepared in {r["prepared_s"]} s' if r.get('prepared_s') else ''))
@@ -994,7 +1055,7 @@ def run_game(dev, kept, gid, route, a, apks, out, rep):
         dev.app(f'rm -rf {dev.files}/saves-smoke')
         dev.sh(f'rm -rf {dev.files}/saves-smoke')
     base = [r for r in g['runs'] if r['side'] == 'baseline']; cand = [r for r in g['runs'] if r['side'] == 'candidate']
-    g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route)
+    g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route, drivers_on_purpose(rep))
 
 
 def cmd_run(a):
@@ -1031,6 +1092,12 @@ def cmd_run(a):
     if cand_env: rep['candidate']['env'] = cand_env
     kept, status = Kept(dev, out), 0
     try:
+        if a.gpu_counters:   # tools/gpuctr onto the device, and one short sample: a device that refuses the counters stops here, before any run
+            dev.gpuctr = True   # from here on the finally removes it
+            dev.put(Path(a.gpu_counters).read_bytes(), GPUCTR); dev.sh(f'chmod 755 {GPUCTR}')
+            probe = dev.sh(f'{GPUCTR} 100 1', timeout=60)
+            if not re.search(r'^gpuctr t_ms=', probe, re.M): raise Stop(f'--gpu-counters: the sampler gives no counters here: {probe[-300:]}')
+            rep['device']['gpuctr'] = next((ln for ln in probe.splitlines() if ln.startswith('gpuctr gpu ')), None)
         if a.run_fan_mode is not None:
             dev.put_setting('fan_mode', a.run_fan_mode)
             rep['device']['env'] = dev.env_snapshot()
@@ -1042,6 +1109,7 @@ def cmd_run(a):
             write_report(rep, out)
     finally:
         rep['restore'] = kept.restore()
+        if dev.gpuctr: dev.sh(f'rm -f {GPUCTR} {TMP}/put')   # after the restore: an adb failure here cannot skip it
         runs = [r for g in rep['games'].values() for r in g.get('runs', [])]
         for side in ('baseline', 'candidate'):
             rep[side]['commit'] = next((r['commit'] for r in runs if r['side'] == side and r.get('commit')), None)
@@ -1070,7 +1138,7 @@ def cmd_rejudge(a):
             r.pop('timing', None); r.pop('interval', None); r.pop('pace', None)
         r.pop('pace_perf', None); r.pop('pace_cost', None); r.pop('replay_stats', None)
         base = [r for r in g.get('runs', []) if r['side'] == 'baseline']; cand = [r for r in g.get('runs', []) if r['side'] == 'candidate']
-        if base and cand: g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route)
+        if base and cand: g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route, drivers_on_purpose(rep))
     write_report(rep, out)
     print((out / 'report.md').read_text(encoding='utf-8'))
     return 1 if {g['status'] for g in rep['games'].values()} & {'NEW-FAIL', 'REGRESSION'} else 0
@@ -1102,6 +1170,7 @@ def main(argv):
     r.add_argument('--run-fan-mode', help='Settings.System fan_mode value during timed game runs (e.g. 0 for Off)')
     r.add_argument('--baseline-env', action='append', default=[], metavar='KEY=VAL', help='Extra env-<id>.txt line(s) for baseline runs')
     r.add_argument('--candidate-env', action='append', default=[], metavar='KEY=VAL', help='Extra env-<id>.txt line(s) for candidate runs')
+    r.add_argument('--gpu-counters', metavar='GPUCTR', help='tools/gpuctr build (Mali): external memory bytes and GPU cycles per frame over the route window')
     a = p.parse_args(argv)
     sys.stdout.reconfigure(errors='replace')   # a console in a code page without the report's arrows
     try: return {'run': cmd_run, 'routes': cmd_routes, 'rejudge': cmd_rejudge}[a.cmd](a)

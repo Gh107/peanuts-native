@@ -331,6 +331,43 @@ class Telemetry(unittest.TestCase):
         log_sys = LOG + '[nxlaunch] env DM_VK_DRIVER=system\n'
         self.assertEqual(ds.read_log(log_sys)['driver'], 'system')
 
+    def test_gpu_counters_per_frame(self):   # tools/gpuctr's windows over the game's frame rate; `na` (a counter the GPU lacks) stays na and is not compared
+        text = ('gpuctr gpu hwcpipe_id=14 cores=4 bus_width=128\ngpuctr skip name=frag_cy msg=x\n'
+                'gpuctr t_ms=1000 dt_ms=1000 ext_rd_by=900000000 ext_wr_by=600000000 gpu_cy=300000000 frag_cy=na tiler_cy=6000000\n'
+                'gpuctr error=sample_now msg=x\n'
+                'gpuctr t_ms=3000 dt_ms=2000 ext_rd_by=1800000000 ext_wr_by=1200000000 gpu_cy=600000000 frag_cy=na tiler_cy=12000000\n')
+        g = ds.parse_gpuctr(text)
+        self.assertEqual(g, {'ext_rd_by': 2700000000, 'ext_wr_by': 1800000000, 'gpu_cy': 900000000, 'frag_cy': 'na', 'tiler_cy': 18000000, 'ms': 3000})
+        self.assertIsNone(ds.parse_gpuctr('gpuctr error=open_dev_mali0 errno=13 (Permission denied)\n'))
+        self.assertEqual(ds.parse_gpuctr(text + 'gpuctr t_ms=4000 dt_ms=1000 ext_rd_by=9'), g)   # a line the stopped sampler cut off is left out
+        self.assertEqual(ds.parse_gpuctr(text + 'gpuctr t_ms=4000 dt_ms=1000 ext_rd_by=9\n'), g)
+        route = ds.read_route(ROUTE)
+        j = ds.judge_run(run(ticks=ticks((60, 3600), (100, 4800)), gpuctr=g), route)   # 30 fps
+        self.assertEqual((j['fps'], j['ext_rd_mb_per_frame'], j['ext_wr_mb_per_frame'], j['gpu_mcy_per_frame'], j['frag_mcy_per_frame'], j['tiler_mcy_per_frame']),
+                         (30.0, 30.0, 20.0, 10.0, 'na', 0.2))
+        self.assertIsNone(ds.judge_run(run(ticks=ticks((60, 3600), (100, 4800))), route)['ext_rd_mb_per_frame'])   # no --gpu-counters
+        ok = run(reached=True, fps=30.0, frame_p95=34.0, ext_rd_mb_per_frame=30.0, ext_wr_mb_per_frame=20.0, frag_mcy_per_frame='na')
+        status, why, _, d = ds.judge([ok, dict(ok, ext_rd_mb_per_frame=30.4)], [dict(ok, ext_rd_mb_per_frame=36.0)], route)
+        self.assertEqual(status, 'REGRESSION'); self.assertTrue(any(x.startswith('ext_rd_mb_per_frame 30.2 → 36') for x in why), why)
+        self.assertIsNone(d['frag_mcy_per_frame'])
+        self.assertEqual(ds.judge([ok], [dict(ok, ext_rd_mb_per_frame=24.0)], route)[0], 'CHANGED')   # less traffic: reported, never a failure
+
+    def test_drivers_must_match(self):   # runs on two GPU drivers measure the drivers: no verdict
+        route = ds.read_route(ROUTE)
+        panvk = run(reached=True, fps=30.0, driver='panvk', driver_name='PanVK', driver_version='0x6802063')
+        stock = dict(panvk, driver='system', driver_name='Mali-G57', driver_version='0x1')
+        status, why, _, d = ds.judge([panvk], [stock], route)
+        self.assertEqual(status, 'ERROR'); self.assertIn('GPU drivers differ', why[0]); self.assertEqual(len(d['drivers']), 2)
+        self.assertEqual(ds.judge([panvk], [dict(panvk, driver_version='0x2')], route)[0], 'ERROR')   # another version of the same driver
+        self.assertEqual(ds.judge([panvk], [dict(panvk, fps=30.1)], route)[0], 'PASS')
+        self.assertEqual(ds.judge([panvk], [run(reached=True, fps=30.0)], route)[0], 'PASS')   # a run whose log names no driver (it ended early) does not count
+        self.assertEqual(ds.read_log(LOG)['driver_version'], '0x6802063')
+        early = run(exit='died', driver='panvk')   # ended before the readiness line: only the launcher's pick, no other driver
+        self.assertEqual(ds.judge([panvk], [early], route)[0], 'NEW-FAIL')
+        self.assertEqual(ds.judge([panvk], [stock], route, drivers_compared=True)[0], 'PASS')   # --candidate-env DM_VK_DRIVER=...: two drivers on purpose
+        self.assertTrue(ds.drivers_on_purpose({'baseline': {}, 'candidate': {'env': ['DM_VK_DRIVER=system']}}))
+        self.assertFalse(ds.drivers_on_purpose({'baseline': {'env': ['X=1']}, 'candidate': {'env': ['X=2']}}))
+
     def test_vka_perf_counters_and_fallback(self):
         log = LOG + (
             '[dm] [vk] pace up to frame 4000 (5.0 s): interval 1 100 %; 59.8 fps; GPU busy p50/p90 12.1/21.0 ms, recording start to GPU end p50/p90 14.0/15.0 ms; replay recording 3.3 ms a frame (its CPU 3.1), 713 draws\n'
