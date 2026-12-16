@@ -3394,23 +3394,15 @@ static int tiled_wb_pipeline(void) {
     return rc == VK_SUCCESS;
 }
 
-static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
+void vka_mem_describe(uint64_t addr, char *out, size_t n);   // (vka_mem.c: the segments over an address, for the miss lines)
+// Packs the render-written mips of a block-linear texture into its storage. Each level is looked up on its own: a texture's storage is placed by parts and never joined
+// (vka_mem.c pool_need: joins for textures grew one segment past hundreds of MiB, with 17-84 ms hitches), so a texture across two parts has each level in one segment but
+// not all of them. Levels in one buffer share one descriptor set; a level not in one placed segment is left (logged with its segments). Returns the mask of levels written
+static uint32_t tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
     if (!tiled_wb_kind(im) || !tiled_wb_pipeline()) return 0;
-    VkDeviceSize align = V.props.limits.minStorageBufferOffsetAlignment;
-    VkDeviceSize dst_off;
-    VkBuffer dst;
-    if (!vka_addr((uintptr_t)im->mem, im->L.size, &dst, &dst_off, NULL) || dst_off % 4) {
-        static _Atomic unsigned misses;
-        if (atomic_fetch_add(&misses, 1) < 8)
-            VLOG("block-linear texture %ux%u format %#x: no placed storage at %p", im->w, im->h, im->d.format, im->mem);
-        return 0;
-    }
-    VkDeviceSize dst_base = dst_off / align * align;
-    VkDeviceSize dst_bytes = dst_off - dst_base + im->L.size;
-    if (dst_bytes > V.props.limits.maxStorageBufferRange) return 0;
-
-    VkBufferImageCopy copies[32];
-    uint32_t geometry[32][9], count = 0;
+    VkDeviceSize align = V.props.limits.minStorageBufferOffsetAlignment, range = V.props.limits.maxStorageBufferRange;
+    struct { VkBufferImageCopy copy; uint32_t g[9]; VkBuffer dst; VkDeviceSize dst_off; uint32_t lv; uint64_t base, bytes; } L[32];
+    uint32_t count = 0;
     VkDeviceSize size = 0;
     for (uint32_t lv = 0; lv < im->levels && lv < 32; lv++) {
         if (!(levels & (UINT32_C(1) << lv))) continue;
@@ -3418,26 +3410,40 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
         uint64_t base;
         unsigned th, td;
         if (nvn_deswizzle_geom(&im->d, lv, 0, &row, &rows, &slices, &base, &th, &td, &bpb)
-            || td || slices != 1 || bpb != im->f.bpb || base % 4) return 0;
+            || td || slices != 1 || bpb != im->f.bpb || base % 4) continue;
         uint32_t gobs = nvn_tex_level_gobs(&im->d, lv);
         uint64_t bytes = (uint64_t)gobs * ((rows + (8u << th) - 1) >> (3 + th)) * (512u << th);
         if (!gobs || base + bytes > im->L.size
-            || (bytes / 4 + 63) / 64 > V.props.limits.maxComputeWorkGroupCount[0]) return 0;
+            || (bytes / 4 + 63) / 64 > V.props.limits.maxComputeWorkGroupCount[0]) continue;
+        uint64_t addr = (uint64_t)(uintptr_t)im->mem + base;
+        VkDeviceSize dst_off = 0;
+        VkBuffer dst = VK_NULL_HANDLE;
+        if (!vka_addr(addr, bytes, &dst, &dst_off, NULL) || !dst || dst_off % 4 || dst_off - dst_off / align * align + bytes > range) {
+            static _Atomic unsigned misses;
+            if (atomic_fetch_add(&misses, 1) < 8) {
+                char segs[160];
+                vka_mem_describe(addr, segs, sizeof segs);
+                VLOG("block-linear texture serial %llu %ux%u format %#x level %u: storage %#llx+%#llx not in one placed segment (%s): not written back",
+                     (unsigned long long)im->serial, im->w, im->h, im->d.format, lv, (unsigned long long)addr, (unsigned long long)bytes, segs);
+            }
+            continue;
+        }
         uint32_t pitch = (row + 3) & ~3u;
         size = (size + 15) & ~(VkDeviceSize)15;
-        copies[count] = (VkBufferImageCopy){size, pitch / bpb, 0,
+        L[count].copy = (VkBufferImageCopy){size, pitch / bpb, 0,
             {VK_IMAGE_ASPECT_COLOR_BIT, lv, 0, 1}, {0, 0, 0}, {row / bpb, rows, 1}};
-        uint32_t g[] = {size / 4, (dst_off - dst_base + base) / 4, row, pitch / 4, rows,
+        uint32_t g[] = {size / 4, 0 /* the offset in its group's binding, below */, row, pitch / 4, rows,
                         gobs, th, bytes / 4, nvn_gob_switch2};
-        memcpy(geometry[count++], g, sizeof g);
+        memcpy(L[count].g, g, sizeof g);
+        L[count].dst = dst; L[count].dst_off = dst_off; L[count].lv = lv; L[count].base = base; L[count].bytes = bytes;
+        count++;
         size += (VkDeviceSize)pitch * rows;
     }
     vka_span staging;
-    if (!count || size > V.props.limits.maxStorageBufferRange
+    if (!count || size > range
         || !vka_scratch(size, align > 16 ? align : 16, &staging)) return 0;
-    VkDescriptorSet dset = VK_NULL_HANDLE;
-    if (!V.push_desc && !(dset = vka_aux_desc_alloc(g_tiled_wb_dsl))) return 0;
-    for (uint32_t i = 0; i < count; i++) copies[i].bufferOffset += staging.off;
+    VkBufferImageCopy copies[32];
+    for (uint32_t i = 0; i < count; i++) { copies[i] = L[i].copy; copies[i].bufferOffset += staging.off; }
 
     vka_barrier(cb);
     vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, staging.buf, count, copies);
@@ -3445,29 +3451,43 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                             0, 1, &barrier, 0, NULL, 0, NULL);
-    VkDescriptorBufferInfo buffers[2] = {{staging.buf, staging.off, size}, {dst, dst_base, dst_bytes}};
-    VkWriteDescriptorSet writes[2];
-    for (uint32_t i = 0; i < 2; i++)
-        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset, .dstBinding = i,
-            .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &buffers[i]};
     vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_pipe);
-    if (V.push_desc) vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 2, writes);
-    else {
-        vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);
-        vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);
-    }
-    for (uint32_t i = 0; i < count; i++) {
-        vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof geometry[i], geometry[i]);
-        vk.vkCmdDispatch(cb, (geometry[i][7] + 63) / 64, 1, 1);
+    uint32_t done = 0;
+    for (uint32_t i = 0, j; i < count; i = j) {
+        // A group: the following levels in the same buffer whose storage fits one binding (normally all of them): one descriptor set for the group
+        VkDeviceSize gb = L[i].dst_off / align * align, ge = L[i].dst_off + L[i].bytes;
+        for (j = i + 1; j < count && L[j].dst == L[i].dst; j++) {
+            VkDeviceSize b = L[j].dst_off / align * align, e = L[j].dst_off + L[j].bytes, nb = b < gb ? b : gb, ne = e > ge ? e : ge;
+            if (ne - nb > range) break;
+            gb = nb; ge = ne;
+        }
+        VkDescriptorSet dset = VK_NULL_HANDLE;
+        if (!V.push_desc && !(dset = vka_aux_desc_alloc(g_tiled_wb_dsl))) break;   // (pools exhausted: the levels left are reported by the caller as not written)
+        VkDescriptorBufferInfo buffers[2] = {{staging.buf, staging.off, size}, {L[i].dst, gb, ge - gb}};
+        VkWriteDescriptorSet writes[2];
+        for (uint32_t k = 0; k < 2; k++)
+            writes[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset, .dstBinding = k,
+                .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &buffers[k]};
+        if (V.push_desc) vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 2, writes);
+        else {
+            vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);
+            vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);
+        }
+        for (uint32_t k = i; k < j; k++) {
+            L[k].g[1] = (uint32_t)((L[k].dst_off - gb) / 4);
+            vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof L[k].g, L[k].g);
+            vk.vkCmdDispatch(cb, (L[k].g[7] + 63) / 64, 1, 1);
+            vka_shadow_note_write((uint64_t)(uintptr_t)im->mem + L[k].base, L[k].bytes);
+            done |= UINT32_C(1) << L[k].lv;
+        }
     }
     vka_dyn_invalidate();
-    vka_shadow_note_write((uint64_t)(uintptr_t)im->mem, im->L.size);
     static _Atomic unsigned logs;
     unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 16 || !(n & 255))
-        VLOG("block-linear write-back #%u serial %llu %ux%u format %#x mips %#x at %p",
-             n + 1, (unsigned long long)im->serial, im->w, im->h, im->d.format, levels, im->mem);
-    return 1;
+        VLOG("block-linear write-back #%u serial %llu %ux%u format %#x mips %#x of %#x at %p",
+             n + 1, (unsigned long long)im->serial, im->w, im->h, im->d.format, done, levels, im->mem);
+    return done;
 }
 
 // PEANUTS(upstream-candidate): LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies (its heap defragmenter); a buffer -> texture copy's result was only in the VkImage, so the moved
@@ -3592,9 +3612,15 @@ void vka_tex_writeback(VkCommandBuffer cb) {
         if (!im) continue;   // PEANUTS: cancelled (wb_cancel_locked); block-linear mips are packed by tiled_wb_record
         im->wb_pending = 0;
         if (im->tiled_wb_levels) {
-            if (tiled_wb_record(cb, im, im->tiled_wb_levels)) any = 0;   // its compute pass wrote guest storage: a later linear copy-back takes its own barrier
-            else VRED_ONCE("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage: the CPU reads what it held",
-                           (unsigned long long)im->serial, im->w, im->h, im->d.format, im->tiled_wb_levels);
+            uint32_t done = tiled_wb_record(cb, im, im->tiled_wb_levels);
+            if (done) any = 0;   // its compute pass wrote guest storage: a later linear copy-back takes its own barrier
+            uint32_t lost = im->tiled_wb_levels & ~done;
+            if (lost) {   // counted for the summary window (vka_swbcn_line); the first and then every 2^k-th case logged
+                uint64_t was = atomic_fetch_add(&vka_swbcn_n[VKA_WB_LEVELS_LOST], (uint64_t)__builtin_popcount(lost)), k = was + (uint64_t)__builtin_popcount(lost);
+                if (!was || __builtin_clzll(was) != __builtin_clzll(k))   // (the count passed a power of two)
+                    VRED("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage (%llu levels so far): the CPU reads what it held",
+                         (unsigned long long)im->serial, im->w, im->h, im->d.format, lost, (unsigned long long)k);
+            }
             im->tiled_wb_levels = 0;
             unref_locked(im);
             continue;

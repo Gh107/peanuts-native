@@ -480,7 +480,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIsNotNone(m_twp)
         self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", m_twp.group(0))
 
-        m_twr = re.search(r"static int tiled_wb_record\(VkCommandBuffer cb,.*?\n\}", tex_c, re.DOTALL)
+        m_twr = re.search(r"static uint32_t tiled_wb_record\(VkCommandBuffer cb,.*?\n\}", tex_c, re.DOTALL)
         self.assertIsNotNone(m_twr)
         twr = m_twr.group(0)
         self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", twr)
