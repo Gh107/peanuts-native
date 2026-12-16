@@ -7,6 +7,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/**
+ * Layout version of `PnBackendDefaults`; bump on any field change.
+ */
+#define PN_BACKEND_DEFAULTS_VERSION 1
+
 #define VK_DRIVER_ID_IMAGINATION_PROPRIETARY 7
 
 /**
@@ -272,6 +277,158 @@ typedef struct PnBcnFormatInfo {
     bool is_srgb;
 } PnBcnFormatInfo;
 
+/**
+ * What the defaults depend on besides the backend.
+ */
+typedef struct PnBackendDefaultsInput {
+    /**
+     * `PnGpuBackend` as its `u8` value (an unknown value counts as `GenericFallback`).
+     */
+    uint8_t backend;
+    /**
+     * `VkPhysicalDeviceDriverProperties.driverID`.
+     */
+    int32_t driver_id;
+    /**
+     * `VkPhysicalDeviceProperties.driverVersion`.
+     */
+    uint32_t driver_version;
+    /**
+     * The device name names an Adreno 740 (probed in `vka_dev.c`).
+     */
+    bool adreno_740;
+} PnBackendDefaultsInput;
+
+/**
+ * Typed per-backend defaults. `true` means the switch is on when nothing sets it.
+ */
+typedef struct PnBackendDefaults {
+    uint32_t version;
+    /**
+     * Qualcomm's own driver before 512.800 (`qcom_old`). Reported for logs; every default that
+     * depends on it is a field below.
+     */
+    bool qcom_old;
+    /**
+     * `DM_VK_SUBGROUP_PIN`: pin subgroup sizes where the device lets it.
+     */
+    bool subgroup_pin;
+    /**
+     * `DM_VK_SUBGROUP_GS`: the geometry stage keeps the device's subgroup operations.
+     */
+    bool subgroup_gs;
+    /**
+     * `DM_VK_SHUFFLE_LDS`: compute shuffles through workgroup memory.
+     */
+    bool shuffle_lds;
+    /**
+     * `DM_VK_ONE_LANE`: the profile's `subgroup_one_lane` keys apply.
+     */
+    bool one_lane_profile;
+    /**
+     * `DM_VK_GS_FILL`: geometry shaders emit a degenerate primitive instead of none.
+     */
+    bool gs_fill;
+    /**
+     * `DM_VK_QUAD_SHFL`: pixel-shader warp shuffles inside a quad become quad operations.
+     */
+    bool quad_shfl;
+    /**
+     * `DM_VK_IMG_DECL`: views of the formats a shader's images declare.
+     */
+    bool img_decl;
+    /**
+     * `DM_VK_PREWARM`: number of prewarm threads when the switch is unset.
+     */
+    uint32_t prewarm_threads;
+    /**
+     * The first start waits for the prewarm list even without a set switch.
+     */
+    bool prewarm_startup;
+    /**
+     * The profile's `push_desc_qcom_old off` applies (`DM_VK_PUSH_DESC`).
+     */
+    bool push_desc_profile_off;
+    /**
+     * `DM_VK_DEPTH_ONLY_BLEND`.
+     */
+    bool depth_only_blend;
+    /**
+     * `DM_VK_PSO_SLOTS` default is one background compile at a time.
+     */
+    bool pso_single_slot;
+    /**
+     * `DM_VK_CS_WARM`: compute pipelines made ahead.
+     */
+    bool cs_warm;
+    /**
+     * Single-sample terrain-normal variant with a centroid input (Turnip on Adreno 740).
+     */
+    bool terrain_normal_centroid;
+    /**
+     * `DM_VK_DYN_FILTER`.
+     */
+    bool dyn_filter;
+    /**
+     * `DM_VK_PUSH_DELTA`: partial push-descriptor updates.
+     */
+    bool push_delta;
+    /**
+     * The profile's `mesh_prepass_cut` rows apply when mesh draws use the driver's mesh stage.
+     */
+    bool mesh_prepass_skip;
+    /**
+     * A depth-only D16 pass ends after a draw with the profile's `depth_split_after` pixel
+     * shader (a shadow-depth stitch must not share its pass with the casters tested against it).
+     */
+    bool d16_depth_split;
+    /**
+     * `DM_VK_OQ_SYSMEM=1` takes effect (occlusion-query passes announced as feedback loops).
+     */
+    bool oq_sysmem;
+    /**
+     * `DM_VK_DESC_LOCK`: descriptor writes one thread at a time.
+     */
+    bool desc_lock;
+    /**
+     * `DM_VK_MESH`: NVN2 mesh draws through compute instead of the driver's mesh stage.
+     */
+    bool mesh_through_compute;
+    /**
+     * `DM_VK_VIN_DYN` is turned off even where the extension exists.
+     */
+    bool vin_dyn_off;
+    /**
+     * `DM_VK_VIN_SCALED_CVT` on regardless of the format probe.
+     */
+    bool vin_scaled_cvt;
+    /**
+     * The driver is known to lack `USCALED`/`SSCALED` vertex formats, so the format probe
+     * turns `DM_VK_VIN_SCALED_CVT` on (reported in the `[auto]` log lines).
+     */
+    bool scaled_formats_missing;
+    /**
+     * Turnip debug options (`TU_DEBUG`, `IR3_SHADER_DEBUG`) apply and are logged.
+     */
+    bool turnip_debug_env;
+    /**
+     * The host-event timeline probe is skipped (the GPU signals timelines).
+     */
+    bool skip_timeline_probe;
+    /**
+     * `DM_VK_PRESENT_GATE_WAIT` default in milliseconds.
+     */
+    uint32_t present_gate_wait_ms;
+    /**
+     * `DM_VK_ZSHARE_MAX_MB` default allows large colour images (no cap).
+     */
+    bool zshare_big_color;
+    /**
+     * `DM_VK_FSR3_WAVE`.
+     */
+    bool fsr3_wave;
+} PnBackendDefaults;
+
 typedef struct PnLsfgDefaults {
     uint32_t recommended_flow_pct;
     uint32_t recommended_mult;
@@ -389,6 +546,15 @@ bool pn_gfx_clear_readback_check(uint32_t observed_full,
                                  int32_t max_diff,
                                  int32_t *full_px_diff,
                                  int32_t *scissor_px_diff);
+
+/**
+ * Fills `out` with the defaults for `input`. Returns `false` on a null pointer or a panic.
+ *
+ * # Safety
+ * `input` and `out` must be valid, aligned pointers when non-null.
+ */
+bool pn_hal_backend_defaults(const struct PnBackendDefaultsInput *input,
+                             struct PnBackendDefaults *out);
 
 PnGpuBackend pn_hal_classify_backend(int32_t driver_id, uint32_t vendor_id, uint32_t api_version);
 

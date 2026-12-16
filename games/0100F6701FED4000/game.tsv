@@ -25,3 +25,5 @@ sys_resource	0x1000000
 
 shader_groups	/asset/=asset /pac/=pac /system_nx/=systemnx
 shader_note	Trails through Daybreak II 1.0.0 NVN shaders
+# Turnip: the shadow-depth stitch ends its D16 depth pass, so the casters tested against it run in the next one (vka_draw.c)
+depth_split_after	e356305a9fe7e4de

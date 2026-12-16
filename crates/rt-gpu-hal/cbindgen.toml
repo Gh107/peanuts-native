@@ -37,6 +37,9 @@ include = [
     "PnAdaptiveSample",
     "PnAdaptiveState",
     "PnAdaptiveAdvice",
+    "PN_BACKEND_DEFAULTS_VERSION",
+    "PnBackendDefaultsInput",
+    "PnBackendDefaults",
 ]
 exclude = [
     "VK_DRIVER_ID_MESA_RADV",

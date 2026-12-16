@@ -342,7 +342,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     tbc_reset();   // PEANUTS: so do the copies of read-only texel buffers (tbuf_view)
     if ((g_tbs_on = DRAW_LIVE_BOOL(tbuf_static, 1) != 0)) g_tbs_sub++;   // PEANUTS: static texel buffers look at each range once a submission (tbuf_static); live, from this submission
     g_prof_all = DRAW_LIVE_BOOL(prof, 0) != 0; g_prof = g_prof_all; g_prof_every = DRAW_LIVE_I32(pace_log_ms, 5000) > 0 ? DRAW_LIVE_I32(pace_prof, 16) : 0;
-    { int df = DRAW_LIVE_I32(dyn_filter, -1); g_dyn_filter = df < 0 ? !V.qcom_old : df; }
+    { int df = DRAW_LIVE_I32(dyn_filter, -1); g_dyn_filter = df < 0 ? vka_hal_defaults()->dyn_filter : df; }
     g_pass_keep = DRAW_LIVE_BOOL(pass_keep, 1); g_vb_filter = DRAW_LIVE_BOOL(vb_filter, 1); g_inst_on = DRAW_LIVE_BOOL(instance_draws, 0);   // live: from this submission; PEANUTS(upstream-candidate): !V.qcom_old
     g_vin_skip = DRAW_LIVE_BOOL(vin_skip, 1);
     g_vattr_clear = DRAW_LIVE_BOOL(vattr_clear, 1);
@@ -2525,7 +2525,7 @@ static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {
     int c = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
     size_t need = 2 + (size_t)g_w.n * 4;
     int pd = DRAW_LIVE_I32(push_delta, -1);
-    int delta = pd >= 0 ? pd : (V.driver_id == VK_DRIVER_ID_MESA_TURNIP || V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+    int delta = pd >= 0 ? pd : vka_hal_defaults()->push_delta;
     // Single-pass fast path when layout and descriptor count match the previous push: compare and update g_pd[c].w in place.
     if (g_pd[c].n == need && g_pd[c].w[0] == (uint64_t)layout && g_pd[c].w[1] == g_w.n) {
         int same_meta = 1;
@@ -3448,7 +3448,7 @@ static int mesh_cut(const vka_dstate *d, const p_set_rt *rt, int has_rt, uint64_
 #endif
     if (g_fs_sub || g_pp_side) return 0;
     int m = DRAW_LIVE_I32(mesh_prepass_skip, -1);
-    if (m < 0 ? V.memu || V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY : !m) return 0;   // (through compute the driver's mesh stage, whose fault this is, is not used)
+    if (m < 0 ? V.memu || !vka_hal_defaults()->mesh_prepass_skip : !m) return 0;   // (through compute the driver's mesh stage, whose fault this is, is not used)
     uint64_t vka_frame(void), f = vka_frame() + 1, dep = depth_id(rt, has_rt);
     prepass_unlisted(d, rt, has_rt, key, ind, fs, f);
     for (int i = 0; i < DM_GAME_NMESH_PREPASS_CUT && i < 64; i++) {
@@ -4035,7 +4035,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         { int oqm = (int)DRAW_LIVE_U32(oq_sysmem, 0u);
           if (oqm && !R.oqsys) {
               int hc = 0; for (uint32_t i = 0; i < R.ncolor && i < 8; i++) if (R.cf[i] != VK_FORMAT_UNDEFINED) hc = 1;
-              uint32_t oqa = vka_oq_sysmem_aspect(oqm, V.driver_id, 1, vka_oq_will_begin(), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
+              uint32_t oqa = vka_oq_sysmem_aspect(oqm, vka_hal_defaults()->oq_sysmem, 1, vka_oq_will_begin(), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
               if (oqa) { R.oqsys = 1; fm |= oqa; vka_oq_sysmem_note(); }
           } }
         // PEANUTS end
@@ -4207,10 +4207,10 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (icand && !istart && !RUN.open) { if (inst_snap(&g_ia, p, i_ib, i_io, i_it, di, d)) g_ia.mark = vka_enc_total(); } else g_ia.valid = 0;   // a run may start from this draw
     PT(8);
     if (vka_nan_on() >= 2 && vka_nan_split(R.cim, R.nci)) vka_rp_end();   // DM_VK_NANSCAN=2: a scan inside the game's pass
-    // PEANUTS: both Sky chapters use the same shadow-depth stitch under different keys.
-    // Turnip can corrupt D16 tiles when the stitch and the depth-tested casters share a pass.
-    if (sh[1] && V.driver_id == VK_DRIVER_ID_MESA_TURNIP && R.df == VK_FORMAT_D16_UNORM && !R.nci &&
-        (sh[1]->key == UINT64_C(0xeb824d256484ca7f) || sh[1]->key == UINT64_C(0xe356305a9fe7e4de))) vka_rp_end();
+    // PEANUTS: a depth-only D16 pass ends after a draw with the profile's depth_split_after pixel shader, on drivers whose HAL default asks for it (Turnip can
+    // corrupt D16 tiles when a shadow-depth stitch and the casters tested against it share a pass; games/README.md depth_split_after)
+    if (sh[1] && vka_hal_defaults()->d16_depth_split && R.df == VK_FORMAT_D16_UNORM && !R.nci && (uint64_t)DM_GAME_DEPTH_SPLIT_AFTER != 0 &&
+        sh[1]->key == (uint64_t)DM_GAME_DEPTH_SPLIT_AFTER) vka_rp_end();
 }
 
 int dm_sdk_ounce(void);

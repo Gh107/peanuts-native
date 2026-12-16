@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 int main(void) {
-    enum { QCOM = 8, TU = VKA_OQS_TURNIP };
+    enum { QCOM = 0, TU = 1 };   // the HAL's oq_sysmem default: off on Qualcomm's driver, on on Turnip
     // Every combination: an aspect only with the mode on for this driver, the device's feedback loops, a draw that begins a query, and the pass not announced yet.
     for (int mode = 0; mode <= 2; mode++)
         for (int drv = 0; drv <= 1; drv++)

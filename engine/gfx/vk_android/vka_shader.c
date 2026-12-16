@@ -14,6 +14,7 @@
 #include "game_profile.h"
 #include "vka_spvpatch.h"
 #include "vka_dynsrc.h"
+#include "vka_hal.h"
 #include "plat/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,7 +72,7 @@ static const uint32_t g_stage_bit[8] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_ST
 static void sg_plan(unsigned sg) {
     static const char *const nm[8] = {"vertex", "tess control", "tess evaluation", "geometry", "fragment", "compute", "task", "mesh"};
 #define SG_OK(n) (sg == 64 ? ((n) == 32 || (n) == 64) : (n) == sg)
-    unsigned pin = 0; int pm_cfg = SHADER_CFG_GET(subgroup_pin, -1); int pm = pm_cfg >= 0 ? pm_cfg : (V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY); uint32_t pin_stages = pm == 1 ? V.subgroup_req_stages : V.subgroup_req_stages & (uint32_t)pm;   // PEANUTS: pm 0 on Qualcomm's driver
+    unsigned pin = 0; int pm_cfg = SHADER_CFG_GET(subgroup_pin, -1); int pm = pm_cfg >= 0 ? pm_cfg : vka_hal_defaults()->subgroup_pin; uint32_t pin_stages = pm == 1 ? V.subgroup_req_stages : V.subgroup_req_stages & (uint32_t)pm;   // PEANUTS: pm 0 on Qualcomm's driver
     if (V.subgroup_min != V.subgroup_max && pin_stages)
         for (unsigned c = sg; c >= 32 && !pin; c /= 2) if (SG_OK(c) && c >= V.subgroup_min && c <= V.subgroup_max) pin = c;
     // Turnip's geometry stage computes subgroup operations wrong at a pinned 64 (T30, Mesa 26.3: DKB's terrain culling GS 5d537f7630ec3671 left the cave walls black; one-lane
@@ -79,7 +80,7 @@ static void sg_plan(unsigned sg) {
     // stage runs one-lane subgroups, 1 = as the device reports; default 0 on VK_DRIVER_ID_MESA_TURNIP, 1 on other drivers
     uint32_t stages = V.subgroup_stages;
     int sgs_cfg = SHADER_CFG_GET(subgroup_gs, -1);
-    if (!(sgs_cfg >= 0 ? sgs_cfg : (V.driver_id != VK_DRIVER_ID_MESA_TURNIP))) stages &= ~(uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT;
+    if (!(sgs_cfg >= 0 ? sgs_cfg : vka_hal_defaults()->subgroup_gs)) stages &= ~(uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT;
     char q[256]; size_t qn = 0; q[0] = 0; int one_new = 0;
     for (int i = 0; i < 8; i++) {
         if (i >= DMSH_VK_STAGE_TS && !V.mesh) continue;
@@ -106,7 +107,7 @@ uint32_t vka_shader_sg_pin(int stage) { return stage >= 0 && stage < 8 ? g_sg_pi
 static int g_shuffle_lds = -1;
 static void shuffle_plan(void) {
     int sl_cfg = SHADER_CFG_GET(shuffle_lds, -1);
-    int want = sl_cfg >= 0 ? (sl_cfg != 0) : (V.driver_id == VK_DRIVER_ID_MESA_TURNIP);
+    int want = sl_cfg >= 0 ? (sl_cfg != 0) : vka_hal_defaults()->shuffle_lds;
     int fits = V.props.limits.maxComputeSharedMemorySize >= DMSH_VK_SHARED_MAX;
     g_shuffle_lds = want && fits;
     VLOG("compute subgroup shuffles: %s", g_shuffle_lds ? "through workgroup memory where the library has the module (DM_VK_SHUFFLE_LDS=0: the instruction)"
@@ -472,7 +473,7 @@ static void one_lane_env(void) {
         for (uint32_t i = 0; i < nk; i++) g_one_env[g_one_nenv++] = cfg->shader.one_lane_keys[i];
     }
 #endif
-    int on = g_one_mode > 0 || (!g_one_mode && V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+    int on = g_one_mode > 0 || (!g_one_mode && vka_hal_defaults()->one_lane_profile);
     if (DM_GAME_NSUBGROUP_ONE_LANE) VLOG("profile subgroup_one_lane (%d shader key%s): %s%s", DM_GAME_NSUBGROUP_ONE_LANE, DM_GAME_NSUBGROUP_ONE_LANE == 1 ? "" : "s",
                                          g_one_mode < 0 ? "off (DM_VK_ONE_LANE=0)" : g_one_mode > 0 ? "on (DM_VK_ONE_LANE=1)" : on ? "on (Qualcomm's driver; DM_VK_ONE_LANE=0: off)" : "off (this driver; DM_VK_ONE_LANE=1: on)",
                                          g_one_nenv ? ", plus DM_VK_ONE_LANE's keys" : "");
@@ -487,7 +488,7 @@ static int one_lane_forced(uint64_t key) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, one_lane_env);
     for (int i = 0; i < g_one_nenv; i++) if (g_one_env[i] == key) return 1;
-    if (g_one_mode > 0 || (!g_one_mode && V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY))
+    if (g_one_mode > 0 || (!g_one_mode && vka_hal_defaults()->one_lane_profile))
         for (int i = 0; i < (int)DM_GAME_NSUBGROUP_ONE_LANE; i++) if (prof[i] == key) return 1;   // PEANUTS: a runtime count with the generic host
     return 0;
 }
@@ -504,7 +505,7 @@ static void single_lane(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     size_t on = 0; int ch = 0; char e[256] = ""; uint32_t *o = vka_spv_subgroup_single(*w, *nb / 4, &on, &ch, e, sizeof e);
     if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: subgroup operations in a stage without them not rewritten: %s", (unsigned long long)key, e); } return; }
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("shader %016llx: subgroup operations rewritten as one-invocation subgroups (%s)", (unsigned long long)key,
-                                                            forced ? "profile subgroup_one_lane / DM_VK_ONE_LANE" : stage == DMSH_VK_STAGE_GS && V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? "Turnip's geometry stage (DM_VK_SUBGROUP_GS)" : V.subgroup_stages & g_stage_bit[stage] ? "the device's subgroup size in this stage is not the library's and cannot be pinned" : "the device has none in this stage");
+                                                            forced ? "profile subgroup_one_lane / DM_VK_ONE_LANE" : stage == DMSH_VK_STAGE_GS && !vka_hal_defaults()->subgroup_gs ? "Turnip's geometry stage (DM_VK_SUBGROUP_GS)" : V.subgroup_stages & g_stage_bit[stage] ? "the device's subgroup size in this stage is not the library's and cannot be pinned" : "the device has none in this stage");
     free(*w); *w = o; *nb = on * 4;
 }
 // A geometry shader that may emit nothing for a primitive emits a degenerate one instead (vka_spv_gs_fill: Qualcomm's driver stops the GPU when the binning and rendering
@@ -513,7 +514,7 @@ static void single_lane(uint64_t key, int stage, uint32_t **w, size_t *nb) {
 static void gs_fill(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     if (stage != DMSH_VK_STAGE_GS) return;
     int gf = SHADER_CFG_GET(gs_fill, -1);
-    if (!(gf >= 0 ? gf : (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY))) return;
+    if (!(gf >= 0 ? gf : vka_hal_defaults()->gs_fill)) return;
     size_t on = 0; char e[256] = ""; uint32_t *o = vka_spv_gs_fill(*w, *nb / 4, &on, e, sizeof e);
     if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("geometry shader %016llx: not made to emit a primitive when it emits none: %s", (unsigned long long)key, e); } return; }
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("geometry shader %016llx: emits a degenerate primitive where it would emit none (DM_VK_GS_FILL)", (unsigned long long)key);
@@ -525,7 +526,7 @@ static void gs_fill(uint64_t key, int stage, uint32_t **w, size_t *nb) {
 static void quad_shfl(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     if (stage != DMSH_VK_STAGE_FS || !V.subgroup_quad || runs_one_lane(key, stage)) return;
     int qs = SHADER_CFG_GET(quad_shfl, -1);
-    if (!(qs >= 0 ? qs : (V.driver_id == VK_DRIVER_ID_MESA_TURNIP))) return;
+    if (!(qs >= 0 ? qs : vka_hal_defaults()->quad_shfl)) return;
     size_t on = 0; int sites = 0; char e[200] = ""; uint32_t *o = vka_spv_quad_shfl(*w, *nb / 4, &on, &sites, e, sizeof e);
     if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("pixel shader %016llx: warp shuffles inside a quad not made quad operations: %s", (unsigned long long)key, e); } return; }
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: %d warp shuffle%s inside a quad made quad operations (DM_VK_QUAD_SHFL)", (unsigned long long)key, sites, sites == 1 ? "" : "s");
@@ -1188,7 +1189,7 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         // vertical strips (DM_VK_UBWC=0 gives the same strips with no such view); the declared format's views stay off there (peanuts-docs/reference/rendering.md)
         // A compute shader's formats are read there too: img_retype (vka_draw.c) tells a raw access from a formatted one by them (vka_imgdecl.h vkid_float_rule)
         int idv = SHADER_CFG_GET(img_decl, -1);
-        s->idecl_views = (uint8_t)((idv >= 0 ? idv : (V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY)) != 0);
+        s->idecl_views = (uint8_t)((idv >= 0 ? idv : vka_hal_defaults()->img_decl) != 0);
         if (m && !why && (s->idecl_views || e->stage == DMSH_VK_STAGE_CS)) {
             int img = 0; for (uint32_t k = 0; k < s->e->bind_count; k++) img |= s->b[k].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             size_t nb = 0; char e3[96]; uint32_t *w = img ? vka_shlib_spirv(L, m, &nb, e3, sizeof e3) : NULL;

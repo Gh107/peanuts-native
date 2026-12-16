@@ -37,3 +37,5 @@ option	DM_VK_PRESENT_TL_NO_PREWAIT	Present without CPU wait	Hands each frame to 
 # 0x06802063) the game ran faster with host-signalled timelines and no wait before the queue lock (about 35 -> 48.4 displayed fps at the Rolent gate). Recommended
 # on that driver build and GPU only (gpu.device: the Adreno chip ID, 6.5.0.x = Adreno 650)
 recommend	driver.id=18,driver.version=0x06802063,gpu.vendor=0x5143,gpu.device&0xffffff00=0x06050000	option.DM_VK_PRESENT_TL_NO_PREWAIT=on
+# Turnip: the shadow-depth stitch ends its D16 depth pass, so the casters tested against it run in the next one (vka_draw.c)
+depth_split_after	eb824d256484ca7f

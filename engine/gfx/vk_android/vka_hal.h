@@ -13,6 +13,7 @@
 #endif
 #include <vulkan/vulkan_core.h>
 #endif
+#include "../../include/pn_gpu_hal.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -180,6 +181,10 @@ int vka_hal_live_lsfg_paused(void);
 uint8_t vka_hal_live_thermal(void);
 uint32_t vka_hal_mem_avail_mb(void);
 const char *vka_hal_backend_name(void);
+// Typed per-backend defaults of the driver-dependent switches (rt-gpu-hal PnBackendDefaults). Code outside the HAL reads these instead of the driver ID;
+// a switch that is set still wins at its call site. vka_hal_defaults_init: once, in device setup, when the driver's properties are known
+void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_version, int adreno_740);
+const PnBackendDefaults *vka_hal_defaults(void);
 const char *vka_hal_mem_name(void);
 
 // BC1-BC7 software fallback (vka_bcn_fallback.c)

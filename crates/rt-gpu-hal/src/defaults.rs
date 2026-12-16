@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Per-backend defaults of the driver-dependent switches. Each field restates a default that the
+// replay code used to compute from the driver ID or the Qualcomm driver version at its call site
+// (engine/gfx/vk_android, igawa6's per-driver rules); the call sites now read these fields.
+// A set switch (game option, env.txt, profile) still wins over the field at the call site.
+
+use crate::hal::{PnGpuBackend, VK_DRIVER_ID_MESA_RADV, VK_DRIVER_ID_QUALCOMM_PROPRIETARY};
+
+/// Layout version of `PnBackendDefaults`; bump on any field change.
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 1;
+
+/// What the defaults depend on besides the backend.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PnBackendDefaultsInput {
+    /// `PnGpuBackend` as its `u8` value (an unknown value counts as `GenericFallback`).
+    pub backend: u8,
+    /// `VkPhysicalDeviceDriverProperties.driverID`.
+    pub driver_id: i32,
+    /// `VkPhysicalDeviceProperties.driverVersion`.
+    pub driver_version: u32,
+    /// The device name names an Adreno 740 (probed in `vka_dev.c`).
+    pub adreno_740: bool,
+}
+
+/// Typed per-backend defaults. `true` means the switch is on when nothing sets it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PnBackendDefaults {
+    pub version: u32,
+    /// Qualcomm's own driver before 512.800 (`qcom_old`). Reported for logs; every default that
+    /// depends on it is a field below.
+    pub qcom_old: bool,
+    // Shader translation (vka_shader.c)
+    /// `DM_VK_SUBGROUP_PIN`: pin subgroup sizes where the device lets it.
+    pub subgroup_pin: bool,
+    /// `DM_VK_SUBGROUP_GS`: the geometry stage keeps the device's subgroup operations.
+    pub subgroup_gs: bool,
+    /// `DM_VK_SHUFFLE_LDS`: compute shuffles through workgroup memory.
+    pub shuffle_lds: bool,
+    /// `DM_VK_ONE_LANE`: the profile's `subgroup_one_lane` keys apply.
+    pub one_lane_profile: bool,
+    /// `DM_VK_GS_FILL`: geometry shaders emit a degenerate primitive instead of none.
+    pub gs_fill: bool,
+    /// `DM_VK_QUAD_SHFL`: pixel-shader warp shuffles inside a quad become quad operations.
+    pub quad_shfl: bool,
+    /// `DM_VK_IMG_DECL`: views of the formats a shader's images declare.
+    pub img_decl: bool,
+    // Pipelines (vka_pso.c, vka_psogate.h)
+    /// `DM_VK_PREWARM`: number of prewarm threads when the switch is unset.
+    pub prewarm_threads: u32,
+    /// The first start waits for the prewarm list even without a set switch.
+    pub prewarm_startup: bool,
+    /// The profile's `push_desc_qcom_old off` applies (`DM_VK_PUSH_DESC`).
+    pub push_desc_profile_off: bool,
+    /// `DM_VK_DEPTH_ONLY_BLEND`.
+    pub depth_only_blend: bool,
+    /// `DM_VK_PSO_SLOTS` default is one background compile at a time.
+    pub pso_single_slot: bool,
+    /// `DM_VK_CS_WARM`: compute pipelines made ahead.
+    pub cs_warm: bool,
+    /// Single-sample terrain-normal variant with a centroid input (Turnip on Adreno 740).
+    pub terrain_normal_centroid: bool,
+    // Draw replay (vka_draw.c, vka_oqsys.h)
+    /// `DM_VK_DYN_FILTER`.
+    pub dyn_filter: bool,
+    /// `DM_VK_PUSH_DELTA`: partial push-descriptor updates.
+    pub push_delta: bool,
+    /// The profile's `mesh_prepass_cut` rows apply when mesh draws use the driver's mesh stage.
+    pub mesh_prepass_skip: bool,
+    /// A depth-only D16 pass ends after a draw with the profile's `depth_split_after` pixel
+    /// shader (a shadow-depth stitch must not share its pass with the casters tested against it).
+    pub d16_depth_split: bool,
+    /// `DM_VK_OQ_SYSMEM=1` takes effect (occlusion-query passes announced as feedback loops).
+    pub oq_sysmem: bool,
+    // Device setup (vka_dev.c)
+    /// `DM_VK_DESC_LOCK`: descriptor writes one thread at a time.
+    pub desc_lock: bool,
+    /// `DM_VK_MESH`: NVN2 mesh draws through compute instead of the driver's mesh stage.
+    pub mesh_through_compute: bool,
+    /// `DM_VK_VIN_DYN` is turned off even where the extension exists.
+    pub vin_dyn_off: bool,
+    /// `DM_VK_VIN_SCALED_CVT` on regardless of the format probe.
+    pub vin_scaled_cvt: bool,
+    /// The driver is known to lack `USCALED`/`SSCALED` vertex formats, so the format probe
+    /// turns `DM_VK_VIN_SCALED_CVT` on (reported in the `[auto]` log lines).
+    pub scaled_formats_missing: bool,
+    /// Turnip debug options (`TU_DEBUG`, `IR3_SHADER_DEBUG`) apply and are logged.
+    pub turnip_debug_env: bool,
+    /// The host-event timeline probe is skipped (the GPU signals timelines).
+    pub skip_timeline_probe: bool,
+    // Other replay files (present, textures, FSR 3)
+    /// `DM_VK_PRESENT_GATE_WAIT` default in milliseconds.
+    pub present_gate_wait_ms: u32,
+    /// `DM_VK_ZSHARE_MAX_MB` default allows large colour images (no cap).
+    pub zshare_big_color: bool,
+    /// `DM_VK_FSR3_WAVE`.
+    pub fsr3_wave: bool,
+}
+
+/// Qualcomm's own driver before 512.800: driver ID 8 and version 512.x with x below 800
+/// (packed as major << 22 | minor << 12 | patch). Another major or driver never counts.
+pub const fn qcom_driver_before_512_800(driver_id: i32, driver_version: u32) -> bool {
+    driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY
+        && (driver_version >> 22) == 512
+        && ((driver_version >> 12) & 0x3ff) < 800
+}
+
+/// `PnGpuBackend` from its `u8` value; an unknown value is `GenericFallback`.
+pub const fn backend_from_u8(v: u8) -> PnGpuBackend {
+    match v {
+        0 => PnGpuBackend::TurnipAdreno,
+        1 => PnGpuBackend::QualcommStock,
+        2 => PnGpuBackend::MaliStock,
+        3 => PnGpuBackend::MaliPanVk,
+        4 => PnGpuBackend::XclipseRadv,
+        6 => PnGpuBackend::PowerVr,
+        _ => PnGpuBackend::GenericFallback,
+    }
+}
+
+pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
+    let backend = backend_from_u8(input.backend);
+    let turnip = backend == PnGpuBackend::TurnipAdreno;
+    let qcom = backend == PnGpuBackend::QualcommStock;
+    let old = qcom_driver_before_512_800(input.driver_id, input.driver_version);
+    PnBackendDefaults {
+        version: PN_BACKEND_DEFAULTS_VERSION,
+        qcom_old: old,
+        subgroup_pin: !qcom,
+        subgroup_gs: !turnip,
+        shuffle_lds: turnip,
+        one_lane_profile: qcom,
+        gs_fill: qcom,
+        quad_shfl: turnip,
+        img_decl: !qcom,
+        prewarm_threads: if old { 0 } else { 4 },
+        prewarm_startup: !old,
+        push_desc_profile_off: old,
+        depth_only_blend: old,
+        pso_single_slot: turnip,
+        cs_warm: turnip,
+        terrain_normal_centroid: turnip && input.adreno_740,
+        dyn_filter: !old,
+        push_delta: turnip || qcom,
+        mesh_prepass_skip: qcom,
+        d16_depth_split: turnip,
+        oq_sysmem: turnip,
+        desc_lock: old,
+        mesh_through_compute: qcom,
+        vin_dyn_off: old,
+        vin_scaled_cvt: qcom && old,
+        scaled_formats_missing: qcom,
+        turnip_debug_env: turnip,
+        skip_timeline_probe: input.driver_id == VK_DRIVER_ID_MESA_RADV,
+        present_gate_wait_ms: if turnip { 30 } else { 0 },
+        zshare_big_color: turnip,
+        fsr3_wave: turnip,
+    }
+}
+
+/// Fills `out` with the defaults for `input`. Returns `false` on a null pointer or a panic.
+///
+/// # Safety
+/// `input` and `out` must be valid, aligned pointers when non-null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_backend_defaults(
+    input: *const PnBackendDefaultsInput,
+    out: *mut PnBackendDefaults,
+) -> bool {
+    if input.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: caller guarantees a valid aligned input for the duration of the call.
+    let inp = unsafe { *input };
+    match std::panic::catch_unwind(|| backend_defaults(&inp)) {
+        Ok(d) => {
+            // SAFETY: `out` is non-null and writable per contract.
+            unsafe { *out = d };
+            true
+        }
+        Err(_) => false,
+    }
+}

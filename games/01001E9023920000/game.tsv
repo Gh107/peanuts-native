@@ -23,3 +23,5 @@ sys_resource	0x1000000
 shader_groups	/asset/=asset /voice/=voice /se/=se /vfx/=vfx /scene/=scene /script_kr/=scriptkr /script_sc/=scriptsc /script_tc/=scripttc /table_kr/=tablekr /table_sc/=tablesc /table_tc/=tabletc /layout/=layout /asset_kr/=assetkr /asset_sc/=assetsc /asset_tc/=assettc /bgm1/=bgm1 /bgm2/=bgm2 /bgm3/=bgm3 /system/=system /movie_kr/=moviekr /movie_sc/=moviesc /movie_tc/=movietc /system_nx/=systemnx
 shader_note	Trails in the Sky 1st Chapter shaders
 baseline	1
+# Turnip: the shadow-depth stitch ends its D16 depth pass, so the casters tested against it run in the next one (vka_draw.c)
+depth_split_after	e356305a9fe7e4de

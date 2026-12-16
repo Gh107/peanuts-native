@@ -255,7 +255,9 @@ class HalRtMigrationTests(unittest.TestCase):
         self.assertIn("vka_shadow_stats(", vka_perf_c)
         self.assertIn("vka_hal_live_lsfg_flow_pct()", vka_fg_c)
         self.assertIn("vka_hal_live_lsfg_paused()", vka_fg_c)
-        self.assertIn("VK_DRIVER_ID_MESA_RADV", vka_dev_c)
+        self.assertIn("vka_hal_defaults()->skip_timeline_probe", vka_dev_c)   # the RADV rule is the HAL's (crates/rt-gpu-hal defaults.rs)
+        self.assertIn("skip_timeline_probe: input.driver_id == VK_DRIVER_ID_MESA_RADV",
+                      (Path(__file__).resolve().parents[1] / "crates/rt-gpu-hal/src/defaults.rs").read_text(encoding="utf-8"))
         self.assertIn("skipped host-event probe on Mesa RADV", vka_dev_c)
 
 

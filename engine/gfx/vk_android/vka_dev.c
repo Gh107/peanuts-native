@@ -34,7 +34,6 @@ static inline float dev_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     return f;
 }
 #endif
-_Static_assert(VKA_DRV_QCOM == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && VKA_DRV_TURNIP == VK_DRIVER_ID_MESA_TURNIP, "vka_auto.h driver IDs");
 
 // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
 // that is set (env.txt, the launcher, live control before this point) prints nothing: its value is the player's
@@ -207,12 +206,12 @@ static void desc_lock_install(const char *driver_name) {
     int dl = -1;
 #endif
     int set = dl >= 0;
-    vka_desc_lock_on = set ? (dl != 0) : (V.qcom_old != 0);
+    vka_desc_lock_on = set ? (dl != 0) : vka_hal_defaults()->desc_lock;
     if (vka_desc_lock_on && vk.vkUpdateDescriptorSets && !g_desc_upd) {
         g_desc_upd = vk.vkUpdateDescriptorSets; vk.vkUpdateDescriptorSets = desc_upd;
         if (vk.vkCmdPushDescriptorSetKHR) { g_desc_push = vk.vkCmdPushDescriptorSetKHR; vk.vkCmdPushDescriptorSetKHR = desc_push; }
     }
-    if (V.qcom_old || set)
+    if (vka_hal_defaults()->desc_lock || set)
         VLOG("descriptor writes: %s (%s; driver %s, driver ID %d, version %s%s)", vka_desc_lock_on ? "one thread at a time" : "not serialized",
              set ? (vka_desc_lock_on ? "DM_VK_DESC_LOCK=1" : "DM_VK_DESC_LOCK=0") : "Qualcomm's driver before 512.800", driver_name && *driver_name ? driver_name : "?", V.driver_id,
              V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ? ver : "n/a", V.qcom_old ? ", before 512.800" : "");
@@ -321,7 +320,9 @@ static int init_once(void) {
     VkPhysicalDeviceDriverProperties pdr0 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceProperties2 pp0 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pdr0};
     vk.vkGetPhysicalDeviceProperties2(V.pd, &pp0);
-    int mesh_qcom = mesh_ext && pdr0.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && mesh_cfg < 0;
+    // The typed per-backend defaults (vka_hal.h): set here, before the first switch below reads them
+    vka_hal_defaults_init((int)pdr0.driverID, V.props.vendorID, V.props.driverVersion, strstr(V.props.deviceName, "Adreno (TM) 740") != NULL);
+    int mesh_qcom = mesh_ext && vka_hal_defaults()->mesh_through_compute && mesh_cfg < 0;
     int x_mesh = mesh_ext && mesh_cfg != 0 && !mesh_qcom;
     if (x_mesh) dext[ndext++] = VK_EXT_MESH_SHADER_EXTENSION_NAME;
     int x_ph = has_ext(de, nde, "VK_QCOM_queue_perf_hint");
@@ -537,14 +538,14 @@ static int init_once(void) {
     V.driver_id = (int)pdr.driverID;
     // PEANUTS: DM_VK_TU_FLUSHALL=1 (a game option) has the launcher put TU_DEBUG=flushall in the environment (GameActivity.settingsEnv): say what Turnip got
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    if (cfg && cfg->dev.tu_flushall && V.driver_id == VK_DRIVER_ID_MESA_TURNIP) {
+    if (cfg && cfg->dev.tu_flushall && vka_hal_defaults()->turnip_debug_env) {
         const char *tu_dbg = vka_rt_str(PnConfigStrId_TuDebug);
         VLOG("DM_VK_TU_FLUSHALL: TU_DEBUG=%s", tu_dbg ? tu_dbg : "(unset)");
     }
 #endif
     // PEANUTS: DM_VK_IR3_NOPREAMBLE=1 (a game option) has the launcher put IR3_SHADER_DEBUG=nopreamble in the environment (GameActivity.settingsEnv): say what Turnip got
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    if (cfg && cfg->dev.ir3_nopreamble && V.driver_id == VK_DRIVER_ID_MESA_TURNIP) {
+    if (cfg && cfg->dev.ir3_nopreamble && vka_hal_defaults()->turnip_debug_env) {
         const char *ir3_dbg = vka_rt_str(PnConfigStrId_Ir3ShaderDebug);
         VLOG("DM_VK_IR3_NOPREAMBLE: IR3_SHADER_DEBUG=%s", ir3_dbg ? ir3_dbg : "(unset)");
     }
@@ -599,7 +600,7 @@ static int init_once(void) {
     if (!vk.vkCmdPushDescriptorSetKHR) vk.vkCmdPushDescriptorSetKHR = (PFN_vkCmdPushDescriptorSetKHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdPushDescriptorSet");   // core in 1.4
     if (!vk.vkCmdPushDescriptorSetKHR) V.push_desc = 0, V.max_push = 0;
     if (!vk.vkCmdSetVertexInputEXT) V.vin_dyn = 0;
-    V.qcom_old = vka_qcom_old(V.driver_id, V.props.driverVersion);   // PEANUTS: vka_auto.h (tested in t_android_auto)
+    V.qcom_old = vka_hal_defaults()->qcom_old;   // PEANUTS: rt-gpu-hal qcom_driver_before_512_800 (tested there), for the log lines
     // VK_EXT_vertex_input_dynamic_state on Qualcomm's own driver before 512.800: the Adreno 740's 512.676.53 (AYN Thor) draws Fire Emblem Fortune's Weave's skinned
     // characters as long spikes with the vertex input set per draw (vkCmdSetVertexInputEXT); 512.800 (Adreno 830), 512.863 and Turnip draw them correctly, and so
     // does 512.676 with the vertex input in the pipeline (the path of a device without the extension), which it gets here. DM_VK_VIN_DYN (restart only): 0 off, 1 on
@@ -611,7 +612,7 @@ static int init_once(void) {
 #else
         int vd = -1;
 #endif
-        if (vd >= 0) V.vin_dyn = vd != 0; else if (V.qcom_old) V.vin_dyn = 0;
+        if (vd >= 0) V.vin_dyn = vd != 0; else if (vka_hal_defaults()->vin_dyn_off) V.vin_dyn = 0;
         if (!V.vin_dyn) VLOG("vertex input dynamic state: off (%s; DM_VK_VIN_DYN=1: on), the vertex input goes into the pipeline", vd >= 0 ? "DM_VK_VIN_DYN=0" : "Qualcomm driver before 512.800");
     }
     // PEANUTS: USCALED / SSCALED vertex formats on Qualcomm's own driver. Eden and yuzu never give them to that driver (vulkan_device.cpp must_emulate_scaled_formats:
@@ -626,10 +627,10 @@ static int init_once(void) {
     int scaled_missing = 0;
     {   static const VkFormat sc[] = {VK_FORMAT_R8G8_USCALED, VK_FORMAT_R8G8B8A8_USCALED, VK_FORMAT_R16G16_SSCALED, VK_FORMAT_R16G16_USCALED, VK_FORMAT_R16G16B16A16_SSCALED, VK_FORMAT_R16G16B16A16_USCALED};
         for (unsigned i = 0; i < sizeof sc / sizeof *sc; i++) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, sc[i], &fp); scaled_missing += !(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT); }
-        V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : ((scaled_missing > 0) || (V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && V.qcom_old));
+        V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : ((scaled_missing > 0) || vka_hal_defaults()->vin_scaled_cvt);
         VLOG("scaled vertex formats: the driver lists %d of %u without VERTEX_BUFFER; %s (DM_VK_VIN_SCALED_CVT=%d: the other way)", scaled_missing, (unsigned)(sizeof sc / sizeof *sc),
              V.vin_scaled_cvt ? "fetched as integers and converted in the vertex shader" : "used as they are", !V.vin_scaled_cvt); }   // (the value that turns it the other way)
-    auto_log(&(vka_auto_in){.driver_id = V.driver_id, .qcom_old = V.qcom_old, .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
+    auto_log(&(vka_auto_in){.driver_id = V.driver_id, .d = vka_hal_defaults(), .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
                             .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, pdr.driverName);   // PEANUTS: push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // PEANUTS: DM_VK_DESC_LOCK, before the encoder takes the push entry
@@ -800,7 +801,7 @@ static void tl_host_init(void) {
     int th_cfg = -1;
 #endif
     double ms = 0;
-    if (th_cfg < 0 && V.driver_id == VK_DRIVER_ID_MESA_RADV) {
+    if (th_cfg < 0 && vka_hal_defaults()->skip_timeline_probe) {
         V.tl_host = 0;
         VLOG("timelines: skipped host-event probe on Mesa RADV: the GPU signals the timelines (DM_VK_TL_HOST=1: host-signalled)");
         return;

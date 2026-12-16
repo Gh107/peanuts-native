@@ -782,4 +782,45 @@ const char *vka_hal_mem_name(void) {
     }
 #endif
 }
+
+// Per-backend defaults of the driver-dependent switches (crates/rt-gpu-hal defaults.rs). Set once in device setup, before any reader: vka_dev.c calls
+// vka_hal_defaults_init as soon as the driver's properties are known. Until then (or when device setup stops early) the generic driver's values
+static PnBackendDefaults g_hal_defaults = {.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .subgroup_gs = true, .img_decl = true, .prewarm_threads = 4u,
+                                           .prewarm_startup = true, .dyn_filter = true};
+_Static_assert(sizeof(PnBackendDefaults) == 44 && offsetof(PnBackendDefaults, skip_timeline_probe) == 33 && offsetof(PnBackendDefaults, present_gate_wait_ms) == 36 &&
+               offsetof(PnBackendDefaults, fsr3_wave) == 41, "PnBackendDefaults layout (crates/rt-gpu-hal defaults_tests.rs layout_is_stable)");
+
+void vka_hal_defaults_init(int driver_id, uint32_t vendor_id, uint32_t driver_version, int adreno_740) {
+    (void)vendor_id;   // the defaults key on the driver ID alone (a driver ID the HAL does not know is the generic driver, whatever the vendor)
+    PnBackendDefaults d = g_hal_defaults;
+#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
+    PnBackendDefaultsInput in = {
+        .backend = (uint8_t)pn_hal_classify_backend((int32_t)driver_id, 0u, 0u),
+        .driver_id = (int32_t)driver_id,
+        .driver_version = driver_version,
+        .adreno_740 = adreno_740 != 0,
+    };
+    if (pn_hal_backend_defaults(&in, &d) && d.version == PN_BACKEND_DEFAULTS_VERSION) {
+        g_hal_defaults = d;
+        return;
+    }
+    d = g_hal_defaults;   // (not reached: the call fails only on null pointers or a panic) the generic driver's values
+#else
+    // Builds without librt_gpu_hal.a (host tests, -PnxRust=false) until the Rust HAL is mandatory (0.F2): the same rules as defaults.rs backend_defaults
+    int t = driver_id == VK_DRIVER_ID_MESA_TURNIP, q = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+    int old = q && (driver_version >> 22) == 512u && (driver_version >> 12 & 0x3ffu) < 800u;
+    d = (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .qcom_old = old, .subgroup_pin = !q, .subgroup_gs = !t, .shuffle_lds = t, .one_lane_profile = q,
+                            .gs_fill = q, .quad_shfl = t, .img_decl = !q, .prewarm_threads = old ? 0u : 4u, .prewarm_startup = !old, .push_desc_profile_off = old,
+                            .depth_only_blend = old, .pso_single_slot = t, .cs_warm = t, .terrain_normal_centroid = t && adreno_740, .dyn_filter = !old,
+                            .push_delta = t || q, .mesh_prepass_skip = q, .d16_depth_split = t, .oq_sysmem = t, .desc_lock = old, .mesh_through_compute = q,
+                            .vin_dyn_off = old, .vin_scaled_cvt = q && old, .scaled_formats_missing = q, .turnip_debug_env = t, .skip_timeline_probe = driver_id == VK_DRIVER_ID_MESA_RADV,
+                            .present_gate_wait_ms = t ? 30u : 0u, .zshare_big_color = t, .fsr3_wave = t};
+#endif
+    g_hal_defaults = d;
+}
+
+// Readers run after device setup (vka_init's state store orders them after vka_hal_defaults_init)
+const PnBackendDefaults *vka_hal_defaults(void) {
+    return &g_hal_defaults;
+}
 #endif

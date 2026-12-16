@@ -5,6 +5,7 @@
 pub mod adaptive;
 pub mod bcn;
 pub mod clear_readback;
+pub mod defaults;
 pub mod hal;
 
 pub use adaptive::{
@@ -18,6 +19,10 @@ pub use bcn::{
     pn_bcn_format_info, pn_bcn_is_nvn_format, PnBcnFormatInfo, PnBcnTargetFormat,
 };
 pub use clear_readback::{check_clear_readback, pn_gfx_clear_readback_check, rgba8_max_diff};
+pub use defaults::{
+    backend_defaults, backend_from_u8, pn_hal_backend_defaults, qcom_driver_before_512_800,
+    PnBackendDefaults, PnBackendDefaultsInput, PN_BACKEND_DEFAULTS_VERSION,
+};
 pub use hal::{
     backend_name_str, bcn_needs_fallback, bcn_nvn_bit, classify_backend, evaluate_hal,
     lsfg_defaults_for_backend, mem_strategy_name_str, pn_hal_backend_name,

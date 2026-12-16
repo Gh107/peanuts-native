@@ -27,3 +27,5 @@ shader_note	Trails in the Sky 2nd Chapter shaders
 fps_limit_max	60
 fps_limit_present	1
 baseline	1
+# Turnip: the shadow-depth stitch ends its D16 depth pass, so the casters tested against it run in the next one (vka_draw.c)
+depth_split_after	eb824d256484ca7f

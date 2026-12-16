@@ -33,3 +33,5 @@ fps_limit	30
 fps_limit_min	30
 fps_modes	30,60
 fpslocker	11d7f970861dfa66722e6e5c4725f4f7	target_i32	0x9fbea0/0x34	1	0
+# Turnip: the shadow-depth stitch ends its D16 depth pass, so the casters tested against it run in the next one (vka_draw.c)
+depth_split_after	e356305a9fe7e4de

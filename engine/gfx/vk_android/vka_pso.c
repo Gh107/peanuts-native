@@ -80,7 +80,7 @@ static int pso_prewarm_threads(int *explicit_set) {
     int is_set = 0;
     int v = pso_prewarm_raw(&is_set);
     if (explicit_set) *explicit_set = is_set;
-    if (v < 0 && !is_set) return V.qcom_old ? 0 : 4;
+    if (v < 0 && !is_set) return (int)vka_hal_defaults()->prewarm_threads;
     return v;
 }
 
@@ -184,7 +184,7 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
     // push_desc_qcom_old off on Qualcomm's driver before 512.800 (#888, the older fix; those drivers now write descriptors one thread at a time, DM_VK_DESC_LOCK in
     // vka_dev.c); on everywhere else, as before the switch: off cost Breath of the Wild about 45 % more replay CPU on 512.676 (peanuts-docs/reference/rendering.md)
     int push_cfg = PSO_LIVE_GET(push_desc, -1);
-    int push_on = push_cfg < 0 ? !(DM_GAME_PUSH_DESC_QCOM_OLD_OFF && V.qcom_old) : (push_cfg != 0);
+    int push_on = push_cfg < 0 ? !(DM_GAME_PUSH_DESC_QCOM_OLD_OFF && vka_hal_defaults()->push_desc_profile_off) : (push_cfg != 0);
     L->ndesc = ndesc; L->push = V.push_desc && push_on && ndesc <= V.max_push;   // PEANUTS
     VkDescriptorSetLayoutBinding *lb = calloc(k.n ? k.n : 1, sizeof *lb);
     for (uint32_t i = 0; i < k.n; i++) lb[i] = (VkDescriptorSetLayoutBinding){k.b[i].binding, (VkDescriptorType)k.b[i].desc, k.b[i].count, k.b[i].stages, NULL};
@@ -438,7 +438,7 @@ void vka_pso_prepare_launch(void) {
     int seed = dm_vk_prewarm_seed_len && PSO_CFG_GET(prewarm_seed, true);
     int sw = sw_on();   // PEANUTS: Smoother next start (learning on): a start without the profile's seed, and one on a driver that does not prewarm, waits too
     if ((seed || sw) && (!prewarm_set || prewarm_raw > 0) && !PSO_CFG_GET(glslc_capture, false)   // PEANUTS: sw
-        && vka_init() && (!V.qcom_old || prewarm_set || sw)) {   // PEANUTS: sw
+        && vka_init() && (vka_hal_defaults()->prewarm_startup || prewarm_set || sw)) {   // PEANUTS: sw
         g_pw_startup = 1;
         pc_open();    // the workers use the same once too, so join only after it returns
         if (atomic_load(&g_pw_start_total) > 0) {
@@ -543,7 +543,7 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
         uint32_t fu = 0, fsm = 0; if (fs && k->fs_variant == VKA_FS_RETYPE) fout_masks(s, k, &fu, &fsm);
         int variant = fs ? k->fs_variant : DMSH_VK_MOD_BASE; // PEANUTS (PR #164)
         if (fs && variant == DMSH_VK_MOD_UINT_MIXED && k->samples <= 1 && s->key == UINT64_C(0x8094803e3085cb63) &&
-            V.driver_id == VK_DRIVER_ID_MESA_TURNIP && strstr(V.props.deviceName, "Adreno (TM) 740"))
+            vka_hal_defaults()->terrain_normal_centroid)
             variant = VKA_MOD_TERRAIN_NORMAL;
         VkShaderModule mod = order[i] == 0 && (k->vin_u | k->vin_s) ? vka_shader_vin_module(s, k->vin_u, k->vin_s) : order[i] == 2 && k->gs_fx ? vka_shader_gs_module(s)
                            : fs && k->fs_variant == VKA_FS_RETYPE ? (fu | fsm ? vka_shader_fout_module(s, fu, fsm) : vka_shader_module(s, DMSH_VK_MOD_BASE))
@@ -604,7 +604,7 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
     // inputs, so its fixed-point targets the pixel shader writes are written through blend ZERO, ONE (unchanged; not with a logic op, which would replace them). Read at
     // pipeline creation: restart. The edited P->cb is what gpl_link keys the fragment output library on (fokey), so pipelines that differ only in it do not share one
     int dob_cfg = PSO_CFG_GET(depth_only_blend, -1);
-    int dob_on = dob_cfg < 0 ? V.qcom_old : (dob_cfg != 0);
+    int dob_on = dob_cfg < 0 ? vka_hal_defaults()->depth_only_blend : (dob_cfg != 0);
     if (sh[1] && k->ncolor && !k->logic_en && dob_on) {
         uint8_t m[8]; int written = 0;
         for (int i = 0; i < k->ncolor && i < 8; i++) { m[i] = k->att[i].mask; written |= m[i]; }
@@ -1088,7 +1088,7 @@ static int gate_cap(int *explicit_set) {
     int v = PSO_LIVE_GET(pso_slots, -1);
     int is_set = v >= 0 || vka_rt_auto_key_set("DM_VK_PSO_SLOTS");
     if (explicit_set) *explicit_set = is_set;
-    return v < 0 ? vkpg_cap_default(V.driver_id == VK_DRIVER_ID_MESA_TURNIP) : v;
+    return v < 0 ? vkpg_cap_default(vka_hal_defaults()->pso_single_slot) : v;
 }
 static int gate_slots(void) {
     uint64_t t = now_ns(), last = atomic_load(&g_gate_t);
@@ -1099,7 +1099,7 @@ static int gate_slots(void) {
         int cap = gate_cap(&explicit_slots), n = vkpg_slots(av, maps, mx, cap), was = atomic_exchange(&g_gate_slots, n);
         if ((n != was || !last) && atomic_fetch_add(&g_gate_slots_logged, 1) < 32)
             VLOG("background pipeline compiles: %d at once (was %d): MemAvailable %llu MiB, memory maps %d of %d (DM_VK_PSO_SLOTS at most %d%s)", n, was, (unsigned long long)av, maps, mx,
-                 cap, explicit_slots ? "" : V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? ", 1 on Turnip by default" : "");
+                 cap, explicit_slots ? "" : vka_hal_defaults()->pso_single_slot ? ", 1 on Turnip by default" : "");
     }
     return atomic_load(&g_gate_slots);
 }
@@ -1875,7 +1875,7 @@ static void *cw_main(void *a) {
 }
 static void cw_start(void) {
     int cw = PSO_CFG_GET(cs_warm, -1);
-    int on = cw < 0 ? (V.driver_id == VK_DRIVER_ID_MESA_TURNIP) : (cw != 0);
+    int on = cw < 0 ? vka_hal_defaults()->cs_warm : (cw != 0);
     if (!on) return;   // PEANUTS: Turnip only by default (above)
     pthread_t th; if (!pthread_create(&th, NULL, cw_main, NULL)) pthread_detach(th);
 }

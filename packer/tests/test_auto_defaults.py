@@ -1,4 +1,4 @@
-"""Automatic defaults by driver (engine/gfx/vk_android/vka_auto.h): every VKA_ENV / VKA_ENVF default in engine/gfx/vk_android that reads the driver (driver_id, qcom_old) has a rule
+"""Automatic defaults by driver (engine/gfx/vk_android/vka_auto.h): every VKA_ENV / VKA_ENVF default in engine/gfx/vk_android that reads the driver (driver_id, qcom_old) or the HAL's defaults (vka_hal_defaults) has a rule
 there, so the log prints its "[auto]" line; every rule's switch is one the host reads; and its peanuts-docs/reference/advanced_settings.tsv row says in its `default` text which driver it
 depends on (the player-facing side of the same rule)."""
 from pathlib import Path
@@ -11,7 +11,7 @@ sys.path.insert(0, str(REPO / 'packer'))
 import advanced_switches as A
 
 VKA = REPO / 'engine/gfx/vk_android'
-DRIVER = re.compile(r'\b(driver_id|qcom_old|driverID)\b')
+DRIVER = re.compile(r'\b(driver_id|qcom_old|driverID|vka_hal_defaults)\b')   # a driver test, or the HAL's per-backend defaults that replace it
 DRIVER_WORDS = {'VKA_DRV_QCOM': "Qualcomm", 'VKA_DRV_TURNIP': 'Turnip'}
 
 
@@ -30,10 +30,10 @@ def rules():
     src = (VKA / 'vka_auto.h').read_text()
     body = src[src.index('static inline int vka_auto_rules'):src.index('#undef VKA_AUTO_ADD')]
     out = {}
-    for m in re.finditer(r'VKA_AUTO_ADD\((.*?),\s*"(DM_VK_[A-Z0-9_]+)"', body):
-        cond = m.group(1)
-        word = 'Turnip' if re.search(r'\bt\b', cond) else "Qualcomm" if re.search(r'\bq\b|qcom_old', cond) else None
-        out[m.group(2)] = word
+    # VKA_AUTO_ADD(condition on the HAL's defaults, "KEY", value, "<driver>", why): the fourth argument names the driver
+    for m in re.finditer(r'VKA_AUTO_ADD\((.*?),\s*"(DM_VK_[A-Z0-9_]+)",\s*([^,]+?),\s*"([A-Za-z]+)"', body):
+        word = m.group(4)
+        out[m.group(2)] = word if word in ('Turnip', 'Qualcomm') else None
     return out
 
 
@@ -49,7 +49,8 @@ class AutoDefaults(unittest.TestCase):
         self.assertEqual(missing, [], 'a default by driver without a vka_auto.h rule (no [auto] line in the log)')
 
     def test_rules_name_their_driver_and_read_switches(self):
-        src = '\n'.join(p.read_text() for p in VKA.glob('*.c'))
+        # the host reads a switch in vk_android or through rt-config (crates/rt-config/src: env name to typed field)
+        src = '\n'.join([p.read_text() for p in VKA.glob('*.c')] + [p.read_text(encoding='utf-8') for p in (REPO / 'crates/rt-config/src').glob('*.rs')])
         rows = {x['name']: x for x in A.load()}
         bad = []
         for key, word in rules().items():

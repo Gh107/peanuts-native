@@ -28,3 +28,5 @@ shader_note	Trails in the Sky 1st Chapter shaders
 # PEANUTS: the game steps by elapsed time (the same walk covers the same ground at 30 and 60 fps); its own limit is 60, so display pacing caps up to 60 are offered as experimental.
 fps_limit_present	1
 
+# Turnip: the shadow-depth stitch ends its D16 depth pass, so the casters tested against it run in the next one (vka_draw.c)
+depth_split_after	e356305a9fe7e4de

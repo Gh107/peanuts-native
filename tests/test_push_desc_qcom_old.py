@@ -98,6 +98,10 @@ PROG = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "vka_auto.h"
+enum { VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };   // VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP
+static PnBackendDefaults g_d;   // the HAL's defaults (vka_hal_defaults): push_desc_profile_off is Qualcomm's driver before 512.800
+static const PnBackendDefaults *vka_hal_defaults(void) { return &g_d; }
+#define PSO_LIVE_GET(f, def) VKA_ENV("DM_VK_PUSH_DESC", def)   // (only push_desc is read here)
 #define VKA_ENV(k, def) (getenv(k) && *getenv(k) ? atoi(getenv(k)) : (def))
 static struct { int push_desc, qcom_old; uint32_t max_push; } V;
 static int push_now(uint32_t ndesc) { struct { int push; uint32_t ndesc; } L_, *L = &L_; %(LINE)s return L->push; }
@@ -106,8 +110,8 @@ int main(void) {   // per state: the replay's push (now / before) and whether vk
     static const int drivers[] = {VKA_DRV_QCOM, VKA_DRV_TURNIP, 9, 5};
     for (int d = 0; d < 4; d++) for (int qo = 0; qo < 2; qo++) for (int pd = 0; pd < 2; pd++) for (uint32_t mp = 0; mp <= 32; mp += 16) for (uint32_t nd = 0; nd <= 33; nd += 11) {
         if (qo && drivers[d] != VKA_DRV_QCOM) continue;   // V.qcom_old is only set for driverID 8 (vka_dev.c)
-        V.push_desc = pd; V.qcom_old = qo; V.max_push = mp;
-        vka_auto_rule r[16]; int n = vka_auto_rules(&(vka_auto_in){.driver_id = drivers[d], .qcom_old = qo, .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, r, 16), rule = 0;
+        V.push_desc = pd; V.qcom_old = qo; V.max_push = mp; g_d.push_desc_profile_off = qo;
+        vka_auto_rule r[16]; int n = vka_auto_rules(&(vka_auto_in){.driver_id = drivers[d], .d = &g_d, .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, r, 16), rule = 0;
         for (int i = 0; i < n; i++) if (!strcmp(r[i].key, "DM_VK_PUSH_DESC")) rule = 1 + !strcmp(r[i].val, "0");
         printf("%%d %%d %%d %%u %%u %%d %%d %%d\n", drivers[d], qo, pd, mp, nd, push_now(nd), push_before(nd), rule);
     }
@@ -120,13 +124,14 @@ int main(void) {   // per state: the replay's push (now / before) and whether vk
 class LayoutPush(unittest.TestCase):   # vka_pso.c layout_slow's L->push line as it is in the production file
     @classmethod
     def setUpClass(cls):
-        m = re.search(r'^\s*L->ndesc = ndesc; (L->push = [^;]*DM_VK_PUSH_DESC[^;]*;)', PSO.read_text(), re.M)
-        assert m, 'the L->push line with DM_VK_PUSH_DESC not found in vka_pso.c'
+        # the switch (PSO_LIVE_GET(push_desc), DM_VK_PUSH_DESC in rt-config), its default and the L->push line, as they are in the production file
+        m = re.search(r'^\s*(int push_cfg = PSO_LIVE_GET\(push_desc, -1\);)\s*\n\s*(int push_on = [^;]*;)\s*\n\s*L->ndesc = ndesc; (L->push = [^;]*;)', PSO.read_text(), re.M)
+        assert m, 'the push_cfg / push_on / L->push lines not found in vka_pso.c'
         cls.tmp = tempfile.TemporaryDirectory()
         cls.bins = {}
         for prof in (0, 1):
             c = Path(cls.tmp.name, f'p{prof}.c')
-            c.write_text(f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {prof}\n' + PROG % {'LINE': m[1]})
+            c.write_text(f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {prof}\n' + PROG % {'LINE': ' '.join(m.groups())})
             b = Path(cls.tmp.name, f'p{prof}')
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(AUTO.parent), '-o', str(b), str(c)], check=True)
             cls.bins[prof] = b
@@ -166,9 +171,10 @@ DEV = ROOT / 'engine/gfx/vk_android/vka_dev.c'
 class DescLock(unittest.TestCase):   # the driver rule that replaces the key: descriptor writes one thread at a time on the same drivers (DM_VK_DESC_LOCK)
     def test_default_is_the_old_driver(self):
         src = DEV.read_text()
-        self.assertIn('VKA_ENV("DM_VK_DESC_LOCK", V.qcom_old)', src)
-        self.assertIn('V.qcom_old = vka_qcom_old(V.driver_id, V.props.driverVersion);', src)
-        self.assertIn('VKA_AUTO_ADD(in->qcom_old, "DM_VK_DESC_LOCK", 1,', AUTO.read_text())
+        self.assertIn('vka_desc_lock_on = set ? (dl != 0) : vka_hal_defaults()->desc_lock;', src)
+        self.assertIn('VKA_AUTO_ADD(d->desc_lock, "DM_VK_DESC_LOCK", 1,', AUTO.read_text())
+        hal = (ROOT / 'crates/rt-gpu-hal/src/defaults.rs').read_text(encoding='utf-8')
+        self.assertIn('desc_lock: old,', hal)   # the HAL's rule: Qualcomm's driver before 512.800 (qcom_driver_before_512_800)
 
     def test_installed_before_the_encoder(self):   # the encoder copies the vk table's push entry (vka_enc_install): it must copy the locked one
         src = DEV.read_text()
