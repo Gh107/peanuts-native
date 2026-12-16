@@ -332,12 +332,22 @@ class Telemetry(unittest.TestCase):
         self.assertEqual(ds.read_log(log_sys)['driver'], 'system')
 
     def test_route_sets_and_soak(self):
-        self.assertEqual(ds.expand_games('0100000000010000, mali-core,0100abc'), ['0100000000010000', '010015100B514000', '0100B99019412000', '0100210019428000', '0100ABC'])
+        self.assertEqual(ds.expand_games('0100000000010000, mali-core,0100abc'), ['0100000000010000', '010015100B514000', '0100B99019412000', '0100ABC'])
         for g in {g for x in ds.route_sets().values() for g in x}: self.assertTrue((REPO / 'games' / g / 'smoke.tsv').is_file(), g)   # every set's game has its route
         r = ds.soak(ds.read_route(ROUTE), 30)
         self.assertEqual((r['secs'], r['window'], r['reach'], r['shots']), (1800.0, (60.0, 1740.0), (2400, 60.0), [70.0, 95.0]))
         self.assertEqual(ds.soak(ds.read_route('save\tnew\nreach\t1800@60\n'), 2)['window'], (60.0, 60.0))   # no window: from the reach second
         with self.assertRaises(ds.Stop): ds.soak(ds.read_route(ROUTE), 1)
+
+    def test_shadow_copies(self):   # vka_perf.c's "shadow pool" line after each pace line: MB copied and time in the syncs a frame, the window's median
+        log = ''.join(f'[dm] [vk] pace up to frame {f} (5.0 s): interval 2 100 %; 30.0 fps; GPU busy p50/p90 20.0/30.0 ms\n'
+                      f'[dm] [vk] shadow pool (5.0 s): slabs=3 syncs=150 fast_skips=10 (6.7%) pages_copied=900 hot_chunks=2; a frame: copied {mb} MB, sync {ms} ms\n'
+                      for f, mb, ms in ((3500, 9.0, 0.9), (3800, 2.0, 0.2), (4100, 2.4, 0.3), (4400, 2.2, 0.25)))
+        x = ds.read_log(log)
+        self.assertEqual(x['shadow'][0], (3500, 9.0, 0.9))
+        j = ds.judge_run(run(ticks=ticks((60, 3600), (100, 6000)), **{k: x[k] for k in ('pace', 'shadow')}), ds.read_route(ROUTE))
+        self.assertEqual((j['shadow_mb_per_frame'], j['shadow_cpu_ms']), (2.2, 0.25))   # 3500 is before the window
+        self.assertEqual(ds.read_log(log.replace('; a frame: copied', '; old line'))['shadow'], [])   # older builds print no per-frame part
 
     def test_screenshots(self):   # PNG thumbnails with every filter type, and shots judged against the baseline's own spread as regress.py does
         import struct, zlib

@@ -5,6 +5,7 @@
 #include "vka.h"
 #include "vka_hal.h"
 #include "../nvn/nvn_dirty.h"
+uint64_t now_ns(void);
 #else
 #include "vka_hal.h"
 #include "../nvn/nvn_dirty.h"
@@ -30,6 +31,8 @@ uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags req, VkMemoryProperty
 uint64_t vka_done(void);
 #define VLOG(...) ((void)0)
 #define VRED(...) ((void)0)
+#include <time.h>
+static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 #endif
 
 #include <pthread.h>
@@ -105,6 +108,7 @@ static int g_nfly, g_flycap;
 
 static uint64_t g_sub_epoch = 1;
 static uint64_t g_stat_sync_calls;
+static uint64_t g_stat_sync_ns;   // time spent in vka_shadow_sync_pre (wall clock under the lock), for the per-frame statistics (vka_perf.c)
 static uint64_t g_stat_fast_skips;
 static uint64_t g_stat_pages_copied;
 
@@ -477,6 +481,7 @@ void vka_shadow_sync_pre(void) {
     uint64_t done = vka_done();
 
     pthread_mutex_lock(&g_shmu);
+    uint64_t t0 = now_ns();
     g_stat_sync_calls++;
     uint64_t epoch = g_sub_epoch;
 
@@ -677,6 +682,7 @@ void vka_shadow_sync_pre(void) {
         s->has_new_active = (uint8_t)any_new_pending;
         s->last_clean_clock = (s->n_hot == 0 && all_prot && !any_new_pending && !any_mp_fail) ? scan_clk : 0ull;
     }
+    g_stat_sync_ns += now_ns() - t0;
     pthread_mutex_unlock(&g_shmu);
 }
 
@@ -787,6 +793,14 @@ void vka_shadow_stats(uint64_t *slabs, uint64_t *sync_calls, uint64_t *fast_skip
         for (int i = 0; i < g_nslabs; i++) h += g_slabs[i].n_hot;
         *hot_chunks = h;
     }
+    pthread_mutex_unlock(&g_shmu);
+}
+
+/* What the shadow copies cost so far: bytes copied into the shadow slabs (whole 4 KiB pages) and the time spent in vka_shadow_sync_pre. */
+void vka_shadow_cost(uint64_t *bytes, uint64_t *ns) {
+    pthread_mutex_lock(&g_shmu);
+    *bytes = g_stat_pages_copied << 12;
+    *ns = g_stat_sync_ns;
     pthread_mutex_unlock(&g_shmu);
 }
 #endif

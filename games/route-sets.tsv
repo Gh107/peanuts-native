@@ -1,11 +1,10 @@
 # Named sets of smoke routes for scripts/device_smoke.py --games <set>: set <TAB> title ID <TAB> name. Every game here has games/<id>/smoke.tsv.
 # mali-core: the routes whose games the RG406V (the lab's Mali device) holds, for every render PR's ABBA run; the aim is 12 that cover
-# the replay corpus' tags, these are the ones the device can play so far.
+# the replay corpus' tags, these are the ones the device can play so far (a game the app does not include cannot be built there).
 # soak: the titles for 30-minute runs at each milestone and release that have a route (Borderlands 3 has none yet), played with --soak <minutes>.
 mali-core	010015100B514000	Super Mario Bros. Wonder
 mali-core	0100000000010000	Super Mario Odyssey
 mali-core	0100B99019412000	Mario vs. Donkey Kong
-mali-core	0100210019428000	Prince of Persia: The Lost Crown
 soak	0100000000010000	Super Mario Odyssey
 soak	010015100B514000	Super Mario Bros. Wonder
 soak	0100F2C0115B6000	The Legend of Zelda: Tears of the Kingdom

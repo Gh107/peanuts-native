@@ -133,6 +133,7 @@ static int span_pct(void) { int vka_floor_adpf(void); int p = PERF_LIVE_I32(adpf
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
+void vka_shadow_cost(uint64_t *bytes, uint64_t *ns);   // vka_shadow.c: bytes copied into the shadow slabs and the time spent in their syncs ("shadow pool" in pace_tick)
 void vka_perf_frame(double period_s) {
     pace_tick(period_s);
     if (period_s > 0.004 && period_s < 0.2) {   // the shortest period the game asked for (vka_dev.c vka_floor_period_ns)
@@ -313,13 +314,16 @@ static void pace_tick(double period_s) {
         uint64_t slabs = 0, syncs = 0, fast_skips = 0, pages_copied = 0, hot_chunks = 0;
         vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks);
         uint64_t dsyncs = syncs - sh_sync0, dskips = fast_skips - sh_skip0, dpages = pages_copied - sh_pg0;
+        static uint64_t sh_b0, sh_ns0; static int sh_seen; uint64_t b = 0, ns = 0; vka_shadow_cost(&b, &ns);
+        if (!sh_seen) { sh_seen = 1; sh_sync0 = syncs; sh_skip0 = fast_skips; sh_pg0 = pages_copied; sh_b0 = b; sh_ns0 = ns; dsyncs = dskips = dpages = 0; }   // the first window counts from here, not from the start of the process
         if (dsyncs > 0 || slabs > 0) {
-            VLOG("shadow pool (%.1f s): slabs=%llu syncs=%llu fast_skips=%llu (%.1f%%) pages_copied=%llu hot_chunks=%llu",
+            VLOG("shadow pool (%.1f s): slabs=%llu syncs=%llu fast_skips=%llu (%.1f%%) pages_copied=%llu hot_chunks=%llu; a frame: copied %.2f MB, sync %.2f ms",
                  s, (unsigned long long)slabs, (unsigned long long)dsyncs, (unsigned long long)dskips,
                  dsyncs ? 100.0 * (double)dskips / (double)dsyncs : 0.0,
-                 (unsigned long long)dpages, (unsigned long long)hot_chunks);
+                 (unsigned long long)dpages, (unsigned long long)hot_chunks,
+                 nf ? (double)(b - sh_b0) / 1e6 / nf : 0.0, nf ? (double)(ns - sh_ns0) / 1e6 / nf : 0.0);
         }
-        sh_sync0 = syncs; sh_skip0 = fast_skips; sh_pg0 = pages_copied;
+        sh_sync0 = syncs; sh_skip0 = fast_skips; sh_pg0 = pages_copied; sh_b0 = b; sh_ns0 = ns;
     }
     pace_cost(f, nf, draws - P.draws0, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
     vkpace_reset(&P, now, f, draws, rec, cpu);
