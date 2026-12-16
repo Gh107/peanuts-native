@@ -389,7 +389,7 @@ static struct {
     int rt_cont, dread, dloop;                           // SET_RT continued the pass; a draw of the pass sampled its depth attachment; a draw of the pass entered a depth feedback loop (V.fb_loop)   // PEANUTS: dloop
     int dwrote;                                          // PEANUTS: the pass wrote its depth / stencil attachment (a draw, a clear in it, a CLEAR load op): a draw sampling it ends the pass first (vka_dfeed_split)
     int oqsys;                                           // PEANUTS: a draw of the pass announced the feedback loop for an occlusion query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
-    struct { vka_img *im, *sh; uint32_t lv, l0, nl, bw, bh; VkBuffer zb; VkDeviceSize zo; } bc[8]; int nbc;   // block-compressed targets drawn through their shadows (bcrt_attach), copied back at the pass end   // PEANUTS: zb is the staging buffer of a depth texture drawn through a colour view (zrt_attach)
+    struct { vka_img *im, *sh; uint32_t lv, l0, nl, bw, bh, mw, mh; VkBuffer zb; VkDeviceSize zo; uint8_t sw_bcn, nbpb; } bc[8]; int nbc;   // block-compressed targets drawn through their shadows (bcrt_attach), copied back at the pass end   // PEANUTS: zb is the staging buffer of a depth texture drawn through a colour view (zrt_attach); sw_bcn: software-decoded BCn target
     int rsc; float rsf;                                  // PEANUTS: its targets are scaled images (DM_RES_SCALE, vka_rp_rs), and the factor (1.0 when not): viewports and scissors are scaled by it
 } R;
 // Inline uniform updates (OP_UPDATE_UB) that came with a render pass open (DM_VK_UB_DEFER, default 1): Vulkan forbids vkCmdCopyBuffer inside a rendering pass, and ending the
@@ -676,10 +676,12 @@ void vka_rp_end(void) {
         else if (R.bc_x1 > R.bc_x0 && R.bc_y1 > R.bc_y0) vka_tex_bc_sync_queue_rect(R.cim[i], R.clv[i], R.cl0[i], R.cnl_ci[i], R.bc_x0, R.bc_y0, R.bc_x1 - R.bc_x0, R.bc_y1 - R.bc_y0);
     }
     // PEANUTS end
-    ub_flush();          // inline uniform updates deferred during the pass: copied into placed guest RAM
-    vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
+    if (g_cb) {
+        ub_flush();          // inline uniform updates deferred during the pass: copied into placed guest RAM
+        vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
+    }
     R.on = 0; R.dloop = 0; vka_tex_feedback(NULL, NULL, 0);   // PEANUTS: R.dloop
-    if (vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
+    if (g_cb && vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
 }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
 static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl);
@@ -721,7 +723,15 @@ static VkImageCopy bcrt_region(const vka_img *im, uint32_t lv, uint32_t l0, uint
 }
 // The shadow's view for colour target i of a pass, or VK_NULL_HANDLE (not this case, or it cannot: logged); *f the view's format, *shp the shadow
 static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_fmt *f, uint32_t *w, uint32_t *h, uint32_t *nlo, vka_img **shp) {
-    if (!DRAW_LIVE_BOOL(bc_rt, 1) || !(rt->has_cview[i] && rt->cview[i].set_format) || !bc_fmt(&im->f) || f->kind >= 3 || bc_fmt(f) || f->bpb != im->f.bpb) return VK_NULL_HANDLE;
+    int sw_bcn = !bc_fmt(&im->f) && vka_bcn_is_nvn(im->d.format);
+    int nbw = im->f.bw, nbh = im->f.bh, nbpb = im->f.bpb;
+    if (sw_bcn) {
+        nbw = 0; nbh = 0;
+        nbpb = nvn_fmt_bpb(im->d.format, &nbw, &nbh);
+        if (nbw <= 1 || nbh <= 1 || nbpb <= 0 || im->f.bpb == 0) return VK_NULL_HANDLE;
+        if (!(im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return VK_NULL_HANDLE;
+    }
+    if (!DRAW_LIVE_BOOL(bc_rt, 1) || !(rt->has_cview[i] && rt->cview[i].set_format) || (!bc_fmt(&im->f) && !sw_bcn) || f->kind >= 3 || bc_fmt(f) || f->bpb != nbpb) return VK_NULL_HANDLE;
     uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
     if (lv >= im->levels || !nl || R.nbc == 8) return VK_NULL_HANDLE;
     uint32_t mw = im->w >> lv ? im->w >> lv : 1, mh = im->h >> lv ? im->h >> lv : 1;
@@ -731,17 +741,28 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
     // BC render-target shadow path cover a game's full mip chain, down to 1x1, matching that padding; general fix, not
     // Peanuts-specific (MK8D's attract-mode race replay regenerates such a chain and went almost entirely black for
     // ~20s with the old all-or-nothing check: issue #6).
-    uint32_t bw = (mw + im->f.bw - 1) / im->f.bw, bh = (mh + im->f.bh - 1) / im->f.bh;
+    uint32_t bw = (mw + (uint32_t)nbw - 1) / (uint32_t)nbw, bh = (mh + (uint32_t)nbh - 1) / (uint32_t)nbh;
     vka_img *sh = bcrt_shadow(rt->cview[i].format, bw, bh, nl);
     if (!sh || !(sh->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) { VRED_ONCE("block-compressed render target: no shadow image of NVN format %#x: not drawn into", rt->cview[i].format); return VK_NULL_HANDLE; }
+    if (sw_bcn && !(sh->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) { VRED_ONCE("block-compressed render target (sw-bcn): shadow image of NVN format %#x lacks transfer src: not drawn into", rt->cview[i].format); return VK_NULL_HANDLE; }
     vka_tex_own(im, g_cb); vka_tex_own(sh, g_cb);
     VkImageView v = vka_view(sh, f->view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, nl, NULL);
     if (!v) return VK_NULL_HANDLE;
-    VkImageCopy rc = bcrt_region(im, lv, l0, nl, bw, bh, 0);   // what the texture holds, for a pass that loads it or covers only part of it
-    vka_barrier(g_cb); vk.vkCmdCopyImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc); vka_barrier(g_cb);
-    R.bc[R.nbc].im = im; R.bc[R.nbc].sh = sh; R.bc[R.nbc].lv = lv; R.bc[R.nbc].l0 = l0; R.bc[R.nbc].nl = nl; R.bc[R.nbc].bw = bw; R.bc[R.nbc++].bh = bh;
-    static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("block-compressed render target: texture serial %llu (NVN format %#x, %ux%u level %u, layers or planes %u+%u) drawn through a %ux%u shadow in NVN format %#x",
-        (unsigned long long)im->serial, im->d.format, mw, mh, lv, l0, nl, bw, bh, rt->cview[i].format);
+    if (!sw_bcn) {
+        VkImageCopy rc = bcrt_region(im, lv, l0, nl, bw, bh, 0);   // what the texture holds, for a pass that loads it or covers only part of it
+        vka_barrier(g_cb); vk.vkCmdCopyImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc); vka_barrier(g_cb);
+    }
+    R.bc[R.nbc].im = im; R.bc[R.nbc].sh = sh; R.bc[R.nbc].lv = lv; R.bc[R.nbc].l0 = l0; R.bc[R.nbc].nl = nl;
+    R.bc[R.nbc].bw = bw; R.bc[R.nbc].bh = bh; R.bc[R.nbc].mw = mw; R.bc[R.nbc].mh = mh;
+    R.bc[R.nbc].zb = VK_NULL_HANDLE; R.bc[R.nbc].zo = 0;
+    R.bc[R.nbc].sw_bcn = (uint8_t)sw_bcn; R.bc[R.nbc++].nbpb = (uint8_t)nbpb;
+    if (sw_bcn) {
+        static _Atomic int n_sw; if (atomic_fetch_add(&n_sw, 1) < 4) VLOG("block-compressed render target (sw-bcn): texture serial %llu (NVN format %#x, %ux%u level %u, layers or planes %u+%u) drawn through a %ux%u shadow in NVN format %#x",
+            (unsigned long long)im->serial, im->d.format, mw, mh, lv, l0, nl, bw, bh, rt->cview[i].format);
+    } else {
+        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("block-compressed render target: texture serial %llu (NVN format %#x, %ux%u level %u, layers or planes %u+%u) drawn through a %ux%u shadow in NVN format %#x",
+            (unsigned long long)im->serial, im->d.format, mw, mh, lv, l0, nl, bw, bh, rt->cview[i].format);
+    }
     *w = bw; *h = bh; *nlo = nl; *shp = sh;
     return v;
 }
@@ -791,6 +812,10 @@ static VkImageView zrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_
 // PEANUTS end
 static void bcrt_flush(void) {   // the shadows' blocks into their textures (after the pass's barrier)
     if (!R.nbc) return;
+    vka_span rb_span[8] = {0};
+    uint64_t up_sz[8] = {0};
+    uint8_t sw_queued[8] = {0};
+    int n_sw = 0;
     for (int k = 0; k < R.nbc; k++) {
         if (R.bc[k].zb) {   // PEANUTS: copy a depth texture's colour shadow back through its staging buffer (zrt_attach)
             VkBufferImageCopy cc = {R.bc[k].zo, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, R.bc[k].nl}, {0, 0, 0}, {R.bc[k].bw, R.bc[k].bh, 1}};
@@ -800,11 +825,52 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
             vka_img_written(R.bc[k].im); R.bc[k].zb = VK_NULL_HANDLE;
             continue;
         }
+        if (R.bc[k].sw_bcn) {
+            uint64_t rb_bytes = (uint64_t)R.bc[k].bw * R.bc[k].bh * R.bc[k].nl * R.bc[k].nbpb;
+            uint64_t up_bytes = (uint64_t)R.bc[k].mw * R.bc[k].mh * R.bc[k].nl * R.bc[k].im->f.bpb;
+            if (rb_bytes > 0 && rb_bytes <= (64ull << 20) && up_bytes > 0 && up_bytes <= (128ull << 20) &&
+                vka_scratch(rb_bytes, 16, &rb_span[k]) && rb_span[k].ptr) {
+                VkBufferImageCopy rb_copy = {rb_span[k].off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, R.bc[k].nl}, {0, 0, 0}, {R.bc[k].bw, R.bc[k].bh, 1}};
+                vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, rb_span[k].buf, 1, &rb_copy);
+                up_sz[k] = up_bytes;
+                sw_queued[k] = 1;
+                n_sw++;
+            } else {
+                VRED_ONCE("block-compressed render target (sw-bcn): readback staging failed (%llu / %llu bytes)", (unsigned long long)rb_bytes, (unsigned long long)up_bytes);
+            }
+            continue;
+        }
         VkImageCopy rc = bcrt_region(R.bc[k].im, R.bc[k].lv, R.bc[k].l0, R.bc[k].nl, R.bc[k].bw, R.bc[k].bh, 1);
         vk.vkCmdCopyImage(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
         vka_img_written(R.bc[k].im);
     }
-    R.nbc = 0; vka_barrier(g_cb);
+    if (n_sw > 0 && vka_rp_flush_wait()) {
+        for (int k = 0; k < R.nbc; k++) {
+            if (!sw_queued[k]) continue;
+            vka_span up_span = {0};
+            if (!vka_scratch(up_sz[k], 16, &up_span) || !up_span.ptr) {
+                VRED_ONCE("block-compressed render target (sw-bcn): upload staging failed (%llu bytes)", (unsigned long long)up_sz[k]);
+                continue;
+            }
+            if (!vka_bcn_fallback_decode(R.bc[k].im->d.format, R.bc[k].mw, R.bc[k].mh, R.bc[k].nl,
+                                         rb_span[k].ptr, (size_t)R.bc[k].bw * R.bc[k].nbpb,
+                                         up_span.ptr, (size_t)R.bc[k].mw * R.bc[k].im->f.bpb)) {
+                VRED_ONCE("block-compressed render target (sw-bcn): decode failed for NVN format %#x", R.bc[k].im->d.format);
+                continue;
+            }
+            int is3d = R.bc[k].im->d.target == NVN_TEXTURE_TARGET_3D;
+            VkBufferImageCopy up_copy = {
+                up_span.off, 0, 0,
+                {VK_IMAGE_ASPECT_COLOR_BIT, R.bc[k].lv, is3d ? 0 : R.bc[k].l0, is3d ? 1 : R.bc[k].nl},
+                {0, 0, is3d ? (int32_t)R.bc[k].l0 : 0},
+                {R.bc[k].mw, R.bc[k].mh, is3d ? R.bc[k].nl : 1}
+            };
+            vk.vkCmdCopyBufferToImage(g_cb, up_span.buf, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &up_copy);
+            vka_img_written(R.bc[k].im);
+        }
+    }
+    R.nbc = 0;
+    if (g_cb) vka_barrier(g_cb);
 }
 static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl) {
     *lv = has_v && v->set_levels ? v->base_level : 0;
@@ -872,6 +938,7 @@ static int rp_keeps_color_store(uint8_t rmask, uint8_t img_mask) {
 // PEANUTS(upstream-candidate) end
 // Opens the pass over the bound targets: 0 = it cannot (no target can be an attachment), logged
 static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int same_targets) {   // PEANUTS(upstream-candidate): share the draw's target comparison
+    if (!g_cb) return 0;
     uint8_t rmask = 0; int rw_img = walk_has_rw_img();   // PEANUTS(upstream-candidate)
     if (R.on) {
         if (!g_pass_keep) return 1;
@@ -881,6 +948,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
             if (rp_keeps_color_store(rmask, rw_img ? draw_img_alias_colors(sh, d, R.catt, (int)R.ncolor) : 0)) return 1;
         }
         vka_rp_end();
+        if (!g_cb) return 0;
     }   // PEANUTS(upstream-candidate): different targets or image-only store-op boundary ends the pass at its draw
     if (PC.n && !rt_same(rt, has_rt, &PC.rt, 1)) pc_flush();                             // clears of other targets: done before
     // PEANUTS begin: the targets at one scale before the pass is laid out over them (DM_RES_SCALE)
@@ -2590,7 +2658,7 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
                 if (im->rsc) { ns++; if (w && (w != im->w || h != im->h)) same = 0; w = im->w; h = im->h; } else nu++;
             }
             if (pass || !ns || !nu) break;
-            mixed = 1; vka_rs_st.fd_mixed++; vka_rp_end();   // a mix: the second round scales the scaled ones down (no pass open)
+            mixed = 1; vka_rs_st.fd_mixed++; vka_rp_end(); if (!g_cb) return;   // a mix: the second round scales the scaled ones down (no pass open)
         }
         if (ns && !nu) { g_rsx[st].tx = 1; if (same) { g_rsx[st].w = w; g_rsx[st].h = h; } vka_rs_st.fd_all++; }
         else if (!ns && !mixed) vka_rs_st.fd_none++;
@@ -2683,6 +2751,7 @@ static void bc_sync_reads(vka_shader *const sh[VKA_NSTAGE], int keep_pass, const
     int n = bc_sync_sampled_ids(sh, g_bc_sampled_ids);
     if (!vka_tex_bc_sync_reads_pending(g_bc_sampled_ids, n, R.cim, keep_pass && R.on ? R.nci : 0)) return;
     if (R.on) vka_rp_end();   // finish writes to an alias before copying it for this compressed read
+    if (!g_cb) return;
     vka_tex_bc_sync_flush_reads(g_cb, g_bc_sampled_ids, n, NULL, 0, where);
 }
 // PEANUTS end
@@ -3634,16 +3703,18 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (images_pending || vka_tex_bc_sync_any_pending()) {
         if (images_pending && make_sampled_images(sh, 1)) {   // (none without images_pending: make_images' test covers these bindings)
             if (R.on) vka_rp_end();   // sampled images that need first-use work are prepared outside the pass
+            if (!g_cb) { g_skipped++; return; }
             make_sampled_images(sh, 0);
         }
         bc_sync_reads(sh, !images_pending && rp_keeps(rt, has_rt, sc, has_sc, d), "draw sampled texture");   // (images_pending: the pass ends below anyway, so its targets are copied too)
+        if (!g_cb) { g_skipped++; return; }
     }
-    if (images_pending) { vka_rp_end(); make_images(d, sh, 0); }
+    if (images_pending) { vka_rp_end(); if (!g_cb) { g_skipped++; return; } make_images(d, sh, 0); }
     // PEANUTS end
-    if (vka_rs_on()) rs_fetch_fix(sh, d);   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
-    if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
+    if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
+    if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); if (!g_cb) { g_skipped++; return; } }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     ubs_tick();   // PEANUTS: DM_VK_UB_STATS
-    if (R.on && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) vka_rp_end();   // PEANUTS: bounded draw ranges
+    if (R.on && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) { vka_rp_end(); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: bounded draw ranges
     // PEANUTS(upstream-candidate) begin: reuse the attachment comparison and depth scan if the pass stays open
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
     uint64_t depth_checked_pass = UINT64_MAX;
@@ -3660,7 +3731,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         vka_dread_act act = vka_dloop_action(ds, dw_d, V.fb_loop, DRAW_LIVE_BOOL(dloop_keep, 0));
         int dfs = !(ds && R.rt_cont) && !(dw_ && R.dread) && vka_dfeed_split(ds, R.dwrote, act, DRAW_LIVE_BOOL(depth_feedback_split, 1));   // PEANUTS: the depth it samples was written in this pass
         if (dfs) dfeed_note(sh[1]);
-        if ((ds && R.rt_cont) || (dw_ && R.dread) || dfs) vka_rp_end();
+        if ((ds && R.rt_cont) || (dw_ && R.dread) || dfs) { vka_rp_end(); if (!g_cb) { g_skipped++; return; } }
         else {
             if (act == VKA_DREAD_MARK) R.dread = 1;
             else if (act == VKA_DREAD_KEEP) { if (V.fb_loop) R.dloop = 1; dloop_keep_note(sh[1]); }
@@ -3679,6 +3750,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                 VLOG("%s: fragment %016llx input binding %u dim %#x texture ID %d sampler %d: %s; image inited %d gpu_owned %d track %d", tstats ? "tex stats" : "NaN scan", (unsigned long long)sh[1]->key, g_res[i].binding, g_res[i].dim, g_res[i].tid, g_res[i].sid, why, im ? im->inited : -1, im ? im->gpu_owned : -1, im ? im->track : -1); } }
         if (tstats) m = texstats_table(&d->b, sh[1]->key, g_res, n, ims, bs, ts, m, 64);   // DM_VK_TEX_STATS_TABLE: the record table's bindless textures too
         int on = R.on; vka_rp_end(); (void)on;
+        if (!g_cb) { g_skipped++; return; }
         vka_nan_inputs(g_cb, ims, bs, ts, m, tstats);
     }
     if (!rp_begin(rt, has_rt, sc, has_sc, d, sh, same_targets)) { g_skipped++; return; }   // PEANUTS(upstream-candidate): reuse the target comparison & colour store-op check
@@ -4538,6 +4610,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
     if (!d->inited) vka_dstate_reset(d);
     vka_rp_end();
+    if (!g_cb) { g_skipped++; return; }
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0;
     if (!resolve(d->cprog, 5, &sh[5], &bad)) SKIP("dispatch skipped: no shader library");
     if (bad) { g_skipped++; g_skip_dev[VKS_SHADER]++; return; }
@@ -4569,7 +4642,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         make_sampled_images(sh, 0);
         bc_sync_reads(sh, 0, "dispatch sampled texture");   // (no pass is open: vka_rp_end above)
     }
-    if (vka_rs_on()) rs_fetch_fix(sh, d);   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
+    if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (DRAW_DBG(PN_DBG_DISP_OBJ)) dobj_note(sh[5]->key, g_wk.r[5], g_wk.n[5]);   // DM_VK_DISP_OBJ
     p = img_retype(sh[5], &lay, p);
     if (!p) { g_skipped++; g_skip_warm++; return; }   // PEANUTS: its retyped variant is being made in the background
