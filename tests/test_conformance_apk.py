@@ -111,7 +111,8 @@ class ConformanceApkTests(unittest.TestCase):
         gradle_text = (ROOT / "app" / "build.gradle").read_text(encoding="utf-8")
         self.assertIn("nxConformance", gradle_text)
         self.assertIn("nxApp == 'conformance'", gradle_text)
-        self.assertIn('applicationId nxApp ? "dev.nxnative.android.$nxAppId"', gradle_text)
+        self.assertIn("def nxAppBase = (nxRelease && nxAppId == 'peanuts') ? 'dev.nxnative.android' : 'dev.peanuts.android'", gradle_text)
+        self.assertIn('applicationId nxApp ? "${nxAppBase}.${nxAppId}" : nxAppBase', gradle_text)
         self.assertIn("providers.gradleProperty('nxAppId').getOrElse(nxApp)", gradle_text)
         self.assertIn("src/conformance/AndroidManifest.xml", gradle_text)
         self.assertRegex(gradle_text, r"nxConformance\)\s*\?\s*'true'")
@@ -216,7 +217,7 @@ public class Activity extends Context {
     public boolean isFinishing() { return false; }
     public boolean isDestroyed() { return false; }
     public void startActivity(Intent i) {}
-    public String getPackageName() { return "dev.nxnative.android.conformance"; }
+    public String getPackageName() { return "dev.peanuts.android.conformance"; }
     public Display getDisplay() { return new Display(); }
 }
 """,
@@ -424,7 +425,7 @@ public class TextView extends View {
                 "dev/peanuts/app/BuildConfig.java": """package dev.peanuts.app;
 public class BuildConfig {
     public static final String VERSION_NAME = "0.2.1";
-    public static final String APPLICATION_ID = "dev.nxnative.android.conformance";
+    public static final String APPLICATION_ID = "dev.peanuts.android.conformance";
     public static final String NX_COMMIT = "deadbeef";
 }
 """,
