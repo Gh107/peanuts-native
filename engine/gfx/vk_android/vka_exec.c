@@ -634,6 +634,7 @@ static void sh_save(unsigned slot) {   // the slot's last use is done: its segme
 static int g_sub_cont;
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
 static void dcp_sub_reset(unsigned k);
+static void aux_sub_reset(unsigned k);
 void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture prepare, not only when replaying the first handle
     int cont = g_sub_cont; g_sub_cont = 0;
     if (!cont) vka_shadow_discard();
@@ -670,6 +671,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     uint64_t done = vka_done();
     for (unsigned i = 0; i < NSLOT; i++) if (g_slot_ts[i] && g_slot[i].fence <= done) gpu_slot_done(i);
     dcp_sub_reset(k);
+    aux_sub_reset(k);
     g_cb = g_slot[k].cb;
     vk.vkResetCommandBuffer(g_cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -1380,6 +1382,52 @@ static VkImage sconv_image(VkFormat f, uint32_t w, uint32_t h) { return sconv_im
 // PEANUTS(upstream-candidate) begin: key dcp_pipeline by (format, ms) and select sampler2DMS shader for multisample depth resolve
 static struct { VkFormat f; int ms; VkPipeline p; } g_dcp[16]; static int g_ndcp;
 static VkPipelineLayout g_dcp_lay; static VkDescriptorSetLayout g_dcp_dsl; static VkShaderModule g_dcp_vs, g_dcp_fs, g_dcpm_fs; static VkSampler g_dcp_smp;
+enum { AUX_MAXPOOLS = 8 };
+static VkDescriptorPool g_aux_pool[NSLOT][AUX_MAXPOOLS]; static int g_aux_npool[NSLOT], g_aux_cur_pool[NSLOT];
+static void aux_sub_reset(unsigned k) {
+    for (int i = 0; i < g_aux_npool[k]; i++) vk.vkResetDescriptorPool(V.dev, g_aux_pool[k][i], 0);
+    g_aux_cur_pool[k] = 0;
+}
+VkDescriptorSet vka_aux_desc_alloc(VkDescriptorSetLayout dsl) {
+    if (g_cb == VK_NULL_HANDLE || g_pool == VK_NULL_HANDLE || !dsl) return VK_NULL_HANDLE;
+    unsigned k = (g_slot_i - 1) % NSLOT;
+    for (;;) {
+        int i = g_aux_cur_pool[k];
+        if (i == g_aux_npool[k]) {
+            if (i == AUX_MAXPOOLS) { VRED_ONCE("aux pass: descriptor pools exhausted in one submission"); return VK_NULL_HANDLE; }
+            VkDescriptorPoolSize ps[] = {
+                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024},
+                {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
+                {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512},
+            };
+            VkDescriptorPoolCreateInfo pi = {
+                VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                .maxSets = 512,
+                .poolSizeCount = sizeof ps / sizeof *ps,
+                .pPoolSizes = ps,
+            };
+            if (vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_aux_pool[k][i])) {
+                VRED_ONCE("aux pass: descriptor pool not made");
+                return VK_NULL_HANDLE;
+            }
+            g_aux_npool[k]++;
+        }
+        VkDescriptorSetAllocateInfo ai = {
+            VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = g_aux_pool[k][i],
+            .descriptorSetCount = 1,
+            .pSetLayouts = &dsl,
+        };
+        VkDescriptorSet s = VK_NULL_HANDLE;
+        VkResult r = vk.vkAllocateDescriptorSets(V.dev, &ai, &s);
+        if (!r) return s;
+        if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) {
+            VRED_ONCE("aux pass: vkAllocateDescriptorSets %d", r);
+            return VK_NULL_HANDLE;
+        }
+        g_aux_cur_pool[k]++;
+    }
+}
 enum { DCP_MAXPOOLS = 4 };
 static VkDescriptorPool g_dcp_pool[NSLOT][DCP_MAXPOOLS]; static int g_dcp_npool[NSLOT], g_dcp_cur_pool[NSLOT];
 static void dcp_sub_reset(unsigned k) {
