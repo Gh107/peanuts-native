@@ -199,6 +199,15 @@ static inline uint64_t vka_bcn_copy_span(uint32_t block_bytes, uint32_t w, uint3
     if (img_out) *img_out = img;
     return img * (nz - 1) + row * (by - 1) + wb;
 }
+// NVN BCn formats whose blocks decode alike, for a copy between two software-decoded textures (one class: their decoded texels are copied). An sRGB format is its UNORM
+// twin (the view applies sRGB). BC1 RGB is BC1 RGBA: the same blocks, differing only in punch-through texels (index 3 of a 3-colour block), which RGB reads as opaque
+// black and RGBA as transparent; the copied texels keep the source's alpha there. Any other pair decodes differently
+static inline int vka_bcn_decode_class(int nvn_format) {
+    int f = nvn_format;
+    if (f >= 0x45 && f <= 0x48) f -= 4;
+    else if (f == 0x4E) f = 0x4D;
+    return f == 0x41 ? 0x42 : f;
+}
 
 #if defined(__ANDROID__)
 int vka_bcn_fallback_vkfmt(int nvn_format, VkFormat *vk_out, VkFormat *view_out, uint8_t *srgb_out, uint8_t *bpb_out);

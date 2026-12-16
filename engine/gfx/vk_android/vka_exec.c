@@ -1340,24 +1340,29 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
 // the blocks are read as the GPU sees them at this point of the queue, decoded on the CPU and uploaded. Texture → buffer would need an encoder: refused, nothing is written
 _Atomic uint64_t vka_swbcn_n[VKA_SWBCN_N];
 // How often a refusal of this kind and format pair was seen (1 = the first), for logging the first and then every 2^k-th case: a copy refused every frame stays
-// visible without flooding the log. 0 = more pairs than the table holds (still counted in vka_swbcn_n)
+// visible without flooding the log. Pairs past the table's 32 share one last count, logged the same way
 static uint64_t refusal_count(uint32_t key) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static struct { uint32_t key; uint64_t n; } t[32]; static int nt;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static struct { uint32_t key; uint64_t n; } t[32]; static int nt; static uint64_t more;
     uint64_t n = 0;
     pthread_mutex_lock(&mu);
     for (int i = 0; i < nt && !n; i++) if (t[i].key == key) n = ++t[i].n;
     if (!n && nt < 32) { t[nt].key = key; t[nt++].n = n = 1; }
+    if (!n) n = ++more;
     pthread_mutex_unlock(&mu);
     return n;
 }
 #define LOG_FIRST_POW2(n) ((n) && !((n) & ((n) - 1)))
 void vka_swbcn_line(unsigned long long frame) {   // hle_nvn.c's summary window: what changed since the last one (nothing printed when nothing did)
-    static uint64_t prev[VKA_SWBCN_N]; uint64_t c[VKA_SWBCN_N], any = 0;
-    for (int i = 0; i < VKA_SWBCN_N; i++) { c[i] = atomic_load(&vka_swbcn_n[i]); any |= c[i] - prev[i]; }
-    if (!any) return;
-    VLOG("software BCn copies up to frame %llu: %llu decoded (%llu waited for a GPU-written source), refused %llu texture → buffer and %llu texture copies; block-linear levels not written back %llu", frame,
-         (unsigned long long)(c[0] - prev[0]), (unsigned long long)(c[1] - prev[1]), (unsigned long long)(c[2] - prev[2]), (unsigned long long)(c[3] - prev[3]), (unsigned long long)(c[4] - prev[4]));
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;   // (one caller today, tsummary: the lock keeps prev right if that changes)
+    static uint64_t prev[VKA_SWBCN_N]; uint64_t c[VKA_SWBCN_N], d[VKA_SWBCN_N], any = 0;
+    pthread_mutex_lock(&mu);
+    for (int i = 0; i < VKA_SWBCN_N; i++) { c[i] = atomic_load(&vka_swbcn_n[i]); d[i] = c[i] - prev[i]; any |= d[i]; }
     memcpy(prev, c, sizeof prev);
+    pthread_mutex_unlock(&mu);
+    if (!any) return;
+    VLOG("software BCn copies up to frame %llu: %llu decoded (%llu waited for a GPU-written source, %llu not mirrored into storage: source not in placed guest RAM), refused %llu texture → buffer and %llu texture copies; block-linear levels not written back %llu", frame,
+         (unsigned long long)d[VKA_SWBCN_COPIES], (unsigned long long)d[VKA_SWBCN_WAITS], (unsigned long long)d[VKA_SWBCN_MIRROR_SKIPPED], (unsigned long long)d[VKA_SWBCN_T2B_REFUSED],
+         (unsigned long long)d[VKA_SWBCN_T2T_REFUSED], (unsigned long long)d[VKA_WB_LEVELS_LOST]);
 }
 static void copy_bt_swbcn(const p_copy_b2t *c, int to_tex, vka_img *im, VkImageAspectFlags asp, unsigned lv, unsigned lv_game, unsigned l0) {
     int nf = im->d.format, sbw = 0, sbh = 0, sbpb = nvn_fmt_bpb(nf, &sbw, &sbh);
@@ -1420,10 +1425,15 @@ static void copy_bt_swbcn(const p_copy_b2t *c, int to_tex, vka_img *im, VkImageA
     }
     vka_img_written(im); g_stat_ops++; atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_COPIES], 1);
     // The same blocks into the block-linear storage, in queue order (vka_tex_b2t_mirror: whole levels of placed 2D storage; it reads the copy's source buffer)
-    VkBuffer mb; VkDeviceSize mo;
-    if (!is3d && vka_gpu_addr(c->src, span, &mb, &mo))
+    VkBuffer mb = VK_NULL_HANDLE; VkDeviceSize mo = 0;
+    int placed = !is3d && vka_gpu_addr(c->src, span, &mb, &mo);
+    if (placed)
         for (int z = 0; z < nz; z++)
             if (!vka_tex_b2t_mirror(g_cb, im, c->tex, lv_game, l0 + (unsigned)(c->r.zoffset + z), &c->r, mb, mo + (VkDeviceSize)z * simg, (size_t)srow, (size_t)(span - simg * (uint64_t)(nz - 1)))) break;
+    if (!is3d && !placed) {   // (decoded from a CPU read alone: the storage keeps what it held; counted, the first and then every 2^k-th case logged)
+        uint64_t k = atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_MIRROR_SKIPPED], 1) + 1;
+        if (LOG_FIRST_POW2(k)) VLOG("buffer → texture copy into software-decoded BCn format %#x: source %#llx not in placed guest RAM, its storage not mirrored (%llu so far)", nf, (unsigned long long)c->src, (unsigned long long)k);
+    }
     vka_barrier(g_cb);
 out:
     free(raw);
@@ -1732,9 +1742,7 @@ static void copy_t2t(const p_copy_t2t *c) {
         // reinterpreted). Refused until the blocks are decoded or encoded on the GPU; counted (vka_swbcn_line) and logged per format pair
         int sf = c->src->d.format, df = c->dst->d.format, sbw, sbh, ssw = vka_bcn_is_nvn(sf) && s->f.bw == 1, dsw = vka_bcn_is_nvn(df) && d->f.bw == 1;
         int sblk = ssw ? nvn_fmt_bpb(sf, &sbw, &sbh) : 0, dblk = dsw ? nvn_fmt_bpb(df, &sbw, &sbh) : 0;
-        #define BCN_UNORM_TWIN(f) ((f) >= 0x45 && (f) <= 0x48 ? (f) - 4 : (f) == 0x4E ? 0x4D : (f))   // (an sRGB BC format decodes as its UNORM twin; the view applies sRGB)
-        int bits = ssw != dsw ? (ssw ? (tdf.bw == 1 && tdf.bpb == sblk) : (tsf.bw == 1 && tsf.bpb == dblk)) : ssw && BCN_UNORM_TWIN(sf) != BCN_UNORM_TWIN(df);
-        #undef BCN_UNORM_TWIN
+        int bits = ssw != dsw ? (ssw ? (tdf.bw == 1 && tdf.bpb == sblk) : (tsf.bw == 1 && tsf.bpb == dblk)) : ssw && vka_bcn_decode_class(sf) != vka_bcn_decode_class(df);
         if (bits) {
             atomic_fetch_add(&vka_swbcn_n[VKA_SWBCN_T2T_REFUSED], 1);
             uint64_t n = refusal_count(((uint32_t)sf & 0xff) << 8 | ((uint32_t)df & 0xff));

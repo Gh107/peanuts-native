@@ -255,8 +255,9 @@ void vka_up_stats(uint64_t *batches, uint64_t *waits, double *wait_ms);
 VkCommandBuffer vka_rp_cb(void);                    // the replay's command buffer being recorded (vka_exec.c; NULL: none)
 int vka_rp_flush_wait(void);                        // flush g_cb mid-submission, wait for GPU completion, and reopen g_cb (1 = ready)
 // Counters of software-decoded BCn copies and block-linear write-backs (vka_exec.c; one line per summary window, vka_swbcn_line): copies decoded, of them waited for a GPU-written
-// source, refused texture → buffer copies, refused block / texel or block reinterpreting texture copies, rendered levels not written back into their storage
-enum { VKA_SWBCN_COPIES, VKA_SWBCN_WAITS, VKA_SWBCN_T2B_REFUSED, VKA_SWBCN_T2T_REFUSED, VKA_WB_LEVELS_LOST, VKA_SWBCN_N };
+// source, refused texture → buffer copies, refused block / texel or block reinterpreting texture copies, rendered levels not written back into their storage,
+// decoded copies not mirrored into storage because their source is not in placed guest RAM
+enum { VKA_SWBCN_COPIES, VKA_SWBCN_WAITS, VKA_SWBCN_T2B_REFUSED, VKA_SWBCN_T2T_REFUSED, VKA_WB_LEVELS_LOST, VKA_SWBCN_MIRROR_SKIPPED, VKA_SWBCN_N };
 extern _Atomic uint64_t vka_swbcn_n[VKA_SWBCN_N];
 VkDescriptorSet vka_aux_desc_alloc(VkDescriptorSetLayout dsl);   // per-slot descriptor set for host utility passes when !V.push_desc (vka_exec.c)
 // One "memory" line each time the replay's own memory (placed pools, images, scratch) has taken DM_VK_MEMLOG MiB more (allocations counted, frees not) (default 512, 0: none; the option img=<s> is the image cache pressure line, vka_tex.c) since the last one: where the memory

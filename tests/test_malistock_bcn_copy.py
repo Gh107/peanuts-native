@@ -125,6 +125,14 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         t2t = _func(self.exec_c, "static void copy_t2t(const p_copy_t2t *c) {")
         self.assertIn("vka_swbcn_n[VKA_SWBCN_T2T_REFUSED]", t2t)
         self.assertIn("refusal_count(", t2t)
+        # BC1 RGB / RGBA and the sRGB twins copy as decoded texels, other BCn pairs are refused (the mapping itself: host C test)
+        self.assertIn("vka_bcn_decode_class(sf) != vka_bcn_decode_class(df)", t2t)
+        # a decoded copy whose source is not in placed guest RAM is counted when its storage is not mirrored
+        self.assertIn("int placed = !is3d && vka_gpu_addr(c->src, span, &mb, &mo);", sw)
+        self.assertIn("vka_swbcn_n[VKA_SWBCN_MIRROR_SKIPPED]", sw[sw.index("if (!is3d && !placed)"):])
+        # pairs past the table are still logged; the window line takes a lock
+        self.assertIn("if (!n) n = ++more;", _func(self.exec_c, "static uint64_t refusal_count(uint32_t key) {"))
+        self.assertIn("pthread_mutex_lock(&mu);", _func(self.exec_c, "void vka_swbcn_line(unsigned long long frame) {"))
 
     def test_conformance_scenario_is_registered(self) -> None:
         conf = (VKA_DIR / "vka_conformance.c").read_text(encoding="utf-8")
@@ -158,6 +166,13 @@ int main(void) {
     assert(vka_bcn_copy_span(16, 256, 256, 1, 512, 0, &r, &i) == 0);
     assert(vka_bcn_copy_span(8, 0, 4, 1, 0, 0, &r, &i) == 0);
     assert(vka_bcn_copy_span(8, 4, 4, 0, 0, 0, &r, &i) == 0);
+
+    /* decode classes: sRGB = its UNORM twin, BC1 RGB = BC1 RGBA, every other format its own */
+    for (int f = 0x41; f <= 0x44; f++) assert(vka_bcn_decode_class(f + 4) == vka_bcn_decode_class(f));
+    assert(vka_bcn_decode_class(0x4E) == vka_bcn_decode_class(0x4D));
+    assert(vka_bcn_decode_class(0x41) == vka_bcn_decode_class(0x42) && vka_bcn_decode_class(0x45) == vka_bcn_decode_class(0x46));
+    { const int own[] = {0x42, 0x43, 0x44, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4F, 0x50};
+      for (int a = 0; a < 10; a++) for (int b = 0; b < 10; b++) assert((vka_bcn_decode_class(own[a]) == vka_bcn_decode_class(own[b])) == (a == b)); }
 
     /* BC1, two blocks (red, blue) and 16 bytes of padding per row; two slices 48 bytes apart */
     uint8_t src[96]; memset(src, 0xEE, sizeof src);
