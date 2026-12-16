@@ -866,6 +866,14 @@ impl<R: Read + Seek> NupReader<R> {
         BoundedReader::new(&mut self.inner, file.extent_offset, file.size)
     }
 
+    /// Opens the stored extent bytes (`extent_offset..extent_offset + extent_stored`) of any file node.
+    pub fn open_file_stored_extent(
+        &mut self,
+        file: &NupFileRecord,
+    ) -> Result<BoundedReader<&mut R>, ArchiveError> {
+        BoundedReader::new(&mut self.inner, file.extent_offset, file.extent_stored)
+    }
+
     /// Resolves and opens a RomFS file using `peanuts_nup.c` layered semantics:
     /// checks the selected package (e.g. `update/<ver>`) first, falling back to `base`
     /// if absent (unless shadowed by a directory in the upper layer).
