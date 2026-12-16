@@ -22,6 +22,9 @@ from . import (
     device as _device,
 )
 from . import (
+    desktop as _desktop,
+)
+from . import (
     doctor as _doctor,
 )
 from . import (
@@ -56,6 +59,7 @@ _MODULES = (
     _doctor,
     _baselines,
     _device,
+    _desktop,
     _matrix,
     _host,
     _cli,

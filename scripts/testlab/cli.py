@@ -3,7 +3,7 @@
 Usage:
   testlab.py doctor
   testlab.py coverage [--json] [--root <dir>]
-  testlab.py run --level {0,1}
+  testlab.py run --level {0,1,2} [--icd <lvp_icd.json>] [--filter <id>]
   testlab.py run --device [<serial>] [--sim-mali] [--save-baseline] [--filter <prefix>]
                      [--repeat N (default 3)] [--match-baseline-state] [--inject <name>]
   testlab.py compare <report.json> [--baseline <report.json>]
@@ -46,6 +46,7 @@ import argparse
 import sys
 
 from .device import cmd_run_device
+from .desktop import cmd_run_desktop
 from .doctor import cmd_doctor
 from .corpus import add_parser as add_corpus_parser, cmd_corpus
 from .coverage import cmd_coverage
@@ -65,6 +66,13 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise InputError("--match-baseline-state requires --device")
         if getattr(args, "inject", ""):
             raise InputError("--inject requires --device")
+        if args.level == 2:
+            if getattr(args, "save_baseline", False):
+                raise InputError(
+                    "--save-baseline requires --device; desktop runs are correctness-only "
+                    "and never save device baselines"
+                )
+            return cmd_run_desktop(args)
         return cmd_run_level(args)
     return cmd_run_device(args)
 
@@ -125,7 +133,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run host levels or the on-device conformance suite")
     group = run.add_mutually_exclusive_group(required=True)
-    group.add_argument("--level", type=int, choices=(0, 1), help="host test level (0 fast, 1 full)")
+    group.add_argument(
+        "--level",
+        type=int,
+        choices=(0, 1, 2),
+        help="host test level (0 fast, 1 full, 2 desktop lavapipe correctness lane)",
+    )
     group.add_argument(
         "--device",
         nargs="?",
@@ -139,7 +152,23 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="copy a clean device report to tests/conformance/baselines/<device_key>.json",
     )
-    run.add_argument("--filter", default="", help="pass a scenario id/prefix filter to nxconformance")
+    run.add_argument(
+        "--filter",
+        default=None,
+        help=(
+            "pass a scenario id/prefix filter to nxconformance (an explicit "
+            "empty value is an error only for --level 2)"
+        ),
+    )
+    run.add_argument(
+        "--icd",
+        default=None,
+        metavar="PATH",
+        help=(
+            "lavapipe Vulkan ICD JSON for --level 2 (default: $TESTLAB_ICD or "
+            "/usr/share/vulkan/icd.d/lvp_icd.json)"
+        ),
+    )
     run.add_argument(
         "--repeat",
         type=int,

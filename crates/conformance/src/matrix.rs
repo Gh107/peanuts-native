@@ -45,10 +45,11 @@ pub fn render<'a>(reports: &'a [Value], scenarios: impl Iterator<Item = &'a str>
     }
     for info in reports {
         let key = info["device_key"].as_str().unwrap_or_default();
+        let desktop = info["is_desktop"] == true;
         let sim = info["simulated"] == true || key.ends_with("-sim");
         let ram = ram_class(as_number(info.get("ram_total_mb")));
         let injected = info["injected"].as_str().unwrap_or_default();
-        groups.insert((sim, key, ram, injected), info);
+        groups.insert((desktop, sim, key, ram, injected), info);
         for result in info["results"].as_array().unwrap() {
             if let Some(id) = result["id"].as_str() {
                 if seen.insert(id) {
@@ -61,17 +62,26 @@ pub fn render<'a>(reports: &'a [Value], scenarios: impl Iterator<Item = &'a str>
     header.extend(&ids);
     let mut out = String::new();
     let mut section = None;
-    for ((sim, key, ram, injected), info) in groups {
-        if section != Some(sim) {
-            if sim {
+    // Three tables: real devices, simulated devices, and desktop/software reports (both kinds), which are never device evidence
+    for ((desktop, sim, key, ram, injected), info) in groups {
+        let this = (desktop, sim && !desktop);
+        if section != Some(this) {
+            let title = match this {
+                (true, _) => {
+                    Some("### Desktop/software (correctness-only, not device evidence)\n\n")
+                }
+                (false, true) => Some("### Simulated (separate from real)\n\n"),
+                (false, false) => None,
+            };
+            if let Some(title) = title {
                 if !out.is_empty() {
                     out.push('\n');
                 }
-                out.push_str("### Simulated (separate from real)\n\n");
+                out.push_str(title);
             }
             row(&mut out, &header);
             row(&mut out, &vec!["---"; header.len()]);
-            section = Some(sim);
+            section = Some(this);
         }
         let statuses: HashMap<_, _> = info["results"]
             .as_array()
@@ -83,7 +93,13 @@ pub fn render<'a>(reports: &'a [Value], scenarios: impl Iterator<Item = &'a str>
             .as_str()
             .filter(|s| !s.is_empty())
             .unwrap_or("unknown");
-        let mut kind = if sim { "simulated" } else { "real" }.to_owned();
+        let mut kind = match (desktop, sim) {
+            (true, false) => "desktop/software",
+            (true, true) => "desktop/software [sim]",
+            (false, true) => "simulated",
+            (false, false) => "real",
+        }
+        .to_owned();
         if info["legacy"] == true {
             kind.push_str(" [legacy]");
         }
@@ -126,5 +142,28 @@ mod tests {
         assert_eq!(cell(Some("PASS"), true), "PASS");
         assert_eq!(cell(Some("PASS-FALLBACK"), true), "PASS-FALLBACK [sim]");
         assert_eq!(cell(None, false), "-");
+    }
+
+    #[test]
+    fn desktop_reports_get_their_own_table() {
+        let report = |key: &str, desktop: bool, sim: bool| {
+            serde_json::json!({"device_key": key, "simulated": sim, "is_desktop": desktop, "commit": "abc",
+                "ram_total_mb": 16384, "results": [{"id": "hal.probe", "status": "PASS"}]})
+        };
+        let rows = [
+            report("lavapipe", true, false),
+            report("qualcommstock", false, false),
+            report("powervr-sim", false, true),
+        ];
+        let out = render(&rows, std::iter::empty());
+        let real = out.find("| qualcommstock").unwrap();
+        let sim = out.find("### Simulated").unwrap();
+        let desktop = out.find("### Desktop/software").unwrap();
+        assert!(real < sim && sim < desktop, "{out}");
+        assert!(
+            out[desktop..].contains("| lavapipe | 16+ | abc | desktop/software | - | PASS |"),
+            "{out}"
+        );
+        assert!(!out[..desktop].contains("lavapipe"), "{out}");
     }
 }

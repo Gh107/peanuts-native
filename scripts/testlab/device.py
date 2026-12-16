@@ -18,6 +18,7 @@ from .baselines import (
     find_preflight_baseline,
     short_commit,
     timestamp_now,
+    is_desktop_report_info,
 )
 from .doctor import _ndk_host_tag, find_android_sdk, parse_adb_devices
 from .errors import EnvironmentProblem, InputError
@@ -299,11 +300,12 @@ def cmd_run_device(args: argparse.Namespace) -> int:
     repeat = 3 if raw_repeat is None else int(raw_repeat)
     if repeat < 1:
         raise InputError("--repeat must be at least 1")
+    filter_text = getattr(args, "filter", None) or ""
     match_baseline_state = bool(getattr(args, "match_baseline_state", False))
     inject = normalize_injection(getattr(args, "inject", ""))
     if inject and args.save_baseline:
         raise InputError("--save-baseline cannot be used with --inject")
-    if args.filter and args.save_baseline:
+    if filter_text and args.save_baseline:
         raise InputError("--filter and --save-baseline cannot be used together")
     env = dict(os.environ)
     adb = _adb_path(env)
@@ -318,7 +320,7 @@ def cmd_run_device(args: argparse.Namespace) -> int:
     _write_log(build_log, "# device build\n", append=False)
     _write_log(
         run_log,
-        f"# device {serial} sim_mali={args.sim_mali} filter={args.filter!r} "
+        f"# device {serial} sim_mali={args.sim_mali} filter={filter_text!r} "
         f"repeat={repeat} inject={inject or 'none'}\n",
         append=False,
     )
@@ -430,7 +432,7 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                     f"adb {label} failed; see {_display_path(run_log)}"
                 )
         command = device_run_shell_command(
-            args.filter,
+            filter_text,
             sim_mali=args.sim_mali,
             app_version=_app_version(REPO),
             commit=short_commit(REPO),
@@ -488,6 +490,12 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                 )
             try:
                 info = report_info(tmp_report)
+                if is_desktop_report_info(info):
+                    tmp_report.unlink(missing_ok=True)
+                    raise InputError(
+                        "desktop/software reports are correctness-only and cannot be "
+                        "used in a device run or saved as a device baseline"
+                    )
                 if (
                     args.sim_mali
                     and not info["simulated"]
@@ -568,6 +576,12 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
             else:
+                saved_info = report_info(report_path)
+                if is_desktop_report_info(saved_info):
+                    raise InputError(
+                        "refusing to save a desktop/software report as a device baseline; "
+                        "desktop reports are correctness-only and never device baselines"
+                    )
                 saved_path = baseline_path_for(key, DEFAULT_BASELINES_DIR)
                 saved_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(report_path, saved_path)

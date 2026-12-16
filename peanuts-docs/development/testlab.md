@@ -37,6 +37,38 @@ may be empty or return a constant, so it does not guarantee the feature works. T
 files statically: two NVN definitions are under `#if defined(__ANDROID__)` and the runtime reports semantic
 implementations plus the empty `g_nops` together. Tests: `tests/test_testlab_coverage.py`.
 
+## Desktop level 2
+
+`python3 scripts/testlab.py run --level 2` builds `desktop-host` and replays the default three conformance
+scenarios (`hal.probe`, `hal.adaptive`, `mem.alias`) on Mesa's lavapipe software Vulkan driver. It needs `cargo`
+on `PATH` and a lavapipe ICD, by default
+`/usr/share/vulkan/icd.d/lvp_icd.json` from the `mesa-vulkan-drivers` package. Pass `--icd PATH` or set
+`TESTLAB_ICD` to use another lavapipe ICD; a relative path is resolved against the caller's directory, and
+`desktop-host` receives the resolved path in `VK_ICD_FILENAMES`. The run exits 2 when the ICD or `cargo` is
+missing, when the Vulkan device is not a known software driver, when no scenario matches, or when an explicit
+`--filter` is empty; otherwise it exits with `desktop-host`'s code (1 for a failing scenario, 128 plus the signal
+for a crash). Reports are written to `build/testlab/reports/desktop-<sha>-<timestamp>.json` and logs to
+`build/testlab/logs/`.
+
+The C replay is an opt-in Cargo feature, `native-replay`: level 2 builds `desktop-host` with
+`--features native-replay`, and the desktop lane workflow enables it through this command. `cargo build/test
+--workspace` and `scripts/rust_core_gate.py` build `desktop-host` without the feature, so they compile no C replay and
+need no Vulkan or Linux desktop headers on any host while still building and testing the pure Rust CLI (argument
+and filter parsing, report validation and tagging, and path guards). A `desktop-host` binary built without the
+feature prints a clear `native-replay` error and exits non-zero; it never falls back to a fake pass.
+
+A desktop report carries `platform: "desktop"`, `vulkan_impl: "software:<driver>"` (for example
+`"software:llvmpipe"`), and a `device_key` derived from the Vulkan device (`llvmpipe`). Desktop runs are
+correctness-only: they are never device evidence and cannot be saved or used as a device baseline. `compare`,
+`rejudge`, `combine` and `judge-run` refuse to mix desktop reports with device reports or device baselines, and
+`combine --output` and `desktop-host --out` refuse a path that resolves (relative paths, symlinks and dangling
+symlinks included) into a `baselines` directory or `tests/testlab`; `desktop-host` refuses before removing or
+writing an old report at `--out`. `matrix` lists
+desktop reports in a separate `Desktop/software` table, not among real or simulated devices. The proposed
+workflow (in the PR text, for a maintainer to add as `.github/workflows/desktop-lavapipe.yml`) would run this lane as an
+informational job (`continue-on-error: true`) and upload the report artifact; it is not a device check and never
+gates a pull request.
+
 ## Conformance reports
 
 `python3 scripts/testlab.py compare <report.json> [--baseline <report.json>]` judges a saved
@@ -75,7 +107,8 @@ from.
 ## Matrix and certified devices
 
 `python3 scripts/testlab.py matrix <report.json or dir ...>` renders a markdown table of saved reports, with real and
-simulated runs in separate tables and an `injected` column.
+simulated runs in separate tables, desktop/software runs in their own table labelled not device evidence, and an
+`injected` column.
 
 `tests/testlab/certified.tsv` lists the certified device keys, models, GPUs, drivers, RAM, owners, performance modes
 and notes. `python3 scripts/testlab.py run --level 0` validates its rows together with `scenarios.toml`,

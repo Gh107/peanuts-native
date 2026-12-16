@@ -156,6 +156,14 @@ def load_certified(path: Path = DEFAULT_CERTIFIED) -> list[dict[str, str]]:
                 raise InputError(f"{path}:{lineno}: empty {key}")
         if any(ch.isspace() for ch in row["device_key"]):
             raise InputError(f"{path}:{lineno}: device_key must not contain whitespace")
+        software_key = row["device_key"].lower()
+        if software_key.endswith("-sim"):
+            software_key = software_key[: -len("-sim")]
+        if software_key in {"llvmpipe", "lavapipe", "softpipe", "swiftshader"}:
+            raise InputError(
+                f"{path}:{lineno}: device_key {row['device_key']!r} is a desktop/software "
+                "driver, not a certified device"
+            )
         try:
             ram_gb = float(row["ram_gb"])
         except ValueError as exc:
@@ -765,10 +773,13 @@ def format_host_run(
     logs: list[Path],
     *,
     root: Path = REPO,
+    report_path: Path | None = None,
 ) -> str:
     lines = [row.line() for row in verdicts]
     if logs:
         lines.append("logs: " + " ".join(_display_path(path, root) for path in logs))
+    if report_path is not None:
+        lines.append("report: " + _display_path(report_path, root))
     counts = Counter(row.verdict for row in verdicts)
     parts = [f"{name}={counts.get(name, 0)}" for name in HOST_VERDICTS]
     flaky_count = sum(len(row.flaky) + len(row.flaky_failed) for row in verdicts)

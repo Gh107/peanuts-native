@@ -42,6 +42,15 @@ def rp6_sim() -> dict:
 def row(report: dict, sid: str) -> dict:
     return next(r for r in report["results"] if r["id"] == sid)
 
+def desktop_report() -> dict:
+    report = rp6()
+    report["platform"] = "desktop"
+    report["vulkan_impl"] = "software:llvmpipe"
+    report["device"]["gpu_renderer"] = "llvmpipe (LLVM 20.1.2, 256 bits)"
+    report["device"]["driver_name"] = "llvmpipe"
+    report["device"]["selected_backend"] = "GenericFallback"
+    return report
+
 
 def write_json(path: Path, data: dict) -> Path:
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -430,6 +439,16 @@ class DeviceRunRepeatTests(unittest.TestCase):
         self.assertIn("source: app/host/nxconformance.c", out)
         self.assertIn("NEW-FAIL=1", out.splitlines()[-1])
 
+    def test_desktop_report_never_becomes_a_device_baseline(self):
+        report = desktop_report()
+        rc, _out, err, _events, saved, _state, _sidecar = self._run_device(
+            [report],
+            extra_args=("--repeat", "1", "--save-baseline"),
+        )
+        self.assertEqual(rc, 2, err)
+        self.assertIn("desktop/software reports are correctness-only", err)
+        self.assertIsNone(saved)
+
     def test_repeat_rejects_bad_count_and_level(self):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
@@ -657,7 +676,9 @@ class CertifiedTests(unittest.TestCase):
         self.assertIn("powervr-sim", by_key)
         summary = testlab.validate_conformance_inputs()
         self.assertIn(f"{len(SCENARIOS)} scenarios", summary)
-        self.assertIn("28 host-known", summary)
+        self.assertIn(
+            f"{len(testlab.load_host_known_with_local())} host-known", summary
+        )
         self.assertIn(f"{len(entries)} certified device(s) valid", summary)
 
     def test_certified_validation_rejects_bad_rows(self):
@@ -677,6 +698,8 @@ class CertifiedTests(unittest.TestCase):
                 "empty owner": header + good.replace("\tvirizar\t", "\t\t"),
                 "duplicate key": header + good + good,
                 "whitespace key": header + good.replace("qualcommstock\t", "qual comm\t", 1),
+                "software key llvmpipe": header + good.replace("qualcommstock\t", "llvmpipe\t", 1),
+                "software key sim": header + good.replace("qualcommstock\t", "lavapipe-sim\t", 1),
             }
             for label, content in contents.items():
                 with self.subTest(case=label):
@@ -756,6 +779,31 @@ class DeviceHelpersTests(unittest.TestCase):
             (baselines / "qualcommstock-sim.json").write_text("{}", encoding="utf-8")
             key, path = testlab.device_baseline(sim_info, baselines)
             self.assertEqual(path, baselines / "qualcommstock-sim.json")
+            desktop = desktop_report()
+            desktop_path = baselines / "desktop-report.json"
+            desktop_path.write_text(json.dumps(desktop), encoding="utf-8")
+            desktop_info = testlab.report_info(desktop_path)
+            self.assertTrue(desktop_info["is_desktop"])
+            self.assertEqual(desktop_info["device_key"], "llvmpipe")
+            with self.assertRaises(testlab.InputError) as ctx:
+                testlab.device_baseline(desktop_info, baselines)
+            self.assertIn("cannot be used as device baselines", str(ctx.exception))
+            with tempfile.TemporaryDirectory() as desktop_td:
+                desktop_baselines = Path(desktop_td)
+                (desktop_baselines / "llvmpipe.json").write_text(
+                    json.dumps(desktop), encoding="utf-8"
+                )
+                self.assertEqual(
+                    testlab.find_preflight_baseline(
+                        str(desktop_baselines / "adb"),
+                        "SER1",
+                        False,
+                        {"PATH": str(desktop_baselines)},
+                        lambda cmd, **kw: completed(cmd, 0, "Retroid Pocket 6\n"),
+                        baselines_dir=desktop_baselines,
+                    ),
+                    (None, None, None),
+                )
             # A report without simulated=true never keys as -sim, even if it has shadow paths.
             shadow_only = rp6()
             shadow_only["results"][1]["path"] = "shadow"
