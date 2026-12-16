@@ -38,6 +38,8 @@ ARM Mali devices test `MaliStock` (`VK_DRIVER_ID_ARM_PROPRIETARY`, `driver_id = 
 | `Xiaomi 2412DPC0AG` | `MT6899` / API 36 / `120 Hz` | Mali-G720 MC7 (`v1.r49p1-03bet0`, ID 9) | `0.1.4` (Std) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **102.17** (`2.204 / 9.788 ms`) | `0.000 MiB` (`0 B`) | `+0.020 MiB` (`slope 0.008 MiB`) |
 | **Anbernic RG406V** (`malistock`) | `T820` / API 33 | Mali-G57 (`v1.r40p0-01eac0`, ID 9) | `post-0.1.5` (`6c1d71352`, repeat-3) | **10/10 PASS-FALLBACK** (`8` fallback incl. `gfx.clear.readback`) | `0x00` / `ShadowBufferPool` | **41.06** (`11.90 ms` median, spread `1.02%`) | `—` (median baseline) | `—` |
 | **Anbernic RG406V** (`malistock-sim`) | `T820` / API 33 | Mali-G57 (`v1.r40p0-01eac0`, SimMali) | `post-0.1.5` (`6c1d71352`, repeat-3) | **10/10 PASS-FALLBACK** (`8` fallback incl. `gfx.clear.readback`) | `0x00` / `ShadowBufferPool` | **41.43** (`11.90 ms` median, spread `2.17%`) | `—` (median baseline) | `—` |
+| `INFINIX Infinix X6833B` | `MT6789` / API 34 / `60 Hz` | Mali-G57 MC2 (`v1.r32p1-01eac0`, ID 9, **Vulkan 1.1.177**) | `0.1.5` (`7080434de`, Std) | **1/9 PASS, 8 SKIP** (`vka_init()` unavailable `< 1.2+`) | `0x00` / `ShadowBufferPool` | `SKIP` (`< 1.2+` floor) | `SKIP` | `SKIP` |
+| `INFINIX Infinix X6833B` | `MT6789` / API 34 / `60 Hz` | Mali-G57 MC2 (`v1.r32p1-01eac0`, ID 9, **Vulkan 1.1.177**) | `0.1.5` (`7080434de`, SimMali) | **1/9 PASS, 8 SKIP** (`vka_init()` unavailable `< 1.2+`) | `0x00` / `ShadowBufferPool` | `SKIP` (`< 1.2+` floor) | `SKIP` | `SKIP` |
 
 ## Key ARM Mali findings
 
