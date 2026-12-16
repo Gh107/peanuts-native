@@ -5,8 +5,8 @@
 
 use crate::vk_bits::*;
 
-pub const MAX_TRACKED: usize = 128;
-pub const MAX_LEARNED_TARGETS: usize = 64;
+pub(crate) const MAX_TRACKED: usize = 128;
+pub(crate) const MAX_LEARNED_TARGETS: usize = 64;
 
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

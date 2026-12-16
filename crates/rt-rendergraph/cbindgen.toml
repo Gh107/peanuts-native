@@ -90,6 +90,7 @@ include = [
     "PN_RG_END_DEBUG",
     "PN_RG_END_DISPATCH",
     "PN_RG_END_TITLE_QUIRK",
+    "PN_RG_END_GATE",
     "PN_RG_END_CAUSE_MASK",
     "PN_RG_FB_CLASSIC_MISS",
     "PN_RG_FB_AREA_CROP",

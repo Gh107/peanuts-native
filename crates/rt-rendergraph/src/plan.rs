@@ -17,17 +17,17 @@ use crate::abi::{
 };
 
 /// Today's in-code default of `DM_VK_CHUNK` and `DM_VK_CHUNK_PASS`.
-pub const DEFAULT_CHUNK_DRAWS: u32 = 150;
+pub(crate) const DEFAULT_CHUNK_DRAWS: u32 = 150;
 /// The replay's queue of clears waiting for a pass (`NPC`).
-pub const PENDING_CLEAR_CAP: usize = 16;
+pub(crate) const PENDING_CLEAR_CAP: usize = 16;
 /// Targets of at least this many pixels are never split inside a pass.
-pub const NO_INPASS_SPLIT_PIXELS: u64 = 16 << 20;
+pub(crate) const NO_INPASS_SPLIT_PIXELS: u64 = 16 << 20;
 /// `vka_rp_ub_defer` refuses larger inline updates; the replay then ends the pass.
-pub const UB_DEFER_MAX: u32 = 65536;
+pub(crate) const UB_DEFER_MAX: u32 = 65536;
 /// Load ops per pass: colour 0..8, depth 8, stencil 9.
-pub const LOAD_SLOTS: usize = 10;
-pub const SLOT_DEPTH: usize = 8;
-pub const SLOT_STENCIL: usize = 9;
+pub(crate) const LOAD_SLOTS: usize = 10;
+pub(crate) const SLOT_DEPTH: usize = 8;
+pub(crate) const SLOT_STENCIL: usize = 9;
 
 /// One attachment as the resolver identifies it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]

@@ -72,6 +72,9 @@ pub const PN_RG_END_DEBUG: u32 = 28;
 pub const PN_RG_END_DISPATCH: u32 = 29;
 /// A title-specific workaround still in core (ledger row `quirk`).
 pub const PN_RG_END_TITLE_QUIRK: u32 = 30;
+/// The worker gated the submission before a wait (`vka_rp_gate`). A command-buffer switch without
+/// a pass end, such as the readback wait inside `vka_rp_end`, is not a cause.
+pub const PN_RG_END_GATE: u32 = 31;
 pub const PN_RG_END_CAUSE_MASK: u32 = 0xff;
 /// Flags in the upper bits of `fallback_bits`.
 /// The classic render pass or its framebuffer could not be made; dynamic rendering was used.
