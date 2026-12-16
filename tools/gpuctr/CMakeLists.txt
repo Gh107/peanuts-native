@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.13.5)
+project(gpuctr CXX)
+add_subdirectory(${LIBGPUCOUNTERS_DIR} libgpucounters)
+add_executable(gpuctr gpuctr.cpp)
+target_link_libraries(gpuctr PRIVATE hwcpipe)
+target_link_options(gpuctr PRIVATE -static-libstdc++)
