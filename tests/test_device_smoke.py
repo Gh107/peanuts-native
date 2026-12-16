@@ -362,6 +362,8 @@ class Telemetry(unittest.TestCase):
         self.assertEqual(ds.judge([panvk], [dict(panvk, fps=30.1)], route)[0], 'PASS')
         self.assertEqual(ds.judge([panvk], [run(reached=True, fps=30.0)], route)[0], 'PASS')   # a run whose log names no driver (it ended early) does not count
         self.assertEqual(ds.read_log(LOG)['driver_version'], '0x6802063')
+        mali = '[nxlaunch] [readiness] 010015100B514000: WARN; Mali-G57, Vulkan 1.3.225; driver Mali-G57 (v1.r40p0-01eac0.b0), driver ID 9, version 0xa000000, the system\'s driver; RAM 7.7 GiB\n'
+        self.assertEqual((ds.read_log(mali)['driver_name'], ds.read_log(mali)['driver_version']), ('Mali-G57 (v1.r40p0-01eac0.b0)', '0xa000000'))
         early = run(exit='died', driver='panvk')   # ended before the readiness line: only the launcher's pick, no other driver
         self.assertEqual(ds.judge([panvk], [early], route)[0], 'NEW-FAIL')
         self.assertEqual(ds.judge([panvk], [stock], route, drivers_compared=True)[0], 'PASS')   # --candidate-env DM_VK_DRIVER=...: two drivers on purpose

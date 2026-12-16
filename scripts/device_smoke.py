@@ -715,7 +715,7 @@ def read_log(text):
     lines = text.splitlines()
     first = lambda pat: next((m for l in lines for m in [re.search(pat, l)] if m), None)
     m = first(r'\[readiness\] \w+: [^;]*; (.*?), Vulkan ([\d.]+); driver (.*?), driver ID')
-    mv = first(r'\[readiness\] .*?, driver ID \d+, version (\S+)')
+    mv = first(r'\[readiness\] .*?, driver ID \d+, version ([^\s,;]+)')
     drv_vals = [dm.group(1) for l in lines for dm in [re.search(r'env DM_VK_DRIVER=(\S+)', l)] if dm]
     if drv_vals:
         last_drv = drv_vals[-1]
