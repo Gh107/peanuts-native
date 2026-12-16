@@ -3214,6 +3214,8 @@ static void img_dead_sweep_locked(uint64_t cur_frame) {
         uint64_t used_b = g_img_bytes + vka_imem_zbytes();
         int low_avail = avail_mb > 0u && avail_mb < 1536u;
         uint64_t cap_b = vka_hal_tex_cache_cap_bytes((uint64_t)avail_mb << 20, g_psi.pressed || low_avail);
+        uint64_t budget_b = (uint64_t)vka_hal_tex_cache_budget_mb() << 20;
+        if (budget_b > 0u && (cap_b == 0u || budget_b < cap_b)) cap_b = budget_b;
         if (g_psi.pressed || low_avail || (cap_b > 0u && used_b > cap_b)) {
             on = 1;
             pressure = 1;
@@ -3307,7 +3309,7 @@ static int tiled_wb_pipeline(void) {
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
     };
     VkDescriptorSetLayoutCreateInfo di = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
+        .flags = V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0,
         .bindingCount = 2, .pBindings = bindings};
     if (vk.vkCreateDescriptorSetLayout(V.dev, &di, NULL, &g_tiled_wb_dsl)) return 0;
     VkPushConstantRange push = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 9 * sizeof(uint32_t)};
@@ -3387,6 +3389,8 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
     vka_span staging;
     if (!count || size > V.props.limits.maxStorageBufferRange
         || !vka_scratch(size, align > 16 ? align : 16, &staging)) return 0;
+    VkDescriptorSet dset = VK_NULL_HANDLE;
+    if (!V.push_desc && !(dset = vka_aux_desc_alloc(g_tiled_wb_dsl))) return 0;
     for (uint32_t i = 0; i < count; i++) copies[i].bufferOffset += staging.off;
 
     vka_barrier(cb);
@@ -3398,14 +3402,19 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
     VkDescriptorBufferInfo buffers[2] = {{staging.buf, staging.off, size}, {dst, dst_base, dst_bytes}};
     VkWriteDescriptorSet writes[2];
     for (uint32_t i = 0; i < 2; i++)
-        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i,
+        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset, .dstBinding = i,
             .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &buffers[i]};
     vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_pipe);
-    vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 2, writes);
+    if (V.push_desc) vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 2, writes);
+    else {
+        vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);
+        vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);
+    }
     for (uint32_t i = 0; i < count; i++) {
         vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof geometry[i], geometry[i]);
         vk.vkCmdDispatch(cb, (geometry[i][7] + 63) / 64, 1, 1);
     }
+    vka_dyn_invalidate();
     vka_shadow_note_write((uint64_t)(uintptr_t)im->mem, im->L.size);
     static _Atomic unsigned logs;
     unsigned n = atomic_fetch_add(&logs, 1);
@@ -3426,7 +3435,6 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     // PEANUTS(upstream-candidate): why a copy was not mirrored: the first 16 skips, each with its reason and the values it was decided on (LEGO CITY UNDERCOVER: textures still black after the mirror)
     #define B2T_SKIP(why, ...) do { if (atomic_fetch_add(&skip_log, 1) < 16) VLOG("buffer -> texture copy into serial %llu %ux%u format %#x level %u layer %u: not mirrored into its storage: " why, \
         (unsigned long long)(im ? im->serial : 0), im ? im->w : 0, im ? im->h : 0, t ? t->d.format : 0, level, layer, ##__VA_ARGS__); return 0; } while (0)
-    if (!V.push_desc) B2T_SKIP("no push descriptors");
     if (!sbuf) B2T_SKIP("no source buffer");
     if (!im || !t) B2T_SKIP("no image or texture");
     if (im->par) B2T_SKIP("a level child image");
@@ -3460,15 +3468,21 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     if (dst_off % 4) B2T_SKIP("storage offset %#llx not 4-byte aligned", (unsigned long long)dst_off);
     VkDeviceSize dst_base = dst_off / align * align, dst_bytes = dst_off - dst_base + bytes, src_base = so / align * align, src_bytes = so - src_base + span;
     if (dst_bytes > V.props.limits.maxStorageBufferRange || src_bytes > V.props.limits.maxStorageBufferRange) B2T_SKIP("storage range %#llx / source range %#llx over the limit %#x", (unsigned long long)dst_bytes, (unsigned long long)src_bytes, V.props.limits.maxStorageBufferRange);
+    VkDescriptorSet dset = VK_NULL_HANDLE;
+    if (!V.push_desc && !(dset = vka_aux_desc_alloc(g_tiled_wb_dsl))) B2T_SKIP("no auxiliary descriptor set");
     #undef B2T_SKIP
     vka_barrier(cb);   // the source: written by the transfers before it; the storage: read by the copies before it
     VkDescriptorBufferInfo buffers[2] = {{sbuf, src_base, src_bytes}, {dst, dst_base, dst_bytes}};
     VkWriteDescriptorSet writes[2];
     for (uint32_t i = 0; i < 2; i++)
-        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &buffers[i]};
+        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = dset, .dstBinding = i, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &buffers[i]};
     uint32_t g[] = {(uint32_t)((so - src_base) / 4), (uint32_t)((dst_off - dst_base) / 4), row_bytes, (uint32_t)(row / 4), rows, gobs, th, (uint32_t)(bytes / 4), (uint32_t)nvn_gob_switch2};
     vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_pipe);
-    vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 2, writes);
+    if (V.push_desc) vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 2, writes);
+    else {
+        vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);
+        vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);
+    }
     vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof g, g);
     vk.vkCmdDispatch(cb, (uint32_t)groups, 1, 1);
     // PEANUTS(upstream-candidate): recorded between the game's dispatches (copy_bt), so their last compute push is no longer what is bound (another layout disturbs set 0): the next
@@ -3509,7 +3523,7 @@ static void img_written_core(vka_img *im, int color_level, int bc_mode, const bc
         VLOG("linear texture serial %llu %ux%u format %#x: GPU write at frame %llu (%s:%d)%s", (unsigned long long)im->serial, im->w, im->h, im->d.format,
              (unsigned long long)vka_frame(), file, line, im->wb_pending ? ", a copy-back already queued" : ""); }
     if (img_wb_kind(im)) wb_queue_locked(im);   // PEANUTS: a linear copy-back, or below the render-written mips of a block-linear texture
-    else if (color_level >= 0 && color_level < 32 && V.push_desc
+    else if (color_level >= 0 && color_level < 32
              && TEX_LIVE_BOOL(tiled_wb, 1) && tiled_wb_kind(im)) {
         wb_queue_locked(im);
         if (im->wb_pending) im->tiled_wb_levels |= UINT32_C(1) << color_level;
