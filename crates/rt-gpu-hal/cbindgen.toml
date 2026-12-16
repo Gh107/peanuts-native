@@ -24,6 +24,8 @@ include = [
     "PN_QUIRK_NO_D24_S8",
     "PN_QUIRK_SMALL_PUSH_CONSTANTS",
     "PN_QUIRK_NO_SPARSE_BINDING",
+    "PN_QUIRK_RESERVED_MASK",
+    "PN_QUIRK_FACT_MASK",
     "PnGpuBackend",
     "PnMemStrategy",
     "PnDeviceTier",

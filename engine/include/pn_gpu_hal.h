@@ -105,6 +105,22 @@
 #define PN_QUIRK_NO_MIDPASS_SPLIT (1 << 13)
 
 /**
+ * Quirk bits with no reader yet, so `evaluate_hal` never sets them (a bit is set only where
+ * code acts on it). Each gets its reader with its phase: `SLOW_DYNAMIC_PIPELINE` with the
+ * pipeline strategy (`rt-pso`; intended for Qualcomm and Mali stock, PowerVR, generic),
+ * `HOST_SIGNALED_TIMELINE` with the scheduler (Turnip; `vka_dev.c` probes timelines itself
+ * today), `PREFER_AFBC_READONLY` with tile-friendly image layouts (`rt-texture`; every backend),
+ * `PANEL_REFRESH_CAP` with the pacer. Then the bit leaves this mask.
+ */
+#define PN_QUIRK_RESERVED_MASK (((PN_QUIRK_SLOW_DYNAMIC_PIPELINE | PN_QUIRK_HOST_SIGNALED_TIMELINE) | PN_QUIRK_PREFER_AFBC_READONLY) | PN_QUIRK_PANEL_REFRESH_CAP)
+
+/**
+ * Quirk bits that report a probed capability (the `hal:` log line, conformance). Code that
+ * depends on the capability reads its own probe; these bits are facts, not switches.
+ */
+#define PN_QUIRK_FACT_MASK ((((PN_QUIRK_NO_D24_S8 | PN_QUIRK_SMALL_PUSH_CONSTANTS) | PN_QUIRK_NO_SPARSE_BINDING) | PN_QUIRK_NO_SAMPLER_MINMAX) | PN_QUIRK_SCALED_VERTEX_CVT)
+
+/**
  * Bitmask covering all 7 BCn format families (bits 0..6 = BC1..BC7).
  */
 #define PN_BCN_MASK_ALL 127

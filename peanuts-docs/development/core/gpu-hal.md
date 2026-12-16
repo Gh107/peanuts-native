@@ -48,12 +48,12 @@ Centralizing classification and policy evaluation in `crates/rt-gpu-hal` guarant
 
 | Backend (`PnGpuBackend`) | Driver ID / Vendor Match | Default Memory Strategy | `PN_QUIRK_*` Baseline | LSFG Defaults |
 |---|---|---|---|---|
-| `TurnipAdreno` (`0`) | `VK_DRIVER_ID_MESA_TURNIP` (`18`) | `PlacedMap` | `HOST_SIGNALED_TIMELINE`, `PREFER_AFBC_READONLY` | `75%` flow, async compute on |
-| `QualcommStock` (`1`) | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (`8`) or vendor `0x5143` | `ExportedAlias` or `PlacedMap` | `SLOW_DYNAMIC_PIPELINE`, `PREFER_AFBC_READONLY`, conditional `SCALED_VERTEX_CVT` | `65%` flow, async compute off |
-| `MaliStock` (`2`) | `VK_DRIVER_ID_ARM_PROPRIETARY` (`9`) or vendor `0x13b5` | `ShadowBufferPool` | `SLOW_DYNAMIC_PIPELINE`, `PREFER_AFBC_READONLY`, plus probed capability quirks | `50%` flow, async compute off |
-| `MaliPanVk` (`3`) | `VK_DRIVER_ID_MESA_PANVK` (`20`) | `PlacedMap` or `ShadowBufferPool` | `PREFER_AFBC_READONLY`, plus probed capability quirks | `50%` flow, async compute on |
-| `XclipseRadv` (`4`) | `VK_DRIVER_ID_SAMSUNG_PROPRIETARY` (`21`) or `VK_DRIVER_ID_MESA_RADV` (`3`) with vendor `0x144d`/`0x1002` | `PlacedMap` (RADV) / `ShadowBufferPool` (SPAL) | `PREFER_AFBC_READONLY`, plus probed capability quirks | `65%` flow, async compute on |
-| `GenericFallback` (`5`) | PowerVR and unrecognized Vulkan 1.2+ GPUs | `ShadowBufferPool` | `SLOW_DYNAMIC_PIPELINE`, `PREFER_AFBC_READONLY`, plus probed quirks | `50%` flow, async compute off |
+| `TurnipAdreno` (`0`) | `VK_DRIVER_ID_MESA_TURNIP` (`18`) | `PlacedMap` | probed capability quirks only | `75%` flow, async compute on |
+| `QualcommStock` (`1`) | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (`8`) or vendor `0x5143` | `ExportedAlias` or `PlacedMap` | conditional `SCALED_VERTEX_CVT`, plus probed capability quirks | `65%` flow, async compute off |
+| `MaliStock` (`2`) | `VK_DRIVER_ID_ARM_PROPRIETARY` (`9`) or vendor `0x13b5` | `ShadowBufferPool` | `NO_IMAGE_ALIASING`, `NO_MIDPASS_SPLIT`, plus probed capability quirks | `50%` flow, async compute off |
+| `MaliPanVk` (`3`) | `VK_DRIVER_ID_MESA_PANVK` (`20`) | `PlacedMap` or `ShadowBufferPool` | `NO_MIDPASS_SPLIT`, plus probed capability quirks | `50%` flow, async compute on |
+| `XclipseRadv` (`4`) | `VK_DRIVER_ID_SAMSUNG_PROPRIETARY` (`21`) or `VK_DRIVER_ID_MESA_RADV` (`3`) with vendor `0x144d`/`0x1002` | `PlacedMap` (RADV) / `ShadowBufferPool` (SPAL) | probed capability quirks only | `65%` flow, async compute on |
+| `GenericFallback` (`5`) | PowerVR and unrecognized Vulkan 1.2+ GPUs | `ShadowBufferPool` | probed quirks only (PowerVR: `NO_IMAGE_ALIASING`, `NO_MIDPASS_SPLIT`) | `50%` flow, async compute off |
 
 `VK_DRIVER_ID_SAMSUNG_PROPRIETARY` (`21`) maps into `XclipseRadv` so both Samsung SPAL (`25.3.3`) and open-source Mesa RADV on Xclipse share the AMD/RDNA-family HAL bucket while receiving distinct per-format BCn masks, memory strategies, and timeline probe handling from capability inputs.
 
@@ -109,7 +109,7 @@ typedef struct PnHalProfile {
 |---|---|---|
 | `PnHalProbeInput` | `driver_id`, `vendor_id`, `device_id`, `api_version`, `has_placed`, `has_fd_alias`, `has_bcn_native`, `has_null_descriptor`, `force_shadow`, `force_bcn_fallback`, `force_no_null_desc`, `bcn_native_mask`, `bcn_mask_probed`, `scaled_vertex_missing`, `scaled_vertex_probed`, `has_d24_s8`, `has_sampler_minmax`, `has_sparse_binding`, `max_push_constants_size`, `subgroup_size`, `ram_total_mb`, `ram_available_mb` | Constructed once in `vka_hal_init_caps()` from Vulkan device probe and `/proc/meminfo` |
 | `PnHalProfile` | `backend`, `mem_strategy`, `quirks`, `bcn_native`, `bcn_fallback`, `lsfg_defaults`, `bcn_native_mask`, `device_tier`, `tex_cache_budget_mb`, `staging_budget_mb`, `packer_recommended_workers`, `packer_mem_budget_mb` | Computed by `pn_hal_evaluate()` (`hal.rs`) and published atomically by `vka_hal.c` |
-| `PnLsfgDefaults` | `recommended_flow_pct`, `recommended_mult`, `use_dummy_descriptor`, `prefer_async_compute`, `prefer_slab_aliasing`, `prefer_afbc_readonly_layouts` | Shared by `vka_framegen.c` and Android `FrameGenSheet` defaults |
+| `PnLsfgDefaults` | `recommended_flow_pct`, `recommended_mult`, `use_dummy_descriptor`, `prefer_async_compute`, `prefer_slab_aliasing`, `prefer_afbc_readonly_layouts` | `recommended_flow_pct` is read by `vka_framegen.c` and `vka_ctl.c` (`vka_hal_recommended_flow_pct`); the other fields have no reader yet (reserved, see below) |
 
 When `vka_hal_init_caps()` logs initialization (`VLOG`), it records the evaluated profile in one deterministic line for device telemetry and bug triage:
 
@@ -123,16 +123,18 @@ hal: backend=XclipseRadv memory=ShadowBufferPool bcn=partial (mask=0x7) tier=1 a
 |---|---|---|---|---|
 | `PN_QUIRK_NONE` | - | `0` | Default clean mask | No driver workarounds active |
 | `PN_QUIRK_NO_NULL_DESCRIPTOR` | `0` | `1 << 0` | `!has_null_descriptor \|\| force_no_null_desc` | LSFG binds shared 1x1 zeroed dummy `VkImageView` |
-| `PN_QUIRK_SLOW_DYNAMIC_PIPELINE` | `1` | `1 << 1` | `QualcommStock`, `MaliStock`, `GenericFallback` | Favors persistent `VkPipelineCache` reuse |
-| `PN_QUIRK_HOST_SIGNALED_TIMELINE` | `2` | `1 << 2` | `TurnipAdreno` | Supports host-signaled timeline path when needed |
-| `PN_QUIRK_PREFER_AFBC_READONLY` | `3` | `1 << 3` | All mobile backends | Transitions sampled inputs to `SHADER_READ_ONLY_OPTIMAL` |
+| `PN_QUIRK_SLOW_DYNAMIC_PIPELINE` | `1` | `1 << 1` | reserved: never set until the pipeline strategy reads it | (planned: `QualcommStock`, `MaliStock`, `PowerVr`, `GenericFallback`) |
+| `PN_QUIRK_HOST_SIGNALED_TIMELINE` | `2` | `1 << 2` | reserved: never set (`vka_dev.c` probes timelines itself) | (planned: `TurnipAdreno`, scheduler) |
+| `PN_QUIRK_PREFER_AFBC_READONLY` | `3` | `1 << 3` | reserved: never set until image layouts read it | (planned: every backend, tile-friendly layouts) |
 | `PN_QUIRK_NO_NATIVE_BCN` | `4` | `1 << 4` | `effective_bcn_mask != 0x7F` | Routes missing BCn formats to `crates/rt-gpu-hal/src/bcn.rs` |
 | `PN_QUIRK_NO_PLACED_MEMORY` | `5` | `1 << 5` | `!has_placed` | Prevents placed-map assumptions; routes to `ExportedAlias` or `ShadowBufferPool` |
 | `PN_QUIRK_SCALED_VERTEX_CVT` | `6` | `1 << 6` | `scaled_vertex_missing > 0` (or unprobed `QualcommStock`) | Converts `USCALED`/`SSCALED` vertex attributes in shader |
-| `PN_QUIRK_PANEL_REFRESH_CAP` | `7` | `1 << 7` | Display / driver 60 Hz panel cap | Clamps frame-generation pacer ceiling |
+| `PN_QUIRK_PANEL_REFRESH_CAP` | `7` | `1 << 7` | reserved: never set | (planned: pacer ceiling) |
 | `PN_QUIRK_NO_D24_S8` | `8` | `1 << 8` | `!has_d24_s8` | Routes `X8_D24_UNORM_PACK32` to `VK_FORMAT_D32_SFLOAT` |
 | `PN_QUIRK_SMALL_PUSH_CONSTANTS` | `9` | `1 << 9` | `0 < max_push_constants_size < 256` | Signals constrained push-constant budget |
 | `PN_QUIRK_NO_SPARSE_BINDING` | `10` | `1 << 10` | `!has_sparse_binding` | Disables sparse residency expectations |
+
+A bit is set only where code outside the HAL acts on it (render-core plan, principle P4). Bits without a reader yet are in `PN_QUIRK_RESERVED_MASK` and `evaluate_hal` clears them; the bits that only report a probed capability (`NO_D24_S8`, `SMALL_PUSH_CONSTANTS`, `NO_SPARSE_BINDING`, `NO_SAMPLER_MINMAX`, `SCALED_VERTEX_CVT`) are in `PN_QUIRK_FACT_MASK`: they appear in the `hal:` log line and in conformance, and the code that depends on the capability reads its own probe. `scripts/check_driver_branches.py` fails when a set bit has no reader or a reserved bit gains one; the LSFG profile flags `use_dummy_descriptor`, `prefer_async_compute`, `prefer_slab_aliasing`, `prefer_afbc_readonly_layouts` and `recommended_mult` have no reader yet and are listed as reserved there.
 
 ### Atomic snapshot and lock-free hot-path queries (`vka_hal.c`)
 

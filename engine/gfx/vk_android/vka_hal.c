@@ -205,7 +205,7 @@ static uint32_t compute_quirks(vka_backend_class_t backend, const vka_hal_caps_i
     if (caps->scaled_vertex_probed && caps->scaled_vertex_missing > 0u) {
         q |= PN_QUIRK_SCALED_VERTEX_CVT;
     }
-    return q;
+    return q & ~(uint32_t)PN_QUIRK_RESERVED_MASK;   // as hal.rs evaluate_hal: bits without a reader are not set
 }
 
 static uint8_t bcn_nvn_bit_c(int nvn_format) {

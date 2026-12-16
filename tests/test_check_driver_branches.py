@@ -94,6 +94,33 @@ class CheckDriverBranchesTest(unittest.TestCase):
         self.write("engine/host/tests/t_x.c", "enum { TU = VK_DRIVER_ID_MESA_TURNIP };\n")
         self.assertEqual(self.run_check(), 0)
 
+    def quirk_tree(self, reserved: str, reader: str) -> None:
+        self.write("crates/rt-gpu-hal/src/hal.rs",
+                   "pub const PN_QUIRK_A: u32 = 1 << 0;\npub const PN_QUIRK_B: u32 = 1 << 1;\npub const PN_QUIRK_C: u32 = 1 << 2;\n"
+                   f"pub const PN_QUIRK_RESERVED_MASK: u32 = {reserved};\npub const PN_QUIRK_FACT_MASK: u32 = PN_QUIRK_C;\n")
+        self.write("engine/gfx/vk_android/vka_hal.h",
+                   "static inline int vka_hal_b(void) {\n    return (vka_hal_quirks() & PN_QUIRK_B) != 0u;\n}\n")
+        flags = "".join(f"x->{f};\n" for f in cdb.LSFG_FLAGS if f not in cdb.RESERVED_PROFILE_FLAGS)
+        self.write("engine/gfx/vk_android/vka_x.c", reader + flags)
+
+    def test_quirk_readers(self) -> None:
+        self.quirk_tree("0", "if (q & PN_QUIRK_A) x();\nif (vka_hal_b()) y();\n")
+        self.assertEqual(cdb.quirk_problems(self.tmp), [])
+        self.quirk_tree("0", "// PN_QUIRK_A in a comment only\nif (vka_hal_b()) y();\n")
+        self.assertEqual(len(cdb.quirk_problems(self.tmp)), 1)   # A set, never read
+        self.quirk_tree("PN_QUIRK_A", "if (vka_hal_b()) y();\n")
+        self.assertEqual(cdb.quirk_problems(self.tmp), [])        # A reserved
+        self.quirk_tree("PN_QUIRK_A", "if (q & PN_QUIRK_A) x();\nif (vka_hal_b()) y();\n")
+        self.assertEqual(len(cdb.quirk_problems(self.tmp)), 1)   # reserved but read: leave the mask
+        self.quirk_tree("PN_QUIRK_A", "if (vka_hal_b()) y();\n")
+        self.write("crates/rt-texture/src/lib.rs", "if p.quirks & PN_QUIRK_A != 0 { x() }\n")
+        self.assertEqual(len(cdb.quirk_problems(self.tmp)), 1)   # a reserved bit read from a Rust crate counts too
+        self.write("crates/rt-texture/src/lib.rs", "let a = h.prefer_async_compute;\n")
+        self.assertEqual(len(cdb.quirk_problems(self.tmp)), 1)   # a reserved profile flag gains a reader
+        self.write("crates/rt-gpu-hal/src/other.rs", "if q & PN_QUIRK_A != 0 {}\n")
+        self.write("crates/rt-texture/src/lib.rs", "\n")
+        self.assertEqual(cdb.quirk_problems(self.tmp), [])        # the HAL crate itself is no reader
+
     def test_repository_is_green(self) -> None:
         self.assertEqual(cdb.main(["--root", str(ROOT)]), 0)
 

@@ -125,6 +125,67 @@ def check(found: dict[str, list[tuple[int, str]]], ceilings: dict[str, int]) -> 
     return errors
 
 
+
+# --- Quirks have readers (render-core plan 01 P4): every PN_QUIRK_* bit that evaluate_hal may set is read outside the HAL, either by name or through a
+# vka_hal.h helper; a bit with no reader yet sits in PN_QUIRK_RESERVED_MASK (never set) or, for a probed capability that is only reported, in
+# PN_QUIRK_FACT_MASK. A reserved bit that gains a reader must leave the mask. The LSFG profile flags follow the same rule with RESERVED_PROFILE_FLAGS.
+HAL_RS = "crates/rt-gpu-hal/src/hal.rs"
+HAL_H = "engine/gfx/vk_android/vka_hal.h"
+LSFG_FLAGS = ("use_dummy_descriptor", "prefer_async_compute", "prefer_slab_aliasing", "prefer_afbc_readonly_layouts", "recommended_mult")
+# flag -> where its reader is planned (render-core plan)
+RESERVED_PROFILE_FLAGS = {
+    "use_dummy_descriptor": "frame generation decides its dummy view from V.null_desc and its switch today (lsfg_chain.c)",
+    "prefer_async_compute": "frame generation queue choice (rt-scheduler, plan 10)",
+    "prefer_slab_aliasing": "frame generation image memory (rt-memory, plan 07)",
+    "prefer_afbc_readonly_layouts": "tile-friendly layouts (rt-texture, plan 08)",
+    "recommended_mult": "frame generation multiplier default (not wired)",
+}
+
+
+def mask_members(text: str, name: str) -> set[str]:
+    m = re.search(rf"pub const {name}: u32 =([^;]*);", text)
+    return set(re.findall(r"PN_QUIRK_\w+", m.group(1))) if m else set()
+
+
+def quirk_problems(repo_root: Path) -> list[str]:
+    hal = (repo_root / HAL_RS).read_text(encoding="utf-8")
+    bits = re.findall(r"pub const (PN_QUIRK_\w+): u32 = 1 << \d+;", hal)
+    reserved, facts = mask_members(hal, "PN_QUIRK_RESERVED_MASK"), mask_members(hal, "PN_QUIRK_FACT_MASK")
+    helpers = {}   # vka_hal.h inline helper -> the quirk it tests
+    hal_h = repo_root / HAL_H
+    if hal_h.exists():
+        for fn, q in re.findall(r"static inline int (\w+)\(void\)\s*\{\s*return\s*\(vka_hal_quirks\(\)\s*&\s*(PN_QUIRK_\w+)\)", hal_h.read_text(encoding="utf-8")):
+            helpers[fn] = q
+    code = []
+    # readers in C (engine, app/host), in the Rust crates the planned readers go to (rt-pso, rt-texture, ...) and in the app's Java; the HAL crate and tests do not count
+    for rel_root, exts in (*((r, SOURCE_EXTS) for r in SCAN_ROOTS), ("crates", {".rs"}), ("app/src/main", {".java", ".kt"})):
+        base = repo_root / rel_root
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in exts:
+                continue
+            rel = p.relative_to(repo_root).as_posix()
+            if rel in ALLOWED or rel.startswith(ALLOWED_PREFIXES) or rel.startswith("crates/rt-gpu-hal/") or "/tests/" in rel or "/target/" in rel:
+                continue
+            code.append(strip_comments(p.read_text(encoding="utf-8", errors="replace")))
+    src = "\n".join(code)
+    read = {q for q in bits if re.search(rf"\b{q}\b", src)}
+    read |= {q for fn, q in helpers.items() if re.search(rf"\b{fn}\s*\(", src)}
+    out = []
+    for q in bits:
+        if q in reserved and q in read:
+            out.append(f"{q} has a reader now: remove it from PN_QUIRK_RESERVED_MASK ({HAL_RS})")
+        elif q not in reserved and q not in facts and q not in read and q != "PN_QUIRK_NONE":
+            out.append(f"{q} is set but nothing outside the HAL reads it: add its reader, or put it in PN_QUIRK_RESERVED_MASK ({HAL_RS})")
+    for f in LSFG_FLAGS:
+        has = re.search(rf"(?:->|\.)\s*{f}\b", src) is not None
+        if f in RESERVED_PROFILE_FLAGS and has:
+            out.append(f"profile flag {f} has a reader now: remove it from RESERVED_PROFILE_FLAGS")
+        elif f not in RESERVED_PROFILE_FLAGS and not has:
+            out.append(f"profile flag {f} has no reader outside the HAL: add one or reserve it")
+    return out
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", type=Path, default=ROOT)
@@ -147,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check_driver_branches: baseline lowered ({len(new)} file(s))")
         return 0
     errors = check(found, ceilings)
+    if (root / HAL_RS).exists():
+        errors += quirk_problems(root)
     stale = sorted(k for k in ceilings if ceilings[k] > len(found.get(k, [])))
     for e in errors:
         print(f"check_driver_branches: {e}", file=sys.stderr)

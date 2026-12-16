@@ -208,8 +208,8 @@ See [core-kit-contract.md](core-kit-contract.md) and [pnk-kits.md](../pnk-kits.m
 |---|---|---|---|
 | `TurnipAdreno` | `VK_DRIVER_ID_MESA_TURNIP` (18) | `PlacedMap` / `ExportedAlias` | Zero quirks on current Turnip; LSFG 75% flow, async compute on |
 | `QualcommStock` | `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (8) | `ExportedAlias` / `ShadowBufferPool` | Conservative pipeline & LSFG 65% flow, async compute off |
-| `MaliPanVk` | `VK_DRIVER_ID_MESA_PANVK` (20) | `PlacedMap` / `ShadowBufferPool` | `PN_QUIRK_PREFER_AFBC_READONLY`, `PN_QUIRK_NO_NATIVE_BCN` when omitted; LSFG 50% flow, async on |
-| `MaliStock` | `VK_DRIVER_ID_ARM_PROPRIETARY` (9) | `ShadowBufferPool` | `NO_NULL_DESCRIPTOR`, `NO_PLACED_MEMORY`, `NO_NATIVE_BCN`, `PREFER_AFBC_READONLY`, `HOST_SIGNALED_TIMELINE`; LSFG 50% flow, async off |
+| `MaliPanVk` | `VK_DRIVER_ID_MESA_PANVK` (20) | `PlacedMap` / `ShadowBufferPool` | `PN_QUIRK_NO_MIDPASS_SPLIT`, `PN_QUIRK_NO_NATIVE_BCN` when omitted; LSFG 50% flow, async on |
+| `MaliStock` | `VK_DRIVER_ID_ARM_PROPRIETARY` (9) | `ShadowBufferPool` | `NO_NULL_DESCRIPTOR`, `NO_PLACED_MEMORY`, `NO_NATIVE_BCN`, `NO_IMAGE_ALIASING`, `NO_MIDPASS_SPLIT`; LSFG 50% flow, async off |
 | `XclipseRadv` | `VK_DRIVER_ID_MESA_RADV` (3) | `PlacedMap` / `ExportedAlias` | Driver-probed quirk flags; skips blocking 2 s host-event probe; LSFG 65% flow, async on |
 | `GenericFallback` | PowerVR & Vulkan 1.2+ GPUs | `ShadowBufferPool` | Conservative Vulkan 1.2 fallback; LSFG 50% flow, async off |
 

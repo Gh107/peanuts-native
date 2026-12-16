@@ -150,7 +150,7 @@ fn hal_evaluate_quirks_and_lsfg_defaults_per_backend() {
     assert_eq!(turnip.lsfg_defaults.recommended_flow_pct, 75);
     assert!(turnip.lsfg_defaults.prefer_async_compute);
     assert!(!turnip.lsfg_defaults.use_dummy_descriptor);
-    assert_ne!(turnip.quirks & PN_QUIRK_HOST_SIGNALED_TIMELINE, 0);
+    assert_eq!(turnip.quirks & PN_QUIRK_HOST_SIGNALED_TIMELINE, 0); // reserved
     assert_eq!(turnip.quirks & PN_QUIRK_NO_NULL_DESCRIPTOR, 0);
 
     // Mali Stock without nullDescriptor or placed memory or native BCn (Issue #3100 class).
@@ -173,8 +173,10 @@ fn hal_evaluate_quirks_and_lsfg_defaults_per_backend() {
     assert_ne!(mali.quirks & PN_QUIRK_NO_NULL_DESCRIPTOR, 0);
     assert_ne!(mali.quirks & PN_QUIRK_NO_NATIVE_BCN, 0);
     assert_ne!(mali.quirks & PN_QUIRK_NO_PLACED_MEMORY, 0);
-    assert_ne!(mali.quirks & PN_QUIRK_SLOW_DYNAMIC_PIPELINE, 0);
-    assert_ne!(mali.quirks & PN_QUIRK_PREFER_AFBC_READONLY, 0);
+    assert_eq!(mali.quirks & PN_QUIRK_SLOW_DYNAMIC_PIPELINE, 0); // reserved
+    assert_eq!(mali.quirks & PN_QUIRK_PREFER_AFBC_READONLY, 0); // reserved
+    assert_ne!(mali.quirks & PN_QUIRK_NO_IMAGE_ALIASING, 0);
+    assert_ne!(mali.quirks & PN_QUIRK_NO_MIDPASS_SPLIT, 0);
 
     // Qualcomm Stock flags scaled vertex conversion and 65% flow.
     let qcom_in = PnHalProbeInput {
@@ -861,4 +863,46 @@ fn checked_in_header_matches_cbindgen() {
         checked_in, generated,
         "engine/include/pn_gpu_hal.h is out of date; regenerate with cbindgen"
     );
+}
+
+#[test]
+fn reserved_quirks_are_never_set() {
+    use rt_gpu_hal::{PN_QUIRK_FACT_MASK, PN_QUIRK_RESERVED_MASK};
+    assert_eq!(PN_QUIRK_RESERVED_MASK & PN_QUIRK_FACT_MASK, 0);
+    for driver_id in [
+        0,
+        VK_DRIVER_ID_MESA_TURNIP,
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_DRIVER_ID_ARM_PROPRIETARY,
+        VK_DRIVER_ID_MESA_PANVK,
+        VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
+        VK_DRIVER_ID_MESA_RADV,
+        VK_DRIVER_ID_IMAGINATION_PROPRIETARY,
+    ] {
+        for vendor_id in [
+            0,
+            VK_VENDOR_QUALCOMM,
+            VK_VENDOR_ARM,
+            VK_VENDOR_IMG,
+            VK_VENDOR_AMD,
+        ] {
+            for placed in [false, true] {
+                let p = evaluate_hal(&PnHalProbeInput {
+                    driver_id,
+                    vendor_id,
+                    has_placed: placed,
+                    has_d24_s8: false,
+                    has_sampler_minmax: false,
+                    has_sparse_binding: false,
+                    max_push_constants_size: 128,
+                    ..Default::default()
+                });
+                assert_eq!(
+                    p.quirks & PN_QUIRK_RESERVED_MASK,
+                    0,
+                    "driver {driver_id} vendor {vendor_id:#x}"
+                );
+            }
+        }
+    }
 }

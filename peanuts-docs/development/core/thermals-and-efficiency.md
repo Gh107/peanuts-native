@@ -71,7 +71,7 @@ Switch's Maxwell GPU and desktop GPUs are Immediate-Mode Renderers (IMRs). Mobil
 - **Persistent `VK_IMAGE_LAYOUT_GENERAL` and global barriers**: keeping textures permanently in `VK_IMAGE_LAYOUT_GENERAL` with uncoalesced barriers defeats Mali AFBC/AFRC and Transaction Elimination and triggers redundant GMEM resolves.
 - **Wide SSBO dirty storms (`DM_VK_SB_UNBOUNDED=1` x `DM_VK_SB_GW=1`)**: widening `bi->range` marked the entire placed-pool tail as GPU-written on writable SSBO binds, triggering per-frame CPU-backed texture re-upload storms (`d5d0f9c63` fixed sized SSBOs on `dev` only, while unsized SSBOs still hit the wide path).
 
-Epoch Gates `VkChunkBaseline600` (restoring 600-draw chunking by default) and `VkUbwcEnabled` restore `v0.1.5-1` tile locality, while HAL flag `PN_QUIRK_PREFER_AFBC_READONLY` and `rg.coalesce` preserve `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`, scoped barriers, and transient `LOAD_OP_CLEAR` / `STORE_OP_DONT_CARE` attachments ([gpu-hal.md](gpu-hal.md)).
+Epoch Gates `VkChunkBaseline600` (restoring 600-draw chunking by default) and `VkUbwcEnabled` restore `v0.1.5-1` tile locality, while `rg.coalesce` preserves `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`, scoped barriers, and transient `LOAD_OP_CLEAR` / `STORE_OP_DONT_CARE` attachments ([gpu-hal.md](gpu-hal.md)).
 
 #### Render-pass and barrier controls in the Vulkan replay
 
