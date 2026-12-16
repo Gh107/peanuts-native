@@ -366,13 +366,76 @@ static int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and s
     return vksm_del(&g_cpuw, s);
 }
 
+// DM_VK_VIEW_CHECK (live, off): the views img_destroy destroyed, so that one still handed out by a texture lookup (vka_tex_id_view_rec) or written into a descriptor
+// (vka_tex_views_ok, vka_draw.c sets_push) is caught before the driver reads it: Mali's driver dereferenced such a view inside vkUpdateDescriptorSets (EA SPORTS FC 27
+// at a match start, Mali-G720 r49p1, 0.1.3 and 0.1.5). A direct-mapped table (a slot overwritten loses that entry: misses, never false hits); a handle the driver gives
+// out again is taken out by the vkCreateImageView hook (every creator in this library calls through vk), so a hit is a view nobody made since it was destroyed
+typedef struct { VkImageView v; uint64_t serial, done, frame; uint32_t w, h; uint8_t child, gpu; } vc_ent;
+enum { VC_SLOTS = 8192 };
+static vc_ent g_vc[VC_SLOTS];
+static pthread_mutex_t g_vcmu = PTHREAD_MUTEX_INITIALIZER;
+_Atomic int vka_vc_on;   // entries recorded: vka_draw.c checks its descriptor writes only then (one relaxed load per draw otherwise)
+static PFN_vkCreateImageView g_civ_next;
+static uint64_t g_vc_hits;
+static inline vc_ent *vc_slot(VkImageView v) { uint64_t h = (uint64_t)(uintptr_t)v; h ^= h >> 29; h *= 0x9e3779b97f4a7c15ull; return &g_vc[(h >> 40) & (VC_SLOTS - 1)]; }
+static VkResult VKAPI_CALL civ_vc(VkDevice d, const VkImageViewCreateInfo *ci, const VkAllocationCallbacks *a, VkImageView *out) {
+    VkResult r = g_civ_next(d, ci, a, out);
+    if (!r && atomic_load_explicit(&vka_vc_on, memory_order_relaxed)) {   // (the handle may be one destroyed before: it is a live view again)
+        pthread_mutex_lock(&g_vcmu); vc_ent *e = vc_slot(*out); if (e->v == *out) e->v = VK_NULL_HANDLE; pthread_mutex_unlock(&g_vcmu); }
+    return r;
+}
+static void vc_note(const vka_img *im, VkImageView v) {   // im's view v is destroyed now (img_destroy; vc_live installed the hook)
+    pthread_mutex_lock(&g_vcmu);
+    if (vk.vkCreateImageView == civ_vc) { *vc_slot(v) = (vc_ent){v, im->serial, vka_done(), vka_frame(), im->w, im->h, (uint8_t)(im->par != NULL), (uint8_t)(im->gpu_owned != 0)};
+                                          atomic_store_explicit(&vka_vc_on, 1, memory_order_relaxed); }
+    pthread_mutex_unlock(&g_vcmu);
+}
+static int vc_find(VkImageView v, vc_ent *out) {   // 1: v is a view img_destroy destroyed and nobody made again
+    if (!v) return 0;
+    pthread_mutex_lock(&g_vcmu); vc_ent *e = vc_slot(v); int hit = e->v == v; if (hit) *out = *e; pthread_mutex_unlock(&g_vcmu);
+    return hit;
+}
+static void vc_red(const char *what, VkImageView v, const vc_ent *e) {
+    pthread_mutex_lock(&g_vcmu); uint64_t n = ++g_vc_hits; pthread_mutex_unlock(&g_vcmu);
+    if (n <= 32 || !(n & (n - 1)))
+        VRED("view check: %s view %p, destroyed with image serial %llu %ux%u%s%s at frame %llu (fence %llu done); now frame %llu, fence %llu done, %llu stale views so far (DM_VK_VIEW_CHECK)", what, (void *)(uintptr_t)v,
+             (unsigned long long)e->serial, e->w, e->h, e->child ? " (a level child)" : "", e->gpu ? " (GPU-written)" : "", (unsigned long long)e->frame, (unsigned long long)e->done,
+             (unsigned long long)vka_frame(), (unsigned long long)vka_done(), (unsigned long long)n);
+}
+static int vc_live(void) {   // the switch: the hook installed when it is seen on (again after the device's table was loaded anew), the table cleared once it is turned off
+    if (TEX_LIVE_BOOL(view_check, 0)) {
+        if (vk.vkCreateImageView != civ_vc && vk.vkCreateImageView) {   // (a creator already inside the old pointer may hand back a destroyed handle: the table is empty until now)
+            pthread_mutex_lock(&g_vcmu);
+            if (vk.vkCreateImageView != civ_vc) { g_civ_next = vk.vkCreateImageView; vk.vkCreateImageView = civ_vc; memset(g_vc, 0, sizeof g_vc); }
+            pthread_mutex_unlock(&g_vcmu); }
+        return vk.vkCreateImageView == civ_vc;
+    }
+    if (atomic_load_explicit(&vka_vc_on, memory_order_relaxed)) {
+        pthread_mutex_lock(&g_vcmu); memset(g_vc, 0, sizeof g_vc); atomic_store_explicit(&vka_vc_on, 0, memory_order_relaxed); pthread_mutex_unlock(&g_vcmu); }
+    return 0;
+}
+// 0: a write of w[0..n) names a destroyed view (logged: its draw is skipped); 1 otherwise or with the check off
+int vka_tex_views_ok(const VkWriteDescriptorSet *w, uint32_t n) {
+    if (!vc_live()) return 1;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!w[i].pImageInfo || w[i].descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER) continue;
+        for (uint32_t k = 0; k < w[i].descriptorCount; k++) {
+            vc_ent e; VkImageView v = w[i].pImageInfo[k].imageView;
+            if (!vc_find(v, &e)) continue;
+            char what[96]; snprintf(what, sizeof what, "draw skipped: binding %u element %u type %d names", w[i].dstBinding, w[i].dstArrayElement + k, (int)w[i].descriptorType);
+            vc_red(what, v, &e); return 0;
+        }
+    }
+    return 1;
+}
 static void img_destroy(void *arg) {
     vka_img *im = arg;
+    int vc = vc_live();
     if (im->par) {   // a level child: its views only (the image and its memory are its parent's)
-        for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
+        for (view_ent *v = im->views, *n; v; v = n) { n = v->next; if (vc) vc_note(im, v->v); vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
         free(im->snap); free(im->sb_ph); free(im); return; }
     if (im->zold) { img_destroy(im->zold); im->zold = NULL; }   // (the zero-shared image it left: no holder is left either)
-    for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
+    for (view_ent *v = im->views, *n; v; v = n) { n = v->next; if (vc) vc_note(im, v->v); vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
     if (im->rs) { vks_free(im->rs); vks_va_give(im->va); }   // (its binds dropped or run first)
     if (im->img) vk.vkDestroyImage(V.dev, im->img, NULL);
     vka_imem_free(&im->m);   // after the image: its run or allocation (vka_after: the GPU is done with it)
@@ -4679,6 +4742,9 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // PEANUTS: these views are always in GENERAL
     if (storage || id <= 0 || id >= (1 << 20) || !TEX_LIVE_BOOL(tex_memo, 1)) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);   // PEANUTS(upstream-candidate)
     vmemo *m = vm_slot(id, dim);
+    vc_ent ve;   // DM_VK_VIEW_CHECK: a memo entry whose view img_destroy destroyed while the entry still held: dropped, the ID looked up again below
+    if (atomic_load_explicit(&vka_vc_on, memory_order_relaxed) && vm_hit(m, id, dim) && vc_live() && vc_find(m->v, &ve)) {
+        char what[64]; snprintf(what, sizeof what, "texture ID %d (dim %u) memo handed out", id, (unsigned)dim); vc_red(what, m->v, &ve); m->id = 0; }
     if (vm_hit(m, id, dim)) {
         if (m->im) { m->im->last_frame = vka_frame(); m->im->last_fence = vka_fence_last(); }
         if (actual) *actual = m->fmt;   // PEANUTS
@@ -4687,6 +4753,9 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = g_tver ? atomic_load_explicit(&g_tver[id], memory_order_acquire) : 0;
     vksm_stamp stamp = {0}; VkFormat fmt = VK_FORMAT_UNDEFINED; vka_img *im = NULL; VkImageView v = id_view(id, cb, dim, 0, &im, VK_FORMAT_UNDEFINED, &fmt, &stamp);   // PEANUTS(upstream-candidate)
     if (im) { im->last_frame = vka_frame(); im->last_fence = vka_fence_last(); }
+    vc_ent vl;   // DM_VK_VIEW_CHECK: a lookup that gives a destroyed view: nothing bound rather than the driver reading it
+    if (v && atomic_load_explicit(&vka_vc_on, memory_order_relaxed) && vc_live() && vc_find(v, &vl)) {
+        char what[64]; snprintf(what, sizeof what, "texture ID %d (dim %u) lookup handed out", id, (unsigned)dim); vc_red(what, v, &vl); if (actual) *actual = VK_FORMAT_UNDEFINED; return VK_NULL_HANDLE; }
     if (v && im && g_tver && !in_fb(im) && !relist_im_pending(im)) *m = (vmemo){id, dim, ver, gen, im, v, fmt, stamp};   // PEANUTS (not while its image waits to be remade: relist_im_pending)
     if (actual) *actual = fmt;   // PEANUTS
     return v;

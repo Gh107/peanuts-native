@@ -532,6 +532,8 @@ pub struct PnLiveControls {
     pub gar_memo: AtomicBool,
     /// `DM_VK_WATCHDOG`: IEEE-754 f32 bits for the stall watchdog's threshold in seconds; `0` = off (default `0.0`).
     pub watchdog_s_bits: AtomicU32,
+    /// `DM_VK_VIEW_CHECK`: check texture views against those the image cache destroyed before a descriptor write; a stale one is logged and its draw skipped (default `false`).
+    pub view_check: AtomicBool,
 }
 
 impl PnLiveControls {
@@ -796,6 +798,7 @@ impl PnLiveControls {
             ubm_hash: AtomicBool::new(true),
             gar_memo: AtomicBool::new(true),
             watchdog_s_bits: AtomicU32::new(0.0f32.to_bits()),
+            view_check: AtomicBool::new(false),
         }
     }
 
@@ -1058,6 +1061,9 @@ impl PnLiveControls {
             "DM_VK_WATCHDOG" => {
                 let s = v.and_then(parse_c_f32).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.0);
                 self.watchdog_s_bits.store(s.to_bits(), Ordering::Release);
+            }
+            "DM_VK_VIEW_CHECK" => {
+                self.view_check.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_TL_POLL" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1828,6 +1834,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_HANG_S",
     "DM_VK_HANG_EXIT",
     "DM_VK_WATCHDOG",
+    "DM_VK_VIEW_CHECK",
     "DM_VK_TL_POLL",
     "DM_VK_DONE_LAST",
     "DM_VK_UPLOAD_INFLIGHT_MB",

@@ -1800,6 +1800,10 @@ typedef struct PnLiveControls {
      * `DM_VK_WATCHDOG`: IEEE-754 f32 bits for the stall watchdog's threshold in seconds; `0` = off (default `0.0`).
      */
     PN_ATOMIC(uint32_t) watchdog_s_bits;
+    /**
+     * `DM_VK_VIEW_CHECK`: check texture views against those the image cache destroyed before a descriptor write; a stale one is logged and its draw skipped (default `false`).
+     */
+    PN_ATOMIC(bool) view_check;
 } PnLiveControls;
 
 /**

@@ -643,6 +643,7 @@ DM_VK_VALIDATE	developer	Diagnostics			text			both
 DM_VK_VATTR_CLEAR	developer	Graphics			text			both						
 DM_VK_VB_FILTER	developer	Graphics			text			both						
 DM_VK_VEGETATION	advanced	Graphics	Full vegetation		toggle			game		Game settings > Full vegetation				
+DM_VK_VIEW_CHECK	developer	Diagnostics			text			both						
 DM_VK_VIEW_LEARN	developer	Graphics			text			both						
 DM_VK_VIEW_RELIST	developer	Graphics			text			both						
 DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qualcomm's driver before 512.800	both						

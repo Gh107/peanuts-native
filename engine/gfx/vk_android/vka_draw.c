@@ -2600,7 +2600,13 @@ static void set_no_nulls(void) {
     }
 }
 // The writes of g_w bound: pushed (only what changed since the last push) or as a set, and the texture pool set
+// DM_VK_VIEW_CHECK (vka_tex.c): 0 when g_w names a view the image cache destroyed (its draw is skipped); one relaxed load while the check has recorded nothing
+static inline int views_ok(void) {
+    extern _Atomic int vka_vc_on; int vka_tex_views_ok(const VkWriteDescriptorSet *w, uint32_t n);
+    return !atomic_load_explicit(&vka_vc_on, memory_order_relaxed) || vka_tex_views_ok(g_w.w, g_w.n);
+}
 static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool) {
+    if (!views_ok()) return 0;
     uint64_t t2_ = g_prof ? cntvct() : 0;
     if (lay->push) { int ps = g_w.n ? push_same(bp, lay->layout) : 1;
                      if (ps == 0) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_w.n, g_w.w);
@@ -3902,6 +3908,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             }
             istart = ip && wv >= g_w.bi[i_wv].range && wp >= g_w.bi[i_wp].range && inst_snap(&RUN.base, p, i_ib, i_io, i_it, di, d)
                      && vka_scratch(4 * INST_CAP, 16, &i_ta) && vka_scratch(20, 4, &i_aa);
+            if (istart && !views_ok()) { g_skipped++; return; }   // (the run's push below bypasses sets_push)
             if (istart) {
                 vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ip); DY.pipe = ip; VB.valid = 0;
                 g_w.bi[i_wv].range = wv; g_w.bi[i_wp].range = wp;
