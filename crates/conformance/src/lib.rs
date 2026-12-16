@@ -8,6 +8,7 @@ pub mod combine;
 pub mod error;
 pub mod judge;
 pub mod known;
+pub mod paths;
 pub mod report;
 pub mod scenarios;
 pub mod state;
@@ -22,6 +23,7 @@ pub use judge::{
     judge_budgets, judge_report, judge_status, judge_tracked, row_is_legacy,
 };
 pub use known::{KnownEntries, KnownEntry, load_known, parse_known_file};
+pub use paths::{is_device_baseline_path, resolve_output_path};
 pub use report::{
     REPORT_SCHEMA, Report, device_key, driver_backend, load_report, report_has_force_flags,
     report_has_simulated,

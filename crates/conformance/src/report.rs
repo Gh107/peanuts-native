@@ -46,6 +46,18 @@ impl Report {
         self.value.get(key)
     }
 
+    pub fn platform(&self) -> Option<&str> {
+        platform_value(&self.value)
+    }
+
+    pub fn platform_label(&self) -> &str {
+        self.platform().unwrap_or("unknown")
+    }
+
+    pub fn is_desktop(&self) -> bool {
+        platform_is_desktop(self.platform())
+    }
+
     pub fn results(&self) -> &[Value] {
         self.value
             .get("results")
@@ -73,6 +85,10 @@ impl Report {
 
 pub fn load_report(path: &Path) -> Result<Report, InputError> {
     Report::load(path)
+}
+
+fn filter_matches_id(prefix: &str, id: &str) -> bool {
+    id == prefix || id.starts_with(prefix)
 }
 
 pub fn validate_report(path: &Path, raw: Value) -> Result<Report, InputError> {
@@ -162,20 +178,57 @@ pub fn validate_report(path: &Path, raw: Value) -> Result<Report, InputError> {
             }
         }
     }
-    if !filter.is_empty()
-        && !results.iter().any(|row| {
-            row.get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id == filter || id.starts_with(filter))
-        })
-    {
-        return Err(InputError::new(format!(
-            "report {}: filter {} matched no scenarios",
-            where_,
-            crate::value::quote_str(filter)
-        )));
+    if !filter.is_empty() {
+        let prefixes: Vec<&str> = filter
+            .split(',')
+            .map(str::trim)
+            .filter(|prefix| !prefix.is_empty())
+            .collect();
+        if prefixes.is_empty() {
+            return Err(InputError::new(format!(
+                "report {}: filter {} has no scenario prefixes",
+                where_,
+                crate::value::quote_str(filter)
+            )));
+        }
+        for prefix in prefixes {
+            let matched = results.iter().any(|row| {
+                row.get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| filter_matches_id(prefix, id))
+            });
+            if !matched {
+                return Err(InputError::new(format!(
+                    "report {}: filter {} matched no scenarios for {}",
+                    where_,
+                    crate::value::quote_str(filter),
+                    crate::value::quote_str(prefix)
+                )));
+            }
+        }
     }
     Ok(Report { value: raw })
+}
+
+fn platform_value(report: &Value) -> Option<&str> {
+    report
+        .get("platform")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|platform| !platform.is_empty())
+}
+
+pub fn platform_is_desktop(platform: Option<&str>) -> bool {
+    let Some(platform) = platform else {
+        return false;
+    };
+    let lower = platform.to_ascii_lowercase();
+    lower == "desktop"
+        || lower.starts_with("desktop/")
+        || lower.starts_with("desktop-")
+        || lower == "software"
+        || lower.starts_with("software/")
+        || lower.starts_with("software-")
 }
 
 pub fn driver_backend(report: &Report) -> String {
@@ -234,6 +287,10 @@ pub fn device_key(report: &Report) -> Result<String, InputError> {
 
 fn device_key_value(report: &Value) -> Result<String, InputError> {
     let simulated = report_has_simulated_value(report);
+    if platform_is_desktop(platform_value(report)) {
+        let key = desktop_device_key_value(report)?;
+        return Ok(format!("{}{}", key, if simulated { "-sim" } else { "" }));
+    }
     let key = driver_backend_value(report).to_lowercase();
     if key.contains('/') || key.contains('\\') || key == "." || key == ".." {
         return Err(InputError::new(format!(
@@ -242,4 +299,66 @@ fn device_key_value(report: &Value) -> Result<String, InputError> {
         )));
     }
     Ok(format!("{}{}", key, if simulated { "-sim" } else { "" }))
+}
+
+fn sanitize_device_key(text: &str) -> String {
+    let mut out = String::new();
+    let mut pending_dash = false;
+    for ch in text.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            if pending_dash && !out.is_empty() {
+                out.push('-');
+            }
+            pending_dash = false;
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            pending_dash = true;
+        }
+    }
+    out.chars()
+        .take(48)
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+fn desktop_device_key_value(report: &Value) -> Result<String, InputError> {
+    let mut names = Vec::new();
+    for (object, key) in [
+        ("device", "gpu_renderer"),
+        ("device", "driver_name"),
+        ("driver_profile", "gpu_name"),
+        ("driver_profile", "driver_name"),
+        ("driver_profile", "driver_info"),
+    ] {
+        if let Some(value) = report
+            .get(object)
+            .and_then(|value| value.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            names.push(value);
+        }
+    }
+    let joined = names.join(" ").to_ascii_lowercase();
+    for (needle, key) in [
+        ("llvmpipe", "llvmpipe"),
+        ("lavapipe", "lavapipe"),
+        ("softpipe", "softpipe"),
+        ("swiftshader", "swiftshader"),
+    ] {
+        if joined.contains(needle) {
+            return Ok(key.to_string());
+        }
+    }
+    for name in names {
+        let key = sanitize_device_key(name);
+        if !key.is_empty() {
+            return Ok(key);
+        }
+    }
+    Err(InputError::new(
+        "desktop report has no Vulkan device name for device_key",
+    ))
 }

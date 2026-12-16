@@ -9,7 +9,7 @@ use std::path::Path;
 use common::{
     TempDir, base_report, base_value, budget_broken_value, device_fail_value, fps_down_20_value,
     known_dir, legacy_value, load_scenarios_default, missing_metric_value, path_string, repo_root,
-    row, row_mut, run_cli, scenarios_path, simulated_report, simulated_value,
+    row, row_mut, run_cli, run_cli_in, scenarios_path, simulated_report, simulated_value,
     skip_after_pass_value, write_json, write_text,
 };
 use conformance::{
@@ -1113,6 +1113,347 @@ fn device_key_rule() {
     assert_eq!(device_key(&only_one).expect("key"), "qualcommstock-sim");
 }
 
+fn desktop_value(repo: &Path) -> Value {
+    let mut value = base_value(repo);
+    value["platform"] = json!("desktop");
+    value["vulkan_impl"] = json!("software:llvmpipe");
+    value["device"]["gpu_renderer"] = json!("llvmpipe (LLVM 20.1.2, 256 bits)");
+    value["device"]["driver_name"] = json!("llvmpipe");
+    value["device"]["selected_backend"] = json!("GenericFallback");
+    value
+}
+
+#[test]
+fn desktop_device_key_is_derived_from_vulkan_device() {
+    let repo = repo_root();
+    let desktop = report_from_value(desktop_value(&repo));
+    assert!(desktop.is_desktop());
+    assert_eq!(device_key(&desktop).expect("key"), "llvmpipe");
+    let mut lavapipe = desktop_value(&repo);
+    lavapipe["device"]["gpu_renderer"] = json!("Vulkan lavapipe");
+    lavapipe["device"]["driver_name"] = json!("lavapipe");
+    lavapipe["driver_profile"]["gpu_name"] = json!("lavapipe");
+    assert_eq!(
+        device_key(&report_from_value(lavapipe)).expect("key"),
+        "lavapipe"
+    );
+    let mut simulated = desktop_value(&repo);
+    simulated["results"][0]["simulated"] = json!(true);
+    assert_eq!(
+        device_key(&report_from_value(simulated)).expect("key"),
+        "llvmpipe-sim"
+    );
+    let mut other = desktop_value(&repo);
+    other["device"]["gpu_renderer"] = json!("Acme Software GPU (v2)");
+    other["device"]["driver_name"] = json!("Acme Software GPU");
+    other["driver_profile"]["gpu_name"] = json!("Acme Software GPU");
+    other["driver_profile"]["driver_name"] = json!("Acme Software GPU");
+    other["driver_profile"]["driver_info"] = json!("Acme driver");
+    other["device"]
+        .as_object_mut()
+        .expect("device")
+        .remove("gpu_renderer");
+    other["device"]
+        .as_object_mut()
+        .expect("device")
+        .remove("driver_name");
+    other["driver_profile"]
+        .as_object_mut()
+        .expect("profile")
+        .remove("gpu_name");
+    other["driver_profile"]
+        .as_object_mut()
+        .expect("profile")
+        .remove("driver_name");
+    other["driver_profile"]
+        .as_object_mut()
+        .expect("profile")
+        .remove("driver_info");
+    let err = device_key(&report_from_value(other)).expect_err("no vulkan device name");
+    assert!(err.to_string().contains("no Vulkan device name"), "{err}");
+}
+
+#[test]
+fn desktop_and_device_baselines_never_mix_both_directions() {
+    let repo = repo_root();
+    let temp = TempDir::new("desktop-baseline-mix");
+    let desktop_path = temp.path().join("desktop.json");
+    write_json(&desktop_path, &desktop_value(&repo));
+    let device_path = path_string(&common::baseline_path(&repo, "qualcommstock"));
+    let desktop_text = path_string(&desktop_path);
+
+    let desktop_vs_device = run_cli(&[
+        "compare".into(),
+        desktop_text.clone(),
+        "--baseline".into(),
+        device_path.clone(),
+    ]);
+    assert_eq!(desktop_vs_device.code, 2);
+    assert!(
+        desktop_vs_device
+            .stderr
+            .contains("desktop/software reports are correctness-only"),
+        "{}",
+        desktop_vs_device.stderr
+    );
+    assert!(desktop_vs_device.stderr.contains("platform mismatch"));
+    assert!(desktop_vs_device.stdout.is_empty());
+
+    let device_vs_desktop = run_cli(&[
+        "compare".into(),
+        device_path.clone(),
+        "--baseline".into(),
+        desktop_text.clone(),
+    ]);
+    assert_eq!(device_vs_desktop.code, 2);
+    assert!(device_vs_desktop.stderr.contains("platform mismatch"));
+    assert!(device_vs_desktop.stdout.is_empty());
+
+    let judge_run = run_cli(&[
+        "judge-run".into(),
+        desktop_text.clone(),
+        "--baseline".into(),
+        device_path.clone(),
+    ]);
+    assert_eq!(judge_run.code, 2);
+    assert!(judge_run.stderr.contains("platform mismatch"));
+
+    let reverse_judge_run = run_cli(&[
+        "judge-run".into(),
+        device_path.clone(),
+        "--baseline".into(),
+        desktop_text.clone(),
+    ]);
+    assert_eq!(reverse_judge_run.code, 2);
+    assert!(reverse_judge_run.stderr.contains("platform mismatch"));
+    assert!(reverse_judge_run.stdout.is_empty());
+
+    let device_path_text = path_string(&common::baseline_path(&repo, "qualcommstock"));
+    let raw_desktop_combined_device = run_cli(&[
+        "judge-run".into(),
+        desktop_text,
+        "--combined".into(),
+        device_path_text,
+    ]);
+    assert_eq!(raw_desktop_combined_device.code, 2);
+    assert!(
+        raw_desktop_combined_device
+            .stderr
+            .contains("cannot judge-run desktop/software report"),
+        "{}",
+        raw_desktop_combined_device.stderr
+    );
+    assert!(raw_desktop_combined_device.stdout.is_empty());
+}
+
+#[test]
+fn rejudge_and_combine_refuse_mixed_desktop_and_device_reports() {
+    let repo = repo_root();
+    let temp = TempDir::new("desktop-mix");
+    let desktop_path = temp.path().join("desktop.json");
+    write_json(&desktop_path, &desktop_value(&repo));
+    let device_path = temp.path().join("device.json");
+    write_json(&device_path, &base_value(&repo));
+    let desktop = path_string(&desktop_path);
+    let device = path_string(&device_path);
+
+    let rejudge = run_cli(&["rejudge".into(), desktop.clone(), device.clone()]);
+    assert_eq!(rejudge.code, 2);
+    assert!(
+        rejudge
+            .stderr
+            .contains("cannot rejudge desktop/software report"),
+        "{}",
+        rejudge.stderr
+    );
+
+    let combine = run_cli(&["combine".into(), desktop.clone(), device]);
+    assert_eq!(combine.code, 2);
+    assert!(
+        combine
+            .stderr
+            .contains("cannot combine desktop/software report"),
+        "{}",
+        combine.stderr
+    );
+}
+
+#[test]
+fn combine_refuses_writing_desktop_report_into_device_baselines() {
+    let repo = repo_root();
+    let temp = TempDir::new("desktop-baseline-write");
+    let desktop_path = temp.path().join("desktop.json");
+    write_json(&desktop_path, &desktop_value(&repo));
+    let baseline_dir = temp
+        .path()
+        .join("tests")
+        .join("conformance")
+        .join("baselines");
+    fs::create_dir_all(&baseline_dir).expect("baseline dir");
+    let output = baseline_dir.join("llvmpipe.json");
+    let proc = run_cli(&[
+        "combine".into(),
+        path_string(&desktop_path),
+        "--output".into(),
+        path_string(&output),
+    ]);
+    assert_eq!(proc.code, 2);
+    assert!(
+        proc.stderr.contains("device baseline path"),
+        "{}",
+        proc.stderr
+    );
+    assert!(!output.exists());
+
+    // Relative path from the baselines directory, as typed in the review.
+    let relative = run_cli_in(
+        &baseline_dir,
+        &[
+            "combine".into(),
+            path_string(&desktop_path),
+            "--output".into(),
+            "llvmpipe-relative.json".into(),
+        ],
+    );
+    assert_eq!(relative.code, 2);
+    assert!(
+        relative.stderr.contains("device baseline path"),
+        "{}",
+        relative.stderr
+    );
+    assert!(!baseline_dir.join("llvmpipe-relative.json").exists());
+
+    // Relative path with `tests/conformance/baselines` from the temp root.
+    let nested_relative = std::path::Path::new("tests")
+        .join("conformance")
+        .join("baselines")
+        .join("llvmpipe-nested.json");
+    let relative_nested = run_cli_in(
+        temp.path(),
+        &[
+            "combine".into(),
+            path_string(&desktop_path),
+            "--output".into(),
+            path_string(&nested_relative),
+        ],
+    );
+    assert_eq!(relative_nested.code, 2);
+    assert!(
+        relative_nested.stderr.contains("device baseline path"),
+        "{}",
+        relative_nested.stderr
+    );
+    assert!(!baseline_dir.join("llvmpipe-nested.json").exists());
+
+    // tests/testlab is also a device-report path.
+    let testlab_dir = temp.path().join("tests").join("testlab");
+    fs::create_dir_all(&testlab_dir).expect("testlab dir");
+    let testlab_output = testlab_dir.join("llvmpipe.json");
+    let in_testlab = run_cli(&[
+        "combine".into(),
+        path_string(&desktop_path),
+        "--output".into(),
+        path_string(&testlab_output),
+    ]);
+    assert_eq!(in_testlab.code, 2);
+    assert!(
+        in_testlab.stderr.contains("device baseline path"),
+        "{}",
+        in_testlab.stderr
+    );
+    assert!(!testlab_output.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn combine_refuses_symlinked_output_paths_into_device_baselines() {
+    let repo = repo_root();
+    let temp = TempDir::new("desktop-baseline-write-symlinks");
+    let desktop_path = temp.path().join("desktop.json");
+    write_json(&desktop_path, &desktop_value(&repo));
+    let baseline_dir = temp
+        .path()
+        .join("tests")
+        .join("conformance")
+        .join("baselines");
+    fs::create_dir_all(&baseline_dir).expect("baseline dir");
+
+    // A symlinked parent directory resolves into the baselines directory.
+    let symlink_dir = temp.path().join("bl");
+    std::os::unix::fs::symlink(&baseline_dir, &symlink_dir).expect("symlink baselines dir");
+    let via_symlink = run_cli(&[
+        "combine".into(),
+        path_string(&desktop_path),
+        "--output".into(),
+        path_string(&symlink_dir.join("llvmpipe.json")),
+    ]);
+    assert_eq!(via_symlink.code, 2);
+    assert!(
+        via_symlink.stderr.contains("device baseline path"),
+        "{}",
+        via_symlink.stderr
+    );
+    assert!(!baseline_dir.join("llvmpipe.json").exists());
+
+    // A symlinked output file resolves to the existing baseline file.
+    let existing = common::baseline_path(&repo, "qualcommstock");
+    let symlink_file = temp.path().join("link.json");
+    std::os::unix::fs::symlink(&existing, &symlink_file).expect("symlink baseline file");
+    let via_file_symlink = run_cli(&[
+        "combine".into(),
+        path_string(&desktop_path),
+        "--output".into(),
+        path_string(&symlink_file),
+    ]);
+    assert_eq!(via_file_symlink.code, 2);
+    assert!(
+        via_file_symlink.stderr.contains("device baseline path"),
+        "{}",
+        via_file_symlink.stderr
+    );
+
+    // A dangling symlink to a not-yet-existing baseline file still resolves
+    // into the baselines directory.
+    let dangling_target = baseline_dir.join("llvmpipe-dangling.json");
+    let dangling = temp.path().join("dangling.json");
+    std::os::unix::fs::symlink(&dangling_target, &dangling).expect("dangling baseline symlink");
+    let via_dangling = run_cli(&[
+        "combine".into(),
+        path_string(&desktop_path),
+        "--output".into(),
+        path_string(&dangling),
+    ]);
+    assert_eq!(via_dangling.code, 2);
+    assert!(
+        via_dangling.stderr.contains("device baseline path"),
+        "{}",
+        via_dangling.stderr
+    );
+    assert!(!dangling_target.exists());
+}
+
+#[cfg(not(unix))]
+#[test]
+#[ignore = "symlink tests require a Unix host"]
+fn combine_refuses_symlinked_output_paths_into_device_baselines() {}
+
+#[test]
+fn comma_only_report_filter_is_rejected() {
+    let repo = repo_root();
+    let temp = TempDir::new("comma-filter");
+    let mut value = base_value(&repo);
+    value["filter"] = json!(" , ");
+    let path = temp.path().join("comma.json");
+    write_json(&path, &value);
+    let proc = run_cli(&["rejudge".into(), path_string(&path)]);
+    assert_eq!(proc.code, 2);
+    assert!(
+        proc.stderr.contains("has no scenario prefixes"),
+        "{}",
+        proc.stderr
+    );
+}
+
 #[test]
 fn rejudge_fixture_matrix() {
     let repo = repo_root();
@@ -1396,7 +1737,12 @@ fn missing_scenarios_are_new_fail_unless_filtered() {
             .stdout
             .contains("NEW-FAIL  mem.alias  -  scenario missing from report")
     );
-    assert!(failed.stdout.contains("NEW-FAIL=1"));
+    let missing_count = common::scenario_count(&repo) - missing.results().len();
+    assert!(
+        failed
+            .stdout
+            .contains(&format!("NEW-FAIL={}", missing_count))
+    );
     assert!(failed.stdout.contains("NOT-RUN=0"));
 
     let mut filtered = rp6(&repo);
@@ -1415,13 +1761,54 @@ fn missing_scenarios_are_new_fail_unless_filtered() {
             .contains("NOT-RUN  mem.alias  -  filtered out by filter \"hal\"")
     );
     assert!(!not_run.stdout.contains("NEW-FAIL  "));
-    assert!(not_run.stdout.contains("PASS=2"));
-    let not_run_count = common::scenario_count(&repo) - filtered.results().len();
+    let filtered_pass = filtered.results().len();
+    assert!(not_run.stdout.contains(&format!("PASS={}", filtered_pass)));
+    let not_run_count = common::scenario_count(&repo) - filtered_pass;
     assert!(
         not_run
             .stdout
             .contains(&format!("NOT-RUN={}", not_run_count))
     );
+
+    let mut listed = rp6(&repo);
+    listed.value_mut()["filter"] = json!("hal.probe, hal.adaptive, mem.alias");
+    listed.value_mut()["results"]
+        .as_array_mut()
+        .expect("results")
+        .retain(|row| {
+            row["id"]
+                .as_str()
+                .is_some_and(|id| matches!(id, "hal.probe" | "hal.adaptive" | "mem.alias"))
+        });
+    let listed_path = temp.path().join("filtered-list.json");
+    write_json(&listed_path, listed.value());
+    let listed_proc = run_cli(&["rejudge".into(), path_string(&listed_path)]);
+    assert_eq!(listed_proc.code, 0, "{}", listed_proc.stderr);
+    let listed_pass = listed.results().len();
+    let listed_not_run = common::scenario_count(&repo) - listed_pass;
+    assert!(
+        listed_proc
+            .stdout
+            .contains(&format!("PASS={}", listed_pass))
+    );
+    assert!(
+        listed_proc
+            .stdout
+            .contains(&format!("NOT-RUN={}", listed_not_run))
+    );
+
+    let mut partial = rp6(&repo);
+    partial.value_mut()["filter"] = json!("hal.probe, mem.alias");
+    partial.value_mut()["results"]
+        .as_array_mut()
+        .expect("results")
+        .retain(|row| row["id"] == "hal.probe");
+    let partial_path = temp.path().join("filtered-list-partial.json");
+    write_json(&partial_path, partial.value());
+    let partial_proc = run_cli(&["rejudge".into(), path_string(&partial_path)]);
+    assert_eq!(partial_proc.code, 2, "{}", partial_proc.stdout);
+    assert!(partial_proc.stderr.contains("matched no scenarios"));
+    assert!(partial_proc.stderr.contains("mem.alias"));
 
     let mut empty = rp6(&repo);
     empty.value_mut()["results"] = json!([]);
