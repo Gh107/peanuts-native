@@ -331,6 +331,48 @@ class Telemetry(unittest.TestCase):
         log_sys = LOG + '[nxlaunch] env DM_VK_DRIVER=system\n'
         self.assertEqual(ds.read_log(log_sys)['driver'], 'system')
 
+    def test_route_sets_and_soak(self):
+        self.assertEqual(ds.expand_games('0100000000010000, mali-core,0100abc'), ['0100000000010000', '010015100B514000', '0100B99019412000', '0100210019428000', '0100ABC'])
+        for g in {g for x in ds.route_sets().values() for g in x}: self.assertTrue((REPO / 'games' / g / 'smoke.tsv').is_file(), g)   # every set's game has its route
+        r = ds.soak(ds.read_route(ROUTE), 30)
+        self.assertEqual((r['secs'], r['window'], r['reach'], r['shots']), (1800.0, (60.0, 1740.0), (2400, 60.0), [70.0, 95.0]))
+        self.assertEqual(ds.soak(ds.read_route('save\tnew\nreach\t1800@60\n'), 2)['window'], (60.0, 60.0))   # no window: from the reach second
+        with self.assertRaises(ds.Stop): ds.soak(ds.read_route(ROUTE), 1)
+
+    def test_screenshots(self):   # PNG thumbnails with every filter type, and shots judged against the baseline's own spread as regress.py does
+        import struct, zlib
+
+        def png(px, W, H, bpp=4):   # rows filtered in turn with filters 0..4, as an encoder may
+            raw, prev = b'', bytes(W * bpp)
+            for y in range(H):
+                row, f, out = bytes(px[y * W * bpp:(y + 1) * W * bpp]), y % 5, bytearray()
+                for i, v in enumerate(row):
+                    a, b, c = (row[i - bpp], prev[i], prev[i - bpp]) if i >= bpp else (0, prev[i], 0)
+                    p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    out.append((v - (0, a, b, (a + b) // 2, a if pa <= pb and pa <= pc else b if pb <= pc else c)[f]) & 255)
+                raw += bytes([f]) + bytes(out); prev = row
+            chunk = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+            return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 6 if bpp == 4 else 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+        W, H = 32, 20
+        grad = [v for y in range(H) for x in range(W) for v in (x * 8, y * 12, (x * y) % 256, 255)]
+        self.assertEqual(ds.png_thumb(png(grad, W, H), 2, 1), [(60, 114, 68), (188, 114, 112)])   # box averages of each half
+        rgb = [v for i, v in enumerate(grad) if i % 4 != 3]
+        self.assertEqual(ds.png_thumb(png(rgb, W, H, 3), 2, 1), ds.png_thumb(png(grad, W, H), 2, 1))
+        self.assertIsNone(ds.png_thumb(b'not a png', 2, 2))
+        good = png(grad, W, H)
+        for bad in (good[:60], good[:33] + good[40:], good[:-40]):   # cut off, a short header, a cut stream: no thumbnail, never an exception
+            self.assertIsNone(ds.png_thumb(bad, 2, 1))
+        self.assertIsNone(ds.shot_hashes(good[:60]))
+        same, black = ds.shot_hashes(png(grad, W, H)), ds.shot_hashes(png([0, 0, 0, 255] * (W * H), W, H))
+        self.assertEqual(ds.shot_distance(same, same), (0, 0.0))
+        route = ds.read_route(ROUTE)
+        ok = run(reached=True, fps=59.8, shots={'70': same})
+        self.assertEqual(ds.judge([ok, ok], [ok], route)[0], 'PASS')
+        status, why, _, d = ds.judge([ok, ok], [dict(ok, shots={'70': black})], route)
+        self.assertEqual(status, 'REGRESSION'); self.assertTrue(why[0].startswith('screenshot at 70 s differs'), why)
+        status, _, _, d = ds.judge([ok, ok], [dict(ok, shots={'70': black}), ok], route)   # one candidate run caught a fade: not every run shows it
+        self.assertEqual((status, d['shots']['70']['rgb_diff']), ('PASS', 0.0)); self.assertGreater(d['shots']['70']['worst_rgb_diff'], 100)
+
     def test_gpu_counters_per_frame(self):   # tools/gpuctr's windows over the game's frame rate; `na` (a counter the GPU lacks) stays na and is not compared
         text = ('gpuctr gpu hwcpipe_id=14 cores=4 bus_width=128\ngpuctr skip name=frag_cy msg=x\n'
                 'gpuctr t_ms=1000 dt_ms=1000 ext_rd_by=900000000 ext_wr_by=600000000 gpu_cy=300000000 frag_cy=na tiler_cy=6000000\n'
