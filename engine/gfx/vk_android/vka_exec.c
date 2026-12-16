@@ -1403,6 +1403,9 @@ static void copy_bt_swbcn(const p_copy_b2t *c, int to_tex, vka_img *im, VkImageA
                                                                       (unsigned long long)c->src, (unsigned long long)span, nf);
             goto out;
         }
+        // vka_rp_flush_wait submits the command buffer as it stands: no pass open, no clear or uniform update pending (the replay loop's order before a copy; kept if it changes)
+        if (vka_rp_is_open()) VRED_ONCE("buffer → texture copy into software-decoded BCn: a render pass was still open before the wait for its source: ended here");
+        vka_rp_end(); vka_ub_flush();   // (no-ops when nothing is open or pending)
         vka_barrier(g_cb);
         VkBufferCopy bc = {o, rb.off, span};
         vk.vkCmdCopyBuffer(g_cb, b, rb.buf, 1, &bc);

@@ -71,6 +71,8 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertNotIn("vkCmdCopyImageToBuffer", sw)
         self.assertIn("vka_bcn_copy_span(", sw)
         self.assertIn("vka_rp_flush_wait()", sw)
+        # the slow path's mid-submission flush runs with no pass open and the uniform updates flushed
+        self.assertLess(sw.index("vka_rp_end(); vka_ub_flush();"), sw.index("vka_rp_flush_wait()"))
         self.assertIn("vka_bcn_fallback_decode(", sw)
         # every exit after a successful malloc frees it
         self.assertEqual(sw.count("malloc("), 1)
