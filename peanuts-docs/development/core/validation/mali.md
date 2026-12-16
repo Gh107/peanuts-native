@@ -40,6 +40,10 @@ ARM Mali devices test `MaliStock` (`VK_DRIVER_ID_ARM_PROPRIETARY`, `driver_id = 
 | **Anbernic RG406V** (`malistock-sim`) | `T820` / API 33 | Mali-G57 (`v1.r40p0-01eac0`, SimMali) | `post-0.1.5` (`6c1d71352`, repeat-3) | **10/10 PASS-FALLBACK** (`8` fallback incl. `gfx.clear.readback`) | `0x00` / `ShadowBufferPool` | **41.43** (`11.90 ms` median, spread `2.17%`) | `—` (median baseline) | `—` |
 | `INFINIX Infinix X6833B` | `MT6789` / API 34 / `60 Hz` | Mali-G57 MC2 (`v1.r32p1-01eac0`, ID 9, **Vulkan 1.1.177**) | `0.1.5` (`7080434de`, Std) | **1/9 PASS, 8 SKIP** (`vka_init()` unavailable `< 1.2+`) | `0x00` / `ShadowBufferPool` | `SKIP` (`< 1.2+` floor) | `SKIP` | `SKIP` |
 | `INFINIX Infinix X6833B` | `MT6789` / API 34 / `60 Hz` | Mali-G57 MC2 (`v1.r32p1-01eac0`, ID 9, **Vulkan 1.1.177**) | `0.1.5` (`7080434de`, SimMali) | **1/9 PASS, 8 SKIP** (`vka_init()` unavailable `< 1.2+`) | `0x00` / `ShadowBufferPool` | `SKIP` (`< 1.2+` floor) | `SKIP` | `SKIP` |
+| `Xiaomi 2407FPN8EG` | `MT6989` / API 36 / `120 Hz` | Mali-G720-Immortalis MC12 (`v1.r44p1-01eac0`, ID 9) | `0.1.5` (`7080434de`, Std) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **91.15** (`3.384 / 10.971 ms`) | `0.000 MiB` (`0 B`) | `+0.58 MiB` (`slope 0.51 MiB`) |
+| `Xiaomi 2407FPN8EG` | `MT6989` / API 36 / `120 Hz` | Mali-G720-Immortalis MC12 (`v1.r44p1-01eac0`, ID 9) | `0.1.5` (`7080434de`, SimMali) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **83.62** (`3.404 / 11.959 ms`) | `0.000 MiB` (`0 B`) | `+0.25 MiB` (`slope 0.25 MiB`) |
+| `Xiaomi 2511FPC34G` | `MT6899` / API 37 / `120 Hz` | Mali-G720 MC8 (`v1.r49p1-03bet0`, ID 9) | `0.1.5` (`7080434de`, Std) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **85.22** (`3.327 / 11.734 ms`) | `0.000 MiB` (`0 B`) | `+0.05 MiB` (`slope 0.00 MiB`) |
+| `Xiaomi 2511FPC34G` | `MT6899` / API 37 / `120 Hz` | Mali-G720 MC8 (`v1.r49p1-03bet0`, ID 9) | `0.1.5` (`7080434de`, SimMali) | **9/9 PASS-FALLBACK** (`7` fallback) | `0x00` / `ShadowBufferPool` | **91.97** (`2.598 / 10.873 ms`) | `0.000 MiB` (`0 B`) | `+0.09 MiB` (`slope 0.03 MiB`) |
 
 ## Key ARM Mali findings
 
