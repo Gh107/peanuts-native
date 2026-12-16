@@ -21,6 +21,7 @@ members = [
     "rt-scheduler",
     "rt-pso",
     "rt-host",
+    "desktop-host",
 ]
 
 [workspace.package]

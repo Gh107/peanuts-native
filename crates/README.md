@@ -34,6 +34,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | build | [golden](golden/README.md) | Byte-for-byte parity of each Rust build step with the Python tool it replaces |
 | tool | [nvn-ir-gen](nvn-ir-gen/README.md) | Writes the command records' C header and Rust types from their schema |
 | tool | [conformance](conformance/README.md) | The judge and combiner of conformance reports |
+| testhost | [desktop-host](desktop-host/README.md) | The replay's conformance run on an x86_64 Linux desktop (lavapipe), correctness only |
 
 The layer `backend` (`rt-vk-backend`, `rt-nvn`) is in the script's table for the Vulkan output and the NVN front end; no
 crate of it exists yet.

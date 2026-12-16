@@ -1,0 +1,42 @@
+[package]
+name = "desktop-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Headless x86_64 Linux build of the Vulkan conformance replay with a Rust platform layer"
+
+[lib]
+name = "desktop_host"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "desktop-host"
+path = "src/main.rs"
+
+[features]
+default = []
+# Build and link the C conformance replay and its Rust platform layer. Off by
+# default so the workspace gate builds only the pure Rust CLI, compiles no C
+# replay and needs no desktop replay Linux/Vulkan headers. No other crate turns
+# it on, and rust_core_gate.py builds the workspace without --all-features, so
+# the gate's workspace run stays free of C.
+native-replay = ["dep:cc", "dep:rt-config", "dep:rt-gpu-hal", "dep:rt-memory", "dep:rt-rendergraph", "dep:rt-scheduler", "dep:rt-pso", "dep:rt-texture", "dep:rt-framegen", "dep:rt-companion"]
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+miniz_oxide.workspace = true
+rt-config = { path = "../rt-config", optional = true }
+rt-gpu-hal = { path = "../rt-gpu-hal", optional = true }
+rt-memory = { path = "../rt-memory", optional = true }
+rt-rendergraph = { path = "../rt-rendergraph", optional = true }
+rt-scheduler = { path = "../rt-scheduler", optional = true }
+rt-pso = { path = "../rt-pso", optional = true }
+rt-texture = { path = "../rt-texture", optional = true }
+rt-framegen = { path = "../rt-framegen", optional = true }
+rt-companion = { path = "../rt-companion", optional = true }
+serde_json.workspace = true
+conformance = { path = "../conformance" }
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.build-dependencies]
+cc = { version = "1", optional = true }

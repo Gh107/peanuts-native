@@ -1,0 +1,762 @@
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn main() {
+    match real_main() {
+        Ok(0) => {}
+        Ok(code) => std::process::exit(code),
+        Err(err) => {
+            eprintln!("desktop-host: {err}");
+            std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn main() {
+    eprintln!("desktop-host: only supported on x86_64 Linux");
+    std::process::exit(2);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg_attr(not(feature = "native-replay"), allow(dead_code))]
+mod linux {
+    use std::collections::HashSet;
+    #[cfg(feature = "native-replay")]
+    use std::ffi::CString;
+    use std::fs;
+    #[cfg(feature = "native-replay")]
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+
+    use conformance::is_device_baseline_path;
+    use serde_json::{Value, json};
+
+    const DEFAULT_FILTER: &str = "hal.probe,hal.adaptive,mem.alias";
+    const DEFAULT_OUT: &str = "crates/target/desktop-run/report.json";
+
+    #[cfg(feature = "native-replay")]
+    unsafe extern "C" {
+        fn nxhost_conformance_run(
+            filter: *const std::ffi::c_char,
+            out_json_path: *const std::ffi::c_char,
+            force_shadow: std::ffi::c_int,
+            force_bcn_fallback: std::ffi::c_int,
+            force_no_null_desc: std::ffi::c_int,
+        ) -> std::ffi::c_int;
+    }
+
+    struct Args {
+        filter: String,
+        out: PathBuf,
+        force_shadow: bool,
+        force_bcn_fallback: bool,
+        force_no_null_desc: bool,
+    }
+
+    fn usage() -> &'static str {
+        "usage: desktop-host [--filter id[,id...]] [--out report.json] [--force-shadow] [--force-bcn-fallback] [--force-no-null-desc]"
+    }
+
+    fn parse_args() -> Result<Args, String> {
+        let mut filter = DEFAULT_FILTER.to_string();
+        let mut out = PathBuf::from(DEFAULT_OUT);
+        let mut force_shadow = false;
+        let mut force_bcn_fallback = false;
+        let mut force_no_null_desc = false;
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "-h" | "--help" => return Err(usage().to_string()),
+                "--filter" => {
+                    filter = args
+                        .next()
+                        .ok_or_else(|| "--filter requires a value".to_string())?;
+                }
+                "--out" => {
+                    out = PathBuf::from(
+                        args.next()
+                            .ok_or_else(|| "--out requires a value".to_string())?,
+                    );
+                }
+                "--force-shadow" => force_shadow = true,
+                "--force-bcn-fallback" => force_bcn_fallback = true,
+                "--force-no-null-desc" => force_no_null_desc = true,
+                other => return Err(format!("unknown argument {other}\n{}", usage())),
+            }
+        }
+        Ok(Args {
+            filter,
+            out,
+            force_shadow,
+            force_bcn_fallback,
+            force_no_null_desc,
+        })
+    }
+
+    #[cfg(feature = "native-replay")]
+    fn path_cstring(path: &Path) -> Result<CString, String> {
+        CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| format!("path contains NUL: {}", path.display()))
+    }
+
+    fn ensure_parent(path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_report(path: &Path, report: &Value) -> Result<(), String> {
+        ensure_parent(path)?;
+        // Re-check after create_dir_all: creating a parent component can change
+        // how the path resolves, and the write must still never land in a
+        // device baseline.
+        reject_device_baseline(path)?;
+        let mut text = serde_json::to_string_pretty(report)
+            .map_err(|e| format!("cannot format report: {e}"))?;
+        text.push('\n');
+        fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    }
+
+    fn report_string<'a>(report: &'a Value, object: &str, key: &str) -> &'a str {
+        report
+            .get(object)
+            .and_then(|value| value.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    }
+
+    fn desktop_vulkan_impl(report: &Value) -> Result<&'static str, String> {
+        let mut haystack = String::new();
+        for (object, key) in [
+            ("device", "gpu_renderer"),
+            ("device", "driver_name"),
+            ("driver_profile", "gpu_name"),
+            ("driver_profile", "driver_name"),
+            ("driver_profile", "driver_info"),
+        ] {
+            haystack.push_str(report_string(report, object, key));
+            haystack.push(' ');
+        }
+        let lower = haystack.to_ascii_lowercase();
+        if lower.contains("llvmpipe") {
+            Ok("software:llvmpipe")
+        } else if lower.contains("lavapipe") {
+            Ok("software:lavapipe")
+        } else if lower.contains("softpipe") {
+            Ok("software:softpipe")
+        } else if lower.contains("swiftshader") {
+            Ok("software:swiftshader")
+        } else {
+            let name = haystack.trim();
+            let name = if name.is_empty() {
+                "unknown Vulkan device"
+            } else {
+                name
+            };
+            Err(format!(
+                "the desktop lane requires a software Vulkan driver (llvmpipe/lavapipe); got {name}"
+            ))
+        }
+    }
+
+    // A desktop report is correctness-only evidence for the software Vulkan path.
+    // Reuse the existing platform and vulkan_impl fields; no extra field is needed.
+    fn tag_desktop_report(report: &mut Value) -> Result<(), String> {
+        let vulkan_impl = desktop_vulkan_impl(report)?;
+        let Some(object) = report.as_object_mut() else {
+            return Err("report JSON is not an object".to_string());
+        };
+        object.insert("platform".to_string(), Value::String("desktop".to_string()));
+        object.insert(
+            "vulkan_impl".to_string(),
+            Value::String(vulkan_impl.to_string()),
+        );
+        Ok(())
+    }
+
+    fn parse_filter(raw: &str) -> Result<Vec<String>, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("--filter is empty; pass a scenario id or prefix".to_string());
+        }
+        let tokens: Vec<String> = trimmed
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        if tokens.is_empty() {
+            return Err(format!(
+                "--filter \"{trimmed}\" has no scenario ids; pass ids or prefixes separated by commas"
+            ));
+        }
+        Ok(tokens)
+    }
+
+    #[cfg(feature = "native-replay")]
+    fn run_one(
+        filter: &str,
+        out: &Path,
+        force_shadow: bool,
+        force_bcn_fallback: bool,
+        force_no_null_desc: bool,
+    ) -> Result<i32, String> {
+        ensure_parent(out)?;
+        let c_filter = CString::new(filter).map_err(|_| "filter contains NUL".to_string())?;
+        let c_out = path_cstring(out)?;
+        let rc = unsafe {
+            nxhost_conformance_run(
+                c_filter.as_ptr(),
+                c_out.as_ptr(),
+                force_shadow as std::ffi::c_int,
+                force_bcn_fallback as std::ffi::c_int,
+                force_no_null_desc as std::ffi::c_int,
+            )
+        };
+        Ok(rc as i32)
+    }
+
+    fn read_report(path: &Path) -> Result<Value, String> {
+        let text = fs::read_to_string(path)
+            .map_err(|e| format!("cannot read report {}: {e}", path.display()))?;
+        serde_json::from_str(&text)
+            .map_err(|e| format!("invalid report JSON {}: {e}", path.display()))
+    }
+
+    fn create_temp_dir() -> Result<PathBuf, String> {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        for attempt in 0..100u32 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = base.join(format!("peanuts-desktop-{pid}-{nanos:x}-{attempt}"));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Ok(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
+            }
+        }
+        Err("cannot create a temporary report directory".to_string())
+    }
+
+    #[cfg(feature = "native-replay")]
+    fn report_rows(report: &Value) -> Vec<Value> {
+        report
+            .get("results")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn id_matches(token: &str, id: &str) -> bool {
+        id == token || id.starts_with(token)
+    }
+
+    fn describe_bad_row(id: &str, status: &str, detail: &str) -> String {
+        let what = if status == "SKIP" {
+            "did not run"
+        } else {
+            "did not pass"
+        };
+        if detail.is_empty() {
+            format!("scenario {id} {what} (status {status})")
+        } else {
+            format!("scenario {id} {what} (status {status}): {detail}")
+        }
+    }
+
+    // Every requested scenario must have a PASS or PASS-FALLBACK row: a SKIP or FAIL
+    // exits 1, and a filter that matches no scenario exits 2.
+    fn validate_results(tokens: &[String], rows: &[Value]) -> Result<(), (i32, String)> {
+        let mut missing = Vec::new();
+        let mut bad = Vec::new();
+        if tokens.is_empty() {
+            if rows.is_empty() {
+                return Err((2, "report has no scenario results".to_string()));
+            }
+            for row in rows {
+                let id = row.get("id").and_then(Value::as_str).unwrap_or("?");
+                let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+                if status != "PASS" && status != "PASS-FALLBACK" {
+                    let detail = row.get("detail").and_then(Value::as_str).unwrap_or("");
+                    bad.push(describe_bad_row(id, status, detail));
+                }
+            }
+        } else {
+            for token in tokens {
+                let matched: Vec<&Value> = rows
+                    .iter()
+                    .filter(|row| {
+                        row.get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| id_matches(token, id))
+                    })
+                    .collect();
+                if matched.is_empty() {
+                    missing.push(format!("filter '{token}' matched no scenario"));
+                    continue;
+                }
+                for row in matched {
+                    let id = row.get("id").and_then(Value::as_str).unwrap_or("?");
+                    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+                    if status != "PASS" && status != "PASS-FALLBACK" {
+                        let detail = row.get("detail").and_then(Value::as_str).unwrap_or("");
+                        bad.push(describe_bad_row(id, status, detail));
+                    }
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let mut msg = missing.join("\n  ");
+            if !bad.is_empty() {
+                msg.push_str("\n  ");
+                msg.push_str(&bad.join("\n  "));
+            }
+            return Err((2, msg));
+        }
+        if !bad.is_empty() {
+            return Err((1, bad.join("\n  ")));
+        }
+        Ok(())
+    }
+
+    fn report_ran_vka_scenario(report: &Value) -> bool {
+        report
+            .get("results")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    row.get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| id != "hal.probe")
+                })
+            })
+    }
+
+    fn merge_reports(raw_filter: &str, reports: &[Value]) -> Result<Value, String> {
+        // Metadata comes from the last run that initialized vka (any non-probe scenario),
+        // not from the probe-only hal.probe run.
+        let mut base = reports
+            .iter()
+            .rev()
+            .find(|report| report_ran_vka_scenario(report))
+            .or_else(|| reports.last())
+            .cloned()
+            .ok_or_else(|| "no reports to merge".to_string())?;
+        let mut results = Vec::new();
+        let mut seen = HashSet::new();
+        let mut duration = 0.0f64;
+        for report in reports {
+            if let Some(v) = report
+                .get("summary")
+                .and_then(|s| s.get("duration_sec"))
+                .and_then(Value::as_f64)
+            {
+                duration += v;
+            }
+            if let Some(rows) = report.get("results").and_then(Value::as_array) {
+                for row in rows {
+                    let id = row
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    if seen.insert(id) {
+                        results.push(row.clone());
+                    }
+                }
+            }
+        }
+        let mut passed = 0u64;
+        let mut passed_fallback = 0u64;
+        let mut failed = 0u64;
+        let mut skipped = 0u64;
+        for row in &results {
+            match row.get("status").and_then(Value::as_str) {
+                Some("PASS") => passed += 1,
+                Some("PASS-FALLBACK") => {
+                    passed += 1;
+                    passed_fallback += 1;
+                }
+                Some("SKIP") => skipped += 1,
+                _ => failed += 1,
+            }
+        }
+        if let Some(obj) = base.as_object_mut() {
+            obj.insert("filter".to_string(), Value::String(raw_filter.to_string()));
+            obj.insert("results".to_string(), Value::Array(results));
+            obj.insert(
+                "summary".to_string(),
+                json!({
+                    "passed": passed,
+                    "passed_fallback": passed_fallback,
+                    "failed": failed,
+                    "skipped": skipped,
+                    "duration_sec": (duration * 1000.0).round() / 1000.0,
+                }),
+            );
+        }
+        let bcn_active = reports.iter().any(|report| {
+            report
+                .get("simulation")
+                .and_then(|s| s.get("bcn_fallback_active"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        });
+        if let Some(sim) = base.get_mut("simulation").and_then(Value::as_object_mut) {
+            sim.insert("bcn_fallback_active".to_string(), Value::Bool(bcn_active));
+        }
+        Ok(base)
+    }
+
+    // The C runner always writes into a private temp directory, never directly to
+    // --out: a crash or kill during a scenario therefore cannot leave an untagged
+    // android/native report at --out. Only a report that was read back and tagged
+    // desktop/software is written to --out.
+    fn collect_run_reports<F>(
+        tokens: &[String],
+        raw_filter: &str,
+        mut run: F,
+    ) -> Result<(Value, bool), String>
+    where
+        F: FnMut(&str, &Path) -> Result<i32, String>,
+    {
+        let temp_dir = create_temp_dir()?;
+        let result = (|| {
+            let mut reports = Vec::new();
+            let mut any_failed = false;
+            for (idx, token) in tokens.iter().enumerate() {
+                let path = temp_dir.join(format!("report-{idx}.json"));
+                let rc = run(token, &path)?;
+                if rc < 0 {
+                    return Err(format!("conformance runner returned {rc} for {token}"));
+                }
+                let mut value = read_report(&path)?;
+                tag_desktop_report(&mut value)?;
+                reports.push(value);
+                if rc != 0 {
+                    any_failed = true;
+                }
+            }
+            let mut merged = if reports.len() == 1 {
+                reports.pop().expect("one report")
+            } else {
+                merge_reports(raw_filter, &reports)?
+            };
+            tag_desktop_report(&mut merged)?;
+            Ok((merged, any_failed))
+        })();
+        let _ = fs::remove_dir_all(&temp_dir);
+        result
+    }
+
+    fn reject_device_baseline(out: &Path) -> Result<(), String> {
+        // A desktop report may never land in a device baseline directory. This
+        // runs before anything is deleted or written so the old path is untouched.
+        if is_device_baseline_path(out) {
+            return Err(format!(
+                "refusing to write desktop/software report to device baseline path {}; desktop reports are correctness-only and never device baselines",
+                out.display()
+            ));
+        }
+        Ok(())
+    }
+
+    fn remove_old_report(out: &Path) -> Result<(), String> {
+        // A crash or failed init must not leave an older passing report at --out.
+        match fs::remove_file(out) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("cannot remove old report {}: {e}", out.display())),
+        }
+    }
+
+    #[cfg(feature = "native-replay")]
+    pub fn real_main() -> Result<i32, String> {
+        let args = parse_args()?;
+        reject_device_baseline(&args.out)?;
+        let tokens = parse_filter(&args.filter)?;
+        let raw = args.filter.trim().to_string();
+        remove_old_report(&args.out)?;
+        desktop_host::preflight_vulkan()?;
+        desktop_host::keep_rt_symbols();
+        desktop_host::init_runtime();
+
+        let (report, any_failed) = collect_run_reports(&tokens, &raw, |token, path| {
+            run_one(
+                token,
+                path,
+                args.force_shadow,
+                args.force_bcn_fallback,
+                args.force_no_null_desc,
+            )
+        })?;
+        write_report(&args.out, &report)?;
+        let rows = report_rows(&report);
+        if let Err((code, msg)) = validate_results(&tokens, &rows) {
+            eprintln!("desktop-host: {msg}");
+            return Ok(code);
+        }
+        if any_failed {
+            eprintln!("desktop-host: conformance runner reported failures");
+            return Ok(1);
+        }
+        Ok(0)
+    }
+
+    #[cfg(not(feature = "native-replay"))]
+    pub fn real_main() -> Result<i32, String> {
+        let args = parse_args()?;
+        reject_device_baseline(&args.out)?;
+        let _tokens = parse_filter(&args.filter)?;
+        let _ = (
+            args.force_shadow,
+            args.force_bcn_fallback,
+            args.force_no_null_desc,
+        );
+        remove_old_report(&args.out)?;
+        Err(
+            "native C replay is not built; rebuild with --features native-replay \
+             (testlab.py run --level 2 enables it)"
+                .to_string(),
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn row(id: &str, status: &str) -> Value {
+            json!({"id": id, "status": status, "detail": ""})
+        }
+
+        fn tokens(list: &[&str]) -> Vec<String> {
+            list.iter().map(|s| (*s).to_string()).collect()
+        }
+
+        #[test]
+        fn accepts_pass_rows_for_requested_ids() {
+            let rows = vec![row("hal.probe", "PASS"), row("mem.alias", "PASS-FALLBACK")];
+            assert!(validate_results(&tokens(&["hal.probe", "mem.alias"]), &rows).is_ok());
+        }
+
+        #[test]
+        fn skip_exits_one() {
+            let rows = vec![row("hal.probe", "PASS"), row("hal.adaptive", "SKIP")];
+            let (code, msg) = validate_results(&tokens(&["hal.probe", "hal.adaptive"]), &rows)
+                .expect_err("SKIP must fail");
+            assert_eq!(code, 1);
+            assert!(msg.contains("hal.adaptive"), "{msg}");
+            assert!(msg.contains("did not run"), "{msg}");
+        }
+
+        #[test]
+        fn fail_exits_one() {
+            let rows = vec![row("mem.alias", "FAIL")];
+            let (code, _) = validate_results(&tokens(&["mem.alias"]), &rows).expect_err("FAIL");
+            assert_eq!(code, 1);
+        }
+
+        #[test]
+        fn unmatched_filter_exits_two() {
+            let rows = vec![row("hal.probe", "PASS")];
+            let (code, msg) = validate_results(&tokens(&["hal.probe", "mem.alais"]), &rows)
+                .expect_err("unmatched id");
+            assert_eq!(code, 2);
+            assert!(msg.contains("mem.alais"), "{msg}");
+            assert!(msg.contains("matched no scenario"), "{msg}");
+        }
+
+        #[test]
+        fn empty_report_exits_two() {
+            let (code, _) = validate_results(&tokens(&["nothing.here"]), &[]).expect_err("no rows");
+            assert_eq!(code, 2);
+        }
+
+        #[test]
+        fn merge_keeps_vka_run_metadata() {
+            let probe = json!({
+                "results": [row("hal.probe", "PASS")],
+                "simulation": {"bcn_fallback_active": false},
+            });
+            let adaptive = json!({
+                "results": [row("hal.adaptive", "PASS")],
+                "simulation": {"bcn_fallback_active": true},
+            });
+            let merged = merge_reports("hal.probe,hal.adaptive", &[probe, adaptive]).unwrap();
+            assert_eq!(merged["simulation"]["bcn_fallback_active"], json!(true));
+        }
+
+        #[test]
+        fn empty_and_comma_only_filters_are_rejected() {
+            let err = parse_filter("").expect_err("empty filter");
+            assert!(err.contains("--filter is empty"), "{err}");
+            let err = parse_filter(" , , ").expect_err("comma-only filter");
+            assert!(err.contains("has no scenario ids"), "{err}");
+            assert_eq!(
+                parse_filter("hal.probe, mem.alias").expect("ids"),
+                tokens(&["hal.probe", "mem.alias"])
+            );
+        }
+
+        #[test]
+        fn device_baseline_output_paths_are_refused() {
+            let dir = new_temp_dir("baseline-guard");
+            let baseline = dir
+                .join("tests")
+                .join("conformance")
+                .join("baselines")
+                .join("qualcommstock.json");
+            fs::create_dir_all(baseline.parent().expect("baseline parent")).expect("create dir");
+            fs::write(&baseline, "{}\n").expect("write baseline");
+            let err = reject_device_baseline(&baseline).expect_err("device baseline path");
+            assert!(err.contains("device baseline path"), "{err}");
+            reject_device_baseline(&dir.join("desktop.json")).expect("desktop report path");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn write_report_refuses_missing_parent_dotdot_symlink_into_baselines() {
+            let dir = new_temp_dir("write-recheck");
+            let baselines = dir.join("tests").join("conformance").join("baselines");
+            fs::create_dir_all(&baselines).expect("create baselines");
+            let baseline = baselines.join("qualcommstock.json");
+            let baseline_bytes = b"{\"baseline_marker\":true}\n";
+            fs::write(&baseline, baseline_bytes).expect("write baseline");
+            let link = dir.join("link");
+            std::os::unix::fs::symlink(&baselines, &link).expect("symlink baselines");
+
+            let out = dir
+                .join("missing")
+                .join("..")
+                .join("link")
+                .join("qualcommstock.json");
+            let err = write_report(&out, &json!({"platform": "desktop"}))
+                .expect_err("write_report must refuse a resolved baseline path");
+            assert!(err.contains("device baseline path"), "{err}");
+            assert_eq!(
+                fs::read(&baseline).expect("read baseline"),
+                baseline_bytes,
+                "refusal modified the existing baseline"
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn tags_llvmpipe_report_as_desktop_software() {
+            let mut report = json!({
+                "platform": "android",
+                "vulkan_impl": "native",
+                "arch": "x86_64",
+                "device": {
+                    "gpu_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+                    "driver_name": "llvmpipe",
+                    "selected_backend": "GenericFallback",
+                },
+                "driver_profile": {"gpu_name": "llvmpipe (LLVM 20.1.2, 256 bits)"},
+                "results": [row("hal.probe", "PASS")],
+            });
+            tag_desktop_report(&mut report).expect("tag");
+            assert_eq!(report["platform"], json!("desktop"));
+            assert_eq!(report["vulkan_impl"], json!("software:llvmpipe"));
+            assert_eq!(report["arch"], json!("x86_64"));
+            assert_eq!(
+                report["device"]["selected_backend"],
+                json!("GenericFallback")
+            );
+        }
+
+        #[test]
+        fn tags_other_software_drivers() {
+            let mut report = json!({
+                "platform": "android",
+                "vulkan_impl": "native",
+                "device": {"driver_name": "swiftshader"},
+            });
+            tag_desktop_report(&mut report).expect("tag");
+            assert_eq!(report["vulkan_impl"], json!("software:swiftshader"));
+            let mut hardware = json!({
+                "platform": "android",
+                "vulkan_impl": "native",
+                "device": {"gpu_renderer": "AMD Radeon 780M Graphics (RADV PHOENIX)"},
+            });
+            let err = tag_desktop_report(&mut hardware).expect_err("hardware must be refused");
+            assert!(err.contains("requires a software Vulkan driver"), "{err}");
+            assert_eq!(hardware["platform"], json!("android"));
+            assert_eq!(hardware["vulkan_impl"], json!("native"));
+        }
+
+        fn new_temp_dir(prefix: &str) -> PathBuf {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir().join(format!(
+                "desktop-host-{prefix}-{}-{nanos}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).expect("temp dir");
+            dir
+        }
+
+        #[test]
+        fn single_id_runner_writes_only_to_a_temp_dir_and_crash_leaves_no_out_report() {
+            let dir = new_temp_dir("crash");
+            let out = dir.join("out.json");
+            let mut seen: Vec<PathBuf> = Vec::new();
+            let result =
+                collect_run_reports(&tokens(&["hal.probe"]), "hal.probe", |_token, path| {
+                    seen.push(path.to_path_buf());
+                    fs::write(
+                        path,
+                        "{\"platform\":\"android\",\"vulkan_impl\":\"native\",\"results\":[]}\n",
+                    )
+                    .expect("write raw report");
+                    Err("conformance runner crashed".to_string())
+                });
+            assert!(result.is_err(), "a crash must fail the run");
+            assert_eq!(seen.len(), 1);
+            assert_ne!(seen[0], out, "the C runner must not write to --out");
+            assert!(!out.exists(), "a crash must leave no report at --out");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn single_id_report_is_tagged_desktop_before_it_reaches_out() {
+            let dir = new_temp_dir("tagged");
+            let out = dir.join("out.json");
+            let mut runner_path = PathBuf::new();
+            let (report, any_failed) =
+                collect_run_reports(&tokens(&["hal.probe"]), "hal.probe", |_token, path| {
+                    runner_path = path.to_path_buf();
+                    assert!(!out.exists(), "old --out must be gone while the runner runs");
+                    fs::write(
+                        path,
+                        "{\"platform\":\"android\",\"vulkan_impl\":\"native\",\"device\":{\"gpu_renderer\":\"llvmpipe (LLVM 20.1.2, 256 bits)\"},\"results\":[{\"id\":\"hal.probe\",\"status\":\"PASS\"}]}\n",
+                    )
+                    .expect("write raw report");
+                    Ok(0)
+                })
+                .expect("collect report");
+            assert!(!any_failed);
+            assert_ne!(runner_path, out);
+            assert_eq!(report["platform"], json!("desktop"));
+            assert_eq!(report["vulkan_impl"], json!("software:llvmpipe"));
+            write_report(&out, &report).expect("write tagged report");
+            let written = read_report(&out).expect("read tagged report");
+            assert_eq!(written["platform"], json!("desktop"));
+            assert_eq!(written["vulkan_impl"], json!("software:llvmpipe"));
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn real_main() -> Result<i32, String> {
+    linux::real_main()
+}

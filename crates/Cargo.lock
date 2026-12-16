@@ -210,6 +210,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-host"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "cc",
+ "conformance",
+ "miniz_oxide",
+ "rt-companion",
+ "rt-config",
+ "rt-framegen",
+ "rt-gpu-hal",
+ "rt-memory",
+ "rt-pso",
+ "rt-rendergraph",
+ "rt-scheduler",
+ "rt-texture",
+ "serde_json",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
