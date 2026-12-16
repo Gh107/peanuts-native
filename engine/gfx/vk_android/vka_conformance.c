@@ -6,9 +6,7 @@
 #include "vk_android.h"
 #include "vka_hal.h"
 #include "vka_selftest_spv.h"
-#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
 #include "../../include/pn_gpu_hal.h"
-#endif
 #if defined(TESTLAB_INJECT_DEVLOST) && defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"   // (hal.watchdog's injected device loss keeps the host running: hang_exit)
 #endif
@@ -851,9 +849,8 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     memcpy(&px_bg, rb, 4);
     memcpy(&px_tri, rb + 16, 4);
     uint32_t want_bg = rgba8_of(cc.rgba), want_tri = rgba8_of(CONF_TINT);
-    int bg_diff = rgba8_max_diff(px_bg, want_bg);
-    int tri_diff = rgba8_max_diff(px_tri, want_tri);
-    int rgba8_ok = ok && bg_diff <= 1 && tri_diff <= 1;
+    int32_t bg_diff = 0, tri_diff = 0;
+    int rgba8_ok = ok && pn_gfx_clear_readback_check(px_bg, px_tri, want_bg, want_tri, 1, &bg_diff, &tri_diff);
     out->rgba8_ok = rgba8_ok ? 1 : 0;
     out->metrics_mask |= CM_RGBA8_OK;
     if (!rgba8_ok) {
@@ -1254,10 +1251,6 @@ static conf_status_t run_hal_watchdog(ANativeWindow *w, conf_res_t *out) {
 static conf_status_t run_gfx_clear_readback(ANativeWindow *w, conf_res_t *out) {
     (void)w;
     if (!ensure_vka(out)) return CONF_SKIP;
-#if !(defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL)
-    snprintf(out->detail, sizeof out->detail, "rt-gpu-hal Rust library not linked");
-    return CONF_SKIP;
-#else
     conf_pool_t pool;
     const size_t sz = 16u << 20;
     if (!conf_pool_create(&pool, sz, "conformance gfx.clear.readback")) {
@@ -1323,7 +1316,6 @@ static conf_status_t run_gfx_clear_readback(ANativeWindow *w, conf_res_t *out) {
         return CONF_FAIL;
     }
     return CONF_PASS;
-#endif
 }
 
 static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
@@ -1407,7 +1399,7 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
             if (!mtl_wait(s->fence, 2000000000ull)) bad++;
             uint32_t g0 = 0, g1 = 0;
             memcpy(&g0, rb, 4); memcpy(&g1, rb + 16, 4);
-            if (rgba8_max_diff(g0, rgba8_of(col0)) > 1 || rgba8_max_diff(g1, rgba8_of(col1)) > 1) bad++;
+            if (!pn_gfx_clear_readback_check(g0, g1, rgba8_of(col0), rgba8_of(col1), 1, NULL, NULL)) bad++;
             mtl_tex_release(&s->rt0);
             mtl_tex_release(&s->rt1);
             s->active = 0;
