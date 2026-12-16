@@ -204,6 +204,54 @@ int main(void) {
             run = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
             self.assertEqual(run.returncode, 0, f"host C test failed:\n{run.stdout}\n{run.stderr}")
 
+    @unittest.skipUnless(HOST_CC is not None, "No host C compiler installed")
+    def test_host_tiled_wb_level_geometry_for_field_shapes(self) -> None:
+        # tiled_wb_record's per-level arithmetic (vka_tex.c) on the shapes of a field log: RGBA16F (0x29) 256x256 with its mip 1,
+        # R16 (0x6) 192x192 and 96x96. Each level must be accepted, lie inside the texture and not overlap the next one
+        c_test = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "nvn_deswizzle.h"
+#include "nvn_tex.h"
+
+static void check(int fmt, uint32_t w, uint32_t h, uint32_t levels, uint32_t bpb_img) {
+    nvn_texdesc d = {1 /* 2D */, fmt, 0, 0, w, h, 1, levels, 0};
+    nvn_texlayout L; nvn_tex_layout(&d, &L);
+    uint64_t end_prev = 0;
+    for (uint32_t lv = 0; lv < levels; lv++) {
+        uint32_t row, rows, slices, bpb; uint64_t base; unsigned th, td;
+        int rc = nvn_deswizzle_geom(&d, lv, 0, &row, &rows, &slices, &base, &th, &td, &bpb);
+        printf("fmt %#x %ux%u level %u\n", fmt, w, h, lv); fflush(stdout);   /* (a failing assert below follows this line) */
+        assert(!rc && !td && slices == 1 && bpb == bpb_img && base % 4 == 0);
+        uint32_t gobs = nvn_tex_level_gobs(&d, lv);
+        uint64_t bytes = (uint64_t)gobs * ((rows + (8u << th) - 1) >> (3 + th)) * (512u << th);
+        assert(gobs && bytes && base + bytes <= L.size);
+        assert(base >= end_prev);   /* levels in order, no overlap */
+        assert(row == ((w >> lv ? w >> lv : 1) * bpb_img) && rows == (h >> lv ? h >> lv : 1));
+        end_prev = base + bytes;
+    }
+}
+int main(void) {
+    check(0x29, 256, 256, 9, 8);   /* RGBA16F, the full chain (mip 1 = 128x128) */
+    check(0x6, 192, 192, 8, 2);    /* R16 */
+    check(0x6, 96, 96, 7, 2);
+    return 0;
+}
+"""
+        gfx = ROOT / "engine" / "gfx"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            test_c = tmp_dir / "wb_geom_test.c"
+            exe = tmp_dir / ("wb_geom_test.exe" if os.name == "nt" else "wb_geom_test")
+            test_c.write_text(c_test, encoding="utf-8")
+            cmd = [HOST_CC, "-O1", "-Wall", f"-I{gfx / 'tex'}", f"-I{gfx / 'nvn'}", str(gfx / "tex" / "nvn_deswizzle.c"),
+                   str(gfx / "nvn" / "nvn_tex.c"), str(test_c), "-o", str(exe), "-lm"]
+            comp = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(comp.returncode, 0, f"host C test compile failed:\n{comp.stdout}\n{comp.stderr}")
+            run = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 0, f"host C test failed:\n{run.stdout}\n{run.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()
