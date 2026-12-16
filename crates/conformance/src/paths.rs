@@ -1,67 +1,104 @@
+use std::collections::VecDeque;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-// Resolve an output path the way the OS will create it: make it absolute,
-// follow symlinks (including a dangling final symlink) and canonicalize the
-// deepest existing ancestor so parent symlinks are followed even when the
-// file does not exist yet.
-pub fn resolve_output_path(path: &Path) -> PathBuf {
-    let mut absolute = if path.is_absolute() {
+enum Part {
+    Prefix(OsString),
+    Root,
+    Parent,
+    Normal(OsString),
+}
+
+fn path_parts(path: &Path) -> VecDeque<Part> {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Prefix(prefix) => Some(Part::Prefix(prefix.as_os_str().to_os_string())),
+            Component::RootDir => Some(Part::Root),
+            Component::CurDir => None,
+            Component::ParentDir => Some(Part::Parent),
+            Component::Normal(name) => Some(Part::Normal(name.to_os_string())),
+        })
+        .collect()
+}
+
+// Resolve an output path the way the OS will create it: make it absolute and
+// resolve component by component, following each existing symlink (including a
+// dangling final symlink) and applying `..` to the resolved prefix. A `..`
+// after a component that does not exist cannot be resolved the way the OS
+// will; fail closed instead of guessing.
+fn resolve_output_path_checked(path: &Path) -> Option<PathBuf> {
+    let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(path)
     };
-    // canonicalize() resolves a symlink only when its target exists. Follow the
-    // final component explicitly so a dangling link still resolves to the path
-    // the write would create.
-    for _ in 0..40 {
-        let Ok(meta) = fs::symlink_metadata(&absolute) else {
-            break;
-        };
-        if !meta.file_type().is_symlink() {
-            break;
-        }
-        let Ok(target) = fs::read_link(&absolute) else {
-            break;
-        };
-        absolute = if target.is_absolute() {
-            target
-        } else {
-            match absolute.parent() {
-                Some(parent) => parent.join(target),
-                None => target,
+    let mut pending = path_parts(&absolute);
+    let mut resolved = PathBuf::new();
+    let mut missing = false;
+    let mut followed = 0usize;
+    while let Some(part) = pending.pop_front() {
+        match part {
+            Part::Prefix(prefix) => {
+                resolved.clear();
+                resolved.push(prefix);
+                missing = false;
             }
-        };
-    }
-    if let Ok(resolved) = absolute.canonicalize() {
-        return resolved;
-    }
-    let mut existing = absolute.as_path();
-    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
-    while !existing.exists() {
-        let Some(name) = existing.file_name() else {
-            break;
-        };
-        suffix.push(name.to_os_string());
-        match existing.parent() {
-            Some(parent) if parent != existing => existing = parent,
-            _ => break,
+            Part::Root => {
+                resolved.push(Component::RootDir.as_os_str());
+                missing = false;
+            }
+            Part::Parent => {
+                if missing {
+                    return None;
+                }
+                if resolved.file_name().is_some() {
+                    resolved.pop();
+                }
+            }
+            Part::Normal(name) => {
+                if missing {
+                    resolved.push(name);
+                    continue;
+                }
+                let candidate = resolved.join(&name);
+                match fs::symlink_metadata(&candidate) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        followed += 1;
+                        if followed > 40 {
+                            return None;
+                        }
+                        let target = fs::read_link(&candidate).ok()?;
+                        for part in path_parts(&target).into_iter().rev() {
+                            pending.push_front(part);
+                        }
+                    }
+                    Ok(_) => resolved = candidate,
+                    Err(_) => {
+                        missing = true;
+                        resolved = candidate;
+                    }
+                }
+            }
         }
     }
-    let mut resolved = existing
-        .canonicalize()
-        .unwrap_or_else(|_| existing.to_path_buf());
-    for name in suffix.iter().rev() {
-        resolved.push(name);
-    }
-    resolved
+    Some(resolved)
+}
+
+// If a `..` follows a non-existing component the input cannot be resolved
+// safely and the input is returned unchanged; is_device_baseline_path treats
+// that as a refusal.
+pub fn resolve_output_path(path: &Path) -> PathBuf {
+    resolve_output_path_checked(path).unwrap_or_else(|| path.to_path_buf())
 }
 
 pub fn is_device_baseline_path(path: &Path) -> bool {
-    let resolved = resolve_output_path(path);
+    let Some(resolved) = resolve_output_path_checked(path) else {
+        return true;
+    };
     let parts: Vec<String> = resolved
         .components()
         .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase())
@@ -72,4 +109,60 @@ pub fn is_device_baseline_path(path: &Path) -> bool {
     parts
         .windows(2)
         .any(|pair| pair[0] == "tests" && pair[1] == "testlab")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!(
+            "conformance-paths-{name}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn missing_parent_before_symlinked_baselines_is_refused() {
+        let dir = temp_dir("missing-dotdot");
+        let baselines = dir.join("tests").join("conformance").join("baselines");
+        fs::create_dir_all(&baselines).expect("create baselines");
+        let link = dir.join("link");
+        symlink(&baselines, &link).expect("symlink baselines");
+
+        let attack = dir
+            .join("missing")
+            .join("..")
+            .join("link")
+            .join("qualcommstock.json");
+        assert!(
+            is_device_baseline_path(&attack),
+            "missing/../link into baselines must be refused"
+        );
+        assert!(
+            is_device_baseline_path(&link.join("qualcommstock.json")),
+            "existing symlink into baselines must be refused"
+        );
+        assert!(
+            !is_device_baseline_path(&dir.join("missing").join("report.json")),
+            "plain missing output path must stay allowed"
+        );
+
+        // An existing component before `..` is resolved after following the link.
+        let through_link = link.join("..").join("report.json");
+        let direct = baselines.join("..").join("report.json");
+        assert_eq!(
+            resolve_output_path(&through_link),
+            resolve_output_path(&direct)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
