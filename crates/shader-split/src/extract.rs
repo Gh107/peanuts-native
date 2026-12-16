@@ -12,6 +12,7 @@ use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use archives::lz4_block::decompress_lz4_block;
+use archives::nso::{decompress_nso_image, NSO_MAGIC};
 use archives::nup::{NupCodec, NupNode, NupPackage, NupReader, NupSubtree};
 use archives::pfs0::Pfs0Reader;
 use archives::romfs::RomFsReader;
@@ -22,6 +23,7 @@ use archives::unityfs::{
     TypeTreeCache, TypeValue, UnityFsReader, CLASS_SHADER, UNITYFS_MAGIC,
 };
 use archives::yaz0::{decompress_slice_with_limit, YAZ0_MAGIC};
+use archives::zstd_dec::{decompress_slice_with_limit as zstd_decompress_with_limit, ZSTD_MAGIC};
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 use sha2::{Digest, Sha256};
 
@@ -1471,11 +1473,20 @@ fn is_ushaderbytecode_v2_blob(d: &[u8], label: &str) -> bool {
         .is_ok_and(|r| r.shader_count() > 0 && r.code_offset() <= d.len() as u64)
 }
 
-/// Scans an in-memory blob recursively (Yaz0, SARC, UnityFS, SerializedFile, UE .pak,
+/// Scans an in-memory blob recursively (Zstd, Yaz0, NSO0, SARC, UnityFS, SerializedFile, UE .pak,
 /// `.ushaderbytecode` v2, BNSH, BAHS, MSHD, GLSLC, inline UE), feeding `out`.
 pub fn scan_blob(d: &[u8], label: &str, out: &mut ShaderCollector) -> Result<(), SplitError> {
+    scan_blob_with_limit(d, label, out, DEFAULT_MAX_BLOB_BYTES)
+}
+
+fn scan_blob_with_limit(
+    d: &[u8],
+    label: &str,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
     let mut budgets: Option<[usize; 2]> = None;
-    scan_blob_inner(d, label, out, 0, &mut budgets)
+    scan_blob_inner(d, label, out, 0, &mut budgets, max_blob_bytes)
 }
 
 fn scan_blob_inner(
@@ -1484,6 +1495,7 @@ fn scan_blob_inner(
     out: &mut ShaderCollector,
     depth: usize,
     left: &mut Option<[usize; 2]>,
+    max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
     if depth > NEST_DEPTH_LIMIT {
         return Err(bad(
@@ -1493,24 +1505,6 @@ fn scan_blob_inner(
     }
 
     let stored = d.len();
-    let owned_yaz0: Vec<u8>;
-    let data: &[u8] = if d.starts_with(&YAZ0_MAGIC) && d.len() >= 16 {
-        if let Some(b) = left.as_mut() {
-            let claimed = u32::from_be_bytes([d[4], d[5], d[6], d[7]]) as usize;
-            if claimed > b[1] {
-                return Err(bad(
-                    label,
-                    format!("Yaz0 archive members expand to more than {NEST_DEPTH_LIMIT} times the file"),
-                ));
-            }
-            b[1] -= claimed;
-        }
-        owned_yaz0 = decompress_slice_with_limit(d, DEFAULT_MAX_BLOB_BYTES)?;
-        &owned_yaz0
-    } else {
-        d
-    };
-
     if let Some(b) = left.as_mut() {
         if stored > b[0] {
             return Err(bad(
@@ -1519,7 +1513,99 @@ fn scan_blob_inner(
             ));
         }
         b[0] -= stored;
-    } else {
+    }
+
+    let mut owned_buf: Option<Vec<u8>> = None;
+    let mut cur_depth = depth;
+    loop {
+        let cur = owned_buf.as_deref().unwrap_or(d);
+        if cur.starts_with(&ZSTD_MAGIC) {
+            if cur_depth + 1 > NEST_DEPTH_LIMIT {
+                return Err(bad(
+                    label,
+                    format!("archives nested more than {NEST_DEPTH_LIMIT} deep"),
+                ));
+            }
+            let exp_limit = match left.as_ref() {
+                Some(b) => max_blob_bytes.min(b[1]),
+                None => max_blob_bytes,
+            };
+            let dec = match zstd_decompress_with_limit(cur, exp_limit) {
+                Ok(v) => v,
+                Err(archives::ArchiveError::SizeLimitExceeded { .. })
+                    if left.as_ref().is_some_and(|b| b[1] < max_blob_bytes) =>
+                {
+                    return Err(bad(
+                        label,
+                        format!(
+                            "Zstd archive members expand to more than {NEST_DEPTH_LIMIT} times the file"
+                        ),
+                    ));
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if let Some(b) = left.as_mut() {
+                b[1] -= dec.len();
+            }
+            owned_buf = Some(dec);
+            cur_depth += 1;
+        } else if cur.starts_with(&YAZ0_MAGIC) && cur.len() >= 16 {
+            if cur_depth + 1 > NEST_DEPTH_LIMIT {
+                return Err(bad(
+                    label,
+                    format!("archives nested more than {NEST_DEPTH_LIMIT} deep"),
+                ));
+            }
+            if let Some(b) = left.as_mut() {
+                let claimed = u32::from_be_bytes([cur[4], cur[5], cur[6], cur[7]]) as usize;
+                if claimed > b[1] {
+                    return Err(bad(
+                        label,
+                        format!("Yaz0 archive members expand to more than {NEST_DEPTH_LIMIT} times the file"),
+                    ));
+                }
+                b[1] -= claimed;
+            }
+            let dec = decompress_slice_with_limit(cur, max_blob_bytes)?;
+            owned_buf = Some(dec);
+            cur_depth += 1;
+        } else if cur.starts_with(&NSO_MAGIC) {
+            if cur_depth + 1 > NEST_DEPTH_LIMIT {
+                return Err(bad(
+                    label,
+                    format!("archives nested more than {NEST_DEPTH_LIMIT} deep"),
+                ));
+            }
+            let exp_limit = match left.as_ref() {
+                Some(b) => max_blob_bytes.min(b[1]),
+                None => max_blob_bytes,
+            };
+            let img = match decompress_nso_image(cur, exp_limit) {
+                Ok(v) => v,
+                Err(archives::ArchiveError::SizeLimitExceeded { .. })
+                    if left.as_ref().is_some_and(|b| b[1] < max_blob_bytes) =>
+                {
+                    return Err(bad(
+                        label,
+                        format!(
+                            "NSO0 archive members expand to more than {NEST_DEPTH_LIMIT} times the file"
+                        ),
+                    ));
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if let Some(b) = left.as_mut() {
+                b[1] -= img.len();
+            }
+            owned_buf = Some(img);
+            cur_depth += 1;
+        } else {
+            break;
+        }
+    }
+
+    let data: &[u8] = owned_buf.as_deref().unwrap_or(d);
+    if left.is_none() {
         *left = Some([
             NEST_DEPTH_LIMIT.saturating_mul(data.len()),
             NEST_DEPTH_LIMIT.saturating_mul(data.len()),
@@ -1530,13 +1616,14 @@ fn scan_blob_inner(
         let mut sarc = SarcReader::open(Cursor::new(data))?;
         let entries = sarc.entries().to_vec();
         for entry in entries {
-            let member_bytes = sarc.open_entry(&entry)?.read_to_vec_bounded(DEFAULT_MAX_BLOB_BYTES)?;
+            let member_bytes = sarc.open_entry(&entry)?.read_to_vec_bounded(max_blob_bytes)?;
             scan_blob_inner(
                 &member_bytes,
                 &format!("{label}/{}", entry.name),
                 out,
-                depth + 1,
+                cur_depth + 1,
                 left,
+                max_blob_bytes,
             )?;
         }
         return Ok(());
@@ -1550,7 +1637,7 @@ fn scan_blob_inner(
             &CommonStringTable::empty(),
             &mut trees,
             out,
-            DEFAULT_MAX_BLOB_BYTES,
+            max_blob_bytes,
         );
     }
 
@@ -1560,11 +1647,11 @@ fn scan_blob_inner(
     }
 
     if data.len() >= 0x2d && parse_pak_footer(&mut Cursor::new(data), data.len() as u64).is_ok() {
-        return scan_ue_pak(Cursor::new(data), label, None, out, DEFAULT_MAX_BLOB_BYTES);
+        return scan_ue_pak(Cursor::new(data), label, None, out, max_blob_bytes);
     }
 
     if is_ushaderbytecode_v2_blob(data, label) {
-        return scan_ushaderbytecode_v2(Cursor::new(data), label, out, DEFAULT_MAX_BLOB_BYTES);
+        return scan_ushaderbytecode_v2(Cursor::new(data), label, out, max_blob_bytes);
     }
 
     if data.starts_with(&BAHS_MAGIC) {
@@ -1593,7 +1680,7 @@ fn scan_blob_inner(
     }
 
     if !bnsh_found {
-        let ue_inline = extract_ue_inline_shaders(data, label, DEFAULT_MAX_BLOB_BYTES)?;
+        let ue_inline = extract_ue_inline_shaders(data, label, max_blob_bytes)?;
         if !ue_inline.is_empty() {
             out.extend(ue_inline)?;
             return Ok(());
@@ -1690,7 +1777,7 @@ fn scan_reader<R: Read + Seek>(
         let entries = sarc.entries().to_vec();
         for entry in entries {
             let member = sarc.open_entry(&entry)?.read_to_vec_bounded(max_blob_bytes)?;
-            scan_blob(&member, &format!("{label}/{}", entry.name), out)?;
+            scan_blob_with_limit(&member, &format!("{label}/{}", entry.name), out, max_blob_bytes)?;
         }
         return Ok(());
     }
@@ -1709,14 +1796,38 @@ fn scan_reader<R: Read + Seek>(
     let mut buf = Vec::with_capacity(total_size as usize);
     buf.extend_from_slice(&head[..head_len]);
     reader.read_to_end(&mut buf)?;
+    if head_len >= 4 && head[0..4] == ZSTD_MAGIC {
+        // Decompress Zstd within `max_blob_bytes` and drop the compressed buffer before scanning.
+        let decoded = zstd_decompress_with_limit(&buf, max_blob_bytes)?;
+        drop(buf);
+        return scan_blob_with_limit(&decoded, label, out, max_blob_bytes);
+    }
+    if head_len >= 4 && head[0..4] == NSO_MAGIC {
+        // Decompress NSO0 within `max_blob_bytes` and drop the raw NSO buffer before scanning.
+        let image = decompress_nso_image(&buf, max_blob_bytes)?;
+        drop(buf);
+        return scan_blob_with_limit(&image, label, out, max_blob_bytes);
+    }
     if head_len >= 16 && head[0..4] == YAZ0_MAGIC {
         // Decompress Yaz0 within `max_blob_bytes` and drop the compressed buffer before scanning.
         let decoded = decompress_slice_with_limit(&buf, max_blob_bytes)?;
         drop(buf);
-        return scan_blob(&decoded, label, out);
+        return scan_blob_with_limit(&decoded, label, out, max_blob_bytes);
     }
 
-    scan_blob(&buf, label, out)
+    scan_blob_with_limit(&buf, label, out, max_blob_bytes)
+}
+
+fn scan_file_path_with_label(
+    path: &Path,
+    rel: &str,
+    label: &str,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
+    let meta = std::fs::metadata(path)?;
+    let f = BufReader::new(File::open(path)?);
+    scan_reader(f, meta.len(), rel, label, out, max_blob_bytes)
 }
 
 /// Scans a single file on disk using streaming decompression/readers and bounded member reads.
@@ -1726,18 +1837,41 @@ pub fn scan_file_path(
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
-    let meta = std::fs::metadata(path)?;
-    let f = BufReader::new(File::open(path)?);
     let label = format!("/{rel}");
-    scan_reader(f, meta.len(), rel, &label, out, max_blob_bytes)
+    scan_file_path_with_label(path, rel, &label, out, max_blob_bytes)
 }
 
-/// Streams a directory tree (`RomFS` folder), scanning each file in deterministic POSIX `/` order.
+/// Streams a directory tree (`RomFS` folder or dump root with `exefs/` + `romfs/`),
+/// scanning each file in deterministic POSIX `/` order.
 pub fn scan_directory(
     romfs_dir: &Path,
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
+    let romfs_sub = romfs_dir.join("romfs");
+    let exefs_sub = romfs_dir.join("exefs");
+    if romfs_sub.is_dir() && exefs_sub.is_dir() && exefs_sub.join("main").is_file() {
+        let mut exefs_files = Vec::new();
+        collect_files_recursive(&exefs_sub, &exefs_sub, &mut exefs_files)?;
+        exefs_files.sort_by(|a, b| a.1.cmp(&b.1));
+        for (abs, rel) in exefs_files {
+            let label = if rel == "main" {
+                "main".to_string()
+            } else {
+                format!("main/{rel}")
+            };
+            scan_file_path_with_label(&abs, &rel, &label, out, max_blob_bytes)?;
+        }
+
+        let mut romfs_files = Vec::new();
+        collect_files_recursive(&romfs_sub, &romfs_sub, &mut romfs_files)?;
+        romfs_files.sort_by(|a, b| a.1.cmp(&b.1));
+        for (abs, rel) in romfs_files {
+            scan_file_path(&abs, &rel, out, max_blob_bytes)?;
+        }
+        return Ok(());
+    }
+
     let mut files = Vec::new();
     collect_files_recursive(romfs_dir, romfs_dir, &mut files)?;
     files.sort_by(|a, b| a.1.cmp(&b.1));
@@ -1811,7 +1945,7 @@ pub fn scan_pfs0<R: Read + Seek>(
     Ok(())
 }
 
-/// Streams raw (`codec == 0`) files from a NUP package subtree (`Romfs` or `Exefs`) via `Read + Seek`.
+/// Streams raw (`codec == 0`) and Zstd-compressed (`codec == 1`) files from a NUP package subtree (`Romfs` or `Exefs`) via `Read + Seek`.
 pub fn scan_nup_subtree<R: Read + Seek>(
     nup: &mut NupReader<R>,
     pkg: &NupPackage,
@@ -1822,7 +1956,7 @@ pub fn scan_nup_subtree<R: Read + Seek>(
     scan_nup_subtree_prefixed(nup, pkg, subtree, None, out, max_blob_bytes)
 }
 
-/// Streams raw (`codec == 0`) files from a NUP package subtree (`Romfs` or `Exefs`) via `Read + Seek`,
+/// Streams raw (`codec == 0`) and Zstd-compressed (`codec == 1`) files from a NUP package subtree (`Romfs` or `Exefs`) via `Read + Seek`,
 /// using `label_prefix` (for example `"/aoc/8"`) when provided instead of the default `"main"` / `""` root prefix.
 pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
     nup: &mut NupReader<R>,
@@ -1869,15 +2003,6 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
     for (rel, f) in files {
-        if f.codec != NupCodec::Raw {
-            return Err(SplitError::MalformedContainer {
-                where_label: rel.clone(),
-                reason: format!(
-                    "unsupported NUP file codec {:?} (requires CPython fallback)",
-                    f.codec
-                ),
-            });
-        }
         let label = match label_prefix {
             Some(pfx) => {
                 let trimmed = pfx.trim_end_matches('/');
@@ -1888,12 +2013,70 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
                 }
             }
             None => match subtree {
-                NupSubtree::Exefs => format!("main/{rel}"),
+                NupSubtree::Exefs => {
+                    if rel == "main" {
+                        "main".to_string()
+                    } else {
+                        format!("main/{rel}")
+                    }
+                }
                 _ => format!("/{rel}"),
             },
         };
-        let bounded = BufReader::new(nup.open_file_node(&f)?);
-        scan_reader(bounded, f.size, &rel, &label, out, max_blob_bytes)?;
+        match f.codec {
+            NupCodec::Raw => {
+                let bounded = BufReader::new(nup.open_file_node(&f)?);
+                scan_reader(bounded, f.size, &rel, &label, out, max_blob_bytes)?;
+            }
+            NupCodec::Zstd => {
+                if f.size > max_blob_bytes as u64 {
+                    if is_known_non_shader_media_ext(&rel) {
+                        continue;
+                    }
+                    return Err(bad(
+                        &rel,
+                        format!(
+                            "file size {} exceeds bounded scan limit {max_blob_bytes}",
+                            f.size
+                        ),
+                    ));
+                }
+                if f.extent_stored > max_blob_bytes as u64 {
+                    return Err(bad(
+                        &rel,
+                        format!(
+                            "compressed extent size {} exceeds bounded scan limit {max_blob_bytes}",
+                            f.extent_stored
+                        ),
+                    ));
+                }
+                let mut compressed = Vec::with_capacity(f.extent_stored as usize);
+                {
+                    let mut bounded = nup.open_file_stored_extent(&f)?;
+                    bounded.read_to_end(&mut compressed)?;
+                }
+                let decoded = zstd_decompress_with_limit(&compressed, max_blob_bytes)?;
+                drop(compressed);
+                if decoded.len() as u64 != f.size {
+                    return Err(bad(
+                        &rel,
+                        format!(
+                            "Zstd NUP entry decompressed to {} bytes, expected {}",
+                            decoded.len(),
+                            f.size
+                        ),
+                    ));
+                }
+                scan_reader(
+                    Cursor::new(&decoded),
+                    decoded.len() as u64,
+                    &rel,
+                    &label,
+                    out,
+                    max_blob_bytes,
+                )?;
+            }
+        }
     }
     Ok(())
 }

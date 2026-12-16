@@ -374,11 +374,32 @@ fn nup_subtree_prefixed_tags_addon_sources() {
     assert!(!sources.iter().any(|s| s.starts_with("/aoc/8/Shader/Shared.dksh")));
 }
 
+fn encode_zstd_raw_frame(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len() + 16);
+    out.extend_from_slice(&[0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x40]);
+    let max_block = 128 * 1024;
+    if payload.is_empty() {
+        out.extend_from_slice(&[0x01, 0x00, 0x00]);
+        return out;
+    }
+    let mut off = 0usize;
+    while off < payload.len() {
+        let len = (payload.len() - off).min(max_block);
+        let is_last = u32::from(off + len == payload.len());
+        let hdr = is_last | ((len as u32) << 3);
+        out.extend_from_slice(&hdr.to_le_bytes()[..3]);
+        out.extend_from_slice(&payload[off..off + len]);
+        off += len;
+    }
+    out
+}
+
 #[test]
-fn nup_zstd_entry_fails_closed_for_cpython_fallback() {
+fn nup_zstd_entry_decompresses_and_extracts_shaders() {
     let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x9999_0001]);
     let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 610);
     let dksh = build_glslc_single(&vs_ctl, &vs_code);
+    let zstd_dksh = encode_zstd_raw_frame(&dksh);
 
     let mut nup_img = build_nup(&[NupBuildPackage {
         title_id: 0x0100_0000_0004_0000,
@@ -386,7 +407,7 @@ fn nup_zstd_entry_fails_closed_for_cpython_fallback() {
         kind: NupPackageKind::Base,
         flags: 0,
         exefs: &[],
-        romfs: &[("Shader/Compressed.dksh", &dksh)],
+        romfs: &[("Shader/Compressed.dksh", &zstd_dksh)],
     }]);
 
     let toc_offset = u64::from_le_bytes(nup_img[8..16].try_into().unwrap()) as usize;
@@ -396,8 +417,11 @@ fn nup_zstd_entry_fails_closed_for_cpython_fallback() {
     let nf = u64::from_le_bytes(nup_img[toc_offset + 16..toc_offset + 24].try_into().unwrap()) as usize;
     assert_eq!(nf, 1);
 
-    // Flip file record #0 codec byte (offset 64 inside 0x50-byte record) from Raw (0) to Zstd (1).
+    // Patch file record #0: uncompressed size = dksh.len(), sha256 = sha256(dksh), codec = Zstd (1).
     let file_rec = toc_offset + 0x30 + npk * 0x40 + nd * 0x18;
+    nup_img[file_rec + 8..file_rec + 16].copy_from_slice(&(dksh.len() as u64).to_le_bytes());
+    let raw_sha: [u8; 32] = Sha256::digest(&dksh).into();
+    nup_img[file_rec + 32..file_rec + 64].copy_from_slice(&raw_sha);
     nup_img[file_rec + 64] = 1;
 
     let toc_sha: [u8; 32] = Sha256::digest(&nup_img[toc_offset..toc_offset + toc_size]).into();
@@ -406,7 +430,8 @@ fn nup_zstd_entry_fails_closed_for_cpython_fallback() {
     let mut nup = NupReader::open(Cursor::new(&nup_img)).unwrap();
     let pkg = nup.select_package("base").unwrap().clone();
     let mut collector = ShaderCollector::new(SplitConfig::default());
-    let err = scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut collector, SMALL_MAX_BLOB)
-        .unwrap_err();
-    assert!(matches!(err, SplitError::MalformedContainer { ref reason, .. } if reason.contains("codec")));
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut collector, SMALL_MAX_BLOB).unwrap();
+    assert_eq!(collector.unique_count(), 1);
+    let shader = collector.unique_shaders().values().next().unwrap();
+    assert!(shader.source.starts_with("/Shader/Compressed.dksh#GLSLC@"));
 }
