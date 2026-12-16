@@ -160,6 +160,14 @@ def _app_version(repo: Path = REPO) -> str:
     except OSError:
         return ""
 
+def _ndk_tool(llvm_bin: Path, name: str, win_ext: str) -> Path:
+    if os.name == "nt":
+        candidate = llvm_bin / f"{name}{win_ext}"
+        if candidate.is_file():
+            return candidate
+    return llvm_bin / name
+
+
 def build_device_cli(
     repo: Path,
     log_path: Path,
@@ -177,8 +185,8 @@ def build_device_cli(
     if not cargo or not cmake:
         raise EnvironmentProblem("cargo and cmake are required; run `testlab.py doctor`")
     llvm_bin = ndk / "toolchains" / "llvm" / "prebuilt" / _ndk_host_tag() / "bin"
-    cc = llvm_bin / "aarch64-linux-android33-clang"
-    ar = llvm_bin / "llvm-ar"
+    cc = _ndk_tool(llvm_bin, "aarch64-linux-android33-clang", ".cmd")
+    ar = _ndk_tool(llvm_bin, "llvm-ar", ".exe")
     if not cc.is_file() or not ar.is_file():
         raise EnvironmentProblem(f"NDK LLVM tools missing under {llvm_bin}")
 
@@ -244,16 +252,16 @@ def build_device_cli(
         str(build_dir),
         "-G",
         generator,
-        f"-DCMAKE_TOOLCHAIN_FILE={ndk / 'build' / 'cmake' / 'android.toolchain.cmake'}",
+        f"-DCMAKE_TOOLCHAIN_FILE={(ndk / 'build' / 'cmake' / 'android.toolchain.cmake').as_posix()}",
         "-DANDROID_ABI=arm64-v8a",
         "-DANDROID_PLATFORM=33",
         "-DNX_GENERIC_HOST=ON",
         "-DNX_LSFG=ON",
         "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-        f"-DPN_RT_CONFIG_LIB={libs['rt_config']}",
-        f"-DPN_RT_GPU_HAL_LIB={libs['rt_gpu_hal']}",
-        f"-DPN_RT_FRAMEGEN_LIB={libs['rt_framegen']}",
-        f"-DPN_RT_COMPANION_LIB={libs['rt_companion']}",
+        f"-DPN_RT_CONFIG_LIB={libs['rt_config'].as_posix()}",
+        f"-DPN_RT_GPU_HAL_LIB={libs['rt_gpu_hal'].as_posix()}",
+        f"-DPN_RT_FRAMEGEN_LIB={libs['rt_framegen'].as_posix()}",
+        f"-DPN_RT_COMPANION_LIB={libs['rt_companion'].as_posix()}",
         f"-DTESTLAB_INJECT={inject}",
     ]
     _write_log(log_path, "\n=== cmake configure ===\n")
