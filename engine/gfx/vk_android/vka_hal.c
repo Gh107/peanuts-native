@@ -541,6 +541,11 @@ uint64_t vka_hal_tex_cache_cap_bytes(uint64_t mem_avail_bytes, int pressed) {
     return (uint64_t)cap_mb << 20;
 }
 
+uint32_t vka_hal_tex_cache_budget_mb(void) {
+    if (!atomic_load_explicit(&g_hal_inited, memory_order_acquire)) return 0u;
+    return g_hal_info.tex_cache_budget_mb;
+}
+
 void vka_hal_adapt_init(vka_adapt_state_t *state, uint32_t base_flow_pct) {
     if (!state) return;
 #if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL

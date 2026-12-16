@@ -90,6 +90,7 @@ class TestMaliHalShadow(unittest.TestCase):
             "vka_hal_bcn_mask",
             "vka_hal_bcn_needs_fallback",
             "vka_hal_device_tier",
+            "vka_hal_tex_cache_budget_mb",
             "vka_hal_adapt_init",
             "vka_hal_adapt_step",
             "vka_hal_backend_name",
@@ -308,6 +309,7 @@ int main(void) {
     assert((vka_hal_quirks() & PN_QUIRK_NO_SPARSE_BINDING) != 0);
     assert((vka_hal_quirks() & PN_QUIRK_SCALED_VERTEX_CVT) == 0);
     assert(vka_hal_device_tier() == VKA_TIER_LOW_MEM);
+    assert(vka_hal_tex_cache_budget_mb() == 256u);
     assert(vka_hal_get()->tex_cache_budget_mb == 256u);
     assert(vka_hal_get()->staging_budget_mb == 32u);
     assert(vka_hal_get()->packer_recommended_workers == 1u);

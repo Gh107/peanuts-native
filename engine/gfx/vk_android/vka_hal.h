@@ -171,6 +171,7 @@ uint8_t vka_hal_bcn_mask(void);
 int vka_hal_bcn_needs_fallback(int nvn_format);
 uint8_t vka_hal_device_tier(void);
 uint64_t vka_hal_tex_cache_cap_bytes(uint64_t mem_avail_bytes, int pressed);
+uint32_t vka_hal_tex_cache_budget_mb(void);
 void vka_hal_adapt_init(vka_adapt_state_t *state, uint32_t base_flow_pct);
 int vka_hal_adapt_step(vka_adapt_state_t *state, const vka_adapt_sample_t *sample, vka_adapt_advice_t *out);
 void vka_hal_live_adapt_tick(int android_thermal_status, uint32_t frame_ms_tenths, uint32_t target_frame_ms_tenths);

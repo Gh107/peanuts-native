@@ -290,6 +290,208 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("switched.cardId", main_act)
         self.assertIn("final String token, paramFile, who, cardId;", prog_sw)
 
+    def test_rg406v_mali_powervr_aux_desc_and_fallbacks(self) -> None:
+        vka_h = (ROOT / "engine/gfx/vk_android/vka.h").read_text(encoding="utf-8")
+        exec_c = (ROOT / "engine/gfx/vk_android/vka_exec.c").read_text(encoding="utf-8")
+        tex_c = (ROOT / "engine/gfx/vk_android/vka_tex.c").read_text(encoding="utf-8")
+        memu_h = (ROOT / "engine/gfx/vk_android/vka_memu.h").read_text(encoding="utf-8")
+        memu_c = (ROOT / "engine/gfx/vk_android/vka_memu.c").read_text(encoding="utf-8")
+        memu_inc = (ROOT / "engine/gfx/vk_android/vka_memu_draw.inc").read_text(encoding="utf-8")
+        draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
+
+        self.assertIn("VkDescriptorSet vka_aux_desc_alloc(VkDescriptorSetLayout dsl);", vka_h)
+
+        m_aux = re.search(
+            r"enum \{ AUX_MAXPOOLS = 8 \};.*?VkDescriptorSet vka_aux_desc_alloc\(VkDescriptorSetLayout dsl\) \{.*?\n\}",
+            exec_c,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m_aux, "vka_aux_desc_alloc helper missing in vka_exec.c")
+        aux_body = m_aux.group(0)
+        for needle in (
+            "g_aux_pool[NSLOT][AUX_MAXPOOLS]",
+            "if (g_cb == VK_NULL_HANDLE || g_pool == VK_NULL_HANDLE || !dsl) return VK_NULL_HANDLE;",
+            "{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}",
+            "{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512}",
+            "{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512}",
+            ".maxSets = 512",
+        ):
+            self.assertIn(needle, aux_body)
+
+        m_sub = re.search(r"void vka_rp_sub_begin\(uint64_t reserved\) \{.*?\n\}", exec_c, re.DOTALL)
+        self.assertIsNotNone(m_sub)
+        self.assertIn("dcp_sub_reset(k);\n    aux_sub_reset(k);", m_sub.group(0))
+
+        # vka_tex.c: tiled_wb_pipeline, tiled_wb_record, vka_tex_b2t_mirror, img_written_core
+        m_twp = re.search(r"static int tiled_wb_pipeline\(void\) \{.*?\n\}", tex_c, re.DOTALL)
+        self.assertIsNotNone(m_twp)
+        self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", m_twp.group(0))
+
+        m_twr = re.search(r"static int tiled_wb_record\(VkCommandBuffer cb,.*?\n\}", tex_c, re.DOTALL)
+        self.assertIsNotNone(m_twr)
+        twr = m_twr.group(0)
+        self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", twr)
+        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);", twr)
+        self.assertIn("vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);", twr)
+        self.assertIn("vka_dyn_invalidate();", twr)
+
+        m_b2t = re.search(r"int vka_tex_b2t_mirror\(.*?\n\}", tex_c, re.DOTALL)
+        self.assertIsNotNone(m_b2t)
+        b2t = m_b2t.group(0)
+        self.assertNotIn('B2T_SKIP("no push descriptors")', b2t)
+        self.assertIn("vka_aux_desc_alloc(g_tiled_wb_dsl)", b2t)
+        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, writes, 0, NULL);", b2t)
+        self.assertIn("vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_tiled_wb_layout, 0, 1, &dset, 0, NULL);", b2t)
+        self.assertIn("vka_dyn_invalidate();", b2t)
+
+        m_iwc = re.search(r"static void img_written_core\(.*?\n\}", tex_c, re.DOTALL)
+        self.assertIsNotNone(m_iwc)
+        self.assertNotIn("V.push_desc", m_iwc.group(0))
+
+        # vka_memu.*: vka_memu_helpers + memu_helper
+        self.assertIn("int vka_memu_helpers(VkPipeline *setup, VkPipeline *dist, VkPipelineLayout *layout, VkDescriptorSetLayout *dsl);", memu_h)
+        m_mh = re.search(r"int vka_memu_helpers\(.*?\n\}", memu_c, re.DOTALL)
+        self.assertIsNotNone(m_mh)
+        mh = m_mh.group(0)
+        self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", mh)
+        self.assertNotIn("if (!V.push_desc", mh)
+        self.assertIn("if (dsl) *dsl = sl;", mh)
+
+        m_mi = re.search(r"static void memu_helper\(int dist\) \{.*?\n\}", memu_inc, re.DOTALL)
+        self.assertIsNotNone(m_mi)
+        mi = m_mi.group(0)
+        self.assertIn("vka_aux_desc_alloc(sl)", mi)
+        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 3, w, 0, NULL);", mi)
+        self.assertIn("vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &set, 0, NULL);", mi)
+        self.assertIn("g_pd[1].n = 0;", mi)
+
+        # vka_draw.c: nf_ready + nf_pass + ndsr_fsr + ndsr_sgsr
+        m_nfr = re.search(r"static int nf_ready\(void\) \{.*?\n\}", draw_c, re.DOTALL)
+        self.assertIsNotNone(m_nfr)
+        nfr = m_nfr.group(0)
+        self.assertNotIn("if (!V.push_desc)", nfr)
+        self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", nfr)
+
+        m_nfp = re.search(r"static int nf_pass\(.*?\n\}", draw_c, re.DOTALL)
+        self.assertIsNotNone(m_nfp)
+        nfp = m_nfp.group(0)
+        self.assertIn("if (!V.push_desc && !(set = vka_aux_desc_alloc(g_nf.dsl))) return 0;", nfp)
+        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, wr, 0, NULL);", nfp)
+        self.assertIn("vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_nf.lay, 0, 1, &set, 0, NULL);", nfp)
+        self.assertIn("g_pd[1].n = 0;", nfp)
+
+        m_fsr = re.search(r"static int ndsr_fsr\(.*?\n\}", draw_c, re.DOTALL)
+        self.assertIsNotNone(m_fsr)
+        self.assertIn("if (!nf_pass(", m_fsr.group(0))
+
+        m_sg = re.search(r"static int ndsr_sgsr\(.*?\n\}", draw_c, re.DOTALL)
+        self.assertIsNotNone(m_sg)
+        self.assertIn("if (!nf_pass(", m_sg.group(0))
+
+    def test_rg406v_dead_img_budget_and_hid_disconnect_throttle(self) -> None:
+        hal_h = (ROOT / "engine/gfx/vk_android/vka_hal.h").read_text(encoding="utf-8")
+        hal_c = (ROOT / "engine/gfx/vk_android/vka_hal.c").read_text(encoding="utf-8")
+        tex_c = (ROOT / "engine/gfx/vk_android/vka_tex.c").read_text(encoding="utf-8")
+        hid_c = (ROOT / "engine/host/hle_hid.c").read_text(encoding="utf-8")
+
+        self.assertIn("uint32_t vka_hal_tex_cache_budget_mb(void);", hal_h)
+        m_b = re.search(r"uint32_t vka_hal_tex_cache_budget_mb\(void\) \{.*?\n\}", hal_c, re.DOTALL)
+        self.assertIsNotNone(m_b)
+        self.assertIn("return g_hal_info.tex_cache_budget_mb;", m_b.group(0))
+
+        m_sweep = re.search(r"static void img_dead_sweep_locked\(uint64_t cur_frame\) \{.*?\n\}", tex_c, re.DOTALL)
+        self.assertIsNotNone(m_sweep)
+        sweep = m_sweep.group(0)
+        self.assertIn("uint64_t budget_b = (uint64_t)vka_hal_tex_cache_budget_mb() << 20;", sweep)
+        self.assertIn("if (budget_b > 0u && (cap_b == 0u || budget_b < cap_b)) cap_b = budget_b;", sweep)
+        self.assertIn("DM_VK_IMG_DEAD=%d", sweep)
+
+        m_disc = re.search(r'HLE_FORCE\("_ZN2nn3hid14DisconnectNpadERKj".*?\n\}', hid_c, re.DOTALL)
+        self.assertIsNotNone(m_disc)
+        disc = m_disc.group(0)
+        for needle in (
+            "disc_log[DM_PLAYERS + 1]",
+            "atomic_fetch_add_explicit(&disc_log[b], 1u, memory_order_relaxed)",
+            "if (dc < 8u)",
+            "else if (dc == 8u)",
+            "fn(DM_PAD_DISCONNECT, p, 0); style_changed(id ? *id : 0);",
+        ):
+            self.assertIn(needle, disc)
+
+    def test_rg406v_crlf_and_ndk_compile_all_modified_files(self) -> None:
+        modified_rel = (
+            "engine/gfx/vk_android/vka.h",
+            "engine/gfx/vk_android/vka_exec.c",
+            "engine/gfx/vk_android/vka_tex.c",
+            "engine/gfx/vk_android/vka_memu.h",
+            "engine/gfx/vk_android/vka_memu.c",
+            "engine/gfx/vk_android/vka_memu_draw.inc",
+            "engine/gfx/vk_android/vka_draw.c",
+            "engine/gfx/vk_android/vka_hal.h",
+            "engine/gfx/vk_android/vka_hal.c",
+            "engine/host/hle_hid.c",
+            "tests/test_core_rt_fixes.py",
+        )
+        for rel in modified_rel:
+            data = (ROOT / rel).read_bytes()
+            self.assertEqual(data.count(b"\r"), 0, f"CR bytes found in {rel}")
+
+        if not NDK_CLANG.is_file():
+            self.skipTest("Android NDK clang required")
+
+        with tempfile.TemporaryDirectory(prefix="rg406v-ndk-") as td:
+            td_path = Path(td)
+            gen_inc = td_path / "inc"
+            obj_dir = td_path / "obj"
+            gen_inc.mkdir()
+            obj_dir.mkdir()
+            shutil.copyfile(ROOT / "engine/peanuts/profile/game_profile_generic.h", gen_inc / "game_profile.h")
+            shutil.copyfile(ROOT / "engine/peanuts/profile/vk_prewarm_seed_generic.h", gen_inc / "vk_prewarm_seed.h")
+
+            common_flags = [
+                str(NDK_CLANG),
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Wno-missing-field-initializers",
+                "-Wno-unused-function",
+                "-Wno-format",
+                "-Werror=implicit-function-declaration",
+                "-std=gnu11",
+                "-D__ANDROID__",
+                "-D_GNU_SOURCE",
+                "-DPN_HAS_RT_GPU_HAL=1",
+                "-DPN_HAS_RT_CONFIG=1",
+                f"-I{gen_inc}",
+                f"-I{ROOT / 'engine/peanuts/profile'}",
+                f"-I{ROOT / 'engine/include'}",
+                f"-I{ROOT / 'engine/gfx/nvn/include'}",
+                f"-I{ROOT / 'third_party/vulkan-headers/include'}",
+                f"-I{ROOT / 'engine/gfx/vk_android'}",
+                f"-I{ROOT / 'engine/gfx'}",
+                f"-I{ROOT / 'engine/gfx/nvn'}",
+                f"-I{ROOT / 'engine/peanuts'}",
+                f"-I{ROOT / 'engine/host'}",
+            ]
+            for rel in (
+                "engine/gfx/vk_android/vka_exec.c",
+                "engine/gfx/vk_android/vka_tex.c",
+                "engine/gfx/vk_android/vka_memu.c",
+                "engine/gfx/vk_android/vka_draw.c",
+                "engine/gfx/vk_android/vka_hal.c",
+            ):
+                obj = obj_dir / (Path(rel).name + ".o")
+                res = subprocess.run(common_flags + ["-c", str(ROOT / rel), "-o", str(obj)], capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f"NDK compile failed for {rel}:\n{res.stdout}\n{res.stderr}")
+                self.assertTrue(obj.is_file())
+
+            hid_res = subprocess.run(
+                common_flags + ["-fsyntax-only", str(ROOT / "engine/host/hle_hid.c")],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(hid_res.returncode, 0, f"NDK syntax check failed for hle_hid.c:\n{hid_res.stdout}\n{hid_res.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()
