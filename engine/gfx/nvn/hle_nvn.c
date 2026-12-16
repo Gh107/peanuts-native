@@ -2428,6 +2428,7 @@ int nxhost_fps_limit_get(void) __attribute__((weak));   // the host's frame limi
 // measured, and its line after the on-screen line. g_pace_nominal / g_pace_tick: the acquire pacer's period on the host's clock and the one it used at the last present
 __attribute__((weak)) uint64_t vka_panel_tick(uint64_t period_ns) { return period_ns; }
 __attribute__((weak)) void vka_tex_follow_line(unsigned long long frame) { (void)frame; }   // texture follow's per-window line (Android vka_tex.c)
+__attribute__((weak)) void vka_swbcn_line(unsigned long long frame) { (void)frame; }   // software BCn copies' per-window line (Android vka_exec.c)
 __attribute__((weak)) void nvn_tex_follow_counts(uint64_t *c) { memset(c, 0, NVN_TF_N * sizeof *c); }   // its cumulative decisions (vka_texfollow.h VKA_TF_*)
 __attribute__((weak)) void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, uint64_t nominal_ns, uint64_t tick_ns) { (void)frame; (void)iv_ms; (void)n; (void)nominal_ns; (void)tick_ns; }
 static uint64_t g_pace_nominal, g_pace_tick;
@@ -2476,6 +2477,7 @@ static void tsummary(uint64_t frame) {
     uint64_t mpf; int mpe; nvn_dirty_mp_fail(&mpf, &mpe);
     LOG("[nvn] packaged textures: first uploads %llu, re-uploads on pool content change %llu, writes beside a texture only (not re-uploaded) %llu; write-protection faults %llu, pages unprotected before host writes %llu; missed %llu (cumulative); CPU-written textures alive %u; mprotect failures %llu (last errno %d)", up, re, es, fa, pr, miss, cpu_tex, (unsigned long long)mpf, mpe);
     vka_tex_follow_line(frame);   // (texture follow, while on or a profile key is)
+    vka_swbcn_line(frame);   // (only when a software BCn copy or a block-linear write-back was counted)
     memset(g_tn, 0, sizeof g_tn);
 }
 // DM_SLOWFRAME=1 (test switch, read over the log port on a real device): per-frame timings are first stored in a ring of the last 16 frames; dropped frames are judged 8 frames late (GPU / on-screen present times are back by then),

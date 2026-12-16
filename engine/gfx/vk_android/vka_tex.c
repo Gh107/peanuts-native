@@ -3299,7 +3299,7 @@ static void img_dead_sweep_locked(uint64_t cur_frame) {
 static vka_img **g_wb; static int g_nwb, g_wbcap;
 static void rb_written_locked(vka_img *im);   // PEANUTS: texture readback (vka_readback.inc, included below)
 // A linear texture whose GPU writes are copied back into its storage (vka_tex_writeback): one level-free, single-sample colour texture of plain texels
-static int img_wb_kind(const vka_img *im) { return (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) && im->mem && im->samples == 1 && im->f.kind < 3 && im->f.bw == 1; }
+static int img_wb_kind(const vka_img *im) { return (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) && im->mem && im->samples == 1 && im->f.kind < 3 && im->f.bw == 1 && !vka_bcn_is_nvn(im->d.format); }   // (not software-decoded BCn: decoded texels are not the storage's blocks)
 // PEANUTS: render-written mips of storage-backed 2D textures. Packing on the GPU keeps
 // the pool bytes in queue order and makes them visible to guest CPU fence waiters.
 static void wb_queue_locked(vka_img *im) {
@@ -3335,7 +3335,7 @@ static int tiled_wb_kind(const vka_img *im) {
     // (tracked as mode 0 tracks it: texture follow never adds or takes away a write-back, vka_tf_wb_tracked)
     return vka_tf_wb_tracked(im->track, im->tf, im->tf_key) && im->mem && im->samples == 1 && im->layers == 1
         && im->d.target == NVN_TEXTURE_TARGET_2D && im->w == im->d.width && im->h == im->d.height
-        && im->f.kind < 3 && im->f.bw == 1 && im->f.bh == 1
+        && im->f.kind < 3 && im->f.bw == 1 && im->f.bh == 1 && !vka_bcn_is_nvn(im->d.format)   // (software-decoded BCn: the image holds texels, the storage blocks)
         && im->f.bpb && !(im->f.bpb & (im->f.bpb - 1))
         && !(flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET
                       | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE))
@@ -3494,8 +3494,10 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
       if (!im->pgen || live != im->pgen || sparse || (pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL))) B2T_SKIP("pool: image pgen %llu live %llu sparse %d pool flags %#x", (unsigned long long)im->pgen, (unsigned long long)live, sparse, pf); }
     uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
     int grc = nvn_deswizzle_geom(&t->d, level, layer, &row_bytes, &rows, &slices, &base, &th, &td, &bpb);
-    if (grc || td || slices != 1 || bpb != im->f.bpb || base % 4 || !bpb) B2T_SKIP("geometry: rc %d td %u slices %u bpb %u (image %u) base %#llx", grc, td, slices, bpb, (unsigned)im->f.bpb, (unsigned long long)base);
-    int bw = im->f.bw ? im->f.bw : 1, bh = im->f.bh ? im->f.bh : 1;
+    // A software-decoded BCn image holds texels, but the copy's source and the storage hold the format's blocks: the storage's geometry is the NVN format's
+    int bw = im->f.bw ? im->f.bw : 1, bh = im->f.bh ? im->f.bh : 1; uint32_t ibpb = im->f.bpb;
+    if (vka_bcn_is_nvn(t->d.format) && !compressed(&im->f)) ibpb = (uint32_t)nvn_fmt_bpb(t->d.format, &bw, &bh);
+    if (grc || td || slices != 1 || bpb != ibpb || base % 4 || !bpb) B2T_SKIP("geometry: rc %d td %u slices %u bpb %u (image %u) base %#llx", grc, td, slices, bpb, ibpb, (unsigned long long)base);
     uint32_t wb = (uint32_t)((r->width + bw - 1) / bw) * bpb, hb = (uint32_t)((r->height + bh - 1) / bh);
     if (r->xoffset || r->yoffset || wb != row_bytes || hb != rows) {   // a part of the level: the shader packs whole levels only
         if (atomic_fetch_add(&partial_log, 1) < 16) VLOG("buffer -> texture copy into serial %llu %ux%u format %#x level %u layer %u: a part of the level, not mirrored: region %d,%d %dx%d (%u x %u blocks bytes/rows), the level %u bytes x %u rows, block %dx%d",
@@ -3904,7 +3906,8 @@ void mtl_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const
     // and only valid Vulkan usage inside the image: otherwise the storage holds the write and the next prepare reads all of it
     uint32_t lw = im->w >> level ? im->w >> level : 1, lh = im->h >> level ? im->h >> level : 1;
     // (an image from a finer texture level, a soft or sparse texture's: im->base, its levels are not the texture's; the whole re-upload maps them)
-    if (f->kind >= 3 || im->m.z || im->is_video || im->par || im->base || im->rsc /* PEANUTS: a scaled image (DM_RES_SCALE): the region is the texture's pixels; the whole upload makes it 1x first */ || level >= im->levels || r->zoffset < 0 || nz < 0 || layer0 + (unsigned)r->zoffset + (unsigned)nz > im->layers ||
+    if (f->kind >= 3 || im->m.z || im->is_video || im->par || im->base || im->rsc /* PEANUTS: a scaled image (DM_RES_SCALE): the region is the texture's pixels; the whole upload makes it 1x first */
+        || (vka_bcn_is_nvn(im->d.format) && !compressed(f)) /* software-decoded BCn: the guest bytes are blocks, the image holds texels; the whole upload decodes them */ || level >= im->levels || r->zoffset < 0 || nz < 0 || layer0 + (unsigned)r->zoffset + (unsigned)nz > im->layers ||
         r->xoffset < 0 || r->yoffset < 0 || r->width <= 0 || r->height <= 0 ||
         (uint64_t)r->xoffset + (uint64_t)r->width > lw || (uint64_t)r->yoffset + (uint64_t)r->height > lh) {
         rw_fallback_whole_locked(im);   // PEANUTS(upstream-candidate)

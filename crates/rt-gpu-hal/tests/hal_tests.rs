@@ -779,6 +779,42 @@ fn bcn_decode_covers_bc1_to_bc7_and_ffi() {
 }
 
 #[test]
+fn bcn_decode_surface_honours_row_padding_and_cuts_edge_blocks() {
+    // A buffer -> texture copy decodes a region with the game's row stride (padding after the
+    // blocks) into a level that may be smaller than the blocks cover (a 6x3 mip of 8x4 blocks).
+    let red = [0x00u8, 0xF8, 0x1F, 0x00, 0, 0, 0, 0]; // c0 = red, c1 = blue, every index 0
+    let blue = [0x00u8, 0xF8, 0x1F, 0x00, 0x55, 0x55, 0x55, 0x55]; // every index 1
+    let mut bc1 = vec![0xEEu8; 32]; // two blocks, then 16 bytes of padding
+    bc1[..8].copy_from_slice(&red);
+    bc1[8..16].copy_from_slice(&blue);
+    let pitch = 7 * 4; // one spare texel per row: must stay untouched
+    let mut rgba = vec![0xAAu8; pitch * 3];
+    assert!(decode_surface(0x42, 6, 3, 1, &bc1, 32, &mut rgba, pitch));
+    for y in 0..3 {
+        let row = &rgba[y * pitch..];
+        assert_eq!(&row[0..4], &[255, 0, 0, 255], "red block, row {y}");
+        assert_eq!(&row[16..20], &[0, 0, 255, 255], "blue block, row {y}");
+        assert_eq!(&row[20..24], &[0, 0, 255, 255], "last texel of the level, row {y}");
+        assert_eq!(&row[24..28], &[0xAA; 4], "past the level, row {y}");
+    }
+    // The source must hold whole padded rows; one byte short is refused.
+    assert!(!decode_surface(0x42, 6, 3, 1, &bc1[..31], 32, &mut rgba, pitch));
+
+    // BC3 (16-byte blocks) with padding: alpha from the BC4-style half, colour from the BC1 half.
+    let mut bc3 = vec![0u8; 48];
+    bc3[0] = 255; // alpha endpoints 255 / 0, every index 0 -> 255
+    bc3[8..16].copy_from_slice(&red);
+    bc3[16] = 0; // second block: alpha 0
+    bc3[17] = 255;
+    bc3[24..32].copy_from_slice(&blue);
+    let mut rgba3 = vec![0u8; 8 * 4 * 4];
+    assert!(decode_surface(0x44, 8, 4, 1, &bc3, 48, &mut rgba3, 8 * 4));
+    assert_eq!(&rgba3[0..4], &[255, 0, 0, 255]);
+    assert_eq!(&rgba3[16..20], &[0, 0, 255, 0]);
+    assert_eq!(&rgba3[3 * 32 + 28..3 * 32 + 32], &[0, 0, 255, 0]);
+}
+
+#[test]
 fn checked_in_header_matches_cbindgen() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo_root = crate_dir
