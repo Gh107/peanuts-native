@@ -3,3 +3,5 @@ qualcommstock	Retroid Pocket 6	Adreno (TM) 740	Qualcomm Technologies Inc. Adreno
 qualcommstock-sim	Retroid Pocket 6	Adreno (TM) 740	Qualcomm Technologies Inc. Adreno Vulkan Driver	12	virizar	high	RP6 simulated Mali via DM_VK_FORCE_*; high = settings put system performance_mode 2
 powervr	Google Pixel 10	PowerVR D-Series DXT-48-1536 MC1	PowerVR D-Series Vulkan Driver	12	g0giberry	default	Pixel 10 Tensor G5 PowerVR HAL baseline (ExportedAlias, hybrid BC1-BC5 HW / BC6H-BC7 SW)
 powervr-sim	Google Pixel 10	PowerVR D-Series DXT-48-1536 MC1	PowerVR D-Series Vulkan Driver	12	g0giberry	default	Pixel 10 simulated Mali via DM_VK_FORCE_* (ShadowBufferPool, full SW BCn)
+malistock	Anbernic RG406V	Mali-G57	Mali-G57	8	davdxpx	default	RG406V Unisoc T820 stock Arm Mali-G57 MC4 v1.r40p0-01eac0 HAL baseline (ShadowBufferPool, full SW BCn)
+malistock-sim	Anbernic RG406V	Mali-G57	Mali-G57	8	davdxpx	default	RG406V Unisoc T820 simulated Mali via DM_VK_FORCE_* (ShadowBufferPool, full SW BCn)
