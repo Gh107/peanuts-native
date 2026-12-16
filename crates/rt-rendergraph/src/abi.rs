@@ -43,6 +43,42 @@ pub const PN_RG_HAZARD_SPLIT: u32 = 1;
 /// A resource a rule dropped (`DONT_CARE`) was read. Reserved for the liveness rules.
 pub const PN_RG_HAZARD_VIOLATION: u32 = 2;
 
+/// Why a pass ended: the low 8 bits of `PnRgPassEnd::fallback_bits` (one value per pass).
+/// The causes follow the places where the replay ends a pass. The first group is
+/// visible in the op stream, so the planner predicts it; the rest are decided per draw.
+pub const PN_RG_END_UNKNOWN: u32 = 0;
+pub const PN_RG_END_TARGETS: u32 = 1;
+pub const PN_RG_END_BARRIER: u32 = 2;
+pub const PN_RG_END_WORK: u32 = 3;
+pub const PN_RG_END_CLEAR: u32 = 4;
+pub const PN_RG_END_UB: u32 = 5;
+pub const PN_RG_END_SPLIT_BETWEEN: u32 = 6;
+pub const PN_RG_END_SPLIT_IN_PASS: u32 = 7;
+pub const PN_RG_END_SUBMISSION: u32 = 8;
+/// Decided per draw from state the op stream does not show.
+pub const PN_RG_END_BAR_HAZARD: u32 = 16;
+pub const PN_RG_END_UB_HAZARD: u32 = 17;
+pub const PN_RG_END_DEPTH: u32 = 18;
+pub const PN_RG_END_IMAGE_PREP: u32 = 19;
+pub const PN_RG_END_COLOR_STORE: u32 = 20;
+pub const PN_RG_END_AREA: u32 = 21;
+pub const PN_RG_END_RES_SCALE: u32 = 22;
+pub const PN_RG_END_BC_ALIAS: u32 = 23;
+pub const PN_RG_END_MESH: u32 = 24;
+pub const PN_RG_END_TF: u32 = 25;
+pub const PN_RG_END_QUERY: u32 = 26;
+pub const PN_RG_END_GPU_PROFILE: u32 = 27;
+pub const PN_RG_END_DEBUG: u32 = 28;
+pub const PN_RG_END_DISPATCH: u32 = 29;
+/// A title-specific workaround still in core (ledger row `quirk`).
+pub const PN_RG_END_TITLE_QUIRK: u32 = 30;
+pub const PN_RG_END_CAUSE_MASK: u32 = 0xff;
+/// Flags in the upper bits of `fallback_bits`.
+/// The classic render pass or its framebuffer could not be made; dynamic rendering was used.
+pub const PN_RG_FB_CLASSIC_MISS: u32 = 1 << 8;
+/// The render area was cropped to the scissor (`DM_VK_RP_AREA`).
+pub const PN_RG_FB_AREA_CROP: u32 = 1 << 9;
+
 /// Modes of `pn_rg_cb_switch`.
 /// The next command buffer is submitted to the same queue after the old one, in submission
 /// order: a barrier recorded later still orders against the earlier work, so the deferred state
@@ -52,6 +88,8 @@ pub const PN_RG_CB_KEEP: u32 = 0;
 pub const PN_RG_CB_FLUSH: u32 = 1;
 
 pub const PN_RG_MAX_ATTACHMENTS: usize = 9;
+/// Load and store ops per pass: colour 0..8, depth 8, stencil 9 (Vulkan sets them separately).
+pub const PN_RG_LOAD_SLOTS: usize = 10;
 
 /// Split policy per backend, filled from `rt-gpu-hal`.
 #[repr(C)]
@@ -130,8 +168,8 @@ pub const PN_RG_NO_PLAN: u32 = u32::MAX;
 pub struct PnRgBegin {
     /// Record before vkCmdBeginRendering when `emit`.
     pub before_begin: PnRgBarrier,
-    pub load: [u8; PN_RG_MAX_ATTACHMENTS],
-    pub store: [u8; PN_RG_MAX_ATTACHMENTS],
+    pub load: [u8; PN_RG_LOAD_SLOTS],
+    pub store: [u8; PN_RG_LOAD_SLOTS],
     /// Any non-attachment use of a draw in this pass is a hit (tracker overflow).
     pub watch_all: bool,
     /// A draw that writes memory is a hit.
@@ -157,8 +195,8 @@ pub struct PnRgPassEnd {
     pub reads: *const PnRgUse,
     pub n_reads: u32,
     pub pool_read_stages: u32,
-    /// Where the replay did not honour the plan (classic-pass framebuffer miss, res-scale copy,
-    /// mesh-emulation split, ...). Reserved for the rules; ignored in 1.0.
+    /// Low 8 bits: why the pass ended (`PN_RG_END_*`); upper bits: `PN_RG_FB_*` flags.
+    /// Counted for the shadow comparison; 1.0 does not act on it.
     pub fallback_bits: u32,
     /// Samples counted by the L6 proof query of this pass, or `u64::MAX`. Ignored in 1.0.
     pub occlusion_samples: u64,
@@ -190,8 +228,8 @@ pub const PN_RG_FULL_BARRIER: PnRgBarrier = PnRgBarrier {
 
 const CONSERVATIVE_BEGIN: PnRgBegin = PnRgBegin {
     before_begin: PN_RG_FULL_BARRIER,
-    load: [PN_RG_LOAD_LOAD; PN_RG_MAX_ATTACHMENTS],
-    store: [PN_RG_STORE_STORE; PN_RG_MAX_ATTACHMENTS],
+    load: [PN_RG_LOAD_LOAD; PN_RG_LOAD_SLOTS],
+    store: [PN_RG_STORE_STORE; PN_RG_LOAD_SLOTS],
     watch_all: false,
     writes_hit: false,
     pool_synced_stages: u32::MAX,
@@ -342,8 +380,8 @@ impl Inner {
         self.watch.retain(|w| !pass_atts.contains(&w.key));
         Ok(PnRgBegin {
             before_begin,
-            load: [PN_RG_LOAD_LOAD; PN_RG_MAX_ATTACHMENTS],
-            store: [PN_RG_STORE_STORE; PN_RG_MAX_ATTACHMENTS],
+            load: [PN_RG_LOAD_LOAD; PN_RG_LOAD_SLOTS],
+            store: [PN_RG_STORE_STORE; PN_RG_LOAD_SLOTS],
             watch_all: self.tracker.wildcard_pending(),
             writes_hit: self.tracker.buffer_war_pending(),
             pool_synced_stages: self.tracker.pool_synced_stages(),
@@ -832,8 +870,8 @@ mod tests {
         let rg = create();
         let b0 = begin(rg, 1, &[color_att(10)], &[]);
         assert!(!b0.before_begin.emit);
-        assert_eq!(b0.load, [PN_RG_LOAD_LOAD; PN_RG_MAX_ATTACHMENTS]);
-        assert_eq!(b0.store, [PN_RG_STORE_STORE; PN_RG_MAX_ATTACHMENTS]);
+        assert_eq!(b0.load, [PN_RG_LOAD_LOAD; PN_RG_LOAD_SLOTS]);
+        assert_eq!(b0.store, [PN_RG_STORE_STORE; PN_RG_LOAD_SLOTS]);
         assert!(
             !end(rg, &[img(10)]).emit,
             "the pass-end barrier is deferred"
