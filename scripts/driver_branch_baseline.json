@@ -1,0 +1,12 @@
+{
+  "_comment": "Per-file ceilings of driver-branch code lines outside the HAL (scripts/check_driver_branches.py). Lower only; a file not listed may hold none.",
+  "ceilings": {
+    "engine/gfx/vk_android/vka.h": 1,
+    "engine/gfx/vk_android/vka_conformance.c": 2,
+    "engine/gfx/vk_android/vka_exec.c": 1,
+    "engine/gfx/vk_android/vka_fsr3.c": 1,
+    "engine/gfx/vk_android/vka_present.c": 2,
+    "engine/gfx/vk_android/vka_readiness.c": 11,
+    "engine/gfx/vk_android/vka_tex.c": 1
+  }
+}
