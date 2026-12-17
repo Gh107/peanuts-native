@@ -95,10 +95,10 @@ Both run `scripts/rust_core_gate.py` with `--ci`, which runs one group of its st
 8. `check_crate_layers.py` (crate layers: base, runtime, build, tool; a runtime crate depends on base crates only; every generated `engine/include/pn_*.h` has a cbindgen parity test in its crate).
 9. `check_no_working_name.py` (the runtime has no version in its name; only a workflow's `branches:` list may name the git branch).
 10. `check_no_internal_reflection.py`.
-11. `check_knowledge_ledger.py` (open knowledge-ledger rows stay with their C code; with `--base`).
+11. `check_knowledge_ledger.py` (open knowledge-ledger rows stay with their C code; with `--base`), then `check_function_ledger.py --base` (a function no C source takes over and a branch on a GPU driver or a switch that a change removes from the C have a row: moved to a named Rust function with its test, or gone as dead or replaced; rows do not go, filled rows stay filled; `peanuts-docs/development/core/functions/README.md`).
 12. The switch tables: `packer/env_switches.py --check`, `packer/advanced_switches.py --check`.
 13. `python3 -m py_compile` of `scripts/check_*.py`, `scripts/rust_core_gate.py`, `scripts/run_tool_tests.py`.
-14. The guard scripts' own tests (`GUARD_TEST_MODULES`: `test_check_no_hotpath_env`, `test_no_new_c_subsystems`, `test_check_c_density`, `test_check_driver_branches`, `test_no_working_name`, `test_check_core_release`, `test_check_shader_keys`, `test_check_crate_layers`, `test_no_internal_reflection`, `test_knowledge_ledger`, `test_copyright_headers`, `test_core_purity`, `test_protected_files`, `test_ci_layout`, `test_run_tool_tests`).
+14. The guard scripts' own tests (`GUARD_TEST_MODULES`: `test_check_no_hotpath_env`, `test_no_new_c_subsystems`, `test_check_c_density`, `test_check_driver_branches`, `test_no_working_name`, `test_check_core_release`, `test_check_shader_keys`, `test_check_crate_layers`, `test_no_internal_reflection`, `test_knowledge_ledger`, `test_function_ledger`, `test_copyright_headers`, `test_core_purity`, `test_protected_files`, `test_ci_layout`, `test_run_tool_tests`).
 15. `sh scripts/check-publish.sh <base>` (on pull requests).
 16. `check_lf_only()`: zero CR bytes across `LF_CHECK_ROOTS`.
 

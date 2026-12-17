@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	fmt_ent_of		fa304891fb	open			
+function	prune_cmp		ecd7ce2d1e	open			
+function	raw_unorm_twin		fa304891fb	open			
+function	srgb_twin		fa304891fb	open			
+branch	if (pn_mem_sh_tick(TEX_LIVE_BOOL(mem_shadow, 0)))	img_limit_update	7073f8c98b	open			
+branch	if (total < (uint64_t)(minb > 0 ? minb : 1u) || npieces > 4096 || TEX_LIVE_I32(upload_mt, 3) <= 0)	upload_mt	23ada10864	open			
