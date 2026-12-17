@@ -136,6 +136,42 @@ class Verdict(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
+    def test_rejudge_saved_measurements(self):
+        import json
+        import tempfile
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from types import SimpleNamespace
+
+        route = ds.read_route(ROUTE)
+        runs = [run(n=i, side=side, ticks=ticks((60, 3600), (100, 4800)), shots={'70': 'obsolete'})
+                for i, side in enumerate(('baseline', 'candidate'), 1)]
+        rep = {'device': {}, 'order': 'AB', 'secs': 110, 'baseline': {'apk': 'a'}, 'candidate': {'apk': 'b'},
+               'games': {'empty': {'name': 'Empty', 'status': 'ERROR', 'route': route, 'runs': []},
+                         'game': {'name': 'Game', 'status': 'PASS', 'route': route, 'runs': runs}}}
+        sample = 'gpuctr t_ms=1000 dt_ms=1000 ext_rd_by=900000000 ext_wr_by=0 gpu_cy=0 frag_cy=na tiler_cy=0\n'
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            root = Path(tmp)
+            for r in runs:
+                rd = root / 'game' / f'{r["n"]:02d}-{r["side"]}'
+                rd.mkdir(parents=True)
+                (rd / 'game.log').write_text('', encoding='utf-8')
+                r['gpuctr'] = ds.parse_gpuctr(sample)
+            (rd / 'gpuctr.txt').write_text(sample.replace('900000000', '1800000000'), encoding='utf-8')
+            (rd / 'shot-70.png').write_bytes(b'broken')
+            report = root / 'report.json'
+            report.write_text(json.dumps(rep), encoding='utf-8')
+            ds.cmd_rejudge(SimpleNamespace(folder=root))
+            games = json.loads(report.read_text(encoding='utf-8'))['games']
+            self.assertEqual(games['empty']['status'], 'ERROR')
+            game = games['game']
+            self.assertEqual(game['status'], 'REGRESSION')
+            self.assertEqual([r['ext_rd_mb_per_frame'] for r in game['runs']], [30, 60])
+            for r in game['runs']:
+                self.assertNotIn('shots', r)
+                self.assertTrue(set(r).isdisjoint({'timing', 'interval', 'pace', 'pace_perf', 'pace_cost',
+                                                   'replay_stats', 'shadow', 'pass_ends'}))
+
     def test_tested_on_block(self):
         ok = run(reached=True, fps=59.8, frame_p95=17.7)
         rep = {'device': {'model': 'AYN Thor', 'chip': 'QCS8550', 'ram_gib': 11, 'gpu': 'Adreno (TM) 740', 'driver': 'Turnip_T30', 'android': '13'}, 'order': 'ABBA', 'secs': 110.0,
@@ -565,6 +601,19 @@ class Telemetry(unittest.TestCase):
         same, black = ds.shot_hashes(png(grad, W, H)), ds.shot_hashes(png([0, 0, 0, 255] * (W * H), W, H))
         self.assertEqual(ds.shot_distance(same, same), (0, 0.0))
         route = ds.read_route(ROUTE)
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            rd = Path(tmp)
+            (rd / 'shot-70.png').write_bytes(good)
+            (rd / 'shot-95.png').write_bytes(good)   # left over from an older run
+            (rd / 'gpuctr.txt').write_text('stale', encoding='utf-8')
+            current = run(captured_shots=['70'])
+            ds.read_run_files(current, rd, route, LOG)
+            self.assertEqual(current['shots'], {'70': same})
+            self.assertNotIn('gpuctr', current)
+            (rd / 'shot-70.png').unlink()
+            ds.read_run_files(current, rd, route, LOG)
+            self.assertNotIn('shots', current)
         ok = run(reached=True, fps=59.8, shots={'70': same})
         self.assertEqual(ds.judge([ok, ok], [ok], route)[0], 'PASS')
         status, why, _, d = ds.judge([ok, ok], [dict(ok, shots={'70': black})], route)

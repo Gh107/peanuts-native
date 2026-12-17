@@ -718,6 +718,7 @@ def one_run(dev, gid, route, rd, keep_minutes, driver_notice=False):
     if route['reach']: at.add(route['reach'][1])
     if route['window']: at |= {route['window'][0], sum(route['window'])}
     shots = set(route['shots'])
+    run['captured_shots'] = []   # --out may still contain PNGs from an earlier run
     sampler = profiler = None
     try:
         for t in sorted(x for x in at if x <= route['secs']):
@@ -747,7 +748,9 @@ def one_run(dev, gid, route, rd, keep_minutes, driver_notice=False):
                 m, n0 = ask(dev, log, n0, f'screenshot {dev.files}/smoke-shots/{rd.name}-{t:g}.png', r'screenshot of frame (\d+).*→ (\S+)')
                 if m:
                     b = dev.read_ext(m.group(2))
-                    if b: (rd / f'shot-{t:g}.png').write_bytes(b)   # hashed after the route: decoding takes seconds the ticks cannot spare
+                    if b:
+                        (rd / f'shot-{t:g}.png').write_bytes(b)   # decode after the route, outside the timed ticks
+                        run['captured_shots'].append(f'{t:g}')
             run['ticks'].append(tick)
         else:
             time.sleep(max(0.0, t0 + route['secs'] - time.time()))
@@ -762,7 +765,7 @@ def one_run(dev, gid, route, rd, keep_minutes, driver_notice=False):
         try: sampler.wait(timeout=30)
         except subprocess.TimeoutExpired: sampler.kill(); sampler.wait()
         if not sampler_out.closed: sampler_out.close()
-        run['gpuctr'] = parse_gpuctr((rd / 'gpuctr.txt').read_bytes().decode('utf-8', 'replace').replace('\r\n', '\n'))
+        run['gpuctr'] = None   # this run owns gpuctr.txt, even if the sampler produced no valid windows
     if profiler:
         try: profiler.wait(timeout=60)
         except subprocess.TimeoutExpired: profiler.kill(); profiler.wait()
@@ -775,8 +778,6 @@ def one_run(dev, gid, route, rd, keep_minutes, driver_notice=False):
         except Stop as e: run['perf'] = None; run['perf_error'] = str(e)
         finally: dev.sh(f'rm -f {PERF}')
         if not run.get('perf'): print(f'  {rd.name}: no CPU profile (perf.txt, perf-record.txt: a build that is not debuggable?)', flush=True)
-    shots = {f.stem[5:]: h for f in sorted(rd.glob('shot-*.png')) for h in [shot_hashes(f.read_bytes())] if h}
-    if shots: run['shots'] = shots
     if dev.nvn_tsv:   # the game's per-frame timing rows (hle_nvn.c trow: frame, @metric, value); upload time a frame over the window in judge_run
         grep = f"grep -F '@upload_ms' {dev.nvn_tsv} 2>/dev/null"   # only these rows leave the device: the file holds ~40 rows a frame (50-100 MB in a soak)
         t = (dev.sh(grep, timeout=300) or dev.app(grep, timeout=300) or '').encode()
@@ -786,8 +787,7 @@ def one_run(dev, gid, route, rd, keep_minutes, driver_notice=False):
     (rd / 'game.log').write_bytes(b)
     le = dev.read('files/last-exit.txt', True)
     if le: (rd / 'last-exit.txt').write_bytes(le)
-    run.update(read_log(b.decode('utf-8', 'replace')))
-    run.update(judge_run(run, route))
+    read_run_files(run, rd, route, b.decode('utf-8', 'replace'))
     return run
 
 
@@ -1009,6 +1009,26 @@ def read_log(text):
 
 def read_uploads(tsv):   # DM_NVN_TSV's @upload_ms rows (hle_nvn.c trow: frame <TAB> @metric <TAB> value) as (frame, ms)
     return [(int(m[1]), float(m[2])) for m in re.finditer(rb'^(\d+)\t@upload_ms\t([-\d.]+)\r?$', tsv, re.M)]
+
+
+def read_run_files(run, rd, route, text):
+    """Use the same measurements for a live run and a saved report."""
+    counters = rd / 'gpuctr.txt'
+    if 'gpuctr' in run and counters.is_file():   # an unsampled run may reuse an output directory
+        run['gpuctr'] = parse_gpuctr(counters.read_text(encoding='utf-8', errors='replace'))
+    captured = set(run.get('captured_shots', run.get('shots') or {}))
+    shots = {}
+    for f in sorted(rd.glob('shot-*.png')):
+        t = f.stem[5:]
+        if t in captured and (h := shot_hashes(f.read_bytes())):
+            shots[t] = h
+    if shots: run['shots'] = shots
+    else: run.pop('shots', None)
+    if 'uploads' not in run and (rd / 'nvn-upload.tsv').is_file(): run['uploads'] = read_uploads((rd / 'nvn-upload.tsv').read_bytes())   # --upload-ms
+    run.update(read_log(text))
+    run.update(judge_run(run, route))
+    for key in ('timing', 'interval', 'pace', 'pace_perf', 'pace_cost', 'replay_stats', 'shadow', 'pass_ends', 'uploads'):
+        run.pop(key, None)
 
 
 def judge_run(run, route):
@@ -1400,8 +1420,6 @@ def run_game(dev, kept, gid, route, a, apks, out, rep):
             b = dev.read_ext(f'{copy}/{f[2:]}')
             if b is not None and f.startswith('./'): (rd / 'save' / f[2:]).parent.mkdir(parents=True, exist_ok=True); (rd / 'save' / f[2:]).write_bytes(b)
         r.update(n=n, side=side, prepared_s=prepared, save_files=nfiles, battery_start_c=start_battery_c, battery_c=dev.battery_c())
-        r.pop('timing', None); r.pop('interval', None); r.pop('pace', None)
-        r.pop('pace_perf', None); r.pop('pace_cost', None); r.pop('replay_stats', None); r.pop('shadow', None); r.pop('pass_ends', None); r.pop('uploads', None)
         g['runs'].append(r)
         tel_msg = []
         if r.get('power_w') is not None: tel_msg.append(f'{r["power_w"]} W ({r.get("mw_per_frame")} mW/f)')
@@ -1523,13 +1541,7 @@ def cmd_rejudge(a):
         for r in g.get('runs', []):
             log = out / gid / f'{r["n"]:02d}-{r["side"]}' / 'game.log'
             if not log.is_file(): continue
-            r.update(read_log(log.read_text(encoding='utf-8', errors='replace')))
-            if (log.parent / 'nvn-upload.tsv').is_file(): r['uploads'] = read_uploads((log.parent / 'nvn-upload.tsv').read_bytes())
-            r.update(judge_run(r, route))
-            shots = {f.stem[5:]: h for f in sorted(log.parent.glob('shot-*.png')) for h in [shot_hashes(f.read_bytes())] if h}
-            if shots: r['shots'] = shots
-            r.pop('timing', None); r.pop('interval', None); r.pop('pace', None)
-            r.pop('pace_perf', None); r.pop('pace_cost', None); r.pop('replay_stats', None); r.pop('shadow', None); r.pop('pass_ends', None); r.pop('uploads', None)
+            read_run_files(r, log.parent, route, log.read_text(encoding='utf-8', errors='replace'))
         base = [r for r in g.get('runs', []) if r['side'] == 'baseline']; cand = [r for r in g.get('runs', []) if r['side'] == 'candidate']
         if base and cand: g['status'], g['reasons'], g['known'], g['diff'] = judge(base, cand, route, drivers_on_purpose(rep, gid))
     write_report(rep, out)
