@@ -55,12 +55,6 @@
    "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
   },
   {
-   "path": "engine/host/tests/t_audren_hold.c",
-   "code": "a2ea434acc40793e",
-   "commit": "bcc15db113",
-   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
-  },
-  {
    "path": "engine/host/tests/t_audio_feed.c",
    "code": "e144dab15f827bea",
    "commit": "16d6b022e2",
