@@ -72,7 +72,7 @@ Every crate, C bridge, Java module, and pull request must uphold six engineering
 
 ## Rust workspace (`crates/`) and `davdxpx/pnk-crates`
 
-`crates/Cargo.toml` defines an **11-crate** Cargo workspace (`edition = "2024"`, `rust-version = "1.85"`, `license = "GPL-3.0-only"`, `version = "0.3.0-alpha.1"`). Both `crates/android-pack-jni` and `crates/peanuts-pack` enable `mimalloc` (`local_dynamic_tls`) as the Android global allocator to eliminate bionic Scudo lock contention during parallel instruction rewriting. Container parsing, manifest verification, `patch-ops/1`, and runtime profile compilation live in one shared upstream repository, [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates) (pinned by exact Git revision in `crates/Cargo.toml`), guaranteeing identical validation across Peanuts Native, Mistel Studio, and kit catalog CI.
+`crates/Cargo.toml` defines an **11-crate** Cargo workspace (`edition = "2024"`, `rust-version = "1.85"`, `license = "GPL-3.0-only"`, `version = "0.3.0-alpha.1"`). `crates/android-pack-jni` enables `mimalloc` 2 (`local_dynamic_tls`, `v2`) as the Android global allocator; `peanuts-pack` gets it by linking that crate, to eliminate bionic Scudo lock contention during parallel instruction rewriting. Container parsing, manifest verification, `patch-ops/1`, and runtime profile compilation live in one shared upstream repository, [davdxpx/pnk-crates](https://github.com/davdxpx/pnk-crates) (pinned by exact Git revision in `crates/Cargo.toml`), guaranteeing identical validation across Peanuts Native, Mistel Studio, and kit catalog CI.
 
 ```text
   davdxpx/pnk-crates (pinned Git rev in crates/Cargo.toml)

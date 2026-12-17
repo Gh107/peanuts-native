@@ -67,7 +67,9 @@ pub use spv_passes::ffi::{
 
 /// The allocator of everything this crate and the CLI that links it allocate on Android. scudo, bionic's malloc, takes a lock
 /// and atomics per allocation shared by a few threads; the rewriter's parallel passes make millions of small allocations, so
-/// most of a large module's time went there (Thor: Smash main 36.1 s, 9.3 s with mimalloc; same bytes out).
+/// most of a large module's time went there (Thor: Smash main 36.1 s, 9.3 s with mimalloc 3; same bytes out). mimalloc 2 (the v2 feature):
+/// mimalloc 3 tears down its main thread heap when the thread that loaded the library ends, and a new thread that the system gives the same thread
+/// pointer then takes that dead heap for its own (an RG406V: SIGSEGV at 0x18 in mi_thread_init on the first allocation of a new Java thread). mimalloc 2 never frees its static main heap.
 #[cfg(target_os = "android")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

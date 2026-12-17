@@ -40,7 +40,7 @@ crc32fast = "1.5"
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
 hex = "0.4"
 jni-sys = "0.4"
-mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }
+mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls", "v2"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 pnk = { git = "https://github.com/davdxpx/pnk-crates", rev = "f3b62453e2889fad043614701600bfdcd17b623e" }
 pnk-format = { git = "https://github.com/davdxpx/pnk-crates", rev = "f3b62453e2889fad043614701600bfdcd17b623e" }
