@@ -16,7 +16,7 @@ class ElapsedStepEnv(unittest.TestCase):
         src = LOADER.read_text(encoding='utf-8')
         fn = src[src.index('void dm_fps_state_apply(void) {'):]
         fn = fn[:fn.index('\n}\n')]
-        self.assertIn('getenv("DM_FPS_ELAPSED_STEP")', fn)
+        self.assertIn('pn_env_get("DM_FPS_ELAPSED_STEP")', fn)
         self.assertIn('if (PLAT_ANDROID && t && es && !strcmp(es, "1")) {', fn)
         self.assertIn('__atomic_store_n((uint32_t *)(dm_fps_state + 0x3c), 1, __ATOMIC_RELAXED);', fn)
         self.assertIsNone(re.search(r'"[0-9a-f]{32}"', fn), 'no build ID in the frame step settings')

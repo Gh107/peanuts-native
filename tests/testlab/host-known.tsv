@@ -26,6 +26,4 @@ peanuts_tests	tests/test_tex_follow.py	Default.test_replay_default_is_on expects
 peanuts_tests	tests/test_wp20_companion_and_rewrite.py	ModuleNotFoundError: No module named 'tests' when run as a script	-
 peanuts_tests	tests/test_amiibo_host.py	Host.test_virtual_tag compiles a temp copy of peanuts_amiibo.c without engine/include; commit 37dec1c62 added the pn_rt_env.h include	-
 peanuts_tests	tests/test_companion_search.py	CompanionSearch compiles search.c without pn_rt_env.h, so pn_env_get from commit 37dec1c62 is undefined	-
-peanuts_tests	tests/test_ctgp_cups_local.py	HostReading and Library expect old getenv DM_COOP/DM_COOP_MODS reads; commit 37dec1c62 migrated hle_coop.c and mk8_cups.c to pn_env_get	-
-peanuts_tests	tests/test_fps_elapsed_step_env.py	ElapsedStepEnv expects getenv("DM_FPS_ELAPSED_STEP") source; commit 37dec1c62 changed it to pn_env_get	-
 peanuts_tests	tests/test_online_env_paths.py	Wiring.test_control_lines_refuse_them expected 2 env control-line handlers; commit 37dec1c62 changed the source patterns	-

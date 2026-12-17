@@ -684,7 +684,7 @@ class CertifiedTests(unittest.TestCase):
         self.assertIn("powervr-sim", by_key)
         summary = testlab.validate_conformance_inputs()
         self.assertIn(f"{len(SCENARIOS)} scenarios", summary)
-        self.assertIn("30 host-known", summary)
+        self.assertIn("28 host-known", summary)
         self.assertIn(f"{len(entries)} certified device(s) valid", summary)
 
     def test_certified_validation_rejects_bad_rows(self):

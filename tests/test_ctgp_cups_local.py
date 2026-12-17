@@ -26,8 +26,8 @@ POSIX = os.name == 'posix'   # the library's tests use pthread and setenv
 
 def host_reading(src):
     """hle_coop.c's two readings as C expressions over `e`: node_make's "local wireless is off" and c_mods' value"""
-    off = re.search(r'static void node_make\(void\) \{\s*const char \*e = getenv\("DM_COOP"\);\s*if \((.+?)\) return;', src)
-    mods = re.search(r'const char \*e = getenv\("DM_COOP_MODS"\);\s*uint64_t v = (.+?);\n', src)
+    off = re.search(r'static void node_make\(void\) \{\s*const char \*e = pn_env_get\("DM_COOP"\);\s*if \((.+?)\) return;', src)
+    mods = re.search(r'const char \*e = pn_env_get\("DM_COOP_MODS"\);\s*uint64_t v = (.+?);\n', src)
     return off and off.group(1), mods and mods.group(1)
 
 
@@ -77,7 +77,8 @@ int main(void) {{
         with tempfile.TemporaryDirectory(prefix='ctgp-pages-') as td:
             src, exe = Path(td) / 'pages.c', Path(td) / 'pages'
             src.write_text(harness, encoding='utf-8')
-            subprocess.run([CC, '-O1', '-Wall', '-Wno-unused-function', '-D_GNU_SOURCE', f'-I{(ROOT / "engine/host").as_posix()}', '-o', str(exe), str(src),
+            subprocess.run([CC, '-O1', '-Wall', '-Wno-unused-function', '-D_GNU_SOURCE', f'-I{(ROOT / "engine/host").as_posix()}',
+                            '-include', (ROOT / 'engine/include/pn_rt_env.h').as_posix(), '-o', str(exe), str(src),
                             '-lpthread'], check=True)
             r = subprocess.run([str(exe)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, 'mk8_cups.c pages() and hle_coop.c read local wireless differently:\n' + r.stdout)

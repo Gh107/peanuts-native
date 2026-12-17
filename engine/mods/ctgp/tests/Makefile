@@ -3,9 +3,9 @@
 B = build
 SAN ?=
 CLANG = clang $(SAN)
-CFLAGS = -O1 -g -Wall -Wextra -Wno-unused-function -D_GNU_SOURCE -I../../../host
+CFLAGS = -O1 -g -Wall -Wextra -Wno-unused-function -D_GNU_SOURCE -I../../../host -include ../../../include/pn_rt_env.h   # the host table's env_get (t_host.h)
 .DEFAULT_GOAL := run
-HDR = ../ctgp.h ../../../host/dm_mod.h ../../../host/dm_input.h t_host.h
+HDR = ../ctgp.h ../../../host/dm_mod.h ../../../host/dm_input.h ../../../include/pn_rt_env.h t_host.h
 $(B):
 	mkdir -p $(B)
 $(B)/t_mk8_cups: t_mk8_cups.c ../mk8_cups.c $(HDR) | $(B)
