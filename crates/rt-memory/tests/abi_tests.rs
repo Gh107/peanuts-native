@@ -462,3 +462,52 @@ fn the_hole_table_through_the_abi() {
         pn_mem_holes_free(null);
     }
 }
+
+#[test]
+fn the_guest_shadow_through_the_abi_and_its_line() {
+    unsafe {
+        pn_mem_gs_insert(0x7000_0000, 0x7001_0000, 3, 0);
+        pn_mem_gs_check(
+            core::ptr::null(),
+            0x7000_0100,
+            true,
+            0x7000_0000,
+            0x7001_0000,
+            0x7000_0000,
+            3,
+            0,
+        );
+        pn_mem_gs_check(core::ptr::null(), 0x7002_0000, false, 0, 0, 0, 0, 0);
+        let mut b = [0 as core::ffi::c_char; 2048];
+        let guest = |b: &mut [core::ffi::c_char; 2048]| {
+            pn_mem_sh_line(b.as_mut_ptr(), b.len());
+            let line = core::ffi::CStr::from_ptr(b.as_ptr())
+                .to_string_lossy()
+                .into_owned();
+            line.split("; guest map")
+                .nth(1)
+                .map(str::to_owned)
+                .unwrap_or(line)
+        };
+        let g = guest(&mut b);
+        assert!(
+            g.contains(" 2 lookups compared") && g.contains(" 0 differ ("),
+            "{g}"
+        );
+        pn_mem_gs_check(
+            core::ptr::null(),
+            0x7002_0000,
+            true,
+            0x7002_0000,
+            0x7003_0000,
+            0x7002_0000,
+            4,
+            0,
+        );
+        let g = guest(&mut b);
+        assert!(g.contains(" 1 differ (1 placed only there"), "{g}");
+        pn_mem_gs_remove_run(0x7000_0000, 0x7001_0000, 1);
+        pn_mem_gs_insert(0x7000_0000, 0x7001_0000, 3, 0);
+        pn_mem_gs_remove(0x7000_0000);
+    }
+}

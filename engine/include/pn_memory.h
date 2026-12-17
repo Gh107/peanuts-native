@@ -721,6 +721,39 @@ int32_t pn_mem_holes_release(struct PnHoles *h,
                              uint64_t *clo,
                              uint64_t *chi);
 
+/**
+ * A segment came into the C table (`sg_insert`): guest `[lo, hi)` in buffer `buf` at device
+ * address `bda` (0: none). Followed whether the switch is on or not.
+ */
+void pn_mem_gs_insert(uint64_t lo, uint64_t hi, uint64_t buf, uint64_t bda);
+
+/**
+ * The C table's segment starting at `lo` went (`detach`).
+ */
+void pn_mem_gs_remove(uint64_t lo);
+
+/**
+ * The C table's `n` segments starting in `[lo, hi)` went (a join takes them out to put one in).
+ */
+void pn_mem_gs_remove_run(uint64_t lo, uint64_t hi, uint64_t n);
+
+/**
+ * Compares the C table's lookup of `a` with the shadow's, holes from `holes` (the C table's,
+ * read under its lock): `found` with the part `[part_lo, part_hi)`, its segment's start, buffer
+ * and device address (0: none), or not found.
+ *
+ * # Safety
+ * `holes` is null (no holes) or a live table the caller holds the lock of.
+ */
+void pn_mem_gs_check(const struct PnHoles *holes,
+                     uint64_t a,
+                     bool found,
+                     uint64_t part_lo,
+                     uint64_t part_hi,
+                     uint64_t seg_lo,
+                     uint64_t buf,
+                     uint64_t seg_bda);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

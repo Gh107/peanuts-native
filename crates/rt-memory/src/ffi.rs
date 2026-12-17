@@ -8,7 +8,7 @@ use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-use crate::guest::{self, PnHoles, PnMemRange, ReleasePlan};
+use crate::guest::{self, CAnswer, GuestShadow, PnHoles, PnMemRange, ReleasePlan, Segment};
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
@@ -559,7 +559,12 @@ pub unsafe extern "C" fn pn_mem_sh_stats(out: *mut PnMemShadowStats) -> u64 {
 /// `buf` is null or holds `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_sh_line(buf: *mut c_char, cap: usize) -> u64 {
-    let (line, diff) = shadow((String::new(), 0), |s| (s.line(), s.stats.differences()));
+    let (mut line, mut diff) = shadow((String::new(), 0), |s| (s.line(), s.stats.differences()));
+    if let Some((g, d)) = guest_shadow(None, |g| Some((g.line(), g.stats.differences()))) {
+        line.push_str("; ");
+        line.push_str(&g);
+        diff += d;
+    }
     if !buf.is_null() && cap > 0 {
         let n = line.len().min(cap - 1);
         // SAFETY: `buf` holds `cap` > n bytes.
@@ -605,6 +610,7 @@ pub extern "C" fn pn_mem_sh_tick(on: bool) -> bool {
         let mut g = SHADOW.lock().ok()?;
         if !on {
             *g = None;
+            guest_shadow((), |g| g.reset_stats());
             return Some(false);
         }
         Some(g.get_or_insert_with(MemShadow::new).tick(true))
@@ -617,7 +623,8 @@ pub extern "C" fn pn_mem_sh_tick(on: bool) -> bool {
 /// Forgets everything the shadow followed and its counts (the switch was turned off).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_sh_reset() {
-    shadow((), |s| *s = MemShadow::new())
+    shadow((), |s| *s = MemShadow::new());
+    guest_shadow((), |g| g.reset_stats())
 }
 
 /// A hole table (`guest::PnHoles`, as `vka_holes.h`'s `vkh_tab`; the functions below answer as
@@ -892,4 +899,69 @@ fn put_range(r: Option<PnMemRange>, lo: *mut u64, hi: *mut u64) -> bool {
         *hi = r.hi;
     }
     true
+}
+
+static GUEST: Mutex<Option<GuestShadow>> = Mutex::new(None);
+
+/// Runs `f` on the guest map's shadow, made on first use. A panic poisons it: later calls refuse.
+fn guest_shadow<R>(fallback: R, f: impl FnOnce(&mut GuestShadow) -> R) -> R {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut g = GUEST.lock().ok()?;
+        Some(f(g.get_or_insert_with(GuestShadow::default)))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(fallback)
+}
+
+/// A segment came into the C table (`sg_insert`): guest `[lo, hi)` in buffer `buf` at device
+/// address `bda` (0: none). Followed whether the switch is on or not.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_gs_insert(lo: u64, hi: u64, buf: u64, bda: u64) {
+    guest_shadow((), |g| g.insert(Segment { lo, hi, buf, bda }))
+}
+
+/// The C table's segment starting at `lo` went (`detach`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_gs_remove(lo: u64) {
+    guest_shadow((), |g| g.remove(lo))
+}
+
+/// The C table's `n` segments starting in `[lo, hi)` went (a join takes them out to put one in).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_gs_remove_run(lo: u64, hi: u64, n: u64) {
+    guest_shadow((), |g| g.remove_run(lo, hi, n))
+}
+
+/// Compares the C table's lookup of `a` with the shadow's, holes from `holes` (the C table's,
+/// read under its lock): `found` with the part `[part_lo, part_hi)`, its segment's start, buffer
+/// and device address (0: none), or not found.
+///
+/// # Safety
+/// `holes` is null (no holes) or a live table the caller holds the lock of.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_mem_gs_check(
+    holes: *const PnHoles,
+    a: u64,
+    found: bool,
+    part_lo: u64,
+    part_hi: u64,
+    seg_lo: u64,
+    buf: u64,
+    seg_bda: u64,
+) {
+    let empty = PnHoles::default();
+    // SAFETY: as documented.
+    let h = unsafe { holes.as_ref() }.unwrap_or(&empty);
+    let c = found.then_some(CAnswer {
+        part: PnMemRange {
+            lo: part_lo,
+            hi: part_hi,
+        },
+        seg_lo,
+        buf,
+        seg_bda,
+    });
+    guest_shadow((), |g| g.check(h, a, c))
 }

@@ -122,6 +122,7 @@ static void sg_insert(const seg_t *s) {   // caller holds g_rw for writing
     atomic_fetch_add(&g_sg_gen, 1);
     if (g_nsg == g_sgcap) { g_sgcap = g_sgcap ? g_sgcap * 2 : 64; g_sg = realloc(g_sg, (size_t)g_sgcap * sizeof *g_sg); }
     int i = sg_find(s->lo) + 1; memmove(&g_sg[i + 1], &g_sg[i], (size_t)(g_nsg - i) * sizeof *g_sg); g_sg[i] = *s; g_nsg++;
+    pn_mem_gs_insert(s->lo, s->hi, (uint64_t)(uintptr_t)s->buf, s->bda);   // the guest map's shadow follows the table (crates/rt-memory guest.rs; compared under DM_VK_MEM_SHADOW)
 }
 
 // ---------- Swaps and the threads that meet them ----------
@@ -664,6 +665,7 @@ static void detach(int i, segvec *v) {   // caller holds g_pl, and g_rw for writ
     if (v->n == v->cap) { v->cap = v->cap ? v->cap * 2 : 8; v->s = realloc(v->s, (size_t)v->cap * sizeof *v->s); }
     v->s[v->n++] = g_sg[i]; g_placed_bytes -= g_sg[i].hi - g_sg[i].lo;
     atomic_fetch_add(&g_sg_gen, 1);
+    pn_mem_gs_remove(g_sg[i].lo);
     memmove(&g_sg[i], &g_sg[i + 1], (size_t)(g_nsg - i - 1) * sizeof *g_sg); g_nsg--;
 }
 // Give a detached segment back: anonymous memory with its bytes and protection over its range. Called without g_rw (a submission being recorded may hold it while its fence
@@ -1053,6 +1055,7 @@ static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a
     } else if (c) {   // in no segment: the gap from the segment before a to the one after it
         c->ng[li][0] = i >= 0 ? g_sg[i].hi : 0; c->ng[li][1] = i + 1 < g_nsg ? g_sg[i + 1].lo : UINTPTR_MAX;
     }
+    if (MEM_LIVE_BOOL(mem_shadow, 0)) pn_mem_gs_check(g_hole, a, r != NULL, r ? r->lo : 0, r ? r->hi : 0, r ? r->lo - r->boff : 0, r ? (uint64_t)(uintptr_t)r->buf : 0, r && r->bda ? r->bda - r->boff : 0);   // (r: the part around a, boff bytes into its segment)
     pthread_rwlock_unlock(&g_rw);
     return r;
 }
@@ -1768,6 +1771,7 @@ static int join(int k0, int k1, seglist *l) {
     // Out of the table first: a lookup meanwhile misses (and a CPU access waits in the swap's fault hook) rather than taking a buffer about to be freed
     pthread_rwlock_wrlock(&g_rw);
     atomic_fetch_add(&g_sg_gen, 1);
+    pn_mem_gs_remove_run(g_sg[k0].lo, g_sg[k1].hi, (uint64_t)cnt);
     memmove(&g_sg[k0], &g_sg[k1 + 1], (size_t)(g_nsg - k1 - 1) * sizeof *g_sg); g_nsg -= cnt;
     if (atomic_load(&g_nhole)) { pn_mem_holes_cut(g_hole, lo, hi); atomic_store(&g_nhole, (int)pn_mem_holes_len(g_hole)); }   // PEANUTS: ranges given back inside the parts end here: the new memory gets the CPU's bytes for the whole range, zeros from pages with no access
     pthread_rwlock_unlock(&g_rw);
@@ -1846,6 +1850,7 @@ static int join_alias(int k0, int k1, seglist *l) {
     }
     pthread_rwlock_wrlock(&g_rw);
     atomic_fetch_add(&g_sg_gen, 1);
+    pn_mem_gs_remove_run(g_sg[k0].lo, g_sg[k1].hi, (uint64_t)cnt);
     memmove(&g_sg[k0], &g_sg[k1 + 1], (size_t)(g_nsg - k1 - 1) * sizeof *g_sg); g_nsg -= cnt;
     pthread_rwlock_unlock(&g_rw);
     swap_begin(lo, hi);
@@ -1882,6 +1887,7 @@ static int join_shadow(int k0, int k1, seglist *l) {
     memcpy(old, &g_sg[k0], (size_t)cnt * sizeof *old);
     pthread_rwlock_wrlock(&g_rw);
     atomic_fetch_add(&g_sg_gen, 1);
+    pn_mem_gs_remove_run(g_sg[k0].lo, g_sg[k1].hi, (uint64_t)cnt);
     memmove(&g_sg[k0], &g_sg[k1 + 1], (size_t)(g_nsg - k1 - 1) * sizeof *g_sg); g_nsg -= cnt;
     pthread_rwlock_unlock(&g_rw);
     for (int i = 0; i < cnt; i++) seg_free(&old[i], 1, 0);

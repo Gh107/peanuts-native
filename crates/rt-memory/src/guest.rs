@@ -257,16 +257,7 @@ impl GuestMap {
 
     /// The segment and the part of it without holes that holds `a` (`vka_mem.c` `lookup`).
     pub fn lookup(&self, a: u64) -> Option<(Segment, PnMemRange)> {
-        let s = self.segs[self.find(a)?];
-        if a >= s.hi {
-            return None;
-        }
-        let part = if self.holes.is_empty() {
-            PnMemRange { lo: s.lo, hi: s.hi }
-        } else {
-            self.holes.piece(s.lo, s.hi, a)?
-        };
-        Some((s, part))
+        self.lookup_with(&self.holes, a)
     }
 
     /// The buffer, offset and device address of guest `[addr, addr + len)` when it lies in one
@@ -309,5 +300,129 @@ impl GuestMap {
             }
             None => (0, Resolved::default()),
         }
+    }
+}
+
+impl GuestMap {
+    /// Every segment starting in `[lo, hi)` goes (the segments a join puts together).
+    pub fn remove_run(&mut self, lo: u64, hi: u64) -> usize {
+        let i = self.segs.partition_point(|s| s.lo < lo);
+        let j = self.segs.partition_point(|s| s.lo < hi);
+        self.segs.drain(i..j).count()
+    }
+
+    /// `lookup` with the holes of `holes` instead of the map's own (the C table's holes, while
+    /// the segments are followed here).
+    pub fn lookup_with(&self, holes: &PnHoles, a: u64) -> Option<(Segment, PnMemRange)> {
+        let s = self.segs[self.find(a)?];
+        if a >= s.hi {
+            return None;
+        }
+        let part = if holes.is_empty() {
+            PnMemRange { lo: s.lo, hi: s.hi }
+        } else {
+            holes.piece(s.lo, s.hi, a)?
+        };
+        Some((s, part))
+    }
+}
+
+/// What the guest map's shadow counted (`DM_VK_MEM_SHADOW`): lookups compared with the C table's
+/// answer, and those that differ: C found a placed part and the map none (`missing`), the map
+/// found one and C none (`extra`), or both found one but not the same part, buffer or device
+/// address (`other`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GuestShadowStats {
+    pub checks: u64,
+    pub missing: u64,
+    pub extra: u64,
+    pub other: u64,
+    /// Segments followed now.
+    pub segments: u64,
+    /// Removals of a segment the shadow did not have (an event it missed).
+    pub lost: u64,
+}
+
+impl GuestShadowStats {
+    pub fn differences(&self) -> u64 {
+        self.missing + self.extra + self.other + self.lost
+    }
+}
+
+/// The C table's answer to a lookup: the part without holes that holds the address, its
+/// segment's start, buffer and device address.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CAnswer {
+    pub part: PnMemRange,
+    pub seg_lo: u64,
+    pub buf: u64,
+    pub seg_bda: u64,
+}
+
+/// The segments as the C table reports them, and the comparison of its lookups.
+#[derive(Clone, Debug, Default)]
+pub struct GuestShadow {
+    pub map: GuestMap,
+    pub stats: GuestShadowStats,
+}
+
+impl GuestShadow {
+    pub fn insert(&mut self, s: Segment) {
+        self.map.insert(s);
+        self.stats.segments = self.map.segments().len() as u64;
+    }
+
+    pub fn remove(&mut self, lo: u64) {
+        if !self.map.remove(lo) {
+            self.stats.lost += 1;
+        }
+        self.stats.segments = self.map.segments().len() as u64;
+    }
+
+    /// The segments starting in `[lo, hi)` go; `want`: how many the C table took out.
+    pub fn remove_run(&mut self, lo: u64, hi: u64, want: u64) {
+        let n = self.map.remove_run(lo, hi) as u64;
+        self.stats.lost += want.saturating_sub(n);
+        self.stats.segments = self.map.segments().len() as u64;
+    }
+
+    /// Compares C's answer for address `a` with the map's (holes from `holes`).
+    pub fn check(&mut self, holes: &PnHoles, a: u64, c: Option<CAnswer>) {
+        self.stats.checks += 1;
+        let mine = self.map.lookup_with(holes, a).map(|(s, part)| CAnswer {
+            part,
+            seg_lo: s.lo,
+            buf: s.buf,
+            seg_bda: s.bda,
+        });
+        match (c, mine) {
+            (None, None) => {}
+            (Some(_), None) => self.stats.missing += 1,
+            (None, Some(_)) => self.stats.extra += 1,
+            (Some(x), Some(y)) if x != y => self.stats.other += 1,
+            _ => {}
+        }
+    }
+
+    /// Forgets the counts (the switch went off); the segments stay followed.
+    pub fn reset_stats(&mut self) {
+        self.stats = GuestShadowStats {
+            segments: self.stats.segments,
+            ..Default::default()
+        };
+    }
+
+    pub fn line(&self) -> String {
+        let s = &self.stats;
+        format!(
+            "guest map (DM_VK_MEM_SHADOW): {} lookups compared with the placed table, {} differ ({} placed only there, {} only here, {} another part, buffer or address, {} removals of a segment it did not have), {} segments",
+            s.checks,
+            s.differences(),
+            s.missing,
+            s.extra,
+            s.other,
+            s.lost,
+            s.segments
+        )
     }
 }

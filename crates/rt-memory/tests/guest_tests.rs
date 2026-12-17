@@ -489,3 +489,84 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
     assert_eq!((t.find(99), t.find(100), t.find(200)), (0, 0, 1));
     assert!(t.covers(120, 180) && !t.covers(50, 150) && t.covers(150, 150));
 }
+
+#[test]
+fn the_shadow_counts_where_the_c_table_answers_otherwise() {
+    use rt_memory::guest::{CAnswer, GuestShadow};
+    let mut g = GuestShadow::default();
+    g.insert(Segment {
+        lo: 0x1000,
+        hi: 0x9000,
+        buf: 7,
+        bda: 0x10_0000,
+    });
+    g.insert(Segment {
+        lo: 0x9000,
+        hi: 0xa000,
+        buf: 8,
+        bda: 0,
+    });
+    let mut holes = PnHoles::default();
+    holes.add(0x4000, 0x5000);
+    let ans = |lo, hi, seg_lo, buf, seg_bda| {
+        Some(CAnswer {
+            part: PnMemRange { lo, hi },
+            seg_lo,
+            buf,
+            seg_bda,
+        })
+    };
+    g.check(&holes, 0x2000, ans(0x1000, 0x4000, 0x1000, 7, 0x10_0000));
+    g.check(&holes, 0x4800, None);
+    g.check(&holes, 0xb000, None);
+    assert_eq!(g.stats.differences(), 0, "the same answers");
+    g.check(&holes, 0x2000, ans(0x1000, 0x9000, 0x1000, 7, 0x10_0000));
+    assert_eq!(g.stats.other, 1, "C without the hole: another part");
+    g.check(&holes, 0x4800, ans(0x4000, 0x5000, 0x1000, 7, 0x10_0000));
+    assert_eq!(g.stats.missing, 1, "C places an address in a hole");
+    g.remove_run(0x1000, 0xa000, 2);
+    assert_eq!(g.stats.segments, 0, "a join took both out");
+    g.check(&holes, 0x9800, None);
+    g.check(&holes, 0x2000, ans(0x1000, 0x4000, 0x1000, 7, 0x10_0000));
+    assert_eq!((g.stats.missing, g.stats.checks), (2, 7));
+    g.insert(Segment {
+        lo: 0x1000,
+        hi: 0xa000,
+        buf: 9,
+        bda: 0,
+    });
+    g.check(&holes, 0x9800, None);
+    assert_eq!(g.stats.extra, 1, "the shadow places what C does not");
+    g.remove(0x1000);
+    assert!(g.line().contains("4 differ ("), "{}", g.line());
+    g.remove(0x1000);
+    g.remove_run(0x1000, 0x2000, 1);
+    assert_eq!(
+        g.stats.lost, 2,
+        "removals of segments it did not have count"
+    );
+    g.reset_stats();
+    assert_eq!(
+        (g.stats.differences(), g.stats.checks),
+        (0, 0),
+        "counts forgotten"
+    );
+}
+
+#[test]
+fn a_run_removal_keeps_the_segment_starting_at_its_end() {
+    let mut m = GuestMap::default();
+    for (lo, hi) in [(0x1000, 0x2000), (0x2000, 0x3000), (0x3000, 0x4000)] {
+        m.insert(Segment {
+            lo,
+            hi,
+            buf: lo,
+            bda: 0,
+        });
+    }
+    assert_eq!(m.remove_run(0x1000, 0x3000), 2);
+    assert_eq!(
+        m.segments().iter().map(|s| s.lo).collect::<Vec<_>>(),
+        vec![0x3000]
+    );
+}
