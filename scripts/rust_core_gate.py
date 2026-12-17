@@ -17,7 +17,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SELECT: set[str] = set()   # --ci: the step groups to run (empty: all)
 # Crates not yet in rustfmt's form (cargo fmt --check fails); a crate that is leaves the list, which only shrinks. The others must stay formatted
-FMT_PENDING = ["android-pack-jni", "archives", "conformance", "golden", "peanuts-pack", "rewriter", "rt-companion", "rt-config",
+FMT_PENDING = ["android-pack-jni", "archives", "golden", "peanuts-pack", "rewriter", "rt-companion", "rt-config",
                "rt-framegen", "rt-gpu-hal", "rt-pso", "shader-split"]
 
 # The guard scripts' own tests: plain Python, the Guards workflow runs them
