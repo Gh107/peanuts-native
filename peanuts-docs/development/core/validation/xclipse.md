@@ -35,3 +35,9 @@ Four real gameplay logs on `SM-S731B` (`2053 to 2875 MiB` free RAM at launch out
 ### `MidRange` image cache threshold calibration
 
 At `2124 to 2344 MiB` free RAM on `SM-S731B`, an earlier `1536 MiB` `MidRange` tightening check was updated in `46d188268` so `MidRange` (`4` to `8 GiB` total RAM) keeps its `768 MiB` ceiling down to `1024 MiB` free RAM and only tightens to `512 MiB` when `MemAvailable < 1024 MiB` or Linux PSI memory pressure triggers (`HighEnd` retains the `1536 MiB` threshold).
+
+## Tester reports
+
+The six *Batman: Arkham Asylum* logs in the table above (`core-0.1.0` to `core-0.1.2`, Samsung system driver and Mesa
+RADV 27.0) and the conformance runs at the top of this page are all the Xclipse reports so far. No Xclipse tester report
+has come in for `core-0.1.3` or later. All reports in date order are in [tester-reports.md](tester-reports.md).

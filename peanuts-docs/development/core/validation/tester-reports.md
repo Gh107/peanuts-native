@@ -1,0 +1,85 @@
+# Tester reports
+
+Every report a tester sent about the core test builds and the release builds, in date order. The full record of each report (game version,
+driver string, finding, evidence) is in the table of its GPU family: [Mali](mali.md#tester-reports),
+[Adreno](adreno.md#tester-reports), [Xclipse](xclipse.md#tester-reports) and [PowerVR](powervr.md#tester-reports).
+Checked on 2026-12-17 against the main line at `20e86386e2`.
+
+Each report records the date of its log, the game with its title ID and version, the device with SoC, GPU and Android
+version, the GPU driver and its version, the build (app version and commit), the symptom as the tester described it,
+what the log shows, the status (fixed in a commit on the main line, or open and which part of the engine owns it) and
+the lab jobs that checked it. Testers are not named.
+
+A status of "fixed, not re-run" means the commit is on the main line and checked in the lab, but the tester's device has
+not run a build with it yet.
+
+## BCn copy fixes
+
+Most Mali reports of rainbow flicker, striped skies and black textures on `core-0.1.5` come from one fault: on GPUs
+without BCn sampling, buffer copies into a software-decoded BCn texture copied the compressed blocks as if they were
+pixels, and copies from outside placed guest memory were dropped. The fixes on the main line after `core-0.1.5` are
+`3004dbb673` (decode the blocks of such copies, and a source span that ran past the placed pool), `607c4732e9` (BC1
+copied as decoded texels), `27ba0dd2b0` (no open pass before a decoded copy waits for its source) and `8c35780bb9` (row
+stride checks), on top of `0280136d0e` (copies from outside placed guest memory staged through scratch memory) and
+`b0d36b78e6` (software-BCn render target shadows), which `core-0.1.5` already had; since `79c7354226` the upload helpers decode BCn by default on Mali's system driver. The lab
+proof is the simulated path on the RG406V's Mali-G57 (`20261217-144932-2115382-speicher-bcn-conformance`: `tex.bcn_copy`
+3/3, maximum difference 0; `20261217-150858-2120673-speicher-bcn-route`), see [runtime-parts.md](runtime-parts.md#bcn-textures).
+No tester device has run a build with them yet.
+
+## From 2026-12-14
+
+| Date | Game | Device and GPU | Driver | Build | Symptom | Status | Table |
+|---|---|---|---|---|---|---|---|
+| 2026-12-14 | *EA SPORTS FC 27* | Poco X7 Pro, Mali-G720 MC7 | system r49p1 | `core-0.1.3` | crash on the way into a match | open (memory) | [Mali](mali.md#tester-reports) |
+| 2026-12-15 | *Ori and the Blind Forest: Definitive Edition*, build | Samsung `SM-S916B`, SM8550 | (build) | release `0.2.2.1` | build stops with a permission error | fixed in `dfa15b4061` | [Adreno](adreno.md#tester-reports) |
+| 2026-12-16 | *Pokémon Legends: Z-A* | Xiaomi `2511FPC34I`, Mali-G720 MC8 | PanVK faux123 v1.1.9 | `core-0.1.4-dev` | low frame rate, then the game stops | open: needs a run on `core-0.1.5` | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *Story of Seasons: Friends of Mineral Town* | Infinix `X6880`, Mali-G57 MC2 | PanVK faux123 v2.0.0 | `core-0.1.4-dev` | none | nothing to fix | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *Persona 5 Royal* | Infinix `X6880`, Mali-G57 MC2 | PanVK faux123 v2.0.0 | `core-0.1.4-dev` | under 1 FPS after two minutes | open: needs a run on `core-0.1.5` | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *The Legend of Zelda: Tears of the Kingdom* | Xiaomi `2511FPC34G`, Mali-G720 MC8 | system r49p1 | `core-0.1.5` | picture stays behind the start screen | write-back fixed in `d59a766d6d`; start screen open (app) | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *DRAGON BALL Sparking! ZERO* | Xiaomi `2511FRT34C`, Mali-G720 MC8 | system r49p1 | `core-0.1.5` | rainbow-striped sky | fixed, not re-run (BCn copy fixes) | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *EA SPORTS FC 27* | Poco X7 Pro, Mali-G720 MC7 | system r49p1 | rebuilt `core-0.1.5` | crash into a match, black streaks | open (memory) | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *Borderlands 3 Ultimate Edition*, two runs | Infinix `X6833B`, Mali-G57 MC2 | PanVK faux123 v2.1.0-beta-4 | `core-0.1.5` | picture and input freeze | open | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *Borderlands 3 Ultimate Edition* | Infinix `X6833B`, Mali-G57 MC2 | system r32p1, Vulkan 1.1 | `core-0.1.5` | readiness fails, start forced | fixed in `54488d3772` | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *DRAGON QUEST XI S*, two runs | Poco F6, Adreno 735 | Turnip and system 512.762.18 | `core-0.1.5` | audio crackles, frame drops, black scenery for seconds | open (audio, HAL) | [Adreno](adreno.md#tester-reports) |
+| 2026-12-16 | *The Legend of Zelda: Breath of the Wild* | Retroid Pocket 6, Adreno 740 | system 512.676.53 and Turnip | `core-0.1.5` | dark on the system driver | open (HAL) | [Adreno](adreno.md#tester-reports) |
+| 2026-12-16 | not named, no log | Adreno phone | Turnip 27.0.0-R2 | `core-0.1.5` | drops, hang on the way back to the title screen at 60 FPS | open: log asked for | [Adreno](adreno.md#tester-reports) |
+| 2026-12-16 | *Batman: Arkham Asylum*, build | Xiaomi `2602BPC18G`, MT6991 | (build) | test `0.2.2-rc1` | build stops at the shaders | fixed in release `0.2.2.1` | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *NieR:Automata*, two runs | Poco F6, Adreno 735 | Turnip | `core-0.1.5` | the game ended several times | no fault found: stopped by the player | [Adreno](adreno.md#tester-reports) |
+| 2026-12-16 | *SONIC X SHADOW GENERATIONS*, two runs | Poco F6, Adreno 735 | Turnip | `core-0.1.5` | the game ended at 3.8 GB | open: hand-over to the second program | [Adreno](adreno.md#tester-reports) |
+| 2026-12-16 | graphics self-test | Xiaomi `2511FPC34G`, Mali-G720 MC8 | system r49p1 | `core-0.1.5` | self-test fails | open (HAL) | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | *Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2* | Xiaomi `2511FPC34G`, Mali-G720 MC8 | not logged | `core-0.1.5` | stops 2 s after start | open (build engine) | [Mali](mali.md#tester-reports) |
+| 2026-12-16 | on-screen controller layout file | (none) | (none) | `core-0.1.5` | a shared layout, no fault | nothing to fix | (none) |
+| 2026-12-16 | update from `core-0.1.4-dev` to `core-0.1.5`, no log, several testers | all | all | `core-0.1.5` | "package is invalid" on update | the build had version code `300000` below `300004`; the rebuilt `core-0.1.5` (`2e1d114176`) has `300005` | (none) |
+| 2026-12-16 | "`core-0.1.5` brings the old bugs back", no log, several testers | all | all | `core-0.1.5` | games that ran on `core-0.1.4` broken again | open: no regression found in the commits; testers asked whether they reinstalled and which driver is set | (none) |
+| 2026-12-17 | *Pokémon: Let's Go, Pikachu!*, run and build | vivo `I2507`, Mali-G615 MC2 | system r44p1 | rebuilt `core-0.1.5` | 42-minute build | run: no fault; build: fixed in `0e76f9203f` | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | conformance, simulated Mali | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system r49p1 | rebuilt `core-0.1.5` | none | 9/9 | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *Luigi's Mansion 3* | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system r49p1 | `core-0.1.5` | crash at start, four times | open (HAL) | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *DRAGON QUEST VII Reimagined*, *Pokémon Legends: Z-A*, *DRAGON QUEST XI S* | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system r49p1 | `core-0.1.5` | rainbow flicker | fixed, not re-run (BCn copy fixes); *Z-A* most likely (its log has no copy line); the GPU stall lines of *DQ XI S* open | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *Pokémon Violet*, and a *Trails* game without a log | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system r49p1 | `core-0.1.5` | black characters, missing textures | most likely the BCn copies, unconfirmed | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *The Legend of Zelda: Link's Awakening* | Xiaomi `2506BPN68G`, Immortalis-G925 MC12 | system r49p1 | `core-0.1.5` | none | nothing to fix | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *Mario Kart 8 Deluxe* | Xiaomi `M2012K10C`, Mali-G77 MC9 | PanVK Mesa 27.0.0-devel | `core-0.1.0` build | start crashes with other PanVK builds | open: crash logs asked for | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *DRAGON BALL Sparking! ZERO* | Google Pixel Fold, Mali-G710 | system r54p3 | rebuilt `core-0.1.5` | striped sky, red ground | fixed, not re-run (BCn copy fixes) | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *DRAGON BALL Sparking! ZERO* | Google Pixel Fold, Mali-G710 | PanVK faux123 v2.0.0 | rebuilt `core-0.1.5` | black hair and body | open (HAL) | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | conformance, Standard and simulated Mali | Google Pixel Fold, Mali-G710 | system r54p3 | rebuilt `core-0.1.5` | none | 9/9 in both modes | [Mali](mali.md#tester-reports) |
+| 2026-12-17 | *SONIC X SHADOW GENERATIONS*, build and both sides | Poco F6, Adreno 735 | Turnip | `core-0.1.5` | the second program's save gone after a rebuild | open (app) | [Adreno](adreno.md#tester-reports) |
+| 2026-12-18 | *Hogwarts Legacy*, run and build | vivo `V2514`, Mali-G1-Ultra MC12 | system r54p1 | rebuilt `core-0.1.5` | black surfaces with coloured noise; two shaders not made | copies most likely fixed, not re-run; vertex-stage texture reads open (off by default); two shaders open | [Mali](mali.md#tester-reports) |
+
+## Before 2026-12-14 (`core-0.1.0` to `core-0.1.4`)
+
+The game reports of the earlier waves, with their full rows in [playtests-and-builds.md](playtests-and-builds.md). The
+conformance reports of these waves are in the device tables of [README.md](README.md), [mali.md](mali.md),
+[adreno.md](adreno.md), [xclipse.md](xclipse.md) and [powervr.md](powervr.md).
+
+| Wave | Game | Device and GPU | Driver | What the report showed |
+|---|---|---|---|---|
+| `core-0.1.0` to `core-0.1.2` | *Batman: Arkham Asylum* | Samsung Galaxy S24 FE (`SM-S731B`), Xclipse 940 | Samsung system driver and Mesa RADV 27.0 | six logs; a host-event probe timeout on RADV and patchy ground textures, both gone by `core-0.1.2` ([xclipse.md](xclipse.md)) |
+| `core-0.1.0` | *Pokémon Legends: Z-A* | Mali-G720 MC8 | PanVK faux123 v1.1.9 | 28 to 30 FPS, then a device loss at frame 5,536 |
+| `core-0.1.0` | *NBA 2K26* | Adreno | Turnip | 378 s at 59.7 to 60.3 FPS, no graphics red line |
+| `core-0.1.1` | *Pokémon Legends: Arceus*, build | Infinix `X6878`, SM7635 | (build) | the direct dump split failed on a Python import path; fixed in `core-0.1.2` |
+| `core-0.1.2` | *The Legend of Zelda: Breath of the Wild* | Samsung `SM-S948B`, Adreno 840 | Turnip T30 | 480 s at 59.86 FPS; the build fell back to CPython for add-ons, fixed in `core-0.1.3` |
+| `core-0.1.2` | *SONIC X SHADOW GENERATIONS* | Poco F6, Adreno 735 | Turnip and system 512.762.18 | 30 to 35 FPS under heat caps on Turnip; prewarm off on the system driver |
+| `core-0.1.2` to `core-0.1.4` | *EA SPORTS FC 27* | Poco X7 Pro, Mali-G720 MC7 | system r49p1 | a depth copy without a pipeline (fixed), then the driver crash that continues above |
+| `core-0.1.4` | *NieR:Automata* | Poco F6, Adreno 735 | two Turnip builds | 32.9 and 25.4 FPS median, one run over 40 minutes, no red line |
+| `core-0.1.4` | *Untitled Goose Game* | Xiaomi `2312DRAABI`, Mali-G57 MC2 | system, malisx2 0.7.1, PanVK 27.0.0-devel, PanVK faux123 v2.0.0 | 24.8 to 33.5 FPS on all four |
+| `core-0.1.4` | *The Legend of Zelda: Breath of the Wild* | Poco X7 Pro, Mali-G720 MC7 | system r49p1 | 41.39 FPS on average, a colour target in format `0x49` refused, then a memory kill; fixed in `core-0.1.5` |
+| `core-0.1.4` | *The Legend of Zelda: Breath of the Wild* | Infinix `X6880`, Mali-G57 MC2 | system Vulkan 1.1, MaliSX2 0.7.0, PanVK faux123 v2.0.0 | blocked below Vulkan 1.2 on the system driver; 3 to 30 FPS on the other two |
