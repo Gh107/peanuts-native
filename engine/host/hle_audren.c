@@ -16,8 +16,7 @@
 //   each command +0x00 magic 0xcafebabe, +0x04 enabled, +0x05 command ID (DeviceSink = 0x13), +0x06 size; DeviceSink +0x128 upsampler buffer, +0x130 input count, +0x134 input indices (s16).
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_scheduler.h"   // PEANUTS: the update rule's shadow in Rust (h_ars_Update); PN_SCHED keeps it out where rt-scheduler is not linked
-static _Atomic uint64_t g_sched_n, g_sched_diff;   // PEANUTS: the shadow's updates compared and first steps that differed (the host test t_audren_hold_rs checks 0)
+#include "../include/pn_scheduler.h"   // PEANUTS: the update rule (h_ars_Update) is crates/rt-scheduler's; every host links it, and so does t_audren_hold (engine/host/tests/Makefile)
 #include <math.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -656,13 +655,11 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
     uint64_t u = atomic_fetch_add(&a->updates, 1) + 1, r = atomic_load(&a->renders);
     // PEANUTS: an update with nothing rendered since the one before first waits for the render thread's next frame (at most 15 ms; DM_AUDREN_WAIT=0: no wait, as before), and renders a catch-up frame only when none came. The console's renderer runs by its own 5 ms timer whatever the game does, so a sound thread that wakes late and updates
     // twice in a row moves nothing there; a catch-up frame here ran the voices 5 ms ahead of the clock each time. Fire Emblem: Three Houses streams its music through a voice's four 5 ms wave buffers and refills them by the clock: one update in four rendered a catch-up frame, the voice reached buffers not refilled yet, and a quarter of the sounding blocks were exact copies of the block 20 ms before (crackle); Animal Crossing: New Horizons the same
-    int hold = ar_holds(a);
-    { static int we = -2; if (we == -2) { const char *e = pn_env_get("DM_AUDREN_WAIT"); we = e ? atoi(e) != 0 : -1; } uint32_t ql = atomic_load(&a->cq_tail) - atomic_load(&a->cq_head); PnAudioUpdateInput si = {a->effects, we, a->updated, r == a->last_r, false, false, ql, CQ};   // PEANUTS: the rule below in Rust, its first step compared (a line per 8192 updates)
-      PnAudioUpdateStep cs = !(hold && a->updated && r == a->last_r) ? PnAudioUpdateStep_Pass : we != 0 && !ql ? PnAudioUpdateStep_WaitForFrame : ql >= CQ ? PnAudioUpdateStep_WaitForRoom : PnAudioUpdateStep_CatchUpQueued; if (PN_SCHED(pn_sched_audio_update_step(&si), ((void)si, cs)) != cs) atomic_fetch_add(&g_sched_diff, 1);
-      if (PN_SCHED(1, 0) && !((atomic_fetch_add(&g_sched_n, 1) + 1) & 8191)) LOG("audren: the update rule in Rust (rt-scheduler) took another first step than this one %llu times in %llu updates", (unsigned long long)atomic_load(&g_sched_diff), (unsigned long long)atomic_load(&g_sched_n)); }
-    if (hold && a->updated && r == a->last_r) {   // PEANUTS: a->
-        static int wait_on = -1; if (wait_on < 0) { const char *e = pn_env_get("DM_AUDREN_WAIT"); wait_on = !e || atoi(e); }
-        if (wait_on && atomic_load(&a->cq_tail) == atomic_load(&a->cq_head)) {   // (no queued frame: the render thread renders its next one itself)   PEANUTS: a->
+    // PEANUTS: the rule is crates/rt-scheduler's (audio.rs audio_update_step; it took every first step the C rule took, t_audren_hold, and its later steps are the C rule's too): it names the next step (a wait, then a catch-up at most; three asks cap the loop), this code waits and renders
+    static int we = -2; if (we == -2) { const char *e = pn_env_get("DM_AUDREN_WAIT"); we = e ? atoi(e) != 0 : -1; }   // DM_AUDREN_WAIT: unset -1, 0 or empty 0, else 1 (read once)
+    PnAudioUpdateInput si = {a->effects, we, a->updated, r == a->last_r, false, false, atomic_load(&a->cq_tail) - atomic_load(&a->cq_head), CQ}; int k = 0;
+    for (PnAudioUpdateStep st; k++ < 3 && (st = PN_SCHED(pn_sched_audio_update_step(&si), ((void)si, PnAudioUpdateStep_Pass))) != PnAudioUpdateStep_Pass;) {
+        if (st == PnAudioUpdateStep_WaitForFrame) {   // no queued frame: the render thread renders its next one itself; wait for it at most 15 ms
             struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 15000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
             pthread_mutex_lock(&a->cq_mu);   // PEANUTS: a->, to the end of this wait
             dm_host_work++;   // a wait for the render thread is not a thread running on its core (see render_lock)
@@ -680,23 +677,24 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
                 void *ev = rev_find(a->handle[0]);
                 render_lock(); if (ev) hle_clear_system_event(ev); r = atomic_load(&a->renders); render_unlock();
             }
+            si.waited_for_frame = true; si.nothing_rendered_since = r == a->last_r; continue;
         }
-    }
-    if (hold && a->updated && r == a->last_r) {   // PEANUTS: a->, to the end of this block
-        uint64_t c = atomic_fetch_add(&a->catchups, 1) + 1;
-        if (c <= 3) LOG("audren: renderer %d: no frame rendered before update %llu, rendering a catch-up frame first (%llu so far)", ar_index(a), (unsigned long long)u, (unsigned long long)c);
-        uint32_t t = atomic_load(&a->cq_tail);
-        if (t - atomic_load(&a->cq_head) >= CQ) {   // queue full: wait for the render thread to play one (every 5 ms), so catch-up frames keep real time; at most 50 ms (an output that stopped)
+        uint32_t t = atomic_load(&a->cq_tail);   // (only this update appends catch-up frames: t stays)
+        if (st == PnAudioUpdateStep_WaitForRoom) {   // queue full: wait for the render thread to play one (every 5 ms), so catch-up frames keep real time; at most 50 ms (an output that stopped)
             struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 50000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
             pthread_mutex_lock(&a->cq_mu);   // PEANUTS: a->
             dm_host_work++;   // PEANUTS: a wait for the render thread is not a thread running on its core (same-core handoff, see render_lock)
             while (atomic_load(&a->open) && t - atomic_load(&a->cq_head) >= CQ && !pthread_cond_timedwait(&a->cq_cv, &a->cq_mu, &dl)) {}   // PEANUTS: a->
             dm_host_work--;   // PEANUTS
             pthread_mutex_unlock(&a->cq_mu);   // PEANUTS: a->
+            si.waited_for_room = true; si.queue_len = t - atomic_load(&a->cq_head); continue;
         }
+        uint64_t c = atomic_fetch_add(&a->catchups, 1) + 1;   // PEANUTS: a->
+        if (c <= 3) LOG("audren: renderer %d: no frame rendered before update %llu, rendering a catch-up frame first (%llu so far)", ar_index(a), (unsigned long long)u, (unsigned long long)c);
         // PEANUTS: render lock around the catch-up render too (see above), so it cannot cross a render-thread render
-        if (t - atomic_load(&a->cq_head) < CQ) { render_lock(); render_once(a, sys, a->cq[t % CQ], &a->cq_n[t % CQ]); atomic_store(&a->cq_tail, t + 1); render_unlock(); }
+        if (st == PnAudioUpdateStep_CatchUpQueued) { render_lock(); render_once(a, sys, a->cq[t % CQ], &a->cq_n[t % CQ]); atomic_store(&a->cq_tail, t + 1); render_unlock(); }
         else render_once(a, sys, NULL, NULL);   // still full (the output stopped): render anyway, output discarded   (PEANUTS: a, in the two lines)
+        break;
     }
     static int tr = -1; if (tr < 0) tr = pn_env_get("DM_AUDREN_TRACE") != NULL;
     if (tr && u < 200) LOG("audren update #%llu t=%.3f ms, %llu frames rendered since the last update", (unsigned long long)u, now_ns() / 1e6, (unsigned long long)(atomic_load(&a->renders) - (a->updated ? a->last_r : 0)));   // PEANUTS: a->

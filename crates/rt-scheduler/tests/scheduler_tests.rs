@@ -94,6 +94,8 @@ fn full_queue_waits_for_room_then_drops() {
     assert_eq!(audio_update_step(&i), PnAudioUpdateStep::CatchUpDropped);
     i.queue_len = 3; // the render thread played one meanwhile
     assert_eq!(audio_update_step(&i), PnAudioUpdateStep::CatchUpQueued);
+    i.queue_len = 0; // or all of them: no wait for a frame after the wait for room
+    assert_eq!(audio_update_step(&i), PnAudioUpdateStep::CatchUpQueued);
 }
 
 #[test]
