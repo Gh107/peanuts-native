@@ -567,8 +567,8 @@ bool pn_mem_sh_tick(bool on);
 void pn_mem_sh_reset(void);
 
 /**
- * A hole table (`guest::PnHoles`, as `vka_holes.h`'s `vkh_tab`; the functions below answer as
- * the `vkh_*` ones); the caller keeps its own locks. Free it with `pn_mem_holes_free`.
+ * A hole table (`guest::PnHoles`, once `vka_holes.h`'s `vkh_tab`; the functions below answer as
+ * the `vkh_*` ones did); the caller keeps its own locks. Free it with `pn_mem_holes_free`.
  */
 struct PnHoles *pn_mem_holes_new(void);
 

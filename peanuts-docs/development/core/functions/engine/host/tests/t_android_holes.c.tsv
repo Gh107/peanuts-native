@@ -1,0 +1,21 @@
+kind	name	function	commit	fate	where	test	why
+function	cover		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	drop		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	finalize		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	heal		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	join_all		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	lookup		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	main		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs and guest_tests.rs, which run its cases
+function	pa		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	place		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	placed_all		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	placed_none		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	pools		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	release		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	reset		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	rnd		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	sane		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	seg_at		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	seg_del		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	unplace		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust
+function	verify		34e53c28d4	gone			replaced by crates/rt-memory/tests/holes_model_tests.rs, the same model in Rust

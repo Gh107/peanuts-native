@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The guest map: the hole table as engine/host/tests/t_android_holes.c checks vka_holes.h (ranges
-// joined and cut, give-backs, the Pokemon Brilliant Diamond log cases), and the lookups against a
-// plain page map over random placements, give-backs and cuts.
+// The guest map: the hole table's cases (ranges joined and cut, give-backs, the Pokemon Brilliant
+// Diamond log cases), and the lookups against a plain page map over random placements, give-backs
+// and cuts.
 
 use rt_memory::guest::{
     GuestMap, PnHoles, PnMemRange, ReleasePlan, Resolved, Segment, release_part,
@@ -243,9 +243,10 @@ fn lookups_hold_offsets_to_the_segment_and_end_at_holes() {
 
 #[test]
 fn random_placements_give_backs_cuts_and_removals_against_a_page_map() {
-    // The model of t_android_holes.c: per page 0 no segment, 1 placed, 2 a hole; segments come,
-    // are given back in part (holes) or whole (part off: the segment goes), holes are cut (a map
-    // made whole), and segments go with their holes (unplace, then the cut of holes_gone).
+    // A page model (holes_model_tests.rs has the one with pools): per page 0 no segment, 1 placed,
+    // 2 a hole; segments come, are given back in part (holes) or whole (part off: the segment
+    // goes), holes are cut (a map made whole), and segments go with their holes (unplace, then the
+    // cut of holes_gone).
     const PG: u64 = 4096;
     const NPG: usize = 256;
     let mut seed = 12345u32;

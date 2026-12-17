@@ -1,0 +1,13 @@
+kind	name	function	commit	fate	where	test	why
+function	vkh_add		34e53c28d4	moved	crates/rt-memory/src/guest.rs::add	crates/rt-memory/tests/guest_tests.rs::ranges_that_overlap_or_touch_are_one_and_cuts_split_them	
+function	vkh_bytes		34e53c28d4	moved	crates/rt-memory/src/guest.rs::bytes	crates/rt-memory/tests/holes_model_tests.rs::at_random_placements_give_backs_placing_again_finalizes_and_joins	
+function	vkh_covers		34e53c28d4	moved	crates/rt-memory/src/guest.rs::covers	crates/rt-memory/tests/guest_tests.rs::two_holes_in_one_segment_and_a_hole_across_two_segments	
+function	vkh_cut		34e53c28d4	moved	crates/rt-memory/src/guest.rs::cut	crates/rt-memory/tests/guest_tests.rs::ranges_that_overlap_or_touch_are_one_and_cuts_split_them	
+function	vkh_find		34e53c28d4	moved	crates/rt-memory/src/guest.rs::find	crates/rt-memory/tests/guest_tests.rs::two_holes_in_one_segment_and_a_hole_across_two_segments	
+function	vkh_next_hole		34e53c28d4	moved	crates/rt-memory/src/guest.rs::next_hole	crates/rt-memory/tests/abi_tests.rs::the_hole_table_through_the_abi	
+function	vkh_next_piece		34e53c28d4	moved	crates/rt-memory/src/guest.rs::next_piece	crates/rt-memory/tests/holes_model_tests.rs::at_random_placements_give_backs_placing_again_finalizes_and_joins	
+function	vkh_over		34e53c28d4	moved	crates/rt-memory/src/guest.rs::over	crates/rt-memory/tests/holes_model_tests.rs::at_random_placements_give_backs_placing_again_finalizes_and_joins	
+function	vkh_piece		34e53c28d4	moved	crates/rt-memory/src/guest.rs::piece	crates/rt-memory/tests/guest_tests.rs::the_three_give_backs_of_the_pokemon_brilliant_diamond_log	
+function	vkh_release		34e53c28d4	moved	crates/rt-memory/src/guest.rs::release_part	crates/rt-memory/tests/guest_tests.rs::a_give_back_and_a_segment	
+function	vkh_release_plan		34e53c28d4	moved	crates/rt-memory/src/guest.rs::release_plan	crates/rt-memory/tests/guest_tests.rs::a_give_back_and_a_segment	
+function	vkh_room		34e53c28d4	gone			replaced by PnHoles' own Vec (crates/rt-memory/src/guest.rs): no room step of its own

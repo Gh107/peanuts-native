@@ -683,7 +683,7 @@ static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     static _Atomic int nk; if (atomic_fetch_add(&nk, 1) < 8) VRED("giving back pool memory %#lx+%#zx: the GPU is not known to be done with it (fence %llu%s): its Vulkan memory is kept, not freed",
                                                                (unsigned long)s->lo, (size_t)(s->hi - s->lo), (unsigned long long)fence, vka_hung() ? ", GPU hang" : " not reached in the hang time");
 }
-// PEANUTS begin: Ranges given back inside placed memory (holes; the arithmetic is vka_holes.h).
+// PEANUTS begin: Ranges given back inside placed memory (holes; the arithmetic is rt-memory guest.rs PnHoles).
 // The replay joins segments that lie end to end into one (vka_mem_join_due, "placed memory coalesced"), and a joined segment stays while any of its pools lives: it
 // still covers the range of a pool the game has finalized. The game then frees that memory and its allocator hands the pages back to the system (UnmapPhysicalMemory:
 // Pokemon Brilliant Diamond does when a MapPhysicalMemory is refused with the application pool full), and vka_mem_release gave back every segment the range touched,

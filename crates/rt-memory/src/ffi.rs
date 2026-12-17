@@ -627,8 +627,8 @@ pub extern "C" fn pn_mem_sh_reset() {
     guest_shadow((), |g| g.reset_stats())
 }
 
-/// A hole table (`guest::PnHoles`, as `vka_holes.h`'s `vkh_tab`; the functions below answer as
-/// the `vkh_*` ones); the caller keeps its own locks. Free it with `pn_mem_holes_free`.
+/// A hole table (`guest::PnHoles`, once `vka_holes.h`'s `vkh_tab`; the functions below answer as
+/// the `vkh_*` ones did); the caller keeps its own locks. Free it with `pn_mem_holes_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_holes_new() -> *mut PnHoles {
     Box::into_raw(Box::default())

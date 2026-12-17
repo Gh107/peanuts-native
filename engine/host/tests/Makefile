@@ -721,14 +721,6 @@ $(B)/t_android_bindprog: t_android_bindprog.c $(VKA)/vka_bindprog.h | $(B)
 # Large memory pools placed by parts: the range arithmetic (vka_place.h; vka_mem.c mtl_pool_need)
 $(B)/t_android_place: t_android_place.c $(VKA)/vka_place.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_place.c
-# PEANUTS begin: guest memory given back inside a placed segment: the table of holes and the parts of a segment that stay placed (vka_holes.h; vka_mem.c
-# vka_mem_release). Built with run; android-holes builds and runs it
-run: $(B)/t_android_holes
-$(B)/t_android_holes: t_android_holes.c $(VKA)/vka_holes.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_holes.c
-.PHONY: android-holes
-android-holes: $(B)/t_android_holes
-	$(B)/t_android_holes
 # A pool's give-back and the host giving the same range back on two threads (#1334; vka_pend.h, vka_mem.c vka_mem_release): the release waits for the give-back.
 # Built with run; android-pend-race builds and runs it
 run: $(B)/t_android_pend_race

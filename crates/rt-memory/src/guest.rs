@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! Guest memory as the GPU sees it: the placed segments (`vka_mem.c`'s table: guest ranges whose
 //! pages are Vulkan memory, each with its buffer and device address) and the holes in them (ranges
-//! whose CPU pages the host took back, `vka_holes.h`), and the answer to "which buffer, at which
+//! whose CPU pages the host took back, [`PnHoles`]), and the answer to "which buffer, at which
 //! offset, holds this guest range" (`vka_mem.c` `lookup`, `vka_addr`).
 
 /// A guest range `[lo, hi)` (a hole, or the part of a segment without one).
