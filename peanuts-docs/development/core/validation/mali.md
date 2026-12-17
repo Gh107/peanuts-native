@@ -94,3 +94,31 @@ Deep scanning of the six RG406V runtime logs exposed four Mali/HID issues resolv
 #### Track F #25-#27 RG406V verification (`6c1d71352`)
 
 After integrating PRs #25-#27 (`testlab.py coverage`, spread tolerance cap, `gfx.clear.readback` + `clear` scissor injection), RG406V passed **`10/10 PASS-FALLBACK`** and refreshed both 10-scenario baselines cleanly (`malistock` `41.06 FPS` `spread 1.02%`, `malistock-sim` `41.43 FPS` `spread 2.17%`). Injection checks confirmed `--inject clear` (`NEW-FAIL=1 gfx.clear.readback`, `full=ffffffff want ff0000ff diff=255`) and `--inject bcn` (`NEW-FAIL=1 tex.rgba_bcn`, `bc1_max_diff=7 > 2`), while `--inject slow` exposed a GPU-bound / DVFS edge case on `Mali-G57`: the `6 ms` busy-wait in `vka_exec.c` sits after `g_rec_ns` is stopped and kept `T820` CPU clocks boosted (`cpu_frame_ms` dropped `11.90 -> 5.614 ms`), leaving `fps_avg` unchanged at `41.37` behind the `24.174 ms` GPU frame time (the run exited `1` via transient `slope_rss_mb=7.57 > 2.0`, `NEW-FAIL=1`).
+
+### Runtime parts on the RG406V Stock driver (2026-12-17)
+
+These parts of the runtime were checked on the `Anbernic RG406V` (`Mali-G57 MC4`, `v1.r40p0-01eac0`, API 33). Each A/B
+run used one APK and changed only the switch, alternating the order (ABBA) with `scripts/device_smoke.py`; the
+AHardwareBuffer runs had the Mali hardware counters on. *Super Mario Odyssey* is on the `mali-core` list but stopped in
+every run of these builds (next section), so it has no result here.
+
+| Part | Check | Result |
+|---|---|---|
+| Guest memory over AHardwareBuffers (`DM_VK_AHB_ALIAS`, default on for `MaliStock` since `4774c8fc9a`) | Conformance against `malistock.json` on a build whose default was still off, with the switch off and with `DM_VK_AHB_ALIAS=1` | **12/12 PASS** both ways; with the switch on, the startup probe logs `exported alias GPU probe: coherent both ways` and `memory=ExportedAlias`, and `mem.alias`, `mem.leak_10k`, `tex.rt_linger`, `rg.coalesce`, `perf.soak`, `gfx.clear.readback` and `hal.watchdog` run on the aliased path (five of them PASS instead of PASS-FALLBACK); `perf.soak` `41.3 FPS`, CPU `11.88 ms` (baseline `41.06` / `11.90`) |
+| Same | ABBA, `DM_VK_AHB_ALIAS` 0 against 1, *Mario vs. Donkey Kong* and *Super Mario Bros. Wonder* | *Mario vs. Donkey Kong*: replay CPU `4.05 -> 2.05 ms` per frame, the shadow copies (`3.2 MB`, `1.9 ms` per frame) gone, `43.5` against `43.2 FPS` (paced), GPU and external bytes unchanged, RSS about `35 MiB` lower. *Super Mario Bros. Wonder*: `21.2 -> 21.6 FPS`, replay `11.75 -> 11.55 ms`, shadow copies (`1.8 MB`, `1.2 ms`) gone, GPU unchanged |
+| Same | `testlab.py run --device --repeat 3 --save-baseline` on a build with the default on | **12/12** (9 PASS, 3 PASS-FALLBACK for the BCn transcode and the frame generation dummy descriptor), `memory_strategy=ExportedAlias`, `perf.soak` `40.96 FPS` / CPU `11.96 ms`; saved as the new `malistock.json` |
+| Lifetime table (`DM_VK_MEM_LIFETIME`, default on for `MaliStock` since `a86652143f`) | ABBA, 0 against 1, 48 MiB texture cache, *Super Mario Bros. Wonder* and *Mario vs. Donkey Kong* | 0 differences between the table and the texture cache in all four B runs (*Super Mario Bros. Wonder*: `2,356` and `2,332` views, `1,489,501` and `1,424,619` uses, every release a destruction; *Mario vs. Donkey Kong*: `62,327` and `38,306` uses); *Super Mario Bros. Wonder* `21.57` / `21.55` against `21.03` / `21.27 FPS`, replay `+0.1 ms`, GPU unchanged. Its RSS drift was higher with the table (`+28` / `+74` against `+116` / `+161 MiB`), so the default waited for a second ABBA with `DM_VK_MEMLOG=64,img=10`: drift without the table `+9.6` / `+49.2 MiB`, with it `-27.6` / `+121.8 MiB`, no pattern, the replay's memory at the end within its working set, no leak |
+| Rust SPIR-V post-passes (`spvn.c` deleted in `9baeaed5f0`) | *Super Mario Bros. Wonder* prepared on the device with the Rust passes; three games' libraries on a Linux PC | On the device, the same `dmsh_vk.lib` as the C and Python passes, byte for byte; on the PC, the `57,954` unique modules of three phone libraries equal to the C step by step ([SHADERS.md](../../android/SHADERS.md)) |
+| `DM_VK_PUSH_DELTA` and `DM_VK_CLASSIC_RP` on `MaliStock` | Each switch off against on | No gain on the G57; both stay off |
+
+### Super Mario Odyssey GPU hang on the G57 (2026-12-17)
+
+*Super Mario Odyssey* (`0100000000010000`) stops with a GPU hang in its loading frame (frame `~500..650`) on
+`core-0.1.5`, and ran through on `core-0.1.4` (frame `3,238`, `23 FPS`). Bisecting the commits between them left three
+candidates; an A/B on `DM_VK_DEPTH_OFF_OP` (`4bf89ec216`) pinned the change that sets the depth compare op to `ALWAYS`
+for a draw with depth testing off. With `DM_VK_DEPTH_OFF_OP=0` (the game's own op, as in 0.1.4) the route runs past
+frame 3,000 without a hang, but the driver then drops draws: the `1600x900` menu pass costs `0.68..0.71 ms` against
+`1.27..1.30 ms`. The switch is a diagnostic for this reason, not a fix. Skipping one pixel shader
+(`DM_VK_DRAW_SKIP_KEY=bff359bda0d159d1`, a 3D cellular noise bake with `7x7x7` cell loops) runs the route to frame `4,794`
+with the default op: on this driver that shader alone takes longer per draw than the kernel driver allows. On PanVK
+(Mesa, the same day) the loading frame costs `1.07..1.12 s` of GPU time and does not hang (4 of 4 runs).
