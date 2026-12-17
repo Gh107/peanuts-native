@@ -600,6 +600,11 @@ class Telemetry(unittest.TestCase):
         self.assertIsNone(ds.parse_gpuctr('gpuctr error=open_dev_mali0 errno=13 (Permission denied)\n'))
         self.assertEqual(ds.parse_gpuctr(text + 'gpuctr t_ms=4000 dt_ms=1000 ext_rd_by=9'), g)   # a line the stopped sampler cut off is left out
         self.assertEqual(ds.parse_gpuctr(text + 'gpuctr t_ms=4000 dt_ms=1000 ext_rd_by=9\n'), g)
+        window = text.splitlines(keepends=True)[2]
+        for bad in ('dt_ms=na', 'dt_ms=0', 'dt_ms=1.5', 'dt_ms=-1', 'gpu_cy=bad', 'gpu_cy=1!', 't_ms=bad'):
+            field = bad.split('=')[0]
+            broken = ' '.join(bad if v.startswith(field + '=') else v for v in window.split()) + '\n'
+            self.assertEqual(ds.parse_gpuctr(broken + text), g, bad)
         route = ds.read_route(ROUTE)
         j = ds.judge_run(run(ticks=ticks((60, 3600), (100, 4800)), gpuctr=g), route)   # 30 fps
         self.assertEqual((j['fps'], j['ext_rd_mb_per_frame'], j['ext_wr_mb_per_frame'], j['gpu_mcy_per_frame'], j['frag_mcy_per_frame'], j['tiler_mcy_per_frame']),
@@ -626,6 +631,8 @@ class Telemetry(unittest.TestCase):
         early = run(exit='died', driver='panvk')   # ended before the readiness line: only the launcher's pick, no other driver
         self.assertEqual(ds.judge([panvk], [early], route)[0], 'NEW-FAIL')
         self.assertEqual(ds.judge([panvk], [stock], route, drivers_compared=True)[0], 'PASS')   # --candidate-env DM_VK_DRIVER=...: two drivers on purpose
+        for base, cand in (([panvk, stock], [stock]), ([panvk], [stock, panvk])):
+            self.assertEqual(ds.judge(base, cand, route, drivers_compared=True)[0], 'ERROR')
         self.assertTrue(ds.drivers_on_purpose({'baseline': {}, 'candidate': {'env': ['DM_VK_DRIVER=system']}}))
         self.assertFalse(ds.drivers_on_purpose({'baseline': {'env': ['X=1']}, 'candidate': {'env': ['X=2']}}))
 

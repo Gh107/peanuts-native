@@ -950,11 +950,14 @@ def parse_gpuctr(text):
     that any window gives as `na` (this GPU lacks it) stays 'na'."""
     sums, ms = {}, 0
     for ln in text.split('\n')[:-1]:   # whole lines only: a sampler stopped mid-line leaves a cut last one
-        kv = dict(re.findall(r'(\w+)=(\w+)', ln.strip()))
-        if not ln.startswith('gpuctr t_ms=') or not all(k in kv for k in ('dt_ms', *GPUCTR_KEYS)): continue
+        if not ln.startswith('gpuctr t_ms='): continue
+        kv = dict(re.findall(r'(?:^|\s)(\w+)=(\S+)', ln))
+        # Validate the whole window before adding its duration or any counter.
+        if not all(re.fullmatch(r'[0-9]{1,20}', kv.get(k, '')) for k in ('t_ms', 'dt_ms')) or not int(kv['dt_ms']): continue
+        if not all(re.fullmatch(r'na|[0-9]{1,20}', kv.get(k, '')) for k in GPUCTR_KEYS): continue
         ms += int(kv['dt_ms'])
         for k in GPUCTR_KEYS:
-            v = kv.get(k, 'na')
+            v = kv[k]
             sums[k] = 'na' if v == 'na' or sums.get(k) == 'na' else sums.get(k, 0) + int(v)
     return dict(sums, ms=ms) if ms else None
 
@@ -1134,8 +1137,10 @@ def failures(run, route):
 
 
 def judge(base, cand, route, drivers_compared=False):
-    drivers = sorted({driver_id(r) for r in base + cand} - {None}, key=str)
-    if len(drivers) > 1 and not drivers_compared:   # two drivers nobody asked for measure the drivers, not the change: no verdict
+    # A deliberate driver comparison still needs a single driver on each side.
+    bd, cd = ({driver_id(r) for r in runs} - {None} for runs in (base, cand))
+    drivers = sorted(bd | cd, key=str)
+    if len(bd) > 1 or len(cd) > 1 or (len(drivers) > 1 and not drivers_compared):
         return 'ERROR', ['GPU drivers differ between the runs: ' + ' | '.join(' '.join(str(x) for x in d if x) for d in drivers)], [], {'drivers': [list(d) for d in drivers]}
     late = [r['error'] for r in base + cand if (r.get('error') or '').startswith(LATE_ERROR)]
     if late:   # a route stopped past its end measured a slow PC, not the change: no verdict
