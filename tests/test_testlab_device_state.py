@@ -151,15 +151,16 @@ class DeviceStateParsingTests(unittest.TestCase):
                 "charging": True,
                 "battery_level": 80,
             }
+            write_json(report_path, rp6())
             sidecar = write_state(report_path, state)
             self.assertEqual(sidecar, Path(str(report_path) + ".state.json"))
             self.assertEqual(testlab.state_path_for(report_path), sidecar)
-            self.assertEqual(testlab.load_state_sidecar(report_path), state)
-            self.assertIsNone(testlab.load_state_sidecar(Path(td) / "missing.json"))
-            bad = Path(td) / "bad.json"
+            self.assertEqual(testlab.report_info(report_path)["state"], state)
+            self.assertIsNone(testlab.report_info(write_json(Path(td) / "missing.json", rp6()))["state"])
+            bad = write_json(Path(td) / "bad.json", rp6())
             (Path(str(bad) + ".state.json")).write_text("{broken", encoding="utf-8")
             with self.assertRaises(testlab.InputError):
-                testlab.load_state_sidecar(bad)
+                testlab.report_info(bad)
 
 
     def test_doctor_shows_device_state(self):

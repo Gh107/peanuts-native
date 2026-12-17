@@ -244,7 +244,7 @@ class DeviceRunInjectionTests(unittest.TestCase):
             ]
             sidecar = None
             if report_files:
-                sidecar = testlab.load_state_sidecar(report_files[0])
+                sidecar = testlab.report_info(report_files[0])["state"]
             return rc, stdout.getvalue(), stderr.getvalue(), build_kwargs, sidecar, events
 
     def test_inject_labels_sidecar_and_passes_build_kwarg(self):

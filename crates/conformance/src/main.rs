@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod matrix;
+
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -17,7 +19,7 @@ use conformance::{
     state_thermal_throttled,
 };
 
-const USAGE: &str = "usage: conformance-judge <compare|rejudge|combine|judge-run|report-info|scenario-list|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
+const USAGE: &str = "usage: conformance-judge <compare|rejudge|combine|judge-run|report-info|matrix|scenario-list|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
 
 enum Command {
     Compare {
@@ -49,7 +51,12 @@ enum Command {
         known_dir: Option<String>,
     },
     ReportInfo {
-        report: String,
+        reports: Vec<String>,
+        batch: bool,
+    },
+    Matrix {
+        reports: Vec<String>,
+        scenarios: Option<String>,
     },
     ScenarioList {
         scenarios: Option<String>,
@@ -309,30 +316,50 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 known_dir,
             })
         }
-        "report-info" => {
-            let mut report = None;
-            let mut index = 0usize;
+        "report-info" | "matrix" => {
+            let matrix = subcommand == "matrix";
+            let mut reports = Vec::new();
+            let mut batch = false;
+            let mut stdin = false;
+            let mut scenarios = None;
+            let mut index = 0;
             while index < rest.len() {
-                let (name, _inline) = split_long_option(&rest[index]);
+                let (name, inline) = split_long_option(&rest[index]);
                 match name.as_str() {
-                    "--json" => {}
+                    "--json" if !matrix => {}
+                    "--batch" if !matrix => batch = true,
+                    "--paths-stdin" => stdin = true,
+                    "--scenarios" if matrix => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        })
+                    }
                     "-h" | "--help" => return Ok(Command::Help),
                     _ if rest[index].starts_with('-') => {
                         return Err(format!("unexpected argument {}", quote_str(&rest[index])));
                     }
-                    _ => {
-                        if report.is_some() {
-                            return Err(format!("unexpected argument {}", quote_str(&rest[index])));
-                        }
-                        report = Some(rest[index].clone());
-                    }
+                    _ => reports.push(rest[index].clone()),
                 }
                 index += 1;
             }
-            let Some(report) = report else {
+            if stdin {
+                if !reports.is_empty() || !(matrix || batch) {
+                    return Err("--paths-stdin requires matrix or report-info --batch without positional paths".into());
+                }
+                reports = serde_json::from_reader(std::io::stdin().lock())
+                    .map_err(|e| format!("invalid report path list: {e}"))?;
+            }
+            if reports.is_empty() {
                 return Err("missing required argument: report".to_string());
-            };
-            Ok(Command::ReportInfo { report })
+            }
+            if matrix {
+                return Ok(Command::Matrix { reports, scenarios });
+            }
+            if !batch && reports.len() > 1 {
+                return Err(format!("unexpected argument {}", quote_str(&reports[1])));
+            }
+            Ok(Command::ReportInfo { reports, batch })
         }
         "scenario-list" => {
             let mut scenarios = None;
@@ -456,6 +483,7 @@ fn build_report_info(path: &Path) -> Result<Value, InputError> {
         .collect();
     Ok(json!({
         "device_key": key,
+        "state": state,
         "simulated": report.has_simulated(),
         "force_flags": report.has_force_flags(),
         "legacy": legacy,
@@ -881,8 +909,33 @@ fn run_command(command: Command) -> Result<i32, InputError> {
             write_json_stdout(&result)?;
             Ok(0)
         }
-        Command::ReportInfo { report } => {
-            let info = build_report_info(Path::new(&report))?;
+        Command::Matrix { reports, scenarios } => {
+            let scenarios = load_scenarios(
+                &scenarios
+                    .map(PathBuf::from)
+                    .unwrap_or_else(default_scenarios),
+            )?;
+            let mut rows = Vec::new();
+            for path in reports {
+                rows.push(build_report_info(Path::new(&path))?);
+            }
+            write_stdout(&matrix::render(&rows, scenarios.ids()))?;
+            Ok(0)
+        }
+        Command::ReportInfo { reports, batch } => {
+            let info = if batch {
+                Value::Array(
+                    reports
+                        .iter()
+                        .map(|path| {
+                            build_report_info(Path::new(path))
+                                .unwrap_or_else(|err| json!({"error": err.to_string()}))
+                        })
+                        .collect(),
+                )
+            } else {
+                build_report_info(Path::new(&reports[0]))?
+            };
             write_json_stdout(&info)?;
             Ok(0)
         }

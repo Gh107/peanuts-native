@@ -26,6 +26,8 @@ conformance-judge judge-run <report.json>... --combined <combined.json>
                           [--baseline <report.json>] [--pre-state <json>]
                           [--scenarios <scenarios.toml>] [--known-dir <known-dir>]
 conformance-judge report-info <report.json>
+conformance-judge report-info --batch <report.json>...
+conformance-judge matrix [--scenarios <file>] <report.json>...
 conformance-judge scenario-list [--scenarios <scenarios.toml>]
 conformance-judge validate [--scenarios <scenarios.toml>] [--known-dir <known-dir>]
 ```
@@ -76,6 +78,16 @@ unchanged, `combine` writes the combined report for `run --device --repeat N`,
 `judge-run` returns the verdict rows, warnings, state diff and spread lines
 for a device run, and `report-info`, `scenario-list` and `validate` serve the
 runner's metadata and input checks.
+
+For large directories, `matrix` and `report-info --batch` accept `--paths-stdin`
+in place of positional paths, reading a JSON array of filenames.
+The matrix accepts files in chronological order. The last report per device,
+RAM class, simulation mode and injection wins. Testlab expands directories and
+orders files by modification time and name before calling the judge.
+
+`report-info` includes the optional state sidecar as `state`. Batch mode returns
+one object per input in order, with an `error` field for unreadable reports.
+Single-file mode still exits 2 on invalid input.
 
 ## Library
 

@@ -81,11 +81,12 @@ def ensure_judge_binary(env: dict[str, str] | None = None) -> Path:
         raise InputError(f"conformance-judge was not built at {binary}")
     return binary
 
-def _judge_proc(argv: list[str]) -> subprocess.CompletedProcess[str]:
+def _judge_proc(argv: list[str], *, paths: list[Path] | None = None) -> subprocess.CompletedProcess[str]:
     binary = ensure_judge_binary()
     try:
         return subprocess.run(
             [str(binary), *argv],
+            input=json.dumps(list(map(str, paths))) if paths is not None else None,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -103,8 +104,8 @@ def _judge_error(proc: subprocess.CompletedProcess[str]) -> str:
         return lines[-1]
     return f"conformance-judge failed with exit {proc.returncode}"
 
-def _judge_json(argv: list[str], *, forward_stderr: bool = False) -> Any:
-    proc = _judge_proc(argv)
+def _judge_json(argv: list[str], *, forward_stderr: bool = False, paths: list[Path] | None = None) -> Any:
+    proc = _judge_proc(argv, paths=paths)
     if proc.returncode != 0:
         raise InputError(_judge_error(proc))
     if forward_stderr and proc.stderr:

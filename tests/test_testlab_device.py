@@ -443,44 +443,21 @@ class DeviceRunRepeatTests(unittest.TestCase):
         self.assertIn("--repeat requires --device", stderr.getvalue())
 
 
+def matrix_text(*paths):
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        rc = testlab.main(["matrix", *map(str, paths)])
+    if rc:
+        raise AssertionError(f"matrix exited with {rc}")
+    return stdout.getvalue()
+
+
 class MatrixTests(unittest.TestCase):
-    def test_ram_classes(self):
-        cases = [
-            (6144, "<=6"),
-            (7000, "8"),
-            (8192, "8"),
-            (11265, "12"),
-            (12288, "12"),
-            (16384, "16+"),
-        ]
-        for ram_mb, expected in cases:
-            report = rp6()
-            report["device"]["ram_total_mb"] = ram_mb
-            self.assertEqual(testlab.ram_class_for_report(report), expected)
-        report = rp6()
-        report["device"].pop("ram_total_mb")
-        self.assertEqual(testlab.ram_class_for_report(report), "unknown")
-
-    def test_matrix_cells(self):
-        self.assertEqual(testlab.matrix_cell({"status": "PASS"}, False), "PASS")
-        self.assertEqual(testlab.matrix_cell({"status": "PASS"}, True), "PASS")
-        self.assertEqual(
-            testlab.matrix_cell({"status": "PASS-FALLBACK"}, False), "PASS-FALLBACK"
-        )
-        self.assertEqual(
-            testlab.matrix_cell({"status": "PASS-FALLBACK"}, True),
-            "PASS-FALLBACK [sim]",
-        )
-        self.assertEqual(testlab.matrix_cell({"status": "SKIP"}, False), "SKIP")
-        self.assertEqual(testlab.matrix_cell({"status": "FAIL"}, False), "FAIL")
-        self.assertEqual(testlab.matrix_cell(None, False), "-")
-
     def test_matrix_real_and_simulated_are_separate(self):
         with tempfile.TemporaryDirectory() as td:
             real = write_json(Path(td) / "qualcommstock-abc-1.json", rp6())
             sim = write_json(Path(td) / "qualcommstock-sim-abc-1.json", rp6_sim())
-            loaded = testlab.collect_matrix_reports([str(real), str(sim)])
-            text = testlab.format_matrix(loaded, SCENARIOS)
+            text = matrix_text(real, sim)
             self.assertIn("| device_key | ram_gb | build | kind |", text)
             self.assertIn("| qualcommstock | 12 | unknown | real |", text)
             self.assertIn("### Simulated (separate from real)", text)
@@ -501,9 +478,7 @@ class MatrixTests(unittest.TestCase):
             row(report, "mem.alias")["status"] = "FAIL"
             report["results"] = [r for r in report["results"] if r["id"] != "fg.chain_smoke"]
             path = write_json(Path(td) / "qualcommstock-abc-2.json", report)
-            text = testlab.format_matrix(
-                testlab.collect_matrix_reports([str(path)]), SCENARIOS
-            )
+            text = matrix_text(path)
             self.assertIn("| SKIP | PASS | FAIL |", text)
             self.assertIn("| - |", text)
             self.assertNotIn("### Simulated", text)
@@ -654,9 +629,7 @@ class LegacyReportTests(unittest.TestCase):
     def test_matrix_marks_legacy_report(self):
         with tempfile.TemporaryDirectory() as td:
             path = write_json(Path(td) / "qualcommstock-abc-9.json", legacy_report())
-            text = testlab.format_matrix(
-                testlab.collect_matrix_reports([str(path)]), SCENARIOS
-            )
+            text = matrix_text(path)
             row_line = next(
                 line for line in text.splitlines() if line.startswith("| qualcommstock |")
             )

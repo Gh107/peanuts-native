@@ -51,6 +51,31 @@ fn report_info_metadata_and_injected() {
 }
 
 #[test]
+fn batch_metadata_keeps_input_order_and_sidecars_across_invalid_reports() {
+    let dir = TempDir::new("batch-info");
+    let first = dir.path().join("first.json");
+    let last = dir.path().join("last.json");
+    let report = base_report(&repo_root());
+    write_json(&first, report.value());
+    write_json(&last, report.value());
+    write_state_sidecar(&last, &json!({"performance_mode": 2})).unwrap();
+    let result = run_cli(&[
+        "report-info".into(),
+        "--batch".into(),
+        path_string(&first),
+        path_string(&dir.path().join("missing.json")),
+        path_string(&last),
+    ]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let rows: Vec<Value> = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["device_key"], "qualcommstock");
+    assert!(rows[0]["state"].is_null());
+    assert!(rows[1]["error"].is_string());
+    assert_eq!(rows[2]["state"]["performance_mode"], 2);
+}
+
+#[test]
 fn scenario_list_preserves_toml_order_and_sources() {
     let repo = repo_root();
     let count = common::load_scenarios_default(&repo).len();   // (every entry, `new` ones included)

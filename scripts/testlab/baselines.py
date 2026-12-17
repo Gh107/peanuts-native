@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .errors import InputError
-from .judge_client import report_info
+from .judge_client import _judge_json
 from .paths import DEFAULT_BASELINES_DIR, REPO
-from .state import load_state_sidecar
 from .util import _run_capture
 
 
@@ -61,12 +60,13 @@ def find_preflight_baseline(
     if not directory.is_dir():
         return None, None, None
     candidates: list[tuple[Path, dict[str, Any], str]] = []
-    for path in sorted(directory.glob("*.json")):
-        if path.name.startswith(".") or path.name.endswith(".state.json"):
-            continue
-        try:
-            info = report_info(path)
-        except InputError:
+    paths = [p for p in sorted(directory.glob("*.json"))
+             if not p.name.startswith(".") and not p.name.endswith(".state.json")]
+    if not paths:
+        return None, None, None
+    infos = _judge_json(["report-info", "--batch", "--paths-stdin"], paths=paths)
+    for path, info in zip(paths, infos, strict=True):
+        if "error" in info:  # unrelated or invalid reports are not baseline candidates
             continue
         key = str(info["device_key"])
         if key.endswith("-sim") != bool(sim_mali):
@@ -94,7 +94,7 @@ def find_preflight_baseline(
     if len(candidates) != 1:
         return None, None, None
     path, info, _key = candidates[0]
-    state = load_state_sidecar(path)
+    state = info["state"]
     injected = str(info.get("injected") or "")
     if injected:
         raise InputError(

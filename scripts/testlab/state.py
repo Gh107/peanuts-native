@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .errors import EnvironmentProblem, InputError
+from .errors import EnvironmentProblem
 from .paths import STATE_SCHEMA
 from .util import _as_number, _run_capture
 
@@ -16,26 +16,6 @@ from .util import _as_number, _run_capture
 def state_path_for(report_path: Path) -> Path:
     """Sidecar path for a report: ``<report>.state.json`` next to the report."""
     return Path(str(report_path) + ".state.json")
-
-def load_state_sidecar(report_path: Path) -> dict[str, Any] | None:
-    path = state_path_for(report_path)
-    if not path.is_file():
-        fallback = report_path.with_suffix(".state.json")
-        if fallback != path and fallback.is_file():
-            path = fallback
-        else:
-            return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise InputError(f"cannot read device state sidecar {path}: {exc}") from exc
-    try:
-        raw = json.loads(text)
-    except ValueError as exc:
-        raise InputError(f"invalid JSON in device state sidecar {path}: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise InputError(f"device state sidecar {path}: top-level JSON must be an object")
-    return raw
 
 def write_state_sidecar(report_path: Path, state: dict[str, Any]) -> Path:
     path = state_path_for(report_path)
