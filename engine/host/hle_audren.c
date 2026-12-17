@@ -32,14 +32,15 @@ void dm_pcmout_start(void *k);
 int dm_pcmout_append(void *k, void *b);
 void *dm_pcmout_released(void *k);
 void dm_pcmout_wait(void *k, int ms);
+unsigned dm_pcmout_depth(void *k);
 __attribute__((weak)) int pn_audio_follow(int index, int16_t *buf, int n, int cap);   // PEANUTS: absent in a build without engine/peanuts
 
 // P_SIZE: bytes of the game's AudioRendererParameter copied before the two fields are changed. SDK 16's struct is 0x38 bytes; SDK 8's (Link's Awakening) has one more word,
 // its revision at +0x38: copying only 0x38 left the revision uninitialized and the SDK rejected it (CheckValidRevision, Result 0x499). The SDK reads only its own size of the copy
 // PEANUTS(upstream-candidate): clock-paced render thread, general fix for AAudio's bursty release cadence, not Peanuts-specific.
-// NBUF: blocks in flight. Android's AAudio stream without a fast track releases a 20 ms burst (four blocks at once), so more than one burst must be queued for the clock-paced
-// renders below to run ahead of the output
-enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = 1024, NBUF = 8, FRAME_NS = 5000000 };
+// NBUF: the render thread's blocks; dm_pcmout_depth says how many are in flight (8, or rt-scheduler's depth rule with DM_AUDIO_DEPTH=1). Android's AAudio stream without a fast track
+// releases a 20 ms burst (four blocks at once), so more than one burst must be queued for the clock-paced renders below to run ahead of the output
+enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = 1024, NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX, FRAME_NS = 5000000 };
 static void *gsym(const char *n) { void *p = guest_sym(n); if (!p) die("audren: missing SDK symbol %s", n); return p; }
 static void cpu_manual(uint8_t *dst, const uint8_t *src) { memcpy(dst, src, P_SIZE); *(int32_t *)(dst + P_DEVICE) = 1; *(int32_t *)(dst + P_MODE) = 1; }
 
@@ -198,24 +199,25 @@ static void render_main(void *arg) {
     // time per 5 ms frame grew well past its budget as a session went on (mean 0.3 → 1.3 ms, max to 15 ms) and catch-up renders kept accumulating as a result. Raise it to
     // Android's own audio thread priority (THREAD_PRIORITY_AUDIO, nice -16: the same class Android's native audio mixer threads run at) so the scheduler favors it the way a real low-latency audio thread would be, instead of leaving it level with every other guest thread
     setpriority(PRIO_PROCESS, (id_t)gettid(), -16);
-    LOG("audren: render thread %d started (%d buffers in flight, paced by the clock, held back by the output)", ar_index(a), NBUF);   // PEANUTS: clock-paced (see enum NBUF above); the renderer's number
+    LOG("audren: render thread %d started (%u buffers in flight, paced by the clock, held back by the output)", ar_index(a), dm_pcmout_depth(out));   // PEANUTS: clock-paced (see enum NBUF above); the renderer's number
     // One block per 5 ms by the clock, as the DSP timer on Horizon; the output's releases only say how far ahead the thread may run (queue full: it waits, so the sound card stays
     // the master; the clock is 0.5 % fast so it does). The Mac's output releases a block every 5 ms and the renders followed it; Android's AAudio without a fast track releases four
     // at once, and the thread rendered four frames in 1.6 ms then nothing for 18 ms: the renderer event fired in bursts (one or two wakes for four frames), the game's updates between bursts rendered catch-up frames (Fire Emblem: Three Houses: 550 per 2000) and the sound dragged
     uint64_t next = now_ns();
-    // PEANUTS: where an output underrun comes from (one line per 2000 frames): the longest gap between two blocks handed to the output (with about eight 5 ms blocks queued, a gap over ~35 ms leaves the sound card nothing to play), and how long this thread waited for the render lock, which the game's catch-up renders hold too (its wait for the SDK's update lock is in render_once's render time)
+    // PEANUTS: where an output underrun comes from (one line per 2000 frames): the longest gap between two blocks handed to the output (with the default eight 5 ms blocks queued, a gap over ~35 ms leaves the sound card nothing to play), and how long this thread waited for the render lock, which the game's catch-up renders hold too (its wait for the SDK's update lock is in render_once's render time)
     uint64_t st_append = 0, st_gap_max = 0, st_lock_sum = 0, st_lock_max = 0, st_n = 0;
     while (atomic_load(&a->open)) {   // PEANUTS: a->
         int held = 0;   // PEANUTS: the output held the thread back (see the pacing below)
-        while (!nfree) {   // wait for the output to hand a block back (silent sink / sound card); it signals each release, so the thread sleeps until then (it used to poll every 1 ms)
+        int depth = (int)dm_pcmout_depth(out);   // PEANUTS: the blocks in flight it allows now (above NBUF it cannot be)
+        while (NBUF - nfree >= depth) {   // wait for the output to hand a block back (silent sink / sound card); it signals each release, so the thread sleeps until then (it used to poll every 1 ms)
             gbuf *b = dm_pcmout_released(out);
-            if (b) { free_list[nfree++] = b; break; }
+            if (b) { free_list[nfree++] = b; continue; }
             held = 1; dm_pcmout_wait(out, 10);
             if (!atomic_load(&a->open)) break;   // PEANUTS: a->
         }
-        if (!nfree) break;
+        if (NBUF - nfree >= depth) break;
         uint64_t t = now_ns();   // PEANUTS: clock pacing (see above)
-        if (t > next + FRAME_NS * NBUF) next = t;   // far behind (the output stopped, the thread held off): render now, the cadence starts afresh
+        if (t > next + (uint64_t)FRAME_NS * depth) next = t;   // far behind (the output stopped, the thread held off): render now, the cadence starts afresh
         // PEANUTS: held back by a full output, the cadence starts afresh too. The clock is 0.5 % fast, so the output's queue fills in the end; Android's output then hands
         // back four blocks at once every 20 ms, and the thread, behind its clock by the wait, rendered them back to back and stalled again: frames and renderer events in
         // bursts, the game's updates in the gaps (300 catch-up frames per 2000 in Fire Emblem: Three Houses). From the release on it renders one frame per 5 ms again

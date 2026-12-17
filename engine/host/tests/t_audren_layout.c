@@ -25,11 +25,12 @@ __thread _Atomic int dm_host_work;   // PEANUTS: dm.h's host-work count (hle_thr
 void *dm_pcmout_open(int ch) { (void)ch; return NULL; }
 void dm_pcmout_close(void *k) { (void)k; }
 void dm_pcmout_start(void *k) { (void)k; }
+unsigned dm_pcmout_depth(void *k) { (void)k; return PN_AUDIO_DEPTH_DEFAULT_MIN; }   // the blocks in flight without DM_AUDIO_DEPTH
 int dm_pcmout_append(void *k, void *b) {   // PEANUTS: test_renderer_blocks keeps the blocks
     (void)k;
     if (!blocks_on) return 0;
     int r = ar_index(t_ar); blocks[r][blocks_n[r]++] = b;
-    if (blocks_n[r] == NBUF) atomic_store(&t_ar->open, 0);
+    if (blocks_n[r] == PN_AUDIO_DEPTH_DEFAULT_MIN) atomic_store(&t_ar->open, 0);   // all the blocks it may have in flight
     return 1;
 }
 void *dm_pcmout_released(void *k) { (void)k; return NULL; }
@@ -201,7 +202,7 @@ static void test_two_renderers(void) {
 }
 
 // PEANUTS: nxnative a334797d12 (its issue #1336). AudioOut queues a block's pointer and copies its samples when the sound card asks, so a block is the renderer's own until it comes back released.
-// Renderer 0 queues all its blocks and none plays; renderer 1 then renders (blocks_exec marks each frame with its renderer) and renderer 0's blocks must still hold its samples.
+// Renderer 0 queues all the blocks it may have in flight and none plays; renderer 1 then renders (blocks_exec marks each frame with its renderer) and renderer 0's blocks must still hold its samples.
 // The render thread here is paced by the clock (now_ns stands still, so each of its frames waits for its 5 ms slot: about 0.3 s for the two renderers)
 static void blocks_exec(void *obj, void *state) {
     (void)obj; (void)state;
@@ -213,8 +214,8 @@ static void test_renderer_blocks(void) {
     for (int r = 0; r < 2; r++) { atomic_store(&g_ar[r].open, 1); render_main(&g_ar[r]); }
     blocks_on = 0;
     for (int r = 0; r < 2; r++) {
-        assert(blocks_n[r] == NBUF);
-        for (int i = 0; i < NBUF; i++) {
+        assert(blocks_n[r] == PN_AUDIO_DEPTH_DEFAULT_MIN);
+        for (int i = 0; i < PN_AUDIO_DEPTH_DEFAULT_MIN; i++) {
             const int16_t *s = blocks[r][i]->ptr;
             assert(blocks[r][i]->size == SAMPLES * 4);
             for (int j = 0; j < SAMPLES * 2; j++) assert(s[j] == r + 1);

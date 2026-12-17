@@ -3,7 +3,7 @@
 // The contents of AudioOut / AudioOutBuffer / AudioOutParameter are read and written only through the interfaces below; the host defines its own internal layout and only writes the front part of the structs (AudioOut: the SDK's own fields, au_info).
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_scheduler.h"   // PEANUTS: the buffer depth rule's shadow in Rust (stats_take) and underrun concealment; PN_SCHED keeps them out where rt-scheduler is not linked
+#include "../include/pn_scheduler.h"   // PEANUTS: the buffer depth rule in Rust (stats_take, dm_pcmout_depth) and underrun concealment; PN_SCHED keeps them out where rt-scheduler is not linked
 // PEANUTS: DM_AUDIO_CONCEAL=1 (read once; off by default, and nothing without rt-scheduler): an underrun's gap fades out from the last frame over 3 ms and the data after it fades back in, instead of a step to silence and back (heard as a crackle; a game throttled below 30 fps underran 184 times in 49 minutes)
 static int conceal_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_AUDIO_CONCEAL"); on = PN_SCHED(e && atoi(e) != 0, ((void)e, 0)); } return on; }
 #include <aaudio/AAudio.h>
@@ -43,7 +43,8 @@ typedef struct {
     uint64_t wd_n, wd_t;               // watchdog: callback count last seen and when it last moved (under g_aos_lock)
     int stalled, retry_ms; uint64_t retry_at;   // the device stopped calling back (or would not start): the silent sink stands in and the watchdog retries the AudioUnit at retry_at, backing off
     int host_out;                      // PEANUTS: the in-process audio renderer's output (dm_pcmout_open): no feeder ring by default (aa_open)
-    PnAudioDepth depth; PnAudioConceal cc;   // PEANUTS: the depth rule (rt-scheduler) fed with each stats window's underruns, logged beside the fixed depth; the concealment of what the device plays (DM_AUDIO_CONCEAL)
+    _Atomic unsigned depth_now;        // PEANUTS: the depth rule's blocks after the last stats window, for the in-process renderer's thread (dm_pcmout_depth)
+    PnAudioDepth depth; PnAudioConceal cc;   // PEANUTS: the depth rule (rt-scheduler) fed with each stats window's underruns, in effect with DM_AUDIO_DEPTH=1; the concealment of what the device plays (DM_AUDIO_CONCEAL)
 } aout;
 
 // Registry of open outputs: suspended / resumed all at once by the front-end lifecycle (going to background). g_aos_lock also serializes every backend change (Start / Stop / suspend / resume). Start used to mark the output started and pick its backend outside it: a suspend in between
@@ -91,14 +92,17 @@ static void *event_notify(void *p) {
 // Take n bytes from the pending queue and hand them to the output side; once a whole block has played, move it to released and notify the ordinary thread.
 static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // PEANUTS: pad 0 (the feeder thread, aa_feeder) takes what is queued, counts and pads nothing, and returns the bytes it took; pad 1 is the callback's
     int released = 0;
-    int16_t *s16 = (int16_t *)dst; const uint64_t n0 = n; uint64_t gapb = 0;   // (gapb: the bytes zero-filled at the end, for the concealment)
+    int16_t *s16 = (int16_t *)dst;   // PEANUTS: the samples, for the concealment
+    const uint64_t n0 = n;
+    uint64_t gapb = 0;   // the bytes zero-filled at the end, for the concealment
     uint32_t qh = atomic_load_explicit(&a->q_head, memory_order_relaxed);
     while (n) {
         uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_acquire);
         if (qh == qt || atomic_load_explicit(&a->state, memory_order_acquire) != STATE_STARTED) {
             if (!pad) break;   // PEANUTS
             if (qh == qt && atomic_load_explicit(&a->state, memory_order_acquire) == STATE_STARTED) { atomic_fetch_add(&a->under_n, 1); atomic_fetch_add(&a->under_b, n); }
-            memset(dst, 0, n); gapb = n; break; }
+            gapb = n;   // PEANUTS: for the concealment
+            memset(dst, 0, n); break; }
         gbuf *b = a->q[qh & (QMAX - 1)];
         uint64_t k = b->size - a->pos; if (k > n) k = n;
         memcpy(dst, (uint8_t *)b->ptr + a->pos, k);
@@ -384,14 +388,17 @@ typedef struct { audio_stats stats; int id, ch; unsigned depth; } audio_report;
 // Both consumers hold g_aos_lock. A local copy owns every log argument, so a slow log cannot hold up registry changes or retain a closed output.
 static int stats_take(aout *a, audio_report *r) {
     if (!atomic_load_explicit(&a->st_pending, memory_order_acquire)) return 0;
-    *r = (audio_report){a->st_report, a->id, a->ch, PN_SCHED(pn_sched_audio_depth_window(&a->depth, (uint32_t)a->st_report.underruns), 0u)};
+    unsigned d = PN_SCHED(pn_sched_audio_depth_window(&a->depth, (uint32_t)a->st_report.underruns), 0u);   // PEANUTS: the depth rule fed with this window's underruns
+    atomic_store_explicit(&a->depth_now, d, memory_order_relaxed);
+    *r = (audio_report){a->st_report, a->id, a->ch, d};
     atomic_store_explicit(&a->st_pending, 0, memory_order_release);
     return 1;
 }
 static void stats_log(const audio_report *r) {
     const audio_stats *s = &r->stats;
-    LOG("audio #%d device callbacks %llu: %u–%u frames each, %.1f blocks queued on average at callback; in these %llu, %llu underruns, %.1f ms zero-padded; the depth rule (rt-scheduler; 0: not linked) would keep %u blocks", r->id,
-        (unsigned long long)s->calls, s->fmin, s->fmax, (double)s->qsum / s->count, (unsigned long long)s->count, (unsigned long long)s->underruns, s->zero_bytes / (2.0 * r->ch) / (RATE / 1000.0), r->depth);
+    LOG("audio #%d device callbacks %llu: %u–%u frames each, %.1f blocks queued on average at callback; in these %llu, %llu underruns, %.1f ms zero-padded; the depth rule (rt-scheduler; 0: not linked) says %u blocks (kept in flight by the in-process renderer with DM_AUDIO_DEPTH=1)", r->id,
+        (unsigned long long)s->calls, s->fmin, s->fmax, (double)s->qsum / s->count, (unsigned long long)s->count, (unsigned long long)s->underruns,
+        s->zero_bytes / (2.0 * r->ch) / (RATE / 1000.0), r->depth);
 }
 static void stats_drain(void) {
     audio_report reports[AOMAX]; int n = 0;
@@ -785,6 +792,12 @@ void dm_pcmout_start(void *k) { au_start_at(k, NULL); }
 void dm_pcmout_close(void *k) { au_close(k, NULL); free(k); }   // stop, take it out of the registry (frees its AOMAX slot), free it and its key
 int dm_pcmout_append(void *k, void *b) { return (int)h_au_Append(k, b); }
 void *dm_pcmout_released(void *k) { return h_au_Released(k); }
+// PEANUTS: the blocks the in-process renderer keeps in flight on this output (hle_audren.c render_main): rt-scheduler's depth rule with DM_AUDIO_DEPTH=1 (read once; default off), else its fixed 8
+unsigned dm_pcmout_depth(void *k) {
+    static int on = -1;
+    if (on < 0) { const char *e = pn_env_get("DM_AUDIO_DEPTH"); on = e && atoi(e) != 0; }
+    return PN_SCHED(pn_sched_audio_depth_in_effect(on, atomic_load_explicit(&ao(k)->depth_now, memory_order_relaxed)), ((void)k, PN_AUDIO_DEPTH_DEFAULT_MIN));
+}
 
 // Front-end lifecycle / audio session interruption: suspend real audio output, with the silent sink taking over real-time consumption meanwhile (pacing unbroken); switch back to the AudioUnit on resume.
 // The front end calls with 1 on going to background / interruption began, and with 0 on returning to foreground / interruption ended (shouldResume).

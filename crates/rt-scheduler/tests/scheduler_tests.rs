@@ -451,3 +451,19 @@ fn depth_zeroed_starts_from_the_default_range_and_unboost_ffi() {
     assert!(!pn_sched_audio_update_unboost(true, -4));
     assert!(!pn_sched_audio_update_unboost(false, -16));
 }
+
+#[test]
+fn depth_in_effect_follows_the_rule_only_with_the_switch() {
+    // off, or before the rule's first window: the renderer's fixed depth
+    assert_eq!(audio_depth_in_effect(false, 12), PN_AUDIO_DEPTH_DEFAULT_MIN);
+    assert_eq!(audio_depth_in_effect(true, 0), PN_AUDIO_DEPTH_DEFAULT_MIN);
+    // on: the rule's depth, at most the renderer's pool
+    assert_eq!(audio_depth_in_effect(true, 12), 12);
+    assert_eq!(audio_depth_in_effect(true, 40), PN_AUDIO_DEPTH_DEFAULT_MAX);
+    assert_eq!(pn_sched_audio_depth_in_effect(true, 9), 9);
+    let mut d = PnAudioDepth::default();
+    assert_eq!(
+        audio_depth_in_effect(true, d.window(4)),
+        PN_AUDIO_DEPTH_DEFAULT_MIN + PN_AUDIO_DEPTH_STEP
+    );
+}

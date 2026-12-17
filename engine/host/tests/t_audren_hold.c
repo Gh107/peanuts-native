@@ -73,6 +73,7 @@ void dm_pcmout_start(void *k) { (void)k; }
 int dm_pcmout_append(void *k, void *b) { (void)k; (void)b; return 0; }
 void *dm_pcmout_released(void *k) { (void)k; return NULL; }
 void dm_pcmout_wait(void *k, int ms) { (void)k; (void)ms; }
+unsigned dm_pcmout_depth(void *k) { (void)k; return PN_AUDIO_DEPTH_DEFAULT_MIN; }
 void hle_bind_system_event(void *ev, int ac) { (void)ev; (void)ac; }
 uint32_t hle_dup_readable_handle(uint32_t h) { return h; }
 static uint8_t *cleared; static int clears, event_set;   // the event last cleared, the clears, and the renderer event as the game sees it (set by a frame's signal until cleared)

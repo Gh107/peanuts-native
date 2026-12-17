@@ -91,11 +91,25 @@ class TestUpdateRuleFromScheduler(unittest.TestCase):
         self.assertNotIn("run: $(B)/t_audren_hold", mk)
         self.assertNotIn("\t$(B)/t_audren_hold\n\t$(B)/t_swkbd", mk)
 
-    def test_depth_rule_shadow(self) -> None:
+    def test_depth_rule_behind_switch(self) -> None:
+        """DM_AUDIO_DEPTH=1: the render thread keeps as many blocks in flight as the depth rule says (decided in rt-scheduler); off, the fixed 8."""
         src = (ROOT / "engine" / "host" / "hle_audio.c").read_text(encoding="utf-8")
         self.assertIn('#include "../include/pn_scheduler.h"', src)
-        self.assertIn("PN_SCHED(pn_sched_audio_depth_window(&a->depth, (uint32_t)a->st_report.underruns), 0u)", src)
-        self.assertIn("the depth rule (rt-scheduler; 0: not linked) would keep %u blocks", src)
+        self.assertIn("unsigned d = PN_SCHED(pn_sched_audio_depth_window(&a->depth, (uint32_t)a->st_report.underruns), 0u);", src)
+        self.assertIn("atomic_store_explicit(&a->depth_now, d, memory_order_relaxed);", src)
+        self.assertIn("the depth rule (rt-scheduler; 0: not linked) says %u blocks (kept in flight by the in-process renderer with DM_AUDIO_DEPTH=1)", src)
+        fn = src[src.index("unsigned dm_pcmout_depth(void *k) {"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn('pn_env_get("DM_AUDIO_DEPTH")', fn)
+        self.assertIn("PN_SCHED(pn_sched_audio_depth_in_effect(on, atomic_load_explicit(&ao(k)->depth_now, memory_order_relaxed)), ((void)k, PN_AUDIO_DEPTH_DEFAULT_MIN))", fn)
+        ren = AUDREN.read_text(encoding="utf-8")
+        self.assertIn("NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX", ren)
+        main = _func(ren, "static void render_main(void *arg)")
+        self.assertIn("int depth = (int)dm_pcmout_depth(out);", main)
+        self.assertIn("while (NBUF - nfree >= depth) {", main)
+        self.assertIn("if (NBUF - nfree >= depth) break;", main)
+        self.assertIn("if (t > next + (uint64_t)FRAME_NS * depth) next = t;", main)
+        self.assertNotIn("while (!nfree)", main)
 
     def test_fallback_compiles_no_call(self) -> None:
         h = (ROOT / "engine" / "include" / "pn_scheduler.h").read_text(encoding="utf-8")
@@ -114,7 +128,7 @@ class TestConcealment(unittest.TestCase):
     def test_both_fill_places(self) -> None:
         pull = self.src[self.src.index("static uint64_t pull_x("):]
         pull = pull[:pull.index("\n}\n")]
-        self.assertIn("memset(dst, 0, n); gapb = n; break; }", pull)
+        self.assertIn("gapb = n;   // PEANUTS: for the concealment\n            memset(dst, 0, n); break; }", pull)
         self.assertIn("pn_sched_audio_conceal_fill(&a->cc, s16, (n0 - gapb) / fb, gapb / fb, (uint32_t)a->ch)", pull)
         # before the volume, so the fade is scaled like the samples around it
         self.assertLess(pull.index("pn_sched_audio_conceal_fill"), pull.index("uint32_t vb = atomic_load_explicit(&a->vol"))

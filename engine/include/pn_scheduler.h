@@ -38,7 +38,8 @@
 #define PN_AUDIO_DEPTH_SETTLE_WINDOWS 4
 
 /**
- * The depth a zeroed struct starts from: the audio renderer's blocks in flight (hle_audren.c NBUF).
+ * The depth a zeroed struct starts from: the in-process renderer's fixed blocks in flight
+ * (`DM_AUDIO_DEPTH` off; hle_audren_svc.c keeps the same 8).
  */
 #define PN_AUDIO_DEPTH_DEFAULT_MIN 8
 
@@ -159,8 +160,9 @@ typedef struct PnAudioUpdateInput {
 } PnAudioUpdateInput;
 
 /**
- * The output's block queue depth, decided from underruns per window of callbacks. Shadow only for
- * now: hle_audio.c keeps its fixed depth; the depth here is what it would use. More blocks hide
+ * The output's block queue depth, decided from underruns per window of callbacks. The in-process
+ * renderer keeps this many blocks in flight with `DM_AUDIO_DEPTH=1` (`audio_depth_in_effect`),
+ * else its fixed depth; every output logs it. More blocks hide
  * gaps but add latency to everything the game plays, so the depth rises fast on repeated underruns
  * and comes back slowly once windows stay clean.
  */
@@ -285,6 +287,8 @@ void pn_sched_audio_depth_init(struct PnAudioDepth *d,
  */
 uint32_t pn_sched_audio_depth_window(struct PnAudioDepth *d,
                                      uint32_t underruns);
+
+uint32_t pn_sched_audio_depth_in_effect(bool switch_on, uint32_t rule_blocks);
 
 /**
  * # Safety

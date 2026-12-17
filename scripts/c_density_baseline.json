@@ -1,18 +1,6 @@
 {
  "lines": [
   {
-   "path": "engine/host/hle_audio.c",
-   "code": "6fc4bec90e4e93f4",
-   "commit": "c12e1a4504",
-   "why": "grew from 48 to 136 characters of code"
-  },
-  {
-   "path": "engine/host/hle_audio.c",
-   "code": "08ca4592854c7ca4",
-   "commit": "c12e1a4504",
-   "why": "grew from 105 to 199 characters of code"
-  },
-  {
    "path": "engine/gfx/vk_android/vka_draw.c",
    "code": "d08a22ed13e9a861",
    "commit": "fff9a2f041",
@@ -35,18 +23,6 @@
    "code": "b53083026c3b8df1",
    "commit": "9e72a57e85",
    "why": "3 more statement(s) or condition(s) than the line it was (2 -> 5)"
-  },
-  {
-   "path": "engine/host/hle_audio.c",
-   "code": "858603791fe3c20c",
-   "commit": "ae64f5be0d",
-   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
-  },
-  {
-   "path": "engine/host/hle_audio.c",
-   "code": "8421cb56c314f00a",
-   "commit": "ae64f5be0d",
-   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
   },
   {
    "path": "engine/host/tests/t_audio_feed.c",
