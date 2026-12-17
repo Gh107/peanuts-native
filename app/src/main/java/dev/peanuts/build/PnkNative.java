@@ -61,6 +61,19 @@ public final class PnkNative {
         try { load(); return nativeDiffKitImpact(pnkPath, currentPackDir); } catch (UnsatisfiedLinkError e) { return unavailable(e); }
     }
 
+    /** Checks a kit feed's Ed25519 signature with pubkeyHex, then what each kit it lists means beside the installed ones (installedJson) and the app's baseline window (PnkFeed) */
+    public static native String nativeVerifyAndFilterFeed(String feedJson, String sigHex, String pubkeyHex, String installedJson);
+    /** Plans which of a game's files a kit's files replace or add, reading the dump (a folder, .nup, NSP or RomFS) in place, without unpacking it (PnkFeed) */
+    public static native String nativePlanStreamingOverlay(String pnkPath, String inputPath, String specJson);
+
+    public static String verifyAndFilterFeed(String feedJson, String sigHex, String pubkeyHex, String installedJson) {
+        try { load(); return nativeVerifyAndFilterFeed(feedJson, sigHex, pubkeyHex, installedJson == null ? "[]" : installedJson); } catch (UnsatisfiedLinkError e) { return unavailable(e); }
+    }
+
+    public static String planStreamingOverlay(String pnkPath, String inputPath, String specJson) {
+        try { load(); return nativePlanStreamingOverlay(pnkPath == null ? "" : pnkPath, inputPath, specJson); } catch (UnsatisfiedLinkError e) { return unavailable(e); }
+    }
+
     /** A kit call's answer when the library cannot be loaded: the importer shows its error as any other */
     static String unavailable(UnsatisfiedLinkError e) {
         String why = String.valueOf(e.getMessage()).replace("\\", "\\\\").replace("\"", "\\\"").replaceAll("[\\x00-\\x1f]", " ");

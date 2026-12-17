@@ -121,6 +121,19 @@ own (`Pnc.kitEdits`). Converted layouts (RetroArch, ARMSX2) are not taken from a
 This repository has no command that writes a `.pnk`. `pnk-format` has the writer (`build_pnk_zip`, and `sign_kit_toml` for `kit.sig`), which
 `crates/android-pack-jni/examples/pnk_ops_json.rs` uses for its test kits. Check a kit with `pnk-check probe` before it is shared, and never put a signing key into a kit or a commit.
 
+## Kit feed and overlay plan
+
+Two more calls prepare kits that come from a list instead of a file; nothing in the app calls them yet. `PnkFeed` is their Java side.
+
+- `nativeVerifyAndFilterFeed` checks a kit feed, a JSON list of kits (`title_id`, `kit_version`, `tier`, `engine_baseline`, `core_api`,
+  `sha256`, `download_url`), against its Ed25519 signature and a public key the caller gives, then says for each kit what it means beside
+  the kits installed: `install`, `update`, `up_to_date`, `downgrade_blocked`, or `incompatible_epoch` for a baseline outside the app's window. A feed whose signature does not
+  verify answers `"ok":false` and lists nothing. The check is `pnk::feed` in the pnk crates, the one the tools that write feeds use.
+  `PnkFeed.writeCachedFeed` and `readCachedFeed` keep the last feed, at most 16 MiB; nothing is downloaded here.
+- `nativePlanStreamingOverlay` plans which of a game's files a kit's files replace or add, reading the game's folder, `.nup`, NSP or RomFS in
+  place through the `archives` crate (`crates/archives`), so nothing is unpacked. Paths that leave the game's tree and files over the size
+  limit are refused and listed as such.
+
 ## Checks
 
 - `tests/test_pnk_importer.py`: `PnkImporter` and `PnkStore` on the JVM against the JSON the Rust library answers for made-up kits
@@ -129,3 +142,5 @@ This repository has no command that writes a `.pnk`. `pnk-format` has the writer
 - `cargo test --workspace --locked` in `crates/` ([rust.md, Checking a change](rust.md#checking-a-change)).
 - `app/src/jvmtest/java/dev/peanuts/touch/KitLayoutsJvmTest.java` and `PncJvmTest.java` for the controller layouts
   (`tests/test_touch_controls.py` runs them).
+- `tests/test_pnk_feed.py`: the feed and the overlay plan in Rust (`crates/android-pack-jni/tests/feed_overlay.rs`, `crates/archives/tests`)
+  and `PnkFeed` on the JVM.

@@ -1,7 +1,11 @@
 //! The app's Rust library, `libpeanuts_pack.so`, which `dev.peanuts.build.PnkNative` loads. Every APK carries it. Its
 //! first export is its version, which each game's log records. The others read, check and install `.pnk` build kits
 //! (peanuts-docs/development/pnk-kits.md) through the `pnk` crates: each answers JSON, `{"ok":false,"code":…,"error":…}`
-//! when it fails.
+//! when it fails. Beside them: the check of a signed kit feed against the kits installed (`feed`), and the plan of a kit's files laid over a
+//! game's dump without unpacking it (`streaming_overlay`).
+
+pub mod feed;
+pub mod streaming_overlay;
 
 use std::ffi::CStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -236,6 +240,67 @@ pub unsafe extern "system" fn Java_dev_peanuts_build_PnkNative_nativeDiffKitImpa
             )
         };
         diff_kit_impact_files(Path::new(&pnk), Path::new(&cur), &TrustPolicy::default())
+    })
+}
+
+/// `PnkNative.nativeVerifyAndFilterFeed(feedJson, sigHex, pubkeyHex, installedJson)`: the feed's Ed25519 signature checked with the key given,
+/// then each kit it lists against the installed ones and the app's baseline window
+///
+/// # Safety
+/// The JVM calls it, with the calling thread's JNIEnv and the arguments' local references.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_peanuts_build_PnkNative_nativeVerifyAndFilterFeed(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    feed_json: jstring,
+    sig_hex: jstring,
+    pubkey_hex: jstring,
+    installed_json: jstring,
+) -> jstring {
+    json_call(env, || {
+        let (feed, sig, pubkey, installed) = unsafe {
+            (
+                rust_string(env, feed_json)?,
+                rust_string(env, sig_hex)?,
+                rust_string(env, pubkey_hex)?,
+                rust_string(env, installed_json)?,
+            )
+        };
+        Ok(feed::verify_and_filter_feed_json(
+            &feed,
+            &sig,
+            &pubkey,
+            &installed,
+            EPOCH_FLOOR,
+            EPOCH_CURRENT,
+        ))
+    })
+}
+
+/// `PnkNative.nativePlanStreamingOverlay(pnkPath, inputPath, specJson)`: which of the game's files the kit's files replace or add, read from
+/// a folder, a `.nup`, an NSP or a RomFS in place
+///
+/// # Safety
+/// The JVM calls it, with the calling thread's JNIEnv and the arguments' local references.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_peanuts_build_PnkNative_nativePlanStreamingOverlay(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    pnk_path: jstring,
+    input_path: jstring,
+    spec_json: jstring,
+) -> jstring {
+    json_call(env, || {
+        let (pnk, input, spec) = unsafe {
+            (
+                rust_string(env, pnk_path)?,
+                rust_string(env, input_path)?,
+                rust_string(env, spec_json)?,
+            )
+        };
+        Ok(streaming_overlay::plan_streaming_overlay_json(
+            &pnk, &input, &spec,
+        ))
     })
 }
 

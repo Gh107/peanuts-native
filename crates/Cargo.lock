@@ -12,10 +12,22 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "android-pack-jni"
 version = "0.1.0"
 dependencies = [
+ "archives",
  "ed25519-dalek",
+ "hex",
  "jni-sys",
  "pnk",
  "pnk-format",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "archives"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

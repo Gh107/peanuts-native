@@ -7,9 +7,10 @@ C code they meet one step at a time. Every APK carries the Rust library, so buil
 
 | Path | What it is |
 |---|---|
-| `crates/Cargo.toml` | The workspace: its members, and what every crate shares (edition 2024, Rust 1.85 or newer, GPL-3.0-or-later, the version) |
+| `crates/Cargo.toml` | The workspace: its members, and what every crate shares (edition 2024, Rust 1.88 or newer, GPL-3.0-or-later, the version) |
 | `crates/Cargo.lock` | The exact version of every dependency. Builds use `--locked`, so a change to it is part of the pull request that needs it |
 | `crates/android-pack-jni/` | `libpeanuts_pack.so`, the app's Rust library. `dev.peanuts.build.PnkNative` loads it; it exports its version and the calls that read, check and install `.pnk` build kits (`PnkImporter`, [pnk-kits.md](pnk-kits.md)) |
+| `crates/archives/` | Bounded streaming readers of the Switch containers a build reads: `.nup`, PFS0 (an NSP's) and RomFS. The library's kit overlay plan reads a game's dump through them ([pnk-kits.md](pnk-kits.md#kit-feed-and-overlay-plan)) |
 
 A new crate is a folder under `crates/` and a line in the workspace's `members`. A crate the APK takes comes with its Gradle step in the
 same pull request ([In the APK](#in-the-apk)).
@@ -23,7 +24,7 @@ rustup target add aarch64-linux-android
 ```
 
 Nothing else: the APK's step links with the NDK's own clang, the NDK that `app/build.gradle` already names, so no cargo-ndk is needed.
-The workspace's crates build with Rust 1.85 or newer (`rust-version` in `crates/Cargo.toml`); there is no pinned toolchain file.
+The workspace's crates build with Rust 1.88 or newer (`rust-version` in `crates/Cargo.toml`); there is no pinned toolchain file.
 
 ## In the APK
 
