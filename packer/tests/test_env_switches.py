@@ -102,6 +102,17 @@ class Gates(unittest.TestCase):
         self.assertEqual(env_switches.gate_problems({'DM_VK_SAME': ('3', '0', '2027-01-04')}),
                          ['DM_VK_SAME: read besides rt-config, where its epoch gate does not apply (engine/host/x.c)'])
 
+    def test_retire_by_status(self):
+        import datetime
+        gates = {
+            'DM_A': ('1', '0', '2026-12-01'),
+            'DM_B': ('2', '0', '2026-12-20'),
+            'DM_C': ('3', '0', '2027-03-01'),
+        }
+        overdue, upcoming = env_switches.retire_by_status(gates, today=datetime.date(2026, 12, 16), warn_days=30)
+        self.assertEqual(overdue, [('DM_A', '2026-12-01', -15)])
+        self.assertEqual(upcoming, [('DM_B', '2026-12-20', 4)])
+
     def test_header(self):
         self.assertTrue(env_switches.gates_h({}).endswith('\n#define VKA_DGATES(X)\n'))
         self.assertTrue(env_switches.gates_h({'DM_VK_B': ('5', '0.5', '2027-01-04'), 'DM_VK_A': ('2', '1', '2027-01-04')})

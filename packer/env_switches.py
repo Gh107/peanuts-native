@@ -4,6 +4,7 @@ the classes are). A default gate's row has three more columns, epoch, old_defaul
 below the epoch keeps the old default. The default gates also go into engine/gfx/vk_android/vka_dgates.h, which the replay reads (vka_dgate.h).
   env_switches.py           write the table and vka_dgates.h: a new switch gets a row with a guessed class and no meaning, a switch nothing reads any more loses its row
   env_switches.py --check   exit 1 when the table or vka_dgates.h is not current, or a row has no meaning, an unknown class or a default gate that cannot hold
+  env_switches.py --check --strict-retire   also exit 1 when any default gate's retire_by date is overdue
   env_switches.py --epoch   print the newest epoch (0 without default gates): a new game's baseline
 Writing and --check also print the gate lag: how many games' baselines are below the newest epoch (information only, target 0; it fails nothing).
 Either prints the names the docs quote that nothing reads (a removed switch a doc may still describe as working).
@@ -142,6 +143,25 @@ def rt_gates(texts):
     return {n: table[g] for n, g in re.findall(r'`(' + NAME + r')`: `-1` = epoch gate `(\w+)`', src) if g in table}
 
 
+def retire_by_status(gates, today=None, warn_days=30):
+    """Return (overdue, upcoming) lists of (switch, retire_by, days_delta) for valid retire_by dates."""
+    ref = today or datetime.date.today()
+    overdue, upcoming = [], []
+    for n, (_, _, retire) in sorted(gates.items()):
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', retire):
+            continue
+        try:
+            d = datetime.date.fromisoformat(retire)
+        except ValueError:
+            continue
+        delta = (d - ref).days
+        if delta < 0:
+            overdue.append((n, retire, delta))
+        elif delta <= warn_days:
+            upcoming.append((n, retire, delta))
+    return overdue, upcoming
+
+
 def gate_problems(gates):
     """What keeps each default gate {switch: (epoch, old_default, retire_by)} from holding: its columns, and that the replay's gate lookup (vka_env_slow) is the only
     reader of the switch, so every read of it sees the same default; a switch whose default depends on the driver (vka_auto.h) has no one old default"""
@@ -239,7 +259,12 @@ def rows():
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--epoch']:
+    args = set(sys.argv[1:])
+    unknown = args - {'--check', '--epoch', '--strict-retire'}
+    if unknown:
+        print(f"usage: {sys.argv[0]} [--check] [--epoch] [--strict-retire]", file=sys.stderr)
+        sys.exit(2)
+    if args == {'--epoch'}:
         print(window()[1])
         sys.exit(0)
     text, gates_text, bad, gate_bad, unread = rows()
@@ -247,12 +272,20 @@ if __name__ == '__main__':
     epoch = window()[1]
     lag, ngames = gate_lag(epoch)
     print(f'gate lag: {len(lag)} of {ngames} games have a baseline below the newest epoch {epoch} (information, target 0)')
-    if sys.argv[1:] == ['--check']:
+    gates_map = {f[0]: tuple(f[3:6]) for f in (l.split('\t') for l in text.splitlines()[1:]) if len(f) == 6 and f[3]}
+    overdue, upcoming = retire_by_status(gates_map)
+    if overdue:
+        print('retire_by overdue: ' + ', '.join(f'{n} ({d}, {-delta}d ago)' for n, d, delta in overdue))
+    if upcoming:
+        print('retire_by upcoming (<=30d): ' + ', '.join(f'{n} ({d}, in {delta}d)' for n, d, delta in upcoming))
+    if '--check' in args:
         problems = []
         if not TABLE.exists() or TABLE.read_text(encoding='utf-8') != text: problems.append('peanuts-docs/reference/env_switches.tsv does not list the switches the code reads: run packer/env_switches.py, then write the new rows\' meanings')
         if bad: problems.append('switches without a meaning or a class (one of ' + ', '.join(CLASSES) + '): ' + ' '.join(bad))
         if not GATES_H.exists() or GATES_H.read_text(encoding='utf-8') != gates_text: problems.append('engine/gfx/vk_android/vka_dgates.h is not the table\'s default gates: run packer/env_switches.py')
         problems += ['default gate ' + x for x in gate_bad]
+        if '--strict-retire' in args and overdue:
+            problems += [f'default gate {n}: retire_by {d} is overdue ({-delta}d ago)' for n, d, delta in overdue]
         print('\n'.join(problems))
         sys.exit(1 if problems else 0)
     TABLE.write_text(text, encoding='utf-8', newline='\n')   # LF on Windows too: the file is kept byte for byte (.gitattributes: -text)
