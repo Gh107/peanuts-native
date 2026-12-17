@@ -39,6 +39,11 @@ class DoctorParsingTests(unittest.TestCase):
         self.assertEqual(devices[1]["serial"], "emulator-5554")
         self.assertEqual(devices[1]["state"], "offline")
 
+    def test_vulkan_summary_does_not_mix_devices(self):
+        text = "GPU0:\n deviceName = First\n GPU1:\n driverName = Second\n apiVersion = 1.3.0"
+        self.assertEqual(testlab.parse_vulkaninfo_summary(text), {"deviceName": "First"})
+        self.assertEqual(testlab.parse_vulkaninfo_summary("GPU0:\nGPU1:\n deviceName = Second"), {})
+
     def test_parse_vulkaninfo_summary(self):
         text = """
 ==========

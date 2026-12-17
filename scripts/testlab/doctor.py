@@ -261,7 +261,13 @@ def parse_adb_devices(text: str) -> list[dict[str, str]]:
 
 def parse_vulkaninfo_summary(text: str) -> dict[str, str]:
     found: dict[str, str] = {}
+    seen_gpu = False
     for line in text.splitlines():
+        if re.fullmatch(r"GPU[0-9]+:", line.strip()):
+            if seen_gpu:
+                break
+            seen_gpu = True
+            continue
         match = re.match(r"\s*(deviceName|driverName|driverInfo|apiVersion)\s*=\s*(.+)", line)
         if match and match.group(1) not in found:
             found[match.group(1)] = match.group(2).strip()
