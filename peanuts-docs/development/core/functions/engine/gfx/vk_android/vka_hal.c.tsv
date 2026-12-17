@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+branch	if (api_version >= VK_API_VERSION_1_3 && qcom && fd_alias)	vka_hal_mem_strategy_name_of	1db8549a6a	moved	crates/rt-gpu-hal/src/hal.rs::evaluate_hal	tests/test_mali_hal_shadow.py::test_host_hal_and_bcn_unit_behavior	

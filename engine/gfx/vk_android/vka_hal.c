@@ -472,12 +472,16 @@ const char *vka_hal_backend_name_of(int driver_id, uint32_t vendor_id) {
     return pn_hal_backend_name(pn_hal_classify_backend((int32_t)driver_id, vendor_id, 0u));
 }
 
-// The memory strategy readiness reports, without a device: as evaluate_hal (hal.rs) decides it, the exported alias first on Qualcomm's own driver; a device below
-// Vulkan 1.3 is the generic backend there (hal_select_backend), so it gets no such preference
 const char *vka_hal_mem_strategy_name_of(int driver_id, uint32_t vendor_id, uint32_t api_version, int placed, int fd_alias) {
-    int qcom = pn_hal_classify_backend((int32_t)driver_id, vendor_id, 0u) == PnGpuBackend_QualcommStock;
-    if (api_version >= VK_API_VERSION_1_3 && qcom && fd_alias) return "ExportedAlias";
-    return placed ? "PlacedMap" : fd_alias ? "ExportedAlias" : "ShadowBufferPool";
+    // Match hal_select_backend: readiness treats pre-1.3 devices as generic.
+    const int generic = api_version < VK_API_VERSION_1_3;
+    struct PnHalProbeInput in = {
+        .driver_id = generic ? 0 : driver_id, .vendor_id = generic ? 0 : vendor_id,
+        .api_version = api_version, .has_placed = placed != 0, .has_fd_alias = fd_alias != 0,
+    };
+    struct PnHalProfile prof = {0};
+    pn_hal_evaluate(&in, &prof);
+    return pn_hal_mem_strategy_name(prof.mem_strategy);
 }
 
 // The Vulkan implementation a driver ID is, for the conformance report: a Mesa driver by name, else the vendor's own ("native")

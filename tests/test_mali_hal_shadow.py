@@ -282,6 +282,13 @@ static uint16_t f32_to_f16_ref(float f) {
 }
 
 int main(void) {
+    /* Readiness runs before HAL initialization. Only Qualcomm Stock on Vulkan 1.3+ prefers fd aliasing. */
+    const uint32_t vk13 = (1u << 22) | (3u << 12);
+    assert(!strcmp(vka_hal_mem_strategy_name_of(8, 0x5143, vk13, 1, 1), "ExportedAlias"));
+    assert(!strcmp(vka_hal_mem_strategy_name_of(8, 0x5143, vk13 - 1, 1, 1), "PlacedMap"));
+    assert(!strcmp(vka_hal_mem_strategy_name_of(18, 0x5143, vk13, 1, 1), "PlacedMap"));
+    assert(!strcmp(vka_hal_mem_strategy_name_of(8, 0x5143, vk13, 0, 0), "ShadowBufferPool"));
+
     /* 1. HAL classification + overrides */
     vka_hal_init(18, 0x5143, (1u << 22) | (3u << 12), 1, 0, 1);
     assert(vka_hal_backend() == VKA_BACKEND_TURNIP);
