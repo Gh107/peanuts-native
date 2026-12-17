@@ -255,5 +255,80 @@ class CLineRatchetTests(unittest.TestCase):
         self.assertEqual(self.check("--base", "HEAD").returncode, 0)
 
 
+sys.path.insert(0, str(ROOT / "scripts"))
+import check_no_new_c_subsystems as ccs  # noqa: E402
+
+GUARD = "#if defined(__aarch64__)\nint t;\n#else\nint u;\nint v;\n#endif\n"   # #else, two lines and #endif: 4 platform lines
+
+
+class PlatformGuardTests(unittest.TestCase):
+    """Branches Android does not take in pure platform conditionals: left out of the count, bounded by platform_lines."""
+
+    setUp = CLineRatchetTests.setUp
+    tearDown = CLineRatchetTests.tearDown
+    write_files = CLineRatchetTests.write_files
+    files = CLineRatchetTests.files
+    check = CLineRatchetTests.check
+
+    def test_android_evaluation_decides_the_branch(self):
+        self.assertEqual(ccs.platform_lines(GUARD), 4)
+        self.assertEqual(ccs.platform_lines("#ifndef __ANDROID__\nx\ny\n#endif\n"), 3)
+        # both architectures: Android takes the branch, only #endif is left out
+        self.assertEqual(ccs.platform_lines("#if defined(__aarch64__) || defined(__x86_64__)\na\n#endif\n"), 1)
+        self.assertEqual(ccs.platform_lines("#ifdef __APPLE__\na\n#elif defined(__ANDROID__)\nb\n#else\nc\n#endif\n"), 4)
+        self.assertEqual(ccs.platform_lines("#if !defined(__ANDROID__) && defined(__linux__)\nx\n#endif\n"), 2)
+
+    def test_anything_but_a_platform_macro_counts_the_whole_conditional(self):
+        for text in (
+            "#if FEATURE\nx\n#else\ny\n#endif\n",
+            "#if __ANDROID_API__ >= 30\nx\n#else\ny\n#endif\n",
+            "#if defined(__aarch64__) && FAST\nx\n#else\ny\n#endif\n",
+            "#if FEATURE\n#ifndef __ANDROID__\nx\n#endif\n#endif\n",   # nested in a feature flag
+            "#ifndef __ANDROID__\n#if FOO\nx\n#endif\n#endif\n",       # a skipped branch holding one
+            "#if defined(__aarch64__)\na\n#elif 1\nb\n#endif\n",
+            "#ifdef __x86_64__\nx;\n#elifndef __x86_64__\nreal1;\nreal2;\n#endif\n",   # #elifdef/#elifndef count
+            "/*\n#ifndef __ANDROID__\n*/\nint a;\nint b;\n/*\n#endif\n*/\n",           # no directive in a comment
+            "// x \\\n#ifndef __ANDROID__\nint a;\n#endif\n",                    # nor after a line splice
+            "#undef __ANDROID__\n#ifndef __ANDROID__\nx\n#endif\n",               # a redefined platform macro
+            "#if defined(\nx\n#endif\n",
+        ):
+            self.assertEqual(ccs.platform_lines(text), 0, text)
+        # a pure guard inside the taken branch of a pure one still gives platform lines
+        self.assertEqual(ccs.platform_lines("#if defined(__ANDROID__)\n#ifdef NX\nq\n#endif\n" + GUARD + "#endif\n"), 5)
+
+    def test_platform_lines_leave_the_count_and_have_their_own_ratchet(self):
+        self.src.write_text("int a;\n" * 99 + GUARD, encoding="utf-8")   # 105 lines, 4 of them platform lines
+        self.assertEqual(self.check().returncode, 1)   # without platform_lines every line counts
+        self.write_files({"engine/gfx/a.c": {"ceiling": 101, "platform_lines": 4, "platform_exception": "desktop replay"}})
+        res = self.check()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.write_files({"engine/gfx/a.c": {"ceiling": 101, "platform_lines": 3, "platform_exception": "desktop replay"}})
+        res = self.check()
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("engine/gfx/a.c: 4 platform lines, platform_lines 3 (+1)", res.stderr)
+
+    def test_platform_lines_raise_needs_a_reason_against_base(self):
+        self.src.write_text("int a;\n" * 99 + GUARD, encoding="utf-8")
+        self.write_files({"engine/gfx/a.c": {"ceiling": 101, "platform_lines": 4, "platform_exception": "desktop replay"}})
+        _git(self.repo, "init", "-q")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "base")
+        self.src.write_text("int a;\n" * 99 + GUARD.replace("int v;\n", "int v;\nint w;\n"), encoding="utf-8")
+        self.write_files({"engine/gfx/a.c": {"ceiling": 101, "platform_lines": 5}})
+        res = self.check("--base", "HEAD")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("platform_lines raised to 5 (was 4) without a platform_exception", res.stderr)
+        self.write_files({"engine/gfx/a.c": {"ceiling": 101, "platform_lines": 5, "platform_exception": "one more stub"}})
+        res = self.check("--base", "HEAD")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_update_lowers_platform_lines(self):
+        self.src.write_text("int a;\n" * 99 + GUARD, encoding="utf-8")
+        self.write_files({"engine/gfx/a.c": {"ceiling": 101, "platform_lines": 9, "platform_exception": "desktop replay"}})
+        self.assertIn("lower it to 4", self.check().stderr)
+        self.check("--update")
+        self.assertEqual(self.files()["engine/gfx/a.c"]["platform_lines"], 4)
+
+
 if __name__ == "__main__":
     unittest.main()
