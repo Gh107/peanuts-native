@@ -64,7 +64,7 @@ def find_preflight_baseline(
              if not p.name.startswith(".") and not p.name.endswith(".state.json")]
     if not paths:
         return None, None, None
-    infos = _judge_json(["report-info", "--batch", "--paths-stdin"], paths=paths)
+    infos = _judge_json(["report-info", "--batch", "--paths-stdin"], payload=list(map(str, paths)))
     for path, info in zip(paths, infos, strict=True):
         if "error" in info:  # unrelated or invalid reports are not baseline candidates
             continue

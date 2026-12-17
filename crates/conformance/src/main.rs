@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod corpus;
 mod matrix;
 
 use std::env;
@@ -20,9 +21,11 @@ use conformance::{
     state_thermal_throttled,
 };
 
-const USAGE: &str = "usage: conformance-judge <compare|rejudge|combine|judge-run|report-info|matrix|scenario-list|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
+const USAGE: &str = "usage: conformance-judge <compare|rejudge|combine|judge-run|report-info|matrix|scenario-list|validate|corpus|corpus-times> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
 
 enum Command {
+    Corpus,
+    CorpusTimes,
     Compare {
         report: String,
         baseline: Option<String>,
@@ -113,6 +116,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     let rest = &args[1..];
     match subcommand.as_str() {
+        "corpus" if rest.is_empty() => Ok(Command::Corpus),
+        "corpus-times" if rest.is_empty() => Ok(Command::CorpusTimes),
         "compare" => {
             let mut report: Option<String> = None;
             let mut baseline = None;
@@ -745,6 +750,18 @@ fn run_judge_run(
 
 fn run_command(command: Command) -> Result<i32, InputError> {
     match command {
+        Command::Corpus | Command::CorpusTimes => {
+            let input = std::io::stdin().lock();
+            let invalid =
+                |e: serde_json::Error| InputError::new(format!("invalid corpus input: {e}"));
+            let value = if matches!(command, Command::Corpus) {
+                corpus::judge(serde_json::from_reader(input).map_err(invalid)?)?
+            } else {
+                corpus::timings(serde_json::from_reader(input).map_err(invalid)?)
+            };
+            write_json_stdout(&value)?;
+            Ok(0)
+        }
         Command::Help => {
             println!("{}", USAGE);
             println!("Device runner helper: conformance-judge device-crash <reason>");

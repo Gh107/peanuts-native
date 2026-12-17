@@ -14,7 +14,7 @@ profile <title_id> <file>, from the same tree): needed when the test app's own p
 Paths and values in --variant cannot hold commas. The device's work folder (/data/local/tmp/testlab-corpus) is removed after a run.
 
 Per frame and variant the run records nxreplay's exit (0 equal to the live frame, 1 differs, 2 cannot replay), the largest
-pixel difference, and the median over the fresh processes of each process's best warm GPU and CPU time, with their spread
+pixel difference, and the median over the fresh processes of each process's warm GPU and CPU summary (median or legacy best), with their spread
 ((max - min) / median). The judgement fails a variant on a frame when it exits worse than the baseline (1 differs, 2 cannot replay), draws
 another frame than the baseline (its digest differs from the baseline's single digest: the gate, old path against new path) or differs in more
 pixels, fails the run when the baseline cannot replay a frame, and flags a GPU spread above --max-spread percent. A variant run with the pass
@@ -28,13 +28,14 @@ import hashlib
 import json
 import re
 import shlex
-import statistics
+import math
 import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .judge_client import _judge_json, ensure_judge_binary
 from .errors import EnvironmentProblem, InputError
 
 COLUMNS = ("id", "title_id", "build", "scene", "capture_path", "frame", "device_class", "tags")
@@ -120,6 +121,7 @@ def parse_variant(spec: str) -> Variant:
     return Variant(name, Path(parts[0]), env)
 
 
+_MEDIAN = re.compile(r"median of the warm replays: submits CPU ([\d.]+) ms, GPU (-?[\d.]+) ms")
 _BEST = re.compile(r"best of the warm replays: submits CPU ([\d.]+) ms, GPU (-?[\d.]+) ms")
 _PIX = re.compile(r"replay \d+: (\d+) pixels differ")
 _EXIT = re.compile(r"^exit=(\d+)\s*$", re.M)
@@ -129,26 +131,17 @@ _SHADOW = re.compile(r"render graph comparison: (.*)")
 _ONE = re.compile(r"replay \d+: submits CPU ([\d.]+) ms \(recording[^)]*\), GPU (-?[\d.]+) ms")
 
 
-def spread_pct(values: list[float]) -> float | None:
-    if len(values) < 2:
-        return 0.0 if values else None
-    med = statistics.median(values)
-    return 100.0 * (max(values) - min(values)) / med if med > 0 else None
-
-
 def parse_replay(text: str, frame: str, variant: str) -> Result:
     """nxreplay's output for one frame (--repeat n --warm m, then `echo exit=$?`)"""
     m = _EXIT.search(text)
     res = Result(frame, variant, int(m.group(1)) if m else 2)
-    best = _BEST.findall(text) or _ONE.findall(text)   # --warm 1 prints no "best of" line: each process's one replay is its value
-    gpu = [float(g) for _, g in best if float(g) > 0]
-    cpu = [float(c) for c, _ in best]
-    if gpu:
-        res.gpu_ms = round(statistics.median(gpu), 3)
-        sp = spread_pct(gpu)
-        res.gpu_spread_pct = None if sp is None else round(sp, 2)
-    if cpu:
-        res.cpu_ms = round(statistics.median(cpu), 3)
+    summaries = _MEDIAN.findall(text) or _BEST.findall(text)
+    samples = summaries or _ONE.findall(text)
+    if samples:
+        times = _judge_json(["corpus-times"], payload=[(float(c), float(g)) for c, g in samples])
+        res.gpu_ms = times["gpu_ms"]
+        res.gpu_spread_pct = times["gpu_spread_pct"]
+        res.cpu_ms = times["cpu_ms"]
     res.digests = sorted(set(_DIGEST.findall(text)))
     sh = _SHADOW.findall(text)
     res.shadow = sh[-1].strip() if sh else ""
@@ -158,7 +151,7 @@ def parse_replay(text: str, frame: str, variant: str) -> Result:
     if mm:
         res.matched, res.processes = int(mm.group(1)), int(mm.group(2))
     else:
-        res.processes = len(_BEST.findall(text)) or (1 if m else 0)
+        res.processes = len(summaries) or (1 if m else 0)
         res.matched = res.processes if res.exit == 0 else 0
     red = [ln for ln in text.splitlines() if "[RED] nxreplay:" in ln or ln.startswith("profile:") or ln.startswith("[RED] ")]
     if res.exit not in (0, 1):   # anything but "equal" or "differs" (2, a timeout 124, not runnable 126 / 127, a signal 128+) cannot be compared
@@ -173,77 +166,8 @@ def parse_replay(text: str, frame: str, variant: str) -> Result:
     return res
 
 
-def judge(results: list[Result], baseline: str, max_spread: float, expect_fail: tuple[str, ...] = ()) -> tuple[list[dict], int]:
-    """One row per frame and variant other than the baseline; exit 1 when any fails. A variant fails on a frame when it exits worse than the
-    baseline, or draws another frame (its digests are not the baseline's one digest: old path against new path), or differs in more pixels.
-    A baseline that cannot replay a frame (exit 2) fails the run too: then nothing was compared. A variant in expect_fail (a poison
-    build) must differ where the baseline matches; matching there means the corpus cannot see what that variant breaks."""
-    by = {(r.frame, r.variant): r for r in results}
-    if baseline not in {r.variant for r in results}:
-        raise InputError(f"baseline {baseline!r} is not among the variants")
-    rows, bad = [], 0
-    for r in results:
-        if r.variant == baseline:
-            if r.exit == 2:
-                bad += 1
-                rows.append({"frame": r.frame, "variant": r.variant, "verdict": "BASELINE-RED", "why": r.note or "exit 2: not replayed",
-                             "gpu_ms": r.gpu_ms, "gpu_delta_pct": None, "cpu_ms": r.cpu_ms, "max_pixels": r.max_pixels})
-            continue
-        b = by.get((r.frame, baseline))
-        verdict, why = "PASS", []
-        if r.variant in expect_fail:
-            if b is not None and b.exit == 0 and r.exit == 0:
-                verdict = "FAIL"
-                why.append("matches the live frame where it must differ (the corpus does not see this variant's change)")
-            elif r.exit == 2:
-                verdict = "FAIL"
-                why.append(f"exit 2: not replayed ({r.note})" if r.note else "exit 2: not replayed")
-            else:
-                why.append("differs as expected" if r.exit == 1 else (f"no {baseline} row" if b is None else "baseline differs too: not a check"))
-        elif b is None:
-            verdict = "FAIL" if r.exit != 0 else "PASS"
-            why.append(f"no {baseline} row" + (f", exit {r.exit}" if r.exit else ""))
-        elif r.exit > b.exit:
-            verdict = "FAIL"
-            why.append(f"exit {r.exit}, {baseline} exit {b.exit}" + (f" ({r.note})" if r.note else ""))
-        elif r.digests and len(b.digests) == 1 and set(r.digests) != set(b.digests):
-            verdict = "FAIL"   # the gate: the new path draws the frame as the old one did (render-graph spec 03), whatever either does against the live frame
-            other = next(d for d in r.digests if d != b.digests[0])
-            why.append(f"digest {other[:12]} differs from {baseline}'s {b.digests[0][:12]}" + (f" ({len(r.digests)} digests over its replays)" if len(r.digests) > 1 else ""))
-        elif r.exit != 0 and r.max_pixels is not None and b.max_pixels is not None and r.max_pixels > b.max_pixels:
-            verdict = "FAIL"
-            why.append(f"{r.max_pixels} pixels differ, {baseline} {b.max_pixels}")
-        elif r.exit != 0:
-            verdict = "SAME"
-            why.append(f"exit {r.exit} as {baseline}")
-        if len(b.digests if b else []) > 1 and r.variant not in expect_fail:
-            why.append(f"digest gate skipped: {baseline} draws {len(b.digests)} different frames over its replays")
-        if r.gpu_spread_pct is not None and r.gpu_spread_pct > max_spread:
-            why.append(f"GPU spread {r.gpu_spread_pct:.1f} % > {max_spread:g} %")
-            if verdict == "PASS":
-                verdict = "UNSTABLE"
-        delta = None
-        if b and b.gpu_ms and r.gpu_ms:
-            delta = round(100.0 * (r.gpu_ms - b.gpu_ms) / b.gpu_ms, 2)
-        bad += verdict == "FAIL"
-        rows.append({"frame": r.frame, "variant": r.variant, "verdict": verdict, "why": "; ".join(why),
-                     "gpu_ms": r.gpu_ms, "gpu_delta_pct": delta, "cpu_ms": r.cpu_ms, "max_pixels": r.max_pixels})
-    return rows, 1 if bad else 0
-
-
-def markdown(results: list[Result], rows: list[dict]) -> str:
-    out = ["| Frame | Variant | Exit | Matched | Max pixels | GPU ms (spread) | CPU ms | Verdict |", "|---|---|---|---|---|---|---|---|"]
-    verdicts = {(r["frame"], r["variant"]): r for r in rows}
-    for r in results:
-        v = verdicts.get((r.frame, r.variant))
-        gpu = "-" if r.gpu_ms is None else f"{r.gpu_ms:.2f} ({r.gpu_spread_pct:.1f} %)"
-        cpu = "-" if r.cpu_ms is None else f"{r.cpu_ms:.2f}"
-        verdict = "baseline" if v is None else v["verdict"] + (f": {v['why']}" if v["why"] else "")
-        out.append(f"| {r.frame} | {r.variant} | {r.exit} | {r.matched}/{r.processes} | {'-' if r.max_pixels is None else r.max_pixels} | {gpu} | {cpu} | {verdict} |")
-    shadow = [r for r in results if r.shadow]
-    if shadow:   # the pass planner's shadow (DM_VK_RG_SHADOW) against what the replay did, per frame and variant: reported, not gated
-        out += ["", "| Frame | Variant | Render graph comparison |", "|---|---|---|"] + [f"| {r.frame} | {r.variant} | {r.shadow.replace('|', '/')} |" for r in shadow]
-    return "\n".join(out) + "\n"
+def evaluate(report: dict) -> dict:
+    return _judge_json(["corpus"], payload=report)
 
 
 # ---------- the device side (inside a q.sh job: no lease taken here) ----------
@@ -346,15 +270,26 @@ def run(frames: list[Frame], variants: list[Variant], serial: str, package: str,
 
 def cmd_corpus(args: argparse.Namespace) -> int:
     if args.corpus_cmd == "judge":
-        data = json.loads(Path(args.report).read_text(encoding="utf-8"))
-        results = [Result(**r) for r in data["results"]]
-        rows, rc = judge(results, args.baseline, args.max_spread, tuple(args.expect_fail))
-        print(markdown(results, rows), end="")
-        return rc
+        try:
+            data = json.loads(Path(args.report).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise InputError(f"{args.report}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise InputError("expected a corpus report object")
+        for key in ("baseline", "max_spread", "expect_fail"):
+            if getattr(args, key) is not None:
+                data[key] = getattr(args, key)
+        evaluation = evaluate(data)
+        print(evaluation["markdown"], end="")
+        return evaluation["exit_code"]
+    if not math.isfinite(args.max_spread) or args.max_spread < 0:
+        raise InputError("--max-spread must be finite and non-negative")
     frames = read_corpus(Path(args.corpus))
     variants = [parse_variant(s) for s in args.variant]
     if len({v.name for v in variants}) != len(variants):
         raise InputError("two variants with one name")
+    if len(variants) < 2:
+        raise InputError("expected a baseline and at least one candidate")
     if args.baseline not in {v.name for v in variants}:
         raise InputError(f"--baseline {args.baseline}: no such variant")
     for name in args.expect_fail:
@@ -380,19 +315,22 @@ def cmd_corpus(args: argparse.Namespace) -> int:
         print(f"wrote {args.job}: bash devenv/thor/q.sh --dev <device> submit <name> {args.job} <minutes>")
         return 0
     out = Path(args.out)
+    ensure_judge_binary()
     t0 = time.monotonic()
     results = run(frames, variants, args.serial or "", args.package, args.warm, args.repeat, out)
     total_s = round(time.monotonic() - t0, 1)   # device time of the whole run (whether the device is what holds the gate up)
-    rows, rc = judge(results, args.baseline, args.max_spread, tuple(args.expect_fail))
     report = {"schema": "peanuts-corpus/1", "baseline": args.baseline, "warm": args.warm, "repeat": args.repeat, "total_s": total_s,
+              "frames": [f.id for f in frames], "max_spread": args.max_spread, "expect_fail": args.expect_fail,
               "variants": [{"name": v.name, "path": str(v.path), "env": v.env} for v in variants],
-              "results": [asdict(r) for r in results], "verdicts": rows}
+              "results": [asdict(r) for r in results]}
+    evaluation = evaluate(report)
+    report["verdicts"] = evaluation["verdicts"]
     (out / "corpus-report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     md = (f"Corpus run: {len(frames)} frames x {len(variants)} variants (--warm {args.warm} --repeat {args.repeat}), {total_s / 60:.1f} min on the device\n\n"
-          + markdown(results, rows))
+          + evaluation["markdown"])
     (out / "corpus-report.md").write_text(md, encoding="utf-8")
     print(md, end="")
-    return rc
+    return evaluation["exit_code"]
 
 
 def add_parser(sub) -> None:
@@ -415,6 +353,8 @@ def add_parser(sub) -> None:
             p.add_argument("--job", required=True, help="the job script to write")
     j = cs.add_parser("judge", help="judge a corpus-report.json again")
     j.add_argument("report")
-    j.add_argument("--baseline", default="old")
-    j.add_argument("--max-spread", type=float, default=3.0)
-    j.add_argument("--expect-fail", action="append", default=[], metavar="NAME")
+    j.add_argument("--baseline")
+    j.add_argument("--max-spread", type=float)
+    poison = j.add_mutually_exclusive_group()
+    poison.add_argument("--expect-fail", action="append", metavar="NAME")
+    poison.add_argument("--no-expect-fail", dest="expect_fail", action="store_const", const=[])

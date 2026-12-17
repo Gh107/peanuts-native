@@ -1,6 +1,8 @@
 """testlab corpus: corpus.tsv parsing, nxreplay output parsing and the old/new judgement (no device)."""
 
+from dataclasses import asdict
 import hashlib
+import io
 import json
 import shlex
 import subprocess
@@ -15,6 +17,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from testlab import corpus  # noqa: E402
 from testlab.errors import EnvironmentProblem, InputError  # noqa: E402
+
+def judge(results, baseline, max_spread, expect_fail=()):
+    reply = corpus.evaluate(dict(results=[asdict(r) for r in results], baseline=baseline,
+                                 max_spread=max_spread, expect_fail=expect_fail))
+    return reply["verdicts"], reply["exit_code"], reply["markdown"]
+
 
 OUT_MATCH = """capture /x/a.nvncap: 0100000000000001 frame 10, build b, host h, chain c (this build: chain c)
 replay 1: digest aa == live aa (1920x1080 VkFormat 37) → /o/a.png
@@ -97,30 +105,30 @@ class Judge(unittest.TestCase):
     def test_new_failure_fails_and_shared_failure_does_not(self):
         res = [corpus.parse_replay(OUT_MATCH, "a", "old"), corpus.parse_replay(OUT_DIFF, "a", "new"),
                corpus.parse_replay(OUT_DIFF, "b", "old"), corpus.parse_replay(OUT_DIFF, "b", "new")]
-        rows, rc = corpus.judge(res, "old", 3.0)
+        rows, rc, md = judge(res, "old", 3.0)
         self.assertEqual(rc, 1)
         v = {(r["frame"], r["variant"]): r for r in rows}
         self.assertEqual(v[("a", "new")]["verdict"], "FAIL")
         self.assertEqual(v[("b", "new")]["verdict"], "SAME")
-        self.assertIn("| a | old | 0 | 3/3 | 0 |", corpus.markdown(res, rows))
+        self.assertIn("| a | old | 0 | 3/3 | 0 |", md)
 
     def test_a_dead_device_or_red_baseline_is_not_green(self):
         res = [corpus.parse_replay("", f, v) for f in ("a", "b") for v in ("old", "new")]
-        rows, rc = corpus.judge(res, "old", 3.0)
+        rows, rc, md = judge(res, "old", 3.0)
         self.assertEqual(rc, 1)
         self.assertIn("BASELINE-RED", {r["verdict"] for r in rows})
 
     def test_more_pixels_or_a_worse_exit_fail(self):
         res = [corpus.parse_replay(OUT_DIFF, "a", "old"), corpus.parse_replay(OUT_DIFF.replace("1223", "5000"), "a", "new"),
                corpus.parse_replay(OUT_DIFF, "b", "old"), corpus.parse_replay(OUT_FAIL, "b", "new")]
-        rows, rc = corpus.judge(res, "old", 3.0)
+        rows, rc, md = judge(res, "old", 3.0)
         self.assertEqual([r["verdict"] for r in rows], ["FAIL", "FAIL"])
 
     def test_a_crashed_or_missing_baseline_is_red(self):
         for code in ("139", "127", "124"):
             res = [corpus.parse_replay(f"exit={code}\n", "a", "old"), corpus.parse_replay(OUT_DIFF, "a", "new")]
             self.assertEqual(res[0].exit, 2, code)
-            rows, rc = corpus.judge(res, "old", 3.0)
+            rows, rc, md = judge(res, "old", 3.0)
             self.assertEqual(rc, 1, code)
         self.assertEqual(corpus.parse_replay("exit=124\n", "a", "old").note, "timed out on the device")
 
@@ -138,31 +146,78 @@ class Judge(unittest.TestCase):
         old1 = corpus.parse_replay(out(A).replace("exit=0", "exit=1"), "f", "old")   # both differ from the live frame (exit 1), but not alike
         other = corpus.parse_replay(out(B).replace("exit=0", "exit=1"), "f", "new")
         self.assertEqual((old.digests, same.shadow[:13]), ([A], "1 submissions"))
-        rows, bad = corpus.judge([old, same], "old", 100.0)
+        rows, bad, md = judge([old, same], "old", 100.0)
         self.assertEqual((rows[0]["verdict"], bad), ("PASS", 0))
-        rows, bad = corpus.judge([old1, other], "old", 100.0)
+        rows, bad, md = judge([old1, other], "old", 100.0)
         self.assertEqual((rows[0]["verdict"], bad), ("FAIL", 1))
         self.assertIn("digest bbbbbbbbbbbb differs", rows[0]["why"])
         new_ok = corpus.parse_replay(out(B), "f", "new")   # within --max-pixels of the live frame (exit 0) but not the old path's frame: fails too
-        self.assertEqual(corpus.judge([old, new_ok], "old", 100.0)[0][0]["verdict"], "FAIL")
+        self.assertEqual(judge([old, new_ok], "old", 100.0)[0][0]["verdict"], "FAIL")
         two = corpus.parse_replay(out(A).replace("replay 2: digest " + A, "replay 2: digest " + B), "f", "old")   # an unstable baseline: no digest gate
-        rows = corpus.judge([two, new_ok], "old", 100.0)[0]
+        rows = judge([two, new_ok], "old", 100.0)[0]
         self.assertEqual(rows[0]["verdict"], "PASS"); self.assertIn("digest gate skipped", rows[0]["why"])
-        self.assertIn("| f | new | 1 submissions", corpus.markdown([old, same], corpus.judge([old, same], "old", 100.0)[0]))
+        self.assertIn("| f | new | 1 submissions", judge([old, same], "old", 100.0)[2])
 
     def test_poison_must_differ(self):
         res = [corpus.parse_replay(OUT_MATCH, "a", "old"), corpus.parse_replay(OUT_MATCH, "a", "poison"),
                corpus.parse_replay(OUT_MATCH, "b", "old"), corpus.parse_replay(OUT_DIFF, "b", "poison")]
-        rows, rc = corpus.judge(res, "old", 99.0, ("poison",))
+        rows, rc, md = judge(res, "old", 99.0, ("poison",))
         self.assertEqual([r["verdict"] for r in rows], ["FAIL", "PASS"])
         with self.assertRaises(InputError):
-            corpus.judge(res, "nope", 3.0)
+            judge(res, "nope", 3.0)
 
     def test_unstable_gpu(self):
         res = [corpus.parse_replay(OUT_MATCH, "a", "old"), corpus.parse_replay(OUT_MATCH.replace("20.40", "25.00"), "a", "new")]
-        rows, rc = corpus.judge(res, "old", 3.0)
+        rows, rc, md = judge(res, "old", 3.0)
         self.assertEqual((rc, rows[0]["verdict"]), (0, "UNSTABLE"))
         self.assertEqual(rows[0]["gpu_delta_pct"], 0.0)
+
+    def test_missing_gpu_time_has_no_delta(self):
+        for base, new in [(10, 0), (0, 10), (10, -1), (None, 10)]:
+            results = [corpus.Result("a", "old", 0, gpu_ms=base), corpus.Result("a", "new", 0, gpu_ms=new)]
+            rows, _, _ = judge(results, "old", 3)
+            self.assertIsNone(rows[0]["gpu_delta_pct"])
+
+    def test_warm_median_takes_precedence(self):
+        text = OUT_MATCH + "median of the warm replays: submits CPU 1.50 ms, GPU 8.00 ms\n"
+        r = corpus.parse_replay(text, "a", "new")
+        self.assertEqual((r.cpu_ms, r.gpu_ms, r.gpu_spread_pct), (1.5, 8.0, 0.0))
+
+    def test_reject_incomplete_or_duplicate_reports(self):
+        rows = [dict(frame=f, variant=v, exit=0) for f in ("a", "b") for v in ("old", "new")]
+        for report in (dict(results=rows[1:]), dict(results=rows[:-1]), dict(results=rows + rows[:1]),
+                       dict(results=rows[::2]), dict(results=rows, frames=["a", "b", "c"]),
+                       dict(results=rows, variants=[dict(name=v) for v in ("old", "new", "missing")]),
+                       dict(results=rows, expect_fail=["old"]), dict(results=rows, schema="unknown")):
+            with self.subTest(report=report), self.assertRaises(InputError):
+                corpus.evaluate(report)
+
+    def test_run_and_rejudge_settings(self):
+        from testlab.cli import build_parser
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name in ("nxreplay", "libnxhost.so"):
+                (root / name).touch()
+            tsv = root / "corpus.tsv"
+            tsv.write_text("a\t0100000000000001\tv\ts\t/a\t1\tmali\t\n", encoding="utf-8")
+            results = [corpus.Result("a", "ref", 0, gpu_ms=10),
+                       corpus.Result("a", "probe", 0, gpu_ms=11, gpu_spread_pct=4)]
+            args = parser.parse_args(["corpus", "run", "--corpus", str(tsv), "--out", d,
+                                      "--variant", f"ref={d}", "--variant", f"probe={d}",
+                                      "--baseline", "ref", "--expect-fail", "probe", "--max-spread", "5"])
+            with mock.patch.object(corpus, "run", return_value=results), mock.patch("sys.stdout", new=io.StringIO()):
+                self.assertEqual(corpus.cmd_corpus(args), 1)
+            path = root / "corpus-report.json"
+            report = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(report["frames"], ["a"])
+            self.assertEqual(report["verdicts"][0]["gpu_delta_pct"], 10)
+            for flags, code, verdict in [([], 1, "FAIL"), (["--no-expect-fail"], 0, "PASS"),
+                                         (["--no-expect-fail", "--max-spread", "3"], 0, "UNSTABLE"),
+                                         (["--baseline", "probe", "--expect-fail", "ref"], 1, "FAIL")]:
+                with self.subTest(flags=flags), mock.patch("sys.stdout", new=io.StringIO()) as out:
+                    self.assertEqual(corpus.cmd_corpus(parser.parse_args(["corpus", "judge", str(path), *flags])), code)
+                    self.assertIn(verdict, out.getvalue())
 
     def test_judge_reads_a_report(self):
         res = [corpus.parse_replay(OUT_MATCH, "a", "old"), corpus.parse_replay(OUT_FAIL, "a", "new")]

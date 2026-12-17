@@ -32,7 +32,7 @@ def matrix_paths(paths: list[str]) -> list[Path]:
 
 def cmd_matrix(args: argparse.Namespace) -> int:
     paths = matrix_paths(args.paths)
-    proc = _judge_proc(["matrix", "--scenarios", str(_scenarios_path(args.scenarios)), "--paths-stdin"], paths=paths)
+    proc = _judge_proc(["matrix", "--scenarios", str(_scenarios_path(args.scenarios)), "--paths-stdin"], payload=list(map(str, paths)))
     if proc.returncode:
         raise InputError(_judge_error(proc))
     sys.stdout.write(proc.stdout)

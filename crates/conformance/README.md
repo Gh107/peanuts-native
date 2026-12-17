@@ -119,3 +119,17 @@ stay reviewable. `c_limits_match_scenarios_toml` in `tests/judging.rs` extracts
 each numeric C limit from `vka_conformance.c` and compares it with the matching
 `scenarios.toml` budget, so a drift between the device checks and the off-device
 budgets fails the test.
+
+## Replay corpus
+
+`corpus-times` reads JSON pairs of CPU and GPU milliseconds on stdin, one
+pair per fresh process. Nonpositive GPU readings are unavailable.
+`corpus` reads a `peanuts-corpus/1` report on stdin and returns JSON with
+`verdicts`, `markdown` and the gate's `exit_code`. Invalid or incomplete
+reports exit with code 2. Older reports without a frame list can only be
+checked against the frames present in their results.
+
+`testlab.py corpus judge` uses the saved baseline, spread limit and expected
+failures. Missing settings default to `old`, 3 percent and no expected failures.
+Use `--baseline`, `--max-spread` or repeated `--expect-fail` to replace a setting.
+Use `--no-expect-fail` to clear the saved list.
