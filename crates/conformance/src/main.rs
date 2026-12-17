@@ -428,6 +428,52 @@ fn write_stdout(text: &str) -> Result<(), InputError> {
         .map_err(|err| InputError::new(err.to_string()))
 }
 
+// Write a temporary file beside the target and rename it into place, so an
+// existing target (including a hard link to a baseline) is replaced rather
+// than written through.
+fn write_output_atomically(path: &Path, text: &str) -> Result<(), InputError> {
+    static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let fail =
+        |err: std::io::Error| InputError::new(format!("cannot write {}: {}", path.display(), err));
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let Some(file_name) = path.file_name() else {
+        return Err(InputError::new(format!(
+            "cannot write {}: not a file path",
+            path.display()
+        )));
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(
+        ".{}.tmp-{}-{}-{}",
+        file_name.to_string_lossy(),
+        process::id(),
+        stamp,
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let written = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(text.as_bytes())
+    })();
+    if let Err(err) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(fail(err));
+    }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(fail(err));
+    }
+    Ok(())
+}
+
 fn print_immediate_warnings(warnings: &WarningSink) {
     for warning in warnings.immediate() {
         eprintln!("testlab: warning: {}", warning);
@@ -1019,9 +1065,7 @@ fn run_command(command: Command) -> Result<i32, InputError> {
             }
             match output {
                 Some(output) => {
-                    fs::write(&output, text).map_err(|err| {
-                        InputError::new(format!("cannot write {}: {}", output, err))
-                    })?;
+                    write_output_atomically(Path::new(&output), &text)?;
                 }
                 None => write_stdout(&text)?,
             }

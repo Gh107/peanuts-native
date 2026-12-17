@@ -100,7 +100,7 @@ fn report_info_for_desktop_report_shows_platform_and_device_key() {
 #[test]
 fn scenario_list_preserves_toml_order_and_sources() {
     let repo = repo_root();
-    let count = common::load_scenarios_default(&repo).len();   // (every entry, `new` ones included)
+    let count = common::load_scenarios_default(&repo).len(); // (every entry, `new` ones included)
     let proc = run_cli(&["scenario-list".into()]);
     assert_eq!(proc.code, 0, "{}", proc.stderr);
     let data: Value = serde_json::from_str(&proc.stdout).expect("json");
@@ -130,7 +130,10 @@ fn validate_reports_counts_and_warnings() {
     let proc = run_cli(&["validate".into()]);
     assert_eq!(proc.code, 0, "{}", proc.stderr);
     let data: Value = serde_json::from_str(&proc.stdout).expect("json");
-    assert_eq!(data["scenarios"], common::load_scenarios_default(&repo).len());
+    assert_eq!(
+        data["scenarios"],
+        common::load_scenarios_default(&repo).len()
+    );
     assert_eq!(data["known_files"], 1);
     assert_eq!(data["known_rows"], 0);
 

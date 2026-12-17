@@ -39,7 +39,10 @@ pub fn load_scenarios_default(repo: &Path) -> Scenarios {
 
 pub fn scenario_count(repo: &Path) -> usize {
     // the scenarios every checked-in report has (`new = true` ones are judged only where a report or baseline has them)
-    load_scenarios_default(repo).iter().filter(|(_, s)| !s.new).count()
+    load_scenarios_default(repo)
+        .iter()
+        .filter(|(_, s)| !s.new)
+        .count()
 }
 
 pub fn baseline_path(repo: &Path, key: &str) -> PathBuf {

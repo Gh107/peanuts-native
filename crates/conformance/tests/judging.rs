@@ -95,7 +95,11 @@ fn all_scenarios_with_versions() {
     let repo = repo_root();
     let scenarios = load_scenarios_default(&repo);
     // (ALL_IDS: the scenarios every checked-in report has; a `new` one joins once all baselines have it)
-    let mut ids: Vec<&str> = scenarios.iter().filter(|(_, s)| !s.new).map(|(id, _)| id).collect();
+    let mut ids: Vec<&str> = scenarios
+        .iter()
+        .filter(|(_, s)| !s.new)
+        .map(|(id, _)| id)
+        .collect();
     ids.sort_unstable();
     let mut expected = ALL_IDS.to_vec();
     expected.sort_unstable();
@@ -2315,9 +2319,11 @@ fn new_scenarios_are_not_run_until_a_baseline_has_them() {
         path_string(&with_path),
     ]);
     assert_eq!(missing.code, 1);
-    assert!(missing
-        .stdout
-        .contains("NEW-FAIL  tex.bcn_copy  -  scenario missing from report"));
+    assert!(
+        missing
+            .stdout
+            .contains("NEW-FAIL  tex.bcn_copy  -  scenario missing from report")
+    );
 
     // A new row against a baseline without it: judged, and said once (stderr only, exit code unchanged)
     let fresh = run_cli(&[
@@ -2367,9 +2373,14 @@ fn new_flag_goes_once_every_baseline_has_the_scenario() {
     let mut baselines = Vec::new();
     for entry in fs::read_dir(&dir).expect("baselines") {
         let path = entry.expect("entry").path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
         if name.ends_with(".json") && !name.ends_with(".state.json") {
-            let value: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+            let value: Value =
+                serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
             baselines.push((name, value));
         }
     }
@@ -2380,9 +2391,19 @@ fn new_flag_goes_once_every_baseline_has_the_scenario() {
         }
         let lacking: Vec<&str> = baselines
             .iter()
-            .filter(|(_, v)| !v["results"].as_array().expect("results").iter().any(|r| r["id"] == sid))
+            .filter(|(_, v)| {
+                !v["results"]
+                    .as_array()
+                    .expect("results")
+                    .iter()
+                    .any(|r| r["id"] == sid)
+            })
             .map(|(n, _)| n.as_str())
             .collect();
-        assert!(!lacking.is_empty(), "every baseline has {}: remove `new = true` from scenarios.toml", sid);
+        assert!(
+            !lacking.is_empty(),
+            "every baseline has {}: remove `new = true` from scenarios.toml",
+            sid
+        );
     }
 }

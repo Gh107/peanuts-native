@@ -67,6 +67,38 @@ fn combine_cli_output_option_writes_file() {
 }
 
 #[test]
+fn combine_cli_output_does_not_write_through_hard_link() {
+    let repo = repo_root();
+    let report = base_report(&repo);
+    let temp = TempDir::new("combine-hard-link");
+    let first = temp.path().join("first.json");
+    let second = temp.path().join("second.json");
+    let baseline = temp.path().join("baseline.json");
+    let output = temp.path().join("output.json");
+    write_json(&first, report.value());
+    write_json(&second, report.value());
+    let baseline_text = fs::read_to_string(&first).expect("first report text");
+    fs::write(&baseline, &baseline_text).expect("write baseline");
+    fs::hard_link(&baseline, &output).expect("hard link output to baseline");
+    let result = run_cli(&[
+        "combine".into(),
+        path_string(&first),
+        path_string(&second),
+        "--output".into(),
+        path_string(&output),
+    ]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(
+        fs::read_to_string(&baseline).expect("read baseline"),
+        baseline_text,
+        "combine --output wrote through the hard link into the baseline"
+    );
+    let parsed: Value =
+        serde_json::from_str(&fs::read_to_string(&output).expect("output")).expect("json");
+    assert_eq!(parsed["repeat"], serde_json::json!(2));
+}
+
+#[test]
 fn combine_cli_input_errors_exit_2() {
     let temp = TempDir::new("combine-errors");
     let missing = temp.path().join("missing.json");
