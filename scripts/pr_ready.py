@@ -20,7 +20,7 @@ the runs (run, below); --fetch downloads the GitHub attachments the --body links
 Must fix (exit 1):
   base        behind <base> and conflicting with it (behind without a conflict is a warning), carrying another branch's unmerged commits (a PR head)
               or stacked on another PR without "Depends on: #<n>" in the body
-  binary      a binary file, or a .bin / .so / .apk / .dll / shader library / prewarm seed / pack added or changed; anything under third_party/ but a .cs diff
+  binary      a binary file, or a .bin / .so / .apk / .dll / shader library / prewarm seed / pack added or changed; anything under third_party/ but a .cs diff (but in mbedtls/, mistel/ and rust-vendor/, and its README.md, the table of what is there)
   size        a file over about 10 MB or 200,000 rows that was under it at the merge-base (already over it there: a warning)
   owned       a hand edit to a generated or maintainer-owned file: the games table in games/README.md (scripts/games_table.py: changed only with that
               script, or alone as the script writes it, games_table.pr_rule), the Supported games page, the contributors page, the credits in README.md, the game
@@ -701,7 +701,7 @@ def diff_findings(base, head, index=None):
         if status.get(p) == 'D': continue
         if a == '-' or BINARY.search(p): fix.append(('binary', f'{p}: a binary or built file; the maintainer builds every binary from source'))
         elif not GENERATED_TABLE.match(p): size += int(a) + int(d)
-        if p.startswith('third_party/') and not p.startswith(('third_party/mbedtls/', 'third_party/mistel/')) and (status.get(p) == 'A' or not p.endswith('.cs')):
+        if p.startswith('third_party/') and p != 'third_party/README.md' and not p.startswith(('third_party/mbedtls/', 'third_party/mistel/', 'third_party/rust-vendor/')) and (status.get(p) == 'A' or not p.endswith('.cs')):
             fix.append(('binary', f'{p}: nothing under third_party/ but a marked .cs diff (vendored code changes as a version bump)'))
     files = parse(git('diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', f'{base}...{head}'))
     paths = [p for p in files if status.get(p) != 'D']
