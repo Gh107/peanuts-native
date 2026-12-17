@@ -5,9 +5,10 @@
 //! whose CPU pages the host took back, `vka_holes.h`), and the answer to "which buffer, at which
 //! offset, holds this guest range" (`vka_mem.c` `lookup`, `vka_addr`).
 
-/// A range given back inside a placed segment: `[lo, hi)`.
+/// A guest range `[lo, hi)` (a hole, or the part of a segment without one).
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Range {
+pub struct PnMemRange {
     pub lo: u64,
     pub hi: u64,
 }
@@ -15,8 +16,8 @@ pub struct Range {
 /// The holes: ranges sorted by start, disjoint and not touching (two that touch or overlap are
 /// one), so it does not matter which segment a range was given back under.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Holes {
-    r: Vec<Range>,
+pub struct PnHoles {
+    r: Vec<PnMemRange>,
 }
 
 /// What a give-back means for a segment (`vkh_release_plan`).
@@ -25,13 +26,13 @@ pub enum ReleasePlan {
     /// Nothing of the segment is given back.
     None,
     /// The part given back is a hole now; the segment stays with its Vulkan memory.
-    Hole(Range),
+    Hole(PnMemRange),
     /// The segment is taken from the GPU now (holes off).
     Go,
 }
 
-impl Holes {
-    pub fn ranges(&self) -> &[Range] {
+impl PnHoles {
+    pub fn ranges(&self) -> &[PnMemRange] {
         &self.r
     }
 
@@ -60,7 +61,7 @@ impl Holes {
             hi = hi.max(self.r[j].hi);
             j += 1;
         }
-        self.r.splice(i..j, [Range { lo, hi }]);
+        self.r.splice(i..j, [PnMemRange { lo, hi }]);
     }
 
     /// No address of `[lo, hi)` is a hole any more (its segment went, or its CPU map was made whole).
@@ -70,7 +71,7 @@ impl Holes {
         }
         let mut i = self.find(lo);
         if i < self.r.len() && self.r[i].lo < lo && self.r[i].hi > hi {
-            let tail = Range {
+            let tail = PnMemRange {
                 lo: hi,
                 hi: self.r[i].hi,
             };
@@ -109,7 +110,7 @@ impl Holes {
     }
 
     /// The part of the segment `[slo, shi)` that holds `a` and no hole; `None` when `a` is in a hole.
-    pub fn piece(&self, slo: u64, shi: u64, a: u64) -> Option<Range> {
+    pub fn piece(&self, slo: u64, shi: u64, a: u64) -> Option<PnMemRange> {
         let j = self.find(a);
         if j < self.r.len() && self.r[j].lo <= a {
             return None;
@@ -124,16 +125,31 @@ impl Holes {
         } else {
             slo
         };
-        Some(Range { lo, hi })
+        Some(PnMemRange { lo, hi })
     }
 
-    /// The parts of `[slo, shi)` outside every hole, in order.
-    pub fn pieces(&self, slo: u64, shi: u64) -> Vec<Range> {
-        let (mut a, mut out) = (slo, Vec::new());
+    /// The holes in `[lo, hi)`, clipped to it, in order (`vkh_next_hole`): `*i` starts at
+    /// `find(lo)`; the next one, or `None` when there is no more.
+    pub fn next_hole(&self, lo: u64, hi: u64, i: &mut usize) -> Option<PnMemRange> {
+        let h = *self.r.get(*i)?;
+        if h.lo >= hi || h.hi <= lo {
+            return None;
+        }
+        *i += 1;
+        Some(PnMemRange {
+            lo: h.lo.max(lo),
+            hi: h.hi.min(hi),
+        })
+    }
+
+    /// The next part of `[slo, shi)` outside every hole from `*at` (`vkh_next_piece`): `*at` starts
+    /// at `slo` and moves past the part; `None` when there is no more (`*at` is then `shi`).
+    pub fn next_piece(&self, shi: u64, at: &mut u64) -> Option<PnMemRange> {
+        let mut a = *at;
         while a < shi {
             let j = self.find(a);
             if j < self.r.len() && self.r[j].lo <= a {
-                a = self.r[j].hi; // a is in it: on from its end
+                a = self.r[j].hi;
                 continue;
             }
             let e = if j < self.r.len() && self.r[j].lo < shi {
@@ -141,8 +157,18 @@ impl Holes {
             } else {
                 shi
             };
-            out.push(Range { lo: a, hi: e });
-            a = e;
+            *at = e;
+            return Some(PnMemRange { lo: a, hi: e });
+        }
+        *at = shi;
+        None
+    }
+
+    /// The parts of `[slo, shi)` outside every hole, in order.
+    pub fn pieces(&self, slo: u64, shi: u64) -> Vec<PnMemRange> {
+        let (mut at, mut out) = (slo, Vec::new());
+        while let Some(p) = self.next_piece(shi, &mut at) {
+            out.push(p);
         }
         out
     }
@@ -171,9 +197,9 @@ impl Holes {
 }
 
 /// The part of the segment `[slo, shi)` a give-back of `[lo, hi)` takes, if any (`vkh_release`).
-pub fn release_part(slo: u64, shi: u64, lo: u64, hi: u64) -> Option<Range> {
+pub fn release_part(slo: u64, shi: u64, lo: u64, hi: u64) -> Option<PnMemRange> {
     let (a, e) = (lo.max(slo), hi.min(shi));
-    (e > a).then_some(Range { lo: a, hi: e })
+    (e > a).then_some(PnMemRange { lo: a, hi: e })
 }
 
 /// A placed segment: guest `[lo, hi)` in `buf` (an opaque buffer id, the `VkBuffer`) from offset 0,
@@ -199,7 +225,7 @@ pub struct Resolved {
 #[derive(Clone, Debug, Default)]
 pub struct GuestMap {
     segs: Vec<Segment>,
-    pub holes: Holes,
+    pub holes: PnHoles,
 }
 
 impl GuestMap {
@@ -230,13 +256,13 @@ impl GuestMap {
     }
 
     /// The segment and the part of it without holes that holds `a` (`vka_mem.c` `lookup`).
-    pub fn lookup(&self, a: u64) -> Option<(Segment, Range)> {
+    pub fn lookup(&self, a: u64) -> Option<(Segment, PnMemRange)> {
         let s = self.segs[self.find(a)?];
         if a >= s.hi {
             return None;
         }
         let part = if self.holes.is_empty() {
-            Range { lo: s.lo, hi: s.hi }
+            PnMemRange { lo: s.lo, hi: s.hi }
         } else {
             self.holes.piece(s.lo, s.hi, a)?
         };

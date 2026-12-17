@@ -4,48 +4,63 @@
 // joined and cut, give-backs, the Pokemon Brilliant Diamond log cases), and the lookups against a
 // plain page map over random placements, give-backs and cuts.
 
-use rt_memory::guest::{GuestMap, Holes, Range, ReleasePlan, Resolved, Segment, release_part};
+use rt_memory::guest::{
+    GuestMap, PnHoles, PnMemRange, ReleasePlan, Resolved, Segment, release_part,
+};
 
-fn sane(h: &Holes) -> bool {
+fn sane(h: &PnHoles) -> bool {
     h.ranges().iter().all(|r| r.hi > r.lo) && h.ranges().windows(2).all(|w| w[1].lo > w[0].hi)
 }
 
 #[test]
 fn ranges_that_overlap_or_touch_are_one_and_cuts_split_them() {
-    let mut t = Holes::default();
+    let mut t = PnHoles::default();
     t.add(100, 200);
     t.add(300, 400);
     assert_eq!(t.len(), 2, "two ranges apart");
     t.add(200, 300);
     assert_eq!(
         t.ranges(),
-        &[Range { lo: 100, hi: 400 }],
+        &[PnMemRange { lo: 100, hi: 400 }],
         "the range between them joins all three"
     );
     t.add(50, 60);
     t.add(500, 600);
     assert!(t.len() == 3 && sane(&t), "one before, one after");
     t.add(0, 1000);
-    assert_eq!(t.ranges(), &[Range { lo: 0, hi: 1000 }], "one over all");
+    assert_eq!(
+        t.ranges(),
+        &[PnMemRange { lo: 0, hi: 1000 }],
+        "one over all"
+    );
     t.add(10, 10);
     assert_eq!(t.len(), 1, "an empty range changes nothing");
     t.cut(400, 500);
     assert_eq!(
         t.ranges(),
-        &[Range { lo: 0, hi: 400 }, Range { lo: 500, hi: 1000 }],
+        &[
+            PnMemRange { lo: 0, hi: 400 },
+            PnMemRange { lo: 500, hi: 1000 }
+        ],
         "a cut in the middle makes two"
     );
     t.cut(0, 100);
     t.cut(900, 2000);
     assert_eq!(
         t.ranges(),
-        &[Range { lo: 100, hi: 400 }, Range { lo: 500, hi: 900 }],
+        &[
+            PnMemRange { lo: 100, hi: 400 },
+            PnMemRange { lo: 500, hi: 900 }
+        ],
         "cuts at the ends"
     );
     t.cut(350, 550);
     assert_eq!(
         t.ranges(),
-        &[Range { lo: 100, hi: 350 }, Range { lo: 550, hi: 900 }],
+        &[
+            PnMemRange { lo: 100, hi: 350 },
+            PnMemRange { lo: 550, hi: 900 }
+        ],
         "a cut across two"
     );
     t.cut(0, 2000);
@@ -61,30 +76,30 @@ fn a_give_back_and_a_segment() {
     );
     assert_eq!(
         release_part(1000, 2000, 0, 3000),
-        Some(Range { lo: 1000, hi: 2000 }),
+        Some(PnMemRange { lo: 1000, hi: 2000 }),
         "over all of it"
     );
     assert_eq!(
         release_part(1000, 2000, 0, 1500),
-        Some(Range { lo: 1000, hi: 1500 }),
+        Some(PnMemRange { lo: 1000, hi: 1500 }),
         "its start"
     );
     assert_eq!(
         release_part(1000, 2000, 1800, 3000),
-        Some(Range { lo: 1800, hi: 2000 }),
+        Some(PnMemRange { lo: 1800, hi: 2000 }),
         "its end"
     );
     assert_eq!(
         release_part(1000, 2000, 1200, 1300),
-        Some(Range { lo: 1200, hi: 1300 }),
+        Some(PnMemRange { lo: 1200, hi: 1300 }),
         "its middle"
     );
-    let mut t = Holes::default();
+    let mut t = PnHoles::default();
     assert_eq!(t.release_plan(1000, 2000, 0, 3000, false), ReleasePlan::Go);
     assert!(t.is_empty(), "part off: the segment goes, no hole");
     assert_eq!(
         t.release_plan(1000, 2000, 0, 3000, true),
-        ReleasePlan::Hole(Range { lo: 1000, hi: 2000 })
+        ReleasePlan::Hole(PnMemRange { lo: 1000, hi: 2000 })
     );
     assert!(t.covers(1000, 2000), "part on: a hole over all of it");
     assert_eq!(
@@ -118,10 +133,10 @@ fn the_three_give_backs_of_the_pokemon_brilliant_diamond_log() {
         let shi = slo + ssz;
         let c = release_part(slo, shi, lo, lo + sz).unwrap();
         assert!(
-            c != Range { lo: slo, hi: shi },
+            c != PnMemRange { lo: slo, hi: shi },
             "case {i}: part of the segment"
         );
-        let mut t = Holes::default();
+        let mut t = PnHoles::default();
         t.add(c.lo, c.hi);
         assert!(!t.covers(slo, shi), "case {i}: a hole, the segment stays");
         let p = t.piece(slo, shi, probe).unwrap();
@@ -136,20 +151,20 @@ fn the_three_give_backs_of_the_pokemon_brilliant_diamond_log() {
         if c.lo > slo {
             assert_eq!(
                 t.piece(slo, shi, c.lo - 1),
-                Some(Range { lo: slo, hi: c.lo }),
+                Some(PnMemRange { lo: slo, hi: c.lo }),
                 "case {i}: the part before the hole"
             );
         }
         if c.hi < shi {
             assert_eq!(
                 t.piece(slo, shi, c.hi),
-                Some(Range { lo: c.hi, hi: shi }),
+                Some(PnMemRange { lo: c.hi, hi: shi }),
                 "case {i}: the part after the hole"
             );
         }
         t.cut(slo, shi);
         assert!(
-            t.is_empty() && t.piece(slo, shi, c.lo) == Some(Range { lo: slo, hi: shi }),
+            t.is_empty() && t.piece(slo, shi, c.lo) == Some(PnMemRange { lo: slo, hi: shi }),
             "case {i}: placed again, the whole segment"
         );
     }
@@ -413,12 +428,12 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
     assert_eq!(
         m.holes.pieces(0, 0x10000),
         vec![
-            Range { lo: 0, hi: 0x2000 },
-            Range {
+            PnMemRange { lo: 0, hi: 0x2000 },
+            PnMemRange {
                 lo: 0x3000,
                 hi: 0x6000
             },
-            Range {
+            PnMemRange {
                 lo: 0x7000,
                 hi: 0x10000
             }
@@ -426,7 +441,7 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
     );
     assert_eq!(
         m.lookup(0x4000).map(|l| l.1),
-        Some(Range {
+        Some(PnMemRange {
             lo: 0x3000,
             hi: 0x6000
         }),
@@ -435,7 +450,7 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
     m.holes.add(0xf000, 0x11000);
     assert_eq!(
         m.lookup(0x12000).map(|l| l.1),
-        Some(Range {
+        Some(PnMemRange {
             lo: 0x11000,
             hi: 0x20000
         }),
@@ -443,7 +458,7 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
     );
     assert_eq!(
         m.lookup(0xe000).map(|l| l.1),
-        Some(Range {
+        Some(PnMemRange {
             lo: 0x7000,
             hi: 0xf000
         }),
@@ -458,17 +473,17 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
         Some(0x1000),
         "an empty range at a placed address"
     );
-    let mut t = Holes::default();
+    let mut t = PnHoles::default();
     t.add(100, 200);
     t.cut(200, 300);
     assert_eq!(
         t.ranges(),
-        &[Range { lo: 100, hi: 200 }],
+        &[PnMemRange { lo: 100, hi: 200 }],
         "a cut that starts where a hole ends leaves it"
     );
     assert_eq!(
         t.piece(200, 300, 250),
-        Some(Range { lo: 200, hi: 300 }),
+        Some(PnMemRange { lo: 200, hi: 300 }),
         "a hole that ends at the segment's start is outside it"
     );
     assert_eq!((t.find(99), t.find(100), t.find(200)), (0, 0, 1));

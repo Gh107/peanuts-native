@@ -8,6 +8,7 @@ use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
+use crate::guest::{self, PnHoles, PnMemRange, ReleasePlan};
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
@@ -617,4 +618,278 @@ pub extern "C" fn pn_mem_sh_tick(on: bool) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_sh_reset() {
     shadow((), |s| *s = MemShadow::new())
+}
+
+/// A hole table (`guest::PnHoles`, as `vka_holes.h`'s `vkh_tab`; the functions below answer as
+/// the `vkh_*` ones); the caller keeps its own locks. Free it with `pn_mem_holes_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_holes_new() -> *mut PnHoles {
+    Box::into_raw(Box::default())
+}
+
+/// # Safety
+/// `h` is null or from `pn_mem_holes_new` and not freed yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_free(h: *mut PnHoles) {
+    if !h.is_null() {
+        // SAFETY: made by Box::into_raw in pn_mem_holes_new.
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+/// The number of holes (`vkh_tab.n`); 0 for a null table.
+///
+/// # Safety
+/// `h` is null or a live table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_len(h: *const PnHoles) -> usize {
+    // SAFETY: as documented.
+    unsafe { h.as_ref() }.map_or(0, |h| h.len())
+}
+
+/// The first hole that ends after `a`, or the number of holes (`vkh_find`).
+///
+/// # Safety
+/// `h` is null or a live table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_find(h: *const PnHoles, a: u64) -> usize {
+    // SAFETY: as documented.
+    unsafe { h.as_ref() }.map_or(0, |h| h.find(a))
+}
+
+/// `[lo, hi)` becomes a hole, joined with those it overlaps or touches (`vkh_add`).
+///
+/// # Safety
+/// `h` is null or a live table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_add(h: *mut PnHoles, lo: u64, hi: u64) {
+    // SAFETY: as documented.
+    if let Some(h) = unsafe { h.as_mut() } {
+        guard((), || h.add(lo, hi));
+    }
+}
+
+/// No address of `[lo, hi)` is a hole any more (`vkh_cut`).
+///
+/// # Safety
+/// `h` is null or a live table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_cut(h: *mut PnHoles, lo: u64, hi: u64) {
+    // SAFETY: as documented.
+    if let Some(h) = unsafe { h.as_mut() } {
+        guard((), || h.cut(lo, hi));
+    }
+}
+
+/// The holes, sorted and apart (`*n` of them); valid until the table changes.
+///
+/// # Safety
+/// `h` is null or a live table; `n` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_ranges(
+    h: *const PnHoles,
+    n: *mut usize,
+) -> *const PnMemRange {
+    // SAFETY: as documented.
+    let r = unsafe { h.as_ref() }.map_or(&[][..], |h| h.ranges());
+    if let Some(n) = unsafe { n.as_mut() } {
+        *n = r.len();
+    }
+    r.as_ptr()
+}
+
+/// The holes in `[lo, hi)`, clipped to it, in order, as an array of their own in `*out` (null when
+/// none; free it with `pn_mem_ranges_free`); returns how many.
+///
+/// # Safety
+/// `h` is null or a live table; `out` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_copy(
+    h: *const PnHoles,
+    lo: u64,
+    hi: u64,
+    out: *mut *mut PnMemRange,
+) -> usize {
+    // SAFETY: as documented.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    *out = core::ptr::null_mut();
+    let Some(h) = (unsafe { h.as_ref() }) else {
+        return 0;
+    };
+    let mut i = h.find(lo);
+    let mut v = Vec::new();
+    while let Some(r) = h.next_hole(lo, hi, &mut i) {
+        v.push(r);
+    }
+    let n = v.len();
+    if n > 0 {
+        *out = Box::into_raw(v.into_boxed_slice()).cast();
+    }
+    n
+}
+
+/// Frees `n` ranges from `pn_mem_holes_copy` (null: nothing).
+///
+/// # Safety
+/// `p` is null or from `pn_mem_holes_copy` with `n` its count, not freed yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_ranges_free(p: *mut PnMemRange, n: usize) {
+    if !p.is_null() && n > 0 {
+        // SAFETY: made from a boxed slice of n ranges in pn_mem_holes_copy.
+        drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(p, n)) });
+    }
+}
+
+/// Some address of `[lo, hi)` is a hole (`vkh_over`).
+///
+/// # Safety
+/// `h` is null or a live table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_over(h: *const PnHoles, lo: u64, hi: u64) -> bool {
+    // SAFETY: as documented.
+    unsafe { h.as_ref() }.is_some_and(|h| h.over(lo, hi))
+}
+
+/// Every address of `[lo, hi)` is a hole (`vkh_covers`).
+///
+/// # Safety
+/// `h` is null or a live table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_covers(h: *const PnHoles, lo: u64, hi: u64) -> bool {
+    // SAFETY: as documented.
+    unsafe { h.as_ref() }.is_some_and(|h| h.covers(lo, hi))
+}
+
+/// The bytes in holes (`vkh_bytes`).
+///
+/// # Safety
+/// `h` is null or a live table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_bytes(h: *const PnHoles) -> u64 {
+    // SAFETY: as documented.
+    unsafe { h.as_ref() }.map_or(0, |h| h.bytes())
+}
+
+/// The part of the segment `[slo, shi)` that holds `a` and no hole, into `[*plo, *phi)`
+/// (`vkh_piece`); false when `a` is in a hole.
+///
+/// # Safety
+/// `h` is null or a live table; `plo` and `phi` are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_piece(
+    h: *const PnHoles,
+    slo: u64,
+    shi: u64,
+    a: u64,
+    plo: *mut u64,
+    phi: *mut u64,
+) -> bool {
+    // SAFETY: as documented.
+    let piece = match unsafe { h.as_ref() } {
+        Some(h) => h.piece(slo, shi, a),
+        None => Some(PnMemRange { lo: slo, hi: shi }),
+    };
+    put_range(piece, plo, phi)
+}
+
+/// The next hole in `[lo, hi)`, clipped to it, into `[*hlo, *hhi)` (`vkh_next_hole`): `*i` starts
+/// at `pn_mem_holes_find(h, lo)`; false when there is no more.
+///
+/// # Safety
+/// `h` is null or a live table unchanged since `*i` started; `i`, `hlo` and `hhi` are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_next_hole(
+    h: *const PnHoles,
+    lo: u64,
+    hi: u64,
+    i: *mut usize,
+    hlo: *mut u64,
+    hhi: *mut u64,
+) -> bool {
+    // SAFETY: as documented.
+    let (Some(h), Some(i)) = (unsafe { h.as_ref() }, unsafe { i.as_mut() }) else {
+        return false;
+    };
+    put_range(h.next_hole(lo, hi, i), hlo, hhi)
+}
+
+/// The next part of `[slo, shi)` outside every hole, into `[*plo, *phi)` (`vkh_next_piece`): `*at`
+/// starts at `slo` and moves past the part; false when there is no more (`*at` is then `shi`).
+///
+/// # Safety
+/// `h` is null or a live table; `at`, `plo` and `phi` are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_next_piece(
+    h: *const PnHoles,
+    slo: u64,
+    shi: u64,
+    at: *mut u64,
+    plo: *mut u64,
+    phi: *mut u64,
+) -> bool {
+    let _ = slo; // (as vkh_next_piece, which starts from *at)
+    // SAFETY: as documented.
+    let Some(at) = (unsafe { at.as_mut() }) else {
+        return false;
+    };
+    let empty = PnHoles::default();
+    let h = unsafe { h.as_ref() }.unwrap_or(&empty);
+    put_range(h.next_piece(shi, at), plo, phi)
+}
+
+/// What a give-back of `[lo, hi)` does to the segment `[slo, shi)` (`vkh_release_plan`):
+/// `PN_MEM_HOLE_NONE`, `PN_MEM_HOLE_ADDED` (the part, `[*clo, *chi)`, is a hole now) or
+/// `PN_MEM_HOLE_GO` (the segment goes: `part_on` false, or a null table).
+///
+/// # Safety
+/// `h` is null or a live table; `clo` and `chi` are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_holes_release(
+    h: *mut PnHoles,
+    slo: u64,
+    shi: u64,
+    lo: u64,
+    hi: u64,
+    part_on: bool,
+    clo: *mut u64,
+    chi: *mut u64,
+) -> i32 {
+    let part = guest::release_part(slo, shi, lo, hi);
+    let _ = put_range(part, clo, chi);
+    // SAFETY: as documented.
+    let Some(h) = (unsafe { h.as_mut() }) else {
+        return if part.is_some() {
+            PN_MEM_HOLE_GO
+        } else {
+            PN_MEM_HOLE_NONE
+        };
+    };
+    guard(PN_MEM_HOLE_GO, || {
+        match h.release_plan(slo, shi, lo, hi, part_on) {
+            ReleasePlan::None => PN_MEM_HOLE_NONE,
+            ReleasePlan::Hole(_) => PN_MEM_HOLE_ADDED,
+            ReleasePlan::Go => PN_MEM_HOLE_GO,
+        }
+    })
+}
+
+/// `pn_mem_holes_release`'s answers (`VKH_NONE`, `VKH_HOLE`, `VKH_GO`).
+pub const PN_MEM_HOLE_NONE: i32 = 0;
+pub const PN_MEM_HOLE_ADDED: i32 = 1;
+pub const PN_MEM_HOLE_GO: i32 = 2;
+
+fn put_range(r: Option<PnMemRange>, lo: *mut u64, hi: *mut u64) -> bool {
+    let Some(r) = r else {
+        return false;
+    };
+    // SAFETY: the callers' contracts: valid or null pointers.
+    if let Some(lo) = unsafe { lo.as_mut() } {
+        *lo = r.lo;
+    }
+    if let Some(hi) = unsafe { hi.as_mut() } {
+        *hi = r.hi;
+    }
+    true
 }

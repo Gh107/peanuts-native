@@ -61,7 +61,7 @@ static void logq_flush(void) {
 #include "vka_mapbudget.h"
 #include "vka_fd_alias.h"
 #include "vka_fileback.h"
-#include "vka_holes.h"   // PEANUTS: ranges given back inside a placed segment
+#include "../../include/pn_memory.h"   // PEANUTS: ranges given back inside a placed segment
 #include "vka_pend.h"
 #include "../../host/plat/plat_guestmap.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -702,21 +702,13 @@ static void seg_free(const seg_t *s, int waited, uint64_t fence) {
 // Not done: the Vulkan memory under a hole is not freed (a 16 MiB hole keeps 16 MiB of driver memory until its segment goes or is joined again), and a segment of an
 // exported alias (V.fd_alias; never joined) cannot map its hole again: the hole stays unplaced there ([RED] when the GPU is given an address in it).
 // g_hole is changed under g_pl and g_rw for writing, read under either; g_nhole is its count for the checks without a lock
-static vkh_tab g_hole; static _Atomic int g_nhole;
+static PnHoles *g_hole; static _Atomic int g_nhole;   // (crates/rt-memory guest.rs: made at the first give-back; a null table has no hole; g_nhole, its count, is what the hot paths read)
 static int release_part(void) { static int v = -1; if (v < 0) { v = MEM_CFG_BOOL(mem.release_part, 1); if (!v) VLOG("DM_VK_RELEASE_PART=0: guest memory given back under part of a placed segment takes the whole segment from the GPU"); } return v; }
-static int holes_copy(uintptr_t lo, uintptr_t hi, vkh_range **out) {   // the holes in [lo, hi), clipped (caller holds g_pl or g_rw; frees *out); the count, -1 = no memory for them
-    *out = NULL; int n = 0, i = vkh_find(&g_hole, lo), j = i; uint64_t a, e;
-    while (j < g_hole.n && g_hole.r[j].lo < hi) j++;
-    if (j == i) return 0;
-    if (!(*out = malloc((size_t)(j - i) * sizeof **out))) return -1;
-    while (vkh_next_hole(&g_hole, lo, hi, &i, &a, &e)) (*out)[n++] = (vkh_range){a, e};
-    return n;
-}
 // The protections of the nh holes h in [lo, hi), each read on its own (a hole is the host's anonymous memory, a few runs; the segment around it is split by the dirty
 // tracker into more runs than one read takes), into a list the caller frees; gaps: with the placed parts between them as one read-write run each (what an unread
 // range is taken as, prot_known). *bad: a hole's runs could not be read, it is taken as inaccessible. NULL = no memory
 enum { HOLERUN = 256 };
-static prun *hole_runs(const vkh_range *h, int nh, uintptr_t lo, uintptr_t hi, int gaps, int *n_out, int *bad) {
+static prun *hole_runs(const PnMemRange *h, int nh, uintptr_t lo, uintptr_t hi, int gaps, int *n_out, int *bad) {
     prun *out = NULL, tmp[HOLERUN]; int n = 0, cap = 0; uintptr_t at = lo; *bad = 0;
     for (int i = 0; i <= nh; i++) {
         uintptr_t gl = at, ge = i < nh ? (uintptr_t)h[i].lo : hi;   // the placed part before hole i (or after the last)
@@ -731,10 +723,10 @@ static prun *hole_runs(const vkh_range *h, int nh, uintptr_t lo, uintptr_t hi, i
     return out;
 }
 static void holes_cut(uintptr_t lo, uintptr_t hi) {   // no address of [lo, hi) is a hole any more; caller holds g_pl
-    if (!g_hole.n) return;
+    if (!atomic_load_explicit(&g_nhole, memory_order_relaxed)) return;
     pthread_rwlock_wrlock(&g_rw);
-    if (!vkh_cut(&g_hole, lo, hi)) VRED_ONCE("placed memory %#lx+%#lx: no memory to take its ranges given back out of the table: lookups there keep answering not placed", (unsigned long)lo, (unsigned long)(hi - lo));
-    atomic_store(&g_nhole, g_hole.n); atomic_fetch_add(&g_sg_gen, 1);   // (the lookup caches hold parts between holes)
+    pn_mem_holes_cut(g_hole, lo, hi);
+    atomic_store(&g_nhole, (int)pn_mem_holes_len(g_hole)); atomic_fetch_add(&g_sg_gen, 1);   // (the lookup caches hold parts between holes)
     pthread_rwlock_unlock(&g_rw);
 }
 static int compact(uintptr_t lo, uintptr_t hi);
@@ -769,8 +761,8 @@ static void unplace(const seg_t *sp) {
     int defer = !s.fd_alias && defer_free_on() && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1 && !vka_hung();
     int waited = defer ? 0 : (vka_wait_done(fence, vka_hang_ns()) && !vka_hung());
     // PEANUTS begin: copy overlapping holes before nvn_dirty_hold (avoid g_rw under g_slot_mu), then hold the dirty tracker after vka_wait_done so unplace cannot snapshot or restore a stale PROT_READ (#1444)
-    vkh_range *h = NULL; int nh = 0;
-    if (atomic_load(&g_nhole)) { pthread_rwlock_rdlock(&g_rw); nh = holes_copy(s.lo, s.hi, &h); pthread_rwlock_unlock(&g_rw); }
+    PnMemRange *h = NULL; int nh = 0;
+    if (atomic_load(&g_nhole)) { pthread_rwlock_rdlock(&g_rw); nh = (int)pn_mem_holes_copy(g_hole, s.lo, s.hi, &h); pthread_rwlock_unlock(&g_rw); }
     nvn_dirty_hold((const void *)s.lo, n);
     t_logq_on = 1;   // lines from here to the unhold are printed after it (logq_flush)
     // PEANUTS end
@@ -781,7 +773,7 @@ static void unplace(const seg_t *sp) {
     if (!nread && nh > 0) {
         int k = 0; if ((hpr = hole_runs(h, nh, s.lo, s.hi, 1, &k, &hbad))) { pr = hpr; npr = k; }
     }
-    free(h);
+    pn_mem_ranges_free(h, (size_t)nh);
     // PEANUTS end
     // PEANUTS begin: unplace sparse copy-back + single-pass read from placed memory
     uint64_t unp_t0 = mono_ns();
@@ -900,7 +892,7 @@ static int cover(uintptr_t lo, uintptr_t hi, seglist *l) {
         int k = sg_find(a);
         if (k >= 0 && a < g_sg[k].hi) {
             // PEANUTS begin: a range given back inside this segment lies in the ask: its CPU pages are the host's, not the GPU's, until the segment's map is made whole
-            if (atomic_load_explicit(&g_nhole, memory_order_relaxed) && vkh_over(&g_hole, a, hi < g_sg[k].hi ? hi : g_sg[k].hi) && !compact(g_sg[k].lo, g_sg[k].hi)) {
+            if (atomic_load_explicit(&g_nhole, memory_order_relaxed) && pn_mem_holes_over(g_hole, a, hi < g_sg[k].hi ? hi : g_sg[k].hi) && !compact(g_sg[k].lo, g_sg[k].hi)) {
                 static _Atomic int nred; if (atomic_fetch_add(&nred, 1) < 8) VRED("pool memory %#lx+%#lx: a range given back inside placed memory %#lx+%#lx lies in it and could not be placed again (%s): the GPU does not see that range",
                     (unsigned long)a, (unsigned long)(hi - a), (unsigned long)g_sg[k].lo, (unsigned long)(g_sg[k].hi - g_sg[k].lo), g_sg[k].fd_alias ? "an exported alias" : "its protections were not read, or no memory");
                 ok = 0;
@@ -974,12 +966,13 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
     pthread_mutex_lock(&g_pl);
     while (pend_wait_as(lo, hi, "before the host gives the range back")) {}   // (detach runs under g_pl: none starts over the range after this but ours)
     pthread_rwlock_wrlock(&g_rw);
+    if (!g_hole) g_hole = pn_mem_holes_new();   // (the one place holes are added: under g_pl and g_rw)
     int k = sg_find(lo); if (k < 0 || g_sg[k].hi <= lo) k++;
     while (k < g_nsg && g_sg[k].lo < hi) {
-        uint64_t clo, chi; int plan = vkh_release_plan(&g_hole, g_sg[k].lo, g_sg[k].hi, lo, hi, release_part(), &clo, &chi);
-        if (plan == VKH_NONE) { k++; continue; }
-        if (plan == VKH_HOLE) {
-            if (npart < 4) part[npart++] = (typeof(part[0])){(uintptr_t)clo, (uintptr_t)chi, g_sg[k].lo, g_sg[k].hi, vkh_covers(&g_hole, g_sg[k].lo, g_sg[k].hi)};
+        uint64_t clo, chi; int plan = pn_mem_holes_release(g_hole, g_sg[k].lo, g_sg[k].hi, lo, hi, release_part(), &clo, &chi);
+        if (plan == PN_MEM_HOLE_NONE) { k++; continue; }
+        if (plan == PN_MEM_HOLE_ADDED) {
+            if (npart < 4) part[npart++] = (typeof(part[0])){(uintptr_t)clo, (uintptr_t)chi, g_sg[k].lo, g_sg[k].hi, pn_mem_holes_covers(g_hole, g_sg[k].lo, g_sg[k].hi)};
             atomic_fetch_add(&g_sg_gen, 1);   // (the lookup caches hold the segment, or its parts between the holes it had)
             k++; continue;
         }
@@ -987,7 +980,7 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
                                                                           (unsigned long)lo, (unsigned long)(hi - lo), (unsigned long)g_sg[k].lo, (unsigned long)(g_sg[k].hi - g_sg[k].lo), release_part() ? "no memory to note it as a range given back" : "DM_VK_RELEASE_PART=0");
         detach(k, &v);
     }
-    atomic_store(&g_nhole, g_hole.n); nholes = g_hole.n; hbytes = vkh_bytes(&g_hole);   // PEANUTS
+    atomic_store(&g_nhole, (int)pn_mem_holes_len(g_hole)); nholes = (int)pn_mem_holes_len(g_hole); hbytes = pn_mem_holes_bytes(g_hole);   // PEANUTS
     pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);
     unplace_all(&v);
     // PEANUTS begin: the lines of the holes made (outside the table's lock). Under a pool that is still live the game gave back memory its pool still names: the
@@ -1050,9 +1043,9 @@ static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a
     if (i >= 0 && a < g_sg[i].hi) {
         *tmp = g_sg[i]; r = tmp;
         // PEANUTS begin: with ranges given back inside segments, the answer is the part of the segment around a that holds none (its start boff bytes into the buffer), and none for an address in one
-        if (g_hole.n) {
+        if (atomic_load_explicit(&g_nhole, memory_order_relaxed)) {
             uint64_t plo, phi;
-            if (!vkh_piece(&g_hole, tmp->lo, tmp->hi, a, &plo, &phi)) r = NULL;
+            if (!pn_mem_holes_piece(g_hole, tmp->lo, tmp->hi, a, &plo, &phi)) r = NULL;
             else { tmp->boff = plo - tmp->lo; if (tmp->bda) tmp->bda += tmp->boff; tmp->lo = (uintptr_t)plo; tmp->hi = (uintptr_t)phi; }
         }
         // PEANUTS end
@@ -1308,9 +1301,9 @@ static int chunks_walk(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
     // PEANUTS end
     pthread_rwlock_rdlock(&g_rw);
     int n = 0; for (int i = 0; i < g_nsg && n < max; i++) if (g_sg[i].bda) {
-        if (!g_hole.n || !vkh_over(&g_hole, g_sg[i].lo, g_sg[i].hi)) { dlo[n] = g_sg[i].lo; dhi[n] = g_sg[i].hi; dbda[n] = g_sg[i].bda; n++; continue; }   // PEANUTS: dlo/dhi/dbda
+        if (!atomic_load_explicit(&g_nhole, memory_order_relaxed) || !pn_mem_holes_over(g_hole, g_sg[i].lo, g_sg[i].hi)) { dlo[n] = g_sg[i].lo; dhi[n] = g_sg[i].hi; dbda[n] = g_sg[i].bda; n++; continue; }   // PEANUTS: dlo/dhi/dbda
         // PEANUTS: a segment with ranges given back inside it: its parts between them (an access in one goes to the sink, as in no pool)
-        for (uint64_t at = g_sg[i].lo, a, e; n < max && vkh_next_piece(&g_hole, g_sg[i].lo, g_sg[i].hi, &at, &a, &e);) { dlo[n] = a; dhi[n] = e; dbda[n] = g_sg[i].bda + (a - g_sg[i].lo); n++; }   // PEANUTS: dlo/dhi/dbda
+        for (uint64_t at = g_sg[i].lo, a, e; n < max && pn_mem_holes_next_piece(g_hole, g_sg[i].lo, g_sg[i].hi, &at, &a, &e);) { dlo[n] = a; dhi[n] = e; dbda[n] = g_sg[i].bda + (a - g_sg[i].lo); n++; }   // PEANUTS: dlo/dhi/dbda
     }
     // PEANUTS begin: resolve already-placed pieces of each virtual-pool run (skipping unplaced physical gaps) and merge linearly
     int nv = 0; uint64_t vbytes = 0;
@@ -1330,10 +1323,10 @@ static int chunks_walk(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
                 }
                 uint64_t take = g_sg[si].hi - cur_p;
                 if (take > end_v - cur_v) take = end_v - cur_v;
-                if (!g_hole.n || !vkh_over(&g_hole, cur_p, cur_p + take)) {
+                if (!atomic_load_explicit(&g_nhole, memory_order_relaxed) || !pn_mem_holes_over(g_hole, cur_p, cur_p + take)) {
                     mlo[nv] = cur_v; mhi[nv] = cur_v + take; mbda[nv] = g_sg[si].bda + (cur_p - g_sg[si].lo); nv++; vbytes += take;
                 } else {
-                    for (uint64_t at = cur_p, a, e; nv < max && vkh_next_piece(&g_hole, cur_p, cur_p + take, &at, &a, &e);) {
+                    for (uint64_t at = cur_p, a, e; nv < max && pn_mem_holes_next_piece(g_hole, cur_p, cur_p + take, &at, &a, &e);) {
                         uint64_t va = cur_v + (a - cur_p), ve = cur_v + (e - cur_p);
                         mlo[nv] = va; mhi[nv] = ve; mbda[nv] = g_sg[si].bda + (a - g_sg[si].lo); nv++; vbytes += (ve - va);
                     }
@@ -1776,7 +1769,7 @@ static int join(int k0, int k1, seglist *l) {
     pthread_rwlock_wrlock(&g_rw);
     atomic_fetch_add(&g_sg_gen, 1);
     memmove(&g_sg[k0], &g_sg[k1 + 1], (size_t)(g_nsg - k1 - 1) * sizeof *g_sg); g_nsg -= cnt;
-    if (g_hole.n) { vkh_cut(&g_hole, lo, hi); atomic_store(&g_nhole, g_hole.n); }   // PEANUTS: ranges given back inside the parts end here: the new memory gets the CPU's bytes for the whole range, zeros from pages with no access
+    if (atomic_load(&g_nhole)) { pn_mem_holes_cut(g_hole, lo, hi); atomic_store(&g_nhole, (int)pn_mem_holes_len(g_hole)); }   // PEANUTS: ranges given back inside the parts end here: the new memory gets the CPU's bytes for the whole range, zeros from pages with no access
     pthread_rwlock_unlock(&g_rw);
     swap_begin(lo, hi);
     prot_readonly(pr, npr);   // writers wait in the fault hook from here
@@ -2123,13 +2116,13 @@ static int compact(uintptr_t lo, uintptr_t hi) {
     nvn_dirty_hold((const void *)lo, n);   // (as place: no protection of the tracker's in the range until the swap ends)
     prun pr[MAXRUN]; int npr = prot_runs(lo, hi, pr, MAXRUN), exact = prot_known(pr, &npr, lo, hi);
     // PEANUTS begin: the holes, their protections and room for their bytes (hsave: the holes end to end, zero pages where nothing is copied)
-    vkh_range *h = NULL; prun *hr = NULL; uint8_t *hsave = MAP_FAILED; size_t hbytes = 0; uint64_t ht0 = mono_ns();
-    int nh = atomic_load(&g_nhole) ? holes_copy(lo, hi, &h) : 0, nhr = 0, hbad = 0;
+    PnMemRange *h = NULL; prun *hr = NULL; uint8_t *hsave = MAP_FAILED; size_t hbytes = 0; uint64_t ht0 = mono_ns();
+    int nh = atomic_load(&g_nhole) ? (int)pn_mem_holes_copy(g_hole, lo, hi, &h) : 0, nhr = 0, hbad = 0;
     if (nh) {
         for (int i = 0; i < nh; i++) hbytes += h[i].hi - h[i].lo;
         if (nh > 0) hr = hole_runs(h, nh, lo, hi, 0, &nhr, &hbad);
         if (hr && !hbad) hsave = mmap(NULL, hbytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (hsave == MAP_FAILED) { nvn_dirty_unhold(); free(h); free(hr); return 0; }
+        if (hsave == MAP_FAILED) { nvn_dirty_unhold(); pn_mem_ranges_free(h, (size_t)nh); free(hr); return 0; }
     }
     // PEANUTS end
     swap_begin(lo, hi);
@@ -2163,7 +2156,7 @@ static int compact(uintptr_t lo, uintptr_t hi) {
     nvn_dirty_unhold();
     // PEANUTS begin: no hole in the segment any more (lines after the swap, see prefault)
     if (nh) {
-        holes_cut(lo, hi); munmap(hsave, hbytes); free(h); free(hr);
+        holes_cut(lo, hi); munmap(hsave, hbytes); pn_mem_ranges_free(h, (size_t)nh); free(hr);
         static _Atomic int nlog; int c = atomic_fetch_add(&nlog, 1);
         if (c < 8 || !(c & 63)) VLOG("placed memory %#lx+%#zx: %d ranges given back inside it (%.1f MiB) are placed again with the bytes the CPU had there (%.1f ms; %d left elsewhere)", (unsigned long)lo, n, nh, hbytes / 1048576.0, (mono_ns() - ht0) / 1e6, atomic_load(&g_nhole));
     }
@@ -2266,14 +2259,14 @@ int dm_gfx_guest_release(uintptr_t lo, uintptr_t hi) { return vka_mem_release(lo
 void dm_gfx_guest_open(void *lo, size_t n) {
     if (!n || !atomic_load_explicit(&g_nhole, memory_order_relaxed)) return;
     uintptr_t a = (uintptr_t)lo, e = a + n;
-    pthread_rwlock_rdlock(&g_rw); int over = vkh_over(&g_hole, a, e); pthread_rwlock_unlock(&g_rw);
+    pthread_rwlock_rdlock(&g_rw); int over = pn_mem_holes_over(g_hole, a, e); pthread_rwlock_unlock(&g_rw);
     if (!over) return;   // (the usual map, somewhere else: it does not wait behind a placement for g_pl)
     pthread_mutex_lock(&g_pl);
     // A segment with holes being given back keeps them until unplace ends (holes_gone): the host must not map pages there that unplace then replaces (as vka_mem_release)
     while (pend_wait_as(a, e, "before the host maps the range again")) {}
     for (uintptr_t at = a; at < e;) {
-        int i = vkh_find(&g_hole, at); uint64_t hl, he;
-        if (!vkh_next_hole(&g_hole, at, e, &i, &hl, &he)) break;
+        size_t i = pn_mem_holes_find(g_hole, at); uint64_t hl, he;
+        if (!pn_mem_holes_next_hole(g_hole, at, e, &i, &hl, &he)) break;
         at = (uintptr_t)he;
         int k = sg_find((uintptr_t)hl);
         if (k < 0 || hl >= g_sg[k].hi) continue;   // (its segment is being given back)

@@ -22,6 +22,7 @@ pub mod strategy;
 pub mod texlimit;
 
 pub use ffi::*;
+pub use guest::{GuestMap, PnHoles, PnMemRange};
 pub use lifetime::{Fence, Lifetimes, PnResHandle, ReleaseError};
 pub use shadow::{
     MemShadow, PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE, PN_MEM_SH_SHAPE_1D,

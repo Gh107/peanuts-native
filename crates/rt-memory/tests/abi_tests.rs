@@ -372,3 +372,93 @@ fn prune_plan_through_the_abi() {
     };
     assert_eq!((n, kept), (0, PnPruneKept::default()));
 }
+
+#[test]
+fn the_hole_table_through_the_abi() {
+    unsafe {
+        let h = pn_mem_holes_new();
+        pn_mem_holes_add(h, 100, 200);
+        pn_mem_holes_add(h, 300, 400);
+        let mut n = 0usize;
+        let r = pn_mem_holes_ranges(h, &mut n);
+        assert_eq!(
+            core::slice::from_raw_parts(r, n),
+            &[
+                PnMemRange { lo: 100, hi: 200 },
+                PnMemRange { lo: 300, hi: 400 }
+            ]
+        );
+        assert_eq!(
+            (
+                pn_mem_holes_len(h),
+                pn_mem_holes_find(h, 150),
+                pn_mem_holes_find(h, 200)
+            ),
+            (2, 0, 1)
+        );
+        assert!(
+            pn_mem_holes_over(h, 150, 160)
+                && !pn_mem_holes_over(h, 200, 300)
+                && pn_mem_holes_covers(h, 310, 390)
+        );
+        assert_eq!(pn_mem_holes_bytes(h), 200);
+        let (mut lo, mut hi) = (0u64, 0u64);
+        assert!(pn_mem_holes_piece(h, 0, 1000, 250, &mut lo, &mut hi) && (lo, hi) == (200, 300));
+        assert!(!pn_mem_holes_piece(h, 0, 1000, 150, &mut lo, &mut hi));
+        let mut i = pn_mem_holes_find(h, 150);
+        let mut got = Vec::new();
+        while pn_mem_holes_next_hole(h, 150, 350, &mut i, &mut lo, &mut hi) {
+            got.push((lo, hi));
+        }
+        assert_eq!(got, vec![(150, 200), (300, 350)]);
+        let mut at = 0u64;
+        let mut parts = Vec::new();
+        while pn_mem_holes_next_piece(h, 0, 500, &mut at, &mut lo, &mut hi) {
+            parts.push((lo, hi));
+        }
+        assert_eq!((parts, at), (vec![(0, 100), (200, 300), (400, 500)], 500));
+        let mut out = core::ptr::null_mut();
+        let k = pn_mem_holes_copy(h, 150, 350, &mut out);
+        assert_eq!(
+            core::slice::from_raw_parts(out, k),
+            &[
+                PnMemRange { lo: 150, hi: 200 },
+                PnMemRange { lo: 300, hi: 350 }
+            ]
+        );
+        pn_mem_ranges_free(out, k);
+        assert!(pn_mem_holes_copy(h, 200, 300, &mut out) == 0 && out.is_null());
+        assert_eq!(
+            pn_mem_holes_release(h, 1000, 2000, 1500, 1600, true, &mut lo, &mut hi),
+            PN_MEM_HOLE_ADDED
+        );
+        assert_eq!((lo, hi), (1500, 1600));
+        assert_eq!(
+            pn_mem_holes_release(h, 1000, 2000, 0, 3000, false, &mut lo, &mut hi),
+            PN_MEM_HOLE_GO
+        );
+        assert_eq!(
+            pn_mem_holes_release(h, 1000, 2000, 2000, 3000, true, &mut lo, &mut hi),
+            PN_MEM_HOLE_NONE
+        );
+        pn_mem_holes_cut(h, 0, 5000);
+        assert_eq!(pn_mem_holes_bytes(h), 0);
+        pn_mem_holes_free(h);
+        let null = core::ptr::null_mut();
+        assert!(
+            !pn_mem_holes_over(null, 0, 10)
+                && pn_mem_holes_bytes(null) == 0
+                && pn_mem_holes_len(null) == 0
+        );
+        assert!(
+            pn_mem_holes_piece(null, 10, 20, 15, &mut lo, &mut hi) && (lo, hi) == (10, 20),
+            "no table: the whole segment"
+        );
+        assert_eq!(
+            pn_mem_holes_release(null, 10, 20, 0, 30, true, &mut lo, &mut hi),
+            PN_MEM_HOLE_GO
+        );
+        pn_mem_holes_add(null, 1, 2);
+        pn_mem_holes_free(null);
+    }
+}

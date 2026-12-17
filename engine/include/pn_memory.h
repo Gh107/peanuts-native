@@ -35,6 +35,15 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_TL_PSI_SHRINK 25.0
 
 /**
+ * `pn_mem_holes_release`'s answers (`VKH_NONE`, `VKH_HOLE`, `VKH_GO`).
+ */
+#define PN_MEM_HOLE_NONE 0
+
+#define PN_MEM_HOLE_ADDED 1
+
+#define PN_MEM_HOLE_GO 2
+
+/**
  * No view: its levels or layers are outside the image.
  */
 #define PN_MEM_SH_SHAPE_RANGE 0
@@ -81,6 +90,12 @@ typedef enum PnMemChoice {
     PnMemChoice_ShadowBufferPool = 2,
     PnMemChoice_AhbAlias = 3,
 } PnMemChoice;
+
+/**
+ * The holes: ranges sorted by start, disjoint and not touching (two that touch or overlap are
+ * one), so it does not matter which segment a range was given back under.
+ */
+typedef struct PnHoles PnHoles;
 
 /**
  * The table behind a `PnLifetimes *` (payload: what C destroys, e.g. its `vka_img *` or a view).
@@ -232,6 +247,14 @@ typedef struct PnMemShadowStats {
     uint64_t gpu_remade[2];
     uint64_t gpu_remade_soon[2];
 } PnMemShadowStats;
+
+/**
+ * A guest range `[lo, hi)` (a hole, or the part of a segment without one).
+ */
+typedef struct PnMemRange {
+    uint64_t lo;
+    uint64_t hi;
+} PnMemRange;
 
 #ifdef __cplusplus
 extern "C" {
@@ -542,6 +565,161 @@ bool pn_mem_sh_tick(bool on);
  * Forgets everything the shadow followed and its counts (the switch was turned off).
  */
 void pn_mem_sh_reset(void);
+
+/**
+ * A hole table (`guest::PnHoles`, as `vka_holes.h`'s `vkh_tab`; the functions below answer as
+ * the `vkh_*` ones); the caller keeps its own locks. Free it with `pn_mem_holes_free`.
+ */
+struct PnHoles *pn_mem_holes_new(void);
+
+/**
+ * # Safety
+ * `h` is null or from `pn_mem_holes_new` and not freed yet.
+ */
+void pn_mem_holes_free(struct PnHoles *h);
+
+/**
+ * The number of holes (`vkh_tab.n`); 0 for a null table.
+ *
+ * # Safety
+ * `h` is null or a live table.
+ */
+size_t pn_mem_holes_len(const struct PnHoles *h);
+
+/**
+ * The first hole that ends after `a`, or the number of holes (`vkh_find`).
+ *
+ * # Safety
+ * `h` is null or a live table.
+ */
+size_t pn_mem_holes_find(const struct PnHoles *h, uint64_t a);
+
+/**
+ * `[lo, hi)` becomes a hole, joined with those it overlaps or touches (`vkh_add`).
+ *
+ * # Safety
+ * `h` is null or a live table.
+ */
+void pn_mem_holes_add(struct PnHoles *h, uint64_t lo, uint64_t hi);
+
+/**
+ * No address of `[lo, hi)` is a hole any more (`vkh_cut`).
+ *
+ * # Safety
+ * `h` is null or a live table.
+ */
+void pn_mem_holes_cut(struct PnHoles *h, uint64_t lo, uint64_t hi);
+
+/**
+ * The holes, sorted and apart (`*n` of them); valid until the table changes.
+ *
+ * # Safety
+ * `h` is null or a live table; `n` is null or valid.
+ */
+const struct PnMemRange *pn_mem_holes_ranges(const struct PnHoles *h, size_t *n);
+
+/**
+ * The holes in `[lo, hi)`, clipped to it, in order, as an array of their own in `*out` (null when
+ * none; free it with `pn_mem_ranges_free`); returns how many.
+ *
+ * # Safety
+ * `h` is null or a live table; `out` is null or valid.
+ */
+size_t pn_mem_holes_copy(const struct PnHoles *h,
+                         uint64_t lo,
+                         uint64_t hi,
+                         struct PnMemRange **out);
+
+/**
+ * Frees `n` ranges from `pn_mem_holes_copy` (null: nothing).
+ *
+ * # Safety
+ * `p` is null or from `pn_mem_holes_copy` with `n` its count, not freed yet.
+ */
+void pn_mem_ranges_free(struct PnMemRange *p, size_t n);
+
+/**
+ * Some address of `[lo, hi)` is a hole (`vkh_over`).
+ *
+ * # Safety
+ * `h` is null or a live table.
+ */
+bool pn_mem_holes_over(const struct PnHoles *h, uint64_t lo, uint64_t hi);
+
+/**
+ * Every address of `[lo, hi)` is a hole (`vkh_covers`).
+ *
+ * # Safety
+ * `h` is null or a live table.
+ */
+bool pn_mem_holes_covers(const struct PnHoles *h, uint64_t lo, uint64_t hi);
+
+/**
+ * The bytes in holes (`vkh_bytes`).
+ *
+ * # Safety
+ * `h` is null or a live table.
+ */
+uint64_t pn_mem_holes_bytes(const struct PnHoles *h);
+
+/**
+ * The part of the segment `[slo, shi)` that holds `a` and no hole, into `[*plo, *phi)`
+ * (`vkh_piece`); false when `a` is in a hole.
+ *
+ * # Safety
+ * `h` is null or a live table; `plo` and `phi` are valid.
+ */
+bool pn_mem_holes_piece(const struct PnHoles *h,
+                        uint64_t slo,
+                        uint64_t shi,
+                        uint64_t a,
+                        uint64_t *plo,
+                        uint64_t *phi);
+
+/**
+ * The next hole in `[lo, hi)`, clipped to it, into `[*hlo, *hhi)` (`vkh_next_hole`): `*i` starts
+ * at `pn_mem_holes_find(h, lo)`; false when there is no more.
+ *
+ * # Safety
+ * `h` is null or a live table unchanged since `*i` started; `i`, `hlo` and `hhi` are valid.
+ */
+bool pn_mem_holes_next_hole(const struct PnHoles *h,
+                            uint64_t lo,
+                            uint64_t hi,
+                            size_t *i,
+                            uint64_t *hlo,
+                            uint64_t *hhi);
+
+/**
+ * The next part of `[slo, shi)` outside every hole, into `[*plo, *phi)` (`vkh_next_piece`): `*at`
+ * starts at `slo` and moves past the part; false when there is no more (`*at` is then `shi`).
+ *
+ * # Safety
+ * `h` is null or a live table; `at`, `plo` and `phi` are valid.
+ */
+bool pn_mem_holes_next_piece(const struct PnHoles *h,
+                             uint64_t slo,
+                             uint64_t shi,
+                             uint64_t *at,
+                             uint64_t *plo,
+                             uint64_t *phi);
+
+/**
+ * What a give-back of `[lo, hi)` does to the segment `[slo, shi)` (`vkh_release_plan`):
+ * `PN_MEM_HOLE_NONE`, `PN_MEM_HOLE_ADDED` (the part, `[*clo, *chi)`, is a hole now) or
+ * `PN_MEM_HOLE_GO` (the segment goes: `part_on` false, or a null table).
+ *
+ * # Safety
+ * `h` is null or a live table; `clo` and `chi` are valid.
+ */
+int32_t pn_mem_holes_release(struct PnHoles *h,
+                             uint64_t slo,
+                             uint64_t shi,
+                             uint64_t lo,
+                             uint64_t hi,
+                             bool part_on,
+                             uint64_t *clo,
+                             uint64_t *chi);
 
 #ifdef __cplusplus
 }  // extern "C"
