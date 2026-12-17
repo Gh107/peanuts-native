@@ -42,3 +42,5 @@ HANDOFF*.md
 ONDEVICE*.md
 STUTTER-TEST*.md
 *.internal.md
+# scripts/testlab/device.py builds the host for a device here
+/build/testlab/
