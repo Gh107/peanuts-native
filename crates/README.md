@@ -1,86 +1,95 @@
-# Peanuts Native Rust Core (`crates/`)
+# The Rust workspace (`crates/`)
 
-This Cargo workspace is the shared Rust foundation for Peanuts Native: modular `.pnk` v1 kits, the native Rust build engine (`peanuts-pack` / `libpeanuts_pack.so`), and the incremental Strangler-Fig Rust runtime core (`rt-*`).
+Every Rust crate of Peanuts Native: the runtime core the host links, the build engine the app and the packer run, and the
+tools that generate and check them. Each crate has its own README with what it is for, its C header, the C or Python it
+takes the place of and how to test it. The `.pnk` kit crates (`pnk`, `pnk-format`, `pnk-patchops`, `pnk-profile`) are not
+here: they come from [pnk-crates](https://github.com/davdxpx/pnk-crates) at a pinned commit, vendored in
+`third_party/rust-vendor/` like every other dependency ([core/README.md](../peanuts-docs/development/core/README.md)).
 
----
+The folders are flat (`crates/<name>`), the usual form of a Cargo workspace. What keeps them apart is the layer each crate
+belongs to, which [`scripts/check_crate_layers.py`](../scripts/check_crate_layers.py) checks: dependencies point one way, and
+a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/README.md#crate-layers)).
 
-## 1. Crate Map & Ownership Boundaries
+## Crates by layer
 
-| Crate | Purpose | Replaces / Connects To |
+| Layer | Crate | What it is |
 |---|---|---|
-| `pnk-format` | `.pnk` v1 ZIP container parser (offset-0 `kit.toml`, `kit.sig` Ed25519 trust, bounded deflate), `compat.toml` telemetry, `patches.toml` (`patch-ops/1`) | Shared with Mistel (`mistel-core`) & `peanuts-kits` CI |
-| `pnk-profile` | Canonical `profile/runtime.toml` (`pnk-runtime/1`) parser, lossless `games/<id>/game.tsv` converter, on-device `profile.bin` compiler (< 10 ms) | Single TOML source of truth across packer & runtime |
-| `rewriter` | Multi-threaded ARM64 instruction rewriter (`svc`, `tpidr*`, `x18`, `ldxr`/`stxr`, jump tables, spin-wait, `patches.tsv` + `patch-ops/1`) | Replaces `packer/patch_nso.py` stage by stage |
-| `golden` | Byte-for-byte SHA-256 equivalence & timing harness comparing legacy Python vs. Rust crates | Hard parity gate before any Python tool is retired |
-| `android-pack-jni` | `cdylib` (`libpeanuts_pack.so`) JNI bridge exporting `PnkNative` (`dev.peanuts.build`) | Eliminates Python/Scudo OOM & speeds up Prepare |
-| `rt-config` | Central immutable `PnEngineConfig`, atomic `PnLiveControls` (41 quick-menu controls), `PnLaunchSession`, Universal Epoch Gates, `cbindgen` C/C++ header (`engine/include/pn_engine_config.h`) | Eliminates hot-path `getenv()` / `VKA_ENV` sprawl |
-| `rt-scheduler` | Thread and clock decisions: the audio renderer's update and catch-up rule and update boost, the output's block queue depth (shadow), underrun concealment, the stall watchdog's look and episode rule; `cbindgen` header `engine/include/pn_scheduler.h` | The inline decisions in `engine/host/hle_audren.c`, `hle_audio.c` and the watchdog in `vka_dev.c`; linked into every host (`PN_HAS_RT_SCHEDULER`) |
-| `rt-texture` | Textures: the format plan (an NVN format's Vulkan image and view format, block and CPU BCn decode, from the device's format features) and the parallel upload's plan (which uploads the helper threads take, their pieces and runs of block rows, BCn decoded by parts with `DM_VK_UPLOAD_MT_BCN`); `cbindgen` header `engine/include/pn_texture.h` | The format table and choice in `engine/gfx/vk_android/vka_tex.c`; linked into every host (`PN_HAS_RT_TEXTURE`) |
+| base | [rt-config](rt-config/README.md) | The configuration: values read once at start, switches that change while a game runs, default gates by epoch |
+| base | [rt-gpu-hal](rt-gpu-hal/README.md) | The GPU and its driver: backend, facts, quirks, every driver-dependent default, CPU BCn decoding, driver guards |
+| base | [rt-ir](rt-ir/README.md) | A read-only view over the NVN command records |
+| runtime | [rt-memory](rt-memory/README.md) | Guest memory, image and view lifetime, the texture cache's limit and eviction, the memory strategy |
+| runtime | [rt-rendergraph](rt-rendergraph/README.md) | Pass planning and pass-end barriers for the Vulkan replay |
+| runtime | [rt-pso](rt-pso/README.md) | The SPIR-V rewrites the replay makes when it creates a shader module |
+| runtime | [rt-texture](rt-texture/README.md) | The format plan per NVN format and the parallel upload's plan |
+| runtime | [rt-scheduler](rt-scheduler/README.md) | Thread and clock decisions: audio update and catch-up, buffer depth, concealment, the stall watchdog |
+| runtime | [rt-framegen](rt-framegen/README.md) | Frame generation's readiness, image slab, pacer and the bounded `Lossless.dll` reader |
+| runtime | [rt-companion](rt-companion/README.md) | The host API an extension gets, the extension registry and the `anchors.toml` parser |
+| link | [rt-host](rt-host/README.md) | `librt_host.a`, the one static library a host binary links |
+| build | [archives](archives/README.md) | Streaming readers of the Switch's containers and compressions |
+| build | [shader-split](shader-split/README.md) | Finds, deduplicates and packages a game's shaders |
+| build | [spv-passes](spv-passes/README.md) | The SPIR-V post-passes of the shader step |
+| build | [rewriter](rewriter/README.md) | Rewrites a game's ARM64 modules to run natively |
+| build | [android-pack-jni](android-pack-jni/README.md) | `libpeanuts_pack.so`, the app's JNI library: kits, rewriting, shaders, containers |
+| build | [peanuts-pack](peanuts-pack/README.md) | The build engine's command line on a computer |
+| build | [golden](golden/README.md) | Byte-for-byte parity of each Rust build step with the Python tool it replaces |
+| tool | [nvn-ir-gen](nvn-ir-gen/README.md) | Writes the command records' C header and Rust types from their schema |
+| tool | [conformance](conformance/README.md) | The judge and combiner of conformance reports |
 
-### Planned Next Crates (Follow the Same Strict Boundaries)
-- **Build Engine:** `archives` (streaming RomFS/.nup/UnityFS/UE PAK), `shader-split` (replaces `packer/shader_split.py`), `spv-passes`, `reuse` (`vk_delta`), `pack` (`peanuts-pack` CLI).
-- **Runtime Core (Strangler-Fig behind `cbindgen` C ABI):** `rt-gpu-hal` (`GpuBackend` for Turnip / Qualcomm Stock / Mali Stock / Mali PanVK / Xclipse), `rt-gpu-mem`, `rt-gpu-tex`, `rt-rendergraph`, `rt-gpu-draw`, `rt-gpu-pso`, `rt-nvn`, `rt-companion` (`CoreHostApi`); `rt-host` puts them into the one static library a host links.
+The layer `backend` (`rt-vk-backend`, `rt-nvn`) is in the script's table for the Vulkan output and the NVN front end; no
+crate of it exists yet.
 
----
+## One static library
 
-## 2. Non-Negotiable Core Invariants
+Only [rt-host](rt-host/README.md) is a static library. The runtime crates are rlibs, and rt-host puts them, with one copy of
+`std` and of each crate they share, into `librt_host.a`, which `libnxhost.so`, `nxreplay` and the C host tests link. The C
+side reaches each crate through its header in `engine/include/`, written by cbindgen from the crate's `cbindgen.toml`; a
+test in the crate checks the header is what cbindgen makes. `android-pack-jni` and `spv-passes` are shared libraries of
+their own, loaded by the app and the packer.
 
-1. **Zero game data anywhere:** Never commit ROMs, RomFS/ExeFS, keys, `.nup` files, or compiled shaders.
-2. **One unified shader chain:** Never introduce a parallel shader compiler; driver differences live in parameterized lowering.
-3. **Zero game/build IDs in shared code:** Per-game differences enter exclusively via `.pnk` data (`runtime.toml`, `patches.toml`, `anchors.toml`, `shaders/`, `display/`).
-4. **Zero `getenv()` in hot paths:** Only `crates/rt-config` parses env/config at startup; enforced by `scripts/check_no_hotpath_env.py`.
-5. **Universal Epoch Gates:** Behavior-changing core updates across Vulkan, NVN, Host, and Packer ship behind `pn_epoch_active(...)` gates so existing games stay regression-free.
-6. **Zero idle cost:** Inactive features (Companion, Coop, Online, Cheats, Mods, FrameGen, Overlays) consume zero threads and zero per-frame CPU cycles.
-7. **Driver quirks stay in `GpuBackend`:** Turnip, Qualcomm Stock, Mali/PanVK, and Xclipse workarounds never leak into generic draw/texture loops.
-8. **No unverified rewrites (Proof Bar):** Every packer replacement requires 100% `crates/golden` byte parity; every runtime replacement requires `vka_conformance` behavioral parity + real-device Thermal/FPS/RAM ABBA smoke verification.
+## Rules the checks keep
 
----
+- No game data, keys, dumps or compiled shaders in a crate, a test or a fixture.
+- No environment read on a hot path: only `rt-config` reads the environment, at start
+  (`scripts/check_no_hotpath_env.py`).
+- A decision that depends on the GPU driver lives in `rt-gpu-hal`, never in a C branch (`scripts/check_driver_branches.py`).
+- No new C file under `engine/` (`scripts/check_no_new_c_subsystems.py`), and no C file grows: new logic goes into a crate
+  and the C side calls it.
+- No title IDs or shader keys in engine code (`scripts/check_game_ids.py`, `scripts/check_shader_keys.py`).
+- A part moves to Rust in steps: a shadow beside the C decision, equal results on devices, the switch, then the C code goes.
 
-## 3. Local Build & Verification
+## Building and checking
 
-Run the unified Rust core gate from the repository root:
+From the repository root:
 
 ```sh
-python3 scripts/rust_core_gate.py
+python3 scripts/rust_core_gate.py --offline
+cargo test --manifest-path crates/Cargo.toml --workspace --locked
+cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets -- -D warnings
+python3 scripts/check_crate_layers.py
 ```
 
-On Windows, set `PYTHON` to your Python 3.12+ interpreter (if `python` on `PATH` is older) and pass `--offline` if running without network access:
+The gate runs formatting, clippy, every test of the workspace, the layer and header checks and the C guards above. On
+Windows, set `PYTHONUTF8=1` and put a JDK 17 first in `PATH` for the JVM tests it starts. A header changes only through
+cbindgen: `cbindgen --config crates/<crate>/cbindgen.toml --crate <crate> --output engine/include/<header>`.
 
-```powershell
-$env:PYTHONUTF8 = "1"
-python scripts/rust_core_gate.py --offline --check-publish eac12a464
+## Licence and file headers
+
+The crates are GPL-3.0-only. A file written for this workspace starts with:
+
+```
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 ```
 
-Individual commands:
-- Rust workspace tests (including all 271 real `games/*/game.tsv` -> `runtime.toml` -> `PnEngineConfig` round-trips):
-  `cargo test --manifest-path crates/Cargo.toml --workspace --locked`
-- Strict lint (`0` warnings allowed):
-  `cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets -- -D warnings`
-- Hot-path env check:
-  `python3 scripts/check_no_hotpath_env.py`
-- Regenerate C/C++ FFI header after editing `crates/rt-config`:
-  `cbindgen --config crates/rt-config/cbindgen.toml --crate rt-config --output engine/include/pn_engine_config.h`
+A file that ports code from upstream Peanuts Native adds a line naming where it comes from, for example
+`// Based on igawa6's original C implementation (vka_spv_precise_depth in vka_spvpatch.c).`, and keeps any third-party
+notice the original had (Eden, lsfg-vk). `scripts/check_copyright_headers.py` checks the copyright lines.
 
----
+## Credits
 
-## 4. Guardrails & Licensing
-
-### No-New-C-Subsystems CI Guardrail
-New standalone C/C++ subsystems under `engine/` or `app/host/` are forbidden (`scripts/check_no_new_c_subsystems.py`, enforced in CI via `scripts/rust_core_gate.py`). New subsystems live in Rust under `crates/` and expose thin `cbindgen` headers in `engine/include/pn_*.h`; existing C files shrink or are removed as modules migrate.
-
-### Licensing, File Headers & Copyright Attribution
-- **Standard 3-line / 4-line file header:**
-  - 100% newly designed core subsystems & `.pnk` crates (`Copyright (C) 2026 davdxpx`, `GPL-3.0-only`):
-    ```
-    // Peanuts Native — <Short Title>
-    // SPDX-License-Identifier: GPL-3.0-only
-    // Copyright (C) 2026 davdxpx
-    ```
-  - Refactored or ported upstream subsystems credit `davdxpx` alongside `igawa6` (preserving existing third-party SPDX notices such as Eden / `lsfg-vk` where applicable):
-    ```
-    // Peanuts Native — <Short Title>
-    // SPDX-License-Identifier: GPL-3.0-only
-    // Copyright (C) 2026 davdxpx
-    // Based on upstream Peanuts Native <subsystem> by igawa6.
-    ```
-- **Compatibility:** Linking `GPL-3.0-only` Rust crates into the Android APK is compatible with the overall GPL-3.0 APK build (which already ships `GPL-3.0-or-later` components such as `libdmsh_xlate.so`, `lsfg`, and `ooz`).
+The Rust foundation (the workspace, its layers, the C boundary through cbindgen, one static library, and most of the
+crates) was designed and built by davdxpx, one crate and one C header at a time. virizar wrote the `conformance` crate,
+and g0giberry started `rt-rendergraph` with its graph and pass-end barrier tracker; Shape6253 added the BCn stride checks,
+the geometry viewport pass and its parity tests. Much of what the crates replace came with Banana Native (by moceure,
+built on seedds' nxnative) and was carried and extended in Peanuts Native by igawa6; each crate's README says which parts
+are based on whose work.

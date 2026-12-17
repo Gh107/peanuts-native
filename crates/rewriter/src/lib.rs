@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
+// Based on igawa6's original spin-wait rewrite (packer/rwspin_native/rwspin.c) and on packer/patch_nso.py (Banana Native, extended by igawa6).
 
 //! Parallel ARM64 NSO/NRO rewriter (`patch_nso.py` + `rwspin.c` replacement).
 

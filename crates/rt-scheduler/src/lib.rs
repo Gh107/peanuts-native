@@ -1,6 +1,7 @@
 // Peanuts Native - Thread and clock decisions of the runtime
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
+// The audio update and catch-up rule is based on igawa6's C implementation in engine/host/hle_audren.c.
 //
 // The decisions behind the runtime's threads and clocks. Mirrored from inline C: the audio
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall

@@ -1,0 +1,24 @@
+# rt-memory
+
+Guest memory and resource lifetime for the Vulkan replay: the placed guest segments and the holes in them, images and views reached only through generation-checked handles and destroyed after the last submission that used them, the texture cache's limit and eviction order, and the memory strategy (placed maps, exported alias, AHardwareBuffer alias, shadow buffers) from the startup probes.
+
+| | |
+|---|---|
+| Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
+| Builds as | rlib |
+| C header | `engine/include/pn_memory.h` (cbindgen) |
+| Takes the place of | the lifetime and eviction rules of the texture cache in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and the guest range lookup of `vka_mem.c` (the table is in; the C side does not call it yet) |
+| Switches | `DM_VK_MEM_SHADOW` (follow the C cache and count differences), `DM_VK_MEM_LIFETIME` (decide; on by default on Mali's system driver) |
+| More | [validation/runtime-parts.md](../../peanuts-docs/development/core/validation/runtime-parts.md) |
+
+## Tests
+
+```sh
+cargo test --manifest-path crates/Cargo.toml -p rt-memory --locked
+```
+
+Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
+
+## Credits
+
+The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. The limit and pressure rules are based on igawa6's C implementation in `vka_texlimit.h` (most of its lines igawa6's, the rest from Banana Native); the rule that evicts superseded GPU-written images is based on bryan-era24's dead-image sweep in `vka_tex.c`.

@@ -1,0 +1,23 @@
+# rt-framegen
+
+Frame generation's decisions: whether the device is ready for it, the plan of its aliased image slab, the closed-loop pacer, and a bounded reader of the `Lossless.dll` the player supplies (PE headers and resources, never executed).
+
+| | |
+|---|---|
+| Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
+| Builds as | rlib |
+| C header | `engine/include/pn_framegen.h` (cbindgen) |
+| Takes the place of | decisions the C side of frame generation made itself; `engine/gfx/vk_android/vka_framegen.c` and `engine/gfx/vk_android/lsfg/lsfg_dll.c` ask it |
+| More | [frame-generation.md](../../peanuts-docs/development/core/frame-generation.md) |
+
+## Tests
+
+```sh
+cargo test --manifest-path crates/Cargo.toml -p rt-framegen --locked
+```
+
+Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
+
+## Credits
+
+The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. The frame generation it serves came with Banana Native (by moceure, built on seedds' nxnative), ported there from Eden and lsfg-vk.

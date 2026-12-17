@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
+// Limit and pressure rules based on igawa6's C implementation (vka_texlimit.h); the superseded-image rule on bryan-era24's dead-image sweep (vka_tex.c).
 //! The texture cache's size and eviction policy, the rules `vka_tex.c` (`img_limit_update`,
 //! `vka_tex_prune_locked`, `img_dead_sweep_locked`) calls through `pn_mem_tl_*`. They were the C
 //! header `vka_texlimit.h` until it was replaced by this port with the same answers.

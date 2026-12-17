@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
+// Based on igawa6's original C implementation (vka_spv_precise_depth in vka_spvpatch.c).
 //! NoContraction on the arithmetic that feeds a pixel shader's FragDepth store (`vka_spv_precise_depth` in
 //! `engine/gfx/vk_android/vka_spvpatch.c`): a later EQUAL pass may compare this depth with one another shader
 //! calculated, so the guest's separate multiplies and adds, and its explicit fused multiply-adds, must stay as they
