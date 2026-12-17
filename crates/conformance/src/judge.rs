@@ -539,7 +539,9 @@ pub fn judge_report(
     if baseline.is_some() {
         let unbaselined: Vec<&str> = scenarios
             .iter()
-            .filter(|(sid, scenario)| scenario.new && present.contains(*sid) && !baseline_rows.contains_key(*sid))
+            .filter(|(sid, scenario)| {
+                scenario.new && present.contains(*sid) && !baseline_rows.contains_key(*sid)
+            })
             .map(|(sid, _)| sid)
             .collect();
         if !unbaselined.is_empty() {
@@ -577,17 +579,17 @@ pub fn judge_report(
     verdicts
 }
 
-pub fn format_text(verdicts: &[VerdictRow]) -> String {
-    let mut lines = Vec::new();
-    for row in verdicts {
-        let sim = if row.simulated { " [sim]" } else { "" };
-        let inject = injected_tag(&row.injected);
-        lines.push(format!(
-            "{}  {}  {}{}{}  {}",
-            row.verdict, row.id, row.path, sim, inject, row.reason
-        ));
-    }
-    let counts_line = VERDICTS
+pub fn format_row(row: &VerdictRow) -> String {
+    let sim = if row.simulated { " [sim]" } else { "" };
+    let inject = injected_tag(&row.injected);
+    format!(
+        "{}  {}  {}{}{}  {}",
+        row.verdict, row.id, row.path, sim, inject, row.reason
+    )
+}
+
+pub fn format_counts(verdicts: &[VerdictRow], names: &[&str]) -> String {
+    let counts = names
         .iter()
         .map(|name| {
             let count = verdicts.iter().filter(|row| row.verdict == *name).count();
@@ -595,11 +597,12 @@ pub fn format_text(verdicts: &[VerdictRow]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    lines.push(format!(
-        "counts: {}{}",
-        counts_line,
-        injected_tags(verdicts)
-    ));
+    format!("counts: {}{}", counts, injected_tags(verdicts))
+}
+
+pub fn format_text(verdicts: &[VerdictRow]) -> String {
+    let mut lines: Vec<_> = verdicts.iter().map(format_row).collect();
+    lines.push(format_counts(verdicts, VERDICTS));
     format!("{}\n", lines.join("\n"))
 }
 

@@ -10,6 +10,7 @@ use std::process;
 
 use serde_json::{Value, json};
 
+use conformance::judge::{ACTIONABLE, VERDICTS, VerdictRow, format_counts, format_row};
 use conformance::value::quote_str;
 use conformance::{
     InputError, JudgeOptions, Report, WarningSink, baseline_spread_warnings, combine_reports,
@@ -61,6 +62,7 @@ enum Command {
     ScenarioList {
         scenarios: Option<String>,
     },
+    DeviceCrash(String),
     Validate {
         scenarios: Option<String>,
         known_dir: Option<String>,
@@ -380,6 +382,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             Ok(Command::ScenarioList { scenarios })
         }
+        "device-crash" if rest.len() == 1 => Ok(Command::DeviceCrash(rest[0].clone())),
         "validate" => {
             let mut scenarios = None;
             let mut known_dir = None;
@@ -493,6 +496,12 @@ fn build_report_info(path: &Path) -> Result<Value, InputError> {
         "ram_total_mb": ram_total_mb,
         "results": results,
     }))
+}
+
+// Device runs historically omit NOT-RUN from the counts line.
+fn device_counts(rows: &[VerdictRow]) -> String {
+    let names = VERDICTS.strip_suffix(&["NOT-RUN"]).unwrap_or(VERDICTS);
+    format_counts(rows, names)
 }
 
 fn run_validate(scenarios_path: &Path, known_dir: &Path) -> Result<Value, InputError> {
@@ -702,8 +711,28 @@ fn run_judge_run(
     for (id, scenario) in scenarios.iter() {
         sources.insert(id.to_string(), Value::String(scenario.source.clone()));
     }
+    let lines: Vec<_> = verdicts
+        .iter()
+        .map(|row| {
+            let mut line = format_row(row);
+            if ACTIONABLE.contains(&row.verdict.as_str())
+                || matches!(row.verdict.as_str(), "KNOWN" | "REGRESSION?")
+            {
+                let source = scenarios
+                    .get(&row.id)
+                    .map(|s| s.source.as_str())
+                    .unwrap_or("tests/conformance/scenarios.toml");
+                line.push_str("; source: ");
+                line.push_str(source);
+            }
+            line
+        })
+        .collect();
     let code = exit_code(&verdicts);
     Ok(json!({
+        "lines": lines,
+        "counts": device_counts(&verdicts),
+        "run_tag": injected_tag(&options.injected),
         "verdicts": serde_json::to_value(&verdicts).map_err(|err| InputError::new(err.to_string()))?,
         "warnings": warnings.deferred(),
         "state_warn": format_state_warn(&state_diffs),
@@ -718,6 +747,7 @@ fn run_command(command: Command) -> Result<i32, InputError> {
     match command {
         Command::Help => {
             println!("{}", USAGE);
+            println!("Device runner helper: conformance-judge device-crash <reason>");
             Ok(0)
         }
         Command::Compare {
@@ -947,6 +977,20 @@ fn run_command(command: Command) -> Result<i32, InputError> {
             write_json_stdout(&result)?;
             Ok(0)
         }
+        Command::DeviceCrash(reason) => {
+            let row = VerdictRow {
+                verdict: "NEW-FAIL".into(),
+                id: "nxconformance".into(),
+                path: "device".into(),
+                simulated: false,
+                injected: String::new(),
+                reason: format!("{reason}; source: app/host/nxconformance.c"),
+            };
+            write_json_stdout(
+                &json!({"lines": [format_row(&row)], "counts": device_counts(&[row])}),
+            )?;
+            Ok(0)
+        }
         Command::Validate {
             scenarios,
             known_dir,
@@ -976,6 +1020,7 @@ fn main() {
         },
         Err(err) => {
             eprintln!("{}", USAGE);
+            println!("Device runner helper: conformance-judge device-crash <reason>");
             eprintln!("error: {}", err);
             2
         }

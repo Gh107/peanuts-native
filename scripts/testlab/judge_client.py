@@ -128,13 +128,6 @@ def scenario_ids(scenarios_path: Path) -> list[str]:
         raise InputError("conformance-judge scenario-list did not return ids")
     return [str(item) for item in ids]
 
-def scenario_sources(scenarios_path: Path) -> dict[str, str]:
-    data = _judge_json(["scenario-list", "--scenarios", str(scenarios_path)])
-    sources = data.get("sources") if isinstance(data, dict) else None
-    if not isinstance(sources, dict):
-        raise InputError("conformance-judge scenario-list did not return sources")
-    return {str(key): str(value) for key, value in sources.items()}
-
 def cmd_compare(args: argparse.Namespace) -> int:
     argv = ["compare", args.report]
     if args.baseline:

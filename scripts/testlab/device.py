@@ -8,7 +8,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +23,6 @@ from .doctor import _ndk_host_tag, find_android_sdk, parse_adb_devices
 from .errors import EnvironmentProblem, InputError
 from .judge_client import _judge_error, _judge_json, _judge_proc, report_info
 from .paths import (
-    ACTIONABLE,
     DEFAULT_BASELINES_DIR,
     DEFAULT_KNOWN_DIR,
     DEFAULT_SCENARIOS,
@@ -33,7 +31,6 @@ from .paths import (
     LOG_DIR,
     REPO,
     REPORT_DIR,
-    VERDICTS,
 )
 from .state import (
     capture_device_state,
@@ -50,19 +47,6 @@ from .util import (
     _write_log,
 )
 
-
-def _injected_tag(name: str) -> str:
-    return f" [injected={name}]" if name else ""
-
-def _injected_tags(
-    rows: list[dict[str, Any]] | tuple[dict[str, Any], ...],
-) -> str:
-    names: list[str] = []
-    for row in rows:
-        name = row.get("injected") or ""
-        if name and name not in names:
-            names.append(name)
-    return "".join(_injected_tag(name) for name in names)
 
 def select_single_device(devices: list[dict[str, str]]) -> str:
     usable = [d for d in devices if d.get("state") == "device"]
@@ -279,71 +263,35 @@ def build_device_cli(
         return False, None, None, "build finished without nxconformance or libnxhost.so"
     return True, nxconformance, libnxhost, "built nxconformance and libnxhost.so"
 
-def _device_counts_line(verdicts: list[dict[str, Any]], injected: str = "") -> str:
-    counts = Counter(str(row.get("verdict", "")) for row in verdicts)
-    tags = _injected_tags(verdicts) or _injected_tag(injected)
-    return "counts: " + " ".join(
-        f"{name}={counts.get(name, 0)}" for name in VERDICTS
-    ) + tags
-
-
-def _crash_verdict(index: int, repeat: int, remote_rc: int) -> list[dict[str, Any]]:
-    if 128 < remote_rc < 160:
-        detail = f"signal {remote_rc - 128}"
-    else:
-        detail = "no signal"
-    return [
-        {
-            "verdict": "NEW-FAIL",
-            "id": "nxconformance",
-            "path": "device",
-            "simulated": False,
-            "reason": (
-                f"run {index}/{repeat}: nxconformance crashed with exit status "
-                f"{remote_rc} ({detail}) and wrote no report"
-            ),
-            "injected": "",
-        }
-    ]
+def _crash_verdict(index: int, repeat: int, remote_rc: int) -> dict[str, Any]:
+    detail = f"signal {remote_rc - 128}" if 128 < remote_rc < 160 else "no signal"
+    reason = (f"run {index}/{repeat}: nxconformance crashed with exit status "
+              f"{remote_rc} ({detail}) and wrote no report")
+    return _judge_json(["device-crash", reason])
 
 
 def format_device_run(
-    verdicts: list[dict[str, Any]],
-    sources: dict[str, str],
+    judged: dict[str, Any],
     logs: list[Path],
     report_path: Path | None,
     baseline_note: str,
     *,
     root: Path = REPO,
-    state_warn: str = "",
-    spread_lines: list[str] | tuple[str, ...] = (),
-    warnings: list[str] | tuple[str, ...] = (),
-    injected: str = "",
 ) -> str:
     lines: list[str] = []
-    run_tag = _injected_tag(injected)
-    if state_warn:
-        lines.append(state_warn + run_tag)
-    lines.extend(warning + run_tag for warning in warnings)
-    for row in verdicts:
-        verdict = str(row.get("verdict", ""))
-        sid = str(row.get("id", ""))
-        row_path = str(row.get("path", "?"))
-        sim = " [sim]" if row.get("simulated") else ""
-        inject = _injected_tag(str(row.get("injected") or injected))
-        reason = str(row.get("reason", ""))
-        if verdict in ACTIONABLE or verdict in ("KNOWN", "REGRESSION?"):
-            source = sources.get(sid, "tests/conformance/scenarios.toml")
-            reason = f"{reason}; source: {source}"
-        lines.append(f"{verdict}  {sid}  {row_path}{sim}{inject}  {reason}")
-    lines.extend(spread_lines)
+    run_tag = judged.get("run_tag", "")
+    if judged.get("state_warn"):
+        lines.append(judged["state_warn"] + run_tag)
+    lines.extend(warning + run_tag for warning in judged.get("warnings", []))
+    lines.extend(judged["lines"])
+    lines.extend(judged.get("spread_lines", []))
     if logs:
         lines.append("logs: " + " ".join(_display_path(path, root) for path in logs))
     if report_path is not None:
         lines.append("report: " + _display_path(report_path, root))
     if baseline_note:
         lines.append("baseline: " + baseline_note)
-    lines.append(_device_counts_line(verdicts, injected))
+    lines.append(judged["counts"])
     return "\n".join(lines) + "\n"
 
 def cmd_run_device(args: argparse.Namespace) -> int:
@@ -528,7 +476,6 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                     sys.stdout.write(
                         format_device_run(
                             _crash_verdict(index, repeat, remote_rc),
-                            {"nxconformance": "app/host/nxconformance.c"},
                             [build_log, run_log],
                             None,
                             "device run failed; no report to compare",
@@ -607,11 +554,6 @@ def cmd_run_device(args: argparse.Namespace) -> int:
         judged = _judge_json(judge_argv, forward_stderr=True)
         if not isinstance(judged, dict):
             raise InputError("conformance-judge judge-run did not return an object")
-        verdicts = judged.get("verdicts") or []
-        warnings = judged.get("warnings") or []
-        state_warn = str(judged.get("state_warn") or "")
-        spread_lines = judged.get("spread_lines") or []
-        sources = judged.get("sources") or {}
         exit_code_value = int(judged.get("exit_code", 0))
         if repeat > 1:
             for raw in raw_reports:
@@ -637,15 +579,10 @@ def cmd_run_device(args: argparse.Namespace) -> int:
                     baseline_note += f"; {text}"
         sys.stdout.write(
             format_device_run(
-                verdicts,
-                sources,
+                judged,
                 [build_log, run_log],
                 report_path,
                 baseline_note,
-                state_warn=state_warn,
-                spread_lines=spread_lines,
-                warnings=warnings,
-                injected=inject,
             )
         )
         return exit_code_value

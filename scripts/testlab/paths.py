@@ -41,12 +41,10 @@ HOST_KNOWN_HEADER = ("step", "test_id", "reason", "issue")
 
 CERTIFIED_HEADER = ("device_key", "model", "gpu", "driver", "ram_gb", "owner", "perf_mode", "notes")
 
-VERDICTS = ("KNOWN", "NEW-FAIL", "FIXED", "NEW-SKIP", "REGRESSION", "REGRESSION?", "PASS", "SKIP")
 
 INJECTIONS = ("leak", "slow", "bcn", "clear", "devlost")
 
 HOST_VERDICTS = ("NEW-FAIL", "KNOWN", "FIXED", "PASS")
 
-ACTIONABLE = frozenset(("NEW-FAIL", "NEW-SKIP", "REGRESSION"))
 
 FLAKY_TESTS = frozenset(("spv_passes_500_shader_benchmark",))

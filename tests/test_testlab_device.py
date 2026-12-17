@@ -821,22 +821,12 @@ class DeviceHelpersTests(unittest.TestCase):
 
     def test_format_device_run_points_to_source_and_logs(self):
         report = rp6()
-        report["results"][2]["status"] = "FAIL"  # mem.leak_10k
-        report["results"][2]["detail"] = "10,000 cycles rss_delta=5.00 MiB"
-        sources = testlab.scenario_sources(CONFORMANCE / "scenarios.toml")
-        verdicts = [
-            {
-                "verdict": "NEW-FAIL",
-                "id": "mem.leak_10k",
-                "path": "aliased",
-                "simulated": False,
-                "reason": "rss_delta_mb=5.10 > max 4.0",
-                "injected": None,
-            }
-        ]
+        row(report, "mem.leak_10k")["metrics"]["rss_delta_mb"] = 5.1
+        with tempfile.TemporaryDirectory() as td:
+            path = write_json(Path(td) / "report.json", report)
+            judged = testlab._judge_json(["judge-run", str(path)])
         text = testlab.format_device_run(
-            verdicts,
-            sources,
+            judged,
             [Path("/repo/build/testlab/logs/device-1-run.log")],
             Path("/repo/build/testlab/reports/qualcommstock-abc-1.json"),
             "no baseline for qualcommstock; rejudged only",

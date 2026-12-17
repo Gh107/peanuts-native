@@ -29,6 +29,7 @@ conformance-judge report-info <report.json>
 conformance-judge report-info --batch <report.json>...
 conformance-judge matrix [--scenarios <file>] <report.json>...
 conformance-judge scenario-list [--scenarios <scenarios.toml>]
+conformance-judge device-crash <reason>
 conformance-judge validate [--scenarios <scenarios.toml>] [--known-dir <known-dir>]
 ```
 
@@ -90,6 +91,9 @@ one object per input in order, with an `error` field for unreadable reports.
 Single-file mode still exits 2 on invalid input.
 
 ## Library
+
+The device runner uses the formatted `lines` and `counts` returned by
+`judge-run` or, for a crash without a report, by `device-crash`.
 
 The library exposes the report model, scenario and known-failure loaders,
 state sidecar helpers, `judge_report`, `judge_repeated_reports`,
