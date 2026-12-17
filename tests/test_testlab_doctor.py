@@ -78,6 +78,17 @@ GPU1:
         self.assertEqual(testlab.doctor_exit_code([ok, missing]), 2)
         self.assertEqual(testlab.doctor_exit_code([testlab.Capability("x", "WARN", "x", "", blocking=True)]), 2)
 
+    def test_android_sdk_macos_default_and_explicit_override(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            sdk = home / "Library" / "Android" / "sdk"
+            sdk.mkdir(parents=True)
+            self.assertEqual(testlab.find_android_sdk({}, home)[0], sdk)
+            other = home / "custom"
+            other.mkdir()
+            for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+                self.assertEqual(testlab.find_android_sdk({key: str(other)}, home)[0], other)
+
     def test_android_capability_from_fake_sdk(self):
         with tempfile.TemporaryDirectory() as td:
             sdk = Path(td) / "sdk"
@@ -102,6 +113,14 @@ GPU1:
             self.assertIn(testlab.PREFERRED_NDK, cap.detail)
             self.assertIn("android-36", cap.detail)
             self.assertIn("35.0.0", cap.detail)
+
+            for component in ("platforms", "build-tools"):
+                with self.subTest(component=component):
+                    (sdk / component).rename(sdk / "removed")
+                    cap = testlab.android_capability(env)
+                    self.assertEqual(cap.status, "MISSING")
+                    self.assertIn(f"{component}: none", cap.detail)
+                    (sdk / "removed").rename(sdk / component)
 
             # A different NDK only is a WARN, and no NDK is MISSING.
             (sdk / "ndk" / testlab.PREFERRED_NDK).rename(sdk / "ndk" / "29.0.0")
@@ -199,7 +218,7 @@ GPU1:
                         cmd,
                         0,
                         "List of devices attached\n"
-                        "SER1 device usb:1-2 model:Retroid_Pocket_6 transport_id:10\n",
+                        "SER1 device usb:1-2 model:Retroid_Pocket_6 transport_id:10\nSER2 offline\n",
                     )
                 if "getprop" in cmd:
                     return completed(cmd, 0, "Retroid Pocket 6\n")
@@ -221,6 +240,16 @@ GPU1:
                 else completed(cmd, 0, "List of devices attached\n\n"),
             )
             self.assertEqual(no_device.status, "WARN")
+
+            def unavailable(cmd, **kwargs):
+                if cmd[1] == "devices":
+                    return completed(cmd, 0, "List of devices attached\nA offline\nB unauthorized\n")
+                return fake_run(cmd, **kwargs)
+
+            cap = testlab.adb_capability({"PATH": str(bindir)}, unavailable)
+            self.assertEqual(cap.status, "WARN")
+            self.assertIn("offline", cap.detail)
+            self.assertIn("unauthorized", cap.detail)
 
 
 class DoctorRustComponentTests(unittest.TestCase):

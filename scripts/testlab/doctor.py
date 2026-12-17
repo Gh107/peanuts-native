@@ -124,6 +124,7 @@ def _candidate_sdks(env: dict[str, str], home: Path) -> list[Path]:
     out.extend(
         [
             home / "Android" / "Sdk",
+            home / "Library" / "Android" / "sdk",
             Path("/usr/local/lib/android/sdk"),
             Path("/opt/android-sdk"),
         ]
@@ -184,7 +185,7 @@ def android_capability(
         return Capability(
             "android",
             "MISSING",
-            "Android SDK not found (ANDROID_HOME/ANDROID_SDK_ROOT or ~/Android/Sdk)",
+            "Android SDK not found (ANDROID_HOME/ANDROID_SDK_ROOT or ~/Android/Sdk or ~/Library/Android/sdk)",
             hint,
         )
     platforms = _android_versions(sdk / "platforms")
@@ -210,6 +211,8 @@ def android_capability(
         f"SDK {sdk} (platforms: {', '.join(platforms) or 'none'}; "
         f"build-tools: {', '.join(build_tools) or 'none'}); NDK {ndk.name} at {ndk}"
     )
+    if not platforms or not build_tools:
+        return Capability("android", "MISSING", detail, hint)
     if ndk.name != PREFERRED_NDK:
         return Capability(
             "android",
@@ -407,7 +410,10 @@ def adb_capability(
             state_note = f"; state: {format_device_state(state)}"
         model = model or "unknown model"
         shown.append(f"{serial} ({model}, {device['state']}){state_note}")
-    return Capability("adb", "OK", f"{version}; devices: " + ", ".join(shown))
+    detail = f"{version}; devices: " + ", ".join(shown)
+    if not any(device["state"] == "device" for device in devices):
+        return Capability("adb", "WARN", detail, "connect and authorize a device with USB debugging enabled")
+    return Capability("adb", "OK", detail)
 
 def doctor_capabilities(
     repo: Path = REPO,
