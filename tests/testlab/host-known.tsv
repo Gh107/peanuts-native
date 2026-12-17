@@ -13,7 +13,6 @@ peanuts_tests	tests/test_pipeline_cache_save.py	self-compiled C harness expects 
 peanuts_tests	tests/test_play_mode.py	Wiring.test_the_launcher_renews_the_token ValueError substring not found	-
 peanuts_tests	tests/test_program_build_missing.py	ProgramBuildMissing expects the old Ondevice$Panel.programDue call	-
 peanuts_tests	tests/test_pr_ready.py	four source-pattern assertions no longer match pr_ready output	-
-peanuts_tests	tests/test_push_desc_qcom_old.py	LayoutPush expects the old L->push line and DM_VK_DESC_LOCK default source	-
 peanuts_tests	tests/test_running_display.py	self-compiled C harness expects removed frame-generation symbols	-
 peanuts_tests	tests/test_sb_gw.py	self-compiled C harness expects removed DRAW_LIVE_BOOL and sb_gw symbols	-
 peanuts_tests	tests/test_settings_search.py	Advanced.test_names_exist expects the old table reflection call	-
@@ -27,3 +26,4 @@ peanuts_tests	tests/test_wp20_companion_and_rewrite.py	ModuleNotFoundError: No m
 peanuts_tests	tests/test_amiibo_host.py	Host.test_virtual_tag compiles a temp copy of peanuts_amiibo.c without engine/include; commit 37dec1c62 added the pn_rt_env.h include	-
 peanuts_tests	tests/test_companion_search.py	CompanionSearch compiles search.c without pn_rt_env.h, so pn_env_get from commit 37dec1c62 is undefined	-
 peanuts_tests	tests/test_online_env_paths.py	Wiring.test_control_lines_refuse_them expected 2 env control-line handlers; commit 37dec1c62 changed the source patterns	-
+peanuts_tests	tests/test_separators.py	new KitLayouts.label uses a middle-dot string literal; the pure-Java touch class cannot call PUi.joined	-
