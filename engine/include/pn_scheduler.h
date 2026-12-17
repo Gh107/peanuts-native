@@ -38,6 +38,14 @@
 #define PN_AUDIO_DEPTH_SETTLE_WINDOWS 4
 
 /**
+ * Windows at a stream's start whose underruns neither raise the depth nor count as clean: the
+ * sound card's first bursts arrive before the render thread's cadence stands (on the AYN Thor every
+ * run had its only 3 underruns there, and the depth stayed above 8 for the rest of the run). Once per
+ * output: a stream the output opens again (after a disconnect or a resume) is counted as before.
+ */
+#define PN_AUDIO_DEPTH_STARTUP_WINDOWS 1
+
+/**
  * The depth a zeroed struct starts from: the in-process renderer's fixed blocks in flight
  * (`DM_AUDIO_DEPTH` off; hle_audren_svc.c keeps the same 8).
  */
@@ -164,7 +172,8 @@ typedef struct PnAudioUpdateInput {
  * renderer keeps this many blocks in flight with `DM_AUDIO_DEPTH=1` (`audio_depth_in_effect`),
  * else its fixed depth; every output logs it. More blocks hide
  * gaps but add latency to everything the game plays, so the depth rises fast on repeated underruns
- * and comes back slowly once windows stay clean.
+ * and comes back slowly once windows stay clean. The first windows of a stream are not counted:
+ * the underruns there come from the start, before the renderer's cadence stands.
  */
 typedef struct PnAudioDepth {
     uint32_t blocks;
@@ -173,6 +182,7 @@ typedef struct PnAudioDepth {
     uint32_t clean_windows;
     uint32_t raises;
     uint32_t lowers;
+    uint32_t windows;
 } PnAudioDepth;
 
 /**

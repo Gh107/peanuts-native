@@ -126,7 +126,8 @@ pub extern "C" fn pn_sched_audio_update_boost(
 /// renderer keeps this many blocks in flight with `DM_AUDIO_DEPTH=1` (`audio_depth_in_effect`),
 /// else its fixed depth; every output logs it. More blocks hide
 /// gaps but add latency to everything the game plays, so the depth rises fast on repeated underruns
-/// and comes back slowly once windows stay clean.
+/// and comes back slowly once windows stay clean. The first windows of a stream are not counted:
+/// the underruns there come from the start, before the renderer's cadence stands.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnAudioDepth {
@@ -136,6 +137,7 @@ pub struct PnAudioDepth {
     pub clean_windows: u32,
     pub raises: u32,
     pub lowers: u32,
+    pub windows: u32,
 }
 
 /// Underruns in one window that raise the depth.
@@ -144,6 +146,11 @@ pub const PN_AUDIO_DEPTH_RAISE_AT: u32 = 3;
 pub const PN_AUDIO_DEPTH_STEP: u32 = 4;
 /// Clean windows in a row before one block comes off again.
 pub const PN_AUDIO_DEPTH_SETTLE_WINDOWS: u32 = 4;
+/// Windows at a stream's start whose underruns neither raise the depth nor count as clean: the
+/// sound card's first bursts arrive before the render thread's cadence stands (on the AYN Thor every
+/// run had its only 3 underruns there, and the depth stayed above 8 for the rest of the run). Once per
+/// output: a stream the output opens again (after a disconnect or a resume) is counted as before.
+pub const PN_AUDIO_DEPTH_STARTUP_WINDOWS: u32 = 1;
 /// The depth a zeroed struct starts from: the in-process renderer's fixed blocks in flight
 /// (`DM_AUDIO_DEPTH` off; hle_audren_svc.c keeps the same 8).
 pub const PN_AUDIO_DEPTH_DEFAULT_MIN: u32 = 8;
@@ -166,6 +173,10 @@ impl PnAudioDepth {
     pub fn window(&mut self, underruns: u32) -> u32 {
         if self.min_blocks == 0 {
             *self = PnAudioDepth::new(PN_AUDIO_DEPTH_DEFAULT_MIN, PN_AUDIO_DEPTH_DEFAULT_MAX);
+        }
+        self.windows = self.windows.saturating_add(1);
+        if self.windows <= PN_AUDIO_DEPTH_STARTUP_WINDOWS {
+            return self.blocks;
         }
         if underruns >= PN_AUDIO_DEPTH_RAISE_AT {
             self.clean_windows = 0;

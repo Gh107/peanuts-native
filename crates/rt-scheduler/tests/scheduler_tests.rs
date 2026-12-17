@@ -173,6 +173,41 @@ fn depth_rises_fast_and_settles_slowly() {
 }
 
 #[test]
+fn depth_ignores_the_startup_windows() {
+    // the AYN Thor's runs: 3 underruns in the first window, none after it
+    let mut d = PnAudioDepth::new(8, 16);
+    for _ in 0..PN_AUDIO_DEPTH_STARTUP_WINDOWS {
+        assert_eq!(
+            d.window(PN_AUDIO_DEPTH_RAISE_AT),
+            8,
+            "the start's underruns do not raise it"
+        );
+    }
+    assert_eq!(d.raises, 0);
+    assert_eq!(
+        PnAudioDepth::default().window(9),
+        8,
+        "a zeroed struct's first window too"
+    );
+    // nor does a clean start count as clean: settling needs its windows after the start
+    let mut up = PnAudioDepth::new(8, 16);
+    up.blocks = 12;
+    up.window(0);
+    assert_eq!(up.clean_windows, 0);
+    for _ in 0..PN_AUDIO_DEPTH_SETTLE_WINDOWS - 1 {
+        assert_eq!(up.window(0), 12);
+    }
+    assert_eq!(up.window(0), 11);
+    // underruns after the start still raise it, and clean windows bring it back down to the minimum
+    assert_eq!(d.window(PN_AUDIO_DEPTH_RAISE_AT), 12);
+    for _ in 0..4 * PN_AUDIO_DEPTH_SETTLE_WINDOWS {
+        d.window(0);
+    }
+    assert_eq!(d.blocks, 8);
+    assert_eq!(d.lowers, 4);
+}
+
+#[test]
 fn gap_stats_report_a_window_and_start_again() {
     let mut s = PnAudioGapStats::default();
     s.appended(1_000_000);
@@ -446,6 +481,7 @@ fn depth_zeroed_starts_from_the_default_range_and_unboost_ffi() {
     assert_eq!(d.max_blocks, PN_AUDIO_DEPTH_DEFAULT_MAX);
     let mut big = PnAudioDepth::new(8, u32::MAX);
     big.blocks = u32::MAX - 1;
+    big.window(0); // the startup window
     assert_eq!(big.window(9), u32::MAX);
     assert!(pn_sched_audio_update_unboost(true, -16));
     assert!(!pn_sched_audio_update_unboost(true, -4));
@@ -462,6 +498,7 @@ fn depth_in_effect_follows_the_rule_only_with_the_switch() {
     assert_eq!(audio_depth_in_effect(true, 40), PN_AUDIO_DEPTH_DEFAULT_MAX);
     assert_eq!(pn_sched_audio_depth_in_effect(true, 9), 9);
     let mut d = PnAudioDepth::default();
+    d.window(0); // the startup window
     assert_eq!(
         audio_depth_in_effect(true, d.window(4)),
         PN_AUDIO_DEPTH_DEFAULT_MIN + PN_AUDIO_DEPTH_STEP
