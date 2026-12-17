@@ -29,7 +29,7 @@ The size of the 3D picture, from 50 to 100 %. Below 100 % the size is fixed ther
 
 ### Console mode
 
-**Docked** renders at the Switch's TV resolution, **Handheld** at its lower handheld resolution, which is lighter on the phone and can give a higher frame rate.
+**Docked** renders at the Switch's TV resolution, **Handheld** at its lower handheld resolution, which is lighter on the phone and can give a higher frame rate. On Android, a screen of fewer than 1080 lines starts every game with a Console mode row in Handheld unless you choose Docked (Mario vs. Donkey Kong on a 960x720 Mali-G57 handheld: 24.5 fps docked, 30 handheld).
 
 ### Upscaling
 

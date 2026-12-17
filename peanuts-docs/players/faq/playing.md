@@ -169,7 +169,9 @@ A game with **Resolution** choices of its own sets its upscaler with them: its *
 Yes. **Console mode** is in Settings › Graphics and in the game's **Graphics** area. **Docked: the TV picture, up to 1080p** makes the game draw
 as it does on a TV. **Handheld: up to 720p, lighter on the GPU** makes it draw as on the Switch's own screen, and the app's upscaler fills
 your screen. Handheld also turns on the game's touch screen. With nothing chosen (**Each game's own** in Settings), each game uses its own mode,
-which is Docked for most; a few games start in Handheld, some of them only on a phone with 12 GB of memory or less.
+which is Docked for most; a few games start in Handheld, some of them only on a phone with 12 GB of memory or less. On a screen of fewer
+than 1080 lines (such as a 960x720 handheld) every game with a Console mode row starts in Handheld: docked would draw 2.25 times the pixels only for the screen to
+drop them. Choose Docked to keep the TV picture there.
 
 The row applies from the next start. To change it while you play, open the quick menu: **Console mode** is at the top of its **Performance**
 tab. It changes at once, as when a Switch leaves its dock, and is kept for that game. Some games take the new picture size only at their next

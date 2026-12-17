@@ -31,7 +31,22 @@ public final class ScreenMode {
     /** Handheld by default although the profile says docked (screen_mode_handheld always), or only on a phone of 12 GB or less without a built-in gamepad
      *  (screen_mode_handheld low_ram: Prefs.lowRam, builtInPad; a 12 GB handheld reports about the same total memory as a 12 GB phone, so no RAM cutoff tells them apart) */
     private static boolean preferHandheld(String id, String when) { Profile p = Profile.of(id); return p != null && p.screenModeHandheld.equals(when); }
-    private static int ownMode(Context c, String id) { return own(id) == 1 || preferHandheld(id, "low_ram") && Prefs.lowRam(c) && !builtInPad() ? 1 : 0; }
+    private static int ownMode(Context c, String id) { return own(id) == 1 || smallScreen(c) || preferHandheld(id, "low_ram") && Prefs.lowRam(c) && !builtInPad() ? 1 : 0; }
+    /** A screen of fewer lines than the docked picture's 1080 (the RG406V: 960x720): docked would draw 2.25 times the pixels of handheld only for the
+     *  screen to drop them (Mario vs. Donkey Kong on the RG406V: 24.5 fps docked, 30 handheld), so Handheld is every game's default there.
+     *  Settings' Console mode or the game's own row still picks Docked. */
+    static boolean smallScreen(int w, int h) { return Math.min(w, h) < 1080; }
+    private static Boolean smallScreen;   // the device's screen does not change: asked once (StatsView reads the mode every 250 ms)
+    /** c: an Activity (the window manager of a non-visual Context answers for no display) */
+    private static boolean smallScreen(Context c) {
+        if (smallScreen == null) {
+            android.view.WindowManager wm = c.getSystemService(android.view.WindowManager.class);
+            if (wm == null) return false;
+            android.graphics.Rect b = wm.getMaximumWindowMetrics().getBounds();
+            smallScreen = smallScreen(b.width(), b.height());
+        }
+        return smallScreen;
+    }
     /** A gamepad that is part of the device (InputDevice.isExternal false): a handheld such as the AYN Thor; a phone has none */
     static boolean builtInPad() {
         for (int id : InputDevice.getDeviceIds()) {
@@ -67,7 +82,7 @@ public final class ScreenMode {
 
     static int mode(Context c, String id) {
         int g = global(c);
-        return Prefs.of(c).getInt(Prefs.gameKey(KEY, id), g < 0 ? ownMode(c, id) : g) == 1 ? 1 : 0;   // PEANUTS: ownMode (12 GB or less)
+        return Prefs.of(c).getInt(Prefs.gameKey(KEY, id), g < 0 ? ownMode(c, id) : g) == 1 ? 1 : 0;   // PEANUTS: ownMode (12 GB or less, a screen under 1080 lines)
     }
 
     public static void set(Context c, String id, Integer v) {
