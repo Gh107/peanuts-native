@@ -25,18 +25,6 @@
    "why": "grew from 147 to 228 characters of code"
   },
   {
-   "path": "engine/gfx/vk_android/vka.h",
-   "code": "ad7998c94d60ec0e",
-   "commit": "c2f400bc67",
-   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
-  },
-  {
-   "path": "engine/gfx/vk_android/vka_rg_facts.c",
-   "code": "40e16f4a1d51563f",
-   "commit": "c2f400bc67",
-   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
-  },
-  {
    "path": "engine/gfx/vk_android/vka_tex.c",
    "code": "fcea464dbe696d54",
    "commit": "9e72a57e85",
@@ -97,34 +85,10 @@
    "why": "2 more statement(s) or condition(s) than the line it was (2 -> 4)"
   },
   {
-   "path": "engine/gfx/vk_android/vka.h",
-   "code": "2746fe666d966b07",
-   "commit": "142133112d",
-   "why": "1 more statement(s) or condition(s) than the line it was (0 -> 1)"
-  },
-  {
-   "path": "engine/gfx/vk_android/vka_rg_facts.c",
-   "code": "e281070a7cca6db2",
-   "commit": "142133112d",
-   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
-  },
-  {
    "path": "engine/gfx/vk_android/vka_rg_facts.c",
    "code": "cd096b0079f0eeab",
    "commit": "142133112d",
    "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
-  },
-  {
-   "path": "engine/gfx/vk_android/vka_rg_facts.c",
-   "code": "fd2d830f955af5d2",
-   "commit": "142133112d",
-   "why": "6 more statement(s) or condition(s) than the line it was (2 -> 8)"
-  },
-  {
-   "path": "engine/gfx/vk_android/vka_rg_facts.c",
-   "code": "7f001b152dc8c00e",
-   "commit": "638ffb294c",
-   "why": "2 more statement(s) or condition(s) than the line it was (1 -> 3)"
   }
  ]
 }
