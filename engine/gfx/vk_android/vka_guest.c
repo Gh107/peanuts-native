@@ -30,7 +30,8 @@ static PFN_vkCreateGraphicsPipelines compile_pipelines __attribute__((used));  /
             "    adrp x16, " #fn "\n    add x16, x16, :lo12:" #fn "\n    b dm_bigstack_enter\n");
 #else
 // x86_64 desktop: no ARM64 guest or big stack gate, so the proc-name symbol is the function itself
-#define GUEST_BIGSTACK(fn) extern const char fn##_bs[]; __asm__(".hidden " #fn "_bs\n.set " #fn "_bs, " #fn "\n");
+#define GUEST_BIGSTACK(fn) extern const char fn##_bs[]; \
+    __asm__(".hidden " #fn "_bs\n.set " #fn "_bs, " #fn "\n");
 #endif
 #define FP_IN uint64_t fp_ = vka_fp_enter(vka_fp_guest())
 #define FP_OUT vka_fp_leave(fp_)
