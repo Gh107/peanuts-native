@@ -21,7 +21,8 @@ BRANCH_FILES = (".github/workflows/", "tests/test_packservice_rust_cutover.py") 
 
 
 def tracked(repo: Path) -> list[str]:
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=repo, capture_output=True, check=True).stdout.decode("utf-8")
+    # tracked files and new ones not yet added (a new file is checked before its first commit too), not ignored ones
+    out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=repo, capture_output=True, check=True).stdout.decode("utf-8")
     return [p for p in out.split("\0") if p and "third_party" not in p.split("/")]
 
 

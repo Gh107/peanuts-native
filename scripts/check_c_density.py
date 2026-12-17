@@ -7,9 +7,10 @@ nearly so, else the most alike by difflib), and it fails when it does more than 
 jumps; a field added to a declaration or an initializer is not more), or when it grew by more than GROW_CHARS characters of code without being the
 same line with other names or numbers (a call swapped for another, a constant changed). A line with no
 removed line like it is a new line: the ratchet counts it. New logic in C means: the decision in Rust, C calls it.
-BASELINE lists the packed lines that reached core-v2 before this check (path, the line's code hash, its commit): each must still be in its file as it
+BASELINE lists the packed lines that reached the integration branch before this check (path, the line's code hash, its commit): each must still be in its file as it
 was, until its owner splits the decision out; then its row goes (the list only shrinks).
-  check_c_density.py [--base REF]           the working tree against REF (default: its merge base with origin/core-v2); exit 1 listing each line
+  check_c_density.py [--base REF]           the working tree against its merge base with REF (else PN_BASE_REF, else the branch's upstream;
+                                            with none of them nothing is compared); exit 1 listing each line
   check_c_density.py --baseline-from REV    write BASELINE from each commit of REV..HEAD against its parent (the lines still in the tree)"""
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -167,7 +169,7 @@ def roots() -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--base", help="the ref to compare with (default: the merge base of HEAD and origin/core-v2)")
+    ap.add_argument("--base", help="the ref to compare with (default: PN_BASE_REF, else the merge base of HEAD and its upstream)")
     ap.add_argument("--baseline-from", metavar="REV", help=f"write {BASELINE.name} from the commits of REV..HEAD")
     a = ap.parse_args(argv)
     git = lambda *c: subprocess.run(["git", *c], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -182,12 +184,11 @@ def main(argv: list[str] | None = None) -> int:
         BASELINE.write_text(json.dumps({"lines": rows}, indent=1) + "\n", encoding="utf-8", newline="\n")
         print(f"check_c_density: {len(rows)} packed line(s) from {a.baseline_from}..HEAD written to {BASELINE.name}")
         return 0
-    base = a.base
-    if not base:
-        r = git("merge-base", "HEAD", "refs/remotes/origin/core-v2")
-        if r.returncode:
-            print("check_c_density: no base (no origin/core-v2 here): nothing compared"); return 0
-        base = r.stdout.strip()
+    ref = a.base or os.environ.get("PN_BASE_REF") or "@{upstream}"
+    r = git("merge-base", "HEAD", ref)   # where this branch left the ref: what the branch itself changed, not what the ref gained since
+    if r.returncode:
+        print(f"check_c_density: no base ({ref!r} not found; give --base, PN_BASE_REF or an upstream of this branch): nothing compared"); return 0
+    base = r.stdout.strip()
     r = git("-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", base, "--", *specs)
     if r.returncode:
         print("check_c_density: git diff failed: " + r.stderr.strip()[-500:], file=sys.stderr); return 1
