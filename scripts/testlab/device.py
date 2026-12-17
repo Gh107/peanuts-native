@@ -488,7 +488,6 @@ def cmd_run_device(args: argparse.Namespace) -> int:
             commit=short_commit(REPO),
         )
 
-        report_infos: list[dict[str, Any]] = []
         states: list[dict[str, Any]] = []
         raw_reports: list[Path] = []
         for index in range(1, repeat + 1):
@@ -554,17 +553,12 @@ def cmd_run_device(args: argparse.Namespace) -> int:
             except InputError:
                 tmp_report.unlink(missing_ok=True)
                 raise
-            report_infos.append(info)
             raw_reports.append(tmp_report)
 
         end_state = capture_device_state(adb, serial, env, run=run_logged_cmd)
 
-        report_keys = {str(info["device_key"]) for info in report_infos}
-        if len(report_keys) != 1:
-            raise InputError(
-                f"runs disagreed on device_key: {', '.join(sorted(report_keys))}"
-            )
-        key = report_keys.pop()
+        # combine verifies that every repeat has the same device key.
+        key = info["device_key"]
         shortsha = short_commit(REPO)
         report_path = report_dir / device_report_name(key, shortsha, timestamp)
         if repeat == 1:
@@ -591,22 +585,8 @@ def cmd_run_device(args: argparse.Namespace) -> int:
             state_doc["injected"] = inject
         write_state_sidecar(report_path, state_doc)
 
-        _key, baseline_path = device_baseline(report_infos[0], DEFAULT_BASELINES_DIR)
+        _key, baseline_path = device_baseline(info, DEFAULT_BASELINES_DIR)
         if baseline_path is not None:
-            baseline_info = report_info(baseline_path)
-            baseline_injected = str(baseline_info.get("injected") or "")
-            if baseline_injected:
-                raise InputError(
-                    f"baseline {baseline_path} is an injected report "
-                    f"(injected={baseline_injected}); injected reports cannot be used as baselines"
-                )
-            baseline_key = str(baseline_info["device_key"])
-            if baseline_key != key:
-                raise InputError(
-                    f"baseline device_key mismatch: report is {key!r}, "
-                    f"baseline {baseline_path} is {baseline_key!r}; "
-                    "a simulated report never compares against a real one"
-                )
             baseline_note = f"compared against {_display_path(baseline_path)}"
         else:
             baseline_note = f"no baseline for {key}; rejudged only"

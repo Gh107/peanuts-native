@@ -65,7 +65,9 @@ only a `performance_mode` mismatch with the baseline or thermal throttling
 turns a tracked regression into `REGRESSION?`. An `injected=<name>` field in
 the report's state sidecar (or the report itself) labels every verdict and
 counts line with `[injected=<name>]` and is carried in `--json`; an injected
-report passed as `--baseline` exits 2.
+report passed as `--baseline` exits 2. Both `compare` and `judge-run` reject
+mismatched baseline device keys. `combine` and `judge-run` also reject repeats
+from different device keys.
 
 `scripts/testlab.py` builds the binary on demand with
 `cargo build -p conformance --release --locked` (in the `crates` workspace,

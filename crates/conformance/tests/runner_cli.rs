@@ -249,3 +249,48 @@ fn judge_run_single_repeated_and_injected() {
     );
     assert_eq!(thermal_soak["verdict"], "REGRESSION?");
 }
+
+#[test]
+fn compare_and_judge_run_reject_the_same_baselines() {
+    let dir = TempDir::new("baseline-check");
+    let report = repo_root().join("tests/conformance/baselines/malistock.json");
+    let simulated = report.with_file_name("malistock-sim.json");
+    let injected = dir.path().join("injected.json");
+    fs::copy(&report, &injected).unwrap();
+    write_state_sidecar(&injected, &json!({"injected": "slow"})).unwrap();
+    for (baseline, reason) in [
+        (simulated, "device_key mismatch"),
+        (injected, "injected reports cannot"),
+    ] {
+        for command in ["compare", "judge-run"] {
+            let proc = run_cli(&[
+                command.into(),
+                path_string(&report),
+                "--baseline".into(),
+                path_string(&baseline),
+            ]);
+            assert_eq!(proc.code, 2, "{}", proc.stderr);
+            assert!(proc.stderr.contains(reason), "{}", proc.stderr);
+        }
+    }
+}
+
+#[test]
+fn rejects_mixed_repeats_before_combining_or_judging() {
+    let path = repo_root().join("tests/conformance/baselines/malistock.json");
+    let sim = path.with_file_name("malistock-sim.json");
+    for command in ["combine", "judge-run"] {
+        let mut args = vec![command.into(), path_string(&path), path_string(&sim)];
+        if command == "judge-run" {
+            args.extend([
+                "--combined".into(),
+                path_string(&path),
+                "--baseline".into(),
+                path_string(&path),
+            ]);
+        }
+        let proc = run_cli(&args);
+        assert_eq!(proc.code, 2, "{}", proc.stderr);
+        assert!(proc.stderr.contains("runs disagreed on device_key"));
+    }
+}

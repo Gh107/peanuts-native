@@ -550,6 +550,54 @@ fn run_scenario_list(scenarios_path: &Path) -> Result<Value, InputError> {
     Ok(json!({"ids": ids, "sources": sources}))
 }
 
+fn checked_baseline(
+    report: &Report,
+    report_path: &Path,
+    baseline_path: &Path,
+) -> Result<(Report, Option<Value>), InputError> {
+    let baseline_loaded = Report::load(baseline_path)?;
+    let baseline_state = load_state_sidecar(baseline_path)?;
+    let baseline_injected = report_injected(&baseline_loaded, baseline_state.as_ref());
+    if !baseline_injected.is_empty() {
+        return Err(InputError::new(format!(
+            "baseline {} is an injected report (injected={}); injected reports cannot be used as baselines",
+            conformance::error::display_path(baseline_path),
+            baseline_injected
+        )));
+    }
+    let current_key = report.device_key()?;
+    let baseline_key = baseline_loaded.device_key()?;
+    if current_key != baseline_key {
+        return Err(InputError::new(format!(
+            "baseline device_key mismatch: report {} is {}, baseline {} is {}; a simulated report never compares against a real one",
+            conformance::error::display_path(report_path),
+            quote_str(&current_key),
+            conformance::error::display_path(baseline_path),
+            quote_str(&baseline_key)
+        )));
+    }
+    Ok((baseline_loaded, baseline_state))
+}
+
+fn load_runs(paths: &[String], mut expected: Option<String>) -> Result<Vec<Report>, InputError> {
+    let mut reports = Vec::new();
+    for path in paths {
+        let report = Report::load(Path::new(path))?;
+        let key = report.device_key()?;
+        if let Some(first) = &expected {
+            if first != &key {
+                return Err(InputError::new(format!(
+                    "runs disagreed on device_key: {first}, {key}"
+                )));
+            }
+        } else {
+            expected = Some(key);
+        }
+        reports.push(report);
+    }
+    Ok(reports)
+}
+
 fn run_judge_run(
     reports: &[String],
     combined: Option<&str>,
@@ -561,21 +609,16 @@ fn run_judge_run(
     let combined_path_text = combined.unwrap_or(&reports[0]);
     let combined_path = PathBuf::from(combined_path_text);
     let combined_report = Report::load(&combined_path)?;
-    let mut raw_reports = Vec::new();
-    for path in reports {
-        raw_reports.push(Report::load(Path::new(path))?);
-    }
-    let scenarios = load_scenarios(scenarios_path)?;
     let key = combined_report.device_key()?;
+    let raw_reports = load_runs(reports, Some(key.clone()))?;
+    let scenarios = load_scenarios(scenarios_path)?;
     let known = load_known(known_dir, &key)?;
-    let baseline_report = match baseline {
-        Some(path) => Some(Report::load(Path::new(path))?),
-        None => None,
-    };
     let current_state = load_state_sidecar(&combined_path)?;
-    let baseline_state = match baseline {
-        Some(path) => load_state_sidecar(Path::new(path))?,
-        None => None,
+    let (baseline_report, baseline_state) = if let Some(path) = baseline {
+        let (report, state) = checked_baseline(&combined_report, &combined_path, Path::new(path))?;
+        (Some(report), state)
+    } else {
+        (None, None)
     };
     let state_diffs = match (current_state.as_ref(), baseline_state.as_ref()) {
         (Some(current), Some(base)) => compare_device_states(Some(current), Some(base)),
@@ -666,27 +709,8 @@ fn run_command(command: Command) -> Result<i32, InputError> {
             let mut thermal_throttled = false;
             if let Some(baseline_path_text) = baseline {
                 let baseline_path = PathBuf::from(&baseline_path_text);
-                let baseline_loaded = Report::load(&baseline_path)?;
-                let baseline_state = load_state_sidecar(&baseline_path)?;
-                let baseline_injected = report_injected(&baseline_loaded, baseline_state.as_ref());
-                if !baseline_injected.is_empty() {
-                    return Err(InputError::new(format!(
-                        "baseline {} is an injected report (injected={}); injected reports cannot be used as baselines",
-                        conformance::error::display_path(&baseline_path),
-                        baseline_injected
-                    )));
-                }
-                let current_key = report.device_key()?;
-                let baseline_key = baseline_loaded.device_key()?;
-                if current_key != baseline_key {
-                    return Err(InputError::new(format!(
-                        "baseline device_key mismatch: report {} is {}, baseline {} is {}; a simulated report never compares against a real one",
-                        conformance::error::display_path(&report_path),
-                        quote_str(&current_key),
-                        conformance::error::display_path(&baseline_path),
-                        quote_str(&baseline_key)
-                    )));
-                }
+                let (baseline_loaded, baseline_state) =
+                    checked_baseline(&report, &report_path, &baseline_path)?;
                 if current_state.is_some() && baseline_state.is_some() {
                     state_diffs =
                         compare_device_states(current_state.as_ref(), baseline_state.as_ref());
@@ -815,10 +839,7 @@ fn run_command(command: Command) -> Result<i32, InputError> {
             scenarios,
             output,
         } => {
-            let mut loaded = Vec::new();
-            for path in &reports {
-                loaded.push(Report::load(Path::new(path))?);
-            }
+            let loaded = load_runs(&reports, None)?;
             let scenarios_path = scenarios
                 .map(PathBuf::from)
                 .unwrap_or_else(default_scenarios);
