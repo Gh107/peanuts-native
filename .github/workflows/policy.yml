@@ -69,6 +69,9 @@ jobs:
           else
             python3 scripts/check_no_new_c_subsystems.py
           fi
+      - name: Enforce that changed C lines hold no more statements (the line ratchet is not met by packing)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_c_density.py --base "${{ github.event.pull_request.base.sha }}"
       - name: Enforce driver checks only in the HAL (driver-branch ratchet)
         run: python3 scripts/check_driver_branches.py
       - name: Enforce no shader keys in engine code (shader-key ratchet)
@@ -95,6 +98,7 @@ jobs:
             tests/test_core_purity.py \
             tests/test_check_no_hotpath_env.py \
             tests/test_no_new_c_subsystems.py \
+            tests/test_check_c_density.py \
             tests/test_check_driver_branches.py \
             tests/test_no_working_name.py \
             tests/test_check_shader_keys.py \

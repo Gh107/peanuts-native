@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 UNITTEST_MODULES = [
     "tests/test_check_no_hotpath_env.py",
     "tests/test_no_new_c_subsystems.py",
+    "tests/test_check_c_density.py",
     "tests/test_check_driver_branches.py",
     "tests/test_no_working_name.py",
     "tests/test_check_core_release.py",
@@ -103,6 +104,7 @@ LF_CHECK_ROOTS = [
     "app/src/main/java/dev/peanuts/ui/FrameGenSheet.java",
     "scripts/check_no_hotpath_env.py",
     "scripts/check_no_new_c_subsystems.py",
+    "scripts/check_c_density.py",
     "scripts/check_driver_branches.py",
     "scripts/check_no_working_name.py",
     "scripts/check_core_release.py",
@@ -116,6 +118,7 @@ LF_CHECK_ROOTS = [
     "scripts/check_core_purity.py",
     "scripts/check_game_ids.py",
     "scripts/c_subsystem_baseline.json",
+    "scripts/c_density_baseline.json",
     "scripts/driver_branch_baseline.json",
     "scripts/rust_core_gate.py",
     "packer/env_switches.py",
@@ -124,6 +127,7 @@ LF_CHECK_ROOTS = [
     "peanuts-docs/reference/advanced_settings.tsv",
     "tests/test_check_no_hotpath_env.py",
     "tests/test_no_new_c_subsystems.py",
+    "tests/test_check_c_density.py",
     "tests/test_check_driver_branches.py",
     "tests/test_no_working_name.py",
     "tests/test_check_core_release.py",
@@ -268,6 +272,14 @@ def main() -> int:
     rc = run_step(
         "3b. No-new-C-subsystems guardrail and C line ratchet",
         [py, "scripts/check_no_new_c_subsystems.py", *base],
+        env,
+    )
+    if rc != 0:
+        return rc
+
+    rc = run_step(
+        "3b1. C lines changed since the base hold no more statements (the line ratchet is not met by packing)",
+        [py, "scripts/check_c_density.py", *base],
         env,
     )
     if rc != 0:
