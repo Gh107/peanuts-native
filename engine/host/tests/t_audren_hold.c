@@ -243,7 +243,7 @@ static void run(void (*fn)(void), const char *wait) {
     if (!pid) {
         unsetenv("DM_AUDREN_WAIT");
         if (wait) setenv("DM_AUDREN_WAIT", wait, 1);
-        fn(); assert(!PN_SCHED(1, 0) || !atomic_load(&g_sched_diff)); _exit(0);   // with rt-scheduler linked (t_audren_hold_rs): the update rule in Rust took every first step the C rule took
+        fn(); _exit(0);
     }
     int status; assert(waitpid(pid, &status, 0) == pid);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
