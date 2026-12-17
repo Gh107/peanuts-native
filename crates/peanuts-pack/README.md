@@ -21,4 +21,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time.
+Designed and built by @davdxpx.

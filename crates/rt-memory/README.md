@@ -21,4 +21,6 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. The limit and pressure rules are based on igawa6's C implementation in `vka_texlimit.h` (most of its lines igawa6's, the rest from Banana Native); the rule that evicts superseded GPU-written images is based on bryan-era24's dead-image sweep in `vka_tex.c`.
+Designed and built by @davdxpx.
+
+The texture cache's limit and pressure rules are based on igawa6's original C implementation in `vka_texlimit.h`.

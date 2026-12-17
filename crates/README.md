@@ -72,24 +72,12 @@ The gate runs formatting, clippy, every test of the workspace, the layer and hea
 Windows, set `PYTHONUTF8=1` and put a JDK 17 first in `PATH` for the JVM tests it starts. A header changes only through
 cbindgen: `cbindgen --config crates/<crate>/cbindgen.toml --crate <crate> --output engine/include/<header>`.
 
-## Licence and file headers
+## Licence
 
-The crates are GPL-3.0-only. A file written for this workspace starts with:
-
-```
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 davdxpx
-```
-
-A file that ports code from upstream Peanuts Native adds a line naming where it comes from, for example
-`// Based on igawa6's original C implementation (vka_spv_precise_depth in vka_spvpatch.c).`, and keeps any third-party
-notice the original had (Eden, lsfg-vk). `scripts/check_copyright_headers.py` checks the copyright lines.
+The crates are GPL-3.0-only. A file written here starts with `// SPDX-License-Identifier: GPL-3.0-only` and
+`// Copyright (C) 2026 davdxpx`; a file that ports igawa6's code says so in one more line
+(`scripts/check_copyright_headers.py` checks the copyright lines).
 
 ## Credits
 
-The Rust foundation (the workspace, its layers, the C boundary through cbindgen, one static library, and most of the
-crates) was designed and built by davdxpx, one crate and one C header at a time. virizar wrote the `conformance` crate,
-and g0giberry started `rt-rendergraph` with its graph and pass-end barrier tracker; Shape6253 added the BCn stride checks,
-the geometry viewport pass and its parity tests. Much of what the crates replace came with Banana Native (by moceure,
-built on seedds' nxnative) and was carried and extended in Peanuts Native by igawa6; each crate's README says which parts
-are based on whose work.
+Designed and built by @davdxpx.

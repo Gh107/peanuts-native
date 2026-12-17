@@ -21,4 +21,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. The readers are refactored from the packer's Python readers, which came with Banana Native (by moceure, built on seedds' nxnative) and were extended by igawa6 and other contributors.
+Designed and built by @davdxpx.

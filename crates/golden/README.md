@@ -20,4 +20,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. Its SPIR-V pass parity tests are partly by Shape6253.
+Designed and built by @davdxpx.

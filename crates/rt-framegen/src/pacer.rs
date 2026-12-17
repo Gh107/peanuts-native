@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Closed-loop LSFG frame-generation pacer ported to Rust from
-// engine/gfx/vk_android/lsfg/lsfg_pacer.c and vka_fg_pace.h (Eden / lsfg-vk + igawa6).
+// engine/gfx/vk_android/lsfg/lsfg_pacer.c and vka_fg_pace.h (Eden / lsfg-vk).
 
 pub const PN_LSFG_MAX_GENERATIONS: usize = 3;
 

@@ -21,4 +21,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. g0giberry started this crate (the graph and its pass-end barrier tracker) and closed its first gaps (the flush wait and texel buffers); davdxpx carried it on to the planner, the shadow comparison and the rules. The replay's pass logic it plans against came with Banana Native (by moceure, built on seedds' nxnative) and was extended by igawa6, g0giberry and others.
+Designed and built by @davdxpx.

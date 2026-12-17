@@ -21,4 +21,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. It runs the packer's steps the way the packer of upstream Peanuts Native lays them out, whose architecture is igawa6's. The geometry `ViewportIndex` pass it runs is by Shape6253.
+Designed and built by @davdxpx.

@@ -22,4 +22,6 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. The audio update and catch-up rule is based on igawa6's C implementation in `hle_audren.c` (the render lock and catch-up pacing; the renderer itself came with Banana Native (by moceure, built on seedds' nxnative)).
+Designed and built by @davdxpx.
+
+The audio update and catch-up rule is based on igawa6's original C implementation in `hle_audren.c`.

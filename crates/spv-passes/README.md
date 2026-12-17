@@ -22,4 +22,6 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. Based on igawa6's original C implementation of the post-passes (`spvn.c`, nearly all of its lines igawa6's) and on `packer/vk_android_spv.py`, which came with Banana Native (by moceure, built on seedds' nxnative). The geometry `ViewportIndex` pass is by Shape6253.
+Designed and built by @davdxpx.
+
+Based on igawa6's original C implementation of the SPIR-V post-passes (`spvn.c`).

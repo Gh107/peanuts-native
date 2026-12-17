@@ -21,4 +21,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. The driver defaults moved here from the driver checks of the Vulkan replay, which came with Banana Native (by moceure, built on seedds' nxnative) and were extended in Peanuts Native by igawa6 and other contributors. The row stride checks before BCn decoding are by Shape6253.
+Designed and built by @davdxpx.

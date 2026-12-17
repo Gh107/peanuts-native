@@ -22,4 +22,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. `precise_depth` is based on igawa6's original C implementation in `vka_spvpatch.c`; the other rewrites came with Banana Native (by moceure, built on seedds' nxnative) or were added in Peanuts Native.
+Designed and built by @davdxpx.

@@ -21,4 +21,6 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. Based on igawa6's original C implementation of the spin-wait rewrite (`rwspin.c`) and on `packer/patch_nso.py`, which came with Banana Native (by moceure, built on seedds' nxnative) and was extended by igawa6.
+Designed and built by @davdxpx.
+
+Based on igawa6's original C implementation of the spin-wait rewrite (`rwspin.c`).

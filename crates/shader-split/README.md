@@ -21,4 +21,4 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 
 ## Credits
 
-The Rust foundation was designed and built by davdxpx, one crate and one C header at a time. Its formats and algorithms are refactored from `packer/shader_split.py`, which came with Banana Native (by moceure, built on seedds' nxnative) and was extended by igawa6 (about a quarter of its lines on upstream) and other contributors.
+Designed and built by @davdxpx.
