@@ -3,7 +3,7 @@
 // Multi-GPU HAL backend classification, memory strategy selection, quirk bitflags, and LSFG defaults
 // refactored from engine/gfx/vk_android/vka_hal.c and vka_readiness.c (igawa6).
 
-use core::ffi::c_char;
+use core::ffi::{CStr, c_char};
 
 /// Vulkan driver IDs matching `VkDriverId`.
 pub const VK_DRIVER_ID_MESA_RADV: i32 = 3;
@@ -479,24 +479,34 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
     }
 }
 
-pub fn backend_name_str(backend: PnGpuBackend) -> &'static str {
+fn backend_name(backend: PnGpuBackend) -> &'static CStr {
     match backend {
-        PnGpuBackend::TurnipAdreno => "TurnipAdreno",
-        PnGpuBackend::QualcommStock => "QualcommStock",
-        PnGpuBackend::MaliStock => "MaliStock",
-        PnGpuBackend::MaliPanVk => "MaliPanVk",
-        PnGpuBackend::XclipseRadv => "XclipseRadv",
-        PnGpuBackend::PowerVr => "PowerVr",
-        PnGpuBackend::GenericFallback => "GenericFallback",
+        PnGpuBackend::TurnipAdreno => c"TurnipAdreno",
+        PnGpuBackend::QualcommStock => c"QualcommStock",
+        PnGpuBackend::MaliStock => c"MaliStock",
+        PnGpuBackend::MaliPanVk => c"MaliPanVk",
+        PnGpuBackend::XclipseRadv => c"XclipseRadv",
+        PnGpuBackend::PowerVr => c"PowerVr",
+        PnGpuBackend::GenericFallback => c"GenericFallback",
+    }
+}
+
+pub fn backend_name_str(backend: PnGpuBackend) -> &'static str {
+    backend_name(backend).to_str().expect("ASCII backend name")
+}
+
+fn mem_strategy_name(strategy: PnMemStrategy) -> &'static CStr {
+    match strategy {
+        PnMemStrategy::PlacedMap => c"PlacedMap",
+        PnMemStrategy::ExportedAlias => c"ExportedAlias",
+        PnMemStrategy::ShadowBufferPool => c"ShadowBufferPool",
     }
 }
 
 pub fn mem_strategy_name_str(strategy: PnMemStrategy) -> &'static str {
-    match strategy {
-        PnMemStrategy::PlacedMap => "PlacedMap",
-        PnMemStrategy::ExportedAlias => "ExportedAlias",
-        PnMemStrategy::ShadowBufferPool => "ShadowBufferPool",
-    }
+    mem_strategy_name(strategy)
+        .to_str()
+        .expect("ASCII memory strategy name")
 }
 
 #[unsafe(no_mangle)]
@@ -539,26 +549,12 @@ pub unsafe extern "C" fn pn_hal_evaluate(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_backend_name(backend: PnGpuBackend) -> *const c_char {
-    let s: &'static [u8] = match backend {
-        PnGpuBackend::TurnipAdreno => b"TurnipAdreno\0",
-        PnGpuBackend::QualcommStock => b"QualcommStock\0",
-        PnGpuBackend::MaliStock => b"MaliStock\0",
-        PnGpuBackend::MaliPanVk => b"MaliPanVk\0",
-        PnGpuBackend::XclipseRadv => b"XclipseRadv\0",
-        PnGpuBackend::PowerVr => b"PowerVr\0",
-        PnGpuBackend::GenericFallback => b"GenericFallback\0",
-    };
-    s.as_ptr().cast()
+    backend_name(backend).as_ptr()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_mem_strategy_name(strategy: PnMemStrategy) -> *const c_char {
-    let s: &'static [u8] = match strategy {
-        PnMemStrategy::PlacedMap => b"PlacedMap\0",
-        PnMemStrategy::ExportedAlias => b"ExportedAlias\0",
-        PnMemStrategy::ShadowBufferPool => b"ShadowBufferPool\0",
-    };
-    s.as_ptr().cast()
+    mem_strategy_name(strategy).as_ptr()
 }
 
 #[unsafe(no_mangle)]

@@ -62,7 +62,7 @@ fn find_cbindgen() -> Option<PathBuf> {
 }
 
 #[test]
-fn backend_classification_and_names_cover_all_five_backends() {
+fn backend_classification_and_names_cover_all_backends() {
     assert_eq!(
         pn_hal_classify_backend(VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, VK_API_1_3),
         PnGpuBackend::TurnipAdreno
@@ -114,6 +114,7 @@ fn backend_classification_and_names_cover_all_five_backends() {
         (PnGpuBackend::MaliStock, "MaliStock"),
         (PnGpuBackend::MaliPanVk, "MaliPanVk"),
         (PnGpuBackend::XclipseRadv, "XclipseRadv"),
+        (PnGpuBackend::PowerVr, "PowerVr"),
         (PnGpuBackend::GenericFallback, "GenericFallback"),
     ] {
         assert_eq!(backend_name_str(b), expected);
