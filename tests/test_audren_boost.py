@@ -90,5 +90,25 @@ class TestSchedulerShadow(unittest.TestCase):
         self.assertIn("#if defined(PN_HAS_RT_SCHEDULER) && PN_HAS_RT_SCHEDULER", h)
 
 
+class TestConcealment(unittest.TestCase):
+    """DM_AUDIO_CONCEAL: off by default, nothing without rt-scheduler, both fill places (the callback's pull and the feeder ring's take)."""
+
+    src = (ROOT / "engine" / "host" / "hle_audio.c").read_text(encoding="utf-8")
+
+    def test_switch(self) -> None:
+        self.assertIn('static int conceal_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_AUDIO_CONCEAL"); on = PN_SCHED(e && atoi(e) != 0, ((void)e, 0)); } return on; }', self.src)
+
+    def test_both_fill_places(self) -> None:
+        pull = self.src[self.src.index("static uint64_t pull_x("):]
+        pull = pull[:pull.index("\n}\n")]
+        self.assertIn("memset(dst, 0, n); gapb = n; break; }", pull)
+        self.assertIn("pn_sched_audio_conceal_fill(&a->cc, s16, (n0 - gapb) / fb, gapb / fb, (uint32_t)a->ch)", pull)
+        # before the volume, so the fade is scaled like the samples around it
+        self.assertLess(pull.index("pn_sched_audio_conceal_fill"), pull.index("uint32_t vb = atomic_load_explicit(&a->vol"))
+        take = self.src[self.src.index("static void aa_take("):]
+        take = take[:take.index("\n}\n")]
+        self.assertIn("pn_sched_audio_conceal_fill(&a->cc, (int16_t *)dst, n, frames - n, (uint32_t)o->ch)", take)
+
+
 if __name__ == "__main__":
     unittest.main()

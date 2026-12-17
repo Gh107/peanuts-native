@@ -202,6 +202,11 @@ typedef struct PnAudioGapReport {
 typedef struct PnAudioConceal {
     int16_t last[PN_AUDIO_CONCEAL_MAX_CHANNELS];
     uint32_t ramp_in;
+    /**
+     * Frames of the current gap already faded out: a gap that goes on into the next call goes on
+     * fading from there (a callback of 96 to 192 frames is shorter than the fade).
+     */
+    uint32_t out_pos;
 } PnAudioConceal;
 
 /**

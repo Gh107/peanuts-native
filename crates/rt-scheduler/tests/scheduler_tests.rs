@@ -367,11 +367,44 @@ fn conceal_short_gap_mid_ramp_and_gap_after_gap() {
     let faded = (14400 * 4 / n) as i16; // the fifth frame of the ramp: k = 4
     assert_eq!(b[4], faded);
     assert_eq!(b[5], (faded as i32 * (n - 1) / n) as i16);
-    // a gap right after a gap (no data between): silence from the zeroed last frame
+    // the gap goes on into the next call (no data between): the fade goes on from where it stopped
     let mut g = vec![123i16; 4];
     c.fill(&mut g, 0, 4, 1);
-    assert!(g.iter().all(|&v| v == 0));
+    for (f, &v) in g.iter().enumerate() {
+        assert_eq!(v, (faded as i32 * (n - 1 - 3 - f as i32) / n) as i16);
+    }
     assert_eq!(c.ramp_in, PN_AUDIO_CONCEAL_FRAMES);
+    assert_eq!(c.out_pos, 7);
+}
+
+#[test]
+fn conceal_fade_out_spans_short_callbacks() {
+    // stereo callbacks of 96 frames, shorter than the 144-frame fade: one smooth fade over two calls, then silence
+    let n = PN_AUDIO_CONCEAL_FRAMES as usize;
+    let mut c = PnAudioConceal::default();
+    let mut a = vec![20000i16; 96 * 2];
+    c.fill(&mut a, 96, 0, 2);
+    let mut left = Vec::new();
+    for _ in 0..3 {
+        let mut gap = vec![0i16; 96 * 2];
+        c.fill(&mut gap, 0, 96, 2);
+        left.extend(gap.chunks(2).map(|f| f[0]));
+    }
+    assert!(
+        left.windows(2).all(|w| w[1] <= w[0]),
+        "monotonic across the call boundaries"
+    );
+    assert_eq!(left[0], (20000 * (n as i32 - 1) / n as i32) as i16);
+    assert_eq!(
+        left[96],
+        (20000 * (n as i32 - 1 - 96) / n as i32) as i16,
+        "the second call goes on, no step to silence"
+    );
+    assert!(left[n - 1..].iter().all(|&v| v == 0));
+    // data again: the fade-out position starts over
+    let mut d = vec![20000i16; 4];
+    c.fill(&mut d, 2, 0, 2);
+    assert_eq!(c.out_pos, 0);
 }
 
 #[test]

@@ -1,10 +1,11 @@
-// nn::audio AudioOut: the game (FMOD nx output layer) appends PCM buffers block by block; once played the system puts them back on the "released" queue and signals the event.
-// Host: real audio output = CoreAudio AudioUnit (Mac DefaultOutput / iOS RemoteIO); silent sink = consumes buffers in real time (no sound, pacing matches the real device).
+// nn::audio AudioOut: the game (FMOD nx output layer) appends PCM buffers block by block; once played the system puts them back on the "released" queue and signals the event. Host: real audio output = CoreAudio AudioUnit (Mac DefaultOutput / iOS RemoteIO); silent sink = consumes buffers in real time (no sound, pacing matches the real device).
 //       iOS defaults to real audio output (the product must have sound), tests that want silence set DM_AUDIO=0 explicitly; Mac defaults to the silent sink (replay / gate checks are silent), DM_AUDIO=1 for real audio output.
 // The contents of AudioOut / AudioOutBuffer / AudioOutParameter are read and written only through the interfaces below; the host defines its own internal layout and only writes the front part of the structs (AudioOut: the SDK's own fields, au_info).
 #include "hle.h"
 #include "../include/pn_rt_env.h"
-#include "../include/pn_scheduler.h"   // PEANUTS: the buffer depth rule's shadow in Rust (stats_take); PN_SCHED keeps it out where rt-scheduler is not linked
+#include "../include/pn_scheduler.h"   // PEANUTS: the buffer depth rule's shadow in Rust (stats_take) and underrun concealment; PN_SCHED keeps them out where rt-scheduler is not linked
+// PEANUTS: DM_AUDIO_CONCEAL=1 (read once; off by default, and nothing without rt-scheduler): an underrun's gap fades out from the last frame over 3 ms and the data after it fades back in, instead of a step to silence and back (heard as a crackle; a game throttled below 30 fps underran 184 times in 49 minutes)
+static int conceal_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_AUDIO_CONCEAL"); on = PN_SCHED(e && atoi(e) != 0, ((void)e, 0)); } return on; }
 #include <aaudio/AAudio.h>
 #include "android/av_android.h"
 typedef struct aa_out *au_t; typedef int32_t au_status_t;   // an AAudio stream per output (below), in the AudioUnit's place
@@ -42,11 +43,10 @@ typedef struct {
     uint64_t wd_n, wd_t;               // watchdog: callback count last seen and when it last moved (under g_aos_lock)
     int stalled, retry_ms; uint64_t retry_at;   // the device stopped calling back (or would not start): the silent sink stands in and the watchdog retries the AudioUnit at retry_at, backing off
     int host_out;                      // PEANUTS: the in-process audio renderer's output (dm_pcmout_open): no feeder ring by default (aa_open)
-    PnAudioDepth depth;                // PEANUTS: the depth rule (rt-scheduler) fed with each stats window's underruns: what it would keep, logged beside the fixed depth
+    PnAudioDepth depth; PnAudioConceal cc;   // PEANUTS: the depth rule (rt-scheduler) fed with each stats window's underruns, logged beside the fixed depth; the concealment of what the device plays (DM_AUDIO_CONCEAL)
 } aout;
 
-// Registry of open outputs: suspended / resumed all at once by the front-end lifecycle (going to background).
-// g_aos_lock also serializes every backend change (Start / Stop / suspend / resume). Start used to mark the output started and pick its backend outside it: a suspend in between
+// Registry of open outputs: suspended / resumed all at once by the front-end lifecycle (going to background). g_aos_lock also serializes every backend change (Start / Stop / suspend / resume). Start used to mark the output started and pick its backend outside it: a suspend in between
 // started a silent sink, then Start started a second one over the same single-consumer queues (or the AudioUnit beside it); a Stop racing a suspend joined a sink that never existed
 #define AOMAX 8
 static aout *g_aos[AOMAX];
@@ -78,8 +78,7 @@ static void *event_notify(void *p) {
         plat_sem_wait_ns(a->notify_sem, -1);
         if (atomic_exchange_explicit(&a->notify_pending, 0, memory_order_acq_rel) && a->event)
             hle_signal_system_event(a->event);
-        // Acquire a producer that saw the old armed=1, so the pending recheck cannot miss its release. Otherwise the producer or our re-arm posts.
-        // A release-only store permits pending=1/armed=0 with both sides asleep.
+        // Acquire a producer that saw the old armed=1, so the pending recheck cannot miss its release. Otherwise the producer or our re-arm posts. A release-only store permits pending=1/armed=0 with both sides asleep.
         atomic_exchange_explicit(&a->notify_armed, 0, memory_order_acq_rel);
         if (!atomic_load_explicit(&a->notify_run, memory_order_acquire)) break;
         if (atomic_load_explicit(&a->notify_pending, memory_order_acquire) &&
@@ -92,14 +91,14 @@ static void *event_notify(void *p) {
 // Take n bytes from the pending queue and hand them to the output side; once a whole block has played, move it to released and notify the ordinary thread.
 static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // PEANUTS: pad 0 (the feeder thread, aa_feeder) takes what is queued, counts and pads nothing, and returns the bytes it took; pad 1 is the callback's
     int released = 0;
-    int16_t *s16 = (int16_t *)dst; const uint64_t n0 = n;
+    int16_t *s16 = (int16_t *)dst; const uint64_t n0 = n; uint64_t gapb = 0;   // (gapb: the bytes zero-filled at the end, for the concealment)
     uint32_t qh = atomic_load_explicit(&a->q_head, memory_order_relaxed);
     while (n) {
         uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_acquire);
         if (qh == qt || atomic_load_explicit(&a->state, memory_order_acquire) != STATE_STARTED) {
             if (!pad) break;   // PEANUTS
             if (qh == qt && atomic_load_explicit(&a->state, memory_order_acquire) == STATE_STARTED) { atomic_fetch_add(&a->under_n, 1); atomic_fetch_add(&a->under_b, n); }
-            memset(dst, 0, n); break; }
+            memset(dst, 0, n); gapb = n; break; }
         gbuf *b = a->q[qh & (QMAX - 1)];
         uint64_t k = b->size - a->pos; if (k > n) k = n;
         memcpy(dst, (uint8_t *)b->ptr + a->pos, k);
@@ -115,6 +114,7 @@ static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // PEANUT
             a->pos = 0; released = 1;
         }
     }
+    if (pad && a->ch > 0 && conceal_on()) { uint64_t fb = 2u * (uint64_t)a->ch; PN_SCHED(pn_sched_audio_conceal_fill(&a->cc, s16, (n0 - gapb) / fb, gapb / fb, (uint32_t)a->ch), ((void)fb, (void)gapb)); }   // PEANUTS: fade in after a gap, fade out into this one
     uint64_t ns = (n0 - (pad ? 0 : n)) / 2;   // PEANUTS: the samples taken (all n0 when padded)
     uint32_t vb = atomic_load_explicit(&a->vol, memory_order_relaxed);
     if (vb != 0x3f800000u) {   // the output's volume (SetAudioOutVolume), as the audout session applies it to the PCM16 it plays; saturating
@@ -128,8 +128,7 @@ static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // PEANUT
     return pad ? n0 : n0 - n;   // PEANUTS
 }
 
-// A six-channel output (front-left front-right center LFE back-left back-right) goes to the device as stereo, downmixed here with the audio renderer's default Q15 coefficients (hle_audren.c):
-// Core Audio's own 6 → 2 mapping keeps only the front pair, so voices on the center (Luigi's Mansion 3) and the back channels were silent. The queue still takes all six guest channels,
+// A six-channel output (front-left front-right center LFE back-left back-right) goes to the device as stereo, downmixed here with the audio renderer's default Q15 coefficients (hle_audren.c): Core Audio's own 6 → 2 mapping keeps only the front pair, so voices on the center (Luigi's Mansion 3) and the back channels were silent. The queue still takes all six guest channels,
 // in blocks through a stack buffer (no allocation in the real-time callback)
 static void pull(aout *a, uint8_t *dst, uint64_t n) { pull_x(a, dst, n, 1); }   // PEANUTS
 static int device_channels(const aout *a) { return a->ch == 6 ? 2 : a->ch; }
@@ -211,6 +210,7 @@ static void aa_take(struct aa_out *o, uint8_t *dst, uint64_t frames) {
         memset(dst + (size_t)n * 2 * o->ch, 0, (size_t)(frames - n) * 2 * o->ch);
         if (atomic_load_explicit(&a->state, memory_order_acquire) == STATE_STARTED) { atomic_fetch_add(&a->under_n, 1); atomic_fetch_add(&a->under_b, (frames - n) * 2 * (uint64_t)a->ch); }
     }
+    if (o->ch > 0 && conceal_on()) PN_SCHED(pn_sched_audio_conceal_fill(&a->cc, (int16_t *)dst, n, frames - n, (uint32_t)o->ch), (void)0);   // PEANUTS: fade in after a gap, fade out into this one (a->cc: the feeder's pull pads nothing)
 }
 static aaudio_data_callback_result_t aa_render(AAudioStream *s, void *ctx, void *data, int32_t frames) {
     (void)s; struct aa_out *o = ctx; aout *a = o->a;

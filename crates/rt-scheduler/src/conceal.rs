@@ -18,6 +18,9 @@ pub const PN_AUDIO_CONCEAL_MAX_CHANNELS: usize = 8;
 pub struct PnAudioConceal {
     pub last: [i16; PN_AUDIO_CONCEAL_MAX_CHANNELS],
     pub ramp_in: u32,
+    /// Frames of the current gap already faded out: a gap that goes on into the next call goes on
+    /// fading from there (a callback of 96 to 192 frames is shorter than the fade).
+    pub out_pos: u32,
 }
 
 impl PnAudioConceal {
@@ -53,17 +56,25 @@ impl PnAudioConceal {
         }
         if data > 0 {
             self.last[..ch].copy_from_slice(&buf[(data - 1) * ch..data * ch]);
+            self.out_pos = 0;
         }
         if gap == 0 {
             return;
         }
         for f in 0..gap {
-            let k = if f < n as usize { n - 1 - f as i32 } else { 0 };
+            let pos = self.out_pos as usize + f;
+            let k = if pos < n as usize {
+                n - 1 - pos as i32
+            } else {
+                0
+            }; // faded out: a longer gap stays silent
             for c in 0..ch {
                 buf[(data + f) * ch + c] = (self.last[c] as i32 * k / n) as i16;
             }
         }
-        self.last = [0; PN_AUDIO_CONCEAL_MAX_CHANNELS]; // faded out: a longer gap stays silent
+        self.out_pos = self
+            .out_pos
+            .saturating_add(gap.min(u32::MAX as usize) as u32);
         self.ramp_in = PN_AUDIO_CONCEAL_FRAMES;
     }
 }
