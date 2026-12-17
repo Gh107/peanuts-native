@@ -51,6 +51,21 @@ class CheckCrateLayersTest(unittest.TestCase):
         self.assertIn("crates/new-crate: no layer; add it to LAYERS in scripts/check_crate_layers.py", bad)
         self.assertEqual(len(bad), 3, f"rt-rendergraph on rt-ir, peanuts-pack on archives and rt-config, a dev-dependency are fine: {bad}")
 
+    def test_testhost_reaches_the_runtime_and_tools_and_nothing_reaches_it(self) -> None:
+        self.crate("rt-config")
+        self.crate("rt-memory", {"rt-config": "rt-config"})
+        self.crate("conformance")
+        self.crate("desktop-host", {"rt-memory": "rt-memory", "conformance": "conformance"})
+        self.crate("rt-host", {"desktop": "desktop-host"})
+        self.crate("golden", dev={"desktop-host": "desktop-host"})   # dev-dependencies stay free
+        with mock.patch.dict(ccl.HEADER_GAPS, {}, clear=True):
+            bad = ccl.problems(self.tmp)
+        self.assertEqual(bad, ["crates/rt-host (link) depends on desktop-host (testhost): against the crate layers"])
+        self.crate("desktop-host-lib", kinds=["staticlib"])
+        with mock.patch.dict(ccl.LAYERS, {"desktop-host-lib": "testhost"}), mock.patch.dict(ccl.HEADER_GAPS, {}, clear=True):
+            self.assertIn("crates/desktop-host-lib (testhost) is a static library: only a link crate (rt-host) is; a host links that one",
+                          ccl.problems(self.tmp))
+
     def test_headers_need_their_parity_test(self) -> None:
         test = 'let h = root.join("pn_ir.h");\nlet out = Command::new(cbindgen_bin);\n'
         self.crate("rt-ir", files={"tests/header.rs": test})
