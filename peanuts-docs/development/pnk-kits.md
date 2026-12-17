@@ -118,8 +118,12 @@ own (`Pnc.kitEdits`). Converted layouts (RetroArch, ARMSX2) are not taken from a
 
 ## Making a kit
 
-This repository has no command that writes a `.pnk`. `pnk-format` has the writer (`build_pnk_zip`, and `sign_kit_toml` for `kit.sig`), which
-`crates/android-pack-jni/examples/pnk_ops_json.rs` uses for its test kits. Check a kit with `pnk-check probe` before it is shared, and never put a signing key into a kit or a commit.
+This repository has no command that writes a `.pnk`. Kits are made with [Mistel](https://github.com/davdxpx/mistel): it creates the kit
+project, adds the profile, typed patches and controller layouts, checks the no-game-data rule, exports the `.pnk` and signs it with a
+`kit.cert` that a root key of `pnk-keys` issued. The steps, with what each command was checked to do, are in
+[agents/09-pnk-kit.md](../agents/09-pnk-kit.md). The test kits of `crates/android-pack-jni/examples/pnk_ops_json.rs` use `pnk-format`'s writer
+(`build_pnk_zip`, and `sign_kit_toml` for `kit.sig`) directly. Check a kit with `pnk-check probe` before it is shared, and never put a signing
+key into a kit or a commit.
 
 ## Kit feed and overlay plan
 
