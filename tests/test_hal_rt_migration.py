@@ -80,9 +80,8 @@ class HalRtMigrationTests(unittest.TestCase):
                        "bcn_nvn_bit_c(", "thermal_from_sample_c(", "can_step_down_thermal_c("):
             self.assertNotIn(c_only, hal_c)
         for fn in (
-            "pn_hal_evaluate(",
+            "pn_hal_evaluate(&in, &prof);",
             "pn_hal_classify_backend(",
-            "pn_hal_lsfg_defaults(",
             "pn_hal_backend_name(",
             "pn_hal_mem_strategy_name(",
         ):

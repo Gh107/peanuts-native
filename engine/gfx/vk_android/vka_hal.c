@@ -154,27 +154,8 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
         .has_occlusion_query_precise = caps->has_occlusion_precise != 0,
     };
     struct PnHalProfile prof = {0};
-    if (!pn_hal_evaluate(&in, &prof)) {
-        uint8_t eff_mask = force_bcn_fb ? 0u
-                         : caps->bcn_mask_probed ? (uint8_t)(caps->bcn_native_mask & VKA_BCN_MASK_ALL)
-                         : caps->bcn_native ? VKA_BCN_MASK_ALL : 0u;
-        prof.backend = pn_hal_classify_backend((int32_t)caps->driver_id, caps->vendor_id, caps->api_version);
-        int prefer_fd = prof.backend == PnGpuBackend_QualcommStock && caps->fd_alias;
-        prof.mem_strategy = force_shadow ? PnMemStrategy_ShadowBufferPool
-                          : prefer_fd    ? PnMemStrategy_ExportedAlias
-                          : caps->placed ? PnMemStrategy_PlacedMap
-                          : caps->fd_alias ? PnMemStrategy_ExportedAlias
-                                           : PnMemStrategy_ShadowBufferPool;
-        prof.bcn_native = eff_mask != 0u;
-        prof.bcn_fallback = eff_mask != VKA_BCN_MASK_ALL;
-        prof.bcn_native_mask = eff_mask;
-        prof.lsfg_defaults = pn_hal_lsfg_defaults(prof.backend, has_null_desc != 0, false);
-        prof.device_tier = PnDeviceTier_MidRange;
-        prof.tex_cache_budget_mb = 512u;
-        prof.staging_budget_mb = 64u;
-        prof.packer_recommended_workers = 2u;
-        prof.packer_mem_budget_mb = 1536u;
-    }
+    // pn_hal_evaluate only rejects null pointers. Both arguments are local addresses.
+    pn_hal_evaluate(&in, &prof);
     g_hal_info = (vka_hal_info_t){
         .backend = (vka_backend_class_t)prof.backend,
         .mem_strategy = (vka_mem_strategy_t)prof.mem_strategy,
