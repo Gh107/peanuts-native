@@ -221,6 +221,13 @@ $(B)/t_audren_hold: t_audren_hold.c ../hle_audren.c ../hle.h ../dm.h $(GAME_H) |
 .PHONY: audren-hold
 audren-hold: $(B)/t_audren_hold
 	$(B)/t_audren_hold
+# PEANUTS: t_audren_hold again with crates/rt-scheduler linked: the shadow in h_ars_Update counts every first step where the update rule in Rust differs
+# from the C rule, and each case must end with none (g_sched_diff 0). Not part of run, which needs no cargo
+$(B)/t_audren_hold_rs: t_audren_hold.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_scheduler.h $(GAME_H) $(call RT_LIBS,scheduler) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(if $(filter Linux,$(shell uname -s)),$(PN_ASIF) -D_GNU_SOURCE) -I.. $(GINC) -o $@ t_audren_hold.c $(call RT_LINK,scheduler)
+.PHONY: audren-hold-rs
+audren-hold-rs: $(B)/t_audren_hold_rs
+	$(B)/t_audren_hold_rs
 $(B)/t_system_event: t_system_event.c ../hle_thread.c ../hle_sdk16.c ../hle_misc.c ../hle_bigstack.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_system_event.c ../hle_misc.c ../hle_bigstack.c
 .PHONY: system-event

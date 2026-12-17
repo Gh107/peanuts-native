@@ -17,6 +17,7 @@
 #include "hle.h"
 #include "../include/pn_rt_env.h"
 #include "../include/pn_scheduler.h"   // PEANUTS: the update rule's shadow in Rust (h_ars_Update); PN_SCHED keeps it out where rt-scheduler is not linked
+static _Atomic uint64_t g_sched_n, g_sched_diff;   // PEANUTS: the shadow's updates compared and first steps that differed (the host test t_audren_hold_rs checks 0)
 #include <math.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -98,8 +99,7 @@ HLE_FORCE("_ZN2nn5audio30GetAudioRendererWorkBufferSizeERKNS0_22AudioRendererPar
     { static int once; if (!once++) LOG("audren: work buffer guest %#zx, local CPU/manual renderer %#zx", guest_n, n); }
     return guest_n;
 }
-// ---------- rendering and output ----------
-// PEANUTS: one renderer's state (nxnative 18b435ac38 / a334797d12). Only the render thread and the updates of this renderer touch it, apart from the one lock over all renderers' rendering
+// ---------- rendering and output ---------- PEANUTS: one renderer's state (nxnative 18b435ac38 / a334797d12). Only the render thread and the updates of this renderer touch it, apart from the one lock over all renderers' rendering
 // (g_render_mu). This was one set of globals: a second renderer got no render thread, its updates rendered catch-up frames into the first one's output queue, about 10% of its frames
 // (Mario & Luigi: Brothership), and its own frames were never rendered otherwise
 enum { CQ = 4, AR_MAX = 4 };   // AR_MAX as g_rev below
@@ -657,9 +657,9 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
     // PEANUTS: an update with nothing rendered since the one before first waits for the render thread's next frame (at most 15 ms; DM_AUDREN_WAIT=0: no wait, as before), and renders a catch-up frame only when none came. The console's renderer runs by its own 5 ms timer whatever the game does, so a sound thread that wakes late and updates
     // twice in a row moves nothing there; a catch-up frame here ran the voices 5 ms ahead of the clock each time. Fire Emblem: Three Houses streams its music through a voice's four 5 ms wave buffers and refills them by the clock: one update in four rendered a catch-up frame, the voice reached buffers not refilled yet, and a quarter of the sounding blocks were exact copies of the block 20 ms before (crackle); Animal Crossing: New Horizons the same
     int hold = ar_holds(a);
-    { static _Atomic uint64_t sh_n, sh_diff; static int we = -2; if (we == -2) { const char *e = pn_env_get("DM_AUDREN_WAIT"); we = e ? atoi(e) != 0 : -1; } uint32_t ql = atomic_load(&a->cq_tail) - atomic_load(&a->cq_head); PnAudioUpdateInput si = {a->effects, we, a->updated, r == a->last_r, false, false, ql, CQ};   // PEANUTS: the rule below in Rust, its first step compared (a line per 8192 updates)
-      PnAudioUpdateStep cs = !(hold && a->updated && r == a->last_r) ? PnAudioUpdateStep_Pass : we != 0 && !ql ? PnAudioUpdateStep_WaitForFrame : ql >= CQ ? PnAudioUpdateStep_WaitForRoom : PnAudioUpdateStep_CatchUpQueued; if (PN_SCHED(pn_sched_audio_update_step(&si), ((void)si, cs)) != cs) atomic_fetch_add(&sh_diff, 1);
-      if (PN_SCHED(1, 0) && !((atomic_fetch_add(&sh_n, 1) + 1) & 8191)) LOG("audren: the update rule in Rust (rt-scheduler) took another first step than this one %llu times in %llu updates", (unsigned long long)atomic_load(&sh_diff), (unsigned long long)atomic_load(&sh_n)); }
+    { static int we = -2; if (we == -2) { const char *e = pn_env_get("DM_AUDREN_WAIT"); we = e ? atoi(e) != 0 : -1; } uint32_t ql = atomic_load(&a->cq_tail) - atomic_load(&a->cq_head); PnAudioUpdateInput si = {a->effects, we, a->updated, r == a->last_r, false, false, ql, CQ};   // PEANUTS: the rule below in Rust, its first step compared (a line per 8192 updates)
+      PnAudioUpdateStep cs = !(hold && a->updated && r == a->last_r) ? PnAudioUpdateStep_Pass : we != 0 && !ql ? PnAudioUpdateStep_WaitForFrame : ql >= CQ ? PnAudioUpdateStep_WaitForRoom : PnAudioUpdateStep_CatchUpQueued; if (PN_SCHED(pn_sched_audio_update_step(&si), ((void)si, cs)) != cs) atomic_fetch_add(&g_sched_diff, 1);
+      if (PN_SCHED(1, 0) && !((atomic_fetch_add(&g_sched_n, 1) + 1) & 8191)) LOG("audren: the update rule in Rust (rt-scheduler) took another first step than this one %llu times in %llu updates", (unsigned long long)atomic_load(&g_sched_diff), (unsigned long long)atomic_load(&g_sched_n)); }
     if (hold && a->updated && r == a->last_r) {   // PEANUTS: a->
         static int wait_on = -1; if (wait_on < 0) { const char *e = pn_env_get("DM_AUDREN_WAIT"); wait_on = !e || atoi(e); }
         if (wait_on && atomic_load(&a->cq_tail) == atomic_load(&a->cq_head)) {   // (no queued frame: the render thread renders its next one itself)   PEANUTS: a->
