@@ -64,7 +64,8 @@ pub fn audio_update_step(i: &PnAudioUpdateInput) -> PnAudioUpdateStep {
         return PnAudioUpdateStep::Pass;
     }
     let wait_on = i.wait_env != 0; // unset: on (the default), 0 or empty: off
-    if wait_on && !i.waited_for_frame && i.queue_len == 0 {
+    // after a wait for room the queue may have run empty: the catch-up frame is still rendered, as the C rule did
+    if wait_on && !i.waited_for_frame && !i.waited_for_room && i.queue_len == 0 {
         return PnAudioUpdateStep::WaitForFrame;
     }
     if i.queue_len >= i.queue_cap {

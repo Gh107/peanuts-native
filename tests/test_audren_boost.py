@@ -66,17 +66,30 @@ class TestAudrenBoost(unittest.TestCase):
         self.assertIn("uint64_t tl = now_ns(); render_lock(); tl = now_ns() - tl; st_lock_sum += tl; if (tl > st_lock_max) st_lock_max = tl; st_n++;", main)
 
 
-class TestSchedulerShadow(unittest.TestCase):
-    """The audio decisions in Rust (crates/rt-scheduler) run beside the C ones: only through PN_SCHED, whose fallback is the C
-    decision itself, so a host without rt-scheduler (the Apple hosts, the unit tests) compiles none of the calls and counts nothing."""
+class TestUpdateRuleFromScheduler(unittest.TestCase):
+    """The renderer update's rule is crates/rt-scheduler's: h_ars_Update asks it for each step and only waits and renders; the C copy of
+    the rule is gone, and the unit test links the library (engine/host/tests/Makefile), so its cases run the Rust rule."""
 
-    def test_update_rule_shadow(self) -> None:
+    def test_steps_come_from_rust(self) -> None:
         src = AUDREN.read_text(encoding="utf-8")
         self.assertIn('#include "../include/pn_scheduler.h"', src)
         upd = _func(src, "Result, h_ars_Update")
-        self.assertIn("PN_SCHED(pn_sched_audio_update_step(&si), ((void)si, cs)) != cs", upd)
-        # compared before the C rule runs, with the same inputs it reads
-        self.assertLess(upd.index("PnAudioUpdateInput si = {a->effects, we, a->updated, r == a->last_r"), upd.index("if (hold && a->updated && r == a->last_r) {"))
+        self.assertIn("(st = PN_SCHED(pn_sched_audio_update_step(&si), ((void)si, PnAudioUpdateStep_Pass))) != PnAudioUpdateStep_Pass", upd)
+        for step in ("PnAudioUpdateStep_WaitForFrame", "PnAudioUpdateStep_WaitForRoom", "PnAudioUpdateStep_CatchUpQueued"):
+            self.assertIn(step, upd)
+        self.assertIn("si.waited_for_frame = true; si.nothing_rendered_since = r == a->last_r; continue;", upd)
+        self.assertIn("si.waited_for_room = true; si.queue_len = t - atomic_load(&a->cq_head); continue;", upd)
+        # no second copy of the rule in C
+        self.assertNotIn("if (hold && a->updated && r == a->last_r)", upd)
+        self.assertNotIn("g_sched_diff", src)
+
+    def test_unit_test_links_the_rule(self) -> None:
+        mk = (ROOT / "engine" / "host" / "tests" / "Makefile").read_text(encoding="utf-8")
+        self.assertRegex(mk, r"\$\(B\)/t_audren_hold: .*\$\(call RT_LIBS,scheduler\)")
+        self.assertIn("-o $@ t_audren_hold.c $(call RT_LINK,scheduler)", mk)
+        # outside run, which needs no cargo
+        self.assertNotIn("run: $(B)/t_audren_hold", mk)
+        self.assertNotIn("\t$(B)/t_audren_hold\n\t$(B)/t_swkbd", mk)
 
     def test_depth_rule_shadow(self) -> None:
         src = (ROOT / "engine" / "host" / "hle_audio.c").read_text(encoding="utf-8")
