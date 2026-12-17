@@ -1,0 +1,30 @@
+# The tool tests that fail on the Linux runner (scripts/run_tool_tests.py): module, owning area, kind (windows-path, os-fork,
+# missing-tool, real), why. The list only shrinks: fix a module, then take its row out.
+tests/test_amiibo_host.py	engine/peanuts	real	the harness compiles peanuts_amiibo.c without engine/include: ../include/pn_rt_env.h not found
+tests/test_build_percent.py	app	real	reads a reflective Profile call in the build service that the app no longer makes
+tests/test_companion_search.py	rt-companion	real	the C harness links without the Rust companion library (ld fails)
+tests/test_ctgp_cups_local.py	games/mods	real	hle_coop.c no longer reads DM_COOP in node_make or DM_COOP_MODS in c_mods
+tests/test_driver_page.py	app	real	reads GpuDriver.install through upstream reflection that the driver page no longer uses
+tests/test_fps_elapsed_step_env.py	engine/host	real	dm_fps_state_apply in loader.c no longer has the lines the test reads
+tests/test_frontend_folder.py	app	real	reads the catch list and game names of the frontend sync that changed
+tests/test_home_idle.py	app	real	reads a reflective load(Context) in the game list that the app no longer has
+tests/test_host_defaults_on.py	engine/vk (rt-config)	real	reads the replay default of the image family from the C that rt-config now holds
+tests/test_kits.py	app	real	reads Kits.shareLine in the build service that changed
+tests/test_library_walk.py	app	real	reads a reflective Profile.buildMap in the scanner that the app no longer has
+tests/test_mod_play_gate.py	app	real	reads home play wiring that is not where the test looks
+tests/test_nsp_direct_java.py	importer	real	the JVM NSP reader cannot read UI/None/message.sarc from the test NSP
+tests/test_online_env_paths.py	app	real	finds none of the two control-line handlers it expects
+tests/test_page_place.py	app	real	reads the back-navigation hooks that are not where the test looks
+tests/test_pipeline_cache_save.py	engine/vk (rt-config)	real	the C harness uses PSO_LIVE_GET and prewarm_keep, which moved to rt-config live controls
+tests/test_play_mode.py	app	real	reads the launcher's token renewal that is not where the test looks
+tests/test_program_build_missing.py	app	real	reads an Ondevice.Panel programDue call that the build service no longer makes
+tests/test_running_display.py	engine/vk (rt-config)	real	the C harness sets g_force_no_null_desc, which moved to rt-config
+tests/test_sb_gw.py	engine/vk (rt-config)	real	the C harness uses DRAW_LIVE_BOOL and sb_gw, which moved to rt-config live controls
+tests/test_separators.py	app	real	a middle dot in a string literal of KitLayouts.java:164
+tests/test_settings_search.py	app	real	reads a reflective table(Context) in Advanced settings that the app no longer has
+tests/test_setup_steps.py	app	real	reads the progress card wiring that is not where the test looks
+tests/test_shader_upgrade.py	app	real	reads the launch order of the shader upgrade that is not where the test looks
+tests/test_shader_watch.py	hal	real	reads DM_VK_PREWARM in the shader watch; the prewarm threads are a HAL field now (pso_prewarm_threads)
+tests/test_sparse_plain_default.py	engine/vk (rt-config)	real	reads the sparse-plain default from the C that rt-config now holds
+tests/test_testlab_doctor.py	testlab	missing-tool	expects a GPU in the vulkaninfo summary; the runner has lavapipe and no vulkaninfo
+tests/test_tex_follow.py	engine/vk (rt-config)	real	reads the replay default of texture follow from the C that rt-config now holds

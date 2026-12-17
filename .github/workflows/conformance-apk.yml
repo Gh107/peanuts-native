@@ -1,4 +1,4 @@
-name: Android Conformance APK
+name: Android
 
 on:
   workflow_dispatch:
@@ -15,19 +15,10 @@ on:
       - 'engine/gfx/vk_android/lsfg/**'
       - 'app/src/conformance/**'
       - 'app/src/main/java/dev/peanuts/app/ConformanceActivity.java'
-      - 'crates/rt-config/**'
-      - 'crates/rt-gpu-hal/**'
-      - 'crates/rt-framegen/**'
-      - 'crates/rt-companion/**'
-      - 'crates/rt-rendergraph/**'
-      - 'crates/rt-memory/**'
-      - 'crates/rt-scheduler/**'
-      - 'crates/rt-pso/**'
-      - 'crates/rt-texture/**'
-      - 'crates/rt-host/**'
-      - 'crates/rt-ir/**'
-      - 'crates/spv-passes/**'
-      - 'crates/archives/**'
+      - 'crates/**'
+      - 'engine/include/**'
+      - 'app/host/**'
+      - 'app/build.gradle'
       - '.github/workflows/conformance-apk.yml'
   pull_request:
     branches: [dev, core-v2]
@@ -42,19 +33,10 @@ on:
       - 'engine/gfx/vk_android/lsfg/**'
       - 'app/src/conformance/**'
       - 'app/src/main/java/dev/peanuts/app/ConformanceActivity.java'
-      - 'crates/rt-config/**'
-      - 'crates/rt-gpu-hal/**'
-      - 'crates/rt-framegen/**'
-      - 'crates/rt-companion/**'
-      - 'crates/rt-rendergraph/**'
-      - 'crates/rt-memory/**'
-      - 'crates/rt-scheduler/**'
-      - 'crates/rt-pso/**'
-      - 'crates/rt-texture/**'
-      - 'crates/rt-host/**'
-      - 'crates/rt-ir/**'
-      - 'crates/spv-passes/**'
-      - 'crates/archives/**'
+      - 'crates/**'
+      - 'engine/include/**'
+      - 'app/host/**'
+      - 'app/build.gradle'
       - '.github/workflows/conformance-apk.yml'
 
 permissions:
@@ -70,7 +52,7 @@ defaults:
 
 jobs:
   conformance-apk:
-    name: Build Standalone Conformance APK
+    name: Conformance APK
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

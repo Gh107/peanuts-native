@@ -1,4 +1,6 @@
-name: Core Engine & Rust Workspace
+# The Rust core: rustfmt, cargo test and clippy, the vendor check and the tests that build with cargo or a JDK (scripts/rust_core_gate.py --ci rust),
+# and the generated C headers under the Android NDK's clang. The guards run in policy.yml; tests/test_ci_layout.py keeps the split.
+name: Rust
 
 on:
   push:
@@ -18,37 +20,12 @@ defaults:
   run:
     shell: bash
 
+# Actions are pinned to commit SHAs (the tag in the comment).
 jobs:
-  copyright-guard:
-    name: Maintainer Copyright Header Guard
+  rust:
+    name: Workspace, clippy and FFI tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    env:
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Enforce maintainer-only copyright headers (davdxpx / igawa6)
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python3 scripts/check_copyright_headers.py \
-              --base "${{ github.event.pull_request.base.sha }}" \
-              --pr-author "${{ github.event.pull_request.user.login }}"
-          else
-            python3 scripts/check_copyright_headers.py
-          fi
-          python3 -m unittest -v tests/test_copyright_headers.py
-
-  rust-core-gate:
-    name: Rust Core, FFI, and Conformance Gate
-    needs: [copyright-guard]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CI: "1"
       PYTHONUTF8: "1"
@@ -56,40 +33,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Rust toolchain, clippy, rustfmt
+        run: rustup component add clippy rustfmt
+      # The registry, git dependencies and the dependencies' build output, not the workspace crates' own (smaller than all of target);
+      # saved from pushes only, so a pull request cannot write a cache that main reads
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/bin
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            crates/target
-          key: ${{ runner.os }}-cargo-rust-core-${{ hashFiles('crates/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-rust-core-
-      - name: Install Python dependencies for golden rewriter parity
+          workspaces: crates -> target
+          save-if: ${{ github.event_name == 'push' }}
+      - name: cbindgen
+        run: command -v cbindgen >/dev/null 2>&1 || cargo install --locked cbindgen
+      - name: Python packages for the golden rewriter parity
         run: python -m pip install capstone lz4
-      - name: Ensure Rust toolchain, clippy, rustfmt, and cbindgen
-        run: |
-          rustup component add clippy rustfmt
-          if ! command -v cbindgen >/dev/null 2>&1; then
-            cargo install --locked cbindgen
-          fi
-      - name: Check Rust formatting (rustfmt edition 2024)
-        run: cargo fmt --manifest-path crates/Cargo.toml -p spv-passes -- --check
-      - name: Check Rust formatting on changed files (pull requests)
-        if: github.event_name == 'pull_request'
-        run: |
-          mapfile -t rs_files < <(git diff --name-only "${{ github.event.pull_request.base.sha }}..HEAD" -- 'crates/**/*.rs')
-          if [ "${#rs_files[@]}" -gt 0 ]; then
-            rustfmt --edition 2024 --check "${rs_files[@]}"
-          fi
-      - name: Configure JDK 17 and Android SDK env
+      - name: JDK 17 and Android SDK
         run: |
           if [ -n "${JAVA_HOME_17_X64:-}" ]; then
             echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
@@ -98,34 +57,34 @@ jobs:
           if [ -z "${ANDROID_HOME:-}" ] && [ -d "/usr/local/lib/android/sdk" ]; then
             echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
           fi
-      - name: Run unified Rust core gate
-        run: python3 scripts/rust_core_gate.py
-      - name: Syntax-check C ABI & conformance files with Android NDK clang
+      - name: rustfmt, cargo test, clippy, vendor check, Rust core unit tests
+        run: python3 scripts/rust_core_gate.py --ci rust
+
+  c-headers:
+    name: C headers under NDK clang
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The generated C ABI headers as C11 and C++17, the conformance files as Android C
         run: |
           NDK_ROOT=""
-          for d in "$ANDROID_HOME"/ndk/*; do
+          for d in "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/*; do
             if [ -x "$d/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang" ]; then
               NDK_ROOT="$d"
             fi
           done
           if [ -z "$NDK_ROOT" ]; then
-            echo "Android NDK not found on runner; skipping NDK clang check"
-            exit 0
+            echo "::error::no Android NDK with an API 33 clang on the runner"
+            exit 1
           fi
-          CC31="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
-          CXX31="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
-          CC33="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang"
-          "$CC31" -x c -std=c11 -Wall -Wextra -Werror -fsyntax-only -I engine/include \
-            engine/include/pn_engine_config.h engine/include/pn_gpu_hal.h \
-            engine/include/pn_framegen.h engine/include/pn_core_host_api.h \
-            engine/include/pn_memory.h engine/include/pn_rendergraph.h engine/include/pn_scheduler.h engine/include/pn_pso.h \
-            engine/include/pn_texture.h
-          "$CXX31" -x c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -I engine/include \
-            engine/include/pn_engine_config.h engine/include/pn_gpu_hal.h \
-            engine/include/pn_framegen.h engine/include/pn_core_host_api.h \
-            engine/include/pn_memory.h engine/include/pn_rendergraph.h engine/include/pn_scheduler.h engine/include/pn_pso.h \
-            engine/include/pn_texture.h
-          "$CC33" -D_GNU_SOURCE -D__ANDROID__ -Wall -Wextra -Wno-missing-field-initializers \
+          BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mapfile -t headers < <(grep -l cbindgen engine/include/pn_*.h)   # the generated headers (pn_rt_env.h is hand-written)
+          "$BIN/aarch64-linux-android31-clang" -x c -std=c11 -Wall -Wextra -Werror -fsyntax-only -I engine/include "${headers[@]}"
+          "$BIN/aarch64-linux-android31-clang++" -x c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -I engine/include "${headers[@]}"
+          "$BIN/aarch64-linux-android33-clang" -D_GNU_SOURCE -D__ANDROID__ -Wall -Wextra -Wno-missing-field-initializers \
             -Wno-unused-function -fsyntax-only \
             -I engine/include -I engine/gfx/vk_android -I engine/gfx/nvn/include \
             -I third_party/vulkan-headers/include -I engine/host -I engine/host/tests/memory_profile \

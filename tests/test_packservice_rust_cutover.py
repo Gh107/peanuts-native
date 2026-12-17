@@ -339,8 +339,10 @@ class PackServiceRustCutoverTests(unittest.TestCase):
             "engine/gfx/vk_android/lsfg/**",
             "app/src/conformance/**",
             "app/src/main/java/dev/peanuts/app/ConformanceActivity.java",
-            "crates/rt-gpu-hal/**",
-            "crates/rt-framegen/**",
+            "crates/**",
+            "engine/include/**",
+            "app/host/**",
+            "app/build.gradle",
             ".github/workflows/conformance-apk.yml",
         ):
             self.assertIn(required_path, wf)

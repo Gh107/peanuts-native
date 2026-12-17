@@ -14,6 +14,8 @@
 # Architecture guardrails and ratchet baselines
 /release/game-ids-allowlist.tsv @igawa6 @davdxpx
 /scripts/c_subsystem_baseline.json @igawa6 @davdxpx
+/scripts/run_tool_tests.py @igawa6 @davdxpx
+/tests/known_failures.tsv @igawa6 @davdxpx
 /scripts/driver_branch_baseline.json @igawa6 @davdxpx
 /scripts/shader_key_baseline.json @igawa6 @davdxpx
 # The C ABI headers: a cbindgen marker exempts a header from the C line ratchet

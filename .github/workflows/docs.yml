@@ -1,29 +1,10 @@
-name: Docs & Switch Reference
+name: Docs
 
 on:
   pull_request:
     branches: [main, dev, core-v2]
-    paths:
-      - 'peanuts-docs/**'
-      - 'CONTRIBUTING.md'
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'engine/**'
-      - 'crates/**'
-      - 'games/**'
-      - 'scripts/docs_style.py'
-      - 'packer/tests/test_docs.py'
-      - '.github/workflows/docs.yml'
   push:
     branches: [main, dev, core-v2]
-    paths:
-      - 'peanuts-docs/**'
-      - 'CONTRIBUTING.md'
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'scripts/docs_style.py'
-      - 'packer/tests/test_docs.py'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -39,7 +20,7 @@ defaults:
 
 jobs:
   docs-verify:
-    name: Markdown Links, Anchors, and Style
+    name: Links, anchors and style
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:

@@ -1,4 +1,4 @@
-name: Policy & Architecture Guards
+name: Guards
 
 on:
   pull_request:
@@ -21,9 +21,9 @@ defaults:
 
 jobs:
   policy-guards:
-    name: Architecture Purity, Copyright, and Hygiene
+    name: Architecture guards
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       PYTHONUTF8: "1"
     steps:
@@ -34,78 +34,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Enforce maintainer-only copyright headers (davdxpx / igawa6)
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python3 scripts/check_copyright_headers.py \
-              --base "${{ github.event.pull_request.base.sha }}" \
-              --pr-author "${{ github.event.pull_request.user.login }}"
-          else
-            python3 scripts/check_copyright_headers.py
-          fi
-      - name: Enforce zero game IDs in shared core and packer code
-        run: python3 scripts/check_game_ids.py --new
-      - name: Enforce core purity, anti-ratchet baselines, and LF line endings
+      # Every guard of scripts/rust_core_gate.py, one log section each, all of them even after a failure. A pull request gives its base,
+      # author and labels (copyright, core purity, C ratchet and density, ledger, publish hygiene); a push compares with what it replaced.
+      - name: Guards (copyright, game IDs, core purity, hot-path env, C ratchet and density, driver branches, shader keys, crate layers, working name, reflection, ledger, switch tables, LF, guard tests)
         env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python3 scripts/check_core_purity.py \
-              --base "$BASE_SHA" \
-              --pr-author "$PR_AUTHOR" \
-              --labels "$PR_LABELS" \
-              --summary-file "$GITHUB_STEP_SUMMARY"
-          else
-            python3 scripts/check_core_purity.py --check-tree
+          args=()
+          [ -n "$BASE" ] && args+=(--base "$BASE")
+          if [ "$EVENT" = "pull_request" ]; then
+            args+=(--pr-author "$PR_AUTHOR" --labels "$PR_LABELS" --check-publish "$BASE")
           fi
-      - name: Enforce zero hot-path getenv/VKA_ENV calls
-        run: python3 scripts/check_no_hotpath_env.py
-      - name: Enforce no new C subsystems and no C file growth (line ratchet)
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python3 scripts/check_no_new_c_subsystems.py --base "${{ github.event.pull_request.base.sha }}"
-          else
-            python3 scripts/check_no_new_c_subsystems.py
-          fi
-      - name: Enforce that changed C lines hold no more statements (the line ratchet is not met by packing)
-        if: github.event_name == 'pull_request'
-        run: python3 scripts/check_c_density.py --base "${{ github.event.pull_request.base.sha }}"
-      - name: Enforce driver checks only in the HAL (driver-branch ratchet)
-        run: python3 scripts/check_driver_branches.py
-      - name: Enforce no shader keys in engine code (shader-key ratchet)
-        run: python3 scripts/check_shader_keys.py
-      - name: Enforce crate layers and a cbindgen parity test for every generated C header
-        run: python3 scripts/check_crate_layers.py
-      - name: Enforce no version in the runtime's name
-        run: python3 scripts/check_no_working_name.py
-      - name: Enforce static Java dispatch (no internal reflection)
-        run: python3 scripts/check_no_internal_reflection.py
-      - name: Keep open knowledge-ledger rows with their C code
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # no base on a new branch, a manual run or a force push that dropped the old head
-          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || BASE_SHA=
-          python3 scripts/check_knowledge_ledger.py ${BASE_SHA:+--base "$BASE_SHA"}
-      - name: Syntax-check guard scripts
-        run: python3 -m py_compile scripts/check_*.py scripts/rust_core_gate.py
-      - name: Run policy guardrail unit tests
-        run: |
-          python3 -m unittest -v \
-            tests/test_copyright_headers.py \
-            tests/test_core_purity.py \
-            tests/test_check_no_hotpath_env.py \
-            tests/test_no_new_c_subsystems.py \
-            tests/test_check_c_density.py \
-            tests/test_check_driver_branches.py \
-            tests/test_no_working_name.py \
-            tests/test_check_shader_keys.py \
-            tests/test_check_crate_layers.py \
-            tests/test_no_internal_reflection.py \
-            tests/test_knowledge_ledger.py \
-            tests/test_protected_files.py
-      - name: Enforce publish hygiene on pull requests
-        if: github.event_name == 'pull_request'
-        run: sh scripts/check-publish.sh "${{ github.event.pull_request.base.sha }}"
+          python3 scripts/rust_core_gate.py --ci guards "${args[@]}"

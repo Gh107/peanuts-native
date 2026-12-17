@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Unified Rust core quality gate for local runs and CI."""
+"""Unified Rust core quality gate for local runs and CI.
+
+Locally every step runs. CI splits them by --ci: `rust` (rustfmt, cargo test and clippy, the vendor check, the Python and JVM unit tests
+of UNITTEST_MODULES) runs in the Rust workflow, `guards` (every guard script, the switch tables, the guard tests, LF) in the Guards
+workflow (.github/workflows/policy.yml); tests/test_ci_layout.py checks that each group has that one home."""
 
 from __future__ import annotations
 
@@ -11,8 +15,13 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+SELECT: set[str] = set()   # --ci: the step groups to run (empty: all)
+# Crates not yet in rustfmt's form (cargo fmt --check fails); a crate that is leaves the list, which only shrinks. The others must stay formatted
+FMT_PENDING = ["android-pack-jni", "archives", "conformance", "golden", "peanuts-pack", "rewriter", "rt-companion", "rt-config",
+               "rt-framegen", "rt-gpu-hal", "rt-pso", "shader-split"]
 
-UNITTEST_MODULES = [
+# The guard scripts' own tests: plain Python, the Guards workflow runs them
+GUARD_TEST_MODULES = [
     "tests/test_check_no_hotpath_env.py",
     "tests/test_no_new_c_subsystems.py",
     "tests/test_check_c_density.py",
@@ -21,11 +30,19 @@ UNITTEST_MODULES = [
     "tests/test_check_core_release.py",
     "tests/test_check_shader_keys.py",
     "tests/test_check_crate_layers.py",
-    "tests/test_check_rust_vendor.py",
     "tests/test_no_internal_reflection.py",
     "tests/test_knowledge_ledger.py",
     "tests/test_copyright_headers.py",
     "tests/test_core_purity.py",
+    "tests/test_protected_files.py",
+    "tests/test_ci_layout.py",
+    "tests/test_run_tool_tests.py",
+]
+
+# Tests of the Rust core that build with cargo, a JDK or the C toolchain: the Rust workflow runs them after cargo test.
+# Every other tests/test_*.py is a tool test (scripts/run_tool_tests.py)
+UNITTEST_MODULES = [
+    "tests/test_check_rust_vendor.py",
     "tests/test_conformance_hal.py",
     "tests/test_pnk_importer.py",
     "tests/test_rust_pack_bridge.py",
@@ -192,12 +209,51 @@ def resolve_sh() -> str:
     raise FileNotFoundError("POSIX 'sh' executable not found on PATH")
 
 
-def run_step(name: str, cmd: list[str], env: dict[str, str]) -> int:
-    print(f"=== {name} ===", flush=True)
+def run_step(name: str, cmd: list[str], env: dict[str, str], group: str = "guards") -> int:
+    if SELECT and group not in SELECT:
+        return 0
+    gh = os.environ.get("GITHUB_ACTIONS") == "true"   # one foldable section per step in the job's log
+    print(f"::group::{name}" if gh else f"=== {name} ===", flush=True)
     res = subprocess.run(cmd, cwd=REPO, env=env)
+    if gh:
+        print("::endgroup::", flush=True)
     if res.returncode != 0:
         print(f"FAILED: {name} (exit {res.returncode})", file=sys.stderr)
     return res.returncode
+
+
+def members() -> list[str]:
+    toml = (REPO / "crates" / "Cargo.toml").read_text(encoding="utf-8")
+    block = toml.split("members = [", 1)[1].split("]", 1)[0]
+    return [m.strip().strip('"') for m in block.split(",") if m.strip()]
+
+
+def check_fmt(env: dict[str, str]) -> int:
+    """rustfmt: every crate but FMT_PENDING is formatted; a pending crate that is formatted now must leave FMT_PENDING. Crate by crate,
+    not file by file: rustfmt follows a file's mod declarations, and a generated module is skipped on its mod line"""
+    if SELECT and "rust" not in SELECT:
+        return 0
+    print("=== rustfmt (crates in rustfmt's form) ===", flush=True)
+    pending = set(FMT_PENDING)
+    unknown = pending - set(members())
+    if unknown:
+        print(f"FMT_PENDING names no crate of the workspace: {sorted(unknown)}", file=sys.stderr)
+        return 1
+    bad = []
+    for crate in members():
+        ok = subprocess.run(["cargo", "fmt", "--manifest-path", "crates/Cargo.toml", "-p", crate, "--", "--check"], cwd=REPO, env=env,
+                            capture_output=True).returncode == 0
+        if crate in pending and ok:
+            bad.append(f"{crate} is formatted now: take it out of FMT_PENDING in scripts/rust_core_gate.py")
+        elif crate not in pending and not ok:
+            bad.append(f"{crate} is not in rustfmt's form: cargo fmt --manifest-path crates/Cargo.toml -p {crate}")
+    for b in bad:
+        print(b, file=sys.stderr)
+    if bad:
+        print("FAILED: rustfmt", file=sys.stderr)
+        return 1
+    print(f"rustfmt: ok ({len(members()) - len(pending)} crates formatted, {len(pending)} pending)")
+    return 0
 
 
 def check_lf_only() -> int:
@@ -224,15 +280,62 @@ def check_lf_only() -> int:
     return 0
 
 
+def commit_or_none(rev: str | None) -> str | None:
+    """rev if it names a commit here (a push's `before` is all zeros for a new branch, a shallow clone may not have it)"""
+    if not rev or set(rev) == {"0"}:
+        return None
+    ok = subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=REPO, capture_output=True).returncode == 0
+    return rev if ok else None
+
+
+def steps(py: str, cargo_flags: list[str], args: argparse.Namespace) -> list[tuple[str, str, list[str]]]:
+    """(group, name, command) of every step, in order: the quick guards first. A pull request's base and author (--base, --pr-author, --labels) turn
+    the checks that compare with a base into their pull-request form; without them they check the tree"""
+    base = commit_or_none(args.base or args.check_publish)
+    on_base = ["--base", base] if base else []
+    pr = ["--base", base, "--pr-author", args.pr_author] if base and args.pr_author else []
+    summary = ["--summary-file", os.environ["GITHUB_STEP_SUMMARY"]] if os.environ.get("GITHUB_STEP_SUMMARY") else []
+    purity = [*pr, "--labels", args.labels or "", *summary] if pr else ["--check-tree"]
+    guards = sorted(str(p.relative_to(REPO)) for p in (REPO / "scripts").glob("check_*.py"))
+    out = [
+        ("guards", "Maintainer copyright headers", [py, "scripts/check_copyright_headers.py", *pr]),
+        ("guards", "No game IDs in shared code", [py, "scripts/check_game_ids.py", "--new"]),
+        ("guards", "Core purity", [py, "scripts/check_core_purity.py", *purity]),
+        ("guards", "No getenv or VKA_ENV on hot paths", [py, "scripts/check_no_hotpath_env.py"]),
+        ("guards", "No new C subsystems, C line ratchet", [py, "scripts/check_no_new_c_subsystems.py", *on_base]),
+        ("guards", "C lines changed hold no more statements (no packing)", [py, "scripts/check_c_density.py", *on_base]),
+        ("guards", "Driver checks only in the HAL", [py, "scripts/check_driver_branches.py"]),
+        ("guards", "No shader keys in engine code", [py, "scripts/check_shader_keys.py"]),
+        ("guards", "Crate layers and C header parity tests", [py, "scripts/check_crate_layers.py"]),
+        ("guards", "No version in the runtime's name", [py, "scripts/check_no_working_name.py"]),
+        ("guards", "No internal reflection", [py, "scripts/check_no_internal_reflection.py"]),
+        ("guards", "Knowledge ledger rows stay with their C code", [py, "scripts/check_knowledge_ledger.py", *on_base]),
+        # the switch tables follow the code: a switch rt-config or the C reads has its row, meaning and Advanced tier
+        ("guards", "Switch table current (env_switches.tsv)", [py, "packer/env_switches.py", "--check"]),
+        ("guards", "Advanced settings table current (advanced_settings.tsv)", [py, "packer/advanced_switches.py", "--check"]),
+        ("guards", "Guard scripts compile", [py, "-m", "py_compile", *guards, "scripts/rust_core_gate.py", "scripts/run_tool_tests.py"]),
+        ("guards", "Guard unit tests", [py, "-m", "unittest", "-v", *GUARD_TEST_MODULES]),
+        ("rust", "Rust workspace tests (--locked)", ["cargo", "test", *cargo_flags, "--locked"]),
+        ("rust", "Rust workspace clippy (-D warnings)", ["cargo", "clippy", *cargo_flags, "--all-targets", "--", "-D", "warnings"]),
+        ("rust", "Rust dependencies vendorable (no binaries, licences, size)", [py, "scripts/check_rust_vendor.py"]),
+        ("rust", "Rust core Python & JVM unit tests", [py, "-m", "unittest", "-v", *UNITTEST_MODULES]),
+    ]
+    if args.check_publish:
+        out.append(("guards", f"Publish hygiene ({args.check_publish}..HEAD)", [resolve_sh(), "scripts/check-publish.sh", args.check_publish]))
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Peanuts Native Rust core quality gates.")
     parser.add_argument("--offline", action="store_true", help="Pass --offline to cargo commands")
-    parser.add_argument(
-        "--check-publish",
-        metavar="BASE_REF",
-        help="Also run scripts/check-publish.sh against BASE_REF",
-    )
+    parser.add_argument("--ci", choices=["rust", "guards"], action="append",
+                        help="run only these step groups, every step even after a failure (CI's split; default: all, stop at the first failure)")
+    parser.add_argument("--check-publish", metavar="BASE_REF", help="Also run scripts/check-publish.sh against BASE_REF")
+    parser.add_argument("--base", help="the commit to compare with (a pull request's base, a push's before)")
+    parser.add_argument("--pr-author", help="a pull request's author: the copyright and purity checks take their pull-request form")
+    parser.add_argument("--labels", help="a pull request's labels, comma-separated (check_core_purity.py)")
     args = parser.parse_args()
+    SELECT.update(args.ci or [])
 
     py = resolve_python()
     env = os.environ.copy()
@@ -244,156 +347,22 @@ def main() -> int:
         cargo_flags.append("--offline")
         env["CARGO_NET_OFFLINE"] = "true"   # the cargo builds inside the unit tests (test_mali_hal_shadow) stay offline too
 
-    rc = run_step(
-        "1. Rust workspace tests (--locked)",
-        ["cargo", "test", *cargo_flags, "--locked"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "2. Rust workspace clippy (-D warnings)",
-        ["cargo", "clippy", *cargo_flags, "--all-targets", "--", "-D", "warnings"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3. Hot-path getenv/VKA_ENV lint",
-        [py, "scripts/check_no_hotpath_env.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    base = ["--base", args.check_publish] if args.check_publish else []   # raised ceilings need a recorded exception
-    rc = run_step(
-        "3b. No-new-C-subsystems guardrail and C line ratchet",
-        [py, "scripts/check_no_new_c_subsystems.py", *base],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3b1. C lines changed since the base hold no more statements (the line ratchet is not met by packing)",
-        [py, "scripts/check_c_density.py", *base],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3b2. Driver-branch ratchet (driver checks only in the HAL)",
-        [py, "scripts/check_driver_branches.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    # the switch tables follow the code: a switch rt-config or the C reads has its row, meaning and Advanced tier (packer/env_switches.py, packer/advanced_switches.py)
-    for name, script in (("3b3. Switch table current (env_switches.tsv)", "packer/env_switches.py"),
-                         ("3b4. Advanced settings table current (advanced_settings.tsv)", "packer/advanced_switches.py")):
-        rc = run_step(name, [py, script, "--check"], env)
+    runs = [("rustfmt", lambda: check_fmt(env))]
+    runs += [(name, lambda name=name, cmd=cmd, group=group: run_step(name, cmd, env, group))
+             for group, name, cmd in steps(py, cargo_flags, args) if not SELECT or group in SELECT]
+    if not SELECT or "guards" in SELECT:
+        runs.append(("LF only in the Rust core files", check_lf_only))
+    failed: list[str] = []
+    for name, run in runs:
+        rc = run()
         if rc != 0:
-            return rc
-
-    rc = run_step(
-        "3b5. No version in the runtime's name",
-        [py, "scripts/check_no_working_name.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3b6. Shader-key ratchet (no shader keys in engine code)",
-        [py, "scripts/check_shader_keys.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3b7. Crate layers and C header parity tests",
-        [py, "scripts/check_crate_layers.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3b8. Rust dependencies vendorable (no binaries, licences, size)",
-        [py, "scripts/check_rust_vendor.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3c. No-internal-reflection guardrail",
-        [py, "scripts/check_no_internal_reflection.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3c2. Knowledge-ledger guardrail",
-        [py, "scripts/check_knowledge_ledger.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3d. Maintainer copyright header guardrail",
-        [py, "scripts/check_copyright_headers.py"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3e. Shared code game-ID & core purity guardrails",
-        [py, "scripts/check_game_ids.py", "--new"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "3f. Core tree purity & LF guardrail",
-        [py, "scripts/check_core_purity.py", "--check-tree"],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = run_step(
-        "4. Rust core Python & JVM unit tests",
-        [py, "-m", "unittest", "-v", *UNITTEST_MODULES],
-        env,
-    )
-    if rc != 0:
-        return rc
-
-    rc = check_lf_only()
-    if rc != 0:
-        return rc
-
-    if args.check_publish:
-        sh = resolve_sh()
-        rc = run_step(
-            f"6. Publish hygiene ({args.check_publish}..HEAD)",
-            [sh, "scripts/check-publish.sh", args.check_publish],
-            env,
-        )
-        if rc != 0:
-            return rc
-
+            failed.append(name)
+            if not SELECT:
+                return rc
+    if failed:
+        for name in failed:
+            print(f"::error title=Failed::{name}" if os.environ.get("GITHUB_ACTIONS") == "true" else f"FAILED: {name}", file=sys.stderr)
+        return 1
     print("ALL RUST CORE GATES PASSED")
     return 0
 
