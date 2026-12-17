@@ -68,6 +68,27 @@ fn make_kit(
     build_pnk_zip(kit_toml.as_bytes(), sig.as_deref(), &entries).expect("build_pnk_zip")
 }
 
+/// A kit whose compat module is the fix table and its SPIR-V module (tests/fixtures/compat/sample): for the launcher's choice of the tables a game loads.
+fn make_compat_kit(id: &str, title: &str, sign_seed: Option<&[u8; 32]>) -> Vec<u8> {
+    let table: &[u8] = include_bytes!("../../../tests/fixtures/compat/sample/compat.tsv");
+    let spv: &[u8] = include_bytes!("../../../tests/fixtures/compat/sample/noise.spv");
+    let rt_str = format!(
+        "format = \"pnk-runtime/1\"\n[engine]\nfamily = \"nintendo_sead\"\npreset = \"nintendo_sead_v1\"\n[metadata]\ntitle_id = \"{title}\"\nbaseline = 0\n"
+    );
+    let rt = rt_str.as_bytes();
+    let prof_sha = canonical_module_digest(&[("profile/runtime.toml", rt)]);
+    let compat_sha = canonical_module_digest(&[("compat/compat.tsv", table), ("compat/noise.spv", spv)]);
+    let kit_toml = format!(
+        "format = \"pnk/1\"\nid = \"{id}\"\ntitle_id = \"{title}\"\nname = \"Compat Test\"\nversion = \"1.0.0\"\n\
+        [abi]\ncore_api = 2\nmin_app = \"0.3.0\"\nprofile_schema = 8\nshader_chain = 2\n\
+        [game]\nprogram_id = \"{title}\"\nengine = \"nintendo\"\n[capabilities]\nruntime_tuning = true\n\
+        [modules]\nprofile = {{ sha256 = \"{prof_sha}\", impact = \"play\" }}\ncompat = {{ sha256 = \"{compat_sha}\", impact = \"play\" }}\n"
+    );
+    let sig = sign_seed.map(|seed| sign_kit_toml(seed, kit_toml.as_bytes()));
+    let entries = [("profile/runtime.toml", rt, false), ("compat/compat.tsv", table, false), ("compat/noise.spv", spv, false)];
+    build_pnk_zip(kit_toml.as_bytes(), sig.as_deref(), &entries).expect("build_pnk_zip")
+}
+
 fn main() {
     let out_dir = PathBuf::from(std::env::args().nth(1).expect("usage: pnk_ops_json <out_dir>"));
     fs::create_dir_all(&out_dir).unwrap();
@@ -106,6 +127,23 @@ fn main() {
     fs::write(out_dir.join("diff_fresh.json"), diff_kit_impact_files(&tier2_pnk, &inst_dir, &policy).unwrap()).unwrap();
     fs::write(out_dir.join("install_tier2_ok.json"), install_kit_file(&tier2_pnk, &inst_dir, &policy, true).unwrap()).unwrap();
     fs::write(out_dir.join("install_tier0_ok.json"), install_kit_file(&tier0_pnk, &out_dir.join("inst_tier0"), &policy, false).unwrap()).unwrap();
+
+    // the fix table: a signed game kit, the same unsigned, and an official fixes kit (tier 0) and one a trusted creator signed (tier 1)
+    for (name, id, title, seed) in [
+        ("compat_tier0", "peanuts/0100000000010000", "0100000000010000", Some(&official_seed)),
+        ("compat_tier2", "peanuts/0100000000010000", "0100000000010000", None),
+        ("fixes_tier0", "fixes", "0100000000020000", Some(&official_seed)),
+        ("fixes_tier1", "fixes", "0100000000020000", Some(&creator_seed)),
+    ] {
+        let kit = out_dir.join(format!("{name}.pnk"));
+        fs::write(&kit, make_compat_kit(id, title, seed)).unwrap();
+        fs::write(out_dir.join(format!("probe_{name}.json")), probe_kit_file(&kit, &policy).unwrap()).unwrap();
+        fs::write(
+            out_dir.join(format!("install_{name}.json")),
+            install_kit_file(&kit, &out_dir.join(format!("inst_{name}")), &policy, true).unwrap(),
+        )
+        .unwrap();
+    }
 
     fs::write(out_dir.join("diff_play.json"), diff_kit_impact_files(&tier2_update_play, &inst_dir, &policy).unwrap()).unwrap();
     fs::write(out_dir.join("diff_code.json"), diff_kit_impact_files(&tier2_update_code, &inst_dir, &policy).unwrap()).unwrap();

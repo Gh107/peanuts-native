@@ -744,6 +744,18 @@ uint32_t pn_compat_load(const char *text,
                         const char *dir);
 
 /**
+ * Loads the tables the launcher names in `DM_COMPAT_KITS` (`PnkStore.compat`: only signed kits', the game's kit first, then the
+ * `fixes` kit): `<from>=<folder>` entries separated by `;`, each folder a kit's `compat/` with its `compat.tsv` and the `.spv` files
+ * its rows name. Each goes to [`pn_compat_load`] with its `from` and folder; an entry that is not `<from>=<folder>` and a table that
+ * cannot be read become log lines (`pn_compat_line`). The core calls it once with `DM_COMPAT_KITS`, before `pn_compat_enable`,
+ * `pn_compat_facts` and any device. Returns the rows kept.
+ *
+ * # Safety
+ * `spec` must be null or NUL-terminated.
+ */
+uint32_t pn_compat_load_kits(const char *spec);
+
+/**
  * The running device; `tag` null or empty = the system driver, `title` 0 = none. Rows apply from this call on.
  *
  * # Safety

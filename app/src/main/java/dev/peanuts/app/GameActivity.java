@@ -1042,6 +1042,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     "HOME=" + files, "TMPDIR=" + getCacheDir(), "DM_BUILD_COMMIT=" + BuildConfig.NX_COMMIT,
                     "DM_CTL=" + new File(files, "ctl.txt"), "NX_EXIT_RECORD=" + ExitWatch.record(this)));   // live control lines (peanuts-docs/development/android/TESTING.md "Live control", tools/nxctl.sh); DM_CTL= in env.txt turns it off
             env.addAll(dev.peanuts.build.GenericProfile.envLines(this, id, packDir));   // PEANUTS: packDir: a modded variant's own profile.bin (GenericProfile)   // PEANUTS: -PnxGenericHost=true DM_PROFILE_PATH/DM_PROFILE_SEED; empty list otherwise
+            dev.peanuts.build.PnkStore.Compat compat = dev.peanuts.build.PnkStore.compat(this, id);   // the signed .pnk kits' fix tables (pnk-kits.md "Fix table"): the host loads them before any device
+            if (!compat.load.isEmpty()) env.add("DM_COMPAT_KITS=" + compat.env());
             if (Pack.guestVulkan(id)) {  // PEANUTS: authorize guest Vulkan only for a verified build, not an env.txt override.
                 String why = Pack.libraryProblem(packDir, id);
                 if (why != null) throw new IOException(why);
@@ -1176,6 +1178,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (String n : versionNotes(game, pack, id)) Native.note(n);   // PEANUTS: game versions, the pack's maker, each DLC's title ID and version (RunVersions)
             String unsignedKit = dev.peanuts.build.Kits.runNote(this, id, packDir);   // PEANUTS: a pack built with an unsigned build kit says so in the run log's start lines
             if (unsignedKit != null) Native.note(unsignedKit);
+            for (String n : compat.notes) Native.note(n);   // a kit's fix table left out, and why
             if (readinessEnv > 0) Native.note("[nxlaunch] readiness check: ran with the game's " + readinessEnv + " environment lines (all but the paths), set before the GPU driver's first device");
             for (String n : unknownNotes) Native.note(n);
             for (String n : quietNotes) Native.note(n);   // PEANUTS

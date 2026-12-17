@@ -643,6 +643,65 @@ pub unsafe extern "C" fn pn_compat_load(
     .unwrap_or(0)
 }
 
+/// The launcher's variable naming the signed kits' tables, which the core hands to [`pn_compat_load_kits`].
+pub const PN_COMPAT_KITS_ENV: &str = "DM_COMPAT_KITS";
+/// The largest `compat.tsv` [`pn_compat_load_kits`] reads: a fix table is a few lines.
+const KIT_TABLE_MAX: u64 = 4 << 20;
+
+/// Loads the tables the launcher names in `DM_COMPAT_KITS` (`PnkStore.compat`: only signed kits', the game's kit first, then the
+/// `fixes` kit): `<from>=<folder>` entries separated by `;`, each folder a kit's `compat/` with its `compat.tsv` and the `.spv` files
+/// its rows name. Each goes to [`pn_compat_load`] with its `from` and folder; an entry that is not `<from>=<folder>` and a table that
+/// cannot be read become log lines (`pn_compat_line`). The core calls it once with `DM_COMPAT_KITS`, before `pn_compat_enable`,
+/// `pn_compat_facts` and any device. Returns the rows kept.
+///
+/// # Safety
+/// `spec` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_compat_load_kits(spec: *const c_char) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or NUL-terminated per contract.
+        let Some(spec) = (unsafe { cstr(spec) }) else {
+            return 0;
+        };
+        let mut kept = 0;
+        for entry in spec.split(';').filter(|e| !e.is_empty()) {
+            let Some((from, dir)) = entry
+                .split_once('=')
+                .filter(|(f, d)| !f.is_empty() && !d.is_empty())
+            else {
+                state().pending.push_back(format!(
+                    "compat: DM_COMPAT_KITS entry '{entry}' is not <from>=<folder>; skipped"
+                ));
+                continue;
+            };
+            let path = std::path::Path::new(dir).join("compat.tsv");
+            let text = std::fs::metadata(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|m| {
+                    if m.len() > KIT_TABLE_MAX {
+                        Err(format!("larger than {} MiB", KIT_TABLE_MAX >> 20))
+                    } else {
+                        std::fs::read(&path).map_err(|e| e.to_string())
+                    }
+                });
+            let made =
+                text.and_then(|t| CString::new(t).map_err(|_| "holds a NUL byte".to_string()));
+            let (Ok(text), Ok(from_c), Ok(dir_c)) = (made, CString::new(from), CString::new(dir))
+            else {
+                state().pending.push_back(format!(
+                    "compat {from}: {} cannot be read; skipped",
+                    path.display()
+                ));
+                continue;
+            };
+            // SAFETY: three NUL-terminated strings that live through the call.
+            kept += unsafe { pn_compat_load(text.as_ptr(), from_c.as_ptr(), dir_c.as_ptr()) };
+        }
+        kept
+    }))
+    .unwrap_or(0)
+}
+
 /// The running device; `tag` null or empty = the system driver, `title` 0 = none. Rows apply from this call on.
 ///
 /// # Safety

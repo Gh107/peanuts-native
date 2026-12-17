@@ -25,7 +25,7 @@ pub use bcn::{
 };
 pub use clear_readback::{check_clear_readback, pn_gfx_clear_readback_check, rgba8_max_diff};
 pub use compat::{
-    pn_compat_draw_skip, pn_compat_enable, pn_compat_facts, pn_compat_line, pn_compat_load,
+    pn_compat_draw_skip, pn_compat_enable, pn_compat_facts, pn_compat_line, pn_compat_load, pn_compat_load_kits,
     pn_compat_spv_replace, pn_compat_switch, CompatRow, Effect, Facts,
 };
 pub use defaults::{

@@ -39,10 +39,10 @@ hex = "0.4"
 jni-sys = "0.4"
 mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
-pnk = { git = "https://github.com/davdxpx/pnk-crates", rev = "50fa86e2d833b3828c900c373f901f0d99a41a33" }
-pnk-format = { git = "https://github.com/davdxpx/pnk-crates", rev = "50fa86e2d833b3828c900c373f901f0d99a41a33" }
-pnk-patchops = { git = "https://github.com/davdxpx/pnk-crates", rev = "50fa86e2d833b3828c900c373f901f0d99a41a33" }
-pnk-profile = { git = "https://github.com/davdxpx/pnk-crates", rev = "50fa86e2d833b3828c900c373f901f0d99a41a33" }
+pnk = { git = "https://github.com/davdxpx/pnk-crates", rev = "f3b62453e2889fad043614701600bfdcd17b623e" }
+pnk-format = { git = "https://github.com/davdxpx/pnk-crates", rev = "f3b62453e2889fad043614701600bfdcd17b623e" }
+pnk-patchops = { git = "https://github.com/davdxpx/pnk-crates", rev = "f3b62453e2889fad043614701600bfdcd17b623e" }
+pnk-profile = { git = "https://github.com/davdxpx/pnk-crates", rev = "f3b62453e2889fad043614701600bfdcd17b623e" }
 rayon = "1.12"
 regex = "1"
 serde = { version = "1.0", features = ["derive"] }

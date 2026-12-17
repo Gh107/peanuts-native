@@ -533,6 +533,56 @@ public final class PnkStore {
         return out.toString();
     }
 
+    /** The kit id of the fixes kit: fixes across games and drivers, one compat.tsv, official only (peanuts-docs/development/pnk-kits.md "Fix table") */
+    public static final String FIXES_ID = "fixes";
+
+    /** The fix tables the game process loads (DM_COMPAT_KITS, rt-gpu-hal pn_compat_load_kits), and the lines its log gets about the ones it does not */
+    public static final class Compat {
+        /** "<kit id>@<version>=<the kit's compat folder>", the game's kit first, then the fixes kit */
+        public final List<String> load = new ArrayList<>();
+        /** [nxlaunch] lines: a kit's table that is not loaded, and why */
+        public final List<String> notes = new ArrayList<>();
+
+        /** DM_COMPAT_KITS's value, "" for none */
+        public String env() { return String.join(";", load); }
+    }
+
+    /**
+     * The compat/compat.tsv of the game's installed kit and of the fixes kit. Only a signed kit's table is loaded, as a build kit's patch tables are
+     * (BUILD-KITS.md "Trust"): the game's kit with a verified signature (tier 0 or 1), the fixes kit official (tier 0); any other is left out with a line.
+     */
+    public static Compat compat(File pnkRoot, String titleId) {
+        Compat out = new Compat();
+        InstalledKit game = isValidTitleId(titleId) ? installedMeta(pnkRoot, titleId) : null;
+        if (game != null) addCompat(out, pnkRoot, game, 1);
+        for (InstalledKit k : listInstalled(pnkRoot)) {
+            if (!isFixesKit(k) || (game != null && k.titleId.equals(game.titleId))) continue;
+            addCompat(out, pnkRoot, k, 0);
+            break;
+        }
+        return out;
+    }
+
+    public static boolean isFixesKit(InstalledKit k) {
+        return k != null && (FIXES_ID.equals(k.id) || k.id.endsWith("/" + FIXES_ID));
+    }
+
+    private static void addCompat(Compat out, File pnkRoot, InstalledKit k, int maxTier) {
+        File dir = new File(kitDir(pnkRoot, k.titleId), "compat");
+        if (!isReadableInside(dir, new File(dir, "compat.tsv"))) return;
+        String from = k.id + "@" + k.version;
+        if (!from.matches("[^=;\\s]+") || dir.getAbsolutePath().contains(";")) {
+            out.notes.add("[nxlaunch] compat " + from.replaceAll("\\s", "_") + ": its kit id or folder cannot be named in DM_COMPAT_KITS; its fix table is not loaded");
+            return;
+        }
+        if (!"verified".equals(k.signatureState) || k.tierLevel > maxTier) {
+            out.notes.add("[nxlaunch] compat " + from + ": not loaded, only a signed kit's fix table is (this kit: " + k.tier + ", signature " + k.signatureState
+                    + (maxTier == 0 ? "; the fixes kit must be official" : "") + ")");
+            return;
+        }
+        out.load.add(from + "=" + dir.getAbsolutePath());
+    }
+
     // ---- Context helper overloads ----
 
     public static File dir(Context c) {
@@ -568,6 +618,10 @@ public final class PnkStore {
 
     public static boolean remove(Context c, String titleId) {
         return remove(dir(c), titleId);
+    }
+
+    public static Compat compat(Context c, String titleId) {
+        return compat(dir(c), titleId);
     }
 
     public static void placeForPack(Context c, File repo, String titleId) throws IOException {

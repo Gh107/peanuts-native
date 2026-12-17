@@ -62,6 +62,19 @@ Rare `[[raw_cut]]` entries must be a multiple of 4 bytes, match `expect` length,
 
 `compat.toml` (`format = "pnk-compat/1"`) stores overall grade (`perfect` to `broken`), confidence (`device-verified`, `community-tested`, `experimental`), feature readiness (`native_screen_fill`, `fps_60`, `audio`, `saves`, `dual_screen_companion`, `online_local`), `[[known_issues]]`, and structured `[[device_reports]]` telemetry (`fps_avg`, `fps_p1`, `temp_c_avg`, `temp_c_peak`, `power_w_avg`, `cpu_frame_ms`, `gpu_frame_ms`, `ram_peak_mb`, `ram_drift_mb_per_min`, `render_passes_avg`).
 
+## Fix table (`compat/compat.tsv`)
+
+The `compat` module also carries a kit's fix table: `compat/compat.tsv`, one row a fix for devices and drivers that is known not to work otherwise, and the
+`.spv` files its `spv_replace` rows name, beside it in `compat/` (nothing else, no subfolder; `pnk-format` refuses any other file there). The rows, their
+effects and checks are the core's: `crates/rt-gpu-hal/src/compat.rs` reads them, `scripts/check_compat.py <kit folder>` checks them and belongs in a kit's
+build. Fixes for one game come in its kit; fixes across games in the official kit whose id is `fixes`.
+
+Only a signed kit's table is used, as a build kit's patch tables are: the game's kit with a verified signature (tier 0 or 1), the `fixes` kit official
+(tier 0). At a game's start the launcher (`PnkStore.compat`, `GameActivity`) names them in `DM_COMPAT_KITS`, the game's kit first, and the host hands each
+to `pn_compat_load` before any device is made (`pn_compat_load_kits` in `crates/rt-gpu-hal/src/compat.rs`, which the core calls with `DM_COMPAT_KITS` before `pn_compat_enable` and `pn_compat_facts`), with `<kit id>@<version>` as its name in the log and the kit's
+`compat/` folder for its `.spv` files. A table it leaves out gets a line in the game's log: `[nxlaunch] compat <kit id>@<version>: not loaded, only a
+signed kit's fix table is`.
+
 ## Controller layouts (`ux/*.pnc`)
 
 A kit can bring on-screen controller layouts for its game: each `ux/*.pnc` file (a version 2 `.pnc`, as the app exports it) is read at install, by file name. From each file only the game's part is taken (`Pnc.forGame`): the game's own layout and its other named layouts, or the file's layout for all games when it has none for the game. They are kept as the game's kit layouts (`KitLayouts`, pref `kit_layouts@<title ID>`), apart from the player's own (`layout@<title ID>`), and the game's page lets the player switch between Standard, their own and each kit layout (`layout_choice@<title ID>`). A name used twice gets a number. A player without a layout of their own for the game starts on the kit's first layout. The game's settings and the skin they name are kept as before, never over the player's (`Pnc.kitEdits`). Converted formats (RetroArch, ARMSX2) are not taken from a kit.

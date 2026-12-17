@@ -745,7 +745,38 @@ public final class PnkImporterJvmTest {
         check(new File(apkGameDir, "patches.py").isFile(), "existing pack repo preserved when .py rejected");
         check(!new File(packRepo, "games/" + idA + ".pnk.tmp").exists(), "no .pnk.tmp left behind");
 
+        // 14. Fix tables (PnkStore.compat): only a signed kit's compat/compat.tsv reaches the game, the game's kit before the official fixes kit.
+        File signedRoot = workDir.resolve("compat_signed").toFile(), unsignedRoot = workDir.resolve("compat_unsigned").toFile();
+        installFrom(opsDir, signedRoot, "compat_tier0", "0100000000010000");
+        installFrom(opsDir, signedRoot, "fixes_tier0", "0100000000020000");
+        PnkStore.Compat ok = PnkStore.compat(signedRoot, "0100000000010000");
+        String gameDir = PnkStore.kitDir(signedRoot, "0100000000010000").getAbsolutePath() + File.separator + "compat";
+        String fixesDir = PnkStore.kitDir(signedRoot, "0100000000020000").getAbsolutePath() + File.separator + "compat";
+        check(ok.load.equals(List.of("peanuts/0100000000010000@1.0.0=" + gameDir, "fixes@1.0.0=" + fixesDir)), "game kit then fixes kit: " + ok.load);
+        check(ok.notes.isEmpty() && ok.env().equals(String.join(";", ok.load)), "nothing left out: " + ok.notes);
+        check(new File(gameDir, "compat.tsv").isFile() && new File(gameDir, "noise.spv").isFile(), "the table and its module installed beside each other");
+        PnkStore.Compat other = PnkStore.compat(signedRoot, "0100000000030000");
+        check(other.load.equals(List.of("fixes@1.0.0=" + fixesDir)), "a game without a kit gets the fixes kit only: " + other.load);
+        installFrom(opsDir, unsignedRoot, "compat_tier2", "0100000000010000");
+        installFrom(opsDir, unsignedRoot, "fixes_tier1", "0100000000020000");
+        PnkStore.Compat refused = PnkStore.compat(unsignedRoot, "0100000000010000");
+        check(refused.load.isEmpty() && refused.env().isEmpty(), "an unsigned kit's table and a creator's fixes kit are not loaded: " + refused.load);
+        check(refused.notes.size() == 2 && refused.notes.get(0).startsWith("[nxlaunch] compat peanuts/0100000000010000@1.0.0: not loaded")
+                && refused.notes.get(1).contains("the fixes kit must be official"), "each says why: " + refused.notes);
+
         System.out.println("ok");
+    }
+
+    /** One kit as the import leaves it: pnk-ops' installed folder in its place, and its .installed.json */
+    private static void installFrom(Path opsDir, File root, String name, String titleId) throws Exception {
+        Path from = opsDir.resolve("inst_" + name), to = PnkStore.kitDir(root, titleId).toPath();
+        try (java.util.stream.Stream<Path> all = Files.walk(from)) {
+            for (Path p : (Iterable<Path>) all::iterator) {
+                Path t = to.resolve(from.relativize(p).toString());
+                if (Files.isDirectory(p)) Files.createDirectories(t); else Files.copy(p, t);
+            }
+        }
+        PnkStore.recordInstall(root, PnkImporter.parseProbeJson(read(opsDir, "probe_" + name + ".json")), PnkImporter.parseInstallJson(read(opsDir, "install_" + name + ".json")));
     }
 }
 """
@@ -762,6 +793,18 @@ def assert_host_profile(test, g, dump=("main", "rtld", "sdk", "subsdk0")):
     test.assertEqual(len(b), gen.layout_size())
     test.assertEqual(struct.unpack_from("<II", b, 0), (0x504E5052, gen.schema_version()))   # DM_PROFILE_MAGIC (profile_rt.h), DM_PROFILE_SCHEMA_VERSION
     test.assertNotEqual(b[:4], b"PNKP")
+
+
+class CompatWiring(unittest.TestCase):
+    def test_fix_tables_reach_the_host(self):
+        """the launcher names the signed kits' tables in DM_COMPAT_KITS; rt-gpu-hal's pn_compat_load_kits, which the core calls before any device, loads each"""
+        game = (ROOT / "app/src/main/java/dev/peanuts/app/GameActivity.java").read_text(encoding="utf-8")
+        self.assertIn('env.add("DM_COMPAT_KITS=" + compat.env())', game)
+        self.assertIn("for (String n : compat.notes) Native.note(n);", game)
+        loader = (ROOT / "crates/rt-gpu-hal/src/compat.rs").read_text(encoding="utf-8")
+        self.assertIn("pub unsafe extern \"C\" fn pn_compat_load_kits(", loader)
+        self.assertIn("uint32_t pn_compat_load_kits(const char *spec);", (ROOT / "engine/include/pn_gpu_hal.h").read_text(encoding="utf-8"))
+        self.assertIn('pub const PN_COMPAT_KITS_ENV: &str = "DM_COMPAT_KITS";', loader)
 
 
 class PnkImporterTests(unittest.TestCase):
