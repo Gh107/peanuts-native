@@ -18,6 +18,7 @@ tests/test_page_place.py	app	real	reads the back-navigation hooks that are not w
 tests/test_pipeline_cache_save.py	engine/vk (rt-config)	real	the C harness uses PSO_LIVE_GET and prewarm_keep, which moved to rt-config live controls
 tests/test_play_mode.py	app	real	reads the launcher's token renewal that is not where the test looks
 tests/test_program_build_missing.py	app	real	reads an Ondevice.Panel programDue call that the build service no longer makes
+tests/test_pso_classic_rp_prep.py	hal	real	the C harness compiles pp_prepare from vka_pso.c without rt-config and HAL headers (PSO_CFG_GET, vka_hal_mem_avail_mb), since 1e2f4c104c
 tests/test_running_display.py	engine/vk (rt-config)	real	the C harness sets g_force_no_null_desc, which moved to rt-config
 tests/test_sb_gw.py	engine/vk (rt-config)	real	the C harness uses DRAW_LIVE_BOOL and sb_gw, which moved to rt-config live controls
 tests/test_separators.py	app	real	a middle dot in a string literal of KitLayouts.java:164
