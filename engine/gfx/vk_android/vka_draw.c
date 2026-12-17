@@ -400,6 +400,7 @@ static void ub_flush(void) {
         if (batched) { s = (vka_span){.buf = batch.buf, .off = batch.off + boff, .ptr = (uint8_t *)batch.ptr + boff}; boff += (sz + 15) & ~(uint64_t)15; }
         else if (!vka_scratch(sz, 16, &s)) { VRED_ONCE("inline uniform update at %#llx (%llu bytes): no staging memory, the update is lost", (unsigned long long)dst, (unsigned long long)sz); continue; }
         memcpy(s.ptr, data, (size_t)sz);
+        vka_shadow_note_write(dst, sz);   // a GPU write into guest memory: the shadow pool copies it back after the fence
         for (uint64_t done = 0; done < sz;) {
             VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(dst + done, sz - done, &b, &o);   // PEANUTS: resolve virtual pool buffers
             if (!k) { UNPLACED(UNP_UPDATE, dst + done); VRED_ONCE("inline buffer update at %#llx is not in placed guest RAM", (unsigned long long)(dst + done)); break; }   // PEANUTS: counted
