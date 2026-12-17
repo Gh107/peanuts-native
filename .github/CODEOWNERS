@@ -28,6 +28,8 @@
 /scripts/check_game_ids.py @igawa6 @davdxpx
 /scripts/check_no_hotpath_env.py @igawa6 @davdxpx
 /scripts/check_no_new_c_subsystems.py @igawa6 @davdxpx
+/scripts/check_c_density.py @igawa6 @davdxpx
+/scripts/c_density_baseline.json @igawa6 @davdxpx
 /scripts/check_driver_branches.py @igawa6 @davdxpx
 /scripts/check_no_working_name.py @igawa6 @davdxpx
 /scripts/check_core_release.py @igawa6 @davdxpx

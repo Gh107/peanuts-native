@@ -1,0 +1,130 @@
+{
+ "lines": [
+  {
+   "path": "engine/host/hle_audio.c",
+   "code": "6fc4bec90e4e93f4",
+   "commit": "c12e1a4504",
+   "why": "grew from 48 to 136 characters of code"
+  },
+  {
+   "path": "engine/host/hle_audio.c",
+   "code": "08ca4592854c7ca4",
+   "commit": "c12e1a4504",
+   "why": "grew from 105 to 199 characters of code"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_draw.c",
+   "code": "d08a22ed13e9a861",
+   "commit": "fff9a2f041",
+   "why": "grew from 110 to 191 characters of code"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_draw.c",
+   "code": "b11cba31576737dd",
+   "commit": "5057075ce3",
+   "why": "grew from 147 to 228 characters of code"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka.h",
+   "code": "ad7998c94d60ec0e",
+   "commit": "c2f400bc67",
+   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_rg_facts.c",
+   "code": "40e16f4a1d51563f",
+   "commit": "c2f400bc67",
+   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_tex.c",
+   "code": "fcea464dbe696d54",
+   "commit": "9e72a57e85",
+   "why": "2 more statement(s) or condition(s) than the line it was (1 -> 3)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_tex.c",
+   "code": "3afdab6c50b8eb4b",
+   "commit": "9e72a57e85",
+   "why": "3 more statement(s) or condition(s) than the line it was (2 -> 5)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_tex.c",
+   "code": "b53083026c3b8df1",
+   "commit": "9e72a57e85",
+   "why": "3 more statement(s) or condition(s) than the line it was (2 -> 5)"
+  },
+  {
+   "path": "engine/host/hle_audio.c",
+   "code": "858603791fe3c20c",
+   "commit": "ae64f5be0d",
+   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
+  },
+  {
+   "path": "engine/host/hle_audio.c",
+   "code": "8421cb56c314f00a",
+   "commit": "ae64f5be0d",
+   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
+  },
+  {
+   "path": "engine/host/tests/t_audren_hold.c",
+   "code": "a2ea434acc40793e",
+   "commit": "bcc15db113",
+   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3)"
+  },
+  {
+   "path": "engine/host/tests/t_audio_feed.c",
+   "code": "e144dab15f827bea",
+   "commit": "16d6b022e2",
+   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_pso.c",
+   "code": "0c7b6ad989e255c9",
+   "commit": "9b7ff8ca74",
+   "why": "3 more statement(s) or condition(s) than the line it was (2 -> 5)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_tex.c",
+   "code": "ca5a3bc4bc5f52a1",
+   "commit": "ecd7ce2d1e",
+   "why": "11 more statement(s) or condition(s) than the line it was (4 -> 15)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_shader.c",
+   "code": "91dd4c556311ce63",
+   "commit": "0c03f64788",
+   "why": "2 more statement(s) or condition(s) than the line it was (2 -> 4)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka.h",
+   "code": "2746fe666d966b07",
+   "commit": "142133112d",
+   "why": "1 more statement(s) or condition(s) than the line it was (0 -> 1)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_rg_facts.c",
+   "code": "e281070a7cca6db2",
+   "commit": "142133112d",
+   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_rg_facts.c",
+   "code": "cd096b0079f0eeab",
+   "commit": "142133112d",
+   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_rg_facts.c",
+   "code": "fd2d830f955af5d2",
+   "commit": "142133112d",
+   "why": "6 more statement(s) or condition(s) than the line it was (2 -> 8)"
+  },
+  {
+   "path": "engine/gfx/vk_android/vka_rg_facts.c",
+   "code": "7f001b152dc8c00e",
+   "commit": "638ffb294c",
+   "why": "2 more statement(s) or condition(s) than the line it was (1 -> 3)"
+  }
+ ]
+}
