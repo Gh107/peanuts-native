@@ -80,6 +80,20 @@ Checked on `2026-12-16` from two `core-0.1.5` (`7080434de`) run logs on the same
 2. **Audio crackle below 30 FPS (tester report).** `PN_AUDIO_FOLLOW=1` keeps the tempo within `0.99–1.00` while the game's pace fell to `0.48` (Turnip) and `0.73` (stock) of real time. The device callback statistics (`hle_audio.c`) show the underruns concentrated in low frame-rate windows: on Turnip at least `177` of `184` underruns fall in windows below `30 FPS` (`540 ms` zero-padded; the log keeps `87` of `381` statistics windows, so these counts cover the kept part only); on the stock driver `12` underruns (`30.6 ms`) in the kept part (`171` of `185` windows), `4` of them during the intro and `8` between windows of `19.4–32.4 FPS`. The renderer's own render time stays at `0.2–1.0 ms` mean per `5 ms` frame.
 3. **Black characters and scenery at the first 3D load on the stock driver (tester report).** `DM_VK_PREWARM=0` is the default for Qualcomm's driver before `512.800`, so the `670` saved pipeline keys were not made ahead; with `DM_VK_PSO_ASYNC=2` draws without a finished pipeline are skipped. The run's counter (`draws skipped waiting`) rose by `18,174` between `59.6` and `67.0 s`, then by `1,979` between `212` and `250 s`, `22,201` in the run; `52` pipelines made in the background are logged (`51` with `nearest differs in static vertex input`). The Turnip run was the first on this device (empty prewarm list) and skipped `37,216` draws in all, `36,918` of them in the part of the log the share bundle cut, so their timing is not known. Texture uploads showed no failures.
 
+### Direct-mode split of *Pokemon Legends: Arceus* on the RG406V: the C and the Rust reader, and the rewrite beside it
+
+A player's *Pokemon Scarlet* built in direct mode (from its XCI and update NSP) took about `8 min` on `0.1.9`, which had no direct mode yet, and about `65 min` on `0.2.2.1`. The cause in the code: each of up to `64` range jobs of a Trinity game mapped `data.trpfs`, and `nsp_romfs._NspFile.fileno()` copies the whole entry for a map. The Trinity, Frostbite, KPKA and KTGL RDB readers take slices now (`romfs.mmap.whole`, [packing.md](../../../reference/packing.md)). *Arceus* is the same engine. Its XCI on an Anbernic RG406V (Unisoc T820, Mali-G57, `7890 MB`) was built three times in direct mode on the test app at `0a4b0a5397`, the split step only. The version is not one the app lists, so the split read the whole game (Build anyway, not the targeted split). Each run had `PN_RUST_SPLIT=0`, because the Rust split for a direct dump always reads through `libnximport`. Everything a run made was deleted afterwards, and the XCI was only read.
+
+| Run | `env.txt` | Split | Build start to split end | Split outputs |
+|---|---|---|---|---|
+| C reader (`libnximport`) | `PN_RUST_SPLIT=0` | `14 min 15 s`, `2` workers | `874 s` | `12` files |
+| Rust reader (`nx-romfs`, hardware AES) | `+ DM_NX_READER=rust` | `14 min 29 s` | `896 s` | the same bytes |
+| Rust reader, rewrite beside by measured memory | `+ PN_REWRITE_BESIDE_MEASURED=1` | `14 min 9 s`, `2` workers beside the rewrite (`5748 MB` free) | `864 s` | the same bytes |
+
+1. The Rust reader reads as fast as the C one and gives the same split. On a PC the two take `0.74 s` and `0.79 s` for `50,000` scattered pack roots (Linux), and the software AES that an arm64 build without `--cfg aes_armv8` gets is about `5.5x` slower than the CPU's instructions (`crates/archives` `bench_direct`).
+2. The rewrite beside the split gains nothing here and costs the rest of the build. Alone, the rewrite took `9 s`, the Rust rewriter (`runRewriteWithRustCutover`). Beside the split it ran `pack_android.py` in its own process (`RewriteBeside`), which was still running when the split ended after `14 min`. The same holds for the phones of `14 GB` and more that run it beside today, wherever the Rust rewriter takes the game. `PN_REWRITE_BESIDE_MEASURED` stays off.
+3. No memory kill in any run.
+
 ### Reading notes for `core-0.1.5` run logs
 
 Checked on `2026-12-16` against `7080434de`.
