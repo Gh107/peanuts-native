@@ -428,9 +428,28 @@ pub struct SkeletonPlan {
     /// images or memory or write memory (true), and of the ops that end any pass (false), in
     /// order.
     pub quiet_breaks: Vec<(u32, bool)>,
+    /// Rule L7 (`ds_uses_at`): per draw and clear, in op order, the depth and stencil uses
+    /// (`DS_*`) of it and the later ones on its depth target up to the next work op.
+    pub ds_marks: Vec<(u32, u8)>,
 }
 
+/// Rule L7: what draws and clears do to the depth and stencil attachment (`SkeletonPlan::ds_marks`).
+pub(crate) const DS_DEPTH_READ: u8 = 1 << 0;
+pub(crate) const DS_DEPTH_WRITE: u8 = 1 << 1;
+pub(crate) const DS_STENCIL_READ: u8 = 1 << 2;
+pub(crate) const DS_STENCIL_WRITE: u8 = 1 << 3;
+pub(crate) const DS_ALL: u8 = 0xf;
+
 impl SkeletonPlan {
+    /// Rule L7: what the draws and clears on the depth target of op `at` (a draw or a clear) do
+    /// to it from `at` up to the next work op or transform feedback end, where every pass ends:
+    /// a pass begun at `at` does no more, whichever way the replay's passes split or join that
+    /// stretch. `None` for any other op.
+    pub fn ds_uses_at(&self, at: u32) -> Option<u8> {
+        let i = self.ds_marks.binary_search_by_key(&at, |&(x, _)| x).ok()?;
+        Some(self.ds_marks[i].1)
+    }
+
     /// Rule B3: from op `at` on, until the next op that ends any pass (work, a transform
     /// feedback end) or the submission's end, no draw reads anything before its pixel shader
     /// that a pass before it may have written, nor writes memory there: a pass begun at `at` may

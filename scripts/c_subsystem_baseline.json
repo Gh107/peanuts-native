@@ -79,8 +79,8 @@
     "engine/gfx/vk_android/lsfg/lsfg_pacer.c": 147,
     "engine/gfx/vk_android/vk_android.h": 59,
     "engine/gfx/vk_android/vka.h": {
-      "ceiling": 905,
-      "exception": "declarations on lines of their own: vka_rg_log_summary, vka_rg_fold and vka_ub_flush_before (rule B2), vka_rg_quiet and vka_gbar_pass_end (rule B3), no logic"
+      "ceiling": 906,
+      "exception": "declarations on lines of their own: vka_rg_log_summary, vka_rg_fold and vka_ub_flush_before (rule B2), vka_rg_quiet and vka_gbar_pass_end (rule B3), vka_rg_ds (rule L7), no logic"
     },
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_acqwait.h": 18,
@@ -105,7 +105,7 @@
     "engine/gfx/vk_android/vka_dloop.h": 29,
     "engine/gfx/vk_android/vka_dlss.c": 260,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
-    "engine/gfx/vk_android/vka_draw.c": {"ceiling": 4876, "exception": "the shadow buffer pool learns of a GPU write into guest memory at each place one is recorded (ub_flush, vka_tf_flush, vka_tf_state); platform guard: the #if line of the cntvct()/tick_us() aarch64 guard counts, its x86_64 branches are platform lines", "platform_lines": 12, "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"},
+    "engine/gfx/vk_android/vka_draw.c": {"ceiling": 4875, "exception": "the shadow buffer pool learns of a GPU write into guest memory at each place one is recorded (ub_flush, vka_tf_flush, vka_tf_state); platform guard: the #if line of the cntvct()/tick_us() aarch64 guard counts, its x86_64 branches are platform lines", "platform_lines": 12, "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"},
     "engine/gfx/vk_android/vka_draw_range.h": 21,
     "engine/gfx/vk_android/vka_driver.c": 122,
     "engine/gfx/vk_android/vka_dynsrc.h": 346,

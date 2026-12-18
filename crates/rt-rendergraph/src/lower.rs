@@ -22,10 +22,12 @@ use rt_ir::{
 };
 
 use crate::plan::{
-    AttId, BufRead, ByteRange, COLORS_UNKNOWN, ClearTarget, DiscardTarget, DrawReads, PlanOp,
-    READ_ARGS_CPU, READ_COUNT, READ_INDEX, READ_INDEX_GPU, READ_INDIRECT, READ_SSBO, READ_UBO,
-    READ_VBUF, Rect, RtSet, SkeletonConfig, SkeletonPlan, plan_flushed, plan_with_reads,
+    AttId, BufRead, ByteRange, COLORS_UNKNOWN, ClearTarget, DS_ALL, DS_DEPTH_READ, DS_DEPTH_WRITE,
+    DS_STENCIL_READ, DS_STENCIL_WRITE, DiscardTarget, DrawReads, PlanOp, READ_ARGS_CPU, READ_COUNT,
+    READ_INDEX, READ_INDEX_GPU, READ_INDIRECT, READ_SSBO, READ_UBO, READ_VBUF, Rect, RtSet,
+    SkeletonConfig, SkeletonPlan, plan_flushed, plan_with_reads,
 };
+use crate::shadow::view_identity;
 
 /// Stages a program has, by NVN stage bit (vertex 0, fragment 1, geometry 2, tess control 3,
 /// tess evaluation 4, compute 5, task 6, mesh 7).
@@ -174,6 +176,9 @@ impl Bindings {
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct QueueState {
     pub targets: Option<RtSet>,
+    /// Rule L7: the depth target as the replay's `rt_same` compares it (texture and view,
+    /// `view_identity`), `None` before this walk saw an `OP_SET_RT` on the queue.
+    pub ds_key: Option<u64>,
     pub scissor: Option<[i32; 4]>,
     pub programs: [Option<ProgramFacts>; STAGES],
     pub rast_discard: bool,
@@ -344,6 +349,26 @@ impl QueueState {
         })
     }
 
+    /// Rule L7: what a draw does to the depth and stencil attachment (`DS_*`), as the replay sets
+    /// it (vka_draw.c): depth tested with the test on, written with the test and depth writes on;
+    /// stencil tested and taken as written with its test on, whatever its ops and write mask. A
+    /// mesh draw may come after the replay's own depth draw into the same target
+    /// (`prepass_draw`, chosen by the depth function and the title's pairs), so it does
+    /// everything. Unknown state: everything.
+    fn ds_uses(&self, mesh: bool) -> u8 {
+        let Some(ds) = self.raster.ds.filter(|_| !mesh) else {
+            return DS_ALL;
+        };
+        let (dt, dw, st) = (ds & 1 != 0, ds >> 1 & 1 != 0, ds >> 6 & 1 != 0);
+        (if dt { DS_DEPTH_READ } else { 0 })
+            | (if dt && dw { DS_DEPTH_WRITE } else { 0 })
+            | (if st {
+                DS_STENCIL_READ | DS_STENCIL_WRITE
+            } else {
+                0
+            })
+    }
+
     fn draw_writes(&self) -> bool {
         self.programs.iter().enumerate().any(|(st, p)| {
             let st = st as u32;
@@ -380,6 +405,17 @@ pub struct Lowered {
     /// Draws that are not quiet before their pixel shader (`QueueState::draw_quiet`), by op
     /// index in order.
     pub loud: Vec<u32>,
+    /// Rule L7: every draw and clear with its depth target and what it does to it, in op order.
+    pub ds: Vec<DsMark>,
+}
+
+/// One draw or clear for rule L7: its op index, its depth target (`QueueState::ds_key`) and what
+/// it does to it (`DS_*`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct DsMark {
+    pub op: u32,
+    pub key: Option<u64>,
+    pub uses: u8,
 }
 
 /// `OP_BIND_STATE` kind of the colour write mask (vka_draw.c `vka_state_op` case 2).
@@ -455,7 +491,46 @@ impl Lowered {
     pub fn plan(&self, cfg: SkeletonConfig) -> SkeletonPlan {
         let mut p = plan_with_reads(&self.ops, &self.targets, &self.reads, self.initial, cfg);
         p.quiet_breaks = self.quiet_breaks();
+        p.ds_marks = self.ds_marks();
         p
+    }
+
+    /// Rule L7's marks (`SkeletonPlan::ds_uses_at`): per draw and clear still in the ops (one a
+    /// render condition skipped is none), what it and every later one on the same depth target
+    /// do to it, up to the next work op or transform feedback end, where the replay ends any
+    /// pass. A pass the replay begins at a draw holds only draws on its depth target (`rt_same`
+    /// compares the depth texture and its view) and may run past draws on other targets the
+    /// replay drops before it compares (culled, refused, skipped), so a draw on another target
+    /// ends nothing here. A draw before the queue's targets are known (only before the walk's
+    /// first `OP_SET_RT`, so before every known one) does everything.
+    pub(crate) fn ds_marks(&self) -> Vec<(u32, u8)> {
+        let mut out = Vec::with_capacity(self.ds.len());
+        let mut marks = self.ds.iter().rev().peekable();
+        // per depth target, what the later marks on it do
+        let mut seen: Vec<(u64, u8)> = Vec::new();
+        for (i, op) in self.ops.iter().enumerate().rev() {
+            match op {
+                PlanOp::Work | PlanOp::TfEnd => seen.clear(),
+                PlanOp::Draw { .. } | PlanOp::Clear { .. } => {
+                    while marks.next_if(|m| m.op as usize > i).is_some() {}
+                    let Some(m) = marks.next_if(|m| m.op as usize == i) else {
+                        continue;
+                    };
+                    let uses = m.key.map_or(DS_ALL, |k| {
+                        let at = seen.iter().position(|&(x, _)| x == k).unwrap_or_else(|| {
+                            seen.push((k, 0));
+                            seen.len() - 1
+                        });
+                        seen[at].1 |= m.uses;
+                        seen[at].1
+                    });
+                    out.push((m.op, uses));
+                }
+                _ => {}
+            }
+        }
+        out.reverse();
+        out
     }
 
     /// Rule B3's marks (`SkeletonPlan::quiet_at`): the loud draws, and the ops that end any pass
@@ -480,6 +555,7 @@ impl Lowered {
             cfg,
         );
         p.quiet_breaks = self.quiet_breaks();
+        p.ds_marks = self.ds_marks();
         p
     }
 
@@ -760,8 +836,10 @@ fn lower_one(
     }
     match r.op {
         OP_SET_RT => {
-            let rt = facts.targets(&r.read::<PSetRt>());
+            let p = r.read::<PSetRt>();
+            let rt = facts.targets(&p);
             q.targets = Some(rt);
+            q.ds_key = Some(view_identity(p.depth, p.has_dview != 0, &p.dview));
             PlanOp::SetRt(out.intern(rt))
         }
         OP_SCISSOR => {
@@ -915,7 +993,7 @@ fn lower_one(
                         },
                     }
                 }
-                match r.op {
+                let op = match r.op {
                     OP_CLEAR_COLOR => clear_color(q, &r.read::<PClearColor>()),
                     OP_CLEAR_DS => clear_ds(q, &r.read::<PClearDs>()),
                     _ => {
@@ -960,7 +1038,32 @@ fn lower_one(
                             reads: out.draw_reads(q, own, mesh, maybe),
                         }
                     }
-                }
+                };
+                // a depth or stencil clear writes, and reads what it does not cover
+                let uses = match op {
+                    PlanOp::Clear {
+                        target: ClearTarget::DepthStencil { depth, stencil },
+                        ..
+                    } => {
+                        (if depth {
+                            DS_DEPTH_READ | DS_DEPTH_WRITE
+                        } else {
+                            0
+                        }) | (if stencil {
+                            DS_STENCIL_READ | DS_STENCIL_WRITE
+                        } else {
+                            0
+                        })
+                    }
+                    PlanOp::Clear { .. } => 0,
+                    _ => q.ds_uses(r.op == OP_DRAW && r.read::<PDraw>().prim == PRIM_MESH),
+                };
+                out.ds.push(DsMark {
+                    op: out.ops.len() as u32,
+                    key: q.ds_key,
+                    uses,
+                });
+                op
             }
         },
         OP_BARRIER => PlanOp::Barrier,
@@ -2062,5 +2165,104 @@ mod tests {
         v.first = 1;
         v.n = 1;
         assert_eq!(l6_draw(rec(OP_VIEWPORTS, &bytes(&v))), 0b1);
+    }
+
+    /// `OP_BIND_STATE` depth/stencil word: depth test, depth write, stencil test.
+    fn ds_state(dt: bool, dw: bool, st: bool) -> Vec<u8> {
+        let w = u64::from(dt) | u64::from(dw) << 1 | u64::from(st) << 6;
+        bind_state(BIND_STATE_DS, &w.to_le_bytes())
+    }
+
+    const DEPTH: u8 = DS_DEPTH_READ | DS_DEPTH_WRITE;
+    const STENCIL: u8 = DS_STENCIL_READ | DS_STENCIL_WRITE;
+
+    #[test]
+    fn l7_marks_reach_to_the_next_work_op_on_their_own_depth_target() {
+        let mut q = QueueState::default();
+        let ops = [
+            set_rt(7, 9),                  // 0
+            ds_state(true, false, false),  // 1
+            draw(),                        // 2: tests depth
+            set_rt(8, 9),                  // 3: other colour, the same depth: goes on
+            ds_state(true, true, false),   // 4
+            draw(),                        // 5: writes depth
+            set_rt(7, 10),                 // 6: another depth target, its own stretch
+            ds_state(false, false, true),  // 7
+            draw(),                        // 8: stencil
+            simple(OP_DISPATCH),           // 9
+            set_rt(7, 9),                  // 10
+            ds_state(true, false, false),  // 11
+            draw(),                        // 12: tests depth
+            clear_ds(1, 0),                // 13: clears depth
+            ds_state(false, false, false), // 14
+            draw(),                        // 15: neither
+        ];
+        let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
+        assert_eq!(p.ds_uses_at(2), Some(DEPTH), "its own depth target only");
+        assert_eq!(p.ds_uses_at(5), Some(DEPTH));
+        assert_eq!(p.ds_uses_at(8), Some(STENCIL), "up to the work op");
+        assert_eq!(p.ds_uses_at(12), Some(DEPTH), "a clear writes");
+        assert_eq!(p.ds_uses_at(13), Some(DEPTH));
+        assert_eq!(p.ds_uses_at(15), Some(0));
+        assert_eq!(p.ds_uses_at(3), None, "no draw or clear there");
+        assert_eq!(p.ds_uses_at(16), None);
+    }
+
+    #[test]
+    fn l7_takes_unknown_state_and_mesh_draws_as_doing_everything() {
+        let mut q = QueueState::default();
+        let mut mesh: PDraw = zeroed();
+        mesh.prim = PRIM_MESH;
+        let ops = [
+            set_rt(7, 9),                  // 0
+            draw(),                        // 1: no depth state bound yet
+            simple(OP_DISPATCH),           // 2
+            ds_state(false, false, false), // 3
+            rec(OP_DRAW, &bytes(&mesh)),   // 4: the replay may draw its prepass depth first
+            simple(OP_DISPATCH),           // 5
+            draw(),                        // 6
+        ];
+        let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
+        assert_eq!(p.ds_uses_at(1), Some(DS_ALL));
+        assert_eq!(p.ds_uses_at(4), Some(DS_ALL));
+        assert_eq!(p.ds_uses_at(6), Some(0));
+    }
+
+    #[test]
+    fn l7_a_draw_on_other_targets_does_not_end_the_stretch() {
+        // the replay may drop the draw on 10 before it compares targets (culled, refused), and
+        // then keeps its pass on 9 open up to the depth write
+        let mut q = QueueState::default();
+        let ops = [
+            set_rt(7, 9),                 // 0
+            ds_state(true, false, false), // 1
+            draw(),                       // 2
+            set_rt(7, 10),                // 3
+            draw(),                       // 4
+            set_rt(7, 9),                 // 5
+            ds_state(true, true, false),  // 6
+            draw(),                       // 7: writes depth 9
+        ];
+        let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
+        assert_eq!(p.ds_uses_at(2), Some(DEPTH));
+        assert_eq!(p.ds_uses_at(4), Some(DS_DEPTH_READ), "depth 10 only tested");
+    }
+
+    #[test]
+    fn l7_a_draw_before_the_queues_targets_are_known_does_everything() {
+        let mut q = QueueState::default();
+        let ops = [
+            ds_state(true, false, false), // 0
+            draw(),                       // 1: targets the replay kept from before
+            set_rt(7, 9),                 // 2
+            draw(),                       // 3
+            set_rt(7, 10),                // 4
+            ds_state(true, true, false),  // 5
+            draw(),                       // 6
+        ];
+        let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
+        assert_eq!(p.ds_uses_at(1), Some(DS_ALL));
+        assert_eq!(p.ds_uses_at(3), Some(DS_DEPTH_READ));
+        assert_eq!(p.ds_uses_at(6), Some(DEPTH));
     }
 }

@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 6
+#define PN_RG_ABI_MINOR 7
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -54,6 +54,13 @@
  * gets the barrier as before.
  */
 #define PN_RG_RULE_B3_END_NARROW (1 << 9)
+
+/**
+ * ABI 1.7: a pass stores its depth or stencil aspect NONE (`VK_ATTACHMENT_STORE_OP_NONE`, which
+ * dynamic rendering always takes) when nothing writes its depth target from the pass's begin up
+ * to the next work op (`pn_rg_plan_ds`): a tiler then writes nothing of it back.
+ */
+#define PN_RG_RULE_L7_DS_NONE (1 << 10)
 
 /**
  * ABI 1.5: the rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
@@ -197,6 +204,20 @@
  * The barrier at the pass's end waited for shader writes (a draw of the pass stored).
  */
 #define PN_RG_FB_BAR_SHADER (1 << 11)
+
+/**
+ * ABI 1.7: the pass wrote its depth or stencil attachment (vka_draw.c `R.dwrote`: a clear, a draw
+ * with depth writes, or one with a stencil test and a write mask).
+ */
+#define PN_RG_FB_DS_WROTE (1 << 12)
+
+/**
+ * The aspects of a depth/stencil attachment in `pn_rg_plan_ds`: Vulkan's
+ * `VK_IMAGE_ASPECT_DEPTH_BIT` and `VK_IMAGE_ASPECT_STENCIL_BIT`.
+ */
+#define PN_RG_DS_DEPTH (1 << 1)
+
+#define PN_RG_DS_STENCIL (1 << 2)
 
 /**
  * Modes of `pn_rg_cb_switch`.
@@ -731,7 +752,8 @@ typedef struct PnRgTargets {
     bool depth_aspect;
     bool stencil_aspect;
     /**
-     * The pass extent: the smallest attachment's (with no attachment, the viewport's).
+     * The pass extent: the replay leaves it 0 and the render graph takes the smallest attachment's
+     * (with no attachment, the viewport's).
      */
     uint32_t width;
     uint32_t height;
@@ -1118,6 +1140,26 @@ int32_t pn_rg_plan_pass_at(struct PnRenderGraph *rg,
  * `rg` from `pn_rg_create` or null.
  */
 bool pn_rg_plan_quiet(struct PnRenderGraph *rg, uint64_t sub, uint32_t op_seq);
+
+/**
+ * ABI 1.7: rule L7, of the aspects `present` (`PN_RG_DS_*`) of the depth/stencil attachment of
+ * the pass the replay begins at record `op_seq` of `sub`, those it may store NONE: not in `kept`
+ * (written at the begin: a clear folded into the load op or run late in the pass) and written
+ * by no draw or clear on its depth target from there up to the next work op or transform
+ * feedback end (`SkeletonPlan::ds_uses_at`; a submission with render conditions from memory is
+ * answered before their outcomes, a draw or clear they may skip counted as done). 0 without
+ * rule L7 among the rules, without a certain plan or without an aspect; the answer is counted for the comparison either way, and
+ * checked against `PN_RG_FB_DS_WROTE` at the pass's end (only when every aspect present was
+ * answered NONE: the replay notes a write of either).
+ *
+ * # Safety
+ * `rg` from `pn_rg_create` or null.
+ */
+uint32_t pn_rg_plan_ds(struct PnRenderGraph *rg,
+                       uint64_t sub,
+                       uint32_t op_seq,
+                       uint32_t present,
+                       uint32_t kept);
 
 /**
  * ABI 1.4: what a shader's `n` binding records use (`PN_RG_USE_*`): the replay's

@@ -11,12 +11,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::ThreadId;
 
 use crate::graph::{HazardTracker, PnRgBarrier, PnRgRangeUse, PnRgResKey, PnRgStats, PnRgWatch};
-use crate::plan::{Load, PENDING_CLEAR_CAP, PlannedPass, Store};
+use crate::plan::{
+    DS_ALL, DS_DEPTH_READ, DS_DEPTH_WRITE, DS_STENCIL_READ, DS_STENCIL_WRITE, Load,
+    PENDING_CLEAR_CAP, PlannedPass, Store,
+};
 use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 6;
+pub const PN_RG_ABI_MINOR: u32 = 7;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -44,6 +47,10 @@ pub const PN_RG_RULE_B2_UB_KEEP: u32 = 1 << 8;
 /// the passes before it finish; the rest is owed to the next pass's end barrier. Anything else
 /// gets the barrier as before.
 pub const PN_RG_RULE_B3_END_NARROW: u32 = 1 << 9;
+/// ABI 1.7: a pass stores its depth or stencil aspect NONE (`VK_ATTACHMENT_STORE_OP_NONE`, which
+/// dynamic rendering always takes) when nothing writes its depth target from the pass's begin up
+/// to the next work op (`pn_rg_plan_ds`): a tiler then writes nothing of it back.
+pub const PN_RG_RULE_L7_DS_NONE: u32 = 1 << 10;
 /// ABI 1.5: the rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
 /// B1, B2 and B3, measured neutral on Adreno and faster on Mali against none.
 pub const PN_RG_RULES_DEFAULT: u32 =
@@ -117,6 +124,14 @@ pub const PN_RG_FB_AREA_CROP: u32 = 1 << 9;
 pub const PN_RG_FB_BAR_DEPTH: u32 = 1 << 10;
 /// The barrier at the pass's end waited for shader writes (a draw of the pass stored).
 pub const PN_RG_FB_BAR_SHADER: u32 = 1 << 11;
+/// ABI 1.7: the pass wrote its depth or stencil attachment (vka_draw.c `R.dwrote`: a clear, a draw
+/// with depth writes, or one with a stencil test and a write mask).
+pub const PN_RG_FB_DS_WROTE: u32 = 1 << 12;
+
+/// The aspects of a depth/stencil attachment in `pn_rg_plan_ds`: Vulkan's
+/// `VK_IMAGE_ASPECT_DEPTH_BIT` and `VK_IMAGE_ASPECT_STENCIL_BIT`.
+pub const PN_RG_DS_DEPTH: u32 = 1 << 1;
+pub const PN_RG_DS_STENCIL: u32 = 1 << 2;
 
 /// Modes of `pn_rg_cb_switch`.
 /// The next command buffer is submitted to the same queue after the old one, in submission
@@ -1231,6 +1246,66 @@ pub unsafe extern "C" fn pn_rg_plan_quiet(rg: *mut PnRenderGraph, sub: u64, op_s
                 && g.shadow.plan_of(sub).is_some_and(|p| p.quiet_at(op_seq))
         })
         .unwrap_or(false)
+}
+
+/// The uses (`DS_*`) of the aspects `aspects` (`PN_RG_DS_*`).
+pub(crate) fn ds_bits(aspects: u32) -> u8 {
+    (if aspects & PN_RG_DS_DEPTH != 0 {
+        DS_DEPTH_READ | DS_DEPTH_WRITE
+    } else {
+        0
+    }) | (if aspects & PN_RG_DS_STENCIL != 0 {
+        DS_STENCIL_READ | DS_STENCIL_WRITE
+    } else {
+        0
+    })
+}
+
+/// ABI 1.7: rule L7, of the aspects `present` (`PN_RG_DS_*`) of the depth/stencil attachment of
+/// the pass the replay begins at record `op_seq` of `sub`, those it may store NONE: not in `kept`
+/// (written at the begin: a clear folded into the load op or run late in the pass) and written
+/// by no draw or clear on its depth target from there up to the next work op or transform
+/// feedback end (`SkeletonPlan::ds_uses_at`; a submission with render conditions from memory is
+/// answered before their outcomes, a draw or clear they may skip counted as done). 0 without
+/// rule L7 among the rules, without a certain plan or without an aspect; the answer is counted for the comparison either way, and
+/// checked against `PN_RG_FB_DS_WROTE` at the pass's end (only when every aspect present was
+/// answered NONE: the replay notes a write of either).
+///
+/// # Safety
+/// `rg` from `pn_rg_create` or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_plan_ds(
+    rg: *mut PnRenderGraph,
+    sub: u64,
+    op_seq: u32,
+    present: u32,
+    kept: u32,
+) -> u32 {
+    let Some(inner) = (unsafe { rg.as_ref() }).and_then(|h| unsafe { h.enter() }) else {
+        return 0;
+    };
+    let present = present & (PN_RG_DS_DEPTH | PN_RG_DS_STENCIL);
+    if present == 0 {
+        return 0;
+    }
+    inner
+        .guarded(|g| {
+            let uses = g.shadow.ds_uses_at(sub, op_seq);
+            let written = uses.map_or(DS_ALL, |u| u & (DS_DEPTH_WRITE | DS_STENCIL_WRITE));
+            let none = [PN_RG_DS_DEPTH, PN_RG_DS_STENCIL]
+                .into_iter()
+                .filter(|&a| ds_bits(a) & written == 0)
+                .fold(0, |m, a| m | a)
+                & present
+                & !kept;
+            g.shadow.note_ds(present, uses, none);
+            if g.config.rule_mask & PN_RG_RULE_L7_DS_NONE != 0 {
+                none
+            } else {
+                0
+            }
+        })
+        .unwrap_or(0)
 }
 
 /// The replay's binding kinds (`DMSH_VK_KIND_*`, dmsh_abi_vk.h) that read neither images nor

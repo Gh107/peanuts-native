@@ -1,11 +1,10 @@
-// PEANUTS: the render graph's plan next to the replay (DM_VK_RG_SHADOW, live, default 0). At a submission's first run the render graph (crates/rt-rendergraph)
-// lowers its records and plans where its passes end; every pass the replay then ends is reported with the record it ends at and its cause (vka_draw.c
-// vka_rp_end_why), and at the final commit the two are compared per cause (pn_rg_shadow_*). Nothing the replay records changes. This file hands the render graph
-// what it reads of the replay through three callbacks, all from lookups that make and load nothing: a command segment's bytes, a render-target record's
-// attachments (vka_tex_rt_extent; a view format with no Vulkan format is logged once by vka_fmt_of, as the pass would) and a program bind's facts
-// (vka_prog_shaders_peek, vka_tf_noted). With it and DM_VK_RG_RULES off the replay makes no call into the render graph and takes no lock for it: vka_rg_rec is one pointer
-// test per record. The replay thread alone calls in here (the render graph refuses other threads). A build without the render graph's library
-// (PN_HAS_RT_RENDERGRAPH unset) compares nothing.
+// PEANUTS: the render graph's plan next to the replay (DM_VK_RG_SHADOW, live, default 0; DM_VK_RG_RULES, the rules it applies). At a submission's first run the
+// render graph (crates/rt-rendergraph) lowers its records and plans its passes; every pass the replay ends is reported with the record it ends at and its cause
+// (vka_draw.c vka_rp_end_why), and at the final commit the two are compared per cause (pn_rg_shadow_*). Only the rules change what the replay records. The render
+// graph reads the replay through three callbacks, all lookups that make and load nothing: a command segment's bytes, a render-target record's attachments
+// (vka_tex_rt_extent; a view format with no Vulkan format is logged once by vka_fmt_of, as the pass would) and a program bind's facts (vka_prog_shaders_peek,
+// vka_tf_noted). With both switches off the replay makes no call into the render graph and takes no lock for it: vka_rg_rec is one pointer test per record. The
+// replay thread alone calls in here (the render graph refuses other threads). A build without its library (PN_HAS_RT_RENDERGRAPH unset) plans nothing.
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_bindprog.h"
@@ -17,8 +16,8 @@
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
-// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3); -1, the default (pn_rg_rules: B3 of these)
-#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW); })
+// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3, L7); -1, the default (pn_rg_rules: B3 of these)
+#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE); })
 #else
 #define RG_LIVE_ON() 0
 #define RG_RULES() 0u
@@ -72,18 +71,12 @@ static void targets_cb(void *ctx, const void *rec, PnRgTargets *out) {
     const p_set_rt *rt = rec;
     int n = rt->n < 0 ? 0 : rt->n > 8 ? 8 : rt->n, kind;
     out->n_colors = (uint8_t)n;
-    uint32_t w = UINT32_MAX, h = UINT32_MAX, layers = UINT32_MAX;
-    for (int i = 0; i <= n; i++) {
+    for (int i = 0; i <= n; i++) {   // (the pass extent, the smallest attachment's, is the render graph's: RtSet from PnRgTargets)
         PnRgAttachment *a = i < n ? &out->colors[i] : &out->depth;
         if (i < n) att(rt->color[i], &rt->cview[i], rt->has_cview[i], 0, a, &kind);
         else att(rt->depth, &rt->dview, rt->has_dview, 1, a, &kind);
         if (i == n && kind >= 3) { out->depth_aspect = kind == 3 || kind == 5; out->stencil_aspect = kind == 4 || kind == 5; }
-        if (!a->present) continue;
-        if (a->width < w) w = a->width;
-        if (a->height < h) h = a->height;
-        if (a->layers < layers) layers = a->layers;
     }
-    if (w != UINT32_MAX) { out->width = w; out->height = h; out->layers = layers; }   // (no attachment: 0, the render graph takes the viewport's)
 }
 // A BindProgram for NVN stages: the stages it binds as vka_draw.c vka_state_op does, and the program's facts when its shaders were resolved before
 static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFacts *out) {
@@ -149,6 +142,12 @@ int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h) {
     for (int k = 0; k < n; k++) q[k] = (PnRgQueuedClear){(uint64_t)(uintptr_t)c[k].im, c[k].rc.offset.x, c[k].rc.offset.y, c[k].rc.extent.width, c[k].rc.extent.height};
     return pn_rg_plan_fold(g_rg, g_sub, vka_rg_at, q, (uint32_t)n, w, h);
 }
+// L7 (pn_rg_plan_ds): the depth / stencil aspects d and s nothing writes from the record replayed up to the next work op are stored NONE; kept: those written at the begin
+void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint32_t kept) {
+    uint32_t none = vka_rg_n ? pn_rg_plan_ds(g_rg, g_sub, vka_rg_at, (d ? PN_RG_DS_DEPTH : 0u) | (s ? PN_RG_DS_STENCIL : 0u), kept) : 0;
+    if (d && (none & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+    if (s && (none & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+}
 void vka_rg_flush_wait(VkCommandBuffer cb) { PnRgBarrier b; if (vka_rg_n && g_rg && cb && !pn_rg_cb_switch(g_rg, PN_RG_CB_FLUSH_WAIT, &b) && b.emit) vka_barrier_stages(cb, b.src_stage, b.src_access, b.dst_stage, b.dst_access); }   // (the tracker is not fed in the comparison: no barrier until passes are planned)
 #else
 int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n) { (void)queue; (void)sub; (void)h; (void)n; return 0; }
@@ -161,5 +160,6 @@ void vka_rg_cond(uint32_t outcome) { (void)outcome; }
 int vka_rg_quiet(void) { return 0; }
 int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h) { (void)c; (void)n; (void)w; (void)h; return -1; }
 void vka_rg_flush_wait(VkCommandBuffer cb) { (void)cb; }
+void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint32_t kept) { (void)d; (void)s; (void)kept; }
 #endif
 #endif
