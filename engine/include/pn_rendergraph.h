@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 4
+#define PN_RG_ABI_MINOR 5
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -54,6 +54,12 @@
  * gets the barrier as before.
  */
 #define PN_RG_RULE_B3_END_NARROW (1 << 9)
+
+/**
+ * ABI 1.5: the rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
+ * B1, B2 and B3, measured neutral on Adreno and faster on Mali against none.
+ */
+#define PN_RG_RULES_DEFAULT ((PN_RG_RULE_B1_UB_BARRIER | PN_RG_RULE_B2_UB_KEEP) | PN_RG_RULE_B3_END_NARROW)
 
 /**
  * What a shader's bindings use (`pn_rg_shader_use`): it writes memory (the replay's
@@ -1022,8 +1028,13 @@ int32_t pn_rg_plan_pass_info(struct PnRenderGraph *rg,
                              struct PnRgPlanPass *out);
 
 /**
- * ABI 1.3: whether `DM_VK_RG_RULES` (`rules`; -1 the GPU profile's rules: none yet, 0 none)
- * applies rule `bit`.
+ * ABI 1.5: the rules `DM_VK_RG_RULES` (`rules`) names: -1 (any negative value) the default,
+ * `PN_RG_RULES_DEFAULT`, else its bits (0 none).
+ */
+uint32_t pn_rg_rules(int32_t rules);
+
+/**
+ * ABI 1.3: whether `DM_VK_RG_RULES` (`rules`, as `pn_rg_rules` reads it) applies rule `bit`.
  */
 bool pn_rg_rule_on(int32_t rules, uint32_t bit);
 
@@ -1032,7 +1043,7 @@ bool pn_rg_rule_on(int32_t rules, uint32_t bit);
  * the depth/stencil tests when the pass has a depth or stencil attachment, and every graphics
  * stage's shader writes when a draw of it stored, to every later command. `copy_next`: the
  * inline updates deferred in the pass are copied right after it (`ub_flush`); with rule B1 in
- * `rules` (`DM_VK_RG_RULES`, -1 the profile's rules: none) the barrier then waits for every
+ * `rules` (`DM_VK_RG_RULES`, as `pn_rg_rules` reads it) the barrier then waits for every
  * stage and orders every access, which is what the copy's own barrier before it would add, so
  * the replay records one barrier instead of two. The source stage `ALL_COMMANDS` says so.
  */

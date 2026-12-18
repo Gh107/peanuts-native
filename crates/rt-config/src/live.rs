@@ -559,7 +559,7 @@ pub struct PnLiveControls {
     pub mem_lifetime: AtomicI32,
     /// `DM_VK_DEPTH_OFF_OP`: the depth compare op a draw with depth testing off gets: `-1` the default (`ALWAYS`), `0` the game's own op (as before 0.1.5), `1` `ALWAYS`.
     pub depth_off_op: AtomicI32,
-    /// `DM_VK_RG_RULES`: the render graph's rules the replay applies (`PN_RG_RULE_*` bits of `pn_rendergraph.h`; applied today: L2, queued clears folded into the load op, B1, the inline update copy's barrier taken by the pass end's, and B2, inline updates deferred past a pass end a draw causes): `-1` = the GPU profile's default (none yet), `0` = none.
+    /// `DM_VK_RG_RULES`: the render graph's rules the replay applies (`PN_RG_RULE_*` bits of `pn_rendergraph.h`; applied today: L2, queued clears folded into the load op, B1, the inline update copy's barrier taken by the pass end's, B2, inline updates deferred past a pass end a draw causes, and B3, a pass end's barrier left pending for the command after it): `-1` = the default, B1, B2 and B3 on every GPU (`pn_rg_rules`), `0` = none.
     pub rg_rules: AtomicI32,
     /// `DM_VK_UPLOAD_MT_BCN`: the upload helper threads (`DM_VK_UPLOAD_MT`) also take big BCn textures that the GPU cannot sample, each deswizzling and decoding its rows on the CPU: `-1` = HAL default (`upload_mt_bcn`), `0` = off (the replay thread decodes them alone), `1` = on.
     pub upload_mt_bcn: AtomicI32,

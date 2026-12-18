@@ -17,8 +17,8 @@
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
-// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3); -1, the GPU profile's rules: none yet
-#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : 0; r_ > 0 ? (uint32_t)r_ & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW) : 0u; })
+// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3); -1, the default (pn_rg_rules: B3 of these)
+#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW); })
 #else
 #define RG_LIVE_ON() 0
 #define RG_RULES() 0u

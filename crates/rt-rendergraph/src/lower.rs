@@ -335,7 +335,9 @@ impl QueueState {
     /// Rule B3: the draw's shaders before the pixel shader read no image or memory and write no
     /// memory, as far as the replay could tell (an unknown program is not quiet).
     /// shortcut: vertex fetch, index and indirect reads from memory that also holds a render target
-    /// are not seen; render targets would need their memory ranges in `RtSet` to tell.
+    /// are not seen. Harmless while the replay keeps images in memory of their own: a target's
+    /// bytes reach buffer memory only through its copies, which end a quiet stretch. Upgrade
+    /// (render targets' memory ranges in `RtSet`) when images are bound on pool memory.
     fn draw_quiet(&self) -> bool {
         self.programs.iter().enumerate().all(|(st, p)| {
             st as u32 == STAGE_FRAGMENT || p.is_none_or(|p| p.known && p.pre_frag_quiet)
