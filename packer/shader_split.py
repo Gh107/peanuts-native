@@ -2843,16 +2843,16 @@ class FbOutside(Exception):
     def __init__(self, at, n, size): super().__init__(f'{n} bytes at {at:#x} lie outside the {size:#x} bytes of the file'); self.at, self.size = at, size
 
 def fb_u(fmt, d, at):
-    """struct.unpack_from(fmt, d, at)[0], or FbOutside when the bytes are not inside d"""
+    """struct.unpack_from(fmt, d, at)[0], or FbOutside when the bytes are not inside d. d may be a romfs.mmap.whole reader, which takes slices only"""
     n = struct.calcsize(fmt)
     if not 0 <= at <= len(d) - n: raise FbOutside(at, n, len(d))
-    return struct.unpack_from(fmt, d, at)[0]
+    return struct.unpack(fmt, d[at:at + n])[0]   # #1821: a slice, not unpack_from, so a direct NSP's archive is read, not copied
 
 def fb_array(fmt, d, st, n):
     """n values of one struct format from st, or FbOutside when they are not inside d"""
     w = struct.calcsize(fmt)
     if not (0 <= st and 0 <= n and w * n <= len(d) - st): raise FbOutside(st, w * n, len(d))
-    return struct.unpack_from(f'<{n}{fmt[-1]}', d, st)
+    return struct.unpack(f'<{n}{fmt[-1]}', d[st:st + w * n])   # #1821: a slice, as fb_u
 
 def damaged(where, e):
     """The split's end for an index that points outside its own file: a damaged or incomplete game file, which a retry cannot mend (PrepareText.toolStopped)"""
@@ -2898,7 +2898,7 @@ def trpfs_jobs(files, parts=64, targeted=False):   # PEANUTS: select Trinity pac
         if not p.endswith('.trpfs') or not os.path.exists(p[:-1] + 'd'): continue
         with open(p, 'rb') as f:
             if f.read(8) != ONEPACK: continue
-        fd = open(p[:-1] + 'd', 'rb').read()
+        with open(p[:-1] + 'd', 'rb') as g: fd = g.read()
         try:   # PEANUTS: an index that points outside its own file is a damaged game file (damaged), not a struct.error
             fr = fb_root(fd)
             hashes = fb_array('<Q', fd, *fb_vec(fd, fr, 0))
@@ -2906,7 +2906,7 @@ def trpfs_jobs(files, parts=64, targeted=False):   # PEANUTS: select Trinity pac
             pack_of = {h: fb_u('<Q', fd, fb_field(fd, t, 0)) if fb_field(fd, t, 0) is not None else 0 for h, t in zip(hashes, fb_refs(fd, fr, 2))}
             sizes = [fb_u('<Q', fd, fb_field(fd, t, 0)) for t in fb_refs(fd, fr, 3)]
         except FbOutside as e: damaged(f'/{r[:-1]}d', e)
-        with open(p, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
+        with open(p, 'rb') as f, mmap.whole(f) as d:   # #1821: slices only; a map of a direct NSP's data.trpfs was a copy of all of it
             try:   # PEANUTS: the same for the packs' table at the end of the file
                 sr = fb_root(d, fb_u('<Q', d, 8)); st, n = fb_vec(d, sr, 1)
                 packs = []
@@ -3083,15 +3083,17 @@ def trinity_shaders(path, rel, packs, out):
     """A range of Trinity packs (trpfs_jobs). Pack table: 0 file hashes [u64], 1 files [{1 compression i8 (3 = Oodle; stored otherwise), 2 level u8, 3 length u64, 4 data [u8]}]; each file is scanned like a loose one"""
     from romfs import mmap
     first, lost = '', 0   # PEANUTS: a file the decoder refuses costs that file, not its whole range of packs (as ue_packages); → ('unreadable', the first reason, how many), or None
-    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
+    # #1821: slices only. A map of a direct NSP's data.trpfs was a copy of all of it in each range job (up to 64 of them, one per worker at a time)
+    with open(path, 'rb') as f, mmap.whole(f) as d:
         for off, name in packs:
             pr = fb_root(d, off); hs = fb_vec(d, pr, 0)
+            hv = fb_array('<Q', d, *hs)   # #1821: the pack's file hashes in one read, not one read per file
             for k, t in enumerate(fb_refs(d, pr, 1)):
                 c, ln = fb_field(d, t, 1), fb_field(d, t, 3)
                 comp, n = (fb_u('<b', d, c) if c is not None else 0), (fb_u('<Q', d, ln) if ln is not None else 0)   # PEANUTS: offsets checked (fb_u; FbOutside: the caller says the file is damaged)
                 st, sz = fb_vec(d, t, 4)
                 if not 0 <= st <= len(d) - sz: raise FbOutside(st, sz, len(d))   # PEANUTS: a slice past the end would come out short in silence
-                label = f'/{rel}#{name}#{fb_u("<Q", d, hs[0] + 8 * k):016x}'   # PEANUTS: offsets checked (fb_u)
+                label = f'/{rel}#{name}#{hv[k] if k < len(hv) else fb_u("<Q", d, hs[0] + 8 * k):016x}'   # offsets checked (fb_u)
                 if comp == 3:
                     # PEANUTS begin: the decoder answered 0 (it refused this stream, the host goes on): this file is left out and named with where it lies and a hash of its bytes, so a log
                     # tells a damaged game file from a stream the decoder does not take (GitHub issue #462: Pokémon Violet 4.0.0, one 284517 → 1729136 byte stream). A host that is gone

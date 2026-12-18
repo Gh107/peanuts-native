@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One Trinity file the game's decoder refuses costs that file, not the range of packs it is in (GitHub issue #462: Pokémon Violet 4.0.0, one 284517 -> 1729136 byte
 stream in arc/data.trpfs ended the shader split for its whole range). Synthetic packs, no game data; the decoder is replaced by a function."""
+import io
 import struct
 import sys
 import tempfile
@@ -58,6 +59,50 @@ class Isolation(unittest.TestCase):
         ss.oodle_said = lambda: 'host output'
         with self.assertRaises(SystemExit) as e: self.run_pack([(3, 4, b'a'), (3, 4, b'b')], lambda c, n: (None, True))
         self.assertIn("the game's own decoder", str(e.exception.code))
+
+
+class NoCopy(io.FileIO):
+    """A file of a direct NSP or XCI as the split sees it (nsp_romfs._NspFile): its descriptor would first be a copy of all of it"""
+    copies_on_fileno = True
+    def fileno(self): raise AssertionError('a copy of the whole archive was asked for')
+
+
+class DirectNsp(unittest.TestCase):
+    """From a direct NSP or XCI, the Trinity readers take slices of data.trpfs and never its descriptor: each map was a copy of the whole archive (#1821),
+    once in trpfs_jobs and once in each of up to 64 range jobs (Pokémon Scarlet). The results are the plain file's"""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='trpfs_')
+        self.saved = (ss.open, ss.oodle_ask, ss.scan_blob)
+
+    def tearDown(self):
+        ss.open, ss.oodle_ask, ss.scan_blob = self.saved
+        self.tmp.cleanup()
+
+    def direct(self, fn):
+        plain = fn()
+        ss.open = lambda path, mode='r', *a, **k: io.BufferedReader(NoCopy(path, 'rb')) if mode == 'rb' else self.saved[0](path, mode, *a, **k)
+        self.assertEqual(fn(), plain)
+        return plain
+
+    def test_the_jobs_read_slices(self):
+        fs, fd = Path(self.tmp.name) / 'data.trpfs', Path(self.tmp.name) / 'data.trpfd'
+        fs.write_bytes(base.filesystem(base.PACKS)[0]); fd.write_bytes(base.descriptor(base.PACKS))
+        jobs, taken = self.direct(lambda: ss.trpfs_jobs([(str(fs), 'arc/data.trpfs')]))
+        self.assertEqual(sorted(n for j in jobs for _, n in j[2]), ['arc/a.trpak', 'arc/b.trpak'])
+
+    def test_a_range_reads_slices(self):
+        scanned = []
+        ss.scan_blob = lambda data, label, out: scanned.append((label, bytes(data)))
+        ss.oodle_ask = lambda comp, n: (b'D' * n, False)
+        b, at = pack_file([(3, 4, b'ok1'), (0, 3, b'abc')])
+        p = Path(self.tmp.name) / 'data.trpfs'; p.write_bytes(b)
+        def run():
+            scanned.clear()
+            lost = ss.trinity_shaders(str(p), 'arc/data.trpfs', [(at, 'arc/a.trpak')], [])
+            return lost, list(scanned)
+        lost, seen = self.direct(run)
+        self.assertIsNone(lost)
+        self.assertEqual([d for _, d in seen], [b'DDDD', b'abc'])
 
 
 if __name__ == '__main__': unittest.main()
