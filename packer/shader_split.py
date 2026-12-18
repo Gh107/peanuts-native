@@ -1161,7 +1161,7 @@ def sdf_shaders(d, label):
 def kpka_shaders(path, rel, ents, out):
     from romfs import mmap
     blocks = kpka_blocks(path)
-    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
+    with open(path, 'rb') as f, mmap.whole(f) as d:   # #1821: slices only; a map of a direct NSP's PAK was a copy of all of it in each range job
         for e in ents:
             if e[3] < 0x10: continue
             head = kpka_data(d, e, 4, blocks)

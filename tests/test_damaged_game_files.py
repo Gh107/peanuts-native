@@ -218,6 +218,25 @@ class FrostbiteDirect(unittest.TestCase):
         finally: ss.open, frostbite.open, frostbite.nvn_shader = saved
 
 
+class KpkaDirect(unittest.TestCase):
+    """A range of a PAK's entries (kpka_shaders) from a direct NSP or XCI reads slices of the PAK, never a copy of all of it (#1821); the entries are the plain file's"""
+    def test_slices_only(self):
+        with tempfile.TemporaryDirectory(prefix='kpka_') as tmp:
+            pak = Path(tmp) / 're_chunk_000.pak'
+            body = [b'SDF\0' + bytes(range(28)), b'SDF\0' + b'x' * 44]
+            pak.write_bytes(b'\0' * 16 + b''.join(body))
+            ents = [(0x11, 16, len(body[0]), len(body[0]), 0), (0x22, 16 + len(body[0]), len(body[1]), len(body[1]), 0)]
+            seen, saved = [], (ss.open, ss.sdf_shaders)
+            ss.sdf_shaders = lambda b, label: seen.append((label, bytes(b))) or []
+            try:
+                ss.kpka_shaders(str(pak), 're_chunk_000.pak', ents, []); plain = list(seen); seen.clear()
+                self.assertEqual([b for _, b in plain], body)
+                ss.open = lambda path, mode='r', *a, **k: io.BufferedReader(NoCopy(path, 'rb')) if mode == 'rb' else saved[0](path, mode, *a, **k)
+                ss.kpka_shaders(str(pak), 're_chunk_000.pak', ents, [])
+                self.assertEqual(seen, plain)
+            finally: ss.open, ss.sdf_shaders = saved
+
+
 class Wiring(unittest.TestCase):
     def src(self, rel): return (REPO / rel).read_text(encoding='utf-8')
 
