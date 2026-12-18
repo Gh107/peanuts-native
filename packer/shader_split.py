@@ -864,11 +864,13 @@ def idrk_entries(d):
     → (start of the stored data, its end, flags, its inflated length) for each entry"""
     o = 0
     while o + 0x30 <= len(d):
-        if d[o:o + 8] != IDRK:
+        h = d[o:o + 0x30]   # the header in one slice; d may be a direct NSP's file read in slices (romfs.mmap.whole)
+        if h[:8] != IDRK:
             o = d.find(IDRK, o)
             if o < 0: return
-        esz, csz = struct.unpack_from('<QQ', d, o + 8)
-        yield o + esz - csz, o + esz, struct.unpack_from('<I', d, o + 0x2c)[0], struct.unpack_from('<Q', d, o + 0x18)[0]
+            h = d[o:o + 0x30]
+        esz, csz, n = struct.unpack_from('<QQQ', h, 8)
+        yield o + esz - csz, o + esz, struct.unpack_from('<I', h, 0x2c)[0], n
         o += esz
 
 def idrk_data(d, a, b, flags, head=None, sink=None):
@@ -882,8 +884,8 @@ def idrk_data(d, a, b, flags, head=None, sink=None):
     if not flags & 0x500000: return d[a:min(b, a + head) if head else b]
     out = []
     while a + 4 <= b:
-        if new: cs = struct.unpack_from('<H', d, a)[0]; a += 10
-        else: cs = struct.unpack_from('<I', d, a)[0]; a += 4
+        if new: cs = struct.unpack('<H', d[a:a + 2])[0]; a += 10   # slices, as idrk_entries
+        else: cs = struct.unpack('<I', d[a:a + 4])[0]; a += 4
         if not cs: break
         if lz4b:
             import lz4.block
@@ -907,7 +909,7 @@ def idrk_shaders(path, label, out, only=None):
     # PEANUTS: on-device split support (see file header) — only= above
     from romfs import mmap
     import tempfile
-    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
+    with open(path, 'rb') as f, mmap.whole(f) as d:   # slices only; a map of a direct NSP's RDB file was a copy of all of it (up to 3.8 GB) in each call
         at = InFile(label, len(d))
         for a, b, flags, n in idrk_entries(d):
             at.now(a)

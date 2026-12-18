@@ -369,6 +369,15 @@ class _Reads:
         i = key + self.length if key < 0 else key
         if not 0 <= i < self.length: raise IndexError('index out of range')
         return self[i:i + 1][0]
+    def find(self, sub, start=0):
+        """mmap.find for a start of 0 or more: the first offset of sub at or after start, or -1. Read in pieces from 8 KiB, each twice the last up to 1 MiB:
+        IDRK's padding between entries is 16 bytes in one game and up to 64 KB in another, and a search must not read far more than it passes over"""
+        piece = 8 << 10
+        while start < self.length:
+            i = self[start:start + piece + len(sub) - 1].find(sub)
+            if i >= 0: return start + i
+            start += piece; piece = min(piece * 2, 1 << 20)
+        return -1
     def size(self): return self.length
     def close(self): pass
     def __enter__(self): return self
