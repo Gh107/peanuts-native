@@ -68,7 +68,10 @@ class Service(unittest.TestCase):
 
     def test_next_step_keeps_the_pack_after_the_rewrite(self):
         body = re.search(r'private int nextStep\(Job j\) \{(.*?)\n    \}', self.src, re.S).group(1)
-        self.assertIn('!Job.STEPS[k].equals("pack")', body)
+        self.assertIn('PackJobPlanner.nextStepIndex(j.next(), beside != null, Job.STEPS, j::stepState)', body, 'the choice is PackJobPlanner\'s')
+        planner = (REPO / 'app/src/ondevice/java/dev/peanuts/app/PackJobPlanner.java').read_text(encoding='utf-8')
+        pick = re.search(r'static int nextStepIndex\(int nextIndex, boolean besideActive, String\[\] steps, Function<String, String> stepState\) \{(.*?)\n    \}', planner, re.S).group(1)
+        self.assertIn('!steps[k].equals("pack")', pick, 'with the rewrite beside, the step after it is not the pack')
 
     def test_a_failed_rewrite_beside_runs_again_alone_before_the_step_fails(self):
         loop = self.src[self.src.index('while ((i = nextStep(j)) >= 0)'):]
