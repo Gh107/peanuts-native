@@ -83,6 +83,8 @@ public final class BuildService extends Service {
     private boolean buildAnyway;   // this run's explicit consent (the item's Build anyway), never inferred
     private volatile boolean lastOk;
     private volatile String lastMessage = "";
+    /** The last game's steps with their times (BuildHistory.Record.times), "" when none was timed: its notification says them */
+    private volatile String lastTimes = "";
     // The game's build log (BuildLog, Share build log): what this run did, in <app files>/build-logs/<title ID>.log beside logcat
     private volatile String logId;
     private int notCaptured;   // PEANUTS: run-time shaders the capture start did not reach, left out of this build's pack (stepRuntimeShaders)
@@ -499,6 +501,9 @@ public final class BuildService extends Service {
         int fid = it.id;
         id = 0;
         BuildPipeline.finish(fid, ok, message, code);
+        BuildHistory.Record rec = BuildPipeline.history(this).last(it.titleId());
+        lastTimes = rec != null && rec.id == fid ? rec.times() : "";
+        if (!lastTimes.isEmpty()) log("times: " + lastTimes);   // each step's time, so a shared log says where a slow build spent it
     }
 
     /** Android's record of how this app's own process ended since `since` (wall clock, ms), the newest such end; null when there is none */
@@ -1395,7 +1400,8 @@ public final class BuildService extends Service {
     /** One game's end (a queue of one, as before the queue) */
     private Notification done(boolean ok, String message, boolean stoppedByUser) {
         Notification.Builder b = new Notification.Builder(this, BuildPipeline.endChannel(nm, CHANNEL, stoppedByUser)).setSmallIcon(ok ? android.R.drawable.stat_sys_download_done : android.R.drawable.stat_notify_error)
-                .setContentTitle(ok ? name + " is ready to play" : "Building " + name + " stopped").setContentText(firstLine(message)).setStyle(new Notification.BigTextStyle().bigText(firstLine(message))).setAutoCancel(true);
+                .setContentTitle(ok ? name + " is ready to play" : "Building " + name + " stopped").setContentText(firstLine(message))
+                .setStyle(new Notification.BigTextStyle().bigText(firstLine(message) + (ok && !lastTimes.isEmpty() ? "\nStep times: " + lastTimes : ""))).setAutoCancel(true);
         b.setContentIntent(openBuilds("history"));
         return b.build();
     }

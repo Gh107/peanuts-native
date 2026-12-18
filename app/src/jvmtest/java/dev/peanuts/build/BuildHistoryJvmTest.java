@@ -59,7 +59,25 @@ public final class BuildHistoryJvmTest {
         damaged(root);
         interrupted(root);
         estimate();
+        times();
         System.out.println("ok");
+    }
+
+    /** Each step's time in one line (the build log's "times:" line, the ready notification, Builds › History): only the steps that were timed, in step order */
+    private static void times() {
+        BuildHistory.Record r = new BuildHistory.Record();
+        same("", r.times(), "no step timed");
+        r.ms[BuildHistory.FIND] = 3_118_400;          // 52 min (Pokémon Scarlet's split, 0.2.2.1)
+        r.ms[BuildHistory.IMPORT] = 400;              // under a second is a second
+        r.ms[BuildHistory.CODE] = 65_000;
+        r.ms[BuildHistory.SHADERS] = 3_900_000;
+        r.ms[BuildHistory.FINISH] = 40_000;
+        same("import 1 s, code 1 min 5 s, split 52 min, shaders 1 h 5 min, pack 40 s", r.times(), "the line");
+        same("10 min", BuildHistory.span(599_600), "just under ten minutes rounds to ten");
+        same("9 min 59 s", BuildHistory.span(599_000), "under ten minutes keeps its seconds");
+        same("2 min", BuildHistory.span(120_000), "whole minutes have no seconds");
+        same("1 h", BuildHistory.span(3_600_000), "a whole hour");
+        same(BuildHistory.STEPS, BuildHistory.STEP_NAMES.length, "a name for each step");
     }
 
     /** Stop interrupts the worker, which then adds the stopped build: the file is written all the same (it threw ClosedByInterruptException, and the

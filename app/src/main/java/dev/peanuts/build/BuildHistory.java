@@ -59,6 +59,26 @@ public final class BuildHistory {
             for (long m : ms) if (m > 0) t += m;
             return t;
         }
+
+        /** The timed steps with their time, as the build log, its notification and the Builds page show them: "import 2 min, code 1 min 5 s, split 52 min,
+         *  shaders 9 min, pack 40 s"; "" when no step was timed */
+        public String times() {
+            StringBuilder b = new StringBuilder();
+            for (int s = 0; s < STEPS; s++) if (ms[s] > 0) b.append(b.length() > 0 ? ", " : "").append(STEP_NAMES[s]).append(' ').append(span(ms[s]));
+            return b.toString();
+        }
+    }
+
+    /** The steps' names in times() (index: the step constants): the packer's own words, so a line reads as the build log's steps do */
+    static final String[] STEP_NAMES = {"import", "code", "split", "shaders", "pack", "companion"};
+
+    /** A step's time: seconds under a minute, minutes and seconds under ten minutes, then minutes, then hours and minutes */
+    static String span(long ms) {
+        long s = Math.max(1, Math.round(ms / 1000.0));
+        if (s < 60) return s + " s";
+        if (s < 600) return s / 60 + " min" + (s % 60 > 0 ? " " + s % 60 + " s" : "");
+        long m = Math.round(s / 60.0);
+        return m < 60 ? m + " min" : m / 60 + " h" + (m % 60 > 0 ? " " + m % 60 + " min" : "");
     }
 
     private final File file;

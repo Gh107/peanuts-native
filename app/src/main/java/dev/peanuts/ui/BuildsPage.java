@@ -688,11 +688,13 @@ public final class BuildsPage {
             status.addView(t, tl);
         } else status.addView(PUi.text(a, line, 13, r.cancelled() ? R.color.pn_text_2 : R.color.pn_danger, 600));
         col.addView(status);
+        String times = r.ready() ? r.times() : "";   // each step's time: where a slow build spent it
+        if (!times.isEmpty()) col.addView(PUi.small(a, times));
         row.addView(col, PUi.weight());
         row.addView(PUi.small(a, android.text.format.DateFormat.getTimeFormat(a).format(new java.util.Date(r.ended))), PUi.wrap());
         row.setFocusable(true);
         row.setClickable(true);
-        row.setContentDescription(r.name() + ", " + line);
+        row.setContentDescription(r.name() + ", " + line + (times.isEmpty() ? "" : ", " + times));
         LibraryScanner.Title t = GameSheet.titleOf(r.titleId);
         row.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> {
             if (r.ready()) { GameSheet.open(a, r.titleId); return; }
