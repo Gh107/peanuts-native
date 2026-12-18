@@ -8,7 +8,7 @@ The render graph for the Vulkan replay: it plans each submission's passes from t
 | Builds as | rlib |
 | C header | `engine/include/pn_rendergraph.h` (cbindgen, checked by `tests/header.rs`) |
 | Takes the place of | the pass decisions inside `engine/gfx/vk_android/vka_draw.c` and `vka_exec.c`, rule by rule |
-| Switches | `DM_VK_RG_SHADOW` (plan beside the replay and compare), `DM_VK_RG_RULES` (apply rules; `2` folds clears, L2; the default `-1` is B1, B2 and B3) |
+| Switches | `DM_VK_RG_SHADOW` (plan beside the replay and compare), `DM_VK_RG_RULES` (apply rules; `2` folds clears, L2; the default `-1` is B1, B2 and B3); `DM_VK_CHUNK_FIRST` (the size of a submission's parts, `pn_rg_part_draws`, which the replay and the plan both split by; default `0` off) |
 | More | [validation/renderer-phase0.md](../../peanuts-docs/development/core/validation/renderer-phase0.md) |
 
 ## Tests

@@ -138,6 +138,8 @@ pub struct PnRgShadowSwitches {
     pub mdi_kinds: u32,
     /// The device's `maxDrawIndirectCount`.
     pub mdi_max_draws: u32,
+    /// `DM_VK_CHUNK_FIRST` (0: off), see [`crate::plan::part_draws`].
+    pub chunk_first_draws: u32,
 }
 
 /// Counters, per cause code (index = `PN_RG_END_*`).
@@ -449,6 +451,7 @@ impl From<&PnRgShadowSwitches> for SkeletonConfig {
     fn from(s: &PnRgShadowSwitches) -> Self {
         Self {
             chunk_draws: s.chunk_draws,
+            chunk_first_draws: s.chunk_first_draws,
             chunk_pass_draws: s.chunk_pass_draws,
             pass_keep: s.pass_keep,
             bar_keep: s.bar_keep,
@@ -1249,6 +1252,7 @@ mod tests {
             pass_clears: true,
             mdi_kinds: 3,
             mdi_max_draws: 1024,
+            chunk_first_draws: 0,
         }
     }
 
@@ -1835,7 +1839,7 @@ mod tests {
         assert_eq!(size_of::<PnRgAttachment>(), 40);
         assert_eq!(size_of::<PnRgTargets>(), 376);
         assert_eq!(size_of::<PnRgProgramFacts>(), 24);
-        assert_eq!(size_of::<PnRgShadowSwitches>(), 24);
+        assert_eq!(size_of::<PnRgShadowSwitches>(), 28);
         assert_eq!(size_of::<PnRgShadowStats>(), 7 * 8 + 6 * 32 * 8);
     }
 }

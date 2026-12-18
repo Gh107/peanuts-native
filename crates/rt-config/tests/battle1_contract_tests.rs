@@ -1086,7 +1086,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
 
-    let overrides: [(&str, &str); 229] = [
+    let overrides: [(&str, &str); 230] = [
         ("DM_FPS_LIMIT", "45"),
         ("DM_FPS_TARGET", "60"),
         ("DM_FPS_HOLD", "0"),
@@ -1262,6 +1262,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_REPLAY_NICE", "-4"),
         ("DM_VK_CHUNK", "300"),
         ("DM_VK_CHUNK_PASS", "75"),
+        ("DM_VK_CHUNK_FIRST", "24"),
         ("DM_VK_PARTLOG", "1"),
         ("DM_VK_SYNCLOG", "12"),
         ("DM_VK_PASS_CLEARS", "0"),
@@ -1403,6 +1404,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.replay_nice.load(Ordering::Acquire), -4);
     assert_eq!(live.chunk_draws.load(Ordering::Acquire), 300);
     assert_eq!(live.chunk_pass_draws.load(Ordering::Acquire), 75);
+    assert_eq!(live.chunk_first_draws.load(Ordering::Acquire), 24);
     assert_eq!(live.synclog.load(Ordering::Acquire), 12);
     assert!(!live.pass_clears.load(Ordering::Acquire));
     assert!(live.rc_query_mem.load(Ordering::Acquire));
@@ -1481,6 +1483,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.replay_nice.load(Ordering::Acquire), -8);
     assert_eq!(live.chunk_draws.load(Ordering::Acquire), 150);
     assert_eq!(live.chunk_pass_draws.load(Ordering::Acquire), -1);
+    assert_eq!(live.chunk_first_draws.load(Ordering::Acquire), 0);
     assert_eq!(live.place_join_mb.load(Ordering::Acquire), -1);
     assert_eq!(live.adpf_span_pct.load(Ordering::Acquire), -1);
     assert_eq!(live.fsr3_wave.load(Ordering::Acquire), -1);

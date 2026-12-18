@@ -110,7 +110,7 @@
     "engine/gfx/vk_android/vka_driver.c": 122,
     "engine/gfx/vk_android/vka_dynsrc.h": 346,
     "engine/gfx/vk_android/vka_enc.c": {"ceiling": 584, "exception": "platform guard: the #if lines of the wait_change()/enc_cnt()/cntfrq aarch64 guards count; their x86_64 branches are platform lines", "platform_lines": 12, "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"},
-    "engine/gfx/vk_android/vka_exec.c": {"ceiling": 2486, "exception": "one call on a line of its own: vka_gbar_settle at the submission's end (rule B3), no logic"},
+    "engine/gfx/vk_android/vka_exec.c": {"ceiling": 2488, "exception": "calls on lines of their own, no logic: vka_gbar_settle at the submission's end (rule B3); the part size from rt-rendergraph (pn_rg_part_draws) and its switch DM_VK_CHUNK_FIRST"},
     "engine/gfx/vk_android/vka_extents.h": 60,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
     "engine/gfx/vk_android/vka_fg_pace.h": 63,

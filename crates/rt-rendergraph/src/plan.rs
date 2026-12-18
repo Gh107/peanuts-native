@@ -21,6 +21,20 @@ use crate::abi::{
 
 /// Today's in-code default of `DM_VK_CHUNK` and `DM_VK_CHUNK_PASS`.
 pub(crate) const DEFAULT_CHUNK_DRAWS: u32 = 150;
+
+/// The draws part `part` of a submission (0: its first) holds before it ends at the next pass
+/// boundary. Every part holds `chunk` (`DM_VK_CHUNK`, 0: one part), or with `first`
+/// (`DM_VK_CHUNK_FIRST`, 0: off) the first part holds `first` and each later one twice the one
+/// before, up to `chunk`: the GPU starts on the submission's first passes while the replay still
+/// records the rest, instead of after `chunk` draws. From 24 to 150 (24, 48, 96, then 150 each) a
+/// submission has one or two parts more, each submit ~0.03 ms on the Thor's Turnip. The plan
+/// splits as the replay does up to its first gate (`vka_rp_gate`), which it does not see.
+pub fn part_draws(chunk: u32, first: u32, part: u32) -> u32 {
+    if first == 0 || first >= chunk {
+        return chunk;
+    }
+    (u64::from(first) << part.min(32)).min(u64::from(chunk)) as u32
+}
 /// The replay's queue of clears waiting for a pass (`NPC`).
 pub(crate) const PENDING_CLEAR_CAP: usize = 16;
 const _: () = assert!(PENDING_CLEAR_CAP <= 16); // `PlannedPass::clear_fold` has a bit per queued clear
@@ -433,6 +447,9 @@ impl SkeletonPlan {
 pub struct SkeletonConfig {
     /// `DM_VK_CHUNK`; 0 turns the between-pass split off.
     pub chunk_draws: u32,
+    /// `DM_VK_CHUNK_FIRST`: the first part's draws, growing to `chunk_draws` ([`part_draws`]);
+    /// 0 = every part `chunk_draws`.
+    pub chunk_first_draws: u32,
     /// `DM_VK_CHUNK_PASS`; 0 = never inside a pass (Mali stock, PanVK, PowerVR by HAL default).
     pub chunk_pass_draws: u32,
     /// `DM_VK_PASS_KEEP`.
@@ -464,6 +481,7 @@ impl Default for SkeletonConfig {
     fn default() -> Self {
         Self {
             chunk_draws: DEFAULT_CHUNK_DRAWS,
+            chunk_first_draws: 0,
             chunk_pass_draws: DEFAULT_CHUNK_DRAWS,
             pass_keep: true,
             bar_keep: true,
@@ -791,7 +809,12 @@ impl Planner<'_> {
         let queued_same = !self.queued.is_empty() && self.queued_for == Some(targets);
         if self.cfg.chunk_draws > 0
             && self.can_split()
-            && self.draws_in_part >= self.cfg.chunk_draws
+            && self.draws_in_part
+                >= part_draws(
+                    self.cfg.chunk_draws,
+                    self.cfg.chunk_first_draws,
+                    self.plan.splits.len() as u32,
+                )
             && !open_same
             && !queued_same
         {
@@ -1575,6 +1598,28 @@ mod tests {
         assert_eq!(p.passes.len(), 2);
         assert_eq!(p.passes[0].end, EndCause::SplitBetween);
         assert_eq!(p.splits, vec![162]);
+    }
+
+    #[test]
+    fn a_small_first_part_grows_to_the_chunk() {
+        let sizes: Vec<u32> = (0..6).map(|i| part_draws(150, 24, i)).collect();
+        assert_eq!(sizes, [24, 48, 96, 150, 150, 150]);
+        assert_eq!(part_draws(150, 24, 40), 150);
+        assert_eq!(part_draws(150, 0, 0), 150, "off");
+        assert_eq!(part_draws(150, 150, 0), 150, "no smaller first part");
+        assert_eq!(part_draws(0, 24, 0), 0, "one part stays one part");
+        // eight passes of 30 draws: the first part ends after one pass, the next after two, ...
+        let mut ops = Vec::new();
+        for i in 0..8 {
+            ops.push(set(1 + i % 2));
+            ops.extend(std::iter::repeat_n(DRAW, 30));
+        }
+        assert_eq!(plan(&ops, mali()).splits, vec![156]);
+        let ramp = SkeletonConfig {
+            chunk_first_draws: 24,
+            ..mali()
+        };
+        assert_eq!(plan(&ops, ramp).splits, vec![32, 94, 218]);
     }
 
     #[test]

@@ -1210,6 +1210,11 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) chunk_pass_draws;
     /**
+     * `DM_VK_CHUNK_FIRST`: draws in a submission's first part, doubling each part up to
+     * `DM_VK_CHUNK` (rt-rendergraph `part_draws`; default `0` = off).
+     */
+    PN_ATOMIC(int32_t) chunk_first_draws;
+    /**
      * `DM_VK_SYNCLOG`: remaining sync diagnostic wait events to log (default `0`).
      */
     PN_ATOMIC(int32_t) synclog;

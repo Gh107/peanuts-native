@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 5
+#define PN_RG_ABI_MINOR 6
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -788,6 +788,10 @@ typedef struct PnRgShadowSwitches {
      * The device's `maxDrawIndirectCount`.
      */
     uint32_t mdi_max_draws;
+    /**
+     * `DM_VK_CHUNK_FIRST` (0: off), see [`crate::plan::part_draws`].
+     */
+    uint32_t chunk_first_draws;
 } PnRgShadowSwitches;
 
 /**
@@ -901,6 +905,12 @@ extern "C" {
 #endif // __cplusplus
 
 uint32_t pn_rg_abi_version(void);
+
+/**
+ * The draws a submission's part holds before it ends at the next pass boundary (ABI 1.6):
+ * [`crate::plan::part_draws`], for the replay's `chunk_check` (vka_exec.c).
+ */
+uint32_t pn_rg_part_draws(uint32_t chunk, uint32_t first, uint32_t part);
 
 /**
  * Returns null on a null config, a major version mismatch or a panic. Call it on the replay

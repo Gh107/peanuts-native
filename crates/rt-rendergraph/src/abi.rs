@@ -16,7 +16,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 5;
+pub const PN_RG_ABI_MINOR: u32 = 6;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -631,6 +631,13 @@ unsafe fn barrier_call(
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rg_abi_version() -> u32 {
     abi_version()
+}
+
+/// The draws a submission's part holds before it ends at the next pass boundary (ABI 1.6):
+/// [`crate::plan::part_draws`], for the replay's `chunk_check` (vka_exec.c).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_part_draws(chunk: u32, first: u32, part: u32) -> u32 {
+    crate::plan::part_draws(chunk, first, part)
 }
 
 /// Returns null on a null config, a major version mismatch or a panic. Call it on the replay
@@ -1974,6 +1981,7 @@ mod tests {
             pass_clears: true,
             mdi_kinds: 0,
             mdi_max_draws: 0,
+            chunk_first_draws: 0,
         };
         let handles = [0x1000u64];
 
