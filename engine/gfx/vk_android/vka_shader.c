@@ -274,7 +274,7 @@ static PFN_vkCreateShaderModule g_csm_next; static PFN_vkDestroyShaderModule g_d
 static _Atomic uint64_t g_pfb_mods, g_pfb_sites, g_pfb_early, g_pfb_blind;
 static VkResult VKAPI_CALL csm_pfb(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     unsigned fl = vka_tex_pfb_flags();
-    if (!fl || !ci || !ci->pCode || ci->codeSize < 20) return g_csm_next(d, ci, a, m);
+    if (!fl || !ci || !ci->pCode || ci->codeSize < 20) return pn_pso_relay_note(g_csm_next(d, ci, a, m), ci, m, "");
     size_t on = 0; int sites = 0, kind = 0; char err[200] = "";
     uint32_t *o = pn_pso_sh_pfb(vka_spv_pool_fb, SHADER_CFG_GET(spv_rt, 0), ci->pCode, ci->codeSize / 4, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, VKA_POOL_FB_SET, VKA_POOL_FB_BINDING, fl, DMSH_VK_SPEC_ALPHA_FUNC, &on, &sites, &kind, err, sizeof err);
     if (!o) {
@@ -325,7 +325,7 @@ void vka_shader_pfb_hook(void) {
     g_dsm_next = vk.vkDestroyShaderModule; vk.vkDestroyShaderModule = dsm_pfb;
 }
 void vka_shader_relay_init(void) {
-    pn_pso_relay_init(SHADER_CFG_GET(pool_relay, 0), vka_tex_pfb_flags(), V.props.limits.maxVertexOutputComponents, V.props.limits.maxFragmentInputComponents, relay_make, relay_drop);
+    pn_pso_relay_init(SHADER_CFG_GET(pool_relay, 0), vka_tex_pfb_flags(), V.props.limits.maxVertexOutputComponents, V.props.limits.maxFragmentInputComponents, relay_make, relay_drop, SHADER_CFG_GET(alpha_freeze, 1));
 }
 // PEANUTS begin: modules whose 64-bit integers only carry buffer addresses made without them on a device without shaderInt64 (vka_spvpatch.c vka_spv_lower_addr64;
 // peanuts-docs/reference/shaders.md "Shaders with 64-bit integers on a driver without shaderInt64"). Under the pool-reads hook, so it sees the module that hook

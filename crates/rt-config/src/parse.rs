@@ -989,6 +989,9 @@ impl PnEngineConfig {
         {
             self.shader.spv_rt = i.clamp(0, 2);
         }
+        if let Some(v) = get_nonempty("DM_VK_ALPHA_FREEZE") {
+            self.shader.alpha_freeze = parse_c_bool(&v).unwrap_or(true);
+        }
         if let Some(v) = get_nonempty("DM_VK_POOL_RELAY")
             && let Some(i) = parse_c_i32(&v)
         {

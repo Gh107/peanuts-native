@@ -708,6 +708,9 @@ pub struct PnShaderConfig {
     /// `DM_VK_POOL_RELAY`: on a device without vertex-pipeline stores, a vertex module's texture pool reads are passed
     /// to the pixel stage, which reports them (`crates/rt-pso` relay): `0` = off (default), `1` = on.
     pub pool_relay: i32,
+    /// `DM_VK_ALPHA_FREEZE`: a pipeline with the alpha test on takes its pixel module with the test's function folded
+    /// in instead of a specialization constant (`crates/rt-pso` relay cache; default `true`).
+    pub alpha_freeze: bool,
 }
 
 impl Default for PnShaderConfig {
@@ -733,6 +736,7 @@ impl Default for PnShaderConfig {
             gs_claim: true,
             spv_rt: 0,
             pool_relay: 0,
+            alpha_freeze: true,
         }
     }
 }

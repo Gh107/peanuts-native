@@ -313,22 +313,25 @@ uint64_t pn_pso_twin_take(uint64_t m);
 /**
  * C ABI, once when the hook is installed: relay `on` (else nothing is kept and no relay is made; twins work either
  * way), the pool feedback flags ([`crate::PN_PSO_PFB_EARLY`]) the relay pixel modules are made with, the Locations
- * the vertex outputs and pixel inputs allow, and the callbacks that make and destroy modules. Relay stays off
- * without both callbacks.
+ * the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `alpha_freeze`
+ * (`DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take modules with the function folded in). Relay and the fold stay
+ * off without both callbacks.
  */
 void pn_pso_relay_init(int32_t relay,
                        uint32_t pfb_flags,
                        uint32_t max_vertex_out_components,
                        uint32_t max_fragment_in_components,
                        PnPsoMakeModuleFn make,
-                       PnPsoDropModuleFn drop);
+                       PnPsoDropModuleFn drop,
+                       int32_t alpha_freeze);
 
 /**
- * C ABI around the driver's vkCreateShaderModule: returns its result `r` unchanged and, with relay on, `r` 0 and
- * module `*m` made, keeps the words of `ci` for a relay: as a vertex module when `err` (the pool feedback's refusal,
- * NUL-terminated, may be null or empty) says it is a vertex-pipeline stage on a device without vertex stores and
- * the module has a Vertex entry point, as a pixel module when it has a Fragment entry point (`ci` holds the words as
- * they came in, before the pool feedback rewrite). Other modules are not kept.
+ * C ABI around the driver's vkCreateShaderModule: returns its result `r` unchanged and, with `r` 0 and module `*m`
+ * made, keeps the words of `ci` (as they came in, before the pool feedback rewrite): with relay on, for a relay, as a
+ * vertex module when `err` (the pool feedback's refusal, NUL-terminated, may be null or empty) says it is a
+ * vertex-pipeline stage on a device without vertex stores and the module has a Vertex entry point, as a pixel module
+ * when it has a Fragment entry point; with the fold on, a pixel module with the alpha test's SpecId for the fold.
+ * Other modules are not kept.
  *
  * # Safety
  * `ci` must be null or point to a readable `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size`
@@ -340,7 +343,10 @@ int32_t pn_pso_relay_note(int32_t r,
                           const char *err);
 
 /**
- * C ABI at pipeline build, over its `n` stages: the pixel stage takes [`pn_pso_twin_pick`]'s module; then a pipeline
+ * C ABI at pipeline build, over its `n` stages. With the alpha test on (`alpha_func` > 0), the fold on and relay off,
+ * a pixel stage whose module's words are kept for the fold takes the module with the function folded in (late depth
+ * tests) and no specialization, and nothing else changes (returns 0). Otherwise the pixel stage takes
+ * [`pn_pso_twin_pick`]'s module; then a pipeline
  * of exactly a vertex and a pixel stage (no tessellation, geometry, task or mesh) whose vertex words and pixel words
  * (of the early module, when the twin was picked) are kept gets the relay modules in both stages, made on its first
  * pipeline and reused (keyed by the vertex module, the early pixel module and whether its tests stay late). Returns
@@ -356,8 +362,8 @@ int32_t pn_pso_stages_pick(struct PnPsoStageInfo *st,
                            int32_t alpha_func);
 
 /**
- * C ABI: module `m` is being destroyed: its kept words are forgotten and every relay module made from it is
- * destroyed through the callback given to [`pn_pso_relay_init`].
+ * C ABI: module `m` is being destroyed: its kept words are forgotten and every relay module and folded module made
+ * from it is destroyed through the callback given to [`pn_pso_relay_init`].
  */
 void pn_pso_relay_forget(uint64_t m);
 

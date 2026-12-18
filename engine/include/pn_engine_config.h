@@ -2658,6 +2658,11 @@ typedef struct PnShaderConfig {
      * to the pixel stage, which reports them (`crates/rt-pso` relay): `0` = off (default), `1` = on.
      */
     int32_t pool_relay;
+    /**
+     * `DM_VK_ALPHA_FREEZE`: a pipeline with the alpha test on takes its pixel module with the test's function folded
+     * in instead of a specialization constant (`crates/rt-pso` relay cache; default `true`).
+     */
+    bool alpha_freeze;
 } PnShaderConfig;
 
 /**

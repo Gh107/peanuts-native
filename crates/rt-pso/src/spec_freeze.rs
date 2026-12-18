@@ -71,9 +71,41 @@ pub fn spec_freeze(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
     if !lane || specs.is_empty() {
         return None;
     }
+    Some(fold(w, &ins, &specs, spec_id, value))
+}
+
+/// The module with every specialization constant made a plain constant, SpecId `spec_id` taking `value` and the
+/// others their defaults, and the SpecId decorations gone; `None` when `spec_id` is not one of its SpecIds, it has a
+/// specialization constant composite or operation, more than 16 SpecIds, or the words are not a module. For a
+/// pipeline whose VkSpecializationInfo sets only `spec_id`: the module it runs, with no specialization left to the
+/// driver.
+pub fn spec_set(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
+    if w.len() < 5 || w[0] != 0x0723_0203 {
+        return None;
+    }
+    let ins = instructions(w)?;
+    let mut specs: Vec<(u32, u32)> = Vec::new();
+    for &(i, len) in &ins {
+        let op = w[i] & 0xffff;
+        if op == OP_DECORATE && len >= 4 && w[i + 2] == DEC_SPEC_ID {
+            if specs.len() == MAX_SPEC {
+                return None;
+            }
+            specs.push((w[i + 1], w[i + 3]));
+        } else if op == OP_SPEC_CONSTANT_COMPOSITE || op == OP_SPEC_CONSTANT_OP {
+            return None;
+        }
+    }
+    if !specs.iter().any(|&(_, sid)| sid == spec_id) {
+        return None;
+    }
+    Some(fold(w, &ins, &specs, spec_id, value))
+}
+
+fn fold(w: &[u32], ins: &[(usize, usize)], specs: &[(u32, u32)], spec_id: u32, value: u32) -> Vec<u32> {
     let mut o = Vec::with_capacity(w.len());
     o.extend_from_slice(&w[..5]);
-    for &(i, len) in &ins {
+    for &(i, len) in ins {
         let op = w[i] & 0xffff;
         if op == OP_DECORATE && len >= 4 && w[i + 2] == DEC_SPEC_ID {
             continue;
@@ -109,7 +141,7 @@ pub fn spec_freeze(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
         };
         o[at] = (w[i] & 0xffff_0000) | new_op;
     }
-    Some(o)
+    o
 }
 
 /// C ABI of [`spec_freeze`]. Writes the rewritten module into `out` (room for `out_cap` words; the result is never

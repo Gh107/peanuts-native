@@ -44,7 +44,7 @@ unsafe extern "C" fn drop_module(m: u64) {
 /// One test at a time, relay on with the stub callbacks, the records empty.
 fn setup() -> MutexGuard<'static, ()> {
     let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
     MADE.lock().unwrap().clear();
     DROPPED.lock().unwrap().clear();
     MAKE_CALLS.store(0, Ordering::SeqCst);
@@ -223,13 +223,13 @@ fn note_keeps_refused_vertex_and_pixel_modules() {
     }
     assert_eq!(relay_kept(0x2_0007), None);
     // relay off: nothing kept
-    pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
     note(0x2_0008, &SPV_PFB_FRAG, None);
     assert_eq!(relay_kept(0x2_0008), None);
-    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), None); // no drop callback: off
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), None, 0); // no drop callback: off
     note(0x2_0008, &SPV_PFB_FRAG, None);
     assert_eq!(relay_kept(0x2_0008), None);
-    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
     for m in 0x2_0001..=0x2_0008 {
         pn_pso_relay_forget(m);
         assert_eq!(relay_kept(m), None);
@@ -373,13 +373,13 @@ fn other_pipelines_and_bad_arguments_get_no_relay() {
     assert_eq!(pick(&mut [stage(1, fs), stage(0x10, fs)], 0, 0), 0);
     assert_eq!(MAKE_CALLS.load(Ordering::SeqCst), 0);
     // relay off: no relay, the twin still picked
-    pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
     pn_pso_twin_add(fs, 0x6_0102, 1);
     let mut st = [stage(1, vs), stage(0x10, fs)];
     assert_eq!(pick(&mut st, 1, 0), 0);
     assert_eq!(st[1].module, 0x6_0102);
     assert_eq!(pn_pso_twin_take(fs), 0x6_0102);
-    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
     // SAFETY: null is refused before any access.
     assert_eq!(
         unsafe { pn_pso_stages_pick(std::ptr::null_mut(), 2, 0, 0) },
@@ -606,19 +606,122 @@ fn the_relay_stays_off_where_vertex_stages_report_themselves() {
         64,
         Some(make),
         Some(drop_module),
+        0,
     );
     note(0x9_0001, &reads(), Some(refusal));
     assert_eq!(relay_kept(0x9_0001), None);
     // the pool feedback off, or the switch off: nothing either
-    pn_pso_relay_init(1, 0, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(1, 0, 64, 64, Some(make), Some(drop_module), 0);
     note(0x9_0002, &reads(), Some(refusal));
     assert_eq!(relay_kept(0x9_0002), None);
-    pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
     note(0x9_0003, &reads(), Some(refusal));
     assert_eq!(relay_kept(0x9_0003), None);
     // on: kept
-    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module));
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
     note(0x9_0004, &reads(), Some(refusal));
     assert_eq!(relay_kept(0x9_0004), Some(true));
     pn_pso_relay_forget(0x9_0004); // (the tests share the cache)
+}
+
+/// A pixel module whose alpha test reads its function from SpecId 1 (`dm_alpha_func`, default 0) and SpecId 7
+/// (another, default 3).
+fn alpha_module() -> Vec<u32> {
+    let i = |op: u32, a: &[u32]| {
+        let mut v = vec![(a.len() as u32 + 1) << 16 | op];
+        v.extend_from_slice(a);
+        v
+    };
+    let mut m = vec![0x0723_0203, 0x0001_0300, 0, 40, 0];
+    m.extend(i(17, &[1]));
+    m.extend(i(14, &[0, 1]));
+    m.extend(i(15, &[4, 30, 0x6e69_616d, 0])); // EntryPoint Fragment %30 "main"
+    m.extend(i(16, &[30, 7])); // OriginUpperLeft
+    m.extend(i(71, &[11, 1, 1])); // Decorate %11 SpecId 1
+    m.extend(i(71, &[12, 1, 7])); // Decorate %12 SpecId 7
+    m.extend(i(19, &[2]));
+    m.extend(i(33, &[3, 2]));
+    m.extend(i(21, &[4, 32, 0]));
+    m.extend(i(20, &[5]));
+    m.extend(i(50, &[4, 11, 0])); // SpecConstant %11 = 0
+    m.extend(i(50, &[4, 12, 3])); // SpecConstant %12 = 3
+    m.extend(i(43, &[4, 13, 1]));
+    m.extend(i(54, &[2, 30, 0, 3]));
+    m.extend(i(248, &[31]));
+    m.extend(i(170, &[5, 32, 11, 13])); // IEqual %11 1
+    m.extend(i(170, &[5, 33, 12, 13])); // IEqual %12 1
+    m.extend(i(253, &[]));
+    m.extend(i(56, &[]));
+    m
+}
+
+#[test]
+fn an_alpha_tested_pipeline_takes_its_module_with_the_function_folded_in() {
+    let _g = setup();
+    let fs = 0xa_0001;
+    let w = alpha_module();
+    // off: the words are not kept, the pipeline keeps its module and specialization
+    pn_pso_relay_init(0, 0, 64, 64, Some(make), Some(drop_module), 0);
+    note(fs, &w, None);
+    let mut st = [stage(0x10, fs)];
+    st[0].p_spec = std::ptr::dangling();
+    assert_eq!(pick(&mut st, 0, 1), 0);
+    assert_eq!((st[0].module, st[0].p_spec.is_null()), (fs, false));
+    assert_eq!(MAKE_CALLS.load(Ordering::SeqCst), 0);
+
+    pn_pso_relay_init(0, 0, 64, 64, Some(make), Some(drop_module), 1);
+    note(fs, &w, None);
+    // no alpha test: as before
+    let mut st = [stage(0x10, fs)];
+    pick(&mut st, 0, 0);
+    assert_eq!(st[0].module, fs);
+    // NEVER (1): a module made with SpecId 1 = 1 and SpecId 7 at its default, no SpecId left, no specialization
+    st[0].p_spec = std::ptr::dangling();
+    pick(&mut st, 0, 1);
+    assert!(st[0].p_spec.is_null());
+    let made = MADE.lock().unwrap().clone();
+    assert_eq!(made.len(), 1);
+    let (h1, words) = &made[0];
+    assert_eq!(st[0].module, *h1);
+    assert_eq!(rt_pso::spec_set(&w, 1, 1).as_ref(), Some(words));
+    assert_eq!(count_op(words, 50), 0, "no SpecConstant left");
+    assert!(words.windows(4).any(|x| x == [4 << 16 | 43, 4, 11, 1]));
+    assert!(words.windows(4).any(|x| x == [4 << 16 | 43, 4, 12, 3]));
+    assert!(!words.windows(3).any(|x| x[0] == 4 << 16 | 71 && x[2] == 1));
+    // the same function again: the same module; another function: another one
+    let mut st = [stage(0x10, fs)];
+    pick(&mut st, 0, 1);
+    assert_eq!(st[0].module, *h1);
+    pick(&mut st[..], 0, 0);
+    let mut st = [stage(0x10, fs)];
+    pick(&mut st, 0, 5);
+    assert_ne!(st[0].module, *h1);
+    assert_eq!(MAKE_CALLS.load(Ordering::SeqCst), 2);
+    // a module without the SpecId is not kept
+    note(0xa_0002, &SPV_PFB_FRAG, None);
+    let mut st = [stage(0x10, 0xa_0002)];
+    pick(&mut st, 0, 1);
+    assert_eq!(st[0].module, 0xa_0002);
+    // destroyed with their module
+    let h5 = MADE.lock().unwrap()[1].0;
+    pn_pso_relay_forget(fs);
+    let dropped = DROPPED.lock().unwrap().clone();
+    assert!(dropped.contains(h1) && dropped.contains(&h5));
+    let mut st = [stage(0x10, fs)];
+    pick(&mut st, 0, 1);
+    assert_eq!(st[0].module, fs, "forgotten: the words are gone");
+
+    // with the pool feedback on (no pool read here: the folded words as they are), and not with the relay on
+    pn_pso_relay_init(0, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 1);
+    note(0xa_0003, &w, None);
+    let mut st = [stage(0x10, 0xa_0003)];
+    pick(&mut st, 0, 1);
+    let last = MADE.lock().unwrap().last().cloned().unwrap();
+    assert_eq!((st[0].module, Some(last.1)), (last.0, rt_pso::spec_set(&w, 1, 1)));
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 1);
+    note(0xa_0004, &w, None);
+    let mut st = [stage(0x10, 0xa_0004)];
+    st[0].p_spec = std::ptr::dangling();
+    pick(&mut st, 0, 1);
+    assert_eq!((st[0].module, st[0].p_spec.is_null()), (0xa_0004, false), "relay on: the specialization stays");
 }
