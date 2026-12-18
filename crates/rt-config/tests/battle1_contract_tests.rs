@@ -149,6 +149,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_PSO_PARTS_DELTA",
     "DM_VK_PSO_PREP_MIN_AVAIL_MB",
     "DM_VK_PSO_PREP_GUARD",
+    "DM_VK_PSO_PREP_STUCK_S",
     "DM_VK_PSO_PREP_THREADS",
     "DM_VK_PSO_PREFETCH",
     "DM_VK_CS_LANE",
@@ -304,6 +305,7 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "DM_VK_PSO_PARTS_DELTA",
         "DM_VK_PSO_PREP_MIN_AVAIL_MB",
         "DM_VK_PSO_PREP_GUARD",
+        "DM_VK_PSO_PREP_STUCK_S",
         "DM_VK_PSO_PREP_THREADS",
         "DM_VK_CLASSIC_RP",
         "DM_VK_ZLOG",
@@ -505,6 +507,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert!(cfg.pso.pso_prep_cover);
     assert!(cfg.pso.pso_parts_delta);
     assert!(cfg.pso.pso_prep_guard);
+    assert_eq!(cfg.pso.pso_prep_stuck_s, 90);
     assert!(!cfg.pso.glslc_capture);
 
     // PnDrawConfig
@@ -644,6 +647,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_PSO_PARTS_KEEP_MB".into(), "320".into());
     env.insert("DM_VK_PSO_PARTS_DELTA".into(), "0".into());
     env.insert("DM_VK_PSO_PREP_GUARD".into(), "0".into());
+    env.insert("DM_VK_PSO_PREP_STUCK_S".into(), "0".into());
     env.insert("DM_VK_PSO_PREP_MIN_AVAIL_MB".into(), "512".into());
     env.insert("DM_VK_PSO_PREP_THREADS".into(), "12".into());
     env.insert("DM_VK_CS_LANE".into(), "5,mem=2048".into());
@@ -792,6 +796,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.pso.pso_parts_keep_mb, 320);
     assert!(!cfg.pso.pso_parts_delta);
     assert!(!cfg.pso.pso_prep_guard);
+    assert_eq!(cfg.pso.pso_prep_stuck_s, 0);
     assert_eq!(cfg.pso.pso_prep_min_avail_mb, 512);
     assert_eq!(cfg.pso.pso_prep_threads, 8);
     assert_eq!(cfg.pso.cs_lane, 2);

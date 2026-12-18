@@ -1024,19 +1024,43 @@ uint32_t pn_hal_tex_cache_cap_mb(PnDeviceTier device_tier,
 
 /**
  * Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those
- * the last run ended inside, and clears the slots. Returns true when the last run ended inside any, its log line in
- * `pn_guard_line`.
+ * the last run ended inside, and clears the slots; `stuck_ms` (`DM_VK_PSO_PREP_STUCK_S` in ms, 0: never) is how long
+ * a thread may stay in one program before [`pn_prep_gone`] gives it up. Returns true when the last run ended inside
+ * any, its log line in `pn_guard_line`.
  *
  * # Safety
  * `base` must be null or NUL-terminated.
  */
 bool pn_prep_open(const char *base,
-                  bool on);
+                  bool on,
+                  uint64_t stuck_ms);
 
 /**
- * Thread `me` is inside program `h` (0: inside none).
+ * Thread `me` is inside program `h` (0: inside none). A thread given up while inside its program
+ * ([`pn_prep_gone`]) stays given up: it ends there.
  */
 void pn_prep_slot(int me, uint64_t h);
+
+/**
+ * Whether the step goes on without thread `me`: it was given up before, or it has been inside one program for longer
+ * than the limit, and is given up now: the program goes into the programs left out (and, with the guard's files open,
+ * `.skip`, so the next start leaves it out too) and the log says so.
+ */
+bool pn_prep_gone(int me);
+
+/**
+ * Whether any thread was given up (its shader modules may still be in use).
+ */
+bool pn_prep_gone_any(void);
+
+/**
+ * The preparing step's threads: `configured` (`DM_VK_PSO_PREP_THREADS`), capped by the phone's available memory when
+ * the switch was not set (`explicit`): 1 under 4 GB, 2 under 8 GB, else 3; then 1 to `max`.
+ */
+int pn_prep_threads(int configured,
+                    bool explicit_,
+                    uint32_t avail_mb,
+                    int max);
 
 /**
  * Whether the step leaves program `h` out (a run ended inside it).

@@ -2304,6 +2304,7 @@ static void pcl_maybe_reclaim(uint64_t now) {
     g_pcl_chk_ns = now;
     if (!atomic_load_explicit(&g_pcl_ig, memory_order_acquire) || !g_pcl_dt || g_pcl_fold) return;
     if (!atomic_load_explicit(&g_pp_done, memory_order_acquire) || atomic_load_explicit(&g_pf_busy, memory_order_acquire)) return;
+    if (pn_prep_gone_any()) return;   // a preparing thread given up may still be in the driver holding g_pcl_rw: the write lock would wait for it
     if (g_pcl_bytes < (32u << 20)) return;
     if (!g_pcl_fold_ns || now - g_pcl_fold_ns < 60000000000ull) return;
     uint64_t cnt = atomic_load(&g_ft_n) + atomic_load(&g_ft_miss);
@@ -2357,7 +2358,7 @@ static const lrec *pp_rec(uint32_t i) {   // the i-th program to prepare: the pa
 static _Atomic uint32_t g_pg_skipped; static _Atomic int g_pg_lowmem; static uint64_t g_pg_floor;
 static void pg_open(void) {
     g_pg_floor = (uint64_t)PSO_CFG_GET(pso_prep_min_avail_mb, (uint32_t)VKPG_MIN_AVAIL_MB);
-    if (pn_prep_open(g_pcl_path, PSO_CFG_GET(pso_prep_guard, true))) VLOG("%s", pn_guard_line());
+    if (pn_prep_open(g_pcl_path, PSO_CFG_GET(pso_prep_guard, true), (uint64_t)PSO_CFG_GET(pso_prep_stuck_s, 90u) * 1000u)) VLOG("%s", pn_guard_line());
 }
 static void *pp_main(void *a) {
     int me = (int)(intptr_t)a; char nm[16]; snprintf(nm, sizeof nm, "vk-psoprep%d", me); pthread_setname_np(pthread_self(), nm); vka_fp_host("vk-psoprep");
@@ -2375,6 +2376,7 @@ static void *pp_main(void *a) {
         pn_prep_slot(me, ph);
         int pm = prog_parts(pp_rec(i));
         pn_prep_slot(me, 0);
+        if (pn_prep_gone(me)) return NULL;   // given up while it compiled: the step went on without this thread
         if (pm) atomic_fetch_add(&g_pp_made, 1); else atomic_fetch_add(&g_pp_none, 1);
         uint64_t dpp = now_ns() - t0; if (pm && dpp < 3000000ull) atomic_fetch_add(&g_pp_quick, 1);   // PEANUTS: under 3 ms: found in the driver's cache (a kept cache walked again)
         atomic_fetch_add(&g_pp_ns, dpp);
@@ -2401,28 +2403,24 @@ static void pp_prepare(void) {
     g_pp_total = (uint32_t)(g_npairs - g_pp_base_pairs) + (uint32_t)(g_nlearn - g_pp_base_learn);
     if (!g_pp_total) return;
     pg_open();
-    int nt = PSO_CFG_GET(pso_prep_threads, 4);
-    if (!pn_env_get("DM_VK_PSO_PREP_THREADS")) {
-        uint32_t avail_mb = vka_hal_mem_avail_mb();
-        int cap = (avail_mb > 0u && avail_mb < 4096u) ? 1 : (avail_mb > 0u && avail_mb < 8192u) ? 2 : 3;
-        if (nt > cap) nt = cap;
-    }
-    nt = nt < 1 ? 1 : nt > PP_MAXT ? PP_MAXT : nt;
+    int nt = pn_prep_threads(PSO_CFG_GET(pso_prep_threads, 4), pn_env_get("DM_VK_PSO_PREP_THREADS") != NULL, vka_hal_mem_avail_mb(), PP_MAXT);   // (capped by memory unless set)
     uint64_t t0 = now_ns(), last = t0;
     VLOG("preparing shaders: the shader parts of %u programs (%u of the profile, %u set by the game in earlier runs) on %d threads, before the game starts", g_pp_total,
          (unsigned)(g_npairs - g_pp_base_pairs), (unsigned)(g_nlearn - g_pp_base_learn), nt);
     atomic_store(&g_pw_processed, 0); atomic_store(&g_pp_next, 0); atomic_store(&g_pw_start_total, (int)g_pp_total);
     pthread_t th[PP_MAXT]; int up = 0;
-    for (int i = 0; i < nt; i++) { atomic_store(&g_pp_cur[i], 0); if (!pthread_create(&th[up], NULL, pp_main, (void *)(intptr_t)i)) up++; else atomic_store(&g_pp_cur[i], UINT32_MAX); }
+    for (int i = 0; i < nt; i++) { atomic_store(&g_pp_cur[up], 0); if (!pthread_create(&th[up], NULL, pp_main, (void *)(intptr_t)up)) up++; else atomic_store(&g_pp_cur[up], UINT32_MAX); }
     // Play anyway (g_pp_skip): a thread ends once the program it is at is made, and the step waits for that: a single large shader takes 40 s of it in Super
-    // Mario Odyssey. Leaving that thread to finish beside the game's start was tried (2026-11-20): the game crashed in its own code in one of two starts
+    // Mario Odyssey. Leaving that thread to finish beside the game's start was tried (2026-11-20): the game crashed in its own code in one of two starts.
+    // Only a thread past DM_VK_PSO_PREP_STUCK_S is left so (pn_prep_gone: detached, its program left out, the shader modules then kept)
     if (!up) { VRED_ONCE("preparing shaders: no thread could be started: nothing prepared"); return; }   // (nothing is marked made)
     vka_pwq_pause(&g_pw_quiesce);
+    uint32_t low = 0;   // the first program not known made (all threads given up: those after it were never started)
     while (up) {
         usleep(200000);
-        uint32_t low = atomic_load(&g_pp_next); int live = 0;
+        low = atomic_load(&g_pp_next); int live = 0;
         if (low > g_pp_total) low = g_pp_total;
-        for (int i = 0; i < nt; i++) { uint32_t c = atomic_load(&g_pp_cur[i]); if (c != UINT32_MAX) { live = 1; if (c < low) low = c; } }
+        for (int i = 0; i < up; i++) { uint32_t c = atomic_load(&g_pp_cur[i]); if (c != UINT32_MAX && !pn_prep_gone(i)) { live = 1; if (c < low) low = c; } }
         if (!live) break;
         if (atomic_load(&g_pp_skip)) continue;   // (no more saves: the threads are ending)
         if (now_ns() - last > 30000000000ull) {
@@ -2431,8 +2429,10 @@ static void pp_prepare(void) {
             VLOG("preparing shaders: %u of %u programs, %.0f s", low, g_pp_total, (last - t0) / 1e9);
         }
     }
-    for (int i = 0; i < up; i++) pthread_join(th[i], NULL);
+    for (int i = 0; i < up; i++)   // (a thread given up is left to its driver call)
+        if (pn_prep_gone(i)) pthread_detach(th[i]); else pthread_join(th[i], NULL);
     uint32_t made_to = atomic_load(&g_pp_left) < g_pp_total ? atomic_load(&g_pp_left) : g_pp_total;
+    if (made_to > low) made_to = low;
     pp_mark(made_to);
     if (atomic_load(&g_pg_skipped)) VLOG("preparing shaders: %u program(s) left out (a run ended inside them)", (unsigned)atomic_load(&g_pg_skipped));
     if (made_to < g_pp_total) VLOG("preparing shaders: stopped at %u of %u programs (Play anyway): the rest is prepared at the next start", made_to, g_pp_total);
@@ -2441,7 +2441,7 @@ static void pp_prepare(void) {
     // (at most one key on 1-slot Turnip, typically already 0), drop shader modules while quiesced, then resume prewarm
     int quiesced = vka_pwq_wait_quiesced(&g_pw_quiesce, &g_pp_skip);
     pthread_mutex_lock(&g_mu); int kept = g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
-    size_t dropped = (kept || !quiesced) ? 0 : vka_shader_drop_modules();
+    size_t dropped = (kept || !quiesced || pn_prep_gone_any()) ? 0 : vka_shader_drop_modules();
     vka_pwq_resume(&g_pw_quiesce);
     VLOG("preparing shaders: done, %u programs in %.1f s (%llu with their shader parts made, %llu of them in under 3 ms: found in the cache; %llu without: a shader the library lacks or the driver refused; %.0f ms of compiles over %d threads); "
          "%zu shader modules made for it dropped", g_pp_total, (now_ns() - t0) / 1e9, (unsigned long long)atomic_load(&g_pp_made), (unsigned long long)atomic_load(&g_pp_quick), (unsigned long long)atomic_load(&g_pp_none),

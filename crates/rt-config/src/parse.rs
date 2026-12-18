@@ -686,6 +686,11 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_PSO_PREP_GUARD") {
             self.pso.pso_prep_guard = parse_c_bool(&v).unwrap_or(true);
         }
+        if let Some(v) = get_nonempty("DM_VK_PSO_PREP_STUCK_S")
+            && let Some(u) = parse_c_u32(&v)
+        {
+            self.pso.pso_prep_stuck_s = u;
+        }
         if let Some(v) = get_nonempty("DM_VK_PSO_PREP_MIN_AVAIL_MB")
             && let Some(u) = parse_c_u32(&v)
         {

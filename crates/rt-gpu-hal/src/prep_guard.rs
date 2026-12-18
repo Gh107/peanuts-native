@@ -8,14 +8,21 @@
 //! program the last run was in when it ended: it goes into a list of programs the step leaves out (`<parts cache>.skip`,
 //! per driver as the parts cache is), and the step goes on without it (the game compiles it at its first draw).
 //!
+//! A compile can also hang in the driver without taking memory (Hogwarts Legacy on PanVK stayed at program 8,616 of
+//! 20,773 overnight), and Play anyway waits for the threads to finish their programs. So the step's wait asks
+//! [`pn_prep_gone`] about each thread: one that has been inside the same program for longer than
+//! `DM_VK_PSO_PREP_STUCK_S` is given up: the program goes into `.skip` at once, the step goes on without the thread
+//! (it is detached, and when the driver returns it ends without touching the step), and Play anyway starts the game.
+//!
 //! The files keep the layout the C guard wrote: `.inflight` = magic, then one hash per slot; `.skip` = magic, count,
 //! hashes; native-endian 64-bit words.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 /// The step's threads at most (`PP_MAXT`).
 pub const PN_PREP_SLOTS: usize = 8;
@@ -74,6 +81,34 @@ fn put(f: &File, b: &[u8], off: u64) {
 static INFLIGHT: Mutex<Option<File>> = Mutex::new(None);
 static SKIP: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static ANY_SKIP: AtomicBool = AtomicBool::new(false);
+static SKIP_PATH: Mutex<Option<String>> = Mutex::new(None);
+/// When each thread entered its program (ns since the first call, +1; 0: in none; [`GIVEN_UP`]: given up while in it)
+/// and which program. The checker and the thread hand a slot over through `SINCE` alone: the checker gives a thread
+/// up only by swapping the time it read for `GIVEN_UP`, the thread leaves its program by swapping in 0.
+static SINCE: [AtomicU64; PN_PREP_SLOTS] = [const { AtomicU64::new(0) }; PN_PREP_SLOTS];
+static PROGRAM: [AtomicU64; PN_PREP_SLOTS] = [const { AtomicU64::new(0) }; PN_PREP_SLOTS];
+/// The threads given up (bit per slot), the limit (ms; 0: never) and how many were given up.
+static GONE: AtomicU32 = AtomicU32::new(0);
+static STUCK_MS: AtomicU64 = AtomicU64::new(0);
+static SLOW: AtomicU32 = AtomicU32::new(0);
+const GIVEN_UP: u64 = u64::MAX;
+
+fn now_ns() -> u64 {
+    static T0: OnceLock<Instant> = OnceLock::new();
+    T0.get_or_init(Instant::now).elapsed().as_nanos() as u64 + 1
+}
+
+/// Writes the programs left out; false when the file could not be opened.
+fn write_skip(path: &str, list: &[u64]) -> bool {
+    let mut out = vec![MAGIC, list.len() as u64];
+    out.extend_from_slice(list);
+    let Some(o) = open_rw(path) else {
+        return false;
+    };
+    let _ = o.set_len(0);
+    put(&o, &bytes(&out), 0);
+    true
+}
 
 fn open_rw(p: &str) -> Option<File> {
     let mut o = OpenOptions::new();
@@ -84,13 +119,23 @@ fn open_rw(p: &str) -> Option<File> {
 }
 
 /// Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those
-/// the last run ended inside, and clears the slots. Returns true when the last run ended inside any, its log line in
-/// `pn_guard_line`.
+/// the last run ended inside, and clears the slots; `stuck_ms` (`DM_VK_PSO_PREP_STUCK_S` in ms, 0: never) is how long
+/// a thread may stay in one program before [`pn_prep_gone`] gives it up. Returns true when the last run ended inside
+/// any, its log line in `pn_guard_line`.
 ///
 /// # Safety
 /// `base` must be null or NUL-terminated.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool) -> bool {
+pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool, stuck_ms: u64) -> bool {
+    STUCK_MS.store(stuck_ms, Ordering::Relaxed);
+    GONE.store(0, Ordering::Relaxed);
+    SLOW.store(0, Ordering::Relaxed);
+    for s in &SINCE {
+        s.store(0, Ordering::Relaxed);
+    }
+    if let Ok(mut p) = SKIP_PATH.lock() {
+        *p = None;
+    }
     if !on || base.is_null() {
         return false;
     }
@@ -99,6 +144,9 @@ pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool) -> bool {
         .to_string_lossy()
         .into_owned();
     let skip_path = format!("{base}.skip");
+    if let Ok(mut p) = SKIP_PATH.lock() {
+        *p = Some(skip_path.clone());
+    }
     let mut list = read_skip(&std::fs::read(&skip_path).unwrap_or_default());
     let Some(mut f) = open_rw(&format!("{base}.inflight")) else {
         set_skip(list);
@@ -113,12 +161,7 @@ pub unsafe extern "C" fn pn_prep_open(base: *const c_char, on: bool) -> bool {
             "preparing shaders: the last run ended inside {added} program(s) (killed while compiling: the phone ran out of memory?): left out of this step, compiled when the game draws with them ({} left out in all)",
             list.len()
         ));
-        let mut out = vec![MAGIC, list.len() as u64];
-        out.extend_from_slice(&list);
-        if let Some(o) = open_rw(&skip_path) {
-            let _ = o.set_len(0);
-            put(&o, &bytes(&out), 0);
-        }
+        write_skip(&skip_path, &list);
     }
     let mut clean = vec![0u64; 1 + PN_PREP_SLOTS];
     clean[0] = MAGIC;
@@ -137,17 +180,112 @@ fn set_skip(list: Vec<u64>) {
     }
 }
 
-/// Thread `me` is inside program `h` (0: inside none).
+/// Thread `me` is inside program `h` (0: inside none). A thread given up while inside its program
+/// ([`pn_prep_gone`]) stays given up: it ends there.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_prep_slot(me: c_int, h: u64) {
     if !(0..PN_PREP_SLOTS as c_int).contains(&me) {
         return;
+    }
+    let k = me as usize;
+    if h != 0 {
+        PROGRAM[k].store(h, Ordering::Relaxed);
+        SINCE[k].store(now_ns(), Ordering::Release);
+    } else if SINCE[k].swap(0, Ordering::AcqRel) == GIVEN_UP {
+        GONE.fetch_or(1 << k, Ordering::AcqRel);
     }
     if let Ok(g) = INFLIGHT.lock()
         && let Some(f) = g.as_ref()
     {
         put(f, &h.to_ne_bytes(), 8 * (1 + me as u64));
     }
+}
+
+/// Whether the step goes on without thread `me`: it was given up before, or it has been inside one program for longer
+/// than the limit, and is given up now: the program goes into the programs left out (and, with the guard's files open,
+/// `.skip`, so the next start leaves it out too) and the log says so.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
+    if !(0..PN_PREP_SLOTS as c_int).contains(&me) {
+        return false;
+    }
+    let (k, bit) = (me as usize, 1u32 << me);
+    if GONE.load(Ordering::Acquire) & bit != 0 {
+        return true;
+    }
+    let (since, limit) = (
+        SINCE[k].load(Ordering::Acquire),
+        STUCK_MS.load(Ordering::Relaxed),
+    );
+    if since == GIVEN_UP {
+        return true;
+    }
+    if since == 0 || limit == 0 || now_ns().saturating_sub(since) < limit.saturating_mul(1_000_000)
+    {
+        return false;
+    }
+    // the program it is in now (read before the hand-over: the thread does not move on while SINCE holds its time)
+    let h = PROGRAM[k].load(Ordering::Acquire);
+    if SINCE[k]
+        .compare_exchange(since, GIVEN_UP, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false; // it left its program meanwhile
+    }
+    GONE.fetch_or(bit, Ordering::AcqRel);
+    let n = SLOW.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut kept = false;
+    if let Ok(mut s) = SKIP.lock() {
+        if !s.contains(&h) && s.len() < PN_PREP_SKIP_MAX {
+            s.push(h);
+        }
+        ANY_SKIP.store(true, Ordering::Relaxed);
+        if let Ok(p) = SKIP_PATH.lock()
+            && let Some(path) = p.as_deref()
+            && s.contains(&h)
+        {
+            kept = write_skip(path, &s);
+        }
+    }
+    use std::io::Write as _;
+    let _ = writeln!(
+        std::io::stderr(),
+        "[dm] preparing shaders: program {h:016x} has been compiling for over {} s on thread {me}: left out{}, the step goes on without it ({n} skipped: the driver too slow)",
+        limit / 1000,
+        if kept {
+            " (this start and the next)"
+        } else {
+            " (this start)"
+        }
+    );
+    true
+}
+
+/// Whether any thread was given up (its shader modules may still be in use).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_prep_gone_any() -> bool {
+    GONE.load(Ordering::Acquire) != 0
+}
+
+/// The preparing step's threads: `configured` (`DM_VK_PSO_PREP_THREADS`), capped by the phone's available memory when
+/// the switch was not set (`explicit`): 1 under 4 GB, 2 under 8 GB, else 3; then 1 to `max`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_prep_threads(
+    configured: c_int,
+    explicit: bool,
+    avail_mb: u32,
+    max: c_int,
+) -> c_int {
+    let mut n = configured;
+    if !explicit {
+        let cap = match avail_mb {
+            1..4096 => 1,
+            4096..8192 => 2,
+            _ => 3,
+        };
+        n = n.min(cap);
+    }
+    n.clamp(1, max.max(1))
 }
 
 /// Whether the step leaves program `h` out (a run ended inside it).

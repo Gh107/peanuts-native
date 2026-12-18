@@ -1,3 +1,5 @@
 kind	name	function	commit	fate	where	test	why
 function	pg_slot		1e2f4c104c	moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_slot	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
 branch	if (!PSO_CFG_GET(pso_prep_guard, true))	pg_open	1e2f4c104c	moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_open	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	
+branch	if (!pn_env_get("DM_VK_PSO_PREP_THREADS"))	pp_prepare		moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_threads	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_threads_are_capped_by_memory_unless_set	
+branch	if (pn_prep_open(g_pcl_path, PSO_CFG_GET(pso_prep_guard, true)))	pg_open		moved	crates/rt-gpu-hal/src/prep_guard.rs::pn_prep_open	crates/rt-gpu-hal/tests/prep_guard_tests.rs::the_files_carry_over_to_the_next_start	

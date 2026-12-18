@@ -369,6 +369,9 @@ cannot take on the device it runs on, and step around it, per GPU and driver bui
 - **`prep_guard.rs` (`DM_VK_PSO_PREP_GUARD`, default on):** the preparing step writes the program each thread compiles to
   `<parts cache>.inflight`; programs a killed run was inside go to `<parts cache>.skip` and are left out next time.
   It moved here from `vka_pso.c` and `vka_psoguard.h` with the same file layout.
+  A thread that has been inside one program for longer than `DM_VK_PSO_PREP_STUCK_S` (90 s) is given up while the
+  step waits (`pn_prep_gone`): its program is left out at once (and in `.skip` for the next start), the thread is detached (back from the driver it
+  ends), the step goes on and Play anyway starts the game; the shader modules are then not dropped after the step.
 - **`budget.rs`:** draws are noted with their pass serial and pixel shader; when the device is lost, the GPU breadcrumb's
   last finished pass names the pass that hung, and its pixel shaders are kept in the guard's file with a tile count
   (4, then 16, 64, 256, 1024 on each further hang) that `pn_budget_tiles` gives the draw path. Cutting the draw is the
