@@ -94,6 +94,28 @@ class Stream(unittest.TestCase):
         self.assertEqual(out.getvalue(), '', 'not in a pool worker (J > 1)')
 
 
+class NoCopy(io.FileIO):
+    """A file of a direct NSP or XCI as the split sees it (nsp_romfs._NspFile): its descriptor would first be a copy of all of it"""
+    copies_on_fileno = True
+    def fileno(self): raise AssertionError('a copy of the whole RDB file was asked for')
+
+
+class Direct(unittest.TestCase):
+    """An RDB file of a direct NSP or XCI is read in slices (romfs.mmap.whole), never copied whole for a map; the padding between entries is searched in
+    pieces (8 KiB first), one entry's 'IDRK0000' across the first piece's end, at it and just after it, and past several MiB. The keys are the plain file's"""
+    def test_slices_only(self):
+        tmp = Path(tempfile.mkdtemp()); self.addCleanup(lambda: __import__('shutil').rmtree(tmp))
+        for pad in (0, 16, (8 << 10) - 4, 8 << 10, (8 << 10) + 5, 3 << 20):
+            path = tmp / '0x38f972af.fdata'; path.write_bytes(ss.PDRK + struct.pack('<Q', 0x10) + entry(G2S_A) + bytes(pad) + entry(G2S_B) + bytes(12))
+            def scan():
+                with contextlib.redirect_stdout(io.StringIO()): return ss.scan_file((str(path), 'motor/0x38f972af.fdata'))
+            plain = scan()
+            self.assertEqual(len(plain[1]), 3)
+            with mock.patch.object(ss, 'open', lambda p, mode='r', *a, **k: io.BufferedReader(NoCopy(p, 'rb')) if mode == 'rb' else open(p, mode, *a, **k), create=True):
+                self.assertEqual(scan(), plain, pad)
+                with mock.patch.object(ss, 'SPOOL', 16): self.assertEqual(scan(), plain, pad)
+
+
 class Signature(unittest.TestCase):
     """shader_sig agrees with same_shader, which compared the bytes of two copies"""
     def ctl(self, n=0x880, own=0x880, tail=b''):
