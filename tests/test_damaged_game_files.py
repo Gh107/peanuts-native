@@ -8,6 +8,7 @@ damaged update, stopped the shader split with a raw struct.error and a Retry tha
 - The app: the source checks say the importer's messages carry the words dev.peanuts.build.Compressed.failure looks for (its card words, beside the cut-off
   file's of #697, are tested in test_compressed.py), and that the build and the split's failure end as FILE_DAMAGED (the game's sheet, no Retry).
 The importer's check itself is tested in C (engine/peanuts/import/tests/verify_test.c); PrepareText's words in PrepareTextJvmTest. No game data."""
+import io
 import os
 import re
 import struct
@@ -141,6 +142,12 @@ class Trinity(unittest.TestCase):
         self.assertIn('/arc/data.trpfs: the game file is damaged', str(e.exception.code))
 
 
+class NoCopy(io.FileIO):
+    """A file of a direct NSP or XCI as the split sees it (nsp_romfs._NspFile): its descriptor would first be a copy of all of it"""
+    copies_on_fileno = True
+    def fileno(self): raise AssertionError('a copy of the whole archive was asked for')
+
+
 class Frostbite(unittest.TestCase):
     """Frostbite's superbundle tables and cas files (EA SPORTS FC 27), on the synthetic RomFS of packer/tests/test_frostbite.py: a cas file that does not hold
     a bundle manifest where its table says ended the split with a bare "ValueError: no bundle manifest at ... (frostbite.py:128)", which the build's card
@@ -167,6 +174,13 @@ class Frostbite(unittest.TestCase):
         self.assertTrue(said.startswith('[RED] /Data/NX/superbundlelayout/installpackage_00/cas_01.cas: the game file is damaged: '), said)
         for w in ('no bundle manifest at 0x0', 'magic 0x305d22c8', 'import it again'): self.assertIn(w, said)
 
+    def test_a_zeroed_or_garbled_manifest(self):   # the header is checked before the manifest is read: a garbled length does not read the rest of the file into memory
+        good = self.cas.read_bytes()
+        for patch, words in ((b'\0' * 0x1c, ('no bundle manifest at 0x0', 'magic 0x0')), (b'\xff\xff\xff\xf0', ('a bundle manifest of 0xfffffff4 bytes at 0x0',))):
+            self.cas.write_bytes(patch + good[len(patch):])
+            with self.assertRaises(SystemExit) as e: self.jobs()
+            for w in ('cas_01.cas: the game file is damaged: ',) + words: self.assertIn(w, str(e.exception.code))
+
     def test_cut_files(self):
         good = self.cas.read_bytes()
         for cut in (0, 0x30):
@@ -181,6 +195,27 @@ class Frostbite(unittest.TestCase):
     def test_the_words_are_the_ones_the_app_looks_for(self):
         pt = (REPO / 'app/src/main/java/dev/peanuts/app/PrepareText.java').read_text(encoding='utf-8')
         self.assertIn('static final String DAMAGED = ": the game file is damaged: ";', pt)
+
+
+class FrostbiteDirect(unittest.TestCase):
+    """From a direct NSP or XCI, the planner and each range job read slices of a cas file, never a copy of all of it (#1821); the jobs and the shaders are the plain files'"""
+    setUp, jobs = Frostbite.setUp, Frostbite.jobs
+
+    def test_slices_only(self):
+        import frostbite
+        def run():   # the jobs, and each item's decoded bytes as the range job hands them on
+            jobs, taken = self.jobs()
+            for path, rel, (_, ents) in jobs: ss.frostbite_shaders(path, rel, ents, [])
+            return jobs, taken
+        saved = (ss.open, frostbite.open, frostbite.nvn_shader)
+        seen = []
+        frostbite.nvn_shader = lambda b: seen.append(b)   # None: the job goes on to the next item
+        try:
+            plain = run() + (list(seen),); seen.clear()
+            self.assertTrue(plain[2], 'the synthetic cas file holds an item')
+            ss.open = frostbite.open = lambda path, mode='r', *a, **k: io.BufferedReader(NoCopy(path, 'rb')) if mode == 'rb' else saved[0](path, mode, *a, **k)
+            self.assertEqual(run() + (list(seen),), plain)
+        finally: ss.open, frostbite.open, frostbite.nvn_shader = saved
 
 
 class Wiring(unittest.TestCase):

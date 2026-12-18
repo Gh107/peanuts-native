@@ -61,10 +61,7 @@ class Isolation(unittest.TestCase):
         self.assertIn("the game's own decoder", str(e.exception.code))
 
 
-class NoCopy(io.FileIO):
-    """A file of a direct NSP or XCI as the split sees it (nsp_romfs._NspFile): its descriptor would first be a copy of all of it"""
-    copies_on_fileno = True
-    def fileno(self): raise AssertionError('a copy of the whole archive was asked for')
+NoCopy = base.NoCopy
 
 
 class DirectNsp(unittest.TestCase):
