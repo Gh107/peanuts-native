@@ -121,6 +121,7 @@ already played, render the catch-up at once instead of waiting again), which has
 | `20261217-120729-2051446-speicher` | same | ABBA SMBW with `DM_VK_MEMLOG=64,img=10`, to explain that drift | drift off +9.6 / +49.2, on -27.6 / +121.8 MiB, no pattern; the replay's memory at the end within its working set; 0 differences; no leak |
 | `20261217-134957-2087834-speicher-corpus-prune`, `20261217-140608-2096202-speicher-corpus-tex`, `20261217-171721-2178141-speicher-corpus-holes` | the prune plan, the format plan (`rt-texture`) and the guest map in Rust | the frame corpus, old build against new; the guest map run used a work-branch build, since on the main line (`004da2b62d`) the C side does not call the table yet | the same exits and digests as the old build on all six frames (two SMBW course frames are not deterministic in the old build either) |
 | `20261217-174410-2213797-speicher-holes-route` | A `79c7354226`, B a work-branch build `f4e1fe4afd` with the guest map's gaps in Rust | AB, 190 s a run, the three routes | 0 copies from outside placed guest memory and 0 buffers given back inside it, on both sides; the same red lines per game (SMO 9, SMBW 3, MvDK 2), none of a new kind; SMBW 21.66 against 21.83 FPS. MvDK 29.03 against 24.35 FPS from one run each: to be repeated. SMO hung on both sides (below) |
+| `20261218-001945-2384763-speicher-thor-blind-eager` | `b6b69f2541` | AYN Thor (Turnip, see above), AB with a warm-up run, 115 s a run, SMO and MK8D; both sides `DM_VK_FORCE_NO_VSTORES=1` (the texture pool read as on a device without vertex stage stores) and `DM_VK_MEMLOG=64,img=10`; B `DM_VK_EAGER_TEX=1` | no new kind of red line; SMO 59.85 against 59.86 FPS, 2.55 against 2.36 W, peak RSS 2,930 against 2,999 MiB; MK8D 59.84 against 59.88 FPS, 3.63 against 3.90 W, peak RSS 2,496 against 2,539 MiB. The report's REGRESSION comes from the RSS drift rule (SMO: the baseline fell by 154 MiB, B by 22) and from MK8D's screenshots: B was ahead on the route the whole run (one menu ahead at 30 s; at 60 s the baseline still on the loading screen, B at the start of the first race), so MK8D's numbers compare offset windows. One run each way; both warm-up runs were stopped when the route fell behind |
 
 Guest memory over AHardwareBuffers is on by default on Mali's system driver since `4774c8fc9a`, the lifetime table since
 `a86652143f`.
@@ -128,20 +129,20 @@ Guest memory over AHardwareBuffers is on by default on Mali's system driver sinc
 Those two SMBW course frames (`wonder-course-a` and `-b`) are drawn wrong with the 48 MiB texture cache
 (`DM_VK_IMG_LIMIT_MB=48`) in `20261217-134957-2087834-speicher-corpus-prune`, by every variant including the old build the
 job compares against (labelled `core-b22f` in the job): 243,219 to 249,881 pixels differ from the reference, the replays
-differ from each other, and GPU time is 78 to 88 ms instead of 36 to 47 ms. Without the limit the same frames differ by 0 pixels in every variant. So this is an old fault
-under a small cache, not one the prune plan brought. The replay causes it, not the cache: in
-`20261218-002010-2385056-speicher-corpus-limit48` (RG406V, four processes a frame) `core-638ffb294c` with the 48 MiB limit
-matched 0 of 4 times on `wonder-course-a`, `-b`, `-c` and `mvdk-level-b`, 241,945 to 244,969 and 121,922 pixels off, GPU 85 to
-86 ms against 43 to 45 ms without the limit (`mvdk-level-b` 83 against 35 ms). A work build that keeps every image the replay
-fills from the capture as the GPU's (`speicher-exp-fillpin`) matched all 9 frames 4 of 4 times with 0 pixels off, with the
-limit and without it, those four at their unlimited times. The replay had left the filled images whose content was not the
-GPU's to the cache, which evicted them under the limit (165 images, 154 MiB on `wonder-course-a`) and made them again from the
-pools' bytes, not the captured pixels; the replay now keeps every image it fills as the GPU's (`fill_tex` in `vka_replay.c`).
-That costs the replay three things the live run does with such images: a limit run no longer evicts them, a GPU write into
-their storage no longer uploads them again, and a buffer copy into them is no longer mirrored into their storage. No corpus
-frame takes the last two paths; a frame that does would differ from its live frame, and its replay should exit 1. Such images
-also count as GPU-written in the replay's memory lines. The live run is not affected: only the frame replayer fills images from
-a capture.
+differ from each other, and GPU time is 78 to 88 ms instead of 36 to 47 ms. Without the limit the same frames differ by 0
+pixels in every variant. So this is an old fault under a small cache, not one the prune plan brought; it comes from the
+replay. In `20261218-002010-2385056-speicher-corpus-limit48` (RG406V, four processes a frame) `core-638ffb294c` with the 48
+MiB limit drew `wonder-course-a`, `-b`, `-c` and `mvdk-level-b` right in the first replay of each process and wrong in every
+later one, 121,262 to 244,969 pixels off, GPU 82.7 to 85.8 ms against 34.5 to 45.2 ms without the limit. A work build that
+keeps every image the replay fills from the capture as the GPU's (`speicher-exp-fillpin`) matched all 9 frames 4 of 4 times
+with 0 pixels off, with the limit and without it; on those four frames GPU 35.7 to 48.1 ms, within the old build's own spread
+without the limit. The replay had left the filled images whose content was not the GPU's to the cache, which evicted them
+under the limit (165 images, 154 MiB on `wonder-course-a`) and made them again from the pools' bytes, not the captured
+pixels; the replay now keeps every image it fills as the GPU's (`fill_tex` in `vka_replay.c`, `0671a85270`). That costs the
+replay three things the live run does with such images: a limit run no longer evicts them, a GPU write into their storage no
+longer uploads them again, and a buffer copy into them is no longer mirrored into their storage. No corpus frame takes the
+last two paths; a frame that does would differ from its live frame, and its replay should exit 1. Such images also count as
+GPU-written in the replay's memory lines. The live run is not affected: only the frame replayer fills images from a capture.
 
 ## Shader split and SPIR-V post-passes on the device
 
