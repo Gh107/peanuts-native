@@ -71,7 +71,7 @@ pub fn spec_freeze(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
     if !lane || specs.is_empty() {
         return None;
     }
-    Some(fold(w, &ins, &specs, spec_id, value))
+    Some(fold(w, &ins, &specs, &[(spec_id, value)]))
 }
 
 /// The module with every specialization constant made a plain constant, SpecId `spec_id` taking `value` and the
@@ -80,6 +80,15 @@ pub fn spec_freeze(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
 /// pipeline whose VkSpecializationInfo sets only `spec_id`: the module it runs, with no specialization left to the
 /// driver.
 pub fn spec_set(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
+    spec_fold(w, &[(spec_id, value)], true)
+}
+
+/// The module with every specialization constant made a plain constant, each SpecId in `values` taking its value
+/// (32-bit and bool constants; a 64-bit one keeps its default) and the others their defaults, and the SpecId
+/// decorations gone: the module a pipeline runs whose VkSpecializationInfo sets `values`. `None` when the module has
+/// no SpecId (or, with `need_all`, lacks one of `values`), has a specialization constant composite or operation, more
+/// than 16 SpecIds, or the words are not a module.
+pub fn spec_fold(w: &[u32], values: &[(u32, u32)], need_all: bool) -> Option<Vec<u32>> {
     if w.len() < 5 || w[0] != 0x0723_0203 {
         return None;
     }
@@ -96,13 +105,14 @@ pub fn spec_set(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
             return None;
         }
     }
-    if !specs.iter().any(|&(_, sid)| sid == spec_id) {
+    let has = |id: u32| specs.iter().any(|&(_, sid)| sid == id);
+    if specs.is_empty() || (need_all && !values.iter().all(|&(id, _)| has(id))) {
         return None;
     }
-    Some(fold(w, &ins, &specs, spec_id, value))
+    Some(fold(w, &ins, &specs, values))
 }
 
-fn fold(w: &[u32], ins: &[(usize, usize)], specs: &[(u32, u32)], spec_id: u32, value: u32) -> Vec<u32> {
+fn fold(w: &[u32], ins: &[(usize, usize)], specs: &[(u32, u32)], values: &[(u32, u32)]) -> Vec<u32> {
     let mut o = Vec::with_capacity(w.len());
     o.extend_from_slice(&w[..5]);
     for &(i, len) in ins {
@@ -119,10 +129,13 @@ fn fold(w: &[u32], ins: &[(usize, usize)], specs: &[(u32, u32)], spec_id: u32, v
         {
             continue;
         }
-        let mine = specs
+        let given = specs
             .iter()
             .find(|(id, _)| *id == w[i + 2])
-            .is_some_and(|&(_, sid)| sid == spec_id);
+            .and_then(|&(_, sid)| values.iter().find(|&&(v, _)| v == sid))
+            .map(|&(_, value)| value);
+        let mine = given.is_some();
+        let value = given.unwrap_or(0);
         let new_op = if op == OP_SPEC_CONSTANT {
             if mine && len == 4 {
                 o[at + 3] = value;

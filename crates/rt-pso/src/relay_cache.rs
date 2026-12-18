@@ -18,6 +18,8 @@
 //!   folded in ([`crate::spec_set`]) and no VkSpecializationInfo, made once per module and function
 //!   ([`pn_pso_stages_pick`]). Mali's system driver ran Mario vs. Donkey Kong's alpha test as if the function were
 //!   unset (never discarding) while the same module with the function as a plain constant discarded as Turnip did.
+//!   With `DM_VK_SPEC_FOLD` every stage does so: a module with any SpecId keeps its words, and a stage given a
+//!   VkSpecializationInfo takes the module with those values folded in (the vertex stages' GL depth constant too).
 //!
 //! All state is behind one lock; the rewrites and the callbacks run outside it.
 
@@ -49,10 +51,60 @@ const OP_ENTRY_POINT: u32 = 15;
 const OP_FUNCTION: u32 = 54;
 const OP_DECORATE: u32 = 71;
 const DEC_SPEC_ID: u32 = 1;
-/// Pixel modules, and their words, kept for the alpha test; past either, a module is not kept (its pipelines keep the
-/// specialization) and the log says so once.
+/// Modules, and their words, kept for the fold (the alpha test's pixel modules; with [`FOLD_ALL`] twice as many,
+/// every module with a SpecId); past either, a module is not kept (its pipelines keep the specialization) and the log
+/// says so once.
 const ALPHA_MAX_ENTRIES: usize = 4096;
 const ALPHA_MAX_WORDS: usize = (32 << 20) / 4;
+const MODEL_COMPUTE: u32 = 5;
+/// `fold` bits of [`pn_pso_relay_init`]: the alpha test's function (`DM_VK_ALPHA_FREEZE`), every stage's
+/// specialization (`DM_VK_SPEC_FOLD`).
+const FOLD_ALPHA: i32 = 1;
+const FOLD_ALL: i32 = 2;
+
+/// `VkSpecializationInfo` and `VkSpecializationMapEntry` (64-bit layout).
+#[repr(C)]
+struct SpecInfo {
+    count: u32,
+    entries: *const SpecEntry,
+    data_size: usize,
+    data: *const u8,
+}
+#[repr(C)]
+struct SpecEntry {
+    id: u32,
+    offset: u32,
+    size: usize,
+}
+
+/// The (SpecId, value) pairs of a stage's specialization: None for none, or one this fold does not take (a value
+/// that is not 4 bytes, or out of the data).
+///
+/// # Safety
+/// `p` is null or a valid `VkSpecializationInfo` whose entries and data are readable.
+unsafe fn spec_values(p: *const c_void) -> Option<Vec<(u32, u32)>> {
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: per contract.
+    let info = unsafe { &*p.cast::<SpecInfo>() };
+    if info.count == 0 || info.entries.is_null() || info.data.is_null() {
+        return None;
+    }
+    // SAFETY: `count` entries per contract.
+    let entries = unsafe { core::slice::from_raw_parts(info.entries, info.count as usize) };
+    let mut out = Vec::with_capacity(entries.len());
+    for e in entries {
+        if e.size != 4 || e.offset as usize + 4 > info.data_size {
+            return None;
+        }
+        // SAFETY: 4 bytes inside the data, checked above; the data need not be aligned.
+        let v = unsafe { info.data.add(e.offset as usize).cast::<u32>().read_unaligned() };
+        out.push((e.id, v));
+    }
+    out.sort_unstable();
+    Some(out)
+}
 
 /// The start of [`crate::pool_fb`]'s refusal of a vertex module on a device without vertex stores.
 const VERTEX_REFUSAL: &[u8] =
@@ -146,14 +198,14 @@ struct State {
     relayed: u64,
     refused: u64,
     first_reason: String,
-    /// `DM_VK_ALPHA_FREEZE` (and both callbacks)
-    alpha_on: bool,
-    /// pixel module -> its words as they came in, for one with the alpha test's SpecId
+    /// [`FOLD_ALPHA`] and [`FOLD_ALL`] (with both callbacks)
+    fold: i32,
+    /// module -> its words as they came in, for one the fold may take
     alpha_words: HashMap<u64, Arc<[u32]>>,
     alpha_words_total: usize,
     alpha_not_kept: u64,
-    /// (pixel module, function) -> the module with the function folded in
-    alpha_made: HashMap<(u64, u32), u64>,
+    /// (module, its specialization's values) -> the module with them folded in
+    alpha_made: HashMap<(u64, Vec<(u32, u32)>), u64>,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -235,30 +287,47 @@ fn has_spec(w: &[u32], spec_id: u32) -> bool {
     false
 }
 
-/// The module a pipeline with the alpha test's function `func` takes for pixel module `m`: made from `m`'s words
-/// with the function folded in, then given the pool feedback with late depth tests as the pool feedback gives a
-/// module with the alpha test (late tests are right for every pipeline); from the cache once made. None when the
-/// words are not kept, the fold or the module failed.
-fn alpha_for(m: u64, func: u32) -> Option<u64> {
+/// Whether the module decorates any value with a SpecId.
+fn has_any_spec(w: &[u32]) -> bool {
+    let mut i = 5;
+    while i < w.len() {
+        let (op, l) = (w[i] & 0xffff, (w[i] >> 16) as usize);
+        if l == 0 || l > w.len() - i || op == OP_FUNCTION {
+            return false;
+        }
+        if op == OP_DECORATE && l >= 4 && w[i + 2] == DEC_SPEC_ID {
+            return true;
+        }
+        i += l;
+    }
+    false
+}
+
+/// The module a stage with specialization `values` takes for module `m`: made from `m`'s words with the values
+/// folded in, then given the pool feedback as the hook gives it (a pixel module with late depth tests, as the pool
+/// feedback gives one with the alpha test: late tests are right for every pipeline); from the cache once made. None
+/// when the words are not kept, the fold or the module failed.
+fn fold_for(m: u64, values: Vec<(u32, u32)>, pixel: bool) -> Option<u64> {
+    let key = (m, values);
     let (w, flags, make, drop) = {
         let s = state();
-        if let Some(&fm) = s.alpha_made.get(&(m, func)) {
+        if let Some(&fm) = s.alpha_made.get(&key) {
             return Some(fm);
         }
         // (with the relay on, the relay modules carry the pool reads: the specialization stays)
-        let (true, false, Some(make), Some(drop)) = (s.alpha_on, s.on, s.make, s.drop) else {
+        let (true, false, Some(make), Some(drop)) = (s.fold != 0, s.on, s.make, s.drop) else {
             return None;
         };
         (s.alpha_words.get(&m)?.clone(), s.pfb_flags, make, drop)
     };
-    let folded = crate::spec_set(&w, SPEC_ALPHA_FUNC, func)?;
+    let folded = crate::spec_fold(&w, &key.1, false)?;
     let words = if flags != 0 {
         let a = PoolFbArgs {
             set: POOL_SET,
             tex_binding: POOL_TEX_BINDING,
             fb_set: POOL_FB_SET,
             fb_binding: POOL_FB_BINDING,
-            flags: flags & !PN_PSO_PFB_EARLY,
+            flags: if pixel { flags & !PN_PSO_PFB_EARLY } else { flags },
             alpha_spec: SPEC_ALPHA_FUNC,
         };
         match crate::pool_fb(&folded, &a) {
@@ -270,7 +339,7 @@ fn alpha_for(m: u64, func: u32) -> Option<u64> {
     };
     let fm = make_module(make, &words).ok()?;
     let mut s = state();
-    if let Some(&had) = s.alpha_made.get(&(m, func)) {
+    if let Some(&had) = s.alpha_made.get(&key) {
         core::mem::drop(s);
         // SAFETY: made by `make` above and used nowhere.
         unsafe { drop(fm) };
@@ -283,14 +352,13 @@ fn alpha_for(m: u64, func: u32) -> Option<u64> {
         unsafe { drop(fm) };
         return None;
     }
-    s.alpha_made.insert((m, func), fm);
+    s.alpha_made.insert(key, fm);
     let n = s.alpha_made.len() as u64;
     core::mem::drop(s);
     if n.is_power_of_two() {
         use std::io::Write as _;
-        let _ = writeln!(
-            std::io::stderr(),
-            "[dm] shader: {n} pixel modules made with the alpha test's function folded in (DM_VK_ALPHA_FREEZE=0 off)"
+        let _ = std::io::stderr().write_all(
+            format!("[dm] shader: {n} modules made with their specialization folded in (DM_VK_ALPHA_FREEZE, DM_VK_SPEC_FOLD)\n").as_bytes(),
         );
     }
     Some(fm)
@@ -409,15 +477,28 @@ fn relay_for(key: RelayKey) -> Option<(u64, u64, i32)> {
 }
 
 fn stages_pick(st: &mut [PnPsoStageInfo], a2c: i32, alpha_func: i32) -> i32 {
-    if alpha_func > 0 {
-        for x in st.iter_mut().filter(|x| x.stage == STAGE_FRAGMENT) {
-            if let Some(fm) = alpha_for(x.module, alpha_func as u32) {
-                // the function is in the module: no twin, relay or specialization (its late tests are the twin's)
-                x.module = fm;
-                x.p_spec = core::ptr::null();
-                return 0;
-            }
+    let fold = state().fold;
+    let mut pixel_folded = false;
+    for x in st.iter_mut() {
+        let pixel = x.stage == STAGE_FRAGMENT;
+        // SAFETY: the caller's stage infos, their specialization valid for the call.
+        let values = if fold & FOLD_ALL != 0 {
+            unsafe { spec_values(x.p_spec) }
+        } else if fold & FOLD_ALPHA != 0 && pixel && alpha_func > 0 {
+            Some(vec![(SPEC_ALPHA_FUNC, alpha_func as u32)])
+        } else {
+            None
+        };
+        if let Some(fm) = values.and_then(|v| fold_for(x.module, v, pixel)) {
+            // the values are in the module: no specialization (and for the pixel stage no twin or relay: its late
+            // tests are the twin's)
+            x.module = fm;
+            x.p_spec = core::ptr::null();
+            pixel_folded |= pixel;
         }
+    }
+    if pixel_folded {
+        return 0;
     }
     let (vs, fs, late) = {
         let s = state();
@@ -511,9 +592,10 @@ pub extern "C" fn pn_pso_twin_take(m: u64) -> u64 {
 
 /// C ABI, once when the hook is installed: relay `on` (else nothing is kept and no relay is made; twins work either
 /// way), the pool feedback flags ([`crate::PN_PSO_PFB_EARLY`]) the relay pixel modules are made with, the Locations
-/// the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `alpha_freeze`
-/// (`DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take modules with the function folded in). Relay and the fold stay
-/// off without both callbacks.
+/// the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
+/// `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
+/// `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in). Relay and the fold stay off
+/// without both callbacks.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_pso_relay_init(
     relay: i32,
@@ -522,11 +604,11 @@ pub extern "C" fn pn_pso_relay_init(
     max_fragment_in_components: u32,
     make: PnPsoMakeModuleFn,
     drop: PnPsoDropModuleFn,
-    alpha_freeze: i32,
+    fold: i32,
 ) {
     let _ = catch_unwind(|| {
         let mut s = state();
-        s.alpha_on = alpha_freeze != 0 && make.is_some() && drop.is_some();
+        s.fold = if make.is_some() && drop.is_some() { fold & (FOLD_ALPHA | FOLD_ALL) } else { 0 };
         // on only with DM_VK_POOL_RELAY, the pool feedback on, and a device whose vertex stages cannot report themselves
         s.on = relay != 0
             && pfb_flags != 0
@@ -544,8 +626,8 @@ pub extern "C" fn pn_pso_relay_init(
 /// made, keeps the words of `ci` (as they came in, before the pool feedback rewrite): with relay on, for a relay, as a
 /// vertex module when `err` (the pool feedback's refusal, NUL-terminated, may be null or empty) says it is a
 /// vertex-pipeline stage on a device without vertex stores and the module has a Vertex entry point, as a pixel module
-/// when it has a Fragment entry point; with the fold on, a pixel module with the alpha test's SpecId for the fold.
-/// Other modules are not kept.
+/// when it has a Fragment entry point; for the fold, a pixel module with the alpha test's SpecId (`DM_VK_ALPHA_FREEZE`)
+/// or, with `DM_VK_SPEC_FOLD`, any module but a compute one with a SpecId. Other modules are not kept.
 ///
 /// # Safety
 /// `ci` must be null or point to a readable `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size`
@@ -566,22 +648,29 @@ pub unsafe extern "C" fn pn_pso_relay_note(
         return r;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let (on, alpha_on) = {
+        let (on, fold) = {
             let s = state();
-            (s.on, s.alpha_on)
+            (s.on, s.fold)
         };
-        if !on && !alpha_on {
+        if !on && fold == 0 {
             return;
         }
         // SAFETY: non-null with `code_size` readable bytes per contract.
         let w = unsafe { core::slice::from_raw_parts(ci.p_code, ci.code_size / 4) };
-        if alpha_on && has_model(w, MODEL_FRAGMENT) && has_spec(w, SPEC_ALPHA_FUNC) {
+        // (a compute module is never a pipeline stage here: not kept)
+        let keep = if fold & FOLD_ALL != 0 {
+            has_any_spec(w) && !has_model(w, MODEL_COMPUTE)
+        } else {
+            fold & FOLD_ALPHA != 0 && has_model(w, MODEL_FRAGMENT) && has_spec(w, SPEC_ALPHA_FUNC)
+        };
+        if keep {
             let words: Arc<[u32]> = Arc::from(w); // copied outside the lock
             let mut s = state();
             if let Some(old) = s.alpha_words.remove(&m) {
                 s.alpha_words_total -= old.len();
             }
-            if s.alpha_words.len() < ALPHA_MAX_ENTRIES && s.alpha_words_total + words.len() <= ALPHA_MAX_WORDS {
+            let scale = if fold & FOLD_ALL != 0 { 2 } else { 1 };
+            if s.alpha_words.len() < ALPHA_MAX_ENTRIES * scale && s.alpha_words_total + words.len() <= ALPHA_MAX_WORDS * scale {
                 s.alpha_words_total += words.len();
                 s.alpha_words.insert(m, words);
             } else {
@@ -590,7 +679,9 @@ pub unsafe extern "C" fn pn_pso_relay_note(
                     use std::io::Write as _;
                     let _ = writeln!(
                         std::io::stderr(),
-                        "[dm] [RED] shader: more alpha-tested pixel modules than kept ({ALPHA_MAX_ENTRIES} or 32 MB): the later ones keep the alpha test's function as a specialization constant"
+                        "[dm] [RED] shader: more modules with a specialization than kept ({} or {} MB): the later ones keep their specialization",
+                        ALPHA_MAX_ENTRIES * scale,
+                        32 * scale
                     );
                 }
             }
@@ -610,9 +701,11 @@ pub unsafe extern "C" fn pn_pso_relay_note(
     r
 }
 
-/// C ABI at pipeline build, over its `n` stages. With the alpha test on (`alpha_func` > 0), the fold on and relay off,
-/// a pixel stage whose module's words are kept for the fold takes the module with the function folded in (late depth
-/// tests) and no specialization, and nothing else changes (returns 0). Otherwise the pixel stage takes
+/// C ABI at pipeline build, over its `n` stages. With the fold on and relay off, a stage whose module's words are kept
+/// takes the module with its specialization folded in and no specialization: with `DM_VK_ALPHA_FREEZE` the pixel stage
+/// of a pipeline with the alpha test on (`alpha_func` > 0), with `DM_VK_SPEC_FOLD` every stage given a
+/// VkSpecializationInfo (its 4-byte values). When the pixel stage was folded (late depth tests), nothing else changes
+/// (returns 0). Otherwise the pixel stage takes
 /// [`pn_pso_twin_pick`]'s module; then a pipeline
 /// of exactly a vertex and a pixel stage (no tessellation, geometry, task or mesh) whose vertex words and pixel words
 /// (of the early module, when the twin was picked) are kept gets the relay modules in both stages, made on its first
@@ -653,7 +746,7 @@ pub extern "C" fn pn_pso_relay_forget(m: u64) {
             if let Some(old) = s.alpha_words.remove(&m) {
                 s.alpha_words_total -= old.len();
             }
-            let folded: Vec<(u64, u32)> = s.alpha_made.keys().filter(|k| k.0 == m).copied().collect();
+            let folded: Vec<(u64, Vec<(u32, u32)>)> = s.alpha_made.keys().filter(|k| k.0 == m).cloned().collect();
             let mut gone_alpha = Vec::new();
             for k in folded {
                 gone_alpha.extend(s.alpha_made.remove(&k));

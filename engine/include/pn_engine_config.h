@@ -2668,6 +2668,15 @@ typedef struct PnShaderConfig {
      * in instead of a specialization constant (`crates/rt-pso` relay cache; default `true`).
      */
     bool alpha_freeze;
+    /**
+     * `DM_VK_SPEC_FOLD`: every stage given a VkSpecializationInfo takes its module with those values folded in (the
+     * vertex stages' GL depth constant too; `crates/rt-pso` relay cache; default `false`).
+     */
+    bool spec_fold;
+    /**
+     * The relay cache's fold bits from the two switches above (`pn_pso_relay_init`): 1 `alpha_freeze`, 2 `spec_fold`.
+     */
+    int32_t fold;
 } PnShaderConfig;
 
 /**

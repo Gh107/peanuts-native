@@ -41,6 +41,6 @@ pub use shadow::{
     pn_pso_sh_precise_depth, pn_pso_sh_spec_freeze, pn_pso_sh_subgroup_rows, pn_pso_sh_vin_retype,
     pn_pso_shadow_line,
 };
-pub use spec_freeze::{pn_pso_spec_freeze, spec_freeze, spec_set};
+pub use spec_freeze::{pn_pso_spec_freeze, spec_fold, spec_freeze, spec_set};
 pub use subgroup_rows::{pn_pso_subgroup_rows, subgroup_rows};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};

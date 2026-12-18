@@ -313,9 +313,10 @@ uint64_t pn_pso_twin_take(uint64_t m);
 /**
  * C ABI, once when the hook is installed: relay `on` (else nothing is kept and no relay is made; twins work either
  * way), the pool feedback flags ([`crate::PN_PSO_PFB_EARLY`]) the relay pixel modules are made with, the Locations
- * the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `alpha_freeze`
- * (`DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take modules with the function folded in). Relay and the fold stay
- * off without both callbacks.
+ * the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
+ * `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
+ * `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in). Relay and the fold stay off
+ * without both callbacks.
  */
 void pn_pso_relay_init(int32_t relay,
                        uint32_t pfb_flags,
@@ -323,15 +324,15 @@ void pn_pso_relay_init(int32_t relay,
                        uint32_t max_fragment_in_components,
                        PnPsoMakeModuleFn make,
                        PnPsoDropModuleFn drop,
-                       int32_t alpha_freeze);
+                       int32_t fold);
 
 /**
  * C ABI around the driver's vkCreateShaderModule: returns its result `r` unchanged and, with `r` 0 and module `*m`
  * made, keeps the words of `ci` (as they came in, before the pool feedback rewrite): with relay on, for a relay, as a
  * vertex module when `err` (the pool feedback's refusal, NUL-terminated, may be null or empty) says it is a
  * vertex-pipeline stage on a device without vertex stores and the module has a Vertex entry point, as a pixel module
- * when it has a Fragment entry point; with the fold on, a pixel module with the alpha test's SpecId for the fold.
- * Other modules are not kept.
+ * when it has a Fragment entry point; for the fold, a pixel module with the alpha test's SpecId (`DM_VK_ALPHA_FREEZE`)
+ * or, with `DM_VK_SPEC_FOLD`, any module but a compute one with a SpecId. Other modules are not kept.
  *
  * # Safety
  * `ci` must be null or point to a readable `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size`
@@ -343,9 +344,11 @@ int32_t pn_pso_relay_note(int32_t r,
                           const char *err);
 
 /**
- * C ABI at pipeline build, over its `n` stages. With the alpha test on (`alpha_func` > 0), the fold on and relay off,
- * a pixel stage whose module's words are kept for the fold takes the module with the function folded in (late depth
- * tests) and no specialization, and nothing else changes (returns 0). Otherwise the pixel stage takes
+ * C ABI at pipeline build, over its `n` stages. With the fold on and relay off, a stage whose module's words are kept
+ * takes the module with its specialization folded in and no specialization: with `DM_VK_ALPHA_FREEZE` the pixel stage
+ * of a pipeline with the alpha test on (`alpha_func` > 0), with `DM_VK_SPEC_FOLD` every stage given a
+ * VkSpecializationInfo (its 4-byte values). When the pixel stage was folded (late depth tests), nothing else changes
+ * (returns 0). Otherwise the pixel stage takes
  * [`pn_pso_twin_pick`]'s module; then a pipeline
  * of exactly a vertex and a pixel stage (no tessellation, geometry, task or mesh) whose vertex words and pixel words
  * (of the early module, when the twin was picked) are kept gets the relay modules in both stages, made on its first

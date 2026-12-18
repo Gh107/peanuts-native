@@ -725,3 +725,120 @@ fn an_alpha_tested_pipeline_takes_its_module_with_the_function_folded_in() {
     pick(&mut st, 0, 1);
     assert_eq!((st[0].module, st[0].p_spec.is_null()), (0xa_0004, false), "relay on: the specialization stays");
 }
+
+/// A vertex module whose GL depth constant is the bool SpecId 0 (default false).
+fn depth_module() -> Vec<u32> {
+    let i = |op: u32, a: &[u32]| {
+        let mut v = vec![(a.len() as u32 + 1) << 16 | op];
+        v.extend_from_slice(a);
+        v
+    };
+    let mut m = vec![0x0723_0203, 0x0001_0300, 0, 40, 0];
+    m.extend(i(17, &[1]));
+    m.extend(i(14, &[0, 1]));
+    m.extend(i(15, &[0, 30, 0x6e69_616d, 0])); // EntryPoint Vertex %30 "main"
+    m.extend(i(71, &[11, 1, 0])); // Decorate %11 SpecId 0
+    m.extend(i(19, &[2]));
+    m.extend(i(33, &[3, 2]));
+    m.extend(i(20, &[5]));
+    m.extend(i(49, &[5, 11])); // SpecConstantFalse %11
+    m.extend(i(54, &[2, 30, 0, 3]));
+    m.extend(i(248, &[31]));
+    m.extend(i(168, &[5, 32, 11])); // LogicalNot %11
+    m.extend(i(253, &[]));
+    m.extend(i(56, &[]));
+    m
+}
+
+#[repr(C)]
+struct SpecEntry {
+    id: u32,
+    offset: u32,
+    size: usize,
+}
+#[repr(C)]
+struct SpecInfo {
+    count: u32,
+    entries: *const SpecEntry,
+    data_size: usize,
+    data: *const u8,
+}
+
+#[test]
+fn with_spec_fold_every_stage_takes_its_specialization_folded_in() {
+    let _g = setup();
+    pn_pso_relay_init(0, 0, 64, 64, Some(make), Some(drop_module), 3);
+    let (vs, fs) = (0xb_0001, 0xb_0002);
+    let (vw, fw) = (depth_module(), alpha_module());
+    note(vs, &vw, None);
+    note(fs, &fw, None);
+    let on: u32 = 1;
+    let entry = SpecEntry {
+        id: 0,
+        offset: 0,
+        size: 4,
+    };
+    let info = SpecInfo {
+        count: 1,
+        entries: &entry,
+        data_size: 4,
+        data: (&on as *const u32).cast(),
+    };
+    let func: u32 = 6;
+    let aentry = SpecEntry {
+        id: 1,
+        offset: 0,
+        size: 4,
+    };
+    let ainfo = SpecInfo {
+        count: 1,
+        entries: &aentry,
+        data_size: 4,
+        data: (&func as *const u32).cast(),
+    };
+    let mut st = [stage(0x1, vs), stage(0x10, fs)];
+    st[0].p_spec = (&info as *const SpecInfo).cast();
+    st[1].p_spec = (&ainfo as *const SpecInfo).cast();
+    assert_eq!(pick(&mut st, 0, 6), 0);
+    assert!(st[0].p_spec.is_null() && st[1].p_spec.is_null());
+    let made = MADE.lock().unwrap().clone();
+    let words = |h: u64| {
+        made.iter()
+            .find(|(m, _)| *m == h)
+            .map(|(_, w)| w.clone())
+            .unwrap()
+    };
+    // the vertex module: GL depth true as a plain constant, no SpecId left
+    assert_eq!(
+        Some(words(st[0].module)),
+        rt_pso::spec_fold(&vw, &[(0, 1)], false)
+    );
+    assert!(
+        words(st[0].module)
+            .windows(3)
+            .any(|x| x == [3 << 16 | 41, 5, 11]),
+        "ConstantTrue"
+    );
+    // the pixel module: its function from the pipeline's specialization
+    assert_eq!(Some(words(st[1].module)), rt_pso::spec_set(&fw, 1, 6));
+    // a stage without specialization, and a value that is not 4 bytes, keep theirs
+    let wide = SpecEntry {
+        id: 0,
+        offset: 0,
+        size: 8,
+    };
+    let winfo = SpecInfo {
+        count: 1,
+        entries: &wide,
+        data_size: 8,
+        data: (&[1u32, 0][0] as *const u32).cast(),
+    };
+    let mut st = [stage(0x1, vs), stage(0x10, fs)];
+    st[0].p_spec = (&winfo as *const SpecInfo).cast();
+    pick(&mut st, 0, 0);
+    assert_eq!((st[0].module, st[1].module), (vs, fs));
+    assert!(!st[0].p_spec.is_null());
+    pn_pso_relay_forget(vs);
+    pn_pso_relay_forget(fs);
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
+}

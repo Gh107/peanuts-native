@@ -608,6 +608,7 @@ DM_VK_SKIP_WARN	developer	Diagnostics			number	0..100 %|0,5,10,25		both
 DM_VK_SPARSE_PLAIN_ALL	developer	Graphics			text			both						
 DM_VK_SPARSE_PLAIN_TRACK	developer	Graphics			text			both						
 DM_VK_SPARSE_RES	developer	Graphics			text			both						
+DM_VK_SPEC_FOLD	developer	Graphics			text			both						
 DM_VK_SPV_DIR	internal	Diagnostics			text			both						test harness
 DM_VK_SPV_OVERRIDE	developer	Diagnostics			text			both						
 DM_VK_SPV_RT	developer	Graphics			text			both						
