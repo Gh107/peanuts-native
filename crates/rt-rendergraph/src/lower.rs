@@ -535,7 +535,7 @@ impl Lowered {
 
     /// Rule B3's marks (`SkeletonPlan::quiet_at`): the loud draws, and the ops that end any pass
     /// (work and transform feedback ends), in op order.
-    fn quiet_breaks(&self) -> Vec<(u32, bool)> {
+    pub(crate) fn quiet_breaks(&self) -> Vec<(u32, bool)> {
         let stops = self.ops.iter().enumerate().filter_map(|(i, op)| {
             matches!(op, PlanOp::Work | PlanOp::TfEnd).then_some((i as u32, false))
         });

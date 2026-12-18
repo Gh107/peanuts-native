@@ -63,6 +63,14 @@
 #define PN_RG_RULE_L7_DS_NONE (1 << 10)
 
 /**
+ * ABI 1.7: rule B3 also answers the pass begins of a submission that meets a render condition
+ * decided from memory, before the replay reports the outcomes (the plan is made only then): from
+ * its records with every draw a condition may skip counted as drawn, so more of its draws are
+ * loud, never fewer; none with a transform feedback end in the submission.
+ */
+#define PN_RG_RULE_B3_EARLY (1 << 11)
+
+/**
  * ABI 1.5: the rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
  * B1, B2 and B3, measured neutral on Adreno and faster on Mali against none.
  */
@@ -1134,7 +1142,8 @@ int32_t pn_rg_plan_pass_at(struct PnRenderGraph *rg,
 /**
  * ABI 1.4: rule B3, whether a pass the replay begins at record `op_seq` of `sub` may overlap the
  * passes before it up to its pixel shaders (`SkeletonPlan::quiet_at`); false without rule B3
- * among the rules or without a certain plan.
+ * among the rules or without a certain plan (with `PN_RG_RULE_B3_EARLY`, a deferred one's marks
+ * count).
  *
  * # Safety
  * `rg` from `pn_rg_create` or null.

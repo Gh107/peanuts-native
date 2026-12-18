@@ -208,6 +208,9 @@ struct Pending {
     /// Lowered with inline updates in passes: planned again at done with the replay's pass ends
     /// (each flushed its deferred updates).
     replan: Option<Box<(Lowered, SkeletonConfig)>>,
+    /// Deferred: `plan` holds the marks of rules L7 and B3 from the records before the outcomes
+    /// (`ds_marks`, `quiet_breaks`), nothing else.
+    early: bool,
     outcomes: Vec<u8>,
     queue: u64,
     observed: Vec<(u32, u32)>,
@@ -271,6 +274,9 @@ pub(crate) struct UpdateStats {
     pub(crate) l7_stencil: u64,
     pub(crate) l7_untouched: u64,
     pub(crate) l7_wrote: u64,
+    /// `PN_RG_RULE_B3_EARLY`: pass begins of deferred submissions rule B3 answered: not quiet,
+    /// quiet.
+    pub(crate) b3_early: [u64; 2],
 }
 
 /// Rule L7: why a pass begin had no answer: its submission was not planned, its plan is
@@ -611,20 +617,26 @@ impl ShadowState {
             Ok(lowered) => {
                 let ops = u32::try_from(lowered.ops.len()).unwrap_or(u32::MAX);
                 let uncertain = lowered.uncertain_why;
-                let (plan, deferred, replan) = if lowered.conds == 0 {
+                let (plan, deferred, replan, early) = if lowered.conds == 0 {
                     let plan = lowered.plan(cfg);
                     let replan = (plan.ub_in_pass > 0).then(|| Box::new((lowered, cfg)));
-                    (plan, None, replan)
+                    (plan, None, replan, false)
                 } else {
-                    // Rule L7 before the outcomes: a draw or clear a condition skips counts as
-                    // done, which only adds uses; a transform feedback end a skipped draw may
+                    // Rules L7 and B3 before the outcomes: a draw or clear a condition skips
+                    // counts as done, which only adds uses and loud draws, and a condition never
+                    // skips work that ends a pass; a transform feedback end a skipped draw may
                     // have made is not certain, so with one there are no marks
-                    let tf = lowered.ops.iter().any(|o| matches!(o, PlanOp::TfEnd));
-                    let plan = SkeletonPlan {
-                        ds_marks: if tf { Vec::new() } else { lowered.ds_marks() },
-                        ..SkeletonPlan::default()
+                    let early = !lowered.ops.iter().any(|o| matches!(o, PlanOp::TfEnd));
+                    let plan = if early {
+                        SkeletonPlan {
+                            ds_marks: lowered.ds_marks(),
+                            quiet_breaks: lowered.quiet_breaks(),
+                            ..SkeletonPlan::default()
+                        }
+                    } else {
+                        SkeletonPlan::default()
                     };
-                    (plan, Some(Box::new((lowered, cfg))), None)
+                    (plan, Some(Box::new((lowered, cfg))), None, early)
                 };
                 let planned = Current::Planned(Box::new(Pending {
                     plan,
@@ -632,6 +644,7 @@ impl ShadowState {
                     uncertain,
                     deferred,
                     replan,
+                    early,
                     outcomes: Vec::new(),
                     queue,
                     observed: Vec::with_capacity(64),
@@ -813,10 +826,26 @@ impl ShadowState {
         if p.uncertain != 0 {
             return Err(1);
         }
-        if p.deferred.is_some() && p.plan.ds_marks.is_empty() {
+        if p.deferred.is_some() && !p.early {
             return Err(2);
         }
         p.plan.ds_uses_at(at).ok_or(3)
+    }
+
+    /// Rule B3 (`SkeletonPlan::quiet_at`) for a pass begun at op `at` of `sub`; with `early`
+    /// (`PN_RG_RULE_B3_EARLY`) also before a deferred plan is made, from the marks.
+    pub(crate) fn quiet_at(&mut self, sub: u64, at: u32, early: bool) -> bool {
+        let Some(Current::Planned(p)) = self.open.get(&sub) else {
+            return false;
+        };
+        if p.uncertain != 0 || (p.deferred.is_some() && !(early && p.early)) {
+            return false;
+        }
+        let quiet = p.plan.quiet_at(at);
+        if p.deferred.is_some() {
+            self.updates.b3_early[usize::from(quiet)] += 1;
+        }
+        quiet
     }
 
     pub(crate) fn plan_of(&self, sub: u64) -> Option<&SkeletonPlan> {
@@ -1204,6 +1233,15 @@ unsafe fn shadow_summary(rg: *mut PnRenderGraph, buf: *mut std::ffi::c_char, len
             updates.l7_wrote
         );
     }
+    if updates.b3_early != [0, 0] {
+        use std::fmt::Write;
+        let _ = write!(
+            text,
+            "; B3 pass begins before render conditions resolve {}, quiet {}",
+            updates.b3_early[0] + updates.b3_early[1],
+            updates.b3_early[1]
+        );
+    }
     if updates.tiled_cache != 0 {
         use std::fmt::Write;
         let _ = write!(text, "; tiled cache ops {}", updates.tiled_cache);
@@ -1223,8 +1261,9 @@ mod tests {
     use super::*;
     use crate::abi::{
         PN_RG_END_DEPTH, PN_RG_END_TARGETS, PN_RG_END_UB_HAZARD, PN_RG_END_WORK,
-        PN_RG_RULE_L7_DS_NONE, PnRgConfig, PnRgStatsV1, pn_rg_abi_version, pn_rg_create,
-        pn_rg_destroy, pn_rg_plan_ds, pn_rg_stats,
+        PN_RG_RULE_B3_EARLY, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_L7_DS_NONE, PnRgConfig,
+        PnRgStatsV1, pn_rg_abi_version, pn_rg_create, pn_rg_destroy, pn_rg_plan_ds,
+        pn_rg_plan_quiet, pn_rg_stats,
     };
     use rt_ir::{
         OP_BIND_STATE, OP_DISPATCH, OP_DRAW, OP_END, OP_RENDER_COND, OP_SET_RT, PBindState,
@@ -2050,6 +2089,36 @@ mod tests {
             PN_RG_DS_DEPTH
         );
         unsafe { pn_rg_destroy(rg) };
+    }
+
+    #[test]
+    fn b3_answers_before_render_conditions_resolve_only_with_its_early_bit() {
+        // draws without a program read nothing before their pixel shader: quiet
+        let w = World {
+            segs: HashMap::from([(
+                0x1000u64,
+                [set_rt(7), render_cond(), draw(), draw(), rec(OP_END, &[])].concat(),
+            )]),
+        };
+        for (rules, quiet) in [
+            (PN_RG_RULE_B3_END_NARROW, false),
+            (PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_B3_EARLY, true),
+            (PN_RG_RULE_B3_EARLY, false),
+        ] {
+            let cfg = PnRgConfig {
+                abi_version: pn_rg_abi_version(),
+                rule_mask: rules,
+                ..Default::default()
+            };
+            let rg = unsafe { pn_rg_create(&cfg) };
+            assert_eq!(submit(rg, 1, &w), 0);
+            assert_eq!(
+                unsafe { pn_rg_plan_quiet(rg, S1, 2) },
+                quiet,
+                "rules {rules:#x}"
+            );
+            unsafe { pn_rg_destroy(rg) };
+        }
     }
 
     #[test]
