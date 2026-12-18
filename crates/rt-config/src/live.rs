@@ -58,7 +58,8 @@ pub struct PnLiveControls {
     pub lsfg_mult: AtomicU32,
     /// `DM_LSFG_TARGET`: dynamic target FPS (0 = use `lsfg_mult`).
     pub lsfg_target: AtomicU32,
-    /// `DM_LSFG_FLOW`: motion estimation resolution percent (25..100, 0 = auto, default 75).
+    /// `DM_LSFG_FLOW`: motion estimation resolution percent (25..100; 0, the default: auto, the GPU HAL's
+    /// recommended value, lowered when the device is warm), the same as `pn_rt_config_lsfg_env`.
     pub lsfg_flow_pct: AtomicU32,
     /// `DM_LSFG_MIN_FPS`: minimum base FPS before frame generation pauses (default 30, 0 = none).
     pub lsfg_min_fps: AtomicU32,
@@ -588,7 +589,7 @@ impl PnLiveControls {
             lsfg_enabled: AtomicBool::new(false),
             lsfg_mult: AtomicU32::new(2),
             lsfg_target: AtomicU32::new(0),
-            lsfg_flow_pct: AtomicU32::new(75),
+            lsfg_flow_pct: AtomicU32::new(0),
             lsfg_min_fps: AtomicU32::new(30),
             // Upscalers (11)
             fsr_enabled: AtomicBool::new(false),
@@ -922,7 +923,7 @@ impl PnLiveControls {
             }
             "DM_LSFG_FLOW" => {
                 let fl = match v.and_then(parse_c_u32) {
-                    Some(0) | None => 75,
+                    Some(0) | None => 0, // auto: the GPU HAL's value (vka_framegen.c)
                     Some(x) => x.clamp(25, 100),
                 };
                 self.lsfg_flow_pct.store(fl, Ordering::Release);

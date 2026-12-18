@@ -348,7 +348,7 @@ thermal_cap_30fps = true
         assert_eq!(ctl.fps_limit.load(Ordering::Relaxed), 0);
         assert!(!ctl.lsfg_enabled.load(Ordering::Relaxed));
         assert_eq!(ctl.lsfg_mult.load(Ordering::Relaxed), 2);
-        assert_eq!(ctl.lsfg_flow_pct.load(Ordering::Relaxed), 75);
+        assert_eq!(ctl.lsfg_flow_pct.load(Ordering::Relaxed), 0);
         assert_eq!(ctl.lsfg_min_fps.load(Ordering::Relaxed), 30);
         assert_eq!(ctl.ndsr_mode.load(Ordering::Relaxed), 4);
         assert_eq!(ctl.gsr2_clarity.load(Ordering::Relaxed), 2);

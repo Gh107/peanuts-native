@@ -163,7 +163,7 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
     } else if (!strcmp(key, "DM_LSFG_TARGET")) {
         atomic_store_explicit(&live->lsfg_target, ctl_parse_u32(val, 0u), memory_order_release);
     } else if (!strcmp(key, "DM_LSFG_FLOW")) {
-        uint32_t fl = (val && *val) ? ctl_parse_u32(val, 0u) : vka_hal_recommended_flow_pct();
+        uint32_t fl = (val && *val) ? ctl_parse_u32(val, 0u) : 0u;   // unset: auto (vka_framegen.c takes the HAL's value, lowered when warm)
         if (fl > 0u) {
             if (fl < 25u) fl = 25u;
             if (fl > 100u) fl = 100u;

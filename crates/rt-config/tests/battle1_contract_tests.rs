@@ -1711,6 +1711,18 @@ fn pre_init_non_latching_env_helpers_work() {
     unsafe { pn_rt_config_lsfg_env(&raw mut on, &raw mut mult, &raw mut target, &raw mut flow) };
     assert!(!on);
     assert_eq!((mult, target, flow), (2, 0, 0));
+    // vka_rt_lsfg_env reads the live controls instead once one changed (generation > 2): made from
+    // the same unset environment they give what it gives, so frame generation keeps its flow (auto, 0)
+    let live = PnLiveControls::from_env_with(|_| None);
+    assert!(live.apply_kv("DM_FPS_LIMIT", Some("30")));
+    assert_eq!(live.lsfg_enabled.load(Ordering::Acquire), on);
+    assert_eq!(live.lsfg_mult.load(Ordering::Acquire) as i32, mult);
+    assert_eq!(live.lsfg_target.load(Ordering::Acquire) as i32, target);
+    assert_eq!(live.lsfg_flow_pct.load(Ordering::Acquire) as i32, flow);
+    for (val, want) in [(None, 0), (Some("0"), 0), (Some("10"), 25), (Some("50"), 50), (Some("200"), 100)] {
+        assert!(live.apply_kv("DM_LSFG_FLOW", val));
+        assert_eq!(live.lsfg_flow_pct.load(Ordering::Acquire), want, "DM_LSFG_FLOW={val:?}");
+    }
 
     let (mut shadow, mut bcn) = (true, true);
     unsafe { pn_rt_config_hal_force_flags_env(&raw mut shadow, &raw mut bcn) };

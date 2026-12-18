@@ -863,7 +863,8 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(uint32_t) lsfg_target;
     /**
-     * `DM_LSFG_FLOW`: motion estimation resolution percent (25..100, 0 = auto, default 75).
+     * `DM_LSFG_FLOW`: motion estimation resolution percent (25..100; 0, the default: auto, the GPU HAL's
+     * recommended value, lowered when the device is warm), the same as `pn_rt_config_lsfg_env`.
      */
     PN_ATOMIC(uint32_t) lsfg_flow_pct;
     /**
