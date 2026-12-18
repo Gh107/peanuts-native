@@ -284,6 +284,7 @@ static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
     rtid = rt; etid = et; if (rok) r0 = r1; if (eok) e0 = e1; b0 = bg; p0 = pr; c0 = cm; sl0 = sl; jn0 = jn; ji0 = ji; ce0 = ce; cu0 = cu; cs0 = cs; ql0 = ql; qc0 = qc; qn0 = qn; for (int i = 0; i < 4; i++) qh0[i] = qh[i];
 }
 static void pace_tick(double period_s) {
+    if (pn_hal_live_due()) vka_hal_live_adapt_tick(th_status(), 0u, 0u);   // the adaptive HAL's own tick, every 5 s whether or not the pace log is on (the status only: a second headroom read soon after one reads NaN)
     static vkpace P; static uint64_t sampled;
     int ms = PERF_LIVE_I32(pace_log_ms, 5000); if (ms <= 0) return;
     uint64_t now = now_ns(), f = vka_frame(), draws = 0, rec = 0, cpu = vka_worker_sub_cpu(); mtl_stats(NULL, &draws); vka_worker_waits(NULL, &rec);
@@ -305,10 +306,6 @@ static void pace_tick(double period_s) {
          "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s",
          (unsigned long long)f, s, itv, nf / s, vkpace_pct(P.gpu_us, P.ng, 50), vkpace_pct(P.gpu_us, P.ng, 90), vkpace_pct(P.span_us, P.ns, 50), vkpace_pct(P.span_us, P.ns, 90),
          nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz, th, (double)head, cpus, gpus);
-    { double fps = s > 0.0 ? nf / s : 0.0;
-      uint32_t frame_t10 = fps > 0.1 ? (uint32_t)(10000.0 / fps) : 0u;
-      uint32_t target_t10 = period_s > 0.0 ? (uint32_t)(period_s * 10000.0) : 166u;
-      vka_hal_live_adapt_tick(th, frame_t10, target_t10); }
     if (vka_shadow_on()) {
         static uint64_t sh_sync0, sh_skip0, sh_pg0;
         uint64_t slabs = 0, syncs = 0, fast_skips = 0, pages_copied = 0, hot_chunks = 0;

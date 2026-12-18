@@ -17,7 +17,7 @@ Native ARM64 execution gives Peanuts Native a structural power advantage over JI
     +--> Power-Aware Pacing: HostPowerAwareSpinFutex (25 us wfe -> FUTEX_WAIT)
     |      Eliminates hot ALU spin-waits + keeps inactive features at 0 threads
     |
-    +--> 5s Adaptive Loop: vka_perf.c -> vka_hal.c -> pn_hal_adapt_step
+    +--> 5s Adaptive Loop: vka_perf.c (pn_hal_live_due) -> vka_hal.c -> pn_hal_live_step
            3-tick hysteresis: LSFG flow 65 -> 55 -> 42 -> pause, RAM cap scaling
 ```
 
@@ -140,10 +140,10 @@ The single largest heat contributor in `v0.1.8-1` onward was unconditional GPU c
 To curb sustained throttling and allocator churn during long play, `vka_perf.c` drives a closed-loop thermal and memory-pressure controller across `vka_hal.c`, `crates/rt-gpu-hal/src/adaptive.rs`, and `vka_framegen.c`:
 
 ```text
-  vka_perf.c : pace_tick() every pace_log_ms (default 5000 ms)
-       |  AThermal_getCurrentThermalStatus() + /proc/meminfo + frame_t10
+  vka_perf.c : pace_tick() every frame; pn_hal_live_due() every 5 s
+       |  AThermal_getCurrentThermalStatus() + /proc/meminfo
        v
-  vka_hal.c : vka_hal_live_adapt_tick() -> vka_hal_adapt_step()
+  vka_hal.c : vka_hal_live_adapt_tick() -> pn_hal_live_step() (+ PSI / major faults)
        |  FFI call into crates/rt-gpu-hal/src/adaptive.rs
        v
   pn_hal_adapt_step(&state, &sample, &advice)
@@ -193,7 +193,7 @@ typedef struct PnAdaptiveAdvice {
 | `PnMemPressure` | `Tight` (`1`) | `avail <= max(8% total, 768 MiB)` | `avail >= tight_enter + max(4% total, 250 MiB)` for 3 ticks |
 | `PnMemPressure` | `Critical` (`2`) | `avail <= max(4% total, 384 MiB)` | `avail >= crit_enter + max(4% total, 250 MiB)` for 3 ticks |
 
-Escalation is immediate whenever a 5-second sample crosses into a higher severity level; recovery requires `3` consecutive relief ticks (`15` seconds at the default `5000 ms` `pace_log_ms` cadence) so transient thermal or memory spikes never flap frame generation or staging budgets.
+Escalation is immediate whenever a 5-second sample crosses into a higher severity level; recovery requires `3` consecutive relief ticks (`15` seconds at the controller's own 5 s tick) so transient thermal or memory spikes never flap frame generation or staging budgets.
 
 ### LSFG optical-flow stepping (`vka_framegen.c`)
 

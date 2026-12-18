@@ -1047,7 +1047,7 @@ void pn_hal_live_reset(void);
 
 /**
  * One tick: Android's thermal status, MemAvailable and MemTotal (MiB, 0 unknown), the frame time and its target
- * (tenths of ms), and the frame generation flow the device starts at. Writes the advice to `out` (when not null) and
+ * (tenths of ms; [`crate::adapt_step`] does not use them, the caller passes 0), and the frame generation flow the device starts at. Writes the advice to `out` (when not null) and
  * returns true.
  *
  * # Safety
@@ -1060,6 +1060,11 @@ bool pn_hal_live_step(int32_t thermal_status,
                       uint32_t target_frame_ms_tenths,
                       uint32_t base_flow_pct,
                       struct PnAdaptiveAdvice *out);
+
+/**
+ * Called every frame (`vka_perf.c` `pace_tick`): whether the adaptive HAL's tick is due now.
+ */
+bool pn_hal_live_due(void);
 
 /**
  * The image cache trim the last tick advised: 0 none, 1 Tight (evict to half), 2 Critical (to a quarter); 0 before

@@ -67,7 +67,7 @@ pub extern "C" fn pn_hal_live_reset() {
 }
 
 /// One tick: Android's thermal status, MemAvailable and MemTotal (MiB, 0 unknown), the frame time and its target
-/// (tenths of ms), and the frame generation flow the device starts at. Writes the advice to `out` (when not null) and
+/// (tenths of ms; [`crate::adapt_step`] does not use them, the caller passes 0), and the frame generation flow the device starts at. Writes the advice to `out` (when not null) and
 /// returns true.
 ///
 /// # Safety
@@ -163,6 +163,34 @@ pub unsafe extern "C" fn pn_hal_live_step(
         unsafe { *out = adv };
     }
     true
+}
+
+/// The controller's own clock: a tick every [`TICK`], whatever the pace log does.
+pub const TICK: std::time::Duration = std::time::Duration::from_secs(5);
+static LAST_TICK: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether a tick is due at `now` after the last one at `*last` (the first call starts the clock: the first tick comes
+/// one [`TICK`] after the first frame, as the pace report's did); records the tick when due.
+pub fn due_at(last: &mut Option<Instant>, now: Instant) -> bool {
+    match *last {
+        None => {
+            *last = Some(now);
+            false
+        }
+        Some(t) if now.duration_since(t) >= TICK => {
+            *last = Some(now);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Called every frame (`vka_perf.c` `pace_tick`): whether the adaptive HAL's tick is due now.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_live_due() -> bool {
+    LAST_TICK
+        .lock()
+        .is_ok_and(|mut l| due_at(&mut l, Instant::now()))
 }
 
 /// The image cache trim the last tick advised: 0 none, 1 Tight (evict to half), 2 Critical (to a quarter); 0 before

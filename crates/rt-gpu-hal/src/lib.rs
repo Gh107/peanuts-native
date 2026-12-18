@@ -47,7 +47,7 @@ pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
 };
 pub use live::{
-    parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim, pn_hal_live_reset,
+    due_at, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim, pn_hal_live_due, pn_hal_live_reset,
     pn_hal_live_staging_burst_pct, pn_hal_live_step,
 };
 pub use guard::{

@@ -161,7 +161,7 @@
     "engine/gfx/vk_android/vka_panel.h": 132,
     "engine/gfx/vk_android/vka_pckeep.h": 120,
     "engine/gfx/vk_android/vka_pend.h": 50,
-    "engine/gfx/vk_android/vka_perf.c": 471,
+    "engine/gfx/vk_android/vka_perf.c": 468,
     "engine/gfx/vk_android/vka_place.h": 132,
     "engine/gfx/vk_android/vka_poolslot.h": 29,
     "engine/gfx/vk_android/vka_ppcover.h": 54,

@@ -182,3 +182,22 @@ fn without_memavailable_the_stall_alone_raises_and_lowers_the_level() {
         PnMemPressure::Normal
     );
 }
+
+#[test]
+fn the_controller_ticks_on_its_own_clock() {
+    use rt_gpu_hal::due_at;
+    use std::time::{Duration, Instant};
+    let t0 = Instant::now();
+    let mut last = None;
+    assert!(!due_at(&mut last, t0), "the first frame starts the clock");
+    assert!(!due_at(&mut last, t0 + Duration::from_millis(4999)));
+    assert!(due_at(&mut last, t0 + Duration::from_secs(5)));
+    assert!(
+        !due_at(&mut last, t0 + Duration::from_secs(6)),
+        "once per 5 s"
+    );
+    assert!(due_at(&mut last, t0 + Duration::from_secs(11)));
+    // a long pause (a menu, the app in the background): one tick, not one per missed 5 s
+    assert!(due_at(&mut last, t0 + Duration::from_secs(300)));
+    assert!(!due_at(&mut last, t0 + Duration::from_secs(301)));
+}
