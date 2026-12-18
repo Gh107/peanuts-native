@@ -8,6 +8,11 @@
 #include <stdbool.h>
 
 /**
+ * A PSI value the kernel does not give (no `/proc/pressure/memory`, or not readable for an app).
+ */
+#define PN_PSI_UNKNOWN UINT32_MAX
+
+/**
  * Hang keys kept per GPU and driver build.
  */
 #define PN_BUDGET_MAX_HANGS 32
@@ -374,6 +379,19 @@ typedef struct PnAdaptiveSample {
      * Target frame time in tenths of milliseconds.
      */
     uint32_t target_frame_ms_tenths;
+    /**
+     * `/proc/pressure/memory` `some` avg10 in hundredths of a percent ([`PN_PSI_UNKNOWN`]: unreadable; `0` also when no
+     * one fills it in).
+     */
+    uint32_t psi_some_x100;
+    /**
+     * `/proc/pressure/memory` `full` avg10 in hundredths of a percent ([`PN_PSI_UNKNOWN`]: unreadable).
+     */
+    uint32_t psi_full_x100;
+    /**
+     * The process's major page faults per second since the last sample; read only where PSI is unknown.
+     */
+    uint32_t major_faults_per_s;
 } PnAdaptiveSample;
 
 typedef struct PnAdaptiveAdvice {
@@ -1021,6 +1039,44 @@ uint32_t pn_hal_tex_cache_cap_mb(PnDeviceTier device_tier,
                                  uint32_t tex_cache_budget_mb,
                                  uint32_t mem_avail_mb,
                                  bool pressed);
+
+/**
+ * The next HAL start begins with a fresh controller (the device's flow default may differ).
+ */
+void pn_hal_live_reset(void);
+
+/**
+ * One tick: Android's thermal status, MemAvailable and MemTotal (MiB, 0 unknown), the frame time and its target
+ * (tenths of ms), and the frame generation flow the device starts at. Writes the advice to `out` (when not null) and
+ * returns true.
+ *
+ * # Safety
+ * `out` is null or valid for writes.
+ */
+bool pn_hal_live_step(int32_t thermal_status,
+                      uint32_t avail_mb,
+                      uint32_t total_mb,
+                      uint32_t frame_ms_tenths,
+                      uint32_t target_frame_ms_tenths,
+                      uint32_t base_flow_pct,
+                      struct PnAdaptiveAdvice *out);
+
+/**
+ * The image cache trim the last tick advised: 0 none, 1 Tight (evict to half), 2 Critical (to a quarter); 0 before
+ * the first tick.
+ */
+uint8_t pn_hal_live_cache_trim(void);
+
+/**
+ * The share of the upload burst the last tick allows, 25 to 100 %; 100 before the first tick.
+ */
+uint32_t pn_hal_live_staging_burst_pct(void);
+
+/**
+ * The GPU clock floor to use, in % of the highest clock: `floor` (`DM_VK_GPU_FLOOR`) clamped to 0..100 and capped by
+ * the last tick's thermal advice (Warm 75, Hot 40, Critical 0; 100 before the first tick).
+ */
+int32_t pn_hal_floor_top(int32_t floor);
 
 /**
  * Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those

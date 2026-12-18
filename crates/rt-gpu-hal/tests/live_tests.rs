@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The adaptive controller's memory pressure from PSI and major faults, and its advice kept for the readers.
+
+use rt_gpu_hal::{
+    PN_PSI_UNKNOWN, PnAdaptiveSample, PnMemPressure, adapt_init, adapt_step, parse_majflt,
+    parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim, pn_hal_live_reset,
+    pn_hal_live_staging_burst_pct, pn_hal_live_step,
+};
+
+fn sample(avail: u32, total: u32, some: u32, full: u32, faults: u32) -> PnAdaptiveSample {
+    PnAdaptiveSample {
+        temp_c_tenths: 0,
+        android_thermal_status: 0,
+        avail_ram_mb: avail,
+        total_ram_mb: total,
+        frame_ms_tenths: 333,
+        target_frame_ms_tenths: 333,
+        psi_some_x100: some,
+        psi_full_x100: full,
+        major_faults_per_s: faults,
+    }
+}
+
+#[test]
+fn psi_and_major_faults_parse() {
+    let t = "some avg10=12.34 avg60=3.00 avg300=1.00 total=123\nfull avg10=0.56 avg60=0.10 avg300=0.00 total=9\n";
+    assert_eq!(parse_psi(t), (1234, 56));
+    assert_eq!(
+        parse_psi("some avg10=7.00 avg60=0 avg300=0 total=1\n"),
+        (700, PN_PSI_UNKNOWN)
+    );
+    assert_eq!(parse_psi(""), (PN_PSI_UNKNOWN, PN_PSI_UNKNOWN));
+    // field 12 counts from the pid: the name in parentheses may hold spaces and ')'
+    let stat = "4242 (Render (Thread) 2) S 1 4242 4242 0 -1 4194560 81234 0 567805 0 120 30";
+    assert_eq!(parse_majflt(stat), Some(567805));
+    assert_eq!(parse_majflt("4242 (x) S 1"), None);
+}
+
+#[test]
+fn the_kernels_pressure_enters_tight_and_critical() {
+    let big = 12000;
+    let plenty = 3000;
+    // MemAvailable alone says Normal; PSI some 15 % enters Tight, 25 % or full 12 % Critical
+    for (s, want) in [
+        (sample(plenty, big, 0, 0, 0), PnMemPressure::Normal),
+        (sample(plenty, big, 1500, 0, 0), PnMemPressure::Tight),
+        (sample(plenty, big, 2500, 0, 0), PnMemPressure::Critical),
+        (sample(plenty, big, 500, 1200, 0), PnMemPressure::Critical),
+        // PSI unknown: the major fault rate decides
+        (
+            sample(plenty, big, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 400),
+            PnMemPressure::Tight,
+        ),
+        (
+            sample(plenty, big, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1200),
+            PnMemPressure::Critical,
+        ),
+        // PSI known: the faults are not read
+        (sample(plenty, big, 0, 0, 5000), PnMemPressure::Normal),
+        // MemAvailable unknown: the stall alone
+        (sample(0, 0, 2500, 0, 0), PnMemPressure::Critical),
+    ] {
+        let mut st = adapt_init(80);
+        assert_eq!(adapt_step(&mut st, &s).mem_pressure, want, "{s:?}");
+    }
+}
+
+#[test]
+fn phones_under_8_gb_enter_earlier_and_relief_waits_for_the_stall() {
+    // Hogwarts Legacy's phone: 7,391 MB, MemAvailable 692 to 760 MB
+    let mut st = adapt_init(80);
+    assert_eq!(
+        adapt_step(&mut st, &sample(760, 7391, 0, 0, 0)).mem_pressure,
+        PnMemPressure::Critical
+    );
+    let mut st = adapt_init(80);
+    assert_eq!(
+        adapt_step(&mut st, &sample(1200, 7391, 0, 0, 0)).mem_pressure,
+        PnMemPressure::Tight
+    );
+    // a 4 GB phone keeps the shares: 700 MB is Tight there, not Critical
+    let mut st = adapt_init(80);
+    assert_eq!(
+        adapt_step(&mut st, &sample(700, 3800, 0, 0, 0)).mem_pressure,
+        PnMemPressure::Tight
+    );
+    // MemTotal 8192 and over: as before
+    let mut st = adapt_init(80);
+    assert_eq!(
+        adapt_step(&mut st, &sample(760, 8192, 0, 0, 0)).mem_pressure,
+        PnMemPressure::Tight
+    );
+    // memory back, the stall still on: Critical stays; the stall gone too: down a level after three ticks
+    let mut st = adapt_init(80);
+    adapt_step(&mut st, &sample(3000, 12000, 2500, 0, 0));
+    for _ in 0..5 {
+        assert_eq!(
+            adapt_step(&mut st, &sample(3000, 12000, 2500, 0, 0)).mem_pressure,
+            PnMemPressure::Critical
+        );
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            adapt_step(&mut st, &sample(3000, 12000, 0, 0, 0)).mem_pressure,
+            PnMemPressure::Critical
+        );
+    }
+    assert_eq!(
+        adapt_step(&mut st, &sample(3000, 12000, 0, 0, 0)).mem_pressure,
+        PnMemPressure::Tight
+    );
+}
+
+#[test]
+fn a_tick_keeps_the_advice_for_its_readers() {
+    pn_hal_live_reset();
+    assert_eq!(
+        (pn_hal_live_cache_trim(), pn_hal_live_staging_burst_pct()),
+        (0, 100),
+        "before the first tick"
+    );
+    assert_eq!(
+        (
+            pn_hal_floor_top(120),
+            pn_hal_floor_top(-5),
+            pn_hal_floor_top(70)
+        ),
+        (100, 0, 70)
+    );
+    // Android's thermal status 3 (severe): Hot. The thermal advice does not depend on the host's memory pressure
+    let mut adv = std::mem::MaybeUninit::uninit();
+    // SAFETY: `adv` is writable.
+    assert!(unsafe { pn_hal_live_step(3, 6000, 12000, 333, 333, 80, adv.as_mut_ptr()) });
+    // SAFETY: written above.
+    let adv = unsafe { adv.assume_init() };
+    assert_eq!(adv.gpu_floor_cap_pct, 40);
+    if adv.mem_pressure != PnMemPressure::Critical {
+        // (a host under heavy memory pressure pauses everything: 25)
+        assert_eq!(adv.staging_burst_pct, 50);
+    }
+    assert_eq!(pn_hal_live_staging_burst_pct(), adv.staging_burst_pct);
+    assert_eq!(pn_hal_live_cache_trim(), adv.cache_trim_level);
+    assert_eq!(
+        (pn_hal_floor_top(100), pn_hal_floor_top(30)),
+        (40, 30),
+        "the floor capped at 40 %"
+    );
+    // emergency: Critical, no floor, frame generation paused
+    // SAFETY: a null `out` is allowed.
+    assert!(unsafe { pn_hal_live_step(5, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
+    assert_eq!(
+        (pn_hal_floor_top(100), pn_hal_live_staging_burst_pct()),
+        (0, 25)
+    );
+    pn_hal_live_reset();
+    assert_eq!(pn_hal_floor_top(100), 100, "a new start: no cap");
+}
+
+#[test]
+fn without_memavailable_the_stall_alone_raises_and_lowers_the_level() {
+    let mut st = adapt_init(80);
+    assert_eq!(
+        adapt_step(&mut st, &sample(0, 0, 2500, 0, 0)).mem_pressure,
+        PnMemPressure::Critical
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            adapt_step(&mut st, &sample(0, 0, 0, 0, 0)).mem_pressure,
+            PnMemPressure::Critical
+        );
+    }
+    assert_eq!(
+        adapt_step(&mut st, &sample(0, 0, 0, 0, 0)).mem_pressure,
+        PnMemPressure::Tight
+    );
+    for _ in 0..3 {
+        adapt_step(&mut st, &sample(0, 0, 0, 0, 0));
+    }
+    assert_eq!(
+        adapt_step(&mut st, &sample(0, 0, 0, 0, 0)).mem_pressure,
+        PnMemPressure::Normal
+    );
+}

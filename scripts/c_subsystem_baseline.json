@@ -132,7 +132,7 @@
     "engine/gfx/vk_android/vka_guest_ext.h": 24,
     "engine/gfx/vk_android/vka_guest_wsi.h": 17,
     "engine/gfx/vk_android/vka_gwrows.h": 25,
-    "engine/gfx/vk_android/vka_hal.c": 552,
+    "engine/gfx/vk_android/vka_hal.c": 494,
     "engine/gfx/vk_android/vka_hal.h": 256,
     "engine/gfx/vk_android/vka_imgdecl.h": 74,
     "engine/gfx/vk_android/vka_imgfam.h": 126,

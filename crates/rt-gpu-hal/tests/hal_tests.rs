@@ -563,6 +563,9 @@ fn adaptive_controller_escalation_and_hysteresis() {
         avail_ram_mb: 3000,
         total_ram_mb: 8192,
         frame_ms_tenths: 166,
+        psi_some_x100: 0,
+        psi_full_x100: 0,
+        major_faults_per_s: 0,
         target_frame_ms_tenths: 166,
     };
     let adv0 = adapt_step(&mut state, &cool_sample);
@@ -581,6 +584,9 @@ fn adaptive_controller_escalation_and_hysteresis() {
         avail_ram_mb: 700,
         total_ram_mb: 8192,
         frame_ms_tenths: 200,
+        psi_some_x100: 0,
+        psi_full_x100: 0,
+        major_faults_per_s: 0,
         target_frame_ms_tenths: 166,
     };
     let adv1 = adapt_step(&mut state, &hot_tight);
@@ -599,6 +605,9 @@ fn adaptive_controller_escalation_and_hysteresis() {
         avail_ram_mb: 350,
         total_ram_mb: 8192,
         frame_ms_tenths: 250,
+        psi_some_x100: 0,
+        psi_full_x100: 0,
+        major_faults_per_s: 0,
         target_frame_ms_tenths: 166,
     };
     let adv2 = adapt_step(&mut state, &crit_sample);
@@ -617,6 +626,9 @@ fn adaptive_controller_escalation_and_hysteresis() {
         avail_ram_mb: 600,
         total_ram_mb: 8192,
         frame_ms_tenths: 166,
+        psi_some_x100: 0,
+        psi_full_x100: 0,
+        major_faults_per_s: 0,
         target_frame_ms_tenths: 166,
     };
     for _ in 0..4 {

@@ -158,7 +158,7 @@ To curb sustained throttling and allocator churn during long play, `vka_perf.c` 
 
 ### Thermal and memory thresholds (`adaptive.rs`) and FFI contract
 
-`vka_hal.c:vka_hal_live_adapt_tick()` samples `/proc/meminfo` (`MemTotal`, `MemAvailable`), combines it with `android_thermal_status` and observed frame period (`frame_ms_tenths`, `target_frame_ms_tenths`), and invokes `pn_hal_adapt_step(&state, &sample, &advice)` under `g_live_adapt_mu`, publishing lock-free atomics (`g_live_lsfg_flow`, `g_live_lsfg_paused`, `g_live_thermal_lvl`, `g_live_mem_press`):
+`vka_hal.c:vka_hal_live_adapt_tick()` samples `/proc/meminfo` (`MemTotal`, `MemAvailable`) and passes it with `android_thermal_status` and the observed frame period (`frame_ms_tenths`, `target_frame_ms_tenths`) to `pn_hal_live_step` (`crates/rt-gpu-hal/src/live.rs`), which adds the kernel's memory pressure (`/proc/pressure/memory`, else major faults per second), steps the controller under its own lock, keeps the advice for `pn_hal_live_cache_trim`, `pn_hal_live_staging_burst_pct` and `pn_hal_floor_top`, and writes the `hal-adapt` line; the C side then publishes lock-free atomics (`g_live_lsfg_flow`, `g_live_lsfg_paused`, `g_live_thermal_lvl`, `g_live_mem_press`):
 
 ```c
 typedef struct PnAdaptiveSample {

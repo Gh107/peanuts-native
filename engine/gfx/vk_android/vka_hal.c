@@ -64,15 +64,10 @@ static vka_hal_caps_in_t g_init_caps = {
 };
 static uint32_t g_init_ram_avail_mb = 0u;
 static uint32_t g_caps_off = 0u;   // PN_CAP_OFF_* bits of DM_VK_CAPS_OFF, read once at init
-static atomic_int g_live_adapt_inited = 0;
-static vka_adapt_state_t g_live_adapt_state;
 static atomic_uint g_live_lsfg_flow = 0u;
 static atomic_int g_live_lsfg_paused = 0;
 static atomic_uint g_live_thermal_lvl = VKA_THERMAL_COOL;
 static atomic_uint g_live_mem_press = VKA_MEM_PRESSURE_NORMAL;
-#if defined(__ANDROID__)
-static pthread_mutex_t g_live_adapt_mu = PTHREAD_MUTEX_INITIALIZER;
-#endif
 
 static void read_ram_info_mb(uint32_t *total_mb, uint32_t *avail_mb) {
     if (total_mb) *total_mb = 0u;
@@ -209,7 +204,7 @@ void vka_hal_init_caps(const vka_hal_caps_in_t *caps) {
     evaluate_and_store(&g_init_caps, force_shadow, force_bcn_fb);
     atomic_store_explicit(&g_live_lsfg_flow, g_hal_info.recommended_flow_pct, memory_order_release);
     atomic_store_explicit(&g_live_lsfg_paused, 0, memory_order_release);
-    atomic_store_explicit(&g_live_adapt_inited, 0, memory_order_release);
+    pn_hal_live_reset();
     atomic_store_explicit(&g_hal_inited, 1, memory_order_release);
 
 #if defined(__ANDROID__)
@@ -396,54 +391,16 @@ int vka_hal_adapt_step(vka_adapt_state_t *state, const vka_adapt_sample_t *sampl
 
 void vka_hal_live_adapt_tick(int android_thermal_status, uint32_t frame_ms_tenths, uint32_t target_frame_ms_tenths) {
     if (!atomic_load_explicit(&g_hal_inited, memory_order_acquire)) return;
-#if defined(__ANDROID__)
-    pthread_mutex_lock(&g_live_adapt_mu);
-#endif
-    if (!atomic_load_explicit(&g_live_adapt_inited, memory_order_relaxed)) {
-        vka_hal_adapt_init(&g_live_adapt_state, vka_hal_recommended_flow_pct());
-        atomic_store_explicit(&g_live_adapt_inited, 1, memory_order_release);
-    }
     uint32_t total_mb = 0u, avail_mb = 0u;
     read_ram_info_mb(&total_mb, &avail_mb);
     if (!total_mb) total_mb = g_init_caps.ram_total_mb ? g_init_caps.ram_total_mb : 8192u;
-    uint8_t th_st = android_thermal_status < 0 ? 0u
-                  : android_thermal_status > 5 ? 5u
-                  : (uint8_t)android_thermal_status;
-    vka_adapt_sample_t smp = {
-        .temp_c_tenths = 0,
-        .android_thermal_status = th_st,
-        .avail_ram_mb = avail_mb,
-        .total_ram_mb = total_mb,
-        .frame_ms_tenths = frame_ms_tenths,
-        .target_frame_ms_tenths = target_frame_ms_tenths,
-    };
-    vka_adapt_advice_t adv = {0};
-    if (vka_hal_adapt_step(&g_live_adapt_state, &smp, &adv)) {
-#if defined(__ANDROID__)
-        uint32_t prev_th = atomic_load_explicit(&g_live_thermal_lvl, memory_order_relaxed);
-        uint32_t prev_mp = atomic_load_explicit(&g_live_mem_press, memory_order_relaxed);
-        int prev_pause = atomic_load_explicit(&g_live_lsfg_paused, memory_order_relaxed);
-        uint32_t prev_flow = atomic_load_explicit(&g_live_lsfg_flow, memory_order_relaxed);
-#endif
-        if (adv.lsfg_flow_pct > 0u) {
-            atomic_store_explicit(&g_live_lsfg_flow, adv.lsfg_flow_pct, memory_order_release);
-        }
-        atomic_store_explicit(&g_live_lsfg_paused, adv.pause_lsfg ? 1 : 0, memory_order_release);
-        atomic_store_explicit(&g_live_thermal_lvl, adv.thermal_level, memory_order_release);
-        atomic_store_explicit(&g_live_mem_press, adv.mem_pressure, memory_order_release);
-#if defined(__ANDROID__)
-        uint32_t log_flow = adv.lsfg_flow_pct > 0u ? adv.lsfg_flow_pct : prev_flow;
-        if (prev_th != (uint32_t)adv.thermal_level || prev_mp != (uint32_t)adv.mem_pressure ||
-            prev_pause != (adv.pause_lsfg ? 1 : 0) || prev_flow != log_flow) {
-            VLOG("hal-adapt: thermal=%u mem_pressure=%u avail=%u/%uMB lsfg_flow=%u%% pause_lsfg=%d trim=%u",
-                 (unsigned)adv.thermal_level, (unsigned)adv.mem_pressure, avail_mb, total_mb,
-                 adv.lsfg_flow_pct, adv.pause_lsfg ? 1 : 0, (unsigned)adv.cache_trim_level);
-        }
-#endif
-    }
-#if defined(__ANDROID__)
-    pthread_mutex_unlock(&g_live_adapt_mu);
-#endif
+    // the controller, the kernel's memory pressure and the hal-adapt line are rt-gpu-hal's (live.rs); its advice for frame generation and the thermal level is kept here
+    struct PnAdaptiveAdvice adv = {0};
+    if (!pn_hal_live_step(android_thermal_status, avail_mb, total_mb, frame_ms_tenths, target_frame_ms_tenths, vka_hal_recommended_flow_pct(), &adv)) return;
+    if (adv.lsfg_flow_pct > 0u) atomic_store_explicit(&g_live_lsfg_flow, adv.lsfg_flow_pct, memory_order_release);
+    atomic_store_explicit(&g_live_lsfg_paused, adv.pause_lsfg ? 1 : 0, memory_order_release);
+    atomic_store_explicit(&g_live_thermal_lvl, adv.thermal_level, memory_order_release);
+    atomic_store_explicit(&g_live_mem_press, adv.mem_pressure, memory_order_release);
 }
 
 uint32_t vka_hal_live_lsfg_flow_pct(void) {

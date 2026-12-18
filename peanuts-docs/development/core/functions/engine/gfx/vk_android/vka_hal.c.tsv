@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
 branch	if (api_version >= VK_API_VERSION_1_3 && qcom && fd_alias)	vka_hal_mem_strategy_name_of	1db8549a6a	moved	crates/rt-gpu-hal/src/hal.rs::evaluate_hal	tests/test_mali_hal_shadow.py::test_host_hal_and_bcn_unit_behavior	
+branch	if (vka_hal_adapt_step(&g_live_adapt_state, &smp, &adv))	vka_hal_live_adapt_tick		moved	crates/rt-gpu-hal/src/live.rs::pn_hal_live_step	crates/rt-gpu-hal/tests/live_tests.rs::a_tick_keeps_the_advice_for_its_readers	

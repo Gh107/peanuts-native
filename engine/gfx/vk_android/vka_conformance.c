@@ -546,7 +546,7 @@ static conf_status_t run_hal_adaptive(ANativeWindow *w, conf_res_t *out) {
     }
 
     // Step 3: Hot + MemTight
-    vka_adapt_sample_t s3 = {760, 3, 650u, 8000u, 200u, 166u};
+    vka_adapt_sample_t s3 = {760, 3, 1000u, 8000u, 200u, 166u};   // (an 8 GB phone: Tight under 1280 MiB, Critical under 800)
     vka_adapt_advice_t a3 = {0};
     if (!vka_hal_adapt_step(&st, &s3, &a3) ||
         a3.thermal_level != VKA_THERMAL_HOT || a3.mem_pressure != VKA_MEM_PRESSURE_TIGHT ||

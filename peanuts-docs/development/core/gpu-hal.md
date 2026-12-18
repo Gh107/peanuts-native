@@ -320,7 +320,7 @@ Inside `texlimit::limit()` (`rt-memory texlimit.rs`), `hal_cap_bytes` integrates
 
 ### Live 5-second thermal and memory-pressure controller (`adaptive.rs`)
 
-Every 5 seconds, `vka_perf.c` calls `vka_hal_live_adapt_tick(th, frame_t10, target_t10)`, feeding Android `PowerManager` thermal status (`0..5`) and live `/proc/meminfo` `MemAvailable` into `pn_hal_adapt_step`:
+Every 5 seconds, `vka_perf.c` calls `vka_hal_live_adapt_tick(th, frame_t10, target_t10)`, which passes Android `PowerManager` thermal status (`0..5`) and live `/proc/meminfo` `MemAvailable` to `pn_hal_live_step` (`live.rs`); it adds the kernel's memory pressure itself (`/proc/pressure/memory` `some`/`full` avg10, else the process's major faults per second from `/proc/self/stat`) and steps `adapt_step`:
 
 | `PnThermalLevel` | Enter Threshold (Temp or Android Status) | Step-Down Hysteresis (3 consecutive ticks) | `lsfg_flow_pct` Scaling | `staging_burst_pct` | `gpu_floor_cap_pct` |
 |---|---|---|---|---|---|
@@ -329,7 +329,9 @@ Every 5 seconds, `vka_perf.c` calls `vka_hal_live_adapt_tick(th, frame_t10, targ
 | `Hot` (`2`) | `>= 75.0 C` or status `3` | `<= 71.0 C` and status `< 3` | `65%` of `base_flow_pct` | `50%` | `40%` |
 | `Critical` (`3`) | `>= 85.0 C` or status `>= 4` | `<= 81.0 C` and status `< 4` | `0%` (`pause_lsfg = true`) | `25%` | `0%` |
 
-Memory pressure (`PnMemPressure`) computes `tight_enter = max(8% * total, 768 MiB)`, `crit_enter = max(4% * total, 384 MiB)`, and `margin = max(4% * total, 250 MiB)`, setting `cache_trim_level` (`0`, `1`, `2`) and pausing LSFG under `Critical` RAM exhaustion.
+Memory pressure (`PnMemPressure`) computes `tight_enter = max(8% * total, 768 MiB)`, `crit_enter = max(4% * total, 384 MiB)`, and `margin = max(4% * total, 250 MiB)` (on phones whose MemTotal is from 6144 to under 8192 MiB, the 8 GB phones, the floors are 1280 and 800 MiB; smaller phones keep the shares: lmkd killed Hogwarts Legacy on a 7.4 GB phone while `MemAvailable` read 692 to 760 MiB), setting `cache_trim_level` (`0`, `1`, `2`) and pausing LSFG under `Critical` RAM exhaustion. The kernel's stall enters the same levels: PSI `some` avg10 at 10 % Tight, 20 % (or `full` at 10 %) Critical; where PSI is unreadable, 300 and 1,000 major faults a second. A level steps down only when both `MemAvailable` and the stall allow it. These thresholds are proposals to calibrate from the first logs that carry them, not measurements.
+
+The last advice is kept for its readers: `pn_hal_live_cache_trim()` and `pn_hal_live_staging_burst_pct()` (for the image cache in `vka_tex.c` and the upload throttle in `vka_dev.c`, which the memory change wires up; until then memory pressure acts through the frame generation pause at Critical), and `pn_hal_floor_top()`, which caps the GPU clock floor (`DM_VK_GPU_FLOOR`, `vka_dev.c` `floor_top`) at `gpu_floor_cap_pct` (Android's thermal status 1, common in games, already counts as Warm: an explicit `DM_VK_GPU_FLOOR=100` then floors at 75 %; where the kernel's own DCVS is on, any floor above 0 means the highest clock, so there only Critical, 0, has an effect). The tick rides on the pace report (`vka_perf.c` `pace_tick`): with the pace log off (its interval 0) the controller does not run and the advice stays at none and 100 %. The `hal-adapt` line is written when the advice changes and ends with `psi_some`, `psi_full` (`?` unreadable), `major_faults` (`-` when PSI was read), `staging` and `floor_cap`.
 
 ## Mesa RADV timeline probe skip and Vulkan 1.2 fallback (`vka_dev.c`)
 

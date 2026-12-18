@@ -34,7 +34,17 @@ pub struct PnAdaptiveSample {
     pub frame_ms_tenths: u32,
     /// Target frame time in tenths of milliseconds.
     pub target_frame_ms_tenths: u32,
+    /// `/proc/pressure/memory` `some` avg10 in hundredths of a percent ([`PN_PSI_UNKNOWN`]: unreadable; `0` also when no
+    /// one fills it in).
+    pub psi_some_x100: u32,
+    /// `/proc/pressure/memory` `full` avg10 in hundredths of a percent ([`PN_PSI_UNKNOWN`]: unreadable).
+    pub psi_full_x100: u32,
+    /// The process's major page faults per second since the last sample; read only where PSI is unknown.
+    pub major_faults_per_s: u32,
 }
+
+/// A PSI value the kernel does not give (no `/proc/pressure/memory`, or not readable for an app).
+pub const PN_PSI_UNKNOWN: u32 = u32::MAX;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +77,22 @@ const HYST_TICKS: u8 = 3;
 const MEM_TIGHT_MIN_MB: u32 = 768;
 const MEM_CRIT_MIN_MB: u32 = 384;
 const MEM_HYST_MIN_MB: u32 = 250;
+/// Phones sold with 8 GB (MemTotal from 6144 to under 8192 MiB: 7,391 on one; a 6 GB phone reports under 6144): lmkd killed Hogwarts
+/// Legacy on such a phone while MemAvailable read 692 to 760 MB, the kernel swapping, so Tight and Critical start
+/// higher there. Smaller phones keep the shares (8 % and 4 %): fixed floors this high would hold a 4 GB phone at
+/// Critical. Proposals to calibrate with the first logs that carry PSI, not measured thresholds.
+const SMALL_RAM_FROM_MB: u32 = 6144;
+const SMALL_RAM_BELOW_MB: u32 = 8192;
+const SMALL_TIGHT_MIN_MB: u32 = 1280;
+const SMALL_CRIT_MIN_MB: u32 = 800;
+/// PSI `some` avg10 that enters Tight and Critical, and `full` avg10 that enters Critical (hundredths of a percent).
+const PSI_SOME_TIGHT: u32 = 1000;
+const PSI_SOME_CRIT: u32 = 2000;
+const PSI_FULL_CRIT: u32 = 1000;
+/// Major faults per second that enter Tight and Critical where PSI is unknown (Hogwarts Legacy's swapping phases:
+/// about 1,200 a second; its quiet start: about 55).
+const FAULTS_TIGHT: u32 = 300;
+const FAULTS_CRIT: u32 = 1000;
 
 fn thermal_level_from_sample(sample: &PnAdaptiveSample) -> PnThermalLevel {
     let from_temp = if sample.temp_c_tenths <= 0 {
@@ -135,26 +161,57 @@ fn update_thermal(state: &mut PnAdaptiveState, sample: &PnAdaptiveSample) {
 fn mem_thresholds_mb(total_ram_mb: u32) -> (u32, u32, u32) {
     let pct_8 = (total_ram_mb.saturating_mul(8)) / 100;
     let pct_4 = (total_ram_mb.saturating_mul(4)) / 100;
-    let tight_enter = if pct_8 > MEM_TIGHT_MIN_MB { pct_8 } else { MEM_TIGHT_MIN_MB };
-    let crit_enter = if pct_4 > MEM_CRIT_MIN_MB { pct_4 } else { MEM_CRIT_MIN_MB };
+    let small = (SMALL_RAM_FROM_MB..SMALL_RAM_BELOW_MB).contains(&total_ram_mb);
+    let (tight_min, crit_min) = if small {
+        (SMALL_TIGHT_MIN_MB, SMALL_CRIT_MIN_MB)
+    } else {
+        (MEM_TIGHT_MIN_MB, MEM_CRIT_MIN_MB)
+    };
+    let tight_enter = if pct_8 > tight_min { pct_8 } else { tight_min };
+    let crit_enter = if pct_4 > crit_min { pct_4 } else { crit_min };
     let margin = if pct_4 > MEM_HYST_MIN_MB { pct_4 } else { MEM_HYST_MIN_MB };
     (tight_enter, crit_enter, margin)
 }
 
+/// The pressure the kernel reports: from PSI, or from the major fault rate where PSI is unknown.
+fn stall_pressure(sample: &PnAdaptiveSample) -> PnMemPressure {
+    let (some, full) = (sample.psi_some_x100, sample.psi_full_x100);
+    if some != PN_PSI_UNKNOWN || full != PN_PSI_UNKNOWN {
+        let (some, full) = (if some == PN_PSI_UNKNOWN { 0 } else { some }, if full == PN_PSI_UNKNOWN { 0 } else { full });
+        if some >= PSI_SOME_CRIT || full >= PSI_FULL_CRIT {
+            PnMemPressure::Critical
+        } else if some >= PSI_SOME_TIGHT {
+            PnMemPressure::Tight
+        } else {
+            PnMemPressure::Normal
+        }
+    } else if sample.major_faults_per_s >= FAULTS_CRIT {
+        PnMemPressure::Critical
+    } else if sample.major_faults_per_s >= FAULTS_TIGHT {
+        PnMemPressure::Tight
+    } else {
+        PnMemPressure::Normal
+    }
+}
+
 fn update_mem_pressure(state: &mut PnAdaptiveState, sample: &PnAdaptiveSample) {
-    if sample.avail_ram_mb == 0 {
+    let stall = stall_pressure(sample);
+    // (MemAvailable unknown and no stall: nothing to go by, unless a stall raised the level; then the stall alone lets it
+    // down, and with neither MemAvailable nor PSI nor the fault count readable it relaxes over six ticks)
+    if sample.avail_ram_mb == 0 && stall == PnMemPressure::Normal && state.mem_pressure == PnMemPressure::Normal {
         state.consecutive_relief_ticks = 0;
         return;
     }
     let (tight_enter, crit_enter, margin) = mem_thresholds_mb(sample.total_ram_mb);
-    let avail = sample.avail_ram_mb;
+    // (MemAvailable unknown: the stall alone decides)
+    let avail = if sample.avail_ram_mb == 0 { u32::MAX } else { sample.avail_ram_mb };
 
-    if avail <= crit_enter {
+    if avail <= crit_enter || stall == PnMemPressure::Critical {
         state.mem_pressure = PnMemPressure::Critical;
         state.consecutive_relief_ticks = 0;
         return;
     }
-    if avail <= tight_enter && state.mem_pressure < PnMemPressure::Tight {
+    if (avail <= tight_enter || stall == PnMemPressure::Tight) && state.mem_pressure < PnMemPressure::Tight {
         state.mem_pressure = PnMemPressure::Tight;
         state.consecutive_relief_ticks = 0;
         return;
@@ -162,7 +219,7 @@ fn update_mem_pressure(state: &mut PnAdaptiveState, sample: &PnAdaptiveSample) {
 
     match state.mem_pressure {
         PnMemPressure::Critical => {
-            if avail >= crit_enter.saturating_add(margin) {
+            if avail >= crit_enter.saturating_add(margin) && stall < PnMemPressure::Critical {
                 state.consecutive_relief_ticks = state.consecutive_relief_ticks.saturating_add(1);
                 if state.consecutive_relief_ticks >= HYST_TICKS {
                     state.mem_pressure = PnMemPressure::Tight;
@@ -173,7 +230,7 @@ fn update_mem_pressure(state: &mut PnAdaptiveState, sample: &PnAdaptiveSample) {
             }
         }
         PnMemPressure::Tight => {
-            if avail >= tight_enter.saturating_add(margin) {
+            if avail >= tight_enter.saturating_add(margin) && stall == PnMemPressure::Normal {
                 state.consecutive_relief_ticks = state.consecutive_relief_ticks.saturating_add(1);
                 if state.consecutive_relief_ticks >= HYST_TICKS {
                     state.mem_pressure = PnMemPressure::Normal;
