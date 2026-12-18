@@ -614,7 +614,7 @@ static void rp_end(void);
 void vka_rp_end_why(uint32_t why) {
     if (R.on) {
         uint32_t c = why & PN_RG_END_CAUSE_MASK;
-        uint32_t fb = (vka_classic_rp() && !R.classic ? PN_RG_FB_CLASSIC_MISS : 0) | (R.area_cut ? PN_RG_FB_AREA_CROP : 0) | (R.df || R.sf ? PN_RG_FB_BAR_DEPTH : 0) | (R.swrite ? PN_RG_FB_BAR_SHADER : 0);   // (the barrier rp_end records)
+        uint32_t fb = (vka_classic_rp() && !R.classic ? PN_RG_FB_CLASSIC_MISS : 0) | (R.area_cut ? PN_RG_FB_AREA_CROP : 0) | (R.df || R.sf ? PN_RG_FB_BAR_DEPTH : 0) | (R.swrite ? PN_RG_FB_BAR_SHADER : 0) | (R.dwrote ? PN_RG_FB_DS_WROTE : 0);   // (the barrier rp_end records; L7's check)
         __atomic_fetch_add(&g_end_n[c < 32 ? c : PN_RG_END_UNKNOWN], 1, __ATOMIC_RELAXED);
         if (fb & PN_RG_FB_CLASSIC_MISS) __atomic_fetch_add(&g_end_fb[0], 1, __ATOMIC_RELAXED);
         if (fb & PN_RG_FB_AREA_CROP) __atomic_fetch_add(&g_end_fb[1], 1, __ATOMIC_RELAXED);
@@ -1103,8 +1103,9 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
       } }
     // PEANUTS(upstream-candidate) end
     { int lrz = (int)DRAW_LIVE_U32(lrz_touch, 0u); if ((dp || sp) && lrz) vka_lrz_touch(g_cb, s_im[8], dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD, lrz); }   // PEANUTS: Adreno LRZ (vka_tex.c)
-    #undef INAREA
-    #undef WHOLE
+    // PEANUTS: a depth or stencil clear at the pass's begin is a write of the pass (vka_dfeed_split); R.dwrote: VkImageAspectFlags here, any write later
+    R.dwrote = (dp && dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (sp && sp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+    for (int k = 0; k < nlate; k++) R.dwrote |= (int)(late[k]->asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT));
     vka_tex_feedback(fb_im, fb_lv, nfb);
     fbl_pass_begin();   // PEANUTS: the feedback loop state set again at the pass's first draw: Turnip takes a pass out of tile memory when the state is set inside it
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = R.area, .layerCount = layers, .colorAttachmentCount = (uint32_t)n, .pColorAttachments = ca,
@@ -1147,15 +1148,13 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         if ((!(sel & 1) || cur != last) && (!(sel & 2) || dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) && (!(sel & 4) || lastw >= 8192)) vka_xp_ts(g_cb, 4);
         last = cur; lastw = w;
     }
+    if (!R.classic) vka_rg_ds(dp, sp, (uint32_t)R.dwrote);   // PEANUTS: DM_VK_RG_RULES L7, depth / stencil storeOp NONE where nothing writes them (vka_rg_facts.c)
     if (!R.classic) vk.vkCmdBeginRendering(g_cb, &ri);
     att_count(ca, n, dp, sp, s_im, (uint64_t)R.area.extent.width * R.area.extent.height * layers * R.samples);   // its load and store ops (vka_rp_end_stats)
     R.on = 1; vka_n_rp++; if (g_dyn_filter == 2) vka_dyn_invalidate();   // DM_VK_DYN_FILTER=2: the dynamic state set again at each pass (bisect)
     else if (DRAW_LIVE_BOOL(ds_pass, 1)) ds_forget();   // PEANUTS(upstream-candidate): the depth / stencil state set again in each pass (ds_forget)
     g_zdir = 0;
     if (dp) { g_zs.npb++; if (dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) g_zs.nlc++; for (int k = 0; k < nlate; k++) if (late[k]->asp & VK_IMAGE_ASPECT_DEPTH_BIT) g_zs.ncl++; }
-    // PEANUTS: a depth or stencil clear at the pass's begin is a write of the pass (vka_dfeed_split)
-    R.dwrote = (dp && dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) || (sp && sp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
-    for (int k = 0; k < nlate; k++) if (late[k]->asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) R.dwrote = 1;
     g_rtl_pass = rtl_size(w, h); g_rtl_d = 0;
     if (g_rtl_pass && rtl_room()) {   // DM_VK_RT_LOG: the pass's targets
         char b[600]; size_t bn = 0;
