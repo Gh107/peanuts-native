@@ -6,9 +6,9 @@
 
 use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
-use crate::guest::{self, CAnswer, GuestShadow, PnHoles, PnMemRange, ReleasePlan, Segment};
+use crate::guest::{self, Found, GuestMap, PnHoles, PnMemRange, ReleasePlan, Segment};
 use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
@@ -559,12 +559,7 @@ pub unsafe extern "C" fn pn_mem_sh_stats(out: *mut PnMemShadowStats) -> u64 {
 /// `buf` is null or holds `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_sh_line(buf: *mut c_char, cap: usize) -> u64 {
-    let (mut line, mut diff) = shadow((String::new(), 0), |s| (s.line(), s.stats.differences()));
-    if let Some((g, d)) = guest_shadow(None, |g| Some((g.line(), g.stats.differences()))) {
-        line.push_str("; ");
-        line.push_str(&g);
-        diff += d;
-    }
+    let (line, diff) = shadow((String::new(), 0), |s| (s.line(), s.stats.differences()));
     if !buf.is_null() && cap > 0 {
         let n = line.len().min(cap - 1);
         // SAFETY: `buf` holds `cap` > n bytes.
@@ -610,7 +605,6 @@ pub extern "C" fn pn_mem_sh_tick(on: bool) -> bool {
         let mut g = SHADOW.lock().ok()?;
         if !on {
             *g = None;
-            guest_shadow((), |g| g.reset_stats());
             return Some(false);
         }
         Some(g.get_or_insert_with(MemShadow::new).tick(true))
@@ -623,8 +617,7 @@ pub extern "C" fn pn_mem_sh_tick(on: bool) -> bool {
 /// Forgets everything the shadow followed and its counts (the switch was turned off).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_sh_reset() {
-    shadow((), |s| *s = MemShadow::new());
-    guest_shadow((), |g| g.reset_stats())
+    shadow((), |s| *s = MemShadow::new())
 }
 
 /// A hole table (`guest::PnHoles`, once `vka_holes.h`'s `vkh_tab`; the functions below answer as
@@ -901,13 +894,14 @@ fn put_range(r: Option<PnMemRange>, lo: *mut u64, hi: *mut u64) -> bool {
     true
 }
 
-static GUEST: Mutex<Option<GuestShadow>> = Mutex::new(None);
+static GUEST: RwLock<Option<GuestMap>> = RwLock::new(None);
 
-/// Runs `f` on the guest map's shadow, made on first use. A panic poisons it: later calls refuse.
-fn guest_shadow<R>(fallback: R, f: impl FnOnce(&mut GuestShadow) -> R) -> R {
+/// Runs `f` on the guest map, made on first use; `fallback` when it refuses. A panic poisons it:
+/// later calls refuse.
+fn guest_map_mut<R>(fallback: R, f: impl FnOnce(&mut GuestMap) -> R) -> R {
     catch_unwind(AssertUnwindSafe(|| {
-        let mut g = GUEST.lock().ok()?;
-        Some(f(g.get_or_insert_with(GuestShadow::default)))
+        let mut g = GUEST.write().ok()?;
+        Some(f(g.get_or_insert_with(GuestMap::default)))
     }))
     .ok()
     .flatten()
@@ -915,53 +909,108 @@ fn guest_shadow<R>(fallback: R, f: impl FnOnce(&mut GuestShadow) -> R) -> R {
 }
 
 /// A segment came into the C table (`sg_insert`): guest `[lo, hi)` in buffer `buf` at device
-/// address `bda` (0: none). Followed whether the switch is on or not.
+/// address `bda` (0: none), memory `mem`, the host map of its shadow buffer `shadow` (0: none).
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_gs_insert(lo: u64, hi: u64, buf: u64, bda: u64) {
-    guest_shadow((), |g| g.insert(Segment { lo, hi, buf, bda }))
+pub extern "C" fn pn_mem_gs_insert(lo: u64, hi: u64, buf: u64, bda: u64, mem: u64, shadow: u64) {
+    guest_map_mut((), |g| {
+        g.insert(Segment {
+            lo,
+            hi,
+            buf,
+            bda,
+            mem,
+            shadow,
+        })
+    })
 }
 
-/// The C table's segment starting at `lo` went (`detach`).
+/// The C table's `n` segments starting in `[lo, hi)` went (`detach`: one; a join takes several
+/// out to put one in). False when the map did not have exactly those, or refuses after a panic:
+/// its lookups no longer answer as the table would.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_gs_remove(lo: u64) {
-    guest_shadow((), |g| g.remove(lo))
+pub extern "C" fn pn_mem_gs_remove_run(lo: u64, hi: u64, n: u64) -> bool {
+    guest_map_mut(false, |g| g.remove_run(lo, hi) as u64 == n)
 }
 
-/// The C table's `n` segments starting in `[lo, hi)` went (a join takes them out to put one in).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_gs_remove_run(lo: u64, hi: u64, n: u64) {
-    guest_shadow((), |g| g.remove_run(lo, hi, n))
+/// A lookup's answer (`pn_mem_gs_lookup`): the part without holes `[lo, hi)` that holds the
+/// address, `boff` bytes into its segment's buffer `buf`, its device address `bda` (0: the segment
+/// has none), and the segment's `mem` and `shadow`; for an address in no segment, `[lo, hi)` is
+/// the gap around it and the rest 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnMemGsAnswer {
+    pub lo: u64,
+    pub hi: u64,
+    pub boff: u64,
+    pub buf: u64,
+    pub bda: u64,
+    pub mem: u64,
+    pub shadow: u64,
 }
 
-/// Compares the C table's lookup of `a` with the shadow's, holes from `holes` (the C table's,
-/// read under its lock): `found` with the part `[part_lo, part_hi)`, its segment's start, buffer
-/// and device address (0: none), or not found.
+/// `pn_mem_gs_lookup`'s answers.
+pub const PN_MEM_GS_GAP: u32 = 0;
+pub const PN_MEM_GS_PART: u32 = 1;
+pub const PN_MEM_GS_HOLE: u32 = 2;
+
+/// Which segment holds guest address `addr`, holes from `holes` (the C table's, read under its lock):
+/// `PN_MEM_GS_PART` with the segment and its part in `*answer`, `PN_MEM_GS_GAP` with the gap
+/// in `*answer`, or `PN_MEM_GS_HOLE` (also when the map refuses after a panic: nothing to cache).
 ///
 /// # Safety
-/// `holes` is null (no holes) or a live table the caller holds the lock of.
+/// `holes` is null (no holes) or a live table the caller holds the lock of; `answer` is null or valid.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pn_mem_gs_check(
+pub unsafe extern "C" fn pn_mem_gs_lookup(
     holes: *const PnHoles,
-    a: u64,
-    found: bool,
-    part_lo: u64,
-    part_hi: u64,
-    seg_lo: u64,
-    buf: u64,
-    seg_bda: u64,
-) {
+    addr: u64,
+    answer: *mut PnMemGsAnswer,
+) -> u32 {
     let empty = PnHoles::default();
     // SAFETY: as documented.
     let h = unsafe { holes.as_ref() }.unwrap_or(&empty);
-    let c = found.then_some(CAnswer {
-        part: PnMemRange {
-            lo: part_lo,
-            hi: part_hi,
-        },
-        seg_lo,
-        buf,
-        seg_bda,
-    });
-    guest_shadow((), |g| g.check(h, a, c))
+    let found = catch_unwind(AssertUnwindSafe(|| {
+        let g = GUEST.read().ok()?;
+        Some(match g.as_ref() {
+            Some(m) => m.lookup_found(h, addr),
+            None => Found::Gap(PnMemRange {
+                lo: 0,
+                hi: u64::MAX,
+            }),
+        })
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(Found::Hole);
+    let (k, ans) = match found {
+        Found::Part(s, p) => (
+            PN_MEM_GS_PART,
+            PnMemGsAnswer {
+                lo: p.lo,
+                hi: p.hi,
+                boff: p.lo - s.lo,
+                buf: s.buf,
+                bda: if s.bda != 0 {
+                    s.bda.wrapping_add(p.lo - s.lo)
+                } else {
+                    0
+                },
+                mem: s.mem,
+                shadow: s.shadow,
+            },
+        ),
+        Found::Gap(r) => (
+            PN_MEM_GS_GAP,
+            PnMemGsAnswer {
+                lo: r.lo,
+                hi: r.hi,
+                ..Default::default()
+            },
+        ),
+        Found::Hole => (PN_MEM_GS_HOLE, PnMemGsAnswer::default()),
+    };
+    // SAFETY: as documented.
+    if let Some(o) = unsafe { answer.as_mut() } {
+        *o = ans;
+    }
+    k
 }

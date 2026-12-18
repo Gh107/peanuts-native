@@ -203,13 +203,28 @@ pub fn release_part(slo: u64, shi: u64, lo: u64, hi: u64) -> Option<PnMemRange> 
 }
 
 /// A placed segment: guest `[lo, hi)` in `buf` (an opaque buffer id, the `VkBuffer`) from offset 0,
-/// at device address `bda` (0 when it has none).
+/// at device address `bda` (0 when it has none), its memory `mem` (the `VkDeviceMemory`) and the
+/// host map of its shadow buffer `shadow` (0: none; `vka_shadow.c`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Segment {
     pub lo: u64,
     pub hi: u64,
     pub buf: u64,
     pub bda: u64,
+    pub mem: u64,
+    pub shadow: u64,
+}
+
+/// What a lookup of one address finds (`vka_mem.c` `lookup`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// The segment and its part without holes that holds the address.
+    Part(Segment, PnMemRange),
+    /// The address is in a hole of a segment.
+    Hole,
+    /// The address is in no segment: the gap around it, from the end of the segment before it (0:
+    /// none) to the start of the one after it (`u64::MAX`: none).
+    Gap(PnMemRange),
 }
 
 /// Where a guest range is for the GPU (`vka_addr`).
@@ -231,11 +246,6 @@ pub struct GuestMap {
 impl GuestMap {
     pub fn segments(&self) -> &[Segment] {
         &self.segs
-    }
-
-    /// The last segment starting at or below `a`.
-    fn find(&self, a: u64) -> Option<usize> {
-        self.segs.partition_point(|s| s.lo <= a).checked_sub(1)
     }
 
     /// A segment comes (`sg_insert`); the caller keeps them disjoint.
@@ -311,118 +321,28 @@ impl GuestMap {
         self.segs.drain(i..j).count()
     }
 
-    /// `lookup` with the holes of `holes` instead of the map's own (the C table's holes, while
-    /// the segments are followed here).
+    /// `lookup` with the holes of `holes` instead of the map's own (the C table's holes).
     pub fn lookup_with(&self, holes: &PnHoles, a: u64) -> Option<(Segment, PnMemRange)> {
-        let s = self.segs[self.find(a)?];
-        if a >= s.hi {
-            return None;
-        }
-        let part = if holes.is_empty() {
-            PnMemRange { lo: s.lo, hi: s.hi }
-        } else {
-            holes.piece(s.lo, s.hi, a)?
-        };
-        Some((s, part))
-    }
-}
-
-/// What the guest map's shadow counted (`DM_VK_MEM_SHADOW`): lookups compared with the C table's
-/// answer, and those that differ: C found a placed part and the map none (`missing`), the map
-/// found one and C none (`extra`), or both found one but not the same part, buffer or device
-/// address (`other`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GuestShadowStats {
-    pub checks: u64,
-    pub missing: u64,
-    pub extra: u64,
-    pub other: u64,
-    /// Segments followed now.
-    pub segments: u64,
-    /// Removals of a segment the shadow did not have (an event it missed).
-    pub lost: u64,
-}
-
-impl GuestShadowStats {
-    pub fn differences(&self) -> u64 {
-        self.missing + self.extra + self.other + self.lost
-    }
-}
-
-/// The C table's answer to a lookup: the part without holes that holds the address, its
-/// segment's start, buffer and device address.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CAnswer {
-    pub part: PnMemRange,
-    pub seg_lo: u64,
-    pub buf: u64,
-    pub seg_bda: u64,
-}
-
-/// The segments as the C table reports them, and the comparison of its lookups.
-#[derive(Clone, Debug, Default)]
-pub struct GuestShadow {
-    pub map: GuestMap,
-    pub stats: GuestShadowStats,
-}
-
-impl GuestShadow {
-    pub fn insert(&mut self, s: Segment) {
-        self.map.insert(s);
-        self.stats.segments = self.map.segments().len() as u64;
-    }
-
-    pub fn remove(&mut self, lo: u64) {
-        if !self.map.remove(lo) {
-            self.stats.lost += 1;
-        }
-        self.stats.segments = self.map.segments().len() as u64;
-    }
-
-    /// The segments starting in `[lo, hi)` go; `want`: how many the C table took out.
-    pub fn remove_run(&mut self, lo: u64, hi: u64, want: u64) {
-        let n = self.map.remove_run(lo, hi) as u64;
-        self.stats.lost += want.saturating_sub(n);
-        self.stats.segments = self.map.segments().len() as u64;
-    }
-
-    /// Compares C's answer for address `a` with the map's (holes from `holes`).
-    pub fn check(&mut self, holes: &PnHoles, a: u64, c: Option<CAnswer>) {
-        self.stats.checks += 1;
-        let mine = self.map.lookup_with(holes, a).map(|(s, part)| CAnswer {
-            part,
-            seg_lo: s.lo,
-            buf: s.buf,
-            seg_bda: s.bda,
-        });
-        match (c, mine) {
-            (None, None) => {}
-            (Some(_), None) => self.stats.missing += 1,
-            (None, Some(_)) => self.stats.extra += 1,
-            (Some(x), Some(y)) if x != y => self.stats.other += 1,
-            _ => {}
+        match self.lookup_found(holes, a) {
+            Found::Part(s, part) => Some((s, part)),
+            _ => None,
         }
     }
 
-    /// Forgets the counts (the switch went off); the segments stay followed.
-    pub fn reset_stats(&mut self) {
-        self.stats = GuestShadowStats {
-            segments: self.stats.segments,
-            ..Default::default()
-        };
-    }
-
-    pub fn line(&self) -> String {
-        let s = &self.stats;
-        format!(
-            "guest map (DM_VK_MEM_SHADOW): {} lookups compared with the placed table, {} differ ({} placed only there, {} only here, {} another part, buffer or address, {} removals of a segment it did not have), {} segments",
-            s.checks,
-            s.differences(),
-            s.missing,
-            s.extra,
-            s.other,
-            s.lost,
-            s.segments
-        )
+    /// What holds `a`, holes from `holes`: a part, a hole, or the gap between two segments.
+    pub fn lookup_found(&self, holes: &PnHoles, a: u64) -> Found {
+        let i = self.segs.partition_point(|s| s.lo <= a);
+        if let Some(s) = i.checked_sub(1).map(|k| self.segs[k]).filter(|s| a < s.hi) {
+            if holes.is_empty() {
+                return Found::Part(s, PnMemRange { lo: s.lo, hi: s.hi });
+            }
+            return holes
+                .piece(s.lo, s.hi, a)
+                .map_or(Found::Hole, |p| Found::Part(s, p));
+        }
+        Found::Gap(PnMemRange {
+            lo: i.checked_sub(1).map_or(0, |k| self.segs[k].hi),
+            hi: self.segs.get(i).map_or(u64::MAX, |n| n.lo),
+        })
     }
 }

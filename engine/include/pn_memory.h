@@ -44,6 +44,15 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_HOLE_GO 2
 
 /**
+ * `pn_mem_gs_lookup`'s answers.
+ */
+#define PN_MEM_GS_GAP 0
+
+#define PN_MEM_GS_PART 1
+
+#define PN_MEM_GS_HOLE 2
+
+/**
  * No view: its levels or layers are outside the image.
  */
 #define PN_MEM_SH_SHAPE_RANGE 0
@@ -255,6 +264,22 @@ typedef struct PnMemRange {
     uint64_t lo;
     uint64_t hi;
 } PnMemRange;
+
+/**
+ * A lookup's answer (`pn_mem_gs_lookup`): the part without holes `[lo, hi)` that holds the
+ * address, `boff` bytes into its segment's buffer `buf`, its device address `bda` (0: the segment
+ * has none), and the segment's `mem` and `shadow`; for an address in no segment, `[lo, hi)` is
+ * the gap around it and the rest 0.
+ */
+typedef struct PnMemGsAnswer {
+    uint64_t lo;
+    uint64_t hi;
+    uint64_t boff;
+    uint64_t buf;
+    uint64_t bda;
+    uint64_t mem;
+    uint64_t shadow;
+} PnMemGsAnswer;
 
 #ifdef __cplusplus
 extern "C" {
@@ -723,36 +748,33 @@ int32_t pn_mem_holes_release(struct PnHoles *h,
 
 /**
  * A segment came into the C table (`sg_insert`): guest `[lo, hi)` in buffer `buf` at device
- * address `bda` (0: none). Followed whether the switch is on or not.
+ * address `bda` (0: none), memory `mem`, the host map of its shadow buffer `shadow` (0: none).
  */
-void pn_mem_gs_insert(uint64_t lo, uint64_t hi, uint64_t buf, uint64_t bda);
+void pn_mem_gs_insert(uint64_t lo,
+                      uint64_t hi,
+                      uint64_t buf,
+                      uint64_t bda,
+                      uint64_t mem,
+                      uint64_t shadow);
 
 /**
- * The C table's segment starting at `lo` went (`detach`).
+ * The C table's `n` segments starting in `[lo, hi)` went (`detach`: one; a join takes several
+ * out to put one in). False when the map did not have exactly those, or refuses after a panic:
+ * its lookups no longer answer as the table would.
  */
-void pn_mem_gs_remove(uint64_t lo);
+bool pn_mem_gs_remove_run(uint64_t lo, uint64_t hi, uint64_t n);
 
 /**
- * The C table's `n` segments starting in `[lo, hi)` went (a join takes them out to put one in).
- */
-void pn_mem_gs_remove_run(uint64_t lo, uint64_t hi, uint64_t n);
-
-/**
- * Compares the C table's lookup of `a` with the shadow's, holes from `holes` (the C table's,
- * read under its lock): `found` with the part `[part_lo, part_hi)`, its segment's start, buffer
- * and device address (0: none), or not found.
+ * Which segment holds guest address `addr`, holes from `holes` (the C table's, read under its lock):
+ * `PN_MEM_GS_PART` with the segment and its part in `*answer`, `PN_MEM_GS_GAP` with the gap
+ * in `*answer`, or `PN_MEM_GS_HOLE` (also when the map refuses after a panic: nothing to cache).
  *
  * # Safety
- * `holes` is null (no holes) or a live table the caller holds the lock of.
+ * `holes` is null (no holes) or a live table the caller holds the lock of; `answer` is null or valid.
  */
-void pn_mem_gs_check(const struct PnHoles *holes,
-                     uint64_t a,
-                     bool found,
-                     uint64_t part_lo,
-                     uint64_t part_hi,
-                     uint64_t seg_lo,
-                     uint64_t buf,
-                     uint64_t seg_bda);
+uint32_t pn_mem_gs_lookup(const struct PnHoles *holes,
+                          uint64_t addr,
+                          struct PnMemGsAnswer *answer);
 
 #ifdef __cplusplus
 }  // extern "C"

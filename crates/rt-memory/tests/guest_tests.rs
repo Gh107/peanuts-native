@@ -178,12 +178,14 @@ fn lookups_hold_offsets_to_the_segment_and_end_at_holes() {
         hi: 0x9000,
         buf: 7,
         bda: 0x10_0000,
+        ..Default::default()
     });
     m.insert(Segment {
         lo: 0x10000,
         hi: 0x12000,
         buf: 8,
         bda: 0,
+        ..Default::default()
     });
     assert_eq!(
         m.resolve(0x2000, 0x100),
@@ -265,6 +267,7 @@ fn random_placements_give_backs_cuts_and_removals_against_a_page_map() {
                 hi: hi as u64 * PG,
                 buf,
                 bda,
+                ..Default::default()
             });
             page[lo..hi].fill(1);
         };
@@ -417,12 +420,14 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
         hi: 0x10000,
         buf: 1,
         bda: 0,
+        ..Default::default()
     });
     m.insert(Segment {
         lo: 0x10000,
         hi: 0x20000,
         buf: 2,
         bda: 0,
+        ..Default::default()
     });
     m.holes.add(0x2000, 0x3000);
     m.holes.add(0x6000, 0x7000);
@@ -492,65 +497,114 @@ fn two_holes_in_one_segment_and_a_hole_across_two_segments() {
 }
 
 #[test]
-fn the_shadow_counts_where_the_c_table_answers_otherwise() {
-    use rt_memory::guest::{CAnswer, GuestShadow};
-    let mut g = GuestShadow::default();
-    g.insert(Segment {
+fn a_lookup_finds_a_part_a_hole_or_the_gap_around_it() {
+    use rt_memory::guest::Found;
+    let mut m = GuestMap::default();
+    let a = Segment {
         lo: 0x1000,
         hi: 0x9000,
         buf: 7,
         bda: 0x10_0000,
-    });
-    g.insert(Segment {
+        mem: 70,
+        shadow: 0x5000_0000,
+    };
+    let b = Segment {
         lo: 0x9000,
         hi: 0xa000,
         buf: 8,
-        bda: 0,
-    });
+        mem: 80,
+        ..Default::default()
+    };
+    let none = PnHoles::default();
+    assert_eq!(
+        m.lookup_found(&none, 0x2000),
+        Found::Gap(PnMemRange {
+            lo: 0,
+            hi: u64::MAX
+        }),
+        "an empty map: the whole space is a gap"
+    );
+    m.insert(b);
+    m.insert(a);
     let mut holes = PnHoles::default();
     holes.add(0x4000, 0x5000);
-    let ans = |lo, hi, seg_lo, buf, seg_bda| {
-        Some(CAnswer {
-            part: PnMemRange { lo, hi },
-            seg_lo,
-            buf,
-            seg_bda,
-        })
-    };
-    g.check(&holes, 0x2000, ans(0x1000, 0x4000, 0x1000, 7, 0x10_0000));
-    g.check(&holes, 0x4800, None);
-    g.check(&holes, 0xb000, None);
-    assert_eq!(g.stats.differences(), 0, "the same answers");
-    g.check(&holes, 0x2000, ans(0x1000, 0x9000, 0x1000, 7, 0x10_0000));
-    assert_eq!(g.stats.other, 1, "C without the hole: another part");
-    g.check(&holes, 0x4800, ans(0x4000, 0x5000, 0x1000, 7, 0x10_0000));
-    assert_eq!(g.stats.missing, 1, "C places an address in a hole");
-    g.remove_run(0x1000, 0xa000, 2);
-    assert_eq!(g.stats.segments, 0, "a join took both out");
-    g.check(&holes, 0x9800, None);
-    g.check(&holes, 0x2000, ans(0x1000, 0x4000, 0x1000, 7, 0x10_0000));
-    assert_eq!((g.stats.missing, g.stats.checks), (2, 7));
-    g.insert(Segment {
-        lo: 0x1000,
-        hi: 0xa000,
-        buf: 9,
-        bda: 0,
-    });
-    g.check(&holes, 0x9800, None);
-    assert_eq!(g.stats.extra, 1, "the shadow places what C does not");
-    g.remove(0x1000);
-    assert!(g.line().contains("4 differ ("), "{}", g.line());
-    g.remove(0x1000);
-    g.remove_run(0x1000, 0x2000, 1);
     assert_eq!(
-        g.stats.lost, 2,
-        "removals of segments it did not have count"
+        m.lookup_found(&none, 0x4800),
+        Found::Part(
+            a,
+            PnMemRange {
+                lo: 0x1000,
+                hi: 0x9000
+            }
+        ),
+        "no holes: the whole segment, with its memory and shadow map"
     );
-    g.reset_stats();
     assert_eq!(
-        (g.stats.differences(), g.stats.checks),
-        (0, 0),
-        "counts forgotten"
+        m.lookup_found(&holes, 0x2000),
+        Found::Part(
+            a,
+            PnMemRange {
+                lo: 0x1000,
+                hi: 0x4000
+            }
+        )
+    );
+    assert_eq!(
+        m.lookup_found(&holes, 0x5000),
+        Found::Part(
+            a,
+            PnMemRange {
+                lo: 0x5000,
+                hi: 0x9000
+            }
+        )
+    );
+    assert_eq!(
+        m.lookup_found(&holes, 0x4800),
+        Found::Hole,
+        "an address in a hole"
+    );
+    assert_eq!(
+        m.lookup_found(&holes, 0x9fff),
+        Found::Part(
+            b,
+            PnMemRange {
+                lo: 0x9000,
+                hi: 0xa000
+            }
+        )
+    );
+    assert_eq!(
+        m.lookup_found(&holes, 0x800),
+        Found::Gap(PnMemRange { lo: 0, hi: 0x1000 }),
+        "before the first"
+    );
+    assert_eq!(
+        m.lookup_found(&holes, 0xa000),
+        Found::Gap(PnMemRange {
+            lo: 0xa000,
+            hi: u64::MAX
+        }),
+        "past the last"
+    );
+    m.insert(Segment {
+        lo: 0xc000,
+        hi: 0xd000,
+        ..Default::default()
+    });
+    assert_eq!(
+        m.lookup_found(&holes, 0xb000),
+        Found::Gap(PnMemRange {
+            lo: 0xa000,
+            hi: 0xc000
+        }),
+        "between two"
+    );
+    assert_eq!(m.lookup_with(&holes, 0x4800), None);
+    assert_eq!(m.remove_run(0x1000, 0xa000), 2, "a join takes both out");
+    assert_eq!(
+        m.lookup_found(&holes, 0x2000),
+        Found::Gap(PnMemRange { lo: 0, hi: 0xc000 })
     );
 }
 
@@ -563,6 +617,7 @@ fn a_run_removal_keeps_the_segment_starting_at_its_end() {
             hi,
             buf: lo,
             bda: 0,
+            ..Default::default()
         });
     }
     assert_eq!(m.remove_run(0x1000, 0x3000), 2);

@@ -7,7 +7,7 @@ Guest memory and resource lifetime for the Vulkan replay: the placed guest segme
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_memory.h` (cbindgen) |
-| Takes the place of | the lifetime and eviction rules of the texture cache in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and the guest range lookup of `vka_mem.c` (the table is in; the C side does not call it yet) |
+| Takes the place of | the lifetime and eviction rules of the texture cache in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and the guest range lookup of `vka_mem.c` (`lookup` asks the guest map, `pn_mem_gs_lookup`; the segment table and its edits stay in C) |
 | Switches | `DM_VK_MEM_SHADOW` (follow the C cache and count differences), `DM_VK_MEM_LIFETIME` (decide; on by default on Mali's system driver) |
 | More | [validation/runtime-parts.md](../../peanuts-docs/development/core/validation/runtime-parts.md) |
 
