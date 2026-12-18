@@ -17,7 +17,7 @@
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
 // DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early answers, L7); -1, the default (pn_rg_rules: B3 of these)
-#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE | PN_RG_RULE_B3_EARLY); })
+#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE | PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_BUFFERS); })
 #else
 #define RG_LIVE_ON() 0
 #define RG_RULES() 0u
@@ -94,12 +94,12 @@ static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFa
     const vka_shader *fs = ps.sh[1];   // the pixel shader's facts (crates/rt-pso, scanned when its base module was made) and its colour output locations
     PnPsoFsFacts ff;
     if (fs && fs->e && pn_pso_facts_get(fs->key, &ff)) pn_rg_fs_facts(out, ff.discard, ff.sample_mask, ff.depth_write, ff.unbounded_reads, fs->e->fout_mask, fs->fcomp);
-    out->pre_frag_quiet = true;   // B3: no shader before the pixel shader reads an image or memory or writes memory
+    out->pre_frag_quiet = true;   // B3: no shader before the pixel shader reads an image or memory (with B3_BUFFERS: an image) or writes memory
     for (int st = 0; st < VKA_NSTAGE; st++) {
         const vka_shader *s = ps.sh[st];
         uint32_t use = s ? pn_rg_shader_use((const uint8_t *)s->b, offsetof(dmsh_vk_bind, kind), offsetof(dmsh_vk_bind, flags), sizeof *s->b, s->e->bind_count) : 0;
         if (s && ((st == 2 && s->gs_fx > 0) || (use & PN_RG_USE_WRITES))) out->writing_stages |= 1u << st;
-        if (st != 1 && (use || (out->writing_stages >> st & 1))) out->pre_frag_quiet = false;
+        if (st != 1 && (pn_rg_use_loud(use, g_rules) || (out->writing_stages >> st & 1))) out->pre_frag_quiet = false;
     }
     out->tf_capture = ps.sh[0] && !ps.sh[2] && !ps.sh[3] && !ps.sh[4] && vka_tf_noted(ps.sh[0]);
     return m;

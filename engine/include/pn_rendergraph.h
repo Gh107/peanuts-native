@@ -78,6 +78,15 @@
 #define PN_RG_RULE_NO_COMPARE (1 << 12)
 
 /**
+ * ABI 1.8: for rule B3 a shader before the pixel shader that only reads buffer memory (storage
+ * and texel buffers, raw global memory: `PN_RG_USE_BUF_READS`) reads nothing a pass before it may
+ * have written: a pass writes its render targets, which live in images of their own and reach
+ * buffer memory only through copies and dispatches, which settle a pending pass end; a pass
+ * whose shaders wrote memory is never left narrow (`gbar.rs`). Images and textures stay loud.
+ */
+#define PN_RG_RULE_B3_BUFFERS (1 << 13)
+
+/**
  * ABI 1.5: the rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
  * B1, B2 and B3, measured neutral on Adreno and faster on Mali against none.
  */
@@ -90,9 +99,16 @@
 #define PN_RG_USE_WRITES (1 << 0)
 
 /**
- * ... it reads an image or memory: any binding but a uniform buffer or a sampler.
+ * ... it reads an image or memory: any binding but a uniform buffer, a sampler or (ABI 1.8) a
+ * buffer read only.
  */
 #define PN_RG_USE_READS (1 << 1)
+
+/**
+ * ABI 1.8: ... it reads buffer memory without writing it (storage and texel buffers, raw global
+ * memory).
+ */
+#define PN_RG_USE_BUF_READS (1 << 2)
 
 /**
  * Flags for `PnRgConfig::flags`.
@@ -1191,6 +1207,13 @@ uint32_t pn_rg_shader_use(const uint8_t *binds,
                           size_t flags_at,
                           size_t stride,
                           uint32_t n);
+
+/**
+ * ABI 1.8: whether a shader before the pixel shader with the uses `use_` (`pn_rg_shader_use`)
+ * makes its draws loud for rule B3 under the rules `rules` (a buffer read only with
+ * `PN_RG_RULE_B3_BUFFERS` among them is not).
+ */
+bool pn_rg_use_loud(uint32_t use_, uint32_t rules);
 
 /**
  * Returns `true` if the plan for `sub` schedules a command buffer part split before `op_seq`.
