@@ -44,6 +44,7 @@ uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical) { if (!
 '''
 
 DRAW_STUBS = r'''
+static void ub_trk_add(uint64_t addr, uint64_t size) { }   // (the replay's uniform-buffer tracker: not what this test looks at)
 uint64_t vka_vwin_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) { g_vwin_calls++; if (!g_np) return 0; *buf = WIN; *off = 0; return len; }
 '''
 
