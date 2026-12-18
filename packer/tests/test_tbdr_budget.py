@@ -22,7 +22,7 @@ class BudgetExport(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='budget_test_', dir=root) as tmp:
             log, out = Path(tmp) / 'pass.log', Path(tmp) / 'pass.tsv'
             log.write_text(text)
-            p = subprocess.run([sys.executable, str(TOOL), str(log), '700', '170', '--tsv=' + str(out)], capture_output=True, text=True)
+            p = subprocess.run([sys.executable, str(TOOL), str(log), '700', '170', '--tsv=' + str(out)], env=dict(os.environ, DM_GAME='010015100B514000'), capture_output=True, text=True)   # the tool reads the profile's shader map; any profile with one
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertTrue(out.exists(), 'the full pass TSV was not exported')
             with out.open() as f:

@@ -1,12 +1,16 @@
 """The movie library's NDVE shader pack (ndve_shaders), without game data: programs laid out raw (control section, code area at +0x30 from it),
 programs named only by the NDSR record table in the header, the pack let through the split's prefilter, and sections that are not programs left out."""
 from pathlib import Path
+import os
 import struct
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010015100B514000'   # shader_split loads a profile at import; other tests expect no default game
 import shader_split as split
+if _had is None: del os.environ['DM_GAME']
+else: os.environ['DM_GAME'] = _had
 
 
 def ctl(version, rel, n, group=(16, 2, 1), length=0xe0):

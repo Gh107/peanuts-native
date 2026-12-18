@@ -1,4 +1,5 @@
 """id Tech 7 IDCL v12 .resources archives (ssr_idcl.py) give the split the NVN GLSLC outputs of their renderProgResource entries (stored or Oodle-compressed) while skipping all other resource types and non-shader level archives. Synthetic bytes only."""
+import os
 import struct
 import sys
 import tempfile
@@ -6,7 +7,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010015100B514000'   # shader_split loads a profile at import; other tests expect no default game
 import shader_split as split
+if _had is None: del os.environ['DM_GAME']
+else: os.environ['DM_GAME'] = _had
 import ssr_idcl as idcl
 
 ss = split._SS
