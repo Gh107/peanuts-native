@@ -67,6 +67,9 @@ No tester device has run a build with them yet.
 | 2026-12-18 | *Hogwarts Legacy*, preparing shaders | Mali (model not known) | PanVK Mesa 27.0.0-devel (`f434375`) | not known | reported stuck at 8,616 of 20,773 programs overnight (one screenshot) | open (GPU HAL): log and build number asked for; a hung compile also blocks Play anyway | [Mali](mali.md#tester-reports) |
 | 2026-12-18 | *Batman: Arkham Knight* | INFINIX `X6878`, Adreno 810 | Turnip_A8xx_P1-Fix | rebuilt `core-0.1.5` | no picture errors, 25 FPS average, 1% low 10 | GPU-bound at full render scale, not shaders; lower render scale advised | [Adreno](adreno.md#tester-reports) |
 | 2026-12-18 | conformance, Standard and simulated Mali | INFINIX `X6878`, Adreno 810 | system `QualcommStock` | rebuilt `core-0.1.5` | none | 9/9 in both modes | [Adreno](adreno.md#tester-reports) |
+| 2026-12-18 | *Hogwarts Legacy*, run | INFINIX `X6878`, Adreno 810, 7.4 GB | Turnip_A8xx_P1-Fix | rebuilt `core-0.1.5` | Android ended the game for memory after 16 minutes; a flicker once | open (GPU HAL, memory, app): the memory rule uses `MemAvailable` only and its advice is not applied; the launcher should offer RAM saver on a phone with under 3 GB available. The flicker (one dropped copy) is not explained by the BCn copy fixes | [Adreno](adreno.md#tester-reports) |
+| 2026-12-18 | *Monster Hunter Rise*, run | INFINIX `X6878`, Adreno 810 | Turnip_A8xx_P1-Fix | rebuilt `core-0.1.5` | no picture errors, about 27 FPS, 85 stutters | GPU load at full render scale, not shaders or memory; lower render scale advised | [Adreno](adreno.md#tester-reports) |
+| 2026-12-18 | *Pokémon Legends: Arceus*, run | INFINIX `X6878`, Adreno 810 | Turnip_A8xx_P1-Fix | rebuilt `core-0.1.5` | no picture errors, about 27 FPS, 71 stutters | GPU load at full render scale, not shaders or memory | [Adreno](adreno.md#tester-reports) |
 
 ## Before 2026-12-14 (`core-0.1.0` to `core-0.1.4`)
 
