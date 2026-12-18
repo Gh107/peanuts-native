@@ -925,7 +925,7 @@ static void rt_start(void) {
         const char *a = strstr(aoc, "/aoc/");
         if (a) snprintf(data_dir, sizeof data_dir, "%.*s/peanuts-rt", (int)(a - aoc), aoc);
     }
-    if (!data_dir[0]) snprintf(data_dir, sizeof data_dir, "%s/peanuts-rt", pn_env_get("DM_TEMP") ? pn_env_get("DM_TEMP") : "/data/local/tmp");
+    if (!data_dir[0]) snprintf(data_dir, sizeof data_dir, "%s/peanuts-rt", pn_env_temp() ?: "/data/local/tmp");
     mkdir(data_dir, 0700);
     c.data_dir = data_dir;
     // The save folder of the user the game starts with (upstream's users, Settings › Users: the first user's is DM_SAVE, another's DM_SAVE_user_<uid>,

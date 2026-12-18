@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,16 @@ class Battle3EnvBoundaryTests(unittest.TestCase):
             if rel.startswith(("engine/peanuts/import/", "engine/peanuts/pack_worker/", "engine/peanuts/rt/")):
                 continue
             self.assertIn(rel, checked, f"Not checked by check_no_hotpath_env: {rel}")
+
+    def test_dm_temp_is_read_as_resolved(self) -> None:
+        # DM_TEMP may name a folder the game cannot write (rt-config picks another): C reads it through pn_env_temp only
+        raw = re.compile(r'(?:pn_env_get|getenv)\(\s*"DM_TEMP"')
+        for base in ("engine", "app/host"):
+            for p in (q for ext in ("*.c", "*.h", "*.inc", "*.cpp") for q in (ROOT / base).rglob(ext)):
+                rel = p.relative_to(ROOT).as_posix()
+                if "/tests/" in rel or rel == "engine/include/pn_rt_env.h":  # pn_env_temp itself
+                    continue
+                self.assertIsNone(raw.search(p.read_text(encoding="utf-8", errors="replace")), f"{rel} reads DM_TEMP unresolved")
 
     def test_header_and_mod_bridge_contracts(self) -> None:
         env_h = (ROOT / "engine/include/pn_rt_env.h").read_text(encoding="utf-8")

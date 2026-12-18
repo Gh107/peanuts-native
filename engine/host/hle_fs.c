@@ -1,7 +1,7 @@
 // nn::fs: on the real device it goes through the fsp-srv service; the host connects directly to the Mac file system. Mount name → host directory:
 //   rom   → $DM_ROMFS (default $DM_ROOT/romfs, read-only; the game parses the storage blocks in it itself)
 //   save  → $DM_SAVE (must be set, pointing to this run's copy of the standard save save_ref; if unset, report a failure and abort)
-//   temp  → $DM_TEMP (default $DM_ROOT/run/platform/temp)
+//   temp  → $DM_TEMP as rt-config resolves it (default $DM_ROOT/run/platform/temp)
 // Paths look like "rom:/data/x". FileHandle / DirectoryHandle are 8 bytes passed by value, here they store the host fd (FH_OUT) / DIR*.
 // Struct layout follows the public Horizon ABI: DirectoryEntry = {char name[0x301], pad[3], s8 type, pad[3], s64 size} (0x310 bytes).
 #include "hle.h"
@@ -231,7 +231,7 @@ static int img_get_handle_ref(uint64_t h, int *si_out, uint32_t *k_out) {
 static void fslog_init(void) { static int done; if (done) return; done = 1; const char *e = pn_env_get("DM_FSLOG"); if (e && !(g_fslog = fopen(e, "w"))) die("cannot open DM_FSLOG %s", e); if (g_fslog) setvbuf(g_fslog, NULL, _IOLBF, 0); }   // line-buffered: runs end at the time-limit alarm or a crash, which never flush stdio
 
 static const char *envdir(const char *var, const char *rel, char *buf, size_t n) {
-    const char *v = pn_env_get(var);
+    const char *v = strcmp(var, "DM_TEMP") ? pn_env_get(var) : pn_env_temp();   // DM_TEMP: the folder rt-config resolved, one the game can write
     if (v) return v;
     snprintf(buf, n, "%s%s/%s", pn_env_get("DM_ROOT") ?: pn_env_get("HOME"), pn_env_get("DM_ROOT") ? "" : "/dm-work", rel); return buf;
 }
