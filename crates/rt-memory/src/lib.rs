@@ -11,6 +11,8 @@
 //!   from the startup probes.
 //! - [`shadow`]: follows the C texture cache (`DM_VK_MEM_SHADOW`) and counts where the rules
 //!   here would have decided otherwise.
+//! - [`vwin`]: windows over an NVN virtual pool (one sparse buffer, or a mirror copy where
+//!   sparse buffers cannot take the guest memory), as `vka_mem.c` `vka_vwin_run` uses them.
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
 
@@ -20,6 +22,7 @@ pub mod lifetime;
 pub mod shadow;
 pub mod strategy;
 pub mod texlimit;
+pub mod vwin;
 
 pub use ffi::*;
 pub use guest::{GuestMap, PnHoles, PnMemRange};
@@ -30,3 +33,7 @@ pub use shadow::{
 };
 pub use strategy::{PnMemChoice, PnMemProbe, ahb_probe_due, choose};
 pub use texlimit::{PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn};
+pub use vwin::{
+    PN_MEM_VW_GRAN, PN_MEM_VW_MAX, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP, PN_MEM_VW_PIECES,
+    PN_MEM_VW_SPARSE, PnVwBind, PnVwCopy, PnVwPiece, Windows,
+};

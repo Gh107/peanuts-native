@@ -1086,7 +1086,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
 
-    let overrides: [(&str, &str); 230] = [
+    let overrides: [(&str, &str); 231] = [
         ("DM_FPS_LIMIT", "45"),
         ("DM_FPS_TARGET", "60"),
         ("DM_FPS_HOLD", "0"),
@@ -1312,6 +1312,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_GAR_MEMO", "0"),
         ("DM_VK_RG_SHADOW", "1"),
         ("DM_VK_MEM_SHADOW", "1"),
+        ("DM_VK_VMIRROR", "1"),
         ("DM_VK_MEM_LIFETIME", "1"),
         ("DM_VK_UPLOAD_MT_BCN", "1"),
         ("DM_VK_RG_RULES", "2"),
@@ -1459,6 +1460,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(!live.gar_memo.load(Ordering::Acquire));
     assert!(live.rg_shadow.load(Ordering::Acquire));
     assert!(live.mem_shadow.load(Ordering::Acquire));
+    assert!(live.vmirror.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), 1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), 1);
     assert_eq!(live.depth_off_op.load(Ordering::Acquire), 0);
@@ -1500,6 +1502,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.gar_memo.load(Ordering::Acquire));
     assert!(!live.rg_shadow.load(Ordering::Acquire));
     assert!(!live.mem_shadow.load(Ordering::Acquire));
+    assert!(!live.vmirror.load(Ordering::Acquire));
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), -1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), -1);
     assert_eq!(live.depth_off_op.load(Ordering::Acquire), -1);

@@ -1849,6 +1849,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) mem_shadow;
     /**
+     * `DM_VK_VMIRROR`: a storage buffer in an NVN virtual pool across several runs of physical memory, where no sparse window can be made (no sparse binding, a sparse buffer that refuses the guest memory, or `DM_VK_VWIN=0`), is bound as a mirror buffer the runs are copied into before the commands that read it (`crates/rt-memory` vwin; default `false`).
+     */
+    PN_ATOMIC(bool) vmirror;
+    /**
      * `DM_VK_MEM_LIFETIME`: `crates/rt-memory`'s lifetime table decides with the texture cache: an image is destroyed no earlier than the table's retire fence, and a view of an image the table released is not handed out: `-1` = HAL default (`mem_lifetime`), `0` = off, `1` = on.
      */
     PN_ATOMIC(int32_t) mem_lifetime;

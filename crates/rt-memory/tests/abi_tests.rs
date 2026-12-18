@@ -524,3 +524,54 @@ fn the_guest_map_through_the_abi() {
         pn_mem_holes_free(holes);
     }
 }
+
+#[test]
+fn the_window_table_through_the_abi() {
+    unsafe {
+        let mut why = [0 as core::ffi::c_char; 160];
+        let (lo, hi) = (0x6e00_0000_0000u64, 0x6e00_0000_0000u64 + (2 << 20));
+        assert!(pn_mem_vw_admit(
+            lo,
+            hi,
+            PN_MEM_VW_MIRROR,
+            why.as_mut_ptr(),
+            why.len()
+        ));
+        let w = pn_mem_vw_add(lo, hi, PN_MEM_VW_MIRROR, 0x77);
+        assert!(w >= 0);
+        assert_eq!(pn_mem_vw_find(lo + 0x1000, 0x1000), w);
+        let mut info = PnVwInfo::default();
+        assert!(pn_mem_vw_window(w, &mut info));
+        assert_eq!(
+            (info.lo, info.hi, info.buf, info.mirror, info.pieces),
+            (lo, hi, 0x77, true, 0)
+        );
+        assert!(!pn_mem_vw_window(-1, &mut info) && !pn_mem_vw_window(9999, core::ptr::null_mut()));
+        assert!(pn_mem_vw_stale(w, 3, 4));
+        pn_mem_vw_piece(lo, 1 << 20, 5, 0, 4 << 20, 6);
+        assert_eq!(
+            pn_mem_vw_commit(w, 3, 4, why.as_mut_ptr(), why.len()),
+            0,
+            "a mirror binds nothing"
+        );
+        assert!(!pn_mem_vw_stale(w, 3, 4));
+        assert!(!pn_mem_vw_bind(0, core::ptr::null_mut()));
+        assert_eq!(
+            pn_mem_vw_copies(w, 1),
+            2,
+            "the piece, then zeros to the end"
+        );
+        let mut c = PnVwCopy::default();
+        assert!(
+            pn_mem_vw_copy(0, &mut c)
+                && pn_mem_vw_copy(1, core::ptr::null_mut())
+                && !pn_mem_vw_copy(2, &mut c)
+        );
+        assert_eq!((c.src, c.src_off, c.dst_off, c.size), (6, 0, 0, 1 << 20));
+        pn_mem_vw_copied(w, 1);
+        assert_eq!(pn_mem_vw_copies(w, 1), 0);
+        assert_eq!(pn_mem_vw_commit(-1, 0, 0, why.as_mut_ptr(), why.len()), -1);
+        let text = core::ffi::CStr::from_ptr(why.as_ptr()).to_string_lossy();
+        assert_eq!(text, "no such window");
+    }
+}

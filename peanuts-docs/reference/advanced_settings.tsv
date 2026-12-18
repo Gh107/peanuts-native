@@ -671,6 +671,7 @@ DM_VK_VIEW_RELIST	developer	Graphics			text			both
 DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qualcomm's driver before 512.800	both						
 DM_VK_VIN_SCALED_CVT	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both						
 DM_VK_VIN_SKIP	developer	Graphics			text			both						
+DM_VK_VMIRROR	developer	Graphics			text			both						
 DM_VK_VWIN	developer	Graphics			text			both						
 DM_VK_WATCHDOG	developer	Diagnostics			text			both						
 DM_VK_WORKER	developer	Graphics			text			both						

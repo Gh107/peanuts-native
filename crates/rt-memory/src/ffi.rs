@@ -13,6 +13,7 @@ use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
 use crate::texlimit::{self, PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn, PsiState};
+use crate::vwin::{PnVwBind, PnVwCopy, PnVwPiece, Window, Windows};
 
 pub const PN_MEM_ABI_VERSION: u32 = 1;
 // Literal values, so cbindgen writes them into the header; tests/abi_tests.rs checks they are texlimit's.
@@ -1013,4 +1014,226 @@ pub unsafe extern "C" fn pn_mem_gs_lookup(
         *o = ans;
     }
     k
+}
+
+// ---------- windows over a virtual pool (vwin.rs; vka_mem.c vka_vwin_run) ----------
+
+static VW: Mutex<Option<Windows>> = Mutex::new(None);
+
+/// Runs `f` on the window table, made on first use; `fallback` when it refuses after a panic.
+fn vw<R>(fallback: R, f: impl FnOnce(&mut Windows) -> R) -> R {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut g = VW.lock().ok()?;
+        Some(f(g.get_or_insert_with(Windows::default)))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(fallback)
+}
+
+/// `text` into `buf` (NUL-terminated, cut to `cap`).
+///
+/// # Safety
+/// `buf` is null or holds `cap` bytes.
+unsafe fn put_text(text: &str, buf: *mut c_char, cap: usize) {
+    if !buf.is_null() && cap > 0 {
+        let n = text.len().min(cap - 1);
+        // SAFETY: `buf` holds `cap` > n bytes.
+        unsafe {
+            core::ptr::copy_nonoverlapping(text.as_ptr(), buf.cast::<u8>(), n);
+            *buf.add(n) = 0;
+        }
+    }
+}
+
+/// A window: guest `[lo, hi)`, its buffer, whether it is a mirror, and its pieces now.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVwInfo {
+    pub lo: u64,
+    pub hi: u64,
+    pub buf: u64,
+    pub mirror: bool,
+    pub pieces: u32,
+}
+
+/// The window that holds `[addr, addr + len)` whole, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_find(addr: u64, len: u64) -> i32 {
+    vw(-1, |t| t.find(addr, len).map_or(-1, |i| i as i32))
+}
+
+/// May a window of `kind` (`PN_MEM_VW_SPARSE`, `PN_MEM_VW_MIRROR`) over `[lo, hi)` be made? When
+/// not, why into `why`.
+///
+/// # Safety
+/// `why` is null or holds `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_admit(
+    lo: u64,
+    hi: u64,
+    kind: u32,
+    why: *mut c_char,
+    cap: usize,
+) -> bool {
+    let r = vw(
+        Some("the window table stopped after a panic".to_owned()),
+        |t| {
+            t.admit(lo, hi, kind)
+                .err()
+                .map(|e| e.text(&Window::default(), &[]))
+        },
+    );
+    if let Some(text) = &r {
+        // SAFETY: as documented.
+        unsafe { put_text(text, why, cap) };
+    }
+    r.is_none()
+}
+
+/// The C side made window `[lo, hi)` of `kind` with buffer `buf`; its index (-1: the table
+/// refuses after a panic).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_add(lo: u64, hi: u64, kind: u32, buf: u64) -> i32 {
+    vw(-1, |t| t.add(lo, hi, kind, buf) as i32)
+}
+
+/// Window `w` into `*out`; false when there is none.
+///
+/// # Safety
+/// `out` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_window(w: i32, out: *mut PnVwInfo) -> bool {
+    let info = vw(None, |t| {
+        let x = t.wins.get(usize::try_from(w).ok()?)?;
+        Some(PnVwInfo {
+            lo: x.lo,
+            hi: x.hi,
+            buf: x.buf,
+            mirror: x.mirror,
+            pieces: x.pieces.len() as u32,
+        })
+    });
+    // SAFETY: as documented.
+    match (info, unsafe { out.as_mut() }) {
+        (Some(i), Some(o)) => {
+            *o = i;
+            true
+        }
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+/// Whether window `w` must look its pieces up again at segment and virtual-pool generations
+/// `gen_seg`, `gen_sparse` (`vka_gmem_gen`); when it must, the pieces given next
+/// (`pn_mem_vw_piece`) are its new ones.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_stale(w: i32, gen_seg: u64, gen_sparse: u64) -> bool {
+    vw(true, |t| {
+        usize::try_from(w)
+            .ok()
+            .filter(|&i| i < t.wins.len())
+            .is_none_or(|i| t.stale(i, (gen_seg, gen_sparse)))
+    })
+}
+
+/// A piece of physical memory found behind the window being looked up, in virtual order
+/// (`PnVwPiece`'s fields).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_piece(v: u64, n: u64, mem: u64, moff: u64, msize: u64, buf: u64) {
+    vw((), |t| {
+        t.piece(PnVwPiece {
+            v,
+            n,
+            mem,
+            moff,
+            msize,
+            buf,
+        })
+    })
+}
+
+/// The pieces given since `pn_mem_vw_stale` become window `w`'s: the number of sparse binds to
+/// queue (`pn_mem_vw_bind`; 0 for a mirror), or -1 when the window cannot take them (why into
+/// `why`; it keeps what it had).
+///
+/// # Safety
+/// `why` is null or holds `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_commit(
+    w: i32,
+    gen_seg: u64,
+    gen_sparse: u64,
+    why: *mut c_char,
+    cap: usize,
+) -> i32 {
+    let r = vw(
+        Err("the window table stopped after a panic".to_owned()),
+        |t| {
+            let i = usize::try_from(w)
+                .ok()
+                .filter(|&i| i < t.wins.len())
+                .ok_or("no such window")?;
+            match t.commit(i, (gen_seg, gen_sparse)) {
+                Ok(()) => Ok(t.binds.len() as i32),
+                Err(e) => Err(e.text(&t.wins[i], &t.staged)),
+            }
+        },
+    );
+    r.unwrap_or_else(|text| {
+        // SAFETY: as documented.
+        unsafe { put_text(&text, why, cap) };
+        -1
+    })
+}
+
+/// The `k`th sparse bind of the last commit into `*out`; false past the last.
+///
+/// # Safety
+/// `out` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_bind(k: u32, out: *mut PnVwBind) -> bool {
+    let b = vw(None, |t| t.binds.get(k as usize).copied());
+    // SAFETY: as documented.
+    if let (Some(b), Some(o)) = (b, unsafe { out.as_mut() }) {
+        *o = b;
+    }
+    b.is_some()
+}
+
+/// The copies mirror `w` needs in upload batch `batch` (`pn_mem_vw_copy`): 0 when it already
+/// copied there (or it is a sparse window).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_copies(w: i32, batch: u64) -> u32 {
+    vw(0, |t| {
+        usize::try_from(w)
+            .ok()
+            .filter(|&i| i < t.wins.len())
+            .map_or(0, |i| t.plan_copies(i, batch) as u32)
+    })
+}
+
+/// Mirror `w`'s copies of `pn_mem_vw_copies(w, batch)` were recorded into upload batch `batch`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_copied(w: i32, batch: u64) {
+    vw((), |t| {
+        if let Some(i) = usize::try_from(w).ok().filter(|&i| i < t.wins.len()) {
+            t.copied(i, batch)
+        }
+    })
+}
+
+/// The `k`th copy of the last `pn_mem_vw_copies` into `*out`; false past the last.
+///
+/// # Safety
+/// `out` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_copy(k: u32, out: *mut PnVwCopy) -> bool {
+    let c = vw(None, |t| t.copies.get(k as usize).copied());
+    // SAFETY: as documented.
+    if let (Some(c), Some(o)) = (c, unsafe { out.as_mut() }) {
+        *o = c;
+    }
+    c.is_some()
 }
