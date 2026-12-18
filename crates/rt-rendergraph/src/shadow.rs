@@ -22,8 +22,8 @@ use rt_ir::{PSetRt, Segments, SubmissionView};
 
 use crate::abi::{
     PN_RG_DS_DEPTH, PN_RG_DS_STENCIL, PN_RG_END_CAUSE_MASK, PN_RG_END_SUBMISSION,
-    PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_L2_CLEAR, PnRenderGraph,
-    ds_bits,
+    PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_L2_CLEAR,
+    PN_RG_RULE_NO_COMPARE, PnRenderGraph, ds_bits,
 };
 use crate::lower::{
     Bindings, COND_GPU, Facts, FsFacts, Lowered, MdiGpu, ProgramFacts, QueueState,
@@ -246,6 +246,8 @@ pub(crate) struct ShadowState {
     /// Rule L7: the aspects of the open pass's depth attachment and those the plan let it store
     /// NONE (`pn_rg_plan_ds`), checked at its end.
     ds_open: Option<(u32, u32)>,
+    /// `PN_RG_RULE_NO_COMPARE` is among the rules: no planning again at done, no comparison.
+    no_compare: bool,
 }
 
 /// Inline updates of compared submissions (task 1.8, not part of the C ABI).
@@ -619,7 +621,8 @@ impl ShadowState {
                 let uncertain = lowered.uncertain_why;
                 let (plan, deferred, replan, early) = if lowered.conds == 0 {
                     let plan = lowered.plan(cfg);
-                    let replan = (plan.ub_in_pass > 0).then(|| Box::new((lowered, cfg)));
+                    let replan =
+                        (!self.no_compare && plan.ub_in_pass > 0).then(|| Box::new((lowered, cfg)));
                     (plan, None, replan, false)
                 } else {
                     // Rules L7 and B3 before the outcomes: a draw or clear a condition skips
@@ -697,7 +700,7 @@ impl ShadowState {
                     Some(d) => {
                         let (mut l, cfg) = *d;
                         let ok = l.resolve(&p.outcomes);
-                        if ok {
+                        if ok && !self.no_compare {
                             p.plan = l.plan(cfg);
                         }
                         // the queue's next submission goes on under the condition still in force
@@ -717,6 +720,10 @@ impl ShadowState {
                 };
                 if !paired {
                     p.uncertain |= UNCERTAIN_RENDER_COND;
+                }
+                self.stats.submissions += 1;
+                if self.no_compare {
+                    return;
                 }
                 // a pass end the plan does not have (or has for another cause) flushed the
                 // replay's deferred inline updates where the plan may not
@@ -742,7 +749,6 @@ impl ShadowState {
                     flushes.sort_by_key(|f| f.0);
                     p.plan = l.plan_flushed(cfg, &flushes);
                 }
-                self.stats.submissions += 1;
                 if p.uncertain != 0 {
                     self.stats.uncertain += 1;
                     for (i, n) in self.uncertain_why.iter_mut().enumerate() {
@@ -912,6 +918,7 @@ pub unsafe extern "C" fn pn_rg_shadow_submit(
         )
     });
     let r = inner.guarded(|g| {
+        g.shadow.no_compare = g.rules() & PN_RG_RULE_NO_COMPARE != 0;
         g.shadow.start(sub);
         match parsed {
             Some((Some(hooks), mut cfg, mdi, handles)) => {
@@ -1261,9 +1268,9 @@ mod tests {
     use super::*;
     use crate::abi::{
         PN_RG_END_DEPTH, PN_RG_END_TARGETS, PN_RG_END_UB_HAZARD, PN_RG_END_WORK,
-        PN_RG_RULE_B3_EARLY, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_L7_DS_NONE, PnRgConfig,
-        PnRgStatsV1, pn_rg_abi_version, pn_rg_create, pn_rg_destroy, pn_rg_plan_ds,
-        pn_rg_plan_quiet, pn_rg_stats,
+        PN_RG_RULE_B3_EARLY, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_L7_DS_NONE,
+        PN_RG_RULE_NO_COMPARE, PnRgConfig, PnRgStatsV1, pn_rg_abi_version, pn_rg_create,
+        pn_rg_destroy, pn_rg_plan_ds, pn_rg_plan_quiet, pn_rg_stats,
     };
     use rt_ir::{
         OP_BIND_STATE, OP_DISPATCH, OP_DRAW, OP_END, OP_RENDER_COND, OP_SET_RT, PBindState,
@@ -1483,6 +1490,31 @@ mod tests {
         done(rg);
         assert_eq!(stats(rg).uncertain, 1);
         assert!(summary(rg).contains("; uncertain render_cond=1"));
+        unsafe { pn_rg_destroy(rg) };
+    }
+
+    #[test]
+    fn without_the_comparison_a_submission_is_not_planned_again_or_compared() {
+        let cfg = PnRgConfig {
+            abi_version: pn_rg_abi_version(),
+            rule_mask: PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_B3_EARLY | PN_RG_RULE_NO_COMPARE,
+            ..Default::default()
+        };
+        let rg = unsafe { pn_rg_create(&cfg) };
+        let w = world(&[set_rt(1), draw(), render_cond(), set_rt(2), draw()]);
+        assert_eq!(submit(rg, 7, &w), 0);
+        // the rules still answer from the marks
+        assert!(unsafe { pn_rg_plan_quiet(rg, S1, 1) });
+        unsafe { pn_rg_shadow_cond(rg, S1, 3) };
+        end(rg, 4, PN_RG_END_TARGETS);
+        end(rg, 5, SUB);
+        done(rg);
+        let s = stats(rg);
+        assert_eq!((s.submissions, s.uncertain), (1, 0));
+        assert_eq!(
+            s.matched.iter().sum::<u64>() + s.missed.iter().sum::<u64>(),
+            0
+        );
         unsafe { pn_rg_destroy(rg) };
     }
 

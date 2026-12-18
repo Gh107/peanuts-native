@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 7
+#define PN_RG_ABI_MINOR 8
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -69,6 +69,13 @@
  * loud, never fewer; none with a transform feedback end in the submission.
  */
 #define PN_RG_RULE_B3_EARLY (1 << 11)
+
+/**
+ * ABI 1.8: no comparison (`DM_VK_RG_SHADOW` off): a submission is planned once, when it is
+ * submitted, as far as the rules need it; at its end only the render conditions' outcomes are
+ * taken (the queue goes on under them), and nothing is planned again or compared.
+ */
+#define PN_RG_RULE_NO_COMPARE (1 << 12)
 
 /**
  * ABI 1.5: the rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
