@@ -2,12 +2,15 @@
 // Copyright (C) 2026 davdxpx
 //! The C ABI (`engine/include/pn_texture.h`).
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 use crate::format::{self, PnFormatPlan};
 use crate::pool;
 use crate::upload::{self, PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
+use crate::viewlearn::{self, Learned, ViewLearn};
 
 /// A device's optimal-tiling `VkFormatFeatureFlags` for a VkFormat.
 pub type PnTexFeatsFn = Option<unsafe extern "C" fn(ctx: *mut c_void, vk_format: i32) -> u32>;
@@ -199,4 +202,104 @@ pub extern "C" fn pn_tex_pool_fb_flags(vstores: bool, vtx_bit: u32, early_bit: u
     static FORCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let force = *FORCE.get_or_init(|| rt_config::pn_rt_config_force_no_vstores_env());
     pool::flags(vstores, force, vtx_bit, early_bit)
+}
+
+// ---------- learned view formats (viewlearn.rs; vka_tex.c vl_*) ----------
+
+static VL: Mutex<Option<ViewLearn>> = Mutex::new(None);
+
+/// Runs `f` on the table (empty until `pn_tex_vl_open`); `fallback` when it refuses after a panic.
+fn vl<R>(fallback: R, f: impl FnOnce(&mut ViewLearn) -> R) -> R {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut g = VL.lock().ok()?;
+        Some(f(g.get_or_insert_with(|| ViewLearn::new(0))))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(fallback)
+}
+
+/// Reads the pairs kept at `path` (`$DM_TEMP/vk_view_formats.txt`; null: none kept across runs)
+/// once: the number of pairs, into `*dropped` the lines it left out (the file is written again
+/// without them) and into `*unsaved` whether that write failed.
+///
+/// # Safety
+/// `path` is null or a NUL-terminated string; `dropped` and `unsaved` are null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_vl_open(
+    path: *const c_char,
+    dropped: *mut u32,
+    unsaved: *mut bool,
+) -> i32 {
+    // SAFETY: as documented.
+    let p = (!path.is_null())
+        .then(|| {
+            unsafe { CStr::from_ptr(path) }
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|s| !s.is_empty());
+    let (n, d, bad) = vl((0, 0, false), |t| {
+        t.path = p.map(PathBuf::from);
+        let text = t
+            .path
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .unwrap_or_default();
+        let (n, d) = t.read(&text);
+        (n, d, d > 0 && !t.save())
+    });
+    // SAFETY: as documented.
+    if let Some(o) = unsafe { dropped.as_mut() } {
+        *o = d as u32;
+    }
+    // SAFETY: as documented.
+    if let Some(o) = unsafe { unsaved.as_mut() } {
+        *o = bad;
+    }
+    n as i32
+}
+
+/// The other formats an image of format `a` and size `w` x `h` takes (`img`: also the pairs kept
+/// for every size) into `out`, at most `max`: their number.
+///
+/// # Safety
+/// `out` holds `max` values or `max` is 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_vl_formats(
+    a: i32,
+    w: u32,
+    h: u32,
+    img: bool,
+    out: *mut i32,
+    max: i32,
+) -> i32 {
+    if out.is_null() || max <= 0 {
+        return 0;
+    }
+    let v = vl(Vec::new(), |t| t.formats(a, w, h, img, max as usize));
+    // SAFETY: `out` holds `max` >= v.len() values.
+    unsafe { core::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len()) };
+    v.len() as i32
+}
+
+/// Learns `b` as a view of images of format `a` and size `w` x `h` (`run`: for this run only, not
+/// written): `PN_TEX_VL_*` (a pair kept across runs is written at once).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_vl_learn(a: i32, b: i32, w: u32, h: u32, run: bool) -> i32 {
+    vl(viewlearn::PN_TEX_VL_KNOWN, |t| {
+        match t.learn(a, b, w, h, run) {
+            Learned::Known => viewlearn::PN_TEX_VL_KNOWN,
+            Learned::ImageFull => viewlearn::PN_TEX_VL_IMAGE_FULL,
+            Learned::New { evicted } => {
+                if !run && !t.save() {
+                    viewlearn::PN_TEX_VL_NEW_UNSAVED
+                } else if evicted {
+                    viewlearn::PN_TEX_VL_NEW_EVICTED
+                } else {
+                    viewlearn::PN_TEX_VL_NEW
+                }
+            }
+        }
+    })
 }

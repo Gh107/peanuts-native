@@ -8,6 +8,38 @@
 #include <stdbool.h>
 
 /**
+ * Pairs the table holds.
+ */
+#define PN_TEX_VL_CAP 512
+
+/**
+ * Learned formats one image format and size take at most (`vka_fmtlist.h` `VKFL_MAX`).
+ */
+#define PN_TEX_VL_PER_IMAGE 8
+
+/**
+ * `pn_tex_vl_learn`'s answers.
+ */
+#define PN_TEX_VL_KNOWN 0
+
+#define PN_TEX_VL_NEW 1
+
+/**
+ * New, in the place of the pair used longest ago (the table was full).
+ */
+#define PN_TEX_VL_NEW_EVICTED 2
+
+/**
+ * New, but the file could not be written (the pair is kept for this run).
+ */
+#define PN_TEX_VL_NEW_UNSAVED 3
+
+/**
+ * Not learned: that image format and size has its most already.
+ */
+#define PN_TEX_VL_IMAGE_FULL -1
+
+/**
  * How the texels reach the image.
  */
 enum PnTexDecode
@@ -265,6 +297,31 @@ bool pn_tex_bcn_decode_rows(int32_t nvn_format,
  * environment while the control channel may set it.
  */
 uint32_t pn_tex_pool_fb_flags(bool vstores, uint32_t vtx_bit, uint32_t early_bit);
+
+/**
+ * Reads the pairs kept at `path` (`$DM_TEMP/vk_view_formats.txt`; null: none kept across runs)
+ * once: the number of pairs, into `*dropped` the lines it left out (the file is written again
+ * without them) and into `*unsaved` whether that write failed.
+ *
+ * # Safety
+ * `path` is null or a NUL-terminated string; `dropped` and `unsaved` are null or valid.
+ */
+int32_t pn_tex_vl_open(const char *path, uint32_t *dropped, bool *unsaved);
+
+/**
+ * The other formats an image of format `a` and size `w` x `h` takes (`img`: also the pairs kept
+ * for every size) into `out`, at most `max`: their number.
+ *
+ * # Safety
+ * `out` holds `max` values or `max` is 0.
+ */
+int32_t pn_tex_vl_formats(int32_t a, uint32_t w, uint32_t h, bool img, int32_t *out, int32_t max);
+
+/**
+ * Learns `b` as a view of images of format `a` and size `w` x `h` (`run`: for this run only, not
+ * written): `PN_TEX_VL_*` (a pair kept across runs is written at once).
+ */
+int32_t pn_tex_vl_learn(int32_t a, int32_t b, uint32_t w, uint32_t h, bool run);
 
 #ifdef __cplusplus
 }  // extern "C"

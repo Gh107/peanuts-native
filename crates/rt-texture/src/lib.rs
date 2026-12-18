@@ -7,6 +7,8 @@
 //! - [`pool`]: whether vertex-pipeline modules report the textures they read through the pool.
 //! - [`upload`]: the parallel texture upload's plan: whether the upload helper threads take a
 //!   texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
+//! - [`viewlearn`]: the learned view formats: which other formats an image of a format and size
+//!   takes in its format list, learned from the views the game asks for, kept across runs.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
 
@@ -14,6 +16,7 @@ pub mod ffi;
 pub mod format;
 pub mod pool;
 pub mod upload;
+pub mod viewlearn;
 
 pub use ffi::*;
 pub use format::{PnFormatPlan, PnTexDecode, plan};

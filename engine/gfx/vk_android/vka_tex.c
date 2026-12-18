@@ -383,7 +383,7 @@ static void unref_locked(vka_img *im) {
 // the next runs from their first use, take it and are shared. Shared without the format, its views fell back to the image's format (vka_view): DKB's R11G11B10 HDR target
 // over an RGBA8 texture's memory was drawn and sampled as RGBA8 UNORM, and a colour attachment view in another format than the pipeline's rendering format breaks a valid
 // usage rule. The split loses a bit-for-bit reinterpretation between the two formats through the memory in that run, which the format list never allowed anyway; it stays
-// for the run without DM_TEMP's file, once the table is full, or under DM_VK_VIEW_LEARN=0. Not compressed textures of another format: a view takes only a format of the image's own compatibility class (BC1 and BC4 blocks have one size, as BC3, BC5, BC7 and ASTC 4x4 blocks have, but no view
+// for the run without DM_TEMP's file, past 8 learned formats for one image format and size, or under DM_VK_VIEW_LEARN=0. Not compressed textures of another format: a view takes only a format of the image's own compatibility class (BC1 and BC4 blocks have one size, as BC3, BC5, BC7 and ASTC 4x4 blocks have, but no view
 // reinterprets one as the other), and view learning takes uncompressed pairs only, so a BC4 texture over a BC1 image's memory was sampled through the BC1 view: garbage.
 // Such a texture gets its own image, filled from its own storage; what it loses is GPU content passing between the two through the memory, which compressed textures
 // (never render targets) do not have
@@ -422,43 +422,25 @@ static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int le
 // format and size takes the other format in its list (MUTABLE_FORMAT; that image loses UBWC). The pairs are kept in $DM_TEMP/vk_view_formats.txt, so the next run makes
 // the image right from its first use. Meanwhile the texture gets its own image (same_shape), and a view keeps the fallback to the image's own format ([RED]) for the life
 // of an image made before the pair was learned (its views are in use; replacing it would mean rebinding every view and descriptor); so it stays in a run without DM_TEMP,
-// once the table is full (64 pairs) or with VL_PER_IMAGE formats learned for that image format and size.
+// or with VL_PER_IMAGE formats learned for that image format and size. The table (crates/rt-texture viewlearn.rs) holds 512 pairs; a full one gives the place of the pair
+// used longest ago (it held 64 and learned nothing more: Mario Kart 8 Deluxe's many render target sizes filled it in its first race).
 // A pair is taken (learned, or read from the file) only when both formats are uncompressed colour formats (kind 0) of one texel size: a format list may hold only formats
 // compatible with the image's, and a bad pair in the file (an older build's, a hand edit) would break that rule on every image of its format in every run. The file is
 // written whole (a temporary file renamed over it), so a run that ends while writing leaves the old one. DM_VK_VIEW_LEARN=0: nothing learned or read (views in the image's
 // own format, as before)
-typedef struct { VkFormat a, b; uint32_t w, h; uint8_t run; } vlearn;   // PEANUTS: run: learned for this run only, not written (vka_tex_id_view_decl)
-enum { NVL = 64 };
-static vlearn g_vl[NVL]; static int g_nvl, g_vl_loaded; static char g_vl_path[1024]; static pthread_mutex_t g_vlmu = PTHREAD_MUTEX_INITIALIZER;
+static int g_vl_loaded; static pthread_mutex_t g_vlmu = PTHREAD_MUTEX_INITIALIZER;   // (the table's calls are made under it)
 enum { VL_PER_IMAGE = VKFL_MAX };   // learned formats one image takes at most (vka_img.fl.x)   // under g_vlmu
+_Static_assert(PN_TEX_VL_PER_IMAGE == VKFL_MAX, "the table's limit per image format and size is an image's format list");
 static int vl_bytes(VkFormat v) { return pn_tex_texel_bytes(v); }   // bytes per texel of an uncompressed colour (kind 0..2) format of the textures (an image's own format or its sRGB view format), else 0
 static int vl_pair_ok(VkFormat a, VkFormat b) { int n = vl_bytes(a); return n && a != b && n == vl_bytes(b); }
-static void vl_save(void) {   // caller holds g_vlmu
-    if (!g_vl_path[0]) return;
-    char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.%d.tmp", g_vl_path, (int)getpid());
-    FILE *f = fopen(tmp, "we"); if (!f) { VRED("learned view formats: cannot write %s (errno %d): the pairs learned now are not kept", tmp, errno); return; }
-    for (int i = 0; i < g_nvl; i++) if (!g_vl[i].run) fprintf(f,"%u %u %u %u\n", (unsigned)g_vl[i].a, (unsigned)g_vl[i].b, g_vl[i].w, g_vl[i].h);   // PEANUTS: run-only pairs (vka_tex_id_view_decl) are not written to the learned-formats file
-    int bad = fflush(f) != 0 || ferror(f); bad |= fclose(f) != 0;
-    if (bad || rename(tmp, g_vl_path)) { VRED("learned view formats: cannot write %s (errno %d): the pairs learned now are not kept", g_vl_path, errno); unlink(tmp); }
-}
-static void vl_load(void) {   // caller holds g_vlmu
+static void vl_load(void) {   // caller holds g_vlmu: the pairs kept in $DM_TEMP/vk_view_formats.txt, once
     if (g_vl_loaded) return; g_vl_loaded = 1;
-    const char *t = tex_temp_dir(); if (!t || !*t) return;
-    snprintf(g_vl_path, sizeof g_vl_path, "%s/vk_view_formats.txt", t);
-    FILE *f = fopen(g_vl_path, "re"); if (!f) return;
-    char ln[128]; int dropped = 0;
-    while (g_nvl < NVL && fgets(ln, sizeof ln, f)) {
-        unsigned a, b, w, h; char more;
-        if (sscanf(ln, "%u %u %u %u %c", &a, &b, &w, &h, &more) != 4 || (!w) != (!h) || !vl_pair_ok((VkFormat)a, (VkFormat)b)) { dropped++; continue; }
-        int dup = 0, same = 0;
-        for (int i = 0; i < g_nvl; i++) { dup |= g_vl[i].a == (VkFormat)a && g_vl[i].b == (VkFormat)b && g_vl[i].w == w && g_vl[i].h == h; same += g_vl[i].a == (VkFormat)a && g_vl[i].w == w && g_vl[i].h == h; }
-        if (dup || same >= VL_PER_IMAGE) { dropped++; continue; }
-        g_vl[g_nvl++] = (vlearn){(VkFormat)a, (VkFormat)b, w, h};
-    }
-    fclose(f);
-    if (g_nvl || dropped) VLOG("learned view formats %s: %d pairs (images of those formats and sizes take the second format in their format list)%s", g_vl_path, g_nvl,
-                               dropped ? "; dropped lines that are not a pair of uncompressed colour formats of one texel size, duplicates and those past 4 for one format and size (the file is written again without them)" : "");
-    if (dropped) vl_save();
+    const char *t = tex_temp_dir(); char path[1024] = ""; uint32_t dropped = 0; bool unsaved = 0;
+    if (t && *t) snprintf(path, sizeof path, "%s/vk_view_formats.txt", t);
+    int n = pn_tex_vl_open(path, &dropped, &unsaved);
+    if (unsaved) VRED("learned view formats: cannot write %s: the pairs read are kept for this run, the file keeps its dropped lines", path);
+    if (n || dropped) VLOG("learned view formats %s: %d pairs (images of those formats and sizes take the second format in their format list)%s", path, n,
+                           dropped ? "; dropped lines that are not a pair of uncompressed colour formats of one texel size, duplicates and those past 8 for one format and size (the file is written again without them)" : "");
 }
 // img: the texture has image intent (NVN_TEXTURE_FLAGS_IMAGE, or bound to an image slot): it also takes the pairs learned from shader-image views, which are kept for every
 // size (w = h = 0 in the table). Those come from a texture view in another format of the same texel size that a compute pass binds as a storage image (Ocarina of Time binds
@@ -466,22 +448,17 @@ static void vl_load(void) {   // caller holds g_vlmu
 // by the size missed at each one, and the pass read and wrote through the target's own format (or nothing)
 static int vl_formats(VkFormat a, uint32_t w, uint32_t h, int img, VkFormat *out, int max) {   // caller holds g_vlmu
     if (!TEX_LIVE_BOOL(view_learn, 1)) return 0;
-    vl_load(); int n = 0;
-    for (int i = 0; i < g_nvl && n < max; i++) if (g_vl[i].a == a && ((g_vl[i].w == w && g_vl[i].h == h) || (img && !g_vl[i].w && !g_vl[i].h))) { int dup = 0; for (int k = 0; k < n; k++) dup |= out[k] == g_vl[i].b; if (!dup) out[n++] = g_vl[i].b; }   // (vl_learn and vl_load keep at most VL_PER_IMAGE a format and size)
-    return n;
+    vl_load(); return pn_tex_vl_formats(a, w, h, img != 0, (int32_t *)out, max);   // (a VkFormat is an int)
 }
 static int vl_learn(VkFormat a, VkFormat b, uint32_t w, uint32_t h) {   // caller holds g_vlmu; 1 = new
     if (!TEX_LIVE_BOOL(view_learn, 1) || !vl_pair_ok(a, b)) return 0;
     vl_load();
-    int same = 0;
-    for (int i = 0; i < g_nvl; i++) { if (g_vl[i].a == a && g_vl[i].b == b && g_vl[i].w == w && g_vl[i].h == h) return 0; same += g_vl[i].a == a && g_vl[i].w == w && g_vl[i].h == h; }
-    if (g_nvl == NVL || same >= VL_PER_IMAGE) {
-        static int nr; if (nr++ < 4) VRED("learned view formats: VkFormat %d as a view of VkFormat %d (%ux%u) not learned: %s", b, a, w, h, same >= VL_PER_IMAGE ? "that image format and size has its most already" : "the table is full (64 pairs)");
-        return 0;
-    }
-    g_vl[g_nvl++] = (vlearn){a, b, w, h, (uint8_t)t_vl_run};   // PEANUTS: t_vl_run
-    if (!t_vl_run) vl_save();
-    return 1;
+    int r = pn_tex_vl_learn(a, b, w, h, t_vl_run != 0);   // PEANUTS: t_vl_run: learned for this run only, not written (vka_tex_id_view_decl)
+    static int nr, nu, ne;
+    if (r == PN_TEX_VL_IMAGE_FULL && nr++ < 4) VRED("learned view formats: VkFormat %d as a view of VkFormat %d (%ux%u) not learned: that image format and size has its most already", b, a, w, h);
+    else if (r == PN_TEX_VL_NEW_UNSAVED && nu++ < 8) VRED("learned view formats: cannot write vk_view_formats.txt: VkFormat %d as a view of VkFormat %d (%ux%u) is not kept for the next run", b, a, w, h);
+    else if (r == PN_TEX_VL_NEW_EVICTED && ne++ < 4) VLOG("learned view formats: the table is full: VkFormat %d as a view of VkFormat %d (%ux%u) takes the place of the pair used longest ago", b, a, w, h);
+    return r > 0;
 }
 
 static VkImageViewType view_type(int target, uint32_t layers) {
