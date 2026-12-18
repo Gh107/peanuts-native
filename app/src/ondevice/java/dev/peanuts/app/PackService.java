@@ -486,8 +486,8 @@ public final class PackService extends Service {
     }
 
     /** PEANUTS: an env.txt value for a worker count, kept to the memory plan's counts */
-    private String capped(String key, String value, BuildMemory.Plan mem) {
-        return PackJobPlanner.capWorkerEnvValue(key, value, mem.workers, mem.xlate, n -> BuildMemory.cap(value, n));
+    private String capped(String key, String value, int workers, int xlate) {
+        return PackJobPlanner.capWorkerEnvValue(key, value, workers, xlate, n -> BuildMemory.cap(value, n));
     }
 
     /** PEANUTS: the memory now, for the step log */
@@ -1339,9 +1339,10 @@ public final class PackService extends Service {
         long ramMb = PackJobPlanner.readBuildRamOverrideMb(new File(od, "env.txt"), BuildMemory.meminfoMb(meminfo, "MemTotal"));
         long availMb = BuildMemory.meminfoMb(meminfo, "MemAvailable");
         final BuildMemory.Plan mem = BuildMemory.plan(ramMb, availMb, j.memLevel(s), engine.simulated() ? 4 : CpuCores.shaderWorkers());
-        final int shaderWorkers = mem.workers;
+        final boolean besideCap = beside != null && besideWorkers > 0 && beside.process.isAlive() && !s.equals("rewrite");   // PEANUTS: PN_REWRITE_BESIDE_MEASURED: the workers that fit beside the rewrite
+        final int shaderWorkers = besideCap ? Math.min(mem.workers, besideWorkers) : mem.workers;
         int workers = PackJobPlanner.computeGeneralWorkers(Runtime.getRuntime().availableProcessors(), mem.workers);
-        stepLog(j, s + ": " + mem.why);
+        stepLog(j, s + ": " + mem.why + (besideCap ? "; beside the rewrite: " + shaderWorkers + " workers" : ""));
         if (j.memLevel(s) > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
         PackEngine.setenv("DM_GAME", j.titleId());
         PackEngine.setenv("DM_REWRITE_J", "1");
@@ -1419,7 +1420,7 @@ public final class PackService extends Service {
         // a library without every shader is a failed step, never a finished one; with Try anyway (the player's choice, warned that parts may not show) it is written
         PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");
         PackEngine.setenv("DMSH_VK_ZSTD_LEVEL", "3");   // PEANUTS: the library's modules at zstd 3 (level 19 was half of the shaders step; level 6 was still 24 % of the shader workers' CPU on an AYN Thor, 2026-11-28 profile: the phone's _zstd is far slower than a PC's); about 3x faster than 6 for a library about 5 % larger, the same SPIR-V (vk_android_build.py ZSTD_LEVEL)
-        PackEngine.setenv("DMSH_VK_XLATE_J", String.valueOf(Math.min(mem.xlate, 4)));   // PEANUTS: BuildMemory (was 2, then Prepare's env.txt line 4)
+        PackEngine.setenv("DMSH_VK_XLATE_J", String.valueOf(Math.min(besideCap ? Math.min(mem.xlate, besideWorkers) : mem.xlate, 4)));   // PEANUTS: BuildMemory (was 2, then Prepare's env.txt line 4)
         //       // two translator calls at once: more threads of one process add little on the phone (android/ONDEVICE.md, The translator on the phone); the env file below can change it
         // worker interpreters (sub-interpreters of this process, each with its own GIL: the Python half no longer runs on one core), one a big or mid core, at most 4
         // (CpuCores; peanuts-docs/development/android/SHADERS.md#build); the library is the same for any count. J above is then the threads of all the workers together
@@ -1444,19 +1445,23 @@ public final class PackService extends Service {
         // PEANUTS end
         // Tests: ondevice/env.txt, KEY=VALUE lines, overrides any of the above for the tools (e.g. DMSH_VK_XLATE_J=6 to compare the translator's threads)
         for (PackJobPlanner.EnvAssignment ea : PackJobPlanner.readEnvAssignments(new File(od, "env.txt"))) {
-            PackEngine.setenv(ea.key, capped(ea.key, ea.value, mem));   /* PEANUTS: an env.txt count never goes over the memory plan */
+            PackEngine.setenv(ea.key, capped(ea.key, ea.value, shaderWorkers, besideCap ? Math.min(mem.xlate, besideWorkers) : mem.xlate));   /* PEANUTS: an env.txt count never goes over the memory plan */
             Files.write(log.toPath(), ("[env.txt] " + ea.trimmedLine + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
         if (s.equals("shaders") && !checking) { j.shadersMissing(0, 0); j.shadersFailed(0, 0); }   // the step's own count (Tail), not an earlier run's // PEANUTS: shadersFailed; !checking
         Tail tail = new Tail(j, checking ? "check" : s, log);   // PEANUTS: the check's progress goes to a step of its own, not the done shaders step's
         tail.start();
         // PEANUTS begin: the rewrite beside the split and the shaders (RewriteBesidePlan); a start that fails runs it here as before
-        if (s.equals("rewrite") && RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, j.memLevel(), j.stepState("split"), j.stepState("shaders"),
-                PackEngine.ENV.get("PN_REWRITE_BESIDE"))) {
+        long besideAvail = BuildMemory.meminfoMb(BuildMemory.readMeminfo(), "MemAvailable");   // PEANUTS: after env.txt, as the switch
+        String measuredSw = PackEngine.ENV.get("PN_REWRITE_BESIDE_MEASURED");
+        if (s.equals("rewrite") && RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel(), j.stepState("split"), j.stepState("shaders"),
+                PackEngine.ENV.get("PN_REWRITE_BESIDE"), measuredSw)) {
             try {
+                besideWorkers = RewriteBesidePlan.measured(measuredSw) ? RewriteBesidePlan.measuredWorkers(besideAvail, mem.workers) : 0;
                 beside = RewriteBeside.start(PackNative.repo(), tool, argv, log, besidePid(j));
                 besideTail = tail;
-                stepLog(j, "rewrite: beside the split and the shaders, in a process of its own (pid " + beside.pid + ")");
+                stepLog(j, "rewrite: beside the split and the shaders, in a process of its own (pid " + beside.pid + ")"
+                        + (besideWorkers > 0 ? "; " + besideAvail + " MB free, so " + besideWorkers + " split and shader workers beside it" : ""));
                 return BESIDE;
             } catch (IOException e) {
                 beside = null;
@@ -1771,6 +1776,7 @@ public final class PackService extends Service {
     // PEANUTS begin: the rewrite beside the split and the shaders (RewriteBeside, issue #120): the running process and its log's Tail, or null
     private static final String BESIDE = new String("beside");   // step()'s answer for a rewrite that went to run beside (compared by identity)
     private RewriteBeside beside;
+    private int besideWorkers;   // PEANUTS: PN_REWRITE_BESIDE_MEASURED: the split and shader workers beside the rewrite (RewriteBesidePlan.measuredWorkers); 0: the plan's
     private Tail besideTail;
     private boolean besideFailed;   // joinBeside saw a code other than 0: besideFailed(j, step) asks once
     // PEANUTS end

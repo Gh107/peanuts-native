@@ -16,6 +16,10 @@ import java.util.List;
  * phone the memory plan gives its full worker count (14 GB and more), never after Android already ended this job's process for memory, never for the full check
  * of kept shaders, never with the simulated engine. PN_REWRITE_BESIDE=0 (ondevice/env.txt) keeps the steps one after the other. A rewrite beside that fails
  * (Android ends its process for memory, which raises no memLevel: the packer lives on) runs again first and alone, with fewer workers (PackService.besideFailed).
+ *
+ * PN_REWRITE_BESIDE_MEASURED=1 (off by default until a phone of the 8 GB class shows it): the memory free when the rewrite starts decides instead of the phone's size and
+ * the plan's worker count. The rewrite's peak and a reserve stay free, and the split and the shaders beside it get as many workers as fit in the rest (measuredWorkers),
+ * at least one. On an 8 GB phone the build otherwise waits for the whole rewrite before its split begins.
  */
 final class RewriteBesidePlan {
     private RewriteBesidePlan() {}
@@ -37,11 +41,33 @@ final class RewriteBesidePlan {
      * the switch PN_REWRITE_BESIDE (null: on)
      */
     static boolean allowed(boolean checking, boolean simulated, String pyLib, int workers, long totalMb, int memLevel, String splitState, String shadersState, String sw) {
+        return allowed(checking, simulated, pyLib, workers, totalMb, 0, memLevel, splitState, shadersState, sw, null);
+    }
+
+    /** availMb: MemAvailable now (MB); measuredSw: PN_REWRITE_BESIDE_MEASURED (null: off), "1" lets the free memory decide (measuredWorkers) */
+    static boolean allowed(boolean checking, boolean simulated, String pyLib, int workers, long totalMb, long availMb, int memLevel, String splitState, String shadersState,
+            String sw, String measuredSw) {
         if (checking || simulated || pyLib == null) return false;
         if (sw != null && sw.trim().equals("0")) return false;
-        if (workers < MIN_WORKERS || memLevel > 0) return false;
-        if (totalMb > 0 && totalMb < MIN_TOTAL_MB) return false;   // BuildMemory keeps 4 workers from 10 GB on: on 0.1.10 an 11 GB phone's rewrite beside was killed for memory
+        if (memLevel > 0) return false;
+        if (measured(measuredSw)) {
+            if (measuredWorkers(availMb, workers) < 1) return false;
+        } else {
+            if (workers < MIN_WORKERS) return false;
+            if (totalMb > 0 && totalMb < MIN_TOTAL_MB) return false;   // BuildMemory keeps 4 workers from 10 GB on: on 0.1.10 an 11 GB phone's rewrite beside was killed for memory
+        }
         return !"done".equals(splitState) || !"done".equals(shadersState);   // something to run beside
+    }
+
+    /** The rewrite's peak (BuildMemory), one split or shader worker (100-250 MB each), and what stays free for Android and the packer's own process */
+    static final long PEAK_MB = 2700, WORKER_MB = 250, RESERVE_MB = 1000;
+
+    static boolean measured(String sw) { return sw != null && sw.trim().equals("1"); }
+
+    /** The split and shader workers that fit beside the rewrite in availMb (MB free when it starts), at most planWorkers; 0: not even one */
+    static int measuredWorkers(long availMb, int planWorkers) {
+        if (availMb <= 0) return 0;
+        return (int) Math.max(0, Math.min(planWorkers, (availMb - PEAK_MB - RESERVE_MB) / WORKER_MB));
     }
 
     /**

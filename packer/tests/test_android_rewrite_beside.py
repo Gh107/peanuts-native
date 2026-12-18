@@ -37,6 +37,18 @@ class Plan(unittest.TestCase):
         for k in ('12gb', '11gb_4_workers', '8gb', 'killed_before'):
             self.assertEqual(self.out[k], 'false', k)
 
+    def test_measured_lets_the_free_memory_decide(self):
+        """PN_REWRITE_BESIDE_MEASURED=1: an 8 GB phone runs the rewrite beside when its peak, a reserve and one worker fit in the memory free now"""
+        self.assertEqual(self.out['measured_8gb_4500_free'], 'true')
+        for k in ('measured_8gb_3900_free', 'measured_free_unknown', 'measured_killed_before', 'measured_switch_0', 'measured_off_8gb_9000_free'):
+            self.assertEqual(self.out[k], 'false', k)
+        self.assertEqual(self.out['workers'], '2,1,0,4,0,0', 'as many workers as fit beside the peak and the reserve, at most the plan\'s')
+
+    def test_measured_caps_the_steps_beside(self):
+        src = (REPO / 'app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
+        self.assertIn('final int shaderWorkers = besideCap ? Math.min(mem.workers, besideWorkers) : mem.workers;', src)
+        self.assertIn('RewriteBesidePlan.measuredWorkers(besideAvail, mem.workers)', src)
+
     def test_never_for_the_check_the_fake_engine_or_without_python(self):
         for k in ('checking', 'simulated', 'no_python', '16gb_off'):
             self.assertEqual(self.out[k], 'false', k)
@@ -58,7 +70,7 @@ class Service(unittest.TestCase):
     src = SERVICE.read_text(encoding='utf-8')
 
     def test_wiring(self):
-        self.assertIn('RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, j.memLevel()', self.src)
+        self.assertIn('RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel()', self.src)
         self.assertIn('if (fail == BESIDE) { save(j, true); continue; }', self.src)
         self.assertIn('String fail = joining ? joinBeside(j) : step(j, i);', self.src)
         self.assertRegex(self.src, r'while \(\(i = nextStep\(j\)\) >= 0\)')

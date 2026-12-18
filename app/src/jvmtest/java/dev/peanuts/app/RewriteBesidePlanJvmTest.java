@@ -21,6 +21,14 @@ public class RewriteBesidePlanJvmTest {
         out("no_python", RewriteBesidePlan.allowed(false, false, null, 4, 15400, 0, "pending", "pending", null));
         out("split_done", RewriteBesidePlan.allowed(false, false, lib, 4, 15400, 0, "done", "pending", null));
         out("both_done", RewriteBesidePlan.allowed(false, false, lib, 4, 15400, 0, "done", "done", null));
+        out("measured_8gb_4500_free", RewriteBesidePlan.allowed(false, false, lib, 2, 7400, 4500, 0, "pending", "pending", null, "1"));
+        out("measured_8gb_3900_free", RewriteBesidePlan.allowed(false, false, lib, 2, 7400, 3900, 0, "pending", "pending", null, "1"));
+        out("measured_free_unknown", RewriteBesidePlan.allowed(false, false, lib, 2, 7400, 0, 0, "pending", "pending", null, "1"));
+        out("measured_killed_before", RewriteBesidePlan.allowed(false, false, lib, 2, 7400, 9000, 1, "pending", "pending", null, "1"));
+        out("measured_switch_0", RewriteBesidePlan.allowed(false, false, lib, 2, 7400, 9000, 0, "pending", "pending", "0", "1"));
+        out("measured_off_8gb_9000_free", RewriteBesidePlan.allowed(false, false, lib, 2, 7400, 9000, 0, "pending", "pending", null, "0"));
+        out("workers", RewriteBesidePlan.measuredWorkers(4500, 2) + "," + RewriteBesidePlan.measuredWorkers(3950, 2) + "," + RewriteBesidePlan.measuredWorkers(3949, 2)
+                + "," + RewriteBesidePlan.measuredWorkers(20000, 4) + "," + RewriteBesidePlan.measuredWorkers(1000, 4) + "," + RewriteBesidePlan.measuredWorkers(-1, 4));
         List<String> c = RewriteBesidePlan.command("/system/bin/linker64 /data/x/python/bin/nxpack_worker", "/w/ondevice/rewrite-beside.pid",
                 "/repo/scripts/pack_android.py", new String[] {"/g.nup", "--version", "65536", "--code-only"});
         out("cmd_shell", c.get(0) + "|" + c.get(1) + "|" + c.get(3));
