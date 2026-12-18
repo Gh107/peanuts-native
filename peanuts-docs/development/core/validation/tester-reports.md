@@ -63,6 +63,10 @@ No tester device has run a build with them yet.
 | 2026-12-17 | conformance, Standard and simulated Mali | Google Pixel Fold, Mali-G710 | system r54p3 | rebuilt `core-0.1.5` | none | 9/9 in both modes | [Mali](mali.md#tester-reports) |
 | 2026-12-17 | *SONIC X SHADOW GENERATIONS*, build and both sides | Poco F6, Adreno 735 | Turnip | `core-0.1.5` | the second program's save gone after a rebuild | open (app) | [Adreno](adreno.md#tester-reports) |
 | 2026-12-18 | *Hogwarts Legacy*, run and build | vivo `V2514`, Mali-G1-Ultra MC12 | system r54p1 | rebuilt `core-0.1.5` | black surfaces with coloured noise; two shaders not made | copies most likely fixed, not re-run; vertex-stage texture reads open (off by default); two shaders open | [Mali](mali.md#tester-reports) |
+| 2026-12-18 | *Monster Hunter Rise* | INFINIX `X6880`, Mali-G57 MC2 | PanVK v4.0.1 (Mesa 27.0.0) | `core-0.1.4-dev` | GPU hang at frame 123, then an ANR in the share-log dialog | open (memory): PanVK has no sparse binding here, so the storage buffers' window cannot be made | [Mali](mali.md#tester-reports) |
+| 2026-12-18 | *Hogwarts Legacy*, preparing shaders | Mali (model not known) | PanVK Mesa 27.0.0-devel (`f434375`) | not known | reported stuck at 8,616 of 20,773 programs overnight (one screenshot) | open (GPU HAL): log and build number asked for; a hung compile also blocks Play anyway | [Mali](mali.md#tester-reports) |
+| 2026-12-18 | *Batman: Arkham Knight* | INFINIX `X6878`, Adreno 810 | Turnip_A8xx_P1-Fix | rebuilt `core-0.1.5` | no picture errors, 25 FPS average, 1% low 10 | GPU-bound at full render scale, not shaders; lower render scale advised | [Adreno](adreno.md#tester-reports) |
+| 2026-12-18 | conformance, Standard and simulated Mali | INFINIX `X6878`, Adreno 810 | system `QualcommStock` | rebuilt `core-0.1.5` | none | 9/9 in both modes | [Adreno](adreno.md#tester-reports) |
 
 ## Before 2026-12-14 (`core-0.1.0` to `core-0.1.4`)
 
