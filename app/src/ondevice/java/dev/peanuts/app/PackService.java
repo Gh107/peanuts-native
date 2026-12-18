@@ -355,12 +355,12 @@ public final class PackService extends Service {
                     try { abort = dev.peanuts.build.BuildWatch.abortMessage(exit.getTraceInputStream(), 32 << 20); } catch (IOException ignored) {}
                 }
                 boolean reduce = ExitNotice.reducePackWorkers(reason, status, ActivityManager.isLowMemoryKillReportSupported(), abort);
-                if (reduce) j.memLevelUp();
+                if (reduce) j.memLevelUp(j.currentStep());   // PEANUTS: the step it ended in runs with fewer workers, not the ones after it
                 String detail = exit == null ? "Android has no matching exit record"
                         : dev.peanuts.build.BuildLogBundle.reason(reason) + ", status " + status + ", " + exit.getRss() / 1024 + " MB resident"
                         + (abort == null ? "" : ", abort message: " + abort.replace('\n', ' '));   // a crash that steps the workers down stays visible in the log
                 stepLog(j, "the build process ended (" + detail + "); resuming with " + (reduce ? "fewer" : "the same")
-                        + " workers (level " + j.memLevel() + "; " + memLine() + ")");
+                        + " workers (level " + j.memLevel(j.currentStep()) + " in " + j.currentStep() + "; " + memLine() + ")");
             }
         }
         stopReason = null;
@@ -672,9 +672,9 @@ public final class PackService extends Service {
         stopBeside(j);   // ended already: forgets it and sets the rewrite pending
         j.stepState("rewrite", "pending");
         if (step.equals("split")) Job.deleteTree(j.splitScan(this));   // its kept results hold the packages left out for the failed rewrite
-        j.memLevelUp();
-        stepLog(j, "the rewrite beside the split failed, so " + step + " did not finish: running the rewrite first and alone, then " + step + " again, with fewer workers (level "
-                + j.memLevel() + "; " + memLine() + ")");
+        j.memLevelUp("rewrite");   // the process that ended was the rewrite's: it runs again alone, one level down; the step beside it lost only the packages it left out
+        stepLog(j, "the rewrite beside the split failed, so " + step + " did not finish: running the rewrite first and alone, with fewer workers (level "
+                + j.memLevel("rewrite") + " in rewrite; " + memLine() + "), then " + step + " again");
         return true;
     }
     // PEANUTS end
@@ -764,8 +764,8 @@ public final class PackService extends Service {
                     if (besideFailed(j, s)) { stepLog(j, "not failed yet: " + fail); save(j, true); continue; }   // PEANUTS: the rewrite runs again, alone first
                     stepLog(j, "failed: " + fail);
                     if (failure != null && (PrepareText.ID_MEMORY.equals(failure.id) || PrepareText.ID_KILLED.equals(failure.id))) {
-                        j.memLevelUp();
-                        stepLog(j, "memory/kill stop (" + failure.id + "): next retry will use fewer workers (level " + j.memLevel() + ")");
+                        j.memLevelUp(s);
+                        stepLog(j, "memory/kill stop (" + failure.id + "): next retry will use fewer workers (level " + j.memLevel(s) + " in " + s + ")");
                     }
                     j.fail(failure != null ? failure : new PrepareText.Failure(Job.STEP_TEXT[i] + " stopped. " + PrepareText.RETRY_SHARE, PrepareText.capital(fail) + ".", PrepareText.FIX_RETRY));   // the step's own words for Details (PEANUTS: build text in the player's words (0.1.8))
                     if (PrepareText.FIX_UPDATE.equals(j.fix())) j.failApk(Job.installed(this));   // this install cannot do it; another one may
@@ -1334,15 +1334,15 @@ public final class PackService extends Service {
             if (b.length() > 0) Files.write(log.toPath(), b.toString().getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
         // PEANUTS: worker counts for this phone's memory (BuildMemory): 16 GB keeps CpuCores' count and 4 translator calls, an 8 GB phone 2 and 2, each earlier kill of this
-        // job's process halves them. ondevice/env.txt BUILD_RAM_MB=<mb> stands in for the phone's total memory (a test of the 8 GB plan on a larger phone)
+        // job's process in this step halves them (Job.memLevel(step)). ondevice/env.txt BUILD_RAM_MB=<mb> stands in for the phone's total memory (a test of the 8 GB plan on a larger phone)
         String meminfo = BuildMemory.readMeminfo();
         long ramMb = PackJobPlanner.readBuildRamOverrideMb(new File(od, "env.txt"), BuildMemory.meminfoMb(meminfo, "MemTotal"));
         long availMb = BuildMemory.meminfoMb(meminfo, "MemAvailable");
-        final BuildMemory.Plan mem = BuildMemory.plan(ramMb, availMb, j.memLevel(), engine.simulated() ? 4 : CpuCores.shaderWorkers());
+        final BuildMemory.Plan mem = BuildMemory.plan(ramMb, availMb, j.memLevel(s), engine.simulated() ? 4 : CpuCores.shaderWorkers());
         final int shaderWorkers = mem.workers;
         int workers = PackJobPlanner.computeGeneralWorkers(Runtime.getRuntime().availableProcessors(), mem.workers);
         stepLog(j, s + ": " + mem.why);
-        if (j.memLevel() > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
+        if (j.memLevel(s) > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
         PackEngine.setenv("DM_GAME", j.titleId());
         PackEngine.setenv("DM_REWRITE_J", "1");
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));

@@ -349,8 +349,11 @@ public final class BuildLogShare {
                 if (o.has("fix")) s.kv("fix offered", o.optString("fix"));
                 if (o.has("cause")) s.kv("cause", o.optString("cause"));
                 if (!o.optString("reason_detail").isEmpty()) s.kv("pause readings", o.optString("reason_detail"));
-                s.kv("memory level", o.optInt("mem_level") + " (each time Android ended the job's process the workers were halved)");
-                memLevel = Math.max(memLevel, o.optInt("mem_level"));
+                org.json.JSONObject bySteps = o.optJSONObject("mem_steps");   // the ends counted by step (Job.memLevel(step)); none in a job from before
+                s.kv("memory level", o.optInt("mem_level") + (bySteps == null ? "" : " " + bySteps) + " (each time Android ended the job's process in a step, that step's workers were halved)");
+                int most = o.optInt("mem_level");
+                if (bySteps != null) { most = 0; for (java.util.Iterator<String> k = bySteps.keys(); k.hasNext(); ) most = Math.max(most, bySteps.optInt(k.next())); }
+                memLevel = Math.max(memLevel, most);
                 JSONObject steps = o.optJSONObject("steps");
                 if (steps != null) for (String st : new String[] {"identify", "rewrite", "split", "shaders", "pack"}) {
                     JSONObject x = steps.optJSONObject(st);

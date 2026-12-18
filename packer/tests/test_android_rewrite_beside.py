@@ -78,11 +78,31 @@ class Service(unittest.TestCase):
         body = re.search(r'private boolean besideFailed\(Job j, String step\) \{(.*?)\n    \}', self.src, re.S).group(1)
         self.assertIn('b != null && !b.process.isAlive() && b.process.exitValue() != 0', body, 'the process beside a failed split ended with an error')
         self.assertIn('besideFailed = false;', body, "joinBeside's answer is asked once")
-        self.assertIn('j.memLevelUp();', body, 'one level down: fewer workers, and RewriteBesidePlan.allowed is false from then on, so this happens once')
+        self.assertIn('j.memLevelUp("rewrite");', body, 'one level down: fewer workers, and RewriteBesidePlan.allowed is false from then on, so this happens once')
         self.assertIn('j.stepState("rewrite", "pending");', body)
         self.assertIn('Job.deleteTree(j.splitScan(this))', body, "the split's kept results hold the packages it left out")
         join = re.search(r'private String joinBeside\(Job j\) throws IOException \{(.*?)\n    \}', self.src, re.S).group(1)
         self.assertLess(join.index('if (code == 0) return null;'), join.index('besideFailed = true;'))
+
+class MemoryByStep(unittest.TestCase):
+    """An end for memory steps down the workers of the step it ended in, not of the steps after it (Job.memLevel(step), "mem_steps"): an end in the split had the
+    shaders and the pack run on one worker for the rest of the job. RewriteBesidePlan and the log keep the job's count; a job from before the count by step
+    takes its count for every step, as it did"""
+    src = SERVICE.read_text(encoding='utf-8')
+    job = (REPO / 'app/src/ondevice/java/dev/peanuts/app/Job.java').read_text(encoding='utf-8')
+
+    def test_each_end_is_counted_for_its_step(self):
+        self.assertNotIn('j.memLevelUp();', self.src, 'every end names its step')
+        for call in ('j.memLevelUp(j.currentStep());', 'j.memLevelUp("rewrite");', 'j.memLevelUp(s);'): self.assertIn(call, self.src)
+        self.assertIn('BuildMemory.plan(ramMb, availMb, j.memLevel(s), ', self.src, "a step's workers follow its own ends")
+        self.assertIn('if (j.memLevel(s) > 0 && (s.equals("split") || s.equals("shaders")))', self.src)
+
+    def test_the_job_keeps_both_counts(self):
+        up = re.search(r'synchronized void memLevelUp\(String s\) \{(.*?)\n    \}', self.job, re.S).group(1)
+        self.assertLess(up.index('int now = memLevel(s);'), up.index('o.put("mem_steps"'), "an older job's count is read before the count by step starts")
+        self.assertIn('o.put("mem_level", memLevel() + 1);', up, "the job's own count goes on")
+        self.assertIn('return by == null ? memLevel() : by.optInt(s, 0);', self.job, 'an older job: its count for every step')
+
 
 if __name__ == '__main__':
     unittest.main()

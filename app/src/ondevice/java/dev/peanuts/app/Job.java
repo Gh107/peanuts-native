@@ -443,10 +443,27 @@ public final class Job {
     synchronized void ended(String s) { try { step0(s).put("starts", 0); } catch (JSONException e) { throw new IllegalStateException(e); } }
 
     /** PEANUTS: how many times Android ended this job's process (the job was still "running" when the service started: a sticky restart, or Resume after a kill). Kept
-     *  across the user's Retry, unlike a step's "starts": BuildMemory halves the build's workers for each */
+     *  across the user's Retry, unlike a step's "starts". RewriteBesidePlan and the log read it; BuildMemory reads memLevel(step) */
     synchronized int memLevel() { return o.optInt("mem_level", 0); }
 
-    synchronized void memLevelUp() { try { o.put("mem_level", memLevel() + 1); } catch (JSONException e) { throw new IllegalStateException(e); } }
+    /** PEANUTS: the ends for memory in step s alone: BuildMemory halves that step's workers for each, and a step after it starts again from what is free then
+     *  (an end in the split had the shaders and the pack run on one worker for the rest of the job: Pokémon Scarlet, a 7 GB phone, over an hour). A job
+     *  from before the count by step ("mem_steps") takes its count for every step, as it did */
+    synchronized int memLevel(String s) {
+        JSONObject by = o.optJSONObject("mem_steps");
+        return by == null ? memLevel() : by.optInt(s, 0);
+    }
+
+    /** One more end for memory in step s: the job's count (RewriteBesidePlan, the log) and the step's own (BuildMemory) */
+    synchronized void memLevelUp(String s) {
+        try {
+            int now = memLevel(s);   // before the count by step starts: an older job's count is this step's
+            JSONObject by = o.optJSONObject("mem_steps");
+            if (by == null) o.put("mem_steps", by = new JSONObject());
+            by.put(s, now + 1);
+            o.put("mem_level", memLevel() + 1);
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
 
     synchronized void endedAll() { for (String s : STEPS) ended(s); }
 
