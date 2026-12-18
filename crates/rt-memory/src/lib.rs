@@ -13,6 +13,8 @@
 //!   here would have decided otherwise.
 //! - [`vwin`]: windows over an NVN virtual pool (one sparse buffer, or a mirror copy where
 //!   sparse buffers cannot take the guest memory), as `vka_mem.c` `vka_vwin_run` uses them.
+//! - [`trim`]: the HAL's memory advice (`cache_trim_level`) applied to the image cache and the
+//!   background pipeline work.
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
 
@@ -22,6 +24,7 @@ pub mod lifetime;
 pub mod shadow;
 pub mod strategy;
 pub mod texlimit;
+pub mod trim;
 pub mod vwin;
 
 pub use ffi::*;

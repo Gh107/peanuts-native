@@ -83,6 +83,15 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_SH_DROP_PRESSURE 1
 
 /**
+ * Trim levels.
+ */
+#define PN_MEM_TRIM_NONE 0
+
+#define PN_MEM_TRIM_TIGHT 1
+
+#define PN_MEM_TRIM_CRITICAL 2
+
+/**
  * The sparse binding granule the windows use (the pools are 2 MiB aligned).
  */
 #define PN_MEM_VW_GRAN 65536
@@ -162,6 +171,10 @@ typedef struct PnTexLimitIn {
     uint64_t ws_bytes;
     double psi_some10;
     uint64_t hal_cap_bytes;
+    /**
+     * The HAL's `cache_trim_level` (0, 1, 2; `trim.rs`), applied by `pn_mem_tl_limit`.
+     */
+    uint32_t trim_level;
 } PnTexLimitIn;
 
 /**
@@ -441,6 +454,29 @@ bool pn_mem_tl_guard_ws(const struct PnTexLimitCfg *cfg,
                         uint64_t total_bytes,
                         uint64_t evict_bytes,
                         uint64_t ws_bytes);
+
+/**
+ * Whether the limit update that went from `old` to `limit` logs its line: the first, a change
+ * of 512 MiB or more, or a trim level other than the one last logged.
+ */
+bool pn_mem_tl_log_due(uint64_t old, uint64_t limit);
+
+/**
+ * `trim::inflight_cap`: the staging bytes the upload batches may hold in flight.
+ */
+double pn_mem_up_cap(double cap_mb, uint32_t burst_pct);
+
+/**
+ * All pipeline work off the frame's path stops (`on`) or goes on: the app went to the background
+ * or came back (`vka_pso_pause`).
+ */
+void pn_mem_bg_pause(bool on);
+
+/**
+ * Whether pipeline work waits now (`trim::bg_hold`): `ahead`, work done ahead of the frames;
+ * `trim_level`, the HAL's live `cache_trim_level` (`pn_hal_live_cache_trim`).
+ */
+bool pn_mem_bg_hold(bool ahead, uint32_t trim_level);
 
 bool pn_mem_tl_prune_due(uint64_t total, uint64_t limit, uint64_t target, bool more);
 

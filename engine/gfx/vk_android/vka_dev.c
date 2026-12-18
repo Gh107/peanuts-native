@@ -15,6 +15,7 @@
 #include "vk_android.h"   // PEANUTS: vka_guest_enabled
 #include "vka_auto.h"
 #include "vka_hal.h"
+#include "../../include/pn_memory.h"   // the upload batches' staging cap under the HAL's advice (pn_mem_up_cap, crates/rt-memory trim.rs)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 
@@ -1703,7 +1704,7 @@ void vka_up_throttle(void) {
 #else
     double cap_mb = 256.0;
 #endif
-    double cap = cap_mb * 1048576.0;
+    double cap = pn_mem_up_cap(cap_mb, pn_hal_live_staging_burst_pct());   // the HAL's staging advice scales it (25 to 100 %)
     {   // Every batch's staging taken as still in flight first: under the cap there is nothing to wait for and no timeline query.
         VkDeviceSize all = 0;
         pthread_mutex_lock(&g_smu); for (sblk *b = g_busy; b; b = b->next) if (b->up) all += b->size; pthread_mutex_unlock(&g_smu);
@@ -1895,7 +1896,6 @@ void vka_floor_stats(char *b, size_t n) {   // the replay statistics: frames at 
 #include <sys/ioctl.h>
 #include <dirent.h>
 #include <unistd.h>
-#include <errno.h>
 struct kgsl_dc { unsigned int type, context_id; void *data; size_t size; };
 struct kgsl_gp { unsigned int type; void *value; size_t sizebytes; };
 #define KGSL_IOCTL_SETPROPERTY _IOW(0x09, 0x32, struct kgsl_gp)

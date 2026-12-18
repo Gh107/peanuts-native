@@ -6,6 +6,7 @@
 
 use core::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use crate::guest::{self, Found, GuestMap, PnHoles, PnMemRange, ReleasePlan, Segment};
@@ -13,6 +14,7 @@ use crate::lifetime::{Lifetimes, PnResHandle, ReleaseError};
 use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
 use crate::texlimit::{self, PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn, PsiState};
+use crate::trim::{self, Trim};
 use crate::vwin::{PnVwBind, PnVwCopy, PnVwPiece, Window, Windows};
 
 pub const PN_MEM_ABI_VERSION: u32 = 1;
@@ -62,7 +64,11 @@ pub unsafe extern "C" fn pn_mem_tl_limit(
     let (Some(i), Some(c)) = (unsafe { input.as_ref() }, unsafe { cfg.as_ref() }) else {
         return texlimit::FLOOR;
     };
-    guard(texlimit::FLOOR, || texlimit::limit(i, c, pressed))
+    guard(texlimit::FLOOR, || {
+        let lim = texlimit::limit(i, c, pressed);
+        trim_mut(None, |t| t.update(i.trim_level, i.img_bytes, i.ws_bytes))
+            .map_or(lim, |cap| lim.min(cap))
+    })
 }
 
 /// The prune's target (`texlimit::target`); `limit` on a null pointer or a panic.
@@ -206,9 +212,63 @@ pub unsafe extern "C" fn pn_mem_tl_guard_ws(
     evict_bytes: u64,
     ws_bytes: u64,
 ) -> bool {
+    let keep = Trim {
+        level: TRIM_LEVEL.load(Ordering::Relaxed),
+        base: 0,
+    }
+    .keep(ws_bytes, texlimit::keep_bytes(ws_bytes));
     // SAFETY: the caller passes null or a valid pointer.
     unsafe { cfg.as_ref() }
-        .is_none_or(|c| texlimit::guard_ws(c, pinned, total_bytes, evict_bytes, ws_bytes))
+        .is_none_or(|c| texlimit::guard_keep(c, pinned, total_bytes, evict_bytes, keep))
+}
+
+// ---------- the HAL's memory advice (trim.rs) ----------
+
+static TRIM: Mutex<Trim> = Mutex::new(Trim { level: 0, base: 0 });
+static TRIM_LEVEL: AtomicU32 = AtomicU32::new(0);
+static TRIM_LOGGED: AtomicU32 = AtomicU32::new(0);
+static BG_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Runs `f` on the trim in force; `fallback` when it refuses after a panic.
+fn trim_mut<R>(fallback: R, f: impl FnOnce(&mut Trim) -> R) -> R {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut t = TRIM.lock().ok()?;
+        let r = f(&mut t);
+        TRIM_LEVEL.store(t.level, Ordering::Relaxed);
+        Some(r)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(fallback)
+}
+
+/// Whether the limit update that went from `old` to `limit` logs its line: the first, a change
+/// of 512 MiB or more, or a trim level other than the one last logged.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_tl_log_due(old: u64, limit: u64) -> bool {
+    let level = TRIM_LEVEL.load(Ordering::Relaxed);
+    let changed = TRIM_LOGGED.swap(level, Ordering::Relaxed) != level;
+    old == 0 || old.abs_diff(limit) >= 512 * texlimit::MIB || changed
+}
+
+/// `trim::inflight_cap`: the staging bytes the upload batches may hold in flight.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_up_cap(cap_mb: f64, burst_pct: u32) -> f64 {
+    guard(cap_mb * 1048576.0, || trim::inflight_cap(cap_mb, burst_pct))
+}
+
+/// All pipeline work off the frame's path stops (`on`) or goes on: the app went to the background
+/// or came back (`vka_pso_pause`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_bg_pause(on: bool) {
+    BG_PAUSED.store(on, Ordering::Relaxed);
+}
+
+/// Whether pipeline work waits now (`trim::bg_hold`): `ahead`, work done ahead of the frames;
+/// `trim_level`, the HAL's live `cache_trim_level` (`pn_hal_live_cache_trim`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_bg_hold(ahead: bool, trim_level: u32) -> bool {
+    trim::bg_hold(BG_PAUSED.load(Ordering::Relaxed), ahead, trim_level)
 }
 
 #[unsafe(no_mangle)]

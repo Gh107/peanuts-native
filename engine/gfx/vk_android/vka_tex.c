@@ -2454,7 +2454,7 @@ static void img_limit_update(uint64_t cur_frame) {   // caller holds g_tmu
     if (g_img_lim && cur_frame < g_lim_frame + (g_psi.pressed ? 15 : 60)) return;
     g_lim_frame = cur_frame;
     uint64_t imgs = g_img_bytes + vka_imem_zbytes();
-    PnTexLimitIn in = {.img_bytes = imgs, .psi_some10 = -1};
+    PnTexLimitIn in = {.img_bytes = imgs, .psi_some10 = -1, .trim_level = pn_hal_live_cache_trim()};   // (the HAL's memory advice: crates/rt-memory trim.rs)
     if (env <= 0) {
         int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
         if (fd >= 0) { char buf[2048]; ssize_t n = read(fd, buf, sizeof buf - 1); close(fd);
@@ -2487,14 +2487,13 @@ static void img_limit_update(uint64_t cur_frame) {   // caller holds g_tmu
                                                  in.ws_bytes / 1048576.0, in.mem_avail / 1048576.0, pn_mem_tl_reserve(in.mem_total, &cfg, pressed) / 1048576.0);
     }
     g_img_lim = lim; g_img_ws = in.ws_bytes;
-    uint64_t d = lim > old ? lim - old : old - lim;
     static _Atomic int nl;
-    if ((!old || d >= 512 * PN_MEM_MIB) && atomic_fetch_add(&nl, 1) < 16) {
+    if (pn_mem_tl_log_due(old, lim) && atomic_fetch_add(&nl, 1) < 16) {
         if (env > 0) VLOG("image cache limit %llu MiB (DM_VK_IMG_LIMIT_MB; images %.0f MiB)", (unsigned long long)(lim >> 20), imgs / 1048576.0);
-        else VLOG("image cache limit %llu MiB: images %.0f MiB, MemTotal %.0f MiB, MemAvailable %.0f MiB (reserve %.0f), image heap %.0f MiB, budget %.0f MiB, usage %.0f MiB%s (hal_cap %.0f MiB)",
+        else VLOG("image cache limit %llu MiB: images %.0f MiB, MemTotal %.0f MiB, MemAvailable %.0f MiB (reserve %.0f), image heap %.0f MiB, budget %.0f MiB, usage %.0f MiB%s (hal_cap %.0f MiB, trim level %u)",
                   (unsigned long long)(lim >> 20), imgs / 1048576.0, in.mem_total / 1048576.0, in.mem_avail / 1048576.0, pn_mem_tl_reserve(in.mem_total, &cfg, pressed) / 1048576.0,
                   in.heap_size / 1048576.0, in.heap_budget / 1048576.0, in.heap_usage / 1048576.0, V.mem_budget ? "" : " (no VK_EXT_memory_budget)",
-                  in.hal_cap_bytes / 1048576.0);
+                  in.hal_cap_bytes / 1048576.0, in.trim_level);
     }
     img_diag(&in, lim, imgs, &cfg, pressed);
 }

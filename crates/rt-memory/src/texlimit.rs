@@ -71,6 +71,8 @@ pub struct PnTexLimitIn {
     pub ws_bytes: u64,
     pub psi_some10: f64,
     pub hal_cap_bytes: u64,
+    /// The HAL's `cache_trim_level` (0, 1, 2; `trim.rs`), applied by `pn_mem_tl_limit`.
+    pub trim_level: u32,
 }
 
 fn mark_ok(v: f64) -> bool {
@@ -235,7 +237,18 @@ pub fn guard_ws(
     evict_bytes: u64,
     ws_bytes: u64,
 ) -> bool {
-    ws_active(c, pinned) && sub(total_bytes, evict_bytes) < keep_bytes(ws_bytes)
+    guard_keep(c, pinned, total_bytes, evict_bytes, keep_bytes(ws_bytes))
+}
+
+/// `guard_ws` with what the prune keeps given (`trim::Trim::keep` under a trim level).
+pub fn guard_keep(
+    c: &PnTexLimitCfg,
+    pinned: bool,
+    total_bytes: u64,
+    evict_bytes: u64,
+    keep: u64,
+) -> bool {
+    ws_active(c, pinned) && sub(total_bytes, evict_bytes) < keep
 }
 
 pub fn prune_due(total: u64, limit: u64, target: u64, more: bool) -> bool {
