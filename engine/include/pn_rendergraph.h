@@ -1136,8 +1136,9 @@ bool pn_rg_plan_quiet(struct PnRenderGraph *rg, uint64_t sub, uint32_t op_seq);
  * the pass the replay begins at record `op_seq` of `sub`, those it may store NONE: not in `kept`
  * (written at the begin: a clear folded into the load op or run late in the pass) and written
  * by no draw or clear on its depth target from there up to the next work op or transform
- * feedback end (`SkeletonPlan::ds_uses_at`). 0 without rule L7 among the rules, without a
- * certain plan or without an aspect; the answer is counted for the comparison either way, and
+ * feedback end (`SkeletonPlan::ds_uses_at`; a submission with render conditions from memory is
+ * answered before their outcomes, a draw or clear they may skip counted as done). 0 without
+ * rule L7 among the rules, without a certain plan or without an aspect; the answer is counted for the comparison either way, and
  * checked against `PN_RG_FB_DS_WROTE` at the pass's end (only when every aspect present was
  * answered NONE: the replay notes a write of either).
  *

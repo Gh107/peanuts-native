@@ -503,7 +503,7 @@ impl Lowered {
     /// replay drops before it compares (culled, refused, skipped), so a draw on another target
     /// ends nothing here. A draw before the queue's targets are known (only before the walk's
     /// first `OP_SET_RT`, so before every known one) does everything.
-    fn ds_marks(&self) -> Vec<(u32, u8)> {
+    pub(crate) fn ds_marks(&self) -> Vec<(u32, u8)> {
         let mut out = Vec::with_capacity(self.ds.len());
         let mut marks = self.ds.iter().rev().peekable();
         // per depth target, what the later marks on it do

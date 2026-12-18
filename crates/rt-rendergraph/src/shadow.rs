@@ -29,7 +29,7 @@ use crate::lower::{
     Bindings, COND_GPU, Facts, FsFacts, Lowered, MdiGpu, ProgramFacts, QueueState,
     UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND, lower,
 };
-use crate::plan::{AttId, EndBarrier, RtSet, SkeletonConfig, SkeletonPlan};
+use crate::plan::{AttId, EndBarrier, PlanOp, RtSet, SkeletonConfig, SkeletonPlan};
 
 /// Cause codes are below this (`PN_RG_END_*`); larger ones count as `other`.
 pub const PN_RG_CAUSES: usize = 32;
@@ -264,12 +264,17 @@ pub(crate) struct UpdateStats {
     /// nor written at all (`LOAD_OP_NONE` candidates), and those stored NONE whole that the
     /// replay saw writing it (`PN_RG_FB_DS_WROTE`: must stay 0).
     pub(crate) l7_asked: u64,
-    pub(crate) l7_unplanned: u64,
+    pub(crate) l7_unplanned: [u64; L7_NO_PLAN_NAMES.len()],
     pub(crate) l7_depth: u64,
     pub(crate) l7_stencil: u64,
     pub(crate) l7_untouched: u64,
     pub(crate) l7_wrote: u64,
 }
+
+/// Rule L7: why a pass begin had no answer: its submission was not planned, its plan is
+/// uncertain, deferred to its render conditions' outcomes with a transform feedback end, or has
+/// no draw or clear at that record.
+pub(crate) const L7_NO_PLAN_NAMES: [&str; 4] = ["not planned", "uncertain", "deferred", "no mark"];
 
 /// The barriers at pass ends the plan and the replay both ended there: equal, or differing in
 /// the depth/stencil or shader-write sources (not part of the C ABI).
@@ -608,11 +613,15 @@ impl ShadowState {
                     let replan = (plan.ub_in_pass > 0).then(|| Box::new((lowered, cfg)));
                     (plan, None, replan)
                 } else {
-                    (
-                        SkeletonPlan::default(),
-                        Some(Box::new((lowered, cfg))),
-                        None,
-                    )
+                    // Rule L7 before the outcomes: a draw or clear a condition skips counts as
+                    // done, which only adds uses; a transform feedback end a skipped draw may
+                    // have made is not certain, so with one there are no marks
+                    let tf = lowered.ops.iter().any(|o| matches!(o, PlanOp::TfEnd));
+                    let plan = SkeletonPlan {
+                        ds_marks: if tf { Vec::new() } else { lowered.ds_marks() },
+                        ..SkeletonPlan::default()
+                    };
+                    (plan, Some(Box::new((lowered, cfg))), None)
                 };
                 let planned = Current::Planned(Box::new(Pending {
                     plan,
@@ -765,11 +774,14 @@ impl ShadowState {
     }
 
     /// Rule L7: a pass begin with the aspects `present`, what the plan said the stretch from it
-    /// does (`None`: no plan there) and the aspects it let store NONE.
-    pub(crate) fn note_ds(&mut self, present: u32, uses: Option<u8>, none: u32) {
+    /// does (else why it could not) and the aspects it let store NONE.
+    pub(crate) fn note_ds(&mut self, present: u32, uses: Result<u8, usize>, none: u32) {
         let u = &mut self.updates;
         u.l7_asked += 1;
-        u.l7_unplanned += u64::from(uses.is_none());
+        if let Err(why) = uses {
+            u.l7_unplanned[why] += 1;
+        }
+        let uses = uses.ok();
         u.l7_depth += u64::from(none & PN_RG_DS_DEPTH != 0);
         u.l7_stencil += u64::from(none & PN_RG_DS_STENCIL != 0);
         u.l7_untouched +=
@@ -786,6 +798,22 @@ impl ShadowState {
             updates: self.updates,
             plan_asks: self.plan_asks,
         }
+    }
+
+    /// Rule L7: what the stretch from op `at` of `sub` does to its depth target
+    /// (`SkeletonPlan::ds_uses_at`), also before a deferred plan is made; else why not
+    /// (`L7_NO_PLAN_NAMES`).
+    pub(crate) fn ds_uses_at(&self, sub: u64, at: u32) -> Result<u8, usize> {
+        let Some(Current::Planned(p)) = self.open.get(&sub) else {
+            return Err(0);
+        };
+        if p.uncertain != 0 {
+            return Err(1);
+        }
+        if p.deferred.is_some() && p.plan.ds_marks.is_empty() {
+            return Err(2);
+        }
+        p.plan.ds_uses_at(at).ok_or(3)
     }
 
     pub(crate) fn plan_of(&self, sub: u64) -> Option<&SkeletonPlan> {
@@ -1157,10 +1185,16 @@ unsafe fn shadow_summary(rg: *mut PnRenderGraph, buf: *mut std::ffi::c_char, len
         use std::fmt::Write;
         let _ = write!(
             text,
-            "; L7 depth/stencil pass begins {} (no plan {}), store NONE depth {} stencil {}, \
+            "; L7 depth/stencil pass begins {} (no plan {}{}), store NONE depth {} stencil {}, \
              untouched {}, written though NONE {}",
             updates.l7_asked,
-            updates.l7_unplanned,
+            updates.l7_unplanned.iter().sum::<u64>(),
+            L7_NO_PLAN_NAMES
+                .iter()
+                .zip(updates.l7_unplanned)
+                .filter(|&(_, n)| n != 0)
+                .map(|(name, n)| format!(": {name} {n}"))
+                .collect::<String>(),
             updates.l7_depth,
             updates.l7_stencil,
             updates.l7_untouched,
@@ -1971,10 +2005,47 @@ mod tests {
                     u.l7_untouched,
                     u.l7_wrote
                 ),
-                (4, 2, 1, 1, 0, 1)
+                (4, [1, 0, 0, 1], 1, 1, 0, 1)
             );
             unsafe { pn_rg_destroy(rg) };
         }
+    }
+
+    #[test]
+    fn l7_answers_before_render_conditions_are_resolved() {
+        // SAFETY: all-zero is a valid payload.
+        let mut st: PBindState = unsafe { std::mem::zeroed() };
+        st.kind = 5;
+        st.bytes[0] = 1; // depth test only
+        // SAFETY: plain-data payload with zeroed padding.
+        let b = unsafe {
+            std::slice::from_raw_parts(
+                (&st as *const PBindState).cast::<u8>(),
+                size_of::<PBindState>(),
+            )
+        };
+        let ops = [
+            set_rt(7),
+            render_cond(),
+            rec(OP_BIND_STATE, b),
+            draw(),
+            rec(OP_END, &[]),
+        ];
+        let w = World {
+            segs: HashMap::from([(0x1000u64, ops.concat())]),
+        };
+        let cfg = PnRgConfig {
+            abi_version: pn_rg_abi_version(),
+            rule_mask: PN_RG_RULE_L7_DS_NONE,
+            ..Default::default()
+        };
+        let rg = unsafe { pn_rg_create(&cfg) };
+        assert_eq!(submit(rg, 1, &w), 0);
+        assert_eq!(
+            unsafe { pn_rg_plan_ds(rg, S1, 3, PN_RG_DS_DEPTH, 0) },
+            PN_RG_DS_DEPTH
+        );
+        unsafe { pn_rg_destroy(rg) };
     }
 
     #[test]

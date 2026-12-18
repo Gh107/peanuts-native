@@ -1258,8 +1258,9 @@ pub(crate) fn ds_bits(aspects: u32) -> u8 {
 /// the pass the replay begins at record `op_seq` of `sub`, those it may store NONE: not in `kept`
 /// (written at the begin: a clear folded into the load op or run late in the pass) and written
 /// by no draw or clear on its depth target from there up to the next work op or transform
-/// feedback end (`SkeletonPlan::ds_uses_at`). 0 without rule L7 among the rules, without a
-/// certain plan or without an aspect; the answer is counted for the comparison either way, and
+/// feedback end (`SkeletonPlan::ds_uses_at`; a submission with render conditions from memory is
+/// answered before their outcomes, a draw or clear they may skip counted as done). 0 without
+/// rule L7 among the rules, without a certain plan or without an aspect; the answer is counted for the comparison either way, and
 /// checked against `PN_RG_FB_DS_WROTE` at the pass's end (only when every aspect present was
 /// answered NONE: the replay notes a write of either).
 ///
@@ -1282,7 +1283,7 @@ pub unsafe extern "C" fn pn_rg_plan_ds(
     }
     inner
         .guarded(|g| {
-            let uses = g.shadow.plan_of(sub).and_then(|p| p.ds_uses_at(op_seq));
+            let uses = g.shadow.ds_uses_at(sub, op_seq);
             let written = uses.map_or(DS_ALL, |u| u & (DS_DEPTH_WRITE | DS_STENCIL_WRITE));
             let none = [PN_RG_DS_DEPTH, PN_RG_DS_STENCIL]
                 .into_iter()
