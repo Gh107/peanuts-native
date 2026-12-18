@@ -31,7 +31,7 @@ def rust_libs():
     cc = os.path.join(tools, 'aarch64-linux-android33-clang' + ('.cmd' if os.name == 'nt' else ''))
     ar = os.path.join(tools, 'llvm-ar' + ('.exe' if os.name == 'nt' else ''))
     env = dict(os.environ, CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=cc, CARGO_TARGET_AARCH64_LINUX_ANDROID_AR=ar, CC_aarch64_linux_android=cc, AR_aarch64_linux_android=ar,
-               CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384')
+               CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 --cfg aes_armv8')   # as app/build.gradle (nxRustAndroid): other flags rebuild the shared target folder
     sh(['cargo', 'build', '--manifest-path', os.path.join(ROOT, 'crates', 'Cargo.toml'), '--release', '--target', 'aarch64-linux-android', '--locked', '-p', 'rt-host'], check=True, env=env)
     rel = os.path.join(ROOT, 'crates', 'target', 'aarch64-linux-android', 'release')
     return ['-DPN_RT_HOST_LIB=' + os.path.join(rel, 'librt_host.a')]   # app/host/CMakeLists.txt: the Rust core in one static library

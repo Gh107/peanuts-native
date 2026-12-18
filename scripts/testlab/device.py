@@ -184,8 +184,8 @@ def build_device_cli(
             "AR_aarch64_linux_android": str(ar),
             "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS": (
                 "-C link-arg=-Wl,-z,max-page-size=16384 "
-                "-C link-arg=-Wl,-z,common-page-size=16384"
-            ),
+                "-C link-arg=-Wl,-z,common-page-size=16384 --cfg aes_armv8"
+            ),   # the flags app/build.gradle builds with (nxRustAndroid): other flags make cargo build the shared target folder again
         }
     )
     _write_log(log_path, "\n=== cargo rust static lib (aarch64-linux-android) ===\n")
