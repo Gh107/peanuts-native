@@ -23,7 +23,7 @@ pub use live::{
     pn_live_controls_set_fps_limit, pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
 };
 pub use parse::{
-    pn_engine_config_from_env, pn_rt_config_fd_alias_env, pn_rt_config_force_no_null_desc_env,
+    pn_engine_config_from_env, pn_rt_config_depth_float_env, pn_rt_config_fd_alias_env, pn_rt_config_force_no_null_desc_env,
     pn_rt_config_hal_force_flags_env, pn_rt_config_lsfg_env, pn_rt_config_red_repeat_env,
     pn_rt_config_selftest_frames_env, pn_rt_config_thermal_cap_env, pn_rt_config_force_no_vstores_env, PnConfigParseError,
 };

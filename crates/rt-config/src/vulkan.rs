@@ -721,8 +721,12 @@ pub struct PnShaderConfig {
     /// `DM_VK_POS_INVARIANT`: every module's position output is decorated `Invariant`, so pipelines sharing a vertex
     /// shader give the same depth (`crates/rt-pso` pos_invariant, in every module the module hook makes; default `false`).
     pub pos_invariant: bool,
+    /// `DM_VK_PRECISE_POS`: every vertex-pipeline module's float arithmetic is NoContraction, so a depth-only pass and
+    /// the colour pass after it (EQUAL) calculate the same depth in two shaders (`crates/rt-pso` precise_pos, in every
+    /// module the module hook makes; default `false`).
+    pub precise_pos: bool,
     /// The relay cache's bits from the switches above (`pn_pso_relay_init`): value 1 `alpha_freeze`, 2 `spec_fold`,
-    /// 4 `pos_invariant`.
+    /// 4 `pos_invariant`, 8 `precise_pos`.
     pub fold: i32,
 }
 
@@ -752,6 +756,7 @@ impl Default for PnShaderConfig {
             alpha_freeze: true,
             spec_fold: false,
             pos_invariant: false,
+            precise_pos: false,
             fold: 1,
         }
     }

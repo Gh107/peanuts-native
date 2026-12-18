@@ -223,3 +223,27 @@ fn the_cpu_decode_formats_are_the_decoders_targets() {
         assert_eq!(bcn_decoded(f), want, "NVN format {f:#x}");
     }
 }
+
+#[test]
+fn depth_float_makes_24_bit_depth_its_float_twin_on_a_device_that_has_it() {
+    use rt_texture::format::depth_feats;
+    let float = |v| depth_feats(v, ALL, true);
+    assert_eq!(plan(0x35, false, float).unwrap().vk, vk::D32_SFLOAT_S8_UINT);
+    assert_eq!(
+        plan(0x33, false, float).unwrap().vk,
+        vk::X8_D24_UNORM_PACK32,
+        "X8D24 stays"
+    );
+    assert_eq!(
+        plan(0x36, false, float).unwrap().vk,
+        vk::D32_SFLOAT_S8_UINT,
+        "a float one stays"
+    );
+    assert_eq!(
+        plan(0x35, false, |v| depth_feats(v, ALL, false))
+            .unwrap()
+            .vk,
+        vk::D24_UNORM_S8_UINT,
+        "off: as before"
+    );
+}

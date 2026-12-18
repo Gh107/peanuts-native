@@ -11,6 +11,7 @@ pub mod fout_comps;
 pub mod has_cap;
 pub mod pool_fb;
 pub mod pos_invariant;
+pub mod precise_pos;
 pub mod precise_depth;
 pub mod relay_cache;
 pub mod shadow;
@@ -33,6 +34,7 @@ pub use pool_fb::{
 };
 pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant};
 pub use precise_depth::{pn_pso_precise_depth, precise_depth};
+pub use precise_pos::precise_pos;
 pub use relay_cache::{
     PnPsoDropModuleFn, PnPsoMakeModuleFn, PnPsoModuleInfo, PnPsoStageInfo, pn_pso_relay_forget,
     pn_pso_relay_init, pn_pso_relay_line, pn_pso_relay_note, pn_pso_stages_pick, pn_pso_twin_add,

@@ -21,25 +21,46 @@ const DEC_BUILTIN: u32 = 11;
 const DEC_INVARIANT: u32 = 18;
 const BI_POSITION: u32 = 0;
 
-static MADE: AtomicU64 = AtomicU64::new(0);
+static INVARIANT_MADE: AtomicU64 = AtomicU64::new(0);
+static PRECISE_MADE: AtomicU64 = AtomicU64::new(0);
 
-/// [`pos_invariant`] for a module about to be made, counted: the log says how many at each power of two.
-pub(crate) fn pos_invariant_made(w: &[u32]) -> Option<Vec<u32>> {
-    let o = std::panic::catch_unwind(|| pos_invariant(w)).ok().flatten()?;
-    let n = MADE.fetch_add(1, Ordering::Relaxed) + 1;
+/// Counts one more module in `made`; the log says how many at each power of two.
+fn count(made: &AtomicU64, what: &str) {
+    let n = made.fetch_add(1, Ordering::Relaxed) + 1;
     if n.is_power_of_two() {
         use std::io::Write as _;
-        let line = format!("[dm] shader: {n} vertex modules made position-invariant (DM_VK_POS_INVARIANT)\n");
+        let line = format!("[dm] shader: {n} vertex modules made {what}\n");
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
-    Some(o)
+}
+
+/// The vertex-pipeline rewrites that are on for a module about to be made: [`pos_invariant`]
+/// (`DM_VK_POS_INVARIANT`), then [`crate::precise_pos`] (`DM_VK_PRECISE_POS`), each counted in the log. `None` when
+/// none is on or none changes the module.
+pub(crate) fn vertex_made(w: &[u32]) -> Option<Vec<u32>> {
+    use crate::relay_cache::{POS_INVARIANT, PRECISE_POS, vertex_rewrites};
+    let on = vertex_rewrites();
+    if on == 0 {
+        return None;
+    }
+    let run = |f: fn(&[u32]) -> Option<Vec<u32>>, w: &[u32]| std::panic::catch_unwind(|| f(w)).ok().flatten();
+    let inv = if on & POS_INVARIANT != 0 { run(pos_invariant, w) } else { None };
+    let pre = if on & PRECISE_POS != 0 { run(crate::precise_pos, inv.as_deref().unwrap_or(w)) } else { None };
+    if inv.is_some() {
+        count(&INVARIANT_MADE, "position-invariant (DM_VK_POS_INVARIANT)");
+    }
+    if pre.is_some() {
+        count(&PRECISE_MADE, "with their float arithmetic NoContraction (DM_VK_PRECISE_POS)");
+    }
+    pre.or(inv)
 }
 
 /// The driver's vkCreateShaderModule (or the next hook under it), as the module hook passes it on.
 pub type PnPsoCsmFn = unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut c_void) -> i32;
 
 /// C ABI for the module hook's modules that skip the pool feedback's rewrite: `next(d, ci, a, m)`, with `ci`'s words
-/// given [`pos_invariant`] first when `DM_VK_POS_INVARIANT` is on; returns `next`'s result.
+/// given the vertex-pipeline rewrites that are on first ([`pos_invariant`], [`crate::precise_pos`]); returns
+/// `next`'s result.
 ///
 /// # Safety
 /// The arguments are those of vkCreateShaderModule and `next` must be it; `ci` must be null or point to a readable
@@ -52,7 +73,7 @@ pub unsafe extern "C" fn pn_pso_pos_csm(
     a: *const c_void,
     m: *mut c_void,
 ) -> i32 {
-    if !crate::relay_cache::pos_invariant_on() || ci.is_null() {
+    if crate::relay_cache::vertex_rewrites() == 0 || ci.is_null() {
         // SAFETY: the caller's own arguments.
         return unsafe { next(d, ci, a, m) };
     }
@@ -62,7 +83,7 @@ pub unsafe extern "C" fn pn_pso_pos_csm(
         None
     } else {
         // SAFETY: `code_size` readable bytes per contract.
-        pos_invariant_made(unsafe { core::slice::from_raw_parts(c.p_code, c.code_size / 4) })
+        vertex_made(unsafe { core::slice::from_raw_parts(c.p_code, c.code_size / 4) })
     };
     let Some(w) = inv else {
         // SAFETY: as above.

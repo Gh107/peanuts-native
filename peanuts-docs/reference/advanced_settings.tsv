@@ -371,6 +371,7 @@ DM_VK_CS_WARM	developer	Performance			text		1 on Turnip, 0 elsewhere; DM_VK_CS_W
 DM_VK_CUBE_VIEW_FIX	developer	Diagnostics			text			both						
 DM_VK_DEFER_FREE	developer	Graphics			text			both						
 DM_VK_DEPTH_FEEDBACK_SPLIT	developer	Diagnostics			text			both						
+DM_VK_DEPTH_FLOAT	developer	Graphics			text			both						
 DM_VK_DEPTH_OFF_OP	developer	Diagnostics			text			both						
 DM_VK_DEPTH_ONLY_BLEND	developer	Graphics			text		On with Qualcomm's driver before 512.800, off elsewhere	both						
 DM_VK_DESC_LOCK	developer	Diagnostics			text		On with Qualcomm's driver before 512.800, off elsewhere	both						
@@ -527,6 +528,7 @@ DM_VK_POOL_FB	developer	Memory			text			both
 DM_VK_POOL_RELAY	developer	Memory			text			both						
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both						
 DM_VK_POS_INVARIANT	developer	Graphics			text			both						
+DM_VK_PRECISE_POS	developer	Graphics			text			both						
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
 DM_VK_PRESENT_BY_STORAGE	developer	Graphics			text			both						
 DM_VK_PRESENT_DEADLINE	developer	Performance			text			both						

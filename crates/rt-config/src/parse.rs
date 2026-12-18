@@ -1000,10 +1000,14 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_POS_INVARIANT") {
             self.shader.pos_invariant = parse_c_bool(&v).unwrap_or(false);
         }
+        if let Some(v) = get_nonempty("DM_VK_PRECISE_POS") {
+            self.shader.precise_pos = parse_c_bool(&v).unwrap_or(false);
+        }
         if let Some(v) = get_nonempty("DM_VK_ALPHA_FREEZE") {
             self.shader.alpha_freeze = parse_c_bool(&v).unwrap_or(true);
         }
-        self.shader.fold = i32::from(self.shader.alpha_freeze) | i32::from(self.shader.spec_fold) << 1 | i32::from(self.shader.pos_invariant) << 2;
+        self.shader.fold = i32::from(self.shader.alpha_freeze) | i32::from(self.shader.spec_fold) << 1 | i32::from(self.shader.pos_invariant) << 2
+            | i32::from(self.shader.precise_pos) << 3;
         if let Some(v) = get_nonempty("DM_VK_POOL_RELAY")
             && let Some(i) = parse_c_i32(&v)
         {
@@ -1548,6 +1552,14 @@ pub extern "C" fn pn_rt_config_force_no_vstores_env() -> bool {
             .unwrap_or(false)
     })
     .unwrap_or(false)
+}
+
+/// Reads `DM_VK_DEPTH_FLOAT` without latching global config (`crates/rt-texture` format plan): 24-bit
+/// depth formats are made as their 32-bit float twins on every device, as on one without 24-bit depth
+/// attachments (default `false`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rt_config_depth_float_env() -> bool {
+    catch_unwind(|| env_nonempty("DM_VK_DEPTH_FLOAT").and_then(|s| parse_c_bool(&s)).unwrap_or(false)).unwrap_or(false)
 }
 
 /// Reads `DM_THERMAL_CAP` without latching global config (used by `vka_perf.c`).

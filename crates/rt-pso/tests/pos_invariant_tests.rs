@@ -161,4 +161,26 @@ mod hook {
         assert_eq!(make(1, &mut m), 0);
         assert_eq!(*SEEN.lock().unwrap(), w, "switch off: the words as they came");
     }
+
+    #[test]
+    fn no_contraction_alone_and_with_the_invariant_are_given_in_the_same_call() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let pos = [4 << 16 | 71, 7, 11, 0];
+        let ty = [3 << 16 | 22, 2, 32];
+        let mul = [5 << 16 | 133, 2, 20, 30, 31];
+        let w = super::module(&[&super::CAP, &super::ENTRY, &pos, &ty, &mul]);
+        let ci = rt_pso::PnPsoModuleInfo { s_type: 16, p_next: std::ptr::null(), flags: 0, code_size: w.len() * 4, p_code: w.as_ptr() };
+        let mut m = 0u64;
+        for (fold, want) in [
+            (8, super::module(&[&super::CAP, &super::ENTRY, &pos, &[3 << 16 | 71, 20, 42], &ty, &mul])),
+            (12, super::module(&[&super::CAP, &super::ENTRY, &pos, &[3 << 16 | 71, 7, 18], &[3 << 16 | 71, 20, 42], &ty, &mul])),
+        ] {
+            pn_pso_relay_init(0, 0, 64, 64, None, None, fold);
+            // SAFETY: live arguments; `next` takes them.
+            let r = unsafe { rt_pso::pn_pso_pos_csm(next, std::ptr::null_mut(), std::ptr::from_ref(&ci).cast(), std::ptr::null(), std::ptr::from_mut(&mut m).cast()) };
+            assert_eq!(r, 0);
+            assert_eq!(*SEEN.lock().unwrap(), want, "fold {fold}");
+        }
+        pn_pso_relay_init(0, 0, 64, 64, None, None, 1);
+    }
 }

@@ -34,9 +34,13 @@ pub unsafe extern "C" fn pn_tex_format_plan(
     let Some(feats) = feats else {
         return false;
     };
+    static FLOAT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let float = *FLOAT.get_or_init(|| rt_config::pn_rt_config_depth_float_env());
     // SAFETY: the caller's callback, called with its own context.
     let r = catch_unwind(AssertUnwindSafe(|| {
-        format::plan(nvn_format, bcn_fallback, |v| unsafe { feats(ctx, v) })
+        format::plan(nvn_format, bcn_fallback, |v| {
+            format::depth_feats(v, unsafe { feats(ctx, v) }, float)
+        })
     }));
     match r {
         Ok(Ok(p)) => {

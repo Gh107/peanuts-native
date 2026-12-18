@@ -32,6 +32,7 @@ use rt_config::{
     pn_rt_config_hal_force_flags_env, pn_rt_config_live_str, pn_rt_config_lsfg_env,
     pn_rt_config_red_repeat_env, pn_rt_config_selftest_frames_env, pn_rt_config_set_live_str,
     pn_rt_config_str, pn_rt_config_str_or, pn_rt_config_thermal_cap_env, pn_rt_config_force_no_vstores_env,
+    pn_rt_config_depth_float_env,
 };
 
 /// Guard for FFI tests that temporarily mutate process env or global string table.
@@ -374,6 +375,7 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "DM_VK_ALPHA_FREEZE",
         "DM_VK_SPEC_FOLD",
         "DM_VK_POS_INVARIANT",
+        "DM_VK_PRECISE_POS",
         "DM_VK_ADAPT",
     ];
     for &k in &startup_only {
@@ -596,6 +598,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert!(cfg.shader.alpha_freeze, "on by default");
     assert!(!cfg.shader.spec_fold, "off until measured");
     assert!(!cfg.shader.pos_invariant, "off until measured");
+    assert!(!cfg.shader.precise_pos, "off until measured");
     assert_eq!(cfg.shader.fold, 1);
     assert_eq!(cfg.pso.adapt, 1, "on by default");
 }
@@ -741,6 +744,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_ALPHA_FREEZE".into(), "0".into());
     env.insert("DM_VK_SPEC_FOLD".into(), "1".into());
     env.insert("DM_VK_POS_INVARIANT".into(), "1".into());
+    env.insert("DM_VK_PRECISE_POS".into(), "1".into());
     env.insert("DM_VK_ADAPT".into(), "-3".into());
     env.insert("DM_VK_GS_FILL".into(), "1".into());
     env.insert("DM_VK_QUAD_SHFL".into(), "0".into());
@@ -940,7 +944,8 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert!(!cfg.shader.alpha_freeze);
     assert!(cfg.shader.spec_fold);
     assert!(cfg.shader.pos_invariant);
-    assert_eq!(cfg.shader.fold, 6, "every stage (which folds the alpha function too), the position invariant");
+    assert!(cfg.shader.precise_pos);
+    assert_eq!(cfg.shader.fold, 14, "every stage (which folds the alpha function too), the position invariant, NoContraction");
     assert_eq!(cfg.pso.adapt, 0, "clamped to 0..=1: off");
     assert_eq!(cfg.shader.gs_fill, 1);
     assert_eq!(cfg.shader.quad_shfl, 0);
@@ -1710,6 +1715,7 @@ fn pre_init_non_latching_env_helpers_work() {
         "DM_VK_FD_ALIAS",
         "DM_THERMAL_CAP",
         "DM_VK_FORCE_NO_VSTORES",
+        "DM_VK_DEPTH_FLOAT",
     ];
     let saved: Vec<(&str, Option<std::ffi::OsString>)> =
         keys.iter().map(|&k| (k, std::env::var_os(k))).collect();
@@ -1725,6 +1731,7 @@ fn pre_init_non_latching_env_helpers_work() {
     assert!(pn_rt_config_fd_alias_env());
     assert!(!pn_rt_config_thermal_cap_env());
     assert!(!pn_rt_config_force_no_vstores_env());
+    assert!(!pn_rt_config_depth_float_env());
 
     let (mut on, mut mult, mut target, mut flow) = (true, 99, 99, 99);
     unsafe { pn_rt_config_lsfg_env(&raw mut on, &raw mut mult, &raw mut target, &raw mut flow) };
@@ -1760,6 +1767,7 @@ fn pre_init_non_latching_env_helpers_work() {
         std::env::set_var("DM_VK_FD_ALIAS", "0");
         std::env::set_var("DM_THERMAL_CAP", "1");
         std::env::set_var("DM_VK_FORCE_NO_VSTORES", "1");
+        std::env::set_var("DM_VK_DEPTH_FLOAT", "1");
     }
 
     assert_eq!(pn_rt_config_red_repeat_env(), 4);
@@ -1767,6 +1775,7 @@ fn pre_init_non_latching_env_helpers_work() {
     assert!(!pn_rt_config_fd_alias_env());
     assert!(pn_rt_config_thermal_cap_env());
     assert!(pn_rt_config_force_no_vstores_env());
+    assert!(pn_rt_config_depth_float_env());
     unsafe { pn_rt_config_lsfg_env(&raw mut on, &raw mut mult, &raw mut target, &raw mut flow) };
     assert!(on);
     assert_eq!((mult, target, flow), (3, 120, 75));

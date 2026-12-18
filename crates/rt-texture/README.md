@@ -8,7 +8,7 @@ Textures for the Vulkan replay: one format plan per NVN format and device (the V
 | Builds as | rlib |
 | C header | `engine/include/pn_texture.h` (cbindgen) |
 | Takes the place of | the format table and choice and the parallel upload split in `engine/gfx/vk_android/vka_tex.c` |
-| Switches | `DM_VK_UPLOAD_MT_BCN` (on by default on Mali's system driver) |
+| Switches | `DM_VK_UPLOAD_MT_BCN` (on by default on Mali's system driver); `DM_VK_DEPTH_FLOAT` (1: D24S8 made as D32S8 on every device; default 0) |
 
 ## Tests
 

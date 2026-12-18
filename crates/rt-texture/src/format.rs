@@ -352,6 +352,19 @@ pub fn bcn_decoded(f: i32) -> Option<(i32, i32, u8, u8)> {
     })
 }
 
+/// The features `plan` sees for VkFormat `v` whose device features are `f`: with `float`
+/// (`DM_VK_DEPTH_FLOAT`) D24S8 has no depth attachment use, so it is made as D32S8 on every device
+/// (X8D24 stays: its buffer copies carry 24-bit bits a float image would misread). For a driver whose 24-bit depth compares a pass's depths
+/// apart from the depths an earlier pass of the same geometry wrote (Mali's system driver: Mario
+/// vs. Donkey Kong's silhouette pass, `GREATER` against the depth-only pass, came through black).
+pub fn depth_feats(v: i32, f: u32, float: bool) -> u32 {
+    if float && v == vk::D24_UNORM_S8_UINT {
+        f & !FEAT_DEPTH_STENCIL_ATTACHMENT
+    } else {
+        f
+    }
+}
+
 /// NVN format `f`'s plan on a device whose optimal-tiling features for a VkFormat are
 /// `feats(vk)`. `bcn_fallback`: the GPU profile wants BCn decoded on the CPU (no native BCn, or
 /// a broken one). `Err` carries the VkFormat that has no use on this device (the caller logs it).

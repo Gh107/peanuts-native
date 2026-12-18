@@ -280,7 +280,8 @@ int32_t pn_pso_relay_pixel(const uint32_t *w,
 
 /**
  * C ABI for the module hook's modules that skip the pool feedback's rewrite: `next(d, ci, a, m)`, with `ci`'s words
- * given [`pos_invariant`] first when `DM_VK_POS_INVARIANT` is on; returns `next`'s result.
+ * given the vertex-pipeline rewrites that are on first ([`pos_invariant`], [`crate::precise_pos`]); returns
+ * `next`'s result.
  *
  * # Safety
  * The arguments are those of vkCreateShaderModule and `next` must be it; `ci` must be null or point to a readable
@@ -335,7 +336,8 @@ uint64_t pn_pso_twin_take(uint64_t m);
  * the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
  * `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
  * `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in; bit 2 `DM_VK_POS_INVARIANT`:
- * position outputs made `Invariant`, [`crate::pos_invariant`]). Relay and the fold stay off without both callbacks.
+ * position outputs made `Invariant`, [`crate::pos_invariant`]; bit 3 `DM_VK_PRECISE_POS`: vertex-pipeline float
+ * arithmetic NoContraction, [`crate::precise_pos`]). Relay and the fold stay off without both callbacks.
  */
 void pn_pso_relay_init(int32_t relay,
                        uint32_t pfb_flags,
@@ -429,10 +431,10 @@ uint32_t *pn_pso_sh_dual_src(PnPsoDualSrcFn c,
 
 /**
  * `vka_spv_pool_fb` (`c`) in `mode` 0, 1 or 2: the texture pool's read feedback (`crate::pool_fb`). `mode` comes
- * second here (the others take it last) so the C call keeps its line's statements where they were. With
- * `DM_VK_POS_INVARIANT` (the init's bit 2, value 4, [`crate::pn_pso_relay_init`]) a module with a position output
- * is first given [`crate::pos_invariant`]: the pool feedback rewrites those words, and when it leaves them (no pool
- * reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
+ * second here (the others take it last) so the C call keeps its line's statements where they were. With the
+ * vertex-pipeline rewrites on (`DM_VK_POS_INVARIANT`, `DM_VK_PRECISE_POS`: the init's bits 2 and 3,
+ * [`crate::pn_pso_relay_init`]) a module is first given them ([`crate::pos_invariant`], [`crate::precise_pos`]):
+ * the pool feedback rewrites those words, and when it leaves them (no pool reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
  * they are, with no sites and no early tests.
  *
  * # Safety

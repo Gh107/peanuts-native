@@ -2679,8 +2679,14 @@ typedef struct PnShaderConfig {
      */
     bool pos_invariant;
     /**
+     * `DM_VK_PRECISE_POS`: every vertex-pipeline module's float arithmetic is NoContraction, so a depth-only pass and
+     * the colour pass after it (EQUAL) calculate the same depth in two shaders (`crates/rt-pso` precise_pos, in every
+     * module the module hook makes; default `false`).
+     */
+    bool precise_pos;
+    /**
      * The relay cache's bits from the switches above (`pn_pso_relay_init`): value 1 `alpha_freeze`, 2 `spec_fold`,
-     * 4 `pos_invariant`.
+     * 4 `pos_invariant`, 8 `precise_pos`.
      */
     int32_t fold;
 } PnShaderConfig;
@@ -2939,6 +2945,13 @@ bool pn_rt_config_fd_alias_env(void);
  * such devices, default `false`).
  */
 bool pn_rt_config_force_no_vstores_env(void);
+
+/**
+ * Reads `DM_VK_DEPTH_FLOAT` without latching global config (`crates/rt-texture` format plan): 24-bit
+ * depth formats are made as their 32-bit float twins on every device, as on one without 24-bit depth
+ * attachments (default `false`).
+ */
+bool pn_rt_config_depth_float_env(void);
 
 /**
  * Reads `DM_THERMAL_CAP` without latching global config (used by `vka_perf.c`).

@@ -39,7 +39,7 @@ struct Expr {
 }
 
 /// Whether the four words (an OpExtInstImport's name) are the NUL-terminated name `GLSL.std.450`.
-fn is_glsl(w: &[u32]) -> bool {
+pub(crate) fn is_glsl(w: &[u32]) -> bool {
     let bytes: Vec<u8> = w.iter().flat_map(|x| x.to_le_bytes()).collect();
     bytes.starts_with(b"GLSL.std.450\0")
 }

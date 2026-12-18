@@ -26,7 +26,7 @@
 use core::ffi::{CStr, c_char, c_void};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use crate::{PN_PSO_PFB_EARLY, PoolFbArgs, relay_pixel, relay_plan, relay_vertex};
@@ -64,12 +64,14 @@ const FOLD_ALPHA: i32 = 1;
 const FOLD_ALL: i32 = 2;
 /// Not a fold: the init's bit 2 (value 4) for `DM_VK_POS_INVARIANT` ([`crate::pos_invariant`] in the pool feedback's
 /// call, [`crate::pn_pso_pos_csm`] for the modules without it, and the modules the cache makes).
-const POS_INVARIANT: i32 = 4;
-static POS_INV: AtomicBool = AtomicBool::new(false);
+pub(crate) const POS_INVARIANT: i32 = 4;
+/// Not a fold either: bit 3 (value 8) for `DM_VK_PRECISE_POS` ([`crate::precise_pos`], given as the bit above).
+pub(crate) const PRECISE_POS: i32 = 8;
+static VERTEX: AtomicI32 = AtomicI32::new(0);
 
-/// Whether modules take their position output `Invariant` (`DM_VK_POS_INVARIANT`, set by [`pn_pso_relay_init`]).
-pub fn pos_invariant_on() -> bool {
-    POS_INV.load(Ordering::Relaxed)
+/// The vertex-pipeline rewrites on ([`POS_INVARIANT`], [`PRECISE_POS`]; set by [`pn_pso_relay_init`]).
+pub fn vertex_rewrites() -> i32 {
+    VERTEX.load(Ordering::Relaxed)
 }
 
 /// `VkSpecializationInfo` and `VkSpecializationMapEntry` (64-bit layout).
@@ -384,8 +386,8 @@ fn make_module(
     w: &[u32],
 ) -> Result<u64, String> {
     let mut out = 0u64;
-    // (the callback passes by the module hook: its position invariance is given here)
-    let inv = if pos_invariant_on() { crate::pos_invariant::pos_invariant_made(w) } else { None };
+    // (the callback passes by the module hook: its vertex-pipeline rewrites are given here)
+    let inv = crate::pos_invariant::vertex_made(w);
     let w = inv.as_deref().unwrap_or(w);
     // SAFETY: `w` is live for the call and `out` a writable u64, as the callback's contract.
     let r = unsafe { make(w.as_ptr(), w.len(), &mut out) };
@@ -608,7 +610,8 @@ pub extern "C" fn pn_pso_twin_take(m: u64) -> u64 {
 /// the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
 /// `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
 /// `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in; bit 2 `DM_VK_POS_INVARIANT`:
-/// position outputs made `Invariant`, [`crate::pos_invariant`]). Relay and the fold stay off without both callbacks.
+/// position outputs made `Invariant`, [`crate::pos_invariant`]; bit 3 `DM_VK_PRECISE_POS`: vertex-pipeline float
+/// arithmetic NoContraction, [`crate::precise_pos`]). Relay and the fold stay off without both callbacks.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_pso_relay_init(
     relay: i32,
@@ -619,7 +622,7 @@ pub extern "C" fn pn_pso_relay_init(
     drop: PnPsoDropModuleFn,
     fold: i32,
 ) {
-    POS_INV.store(fold & POS_INVARIANT != 0, Ordering::Relaxed);
+    VERTEX.store(fold & (POS_INVARIANT | PRECISE_POS), Ordering::Relaxed);
     let _ = catch_unwind(|| {
         let mut s = state();
         s.fold = if make.is_some() && drop.is_some() { fold & (FOLD_ALPHA | FOLD_ALL) } else { 0 };

@@ -259,10 +259,10 @@ pub unsafe extern "C" fn pn_pso_sh_dual_src(
 }
 
 /// `vka_spv_pool_fb` (`c`) in `mode` 0, 1 or 2: the texture pool's read feedback (`crate::pool_fb`). `mode` comes
-/// second here (the others take it last) so the C call keeps its line's statements where they were. With
-/// `DM_VK_POS_INVARIANT` (the init's bit 2, value 4, [`crate::pn_pso_relay_init`]) a module with a position output
-/// is first given [`crate::pos_invariant`]: the pool feedback rewrites those words, and when it leaves them (no pool
-/// reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
+/// second here (the others take it last) so the C call keeps its line's statements where they were. With the
+/// vertex-pipeline rewrites on (`DM_VK_POS_INVARIANT`, `DM_VK_PRECISE_POS`: the init's bits 2 and 3,
+/// [`crate::pn_pso_relay_init`]) a module is first given them ([`crate::pos_invariant`], [`crate::precise_pos`]):
+/// the pool feedback rewrites those words, and when it leaves them (no pool reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
 /// they are, with no sites and no early tests.
 ///
 /// # Safety
@@ -285,14 +285,10 @@ pub unsafe extern "C" fn pn_pso_sh_pfb(
     err: *mut c_char,
     errn: usize,
 ) -> *mut u32 {
-    let inv = if crate::relay_cache::pos_invariant_on() {
-        // SAFETY: per contract.
-        crate::pos_invariant::pos_invariant_made(unsafe { input(w, nw) })
-    } else {
-        None
-    };
+    // SAFETY: per contract.
+    let inv = crate::pos_invariant::vertex_made(unsafe { input(w, nw) });
     let (w, nw) = inv.as_ref().map_or((w, nw), |v| (v.as_ptr(), v.len()));
-    // SAFETY: per contract, `w` now possibly the invariant words, live until the end.
+    // SAFETY: per contract, `w` now possibly the rewritten words, live until the end.
     let o = unsafe {
         sh_pfb(c, mode, w, nw, set, tex_binding, fb_set, fb_binding, flags, alpha_spec, out_nw, sites, early, err, errn)
     };
@@ -323,10 +319,10 @@ pub unsafe extern "C" fn pn_pso_sh_pfb(
     }
 }
 
-/// Refusals of modules returned with their position invariant (the C logs only those it gets null for).
+/// Refusals of modules returned with only the vertex-pipeline rewrites (the C logs only those it gets null for).
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 
-/// [`pn_pso_sh_pfb`] without the position invariance.
+/// [`pn_pso_sh_pfb`] without the vertex-pipeline rewrites.
 #[allow(clippy::too_many_arguments)]
 unsafe fn sh_pfb(
     c: PnPsoPoolFbFn,
