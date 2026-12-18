@@ -526,6 +526,7 @@ DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both
 DM_VK_POOL_FB	developer	Memory			text			both						
 DM_VK_POOL_RELAY	developer	Memory			text			both						
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both						
+DM_VK_POS_INVARIANT	developer	Graphics			text			both						
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
 DM_VK_PRESENT_BY_STORAGE	developer	Graphics			text			both						
 DM_VK_PRESENT_DEADLINE	developer	Performance			text			both						

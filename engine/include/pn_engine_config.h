@@ -2674,7 +2674,13 @@ typedef struct PnShaderConfig {
      */
     bool spec_fold;
     /**
-     * The relay cache's fold bits from the two switches above (`pn_pso_relay_init`): 1 `alpha_freeze`, 2 `spec_fold`.
+     * `DM_VK_POS_INVARIANT`: every module's position output is decorated `Invariant`, so pipelines sharing a vertex
+     * shader give the same depth (`crates/rt-pso` pos_invariant, in every module the module hook makes; default `false`).
+     */
+    bool pos_invariant;
+    /**
+     * The relay cache's bits from the switches above (`pn_pso_relay_init`): value 1 `alpha_freeze`, 2 `spec_fold`,
+     * 4 `pos_invariant`.
      */
     int32_t fold;
 } PnShaderConfig;

@@ -997,10 +997,13 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_SPEC_FOLD") {
             self.shader.spec_fold = parse_c_bool(&v).unwrap_or(false);
         }
+        if let Some(v) = get_nonempty("DM_VK_POS_INVARIANT") {
+            self.shader.pos_invariant = parse_c_bool(&v).unwrap_or(false);
+        }
         if let Some(v) = get_nonempty("DM_VK_ALPHA_FREEZE") {
             self.shader.alpha_freeze = parse_c_bool(&v).unwrap_or(true);
         }
-        self.shader.fold = i32::from(self.shader.alpha_freeze) | i32::from(self.shader.spec_fold) << 1;
+        self.shader.fold = i32::from(self.shader.alpha_freeze) | i32::from(self.shader.spec_fold) << 1 | i32::from(self.shader.pos_invariant) << 2;
         if let Some(v) = get_nonempty("DM_VK_POOL_RELAY")
             && let Some(i) = parse_c_i32(&v)
         {

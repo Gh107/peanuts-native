@@ -10,6 +10,7 @@ pub mod facts;
 pub mod fout_comps;
 pub mod has_cap;
 pub mod pool_fb;
+pub mod pos_invariant;
 pub mod precise_depth;
 pub mod relay_cache;
 pub mod shadow;
@@ -30,6 +31,7 @@ pub use pool_fb::{
     pn_pso_relay_pixel, pn_pso_relay_plan, pn_pso_relay_vertex, pool_fb, relay_pixel, relay_plan,
     relay_vertex,
 };
+pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant};
 pub use precise_depth::{pn_pso_precise_depth, precise_depth};
 pub use relay_cache::{
     PnPsoDropModuleFn, PnPsoMakeModuleFn, PnPsoModuleInfo, PnPsoStageInfo, pn_pso_relay_forget,

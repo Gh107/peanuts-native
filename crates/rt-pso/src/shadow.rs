@@ -43,6 +43,19 @@ fn count(pass: usize, same: bool) {
 /// # Safety
 /// `out_nw` must be null or point to a writable `usize`.
 unsafe fn to_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
+    // SAFETY: per contract.
+    let p = unsafe { copy_c(words, out_nw) };
+    if !p.is_null() {
+        USED_RUST.fetch_add(1, Ordering::Relaxed);
+    }
+    p
+}
+
+/// As [`to_c`], not counted as a rewrite made in Rust.
+///
+/// # Safety
+/// As [`to_c`].
+unsafe fn copy_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
     if words.is_empty() {
         return core::ptr::null_mut();
     }
@@ -57,7 +70,6 @@ unsafe fn to_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
         // SAFETY: non-null and writable per contract.
         unsafe { *out_nw = words.len() };
     }
-    USED_RUST.fetch_add(1, Ordering::Relaxed);
     p
 }
 
@@ -247,12 +259,76 @@ pub unsafe extern "C" fn pn_pso_sh_dual_src(
 }
 
 /// `vka_spv_pool_fb` (`c`) in `mode` 0, 1 or 2: the texture pool's read feedback (`crate::pool_fb`). `mode` comes
-/// second here (the others take it last) so the C call keeps its line's statements where they were.
+/// second here (the others take it last) so the C call keeps its line's statements where they were. With
+/// `DM_VK_POS_INVARIANT` (the init's bit 2, value 4, [`crate::pn_pso_relay_init`]) a module with a position output
+/// is first given [`crate::pos_invariant`]: the pool feedback rewrites those words, and when it leaves them (no pool
+/// reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
+/// they are, with no sites and no early tests.
 ///
 /// # Safety
 /// The arguments are those of `vka_spv_pool_fb`; `c` must be that function. `sites` and `early` may be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_pso_sh_pfb(
+    c: PnPsoPoolFbFn,
+    mode: c_int,
+    w: *const u32,
+    nw: usize,
+    set: u32,
+    tex_binding: u32,
+    fb_set: u32,
+    fb_binding: u32,
+    flags: u32,
+    alpha_spec: u32,
+    out_nw: *mut usize,
+    sites: *mut c_int,
+    early: *mut c_int,
+    err: *mut c_char,
+    errn: usize,
+) -> *mut u32 {
+    let inv = if crate::relay_cache::pos_invariant_on() {
+        // SAFETY: per contract.
+        crate::pos_invariant::pos_invariant_made(unsafe { input(w, nw) })
+    } else {
+        None
+    };
+    let (w, nw) = inv.as_ref().map_or((w, nw), |v| (v.as_ptr(), v.len()));
+    // SAFETY: per contract, `w` now possibly the invariant words, live until the end.
+    let o = unsafe {
+        sh_pfb(c, mode, w, nw, set, tex_binding, fb_set, fb_binding, flags, alpha_spec, out_nw, sites, early, err, errn)
+    };
+    match &inv {
+        Some(v) if o.is_null() => {
+            // SAFETY: `err` per contract.
+            let why = unsafe { c_text(err, errn) };
+            if !why.is_empty() && REFUSED.fetch_add(1, Ordering::Relaxed) < 8 {
+                use std::io::Write as _;
+                let line = format!(
+                    "[dm] [RED] vk: texture pool reads: a module's pool reads report nothing ({}): a texture it alone reads through the pool is not made\n",
+                    String::from_utf8_lossy(why)
+                );
+                let _ = std::io::stderr().write_all(line.as_bytes());
+            }
+            // SAFETY: null or writable per contract.
+            unsafe {
+                if !sites.is_null() {
+                    *sites = 0;
+                }
+                if !early.is_null() {
+                    *early = 0;
+                }
+                copy_c(v, out_nw)
+            }
+        }
+        _ => o,
+    }
+}
+
+/// Refusals of modules returned with their position invariant (the C logs only those it gets null for).
+static REFUSED: AtomicU64 = AtomicU64::new(0);
+
+/// [`pn_pso_sh_pfb`] without the position invariance.
+#[allow(clippy::too_many_arguments)]
+unsafe fn sh_pfb(
     c: PnPsoPoolFbFn,
     mode: c_int,
     w: *const u32,

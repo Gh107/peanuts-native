@@ -52,6 +52,11 @@ typedef struct PnPsoFsFacts {
 } PnPsoFsFacts;
 
 /**
+ * The driver's vkCreateShaderModule (or the next hook under it), as the module hook passes it on.
+ */
+typedef int32_t (*PnPsoCsmFn)(void*, const void*, const void*, void*);
+
+/**
  * Makes a shader module of `nw` words into `*out`; 0 when made (the replay's vkCreateShaderModule below its hooks).
  */
 typedef int32_t (*PnPsoMakeModuleFn)(const uint32_t *w, size_t nw, uint64_t *out);
@@ -274,6 +279,20 @@ int32_t pn_pso_relay_pixel(const uint32_t *w,
                            size_t errn);
 
 /**
+ * C ABI for the module hook's modules that skip the pool feedback's rewrite: `next(d, ci, a, m)`, with `ci`'s words
+ * given [`pos_invariant`] first when `DM_VK_POS_INVARIANT` is on; returns `next`'s result.
+ *
+ * # Safety
+ * The arguments are those of vkCreateShaderModule and `next` must be it; `ci` must be null or point to a readable
+ * `PnPsoModuleInfo` (a `VkShaderModuleCreateInfo`) whose `p_code` is null or points to `code_size` readable bytes.
+ */
+int32_t pn_pso_pos_csm(PnPsoCsmFn next,
+                       void *d,
+                       const void *ci,
+                       const void *a,
+                       void *m);
+
+/**
  * C ABI of [`precise_depth`]. Returns 1 with the rewritten module in `out` and its length in `*out_nw`; 0 when
  * there is nothing to do; -2 when `out` is null or `out_cap` too small, with the length needed in `*out_nw` (call
  * again with that much room); -1 on a null `w` or `out_nw`, or a panic.
@@ -315,8 +334,8 @@ uint64_t pn_pso_twin_take(uint64_t m);
  * way), the pool feedback flags ([`crate::PN_PSO_PFB_EARLY`]) the relay pixel modules are made with, the Locations
  * the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
  * `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
- * `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in). Relay and the fold stay off
- * without both callbacks.
+ * `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in; bit 2 `DM_VK_POS_INVARIANT`:
+ * position outputs made `Invariant`, [`crate::pos_invariant`]). Relay and the fold stay off without both callbacks.
  */
 void pn_pso_relay_init(int32_t relay,
                        uint32_t pfb_flags,
@@ -410,7 +429,11 @@ uint32_t *pn_pso_sh_dual_src(PnPsoDualSrcFn c,
 
 /**
  * `vka_spv_pool_fb` (`c`) in `mode` 0, 1 or 2: the texture pool's read feedback (`crate::pool_fb`). `mode` comes
- * second here (the others take it last) so the C call keeps its line's statements where they were.
+ * second here (the others take it last) so the C call keeps its line's statements where they were. With
+ * `DM_VK_POS_INVARIANT` (the init's bit 2, value 4, [`crate::pn_pso_relay_init`]) a module with a position output
+ * is first given [`crate::pos_invariant`]: the pool feedback rewrites those words, and when it leaves them (no pool
+ * reads, or refused: `err` keeps why, logged here for the first 8 as the C logs a refusal) they are returned as
+ * they are, with no sites and no early tests.
  *
  * # Safety
  * The arguments are those of `vka_spv_pool_fb`; `c` must be that function. `sites` and `early` may be null.

@@ -718,7 +718,11 @@ pub struct PnShaderConfig {
     /// `DM_VK_SPEC_FOLD`: every stage given a VkSpecializationInfo takes its module with those values folded in (the
     /// vertex stages' GL depth constant too; `crates/rt-pso` relay cache; default `false`).
     pub spec_fold: bool,
-    /// The relay cache's fold bits from the two switches above (`pn_pso_relay_init`): 1 `alpha_freeze`, 2 `spec_fold`.
+    /// `DM_VK_POS_INVARIANT`: every module's position output is decorated `Invariant`, so pipelines sharing a vertex
+    /// shader give the same depth (`crates/rt-pso` pos_invariant, in every module the module hook makes; default `false`).
+    pub pos_invariant: bool,
+    /// The relay cache's bits from the switches above (`pn_pso_relay_init`): value 1 `alpha_freeze`, 2 `spec_fold`,
+    /// 4 `pos_invariant`.
     pub fold: i32,
 }
 
@@ -747,6 +751,7 @@ impl Default for PnShaderConfig {
             pool_relay: 0,
             alpha_freeze: true,
             spec_fold: false,
+            pos_invariant: false,
             fold: 1,
         }
     }
