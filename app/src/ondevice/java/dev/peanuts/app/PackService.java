@@ -1454,8 +1454,13 @@ public final class PackService extends Service {
         // PEANUTS begin: the rewrite beside the split and the shaders (RewriteBesidePlan); a start that fails runs it here as before
         long besideAvail = BuildMemory.meminfoMb(BuildMemory.readMeminfo(), "MemAvailable");   // PEANUTS: after env.txt, as the switch
         String measuredSw = PackEngine.ENV.get("PN_REWRITE_BESIDE_MEASURED");
-        if (s.equals("rewrite") && RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel(), j.stepState("split"), j.stepState("shaders"),
-                PackEngine.ENV.get("PN_REWRITE_BESIDE"), measuredSw)) {
+        boolean besideOk = s.equals("rewrite") && RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel(),
+                j.stepState("split"), j.stepState("shaders"), PackEngine.ENV.get("PN_REWRITE_BESIDE"), measuredSw);
+        if (besideOk && rustRewrites(j, dump, upRomfs, upMain)) {   // PEANUTS: beside, the rewrite would be pack_android.py's instead of the Rust rewriter's seconds
+            besideOk = false;
+            stepLog(j, "rewrite: not beside the split: the Rust rewriter takes it, which is quicker alone than the Python rewrite beside");
+        }
+        if (besideOk) {
             try {
                 besideWorkers = RewriteBesidePlan.measured(measuredSw) ? RewriteBesidePlan.measuredWorkers(besideAvail, mem.workers) : 0;
                 beside = RewriteBeside.start(PackNative.repo(), tool, argv, log, besidePid(j));
@@ -1587,17 +1592,8 @@ public final class PackService extends Service {
         return engine.run(tool, argv, log.getPath());
     }
 
-    /**
-     * Attempts eligible single/multi-module `rewrite` (folder or `.nup`, `patches.tsv`,
-     * `sdk_patches.tsv`, variants) via {@link RustPackCutover#tryRewritePack}
-     * ({@code PnkNative.nativeRewritePack}) and falls back cleanly to CPython {@code scripts/pack_android.py}
-     * only when simulated, opted out, `program > 0`, mod-overlaid, NRR-backed, `patches.py`-backed,
-     * `fps_decouple`-backed, or failing.
-     */
-    private int runRewriteWithRustCutover(
-            Job j, File dump, String upRomfs, String upMain, File pack,
-            String tool, String[] argv, File log) throws IOException {
-        boolean hasModOverlays = !j.modArgs().isEmpty();
+    /** PEANUTS: the Rust rewriter's dump (the update's exefs/ folder, or the .nup with its selector; null: not one it takes) */
+    private static String rustRewriteDump(Job j, File dump, String upMain) {
         String dumpSpec = null;
         if (j.program() == 0 && upMain != null) {
             if (Nup.isNup(dump)) {
@@ -1617,22 +1613,58 @@ public final class PackService extends Service {
                 }
             }
         }
-        File gameDir = null;
+        return dumpSpec;
+    }
+
+    /** PEANUTS: the game's profile folder in the packer's tree, null for the simulated engine or without the tree */
+    private File rewriteGameDir(Job j) {
+        if (engine.simulated()) return null;
+        try {
+            return new File(PackNative.repo(), "games/" + j.titleId());
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            return null;
+        }
+    }
+
+    private static Map<String, String> envSnapshot() {
+        synchronized (PackEngine.ENV) {
+            return new LinkedHashMap<>(PackEngine.ENV);
+        }
+    }
+
+    /** PEANUTS: whether the Rust rewriter takes this job's rewrite (RustPackCutover.decideRewritePack, as runRewriteWithRustCutover asks it). Then the rewrite takes
+     *  seconds alone, and beside the split it would run pack_android.py instead: on the RG406V that was still running when Pokemon Legends: Arceus's 14 min split ended,
+     *  where alone it took 9 s */
+    private boolean rustRewrites(Job j, File dump, String upRomfs, String upMain) {
+        String dumpSpec = rustRewriteDump(j, dump, upMain);
+        File gameDir = rewriteGameDir(j);
+        return RustPackCutover.decideRewritePack(dumpSpec, gameDir, "", "", envSnapshot(), !j.modArgs().isEmpty(), engine.simulated(),
+                requiresPythonRewrite(j, dump, upRomfs, dumpSpec, gameDir)).eligible;
+    }
+
+    /**
+     * Attempts eligible single/multi-module `rewrite` (folder or `.nup`, `patches.tsv`,
+     * `sdk_patches.tsv`, variants) via {@link RustPackCutover#tryRewritePack}
+     * ({@code PnkNative.nativeRewritePack}) and falls back cleanly to CPython {@code scripts/pack_android.py}
+     * only when simulated, opted out, `program > 0`, mod-overlaid, NRR-backed, `patches.py`-backed,
+     * `fps_decouple`-backed, or failing.
+     */
+    private int runRewriteWithRustCutover(
+            Job j, File dump, String upRomfs, String upMain, File pack,
+            String tool, String[] argv, File log) throws IOException {
+        boolean hasModOverlays = !j.modArgs().isEmpty();
+        String dumpSpec = rustRewriteDump(j, dump, upMain);
+        File gameDir = rewriteGameDir(j);
         File sdkTsv = null;
-        if (!engine.simulated()) {
+        if (gameDir != null) {
             try {
-                File repo = PackNative.repo();
-                gameDir = new File(repo, "games/" + j.titleId());
-                sdkTsv = new File(repo, "packer/sdk_patches.tsv");
+                sdkTsv = new File(PackNative.repo(), "packer/sdk_patches.tsv");
             } catch (IOException | RuntimeException | UnsatisfiedLinkError ignored) {
                 gameDir = null;
             }
         }
         boolean requiresPython = requiresPythonRewrite(j, dump, upRomfs, dumpSpec, gameDir);
-        final Map<String, String> envSnapshot;
-        synchronized (PackEngine.ENV) {
-            envSnapshot = new LinkedHashMap<>(PackEngine.ENV);
-        }
+        final Map<String, String> envSnapshot = envSnapshot();
         RustPackCutover.Outcome outcome = RustPackCutover.tryRewritePack(
                 new RustPackBridge(),
                 dumpSpec,

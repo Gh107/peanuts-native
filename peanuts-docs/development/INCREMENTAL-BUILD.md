@@ -233,7 +233,8 @@ Before the pack step it waits for that process; a rewrite that failed fails ther
 
 - When (`RewriteBesidePlan.allowed`): not for the full check of kept shaders, not with the simulated engine, not without the worker program, not after Android
   already ended this job's process (`Job.memLevel`; a kill during a build beside raises it, so the next run goes one step at a time), and only while the split
-  or the shaders are still to do. `PN_REWRITE_BESIDE=0` in `ondevice/env.txt` keeps the steps one after the other.
+  or the shaders are still to do, and never when the Rust rewriter takes the rewrite (`RustPackCutover.decideRewritePack`): beside, the rewrite would be
+  `pack_android.py`'s, and alone the Rust one takes seconds. `PN_REWRITE_BESIDE=0` in `ondevice/env.txt` keeps the steps one after the other.
 - Memory measured (`PN_REWRITE_BESIDE_MEASURED=1` in `ondevice/env.txt`, off by default): the memory free when the rewrite starts decides, not the phone's size and
   BuildMemory's 4 workers. The rewrite's peak (2.7 GB) and a reserve of 1 GB stay free. The split and the shaders beside it get as many workers as fit in the rest
   at 250 MB each (`RewriteBesidePlan.measuredWorkers`, at most the plan's, at least one, else not beside), and as many translator calls. The step logs say how

@@ -44,6 +44,13 @@ class Plan(unittest.TestCase):
             self.assertEqual(self.out[k], 'false', k)
         self.assertEqual(self.out['workers'], '2,1,0,4,0,0', 'as many workers as fit beside the peak and the reserve, at most the plan\'s')
 
+    def test_never_beside_when_the_rust_rewriter_takes_it(self):
+        """Beside the split the rewrite is pack_android.py's: Pokemon Legends: Arceus's ran past its 14 min split on the RG406V, where the Rust rewriter alone took 9 s"""
+        src = (REPO / 'app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
+        self.assertIn('if (besideOk && rustRewrites(j, dump, upRomfs, upMain)) {', src)
+        self.assertIn('return RustPackCutover.decideRewritePack(dumpSpec, gameDir, "", "", envSnapshot(), !j.modArgs().isEmpty(), engine.simulated(),', src)
+        self.assertIn('String dumpSpec = rustRewriteDump(j, dump, upMain);', src.split('private int runRewriteWithRustCutover(')[1], 'the cutover asks the same dump')
+
     def test_measured_caps_the_steps_beside(self):
         src = (REPO / 'app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
         self.assertIn('final int shaderWorkers = besideCap ? Math.min(mem.workers, besideWorkers) : mem.workers;', src)
@@ -70,7 +77,7 @@ class Service(unittest.TestCase):
     src = SERVICE.read_text(encoding='utf-8')
 
     def test_wiring(self):
-        self.assertIn('RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel()', self.src)
+        self.assertIn('RewriteBesidePlan.allowed(checking, engine.simulated(), pyLib, mem.workers, ramMb, besideAvail, j.memLevel(),', self.src)
         self.assertIn('if (fail == BESIDE) { save(j, true); continue; }', self.src)
         self.assertIn('String fail = joining ? joinBeside(j) : step(j, i);', self.src)
         self.assertRegex(self.src, r'while \(\(i = nextStep\(j\)\) >= 0\)')
