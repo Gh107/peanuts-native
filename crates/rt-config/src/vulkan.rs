@@ -708,6 +708,9 @@ pub struct PnShaderConfig {
     /// `DM_VK_POOL_RELAY`: on a device without vertex-pipeline stores, a vertex module's texture pool reads are passed
     /// to the pixel stage, which reports them (`crates/rt-pso` relay): `0` = off (default), `1` = on.
     pub pool_relay: i32,
+    /// `DM_VK_OUT_LOCAL`: a pixel module that reads one of its outputs back (the alpha test does) keeps the value in a
+    /// private variable and writes the output once before each return (`crates/rt-pso` `out_local`; default `true`).
+    pub out_local: bool,
 }
 
 impl Default for PnShaderConfig {
@@ -733,6 +736,7 @@ impl Default for PnShaderConfig {
             gs_claim: true,
             spv_rt: 0,
             pool_relay: 0,
+            out_local: true,
         }
     }
 }

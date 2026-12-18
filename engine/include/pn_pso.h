@@ -460,6 +460,20 @@ uint32_t *pn_pso_sh_precise_depth(PnPsoPreciseDepthFn c,
                                   int mode);
 
 /**
+ * A pixel module's words as the replay prepares them: [`pn_pso_sh_precise_depth`] (`c`, `mode`), then, with
+ * `out_local` nonzero (`DM_VK_OUT_LOCAL`), [`crate::out_local`] on the result. NULL when neither changed the module.
+ *
+ * # Safety
+ * As [`pn_pso_sh_precise_depth`].
+ */
+uint32_t *pn_pso_fs_prep(PnPsoPreciseDepthFn c,
+                         const uint32_t *w,
+                         size_t nw,
+                         size_t *out_nw,
+                         int mode,
+                         int out_local);
+
+/**
  * `vka_spv_vin_retype` (`c`) in `mode` 0, 1 or 2.
  *
  * # Safety

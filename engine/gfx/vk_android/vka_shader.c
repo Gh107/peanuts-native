@@ -532,7 +532,7 @@ static void quad_shfl(uint64_t key, int stage, uint32_t **w, size_t *nb) {
 static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_t *nb) {
     if (e->stage == DMSH_VK_STAGE_FS) {   // PEANUTS(upstream-candidate): apply depth precision to existing packs and every derived pixel module.
         size_t count = 0;
-        uint32_t *precise = pn_pso_sh_precise_depth(vka_spv_precise_depth, *w, *nb / sizeof **w, &count, SHADER_CFG_GET(spv_rt, 0));
+        uint32_t *precise = pn_pso_fs_prep(vka_spv_precise_depth, *w, *nb / sizeof **w, &count, SHADER_CFG_GET(spv_rt, 0), SHADER_CFG_GET(out_local, 1));
         if (precise) { free(*w); *w = precise; *nb = count * sizeof **w; }
     }
     if (e->flags & DMSH_VK_F_SUBGROUP) single_lane(key, e->stage, w, nb);

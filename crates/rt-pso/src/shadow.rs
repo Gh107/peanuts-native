@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
+    fn free(p: *mut c_void);
 }
 
 const NAMES: [&str; 8] = [
@@ -30,6 +31,7 @@ const NAMES: [&str; 8] = [
 static COMPARED: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
 static DIFFER: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
 static USED_RUST: AtomicU64 = AtomicU64::new(0);
+static OUT_LOCAL: AtomicU64 = AtomicU64::new(0);
 
 fn count(pass: usize, same: bool) {
     COMPARED[pass].fetch_add(1, Ordering::Relaxed);
@@ -43,6 +45,20 @@ fn count(pass: usize, same: bool) {
 /// # Safety
 /// `out_nw` must be null or point to a writable `usize`.
 unsafe fn to_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
+    // SAFETY: per contract.
+    let p = unsafe { alloc_c(words, out_nw) };
+    if !p.is_null() {
+        USED_RUST.fetch_add(1, Ordering::Relaxed);
+    }
+    p
+}
+
+/// `words` in a malloc'd buffer for C (NULL when empty or out of memory), `*out_nw` set; not counted as a Rust
+/// twin's result.
+///
+/// # Safety
+/// `out_nw` is NULL or writable.
+unsafe fn alloc_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
     if words.is_empty() {
         return core::ptr::null_mut();
     }
@@ -57,7 +73,6 @@ unsafe fn to_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
         // SAFETY: non-null and writable per contract.
         unsafe { *out_nw = words.len() };
     }
-    USED_RUST.fetch_add(1, Ordering::Relaxed);
     p
 }
 
@@ -445,6 +460,49 @@ pub unsafe extern "C" fn pn_pso_sh_precise_depth(
         count(3, same);
     }
     o
+}
+
+/// A pixel module's words as the replay prepares them: [`pn_pso_sh_precise_depth`] (`c`, `mode`), then, with
+/// `out_local` nonzero (`DM_VK_OUT_LOCAL`), [`crate::out_local`] on the result. NULL when neither changed the module.
+///
+/// # Safety
+/// As [`pn_pso_sh_precise_depth`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_pso_fs_prep(
+    c: PnPsoPreciseDepthFn,
+    w: *const u32,
+    nw: usize,
+    out_nw: *mut usize,
+    mode: c_int,
+    out_local: c_int,
+) -> *mut u32 {
+    // SAFETY: per contract.
+    let p = unsafe { pn_pso_sh_precise_depth(c, w, nw, out_nw, mode) };
+    if out_local == 0 || out_nw.is_null() {
+        return p;
+    }
+    // SAFETY: the depth rewrite's result (malloc'd, `*out_nw` words) or the caller's module.
+    let cur = unsafe { if p.is_null() { input(w, nw) } else { c_result(p, out_nw) } };
+    match std::panic::catch_unwind(|| crate::out_local(cur)) {
+        Ok(Some(o)) => {
+            let n = OUT_LOCAL.fetch_add(1, Ordering::Relaxed) + 1;
+            if n.is_power_of_two() {
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "[dm] shader: {n} pixel module builds keep an output they read back private (DM_VK_OUT_LOCAL=0 off)"
+                );
+            }
+            // SAFETY: `p` came from malloc (C or `to_c`) and nothing else holds it; `out_nw` per contract.
+            unsafe {
+                if !p.is_null() {
+                    free(p.cast());
+                }
+                alloc_c(&o, out_nw)
+            }
+        }
+        _ => p,
+    }
 }
 
 /// `vka_spv_vin_retype` (`c`) in `mode` 0, 1 or 2.

@@ -8,6 +8,7 @@
 pub mod dual_src;
 pub mod facts;
 pub mod fout_comps;
+pub mod out_local;
 pub mod has_cap;
 pub mod pool_fb;
 pub mod precise_depth;
@@ -24,6 +25,7 @@ pub use facts::{
     pn_pso_facts_note,
 };
 pub use fout_comps::{fout_comps, pn_pso_fout_comps};
+pub use out_local::out_local;
 pub use has_cap::{has_cap, pn_pso_has_cap};
 pub use pool_fb::{
     PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES, PoolFbArgs, PoolFbOut, RelayPlan, pn_pso_pool_fb,
@@ -37,7 +39,7 @@ pub use relay_cache::{
     pn_pso_twin_pick, pn_pso_twin_take, relay_kept,
 };
 pub use shadow::{
-    pn_pso_sh_dual_src, pn_pso_sh_fout_comps, pn_pso_sh_fs_scan, pn_pso_sh_has_cap, pn_pso_sh_pfb,
+    pn_pso_fs_prep, pn_pso_sh_dual_src, pn_pso_sh_fout_comps, pn_pso_sh_fs_scan, pn_pso_sh_has_cap, pn_pso_sh_pfb,
     pn_pso_sh_precise_depth, pn_pso_sh_spec_freeze, pn_pso_sh_subgroup_rows, pn_pso_sh_vin_retype,
     pn_pso_shadow_line,
 };
