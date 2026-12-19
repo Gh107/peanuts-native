@@ -34,7 +34,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (read == null) { run = null; ready = false; }', hold, 'a game without local play starts plainly')
 
     def test_the_launcher_makes_the_player_id_before_every_start(self):
-        launch = body(src(APP / 'main/java/dev/peanuts/app/MainActivity.java'), '    public void launch(Game card) {')
+        launch = body(src(APP / 'main/java/dev/peanuts/app/MainActivity.java'), '    public void launch(Game card, boolean interactive) {')
         self.assertLess(launch.index('dev.peanuts.play.PlayMode.launching(this, card.titleId);'), launch.index('if (needAccess('), 'first thing')
         self.assertIn('        LocalStart.launching(a);\n', body(src(APP / 'main/java/dev/peanuts/play/PlayMode.java'), '    public static void launching(Activity a, String titleId) {'))
         self.assertIn('public static void launching(Context c) { playerId(c, PlayerId.FIRST); }', src(LOCAL / 'LocalStart.java'))

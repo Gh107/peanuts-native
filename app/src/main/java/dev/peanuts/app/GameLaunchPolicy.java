@@ -28,6 +28,16 @@ final class GameLaunchPolicy {
 
     private GameLaunchPolicy() {}
 
+    static boolean lowAvailableRam(long available) {
+        return available > 0 && available < (3L << 30);
+    }
+
+    /** Allow several GiB for temporary pools. An explicit file backing override wins over the setting. */
+    static boolean canOfferRamSaver(long cacheFree, List<String> overrides) {
+        return cacheFree >= (4L << 30) && !hasEnvKey(overrides, "DM_MEM_FILEBACK")
+                && !hasEnvKey(overrides, "DM_MEM_FILEBACK_KINDS");
+    }
+
     /** Parsed display/picture/control overrides from the final launch environment list. */
     static final class EnvOverrides {
         Boolean overlayEnv;
@@ -135,6 +145,13 @@ final class GameLaunchPolicy {
     }
 
     // ---- Environment parsing, filtering, and overlay chaining ----
+
+    /** Driver and RAM saver notices must see the same overrides, in GameActivity's order. */
+    static void appendUserOverrides(List<String> lines, File files, String id, String gameEnv) {
+        lines.addAll(readEnvFileQuiet(new File(files, "env.txt")));
+        lines.addAll(envLines(gameEnv));
+        lines.addAll(readEnvFileQuiet(new File(files, "env-" + id + ".txt")));
+    }
 
     /** Parses KEY=VALUE lines, skipping blank lines and # comments. */
     static List<String> envLines(String text) {

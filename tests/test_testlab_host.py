@@ -25,12 +25,12 @@ def completed(cmd, rc, out="", err=""):
 
 
 class HostKnownTests(unittest.TestCase):
-    def test_default_host_known_has_28_peanuts_files(self):
+    def test_default_host_known_has_25_peanuts_files(self):
         known = testlab.load_host_known(testlab.DEFAULT_HOST_KNOWN)
         self.assertNotIn(("rust_clippy", "archives/src/uepak.rs:2711"), known)
         peanuts = [key for key in known if key[0] == "peanuts_tests"]
-        self.assertEqual(len(peanuts), 28)
-        self.assertEqual(len(known), 28)
+        self.assertEqual(len(peanuts), 25)
+        self.assertEqual(len(known), 25)
         self.assertFalse(any("ecryptfs" in entry.reason for entry in known.values()))
 
     def test_optional_local_host_known_file_merges(self):
@@ -106,7 +106,7 @@ class HostKnownTests(unittest.TestCase):
         summary = testlab.validate_conformance_inputs()
         scenarios = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
         self.assertIn(f"{len(scenarios)} scenarios", summary)
-        self.assertIn("28 host-known", summary)
+        self.assertIn("25 host-known", summary)
 
 
 class ParserTests(unittest.TestCase):

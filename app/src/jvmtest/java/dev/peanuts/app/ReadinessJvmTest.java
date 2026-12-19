@@ -35,6 +35,34 @@ public final class ReadinessJvmTest {
     }
 
     static void run(String[] a) throws Exception {
+        long gib = 1L << 30;
+        check(GameLaunchPolicy.lowAvailableRam(759L << 20), "low available memory in the Adreno 810 report");
+        check(GameLaunchPolicy.lowAvailableRam(3 * gib - 1) && !GameLaunchPolicy.lowAvailableRam(3 * gib), "strict RAM threshold");
+        check(!GameLaunchPolicy.lowAvailableRam(0) && !GameLaunchPolicy.lowAvailableRam(-1), "unknown memory");
+        check(!GameLaunchPolicy.canOfferRamSaver(4 * gib - 1, List.of()), "too little cache space");
+        check(GameLaunchPolicy.canOfferRamSaver(4 * gib, List.of("DM_MEM_FILEBACK_RAM_GB=9")), "enough storage and no pool override");
+        check(!GameLaunchPolicy.canOfferRamSaver(8 * gib, List.of("DM_MEM_FILEBACK=0")), "explicitly disabled");
+        check(!GameLaunchPolicy.canOfferRamSaver(8 * gib, List.of("DM_MEM_FILEBACK_KINDS=shader")), "explicit pool selection");
+        if (a.length == 0) {
+            var dir = Files.createTempDirectory("launch-env");
+            try {
+                Files.writeString(dir.resolve("env.txt"), "# DM_MEM_FILEBACK=1\nDM_VK_DRIVER=system\n");
+                Files.writeString(dir.resolve("env-A.txt"), "DM_MEM_FILEBACK=0\n");
+                List<String> lines = new java.util.ArrayList<>();
+                GameLaunchPolicy.appendUserOverrides(lines, dir.toFile(), "B", "DM_VK_DRIVER=custom");
+                check(lines.equals(List.of("DM_VK_DRIVER=system", "DM_VK_DRIVER=custom"))
+                        && GameLaunchPolicy.canOfferRamSaver(8 * gib, lines), "comments and another game's settings do not suppress the offer");
+                lines.clear();
+                GameLaunchPolicy.appendUserOverrides(lines, dir.toFile(), "A", "DM_MEM_FILEBACK=1");
+                check(lines.equals(List.of("DM_VK_DRIVER=system", "DM_MEM_FILEBACK=1", "DM_MEM_FILEBACK=0"))
+                        && !GameLaunchPolicy.canOfferRamSaver(8 * gib, lines), "the game's own file comes last");
+            } finally {
+                Files.deleteIfExists(dir.resolve("env-A.txt"));
+                Files.deleteIfExists(dir.resolve("env.txt"));
+                Files.delete(dir);
+            }
+        }
+
         // Version and number compare
         check(Readiness.compare("1.4.295", "1.3") > 0 && Readiness.compare("1.3", "1.3.0") == 0 && Readiness.compare("1.2.199", "1.3") < 0, "dotted versions");
         check(Readiness.compare("49152", "49152") == 0 && Readiness.compare("32768", "49152") < 0 && Readiness.compare("0x10", "15") > 0, "numbers and hex");

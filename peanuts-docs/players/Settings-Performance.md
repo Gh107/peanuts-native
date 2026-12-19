@@ -96,7 +96,7 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 | **Instanced draws** | Repeated meshes drawn as one. | Off. A tester lost the GPU on Adreno 830 with Turnip in 1 to 2 of 5 starts with it or Classic render passes on (open). |
 | **Classic render passes** | Less CPU for each pass on Qualcomm's driver. | Off (same open report) |
 | **Background pipelines** | A pipeline the cache does not have is made on background threads: "A short pop-in, not a stutter". Off: "Made when first drawn: may stutter". | On |
-| **RAM saver** | Keeps texture data in a file instead of compressed RAM. Needs gigabytes of free storage and writes to storage at each area load. For phones short of RAM. | Off |
+| **RAM saver** | Stores texture data in temporary files. This can reduce memory pressure but writes to storage at each area load. If you haven't chosen a setting for this game, Play offers RAM saver with less than 3 GiB of available RAM and at least 4 GiB free on internal storage. **Turn on** and **Keep off** both save your choice. | Off |
 | **Use fast cores** | Keeps busy threads off the small cores. Also in **Settings**. | Off: "not measured yet", and it may work against the app's own performance hints |
 | **Pause on return** | Returning from the background shows the game paused until a tap. | On |
 | **Extra environment** | One `KEY=VALUE` line per setting, for testers. | None |

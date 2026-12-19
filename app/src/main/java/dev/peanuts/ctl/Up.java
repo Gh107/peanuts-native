@@ -86,7 +86,7 @@ final class Up {
 
     /** MainActivity.launch: Home's Play, with its checks and dialogs */
     static void launch(Activity main, Object game) throws ReflectiveOperationException {
-        ((dev.peanuts.app.MainActivity) main).launch((dev.peanuts.app.Game) game);
+        ((dev.peanuts.app.MainActivity) main).launch((dev.peanuts.app.Game) game, false);
     }
 
     /** MainActivity.needAccess(file): true when All files access is missing for it (the launcher then shows its prompt) */

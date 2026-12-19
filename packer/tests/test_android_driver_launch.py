@@ -78,7 +78,7 @@ class GpuDriverFallbackJvm(unittest.TestCase):
             classes.mkdir()
             subprocess.run(
                 ['javac', '-Xlint:all,-try', '-Werror', '-encoding', 'UTF-8', '-d', str(classes),
-                 str(src_dir / 'GpuDriver.java'), str(src_dir / 'DriverLaunch.java'), str(test), *stub_files],
+                 str(src_dir / 'GpuDriver.java'), str(src_dir / 'DriverLaunch.java'), str(src_dir / 'GameLaunchPolicy.java'), str(test), *stub_files],
                 check=True,
             )
             r = subprocess.run(['java', '-cp', str(classes), 'dev.peanuts.app.GpuDriverFallbackJvmTest'],

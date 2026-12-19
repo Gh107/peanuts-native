@@ -50,6 +50,19 @@ def probe_facts():
     return keys | {'ram_gib', 'android.sdk'}
 
 
+class RamSaverLaunch(unittest.TestCase):
+    def test_interactive_launch_only(self):
+        main = (SRC / 'MainActivity.java').read_text(encoding='utf-8')
+        self.assertIn('launch(card, true);', main)
+        self.assertIn('if (interactive && RamSaver.offer(this, g.titleId))', main)
+        self.assertIn('launch(g, false); break;', main)
+        self.assertIn('.launch((dev.peanuts.app.Game) game, false);', (SRC.parent / 'ctl/Up.java').read_text(encoding='utf-8'))
+        self.assertIn('RamSaver.offer(this, g.titleId)', (SRC / 'FrontendLaunch.java').read_text(encoding='utf-8'))
+        self.assertIn('Prefs.of(c).contains(Prefs.gameKey("ram_saver", id))', (SRC / 'RamSaver.java').read_text(encoding='utf-8'))
+        for choice in ('true', 'false'):
+            self.assertIn(f'Prefs.ramSaver(this, g.titleId, {choice}); launchUpgrade(g, gd, dump, pickPack);', main)
+
+
 class Tables(unittest.TestCase):
     def test_host_needs(self):   # Readiness.HOST names only reported facts: a misspelt extension would fail every phone
         facts = probe_facts()

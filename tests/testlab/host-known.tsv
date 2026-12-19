@@ -5,19 +5,16 @@ peanuts_tests	tests/test_frontend_folder.py	UpstreamNames tests expect the old s
 peanuts_tests	tests/test_home_idle.py	StaleCheck.test_list_reads_no_pack expects the old reflection load call	-
 peanuts_tests	tests/test_host_defaults_on.py	Replay regex expects old VKA_ENV defaults for DM_VK_IMG_FAMILY and DM_VK_TBUF_STATIC	-
 peanuts_tests	tests/test_library_walk.py	Source.test_the_scanner_walks_with_it expects the old buildMap reflection	-
-peanuts_tests	tests/test_mod_play_gate.py	WiringTest.test_home_play_does_not_start_the_normal_pack_while_code_mods_wait source substring not found	-
 peanuts_tests	tests/test_nsp_direct_java.py	NspDirectJvmTest.test_jvm cannot read RomFS from nsp: native reader unavailable	-
 peanuts_tests	tests/test_packservice_rust_cutover.py	ModuleNotFoundError: No module named 'tests' when run as a script (passes under python -m unittest)	-
 peanuts_tests	tests/test_page_place.py	Hooks.test_advanced_back and test_back_from_game_returns_to_library_place ValueError substring not found	-
 peanuts_tests	tests/test_pipeline_cache_save.py	self-compiled C harness expects removed PSO_LIVE_GET and prewarm_keep symbols	-
-peanuts_tests	tests/test_play_mode.py	Wiring.test_the_launcher_renews_the_token ValueError substring not found	-
 peanuts_tests	tests/test_program_build_missing.py	ProgramBuildMissing expects the old Ondevice$Panel.programDue call	-
 peanuts_tests	tests/test_pr_ready.py	four source-pattern assertions no longer match pr_ready output	-
 peanuts_tests	tests/test_running_display.py	self-compiled C harness expects removed frame-generation symbols	-
 peanuts_tests	tests/test_sb_gw.py	self-compiled C harness expects removed DRAW_LIVE_BOOL and sb_gw symbols	-
 peanuts_tests	tests/test_settings_search.py	Advanced.test_names_exist expects the old table reflection call	-
 peanuts_tests	tests/test_setup_steps.py	ProgressCard.test_a_hidden_card_does_not_rebuild_home expects old show() source text	-
-peanuts_tests	tests/test_shader_upgrade.py	Wiring.test_launch_upgrades_before_its_shader_check expects old launch(Game card) source	-
 peanuts_tests	tests/test_shader_watch.py	OffMeansOff tests expect old DM_VK_PREWARM and PN_SHADERWATCH source	-
 peanuts_tests	tests/test_sparse_plain_default.py	Replay.test_reads_take_the_default expects the old sparse_plain_all_default source pattern	-
 peanuts_tests	tests/test_kits.py	Wiring.test_unsigned_kits_wiring expects the old Kits.shareLine(c, t, pack(c, t)) call; commit 2a14af78b changed BuildLogShare.java	-

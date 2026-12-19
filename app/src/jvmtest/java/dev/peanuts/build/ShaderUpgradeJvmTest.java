@@ -198,7 +198,7 @@ public final class ShaderUpgradeJvmTest {
         check(ShaderUpgrade.summary("a\nupgraded G v-1 -> v-2: 3 entries\n").equals("upgraded G v-1 -> v-2: 3 entries") && ShaderUpgrade.summary("x").isEmpty(), "summary");
         String k = ShaderUpgrade.refusedKey(a, CUR);
         check(k.equals(ShaderUpgrade.refusedKey(a, CUR)) && !k.equals(ShaderUpgrade.refusedKey(a, OLD)) && !k.equals(ShaderUpgrade.refusedKey(b, CUR)), "a refusal is the library's and this version's");
-        check(ShaderUpgrade.logFile(new File("/f"), "0100abcd00000000").getPath().equals("/f/upgrade/0100ABCD00000000.log"), "the log's place");
+        check(ShaderUpgrade.logFile(new File("/f"), "0100abcd00000000").getPath().equals(new File("/f/upgrade/0100ABCD00000000.log").getPath()), "the log's place");
         check(ShaderUpgrade.libraryId(junk) == null && !aid.equals(ShaderUpgrade.libraryId(b)), "ids");
 
         // ---- the job record an upgrade makes current (review M1) ----

@@ -91,7 +91,7 @@ class Decision(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_launch_upgrades_before_its_shader_check(self):
         s = read(MAIN)
-        launch = s[s.index('    void launch(Game card) {'):s.index('    private void launchModShaders(')]
+        launch = method(s, '    private void launchUpgrade(Game g, File gd, boolean dump, Runnable pickPack) {')
         self.assertRegex(launch, r'if \(dev\.peanuts\.build\.ShaderUpgradeUi\.before\(this, g\.titleId, new File\(g\.packDir\), shaderInputs\(g\.titleId\), true, \(\) -> launchModShaders\(g, gd, dump, pickPack\)\)\) return;\s*launchModShaders\(g, gd, dump, pickPack\);')
         # then the mods' own shaders (dev.peanuts.build.ModShadersUi), and only then launch's shader check
         self.assertRegex(method(s, '    private void launchModShaders('), r'if \(dev\.peanuts\.build\.ModShadersUi\.before\(this, g\.titleId, new File\(g\.packDir\), dev\.peanuts\.build\.NspDirect\.gameHome\(gd\), true, \(\) -> launchShaders\(g, gd, dump, pickPack\)\)\) return;[^\n]*\s*launchShaders\(g, gd, dump, pickPack\);')

@@ -153,17 +153,8 @@ public final class GpuDriver {
         List<String> lines = new ArrayList<>();
         env(c, titleId, fallbackTitleId, lines);
         lines.addAll(AdvancedSettings.lines(c, titleId, GameActivity.PROTECTED));
-        File files = c.getExternalFilesDir(null);
-        lines.addAll(driverFileLines(new File(files, "env.txt")));
-        lines.addAll(GameActivity.envLines(Prefs.gameEnv(c, titleId)));
-        lines.addAll(driverFileLines(new File(files, "env-" + titleId + ".txt")));
+        GameLaunchPolicy.appendUserOverrides(lines, c.getExternalFilesDir(null), titleId, Prefs.gameEnv(c, titleId));
         return DriverLaunch.usesSystem(lines);
-    }
-
-    private static List<String> driverFileLines(File file) {
-        try {
-            return file.isFile() ? GameActivity.envLines(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)) : new ArrayList<>();
-        } catch (IOException | SecurityException e) { return new ArrayList<>(); }
     }
     // PEANUTS end
 

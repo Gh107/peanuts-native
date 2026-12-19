@@ -555,7 +555,7 @@ public final class MainActivity extends Activity {
         if (!addWithPack(dir, id, pack)) return;
         String save = i.getStringExtra("save");
         if (save != null) Prefs.folder(this, "save_" + id, new File(save).getPath());
-        if (i.getBooleanExtra("run", false)) for (Game g : games) if (GameList.samePath(g.gameDir, dir.getPath())) { launch(g); break; }
+        if (i.getBooleanExtra("run", false)) for (Game g : games) if (GameList.samePath(g.gameDir, dir.getPath())) { launch(g, false); break; }
     }
 
     /** The intent without its adb control extras (AdbControl) while Prefs.adbControl refuses them: MainActivity is exported, so any app may send them (a toast and a
@@ -1470,6 +1470,11 @@ public final class MainActivity extends Activity {
     }
 
     public void launch(Game card) {
+        launch(card, true);
+    }
+
+    /** ADB and control commands keep the player's settings without asking for a RAM saver choice. */
+    public void launch(Game card, boolean interactive) {
         final Game asked = card;   // PEANUTS: the card as asked for, before its edition switch: what Play without mods starts again (modsNotReady)
         dev.peanuts.play.PlayMode.launching(this, card.titleId);   // PEANUTS: the device's player ID for Peanuts Local, made in the launcher before any start, and a fresh Nextendo game token (PlayMode)
         if (needAccess(new File(card.gameDir))) return;
@@ -1548,12 +1553,26 @@ public final class MainActivity extends Activity {
             }
             if (!playAnyway.contains(g.gameDir)) {
                 Ui.explain(this, "Untested game version", b.message + "\n\n" + PrepareText.ANYWAY_WARNING, b.detail + "\nPack: " + g.packDir)
-                        .setPositiveButton("Play anyway", (d, w) -> { playAnyway.add(g.gameDir); launch(g); })
+                        .setPositiveButton("Play anyway", (d, w) -> { playAnyway.add(g.gameDir); launch(g, interactive); })
                         .setNegativeButton("Cancel", null).show();
                 return;
             }
             android.util.Log.w("nxnative", g.titleId + ": Play anyway: " + b.kind + ": " + b.detail);
         }
+        if (interactive && RamSaver.offer(this, g.titleId)) {
+            new dev.peanuts.ui.Sheet(this).setTitle("Use RAM saver for " + g.name + "?")
+                    .setMessage("Less than 3 GiB of RAM is available. Android may close the game to free memory.\n\n"
+                            + "RAM saver stores texture data in temporary files. It can use several gigabytes of storage and slow down area loads.\n\n"
+                            + "You can change this choice in Game settings › Advanced.")
+                    .setPositiveButton("Turn on", (d, w) -> { Prefs.ramSaver(this, g.titleId, true); launchUpgrade(g, gd, dump, pickPack); })
+                    .setNeutralButton("Keep off", (d, w) -> { Prefs.ramSaver(this, g.titleId, false); launchUpgrade(g, gd, dump, pickPack); })
+                    .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        launchUpgrade(g, gd, dump, pickPack);
+    }
+
+    private void launchUpgrade(Game g, File gd, boolean dump, Runnable pickPack) {
         // PEANUTS begin: an older app version's shaders that this version's tools upgrade in place (seconds, no game files: dev.peanuts.build.ShaderUpgradeUi)
         // are upgraded first, behind a short wait; then, or when there is nothing to upgrade or the upgrade cannot be made, the launch goes on as before
         if (dev.peanuts.build.ShaderUpgradeUi.before(this, g.titleId, new File(g.packDir), shaderInputs(g.titleId), true, () -> launchModShaders(g, gd, dump, pickPack))) return;
