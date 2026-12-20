@@ -8,6 +8,8 @@ pub mod dual_src;
 pub mod facts;
 pub mod fout_comps;
 pub mod has_cap;
+mod layouts;
+mod operands;
 pub mod pool_fb;
 pub mod pos_invariant;
 pub mod precise_depth;

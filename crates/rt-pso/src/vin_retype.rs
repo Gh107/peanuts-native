@@ -7,7 +7,7 @@
 //! locations in bits 16-31 of the masks. Any other use of such a variable or chain refuses the module. The words are
 //! walked as the C function walks them, and a module it refuses is refused with the same text.
 
-use crate::words::{OP_SWITCH, op_literal, switch_words};
+use crate::words::{OP_SWITCH, switch_words};
 
 const OP_NAME: u32 = 5;
 const OP_MEMBER_NAME: u32 = 6;
@@ -69,6 +69,7 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
     let (mut t_v4f, mut t_v4u, mut t_v4i, mut p_in_v4f) = (0u32, 0u32, 0u32, 0u32);
     let mut p_in = [[0u32; 2]; 2]; // [uint/int][scalar/vec4] Input pointers that exist
     let mut first_fn = nw;
+    let mut ids = crate::operands::Ids::default();
     let mut i = 5;
     while i < nw {
         let (op, len) = (w[i] & 0xffff, (w[i] >> 16) as usize);
@@ -298,16 +299,10 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
             } else {
                 1
             };
-            for k in 1..len {
-                if !op_literal(op, k, ins, sw)
-                    && (w[i + k] as usize) < bound
-                    && cls[w[i + k] as usize] != 0
-                {
-                    return Err(format!(
-                        "opcode {op} uses a retyped input (id {})",
-                        w[i + k]
-                    ));
-                }
+            if let Some(id) = ids.uses(ins, sw == 2, |_, id| {
+                (id as usize) < bound && cls[id as usize] != 0
+            }) {
+                return Err(format!("opcode {op} uses a retyped input (id {id})"));
             }
         }
         o.extend_from_slice(ins);

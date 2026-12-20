@@ -566,3 +566,31 @@ fn pool_fixture_flags_and_truncated_input() {
     }
     assert!(!matches!(run(&SPV_PFB_FRAG[..325], 2), Ok(Some(_))));
 }
+
+#[test]
+fn pool_id_in_a_literal_is_not_an_access() {
+    // %10 is the pool. A line number or switch case may have the same bits.
+    let mut w = module(0x10300, None, None);
+    let at = starts(&w).into_iter().find(|&i| w[i] as u16 == 54).unwrap();
+    w.splice(
+        at..at,
+        [
+            ins(21, &[31, 64, 0]),
+            ins(43, &[31, 34, 1, 0]),
+            ins(52, &[31, 32, 128, 34, 34]),
+        ]
+        .concat(),
+    );
+    let at = starts(&w)
+        .into_iter()
+        .find(|&i| w[i] as u16 == 249)
+        .unwrap();
+    w.splice(
+        at..at,
+        [ins(8, &[5, 10, 10]), ins(251, &[32, 22, 1, 10, 22])].concat(),
+    );
+    assert_eq!(rewritten(&w, 0).sites, 2);
+    let at = starts(&w).into_iter().find(|&i| w[i] as u16 == 61).unwrap();
+    w.splice(at..at, ins(61, &[7, 33, 16, 0x12, 8, 10]));
+    assert!(run(&w, 0).err().unwrap().contains("opcode 61"));
+}

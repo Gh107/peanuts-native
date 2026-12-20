@@ -26,7 +26,6 @@ pub const PN_PSO_PFB_EARLY: u32 = 2;
 
 const OP_UNDEF: u32 = 1;
 const OP_LINE: u32 = 8;
-const OP_EXT_INST: u32 = 12;
 const OP_ENTRY_POINT: u32 = 15;
 const OP_EXECUTION_MODE: u32 = 16;
 const OP_TYPE_BOOL: u32 = 20;
@@ -42,6 +41,7 @@ const OP_TYPE_FORWARD_POINTER: u32 = 39;
 const OP_CONSTANT: u32 = 43;
 const OP_CONSTANT_NULL: u32 = 46;
 const OP_SPEC_CONSTANT: u32 = 50;
+const OP_SPEC_CONSTANT_OP: u32 = 52;
 const OP_FUNCTION: u32 = 54;
 const OP_FUNCTION_END: u32 = 56;
 const OP_VARIABLE: u32 = 59;
@@ -145,26 +145,6 @@ fn fresh(nb: &mut u32) -> u32 {
     id
 }
 
-/// Word `k` of an instruction of opcode `op` is a literal, not an id, among the function-body instructions that
-/// carry literals among ids (`pf_lit`).
-fn pf_lit(op: u32, k: usize) -> bool {
-    match op {
-        OP_EXT_INST => k == 4,
-        OP_LOAD => k >= 4,
-        OP_STORE => k >= 3,
-        79 => k >= 5, // OpVectorShuffle: its components
-        81 => k >= 4, // OpCompositeExtract: its indices
-        82 => k >= 5, // OpCompositeInsert
-        OP_SELECTION_MERGE => k == 2,
-        OP_LOOP_MERGE => k >= 3,
-        OP_BRANCH_CONDITIONAL => k >= 4, // branch weights
-        OP_SWITCH => k >= 3 && (k - 3) & 1 == 0,
-        87 | 88 | 91 | 92 | 95 | 98 => k == 5, // image operands' mask (the operands after it are ids)
-        89 | 90 | 93 | 94 | 96 | 97 => k == 6,
-        _ => false,
-    }
-}
-
 fn mem_write(op: u32) -> bool {
     matches!(
         op,
@@ -236,6 +216,7 @@ fn pass(
     let (mut first_fn, mut first_annot, mut last_ep) = (nw, nw, nw);
     let mut first_decl = nw;
     // What the rewrite needs: types, the pool's variables, the sites, and whether a pixel shader's tests can run early
+    let mut ids = crate::operands::Ids::default();
     let mut i = 5;
     while i < nw {
         let (op, len) = (w[i] & 0xffff, w[i] >> 16);
@@ -309,7 +290,7 @@ fn pass(
             }
         } else if matches!(
             op,
-            OP_CONSTANT | OP_SPEC_CONSTANT | OP_CONSTANT_NULL | OP_UNDEF
+            OP_CONSTANT | OP_SPEC_CONSTANT | OP_SPEC_CONSTANT_OP | OP_CONSTANT_NULL | OP_UNDEF
         ) && len >= 3
             && x[2] < bound32
         {
@@ -373,12 +354,21 @@ fn pass(
                 }
                 nsites += 1;
             }
-            for (k, &id) in x.iter().enumerate().skip(1) {
-                if id < bound32 && pool[id as usize] && !(site && k == 3) && !pf_lit(op, k) {
-                    return Err(format!(
-                        "the texture pool used by opcode {op}, not a one-index access chain"
-                    ));
-                }
+            let wide = op == OP_SWITCH
+                && len > 3
+                && rt
+                    .get(x[1] as usize)
+                    .and_then(|&t| ity.get(t as usize))
+                    .is_some_and(|t| t & 0xff == 64);
+            if ids
+                .uses(x, wide, |k, id| {
+                    id < bound32 && pool[id as usize] && !(site && k == 3)
+                })
+                .is_some()
+            {
+                return Err(format!(
+                    "the texture pool used by opcode {op}, not a one-index access chain"
+                ));
             }
         }
         i += l;
@@ -1179,7 +1169,7 @@ pub fn relay_vertex(
             }
         } else if matches!(
             op,
-            OP_CONSTANT | OP_SPEC_CONSTANT | OP_CONSTANT_NULL | OP_UNDEF
+            OP_CONSTANT | OP_SPEC_CONSTANT | OP_SPEC_CONSTANT_OP | OP_CONSTANT_NULL | OP_UNDEF
         ) && l >= 3
             && x[2] < bound32
         {
