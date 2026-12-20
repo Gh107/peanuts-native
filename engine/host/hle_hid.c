@@ -33,11 +33,8 @@ _Static_assert(sizeof(NpadState) == 0x28, "NpadState");
 // their own path because a connected controller publishes its whole state on every change (a DualShock 4's sticks change all the time), which overwrote them on the shared one;
 // the separate paths also keep scripted input out of DM_REC, which records the physical ones (rec_read)
 static _Atomic uint64_t g_btn, g_axes, g_latch, g_sc_btn, g_sc_axes, g_sc_latch, g_pad_btn[DM_PLAYERS], g_pad_axes[DM_PLAYERS], g_pad_latch[DM_PLAYERS];
-// PEANUTS begin: the companion's virtual pad (engine/peanuts: the runtime's buttons and sticks for player 1) has a path of its own, ORed with the keyboard / touch one. On the
-// shared path each of its updates (a stick back to the centre, a button let go: whole states, as a connected controller publishes) wrote over a button held on the
-// on-screen controls, which the game then no longer read while the controls still drew it held, until the finger moved again
+// Keep the companion's pad separate. Its releases must not clear buttons still held on the touchscreen.
 static _Atomic uint64_t g_cp_btn, g_cp_axes, g_cp_latch;
-// PEANUTS end
 static _Atomic int64_t g_sampling = 1 << 16;   // starts high so the history entries below the newest keep positive sampling numbers
 static uint64_t pack(int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     return (uint64_t)(uint16_t)lx | (uint64_t)(uint16_t)ly << 16 | (uint64_t)(uint16_t)rx << 32 | (uint64_t)(uint16_t)ry << 48;
@@ -513,6 +510,7 @@ static void rec_start(void) {
     LOG("DM_REC: recording player 1's input to %s as DM_KEYS steps in presented frames", e);
 }
 
+__attribute__((weak)) void vka_latency_sample(void);
 static void fill(NpadState *s, uint32_t id, uint32_t style) {
     styles_now("[RED] the game reads a controller's state without having set its supported styles");   // PEANUTS: a no-op once they are set
     memset(s, 0, sizeof *s);
@@ -524,6 +522,7 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     uint64_t b = 0; int32_t a[4] = {0};
     if (!pl) {
         keys_sync();   // DM_KEYS frame steps due in this frame, before the read
+        if (vka_latency_sample) vka_latency_sample();
         b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0) | atomic_load(&g_cp_btn) | atomic_exchange(&g_cp_latch, 0);   // PEANUTS: and the companion's pad
         uint64_t k = atomic_load(&g_axes), cp = atomic_load(&g_cp_axes); for (int i = 0; i < 4; i++) a[i] = pick(ax(k, i), ax(cp, i));
     }

@@ -705,6 +705,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Found on:** [Breath of the Wild](../../games/01007EF00011E000/README.md), a 30 fps Turnip run on Thor at its nominal 120 Hz setting. The sampled steady scene has no shader-library loads and almost no new pipeline work. Device comparison of this clock correction is pending; it is not a fix for unrelated long CPU or GPU stalls.
 - **Check:** `make -C engine/host/tests GAME=<title ID> android-panel` measures the 118.52 Hz synthetic panel from nominal 120 Hz, verifies 120/60/40/30 clock fitting, tests both sides of the 2 % boundary and incompatible rates, and keeps a 30 fps producer and desired-present grid in phase for 2,000 frames. The regression fails with the old 1 % fit.
 
+### A fast acquire clock with a slower frame limit (Android)
+
+- **Symptom:** The panel line reports `acquire pacer 8.333 ms a frame (fallback: no whole number of refreshes)` with a 60 fps limit on a 60 Hz display.
+- **Cause:** The acquire slots use the nominal present interval. The frame limiter independently fits 60 fps to the measured refresh, and the presentation grid uses the longer of the limit and the nominal interval. The fallback alone does not show that a frame missed its deadline.
+- **Fix:** Check the on-screen refresh counts and late grid restarts first. For long guest waits, `ms after signal` includes scheduling delay and reacquiring the host lock. The rest of that wait elapsed before the signal. For a controlled comparison, `DM_VK_PACE_FLOOR=1` lengthens short texture reuse slots to one refresh. It defaults off and leaves the frame limit and vi event alone. Its effect on stutter is unverified.
+- **Found on:** [Kirby and the Forgotten Land](../../games/01004D300C5AE000/README.md).
+
 ### The driver's refresh alternating between nominal and measured read as a mode change (Android)
 
 - **Symptom:** (PEANUTS, Android) at 120 Hz the log has a pair of `[vk] display refresh 117.9x Hz` / `display refresh 120.00 Hz` lines every few seconds (34 and 40 in two runs of about five minutes on an AYN Thor), and with frame generation on the `panel up to frame` lines now and then say `the driver's figure, not measured yet` in the middle of a steady scene.

@@ -7,6 +7,7 @@
 #include <android/native_window.h>
 #include <vulkan/vulkan_android.h>
 #include <pthread.h>
+#include "../../include/pn_scheduler.h"
 #include <stdatomic.h>
 #include <string.h>
 #include <stdlib.h>   // PEANUTS: getenv/atoi (vka_red_repeat)
@@ -872,13 +873,13 @@ int vka_present_origin_ll(void);   // PEANUTS: the presented window's origin (vk
 int vka_queue_origin_ll(void);   // the submitting queue's raster origin (nvnQueueBuilder flags): the winding flips with it
 int vka_depth_zero(void);        // nvnDeviceSetDepthMode NEAR_IS_ZERO (else GL's near = -w)
 void vka_present_init(void);
+PnLatencyScene vka_latency_benchmark(unsigned frame);
+void vka_latency_draw(uint64_t frame, uint64_t submitted);
 // The overlay's counts (vka_fps.c): each image the present thread handed to the swapchain (shown), the game's own or a generated one; frame generation's state
 void vka_fps_note(int shown, int generated);
 void vka_fps_fg(int state, int mult);
-// PEANUTS(upstream-candidate): Frame generation (vka_framegen.c; LSFG in lsfg/, GPL-3.0-or-later): for the game frame about to be presented (its window texture, crop, period, timeline value, NVN format,
-// and the previous game frame's display-acquire and game-wait durations in seconds), the images
-// to present before it (gen, at most VKA_FG_MAX, the present takes its own references), how long each image of this frame should stay (hold, seconds; 0 = the game's period)
-// and the output period for the window's frame rate (0 = frame generation off). Present thread only
+// Present thread only. LSFG reads the game frame and prior acquire/GPU waits. It returns up to VKA_FG_MAX images
+// before the game frame, the hold in seconds per image and the output period (zero when off). The present takes its own references.
 enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period);   // PEANUTS(upstream-candidate): acq_s, game_wait_s

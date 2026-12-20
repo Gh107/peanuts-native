@@ -134,63 +134,22 @@ static struct { ROT_FNS(VKA_DECL) } rk;   // loaded here: the replay's table (vk
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp[2]; } g_rot;
 static int rot_rotates(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
 static int rot_quarter(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
-static int stretch_wanted(void) {
+// Read live settings once per use, with the same defaults before startup and without rt-config.
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->picture_stretch, memory_order_acquire) ? 1 : 0;
+#define PRESENT_LIVE(field, fallback) \
+    ({ struct PnLiveControls *ctl = vka_rt_live(); \
+       ctl ? atomic_load_explicit(&ctl->field, memory_order_acquire) : (fallback); })
 #else
-    return 0;
+#define PRESENT_LIVE(field, fallback) (fallback)
 #endif
-}   // Game settings › Display: Stretch to screen
-static int picture_size(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int pct = live ? (int)atomic_load_explicit(&live->picture_size_pct, memory_order_acquire) : 100;
-    return vka_fit_size(pct);
-#else
-    return vka_fit_size(100);
-#endif
-}   // the in-game panel's Picture size, % of the fitted (or stretched) size
-static int rot_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live ? (atomic_load_explicit(&live->pretransform, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    return 1;
-#endif
-}   // live: a change makes a new swapchain (present_one)
-static int present_nearest(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->present_nearest, memory_order_acquire) ? 1 : 0;
-#else
-    return 0;
-#endif
-}
-static int present_trace_on(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->present_trace, memory_order_acquire) ? 1 : 0;
-#else
-    return 0;
-#endif
-}
-static int present_grid_on(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live ? (atomic_load_explicit(&live->present_grid, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    return 1;
-#endif
-}
-static int pace_panel_on(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live ? (atomic_load_explicit(&live->pace_panel, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    return 1;
-#endif
-}
+static int stretch_wanted(void) { return PRESENT_LIVE(picture_stretch, 0); }
+static int picture_size(void) { return vka_fit_size(PRESENT_LIVE(picture_size_pct, 100)); }
+static int rot_wanted(void) { return PRESENT_LIVE(pretransform, 1); }
+static int present_nearest(void) { return PRESENT_LIVE(present_nearest, 0); }
+static int present_trace_on(void) { return PRESENT_LIVE(present_trace, 0); }
+static int present_grid_on(void) { return PRESENT_LIVE(present_grid, 1); }
+static int pace_panel_on(void) { return PRESENT_LIVE(pace_panel, 1); }
+static int pace_floor_on(void) { return PRESENT_LIVE(pace_floor, 0); }
 // rk's functions, loaded once for the rotated copy and the FSR passes: 1 = loaded
 static int rk_load(void) {
     static int ok = -1;
@@ -339,23 +298,10 @@ static void rot_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
 static struct { int state; VkFormat fmt; VkPipeline easu, rcas, easu_sc; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME][2]; VkSampler samp;
                 VkImage mid[NFRAME]; VkDeviceMemory mem[NFRAME]; VkImageView view[NFRAME]; uint32_t mw[NFRAME], mh[NFRAME]; } g_fsr;
 static int g_sgsr_failed;   // PEANUTS: SGSR 1's pipeline could not be made (sgsr_ready): DM_VK_PRESENT_SGSR then falls back to FSR 1, the upscale the SGSR 1 choice had before
-static int sgsr_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->present_sgsr, memory_order_acquire) ? 1 : 0;
-#else
-    return 0;
-#endif
-}
+static int sgsr_wanted(void) { return PRESENT_LIVE(present_sgsr, 0); }
 static int fsr_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int fsr = live && atomic_load_explicit(&live->fsr_enabled, memory_order_acquire) ? 1 : 0;
-    return fsr || (g_sgsr_failed && sgsr_wanted());
-#else
-    return 0;
-#endif
-}   // PEANUTS: the fallback
+    return PRESENT_LIVE(fsr_enabled, 0) || (g_sgsr_failed && sgsr_wanted());
+}
 static float fsr_sharp_stops(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
@@ -567,13 +513,8 @@ static void onepass_draw(VkCommandBuffer cb, uint32_t idx, VkPipeline pipe, VkPi
 // 0 = the look's own) sets the number of scanlines over the picture's height; each look keeps its lines at least 3 screen pixels apart, so that they do not alias
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp; } g_crt;
 static int crt_mode(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    uint32_t m = live ? atomic_load_explicit(&live->crt_mode, memory_order_acquire) : 0u;
+    uint32_t m = PRESENT_LIVE(crt_mode, 0u);
     return m >= 1u && m <= 5u ? (int)m : 0;
-#else
-    return 0;
-#endif
 }
 // The layout, sets and sampler once, the pipeline per swapchain format: 1 = ready. A failure is logged once and leaves the present's own scaling
 static int crt_ready(VkFormat fmt) {
@@ -711,14 +652,7 @@ static struct {
     VkPipeline pipe; VkFormat fmt; VkDescriptorPool pool; VkDescriptorSet set;
     uint64_t gen; int w_[OVL_SLOTS], h_[OVL_SLOTS], y[OVL_SLOTS];               // what the image holds
 } g_ovl;
-static int ovl_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live ? (atomic_load_explicit(&live->overlay_visible, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    return 1;
-#endif
-}
+static int ovl_wanted(void) { return PRESENT_LIVE(overlay_visible, 1); }
 
 int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride) {
     if (slot < 0 || slot >= OVL_SLOTS) return 0;
@@ -962,12 +896,54 @@ static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved
 static vkpanel g_panel; static vkgrid g_grid;
 static _Atomic uint64_t g_panel_ns, g_panel_seed;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
+// DM_VK_LATENCY. Rust owns ticket history and deadlines. Only the acquire thread sleeps.
+static _Atomic int lat_mode;
+static int vka_latency_mode(void) { return atomic_load_explicit(&lat_mode, memory_order_relaxed); }
+void vka_latency_draw(uint64_t frame, uint64_t submitted) {
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_draw(frame, submitted), (void)0);
+}
+void vka_latency_limit(uint64_t arrived, uint64_t next, uint64_t period) {
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_limit(arrived, next, period), (void)0);
+}
+void vka_latency_sample(void) {
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_sample(now_ns()), (void)0);
+}
+static int local_play(void);
+uint64_t vka_latency_begin(uint64_t frame, uint64_t period) {
+    int mode = vka_latency_mode();
+    if (!mode) return 0;
+    // Match the real frame cap even when a title declares a faster display tick.
+    int nxhost_fps_limit_get(void) __attribute__((weak));
+    int limit = nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
+    if (limit > 0 && period < 1000000000ull / limit) period = 1000000000ull / limit;
+    int coop = local_play();
+    period = vkpanel_tick(period, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), coop);
+    uint64_t start = now_ns();
+    uint64_t target = PN_SCHED(pn_sched_latency_begin(start, frame, period, mode == 2 && !coop), 0);
+    if (!target) return 0;
+    struct timespec ts = {(time_t)(target / 1000000000), (long)(target % 1000000000)};
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+    uint64_t woke = now_ns();
+    PN_SCHED(pn_sched_latency_woke(start, target, woke), (void)0);
+    return woke - start;
+}
+PnLatencyScene vka_latency_benchmark(unsigned frame) {
+    const PnLatencyScene normal = {.draws = 1, .instances = 1};
+    if (!vka_latency_mode()) return normal;
+    mtl_set_frame(frame + 1);
+    vka_latency_begin(frame + 1, 16666667);
+    vka_latency_sample();
+    return PN_SCHED(pn_sched_latency_scene(frame), normal);
+}
 static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
 static void timing_poll(void) {
     if (!V.display_timing || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
     if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
-    for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+    for (uint32_t i = 0; i < n; i++) {
+        pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+        if (vka_latency_mode()) PN_SCHED(pn_sched_latency_shown(pt[i].presentID, pt[i].actualPresentTime), (void)0);
+    }
     // PEANUTS: raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
     if (present_trace_on()) for (uint32_t i = 0; i < n; i++)
         VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
@@ -1312,6 +1288,8 @@ static int present_one(const pq_item *it) {
     vka_qhold_add(0, th1 - th0); vka_qhold_add(1, now_ns() - th1);
     pthread_mutex_unlock(&V.qmu);
     g_fr[k].held = im;
+    if (vka_latency_mode() && (!pr || pr == VK_SUBOPTIMAL_KHR))
+        PN_SCHED(pn_sched_latency_submit(it->ticket, th1, now_ns()), (void)0);
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // PEANUTS: texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
@@ -1357,6 +1335,10 @@ static void *present_main(void *arg) {
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_pw ? it.fence : 0; gi.hold = hold; vka_fps_note(present_one(&gi), 1); }   // PEANUTS: gi.fence (DM_LSFG_GEN_PREWAIT)
         it.hold = ng ? hold : game_period;
         int shown = present_one(&it);
+        if (vka_latency_mode()) {
+            const char *report = PN_SCHED(pn_sched_latency_complete(it.ticket, g_fg_on, g_fg_acq_ns, g_fg_gpu_ns, mtl_gpu_ms), NULL);
+            if (report) VLOG("latency: mode=%d driver=%d %s", vka_latency_mode(), V.driver_id, report);
+        }
         vka_tex_drop(it.pin);   // PEANUTS(upstream-candidate): the game's present's hold (vka_present_fill)
         prev_acq_ns = g_fg_acq_ns; prev_gpu_ns = g_fg_gpu_ns;   // PEANUTS(upstream-candidate)
         // The game's present already counted this frame (hle_nvn.c dump_frame calls dm_guest_frame_tick, the `[nvn] frame` count): a second tick here ran the
@@ -1371,6 +1353,17 @@ static void *present_main(void *arg) {
     return NULL;
 }
 void vka_present_init(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const struct PnEngineConfig *cfg = vka_rt_cfg();
+    if (cfg && cfg->present.latency_mode) {
+        vka_backend_class_t backend = vka_hal_backend();
+        int adreno = backend == VKA_BACKEND_TURNIP || backend == VKA_BACKEND_QUALCOMM_STOCK;
+        int mode = PN_SCHED(adreno ? cfg->present.latency_mode : 1, ((void)adreno, 0));
+        VLOG("latency: requested=%d effective=%d driver=%d version=%#x device=%#x timing=%d",
+             cfg->present.latency_mode, mode, V.driver_id, V.props.driverVersion, V.props.deviceID, V.display_timing);
+        atomic_store(&lat_mode, mode);
+    }
+#endif
     pthread_t th;
     if (pthread_create(&th, NULL, present_main, NULL)) { VRED("cannot start the present thread"); return; }
     pthread_detach(th);
@@ -1390,6 +1383,7 @@ uint64_t vka_present_reserve(void) {
         vka_wd_leave(wd);
     }
     uint64_t tk = ++g_pq_in;
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_reserve(tk, now_ns()), (void)0);
     pthread_mutex_unlock(&g_pmu);
     return tk;
 }
@@ -1471,6 +1465,11 @@ static int local_play(void) {
 uint64_t vka_panel_tick(uint64_t period_ns) {
     return vkpanel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
 }
+// Only texture reuse is under test. Leave the guest vsync clock and the selected cap independent.
+uint64_t vka_acquire_tick(uint64_t period_ns) {
+    uint64_t p = atomic_load_explicit(&g_panel_ns, memory_order_relaxed);
+    return vkpanel_acquire_tick(period_ns, p, pace_panel_on(), local_play(), pace_floor_on());
+}
 // One line per statistics window of the game's thread (hle_nvn.c tsummary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
 // many refreshes each game frame stayed on screen. iv_ms: the window's on-screen intervals (-1 discarded, 0 no reading); nominal_ns / tick_ns: the pacer's period on
 // the host's clock and the one it used at the last present
@@ -1485,7 +1484,9 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
         double k = floor(iv_ms[i] / ref + 0.5); h[k < 2 ? 1 : k > 3 ? 4 : (int)k]++;
     }
     const char *src = !nominal_ns ? "no pacing" : !pace_panel_on() ? "fallback: DM_VK_PACE_PANEL=0" : !p ? "fallback: no measured refresh"
-                    : local_play() ? "fallback: local play" : vkpanel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
+                    : local_play() ? "fallback: local play"
+                    : pace_floor_on() && nominal_ns < p && tick_ns == p ? "panel: one refresh, period under one refresh"
+                    : vkpanel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
     int rs = &nxhost_peanuts_rt_state ? nxhost_peanuts_rt_state() : -1; char comp[64];
     if (rs == 1) snprintf(comp, sizeof comp, "loaded, its page asked for %u times", &peanuts_frame_polls ? peanuts_frame_polls() : 0);
     else snprintf(comp, sizeof comp, "%s", rs < 0 ? "not in this build" : rs == 0 ? "pending" : rs == 2 ? "none" : "refused");

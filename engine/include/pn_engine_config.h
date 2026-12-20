@@ -1517,6 +1517,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) pace_panel;
     /**
+     * `DM_VK_PACE_FLOOR`: pace a period shorter than one panel refresh at one refresh (default `false`).
+     */
+    PN_ATOMIC(bool) pace_floor;
+    /**
      * `DM_VK_HANG_EXIT`: shut down host on GPU hang (default `true`).
      */
     PN_ATOMIC(bool) hang_exit;
@@ -2196,6 +2200,10 @@ typedef struct PnPresentConfig {
      * `DM_VK_PRESENT_TL_NO_PREWAIT`: skip CPU prewait under host-signalled timelines (default `false`).
      */
     bool tl_no_prewait;
+    /**
+     * DM_VK_LATENCY: 0 off, 1 measure, 2 adaptive pacing with measurements.
+     */
+    uint8_t latency_mode;
 } PnPresentConfig;
 
 /**

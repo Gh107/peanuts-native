@@ -83,6 +83,11 @@ static inline uint64_t vkpanel_fit(uint64_t period_ns, uint64_t panel_ns) {
 static inline uint64_t vkpanel_tick(uint64_t period_ns, uint64_t panel_ns, int on, int local_play) {
     return panel_ns && on && !local_play ? vkpanel_fit(period_ns, panel_ns) : period_ns;
 }
+// DM_VK_PACE_FLOOR experiments with texture reuse only. The limiter and vi still use vkpanel_tick.
+static inline uint64_t vkpanel_acquire_tick(uint64_t period_ns, uint64_t panel_ns, int on, int local_play, int floor_on) {
+    if (floor_on && on && !local_play && period_ns && period_ns < panel_ns) return panel_ns;
+    return vkpanel_tick(period_ns, panel_ns, on, local_play);
+}
 // The grid point nearest to t, and the first one at or after t (the grid: anchor + i * r, on both sides of the anchor)
 static inline uint64_t vkpanel_near(uint64_t anchor, uint64_t r, uint64_t t) {
     if (t >= anchor) return anchor + (t - anchor + r / 2) / r * r;

@@ -392,6 +392,8 @@ pub struct PnLiveControls {
     pub present_by_storage: AtomicBool,
     /// `DM_VK_PACE_PANEL`: pace acquire on measured panel refresh (default `true`).
     pub pace_panel: AtomicBool,
+    /// `DM_VK_PACE_FLOOR`: pace a period shorter than one panel refresh at one refresh (default `false`).
+    pub pace_floor: AtomicBool,
     /// `DM_VK_HANG_EXIT`: shut down host on GPU hang (default `true`).
     pub hang_exit: AtomicBool,
     /// `DM_VK_TL_POLL`: poll timeline counter instead of `vkWaitSemaphores` (default `false`).
@@ -758,6 +760,7 @@ impl PnLiveControls {
             present_trace: AtomicBool::new(false),
             present_by_storage: AtomicBool::new(true),
             pace_panel: AtomicBool::new(true),
+            pace_floor: AtomicBool::new(false),
             hang_exit: AtomicBool::new(true),
             tl_poll: AtomicBool::new(false),
             done_last: AtomicBool::new(false),
@@ -1095,6 +1098,9 @@ impl PnLiveControls {
             }
             "DM_VK_PACE_PANEL" => {
                 self.pace_panel.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+            }
+            "DM_VK_PACE_FLOOR" => {
+                self.pace_floor.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
 
             // ---- Device / GPU floor / Timeline live controls ----
@@ -1918,6 +1924,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_PRESENT_TRACE",
     "DM_VK_PRESENT_BY_STORAGE",
     "DM_VK_PACE_PANEL",
+    "DM_VK_PACE_FLOOR",
     "DM_VK_HANG_S",
     "DM_VK_HANG_EXIT",
     "DM_VK_WATCHDOG",

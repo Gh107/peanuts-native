@@ -67,6 +67,11 @@
 #define PN_AUDIO_CONCEAL_MAX_CHANNELS 8
 
 /**
+ * Capacity of the standalone benchmark's draw command buffer.
+ */
+#define PN_LATENCY_MAX_DRAWS 64
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -222,6 +227,16 @@ typedef struct PnAudioConceal {
 } PnAudioConceal;
 
 /**
+ * Same workload for both drivers and both scheduling modes. The first draw
+ * must stay unchanged for the ordinary graphics self-test readback checks.
+ */
+typedef struct PnLatencyScene {
+    uint32_t draws;
+    uint32_t instances;
+    bool green;
+} PnLatencyScene;
+
+/**
  * The watchdog's state between looks.
  */
 typedef struct PnWatchdog {
@@ -334,6 +349,48 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
                                  uint64_t data,
                                  uint64_t gap,
                                  uint32_t ch);
+
+struct PnLatencyScene pn_sched_latency_scene(uint32_t frame);
+
+/**
+ * First and last player-one reads between reservations. Neither proves
+ * the game consumed that sample for this frame.
+ */
+void pn_sched_latency_sample(uint64_t now);
+
+/**
+ * First successful draw submission per replay frame, independent of copy tickets.
+ */
+void pn_sched_latency_draw(uint64_t frame, uint64_t submitted);
+
+/**
+ * Monotonic arrival at the host limiter and the next frame's absolute deadline.
+ */
+void pn_sched_latency_limit(uint64_t arrived, uint64_t next, uint64_t period);
+
+uint64_t pn_sched_latency_begin(uint64_t now, uint64_t frame, uint64_t period, bool adaptive);
+
+void pn_sched_latency_woke(uint64_t start, uint64_t target, uint64_t woke);
+
+void pn_sched_latency_reserve(uint64_t id, uint64_t now);
+
+void pn_sched_latency_submit(uint64_t id, uint64_t submit, uint64_t returned);
+
+/**
+ * Only VK_GOOGLE_display_timing feedback belongs here. A successful return
+ * from vkQueuePresentKHR cannot tell us when a frame reached the display.
+ */
+void pn_sched_latency_shown(uint32_t id, uint64_t shown);
+
+/**
+ * Called once per real ticket. gpu_ms reads completed timestamp counters only.
+ * The returned string, if any, lasts until the next report on this thread.
+ */
+const char *pn_sched_latency_complete(uint64_t id,
+                                      bool generating,
+                                      uint64_t acquire,
+                                      uint64_t fence,
+                                      double (*gpu_ms)(uint64_t));
 
 /**
  * # Safety

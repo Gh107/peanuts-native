@@ -947,6 +947,9 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (!r && !signal && g_slot[ks].vf) g_slot[ks].vf_on = 1;   // (no fence made: the slot waits for the timeline, as a signalled one)
     g_t_cm_sub += now_ns() - tc1;
     g_hrec[fence % NHREC].sub_ns = now_ns();
+    // Tag replay with the originating game frame, even when the producer is ahead.
+    if (!r && g_job_frame_set && g_stat_draws > g_sub_draws0)
+        vka_latency_draw(g_job_frame, g_hrec[fence % NHREC].sub_ns);
     g_slot[(g_slot_i - 1) % NSLOT].fence = fence;
     if (vka_nan_on() || vka_texstats_on()) vka_nan_commit(fence);
     vka_scratch_retire(fence);

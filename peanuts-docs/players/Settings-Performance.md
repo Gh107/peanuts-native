@@ -101,6 +101,17 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 | **Pause on return** | Returning from the background shows the game paused until a tap. | On |
 | **Extra environment** | One `KEY=VALUE` line per setting, for testers. | None |
 
+## Low latency (experimental)
+
+In **Settings › Graphics**, choose **Measure only** to log frame timing or **Adaptive** to try reducing input delay on
+Qualcomm's system driver or Turnip. The change takes effect the next time you start a game. Adaptive waits to start
+work when frames are already queued. If motion becomes uneven, return to **Off**, the default.
+
+To compare without a game, open **Settings › Help › Latency benchmark**. Run **Baseline**, then **Adaptive** with
+the same GPU driver. Lower times mean a newer synthetic input sample reached that stage of rendering. **Submit only**
+means the driver supplied no display time for that window. Compare results with the same label. The test does
+not measure the time from a physical button press to the screen lighting up.
+
 ## Frame generation
 
 - **What it does:** adds generated frames between the game's frames, using Lossless Scaling frame generation (`crates/rt-framegen`) and a `Lossless.dll` you already own: the app looks in `Documents/Emulation/bios`, `Switch2` and `Download` on the phone's storage and copies the first it finds, or you pick one in **Lossless.dll source** with **Pick Lossless.dll**. Without a usable file the overlay says LSFG is unavailable.

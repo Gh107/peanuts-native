@@ -12,7 +12,9 @@
 
 pub mod audio;
 pub mod conceal;
+pub mod latency;
 pub mod watchdog;
+pub use latency::*;
 
 pub use audio::{
     PN_AUDIO_DEPTH_DEFAULT_MAX, PN_AUDIO_DEPTH_DEFAULT_MIN, PN_AUDIO_DEPTH_RAISE_AT,

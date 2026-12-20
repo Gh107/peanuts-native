@@ -305,6 +305,65 @@ GPU time and the frame's timeline, live: `nxctl.sh env DM_VK_GPUPROF=50` times o
 
 `DM_VK_SHADER_STATS=1` logs the shader sets a scene spends its draws and vertices on; `DM_VK_BISECT=<stage>:<mask>:<value>` drops the draws whose shader of that stage matches, live, to halve your way to one shader; `DM_VK_SKIP_FS` drops one pixel shader's draws; `DM_VK_SPV_OVERRIDE=<original.spv>:<patched.spv>` swaps a hand-edited module in (matched by its bytes, restart), so a fix can be tried in the shader before the translator or the host is touched ([env switches](../../reference/env_switches.tsv)).
 
+## Latency benchmark
+
+Use the test app on Snapdragon with Adreno 8xx, including 830 and 840. No game, pack or controller is needed.
+In **Settings → Graphics → GPU driver**, choose the system driver. In **Settings → Help → Latency benchmark** run **Baseline**.
+Return with Back and save the log after each run. Repeat with **Adaptive**, then run both on the selected Turnip build.
+Keep display mode, power policy and initial temperature consistent. Repeat in reverse order to check for heating.
+The choice in this benchmark only affects that run. The existing **Graphics self-test** stays separate.
+
+The benchmark targets 60 fps at 1280×720. The first 120 frames warm up the graphics path and check readback.
+The next four windows each use 120 frames. The final 16 frames give the driver time to return timing data.
+
+| Window end | Work per frame |
+|---|---|
+| 240 | One textured triangle |
+| 360 | 64 separate draws |
+| 480 | 64 instances in one draw |
+| 600 | One instance with a burst of 128 every 15 frames |
+
+The square changes color every 30 frames. The sample is a synthetic controller read at the start of work.
+The screen reports median and p95 sample-to-display time and the count of measured frames.
+In adaptive mode, “delayed” counts frames where the controller waited before taking the synthetic sample.
+Without actual display timestamps it labels the earlier measurement **Submit only**. Compare like metrics within a driver.
+The graphics PASS checks rendering correctness. A speedup requires a measured improvement across runs.
+
+Each `[vk] latency:` window logs median milliseconds, p95 milliseconds and sample count. A count of zero means unavailable.
+`produce` covers acquire return to present reservation, including any thread waits. `gpu` uses completed GPU timestamp queries.
+`reserve_submit` includes replay and queue waits. `acquire` and `fence_wait` time the swapchain acquire and CPU prewait.
+`submit_return` runs from copy submission through the present call. These intervals overlap.
+`pending_mean` counts outstanding host tickets at acquire. `slept` counts delayed starts, and `sleep` includes zero waits.
+`sample_submit` ends after the Vulkan copy submit. Only actual driver feedback contributes to `sample_shown` and
+`display_interval`. `misses` counts consecutive display gaps exceeding 1.5 game periods. `failed` counts missing successful submissions.
+Check interval p95, misses, failed submissions, sample count and clock stability alongside latency.
+
+For games, **Settings → Graphics → Low latency (experimental)** takes effect on the next launch. The equivalent startup
+switch is `DM_VK_LATENCY` with `0` off (default), `1` measure only, or `2` adaptive. Adaptive is available on both Adreno
+backends selected by the HAL. Other backends fall back to measurement. The controller skips extra pacing for local play,
+frame generation, stale timing, missed budgets and frames whose pad read already happened. Deterministic runs bypass this acquire hook.
+
+With a host frame limit, `pre_cap` measures work and waits from the end of acquire pacing to the limiter.
+`cap_slack` is the time remaining until the limiter's current deadline when the game reaches it, excluding wake-up delay.
+Adaptive can move part of that wait before input sampling. It leaves the final limiter in place.
+Each window counts capped starts by decision. `shift` requested a later start, `warm` collected stable frames,
+`busy` had insufficient spare time and `reset` rejected stale timing, a rate change or a miss.
+`read` means a controller sample was already present, `off` means pacing was disabled and `fifo` used queue timing without a host deadline.
+`untracked` means the capped scheduler lacked a recent matching poll, draw submission or GPU timing.
+`render_busy` means the predicted GPU budget ruled out delaying the start.
+Compare the same scene in Measure only and Adaptive. A nonzero `slept` confirms intervention.
+Check whether `sample_shown` fell without more misses. The last pad read before reservation may not be the input used for that frame.
+
+Compare `poll_shown` as well. It starts at the first player-one controller read between reservations, while
+`sample_shown` starts at the last. Neither identifies the game's input consumption point. `poll_offset` is the
+time from the paced start to the first read. From that read, `poll_draw` ends at the first successful Vulkan
+submission of a draw-bearing replay batch tagged with the game frame, and `poll_submit` ends at the display copy
+submission. These are CPU timestamps after submission, distinct from completion on the GPU.
+`render_room` estimates how long acquire can wait while leaving time for the read, replay and GPU work.
+Check the sample counts, since a missing or out-of-order timestamp is excluded.
+The input proxy pairs the latest player-one pad read with the next real present. A game may process that input later.
+Neither the proxy nor the benchmark measures physical input-to-photon latency.
+
 ## Test 2: graphics self-test
 
 No game or pack needed: it checks the Vulkan device, placed guest memory, the NVN replay (clears, copies, a draw and a compute dispatch through the shader library path) and the present on the phone. Install the APK (step 2), start the log on the Mac, open nxnative and tap **Graphics self-test**:

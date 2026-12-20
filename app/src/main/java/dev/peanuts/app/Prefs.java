@@ -471,6 +471,12 @@ public final class Prefs {
      */
     static boolean testerRows(Context c) { return of(c).getBoolean("tester_rows", false); }
     static void testerRows(Context c, boolean on) { of(c).edit().putBoolean("tester_rows", on).commit(); }
+    static final String[] LATENCY = {"Off", "Measure only", "Adaptive - Qualcomm and Turnip"};
+    static int latency(Context c) {
+        int m = of(c).getInt("vk_latency", 0);
+        return m >= 0 && m < LATENCY.length ? m : 0;
+    }
+    static void latency(Context c, int mode) { of(c).edit().putInt("vk_latency", mode).commit(); }
     /** Whether a game shows the simple Resolution only: its profile has Resolution presets and the tester rows are off */
     public static boolean simpleRes(Context c, String titleId) { return !testerRows(c) && !ResPresets.presets(Profile.of(titleId)).isEmpty(); }
     /** Whether the player chose this game's Resolution: a preset or Advanced, or (from before the presets) its own window or 3D scene */

@@ -105,6 +105,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_FRAME_RATE",
     "DM_VK_FRAME_RATE_HOLD",
     "DM_VK_PRESENT_TL_NO_PREWAIT",
+    "DM_VK_LATENCY",
     "DM_VK_PRESENT_PREWAIT",
     "DM_VK_PRESENT_GATE_WAIT",
     "DM_VK_TEST_HANG",
@@ -114,6 +115,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_PRESENT_BY_STORAGE",
     "DM_FPS",
     "DM_VK_PACE_PANEL",
+    "DM_VK_PACE_FLOOR",
     // vka_pso.c
     "DM_VK_PUSH_DESC",
     "DM_VK_PREWARM_FILE",
@@ -288,6 +290,7 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "NXHOST_VK_SELFTEST",
         "DM_VK_SWAP_RB",
         "DM_VK_PRESENT_TL_NO_PREWAIT",
+        "DM_VK_LATENCY",
         "DM_VK_TEST_HANG",
         "DM_FPS",
         "DM_VK_PCACHE_KEEP",
@@ -483,6 +486,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.present.test_hang_at, 600);
     assert_eq!(cfg.present.dm_fps, 0);
     assert!(!cfg.present.tl_no_prewait);
+    assert_eq!(cfg.present.latency_mode, 0);
 
     // PnPsoConfig
     assert_eq!(cfg.pso.pcache_keep_pct, 50);
@@ -632,6 +636,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_TEST_HANG".into(), "2,42".into());
     env.insert("DM_FPS".into(), "30".into());
     env.insert("DM_VK_PRESENT_TL_NO_PREWAIT".into(), "1".into());
+    env.insert("DM_VK_LATENCY".into(), "2".into());
 
     // PSO overrides
     env.insert("DM_VK_PCACHE".into(), "0".into());
@@ -781,6 +786,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.present.test_hang_at, 42);
     assert_eq!(cfg.present.dm_fps, 30);
     assert!(cfg.present.tl_no_prewait);
+    assert_eq!(cfg.present.latency_mode, 2);
 
     // PSO assertions
     assert!(cfg.pso.pcache_disabled);
@@ -1105,7 +1111,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.debug_flags.load(Ordering::Acquire), 0);
     assert!(live.overlay_visible.load(Ordering::Acquire));
 
-    let overrides: [(&str, &str); 231] = [
+    let overrides: [(&str, &str); 232] = [
         ("DM_FPS_LIMIT", "45"),
         ("DM_FPS_TARGET", "60"),
         ("DM_FPS_HOLD", "0"),
@@ -1155,6 +1161,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_PRESENT_TRACE", "1"),
         ("DM_VK_PRESENT_BY_STORAGE", "0"),
         ("DM_VK_PACE_PANEL", "0"),
+        ("DM_VK_PACE_FLOOR", "1"),
         ("DM_VK_HANG_S", "10.0"),
         ("DM_VK_HANG_EXIT", "0"),
         ("DM_VK_WATCHDOG", "5"),
@@ -1381,6 +1388,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.nanscan_dump_fmt.load(Ordering::Acquire), 0x81);
     assert_eq!(live.nanscan_dump_w.load(Ordering::Acquire), 1024);
     assert!(live.nanscan_dump_active.load(Ordering::Acquire));
+    assert!(live.pace_floor.load(Ordering::Acquire));
 
     assert_eq!(live.xp_ts_mask.load(Ordering::Acquire), 3);
 

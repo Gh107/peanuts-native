@@ -183,6 +183,17 @@ int main(void) {
     CHECK(vkpanel_fit(10000000, 10200001) == 10000000 && vkpanel_fit(10000000, 9799999) == 10000000, "outside 2 %% retains the requested clock");
     CHECK(vkpanel_fit(SIXTY, 16000000) == SIXTY, "60 on a 62.5 Hz panel stays");
 
+    // A 120 Hz guest clock, a 60 fps limit and a 60.08 Hz display are three separate inputs.
+    CHECK(vkpanel_tick(8333333, 16644000, 1, 0) == 8333333, "guest tick stays independent");
+    CHECK(vkpanel_tick(SIXTY, 16644000, 1, 0) == 16644000, "60 fps limit already follows panel");
+    CHECK(vkpanel_acquire_tick(8333333, 16644000, 1, 0, 1) == 16644000, "floor texture slots only");
+    CHECK(vkpanel_acquire_tick(8333333, 16644000, 1, 0, 0) == 8333333, "floor off");
+    CHECK(vkpanel_acquire_tick(8333333, 16644000, 1, 1, 1) == 8333333, "local play");
+    CHECK(vkpanel_acquire_tick(8333333, 16644000, 0, 0, 1) == 8333333, "panel pacing off");
+    CHECK(vkpanel_acquire_tick(8333333, 0, 1, 0, 1) == 8333333, "unknown panel");
+    CHECK(vkpanel_acquire_tick(0, 16644000, 1, 0, 1) == 0, "unpaced");
+    CHECK(vkpanel_acquire_tick(22222222, 16644000, 1, 0, 1) == 22222222, "45 on 60");
+
     // ---- the grid ----
     CHECK(vkpanel_near(1000, 100, 1049) == 1000 && vkpanel_near(1000, 100, 1050) == 1100 && vkpanel_near(1000, 100, 940) == 900 && vkpanel_near(1000, 100, 951) == 1000, "nearest");
     CHECK(vkpanel_up(1000, 100, 1000) == 1000 && vkpanel_up(1000, 100, 1001) == 1100 && vkpanel_up(1000, 100, 999) == 1000 && vkpanel_up(1000, 100, 900) == 900 && vkpanel_up(1000, 100, 899) == 900, "first at or after");

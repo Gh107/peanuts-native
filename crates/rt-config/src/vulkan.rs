@@ -317,6 +317,8 @@ pub struct PnPresentConfig {
     pub dm_fps: i32,
     /// `DM_VK_PRESENT_TL_NO_PREWAIT`: skip CPU prewait under host-signalled timelines (default `false`).
     pub tl_no_prewait: bool,
+    /// DM_VK_LATENCY: 0 off, 1 measure, 2 adaptive pacing with measurements.
+    pub latency_mode: u8,
 }
 
 impl Default for PnPresentConfig {
@@ -328,6 +330,7 @@ impl Default for PnPresentConfig {
             test_hang_at: 600,
             dm_fps: 0,
             tl_no_prewait: false,
+            latency_mode: 0,
         }
     }
 }

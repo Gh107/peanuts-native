@@ -670,6 +670,9 @@ static void fps_limit_wait(void) {
     // PEANUTS: DM_VK_PACE_PANEL: a limit that is the panel's rate or a whole division of it ticks in the panel's measured refreshes (60 on a 59.83 Hz panel: 16.71 ms)
     { uint64_t vka_panel_tick(uint64_t) __attribute__((weak)); if (!fixed && &vka_panel_tick) period = vka_panel_tick(period); }
     uint64_t wake = fps_pace_next(&next, now, period);   // PEANUTS: fps_pace.h
+    // Report the scheduled slack, never count a late wake as available time.
+    void vka_latency_limit(uint64_t, uint64_t, uint64_t) __attribute__((weak));
+    if (vka_latency_limit) vka_latency_limit(now, next, period);
     if (wake) plat_wait_until(wake);   // PEANUTS: fps_pace.h (#887)
 }
 
