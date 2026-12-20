@@ -1,8 +1,7 @@
 """Smoother next start (the quick menu's Peanuts tab, dev.peanuts.shaders.ShaderWatch): its backend dev.peanuts.shaders.HostWatch, the host's numbers
 (engine/gfx/vk_android/vka_pso.c vka_pso_watch, engine/peanuts/peanuts_shaderwatch.c) and learning on (vka_pso.c sw_*, engine/peanuts/peanuts_swhot.h): what the runs of a
 game used, kept per game and driver, made first and before the game starts at the next start; the transform feedback capture pipelines too (vka_pso.c sw_tf_*,
-engine/peanuts/peanuts_swtf.h, engine/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK, the C part without a C
-compiler (engine/host/tests/Makefile peanuts-swhot runs it too)."""
+engine/peanuts/peanuts_swtf.h, engine/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK, the host tests without make, clang or cargo."""
 import re
 import shutil
 import subprocess
@@ -145,7 +144,7 @@ class OffMeansOff(unittest.TestCase):
     def test_the_memory_floor_never_waits(self):
         # on a driver that does not prewarm every thread stops below the floor, before the wait for the others (which would wait for a thread that stopped)
         m = body(self.s, 'static void *pw_main(void *a)')
-        floor = m.index('if (g_sw_only && mem_mb) {')
+        floor = m.index('if (pn_pso_prewarm_should_stop(')
         wait = m.index('if (me > 0 && mem_mb && !g_sw_only) {')
         self.assertLess(floor, wait)
         self.assertIn('break;', m[floor:wait])
@@ -226,20 +225,10 @@ class Jvm(unittest.TestCase):
             self.assertIn('ok', r.stdout)
 
 
-CC = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
-
-
-@unittest.skipUnless(CC, 'no C compiler')
+@unittest.skipUnless(shutil.which('make') and shutil.which('clang') and shutil.which('cargo'), 'host test tools unavailable')
 class C(unittest.TestCase):
     def test_swhot(self):
-        for src, more in ((C_TEST, []), (C_TEST_TF, ['-Wno-unused-function', str(REPO / 'engine/gfx/vk_android/vka_tf_spv.c')])):   # (the layout reader: this run's layouts)
-            with tempfile.TemporaryDirectory() as d:
-                exe = str(Path(d) / src.stem)
-                r = subprocess.run([CC, '-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror', '-o', exe, str(src)] + more, capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                r = subprocess.run([exe], capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertIn('ok', r.stdout)
+        subprocess.run(['make', '-C', str(REPO / 'engine/host/tests'), 'peanuts-swhot', 'peanuts-swtf'], check=True)
 
 
 if __name__ == '__main__':
