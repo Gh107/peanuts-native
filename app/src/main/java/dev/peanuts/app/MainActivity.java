@@ -408,6 +408,38 @@ public final class MainActivity extends Activity {
         perf.addView(drsRow.view);
         lsfgRow = new Ui.Setting(this, "✨", "Frame generation", v -> frameGen()).chevron(this);
         perf.addView(lsfgRow.view);
+        Ui.Setting latency = new Ui.Setting(this, "⏱", "Low latency (experimental)", null).chevron(this);
+        Ui.Setting early = new Ui.Setting(this, "⏱", "V5 early presentation", null);
+        Ui.Setting queue = new Ui.Setting(this, "⏱", "V6 queue control", null);
+        Ui.Setting gpuWait = new Ui.Setting(this, "⏱", "V7 GPU-side wait", null);
+        int mode = Prefs.latency(this);
+        android.widget.CompoundButton.OnCheckedChangeListener experiment = (button, enabled) -> {
+            int bit = button == early.toggle ? LatencyModes.EARLY
+                    : button == queue.toggle ? LatencyModes.QUEUE : LatencyModes.GPU;
+            // The picker saves the new mode before synchronizing its switches.
+            if (enabled == ((LatencyModes.flags(Prefs.latency(this)) & bit) != 0)) return;
+            int selected = LatencyModes.select(early.toggle.isChecked(), queue.toggle.isChecked(), gpuWait.toggle.isChecked());
+            Prefs.latency(this, selected);
+            latency.value(Prefs.LATENCY[selected]);
+        };
+        int flags = LatencyModes.flags(mode);
+        early.toggle(this, (flags & LatencyModes.EARLY) != 0, experiment);
+        queue.toggle(this, (flags & LatencyModes.QUEUE) != 0, experiment);
+        gpuWait.toggle(this, (flags & LatencyModes.GPU) != 0, experiment);
+        latency.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle("Low latency on next launch")
+                .setSingleChoiceItems(Prefs.LATENCY, Prefs.latency(this), (d, w) -> {
+                    Prefs.latency(this, w);
+                    int chosen = LatencyModes.flags(w);
+                    early.toggle.setChecked((chosen & LatencyModes.EARLY) != 0);
+                    queue.toggle.setChecked((chosen & LatencyModes.QUEUE) != 0);
+                    gpuWait.toggle.setChecked((chosen & LatencyModes.GPU) != 0);
+                    latency.value(Prefs.LATENCY[w]);
+                    d.dismiss();
+                }).setNegativeButton("Cancel", null).show());
+        perf.addView(latency.value(Prefs.LATENCY[mode]).view);
+        perf.addView(early.value("Requires a frame rate cap").view);
+        perf.addView(queue.value("Limit replay lead on the next launch").view);
+        perf.addView(gpuWait.value("Use the GPU queue for the presentation wait").view);
         TextView hint = Ui.small(this, "A game's own settings (tap its tile) override these.");
         hint.setPadding(dp(4), 0, dp(4), 0);
         Ui.add(content, hint, 8);
@@ -455,6 +487,12 @@ public final class MainActivity extends Activity {
         help.addView(new Ui.Setting(this, "📋", "Readiness check", v -> startActivityForResult(new Intent(this, ReadinessActivity.class), ReadinessActivity.REQUEST))
                 .value("Can this phone run your games?").chevron(this).view);   // (ReadinessActivity.java)
         help.addView(new Ui.Setting(this, "🧪", "Graphics self-test", v -> startActivity(new Intent(this, SelftestActivity.class))).value("Needs no game").chevron(this).view);
+        help.addView(new Ui.Setting(this, "⏱", "Latency benchmark", v ->
+                new dev.peanuts.ui.Sheet(this).setTitle("Test the selected GPU driver")
+                        .setItems(new String[] {"Baseline", "Adaptive (Qualcomm and Turnip)"}, (d, w) ->
+                                startActivity(new Intent(this, SelftestActivity.class).putExtra("latency", w + 1)))
+                        .setNegativeButton("Cancel", null).show())
+                .value("Compare frame timing without a game").chevron(this).view);
         help.addView(new Ui.Setting(this, "📨", "Share log", v -> dev.peanuts.ui.BuildLogUi.shareLog(this, this::shareLog)).value("The newest log").chevron(this).view);   // PEANUTS: the newest build instead, when a build log changed after the newest run (Share build log)
         help.addView(new Ui.Setting(this, "🧰", "Tester settings", null).toggle(this, Prefs.testerRows(this), (b, on) -> Prefs.testerRows(this, on))
                 .says("Showing the rows made for testing: Advanced resolution, Upscaler and Dynamic resolution", "Hidden: a game with Resolution choices shows just those").view);   // (Prefs.simpleRes)

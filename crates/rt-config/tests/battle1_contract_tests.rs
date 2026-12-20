@@ -105,6 +105,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_FRAME_RATE",
     "DM_VK_FRAME_RATE_HOLD",
     "DM_VK_PRESENT_TL_NO_PREWAIT",
+    "DM_VK_LATENCY",
     "DM_VK_PRESENT_PREWAIT",
     "DM_VK_PRESENT_GATE_WAIT",
     "DM_VK_TEST_HANG",
@@ -288,6 +289,7 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "NXHOST_VK_SELFTEST",
         "DM_VK_SWAP_RB",
         "DM_VK_PRESENT_TL_NO_PREWAIT",
+        "DM_VK_LATENCY",
         "DM_VK_TEST_HANG",
         "DM_FPS",
         "DM_VK_PCACHE_KEEP",
@@ -483,6 +485,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.present.test_hang_at, 600);
     assert_eq!(cfg.present.dm_fps, 0);
     assert!(!cfg.present.tl_no_prewait);
+    assert_eq!(cfg.present.latency_mode, 0);
 
     // PnPsoConfig
     assert_eq!(cfg.pso.pcache_keep_pct, 50);
@@ -601,6 +604,15 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
 }
 
 #[test]
+fn independent_latency_modes_and_unknown_values() {
+    for (value, expected) in [("1", 1), ("4", 4), ("5", 5), ("6", 6), ("7", 7), ("8", 8), ("9", 9), ("10", 10), ("11", 11), ("12", 12), ("13", 0), ("-1", 0)] {
+        let mut cfg = PnEngineConfig::cool_baseline();
+        cfg.apply_env_with(|k| (k == "DM_VK_LATENCY").then(|| value.to_owned()));
+        assert_eq!(cfg.present.latency_mode, expected);
+    }
+}
+
+#[test]
 fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     let mut env = HashMap::<String, String>::new();
     // Dev overrides
@@ -632,6 +644,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_TEST_HANG".into(), "2,42".into());
     env.insert("DM_FPS".into(), "30".into());
     env.insert("DM_VK_PRESENT_TL_NO_PREWAIT".into(), "1".into());
+    env.insert("DM_VK_LATENCY".into(), "2".into());
 
     // PSO overrides
     env.insert("DM_VK_PCACHE".into(), "0".into());
@@ -781,6 +794,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.present.test_hang_at, 42);
     assert_eq!(cfg.present.dm_fps, 30);
     assert!(cfg.present.tl_no_prewait);
+    assert_eq!(cfg.present.latency_mode, 2);
 
     // PSO assertions
     assert!(cfg.pso.pcache_disabled);

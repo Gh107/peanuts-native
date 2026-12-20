@@ -1,8 +1,4 @@
-// nxhost_vk_selftest: the replay end to end without a game. A region of placed guest memory holds a memory pool and a 1280x720 RGBA8 window texture; NVN command records
-// written by hand (the hle_nvn.c layout) clear it, clear a scissored square, draw a textured triangle and run a compute dispatch, read texels and the dispatch's output back
-// into the pool, signal an event, and the texture is presented every frame. The draw and the dispatch go through the whole draw path: a shader library made here in memory
-// (three small shaders written for the library's descriptor ABI, selftest/*.vert / .frag / .comp, not game code), programs, vertex attributes and streams, a uniform buffer,
-// a texture and a sampler registered in the pools, the binding walker, set 0, pipelines, the render pass; for the dispatch a storage buffer and the driver segment c0
+// Game-free NVN draw, dispatch and readback. The latency benchmark varies the draw workload after frame zero.
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
@@ -160,13 +156,16 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     VLOG("selftest: shaders %s; push descriptors %s, vertex input dynamic state %s, null descriptors %s", shaders ? "made" : "MISSING", V.push_desc ? "yes" : "no", V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no");
 
     vka_draw_force(1);
-    uint8_t *cmd = malloc(8192);
+    const size_t draw_bytes = (sizeof(op_hdr) + sizeof(p_draw) + 7) & ~(size_t)7;
+    uint8_t *cmd = malloc(8192 + PN_LATENCY_MAX_DRAWS * draw_bytes);
     uint64_t q = nvn_new_serial(), last = 0, fences[4] = {0};
     if (frames <= 0) frames = 1;
     for (int f = 0; f < frames; f++) {
         float c[4]; hue(f / 360.0, c);   // round the hues every 6 s at 60 Hz
         float wsq[4] = {1, 1, 1, 1};
         if (fences[f & 3]) mtl_wait(fences[f & 3], 2000000000ull);   // the uniform slot this frame writes is free again
+        PnLatencyScene scene = vka_latency_benchmark(f);
+        if (scene.green) wsq[0] = wsq[2] = 0;
         float a = (float)(f * 2 * M_PI / 360.0), u[8] = {cosf(a), sinf(a), 0, 0, 0.5f * 720 / 1280, 0.5f, 0, 0};   // a turn every 6 s, the aspect kept
         memcpy(ubo + 256 * (f & 3), u, sizeof u);
         p_set_rt rt; memset(&rt, 0, sizeof rt); rt.n = 1; rt.color[0] = &t;
@@ -189,14 +188,15 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
         p_bind_buf ub = {0, 0, (uintptr_t)ubo + 256 * (f & 3), 256};
         p_bind_handles th; memset(&th, 0, sizeof th); th.stage = 1; th.first = 0; th.n = 1; th.h[0] = 300 | 5ull << 20;
         p_viewports vp; memset(&vp, 0, sizeof vp); vp.first = 0; vp.n = 1; vp.v[0][2] = 1280; vp.v[0][3] = 720; vp.v[0][5] = 1;
-        p_draw dr; memset(&dr, 0, sizeof dr); dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
+        p_draw dr; memset(&dr, 0, sizeof dr); dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = scene.instances;
         p_bind_buf sb = {5, 0, (uintptr_t)sbuf, 4 * 256};
         p_dispatch dp; memset(&dp, 0, sizeof dp); dp.x = 4; dp.y = 1; dp.z = 1;
         uint8_t *p = cmd;
         p = rec(p, OP_SET_RT, &rt, sizeof rt); p = rec(p, OP_SCISSOR, &all, sizeof all); p = rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
         p = rec(p, OP_SCISSOR, &sq, sizeof sq); p = rec(p, OP_CLEAR_COLOR, &cw, sizeof cw); p = rec(p, OP_SCISSOR, &all, sizeof all);
         p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp); p = rec(p, OP_BIND_VATTR, &va, sizeof va); p = rec(p, OP_BIND_VSTREAM, &vs, sizeof vs); p = rec(p, OP_BIND_VBUF, &vb, sizeof vb);
-        p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col); p = rec(p, OP_ALPHA_REF, &ar, sizeof ar); p = rec(p, OP_BIND_UBO, &ub, sizeof ub); p = rec(p, OP_BIND_TEX, &th, sizeof th); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp); p = rec(p, OP_DRAW, &dr, sizeof dr);
+        p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col); p = rec(p, OP_ALPHA_REF, &ar, sizeof ar); p = rec(p, OP_BIND_UBO, &ub, sizeof ub); p = rec(p, OP_BIND_TEX, &th, sizeof th); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp);
+        for (unsigned j = 0; j < scene.draws; j++) p = rec(p, OP_DRAW, &dr, sizeof dr);
         if (f == 0) {
             p = rec(p, OP_BIND_PROGRAM, &bc, sizeof bc); p = rec(p, OP_BIND_SSBO, &sb, sizeof sb); p = rec(p, OP_DISPATCH, &dp, sizeof dp);
             p = rec(p, OP_COPY_T2B, &r1, sizeof r1); p = rec(p, OP_COPY_T2B, &r2, sizeof r2); p = rec(p, OP_COPY_T2B, &r3, sizeof r3); p = rec(p, OP_COPY_T2B, &r4, sizeof r4);

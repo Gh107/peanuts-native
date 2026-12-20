@@ -305,6 +305,156 @@ GPU time and the frame's timeline, live: `nxctl.sh env DM_VK_GPUPROF=50` times o
 
 `DM_VK_SHADER_STATS=1` logs the shader sets a scene spends its draws and vertices on; `DM_VK_BISECT=<stage>:<mask>:<value>` drops the draws whose shader of that stage matches, live, to halve your way to one shader; `DM_VK_SKIP_FS` drops one pixel shader's draws; `DM_VK_SPV_OVERRIDE=<original.spv>:<patched.spv>` swaps a hand-edited module in (matched by its bytes, restart), so a fix can be tried in the shader before the translator or the host is touched ([env switches](../../reference/env_switches.tsv)).
 
+## Latency benchmark
+
+Use the test app on Snapdragon with Adreno 8xx, including 830 and 840. No game, pack or controller is needed.
+In **Settings → Graphics → GPU driver**, choose the system driver. In **Settings → Help → Latency benchmark** run **Baseline**.
+Return with Back and save the log after each run. Repeat with **Adaptive**, then run both on the selected Turnip build.
+Keep display mode, power policy and initial temperature consistent. Repeat in reverse order to check for heating.
+The choice in this benchmark only affects that run. The existing **Graphics self-test** stays separate.
+
+The benchmark targets 60 fps at 1280×720. The first 120 frames warm up the graphics path and check readback.
+The next four windows each use 120 frames. The final 16 frames give the driver time to return timing data.
+
+| Window end | Work per frame |
+|---|---|
+| 240 | One textured triangle |
+| 360 | 64 separate draws |
+| 480 | 64 instances in one draw |
+| 600 | One instance with a burst of 128 every 15 frames |
+
+The square changes color every 30 frames. The sample is a synthetic controller read at the start of work.
+The screen reports median and p95 sample-to-display time and the count of measured frames.
+In adaptive mode, “delayed” counts frames where the controller waited before taking the synthetic sample.
+Without actual display timestamps it labels the earlier measurement **Submit only**. Compare like metrics within a driver.
+The graphics PASS checks rendering correctness. A speedup requires a measured improvement across runs.
+
+Each `[vk] latency:` window logs median milliseconds, p95 milliseconds and sample count. A count of zero means unavailable.
+`produce` covers acquire return to present reservation, including any thread waits. `gpu` uses completed GPU timestamp queries.
+`reserve_submit` includes replay and queue waits. `acquire` and `fence_wait` time the swapchain acquire and CPU prewait.
+`submit_return` runs from copy submission through the present call. These intervals overlap.
+`pending_mean` counts outstanding host tickets at acquire. `slept` counts delayed starts, and `sleep` includes zero waits.
+`sample_submit` ends after the Vulkan copy submit. Only actual driver feedback contributes to `sample_shown` and
+`display_interval`. `misses` counts consecutive display gaps exceeding 1.5 game periods. `failed` counts missing successful submissions.
+Check interval p95, misses, failed submissions, sample count and clock stability alongside latency.
+
+For games, **Settings → Graphics → Low latency (experimental)** takes effect on the next launch. The equivalent startup
+switch is `DM_VK_LATENCY`. Use `0` for off (default), `2` for Adaptive V4 or `3` for Adaptive V3. Both Adreno
+backends support the experiments. Other backends fall back to measurement. Deterministic runs bypass the acquire hook.
+
+For a manual comparison use an NVN game with a host frame rate cap, local play and frame generation disabled.
+Keep the cap fixed across runs. Relaunch for each row and verify the effective mode in the startup log.
+
+| Mode | V5 early presentation | V6 queue control | V7 GPU-side wait |
+|---|---|---|---|
+| 1 Measure only | Off | Off | Off |
+| 4 | On | Off | Off |
+| 5 | Off | On | Off |
+| 6 | On | On | Off |
+| 7 | Off | Off | On |
+| 8 | On | Off | On |
+| 9 | Off | On | On |
+| 10 | On | On | On |
+
+**Auto comparison (8 combinations)** selects mode 11. The first 3,600 tickets run in measurement mode
+(`block=0`). Then each block lasts 600 tickets. Modes run in order 1, 7, 8, 4, 6, 10, 9, 5 and back
+in reverse, repeating until exit. Each step in the forward pass changes only one switch.
+At 60 FPS allow four minutes from startup for one cycle, including delayed feedback. Stay in comparable
+gameplay after warm-up. Exclude incomplete cycles, loading screens and windows with `keep=0` (warm-up and
+the first 120 tickets of every block). Group the remaining windows by `mode` within a cycle of 16 blocks.
+Each combination contributes eight windows. Check clocks, thermal readings and draw counts for scene changes.
+Reversed order balances a linear trend but cannot control every change in workload. Confirm the best pair
+in longer manual runs. Manual reports retain their original format.
+
+**Full comparison (24 combinations)** selects mode 12. Use the same warm-up and block lengths as mode 11.
+Each presentation mode runs with `predictor=0` (off), `3` (player one) and `4` (all inputs).
+Alternate triples run in reverse. The second pass reverses the entire first pass. Group `keep=1` by
+both `mode` and `predictor`. A full cycle ends with block 48 at `end=32400` plus 16 tickets for feedback.
+Allow ten minutes at 60 FPS or twenty at 30 FPS. Every pair has eight retained windows (960 tickets).
+Record the device model, driver, game version, actual refresh rate, cap and scene. Avoid sharing private
+paths, identifiers, keys, saves or game data. Report medians of window medians and window p95s separately.
+Compare the passes and check CPU limits, thermal status and GPU time before attributing small differences
+to a setting. `slept` counts actual predictor sleeps. V5 records `early`, `backlog`, `advance_busy`,
+`advance_reset` and `advance_untracked` separately from predictor decisions.
+
+V5 can move up to a quarter period of available cap slack after enqueue. The producer still waits for the
+same deadline outside the graphics lock. Compare `early` (requests), `cap_move` (requested advance) and
+`cap_lead` (actual lead at reservation). An engine-only cap or frame step without host sleep provides no slack.
+V6 waits at acquire for the presenter to take the latest ticket from that window. This leaves one presentation
+in progress and does not wait for scanout. `queue_wait` reports median, p95 and count for blocked frames only.
+Neither option delays frame start with the V3/V4 predictor. Compare `poll_shown`, `input_shown`, misses and
+interval p95 after warm-up. The synthetic benchmark bypasses the game's limiter and window ticket path.
+
+#### V7 presentation comparison
+
+Alternate **Measure only** and **V7 GPU-side wait** (`DM_VK_LATENCY=1` and `7`) within the same build.
+Keep frame generation off, use the same copied save, route and 60 FPS cap, and leave `DM_VK_PRESENT_PREWAIT`
+unset. Mode 7 omits the CPU pre-wait for a queued GPU-signalled value. Vulkan still waits on the timeline
+and swapchain acquire semaphore. Local play, host timelines, generated frames and explicit overrides keep
+their usual policy. Check `bypass` for the number of tickets where V7 applied. A zero count means no V7 comparison.
+
+Compare at least 30 warmed-up windows per run at a verified 165 Hz, then repeat at 120 Hz, separately for
+Turnip and the system driver. Check the measured refresh in the panel log. Record temperature, battery drain,
+FPS, misses, failures and visual artifacts. Stop on hangs or corruption. Compare like GPU workloads.
+Use `poll_shown` and its p95 as the primary outcome. A shorter `fence_wait` can simply move a stall into
+`copy_call` (CPU time inside copy submission), `submit_return` or the replay lock wait in `pace cost`.
+`present_lock` counts the present thread's own queue mutex waits. `return_shown` starts just after presentation returns.
+
+- `timed` counts nonzero desired times. `earlier` measures actual minus earliest reported time for each ticket.
+  Compare with one measured refresh. Android estimates this value from latch and render timestamps and can
+  adjust `margin` by whole refreshes. Neither field proves a refresh can be saved.
+- `copy_gpu` spans the presentation command buffer, including any scaling and overlays. Slot reuse reads
+  timestamp pairs after the existing fence without a query wait. With calibrated device and monotonic clocks,
+  `cal_error` reports calibration deviation (samples above 0.25 ms are excluded). Missing measurements have count zero.
+- `draw_gpu_end` ends at the associated replay frame's last recorded GPU timestamp. `gpu_gap` runs from there
+  to the copy start and can include other GPU work. `submit_done` and `done_before_submit_return` split
+  copy completion after and before the CPU's submit return. `done_shown` includes all remaining presentation
+  work. Compare counts and individual distributions. Never add their percentiles.
+- If calibration is unavailable or the residual delay persists, correlate the existing present trace with
+  [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline) where the surface is covered.
+  See [Android timing calculations](https://android.googlesource.com/platform/frameworks/native/+/2d701e14093b2e699d7dca00db3d7d66d0c96e29/vulkan/libvulkan/swapchain.cpp)
+  and [Vulkan presentation feedback](https://docs.vulkan.org/refpages/latest/refpages/source/VkPastPresentationTimingGOOGLE.html).
+
+With a host frame limit, `pre_cap` measures work and waits from the end of acquire pacing to the limiter.
+`cap_slack` is the time remaining until the limiter's current deadline when the game reaches it, excluding wake-up delay.
+Adaptive can move part of that wait before input sampling. It leaves the final limiter in place.
+Each window counts capped starts by decision. `shift` requested a later start, `warm` collected stable frames,
+`busy` had insufficient spare time and `reset` rejected stale timing, a rate change or a miss.
+`read` means a controller sample was already present, `off` means pacing was disabled and `fifo` used queue timing without a host deadline.
+`untracked` means the capped scheduler lacked a recent matching poll, draw submission or GPU timing.
+`render_busy` means the predicted GPU budget ruled out delaying the start.
+Compare the same scene in Measure only and Adaptive. A nonzero `slept` confirms intervention.
+Check whether `sample_shown` fell without more misses. The last pad read before reservation may not be the input used for that frame.
+
+Compare `poll_shown` as well. It starts at the first player-one controller read between reservations, while
+`sample_shown` starts at the last. Neither identifies the game's input consumption point. `poll_offset` is the
+time from the paced start to the first read. From that read, `poll_draw` ends at the first successful Vulkan
+submission of a draw-bearing replay batch tagged with the game frame, and `poll_submit` ends at the display copy
+submission. These are CPU timestamps after submission, distinct from completion on the GPU.
+Follow the same ticket through `poll_draw`, `draw_submit` (first draw submission to copy submission) and
+`submit_shown` (copy submission to driver-reported display). Percentiles are computed independently.
+`draw_parts` totals matched draw-bearing submissions, including early chunks and readback splits.
+`missing_draw` counts tickets without a matched draw and `cross_thread_poll` counts first player-one
+pad reads on a different thread from frame begin. `cap_acquire_1ms` counts tickets with at least 1 ms
+of both limiter slack and swapchain acquire time. These can overlap on different threads.
+`overshoot` measures wake lateness in ms on paced frames, with zero for early or on-time wakes.
+`gpu_age_frames` gives the median, p95 and count of available feedback ages in tickets at frame begin.
+The scheduler checks the newest completed ticket first, looking back up to 16 tickets for retired GPU
+timestamps. The display report still waits 16 tickets. Match GPU load, clocks, panel rate and thermal
+state across runs. Use a scheduler and frequency trace to check migrations around wakes.
+
+`render_room` estimates how long acquire can wait while leaving time for the read, replay and GPU work.
+V4 uses the earliest pad, motion or handheld touch read across players for pacing. V3 keeps the original
+player-one pad predictor. Both record the same diagnostics. Compare the same section, cap and driver after
+relaunching each time. `input_shown` starts at the earliest read. For `press`, `release`, `stick`, `touch` and
+`motion`, the suffix `_poll` measures from native publication to the first matching read and `_shown` to
+the associated display time. Each frame keeps the latest matched change per class. Press and release can
+share a poll even when a latched tap appears as a press for one more read. These timings exclude transport
+to the host and cannot establish when the game acted on the change.
+Check the sample counts, since a missing or out-of-order timestamp is excluded.
+The input proxy pairs the latest player-one pad read with the next real present. A game may process that input later.
+Neither the proxy nor the benchmark measures physical input-to-photon latency.
+
 ## Test 2: graphics self-test
 
 No game or pack needed: it checks the Vulkan device, placed guest memory, the NVN replay (clears, copies, a draw and a compute dispatch through the shader library path) and the present on the phone. Install the APK (step 2), start the log on the Mac, open nxnative and tap **Graphics self-test**:

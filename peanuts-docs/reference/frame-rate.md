@@ -705,6 +705,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Found on:** [Breath of the Wild](../../games/01007EF00011E000/README.md), a 30 fps Turnip run on Thor at its nominal 120 Hz setting. The sampled steady scene has no shader-library loads and almost no new pipeline work. Device comparison of this clock correction is pending; it is not a fix for unrelated long CPU or GPU stalls.
 - **Check:** `make -C engine/host/tests GAME=<title ID> android-panel` measures the 118.52 Hz synthetic panel from nominal 120 Hz, verifies 120/60/40/30 clock fitting, tests both sides of the 2 % boundary and incompatible rates, and keeps a 30 fps producer and desired-present grid in phase for 2,000 frames. The regression fails with the old 1 % fit.
 
+### Presentation latency after a fast swapchain acquire (Android)
+
+- **Symptom:** Controller polling precedes display by several refreshes even though swapchain acquisition takes less than a millisecond.
+- **Cause:** The presenter can wait on the CPU for a timeline value before submitting the copy. The presentation engine then receives the image later. The wait protects replay from drivers that block inside queue submission while holding the shared queue lock.
+- **Fix:** Use the [latency comparison](../development/android/TESTING.md#latency-benchmark) to check the CPU wait, calibrated copy completion and actual presentation together. V7 tests submitting earlier with the same Vulkan semaphore dependencies. Keep it optional and check replay lock contention, frame pacing and rendering on each driver.
+- **Found on:** [Kirby and the Forgotten Land](../../games/01004D300C5AE000/README.md) on Turnip at 165 Hz.
+
 ### The driver's refresh alternating between nominal and measured read as a mode change (Android)
 
 - **Symptom:** (PEANUTS, Android) at 120 Hz the log has a pair of `[vk] display refresh 117.9x Hz` / `display refresh 120.00 Hz` lines every few seconds (34 and 40 in two runs of about five minutes on an AYN Thor), and with frame generation on the `panel up to frame` lines now and then say `the driver's figure, not measured yet` in the middle of a steady scene.

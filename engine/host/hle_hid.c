@@ -33,11 +33,8 @@ _Static_assert(sizeof(NpadState) == 0x28, "NpadState");
 // their own path because a connected controller publishes its whole state on every change (a DualShock 4's sticks change all the time), which overwrote them on the shared one;
 // the separate paths also keep scripted input out of DM_REC, which records the physical ones (rec_read)
 static _Atomic uint64_t g_btn, g_axes, g_latch, g_sc_btn, g_sc_axes, g_sc_latch, g_pad_btn[DM_PLAYERS], g_pad_axes[DM_PLAYERS], g_pad_latch[DM_PLAYERS];
-// PEANUTS begin: the companion's virtual pad (engine/peanuts: the runtime's buttons and sticks for player 1) has a path of its own, ORed with the keyboard / touch one. On the
-// shared path each of its updates (a stick back to the centre, a button let go: whole states, as a connected controller publishes) wrote over a button held on the
-// on-screen controls, which the game then no longer read while the controls still drew it held, until the finger moved again
+// Keep the companion's pad separate. Its releases must not clear buttons still held on the touchscreen.
 static _Atomic uint64_t g_cp_btn, g_cp_axes, g_cp_latch;
-// PEANUTS end
 static _Atomic int64_t g_sampling = 1 << 16;   // starts high so the history entries below the newest keep positive sampling numbers
 static uint64_t pack(int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     return (uint64_t)(uint16_t)lx | (uint64_t)(uint16_t)ly << 16 | (uint64_t)(uint16_t)rx << 32 | (uint64_t)(uint16_t)ry << 48;
@@ -55,19 +52,33 @@ static void shake_note(void) {
     if (on) { if (t >= atomic_load(&g_shake_end)) atomic_store(&g_shake_t0, t); atomic_store(&g_shake_end, UINT64_MAX); }
     else { uint64_t t0 = atomic_load(&g_shake_t0); atomic_store(&g_shake_end, t0 + ((t - t0) / SHAKE_CYCLE_NS + 1) * SHAKE_CYCLE_NS); }
 }
+// Observe publications and guest reads without changing press latches,
+// stick merging, or the motion history supplied to the game.
+__attribute__((weak)) void vka_latency_input(uint32_t sources, uint32_t kinds, int read);
+enum { INPUT_PRESS = 1, INPUT_STICK = 2, INPUT_MOTION = 4, INPUT_TOUCH = 8, INPUT_RELEASE = 16 };
+static void pad_publish(int player, _Atomic uint64_t *btn, _Atomic uint64_t *latch, _Atomic uint64_t *axes,
+                        uint64_t buttons, uint64_t sticks) {
+    uint64_t old = atomic_exchange(btn, buttons);
+    atomic_fetch_or(latch, buttons & ~old);
+    uint64_t prev = atomic_exchange(axes, sticks);
+    unsigned changes = ((buttons & ~old & 0xffff) ? INPUT_PRESS : 0) |
+                       ((old & ~buttons & 0xffff) ? INPUT_RELEASE : 0) |
+                       (prev != sticks ? INPUT_STICK : 0);
+    if (changes && vka_latency_input) vka_latency_input(1u << player, changes, 0);
+}
 void dm_input_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
-    uint64_t old = atomic_exchange(&g_btn, buttons); atomic_fetch_or(&g_latch, buttons & ~old); atomic_store(&g_axes, pack(lx, ly, rx, ry));
+    pad_publish(0, &g_btn, &g_latch, &g_axes, buttons, pack(lx, ly, rx, ry));
     shake_note();
 }
 void dm_pad_set_player(int p, uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     if (p < 0 || p >= DM_PLAYERS) return;
-    uint64_t old = atomic_exchange(&g_pad_btn[p], buttons); atomic_fetch_or(&g_pad_latch[p], buttons & ~old); atomic_store(&g_pad_axes[p], pack(lx, ly, rx, ry));
+    pad_publish(p, &g_pad_btn[p], &g_pad_latch[p], &g_pad_axes[p], buttons, pack(lx, ly, rx, ry));
     if (!p) shake_note();
 }
 void dm_pad_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { dm_pad_set_player(0, buttons, lx, ly, rx, ry); }
 // PEANUTS: the companion's pad (g_cp_*, above)
 void dm_companion_pad_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
-    uint64_t old = atomic_exchange(&g_cp_btn, buttons); atomic_fetch_or(&g_cp_latch, buttons & ~old); atomic_store(&g_cp_axes, pack(lx, ly, rx, ry));
+    pad_publish(0, &g_cp_btn, &g_cp_latch, &g_cp_axes, buttons, pack(lx, ly, rx, ry));
 }
 static void script_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     uint64_t old = atomic_exchange(&g_sc_btn, buttons); atomic_fetch_or(&g_sc_latch, buttons & ~old); atomic_store(&g_sc_axes, pack(lx, ly, rx, ry));
@@ -522,8 +533,9 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     // Player 1: keyboard / touch, script, its controller and the players merged into it; another player: its own controller path
     uint32_t src = pl ? 1u << pl : 1u | merged_players();
     uint64_t b = 0; int32_t a[4] = {0};
+    if (!pl) keys_sync();   // Apply scripted steps before the read.
+    if (vka_latency_input) vka_latency_input(src, INPUT_PRESS | INPUT_STICK | INPUT_RELEASE, 1);
     if (!pl) {
-        keys_sync();   // DM_KEYS frame steps due in this frame, before the read
         b = atomic_load(&g_btn) | atomic_exchange(&g_latch, 0) | atomic_load(&g_cp_btn) | atomic_exchange(&g_cp_latch, 0);   // PEANUTS: and the companion's pad
         uint64_t k = atomic_load(&g_axes), cp = atomic_load(&g_cp_axes); for (int i = 0; i < 4; i++) a[i] = pick(ax(k, i), ax(cp, i));
     }
@@ -788,6 +800,7 @@ static void motion_set(int p, const float acc[3], const float rot[3], int source
     m->last_ns = t; m->received_ns = now;
     m->hist[m->hist_w % MOTION_HIST].st = m->st; m->hist[m->hist_w % MOTION_HIST].t = t; m->hist_w++; if (m->hist_n < MOTION_HIST) m->hist_n++;   // PEANUTS: the history (motion_live_hist)
     pthread_mutex_unlock(&m->mu);
+    if (vka_latency_input) vka_latency_input(1u << p, INPUT_MOTION, 0);
 }
 void dm_motion_sens(float f) { pthread_once(&g_motion_once, motion_env); if (f > 0) atomic_store(&g_motion_sens, f); }   // live, from the in-game panel (after the env's value)
 void dm_motion_set(int p, const float acc[3], const float rot[3]) { motion_set(p, acc, rot, 0, 0); }
@@ -889,6 +902,7 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
     int64_t samp = (int64_t)(guest_ns() / SIX_PERIOD_NS);
     int pl = player_of(h >> 8 & 0xff), shakes = pl == 0;
     motion_state ms;
+    if (vka_latency_input) vka_latency_input(1u << pl, INPUT_MOTION, 1);
     if (motion_live(pl, &ms)) {
         enum { HN = 40 }; motion_state hs[HN]; int hn = n > 1 ? motion_live_hist(pl, hs, n < HN ? n : HN) : 0;   // PEANUTS: each entry is the sample of its time (motion_live_hist), not the newest
         for (int i = 0; i < n; i++) six_sample_live(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
@@ -1061,7 +1075,11 @@ HLE_FORCE_BIG("_ZN2nn3hid28ShowControllerFirmwareUpdateERKNS0_27ControllerFirmwa
 int touch_fill_n(void *out, int max, uint64_t now_ns);
 static void touch_read(void *s, int n) {
     keys_sync();   // DM_KEYS frame steps due in this frame (their touches), before the read
-    if (dm_opmode() == 0) { touch_fill_n(s, n, now_ns()); return; }
+    if (dm_opmode() == 0) {
+        if (vka_latency_input) vka_latency_input(1, INPUT_TOUCH, 1);
+        touch_fill_n(s, n, now_ns());
+        return;
+    }
     int64_t *p = s; p[0] = atomic_fetch_add(&g_sampling, 1) + 1; ((int32_t *)s)[2] = 0; ((int32_t *)s)[3] = 0;
 }
 HLE_FORCE("_ZN2nn3hid21InitializeTouchScreenEv", "connect to the hid touch screen; the host takes touch points from the front end", void, h_hid_InitTouch, void) {}

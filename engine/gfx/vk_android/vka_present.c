@@ -962,12 +962,177 @@ static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved
 static vkpanel g_panel; static vkgrid g_grid;
 static _Atomic uint64_t g_panel_ns, g_panel_seed;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
+// DM_VK_LATENCY. Rust owns ticket history and deadlines. Only the acquire thread sleeps.
+enum { LAT_COMPARE = 11, LAT_FULL = 12 };
+static int latency_auto(int mode) { return mode == LAT_COMPARE || mode == LAT_FULL; }
+static _Atomic int lat_mode, lat_generating, lat_producer;
+// Modes 4..10 encode the seven nonempty subsets of V5, V6 and V7 in mode - 3.
+static int latency_queue_control(int mode) { return mode >= 4 && mode <= 10 && ((mode - 3) & 2); }
+static int vka_latency_mode(void) { return atomic_load_explicit(&lat_mode, memory_order_relaxed); }
+void vka_latency_draw(uint64_t frame, uint64_t submitted) {
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_draw(frame, submitted ? submitted : now_ns()), (void)0);
+}
+void vka_latency_limit(uint64_t arrived, uint64_t next, uint64_t period) {
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_limit(arrived, next, period), (void)0);
+}
+void vka_latency_input(uint32_t sources, uint32_t kinds, int read) {
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_input(now_ns(), sources, kinds, read != 0), (void)0);
+}
+void vka_latency_sample(void) {
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_sample(now_ns()), (void)0);
+}
+static int local_play(void);
+uint64_t vka_latency_advance(void) {
+    int mode = atomic_load_explicit(&lat_producer, memory_order_relaxed) & 255;
+    if (mode < 4 || mode > 10 || !((mode - 3) & 1) || local_play()) return 0;
+    return PN_SCHED(pn_sched_latency_advance(), 0);
+}
+
+// At acquire the producer holds no graphics lock. Wait for replay to fill
+// the previous ticket and for the presenter to take it, leaving one copy
+// in progress. Never wait for scanout or chase tickets reserved later.
+static uint64_t latency_queue_wait(const uint64_t tickets[4]) {
+    // Only wait for this window's published handoffs. A globally reserved
+    // ticket may still belong to a producer that has not queued its job.
+    uint64_t ticket = 0, start = 0;
+    for (int i = 0; i < 4; ++i) if (tickets[i] > ticket) ticket = tickets[i];
+    if (!ticket) return 0;
+    pthread_mutex_lock(&g_pmu);
+    while (g_thread_up && g_pq_read < ticket && !atomic_load(&lat_generating)) {
+        if (!start) start = now_ns();
+        pthread_cond_wait(&g_pcv, &g_pmu);
+    }
+    pthread_mutex_unlock(&g_pmu);
+    return start ? now_ns() - start : 0;
+}
+uint64_t vka_latency_begin(uint64_t frame, uint64_t period, const uint64_t tickets[4]) {
+    // Read the mode and predictor together even when the producer crosses a block boundary.
+    int selection = atomic_load_explicit(&lat_producer, memory_order_relaxed);
+    int mode = selection & 255, predictor = selection >> 8;
+    if (!mode) return 0;
+    // Match the real frame cap even when a title declares a faster display tick.
+    int nxhost_fps_limit_get(void) __attribute__((weak));
+    int limit = nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
+    if (limit > 0 && period < 1000000000ull / limit) period = 1000000000ull / limit;
+    int coop = local_play();
+    period = vkpanel_tick(period, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), coop);
+    uint64_t queued = tickets && !coop && latency_queue_control(mode) ? latency_queue_wait(tickets) : 0;
+    uint64_t start = now_ns();
+    uint64_t target = predictor == 3 && !coop
+        ? PN_SCHED(pn_sched_latency_begin_v3(start, frame, period), 0)
+        : PN_SCHED(pn_sched_latency_begin(start, frame, period, predictor == 4 && !coop), 0);
+    if (queued) PN_SCHED(pn_sched_latency_queue_wait(queued), (void)0);
+    if (!target) return queued;
+    struct timespec ts = {(time_t)(target / 1000000000), (long)(target % 1000000000)};
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+    uint64_t woke = now_ns();
+    PN_SCHED(pn_sched_latency_woke(start, target, woke), (void)0);
+    return woke - start;
+}
+PnLatencyScene vka_latency_benchmark(unsigned frame) {
+    const PnLatencyScene normal = {.draws = 1, .instances = 1};
+    if (!vka_latency_mode()) return normal;
+    mtl_set_frame(frame + 1);
+    vka_latency_begin(frame + 1, 16666667, NULL);
+    vka_latency_sample();
+    return PN_SCHED(pn_sched_latency_scene(frame), normal);
+}
 static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
+// Present-thread only. Each pair belongs to the command buffer until its normal fence retires.
+static struct {
+    VkQueryPool pool;
+    PFN_vkCmdResetQueryPool reset;
+    PFN_vkCmdWriteTimestamp write;
+    PFN_vkGetQueryPoolResults get;
+    PFN_vkGetCalibratedTimestampsEXT sample;
+    uint64_t ticket[NFRAME], mask, device, host, error;
+    int tried;
+} probe;
+
+static int probe_clock(void) {
+    if (!V.latency_clock) return 0;
+    int khr = V.latency_clock == 2;
+    PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains =
+        (PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT)vk.vkGetInstanceProcAddr(V.inst,
+            khr ? "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR" : "vkGetPhysicalDeviceCalibrateableTimeDomainsEXT");
+    VkTimeDomainEXT d[16]; uint32_t n = 16;
+    if (!domains || domains(V.pd, &n, d) != VK_SUCCESS) return 0;
+    int mono = 0, device = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        mono |= d[i] == VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT;
+        device |= d[i] == VK_TIME_DOMAIN_DEVICE_EXT;
+    }
+    return mono && device;
+}
+
+static int probe_init(void) {
+    uint32_t n = 16;
+    VkQueueFamilyProperties q[16];
+    vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &n, q);
+    if (V.qf >= n || !q[V.qf].timestampValidBits || V.props.limits.timestampPeriod <= 0) return 0;
+    probe.mask = UINT64_MAX >> (64 - q[V.qf].timestampValidBits);
+    int khr = V.latency_clock == 2;
+    if (probe_clock()) probe.sample = (PFN_vkGetCalibratedTimestampsEXT)vk.vkGetDeviceProcAddr(V.dev,
+        khr ? "vkGetCalibratedTimestampsKHR" : "vkGetCalibratedTimestampsEXT");
+    probe.reset = (PFN_vkCmdResetQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCmdResetQueryPool");
+    probe.write = (PFN_vkCmdWriteTimestamp)vk.vkGetDeviceProcAddr(V.dev, "vkCmdWriteTimestamp");
+    probe.get = (PFN_vkGetQueryPoolResults)vk.vkGetDeviceProcAddr(V.dev, "vkGetQueryPoolResults");
+    PFN_vkCreateQueryPool create = (PFN_vkCreateQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCreateQueryPool");
+    VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 * NFRAME};
+    return probe.reset && probe.write && probe.get && create && !create(V.dev, &ci, NULL, &probe.pool);
+}
+
+// plat_abs_time on Android uses CLOCK_MONOTONIC. Use the closest modular delta and
+// reject stale observations. Neither a successful submit nor a fence poll timestamps GPU completion.
+static uint64_t probe_ns(uint64_t tick) {
+    if (!probe.host || !tick) return 0;
+    uint64_t delta = (tick - probe.device) & probe.mask;
+    int before = delta > probe.mask / 2;
+    double ns = (double)(before ? (-delta & probe.mask) : delta) * V.props.limits.timestampPeriod;
+    if (ns > 1e9 || ns >= probe.host) return 0;
+    return before ? probe.host - (uint64_t)ns : probe.host + (uint64_t)ns;
+}
+static uint64_t replay_ns(uint64_t frame) { return probe_ns(vka_replay_tick(frame)); }
+
+static void probe_retire(int k) {
+    if (!probe.tried) {
+        probe.tried = 1;
+        int ok = probe_init();
+        if (!ok) probe.pool = VK_NULL_HANDLE;
+        VLOG("presentation diagnostics: copy timestamps=%d calibrated=%d host_timeline=%d", ok, ok && probe.sample, V.tl_host);
+    }
+    uint64_t id = probe.ticket[k], ticks[2];
+    probe.ticket[k] = 0;
+    if (!id || probe.get(V.dev, probe.pool, 2*k, 2, sizeof ticks, ticks, 8, VK_QUERY_RESULT_64_BIT)) return;
+    double duration = (double)((ticks[1] - ticks[0]) & probe.mask) * V.props.limits.timestampPeriod;
+    if (duration > 1e9) return;
+    PN_SCHED(pn_sched_latency_duration(id, (uint64_t)duration), (void)0);
+    if (!probe.sample) return;
+    if (!probe.host || now_ns() - probe.host > 250000000ull) {
+        VkCalibratedTimestampInfoEXT clocks[2] = {
+            {VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT, NULL, VK_TIME_DOMAIN_DEVICE_EXT},
+            {VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT, NULL, VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT}
+        };
+        uint64_t t[2];
+        probe.host = 0;
+        if (probe.sample(V.dev, 2, clocks, t, &probe.error) || probe.error > 250000) return;
+        probe.device = t[0]; probe.host = t[1];
+    }
+    PN_SCHED(pn_sched_latency_copy(id, probe_ns(ticks[0]), probe_ns(ticks[1]), probe.error), (void)0);
+}
+
 static void timing_poll(void) {
     if (!V.display_timing || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
     if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
-    for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+    for (uint32_t i = 0; i < n; i++) {
+        pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+        if (vka_latency_mode()) {
+            PN_SCHED(pn_sched_latency_shown(pt[i].presentID, pt[i].actualPresentTime), (void)0);
+            PN_SCHED(pn_sched_latency_feedback(pt[i].presentID, pt[i].actualPresentTime,
+                pt[i].earliestPresentTime, pt[i].presentMargin), (void)0);
+        }
+    }
     // PEANUTS: raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
     if (present_trace_on()) for (uint32_t i = 0; i < n; i++)
         VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
@@ -1073,6 +1238,7 @@ static int present_one(const pq_item *it) {
     // PEANUTS: texture readback for the companion runtime (vka_readback.inc): rb is 0 unless a companion's request is queued or its copy in flight, and then this
     // present hands over the copies that rode on frame k's fence (just waited for: rb_fw says how that ended), records the queued ones below and notes their fence
     int rb = atomic_load_explicit(&vka_rb_on, memory_order_relaxed);
+    if (vka_latency_mode() && rb_fw == VK_SUCCESS) probe_retire(k);
     if (rb) vka_rb_poll(g_fr[k].fence, rb_fw);
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
@@ -1093,6 +1259,12 @@ static int present_one(const pq_item *it) {
     VkCommandBuffer cb = g_fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vk.vkBeginCommandBuffer(cb, &bi);
+    int measure = vka_latency_mode() && it->ticket && !g_fg_on;
+    int stamp = measure && probe.pool;
+    if (stamp) {
+        probe.reset(cb, probe.pool, 2*k, 2);
+        probe.write(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, probe.pool, 2*k);
+    }
     // PEANUTS: DM_RES_SCALE (vka_tex.c vka_resscale.inc): from here to the command buffer's end the window texture's size, scale and handle are read under vka_rs_mu,
     // which a change of its scale on the recording thread only tries to take (the present holds the texture across frames, so its holds cannot stand for "in use now")
     int rs_lock = vka_rs_on(); if (rs_lock) pthread_mutex_lock(&vka_rs_mu);
@@ -1173,6 +1345,7 @@ static int present_one(const pq_item *it) {
     ovl_draw(cb, k, idx);   // the launcher's overlay over the picture (generated frames too)
     if (!it->src) vka_ctl_shot_record(cb, im, g_pfmt, cx, cy, cw, ch);   // the game's own frames only
     if (rb) vka_rb_record(cb);   // PEANUTS: texture readback: a companion's queued copies ride in this command buffer (above)
+    if (stamp) probe.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, probe.pool, 2*k + 1);
     vk.vkEndCommandBuffer(cb);
     if (rs_lock) pthread_mutex_unlock(&vka_rs_mu);   // PEANUTS: (above)
     VkSemaphore ws[2] = {g_fr[k].acq, V.tl}; uint64_t wv[2] = {0, it->fence}; VkPipelineStageFlags st[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};   // the image's first barrier is ALL_COMMANDS
@@ -1212,6 +1385,15 @@ static int present_one(const pq_item *it) {
     int pw_env = -1;
 #endif
     int pw = pw_env >= 0 ? pw_env : (prewait || g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
+    // V7 only removes the redundant CPU wait on GPU-signalled timelines. Preserve
+    // explicit live overrides, frame generation, local play and the submit's semaphore waits.
+    // The producer can already be in the next block. Use this copy's own ticket.
+    int copy_mode = vka_latency_mode();
+    if (latency_auto(copy_mode)) copy_mode = PN_SCHED(pn_sched_latency_trial(it->ticket, false, copy_mode == LAT_FULL).mode, 1);
+    int bypass = copy_mode >= 7 && it->ticket &&
+        PN_SCHED(pn_sched_latency_bypass(copy_mode, pw_env, V.tl_host, g_fg_on, local_play(),
+            it->fence, __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)), 0);
+    if (bypass) pw = 0;
     if (it->fence && !vka_hung() && pw && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
         uint64_t gt0 = now_ns();
         VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, it->fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
@@ -1226,8 +1408,11 @@ static int present_one(const pq_item *it) {
     double gw_ms = (double)vka_hal_defaults()->present_gate_wait_ms;
 #endif
     uint64_t gw_ns = (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(); int gw_had = 0, gw_left = 0;
+    uint64_t lock_ns = 0;
     for (;;) {
+        uint64_t lock_start = measure ? now_ns() : 0;
         pthread_mutex_lock(&V.qmu);
+        if (measure) lock_ns += now_ns() - lock_start;
         gw_left = vka_hung() ? 0 : vka_gate_pending();
         if (!gw_left || !gw_ns || now_ns() - gw_t0 >= gw_ns) break;
         pthread_mutex_unlock(&V.qmu);   // (the replay's gated submission and its opening need no lock of ours, but its other submissions take this one)
@@ -1261,6 +1446,7 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
+    int timed = 0;
     VkResult pr = r;
     if (!r) {
         // PEANUTS: choose the deadline after GPU/gate/queue waits and submission. A time chosen before them could already be past at QueuePresent,
@@ -1297,6 +1483,7 @@ static int present_one(const pq_item *it) {
             if (want < now) want = now;
             g_last_desired = want; want -= g_refresh_ns / 2;
         } else g_last_desired = 0;
+        timed = V.display_timing && want != 0;
         VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, want};
         VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = V.display_timing ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
@@ -1312,6 +1499,10 @@ static int present_one(const pq_item *it) {
     vka_qhold_add(0, th1 - th0); vka_qhold_add(1, now_ns() - th1);
     pthread_mutex_unlock(&V.qmu);
     g_fr[k].held = im;
+    if (vka_latency_mode() && (!pr || pr == VK_SUBOPTIMAL_KHR))
+        PN_SCHED(pn_sched_latency_submit(it->ticket, th1, now_ns()), (void)0);
+    if (!r && stamp) probe.ticket[k] = it->ticket;
+    if (!r && measure) PN_SCHED(pn_sched_latency_present(it->ticket, lock_ns, th1 - th0, timed, bypass), (void)0);
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // PEANUTS: texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
@@ -1335,6 +1526,9 @@ static void *present_main(void *arg) {
         uint64_t pq_wait_ns = now_ns() - pq_t0;
         if (g_win_ack != g_win_gen) { window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
         pq_item it = g_pq[g_pq_read % PQ]; g_pq_read++;
+        // Wake even on transitions out of V6 so a waiter cannot be stranded.
+        int can_wait = latency_auto(vka_latency_mode()) || latency_queue_control(vka_latency_mode());
+        if (can_wait) pthread_cond_broadcast(&g_pcv);
         pthread_mutex_unlock(&g_pmu);
         vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0;   // frame generation: the images shown before this frame, each for hold seconds
         if (vka_rs_on()) pthread_mutex_lock(&vka_rs_mu);   // PEANUTS: DM_RES_SCALE: frame generation reads the window texture's size and handle too (present_one)
@@ -1343,6 +1537,7 @@ static void *present_main(void *arg) {
         if (vka_rs_on()) pthread_mutex_unlock(&vka_rs_mu);   // PEANUTS
         double game_period = it.period;
         g_fg_on = out_period > 0;
+        if (can_wait) atomic_store(&lat_generating, g_fg_on);
         if (out_period > 0) it.period = out_period;
         g_fg_acq_ns = 0; g_fg_gpu_ns = 0;   // PEANUTS(upstream-candidate)
         // PEANUTS: DM_LSFG_GEN_PREWAIT (live, default 1): a generated frame's copy carries the game frame's fence, so present_one gives it the CPU pre-wait (DM_VK_PRESENT_PREWAIT)
@@ -1357,6 +1552,17 @@ static void *present_main(void *arg) {
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_pw ? it.fence : 0; gi.hold = hold; vka_fps_note(present_one(&gi), 1); }   // PEANUTS: gi.fence (DM_LSFG_GEN_PREWAIT)
         it.hold = ng ? hold : game_period;
         int shown = present_one(&it);
+        if (vka_latency_mode()) {
+            if (probe.host) PN_SCHED(pn_sched_latency_replay(it.ticket, replay_ns), (void)0);
+            const char *report = PN_SCHED(pn_sched_latency_complete(it.ticket, g_fg_on, g_fg_acq_ns, g_fg_gpu_ns, mtl_gpu_ms), NULL);
+            if (report && latency_auto(vka_latency_mode())) {
+#if defined(PN_HAS_RT_SCHEDULER) && PN_HAS_RT_SCHEDULER
+                PnLatencyTrial trial = pn_sched_latency_trial(it.ticket, true, vka_latency_mode() == LAT_FULL);
+                VLOG("latency: mode=%d driver=%d %s block=%llu keep=%d predictor=%d", trial.mode, V.driver_id, report,
+                     (unsigned long long)trial.block, trial.keep, trial.predictor);
+#endif
+            } else if (report) VLOG("latency: mode=%d driver=%d %s", vka_latency_mode(), V.driver_id, report);
+        }
         vka_tex_drop(it.pin);   // PEANUTS(upstream-candidate): the game's present's hold (vka_present_fill)
         prev_acq_ns = g_fg_acq_ns; prev_gpu_ns = g_fg_gpu_ns;   // PEANUTS(upstream-candidate)
         // The game's present already counted this frame (hle_nvn.c dump_frame calls dm_guest_frame_tick, the `[nvn] frame` count): a second tick here ran the
@@ -1371,6 +1577,19 @@ static void *present_main(void *arg) {
     return NULL;
 }
 void vka_present_init(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const struct PnEngineConfig *cfg = vka_rt_cfg();
+    if (cfg && cfg->present.latency_mode) {
+        vka_backend_class_t backend = vka_hal_backend();
+        int adreno = backend == VKA_BACKEND_TURNIP || backend == VKA_BACKEND_QUALCOMM_STOCK;
+        int mode = PN_SCHED(adreno ? cfg->present.latency_mode : 1, ((void)adreno, 0));
+        VLOG("latency: requested=%d effective=%d driver=%d version=%#x device=%#x timing=%d",
+             cfg->present.latency_mode, mode, V.driver_id, V.props.driverVersion, V.props.deviceID, V.display_timing);
+        int predictor = mode == 2 ? 4 : mode == 3 ? 3 : 0;
+        atomic_store(&lat_producer, latency_auto(mode) ? 1 : (mode | (predictor << 8)));
+        atomic_store(&lat_mode, mode);
+    }
+#endif
     pthread_t th;
     if (pthread_create(&th, NULL, present_main, NULL)) { VRED("cannot start the present thread"); return; }
     pthread_detach(th);
@@ -1390,6 +1609,14 @@ uint64_t vka_present_reserve(void) {
         vka_wd_leave(wd);
     }
     uint64_t tk = ++g_pq_in;
+    if (vka_latency_mode()) PN_SCHED(pn_sched_latency_reserve(tk, now_ns()), (void)0);
+    // Acquire and cap decisions precede the next reservation on the game thread.
+#if defined(PN_HAS_RT_SCHEDULER) && PN_HAS_RT_SCHEDULER
+    if (latency_auto(vka_latency_mode())) {
+        PnLatencyTrial next = pn_sched_latency_trial(tk + 1, false, vka_latency_mode() == LAT_FULL);
+        atomic_store(&lat_producer, next.mode | (next.predictor << 8));
+    }
+#endif
     pthread_mutex_unlock(&g_pmu);
     return tk;
 }

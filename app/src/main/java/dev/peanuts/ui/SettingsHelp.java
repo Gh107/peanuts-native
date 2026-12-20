@@ -59,6 +59,10 @@ public final class SettingsHelp {
         put(m, "Dynamic resolution", "Lets a game draw smaller while a scene is heavy, so its frame rate holds.", "40%");
         put(m, "Frame rate cap", "The highest frame rate games run at. A lower cap saves battery and keeps the device cooler.", "60 fps");
         put(m, "Frame generation", "Draws frames between the game's own, for smoother motion with a little more input delay. Needs Lossless.dll.", "Off");
+        put(m, "Low latency (experimental)", "Choose Measure only for a baseline. V3 and V4 delay frame start. Combine V5, V6 and V7 on Qualcomm or Turnip. Auto comparison runs all eight combinations forward and backward after 3,600 frames. Full comparison also tests V3 and V4 with every combination. Allow 10 minutes at 60 FPS or 20 at 30 FPS for the full test. Relaunch the game after changes.", "Off");
+        put(m, "V5 early presentation", "Hand the frame to the renderer before the host cap wait ends, then wait for the original deadline. Turning off the last experiment returns to Measure only.", "Off");
+        put(m, "V7 GPU-side wait", "Submit the presentation copy without first waiting on the CPU when supported. Some drivers can stutter. Combine with V5 or V6 on the next launch.", "Off");
+        put(m, "V6 queue control", "At frame start, wait for the presenter to take the previous frame. This can reduce queueing or lower FPS. Turning off the last experiment returns to Measure only.", "Off");
         put(m, "Use fast cores", "Keeps the game's busiest threads off the small cores of the processor. Faster, and a little warmer.", "Off");
         put(m, "Overlay", "Shows the frame rate and other values over the game. Tap the row to pick what it shows.", "On");
         // Controls
@@ -109,6 +113,7 @@ public final class SettingsHelp {
         // Help
         put(m, "Readiness check", "Checks whether this device can run your games: Android, memory, file access, the GPU and its driver, and each game's needs.", null);
         put(m, "Graphics self-test", "Draws a test picture for a few seconds, with no game, and says whether the GPU and its driver passed.", null);
+        put(m, "Latency benchmark", "Tests frame timing without a game. Run Baseline and Adaptive on the same GPU driver to compare them.", null);
         put(m, "Questions and answers", "Answers to common questions, and what to try when something fails. Opens the browser.", null);
         put(m, "Share log", "Sends the newest log of a game run or of a build, for a bug report.", null);
         // Developer

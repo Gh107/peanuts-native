@@ -2196,6 +2196,11 @@ typedef struct PnPresentConfig {
      * `DM_VK_PRESENT_TL_NO_PREWAIT`: skip CPU prewait under host-signalled timelines (default `false`).
      */
     bool tl_no_prewait;
+    /**
+     * DM_VK_LATENCY: 0 off, 1 measure, 2 adaptive V4, 3 V3 comparison, 4 V5 early present, 5 V6 queue control, 6 both, 7 V7 GPU-side wait,
+     * 8 V5 + V7, 9 V6 + V7, 10 V5 + V6 + V7, 11 eight combinations, 12 all 24 combinations.
+     */
+    uint8_t latency_mode;
 } PnPresentConfig;
 
 /**

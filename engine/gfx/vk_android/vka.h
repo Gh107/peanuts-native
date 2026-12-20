@@ -7,6 +7,7 @@
 #include <android/native_window.h>
 #include <vulkan/vulkan_android.h>
 #include <pthread.h>
+#include "../../include/pn_scheduler.h"
 #include <stdatomic.h>
 #include <string.h>
 #include <stdlib.h>   // PEANUTS: getenv/atoi (vka_red_repeat)
@@ -120,6 +121,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
 typedef struct {
     VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
+    int latency_clock;   // calibrated timestamps: 1 EXT, 2 KHR
     int placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
     int fd_ahb;   // the exported alias's memory comes from AHardwareBuffers (DM_VK_AHB_ALIAS, vka_fd_alias.h vka_ahb_create)
     int mem_budget;                                 // VK_EXT_memory_budget: the texture cache's limit reads the image heap's budget and usage (vka_tex.c, crates/rt-memory texlimit.rs)
@@ -872,6 +874,9 @@ int vka_present_origin_ll(void);   // PEANUTS: the presented window's origin (vk
 int vka_queue_origin_ll(void);   // the submitting queue's raster origin (nvnQueueBuilder flags): the winding flips with it
 int vka_depth_zero(void);        // nvnDeviceSetDepthMode NEAR_IS_ZERO (else GL's near = -w)
 void vka_present_init(void);
+uint64_t vka_replay_tick(uint64_t frame);
+PnLatencyScene vka_latency_benchmark(unsigned frame);
+void vka_latency_draw(uint64_t frame, uint64_t submitted);
 // The overlay's counts (vka_fps.c): each image the present thread handed to the swapchain (shown), the game's own or a generated one; frame generation's state
 void vka_fps_note(int shown, int generated);
 void vka_fps_fg(int state, int mult);

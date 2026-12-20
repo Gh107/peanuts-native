@@ -656,7 +656,7 @@ int nxhost_fps_decoupled(void) {
     lock_found();
     return PLAT_ANDROID && gate_obs_present(OBS_SEAD_RATE) && sead_rate_on();   // live: the in-game panel may turn it off
 }
-static void fps_limit_wait(void) {
+static void fps_limit_wait(uint64_t *after_enqueue) {
     if (!PLAT_ANDROID) return;   // only the Android launcher sets a frame limit
     int lim = limit_raw();
     // PEANUTS: Preserve fixed-rate cinematics.
@@ -670,6 +670,18 @@ static void fps_limit_wait(void) {
     // PEANUTS: DM_VK_PACE_PANEL: a limit that is the panel's rate or a whole division of it ticks in the panel's measured refreshes (60 on a 59.83 Hz panel: 16.71 ms)
     { uint64_t vka_panel_tick(uint64_t) __attribute__((weak)); if (!fixed && &vka_panel_tick) period = vka_panel_tick(period); }
     uint64_t wake = fps_pace_next(&next, now, period);   // PEANUTS: fps_pace.h
+    // Report the scheduled slack, never count a late wake as available time.
+    void vka_latency_limit(uint64_t, uint64_t, uint64_t) __attribute__((weak));
+    if (vka_latency_limit) vka_latency_limit(now, next, period);
+    // Only NVN can defer the tail of this wait until after handing off the texture.
+    uint64_t vka_latency_advance(void) __attribute__((weak));
+    if (wake && after_enqueue && !fixed && vka_latency_advance) {
+        uint64_t advance = vka_latency_advance();
+        if (advance && advance <= wake - now) {
+            *after_enqueue = wake;
+            wake -= advance;
+        }
+    }
     if (wake) plat_wait_until(wake);   // PEANUTS: fps_pace.h (#887)
 }
 
@@ -716,8 +728,18 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
     }
 }
 
+static void fps_engine_tick(void);
 void dm_fps_lock_tick(void) {
-    fps_limit_wait();
+    fps_limit_wait(NULL);
+    fps_engine_tick();
+}
+uint64_t dm_fps_lock_present(void) {
+    uint64_t deadline = 0;
+    fps_limit_wait(&deadline);
+    fps_engine_tick();
+    return deadline;
+}
+static void fps_engine_tick(void) {
     atomic_fetch_add_explicit(&g_presents, 1, memory_order_relaxed);   // sead_rate's frame count
     if (fpslocker_tick()) return;   // PEANUTS: one engine-FPS method at a time
     dynamic_resolution_tick();   // separate from the FPS cap

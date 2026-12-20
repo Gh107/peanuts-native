@@ -49,7 +49,10 @@ public final class SettingsSearchJvmTest {
         eq("[Keys]", find("prod.keys"));   // what it does
         eq("[Console language, Console mode, Keys, Firmware, Time of day, Users, Miis]", find("console"));   // a title first, then the section Console, then what the rows do
         eq("[Console language]", find("language"));
-        eq("[GPU driver, Graphics driver notice, Readiness check, Graphics self-test, ADB control (debug)]", find("driver"));   // PEANUTS: Smooth Experience's part (a title)
+        eq("[V5 early presentation]", find("early presentation"));
+        eq("[V6 queue control]", find("queue control"));
+        eq("[V7 GPU-side wait]", find("GPU-side wait"));
+        eq("[GPU driver, Graphics driver notice, V7 GPU-side wait, Readiness check, Graphics self-test, Latency benchmark, ADB control (debug)]", find("driver"));   // PEANUTS: Smooth Experience's part (a title)
         eq("[Free up space, Load NSP / XCI directly, Storage]", find("space"));
         eq("[Miis, amiibo, amiibo pictures, Firmware]", find("mii"));   // the firmware brings the Mii parts; amiibo has the letters too
         eq("[Upscaler]", find("sgsr"));   // its default
