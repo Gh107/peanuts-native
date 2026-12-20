@@ -54,8 +54,8 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_present.c": {
-      "ceiling": 684,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 694,
+      "exception": "NVN texture handoff and deferred limiter wait around the graphics lock"
     },
     "engine/gfx/nvn/nvn_progkeys.h": 15,
     "engine/gfx/nvn/nvn_program.c": {
@@ -152,8 +152,8 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka.h": {
-      "ceiling": 936,
-      "exception": "PR #65 DrawTexture/UBO rounding; V.demote flag for rt-pso demote_kill"
+      "ceiling": 946,
+      "exception": "PR #65 DrawTexture/UBO rounding; V.demote flag for rt-pso demote_kill; Vulkan timestamp and scheduler bridge declarations"
     },
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_acqwait.h": 18,
@@ -176,8 +176,8 @@
     "engine/gfx/vk_android/vka_cubeview.h": 21,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
     "engine/gfx/vk_android/vka_dev.c": {
-      "ceiling": 2068,
-      "exception": "record shaderClipDistance and dev_v13 shaderDemoteToHelperInvocation flags"
+      "ceiling": 2075,
+      "exception": "record shaderClipDistance and dev_v13 shaderDemoteToHelperInvocation flags; Enable calibrated timestamp extensions when measuring presentation"
     },
     "engine/gfx/vk_android/vka_dgate.h": 28,
     "engine/gfx/vk_android/vka_dgates.h": 9,
@@ -198,8 +198,8 @@
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
     "engine/gfx/vk_android/vka_exec.c": {
-      "ceiling": 2498,
-      "exception": "PR #65 closing #endif for __ANDROID__"
+      "ceiling": 2618,
+      "exception": "Record Vulkan copy and draw query timestamps and calibrate against the monotonic clock"
     },
     "engine/gfx/vk_android/vka_extents.h": 60,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
@@ -293,7 +293,10 @@
     "engine/gfx/vk_android/vka_poolslot.h": 29,
     "engine/gfx/vk_android/vka_ppcover.h": 54,
     "engine/gfx/vk_android/vka_prepass.h": 50,
-    "engine/gfx/vk_android/vka_present.c": 1502,
+    "engine/gfx/vk_android/vka_present.c": {
+      "ceiling": 1612,
+      "exception": "Pass real present tickets and timings to rt-scheduler and execute its queue and wait decisions"
+    },
     "engine/gfx/vk_android/vka_present_crt.h": 399,
     "engine/gfx/vk_android/vka_present_fit.h": 24,
     "engine/gfx/vk_android/vka_present_fsr.h": 1238,
@@ -328,8 +331,8 @@
     "engine/gfx/vk_android/vka_rt_config.c": 163,
     "engine/gfx/vk_android/vka_sampfilter.h": 20,
     "engine/gfx/vk_android/vka_selftest.c": {
-      "ceiling": 250,
-      "exception": "PR #65 DrawTexture and UBO rounding via Rust; closing #endif for __ANDROID__"
+      "ceiling": 251,
+      "exception": "Pass the scheduler workload to the rendergraph self-test"
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
     "engine/gfx/vk_android/vka_shader.c": {
@@ -432,7 +435,10 @@
     "engine/host/hle_eos.c": 40,
     "engine/host/hle_fdstat.c": 39,
     "engine/host/hle_fontll.c": 167,
-    "engine/host/hle_fpslock.c": 889,
+    "engine/host/hle_fpslock.c": {
+      "ceiling": 911,
+      "exception": "Report limiter timestamps and apply the scheduler deadline across NVN enqueue"
+    },
     "engine/host/hle_friends.c": 103,
     "engine/host/hle_fs.c": {
       "ceiling": 2015,
@@ -442,7 +448,10 @@
     "engine/host/hle_guestthread.c": 89,
     "engine/host/hle_haptics.c": 95,
     "engine/host/hle_haptics.h": 23,
-    "engine/host/hle_hid.c": 1166,
+    "engine/host/hle_hid.c": {
+      "ceiling": 1187,
+      "exception": "Timestamp guest input publications and reads without consuming extra latches"
+    },
     "engine/host/hle_hooks.c": 74,
     "engine/host/hle_lifecycle.c": 25,
     "engine/host/hle_mii.c": 238,
@@ -478,7 +487,10 @@
     "engine/host/hle_table.c": 14,
     "engine/host/hle_thread.c": 2032,
     "engine/host/hle_time.c": 253,
-    "engine/host/hle_touch.c": 210,
+    "engine/host/hle_touch.c": {
+      "ceiling": 213,
+      "exception": "Timestamp touch publication for rt-scheduler"
+    },
     "engine/host/hle_uecvar.c": 43,
     "engine/host/hle_uemalloc.c": {
       "ceiling": 268,

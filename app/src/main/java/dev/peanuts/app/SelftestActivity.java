@@ -31,6 +31,8 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean running;
     private boolean conformanceMode;
+    private int latencyMode;
+    private File log;
     private String conformanceFilter;
     private String conformanceOut;
 
@@ -38,6 +40,10 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
         super.onCreate(saved);
         Native.loadStandalone();   // decoupled from Profile in generic-host builds; per-game builds still fall back cleanly
         conformanceMode = getIntent() != null && getIntent().getBooleanExtra("conformance", false);
+        if (!conformanceMode && getIntent() != null) {
+            int mode = getIntent().getIntExtra("latency", 0);
+            if (mode == 1 || mode == 2) latencyMode = mode;
+        }
         conformanceFilter = getIntent() != null ? getIntent().getStringExtra("filter") : null;
         conformanceOut = getIntent() != null ? getIntent().getStringExtra("out") : null;
         FrameLayout root = new FrameLayout(this);
@@ -47,14 +53,14 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
         status.setShadowLayer(4, 0, 0, Color.BLACK);
-        status.setTextSize(20);
+        status.setTextSize(latencyMode == 0 ? 20 : 16);
         status.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         status.setPadding(24, 48, 24, 24);
         root.addView(status);
         // The game's on-screen controls over the test picture, to try their layout, size and opacity without a game (their presses go nowhere)
-        root.addView(new TouchControls(this, Native.hasInput()), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (latencyMode == 0) root.addView(new TouchControls(this, Native.hasInput()), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
-        File log = new File(LogProvider.dir(this), (conformanceMode ? "conformance-" : "selftest-") + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
+        log = new File(LogProvider.dir(this), (conformanceMode ? "conformance-" : "selftest-") + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
         if (Native.openLog(log.getPath()) != 0) { status.setText("FAIL: cannot open the log " + log); return; }
         Native.note("graphics selftest: nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + "); device " + Build.MANUFACTURER + " " + Build.MODEL
                 + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0]);
@@ -72,6 +78,7 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
         running = true;
         status.setText(conformanceMode
                 ? "Conformance suite running..."
+                : latencyMode != 0 ? "Latency benchmark / " + Prefs.LATENCY[latencyMode]
                 : "Graphics self-test running (" + FRAMES + " frames, about " + FRAMES / 60 + " s)");
         Thread t = new Thread(null, () -> {
             // the selftest runs on the GPU driver the player picked, as a game does (GpuDriver.env at a game's start). This process is its own and
@@ -79,13 +86,18 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
             // driver picked (GitHub #15: Adreno 650 with Turnip)
             GpuDriver.Info drv = GpuDriver.selected(SelftestActivity.this);
             Native.note("graphics selftest: GPU driver: " + (drv == null ? "system" : drv.label() + " (" + drv.dir + ")"));
-            Native.selftestEnv(drv == null ? new String[0] : new String[] {"DM_VK_DRIVER=" + drv.dir.getPath()});
+            java.util.ArrayList<String> env = new java.util.ArrayList<>();
+            if (drv != null) env.add("DM_VK_DRIVER=" + drv.dir.getPath());
+            if (latencyMode != 0) env.add("DM_VK_LATENCY=" + latencyMode);
+            Native.selftestEnv(env.toArray(new String[0]));
             int rc = conformanceMode
                     ? Native.conformance(h.getSurface(), conformanceFilter, conformanceOut)
-                    : Native.selftest(h.getSurface(), FRAMES);
+                    : Native.selftest(h.getSurface(), latencyMode == 0 ? FRAMES : 616);
+            String report = latencyMode == 0 ? "" : LatencyReport.read(log);
             ui.post(() -> {
                 status.setTextColor(rc == 0 ? Color.GREEN : Color.RED);
-                status.setText((rc == 0 ? "PASS" : "FAIL") + " (return code " + rc + ")"
+                status.setText((latencyMode == 0 ? "" : "Graphics checks / ") + (rc == 0 ? "PASS" : "FAIL") + " (return code " + rc + ")"
+                        + report
                         + (conformanceMode ? "\nReport: " + conformanceOut : "")
                         + "\nBack to return; Share log sends this run's log.");
             });

@@ -209,9 +209,10 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
         }
         float a = (float)(f * 2 * M_PI / 360.0), u[8] = {cosf(a), sinf(a), 0, 0, 0.5f * 720 / 1280, 0.5f, 0, 0};   // a turn every 6 s, the aspect kept
         memcpy(ubo + 256 * (f & 3), u, sizeof u);
+        PnLatencyScene scene = vka_latency_benchmark(f);
         PnTestFrame frame = {.target = (uintptr_t)&t, .graphics = (uintptr_t)&gp, .compute = (uintptr_t)&cp,
             .vertices = (uintptr_t)vbuf, .uniform = (uintptr_t)ubo + 256 * (f & 3), .storage = (uintptr_t)sbuf,
-            .event = (uintptr_t)ev, .readback = (uintptr_t)rb, .frame = f};
+            .event = (uintptr_t)ev, .readback = (uintptr_t)rb, .frame = f, .draws = scene.draws, .instances = scene.instances, .green = scene.green};
         if (!pn_rg_test_commands(cmd[f & 3], 0, frame, 0)) { bad++; break; }
         gpb_queue_activate(q);
         gpb_sub_begin(); gpb_exec(cmd[f & 3]); uint64_t fence = gpb_sub_commit();

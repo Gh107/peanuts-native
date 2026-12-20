@@ -1,0 +1,32 @@
+use rt_scheduler::latency::*;
+
+#[test]
+fn comparison_tracks_reservation_and_protects_local_play() {
+    assert_eq!(pn_sched_latency_configure(12, false, 0), 1);
+    assert!(!pn_sched_latency_can_wait());
+    assert_eq!(pn_sched_latency_configure(12, true, 18), 12);
+    assert!(pn_sched_latency_can_wait());
+    assert!(pn_sched_latency_log_long(100));
+    assert!(!pn_sched_latency_log_long(200));
+    assert!(pn_sched_latency_log_long(1_000_000_100));
+    let mut seen = std::collections::BTreeSet::new();
+    for id in (3601..32401).step_by(600) {
+        let t = pn_sched_latency_trial(id, false, true);
+        seen.insert((t.mode, t.predictor));
+        pn_sched_latency_reserve(id - 1, id);
+        assert_eq!(
+            pn_sched_latency_wait_ticket(id, false) != 0,
+            matches!(t.mode, 5 | 6 | 9 | 10)
+        );
+        assert_eq!(pn_sched_latency_wait_ticket(id, true), 0);
+        assert!(!pn_sched_latency_skip_wait(
+            id, -1, false, false, true, 1, 1
+        ));
+        pn_sched_latency_reserve(id + 599, id);
+        assert_eq!(
+            pn_sched_latency_skip_wait(id, -1, false, false, false, 1, 1),
+            t.mode >= 7
+        );
+    }
+    assert_eq!(seen.len(), 24);
+}

@@ -101,6 +101,34 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 | **Pause on return** | Returning from the background shows the game paused until a tap. | On |
 | **Extra environment** | One `KEY=VALUE` line per setting, for testers. | None |
 
+## Low latency (experimental)
+
+On Qualcomm's system driver or Turnip, select **Measure only** in **Low latency (experimental)** for a baseline.
+Relaunch the game after each change. Keep the same frame rate cap, driver and scene for each comparison.
+Other drivers use measurement only. These settings apply across games, but the benefit depends on where each game waits.
+
+**Frame prediction (all inputs)** times the start of the next frame using the earliest controller, motion or touch read.
+**Frame prediction (player 1 pad)** uses only the first player's controller read. Both leave the frame rate cap in place.
+
+- **Early frame handoff** lets rendering continue during part of the host frame rate cap wait. It needs an active host cap.
+- **Limit queued frames** waits at frame start until the presenter takes the previous frame. This may lower frame rate.
+- **GPU-side wait** submits the copy without first waiting on the CPU where supported. Some drivers can stutter.
+
+Combine any of the three switches. Turning the last one off returns to **Measure only**.
+Choosing **Off** (the default), either frame prediction mode or **Auto comparison** clears the manual switches.
+For a single game session, choose **Auto comparison (8 combinations)** and play the same route for at least
+four minutes at 60 FPS. The game starts in measurement mode, then cycles through all combinations in both orders.
+**Full comparison (24 combinations)** repeats these settings with prediction off, limited to the player 1 pad, and enabled for all inputs.
+Allow ten minutes at 60 FPS or twenty at 30 FPS. Keep the scene, cap and driver steady. Leave frame
+generation and local play off. Switching on a manual option replaces either comparison on the next launch.
+
+Use an actual game for the three switches. The standalone benchmark compares the baseline with all-input frame prediction.
+
+To compare without a game, open **Settings › Help › Latency benchmark**. Run **Baseline**, then **Adaptive** with
+the same GPU driver. Lower times mean a newer synthetic input sample reached that stage of rendering. **Submit only**
+means the driver supplied no display time for that window. Compare results with the same label. The test does
+not measure the time from a physical button press to the screen lighting up.
+
 ## Frame generation
 
 - **What it does:** adds generated frames between the game's frames, using Lossless Scaling frame generation (`crates/rt-framegen`) and a `Lossless.dll` you already own: the app looks in `Documents/Emulation/bios`, `Switch2` and `Download` on the phone's storage and copies the first it finds, or you pick one in **Lossless.dll source** with **Pick Lossless.dll**. Without a usable file the overlay says LSFG is unavailable.

@@ -41,8 +41,11 @@ static void touch_apply(const dm_touch *t, int n) {
 // The front ends' touches (the Mac mouse, the iPhone's screen) go through dm_touch_set, which DM_REC sees (hle_hid.c sets the observer); DM_KEYS and DM_CTL touch through
 // dm_touch_script, which it does not, so a recording never holds scripted input
 void (*_Atomic dm_touch_observer)(const dm_touch *t, int n);
+__attribute__((weak)) void vka_latency_input(uint32_t sources, uint32_t kinds, int read);
 void dm_touch_set(const dm_touch *t, int n) {
     touch_apply(t, n);
+    if (vka_latency_input) vka_latency_input(1, 8, 0);   // INPUT_TOUCH
+
     void (*o)(const dm_touch *, int) = atomic_load_explicit(&dm_touch_observer, memory_order_relaxed); if (o) o(t, n);
 }
 void dm_touch_script(const dm_touch *t, int n) { touch_apply(t, n); }

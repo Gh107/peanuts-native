@@ -283,6 +283,13 @@ static int init_once(void) {
       if (qn) VLOG("device extensions of the vendor:%s", q); }
     int swap = has_ext(de, nde, VK_KHR_SWAPCHAIN_EXTENSION_NAME), map2 = has_ext(de, nde, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME), placed = map2 && has_ext(de, nde, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
     V.display_timing = swap && has_ext(de, nde, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    if (cfg && cfg->present.latency_mode && V.display_timing) {
+        if (has_ext(de, nde, "VK_KHR_calibrated_timestamps")) V.latency_clock = 2;
+        else if (has_ext(de, nde, "VK_EXT_calibrated_timestamps")) V.latency_clock = 1;
+        if (V.latency_clock) dext[ndext++] = V.latency_clock == 2 ? "VK_KHR_calibrated_timestamps" : "VK_EXT_calibrated_timestamps";
+    }
+#endif
     if (swap) dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (map2) dext[ndext++] = VK_KHR_MAP_MEMORY_2_EXTENSION_NAME;
     if (placed) dext[ndext++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;

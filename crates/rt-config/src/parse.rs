@@ -585,6 +585,21 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_PRESENT_TL_NO_PREWAIT") {
             self.present.tl_no_prewait = parse_c_bool(&v).unwrap_or(false);
         }
+        self.present.latency_mode = match get_nonempty("DM_VK_LATENCY").as_deref() {
+            Some("1") => 1,
+            Some("2") => 2,
+            Some("3") => 3,
+            Some("4") => 4,
+            Some("5") => 5,
+            Some("6") => 6,
+            Some("7") => 7,
+            Some("8") => 8,
+            Some("9") => 9,
+            Some("10") => 10,
+            Some("11") => 11,
+            Some("12") => 12,
+            _ => 0,
+        };
         if let Some(v) = get_nonempty("DM_VK_TEST_HANG") {
             let mut it = v.split(',');
             if let Some(m) = it.next().and_then(parse_c_i32) {
