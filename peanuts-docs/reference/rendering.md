@@ -197,6 +197,13 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Fix:** one copy per submission: a copy of the same range and view format made earlier in the submission being recorded is bound again, unless a GPU write recorded since overlaps the range (`vka_tex_gw_since`). The GPU runs the submission after it is recorded, so its draws read one state of the bytes on the console too. The replay's statistics line `texel buffers per frame:` counts views, copies (and their MB) and reuses.
 - **Found on:** [Hogwarts Legacy](../../games/0100F7E00C70E000/README.md).
 
+### Checking for pending texel buffer stores (Android)
+
+- **Symptom:** In a draw-heavy scene, the Vulkan replay thread spends time looking through the address index for every draw that checks whether the GPU has written any texel buffers.
+- **Cause:** The checks in `vka_draw.c` asked `vka_tex_gw_tbuf_pending` about the whole address space. With a store pending, that took the texture mutex and collected candidates from every occupied cell in the texel store index.
+- **Fix:** `vka_tex_gw_tbuf_has` reads the existing count of tracked stores. The replay thread counts a new store or a write promoted to a store once, then removes completed writes at prepare. A binding that needs the data still checks the exact range and fence before choosing a copy.
+- **Found on:** [Breath of the Wild](../../games/01007EF00011E000/README.md), Hyrule Field on an AYN Thor with Turnip. The count agreed with the full query on 23,554,583 checks, including 8,027,146 positive results.
+
 ### Static texel buffers viewed in place (Android)
 
 - **Symptom:** (Android) a game that binds many read-only texel buffers the CPU never writes again spends milliseconds of replay CPU a frame copying them: Hogwarts Legacy's `FGPUSkinCache` binds over 1,600 static skinning buffers a frame in Hogsmeade, 1,600-2,400 copies and 8-21 MB a frame in the `texel buffers per frame:` line, 4-5 ms of recording. Its profile key `tbuf_copy off` viewed them in place, for that game only, until this became the default (the row went in 0.1.11).

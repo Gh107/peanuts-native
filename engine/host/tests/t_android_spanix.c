@@ -1,8 +1,5 @@
-// the address index over the pending GPU writes (engine/gfx/vk_android/vka_spanix.h; vka_tex_gw.c g_gw): random runs of the list's changes as vka_tex_gw.c makes them
-// (appends, the coalescing of an opaque write or an inline update into the newest place, commits, parts, the compaction of done writes), with every lookup made both
-// ways after each change: the linear scans vka_tex_gw.c made before and the walks over the index's candidates it makes now. The overlay's bytes, the upload's
-// content and cap, vka_tex_gw_since and vka_tex_gw_tbuf_pending must be the same, and the overlay (newest first) refuses only where a byte map says an opaque
-// write or a hazardous copy still shows; then sparse indexes asked for ranges wider than their cells, and the covered ranges
+// Pending GPU writes (vka_spanix.h). Compare indexed and linear lookups after appends, coalescing, commits, parts and retirement.
+// Check the texel store count against the full range, overlays against a byte map, wide queries on sparse indexes and covered ranges.
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -261,6 +258,9 @@ static void gw_runs(void) {
             case 16: case 17: if (done < fence) done++; retire(); break;
             default: break;
             }
+            int stores = 0;
+            for (int i = 0; i < g_ngw; i++) stores += gwix_in(&g_gw[i], GWIX_TB);
+            CHECK((stores != 0) == tbuf_old(0, UINT64_MAX), "tracked texel stores differ from pending stores");
             for (int q = 0; q < 4; q++) {
                 uint64_t a, b; span(&a, &b, hot); uint64_t n = b - a;
                 // the candidates: every overlapping entry, in range, no position marked twice (a bitset cannot)

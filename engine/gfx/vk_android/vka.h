@@ -886,14 +886,14 @@ int vka_texstats_table_new(int tid);   // 1 = scan this texture (DM_VK_TEX_STATS
 vka_img *vka_tex_id_img(int id, VkCommandBuffer cb);
 void vka_tex_id_dump(int id);
 void vka_tex_id_check(int id);                      // DM_VK_NANSCAN: has texture ID id's storage changed since its upload, and does the tracker know
-// GPU writes into guest memory, as recorded (vka_tex_gw.c; gw_t in vka_tex_int.h): textures over them are uploaded with their bytes, or again once they are done
-void vka_tex_gw_copy(uint64_t src, uint64_t dst, uint64_t n);
+void vka_tex_gw_copy(uint64_t src, uint64_t dst, uint64_t n);   // GPU writes into guest memory (gw_t in vka_tex_int.h), tracked for texture uploads
 void vka_tex_gw_fill(uint64_t dst, uint64_t n, uint32_t value);
 void vka_tex_gw_update(uint64_t dst, uint64_t n, const void *data);
 void vka_tex_gw_opaque(uint64_t dst, uint64_t n);   // bytes the host does not know at recording (shader stores, texture → buffer copies)
 void vka_tex_gw_tbuf(uint64_t dst, uint64_t n);   // an opaque write made by stores through a storage texel buffer (vka_tbuf.h)
 uint64_t vka_tex_gw_other(void);   // how many writes besides inline updates g_gw has taken (uniform buffer shadows are reused only while it holds)
 int vka_tex_gw_has(void);   // lock-free check whether any pending GPU writes are tracked
+int vka_tex_gw_tbuf_has(void);   // any tracked storage texel buffer stores. For a particular range use vka_tex_gw_tbuf_pending
 uint64_t vka_tex_gw_seq(void);   // the newest GPU write's sequence number
 int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq);   // a GPU write recorded after seq overlaps the range
 int vka_tex_gw_tbuf_pending(uint64_t addr, uint64_t n);   // 1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes
