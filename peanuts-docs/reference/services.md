@@ -502,6 +502,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** an AYN Thor (Android 13), a Switch Pro Controller registered through Android's uinput with its real name and IDs (`getevent`: A, B, X, Y arrive as `BTN_SOUTH`, `BTN_EAST`, `BTN_NORTH`, `BTN_WEST` connected first, as `BTN_EAST`, `BTN_SOUTH`, `BTN_NORTH`, `BTN_WEST` connected second). With a real Bluetooth controller: an Xbox Wireless Controller (045e:0b22, Bluetooth) comes as "Xbox Wireless Controller" under 2020:0111 (`dumpsys input`); only its keyboard and consumer-control devices keep 045e:0b22.
 
 <!-- a controller AYN's mapping service sends on has no rumble -->
+### Android controller motion and two rumble motors
+
+- **Symptom:** a controller has two rumble motors but both receive the same effect. Motion can also be missing when the sensors appear after the first input or Android exposes only uncalibrated sensors.
+- **Cause:** `Rumble` used the default vibrator for every effect and ignored the host's sharpness. `PadMotion` remembered a missing sensor until disconnect. The Controllers page checked only the gyroscope, while the game needs both sensors.
+- **Fix:** for two Android vibration channels, `RumbleEnvelope` blends the strong and weak motors using the host's logarithmic sharpness at 160 and 320 Hz. Each motor keeps its own peaks and decay. The mix approximates the two bands from a single intensity and sharpness. `PadSensors` prefers calibrated sensors and accepts raw XYZ when needed. A device change lets the game look again for a missing pair. See [Live controller motion](#live-controller-motion).
+- **Found on:** a standalone Android test with a GameSir G7 Pro 8K over Bluetooth confirmed direct motion samples and distinct strong and weak pulses. Late sensor discovery and uncalibrated sensors were identified by code review. In-game testing is pending.
+
 ### A controller sent on by AYN's mapping service did not rumble
 
 - **Symptom:** (Android) on the AYN Thor the first external controller connected (an Xbox Wireless Controller over Bluetooth) never rumbles, in games and on the Controllers page (Settings › Controls › Controllers): Rumble to find did nothing, and Rumble said "Not on this controller" for a controller that rumbles on other devices.

@@ -2069,7 +2069,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (rumble != null) rumble.route(id);
         if (padMotion != null) padMotion.attach(id);
     }
-    @Override public void onInputDeviceChanged(int id) { deviceAxes.remove(id); }
+    @Override public void onInputDeviceChanged(int id) {
+        deviceAxes.remove(id);
+        if (pads.contains(id) && padMotion != null) padMotion.changed(id);
+    }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if (dev.peanuts.build.ShaderCapture.active(this) && gamepad(e.getSource())) return true;   // no gameplay input during preparation

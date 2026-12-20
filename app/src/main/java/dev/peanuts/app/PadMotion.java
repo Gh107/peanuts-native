@@ -8,6 +8,8 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.InputDevice;
 
+import dev.peanuts.controllers.PadSensors;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +43,8 @@ final class PadMotion {
         Pad(int id, String name, SensorManager sm, Sensor acc, Sensor gyro, boolean halfTurn) { this.id = id; this.name = name; this.sm = sm; this.acc = acc; this.gyro = gyro; this.s = halfTurn ? -1f : 1f; }
         @Override public void onSensorChanged(SensorEvent e) {
             if (dead) return;
-            if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) { a[0] = s * e.values[0]; a[1] = s * e.values[1]; a[2] = e.values[2]; haveA = true; }   // s
-            else if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE && haveA && !Native.padMotion(id, a[0], a[1], a[2], s * e.values[0], s * e.values[1], e.values[2])) {   // s
+            if (e.sensor.getType() == acc.getType()) { a[0] = s * e.values[0]; a[1] = s * e.values[1]; a[2] = e.values[2]; haveA = true; }   // s
+            else if (e.sensor.getType() == gyro.getType() && haveA && !Native.padMotion(id, a[0], a[1], a[2], s * e.values[0], s * e.values[1], e.values[2])) {   // s
                 dead = true;   // the host takes no controller motion: stop asking
                 if (handler != null) handler.post(() -> unregister(this));
             }
@@ -55,12 +57,12 @@ final class PadMotion {
         if (pads.containsKey(deviceId)) return;
         InputDevice d = InputDevice.getDevice(deviceId);
         if (d == null) return;
+        pads.put(deviceId, null);
         SensorManager sm = d.getSensorManager();
-        Sensor acc = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), gyro = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        Sensor acc = PadSensors.acceleration(sm), gyro = PadSensors.rotation(sm);
         if (acc == null || gyro == null) {
             List<Sensor> all = sm == null ? null : sm.getSensorList(Sensor.TYPE_ALL);
             Native.note("padmotion: " + d.getName() + " has no " + (gyro == null ? "gyroscope" : "accelerometer") + " through Android (sensors: " + (all == null || all.isEmpty() ? "none" : all.size()) + ")");
-            pads.put(deviceId, null);   // asked once
             return;
         }
         boolean turn = halfTurn(d.getVendorId());
@@ -69,6 +71,14 @@ final class PadMotion {
         Native.note("padmotion: " + p.name + ": gyroscope " + gyro.getName() + ", accelerometer " + acc.getName()
                 + (turn ? "; Nintendo controller: X and Y turned half a turn about Z (hid-nintendo's frame)" : ""));
         if (on) register(p);
+    }
+
+    // The input device can gain sensor capabilities after its first button event.
+    void changed(int deviceId) {
+        Pad pad = pads.get(deviceId);
+        if (pad != null && (!on || pad.registered)) return;
+        pads.remove(deviceId);
+        attach(deviceId);
     }
 
     /** A gamepad is gone (GameActivity.onInputDeviceRemoved) */
@@ -101,7 +111,8 @@ final class PadMotion {
         if (p.registered) return;
         if (thread == null) { thread = new HandlerThread("pad motion"); thread.start(); handler = new Handler(thread.getLooper()); }
         boolean a = p.sm.registerListener(p, p.acc, PERIOD_US, 0, handler), g = p.sm.registerListener(p, p.gyro, PERIOD_US, 0, handler);
-        p.registered = a || g;
+        p.registered = a && g;
+        if (a != g) p.sm.unregisterListener(p);
         if (!a || !g) Native.note("padmotion: " + p.name + ": the sensors did not register (accelerometer " + a + ", gyroscope " + g + ")");
     }
 

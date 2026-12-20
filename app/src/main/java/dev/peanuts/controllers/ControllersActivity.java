@@ -628,7 +628,7 @@ public final class ControllersActivity extends Activity implements InputManager.
                     boolean newGyro = oldGyro;
                     try {
                         android.hardware.SensorManager sm = d.getSensorManager();
-                        newGyro = sm != null && sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null;
+                        newGyro = PadSensors.rotation(sm) != null && PadSensors.acceleration(sm) != null;
                         c.gyro = newGyro;
                     } catch (Throwable e) {
                         android.util.Log.w("ControllersActivity", "sensor", e);

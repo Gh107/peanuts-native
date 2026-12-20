@@ -7,6 +7,27 @@ public final class ControllersJvmTest {
     }
 
     public static void main(String[] args) {
+        RumbleEnvelope motors = new RumbleEnvelope(true);
+        motors.sample(1, 13f / 32); // host rounds 160 Hz to 13/32
+        eq(motors.tick(0), true, "start");
+        eq(motors.strong(), 253, "low band");
+        eq(motors.weak(), 0, "low band leakage below threshold");
+        eq(motors.tick(40_000_000), false, "steady");
+        eq(motors.tick(1_000_000_000L), true, "renew");
+        motors.reset();
+        motors.sample(1, 1);
+        motors.sample(0, 0);
+        motors.tick(0);
+        eq(motors.strong(), 0, "reset low motor");
+        eq(motors.weak(), 255, "short high peak");
+        for (int i = 1; i <= 10; i++) motors.tick(i * 40_000_000L);
+        eq(motors.weak(), 0, "decay to stop");
+        RumbleEnvelope mono = new RumbleEnvelope(false);
+        mono.sample(0.25f, 1);
+        mono.tick(0);
+        eq(mono.strong(), 128, "mono retains full mix");
+        eq(mono.weak(), 0, "no second motor");
+
         // Mario Kart 8 Deluxe's 2P: 2 to 4 players, the Thor's controls on player 1, a controller on player 2
         JoinState s = JoinState.parse("open\t2\t4\t0\t1\t0\n1\t5\tAYN Thor\t-\t\n2\t12\t8BitDo Pro 2\t-\t\n3\t-1\t\t-\t\n4\t-1\t\t-\t\n");
         eq(s.min, 2, "min"); eq(s.max, 4, "max"); eq(s.canEnd, true, "can end"); eq(s.touchFree, false, "touch");
