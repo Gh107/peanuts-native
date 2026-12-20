@@ -294,7 +294,7 @@ static const uint32_t FLOATIZE_CS[] = {   // glslang 16.6.0, vulkan1.1, of the G
     0x00000032, 0x0000002d, 0x00000002, 0x00070050, 0x0000002f, 0x00000033, 0x00000030, 0x00000031, 0x00000032, 0x0000002e, 0x0004007c, 0x00000010,
     0x00000034, 0x00000033, 0x000500c6, 0x00000010, 0x00000035, 0x00000029, 0x00000034, 0x00040063, 0x00000025, 0x00000026, 0x00000035, 0x000100fd,
     0x00010038};
-// vka_spv_lower_addr64. A compute shader in the translator's form of a global memory read and write (spirv-as; SPIR-V 1.3, valid for Vulkan 1.1): two
+// PEANUTS begin: pn_pso_lower_addr64. A compute shader in the translator's form of a global memory read and write (spirv-as; SPIR-V 1.3, valid for Vulkan 1.1): two
 // words of a storage buffer -> uvec2 -> OpBitcast to a 64-bit integer -> OpConvertUToPtr to a PhysicalStorageBuffer uint pointer, a load and a store through it, the
 // 64-bit type and value named; and three modules it must refuse: the address added to itself in 64 bits (OpIAdd), compared (OpIEqual), a 64-bit constant
 static const uint32_t I64_PTR_COMP[181] = {
@@ -381,14 +381,7 @@ static int has_int64(const uint32_t *w, size_t n) {   // the Int64 capability or
     for (size_t i = 5; i < n && (w[i] >> 16); i += w[i] >> 16) { uint32_t op = w[i] & 0xffff; if ((op == 17 && w[i + 1] == 11) || (op == 21 && w[i + 2] == 64)) return 1; }
     return 0;
 }
-static int ids_are(const uint32_t *in, size_t len, int want_ok, size_t want_res, const uint32_t *want, size_t nwant) {
-    uint32_t pos[64]; size_t np, res, rt;
-    int ok = vka_spv_ids(in, len, pos, &np, &res, &rt);
-    if (ok != want_ok || res != want_res || np != nwant) return 0;
-    for (size_t k = 0; k < np; k++) if (pos[k] != want[k]) return 0;
-    return 1;
-}
-
+// PEANUTS end
 static int float_images(const uint32_t *w, size_t n) {   // OpTypeImage of a 32-bit float sampled type, unknown format
     uint32_t f32 = 0; int k = 0;
     for (size_t i = 5; i < n && (w[i] >> 16); i += w[i] >> 16) { uint32_t op = w[i] & 0xffff; if (op == 22 && w[i + 2] == 32) f32 = w[i + 1]; if (op == 25 && w[i + 2] == f32 && w[i + 8] == 0) k++; }
@@ -1063,7 +1056,7 @@ int main(void) {
             free(gb);
         }
     }
-    {   // vka_spv_cs_img_ubo: NOSLOT 32-element storage image array indexed by constant UBO_PTR words
+    {   // pn_pso_cs_img_ubo: NOSLOT 32-element storage image array indexed by constant UBO_PTR words
         static const uint32_t CS_IMG_UBO_OK[336] = {
             0x07230203, 0x00010300, 0x00070000, 0x00000038, 0x00000000, 0x00020011, 0x00000001, 0x00020011, 0x00000031, 0x00020011, 0x0000001f, 0x00020011,
             0x000014bd, 0x0008000a, 0x5f565053, 0x5f545845, 0x63736564, 0x74706972, 0x695f726f, 0x7865646e, 0x00676e69, 0x0006000b, 0x00000001, 0x4c534c47,
@@ -1112,8 +1105,8 @@ int main(void) {
         };
         uint32_t ub_binds[1] = {1}, ns_binds[1] = {4};
         int16_t ub_regs[1] = {3};
-        vka_csimg_site sites[8]; int ns = 0; size_t cn = 0; char cerr[256] = "";
-        uint32_t *ci = vka_spv_cs_img_ubo(CS_IMG_UBO_OK, sizeof CS_IMG_UBO_OK / 4, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
+        PnCsImgSite sites[8]; int ns = 0; size_t cn = 0; char cerr[256] = "";
+        uint32_t *ci = pn_pso_cs_img_ubo(CS_IMG_UBO_OK, sizeof CS_IMG_UBO_OK / 4, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
         CHECK(ci && ns == 2, "cs img ubo rewrote 2 sites (ns=%d err=%s)", ns, cerr);
         if (ci) {
             CHECK(sites[0].binding == 4 && sites[0].orig_bind == 4 && sites[0].ubo_reg == 3 && sites[0].ubo_off == 36 && sites[0].writes == 0,
@@ -1131,7 +1124,7 @@ int main(void) {
             uint32_t m[336]; memcpy(m, CS_IMG_UBO_OK, sizeof m); int hit = 0;
             for (size_t i = 5; i + 4 < 336; i++) if (m[i] == 0x00050082 && m[i + 2] == 0x29 && m[i + 4] == 0x27) { m[i + 4] = 0x22; hit = 1; break; }
             ns = 0; cn = 0; cerr[0] = 0;
-            uint32_t *cs = hit ? vka_spv_cs_img_ubo(m, 336, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr) : NULL;
+            uint32_t *cs = hit ? pn_pso_cs_img_ubo(m, 336, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr) : NULL;
             CHECK(hit && !cs && ns == 0, "cs img ubo refuses a subtrahend other than the slot's base (cs=%p ns=%d)", (void *)cs, ns);
             free(cs);
         }
@@ -1150,7 +1143,7 @@ int main(void) {
                     if (op == 130 && in[2] == 0x29) m[k - 1] = 0x39;
                 }
                 ns = 0; cn = 0; cerr[0] = 0;
-                uint32_t *ca = vka_spv_cs_img_ubo(m, k, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
+                uint32_t *ca = pn_pso_cs_img_ubo(m, k, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
                 if (t == 0) {
                     CHECK(k == 345 && ca && ns == 2 && sites[0].ubo_reg == 3 && sites[0].ubo_off == 36, "cs img ubo takes the base aligned down as the subtrahend (ns=%d err=%s)", ns, cerr);
                     if (ca && val) CHECK(validate(ca, cn, "cs img ubo aligned base"), "cs img ubo aligned-base module valid");
@@ -1161,7 +1154,7 @@ int main(void) {
         {   // SPIR-V 1.4: the entry point keeps its model, id and name and lists the new variables as its interface
             uint32_t m[336]; memcpy(m, CS_IMG_UBO_OK, sizeof m); m[1] = 0x00010400;
             ns = 0; cn = 0; cerr[0] = 0;
-            uint32_t *c4 = vka_spv_cs_img_ubo(m, 336, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
+            uint32_t *c4 = pn_pso_cs_img_ubo(m, 336, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 0) | (1ull << 1) | (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
             int ep_ok = 0;
             for (size_t i = 5; c4 && i < cn && (c4[i] >> 16); i += c4[i] >> 16)
                 if ((c4[i] & 0xffff) == 15) { ep_ok = (c4[i] >> 16) == 7 && c4[i + 1] == 5 && c4[i + 2] == 2 && c4[i + 3] == 0x6e69616d && c4[i + 4] == 0 && c4[i + 5] == 0x38 && c4[i + 6] == 0x39; break; }
@@ -1169,40 +1162,15 @@ int main(void) {
             free(c4);
         }
         ns = 0; cn = 0; cerr[0] = 0;
-        uint32_t *cd = vka_spv_cs_img_ubo(CS_IMG_UBO_DYN, sizeof CS_IMG_UBO_DYN / 4, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
+        uint32_t *cd = pn_pso_cs_img_ubo(CS_IMG_UBO_DYN, sizeof CS_IMG_UBO_DYN / 4, ub_binds, ub_regs, 1, 0u, ns_binds, 1, (1ull << 4), sites, 8, &ns, &cn, cerr, sizeof cerr);
         CHECK(!cd && ns == 0, "cs img ubo refuses dynamic non-UBO index (cd=%p ns=%d)", (void *)cd, ns);
         free(cd);
     }
-
-    // vka_spv_ids (the grammar's operand layouts) and vka_spv_lower_addr64 (64-bit integers that only carry an address)
+    // PEANUTS end
+    // PEANUTS begin: pn_pso_lower_addr64 (64-bit integers that only carry an address)
     {
-        static const uint32_t load_al[] = {6u << 16 | 61, 10, 11, 12, 0x2, 4};               // OpLoad %10 %11 %12 Aligned 4
-        static const uint32_t load_vis[] = {7u << 16 | 61, 10, 11, 12, 0x12, 8, 13};         // OpLoad ... Aligned|MakePointerVisible 8 %13 (operands in bit order)
-        static const uint32_t deco[] = {4u << 16 | 71, 5, 6, 8};                             // OpDecorate %5 ArrayStride 8
-        static const uint32_t gmd[] = {6u << 16 | 75, 3, 4, 0, 5, 1};                        // OpGroupMemberDecorate %3 %4 0 %5 1
-        static const uint32_t sw[] = {7u << 16 | 251, 9, 20, 1, 21, 2, 22};                  // OpSwitch %9 %20 1 %21 2 %22
-        static const uint32_t ext[] = {7u << 16 | 12, 7, 8, 1, 32, 30, 31};                  // OpExtInst %7 %8 %1 32 %30 %31
-        static const uint32_t cst[] = {4u << 16 | 43, 7, 9, 8};                              // OpConstant %7 %9 8
-        static const uint32_t smp[] = {7u << 16 | 88, 7, 9, 10, 11, 0x2, 12};                // OpImageSampleExplicitLod %7 %9 %10 %11 Lod %12
-        static const uint32_t name[] = {3u << 16 | 5, 5, 0x00006261};                        // OpName %5 "ab"
-        static const uint32_t unk[] = {3u << 16 | 0x7ffe, 5, 6};                             // an opcode the grammar does not have
-        static const uint32_t bad[] = {5u << 16 | 61, 10, 11, 12, 0x2};                      // Aligned without its literal
-        static const uint32_t cpy[] = {9u << 16 | 63, 3, 4, 0xa, 16, 14, 0x12, 4, 15};     // OpCopyMemory %3 %4 Aligned|MakePointerAvailable 16 %14 Aligned|MakePointerVisible 4 %15
-        CHECK(ids_are(load_al, 6, 1, 2, (const uint32_t[]){1, 3}, 2), "OpLoad Aligned: the alignment is a literal");
-        CHECK(ids_are(load_vis, 7, 1, 2, (const uint32_t[]){1, 3, 6}, 3), "OpLoad Aligned|MakePointerVisible: literal then the scope id");
-        CHECK(ids_are(deco, 4, 1, 0, (const uint32_t[]){1}, 1), "OpDecorate ArrayStride: target only");
-        CHECK(ids_are(gmd, 6, 1, 0, (const uint32_t[]){1, 2, 4}, 3), "OpGroupMemberDecorate: group, then id / member pairs");
-        CHECK(ids_are(sw, 7, 1, 0, (const uint32_t[]){1, 2, 4, 6}, 4), "OpSwitch: selector, default, then literal / label pairs");
-        CHECK(ids_are(ext, 7, 1, 2, (const uint32_t[]){1, 3, 5, 6}, 4), "OpExtInst: the instruction number is a literal");
-        CHECK(ids_are(cst, 4, 1, 2, (const uint32_t[]){1}, 1), "OpConstant: the value is a literal");
-        CHECK(ids_are(smp, 7, 1, 2, (const uint32_t[]){1, 3, 4, 6}, 4), "OpImageSampleExplicitLod: Lod's operand is an id");
-        CHECK(ids_are(name, 3, 1, 0, (const uint32_t[]){1}, 1), "OpName: the string is not");
-        CHECK(ids_are(unk, 3, 0, 0, (const uint32_t[]){1, 2}, 2), "an unknown opcode: every word may be an id");
-        CHECK(ids_are(bad, 5, 0, 0, (const uint32_t[]){1, 2, 3, 4}, 4), "words that do not fit the layout: every word may be an id");
-        CHECK(ids_are(cpy, 9, 1, 0, (const uint32_t[]){1, 2, 5, 8}, 4), "OpCopyMemory: two memory operand sets, each with its scope id");
-
-        vka_addr64_res lr = {.lowered = -1, .why = "x"};
-        uint32_t *o = vka_spv_lower_addr64(&lr, I64_PTR_COMP, sizeof I64_PTR_COMP / 4);
+        PnAddr64 lr = {.lowered = -1, .why = "x"};
+        uint32_t *o = pn_pso_lower_addr64(&lr, I64_PTR_COMP, sizeof I64_PTR_COMP / 4);
         size_t on = lr.nwords;
         CHECK(o && lr.lowered == 2 && !lr.why[0], "the translator's address form rewritten (%d conversions, %s)", lr.lowered, lr.why);
         if (o) {
@@ -1227,12 +1195,12 @@ int main(void) {
             {I64_CONST_COMP, sizeof I64_CONST_COMP / 4, "a 64-bit constant"}};
         for (int k = 0; k < 3; k++) {
             lr.lowered = -1;
-            o = vka_spv_lower_addr64(&lr, refuse[k].w, refuse[k].n);
+            o = pn_pso_lower_addr64(&lr, refuse[k].w, refuse[k].n);
             CHECK(!o && lr.why[0] && lr.lowered == 0, "%s refused (%s)", refuse[k].what, lr.why);
             free(o);
         }
         strcpy(lr.why, "x");
-        o = vka_spv_lower_addr64(&lr, SPV_PFB_FRAG, sizeof SPV_PFB_FRAG / 4);
+        o = pn_pso_lower_addr64(&lr, SPV_PFB_FRAG, sizeof SPV_PFB_FRAG / 4);
         CHECK(!o && !lr.why[0] && lr.lowered == 0, "a module without Int64 is left alone, with no error (%s)", lr.why);
         free(o);
         CHECK(vka_spv_addr64_wanted(-1, 0) == 1 && vka_spv_addr64_wanted(-1, 1) == 0, "unset: the rewrite follows the device's shaderInt64");
@@ -1250,7 +1218,7 @@ int main(void) {
                 uint32_t *w = malloc((size_t)sz); size_t nw = w ? fread(w, 1, (size_t)sz, f) / 4 : 0; fclose(f);
                 if (!w) continue;
                 with += has_int64(w, nw);
-                o = vka_spv_lower_addr64(&lr, w, nw); on = lr.nwords;
+                o = pn_pso_lower_addr64(&lr, w, nw); on = lr.nwords;
                 if (!o && lr.why[0]) { refused++; if (refused <= 4) printf("  %s kept its 64-bit integers: %s\n", de->d_name, lr.why); }
                 if (o) {
                     done++; conv += lr.lowered;

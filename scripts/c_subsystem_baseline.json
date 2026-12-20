@@ -348,9 +348,8 @@
     "engine/gfx/vk_android/vka_spanix.h": 155,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 32,
-    "engine/gfx/vk_android/vka_spv_operands.h": 112,
-    "engine/gfx/vk_android/vka_spvpatch.c": 2093,
-    "engine/gfx/vk_android/vka_spvpatch.h": 93,
+    "engine/gfx/vk_android/vka_spvpatch.c": 1701,
+    "engine/gfx/vk_android/vka_spvpatch.h": 64,
     "engine/gfx/vk_android/vka_t2tpath.h": 39,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
@@ -617,10 +616,7 @@
     "engine/host/tests/t_android_soft.c": 62,
     "engine/host/tests/t_android_spanix.c": 346,
     "engine/host/tests/t_android_sparse_plain.c": 48,
-    "engine/host/tests/t_android_spvpatch.c": {
-      "ceiling": 1330,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/host/tests/t_android_spvpatch.c": 1298,
     "engine/host/tests/t_android_t2tpath.c": 40,
     "engine/host/tests/t_android_tbstatic.c": 133,
     "engine/host/tests/t_android_tbuf.c": 150,

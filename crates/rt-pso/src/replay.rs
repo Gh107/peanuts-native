@@ -13,7 +13,7 @@ unsafe extern "C" {
 ///
 /// # Safety
 /// `out_nw` must be null or point to a writable `usize`.
-unsafe fn to_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
+pub(crate) unsafe fn to_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
     if words.is_empty() {
         return core::ptr::null_mut();
     }
@@ -35,7 +35,7 @@ unsafe fn to_c(words: &[u32], out_nw: *mut usize) -> *mut u32 {
 ///
 /// # Safety
 /// `p` must be null or point to `n` readable words.
-unsafe fn c_words<'a>(p: *const u32, n: usize) -> &'a [u32] {
+pub(crate) unsafe fn c_words<'a>(p: *const u32, n: usize) -> &'a [u32] {
     if p.is_null() {
         &[]
     } else {
@@ -48,7 +48,7 @@ unsafe fn c_words<'a>(p: *const u32, n: usize) -> &'a [u32] {
 ///
 /// # Safety
 /// `err` must be null or point to `errn` writable bytes.
-unsafe fn put_text(err: *mut c_char, errn: usize, why: &str) {
+pub(crate) unsafe fn put_text(err: *mut c_char, errn: usize, why: &str) {
     if err.is_null() || errn == 0 {
         return;
     }

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	ids_are			moved	crates/rt-pso/src/operands.rs::read	crates/rt-pso/src/operands.rs::operand_positions

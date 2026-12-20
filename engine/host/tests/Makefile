@@ -1007,8 +1007,8 @@ $(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_memu_spv.
 $(B)/t_android_memuahead: t_android_memuahead.c $(VKA)/vka_memu_ahead.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memuahead.c
 run: $(B)/t_android_memuahead
-# The replay's SPIR-V rewrite of integer-fed vertex inputs (vka_spvpatch.c): the selftest's vertex shader, validated by spirv-val when it is on the PATH; DM_VK_SPV_DIR=<.spv folder> adds those modules; DM_VK_I64_SPV_DIR=<.spv folder> runs the address-only 64-bit integer rewrite (vka_spv_lower_addr64) on those
-$(B)/t_android_spvpatch: t_android_spvpatch.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spvpatch.h $(VKA)/vka_spv_operands.h $(VKA)/vka_selftest_spv.h $(RT_LIB) | $(B)
+# The replay's SPIR-V rewrite of integer-fed vertex inputs (vka_spvpatch.c): the selftest's vertex shader, validated by spirv-val when it is on the PATH; DM_VK_SPV_DIR=<.spv folder> adds those modules; DM_VK_I64_SPV_DIR=<.spv folder> runs the address-only 64-bit integer rewrite (pn_pso_lower_addr64) on those
+$(B)/t_android_spvpatch: t_android_spvpatch.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spvpatch.h $(VKA)/vka_selftest_spv.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_spvpatch.c $(VKA)/vka_spvpatch.c $(call RT_LINK,pso)
 
 # Optional local-wireless host checks. COOP_DIR is the separately pinned module;

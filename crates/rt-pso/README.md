@@ -22,3 +22,13 @@ Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-
 ## Credits
 
 Designed and built by @davdxpx.
+
+## SPIR-V operands
+
+The address rewrite uses the checked-in Rust operand table. Regenerate it from
+Khronos SPIRV-Headers with the command below from the repository root. Omit
+`--check` to write the table. The generator uses only a dev dependency.
+
+```sh
+cargo run --locked --manifest-path crates/Cargo.toml -p rt-pso --example spv_operands -- <path-to-spirv.core.grammar.json> --check
+```

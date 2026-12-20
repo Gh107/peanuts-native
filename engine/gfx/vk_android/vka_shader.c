@@ -350,14 +350,14 @@ void vka_shader_relay_init(void) {
         flags |= PN_PSO_INIT_DEMOTE_KILL;
     pn_pso_relay_init(SHADER_CFG_GET(pool_relay, 0), vka_tex_pfb_flags(), V.props.limits.maxVertexOutputComponents, V.props.limits.maxFragmentInputComponents, relay_make, relay_drop, flags);
 }
-// PEANUTS begin: modules whose 64-bit integers only carry buffer addresses made without them on a device without shaderInt64 (vka_spvpatch.c vka_spv_lower_addr64;
+// PEANUTS begin: modules whose 64-bit integers only carry buffer addresses made without them on a device without shaderInt64 (rt-pso pn_pso_lower_addr64;
 // peanuts-docs/reference/shaders.md "Shaders with 64-bit integers on a driver without shaderInt64"). Under the pool-reads hook, so it sees the module that hook
 // makes; a module the rewrite refuses goes to the driver as it is (logged for the first few)
 static PFN_vkCreateShaderModule g_addr64_chain; static _Atomic uint64_t g_addr64_made, g_addr64_kept; static const char *g_addr64_reason = "";
 static VkResult VKAPI_CALL csm_addr64(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     if (!ci || !ci->pCode || ci->codeSize < 20) return g_addr64_chain(d, ci, a, m);
-    vka_addr64_res lr;
-    uint32_t *o = vka_spv_lower_addr64(&lr, ci->pCode, ci->codeSize / 4);
+    PnAddr64 lr;
+    uint32_t *o = pn_pso_lower_addr64(&lr, ci->pCode, ci->codeSize / 4);
     if (!o) {
         if (lr.why[0] && atomic_fetch_add(&g_addr64_kept, 1) < 4) VRED("64-bit integers: a module kept them (%s); rewrite on because %s, so the driver may refuse it", lr.why, g_addr64_reason);
         return g_addr64_chain(d, ci, a, m);
@@ -583,8 +583,7 @@ static int tabpool_plan(const vka_shlib *L, const dmsh_vk_entry *e, vka_tabpool 
     return n;
 }
 static const tp_ent *tabpool_of(const vka_shlib *L, const dmsh_vk_entry *e) {
-    static int env = -1; if (env < 0) env = SHADER_CFG_GET(table_pool, true) ? 1 : 0;
-    if (!env || !e) return NULL;
+    if (!SHADER_CFG_GET(table_pool, true) || !e) return NULL;
     static _Thread_local tp_ent tl;   // what callers read: a copy made under the lock (a later entry's realloc moves g_tp)
     pthread_mutex_lock(&g_tpmu);
     for (size_t i = 0; i < g_ntp; i++) if (g_tp[i].e == e) { const tp_ent *r = NULL; if (g_tp[i].b) { tl = g_tp[i]; r = &tl; } pthread_mutex_unlock(&g_tpmu); return r; }   // (a linear scan of the entries with such arrays; a map if a game has tens of thousands)
@@ -619,10 +618,9 @@ static const tp_ent *tabpool_of(const vka_shlib *L, const dmsh_vk_entry *e) {
         else { free(n.b); at = SIZE_MAX; }
     } else free(n.b);   // another thread planned it meanwhile
     const tp_ent *r = at != SIZE_MAX && g_tp[at].b ? &g_tp[at] : NULL;   // (entries are never removed; a realloc moves them only under the lock, and callers copy what they need at once)
-    tp_ent copy; if (r) copy = *r;
+    if (r) { tl = *r; r = &tl; }
     pthread_mutex_unlock(&g_tpmu);
-    if (!r) return NULL;
-    tl = copy; return &tl;
+    return r;
 }
 // Compute shaders whose bindless storage image handles live at constant byte offsets of a UBO_PTR constant buffer (cp_i*_cb0_40000000_, BF_NOSLOT, count 32):
 // rewrite each resolved access chain to a scalar storage image variable bound via DMSH_VK_KIND_IMG_UBO(reg, off). DM_VK_CS_IMG_UBO=0 (restart) disables it.
@@ -634,13 +632,12 @@ typedef struct {
     uint32_t c0_bind;
     uint32_t ns_binds[16]; int n_ns;
     uint64_t used_mask;
-    int nsites;
+    int table_pool;
 } csimg_ent;
 static csimg_ent *g_ci; static size_t g_nci, g_cicap; static pthread_mutex_t g_cimu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_ci_on, g_ci_sites;
 static const csimg_ent *csimg_of(const vka_shlib *L, const dmsh_vk_entry *e) {
-    static int env = -1; if (env < 0) env = SHADER_CFG_GET(cs_img_ubo, true) ? 1 : 0;
-    if (!env || !e || e->stage != DMSH_VK_STAGE_CS) return NULL;
+    if (!SHADER_CFG_GET(cs_img_ubo, true) || !e || e->stage != DMSH_VK_STAGE_CS) return NULL;
     static _Thread_local csimg_ent tl;
     pthread_mutex_lock(&g_cimu);
     for (size_t i = 0; i < g_nci; i++)
@@ -661,19 +658,20 @@ static const csimg_ent *csimg_of(const vka_shlib *L, const dmsh_vk_entry *e) {
             n.ns_binds[n.n_ns++] = b[i].binding;
     }
     if (!n.n_ns || !n.n_ubo || n.c0_bind == UINT32_MAX) return NULL;
-    vka_csimg_site sites[32]; int ns = 0, ok = 1; char err[200] = "";
+    PnCsImgSite sites[32]; int ns = 0, ok = 1; char err[200] = "";
     for (int v = 0; ok && v <= DMSH_VK_MOD_SHUFFLE_LDS; v++) {
         const dmsh_vk_module *m = vka_shlib_module(L, e, v); if (!m) continue;
-        size_t nb = 0, on = 0; char e2[96]; uint32_t *w = vka_shlib_spirv(L, m, &nb, e2, sizeof e2);
-        vka_csimg_site s2[32]; int ns2 = 0;
-        uint32_t *o = w ? vka_spv_cs_img_ubo(w, nb / 4, n.ubo_binds, n.ubo_regs, n.n_ubo, n.c0_bind, n.ns_binds, n.n_ns, n.used_mask, s2, 32, &ns2, &on, err, sizeof err) : NULL;
-        free(w); free(o);
-        if (err[0]) { ok = 0; break; }
-        if (!ns2) { ok = 0; break; }
+        size_t nb = 0; char e2[96]; uint32_t *w = vka_shlib_spirv(L, m, &nb, e2, sizeof e2);
+        PnCsImgSite s2[32]; int ns2 = 0;
+        pn_pso_cs_img_ubo(w, nb / 4, n.ubo_binds, n.ubo_regs, n.n_ubo, n.c0_bind, n.ns_binds, n.n_ns, n.used_mask, s2, 32, &ns2, NULL, err, sizeof err);
+        free(w);
+        if (err[0] || !ns2) { ok = 0; break; }
         if (!ns) { ns = ns2; memcpy(sites, s2, (size_t)ns * sizeof *sites); }
         else if (ns2 != ns || memcmp(sites, s2, (size_t)ns * sizeof *sites)) ok = 0;
     }
     if (ok && ns > 0) {
+        const tp_ent *tp = tabpool_of(L, e);
+        if (tp) b = tp->b;   // Preserve sampler records when expanding image arrays.
         int extra = 0;
         for (int k = 0; k < ns; k++) if (sites[k].binding != sites[k].orig_bind) extra++;
         dmsh_vk_entry *ec = malloc(sizeof *ec);
@@ -700,7 +698,7 @@ static const csimg_ent *csimg_of(const vka_shlib *L, const dmsh_vk_entry *e) {
                 }
             }
             ec->bind_count = (uint16_t)out_n;
-            n.e = ec; n.b = nb; n.nsites = ns;
+            n.e = ec; n.b = nb; n.table_pool = tp != NULL;
         } else { free(ec); free(nb); }
     }
     pthread_mutex_lock(&g_cimu);
@@ -711,31 +709,31 @@ static const csimg_ent *csimg_of(const vka_shlib *L, const dmsh_vk_entry *e) {
             g_ci[g_nci++] = n;
             if (n.b) {
                 uint64_t k = atomic_fetch_add(&g_ci_on, 1) + 1;
-                atomic_fetch_add(&g_ci_sites, (uint64_t)n.nsites);
+                atomic_fetch_add(&g_ci_sites, (uint64_t)ns);
                 if (k == 1 || !(k & (k - 1)))
                     VLOG("compute UBO_PTR storage images: %llu shaders rewritten from NOSLOT arrays (%llu image sites; first %016llx, %d site%s; DM_VK_CS_IMG_UBO=0 off)",
-                         (unsigned long long)k, (unsigned long long)atomic_load(&g_ci_sites), (unsigned long long)e->key, n.nsites, n.nsites == 1 ? "" : "s");
+                         (unsigned long long)k, (unsigned long long)atomic_load(&g_ci_sites), (unsigned long long)e->key, ns, ns == 1 ? "" : "s");
             }
         } else { free(n.e); free(n.b); at = SIZE_MAX; }
     } else { free(n.e); free(n.b); }
     const csimg_ent *r = at != SIZE_MAX && g_ci[at].b ? &g_ci[at] : NULL;
-    csimg_ent copy; if (r) copy = *r;
+    if (r) { tl = *r; r = &tl; }
     pthread_mutex_unlock(&g_cimu);
-    if (!r) return NULL;
-    tl = copy; return &tl;
+    return r;
 }
 
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
-    const tp_ent *tp = w ? tabpool_of(L, e) : NULL;   // its arrays over tables of handles read through the pool (above)
+    const csimg_ent *ci = w ? csimg_of(L, e) : NULL;   // compute UBO_PTR NOSLOT storage image arrays -> scalar IMG_UBO
+    if (ci) e = ci->orig_e;   // The copied entry's larger bind_count belongs to ci->b, not L->bind.
+    const tp_ent *tp = w && (!ci || ci->table_pool) ? tabpool_of(L, e) : NULL;   // its arrays over tables of handles read through the pool (above)
     if (tp) { size_t on = 0; int s = 0; char e2[200]; uint32_t *o = vka_spv_table_pool(w, *nb / 4, tp->t, tp->nt, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, vka_bindless_tex_slots() - 1, &on, &s, e2, sizeof e2);
               if (o) { free(w); w = o; *nb = on * 4; } }
-    const csimg_ent *ci = w ? csimg_of(L, e) : NULL;   // compute UBO_PTR NOSLOT storage image arrays -> scalar IMG_UBO
-    if (ci) { size_t on = 0; int ns = 0; char e2[200]; vka_csimg_site s2[32];
-              uint32_t *o = vka_spv_cs_img_ubo(w, *nb / 4, ci->ubo_binds, ci->ubo_regs, ci->n_ubo, ci->c0_bind, ci->ns_binds, ci->n_ns, ci->used_mask, s2, 32, &ns, &on, e2, sizeof e2);
-              if (o) { free(w); w = o; *nb = on * 4; } }
+    if (ci) { size_t on = 0; int ns = 0; PnCsImgSite s2[32];
+              uint32_t *o = pn_pso_cs_img_ubo(w, *nb / 4, ci->ubo_binds, ci->ubo_regs, ci->n_ubo, ci->c0_bind, ci->ns_binds, ci->n_ns, ci->used_mask, s2, 32, &ns, &on, err, errn);
+              free(w); w = o; *nb = on * 4; if (!w) return NULL; }
     // Bypass bogus non-c0 UBO size checks in multi-target global-memory helpers so they reach their GMEM_MAP fallback (vka_spv_gmem_bypass)
     if (w && e && SHADER_CFG_GET(gmem_bypass, true)) {
         const dmsh_vk_bind *b = vka_shlib_binds(L, e);

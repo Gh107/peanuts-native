@@ -80,6 +80,21 @@
  */
 #define PN_PSO_INIT_DEMOTE_KILL 16
 
+typedef struct PnAddr64 {
+    size_t nwords;
+    int32_t lowered;
+    char why[160];
+} PnAddr64;
+
+typedef struct PnCsImgSite {
+    uint32_t binding;
+    uint32_t orig_bind;
+    int16_t ubo_reg;
+    uint16_t ubo_off;
+    uint8_t writes;
+    uint8_t reserved[3];
+} PnCsImgSite;
+
 /**
  * A pixel shader's facts for the pass planner.
  */
@@ -141,6 +156,12 @@ extern "C" {
 #endif // __cplusplus
 
 /**
+ * # Safety
+ * lo is writable and spv holds nspv words. Free the returned module with free.
+ */
+uint32_t *pn_pso_lower_addr64(struct PnAddr64 *lo, const uint32_t *spv, size_t nspv);
+
+/**
  * C ABI of [`clip_dist_scan`]: 0 when unused or invalid.
  *
  * # Safety
@@ -169,6 +190,27 @@ uint32_t *pn_pso_clip_dist_fragment_alloc(const uint32_t *w,
                                           size_t nw,
                                           uint32_t in_loc,
                                           size_t *out_nw);
+
+/**
+ * A null out_nw requests only site records and returns null.
+ * # Safety
+ * All buffers must be disjoint and valid for the supplied counts. Free the result with free.
+ */
+uint32_t *pn_pso_cs_img_ubo(const uint32_t *w,
+                            size_t nw,
+                            const uint32_t *binds,
+                            const int16_t *regs,
+                            int32_t n,
+                            uint32_t c0,
+                            const uint32_t *arrays,
+                            int32_t na,
+                            uint64_t used,
+                            struct PnCsImgSite *sites,
+                            int32_t limit,
+                            int32_t *nsites,
+                            size_t *out_nw,
+                            char *err,
+                            size_t errn);
 
 /**
  * C ABI of [`demote_early_kill`]: returns a `malloc`'d buffer when rewritten (caller releases

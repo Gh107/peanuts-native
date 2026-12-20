@@ -1,8 +1,15 @@
 kind	name	function	commit	fate	where	test	why
 function	pf_mem_write		ce6f915e03	moved	crates/rt-pso/src/pool_fb.rs::mem_write	crates/rt-pso/tests/pool_fb_tests.rs::pool_reads_get_a_bit_and_early_tests
 function	pf_pass		ce6f915e03	moved	crates/rt-pso/src/pool_fb.rs::pass	crates/rt-pso/tests/pool_fb_tests.rs::pool_reads_get_a_bit_and_early_tests
-function	spv_op_literal		ce6f915e03	moved	crates/rt-pso/src/words.rs::op_literal	crates/rt-pso/tests/vin_retype_tests.rs::switch_literal_high_word_is_not_an_input_id
+function	spv_op_literal		ce6f915e03	moved	crates/rt-pso/src/operands.rs::uses	crates/rt-pso/tests/vin_retype_tests.rs::switch_literal_high_word_is_not_an_input_id
 function	spv_switch_words		ce6f915e03	moved	crates/rt-pso/src/words.rs::switch_words	crates/rt-pso/tests/vin_retype_tests.rs::switch_literal_high_word_is_not_an_input_id
 function	vka_spv_pool_fb		ce6f915e03	moved	crates/rt-pso/src/pool_fb.rs::pool_fb	crates/rt-pso/tests/pool_fb_tests.rs::pool_reads_get_a_bit_and_early_tests
 function	vka_spv_precise_depth		ce6f915e03	moved	crates/rt-pso/src/precise_depth.rs::precise_depth	crates/rt-pso/tests/precise_depth_tests.rs::both_depth_stores_are_precise
 function	vka_spv_vin_retype		ce6f915e03	moved	crates/rt-pso/src/vin_retype.rs::vin_retype	crates/rt-pso/tests/vin_retype_tests.rs::loads_are_bit_cast_or_converted
+function	c0_slot			moved	crates/rt-pso/src/cs_img.rs::slot	crates/rt-pso/src/cs_img.rs::atomic_pointer_uses_the_scalar_image
+function	spv_layout			moved	crates/rt-pso/src/operands.rs::read	crates/rt-pso/src/operands.rs::unknown_or_incomplete_layouts_keep_all_operands
+function	spv_param			moved	crates/rt-pso/src/operands.rs::walk	crates/rt-pso/src/operands.rs::unknown_or_incomplete_layouts_keep_all_operands
+function	spv_walk			moved	crates/rt-pso/src/operands.rs::walk	crates/rt-pso/src/operands.rs::unknown_or_incomplete_layouts_keep_all_operands
+function	vka_spv_cs_img_ubo			moved	crates/rt-pso/src/cs_img.rs::rewrite	crates/rt-pso/src/cs_img.rs::atomic_pointer_uses_the_scalar_image
+function	vka_spv_ids			moved	crates/rt-pso/src/operands.rs::read	crates/rt-pso/src/operands.rs::unknown_or_incomplete_layouts_keep_all_operands
+function	vka_spv_lower_addr64			moved	crates/rt-pso/src/addr64.rs::lower	crates/rt-pso/src/addr64.rs::only_address_pairs_are_lowered
