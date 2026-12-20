@@ -468,13 +468,16 @@ pub unsafe extern "C" fn pn_pso_cs_img_ubo(
             arrays: std::slice::from_raw_parts(arrays, na as usize),
             used,
         };
-        match rewrite(
-            crate::replay::c_words(w, nw),
-            b,
-            limit.min(32) as usize,
-            !out_nw.is_null(),
-        ) {
-            Ok(Some((words, found))) => {
+        let res = std::panic::catch_unwind(|| {
+            rewrite(
+                crate::replay::c_words(w, nw),
+                b,
+                limit.min(32) as usize,
+                !out_nw.is_null(),
+            )
+        });
+        match res {
+            Ok(Ok(Some((words, found)))) => {
                 let p = if out_nw.is_null() {
                     ptr::null_mut()
                 } else {
@@ -490,9 +493,13 @@ pub unsafe extern "C" fn pn_pso_cs_img_ubo(
                 *nsites = found.len() as i32;
                 p
             }
-            Ok(None) => ptr::null_mut(),
-            Err(e) => {
+            Ok(Ok(None)) => ptr::null_mut(),
+            Ok(Err(e)) => {
                 put_text(err, errn, e);
+                ptr::null_mut()
+            }
+            Err(_) => {
+                put_text(err, errn, "compute image rewrite failed");
                 ptr::null_mut()
             }
         }

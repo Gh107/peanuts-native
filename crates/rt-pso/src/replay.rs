@@ -277,6 +277,10 @@ pub unsafe extern "C" fn pn_pso_xfb_alloc(
     // SAFETY: inputs and output buffers are valid per contract.
     unsafe {
         put_text(err, errn, "");
+        if layout.is_null() {
+            put_text(err, errn, "missing layout");
+            return core::ptr::null_mut();
+        }
         let result = std::panic::catch_unwind(|| crate::tf::xfb(c_words(w, nw), &*layout, max_loc));
         match result {
             Ok(Ok(words)) => {

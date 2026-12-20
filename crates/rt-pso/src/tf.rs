@@ -77,6 +77,9 @@ pub unsafe extern "C" fn pn_pso_tf_layout_read(
     n: usize,
     out: *mut PnTfLayout,
 ) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
     let mut layout = PnTfLayout::default();
     // SAFETY: the caller supplies the control section and a separate output.
     unsafe {
@@ -94,6 +97,9 @@ pub unsafe extern "C" fn pn_pso_tf_layout_read(
 /// layout points to a readable capture layout.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_pso_tf_layout_valid(layout: *const PnTfLayout) -> bool {
+    if layout.is_null() {
+        return false;
+    }
     // SAFETY: per contract.
     unsafe { (*layout).valid() }
 }
@@ -143,8 +149,8 @@ pub fn xfb(w: &[u32], layout: &PnTfLayout, max_loc: u32) -> Result<Vec<u32>, Str
             (72, [_, _, 30, _, ..]) => {
                 return Err("an interface block with member locations".into());
             }
-            (22, [id, 32, ..]) => ty[1] = *id,
-            (23, [id, t, c, ..]) if ty[1] != 0 && *t == ty[1] && (2..=4).contains(c) => {
+            (22, [id, 32, ..]) if *id != 0 => ty[1] = *id,
+            (23, [id, t, c, ..]) if *id != 0 && ty[1] != 0 && *t == ty[1] && (2..=4).contains(c) => {
                 ty[*c as usize] = *id
             }
             (32, [id, 3, t, ..]) if ty[4] != 0 && *t == ty[4] && *id < bound => {
@@ -213,6 +219,9 @@ pub fn xfb(w: &[u32], layout: &PnTfLayout, max_loc: u32) -> Result<Vec<u32>, Str
                 ));
             }
             used |= 1 << free;
+            if source != 0 && ty[4] == 0 {
+                return Err("no float vec4 type".into());
+            }
             if ty[count] == 0 {
                 ty[count] = alloc();
             }

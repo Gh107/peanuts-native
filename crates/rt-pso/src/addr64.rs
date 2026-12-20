@@ -149,14 +149,18 @@ pub unsafe extern "C" fn pn_pso_lower_addr64(
     spv: *const u32,
     nspv: usize,
 ) -> *mut u32 {
+    if lo.is_null() {
+        return std::ptr::null_mut();
+    }
     // SAFETY: per caller contract.
     let lo = unsafe { &mut *lo };
     lo.nwords = 0;
     lo.lowered = 0;
     lo.why[0] = 0;
-    let error = match lower(unsafe { crate::replay::c_words(spv, nspv) }) {
-        Ok(None) => return std::ptr::null_mut(),
-        Ok(Some((words, n))) => {
+    let res = std::panic::catch_unwind(|| unsafe { lower(crate::replay::c_words(spv, nspv)) });
+    let error = match res {
+        Ok(Ok(None)) => return std::ptr::null_mut(),
+        Ok(Ok(Some((words, n)))) => {
             let p = unsafe { crate::replay::to_c(&words, &mut lo.nwords) };
             if !p.is_null() {
                 lo.lowered = n;
@@ -164,7 +168,8 @@ pub unsafe extern "C" fn pn_pso_lower_addr64(
             }
             "out of memory".to_owned()
         }
-        Err(e) => e,
+        Ok(Err(e)) => e,
+        Err(_) => "address lowering failed".to_owned(),
     };
     unsafe { crate::replay::put_text(lo.why.as_mut_ptr(), lo.why.len(), &error) };
     std::ptr::null_mut()

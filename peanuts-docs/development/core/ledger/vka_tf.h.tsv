@@ -1,4 +1,4 @@
 line	ref	note	disposition	proof	phase	function
-22	PEANUTS	PEANUTS: whether library vertex shader s captures when feedback is on, made nothing (the render graph's comparison)	open
+22	PEANUTS	PEANUTS: whether library vertex shader s captures when feedback is on, made nothing (the render graph's comparison)	open			
 -	PEANUTS	PEANUTS: NVN transform feedback on the Vulkan replay (vka_tf.c, vka_tf_spv.c). The first part is plain C with no Vulkan, so the host test (engine/host/tests/t_android_tf.c) runs the same code	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	note	NVN transform feedback on the Vulkan replay (vka_tf.c, vka_tf_spv.c). The first part is plain C with no Vulkan, so the host test (engine/host/tests/t_android_tf.c) runs the same code	test	crates/rt-pso/src/tf.rs::capture_layout; crates/rt-pso/tests/replay_tests.rs::replay_selftest_shaders; engine/host/tests/t_android_tf.c	rt-pso
