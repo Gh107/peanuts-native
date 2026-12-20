@@ -2335,6 +2335,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                     // An unsized buffer (r[i].size == 0) still tracks the full bound range as an opaque write.
                     uint64_t gw_bytes = r[i].size && r[i].size < bi->range ? r[i].size : bi->range;
                     if (vka_tbuf_sb_tb(r[i].size, DRAW_LIVE_BOOL(sb_gw, 1))) vka_tex_gw_tbuf(r[i].addr, gw_bytes); else vka_tex_gw_opaque(r[i].addr, gw_bytes);
+                    if (r[i].size) vka_shadow_note_write(r[i].addr, gw_bytes);   // ShadowBufferPool's copy back; not an unsized buffer's: that range holds other allocations, whose newer CPU bytes it would overwrite
                 }
                 if (ok && storage) sb_peek_note(sh->key, st, &r[i]);
                 if (ok && !storage) ub_peek_note(sh->key, st, &r[i]);

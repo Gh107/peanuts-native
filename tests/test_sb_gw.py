@@ -93,16 +93,19 @@ PROG = r'''
 #include <stdlib.h>
 #include "vka_tbuf.h"
 #define VKA_ENV(k, def) (getenv(k) && *getenv(k) ? atoi(getenv(k)) : (def))
+#define DRAW_LIVE_BOOL(field, def) LIVE_##field(def)   // the live control vka_draw.c reads (rt-config fills it from the environment)
+#define LIVE_sb_gw(def) VKA_ENV("DM_VK_SB_GW", def)
 static int tb;   // 1: the store was kept as a storage texel buffer's (vka_tex_gw_tbuf), 0: as an opaque write (vka_tex_gw_opaque)
-static uint64_t tracked;
+static uint64_t tracked, copied;   // copied: the bytes ShadowBufferPool copies back to guest memory after the fence (vka_shadow_note_write)
 static void vka_tex_gw_tbuf(uint64_t a, uint64_t n) { (void)a; tracked = n; tb = 1; }
 static void vka_tex_gw_opaque(uint64_t a, uint64_t n) { (void)a; tracked = n; tb = 0; }
+static void vka_shadow_note_write(uint64_t a, uint64_t n) { if (a == 0x1000) copied += n; }
 static void now(uint64_t size) {
     struct { uint64_t addr, size; } r_[1] = {{0x1000, size}}, *r = r_;
     struct { uint64_t range; } bi_ = {4038272}, *bi = &bi_; int i = 0;
-    tb = -1; tracked = 0;
+    tb = -1; tracked = copied = 0;
     %(BLOCK)s
-    printf("%%llu %%d %%llu\n", (unsigned long long)size, tb, (unsigned long long)tracked);
+    printf("%%llu %%d %%llu %%llu\n", (unsigned long long)size, tb, (unsigned long long)tracked, (unsigned long long)copied);
 }
 int main(void) { now(0); now(16); now(4038272); now(1ull << 30); return 0; }
 '''
@@ -133,9 +136,10 @@ class StageWrites(unittest.TestCase):   # vka_draw.c stage_writes' writable stor
         out = subprocess.run([str(self.bins[prof])], env=env, capture_output=True, text=True, check=True).stdout
         return [tuple(int(x) for x in ln.split()) for ln in out.splitlines()]
 
-    # (declared size, texel-buffer flag, bytes tracked): a widened descriptor (DM_VK_SB_UNBOUNDED) tracks only the declared size when non-zero
-    ON = [(0, 0, 4038272), (16, 1, 16), (4038272, 1, 4038272), (1 << 30, 1, 4038272)]
-    OFF = [(0, 0, 4038272), (16, 0, 16), (4038272, 0, 4038272), (1 << 30, 0, 4038272)]
+    # (declared size, texel-buffer flag, bytes tracked, bytes copied back on ShadowBufferPool): a widened descriptor (DM_VK_SB_UNBOUNDED) tracks only the declared
+    # size when non-zero; an unsized buffer is not copied back, since its range holds other allocations the CPU may have written since
+    ON = [(0, 0, 4038272, 0), (16, 1, 16, 16), (4038272, 1, 4038272, 4038272), (1 << 30, 1, 4038272, 4038272)]
+    OFF = [(0, 0, 4038272, 0), (16, 0, 16, 16), (4038272, 0, 4038272, 4038272), (1 << 30, 0, 4038272, 4038272)]
 
     def test_every_game(self):   # on whatever the profile's field says
         for prof in (0, 1):
