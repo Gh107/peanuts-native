@@ -229,7 +229,8 @@ final class UsbPad {
 
         void lights(int player) { if (player != shown) { shown = player; send(Xbox360Report.lights(player)); } }
 
-        @Override public void vibrate(int amp) { send(Xbox360Report.rumble(amp, amp)); }
+        @Override public boolean dual() { return true; }
+        @Override public void vibrate(int strong, int weak) { send(Xbox360Report.rumble(strong, weak)); }
         @Override public void cancel() { send(Xbox360Report.rumble(0, 0)); }
 
         void close() {

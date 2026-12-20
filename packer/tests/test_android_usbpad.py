@@ -76,9 +76,13 @@ class Wiring(unittest.TestCase):
 
     def test_rumble_motors(self):
         t = read(APP / 'Rumble.java')
-        self.assertIn('interface Motor { void vibrate(int amp); void cancel(); }', t)
+        usb = read(APP / 'UsbPad.java')
+        self.assertIn('boolean dual() { return true; }', usb)
+        self.assertIn('send(Xbox360Report.rumble(strong, weak))', usb)
+        self.assertIn('send(Xbox360Report.rumble(0, 0))', usb)
+        self.assertIn('new RumbleEnvelope(motor.dual())', t)
         self.assertNotIn('IdentityHashMap', t)   # a Vib is equal for the same vibrator, so a route made again is no change
-        self.assertIn('VibrationEffect.createOneShot(2_000, amp)', t)   # the vibrator's finite one-shot as before
+        self.assertIn('VibrationEffect.createOneShot(2_000, strong)', t)   # the vibrator's finite one-shot as before
         i = t.index('void route(int device)')
         route = t[i:t.index('\n    }\n', i)]
         self.assertLess(route.index('f.apply(device)'), route.index('InputDevice.getDevice(device)'))   # a USB controller's motors before Android's devices

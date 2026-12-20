@@ -63,6 +63,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         volatile int batteryPct = -1;
         volatile Vibrator vibrator;
         volatile boolean gyro;
+        InputDevice pendingGyro;   // latest device change during a sensor probe, under this
 
         DeviceCaps(String descriptor) { this.descriptor = descriptor; }
     }
@@ -594,7 +595,8 @@ public final class ControllersActivity extends Activity implements InputManager.
         synchronized (c) {
             if ((force || !c.batteryDone) && !c.batteryProbing) { c.batteryProbing = true; startBat = true; }
             if ((force || !c.vibratorDone) && !c.vibratorProbing) { c.vibratorProbing = true; startVib = true; }
-            if ((force || !c.gyroDone) && !c.gyroProbing) { c.gyroProbing = true; startGyro = true; }
+            if (force && c.gyroProbing) c.pendingGyro = d;
+            else if ((force || !c.gyroDone) && !c.gyroProbing) { c.gyroProbing = true; startGyro = true; }
         }
         if (startBat) startBatteryProbe(devId, d, c);
         if (startVib) {
@@ -626,20 +628,24 @@ public final class ControllersActivity extends Activity implements InputManager.
             try {
                 PROBE.execute(() -> {
                     boolean oldGyro = c.gyro;
-                    boolean newGyro = oldGyro;
-                    try {
-                        android.hardware.SensorManager sm = d.getSensorManager();
-                        newGyro = sm != null && sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null;
-                        c.gyro = newGyro;
-                    } catch (Throwable e) {
-                        android.util.Log.w("ControllersActivity", "sensor", e);
-                    } finally {
-                        synchronized (c) { c.gyroProbing = false; c.gyroDone = true; }
+                    InputDevice current = d;
+                    while (current != null) {
+                        try {
+                            android.hardware.SensorManager sm = current.getSensorManager();
+                            c.gyro = PadSensors.rotation(sm) != null && PadSensors.acceleration(sm) != null;
+                        } catch (Throwable e) {
+                            android.util.Log.w("ControllersActivity", "sensor", e);
+                        }
+                        synchronized (c) {
+                            current = c.pendingGyro;
+                            c.pendingGyro = null;
+                            if (current == null) { c.gyroProbing = false; c.gyroDone = true; }
+                        }
                     }
-                    if (newGyro != oldGyro) notifyCaps(devId, c);
+                    if (c.gyro != oldGyro) notifyCaps(devId, c);
                 });
             } catch (java.util.concurrent.RejectedExecutionException e) {
-                synchronized (c) { c.gyroProbing = false; }
+                synchronized (c) { c.gyroProbing = false; c.gyroDone = false; c.pendingGyro = null; }
             }
         }
         return c;

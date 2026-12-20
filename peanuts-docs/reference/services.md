@@ -570,6 +570,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `BackAsMinus` reads the Back of a controller without a Select button (`InputDevice.hasKeys`) as Select, for every game and in the set-up, **Test every button** and the **Buttons** list. The player's own button map then applies to it as to any Select. Back stays Back while an in-game menu, the amiibo card, the pause screen, a preparation or the controller applet has it, on the rest of the Controllers page, and on every controller that has a Select button. Home, or − and + held, opens the menus on such a controller. A Back that Android sends to the companion's own window on a second screen with only the keyboard's source still opens the menu (`ScreenKeys`). Test: `tests/test_back_as_minus.py`.
 - **Found on:** a Logitech F310 (its switch on XInput) on a Xiaomi POCO F6 Pro with Android 15, as its owner reports it. Not yet run on a device with the fix.
 
+### Android controller motion and two rumble motors
+
+- **Symptom:** a controller has two rumble motors but both receive the same effect. Motion can also be missing when the sensors appear after the first input or Android exposes only uncalibrated sensors.
+- **Cause:** `Rumble` used the default vibrator for every effect and ignored the host's sharpness. `PadMotion` remembered a missing sensor until disconnect. The Controllers page checked only the gyroscope, while the game needs both sensors.
+- **Fix:** for two Android vibration channels or the two motors in a wired Xbox 360 report, `RumbleEnvelope` blends the strong and weak motors using the host's logarithmic sharpness at 160 and 320 Hz. Each motor keeps its own peaks and decay. The mix approximates the two bands from a single intensity and sharpness. `PadSensors` prefers calibrated sensors and accepts raw XYZ when needed. A device change lets the game look again for a missing pair. See [Live controller motion](#live-controller-motion).
+- **Found on:** a standalone Android test with a GameSir G7 Pro 8K over Bluetooth confirmed direct motion samples and distinct strong and weak pulses. On an [AYN Thor with simulated controllers](https://github.com/igawa6/peanuts-native/pull/3589#issuecomment-8128751758), seven of eight connections initially lacked a gyroscope. All eight delivered samples, one after a second device change. Uncalibrated hardware and in-game testing are pending.
+
 <!-- a controller AYN's mapping service sends on has no rumble -->
 ### A controller sent on by AYN's mapping service did not rumble
 
