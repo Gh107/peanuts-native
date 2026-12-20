@@ -2193,6 +2193,14 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Check:** `tests/test_runtime_shader_map.py` (`test_static_repair_leaves_out_other_versions_rows`; `test_shipped_multi_version_profiles_built_from_their_package_version`: 1185 and 451 before, 0 after). Not run on a device.
 - **Found on:** [The Legend of Zelda: Breath of the Wild](../../games/01007EF00011E000/README.md) 1.9.0, 1,185 rows of 1.6.0 (GitHub issue #658), and [DRAGON BALL: Sparking! ZERO](../../games/010035F022078000/README.md) 2.0.76, 451 rows of 1.0.0 (#1819). The profiles of EA SPORTS FC 27 (8 rows) and Trails in the Sky 1st Chapter (3) have such rows too.
 
+### Prepare rejects the Vulkan library version after a merge (Android)
+
+- **Symptom:** Prepare stops during shader translation with `dmsh_chain_vk.h does not hold the current Vulkan library version`.
+- **Cause:** Both parents of `11c096d138` passed the version check. Combining the Rust post-passes with the updated packer changed the tools digest to `39dce3326364`. Neither parent's version table covered that combination.
+- **Fix:** After a full byte comparison, `packer/vk_android_same.tsv` maps that digest to `c05270ff846b`. This keeps existing libraries valid. Follow [the shader chain procedure](../development/shader-chain.md) before mapping another digest.
+- **Check:** Run `python3 packer/vk_android_build.py --version` and compare the result with `DMSH_VK_CHAIN`. The two should agree even when `--digest` prints a different value.
+- **Found on:** AYN Thor preparing Pokémon Legends Arceus 1.1.1 and Friends of Mineral Town 1.0.5. Both rebuilt libraries matched the pre-merge files byte for byte.
+
 ### A library with failed shaders passed as finished (Android)
 
 - **Symptom:** the phone's card says Ready, and the game draws black where shaders are missing (`[RED] vk: shader … is not in the shader library`); the shaders step's log lists failed shaders, but the step did not fail.
