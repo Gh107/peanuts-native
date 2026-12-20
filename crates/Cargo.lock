@@ -683,6 +683,9 @@ version = "0.3.0-alpha.1"
 [[package]]
 name = "rt-pso"
 version = "0.3.0-alpha.1"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "rt-rendergraph"
