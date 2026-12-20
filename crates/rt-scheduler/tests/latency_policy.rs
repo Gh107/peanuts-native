@@ -29,4 +29,17 @@ fn comparison_tracks_reservation_and_protects_local_play() {
         );
     }
     assert_eq!(seen.len(), 24);
+    for mode in 13..=26 {
+        pn_sched_latency_configure(mode, true, 18);
+        let flags = 1 + (mode - 13) % 7;
+        assert_eq!(pn_sched_latency_can_wait(), flags & 2 != 0);
+        assert_eq!(
+            pn_sched_latency_wait_ticket(1, false),
+            u64::from(flags & 2 != 0)
+        );
+        assert_eq!(
+            pn_sched_latency_skip_wait(1, -1, false, false, false, 1, 1),
+            flags & 4 != 0
+        );
+    }
 }

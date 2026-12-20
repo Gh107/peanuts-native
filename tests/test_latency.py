@@ -16,13 +16,25 @@ class Latency(unittest.TestCase):
             (Path(d) / "Check.java").write_text('''package dev.peanuts.app;
 class Check {
     public static void main(String[] args) {
-        int[] modes = {1, 4, 5, 6, 7, 8, 9, 10};
-        for (int bits = 0; bits < modes.length; ++bits) {
-            int mode = LatencyModes.select((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0);
-            if (mode != modes[bits] || LatencyModes.flags(mode) != bits) throw new AssertionError(mode);
+        for (int predictor = 0; predictor < 3; predictor++) {
+            for (int bits = 0; bits < 8; bits++) {
+                int mode = LatencyModes.change(0, 0, true);
+                for (int i = 0; i < 3; i++)
+                    mode = LatencyModes.change(mode, 3 + i, (bits & (1 << i)) != 0);
+                if (predictor != 0) mode = LatencyModes.change(mode, predictor, true);
+                int expected = bits == 0 ? new int[]{1, 3, 2}[predictor] : new int[]{3, 12, 19}[predictor] + bits;
+                if (mode != expected || LatencyModes.flags(mode) != bits) throw new AssertionError(mode);
+                if (LatencyModes.change(mode, 0, false) != 0) throw new AssertionError();
+                for (int i = 3; i <= 5; i++) {
+                    boolean on = LatencyModes.checked(mode, i);
+                    int flipped = LatencyModes.change(mode, i, !on);
+                    if (LatencyModes.change(flipped, i, on) != mode) throw new AssertionError();
+                }
+            }
         }
-        for (int mode : new int[]{0, 2, 3, 11, 12})
-            if (LatencyModes.flags(mode) != 0) throw new AssertionError(mode);
+        if (LatencyModes.change(19, 2, true) != 26 || LatencyModes.change(26, 1, true) != 19
+                || LatencyModes.change(26, 6, true) != 11 || LatencyModes.change(11, 7, true) != 12
+                || LatencyModes.change(12, 3, true) != 4) throw new AssertionError();
     }
 }''', encoding="utf-8")
             subprocess.run(["javac", "-d", d, str(source), "Check.java"], cwd=d, check=True)

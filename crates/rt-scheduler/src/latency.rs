@@ -369,7 +369,7 @@ struct CapPacer {
 }
 
 impl CapPacer {
-    fn step(&mut self, prev: Frame, now: u64, p: u64, missed: bool) -> (u64, &'static str) {
+    fn step(&mut self, prev: &Frame, now: u64, p: u64, missed: bool) -> (u64, &'static str) {
         let l = prev.limit;
         let cost = l.arrived.saturating_sub(prev.start);
         if !(5_000_000..=50_000_000).contains(&p)
@@ -491,10 +491,11 @@ pub extern "C" fn pn_sched_latency_input(now: u64, sources: u32, kinds: u32, rea
             current.pad_last = current.pad_last.max(now);
         }
     }
-    for (slot, row) in pending.iter_mut().enumerate() {
-        if sources & (1 << slot) == 0 {
-            continue;
-        }
+    // Most reads touch one controller. Ignore bits outside the eight physical slots.
+    let mut slots = sources & 0xff;
+    while slots != 0 {
+        let row = &mut pending[slots.trailing_zeros() as usize];
+        slots &= slots - 1;
         for (kind, event) in row.iter_mut().enumerate() {
             if kinds & (1 << kind) == 0 {
                 continue;
@@ -507,6 +508,16 @@ pub extern "C" fn pn_sched_latency_input(now: u64, sources: u32, kinds: u32, rea
                 }
                 *event = 0;
             }
+        }
+    }
+}
+
+// Delayed Vulkan results may outlive their slot in the ring.
+fn update_frame(id: u64, update: impl FnOnce(&mut Frame)) {
+    if id != 0 {
+        let f = &mut history().ring[id as usize % RING];
+        if f.ticket == id {
+            update(f);
         }
     }
 }
@@ -552,8 +563,8 @@ pub extern "C" fn pn_sched_latency_limit(arrived: u64, next: u64, period: u64) {
 /// absolute deadline still governs when the producer can start again.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_advance() -> u64 {
-    let mut h = history();
-    let prev = h.ring[h.reserved as usize % RING];
+    let h = &mut *history();
+    let prev = &h.ring[h.reserved as usize % RING];
     let l = h.next.limit;
     let p = l.period;
     let missed = std::mem::take(&mut h.missed) || h.next.missed_at_begin;
@@ -612,11 +623,12 @@ pub extern "C" fn pn_sched_latency_begin_v3(now: u64, frame: u64, period: u64) -
 }
 
 fn begin(now: u64, frame: u64, period: u64, adaptive: bool, v3: bool) -> u64 {
-    let mut h = history();
+    let h = &mut *history();
     if h.next.start != 0 {
         return 0;
     } // Multiple texture acquires in one frame.
-    let prev = h.ring[h.reserved as usize % RING];
+    let prev = &h.ring[h.reserved as usize % RING];
+    let prev_capped = prev.limit.period != 0;
     let predictor = if v3 {
         3
     } else if adaptive {
@@ -657,21 +669,21 @@ fn begin(now: u64, frame: u64, period: u64, adaptive: bool, v3: bool) -> u64 {
         h.submission = SubmissionPacer::default();
         return 0;
     }
-    let done = h.ring[h.done as usize % RING];
+    let done = &h.ring[h.done as usize % RING];
     let ticket = h.reserved + 1;
     let gpu = h.gpu;
     let room = if (5_000_000..=50_000_000).contains(&period)
-        && (done.limit.period == 0) == (prev.limit.period == 0)
+        && (done.limit.period != 0) == prev_capped
         && !h.missed
     {
-        SubmissionPacer::observation(&h, period)
+        SubmissionPacer::observation(h, period)
             .and_then(|f| h.submission.room(f, ticket, now, period, gpu, v3))
     } else {
         h.submission = SubmissionPacer::default();
         None
     };
     h.next.render_room = room;
-    if prev.limit.period != 0 {
+    if prev_capped {
         h.controller = PnLatency::default();
         let missed = std::mem::take(&mut h.missed);
         let (target, decision) = h.cap.step(prev, now, period, missed);
@@ -701,7 +713,7 @@ fn begin(now: u64, frame: u64, period: u64, adaptive: bool, v3: bool) -> u64 {
         previous_start_ns: prev.start,
         production_ns: prev.reserve.saturating_sub(prev.start),
         gpu_ns: h.gpu,
-        returned_ns: h.ring[h.done as usize % RING].returned,
+        returned_ns: done.returned,
         pending,
         missed: std::mem::take(&mut h.missed),
     };
@@ -801,69 +813,51 @@ pub extern "C" fn pn_sched_latency_present(
     timed: bool,
     bypass: bool,
 ) {
-    let mut h = history();
-    let f = &mut h.ring[id as usize % RING];
-    if id != 0 && f.ticket == id {
-        f.present = Some((lock, call, timed, bypass));
-    }
+    update_frame(id, |f| f.present = Some((lock, call, timed, bypass)));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_feedback(id: u32, actual: u64, earliest: u64, margin: u64) {
-    let mut h = history();
-    let f = &mut h.ring[id as usize % RING];
-    if id != 0
-        && f.ticket == u64::from(id)
-        && actual == f.shown
-        && earliest > 0
-        && earliest <= actual
-    {
-        f.feedback = Some((actual - earliest, margin));
+    if earliest > 0 && earliest <= actual {
+        update_frame(id.into(), |f| {
+            if actual == f.shown {
+                f.feedback = Some((actual - earliest, margin));
+            }
+        });
     }
 }
 
 /// A same-device duration remains usable even without a calibrated host clock.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_duration(id: u64, ns: u64) {
-    let mut h = history();
-    let f = &mut h.ring[id as usize % RING];
-    if id != 0 && f.ticket == id {
-        f.copy_duration = Some(ns);
-    }
+    update_frame(id, |f| f.copy_duration = Some(ns));
 }
 
 /// Both endpoints are calibrated to CLOCK_MONOTONIC. Present may return before or after GPU completion.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_copy(id: u64, begin: u64, end: u64, deviation: u64) {
-    let mut h = history();
-    let f = &mut h.ring[id as usize % RING];
-    if id != 0
-        && f.ticket == id
-        && begin >= f.start
-        && begin > 0
-        && end >= begin
-        && deviation <= 250_000
-    {
-        f.copy_begin = begin;
-        f.copy_end = end;
-        f.deviation = deviation;
+    if begin > 0 && end >= begin && deviation <= 250_000 {
+        update_frame(id, |f| {
+            if begin >= f.start {
+                f.copy_begin = begin;
+                f.copy_end = end;
+                f.deviation = deviation;
+            }
+        });
     }
 }
 
 /// Read the matching replay frame after the usual reporting lag, without waiting for GPU work.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_replay(id: u64, read: extern "C" fn(u64) -> u64) {
-    let Some(ticket) = id.checked_sub(REPORT_LAG) else {
-        return;
-    };
-    let mut h = history();
-    let f = &mut h.ring[ticket as usize % RING];
-    if ticket != 0 && f.ticket == ticket && f.copy_end != 0 {
-        let end = read(f.frame);
-        if end >= f.start && end <= f.copy_end {
-            f.game_end = end;
+    update_frame(id.saturating_sub(REPORT_LAG), |f| {
+        if f.copy_end != 0 {
+            let end = read(f.frame);
+            if (f.start..=f.copy_end).contains(&end) {
+                f.game_end = end;
+            }
         }
-    }
+    });
 }
 
 /// Only VK_GOOGLE_display_timing feedback belongs here. A successful return
@@ -896,29 +890,58 @@ fn summarize(end: u64, frames: &[Frame]) -> String {
     let mut misses = 0;
     let mut failed = 0;
     let mut previous = 0;
+    let (mut timed, mut bypass, mut cross, mut both, mut missing, mut parts) =
+        (0, 0, 0, 0, 0, 0u64);
+    let mut ages = [0u64; WINDOW as usize];
+    let mut age_count = 0;
     for f in frames {
+        if let Some((_, _, measured, skipped)) = f.present {
+            timed += usize::from(measured);
+            bypass += usize::from(skipped);
+        }
+        cross +=
+            usize::from(matches!((f.producer, f.inputs.pad_thread), (Some(a), Some(b)) if a != b));
+        // The two stalls may overlap on different threads. Count co-occurrence.
+        both += usize::from(f.limit.slack() >= 1_000_000 && f.acquire >= 1_000_000);
+        missing += usize::from(f.draw == 0);
+        parts += u64::from(f.draw_parts);
+        if let Some(age) = f.gpu_age {
+            ages[age_count] = age;
+            age_count += 1;
+        }
         pending += u64::from(f.pending);
         slept += usize::from(f.wait != 0);
         failed += usize::from(f.submit == 0);
         misses += usize::from(late(f.shown, previous, f.period));
         previous = f.shown;
     }
-    let mut line = format!(
+    let mut line = String::with_capacity(2048);
+    let _ = write!(
+        line,
         "end={end} frames={WINDOW} failed={failed} pending_mean={:.2} slept={slept} misses={misses} p50_ms/p95_ms/n",
         pending as f64 / WINDOW as f64
     );
-    let mut values = Vec::with_capacity(frames.len());
+    let (age50, age95) = {
+        let ages = &mut ages[..age_count];
+        ages.sort_unstable();
+        let age = |p: usize| ages.get(age_count * p / 100).map_or(-1, |&n| n as i64);
+        (age(50), age(95))
+    };
+    let mut values = ages;
     let mut metric = |name: &str, read: fn(&Frame, u64) -> Option<u64>| {
-        values.clear();
+        let mut n = 0;
         let mut prev = 0;
         for f in frames {
-            if f.submit != 0 {
-                values.extend(read(f, prev));
+            if f.submit != 0
+                && let Some(value) = read(f, prev)
+            {
+                values[n] = value;
+                n += 1;
             }
             prev = f.shown;
         }
+        let values = &mut values[..n];
         values.sort_unstable();
-        let n = values.len();
         let pct = |p: usize| values.get(n * p / 100).map_or(-1., |&v| v as f64 / 1e6);
         let _ = write!(line, " {name}={:.3}/{:.3}/{n}", pct(50), pct(95));
     };
@@ -990,40 +1013,11 @@ fn summarize(end: u64, frames: &[Frame]) -> String {
         (f.advance != 0).then(|| (f.limit.next - f.limit.period).saturating_sub(f.reserve))
     });
     metric("poll_cap", |f, _| delta(f.limit.arrived, f.first_poll));
-    let timed = frames
-        .iter()
-        .filter(|f| f.present.is_some_and(|p| p.2))
-        .count();
-    let bypass = frames
-        .iter()
-        .filter(|f| f.present.is_some_and(|p| p.3))
-        .count();
     let _ = write!(line, " timed={timed} bypass={bypass}");
-    let cross = frames
-        .iter()
-        .filter(|f| {
-            f.producer.is_some()
-                && f.inputs.pad_thread.is_some()
-                && f.producer != f.inputs.pad_thread
-        })
-        .count();
-    // Both intervals can overlap on different threads. Count co-occurrence
-    // rather than adding them as if they were serial stalls.
-    let both = frames
-        .iter()
-        .filter(|f| f.limit.slack() >= 1_000_000 && f.acquire >= 1_000_000)
-        .count();
-    let parts: u64 = frames.iter().map(|f| u64::from(f.draw_parts)).sum();
-    let missing = frames.iter().filter(|f| f.draw == 0).count();
-    let mut ages: Vec<_> = frames.iter().filter_map(|f| f.gpu_age).collect();
-    ages.sort_unstable();
-    let age = |p: usize| ages.get(ages.len() * p / 100).map_or(-1, |&n| n as i64);
     let _ = write!(
         line,
         " gpu_age_frames={}/{}/{} cross_thread_poll={cross} missing_draw={missing} draw_parts={parts} cap_acquire_1ms={both}",
-        age(50),
-        age(95),
-        ages.len()
+        age50, age95, age_count
     );
     for reason in ["early", "backlog", "busy", "reset", "untracked"] {
         let n = frames
@@ -1129,7 +1123,8 @@ pub extern "C" fn pn_sched_latency_complete(
     let mode = MODE.load(Relaxed);
     if mode != 0 {
         let trial = selection(mode, id, true);
-        line = format!("mode={} driver={} {line}", trial.mode, DRIVER.load(Relaxed));
+        let label = if mode >= 13 { mode } else { trial.mode };
+        line = format!("mode={label} driver={} {line}", DRIVER.load(Relaxed));
         if matches!(mode, 11 | 12) {
             let _ = write!(
                 line,
@@ -1156,15 +1151,18 @@ fn selection(mode: u8, ticket: u64, reporting: bool) -> PnLatencyTrial {
     if matches!(mode, 11 | 12) {
         return pn_sched_latency_trial(ticket, reporting, mode == 12);
     }
+    let (mode, predictor) = match mode {
+        2 => (2, 4),
+        3 => (3, 3),
+        13..=19 => (mode - 9, 3),
+        20..=26 => (mode - 16, 4),
+        _ => (mode, 0),
+    };
     PnLatencyTrial {
         mode,
         block: 0,
         keep: true,
-        predictor: match mode {
-            2 => 4,
-            3 => 3,
-            _ => 0,
-        },
+        predictor,
     }
 }
 
@@ -1211,7 +1209,7 @@ pub extern "C" fn pn_sched_latency_wait_ticket(latest: u64, local: bool) -> u64 
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_can_wait() -> bool {
     let mode = MODE.load(Relaxed);
-    matches!(mode, 11 | 12) || enabled(mode, 2)
+    matches!(mode, 11 | 12) || enabled(selection(mode, 1, false).mode, 2)
 }
 
 #[unsafe(no_mangle)]

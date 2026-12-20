@@ -474,9 +474,13 @@ public final class Prefs {
     static void testerRows(Context c, boolean on) { of(c).edit().putBoolean("tester_rows", on).commit(); }
     static final String[] LATENCY = {"Off", "Measure only", "Frame prediction (all inputs)", "Frame prediction (player 1 pad)", "Early frame handoff", "Limit queued frames", "Early handoff + queue limit", "GPU-side wait",
         "Early handoff + GPU wait", "Queue limit + GPU wait", "Early handoff + queue limit + GPU wait", "Auto comparison (8 combinations)", "Full comparison (24 combinations)"};
+    static String latencyLabel(int mode) {
+        if (mode < LATENCY.length) return LATENCY[mode];
+        return (LatencyModes.checked(mode, LatencyModes.V3) ? "Player 1 + " : "All inputs + ") + LATENCY[3 + LatencyModes.flags(mode)];
+    }
     static int latency(Context c) {
         int m = of(c).getInt("vk_latency", 0);
-        return m >= 0 && m < LATENCY.length ? m : 0;
+        return m >= 0 && m <= LatencyModes.MAX ? m : 0;
     }
     static void latency(Context c, int mode) { of(c).edit().putInt("vk_latency", mode).commit(); }
     /** Whether a game shows the simple Resolution only: its profile has Resolution presets and the tester rows are off */

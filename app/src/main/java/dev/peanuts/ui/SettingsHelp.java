@@ -60,10 +60,7 @@ public final class SettingsHelp {
         put(m, "Frame rate cap", "The highest frame rate games run at. A lower cap saves battery and keeps the device cooler.", "60 fps");
         put(m, "Frame generation", "Draws frames between the game's own, for smoother motion with a little more input delay. ZeroFG is built in. LSFG uses your own Lossless.dll.", "Off");
         put(m, "Frame generation options", "The target frame rate, the frames added for each game frame and, for LSFG, the motion estimation size. Pick Lossless.dll is here too.", "Fixed, 2x");
-        put(m, "Low latency (experimental)", "Choose Measure only for a baseline. Frame prediction delays frame start when there is time to sample newer input. Choose all inputs or the player 1 pad. On Qualcomm or Turnip you can also combine the three switches. Auto comparison runs all eight combinations forward and backward after 3,600 frames. Full comparison also tests both prediction modes with every combination. Allow 10 minutes at 60 FPS or 20 at 30 FPS for the full test. Relaunch the game after changes.", "Off");
-        put(m, "Early frame handoff", "Hand the frame to the renderer before the host cap wait ends, then wait for the original deadline. Turning off the last experiment returns to Measure only.", "Off");
-        put(m, "GPU-side wait", "Submit the presentation copy without first waiting on the CPU when supported. Some drivers can stutter. Can be combined with early handoff or a queue limit.", "Off");
-        put(m, "Limit queued frames", "At frame start, wait for the presenter to take the previous frame. This can reduce queueing or lower FPS. Turning off the last experiment returns to Measure only.", "Off");
+        put(m, "Low latency (experimental)", "Combine Early frame handoff, Limit queued frames and GPU-side wait with frame prediction for the player 1 pad or all inputs. Auto comparison and Full comparison replace manual choices. Run the latency benchmark to test the GPU driver without a game. Relaunch after changes.", "Off");
         put(m, "Use fast cores", "Keeps the game's busiest threads off the small cores of the processor. Faster, and a little warmer.", "Off");
         put(m, "Overlay", "Shows the frame rate and other values over the game. Tap the row to pick what it shows.", "On");
         // Controls
@@ -114,7 +111,6 @@ public final class SettingsHelp {
         // Help
         put(m, "Readiness check", "Checks whether this device can run your games: Android, memory, file access, the GPU and its driver, and each game's needs.", null);
         put(m, "Graphics self-test", "Draws a test picture for a few seconds, with no game, and says whether the GPU and its driver passed.", null);
-        put(m, "Latency benchmark", "Tests frame timing without a game. Run Baseline and Adaptive on the same GPU driver to compare them.", null);
         put(m, "Questions and answers", "Answers to common questions, and what to try when something fails. Opens the browser.", null);
         put(m, "Share log", "Sends the newest log of a game run or of a build, for a bug report.", null);
         // Developer

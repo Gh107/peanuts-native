@@ -103,7 +103,8 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 
 ## Low latency (experimental)
 
-On Qualcomm's system driver or Turnip, select **Measure only** in **Low latency (experimental)** for a baseline.
+Open **Low latency (experimental)** and turn on **Enable low latency** alone for a measurement baseline.
+On Qualcomm's system driver or Turnip, choose one prediction mode or leave both off.
 Relaunch the game after each change. Keep the same frame rate cap, driver and scene for each comparison.
 Other drivers use measurement only. These settings apply across games, but the benefit depends on where each game waits.
 
@@ -114,8 +115,8 @@ Other drivers use measurement only. These settings apply across games, but the b
 - **Limit queued frames** waits at frame start until the presenter takes the previous frame. This may lower frame rate.
 - **GPU-side wait** submits the copy without first waiting on the CPU where supported. Some drivers can stutter.
 
-Combine any of the three switches. Turning the last one off returns to **Measure only**.
-Choosing **Off** (the default), either frame prediction mode or **Auto comparison** clears the manual switches.
+Combine any of the three switches with either predictor. Turning off **Enable low latency** clears all choices.
+Switching on any option enables measurement. Both comparisons replace manual choices.
 For a single game session, choose **Auto comparison (8 combinations)** and play the same route for at least
 four minutes at 60 FPS. The game starts in measurement mode, then cycles through all combinations in both orders.
 **Full comparison (24 combinations)** repeats these settings with prediction off, limited to the player 1 pad, and enabled for all inputs.
@@ -124,7 +125,7 @@ generation and local play off. Switching on a manual option replaces either comp
 
 Use an actual game for the three switches. The standalone benchmark compares the baseline with all-input frame prediction.
 
-To compare without a game, open **Settings › Help › Latency benchmark**. Run **Baseline**, then **Adaptive** with
+To compare without a game, open **Settings › Low latency (experimental) › Latency benchmark**. Run **Baseline**, then **Adaptive** with
 the same GPU driver. Lower times mean a newer synthetic input sample reached that stage of rendering. **Submit only**
 means the driver supplied no display time for that window. Compare results with the same label. The test does
 not measure the time from a physical button press to the screen lighting up.

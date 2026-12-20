@@ -419,37 +419,8 @@ public final class MainActivity extends Activity {
         fgOptionsRow = new Ui.Setting(this, "🎚️", "Frame generation options", v -> frameGen()).chevron(this);
         perf.addView(fgOptionsRow.view);
         Ui.Setting latency = new Ui.Setting(this, "⏱", "Low latency (experimental)", null).chevron(this);
-        Ui.Setting early = new Ui.Setting(this, "⏱", "Early frame handoff", null);
-        Ui.Setting queue = new Ui.Setting(this, "⏱", "Limit queued frames", null);
-        Ui.Setting gpuWait = new Ui.Setting(this, "⏱", "GPU-side wait", null);
-        int mode = Prefs.latency(this);
-        android.widget.CompoundButton.OnCheckedChangeListener experiment = (button, enabled) -> {
-            int bit = button == early.toggle ? LatencyModes.EARLY
-                    : button == queue.toggle ? LatencyModes.QUEUE : LatencyModes.GPU;
-            // The picker saves the new mode before synchronizing its switches.
-            if (enabled == ((LatencyModes.flags(Prefs.latency(this)) & bit) != 0)) return;
-            int selected = LatencyModes.select(early.toggle.isChecked(), queue.toggle.isChecked(), gpuWait.toggle.isChecked());
-            Prefs.latency(this, selected);
-            latency.value(Prefs.LATENCY[selected]);
-        };
-        int flags = LatencyModes.flags(mode);
-        early.toggle(this, (flags & LatencyModes.EARLY) != 0, experiment);
-        queue.toggle(this, (flags & LatencyModes.QUEUE) != 0, experiment);
-        gpuWait.toggle(this, (flags & LatencyModes.GPU) != 0, experiment);
-        latency.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle("Low latency on next launch")
-                .setSingleChoiceItems(Prefs.LATENCY, Prefs.latency(this), (d, w) -> {
-                    Prefs.latency(this, w);
-                    int chosen = LatencyModes.flags(w);
-                    early.toggle.setChecked((chosen & LatencyModes.EARLY) != 0);
-                    queue.toggle.setChecked((chosen & LatencyModes.QUEUE) != 0);
-                    gpuWait.toggle.setChecked((chosen & LatencyModes.GPU) != 0);
-                    latency.value(Prefs.LATENCY[w]);
-                    d.dismiss();
-                }).setNegativeButton("Cancel", null).show());
-        perf.addView(latency.value(Prefs.LATENCY[mode]).view);
-        perf.addView(early.value("Requires a frame rate cap").view);
-        perf.addView(queue.value("Wait for the presenter to take the previous frame").view);
-        perf.addView(gpuWait.value("Let the GPU wait for rendering to finish").view);
+        latency.view.setOnClickListener(v -> latencySettings(latency));
+        perf.addView(latency.value(Prefs.latencyLabel(Prefs.latency(this))).view);
         TextView hint = Ui.small(this, "A game's own settings (tap its tile) override these.");
         hint.setPadding(dp(4), 0, dp(4), 0);
         Ui.add(content, hint, 8);
@@ -497,12 +468,6 @@ public final class MainActivity extends Activity {
         help.addView(new Ui.Setting(this, "📋", "Readiness check", v -> startActivityForResult(new Intent(this, ReadinessActivity.class), ReadinessActivity.REQUEST))
                 .value("Can this phone run your games?").chevron(this).view);   // (ReadinessActivity.java)
         help.addView(new Ui.Setting(this, "🧪", "Graphics self-test", v -> startActivity(new Intent(this, SelftestActivity.class))).value("Needs no game").chevron(this).view);
-        help.addView(new Ui.Setting(this, "⏱", "Latency benchmark", v ->
-                new dev.peanuts.ui.Sheet(this).setTitle("Test the selected GPU driver")
-                        .setItems(new String[] {"Baseline", "Adaptive (Qualcomm and Turnip)"}, (d, w) ->
-                                startActivity(new Intent(this, SelftestActivity.class).putExtra("latency", w + 1)))
-                        .setNegativeButton("Cancel", null).show())
-                .value("Compare frame timing without a game").chevron(this).view);
         help.addView(new Ui.Setting(this, "📨", "Share log", v -> dev.peanuts.ui.BuildLogUi.shareLog(this, this::shareLog)).value("The newest log").chevron(this).view);   // the newest build instead, when a build log changed after the newest run (Share build log)
         help.addView(new Ui.Setting(this, "🧰", "Tester settings", null).toggle(this, Prefs.testerRows(this), (b, on) -> Prefs.testerRows(this, on))
                 .says("Showing the rows made for testing: Advanced resolution, Upscaler and Dynamic resolution", "Hidden: a game with Resolution choices shows just those").view);   // (Prefs.simpleRes)
@@ -1921,6 +1886,45 @@ public final class MainActivity extends Activity {
         return new String[] {"Landscape: the game window stays horizontal on a phone", "Landscape (fixed): the game window keeps one landscape side and never flips",
                 "Reverse landscape (fixed): the game window keeps the other landscape side and never flips", "Automatic: the game follows the phone's rotation, portrait too"}[r];
     }
+    private void latencySettings(Ui.Setting summary) {
+        dev.peanuts.ui.Sheet.Body body = new dev.peanuts.ui.Sheet.Body(this);
+        body.addView(Ui.small(this, "Relaunch the game to apply changes. Qualcomm and Turnip support timing adjustments. Other drivers only measure."));
+        String[] titles = {"Enable low latency", "Frame prediction (player 1 pad)", "Frame prediction (all inputs)", "Early frame handoff",
+                "Limit queued frames", "GPU-side wait", "Auto comparison", "Full comparison"};
+        String[] hints = {"Measure only when no options are selected", "Use the first read of the player 1 controller",
+                "Predict frame start using all inputs", "Overlap rendering with the frame cap wait. Requires a cap.",
+                "Wait for the presenter to take the previous frame. May lower FPS.",
+                "Let the GPU wait for rendering to finish. May cause stutter.",
+                "Test 8 presentation combinations in both orders", "Test 24 combinations including both predictors. Allow 10 minutes at 60 FPS."};
+        Ui.Setting[] rows = new Ui.Setting[titles.length];
+        for (int i = 0; i < rows.length; ++i) {
+            if (i == LatencyModes.V3) body.group(Ui.section(this, "Prediction (choose at most one)"));
+            if (i == LatencyModes.EARLY) body.group(Ui.section(this, "Presentation (combine freely)"));
+            if (i == LatencyModes.AUTO) body.group(Ui.section(this, "Comparison (replaces manual settings)"));
+            int option = i;
+            rows[i] = new Ui.Setting(this, "⏱", titles[i], null).value(hints[i])
+                    .toggle(this, LatencyModes.checked(Prefs.latency(this), i), (button, on) -> {
+                        int current = Prefs.latency(this);
+                        int next = LatencyModes.change(current, option, on);
+                        if (next == current) return; // Synchronizing the other switches.
+                        Prefs.latency(this, next);
+                        summary.value(Prefs.latencyLabel(next));
+                        for (int j = 0; j < rows.length; ++j)
+                            rows[j].toggle.setChecked(LatencyModes.checked(next, j));
+                    });
+            body.addView(rows[i].view);
+        }
+        body.group(Ui.section(this, "Without a game"));
+        body.addView(new Ui.Setting(this, "⏱", "Latency benchmark", v ->
+                new dev.peanuts.ui.Sheet(this).setTitle("Test the selected GPU driver")
+                        .setItems(new String[] {"Baseline", "Adaptive (Qualcomm and Turnip)"}, (d, w) ->
+                                startActivity(new Intent(this, SelftestActivity.class).putExtra("latency", w + 1)))
+                        .setNegativeButton("Cancel", null).show())
+                .value("Compare frame timing without a game").chevron(this).view);
+        new dev.peanuts.ui.Sheet(this).setTitle("Low latency (experimental)").setView(body)
+                .setPositiveButton("Done", null).show();
+    }
+
     /** A default's choice in Settings (no "Default" entry: this is the default) */
     private void pick(String title, String[] items, int cur, java.util.function.IntConsumer set) {
         new dev.peanuts.ui.Sheet(this).setTitle(title).setSingleChoiceItems(items, cur, (d, w) -> { set.accept(w); refreshSettings(); d.dismiss(); }).setNegativeButton("Cancel", null).show();

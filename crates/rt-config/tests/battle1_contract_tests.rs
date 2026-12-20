@@ -603,7 +603,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
 
 #[test]
 fn independent_latency_modes_and_unknown_values() {
-    for (value, expected) in [("1", 1), ("4", 4), ("5", 5), ("6", 6), ("7", 7), ("8", 8), ("9", 9), ("10", 10), ("11", 11), ("12", 12), ("13", 0), ("-1", 0)] {
+    for (value, expected) in [("1", 1), ("4", 4), ("5", 5), ("6", 6), ("7", 7), ("8", 8), ("9", 9), ("10", 10), ("11", 11), ("12", 12), ("13", 13), ("19", 19), ("20", 20), ("26", 26), ("27", 0), ("-1", 0), ("01", 0), ("+1", 0)] {
         let mut cfg = PnEngineConfig::cool_baseline();
         cfg.apply_env_with(|k| (k == "DM_VK_LATENCY").then(|| value.to_owned()));
         assert_eq!(cfg.present.latency_mode, expected);

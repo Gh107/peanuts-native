@@ -308,7 +308,7 @@ GPU time and the frame's timeline, live: `nxctl.sh env DM_VK_GPUPROF=50` times o
 ## Latency benchmark
 
 Use the test app on Snapdragon with Adreno 8xx, including 830 and 840. No game, pack or controller is needed.
-In **Settings → Graphics → GPU driver**, choose the system driver. In **Settings → Help → Latency benchmark** run **Baseline**.
+In **Settings → Graphics → GPU driver**, choose the system driver. In **Settings → Graphics → Low latency (experimental) → Latency benchmark** run **Baseline**.
 Return with Back and save the log after each run. Repeat with **Adaptive**, then run both on the selected Turnip build.
 Keep display mode, power policy and initial temperature consistent. Repeat in reverse order to check for heating.
 The choice in this benchmark only affects that run. The existing **Graphics self-test** stays separate.
@@ -359,6 +359,9 @@ Keep the cap fixed across runs. Relaunch for each row and verify the effective m
 | 8 | On | Off | On |
 | 9 | Off | On | On |
 | 10 | On | On | On |
+
+For modes 4 through 10, add 9 for player 1 pad prediction or 16 for all-input prediction.
+The switches combine independently except for the two predictors, which select the same timing decision.
 
 **Auto comparison (8 combinations)** selects mode 11. The first 3,600 tickets run in measurement mode
 (`block=0`). Then each block lasts 600 tickets. Modes run in order 1, 7, 8, 4, 6, 10, 9, 5 and back

@@ -2206,7 +2206,7 @@ typedef struct PnPresentConfig {
     bool tl_no_prewait;
     /**
      * DM_VK_LATENCY: 0 off, 1 measure, 2 adaptive V4, 3 V3 comparison, 4 V5 early present, 5 V6 queue control, 6 both, 7 V7 GPU-side wait,
-     * 8 V5 + V7, 9 V6 + V7, 10 V5 + V6 + V7, 11 eight combinations, 12 all 24 combinations.
+     * 8 V5 + V7, 9 V6 + V7, 10 V5 + V6 + V7, 11 eight combinations, 12 all 24 combinations. Modes 13-19 and 20-26 add V3 and V4 respectively to modes 4-10.
      */
     uint8_t latency_mode;
 } PnPresentConfig;
