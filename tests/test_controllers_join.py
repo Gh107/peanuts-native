@@ -87,7 +87,7 @@ class Source(unittest.TestCase):
 class Jvm(unittest.TestCase):
     def test_state_and_kinds(self):
         with tempfile.TemporaryDirectory() as d:
-            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(STATE), str(KIND), str(SETUP), str(STEPS), str(TEST)], capture_output=True, text=True)
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(STATE), str(KIND), str(SETUP), str(STEPS), str(CTL / 'RumbleEnvelope.java'), str(TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.controllers.ControllersJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
