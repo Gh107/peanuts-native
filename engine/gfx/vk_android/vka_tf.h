@@ -1,20 +1,8 @@
-// NVN transform feedback on the Vulkan replay (vka_tf.c, vka_tf_spv.c). The first part is plain C with no Vulkan, so the host test
-// (engine/host/tests/t_android_tf.c) runs the same code
+// NVN transform feedback on the Vulkan replay. rt-pso owns the capture layout and vertex rewrite.
 #pragma once
-#include <stddef.h>
-#include <stdint.h>
+#include "../../include/pn_pso.h"
 
-// What a vertex shader's control section says it captures (packer/dmsh_build.py tf_layout reads the same bytes for the Metal library): for each of the four
-// feedback buffers its bytes per vertex and the outputs written there one after the other, each `comp` float components (from x on) of the generic output at Location `loc`
-enum { VKA_TF_OUTS = 32 };
-typedef struct { uint16_t stride[4]; uint8_t n[4], loc[4][VKA_TF_OUTS], comp[4][VKA_TF_OUTS]; } vka_tf_layout;
-// A Maxwell control section's layout: 1 = it captures and out says what, 0 = it captures nothing (or the section is an NVN2 one), -1 = a form this does not know
-int vka_tf_layout_read(const uint8_t *ctl, size_t n, vka_tf_layout *out);
-// The vertex module w (nw words) made to capture L with VK_EXT_transform_feedback: for each captured output a new Output variable of exactly the captured components
-// (a float or a vector, at a Location below max_loc the module does not use, decorated XfbBuffer / XfbStride / Offset), stored from the module's vec4 output before each
-// return of its entry point (zeros where the module has no such output); the TransformFeedback capability and the Xfb execution mode. A malloc'd copy (*out_nw words),
-// or NULL with the reason in err
-uint32_t *vka_spv_xfb(const uint32_t *w, size_t nw, const vka_tf_layout *L, uint32_t max_loc, size_t *out_nw, char *err, size_t errn);
+typedef PnTfLayout vka_tf_layout;
 
 #if defined(__ANDROID__)
 #include "vka.h"

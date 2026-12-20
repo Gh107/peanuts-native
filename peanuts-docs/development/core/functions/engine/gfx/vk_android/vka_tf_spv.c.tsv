@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_spv_xfb			moved	crates/rt-pso/src/tf.rs::xfb	crates/rt-pso/tests/replay_tests.rs::replay_selftest_shaders
+function	vka_tf_layout_read			moved	crates/rt-pso/src/tf.rs::read	crates/rt-pso/src/tf.rs::capture_layout

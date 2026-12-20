@@ -361,8 +361,7 @@
     "engine/gfx/vk_android/vka_texfollow.h": 109,
     "engine/gfx/vk_android/vka_texown.h": 30,
     "engine/gfx/vk_android/vka_tf.c": 314,
-    "engine/gfx/vk_android/vka_tf.h": 35,
-    "engine/gfx/vk_android/vka_tf_spv.c": 141,
+    "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_tlsig.h": 34,
     "engine/gfx/vk_android/vka_treg.h": {
       "ceiling": 32,
@@ -626,7 +625,7 @@
       "ceiling": 57,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_android_tf.c": 129,
+    "engine/host/tests/t_android_tf.c": 79,
     "engine/host/tests/t_android_thread_name.c": 67,
     "engine/host/tests/t_android_tlsig.c": 29,
     "engine/host/tests/t_android_vprange.c": {
@@ -911,7 +910,7 @@
     "engine/peanuts/peanuts_services.h": 59,
     "engine/peanuts/peanuts_shaderwatch.c": 46,
     "engine/peanuts/peanuts_swhot.h": 87,
-    "engine/peanuts/peanuts_swtf.h": 99,
+    "engine/peanuts/peanuts_swtf.h": 89,
     "engine/peanuts/profile/game_profile_generic.h": {
       "ceiling": 96,
       "exception": "upstream/dev intake ba5eb6f58a"

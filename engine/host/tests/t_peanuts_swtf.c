@@ -1,5 +1,5 @@
 // Smoother next start's file of the transform feedback capture pipelines a game's runs made (engine/peanuts/peanuts_swtf.h, vka_pso.c sw_tf_*): an entry's check
-// (a record the prewarm may take, its own hash, a layout of vka_tf_layout_read's form), the file's check (damaged entries skipped, another form or layout not used), the
+// (a record the prewarm may take, its own hash, a layout of pn_pso_tf_layout_read's form), the file's check (damaged entries skipped, another form or layout not used), the
 // run's table (once each, at most PN_SWTF_MAX), the save's choice (the entries the .hot file keeps: this run's first, then the runs before's) and the first use's check
 // of a variant made ahead (pn_swtf_holds): the stored layout against the one this run's program notes, read from a control section as vka_tf.c's nvn_tf_ctl_note does
 #include <stdio.h>
@@ -19,18 +19,18 @@ static pn_swtf_ent ent(uint64_t vs, uint64_t fs) {
     e.h = pn_swtf_hash(&e.r, &e.k);
     return e;
 }
-// A control section as GLSLC writes the fields vka_tf_layout_read reads (t_android_tf.c's ctl_buf): buffer b's stride at +0x6dc, its output count at +0x6e8, its
+// A control section as GLSLC writes the fields pn_pso_tf_layout_read reads: buffer b's stride at +0x6dc, its output count at +0x6e8, its
 // outputs' Locations (+ 0x20) at +0xdc and component counts at +0x4dc
 static void ctl_buf(uint8_t *c, int b, uint16_t stride, int n, const uint8_t *loc, const uint8_t *comp) {
     memcpy(c + 0x6dc + 2 * b, &stride, 2); c[0x6e8 + b] = (uint8_t)n;
     for (int i = 0; i < n; i++) { c[0xdc + 0x80 * b + i] = (uint8_t)(0x20 + loc[i]); c[0x4dc + 0x80 * b + i] = comp[i]; }
 }
-// The layout this run's program notes for its vertex shader (st as vka_tf_layout_read returns it), from a section with buffer 0 of n outputs and buffer b2 (-1 none)
+// The layout this run's program notes for its vertex shader (st as pn_pso_tf_layout_read returns it), from a section with buffer 0 of n outputs and buffer b2 (-1 none)
 static int run_layout(vka_tf_layout *L, uint16_t stride, int n, const uint8_t *loc, const uint8_t *comp, int b2) {
     static uint8_t c[0x880]; memset(c, 0, sizeof c);
     if (stride) ctl_buf(c, 0, stride, n, loc, comp);
     if (b2 >= 0) ctl_buf(c, b2, 12, 1, (uint8_t[]){5}, (uint8_t[]){3});
-    return vka_tf_layout_read(c, sizeof c, L);
+    return pn_pso_tf_layout_read(c, sizeof c, L);
 }
 static size_t file(uint8_t *buf, uint32_t layout, const pn_swtf_ent *e, uint32_t n) {
     pn_swtf_hdr h; memset(&h, 0, sizeof h); memcpy(h.magic, PN_SWTF_MAGIC, 8); h.n = n; h.layout = layout; h.ent_size = sizeof(pn_swtf_ent);
@@ -54,7 +54,7 @@ int main(void) {
     x = a; x.L.comp[0][1] = 5; x.L.stride[0] = 36; CHECK(!pn_swtf_ok(&x));               // five components
     x = a; x.L.loc[0][1] = 32; CHECK(!pn_swtf_ok(&x));                                   // past the generic outputs
     x = a; x.L.n[1] = 1; CHECK(!pn_swtf_ok(&x));                                         // outputs in a buffer with no stride
-    x = a; x.L.n[0] = VKA_TF_OUTS + 1; CHECK(!pn_swtf_ok(&x));
+    x = a; x.L.n[0] = sizeof x.L.loc[0] + 1; CHECK(!pn_swtf_ok(&x));
     x = a; memset(&x.L, 0, sizeof x.L); CHECK(!pn_swtf_ok(&x));                          // nothing captured
 
     // the file: read back; a damaged entry skipped and the others kept; another form, layout, entry size or length, or too many entries, not used
@@ -121,7 +121,7 @@ int main(void) {
         rs = run_layout(&L, 24, 2, (uint8_t[]){0, 3}, (uint8_t[]){4, 2}, 2);
         CHECK(rs == 1 && !pn_swtf_holds(rs, &L, made));                                 // a second buffer captured too
         { static uint8_t c[0x880]; memset(c, 0, sizeof c); ctl_buf(c, 1, 24, 2, (uint8_t[]){0, 3}, (uint8_t[]){4, 2});
-          rs = vka_tf_layout_read(c, sizeof c, &L); CHECK(rs == 1 && !pn_swtf_holds(rs, &L, made)); }   // the same outputs into buffer 1
+          rs = pn_pso_tf_layout_read(c, sizeof c, &L); CHECK(rs == 1 && !pn_swtf_holds(rs, &L, made)); }   // the same outputs into buffer 1
         rs = run_layout(&L, 0, 0, NULL, NULL, -1);
         CHECK(rs == 0 && !pn_swtf_holds(rs, &L, made));                                 // the program notes no capture for it
         rs = run_layout(&L, 20, 2, (uint8_t[]){0, 3}, (uint8_t[]){4, 2}, -1);

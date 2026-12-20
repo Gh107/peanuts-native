@@ -7,7 +7,7 @@
 //
 // The capture is VK_EXT_transform_feedback's, as in nx2android's Vulkan backend. The shader library's modules carry no capture, so a capturing draw draws with a
 // variant of its vertex shader (a shader of another key, like the instanced variants: neither the pipeline table nor the prewarm list takes it for the library's) whose
-// modules get the Xfb decorations when they are made (vka_tf_spv.c vka_spv_xfb through vka_shader.c prep_words). No library is built again and no pipeline key changes.
+// modules get the Xfb decorations when they are made (rt-pso pn_pso_xfb_alloc through vka_shader.c prep_words). No library is built again and no pipeline key changes.
 // The draw captures into staging memory of the replay's own, and when the pass ends (vka_rp_end; an End or Pause ends it) the bytes are copied into the game's
 // buffers: the game's memory pools need no transform feedback usage, so their buffers are made as before. The bytes written are counted here (vertices x stride, as
 // nvn_mtl.m's tf_prepare does on the GPU): only direct draws of point, line or triangle lists from the vertex stage are captured. At End / Pause the counts go into the
@@ -36,7 +36,7 @@ static uint32_t g_max_loc, g_max_stride, g_max_bufs; static VkDeviceSize g_max_s
 static pthread_once_t g_caps_once = PTHREAD_ONCE_INIT;   // (caps: the replay thread and the prewarm's)
 
 void nvn_tf_ctl_note(const uint8_t key[8], const void *control) {   // nvn_program.c, for each stage of a program whose key was made (the section is readable for 0x760 bytes there)
-    lay_ent e; e.st = vka_tf_layout_read(control, 0x760, &e.L);
+    lay_ent e; e.st = pn_pso_tf_layout_read(control, 0x760, &e.L);
     if (!e.st) return;
     e.key = vka_shlib_key(key);
     pthread_mutex_lock(&g_mu);
@@ -78,7 +78,7 @@ static vka_shader *make_variant(vka_shader *s, const vka_tf_layout *lay, char *e
     for (uint32_t b = 0; b < 4 && !err[0]; b++) if (lay->stride[b] && (b >= g_max_bufs || lay->stride[b] > g_max_stride))
         snprintf(err, errn, "buffer %u of stride %u is past the device's %u buffers of stride %u", b, lay->stride[b], g_max_bufs, g_max_stride);
     size_t nb = 0, on = 0; uint32_t *w = err[0] ? NULL : vka_shader_memu_words(s, &nb, err, errn);   // (the base module's words, as the library has them)
-    uint32_t *o = w ? vka_spv_xfb(w, nb / 4, lay, g_max_loc, &on, err, errn) : NULL;
+    uint32_t *o = w ? pn_pso_xfb_alloc(w, nb / 4, lay, g_max_loc, &on, err, errn) : NULL;
     int ok = o != NULL; free(w); free(o);
     if (ok && (v = calloc(1, sizeof *v))) {
         *v = *s; memset(v->mods, 0, sizeof v->mods); memset(v->frz, 0, sizeof v->frz); v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL;
@@ -137,7 +137,7 @@ void vka_tf_prep(uint64_t key, uint32_t **w, size_t *nb) {
     pthread_mutex_unlock(&g_mu);
     if (i == nv) return;
     caps();
-    size_t on = 0; char err[256]; uint32_t *o = vka_spv_xfb(*w, *nb / 4, &L, g_max_loc, &on, err, sizeof err);
+    size_t on = 0; char err[256]; uint32_t *o = pn_pso_xfb_alloc(*w, *nb / 4, &L, g_max_loc, &on, err, sizeof err);
     if (!o) { VRED("transform feedback: module of vertex shader %016llx not made to capture: %s", (unsigned long long)(key ^ VKA_TF_KEY_XOR), err); return; }   // (it was, when the variant was made)
     free(*w); *w = o; *nb = on * 4;
 }

@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	count_dec			moved	crates/rt-pso/src/tf.rs::xfb	crates/rt-pso/tests/replay_tests.rs::replay_selftest_shaders
+function	count_op			moved	crates/rt-pso/src/tf.rs::xfb	crates/rt-pso/tests/replay_tests.rs::replay_selftest_shaders
+function	ctl_buf			moved	crates/rt-pso/src/tf.rs::read	crates/rt-pso/src/tf.rs::capture_layout
+function	t_layout			moved	crates/rt-pso/src/tf.rs::read	crates/rt-pso/src/tf.rs::capture_layout
