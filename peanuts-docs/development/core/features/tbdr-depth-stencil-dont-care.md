@@ -55,6 +55,7 @@ In [abi.rs](../../../../crates/rt-rendergraph/src/abi.rs), every render-graph op
 | 12 | `PN_RG_RULE_NO_COMPARE` | `4096` / `0x1000` | 1.8 | Off | Skip shadow comparison plan when `DM_VK_RG_SHADOW=0` |
 | 13 | `PN_RG_RULE_B3_BUFFERS` | `8192` / `0x2000` | 1.8 | **On** | Exclude read-only pre-pixel buffer reads from `B3` loudness |
 | 14 | `PN_RG_RULE_RT_SERIAL_KEEP` | `16384` / `0x4000` | 1.9 | Off | Opt-in serial-based RT identity ([rt-serial-pass-keep.md](rt-serial-pass-keep.md)) |
+| 15 | `PN_RG_RULE_MARKS_ONLY` | `32768` / `0x8000` | 1.10 | Internal | The replay only queries B3 and L7 marks when comparison, L1 and L2 are off |
 
 Summing the enabled bits:
 

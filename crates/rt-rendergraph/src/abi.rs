@@ -19,7 +19,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 9;
+pub const PN_RG_ABI_MINOR: u32 = 10;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -69,6 +69,9 @@ pub const PN_RG_RULE_B3_BUFFERS: u32 = 1 << 13;
 /// ABI 1.9: identify render-target textures by their initialization serial (when both serials
 /// are non-zero) rather than raw object pointer, keeping passes open across value-copied handles.
 pub const PN_RG_RULE_RT_SERIAL_KEEP: u32 = 1 << 14;
+/// ABI 1.10: the caller only queries the B3 and L7 marks. With NO_COMPARE and neither
+/// L1 nor L2, skip the pass skeleton. Pass queries then report no plan for the submission.
+pub const PN_RG_RULE_MARKS_ONLY: u32 = 1 << 15;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early and B3-buffers.
 pub const PN_RG_RULES_DEFAULT: u32 = 0x2f80;

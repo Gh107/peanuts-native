@@ -491,6 +491,15 @@ impl Lowered {
         self.cur_cond
     }
 
+    /// B3 and L7 depend on the record stream, independent of how passes split or join.
+    pub(crate) fn marks(&self) -> SkeletonPlan {
+        SkeletonPlan {
+            ds_marks: self.ds_marks(),
+            quiet_breaks: self.quiet_breaks(),
+            ..SkeletonPlan::default()
+        }
+    }
+
     /// The pass skeleton of this submission.
     pub fn plan(&self, cfg: SkeletonConfig) -> SkeletonPlan {
         let mut p = plan_with_reads(&self.ops, &self.targets, &self.reads, self.initial, cfg);

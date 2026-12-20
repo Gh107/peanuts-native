@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 9
+#define PN_RG_ABI_MINOR 10
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -91,6 +91,12 @@
  * are non-zero) rather than raw object pointer, keeping passes open across value-copied handles.
  */
 #define PN_RG_RULE_RT_SERIAL_KEEP (1 << 14)
+
+/**
+ * ABI 1.10: the caller only queries the B3 and L7 marks. With NO_COMPARE and neither
+ * L1 nor L2, skip the pass skeleton. Pass queries then report no plan for the submission.
+ */
+#define PN_RG_RULE_MARKS_ONLY (1 << 15)
 
 /**
  * The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):

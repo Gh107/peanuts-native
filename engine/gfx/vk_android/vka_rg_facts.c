@@ -1,5 +1,5 @@
 // PEANUTS: the render graph's plan next to the replay (DM_VK_RG_SHADOW, live, default 0; DM_VK_RG_RULES, the rules it applies). At a submission's first run the
-// render graph (crates/rt-rendergraph) lowers its records and plans its passes; every pass the replay ends is reported with the record it ends at and its cause
+// render graph (crates/rt-rendergraph) lowers its records for B3 and L7. L2 and comparison need the pass plan. The replay reports each pass end's record and cause
 // (vka_draw.c vka_rp_end_why), and at the final commit the two are compared per cause (pn_rg_shadow_*). Only the rules change what the replay records. The render
 // graph reads the replay through three callbacks, all lookups that make and load nothing: a command segment's bytes, a render-target record's attachments
 // (vka_tex_rt_extent; a view format with no Vulkan format is logged once by vka_fmt_of, as the pass would) and a program bind's facts (vka_prog_shaders_peek,
@@ -15,7 +15,7 @@
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
-// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early answers, L7, RT_SERIAL_KEEP); -1, the default (pn_rg_rules: B3 of these)
+// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early answers, L7, RT_SERIAL_KEEP); -1, the default (pn_rg_rules: B3, its early and buffer rules, and L7)
 #define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE | PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_BUFFERS | PN_RG_RULE_RT_SERIAL_KEEP); })
 #else
 #define RG_LIVE_ON() 0
@@ -111,7 +111,7 @@ int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n) {
     if (!on || g_rg_refused) return 0;
     if (g_rg && (!was || rules != g_rules)) { pn_rg_destroy(g_rg); g_rg = NULL; }   // on again: what it knew of the queues before the gap is stale; other rules: made again
     if (!g_rg) {
-        PnRgConfig c = {.abi_version = (uint32_t)PN_RG_ABI_MAJOR << 16 | PN_RG_ABI_MINOR, .rule_mask = rules | (RG_LIVE_ON() ? 0u : PN_RG_RULE_NO_COMPARE), .policy = {.split_inside_pass = !vka_hal_no_midpass_split()}};   // (the HAL's split policy; without DM_VK_RG_SHADOW as it was made, no comparison)
+        PnRgConfig c = {.abi_version = (uint32_t)PN_RG_ABI_MAJOR << 16 | PN_RG_ABI_MINOR, .rule_mask = rules | (RG_LIVE_ON() ? 0u : (PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY)), .policy = {.split_inside_pass = !vka_hal_no_midpass_split()}};   // B3 and L7 read the marks. L2 and shadow comparison still need the passes.
         g_rules = rules;
         if (!(g_rg = pn_rg_create(&c))) { g_rg_refused = 1; VRED("render graph comparison: the render graph refused this build's header (ABI %u.%u): off", PN_RG_ABI_MAJOR, PN_RG_ABI_MINOR); return 0; }
     }

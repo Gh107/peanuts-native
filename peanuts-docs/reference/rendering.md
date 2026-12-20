@@ -1207,6 +1207,13 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Check:** phone check pending. Built for Android (NDK 28 `-fsyntax-only -Wall` of the changed files) and the unit tests. Expected on a long session of the game below: the `full barriers` per frame fall by about the dispatches a frame, `compute-to-compute` about equal to them, and `GPU busy` lower in the frames with many dispatches; `DM_VK_BAR_NARROW=0` live in the same session for the A/B.
 - **Found on:** [Pokémon Pokopia](../../games/0400A3A01EE4C000/README.md#found-on-this-game): its GPU particle emitters, up to 1,566 1-group dispatches a frame after long play, each followed by the game's barrier; `GPU busy` p50 10.9 → 24 ms and 60 → 30 fps on a Lenovo TB321FU (Adreno 750, Turnip).
 
+### Render graph planning time on the replay thread (Android)
+
+- **Symptom:** enabling B3 or L7 raises the CPU time per frame in the replay's pace log even when GPU time stays the same.
+- **Cause:** the Vulkan replay asked the render graph to plan every pass of an unconditional submission. B3 uses the record indices where a barrier must stay broad. L7 uses the depth and stencil accesses up to the next work or transform feedback end. Neither needs the pass boundaries.
+- **Fix:** `vka_rg_begin` requests only these marks with `PN_RG_RULE_MARKS_ONLY`. The graph still plans passes for shadow comparison, L1 discard, L2 clear folding and callers that request the usual plan. Render conditions keep their existing outcome handling.
+- **Found on:** Pokémon Legends Arceus 1.1.1 on AYN Thor, looking across the Crimson Mirelands with Turnip 27.0.0-R2 and the Qualcomm system driver.
+
 ### Transform feedback captured by a vertex entry point
 
 - **Symptom:** characters collapsed into one thin spike (vertex streams read from feedback buffers that were never written); a character covered by a solid box while it moves (its fur shells pulled toward lagged positions that were never written); a pass dump shows draws with a vertex shader and no fragment shader (`fs=-`) before the draws that read them, and `Y tf begin … written 0/0/0/0` with no `T … tf capture` line.

@@ -22,8 +22,9 @@ use rt_ir::{PSetRt, Segments, SubmissionView};
 
 use crate::abi::{
     PN_RG_DS_DEPTH, PN_RG_DS_STENCIL, PN_RG_END_CAUSE_MASK, PN_RG_END_SUBMISSION,
-    PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_L2_CLEAR,
-    PN_RG_RULE_NO_COMPARE, PN_RG_RULE_RT_SERIAL_KEEP, PnRenderGraph, ds_bits,
+    PN_RG_FB_BAR_DEPTH, PN_RG_FB_BAR_SHADER, PN_RG_FB_DS_WROTE, PN_RG_RULE_L1_DISCARD,
+    PN_RG_RULE_L2_CLEAR, PN_RG_RULE_MARKS_ONLY, PN_RG_RULE_NO_COMPARE, PN_RG_RULE_RT_SERIAL_KEEP,
+    PnRenderGraph, ds_bits,
 };
 use crate::lower::{
     Bindings, COND_GPU, Facts, FsFacts, Lowered, MdiGpu, ProgramFacts, QueueState,
@@ -248,6 +249,8 @@ pub(crate) struct ShadowState {
     ds_open: Option<(u32, u32)>,
     /// `PN_RG_RULE_NO_COMPARE` is among the rules: no planning again at done, no comparison.
     no_compare: bool,
+    /// The replay needs only B3 and L7. No pass is exposed to a pass query.
+    marks_only: bool,
     /// `PN_RG_RULE_RT_SERIAL_KEEP` is among the rules: identify targets by non-zero serial.
     serial_keep: bool,
 }
@@ -653,7 +656,11 @@ impl ShadowState {
                 let ops = u32::try_from(lowered.ops.len()).unwrap_or(u32::MAX);
                 let uncertain = lowered.uncertain_why;
                 let (plan, deferred, replan, early) = if lowered.conds == 0 {
-                    let plan = lowered.plan(cfg);
+                    let plan = if self.marks_only {
+                        lowered.marks()
+                    } else {
+                        lowered.plan(cfg)
+                    };
                     let replan =
                         (!self.no_compare && plan.ub_in_pass > 0).then(|| Box::new((lowered, cfg)));
                     (plan, None, replan, false)
@@ -664,11 +671,7 @@ impl ShadowState {
                     // have made is not certain, so with one there are no marks
                     let early = !lowered.ops.iter().any(|o| matches!(o, PlanOp::TfEnd));
                     let plan = if early {
-                        SkeletonPlan {
-                            ds_marks: lowered.ds_marks(),
-                            quiet_breaks: lowered.quiet_breaks(),
-                            ..SkeletonPlan::default()
-                        }
+                        lowered.marks()
                     } else {
                         SkeletonPlan::default()
                     };
@@ -888,6 +891,9 @@ impl ShadowState {
     }
 
     pub(crate) fn plan_of(&self, sub: u64) -> Option<&SkeletonPlan> {
+        if self.marks_only {
+            return None;
+        }
         match self.open.get(&sub) {
             Some(Current::Planned(p)) if p.uncertain == 0 && p.deferred.is_none() => Some(&p.plan),
             _ => None,
@@ -952,6 +958,9 @@ pub unsafe extern "C" fn pn_rg_shadow_submit(
     });
     let r = inner.guarded(|g| {
         g.shadow.no_compare = g.rules() & PN_RG_RULE_NO_COMPARE != 0;
+        g.shadow.marks_only = g.shadow.no_compare
+            && g.rules() & PN_RG_RULE_MARKS_ONLY != 0
+            && g.rules() & (PN_RG_RULE_L1_DISCARD | PN_RG_RULE_L2_CLEAR) == 0;
         g.shadow.serial_keep = g.rules() & PN_RG_RULE_RT_SERIAL_KEEP != 0;
         g.shadow.start(sub);
         match parsed {
@@ -1304,7 +1313,7 @@ mod tests {
         PN_RG_END_DEPTH, PN_RG_END_TARGETS, PN_RG_END_UB_HAZARD, PN_RG_END_WORK,
         PN_RG_RULE_B3_EARLY, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_L7_DS_NONE,
         PN_RG_RULE_NO_COMPARE, PnRgConfig, PnRgStatsV1, pn_rg_abi_version, pn_rg_create,
-        pn_rg_destroy, pn_rg_plan_ds, pn_rg_plan_quiet, pn_rg_stats,
+        pn_rg_destroy, pn_rg_plan_ds, pn_rg_plan_pass_count, pn_rg_plan_quiet, pn_rg_stats,
     };
     use rt_ir::{
         OP_BIND_STATE, OP_DISPATCH, OP_DRAW, OP_END, OP_RENDER_COND, OP_SET_RT, PBindState,
@@ -1525,6 +1534,37 @@ mod tests {
         assert_eq!(stats(rg).uncertain, 1);
         assert!(summary(rg).contains("; uncertain render_cond=1"));
         unsafe { pn_rg_destroy(rg) };
+    }
+
+    #[test]
+    fn marks_only_keeps_b3_and_skips_unneeded_passes() {
+        let w = world(&[set_rt(1), draw()]);
+        let marks = PN_RG_RULE_MARKS_ONLY | PN_RG_RULE_NO_COMPARE;
+        for (flags, passes) in [
+            (marks, 0),
+            (PN_RG_RULE_NO_COMPARE, 1),
+            (PN_RG_RULE_MARKS_ONLY, 1),
+            (marks | PN_RG_RULE_L1_DISCARD, 1),
+            (marks | PN_RG_RULE_L2_CLEAR, 1),
+        ] {
+            let cfg = PnRgConfig {
+                abi_version: pn_rg_abi_version(),
+                rule_mask: flags | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE,
+                ..Default::default()
+            };
+            let rg = unsafe { pn_rg_create(&cfg) };
+            assert_eq!(submit(rg, 7, &w), 0);
+            assert!(unsafe { pn_rg_plan_quiet(rg, S1, 1) });
+            assert_eq!(unsafe { pn_rg_plan_pass_count(rg, S1) }, passes);
+            // Check the work itself. Returning zero from the query alone would hide a full plan.
+            let inner = unsafe { (*rg).enter() }.unwrap();
+            let Current::Planned(p) = &inner.shadow.open[&S1] else {
+                panic!("submission did not lower");
+            };
+            assert_eq!(p.plan.passes.len(), passes as usize);
+            done(rg);
+            unsafe { pn_rg_destroy(rg) };
+        }
     }
 
     #[test]
@@ -2183,7 +2223,11 @@ mod tests {
             segs: HashMap::from([(0x1000u64, ops.concat())]),
         };
         let both = PN_RG_DS_DEPTH | PN_RG_DS_STENCIL;
-        for rules in [0, PN_RG_RULE_L7_DS_NONE] {
+        for rules in [
+            0,
+            PN_RG_RULE_L7_DS_NONE,
+            PN_RG_RULE_L7_DS_NONE | PN_RG_RULE_MARKS_ONLY | PN_RG_RULE_NO_COMPARE,
+        ] {
             let cfg = PnRgConfig {
                 abi_version: pn_rg_abi_version(),
                 rule_mask: rules,
