@@ -20,6 +20,7 @@ pub mod relay_cache;
 pub mod replay;
 pub mod spec_freeze;
 pub mod subgroup_rows;
+mod tf;
 pub mod vin_format;
 pub mod vin_retype;
 mod words;
@@ -65,4 +66,5 @@ pub use replay::{
 pub use spec_freeze::{pn_pso_spec_freeze, spec_fold, spec_freeze, spec_set};
 pub use subgroup_rows::{pn_pso_subgroup_rows, subgroup_rows};
 pub use vin_format::{pn_pso_vin_format, vin_format};
+pub use tf::{PnTfLayout, xfb};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};

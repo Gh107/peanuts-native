@@ -112,6 +112,7 @@ fn replay_selftest_shaders() {
             .collect();
         no_pool_reads(&words, name);
         if name == "SPV_TRI_VERT" {
+            capture(&words, true);
             triangles += 1;
             for (u, s, len) in [
                 (1, 2, 501),
@@ -129,6 +130,7 @@ fn replay_selftest_shaders() {
                 "inputs 0xfffc are not vec4 float Input variables"
             );
         } else if name == "SPV_TRI_FRAG" {
+            capture(&words, false);
             triangles += 1;
             assert_eq!(rt_pso::vin_retype(&words, 1, 0).unwrap().len(), 757);
             assert!(rt_pso::vin_retype(&words, 2, 0).is_err());
@@ -153,4 +155,66 @@ fn no_pool_reads(words: &[u32], name: &str) {
             name
         );
     }
+}
+
+fn capture(words: &[u32], vertex: bool) {
+    let mut l = rt_pso::PnTfLayout {
+        stride: [12, 28, 0, 0],
+        n: [1, 3, 0, 0],
+        ..Default::default()
+    };
+    l.loc[1][2] = 5;
+    l.comp[0][0] = 3;
+    l.comp[1][..3].copy_from_slice(&[4, 1, 2]);
+    if !vertex {
+        assert_eq!(
+            rt_pso::xfb(words, &l, 16).unwrap_err(),
+            "no vertex entry point"
+        );
+        return;
+    }
+    let out = rt_pso::xfb(words, &l, 16).unwrap();
+    assert!(out.len() > words.len() && out[3] > words[3]);
+    assert_eq!(&out[5..7], &[2 << 16 | 17, 53]);
+    fn instructions(w: &[u32]) -> impl Iterator<Item = &[u32]> {
+        let mut rest = &w[5..];
+        std::iter::from_fn(move || {
+            let n = (*rest.first()? >> 16) as usize;
+            assert!(n > 0);
+            let (ins, next) = rest.split_at(n);
+            rest = next;
+            Some(ins)
+        })
+    }
+    let count = |w: &[u32], op: u32| instructions(w).filter(|x| x[0] & 0xffff == op).count();
+    for (op, extra) in [(16, 1), (59, 4), (62, 4 * count(words, 253)), (46, 1)] {
+        assert_eq!(count(&out, op), count(words, op) + extra);
+    }
+    for (dec, value, extra) in [
+        (36, 0, 1),
+        (36, 1, 3),
+        (37, 12, 1),
+        (37, 28, 3),
+        (35, 0, 2),
+        (35, 16, 1),
+        (35, 20, 1),
+        (30, 1, 1),
+        (30, 4, 1),
+    ] {
+        let decorations = |w: &[u32]| {
+            instructions(w)
+                .filter(|x| x[0] == 4 << 16 | 71 && x[2..] == [dec, value])
+                .count()
+        };
+        assert_eq!(decorations(&out), decorations(words) + extra);
+    }
+    assert!(rt_pso::xfb(&out, &l, 16).is_err());
+    assert!(rt_pso::xfb(words, &l, 3).is_err());
+    assert!(rt_pso::xfb(words, &Default::default(), 16).is_err());
+    assert!(rt_pso::xfb(&words[..words.len() - 3], &l, 16).is_err());
+    let mut bad = words.to_vec();
+    bad[3] = 4;
+    let _ = rt_pso::xfb(&bad, &l, 16);
+    l.n[0] = 33;
+    assert!(rt_pso::xfb(words, &l, 16).is_err());
 }
