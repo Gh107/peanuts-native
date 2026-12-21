@@ -20,6 +20,7 @@
 import ast, copy, concurrent.futures as cf, ctypes, mmap, os, re, shutil, struct, subprocess, sys, tempfile, threading, time  # the in-place shader upgrade (0.1.8)
 HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.join(HERE, '../engine/gfx')
 sys.path.insert(0, HERE)
+from shader_markers import read_ids
 import dmsh_chain, vk_android_spv as spv, vk_android_delta as delta
 
 try: from compression import zstd   # as vk_android_build.py
@@ -87,10 +88,9 @@ def unchecked(path):
     """Whether <lib>.unchecked says this library's kept shaders were never checked: the marker names it by its library id (a line of 32 hex digits; shader_reuse.py
     writes one per library a build wrote with kept shaders, and takes it out when the full check passes or replaces it), or names no id at all (an older marker: refused,
     whatever library it was written for). A marker of another library at this path (rebuilt since) refuses nothing"""
-    try: text = open(path + UNCHECKED, encoding='utf-8', errors='replace').read()
+    try: ids = read_ids(path + UNCHECKED)
     except FileNotFoundError: return False
     except OSError: return True
-    ids = {l.strip() for l in text.splitlines() if re.fullmatch(r'[0-9a-f]{32}', l.strip())}
     return not ids or library_id(path) in ids
 
 

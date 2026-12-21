@@ -231,33 +231,30 @@ UNCHECKED = '.unchecked'   # <lib>.unchecked beside a library: the ids (library_
 # (note_check) or never runs leaves it. The app copies it beside the pack's library with the pack step (PackService) and writes one when it drops a check (CheckDue)
 
 
+sys.path.insert(0, str(TOOLS))
+try: from shader_markers import read_ids
+finally: sys.path.pop(0)
+
+
 def marker_ids(lib):
-    """The library ids the marker beside lib names (its lines of 32 hex characters; CheckDue.ids, vk_android_upgrade.py unchecked read it the same)"""
-    try: text = Path(str(lib) + UNCHECKED).read_text(encoding='utf-8', errors='replace')
+    try: return read_ids(str(lib) + UNCHECKED)
     except OSError: return []
-    out = []
-    for l in text.splitlines():
-        if re.fullmatch(r'[0-9a-f]{32}', l.strip()) and l.strip() not in out: out.append(l.strip())
-    return out
 
 
-def mark_unchecked(lib, lib_id):
-    """lib_id into the marker beside lib (written whole: a temporary file, then a rename)"""
+def _update_marker(lib, lib_id, add):
     ids = marker_ids(lib)
-    if lib_id in ids: return
-    p = Path(str(lib) + UNCHECKED); tmp = Path(str(p) + '.tmp')
-    tmp.write_text(''.join(i + '\n' for i in ids + [lib_id]), encoding='utf-8'); os.replace(tmp, p)
-
-
-def clear_unchecked(lib, lib_id):
-    """lib_id out of the marker beside lib; the marker goes when it names no id left (one that never named lib's id, or no id at all, is left as it is)"""
+    if (lib_id in ids) == add: return
+    if add: ids.append(lib_id)
+    else: ids.remove(lib_id)
     p = Path(str(lib) + UNCHECKED)
-    if not p.exists(): return
-    ids = marker_ids(lib)
-    rest = [i for i in ids if i != lib_id]
-    if rest == ids: return
-    if not rest: p.unlink(missing_ok=True); return
-    tmp = Path(str(p) + '.tmp'); tmp.write_text(''.join(i + '\n' for i in rest), encoding='utf-8'); os.replace(tmp, p)
+    if not ids: p.unlink(missing_ok=True); return
+    tmp = Path(str(p) + '.tmp')
+    tmp.write_text(''.join(i + '\n' for i in ids), encoding='utf-8')
+    os.replace(tmp, p)
+
+
+def mark_unchecked(lib, lib_id): _update_marker(lib, lib_id, True)
+def clear_unchecked(lib, lib_id): _update_marker(lib, lib_id, False)
 
 
 def read_record(d, lib_id):

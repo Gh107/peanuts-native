@@ -58,6 +58,7 @@ class Packaged(unittest.TestCase):
         rel = java_string(read(UP), 'TOOL')
         self.assertEqual(rel, 'packer/vk_android_upgrade.py')
         self.assertTrue(self.packaged('packer/vk_android_build.py'))
+        self.assertTrue(self.packaged('packer/shader_markers.py'))
         self.assertTrue(self.packaged(rel), 'build.gradle nxPackTools must take ' + rel)
         self.assertFalse(self.packaged('packer/__pycache__/vk_android_upgrade.cpython-314.pyc'))
 

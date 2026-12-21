@@ -206,6 +206,9 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.cli('--path', p)[0], 0)   # another library's marker
         m.write_text('0' * 32 + '\n' + lid + '\n')
         self.assertEqual(self.cli('--path', p)[0], 3)
+        m.write_bytes(b'0' * 32 + b'\r' + lid.encode() + b'\r\xff')
+        self.assertEqual(sr.marker_ids(p), ['0' * 32, lid])
+        self.assertEqual(self.cli('--path', p)[0], 3)
         m.write_text('kept shaders never checked\n')   # no id: refused whatever it was for
         self.assertEqual(self.cli('--path', p)[0], 3)
 
