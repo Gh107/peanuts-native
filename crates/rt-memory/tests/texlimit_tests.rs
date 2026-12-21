@@ -883,3 +883,93 @@ fn prune_plan_counts_the_gpu_written_images_it_keeps() {
     evict_order(&cands, 200, 0, &fix, false, &mut order);
     assert_eq!(order, out, "evict_order is the plan's order");
 }
+
+#[test]
+fn cold_due_respects_pin_budget_watermark_and_overflow() {
+    // Pinned or zero limit never runs proactive cold pruning.
+    assert_eq!(pn_mem_tl_cold_due(1000, 1000, 0, 1), 0);
+    assert_eq!(pn_mem_tl_cold_due(1000, 1000, 1, 1), 0);
+    assert_eq!(pn_mem_tl_cold_due(1000, 0, 0, 0), 0);
+    assert_eq!(pn_mem_tl_cold_due(1000, 0, 1, 0), 0);
+
+    // Without VK_EXT_memory_budget, cold pruning is always due when unpinned and limit > 0.
+    assert_eq!(pn_mem_tl_cold_due(0, 1024, 0, 0), 1);
+    assert_eq!(pn_mem_tl_cold_due(100, 1024, 0, 0), 1);
+
+    // With VK_EXT_memory_budget, cold pruning triggers strictly above 75% of limit_bytes.
+    assert_eq!(pn_mem_tl_cold_due(750, 1000, 1, 0), 0);
+    assert_eq!(pn_mem_tl_cold_due(751, 1000, 1, 0), 1);
+    assert_eq!(pn_mem_tl_cold_due(768, 1024, 1, 0), 0);
+    assert_eq!(pn_mem_tl_cold_due(769, 1024, 1, 0), 1);
+
+    // Fractional rounding (u128 exact math: 102 * 3 / 4 = 76).
+    assert_eq!(pn_mem_tl_cold_due(76, 102, 1, 0), 0);
+    assert_eq!(pn_mem_tl_cold_due(77, 102, 1, 0), 1);
+
+    // Overflow safety at u64::MAX.
+    let thr = ((u128::from(u64::MAX) * 3) / 4) as u64;
+    assert_eq!(pn_mem_tl_cold_due(thr, u64::MAX, 1, 0), 0);
+    assert_eq!(pn_mem_tl_cold_due(thr + 1, u64::MAX, 1, 0), 1);
+}
+
+#[test]
+fn cold_plan_filters_orders_and_caps_safely() {
+    let base = PnEvictCand {
+        last_frame: 100,
+        bytes: MIB,
+        ..Default::default()
+    };
+    let cands = [
+        // 0: valid cold (age 900)
+        PnEvictCand { last_frame: 100, ..base },
+        // 1: gpu_owned -> skipped
+        PnEvictCand { last_frame: 10, gpu_owned: true, ..base },
+        // 2: holds (rw_pend/cpu_dirty/held/busy) -> skipped
+        PnEvictCand { last_frame: 10, holds: true, ..base },
+        // 3: video -> skipped
+        PnEvictCand { last_frame: 10, video: true, ..base },
+        // 4: level parent -> skipped
+        PnEvictCand { last_frame: 10, has_kids: true, ..base },
+        // 5: live pool slot -> skipped
+        PnEvictCand { last_frame: 10, pool_keep: true, ..base },
+        // 6: too fresh (age 599 < 600) -> skipped
+        PnEvictCand { last_frame: 401, ..base },
+        // 7: exact boundary (age 600 == 600) -> picked
+        PnEvictCand { last_frame: 400, ..base },
+        // 8: last_frame == 0 -> skipped
+        PnEvictCand { last_frame: 0, ..base },
+        // 9: future last_frame -> skipped
+        PnEvictCand { last_frame: 1500, ..base },
+        // 10: oldest valid, ties with 11 -> picked before 11
+        PnEvictCand { last_frame: 50, ..base },
+        // 11: ties with 10 -> deterministic index tie-break
+        PnEvictCand { last_frame: 50, ..base },
+    ];
+    let mut out = [u32::MAX; 12];
+
+    // Null and zero-length safety.
+    assert_eq!(pn_mem_tl_cold_plan(core::ptr::null(), 5, 1000, 600, 5, out.as_mut_ptr()), 0);
+    assert_eq!(pn_mem_tl_cold_plan(cands.as_ptr(), 5, 1000, 600, 5, core::ptr::null_mut()), 0);
+    assert_eq!(pn_mem_tl_cold_plan(cands.as_ptr(), 0, 1000, 600, 5, out.as_mut_ptr()), 0);
+    assert_eq!(pn_mem_tl_cold_plan(cands.as_ptr(), 5, 1000, 600, 0, out.as_mut_ptr()), 0);
+
+    // Full pick: oldest first with index tie-break.
+    let n = pn_mem_tl_cold_plan(cands.as_ptr(), cands.len() as u32, 1000, 600, 12, out.as_mut_ptr());
+    assert_eq!(n, 4);
+    assert_eq!(&out[..n as usize], &[10, 11, 0, 7]);
+
+    // max_pick cap leaves trailing slots untouched.
+    out.fill(u32::MAX);
+    let n_cap = pn_mem_tl_cold_plan(cands.as_ptr(), cands.len() as u32, 1000, 600, 2, out.as_mut_ptr());
+    assert_eq!(n_cap, 2);
+    assert_eq!(&out[..3], &[10, 11, u32::MAX]);
+
+    // cold_frames = 0 still protects the working set (WS_FRAMES = 8).
+    let ws = [
+        PnEvictCand { last_frame: 992, ..base }, // age 8: working set, skipped
+        PnEvictCand { last_frame: 991, ..base }, // age 9: picked
+    ];
+    let n_ws = pn_mem_tl_cold_plan(ws.as_ptr(), 2, 1000, 0, 2, out.as_mut_ptr());
+    assert_eq!(n_ws, 1);
+    assert_eq!(out[0], 1);
+}

@@ -1946,6 +1946,31 @@ bool pn_mem_gml_strategy_supports_flush_skip(enum PnMemChoice strategy);
  */
 enum PnFlushDecision pn_mem_gml_decide_alias_flush(const struct PnAliasFlushIn *input);
 
+/**
+ * Whether proactive cold-texture pruning should run while below the reactive limit.
+ * Returns `1` iff `pinned == 0 && limit_bytes > 0 && (has_mem_budget == 0 || total_bytes > 75% of limit_bytes)`.
+ */
+int32_t pn_mem_tl_cold_due(uint64_t total_bytes,
+                           uint64_t limit_bytes,
+                           int32_t has_mem_budget,
+                           int32_t pinned);
+
+/**
+ * Picks up to `max_pick` cold, uploadable, evictable candidates unused for at least `cold_frames`
+ * frames, ordered oldest `last_frame` first (deterministic tie-break by index).
+ * Writes selected indices to `out_order` and returns the count written.
+ *
+ * # Safety
+ * When `n > 0`, `cands` must be valid for reads of `n` elements.
+ * When `max_pick > 0`, `out_order` must be valid for writes of `max_pick` elements.
+ */
+uint32_t pn_mem_tl_cold_plan(const struct PnEvictCand *cands,
+                             uint32_t n,
+                             uint64_t cur_frame,
+                             uint64_t cold_frames,
+                             uint32_t max_pick,
+                             uint32_t *out_order);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

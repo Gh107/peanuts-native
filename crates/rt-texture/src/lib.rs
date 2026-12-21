@@ -19,6 +19,7 @@
 
 /// cbindgen:ignore
 pub mod astc_spv;
+pub mod edge_hash;
 pub mod ffi;
 pub mod format;
 pub mod gpu_writes;
@@ -30,6 +31,7 @@ pub mod viewlearn;
 pub mod views;
 pub mod writeback;
 
+pub use edge_hash::{edge_hash, pn_tex_edge_hash};
 pub use ffi::*;
 pub use format::{
     PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan, PnTexDecode, astc_compose_swizzle,

@@ -506,3 +506,73 @@ pub fn evict_order(
 ) {
     prune_plan(cands, cur_frame, done_fence, c, pinned, false, out);
 }
+
+/// Whether proactive cold-texture pruning should run while below the reactive limit.
+/// Returns `1` iff `pinned == 0 && limit_bytes > 0 && (has_mem_budget == 0 || total_bytes > 75% of limit_bytes)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_tl_cold_due(
+    total_bytes: u64,
+    limit_bytes: u64,
+    has_mem_budget: i32,
+    pinned: i32,
+) -> i32 {
+    if pinned != 0 || limit_bytes == 0 {
+        return 0;
+    }
+    if has_mem_budget == 0 {
+        return 1;
+    }
+    let threshold = ((u128::from(limit_bytes) * 3) / 4) as u64;
+    i32::from(total_bytes > threshold)
+}
+
+/// Picks up to `max_pick` cold, uploadable, evictable candidates unused for at least `cold_frames`
+/// frames, ordered oldest `last_frame` first (deterministic tie-break by index).
+/// Writes selected indices to `out_order` and returns the count written.
+///
+/// # Safety
+/// When `n > 0`, `cands` must be valid for reads of `n` elements.
+/// When `max_pick > 0`, `out_order` must be valid for writes of `max_pick` elements.
+#[unsafe(no_mangle)]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "C" fn pn_mem_tl_cold_plan(
+    cands: *const PnEvictCand,
+    n: u32,
+    cur_frame: u64,
+    cold_frames: u64,
+    max_pick: u32,
+    out_order: *mut u32,
+) -> u32 {
+    if cands.is_null() || out_order.is_null() || n == 0 || max_pick == 0 {
+        return 0;
+    }
+    // SAFETY: caller guarantees `cands` holds `n` readable elements.
+    let slice = unsafe { core::slice::from_raw_parts(cands, n as usize) };
+    let mut picks: Vec<u32> = Vec::new();
+    for (i, e) in slice.iter().enumerate() {
+        if e.gpu_owned || e.holds || e.video || e.has_kids || e.pool_keep {
+            continue;
+        }
+        if e.last_frame == 0 || e.last_frame > cur_frame {
+            continue;
+        }
+        if cur_frame - e.last_frame < cold_frames || keep_ws(cur_frame, e.last_frame) {
+            continue;
+        }
+        picks.push(i as u32);
+    }
+    picks.sort_by(|&a, &b| {
+        slice[a as usize]
+            .last_frame
+            .cmp(&slice[b as usize].last_frame)
+            .then_with(|| a.cmp(&b))
+    });
+    let count = picks.len().min(max_pick as usize);
+    if count > 0 {
+        // SAFETY: caller guarantees `out_order` holds `max_pick >= count` writable elements.
+        unsafe {
+            core::slice::from_raw_parts_mut(out_order, count).copy_from_slice(&picks[..count]);
+        }
+    }
+    count as u32
+}

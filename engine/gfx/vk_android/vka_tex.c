@@ -1350,46 +1350,36 @@ static uint8_t *unmapped_content(const tex_t *t) {
                                                               (unsigned long long)u, (unsigned long long)((t->L.size + 4095) >> 12), (const void *)t->mem);
     return c;
 }
-static uint64_t ft_hash(uintptr_t lo, uintptr_t hi) {
-    const uint8_t *p = (const uint8_t *)lo; size_t n = hi - lo, i = 0; uint64_t h = 0x9e3779b97f4a7c15ull ^ n, w;
-    for (; i + 8 <= n; i += 8) { memcpy(&w, p + i, 8); h ^= w * 0x87c37b91114253d5ull; h = ((h << 31) | (h >> 33)) * 0x4cf5ad432745937full; }
-    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
-    return h ^ (h >> 29);
+static int img_edge_ranges(const vka_img *im, uintptr_t r[2][2], uintptr_t *ia, uintptr_t *ie) {
+    if (!im || im->vpool || !im->span || !im->mem || dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return 0;
+    uintptr_t pg = nvn_dirty_block_bytes(); if (!pg) pg = (uintptr_t)getpagesize();
+    uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
+    *ia = (a + pg - 1) & ~(pg - 1); *ie = e & ~(pg - 1);
+    if (*ie <= *ia) { r[0][0] = a; r[0][1] = e; r[1][0] = r[1][1] = 0; *ia = *ie = 0; }
+    else { r[0][0] = a; r[0][1] = *ia; r[1][0] = *ie; r[1][1] = e; }
+    return 1;
 }
 static void img_edges_take(vka_img *im) {
+    uintptr_t r[2][2], ia, ie;
     if (!im) return;
     im->edged = 0;
-    if (im->vpool || !im->span || !im->mem) return;
-    if (dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return;   // the edges are read in place: a page the guest has not mapped would fault
-    uintptr_t pg = nvn_dirty_block_bytes(); if (!pg) pg = (uintptr_t)getpagesize();
-    uintptr_t r[2][2], ia, ie;
-    uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
-    ia = (a + pg - 1) & ~(pg - 1); ie = e & ~(pg - 1);
-    if (ie <= ia) { r[0][0] = a; r[0][1] = e; r[1][0] = r[1][1] = 0; }
-    else { r[0][0] = a; r[0][1] = ia; r[1][0] = ie; r[1][1] = e; }
-    for (int i = 0; i < 2; i++) im->edge_h[i] = r[i][1] > r[i][0] ? ft_hash(r[i][0], r[i][1]) : 0;
+    if (!img_edge_ranges(im, r, &ia, &ie)) return;
+    for (int i = 0; i < 2; i++) im->edge_h[i] = r[i][1] > r[i][0] ? pn_tex_edge_hash((const uint8_t *)r[i][0], r[i][1] - r[i][0]) : 0;
     im->edged = !nvn_dirty_since_span(im->span, im->mem, im->L.size, im->stamp);
 }
 static int img_edges_clean(vka_img *im) {
-    if (!im || !im->edged || im->vpool || !im->span || !im->mem) return 0;
-    if (dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return 0;
-    uintptr_t pg = nvn_dirty_block_bytes(); if (!pg) pg = (uintptr_t)getpagesize();
     uintptr_t r[2][2], ia, ie;
-    uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
-    ia = (a + pg - 1) & ~(pg - 1); ie = e & ~(pg - 1);
-    if (ie <= ia) { r[0][0] = a; r[0][1] = e; r[1][0] = r[1][1] = 0; ia = ie = 0; }
-    else { r[0][0] = a; r[0][1] = ia; r[1][0] = ie; r[1][1] = e; }
+    if (!im || !im->edged || !img_edge_ranges(im, r, &ia, &ie)) return 0;
+    if (ie > ia && nvn_dirty_since_span(im->span, (const void *)ia, ie - ia, im->stamp)) return 0;
     uint64_t st = nvn_dirty_now();
     nvn_dirty_protect(im->mem, im->L.size);
-    int in_dirty = (ie > ia && nvn_dirty_since_span(im->span, (const void *)ia, ie - ia, im->stamp));
-    int h0_bad = (r[0][1] > r[0][0] && ft_hash(r[0][0], r[0][1]) != im->edge_h[0]);
-    int h1_bad = (r[1][1] > r[1][0] && ft_hash(r[1][0], r[1][1]) != im->edge_h[1]);
-    if (in_dirty || h0_bad || h1_bad) return 0;
+    if (ie > ia && nvn_dirty_since_span(im->span, (const void *)ia, ie - ia, im->stamp)) return 0;
+    if (r[0][1] > r[0][0] && pn_tex_edge_hash((const uint8_t *)r[0][0], r[0][1] - r[0][0]) != im->edge_h[0]) return 0;
+    if (r[1][1] > r[1][0] && pn_tex_edge_hash((const uint8_t *)r[1][0], r[1][1] - r[1][0]) != im->edge_h[1]) return 0;
     im->stamp = st;
-    img_edges_take(im);
+    im->edged = !nvn_dirty_since_span(im->span, im->mem, im->L.size, st);
     static uint64_t g_edge_skips;
-    if (++g_edge_skips <= 8) VLOG("texture serial %llu %ux%u format %#x: only shared pages written beside it, re-upload skipped (%llu so far)",
-                                  (unsigned long long)im->serial, im->w, im->h, im->d.format, (unsigned long long)g_edge_skips);
+    if (++g_edge_skips <= 8) VLOG("texture serial %llu %ux%u format %#x: only shared pages written beside it, re-upload skipped (%llu so far)", (unsigned long long)im->serial, im->w, im->h, im->d.format, (unsigned long long)g_edge_skips);
     return 1;
 }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // stamp, protect, then read (nvn_mtl.m pkg_upload): a write during the copy is seen at the next check
@@ -2489,11 +2479,17 @@ static void vka_tex_prune_locked(void) {
     // DM_VK_PRUNE_MS=<ms> (0, the default: all at once): the most replay-thread time a frame gives to evictions. A prune takes the cache from its limit down a sixteenth,
     // about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8-1.2 s in one frame on Turnip (Adreno 740; each race lap met one). With a budget the
     // evictions go on in the next frames (g_prune_more) until the target is reached; the cache is over its limit by what was made meanwhile
-    static uint64_t prune_frame, prune_ns; static int g_prune_more;
-    uint64_t budget_ns = (uint64_t)TEX_LIVE_U32(prune_ms, 0u) * 1000000ull, t_prune = 0;
-    if (!budget_ns) g_prune_more = 0;
-    if (!pn_mem_tl_prune_due(total_bytes, limit_bytes, pn_mem_tl_target(limit_bytes, g_img_ws, &cfg, pressed), g_prune_more)) { g_prune_more = 0; return; }
-    if (!urgent && g_prune_dry == cur_frame) return;   // (dry: this frame had nothing to evict; a miss after it finds nothing new)
+    static uint64_t prune_frame, prune_ns, g_cold_dry; static int g_prune_more;
+    uint64_t env_ns = (uint64_t)TEX_LIVE_U32(prune_ms, 0u) * 1000000ull, budget_ns = env_ns, t_prune = 0;
+    if (!env_ns) g_prune_more = 0;
+    int cold = 0;
+    if (!pn_mem_tl_prune_due(total_bytes, limit_bytes, pn_mem_tl_target(limit_bytes, g_img_ws, &cfg, pressed), g_prune_more)) {
+        g_prune_more = 0;
+        if (!pn_mem_tl_cold_due(total_bytes, limit_bytes, V.mem_budget, g_img_pinned > 0) || g_cold_dry == cur_frame) return;
+        cold = 1;
+        budget_ns = env_ns && env_ns < 2000000ull ? env_ns : 2000000ull;
+    }
+    if (!cold && !urgent && g_prune_dry == cur_frame) return;   // (dry: this frame had nothing to evict; a miss after it finds nothing new)
     if (budget_ns) {
         if (prune_frame != cur_frame) { prune_frame = cur_frame; prune_ns = 0; }
         if (prune_ns >= budget_ns) return;
@@ -2524,12 +2520,15 @@ static void vka_tex_prune_locked(void) {
         // PEANUTS(upstream-candidate): + rw_pend + cpu_dirty: a texture the game only writes (WriteTexels, no draw for two frames) has region writes or a whole redo upload queued
         // that hold/need the image; evicted, it was freed at once and the next prepare copied into, and released, whatever had taken its memory since (vka.h rw_pend; found after DM_RES_SCALE's first device run)
         // PEANUTS: a GPU-written image goes through the pressure door only if the game redraws it (gpu_allow); one the door would take but drawn once is counted
-        ec[i] = (PnEvictCand){.last_frame = im->last_frame, .last_fence = im->last_fence, .bytes = im->bytes, .holds = (im->holds + (int)im->rw_pend + im->cpu_dirty) != 0, .gpu_owned = im->gpu_owned != 0, .video = im->is_video && video, .has_kids = im->nkids != 0, .pool_keep = pool_keep && im->pool_frame == cur_frame, .gpu_allow = im->gpu_owned && gpu_allow(im, guard)};
+        int busy = im->last_fence != 0 && done_fence < im->last_fence;
+        ec[i] = (PnEvictCand){.last_frame = im->last_frame, .last_fence = im->last_fence, .bytes = im->bytes, .holds = (im->holds + (int)im->rw_pend + im->cpu_dirty + (cold && busy)) != 0, .gpu_owned = im->gpu_owned != 0, .video = im->is_video && video, .has_kids = im->nkids != 0, .pool_keep = pool_keep && im->pool_frame == cur_frame, .gpu_allow = im->gpu_owned && gpu_allow(im, guard)};
     }
-    PnPruneKept kept; size_t np = pn_mem_tl_prune_plan(ec, (size_t)g_nlive, cur_frame, done_fence, &cfg, pinned, g_psi_shrink, eo, (size_t)ccap, &kept);
+    PnPruneKept kept = {0};
+    size_t np = cold ? (size_t)pn_mem_tl_cold_plan(ec, (uint32_t)g_nlive, cur_frame, 600u, (uint32_t)ccap, eo)
+                     : pn_mem_tl_prune_plan(ec, (size_t)g_nlive, cur_frame, done_fence, &cfg, pinned, g_psi_shrink, eo, (size_t)ccap, &kept);
     for (size_t k = 0; k < np; k++) { vka_img *im = g_live[eo[k]]; c[nc++] = (prune_ent){im, im->last_frame, im->gpu_owned != 0}; }
     uint64_t gpu_kept = kept.gpu_kept_bytes, once_b = kept.once_bytes; int ngpu_kept = (int)kept.gpu_kept_n, once_n = (int)kept.once_n;
-    if (g_psi_shrink) {   // PEANUTS: what the guard kept at this pressed prune (the ctl stats and DM_VK_MEMLOG img lines)
+    if (!cold && g_psi_shrink) {   // PEANUTS: what the guard kept at this pressed prune (the ctl stats and DM_VK_MEMLOG img lines)
         g_gpu_once_n = once_n; g_gpu_once_b = once_b;
         static _Atomic int nk;
         if (once_n && atomic_fetch_add(&nk, 1) < 8) VLOG("image cache: under memory pressure, %d GPU-written images the game drew once (%.1f MiB) kept: made again they would come back empty (DM_VK_IMG_GPU_ONCE)", once_n, once_b / 1048576.0);
@@ -2540,9 +2539,9 @@ static void vka_tex_prune_locked(void) {
     // in the working set either (that exclusion ran above), and the working set is what this guard protects. The prerequisite is texlimit::sub's: a lone image is the whole cache
     uint64_t last_age = 0;
     int cut = 0;
-    for (int k = 0; k < nc && total_bytes > target; k++) {
+    for (int k = 0; k < nc && (cold || total_bytes > target); k++) {
         if (budget_ns && pn_mem_tl_budget_spent(budget_ns, k, prune_ns + (now_ns() - t_prune))) { cut = 1; break; }
-        if (pn_mem_tl_guard_ws(&cfg, pinned, total_bytes, (uint64_t)c[k].im->bytes, g_img_ws)) continue;
+        if (!cold && pn_mem_tl_guard_ws(&cfg, pinned, total_bytes, (uint64_t)c[k].im->bytes, g_img_ws)) continue;
         uint64_t before = g_img_bytes + vka_imem_zbytes();
         if (c[k].gpu) {   // (only under hard memory pressure: the image comes back empty, so say so)
             static _Atomic int ng;
@@ -2554,17 +2553,18 @@ static void vka_tex_prune_locked(void) {
         if (c[k].gpu) { g_gpu_ev_n++; g_gpu_ev_b += b; }   // PEANUTS
         pruned++; bytes_freed += b; total_bytes = total_bytes > b ? total_bytes - b : 0; last_age = cur_frame - c[k].last;   // (skipped candidates break the array's order: not c[pruned - 1])
     }
-    if (budget_ns) { prune_ns += now_ns() - t_prune; g_prune_more = cut; }
+    if (budget_ns) { prune_ns += now_ns() - t_prune; if (!cold) g_prune_more = cut; }
+    if (cold && !pruned && !cut) g_cold_dry = cur_frame;
     g_img_evict_n += (uint64_t)pruned; g_img_evict_b += bytes_freed;
     if (pruned) {
         static _Atomic int n; static int was_cut;   // (a prune spread over frames is one line, its first)
         int quiet = was_cut; was_cut = cut;
         if (!quiet && atomic_fetch_add(&n, 1) < 128)
-            VLOG("image cache pruned: evicted %d images unused for %llu+ frames (%.1f MiB freed, %d live remaining, %.1f MiB, limit %.0f MiB)%s",
-                 pruned, (unsigned long long)last_age, bytes_freed / 1048576.0, g_nlive, total_bytes / 1048576.0, limit_bytes / 1048576.0,
+            VLOG("image cache pruned%s: evicted %d images unused for %llu+ frames (%.1f MiB freed, %d live remaining, %.1f MiB, limit %.0f MiB)%s",
+                 cold ? " (cold)" : "", pruned, (unsigned long long)last_age, bytes_freed / 1048576.0, g_nlive, total_bytes / 1048576.0, limit_bytes / 1048576.0,
                  cut ? "; the frame's budget is spent, the rest in the next frames (DM_VK_PRUNE_MS)" : "");
     }
-    if (total_bytes > limit_bytes && !cut) {   // what is left is in use: kept over the limit (logged when the excess first appears and each time it grows by 256 MiB)
+    if (!cold && total_bytes > limit_bytes && !cut) {   // what is left is in use: kept over the limit (logged when the excess first appears and each time it grows by 256 MiB)
         g_prune_dry = cur_frame;
         static uint64_t logged; static _Atomic int n;
         if (total_bytes >= logged + 256 * PN_MEM_MIB && atomic_fetch_add(&n, 1) < 8) {

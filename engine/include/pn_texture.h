@@ -642,6 +642,18 @@ extern "C" {
 #endif // __cplusplus
 
 /**
+ * C ABI wrapper for [`edge_hash`].
+ *
+ * Returns `0` when `ptr` is null or `len == 0` (matching the empty-edge check
+ * in `vka_tex.c`).
+ *
+ * # Safety
+ * When `ptr` is non-null and `len > 0`, `[ptr, ptr + len)` must be valid for
+ * reads.
+ */
+uint64_t pn_tex_edge_hash(const uint8_t *ptr, size_t len);
+
+/**
  * NVN format `nvn_format`'s plan (`format::plan`) to `*out`: true when it has one. False with
  * `out->vk` the VkFormat this device has no use for (the caller logs it), and false on a null
  * pointer or a panic. `feats(ctx, vk)` answers the device's features for a VkFormat.
