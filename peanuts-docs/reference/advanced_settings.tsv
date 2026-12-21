@@ -335,6 +335,7 @@ DM_VK_BANDS	developer	Graphics			text			both
 DM_VK_BAR_KEEP	developer	Diagnostics			text			both						
 DM_VK_BAR_NARROW	developer	Graphics			text			both						
 DM_VK_BAR_SCOPED	developer	Graphics			text			both						
+DM_VK_BCN_ASTC	developer	Graphics			text			both						
 DM_VK_BC_RT	developer	Graphics			text			both						
 DM_VK_BIGIMG_MB	developer	Diagnostics			text			both						
 DM_VK_BIND_LOG	developer	Diagnostics			text			both						
@@ -446,6 +447,7 @@ DM_VK_IMG_DECL	developer	Graphics			text		0 with Qualcomm's driver, 1 with other
 DM_VK_IMG_DECL_REMAKE	developer	Graphics			text			both						
 DM_VK_IMG_DUMP	developer	Diagnostics			text			both						
 DM_VK_IMG_FAMILY	developer	Memory			text		1: on for every game; 0 each image its own memory	both						
+DM_VK_IMG_FB_AVAIL	developer	Memory			text			both						
 DM_VK_IMG_FLOAT	developer	Memory			text			both						
 DM_VK_IMG_GPU_ONCE	developer	Memory			text			both						
 DM_VK_IMG_LIMIT_MB	advanced	Memory	Texture cache limit	the game is killed for memory (lower it) or textures keep reloading (raise it)	number	512..8192 MiB|1024,2048,3072,4096	Measured from free memory	both	Too high a limit lets Android kill the game.					
@@ -550,6 +552,7 @@ DM_VK_PSO_PREP_GUARD	developer	Memory			text			both
 DM_VK_PSO_PREP_MIN_AVAIL_MB	developer	Memory			text			both						
 DM_VK_PSO_PREP_STUCK_S	developer	Performance			text			both						
 DM_VK_PSO_PREP_THREADS	developer	Performance			text			both						
+DM_VK_PSO_SKIP_MIN_AVAIL_MB	developer	Performance			text			both						
 DM_VK_PSO_SLOTS	developer	Performance			text		1 with Turnip, 4 with other drivers	both						
 DM_VK_PUSH_DELTA	developer	Diagnostics			text		1 on Turnip and Qualcomm, 0 on other drivers	both						
 DM_VK_PUSH_DESC	developer	Diagnostics			text		Per profile: 0 (off) with Qualcomm's driver before 512.800 when the game profile asks for it, 1 (on) otherwise	both						
