@@ -60,23 +60,16 @@ static inline int vka_pw_rec_ok(const pwrec *r, const uint8_t *kb) {
 
 // A list's header: VKA_PW_OK and where its records start and how many it says it has, or why it is not read
 enum { VKA_PW_OK = 0, VKA_PW_SHORT = 1, VKA_PW_FORMAT = 2, VKA_PW_LAYOUT = 3 };
-static inline int vka_pw_header(const uint8_t *d, size_t len, size_t *first, uint32_t *n) {
-    pwhdr2 h; memset(&h, 0, sizeof h);
-    if (!d || len < sizeof(pwhdr)) return VKA_PW_SHORT;
-    memcpy(&h, d, len < sizeof h ? sizeof(pwhdr) : sizeof h);
-    int v2 = !memcmp(h.magic, VKA_PW_MAGIC2, 8) && len >= sizeof(pwhdr2), v1 = !memcmp(h.magic, VKA_PW_MAGIC, 8);
-    if (!v1 && !v2) return VKA_PW_FORMAT;
-    if (h.gkey_size != sizeof(vka_gkey) || (v2 && h.layout != vka_pw_layout())) return VKA_PW_LAYOUT;
-    *first = v2 ? sizeof(pwhdr2) : sizeof(pwhdr); *n = h.n;
-    return VKA_PW_OK;
+#include "pn_pso.h"
+_Static_assert(sizeof(pwrec) == 48 && offsetof(pwrec, klen) == 4, "NXVKPW record layout");
+static inline int vka_pw_header(const uint8_t *d, size_t len, PnPwCursor *cursor) {
+    return pn_pw_open(d, len, sizeof(vka_gkey), vka_pw_layout(), cursor);
 }
-// The next record at *o of a list of len bytes: 1 with *r and *kb (*ok: it passed vka_pw_rec_ok), 0 at the end or at a record whose size runs past the file (the rest is
-// not trustworthy and not read)
-static inline int vka_pw_next(const uint8_t *d, size_t len, size_t *o, pwrec *r, const uint8_t **kb, int *ok) {
-    if (*o + sizeof(pwrec) > len) return 0;
-    memcpy(r, d + *o, sizeof *r);
-    if (r->klen > sizeof(vka_gkey) || *o + vka_pw_size(r) > len) return 0;
-    *kb = d + *o + sizeof *r; *ok = vka_pw_rec_ok(r, *kb); *o += vka_pw_size(r);
+static inline int vka_pw_next(const uint8_t *d, size_t len, PnPwCursor *cursor, pwrec *r, const uint8_t **kb, int *ok) {
+    const uint8_t *record = pn_pw_next(d, len, cursor);
+    if (!record) return 0;
+    memcpy(r, record, sizeof *r);
+    *kb = record + sizeof *r; *ok = vka_pw_rec_ok(r, *kb);
     return 1;
 }
 #endif

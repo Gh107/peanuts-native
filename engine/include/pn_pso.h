@@ -136,6 +136,12 @@ typedef struct PnPsoFsFacts {
     uint8_t unbounded_reads;
 } PnPsoFsFacts;
 
+typedef struct PnPwCursor {
+    size_t offset;
+    uint32_t remaining;
+    uint32_t key_size;
+} PnPwCursor;
+
 /**
  * The driver's vkCreateShaderModule (or the next hook under it), as the module hook passes it on.
  */
@@ -525,6 +531,24 @@ uint32_t *pn_pso_instance_alloc(const uint32_t *w,
                                 size_t *out_nw,
                                 char *err,
                                 size_t errn);
+
+/**
+ * Return VKA_PW_OK, SHORT, FORMAT or LAYOUT as defined in vka_pwlist.h.
+ * # Safety
+ * data must cover len readable bytes and out must be writable and disjoint.
+ */
+int32_t pn_pw_open(const uint8_t *data,
+                   size_t len,
+                   uint32_t key_size,
+                   uint32_t layout,
+                   struct PnPwCursor *out);
+
+/**
+ * # Safety
+ * Null inputs return null. Otherwise data must cover len readable bytes
+ * and cursor must be an exclusive initialized cursor disjoint from data.
+ */
+const uint8_t *pn_pw_next(const uint8_t *data, size_t len, struct PnPwCursor *cursor);
 
 /**
  * C ABI of [`pool_fb`]. Returns 1 with the rewritten module in `out`, its length in `*out_nw`, the reads given the

@@ -1447,11 +1447,10 @@ static void pw_note(int kind, vka_shader *const sh[5], const void *kb, uint32_t 
 }
 // The records of one list into the run's (caller holds g_pw_mu), those already there skipped: the count taken, *skipped those with impossible values. -1 = not read (*why)
 static int pw_take(const uint8_t *d, size_t len, uint32_t *skipped, const char **why) {
-    size_t o; uint32_t want, n = 0, took = 0; int e = vka_pw_header(d, len, &o, &want);
+    PnPwCursor cursor; uint32_t took = 0; int e = vka_pw_header(d, len, &cursor);
     if (e) { *why = e == VKA_PW_LAYOUT ? "another key layout (an older or newer host)" : e == VKA_PW_FORMAT ? "another format" : "too short"; return -1; }
     pwrec r; const uint8_t *kb; int ok;
-    while (n < want && vka_pw_next(d, len, &o, &r, &kb, &ok)) {
-        n++;
+    while (vka_pw_next(d, len, &cursor, &r, &kb, &ok)) {
         if (!ok) { (*skipped)++; continue; }
         r.bad = 0;
         if (pw_set_add(vka_pw_hash(&r, kb))) { pw_append(&r, kb); took++; }
@@ -2310,10 +2309,10 @@ static void *pl_slurp(const char *path, size_t *n, size_t limit) {
 // (Hyrule Warriors: Age of Calamity: 3,441 programs prepared in 77 s for nothing, 1,182 compiled again in the session), Super Mario Odyssey's is near = -w
 // a list's graphics keys counted by gl_depth (zero: near = 0 keys, gl: near = -w keys); a list that does not read adds nothing
 static void prep_depth_count(const uint8_t *d, size_t len, long *zero, long *gl) {
-    size_t o = 0; uint32_t n = 0;
-    if (!d || !len || vka_pw_header(d, len, &o, &n) != VKA_PW_OK) return;
+    PnPwCursor cursor;
+    if (vka_pw_header(d, len, &cursor) != VKA_PW_OK) return;
     pwrec r; const uint8_t *kb; int ok;
-    while (vka_pw_next(d, len, &o, &r, &kb, &ok))
+    while (vka_pw_next(d, len, &cursor, &r, &kb, &ok))
         if (ok && r.kind != VKA_PW_CS && r.klen > offsetof(vka_gkey, gl_depth)) { if (kb[offsetof(vka_gkey, gl_depth)]) (*gl)++; else (*zero)++; }
 }
 static int prep_depth_seed(void) {

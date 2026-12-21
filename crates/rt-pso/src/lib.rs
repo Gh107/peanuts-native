@@ -22,6 +22,7 @@ pub mod input_remap;
 pub mod instance;
 mod layouts;
 mod operands;
+pub mod pipeline_keys;
 pub mod pool_fb;
 pub mod pos_invariant;
 pub mod precise_depth;

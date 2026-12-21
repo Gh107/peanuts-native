@@ -57,19 +57,18 @@ static void test_file(void) {
     static uint8_t buf[1 << 16]; vka_gkey k = key_tri(); uint32_t kl = (uint32_t)offsetof(vka_gkey, va);
     pwrec r[4] = {{.kind = VKA_PW_GFX, .klen = kl, .key = {1, 2}}, {.kind = VKA_PW_CS, .key = {3}}, {.kind = VKA_PW_MESH, .klen = kl, .key = {4, 5, 6}}, {.kind = 9, .klen = kl, .key = {7}}};
     vka_gkey ks[4] = {k, k, k, k};
-    size_t len = build(buf, r, ks, 4), o; uint32_t n;
-    CHECK(vka_pw_header(buf, len, &o, &n) == VKA_PW_OK && o == sizeof(pwhdr2) && n == 4, "header");
+    size_t len = build(buf, r, ks, 4); PnPwCursor o;
+    CHECK(vka_pw_header(buf, len, &o) == VKA_PW_OK && o.offset == sizeof(pwhdr2) && o.remaining == 4, "header");
     pwrec x; const uint8_t *kb; int ok, got = 0, oks = 0, kinds = 0;
-    while (got < (int)n && vka_pw_next(buf, len, &o, &x, &kb, &ok)) { got++; oks += ok; if (ok) kinds |= 1 << x.kind; }
+    while (vka_pw_next(buf, len, &o, &x, &kb, &ok)) { got++; oks += ok; if (ok) kinds |= 1 << x.kind; }
     CHECK(got == 4 && oks == 3 && kinds == 7, "records read %d, %d usable, kinds %#x (the unknown kind skipped)", got, oks, kinds);
-    // Damage: another layout, another format, a record running past the end
     pwhdr2 h; memcpy(&h, buf, sizeof h); h.layout ^= 1; memcpy(buf, &h, sizeof h);
-    CHECK(vka_pw_header(buf, len, &o, &n) == VKA_PW_LAYOUT, "another key layout");
-    h.layout ^= 1; h.gkey_size++; memcpy(buf, &h, sizeof h); CHECK(vka_pw_header(buf, len, &o, &n) == VKA_PW_LAYOUT, "another key size");
+    CHECK(vka_pw_header(buf, len, &o) == VKA_PW_LAYOUT, "another key layout");
+    h.layout ^= 1; h.gkey_size++; memcpy(buf, &h, sizeof h); CHECK(vka_pw_header(buf, len, &o) == VKA_PW_LAYOUT, "another key size");
     h.gkey_size--; memcpy(buf, &h, sizeof h);
-    memcpy(buf, "NOTALIST", 8); CHECK(vka_pw_header(buf, len, &o, &n) == VKA_PW_FORMAT, "another format"); memcpy(buf, VKA_PW_MAGIC2, 8);
-    CHECK(vka_pw_header(buf, 4, &o, &n) == VKA_PW_SHORT, "too short");
-    CHECK(vka_pw_header(buf, len, &o, &n) == VKA_PW_OK, "restored");
+    memcpy(buf, "NOTALIST", 8); CHECK(vka_pw_header(buf, len, &o) == VKA_PW_FORMAT, "another format"); memcpy(buf, VKA_PW_MAGIC2, 8);
+    CHECK(vka_pw_header(buf, 4, &o) == VKA_PW_SHORT, "too short");
+    CHECK(vka_pw_header(buf, len, &o) == VKA_PW_OK, "restored");
     got = 0; while (vka_pw_next(buf, len - 9, &o, &x, &kb, &ok)) got++;
     CHECK(got == 3, "a truncated last record is not read (%d)", got);
 }
@@ -84,12 +83,13 @@ static void test_seeds(void) {
         fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
         uint8_t *b = sz > 0 ? malloc((size_t)sz) : NULL; size_t rd = b ? fread(b, 1, (size_t)sz, f) : 0; fclose(f);
         seeds++;
-        size_t o; uint32_t n; int h = vka_pw_header(b, rd, &o, &n);
+        PnPwCursor o; int h = vka_pw_header(b, rd, &o);
         CHECK(h == VKA_PW_OK, "%s: %s: make it again with packer/vk_prewarm.py seed from runs of this host", p, h == VKA_PW_LAYOUT ? "another key layout (vka_gkey changed)" : "not a prewarm list");
         if (h == VKA_PW_OK) {
+            uint32_t n = o.remaining;
             uint64_t *hs = calloc(n ? n : 1, sizeof *hs); uint32_t got = 0, bad = 0, dup = 0; pwrec x; const uint8_t *kb; int ok;
             while (got < n && vka_pw_next(b, rd, &o, &x, &kb, &ok)) { if (!ok || x.bad) bad++; uint64_t hh = vka_pw_hash(&x, kb); for (uint32_t i = 0; i < got; i++) if (hs[i] == hh) { dup++; break; } hs[got++] = hh; }
-            CHECK(got == n && o == rd && !bad && !dup, "%s: %u of %u records read, %u unusable, %u twice, %zu of %zu bytes", p, got, n, bad, dup, o, rd);
+            CHECK(got == n && o.offset == rd && !bad && !dup, "%s: %u of %u records read, %u unusable, %u twice, %zu of %zu bytes", p, got, n, bad, dup, o.offset, rd);
             printf("seed %s: %u keys\n", e->d_name, got);
             free(hs);
         }
