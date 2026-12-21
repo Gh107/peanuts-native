@@ -80,6 +80,11 @@
 #define PN_PSO_PREWARM_MIN_AVAIL_PCT 25
 
 /**
+ * Not a fold: the init's bit 3 (value 8) to lower `ClipDistance[0]` when the device lacks `shaderClipDistance`.
+ */
+#define PN_PSO_INIT_CLIP_DIST 8
+
+/**
  * Not a fold: the init's bit 4 (value 16) to lower early `OpKill` to `OpDemoteToHelperInvocation` when the device
  * enables `shaderDemoteToHelperInvocation`.
  */
@@ -676,7 +681,7 @@ uint64_t pn_pso_twin_take(uint64_t m);
  * the vertex outputs and pixel inputs allow, the callbacks that make and destroy modules, and `fold` (bit 0
  * `DM_VK_ALPHA_FREEZE`: alpha-tested pipelines take pixel modules with the function folded in; bit 1
  * `DM_VK_SPEC_FOLD`: every stage takes its module with its specialization folded in; bit 2 `DM_VK_POS_INVARIANT`:
- * position outputs made `Invariant`, [`crate::pos_invariant`]; bit 3 `CLIP_DIST_LOWER`: lower `ClipDistance[0]`
+ * position outputs made `Invariant`, [`crate::pos_invariant`]; bit 3 `PN_PSO_INIT_CLIP_DIST`: lower `ClipDistance[0]`
  * when the device lacks `shaderClipDistance`; bit 4 `PN_PSO_INIT_DEMOTE_KILL`: lower early `OpKill` to
  * `OpDemoteToHelperInvocation` when the device enables `shaderDemoteToHelperInvocation`). Relay, the fold, and
  * `ClipDistance` lowering stay off without both callbacks.

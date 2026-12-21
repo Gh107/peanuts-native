@@ -344,7 +344,7 @@ void vka_shader_relay_init(void) {
     g_has_demote = shader_has_demote();
     int flags = SHADER_CFG_GET(fold, 1);
     if (!V.clip_dist)
-        flags |= 8;
+        flags |= PN_PSO_INIT_CLIP_DIST;
     if (g_has_demote)
         flags |= PN_PSO_INIT_DEMOTE_KILL;
     pn_pso_relay_init(SHADER_CFG_GET(pool_relay, 0), vka_tex_pfb_flags(), V.props.limits.maxVertexOutputComponents, V.props.limits.maxFragmentInputComponents, relay_make, relay_drop, flags);
