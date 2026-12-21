@@ -280,6 +280,9 @@ static void pw_path(char *out, size_t n) {
 static void *saver_main(void *a);
 static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER;   // one save at a time (the saver thread, a forced save)
 static pthread_mutex_t g_sv_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_sv_cv = PTHREAD_COND_INITIALIZER; static int g_sv_want, g_sv_up;
+static int cache_matches(const void *header, size_t bytes) {
+    return pn_pso_cache_matches(header, bytes, V.props.vendorID, V.props.deviceID, V.props.pipelineCacheUUID);
+}
 static void pc_open_once(void) {
     const char *e = pso_str(PSO_STR_PCACHE), *t = pso_str(PSO_STR_TEMP), *home = pso_str(PSO_STR_HOME);
     int pc_off = PSO_CFG_GET(pcache_disabled, false) || (e && !strcmp(e, "0"));
@@ -304,9 +307,10 @@ static void pc_open_once(void) {
         if (sz > 32 && (data = malloc((size_t)sz)) && fread(data, 1, (size_t)sz, f) == (size_t)sz) n = (size_t)sz;
         fclose(f);
         // The header names the device: a cache of another driver is dropped here (the driver would ignore it too)
-        uint32_t hl, ver, vendor, devid; uint8_t uuid[VK_UUID_SIZE];
-        if (n) { memcpy(&hl, data, 4); memcpy(&ver, (uint8_t *)data + 4, 4); memcpy(&vendor, (uint8_t *)data + 8, 4); memcpy(&devid, (uint8_t *)data + 12, 4); memcpy(uuid, (uint8_t *)data + 16, VK_UUID_SIZE);
-                 if (hl < 32 || ver != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || vendor != V.props.vendorID || devid != V.props.deviceID || memcmp(uuid, V.props.pipelineCacheUUID, VK_UUID_SIZE)) { VLOG("pipeline cache %s is another driver's: started empty", g_pc_path); n = 0; } }
+        if (n && !cache_matches(data, n)) {
+            VLOG("pipeline cache %s is another driver's or invalid: started empty", g_pc_path);
+            n = 0;
+        }
     }
     g_pc_lib = g_pc_path[0] ? vka_shader_lib_id() : 0;
     memset(&g_pck, 0, sizeof g_pck);
@@ -867,7 +871,6 @@ static VkPipelineCache g_pcl_dt; static _Atomic int g_pcl_ig;
 enum { PP_MAX_SHARDS = 256, PP_SHARD_LRU_LOW = 2, PP_SHARD_LRU_HIGH = 4 };
 typedef struct {
     char path[1200];
-    uint32_t idx;
     size_t bytes;
     _Atomic uint64_t last_used;
     uint8_t merged;
@@ -889,18 +892,7 @@ static int shard_open_file(const char *path, size_t *out_bytes, VkPipelineCache 
     size_t n = 0;
     void *d = pl_slurp(path, &n, PL_MAX_BYTES);
     if (!d || n <= 32) { free(d); return 0; }
-    uint32_t hl, ver, vendor, devid;
-    uint8_t uuid[VK_UUID_SIZE];
-    memcpy(&hl, d, 4);
-    memcpy(&ver, (uint8_t *)d + 4, 4);
-    memcpy(&vendor, (uint8_t *)d + 8, 4);
-    memcpy(&devid, (uint8_t *)d + 12, 4);
-    memcpy(uuid, (uint8_t *)d + 16, VK_UUID_SIZE);
-    if (hl < 32 || ver != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || vendor != V.props.vendorID ||
-        devid != V.props.deviceID || memcmp(uuid, V.props.pipelineCacheUUID, VK_UUID_SIZE)) {
-        free(d);
-        return 0;
-    }
+    if (!cache_matches(d, n)) { free(d); return 0; }
     VkPipelineCache c = VK_NULL_HANDLE;
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = d};
     VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &c);
@@ -1509,10 +1501,12 @@ static int pw_save(void) {   // the saver thread or a forced save: the list when
     size_t len = 0; uint32_t n = 0; uint8_t *out = malloc(sizeof(pwhdr2) + g_pw_len);
     if (!out) { pthread_mutex_unlock(&g_pw_mu); return -1; }
     // At most DM_VK_PREWARM_KEEP records, the newest: the oldest loaded ones go first (a key no run has needed for a while)
-    uint32_t good = 0; for (size_t o = 0; o < g_pw_len;) { pwrec r; memcpy(&r, g_pw_buf + o, sizeof r); if (!r.bad) good++; o += pw_size(&r); }
-    uint32_t keep = PSO_LIVE_GET(prewarm_keep, 16384u); uint32_t drop = keep > 0 && good > keep ? good - keep : 0;
-    for (size_t o = 0; o < g_pw_len;) { pwrec r; memcpy(&r, g_pw_buf + o, sizeof r); size_t sz = pw_size(&r);
-        if (!r.bad) { if (drop) drop--; else { memcpy(out + sizeof(pwhdr2) + len, g_pw_buf + o, sz); len += sz; n++; } } o += sz; }
+    _Static_assert(sizeof(pwrec) == 48 && offsetof(pwrec, bad) == 1 && offsetof(pwrec, klen) == 4, "rt-pso prewarm record");
+    if (!pn_pso_prewarm_save(g_pw_buf, g_pw_len, PSO_LIVE_GET(prewarm_keep, 16384u), out + sizeof(pwhdr2), &len, &n)) {
+        free(out);
+        pthread_mutex_unlock(&g_pw_mu);
+        return -1;
+    }
     g_pw_dirty = 0;
     pthread_mutex_unlock(&g_pw_mu);
     pwhdr2 h; memset(&h, 0, sizeof h); memcpy(h.magic, VKA_PW_MAGIC2, 8); h.gkey_size = sizeof(vka_gkey); h.n = n; h.layout = vka_pw_layout(); memcpy(out, &h, sizeof h);
@@ -2361,13 +2355,7 @@ static int shard_header_ok(const char *path, size_t *out_bytes) {
     if (!fseek(f, 0, SEEK_END)) {
         long sz = ftell(f);
         if (sz > 32 && (size_t)sz < PL_MAX_BYTES && !fseek(f, 0, SEEK_SET) && fread(hdr, 1, sizeof hdr, f) == sizeof hdr) {
-            uint32_t hl, ver, vendor, devid;
-            memcpy(&hl, hdr, 4);
-            memcpy(&ver, hdr + 4, 4);
-            memcpy(&vendor, hdr + 8, 4);
-            memcpy(&devid, hdr + 12, 4);
-            if (hl >= 32 && ver == VK_PIPELINE_CACHE_HEADER_VERSION_ONE && vendor == V.props.vendorID &&
-                devid == V.props.deviceID && !memcmp(hdr + 16, V.props.pipelineCacheUUID, VK_UUID_SIZE)) {
+            if (cache_matches(hdr, (size_t)sz)) {
                 if (out_bytes) *out_bytes = (size_t)sz;
                 ok = 1;
             }
@@ -2375,11 +2363,6 @@ static int shard_header_ok(const char *path, size_t *out_bytes) {
     }
     fclose(f);
     return ok;
-}
-static int shard_cmp(const void *a, const void *b) {
-    uint32_t x = ((const pp_shard_ent *)a)->idx;
-    uint32_t y = ((const pp_shard_ent *)b)->idx;
-    return x < y ? -1 : x > y ? 1 : 0;
 }
 static void shard_discover(size_t *out_total_bytes) {
     *out_total_bytes = 0;
@@ -2400,30 +2383,29 @@ static void shard_discover(size_t *out_total_bytes) {
     size_t blen = strlen(base);
     DIR *d = opendir(dir);
     if (!d) return;
+    // The writer emits one canonical name per index. Walk occupied slots in
+    // order without sorting large entries containing atomic fields.
+    uint8_t present[PP_MAX_SHARDS] = {0};
     struct dirent *de;
     while ((de = readdir(d))) {
-        const char *nm = de->d_name;
-        if (strncmp(nm, base, blen) || nm[blen] != '.' || nm[blen + 1] != 's') continue;
-        const char *p = nm + blen + 2;
-        if (*p < '0' || *p > '9') continue;
-        char *end = NULL;
-        unsigned long idx = strtoul(p, &end, 10);
-        if (!end || strcmp(end, ".bin") || idx >= PP_MAX_SHARDS) continue;
-        if (g_nshards >= PP_MAX_SHARDS) break;
+        if (strncmp(de->d_name, base, blen)) continue;
+        int idx = pn_pso_shard_index(de->d_name + blen, PP_MAX_SHARDS);
+        if (idx >= 0) present[idx] = 1;
+    }
+    closedir(d);
+    for (unsigned idx = 0; idx < PP_MAX_SHARDS; idx++) {
+        if (!present[idx]) continue;
         char full[1200];
-        if (snprintf(full, sizeof full, "%s/%s", dir, nm) >= (int)sizeof full) continue;
-        size_t sz = 0;
+        snprintf(full, sizeof full, "%s.s%04u.bin", g_pcl_path, idx);
+        size_t sz;
         if (!shard_header_ok(full, &sz)) continue;
         pp_shard_ent *e = &g_shards[g_nshards++];
         memset(e, 0, sizeof *e);
         snprintf(e->path, sizeof e->path, "%s", full);
-        e->idx = (uint32_t)idx;
         e->bytes = sz;
         *out_total_bytes += sz;
+        g_pcl_shard_next = idx + 1;
     }
-    closedir(d);
-    if (g_nshards > 1) qsort(g_shards, (size_t)g_nshards, sizeof g_shards[0], shard_cmp);
-    if (g_nshards > 0) g_pcl_shard_next = g_shards[g_nshards - 1].idx + 1;
 }
 // the pixel-input cover pairs (vka_ppcover.h) are prepared by default: their vertex shaders' parts are reused by the real programs' background builds. Hyrule
 // Warriors: Age of Calamity unseeded on the AYN Thor (2026-12-06): with them 22 misses, 681 draws skipped, longest wait 91 ms, ~7 ms a background build; without
@@ -2586,10 +2568,8 @@ static void pcl_open(void) {
     if (g_pcl_path[0]) snprintf(g_pcd_path, sizeof g_pcd_path, "%s.delta", g_pcl_path);
     size_t dn = 0; void *dd = g_pcl ? pl_slurp(g_pcd_path, &dn, PL_MAX_BYTES) : NULL; int dok = 0;
     if (dd && dn > 32 && vk.vkMergePipelineCaches && vk.vkDestroyPipelineCache) {
-        uint32_t hl, ver, vendor, devid; uint8_t uuid[VK_UUID_SIZE];
-        memcpy(&hl, dd, 4); memcpy(&ver, (uint8_t *)dd + 4, 4); memcpy(&vendor, (uint8_t *)dd + 8, 4); memcpy(&devid, (uint8_t *)dd + 12, 4); memcpy(uuid, (uint8_t *)dd + 16, VK_UUID_SIZE);
         VkPipelineCache tmp = VK_NULL_HANDLE; VkPipelineCacheCreateInfo di = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = dn, .pInitialData = dd};
-        if (hl >= 32 && ver == VK_PIPELINE_CACHE_HEADER_VERSION_ONE && vendor == V.props.vendorID && devid == V.props.deviceID && !memcmp(uuid, V.props.pipelineCacheUUID, VK_UUID_SIZE)
+        if (cache_matches(dd, dn)
             && !vk.vkCreatePipelineCache(V.dev, &di, NULL, &tmp)) {
             dok = !vk.vkMergePipelineCaches(V.dev, g_pcl, 1, &tmp);
             vk.vkDestroyPipelineCache(V.dev, tmp, NULL);
@@ -3022,7 +3002,6 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                                 pp_shard_ent *e = &g_shards[g_nshards++];
                                 memset(e, 0, sizeof *e);
                                 snprintf(e->path, sizeof e->path, "%s", spath);
-                                e->idx = idx;
                                 e->bytes = n;
                             }
                             pthread_rwlock_unlock(&g_pcl_rw);

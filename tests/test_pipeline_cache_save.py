@@ -40,20 +40,15 @@ static int rename_save(const char *from, const char *to) {
     if (mode == 3) { errno = EACCES; return -1; }
     return rename(from, to);
 }
-// Record shapes are irrelevant to save/retry ownership; keep one valid record.
-typedef struct { unsigned bad; } pwrec;
-typedef struct { char magic[8]; unsigned gkey_size, n, layout; } pwhdr2;
-typedef unsigned vka_gkey;
+#include "vka_pwlist.h"
+#include "pn_pso.h"
 static char g_pw_path[64] = "pipelines.keys";
 static pthread_mutex_t g_pw_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_pw_dirty;
 static pwrec record;
 static unsigned char *g_pw_buf = (unsigned char *)&record;
 static size_t g_pw_len = sizeof record;
-static size_t pw_size(const pwrec *r) { (void)r; return sizeof *r; }
-static unsigned vka_pw_layout(void) { return 1; }
-#define VKA_PW_MAGIC2 "PWTEST00"
-#define VKA_ENV(name, fallback) (fallback)
+#define PSO_LIVE_GET(name, fallback) (fallback)
 #define VRED(...) ((void)0)
 #define fopen open_save
 #define fwrite write_save
@@ -111,8 +106,11 @@ int main(void) {
 
 
 class PipelineCacheSave(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
+    @unittest.skipUnless(all(map(shutil.which, ('cc', 'make', 'cargo'))), 'host build tools required')
     def test_atomic_save_failures(self):
+        host = ROOT / 'engine/host/tests'
+        target = ROOT / 'crates/target/host-tests'
+        subprocess.run(['make', '-C', host, f'RT_TARGET={target}', 'rt-cargo'], check=True)
         source = (ROOT / 'engine/gfx/vk_android/vka_pso.c').read_text()
         start = source.index('static int pc_write_atomic(')
         helper = source[start:source.index('// The cache and the prewarm list', start)]
@@ -123,7 +121,10 @@ class PipelineCacheSave(unittest.TestCase):
             src, exe = path / 'save.c', path / 'save'
             src.write_text(HARNESS.replace('PRODUCTION', helper).replace('PREWARM', prewarm))
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                            '-pthread', '-fsanitize=address,undefined', str(src), '-o', str(exe)], check=True)
+                            '-pthread', '-fsanitize=address,undefined',
+                            '-I' + str(ROOT / 'engine/gfx/vk_android'), '-I' + str(ROOT / 'engine/include'),
+                            str(src), target / 'release/librt_host.a',
+                            '-ldl', '-lm', '-o', str(exe)], check=True)
             subprocess.run([str(exe)], cwd=td, check=True)
 
 

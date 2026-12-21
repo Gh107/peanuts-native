@@ -8,3 +8,4 @@ function	mtl_create_stats		ba5eb6f58a	gone			replaced by gpb_create_stats in ups
 function	mtl_hybrid_stats		ba5eb6f58a	gone			replaced by gpb_hybrid_stats in upstream #3446
 function	mtl_pso_line		ba5eb6f58a	gone			replaced by gpb_pso_line in upstream #3446
 branch	if (fs && variant == DMSH_VK_MOD_UINT_MIXED && k->samples <= 1 && s->key == UINT64_C(0x8094803e3085cb63) && vka_hal_defaults()->terrain_normal_centroid)	pstate_fill	ba5eb6f58a	gone			replaced by vka_hal_defaults()->terrain_normal_centroid and vka_shader_centroid_loc (upstream #3505)
+function	shard_cmp			gone			replaced by shard_discover walking the fixed slots in index order
