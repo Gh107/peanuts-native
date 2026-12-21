@@ -6,12 +6,17 @@
 //! - exact 5-trit BISE round-trip for all 243 trit tuples
 //! - exact QUANT_192 / QUANT_48 coverage and monotonicity
 //! - SPIR-V headers and `pn_tex_astc_spv` C ABI safety
-//! - void-extent lossless decode, valid block modes (no error color), and PSNR >= 32 dB
+//! - void-extent lossless decode, valid block modes (no error color), and PSNR checks
+//!   for BC1/BC2/BC3/BC7 (CEM 8/12) and BC4/BC5 (CEM 0/4, QUANT_256, mode 0x253/0x242/0x442)
 
 use rt_texture::pn_tex_astc_spv;
 
 // ---------- Independent Khronos DFS ASTC 4x4 LDR Decoder ----------
 
+const ASTC_W5: [u32; 32] = [
+    0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 34, 36, 38, 40, 42, 44, 46, 48, 50,
+    52, 54, 56, 58, 60, 62, 64,
+];
 const ASTC_W4: [u32; 16] = [0, 4, 8, 12, 17, 21, 25, 29, 35, 39, 43, 47, 52, 56, 60, 64];
 const ASTC_W2: [u32; 4] = [0, 21, 43, 64];
 
@@ -136,7 +141,7 @@ fn decode_weight_range(block_mode: u32) -> Result<(u32, u32, u32, u32), &'static
         (0, 4) => 2,
         (0, 7) => 3,
         (1, 4) => 4,
-        (1, 0) => 5,
+        (1, 7) => 5,
         _ => return Err("unsupported weight quantization"),
     };
     Ok((w, ht, d, wbits))
@@ -197,14 +202,16 @@ fn decode_astc_4x4(blk: [u32; 4]) -> Result<[[u8; 4]; 16], &'static str> {
     }
     let cem = (blk[0] >> 13) & 15;
     let num_ep = match cem {
+        0 => 2usize,
+        4 => 4usize,
         8 => 6usize,
         12 => 8usize,
         _ => return Err("unexpected CEM"),
     };
     let num_weights = 16usize * if dual != 0 { 2 } else { 1 };
     let total_wbits = num_weights as u32 * wbits;
-    if total_wbits > 64 {
-        return Err("weight bits exceed 64 in test decoder");
+    if total_wbits > 80 {
+        return Err("weight bits exceed 80 in test decoder");
     }
     let extra_ccs_bits = if dual != 0 { 2 } else { 0 };
     let avail_ep = 128 - 17 - total_wbits - extra_ccs_bits;
@@ -212,6 +219,12 @@ fn decode_astc_4x4(blk: [u32; 4]) -> Result<[[u8; 4]; 16], &'static str> {
     let (nb, has_trit, _used_ep) = color_quant_bits(num_ep, avail_ep)?;
     // Verify exact expected levels so decoder doesn't silently accept mis-packed headers.
     let ep_vals: Vec<u32> = match (nb, has_trit) {
+        (8, false) => {
+            let mut pos = 17u32;
+            (0..num_ep)
+                .map(|_| read_bits_128(blk, &mut pos, 8))
+                .collect()
+        }
         (6, true) => decode_bise_trits(blk, 17, num_ep, 6)
             .into_iter()
             .map(|(m, t)| unquant_192(m, t))
@@ -223,41 +236,57 @@ fn decode_astc_4x4(blk: [u32; 4]) -> Result<[[u8; 4]; 16], &'static str> {
         _ => return Err("unexpected endpoint quantization selected"),
     };
 
-    let (mut e0, mut e1) = if cem == 8 {
-        (
+    let (e0, e1) = match cem {
+        0 => (
+            [ep_vals[0], ep_vals[0], ep_vals[0], 255],
+            [ep_vals[1], ep_vals[1], ep_vals[1], 255],
+        ),
+        4 => (
+            [ep_vals[0], ep_vals[0], ep_vals[0], ep_vals[2]],
+            [ep_vals[1], ep_vals[1], ep_vals[1], ep_vals[3]],
+        ),
+        8 => (
             [ep_vals[0], ep_vals[2], ep_vals[4], 255],
             [ep_vals[1], ep_vals[3], ep_vals[5], 255],
-        )
-    } else {
-        (
+        ),
+        12 => (
             [ep_vals[0], ep_vals[2], ep_vals[4], ep_vals[6]],
             [ep_vals[1], ep_vals[3], ep_vals[5], ep_vals[7]],
-        )
+        ),
+        _ => return Err("unexpected CEM"),
     };
-    if e0[0] + e0[1] + e0[2] > e1[0] + e1[1] + e1[2] {
-        // Blue contraction check (encoder should always avoid this).
+    if (cem == 8 || cem == 12) && e0[0] + e0[1] + e0[2] > e1[0] + e1[1] + e1[2] {
+        // Blue contraction check (encoder should always avoid this for RGB/RGBA CEMs).
         return Err("unexpected blue contraction");
     }
-    let _ = (&mut e0, &mut e1);
 
     let ccs = if dual != 0 { (blk[1] >> 30) & 3 } else { 0 };
 
     // Unpack bit-reversed weight stream from bits [127 : 128-total_wbits].
     let w_lo = blk[3].reverse_bits();
-    let w_hi = blk[2].reverse_bits();
-    let wstream = (w_lo as u64) | ((w_hi as u64) << 32);
+    let w_mid = blk[2].reverse_bits();
+    let w_hi = blk[1].reverse_bits() & 0xFFFF;
+    let wstream = (w_lo as u128) | ((w_mid as u128) << 32) | ((w_hi as u128) << 64);
 
     let mut out = [[0u8; 4]; 16];
     for (i, px_out) in out.iter_mut().enumerate() {
         if dual == 0 {
-            let q = ((wstream >> (i * wbits as usize)) & ((1u64 << wbits) - 1)) as usize;
-            let w = ASTC_W4[q];
+            let q = ((wstream >> (i * wbits as usize)) & ((1u128 << wbits) - 1)) as usize;
+            let w = match wbits {
+                4 => ASTC_W4[q],
+                5 => ASTC_W5[q],
+                _ => return Err("unexpected single-plane weight width"),
+            };
             for (c, ch) in px_out.iter_mut().enumerate() {
                 *ch = ((e0[c] * (64 - w) + e1[c] * w + 32) >> 6) as u8;
             }
         } else {
-            let q0 = ((wstream >> (i * 2 * wbits as usize)) & ((1u64 << wbits) - 1)) as usize;
-            let q1 = ((wstream >> ((i * 2 + 1) * wbits as usize)) & ((1u64 << wbits) - 1)) as usize;
+            let q0 = ((wstream >> (i * 2 * wbits as usize)) & ((1u128 << wbits) - 1)) as usize;
+            let q1 =
+                ((wstream >> ((i * 2 + 1) * wbits as usize)) & ((1u128 << wbits) - 1)) as usize;
+            if wbits != 2 {
+                return Err("unexpected dual-plane weight width");
+            }
             let w0 = ASTC_W2[q0];
             let w1 = ASTC_W2[q1];
             for (c, ch) in px_out.iter_mut().enumerate() {
@@ -873,6 +902,297 @@ fn psnr_rgba(orig: &[[u8; 4]; 16], dec: &[[u8; 4]; 16]) -> f64 {
     20.0 * (255.0 / mse.sqrt()).log10()
 }
 
+fn decode_rgtc_unorm(w0: u32, w1: u32) -> [u8; 16] {
+    let e0 = w0 & 0xFF;
+    let e1 = (w0 >> 8) & 0xFF;
+    let mut pal = [0u32; 8];
+    pal[0] = e0;
+    pal[1] = e1;
+    if e0 > e1 {
+        for i in 1..=6u32 {
+            pal[(i + 1) as usize] = ((7 - i) * e0 + i * e1 + 3) / 7;
+        }
+    } else {
+        for i in 1..=4u32 {
+            pal[(i + 1) as usize] = ((5 - i) * e0 + i * e1 + 2) / 5;
+        }
+        pal[6] = 0;
+        pal[7] = 255;
+    }
+    let lo = (w0 >> 16) | (w1 << 16);
+    let hi = w1 >> 16;
+    let mut out = [0u8; 16];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let bit_off = i as u32 * 3;
+        let idx = if bit_off < 32 {
+            let mut v = lo >> bit_off;
+            if bit_off + 3 > 32 {
+                v |= hi << (32 - bit_off);
+            }
+            v
+        } else {
+            hi >> (bit_off - 32)
+        };
+        *slot = pal[(idx & 7) as usize] as u8;
+    }
+    out
+}
+
+fn pack_rgtc_block(e0: u8, e1: u8, idx: [u8; 16]) -> (u32, u32) {
+    let mut bits = 0u64;
+    for (i, &k) in idx.iter().enumerate() {
+        bits |= ((k & 7) as u64) << (i * 3);
+    }
+    let w0 = (e0 as u32) | ((e1 as u32) << 8) | (((bits & 0xFFFF) as u32) << 16);
+    let w1 = (bits >> 16) as u32;
+    (w0, w1)
+}
+
+fn clamp_mip_tail_ch(ch: [u8; 16], pw: usize, ph: usize) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for y in 0..4 {
+        let sy = y.min(ph - 1);
+        for x in 0..4 {
+            let sx = x.min(pw - 1);
+            out[y * 4 + x] = ch[sy * 4 + sx];
+        }
+    }
+    out
+}
+
+fn encode_void_extent_blk(c: [u8; 4]) -> [u32; 4] {
+    let r16 = ((c[0] as u32) << 8) | c[0] as u32;
+    let g16 = ((c[1] as u32) << 8) | c[1] as u32;
+    let b16 = ((c[2] as u32) << 8) | c[2] as u32;
+    let a16 = ((c[3] as u32) << 8) | c[3] as u32;
+    [
+        0xFFFF_FDFC,
+        0xFFFF_FFFF,
+        (g16 << 16) | r16,
+        (a16 << 16) | b16,
+    ]
+}
+
+fn encode_bc4_cem0(r: &[u8; 16]) -> [u32; 4] {
+    let rmin = *r.iter().min().unwrap() as u32;
+    let rmax = *r.iter().max().unwrap() as u32;
+    if rmin == rmax {
+        return encode_void_extent_blk([rmin as u8, rmin as u8, rmin as u8, 255]);
+    }
+    let mut q = [0u32; 16];
+    for i in 0..16 {
+        let ri = r[i] as u32;
+        let mut best = (0u32, u32::MAX);
+        for (wq, &w) in ASTC_W5.iter().enumerate() {
+            let est = (rmin * (64 - w) + rmax * w + 32) >> 6;
+            let err = est.abs_diff(ri);
+            if err < best.1 {
+                best = (wq as u32, err);
+            }
+        }
+        q[i] = best.0;
+    }
+    let mut out = [0u32; 4];
+    let mut pos = 0;
+    write_bits(&mut out, &mut pos, 0x253, 11);
+    write_bits(&mut out, &mut pos, 0, 2);
+    write_bits(&mut out, &mut pos, 0, 4);
+    write_bits(&mut out, &mut pos, rmin, 8);
+    write_bits(&mut out, &mut pos, rmax, 8);
+
+    let (mut w0, mut w1, mut w2) = (0u32, 0u32, 0u32);
+    for (i, &qv_raw) in q.iter().enumerate() {
+        let bit_off = i as u32 * 5;
+        let qv = qv_raw & 31;
+        if bit_off < 32 {
+            w0 |= qv << bit_off;
+            if bit_off + 5 > 32 {
+                w1 |= qv >> (32 - bit_off);
+            }
+        } else if bit_off < 64 {
+            let s = bit_off - 32;
+            w1 |= qv << s;
+            if s + 5 > 32 {
+                w2 |= qv >> (32 - s);
+            }
+        } else {
+            w2 |= qv << (bit_off - 64);
+        }
+    }
+    out[3] = w0.reverse_bits();
+    out[2] = w1.reverse_bits();
+    out[1] |= w2.reverse_bits();
+    out
+}
+
+fn encode_bc5_cem4(r: &[u8; 16], g: &[u8; 16]) -> [u32; 4] {
+    let rmin = *r.iter().min().unwrap() as u32;
+    let rmax = *r.iter().max().unwrap() as u32;
+    let gmin = *g.iter().min().unwrap() as u32;
+    let gmax = *g.iter().max().unwrap() as u32;
+    if rmin == rmax && gmin == gmax {
+        return encode_void_extent_blk([rmin as u8, rmin as u8, rmin as u8, gmin as u8]);
+    }
+
+    let mr: f32 = r.iter().map(|&v| v as f32).sum::<f32>() / 16.0;
+    let mg: f32 = g.iter().map(|&v| v as f32).sum::<f32>() / 16.0;
+    let cov: f32 = (0..16)
+        .map(|i| (r[i] as f32 - mr) * (g[i] as f32 - mg))
+        .sum();
+    let mut l0_1 = rmin;
+    let mut l1_1 = rmax;
+    let (mut a0_1, mut a1_1) = if cov < 0.0 {
+        (gmax, gmin)
+    } else {
+        (gmin, gmax)
+    };
+    let dr = l1_1 as f32 - l0_1 as f32;
+    let da = a1_1 as f32 - a0_1 as f32;
+    let d2 = dr * dr + da * da;
+    let mut q1 = [0u32; 16];
+    for i in 0..16 {
+        let t = if d2 > 1e-5 {
+            (((r[i] as f32 - l0_1 as f32) * dr + (g[i] as f32 - a0_1 as f32) * da) / d2)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        q1[i] = (t * 15.0).round() as u32;
+    }
+    let (mut a00, mut a01, mut a11) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut br0, mut br1, mut bg0, mut bg1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for i in 0..16 {
+        let w = ASTC_W4[q1[i] as usize] as f32 / 64.0;
+        let iw = 1.0 - w;
+        a00 += iw * iw;
+        a01 += iw * w;
+        a11 += w * w;
+        br0 += iw * r[i] as f32;
+        br1 += w * r[i] as f32;
+        bg0 += iw * g[i] as f32;
+        bg1 += w * g[i] as f32;
+    }
+    let det = a00 * a11 - a01 * a01;
+    if det > 1e-4 {
+        let inv = 1.0 / det;
+        l0_1 = ((a11 * br0 - a01 * br1) * inv).round().clamp(0.0, 255.0) as u32;
+        l1_1 = ((a00 * br1 - a01 * br0) * inv).round().clamp(0.0, 255.0) as u32;
+        a0_1 = ((a11 * bg0 - a01 * bg1) * inv).round().clamp(0.0, 255.0) as u32;
+        a1_1 = ((a00 * bg1 - a01 * bg0) * inv).round().clamp(0.0, 255.0) as u32;
+    }
+    let mut sse1 = 0u32;
+    for i in 0..16 {
+        let mut best = (0u32, u32::MAX);
+        for (wq, &w) in ASTC_W4.iter().enumerate() {
+            let iw = 64 - w;
+            let el = (l0_1 * iw + l1_1 * w + 32) >> 6;
+            let ea = (a0_1 * iw + a1_1 * w + 32) >> 6;
+            let dlr = el as i32 - r[i] as i32;
+            let dag = ea as i32 - g[i] as i32;
+            let sse = (dlr * dlr + dag * dag) as u32;
+            if sse < best.1 {
+                best = (wq as u32, sse);
+            }
+        }
+        q1[i] = best.0;
+        sse1 += best.1;
+    }
+
+    let (mut qr, mut qa) = ([0u32; 16], [0u32; 16]);
+    let mut ssed = 0u32;
+    for i in 0..16 {
+        let mut br = (0u32, u32::MAX);
+        for (wq, &w) in ASTC_W2.iter().enumerate() {
+            let iw = 64 - w;
+            let el = (rmin * iw + rmax * w + 32) >> 6;
+            let df = el as i32 - r[i] as i32;
+            let sse = (df * df) as u32;
+            if sse < br.1 {
+                br = (wq as u32, sse);
+            }
+        }
+        let mut ba = (0u32, u32::MAX);
+        for (wq, &w) in ASTC_W2.iter().enumerate() {
+            let iw = 64 - w;
+            let ea = (gmin * iw + gmax * w + 32) >> 6;
+            let df = ea as i32 - g[i] as i32;
+            let sse = (df * df) as u32;
+            if sse < ba.1 {
+                ba = (wq as u32, sse);
+            }
+        }
+        qr[i] = br.0;
+        qa[i] = ba.0;
+        ssed += br.1 + ba.1;
+    }
+
+    let mut out = [0u32; 4];
+    let mut pos = 0;
+    if ssed < sse1 {
+        write_bits(&mut out, &mut pos, 0x442, 11);
+        write_bits(&mut out, &mut pos, 0, 2);
+        write_bits(&mut out, &mut pos, 4, 4);
+        write_bits(&mut out, &mut pos, rmin, 8);
+        write_bits(&mut out, &mut pos, rmax, 8);
+        write_bits(&mut out, &mut pos, gmin, 8);
+        write_bits(&mut out, &mut pos, gmax, 8);
+        out[1] |= 3 << 30;
+        let (mut w_lo, mut w_hi) = (0u32, 0u32);
+        for i in 0..8 {
+            w_lo |= ((qr[i] & 3) | ((qa[i] & 3) << 2)) << (i * 4);
+            w_hi |= ((qr[i + 8] & 3) | ((qa[i + 8] & 3) << 2)) << (i * 4);
+        }
+        out[3] = w_lo.reverse_bits();
+        out[2] = w_hi.reverse_bits();
+    } else {
+        write_bits(&mut out, &mut pos, 0x242, 11);
+        write_bits(&mut out, &mut pos, 0, 2);
+        write_bits(&mut out, &mut pos, 4, 4);
+        write_bits(&mut out, &mut pos, l0_1, 8);
+        write_bits(&mut out, &mut pos, l1_1, 8);
+        write_bits(&mut out, &mut pos, a0_1, 8);
+        write_bits(&mut out, &mut pos, a1_1, 8);
+        let (mut w_lo, mut w_hi) = (0u32, 0u32);
+        for i in 0..8 {
+            w_lo |= (q1[i] & 15) << (i * 4);
+            w_hi |= (q1[i + 8] & 15) << (i * 4);
+        }
+        out[3] = w_lo.reverse_bits();
+        out[2] = w_hi.reverse_bits();
+    }
+    out
+}
+
+fn psnr_bc4(orig: &[u8; 16], dec: &[[u8; 4]; 16]) -> f64 {
+    let mut sse = 0.0f64;
+    for i in 0..16 {
+        assert_eq!(dec[i][0], dec[i][1]);
+        assert_eq!(dec[i][0], dec[i][2]);
+        assert_eq!(dec[i][3], 255);
+        let d = orig[i] as f64 - dec[i][0] as f64;
+        sse += d * d;
+    }
+    if sse == 0.0 {
+        return f64::INFINITY;
+    }
+    20.0 * (255.0 / (sse / 16.0).sqrt()).log10()
+}
+
+fn psnr_bc5(orig_r: &[u8; 16], orig_g: &[u8; 16], dec: &[[u8; 4]; 16]) -> f64 {
+    let mut sse = 0.0f64;
+    for i in 0..16 {
+        assert_eq!(dec[i][0], dec[i][1]);
+        assert_eq!(dec[i][0], dec[i][2]);
+        let dr = orig_r[i] as f64 - dec[i][0] as f64;
+        let dg = orig_g[i] as f64 - dec[i][3] as f64;
+        sse += dr * dr + dg * dg;
+    }
+    if sse == 0.0 {
+        return f64::INFINITY;
+    }
+    20.0 * (255.0 / (sse / 32.0).sqrt()).log10()
+}
+
 // ---------- Tests ----------
 
 #[test]
@@ -1042,17 +1362,167 @@ fn astc_4x4_decoder_proof_and_psnr() {
 }
 
 #[test]
+fn bc4_cem0_and_bc5_cem4_roundtrip_and_psnr() {
+    // 1. RGTC UNORM decoder exactness (both e0 > e1 8-level and e0 <= e1 6-level + 0/255).
+    let (w0_8, w1_8) = pack_rgtc_block(255, 0, [0, 1, 2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 1, 0]);
+    let dec8 = decode_rgtc_unorm(w0_8, w1_8);
+    assert_eq!(
+        dec8,
+        [
+            255, 0, 219, 182, 146, 109, 73, 36, 36, 73, 109, 146, 182, 219, 0, 255
+        ]
+    );
+    let (w0_6, w1_6) = pack_rgtc_block(50, 200, [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 6, 7, 2, 3, 4, 5]);
+    let dec6 = decode_rgtc_unorm(w0_6, w1_6);
+    assert_eq!(
+        dec6,
+        [
+            50, 200, 80, 110, 140, 170, 0, 255, 50, 200, 0, 255, 80, 110, 140, 170
+        ]
+    );
+
+    // 2. BC4 constant block -> exact void-extent [r0, r0, r0, 255].
+    let bc4_const = [137u8; 16];
+    let blk_c4 = encode_bc4_cem0(&bc4_const);
+    assert_eq!(blk_c4[0] & 0x1FF, 0x1FC);
+    let dec_c4 = decode_astc_4x4(blk_c4).expect("valid BC4 void-extent");
+    assert_eq!(dec_c4, [[137, 137, 137, 255]; 16]);
+
+    // 3. BC4 varying blocks (mode 0x253, CEM 0, QUANT_256).
+    let bc4_8lvl = dec8;
+    let blk_bc4_8 = encode_bc4_cem0(&bc4_8lvl);
+    assert_eq!(blk_bc4_8[0] & 0x7FF, 0x253);
+    assert_eq!((blk_bc4_8[0] >> 13) & 15, 0);
+    let p_bc4_8 = psnr_bc4(&bc4_8lvl, &decode_astc_4x4(blk_bc4_8).expect("valid BC4"));
+    eprintln!("PSNR bc4_full_8lvl = {p_bc4_8:.2} dB (mode=0x253)");
+    assert!(p_bc4_8 >= 40.0, "BC4 8-level PSNR too low: {p_bc4_8:.2}");
+
+    let bc4_ramp: [u8; 16] = core::array::from_fn(|i| (i * 17) as u8);
+    let blk_bc4_r = encode_bc4_cem0(&bc4_ramp);
+    let p_bc4_r = psnr_bc4(&bc4_ramp, &decode_astc_4x4(blk_bc4_r).expect("valid BC4"));
+    eprintln!("PSNR bc4_full_ramp = {p_bc4_r:.2} dB");
+    assert!(p_bc4_r >= 40.0, "BC4 ramp PSNR too low: {p_bc4_r:.2}");
+
+    let bc4_mid: [u8; 16] = core::array::from_fn(|i| 80 + (i * 5) as u8);
+    let p_bc4_m = psnr_bc4(
+        &bc4_mid,
+        &decode_astc_4x4(encode_bc4_cem0(&bc4_mid)).unwrap(),
+    );
+    eprintln!("PSNR bc4_mid_ramp = {p_bc4_m:.2} dB");
+    assert!(p_bc4_m >= 40.0, "BC4 mid ramp PSNR too low: {p_bc4_m:.2}");
+
+    let bc4_noisy = dec6;
+    let p_bc4_n = psnr_bc4(
+        &bc4_noisy,
+        &decode_astc_4x4(encode_bc4_cem0(&bc4_noisy)).unwrap(),
+    );
+    eprintln!("PSNR bc4_6lvl_0_255 = {p_bc4_n:.2} dB");
+    assert!(p_bc4_n >= 40.0, "BC4 6-level PSNR too low: {p_bc4_n:.2}");
+
+    // 4. BC4 odd mip-tail edge clamp (2x3 valid sub-rect; constant valid region -> void-extent).
+    let mut bc4_tail = [0xEEu8; 16];
+    for y in 0..3 {
+        for x in 0..2 {
+            bc4_tail[y * 4 + x] = 91;
+        }
+    }
+    let bc4_clamped = clamp_mip_tail_ch(bc4_tail, 2, 3);
+    assert_eq!(bc4_clamped, [91u8; 16]);
+    let dec_t4 = decode_astc_4x4(encode_bc4_cem0(&bc4_clamped)).expect("valid BC4 tail");
+    assert_eq!(dec_t4, [[91, 91, 91, 255]; 16]);
+
+    // 5. BC5 constant block -> exact void-extent [r0, r0, r0, g0].
+    let bc5_r_c = [64u8; 16];
+    let bc5_g_c = [192u8; 16];
+    let blk_c5 = encode_bc5_cem4(&bc5_r_c, &bc5_g_c);
+    assert_eq!(blk_c5[0] & 0x1FF, 0x1FC);
+    let dec_c5 = decode_astc_4x4(blk_c5).expect("valid BC5 void-extent");
+    assert_eq!(dec_c5, [[64, 64, 64, 192]; 16]);
+
+    // 6. BC5 uncorrelated RG normal map -> dual-plane 0x442, CEM 4, CCS=3, QUANT_256.
+    let bc5_r_uncorr: [u8; 16] = core::array::from_fn(|i| ((i % 4) * 85) as u8);
+    let bc5_g_uncorr: [u8; 16] = core::array::from_fn(|i| ((i / 4) * 85) as u8);
+    let blk_u5 = encode_bc5_cem4(&bc5_r_uncorr, &bc5_g_uncorr);
+    assert_eq!(blk_u5[0] & 0x7FF, 0x442);
+    assert_eq!((blk_u5[0] >> 13) & 15, 4);
+    assert_eq!((blk_u5[1] >> 30) & 3, 3);
+    let p_u5 = psnr_bc5(
+        &bc5_r_uncorr,
+        &bc5_g_uncorr,
+        &decode_astc_4x4(blk_u5).expect("valid BC5 dual-plane"),
+    );
+    eprintln!("PSNR bc5_uncorr_normal = {p_u5:.2} dB (mode=0x442)");
+    assert!(p_u5 >= 36.0, "BC5 uncorrelated PSNR too low: {p_u5:.2}");
+
+    // 7. BC5 tangent-space normal map (gentle uncorrelated X/Y slopes around 128).
+    let bc5_r_norm: [u8; 16] =
+        core::array::from_fn(|i| (88 + (i % 4) as i32 * 26 + (i / 4) as i32 * 2) as u8);
+    let bc5_g_norm: [u8; 16] =
+        core::array::from_fn(|i| (93 + (i / 4) as i32 * 24 - (i % 4) as i32 * 3) as u8);
+    let blk_n5 = encode_bc5_cem4(&bc5_r_norm, &bc5_g_norm);
+    let p_n5 = psnr_bc5(
+        &bc5_r_norm,
+        &bc5_g_norm,
+        &decode_astc_4x4(blk_n5).expect("valid BC5 normal map"),
+    );
+    eprintln!(
+        "PSNR bc5_tangent_normal = {p_n5:.2} dB (mode=0x{:03X})",
+        blk_n5[0] & 0x7FF
+    );
+    assert!(p_n5 >= 36.0, "BC5 tangent normal PSNR too low: {p_n5:.2}");
+
+    // 8. BC5 positively and negatively correlated ramps -> single-plane 0x242, CEM 4, QUANT_256.
+    let bc5_r_pos: [u8; 16] = core::array::from_fn(|i| (i * 17) as u8);
+    let bc5_g_pos: [u8; 16] = core::array::from_fn(|i| (i * 17) as u8);
+    let blk_cp = encode_bc5_cem4(&bc5_r_pos, &bc5_g_pos);
+    assert_eq!(blk_cp[0] & 0x7FF, 0x242);
+    assert_eq!((blk_cp[0] >> 13) & 15, 4);
+    let p_cp = psnr_bc5(
+        &bc5_r_pos,
+        &bc5_g_pos,
+        &decode_astc_4x4(blk_cp).expect("valid BC5 corr+"),
+    );
+    eprintln!("PSNR bc5_corr_pos = {p_cp:.2} dB (mode=0x242)");
+    assert!(p_cp >= 36.0, "BC5 corr+ PSNR too low: {p_cp:.2}");
+
+    let bc5_g_neg: [u8; 16] = core::array::from_fn(|i| 255 - (i * 17) as u8);
+    let blk_cn = encode_bc5_cem4(&bc5_r_pos, &bc5_g_neg);
+    assert_eq!(blk_cn[0] & 0x7FF, 0x242);
+    let p_cn = psnr_bc5(
+        &bc5_r_pos,
+        &bc5_g_neg,
+        &decode_astc_4x4(blk_cn).expect("valid BC5 corr-"),
+    );
+    eprintln!("PSNR bc5_corr_neg = {p_cn:.2} dB (mode=0x242)");
+    assert!(p_cn >= 36.0, "BC5 corr- PSNR too low: {p_cn:.2}");
+
+    // 9. BC5 odd mip-tail edge clamp (1x2 valid sub-rect; garbage outside must be ignored).
+    let mut bc5_tail_r = [0xFAu8; 16];
+    let mut bc5_tail_g = [0x05u8; 16];
+    bc5_tail_r[0] = 40;
+    bc5_tail_g[0] = 210;
+    bc5_tail_r[4] = 40;
+    bc5_tail_g[4] = 210;
+    let clamped_r = clamp_mip_tail_ch(bc5_tail_r, 1, 2);
+    let clamped_g = clamp_mip_tail_ch(bc5_tail_g, 1, 2);
+    let dec_t5 = decode_astc_4x4(encode_bc5_cem4(&clamped_r, &clamped_g)).expect("valid BC5 tail");
+    assert_eq!(dec_t5, [[40, 40, 40, 210]; 16]);
+}
+
+#[test]
 fn spirv_blobs_and_ffi_are_valid() {
     let mut len_a = 0usize;
     let mut len_b = 0usize;
     let ptr_a = unsafe { pn_tex_astc_spv(0, &mut len_a) };
     let ptr_b = unsafe { pn_tex_astc_spv(1, &mut len_b) };
-    assert!(!ptr_a.is_null() && len_a > 0);
-    assert!(!ptr_b.is_null() && len_b > 0);
+    assert!(!ptr_a.is_null() && len_a >= 20_000);
+    assert!(!ptr_b.is_null() && len_b >= 20_000);
     let spv_a = unsafe { core::slice::from_raw_parts(ptr_a, len_a) };
     let spv_b = unsafe { core::slice::from_raw_parts(ptr_b, len_b) };
     assert_eq!(spv_a[0], 0x0723_0203, "Path A SPIR-V magic");
     assert_eq!(spv_b[0], 0x0723_0203, "Path B SPIR-V magic");
+    assert_eq!(spv_a[1], 0x0001_0300, "Path A SPIR-V 1.3 (Vulkan 1.1)");
+    assert_eq!(spv_b[1], 0x0001_0300, "Path B SPIR-V 1.3 (Vulkan 1.1)");
 
     let mut len_bad = 42usize;
     let ptr_bad = unsafe { pn_tex_astc_spv(2, &mut len_bad) };

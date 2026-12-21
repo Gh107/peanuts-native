@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// Clean-room 1-pass BC1/BC2/BC3/BC7 -> ASTC 4x4 LDR compute transcoder.
+// Clean-room 1-pass BC1/BC2/BC3/BC4/BC5/BC7 -> ASTC 4x4 LDR compute transcoder.
 // Implemented strictly from the public Khronos Data Format Specification:
-// - BPTC / S3TC (BC1, BC2, BC3, BC7 modes 0..7)
-// - ASTC LDR 2D 4x4 (void-extent, CEM 8 single-plane, CEM 12 single/dual-plane)
+// - BPTC / RGTC / S3TC (BC1, BC2, BC3, BC4, BC5, BC7 modes 0..7)
+// - ASTC LDR 2D 4x4 (void-extent, CEM 0/4 single/dual-plane, CEM 8 single-plane, CEM 12 single/dual-plane)
 //
 // Compile variants:
 //   -DPATH_IMAGE=0  Path A: std430 writeonly storage buffer of uvec4 blocks
@@ -104,26 +104,25 @@ void decode_bc2(uvec4 blk, out uvec4 px[16]) {
     }
 }
 
-void decode_bc3(uvec4 blk, out uvec4 px[16]) {
-    decode_bc1(blk.z, blk.w, false, px);
-    uint a0 = blk.x & 0xFFu;
-    uint a1 = (blk.x >> 8u) & 0xFFu;
-    uint apal[8];
-    apal[0] = a0;
-    apal[1] = a1;
-    if (a0 > a1) {
+void decode_rgtc_unorm(uint w0, uint w1, out uint val[16]) {
+    uint e0 = w0 & 0xFFu;
+    uint e1 = (w0 >> 8u) & 0xFFu;
+    uint pal[8];
+    pal[0] = e0;
+    pal[1] = e1;
+    if (e0 > e1) {
         for (uint i = 1u; i <= 6u; i++) {
-            apal[i + 1u] = ((7u - i) * a0 + i * a1 + 3u) / 7u;
+            pal[i + 1u] = ((7u - i) * e0 + i * e1 + 3u) / 7u;
         }
     } else {
         for (uint i = 1u; i <= 4u; i++) {
-            apal[i + 1u] = ((5u - i) * a0 + i * a1 + 2u) / 5u;
+            pal[i + 1u] = ((5u - i) * e0 + i * e1 + 2u) / 5u;
         }
-        apal[6] = 0u;
-        apal[7] = 255u;
+        pal[6] = 0u;
+        pal[7] = 255u;
     }
-    uint lo = (blk.x >> 16u) | (blk.y << 16u);
-    uint hi = blk.y >> 16u;
+    uint lo = (w0 >> 16u) | (w1 << 16u);
+    uint hi = w1 >> 16u;
     for (uint i = 0u; i < 16u; i++) {
         uint bit_off = i * 3u;
         uint idx;
@@ -135,7 +134,16 @@ void decode_bc3(uvec4 blk, out uvec4 px[16]) {
         } else {
             idx = hi >> (bit_off - 32u);
         }
-        px[i].a = apal[idx & 7u];
+        val[i] = pal[idx & 7u];
+    }
+}
+
+void decode_bc3(uvec4 blk, out uvec4 px[16]) {
+    decode_bc1(blk.z, blk.w, false, px);
+    uint alpha[16];
+    decode_rgtc_unorm(blk.x, blk.y, alpha);
+    for (uint i = 0u; i < 16u; i++) {
+        px[i].a = alpha[i];
     }
 }
 
@@ -330,6 +338,13 @@ void decode_bc7(uvec4 blk, out uvec4 px[16]) {
 }
 
 // ---------- ASTC 4x4 LDR Encoder (Khronos DFS Section 23) ----------
+
+const uint ASTC_W5[32] = uint[32](
+     0u,  2u,  4u,  6u,  8u, 10u, 12u, 14u,
+    16u, 18u, 20u, 22u, 24u, 26u, 28u, 30u,
+    34u, 36u, 38u, 40u, 42u, 44u, 46u, 48u,
+    50u, 52u, 54u, 56u, 58u, 60u, 62u, 64u
+);
 
 const uint ASTC_W4[16] = uint[16](
     0u, 4u, 8u, 12u, 17u, 21u, 25u, 29u, 35u, 39u, 43u, 47u, 52u, 56u, 60u, 64u
@@ -950,6 +965,237 @@ uvec4 encode_alpha_cem12(uvec4 px[16]) {
     return out_blk;
 }
 
+uvec4 encode_bc4_cem0(uint r[16]) {
+    uint rmin = 255u, rmax = 0u;
+    for (uint i = 0u; i < 16u; i++) {
+        rmin = min(rmin, r[i]);
+        rmax = max(rmax, r[i]);
+    }
+    if (rmin == rmax) {
+        return encode_void_extent(uvec4(rmin, rmin, rmin, 255u));
+    }
+
+    uint q[16];
+    for (uint i = 0u; i < 16u; i++) {
+        uint best_err = 0xFFFFFFFFu;
+        uint best_q = 0u;
+        for (uint wq = 0u; wq < 32u; wq++) {
+            uint w = ASTC_W5[wq];
+            uint est = (rmin * (64u - w) + rmax * w + 32u) >> 6u;
+            uint err = (est > r[i]) ? (est - r[i]) : (r[i] - est);
+            if (err < best_err) {
+                best_err = err;
+                best_q = wq;
+            }
+        }
+        q[i] = best_q;
+    }
+
+    // Block mode 0x253: 4x4 weight grid, D=0, H=1, R=111 (0..31, 5-bit weights = 80 bits).
+    // Header: block_mode[10:0] | part_count-1=00[12:11] | CEM=0[16:13] (17 bits total).
+    // Available endpoint bits: 128 - 17 - 80 = 31 -> QUANT_256 (2 * 8 = 16 bits, zero trits).
+    // CEM 0 has no blue contraction; endpoints (l0, l1) are exact 8-bit values.
+    uvec4 out_blk = uvec4(0u);
+    uint pos = 0u;
+    write_bits(out_blk, pos, 0x253u, 11u);
+    write_bits(out_blk, pos, 0u, 2u);
+    write_bits(out_blk, pos, 0u, 4u);
+    write_bits(out_blk, pos, rmin, 8u);
+    write_bits(out_blk, pos, rmax, 8u);
+
+    // Pack 16 x 5-bit weights (80 bits) into bits [127:48] in bit-reversed order.
+    uint w0 = 0u, w1 = 0u, w2 = 0u;
+    for (uint i = 0u; i < 16u; i++) {
+        uint bit_off = i * 5u;
+        uint qv = q[i] & 31u;
+        if (bit_off < 32u) {
+            w0 |= qv << bit_off;
+            if (bit_off + 5u > 32u) {
+                w1 |= qv >> (32u - bit_off);
+            }
+        } else if (bit_off < 64u) {
+            uint s = bit_off - 32u;
+            w1 |= qv << s;
+            if (s + 5u > 32u) {
+                w2 |= qv >> (32u - s);
+            }
+        } else {
+            w2 |= qv << (bit_off - 64u);
+        }
+    }
+    out_blk.w = bitfieldReverse(w0);
+    out_blk.z = bitfieldReverse(w1);
+    out_blk.y |= bitfieldReverse(w2);
+    return out_blk;
+}
+
+uvec4 encode_bc5_cem4(uint r[16], uint g[16]) {
+    uint rmin = 255u, rmax = 0u;
+    uint gmin = 255u, gmax = 0u;
+    for (uint i = 0u; i < 16u; i++) {
+        rmin = min(rmin, r[i]);
+        rmax = max(rmax, r[i]);
+        gmin = min(gmin, g[i]);
+        gmax = max(gmax, g[i]);
+    }
+    if (rmin == rmax && gmin == gmax) {
+        return encode_void_extent(uvec4(rmin, rmin, rmin, gmin));
+    }
+
+    // Candidate 1: Single-plane CEM 4 (0x242, D=0, 4-bit weights = 64 bits, QUANT_256 = 32 bits).
+    // Align G endpoint order to covariance sign with R so anti-correlated blocks stay on 1 plane.
+    float mr = 0.0, mg = 0.0;
+    for (uint i = 0u; i < 16u; i++) {
+        mr += float(r[i]);
+        mg += float(g[i]);
+    }
+    mr *= (1.0 / 16.0);
+    mg *= (1.0 / 16.0);
+    float cov = 0.0;
+    for (uint i = 0u; i < 16u; i++) {
+        cov += (float(r[i]) - mr) * (float(g[i]) - mg);
+    }
+    uint l0_1 = rmin;
+    uint l1_1 = rmax;
+    uint a0_1 = (cov < 0.0) ? gmax : gmin;
+    uint a1_1 = (cov < 0.0) ? gmin : gmax;
+
+    float dr = float(l1_1) - float(l0_1);
+    float da = float(a1_1) - float(a0_1);
+    float d2 = dr * dr + da * da;
+    uint q1[16];
+    for (uint i = 0u; i < 16u; i++) {
+        float t = (d2 > 1e-5)
+            ? clamp(((float(r[i]) - float(l0_1)) * dr + (float(g[i]) - float(a0_1)) * da) / d2, 0.0, 1.0)
+            : 0.0;
+        q1[i] = uint(round(t * 15.0));
+    }
+    float a00 = 0.0, a01 = 0.0, a11 = 0.0;
+    float br0 = 0.0, br1 = 0.0, bg0 = 0.0, bg1 = 0.0;
+    for (uint i = 0u; i < 16u; i++) {
+        float w = float(ASTC_W4[q1[i]]) * (1.0 / 64.0);
+        float iw = 1.0 - w;
+        a00 += iw * iw;
+        a01 += iw * w;
+        a11 += w * w;
+        br0 += iw * float(r[i]);
+        br1 += w * float(r[i]);
+        bg0 += iw * float(g[i]);
+        bg1 += w * float(g[i]);
+    }
+    float det = a00 * a11 - a01 * a01;
+    if (det > 1e-4) {
+        float inv = 1.0 / det;
+        l0_1 = uint(clamp(round((a11 * br0 - a01 * br1) * inv), 0.0, 255.0));
+        l1_1 = uint(clamp(round((a00 * br1 - a01 * br0) * inv), 0.0, 255.0));
+        a0_1 = uint(clamp(round((a11 * bg0 - a01 * bg1) * inv), 0.0, 255.0));
+        a1_1 = uint(clamp(round((a00 * bg1 - a01 * bg0) * inv), 0.0, 255.0));
+    }
+
+    uint sse1 = 0u;
+    for (uint i = 0u; i < 16u; i++) {
+        uint best_sse = 0xFFFFFFFFu;
+        uint best_q = 0u;
+        for (uint wq = 0u; wq < 16u; wq++) {
+            uint w = ASTC_W4[wq];
+            uint iw = 64u - w;
+            uint el = (l0_1 * iw + l1_1 * w + 32u) >> 6u;
+            uint ea = (a0_1 * iw + a1_1 * w + 32u) >> 6u;
+            int dlr = int(el) - int(r[i]);
+            int dag = int(ea) - int(g[i]);
+            uint sse = uint(dlr * dlr + dag * dag);
+            if (sse < best_sse) {
+                best_sse = sse;
+                best_q = wq;
+            }
+        }
+        q1[i] = best_q;
+        sse1 += best_sse;
+    }
+
+    // Candidate 2: Dual-plane CEM 4 (0x442, D=1, CCS=3, 2-bit x 2 planes = 64 bits, QUANT_256 = 32 bits).
+    uint qr[16], qa[16];
+    uint ssed = 0u;
+    for (uint i = 0u; i < 16u; i++) {
+        uint best_rsse = 0xFFFFFFFFu;
+        uint best_qr = 0u;
+        for (uint wq = 0u; wq < 4u; wq++) {
+            uint w = ASTC_W2[wq];
+            uint iw = 64u - w;
+            uint el = (rmin * iw + rmax * w + 32u) >> 6u;
+            int df = int(el) - int(r[i]);
+            uint sse = uint(df * df);
+            if (sse < best_rsse) {
+                best_rsse = sse;
+                best_qr = wq;
+            }
+        }
+        uint best_asse = 0xFFFFFFFFu;
+        uint best_qa = 0u;
+        for (uint wq = 0u; wq < 4u; wq++) {
+            uint w = ASTC_W2[wq];
+            uint iw = 64u - w;
+            uint ea = (gmin * iw + gmax * w + 32u) >> 6u;
+            int df = int(ea) - int(g[i]);
+            uint sse = uint(df * df);
+            if (sse < best_asse) {
+                best_asse = sse;
+                best_qa = wq;
+            }
+        }
+        qr[i] = best_qr;
+        qa[i] = best_qa;
+        ssed += best_rsse + best_asse;
+    }
+
+    uvec4 out_blk = uvec4(0u);
+    uint pos = 0u;
+    if (ssed < sse1) {
+        // Block mode 0x442: 4x4 weight grid, D=1, H=0, R=100 (0..3, 2-bit x 2 planes = 64 bits).
+        // CEM 4 has no blue contraction; endpoints (l0, l1, a0, a1) occupy bits [48:17].
+        // CCS = 3 (alpha / BC5 G on plane 1) at bits [63:62].
+        write_bits(out_blk, pos, 0x442u, 11u);
+        write_bits(out_blk, pos, 0u, 2u);
+        write_bits(out_blk, pos, 4u, 4u);
+        write_bits(out_blk, pos, rmin, 8u);
+        write_bits(out_blk, pos, rmax, 8u);
+        write_bits(out_blk, pos, gmin, 8u);
+        write_bits(out_blk, pos, gmax, 8u);
+        out_blk.y |= (3u << 30u);
+
+        uint w_lo = 0u;
+        uint w_hi = 0u;
+        for (uint i = 0u; i < 8u; i++) {
+            uint pair = (qr[i] & 3u) | ((qa[i] & 3u) << 2u);
+            w_lo |= pair << (i * 4u);
+            uint pair2 = (qr[i + 8u] & 3u) | ((qa[i + 8u] & 3u) << 2u);
+            w_hi |= pair2 << (i * 4u);
+        }
+        out_blk.w = bitfieldReverse(w_lo);
+        out_blk.z = bitfieldReverse(w_hi);
+    } else {
+        // Block mode 0x242: 4x4 weight grid, D=0, H=1, R=100 (0..15, 4-bit weights = 64 bits).
+        // CEM 4 has no blue contraction; endpoints (l0, l1, a0, a1) occupy bits [48:17].
+        write_bits(out_blk, pos, 0x242u, 11u);
+        write_bits(out_blk, pos, 0u, 2u);
+        write_bits(out_blk, pos, 4u, 4u);
+        write_bits(out_blk, pos, l0_1, 8u);
+        write_bits(out_blk, pos, l1_1, 8u);
+        write_bits(out_blk, pos, a0_1, 8u);
+        write_bits(out_blk, pos, a1_1, 8u);
+
+        uint w_lo = 0u;
+        uint w_hi = 0u;
+        for (uint i = 0u; i < 8u; i++) {
+            w_lo |= (q1[i] & 15u) << (i * 4u);
+            w_hi |= (q1[i + 8u] & 15u) << (i * 4u);
+        }
+        out_blk.w = bitfieldReverse(w_lo);
+        out_blk.z = bitfieldReverse(w_hi);
+    }
+    return out_blk;
+}
+
 void main() {
     uint bx = gl_GlobalInvocationID.x;
     uint by = gl_GlobalInvocationID.y;
@@ -974,6 +1220,22 @@ void main() {
     } else if (fmt == 0x44u || fmt == 0x48u) {
         uint si = pc.src_word_off + bidx * 4u;
         decode_bc3(uvec4(src_words[si], src_words[si + 1u], src_words[si + 2u], src_words[si + 3u]), px);
+    } else if (fmt == 0x49u) {
+        uint si = pc.src_word_off + bidx * 2u;
+        uint r_vals[16];
+        decode_rgtc_unorm(src_words[si], src_words[si + 1u], r_vals);
+        for (uint i = 0u; i < 16u; i++) {
+            px[i] = uvec4(r_vals[i], r_vals[i], r_vals[i], 255u);
+        }
+    } else if (fmt == 0x4Bu) {
+        uint si = pc.src_word_off + bidx * 4u;
+        uint r_vals[16];
+        uint g_vals[16];
+        decode_rgtc_unorm(src_words[si], src_words[si + 1u], r_vals);
+        decode_rgtc_unorm(src_words[si + 2u], src_words[si + 3u], g_vals);
+        for (uint i = 0u; i < 16u; i++) {
+            px[i] = uvec4(r_vals[i], r_vals[i], r_vals[i], g_vals[i]);
+        }
     } else if (fmt == 0x4Du || fmt == 0x4Eu) {
         uint si = pc.src_word_off + bidx * 4u;
         decode_bc7(uvec4(src_words[si], src_words[si + 1u], src_words[si + 2u], src_words[si + 3u]), px);
@@ -994,25 +1256,41 @@ void main() {
         }
     }
 
-    bool all_same = true;
-    bool has_alpha = (px[0].a < 255u);
-    uvec4 c0 = px[0];
-    for (uint i = 1u; i < 16u; i++) {
-        if (any(notEqual(px[i], c0))) {
-            all_same = false;
-        }
-        if (px[i].a < 255u) {
-            has_alpha = true;
-        }
-    }
-
     uvec4 out_blk;
-    if (all_same) {
-        out_blk = encode_void_extent(c0);
-    } else if (!has_alpha) {
-        out_blk = encode_opaque_cem8(px);
+    if (fmt == 0x49u) {
+        uint r_vals[16];
+        for (uint i = 0u; i < 16u; i++) {
+            r_vals[i] = px[i].r;
+        }
+        out_blk = encode_bc4_cem0(r_vals);
+    } else if (fmt == 0x4Bu) {
+        uint r_vals[16];
+        uint g_vals[16];
+        for (uint i = 0u; i < 16u; i++) {
+            r_vals[i] = px[i].r;
+            g_vals[i] = px[i].a;
+        }
+        out_blk = encode_bc5_cem4(r_vals, g_vals);
     } else {
-        out_blk = encode_alpha_cem12(px);
+        bool all_same = true;
+        bool has_alpha = (px[0].a < 255u);
+        uvec4 c0 = px[0];
+        for (uint i = 1u; i < 16u; i++) {
+            if (any(notEqual(px[i], c0))) {
+                all_same = false;
+            }
+            if (px[i].a < 255u) {
+                has_alpha = true;
+            }
+        }
+
+        if (all_same) {
+            out_blk = encode_void_extent(c0);
+        } else if (!has_alpha) {
+            out_blk = encode_opaque_cem8(px);
+        } else {
+            out_blk = encode_alpha_cem12(px);
+        }
     }
 
 #if defined(PATH_IMAGE) && PATH_IMAGE
