@@ -6,12 +6,12 @@
 // A set switch (game option, env.txt, profile) still wins over the field at the call site.
 
 use crate::hal::{
-    PnGpuBackend, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_RADV,
+    PnGpuBackend, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_PANVK, VK_DRIVER_ID_MESA_RADV,
     VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
 };
 
 /// Layout version of `PnBackendDefaults`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 3;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 4;
 
 /// What the defaults depend on besides the backend.
 #[repr(C)]
@@ -113,6 +113,9 @@ pub struct PnBackendDefaults {
     /// `DM_VK_ROBUST_BUFFER`: `robustBufferAccess` where the device has it (a shader read past a
     /// buffer returns zero instead of faulting). Off on every backend until measured.
     pub robust_buffer_access: bool,
+    /// PanVK builds before Mesa 27.0.0-devel (encoded as `26.99.x`) force `DM_VK_PUSH_DESC=0`
+    /// by default to avoid escalating `vkCmdPushDescriptorSetKHR` drain stalls.
+    pub push_desc_force_off: bool,
 }
 
 /// Qualcomm's own driver before 512.800: driver ID 8 and version 512.x with x below 800
@@ -126,6 +129,17 @@ pub const fn qcom_driver_before_512_800(driver_id: i32, driver_version: u32) -> 
 /// Arm's proprietary Mali driver at `r49p0` or newer (packed with `major << 22`).
 pub const fn mali_driver_at_least_r49(driver_id: i32, driver_version: u32) -> bool {
     driver_id == VK_DRIVER_ID_ARM_PROPRIETARY && (driver_version >> 22) >= 49
+}
+
+/// PanVK Mesa 26.x builds before Mesa 27.0.0-devel (encoded as `26.99.x`) suffer escalating
+/// `vkCmdPushDescriptorSetKHR` drain stalls (52 to 385 ms/frame on Mali-G77).
+pub(crate) fn panvk_push_desc_broken(driver_id: i32, driver_version: u32) -> bool {
+    if driver_id != VK_DRIVER_ID_MESA_PANVK || driver_version == 0 {
+        return false;
+    }
+    let major = (driver_version >> 22) & 0x3FF;
+    let minor = (driver_version >> 12) & 0x3FF;
+    major < 26 || (major == 26 && minor < 99)
 }
 
 /// `PnGpuBackend` from its `u8` value; an unknown value is `GenericFallback`.
@@ -194,6 +208,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         pso_miss_frame_budget_ms,
         classic_rp: false,
         robust_buffer_access: false,
+        push_desc_force_off: panvk_push_desc_broken(input.driver_id, input.driver_version),
     }
 }
 

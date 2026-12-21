@@ -60,6 +60,11 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         pso_miss_frame_budget_ms: if old { 6 } else { 0 }, // vka_draw.c: 6 ms on old Qualcomm stock with prewarm off
         classic_rp: false,           // vka_draw.c vka_classic_rp: dynamic rendering unless set
         robust_buffer_access: false, // vka_dev.c: robustBufferAccess off
+        push_desc_force_off: driver_id == VK_DRIVER_ID_MESA_PANVK
+            && driver_version != 0
+            && (((driver_version >> 22) & 0x3ff) < 26
+                || (((driver_version >> 22) & 0x3ff) == 26
+                    && ((driver_version >> 12) & 0x3ff) < 99)),
     }
 }
 
@@ -241,6 +246,10 @@ fn layout_is_stable() {
         44
     );
     assert_eq!(
+        core::mem::offset_of!(PnBackendDefaults, push_desc_force_off),
+        50
+    );
+    assert_eq!(
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_740),
         12
     );
@@ -346,4 +355,26 @@ fn mali_r49_and_newer_caps_prewarm_threads_to_one() {
         1
     );
     assert_eq!(hal(arm, VK_VENDOR_ARM, 50 << 22, false).prewarm_threads, 1);
+}
+
+#[test]
+fn panvk_push_desc_force_off_by_driver_version() {
+    let panvk = VK_DRIVER_ID_MESA_PANVK;
+    assert!(hal(panvk, VK_VENDOR_ARM, 0x0680_2063, false).push_desc_force_off); // Mesa 26.3.0-devel (26.2.99)
+    assert!(!hal(panvk, VK_VENDOR_ARM, 0x0686_3063, false).push_desc_force_off); // Mesa 27.0.0-devel (26.99.99)
+    assert!(!hal(panvk, VK_VENDOR_ARM, 27 << 22, false).push_desc_force_off);
+    assert!(hal(panvk, VK_VENDOR_ARM, 25 << 22, false).push_desc_force_off);
+    assert!(!hal(panvk, VK_VENDOR_ARM, 0, false).push_desc_force_off);
+    assert!(hal(panvk, VK_VENDOR_ARM, (26 << 22) | (98 << 12), false).push_desc_force_off);
+    assert!(!hal(panvk, VK_VENDOR_ARM, (26 << 22) | (99 << 12), false).push_desc_force_off);
+    assert!(
+        !hal(VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, 0x0680_2063, false).push_desc_force_off
+    );
+    assert!(
+        !hal(VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_VENDOR_QUALCOMM, QCOM_512_676, false)
+            .push_desc_force_off
+    );
+    assert!(
+        !hal(VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 0x0680_2063, false).push_desc_force_off
+    );
 }

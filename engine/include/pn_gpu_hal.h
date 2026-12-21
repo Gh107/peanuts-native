@@ -57,7 +57,7 @@
 /**
  * Layout version of `PnBackendDefaults`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 3
+#define PN_BACKEND_DEFAULTS_VERSION 4
 
 /**
  * No queue family can run the replay.
@@ -605,6 +605,11 @@ typedef struct PnBackendDefaults {
      * buffer returns zero instead of faulting). Off on every backend until measured.
      */
     bool robust_buffer_access;
+    /**
+     * PanVK builds before Mesa 27.0.0-devel (encoded as `26.99.x`) force `DM_VK_PUSH_DESC=0`
+     * by default to avoid escalating `vkCmdPushDescriptorSetKHR` drain stalls.
+     */
+    bool push_desc_force_off;
 } PnBackendDefaults;
 
 /**

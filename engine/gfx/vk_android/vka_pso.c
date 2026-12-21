@@ -192,12 +192,15 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
     vka_layout *L = km_get(&g_layouts, &k, h);
     if (L) { *out = *L; pthread_mutex_unlock(&g_mu); return out->layout != VK_NULL_HANDLE; }
     L = calloc(1, sizeof *L);
-    // DM_VK_PUSH_DESC=0 makes draw / compute layouts allocate and bind descriptor sets instead of pushing them. Unset: off only with the profile's
-    // push_desc_qcom_old off on Qualcomm's driver before 512.800 (#888, the older fix; those drivers now write descriptors one thread at a time, DM_VK_DESC_LOCK in
-    // vka_dev.c); on everywhere else, as before the switch: off cost Breath of the Wild about 45 % more replay CPU on 512.676 (peanuts-docs/reference/rendering.md)
+    // DM_VK_PUSH_DESC=0 uses allocated sets instead of pushing. Unset: off for push_desc_force_off or push_desc_qcom_old off on Qualcomm <512.800; =1 overrides.
     int push_cfg = PSO_LIVE_GET(push_desc, -1);
-    int push_on = push_cfg < 0 ? !(DM_GAME_PUSH_DESC_QCOM_OLD_OFF && vka_hal_defaults()->push_desc_profile_off) : (push_cfg != 0);
+    int push_on = push_cfg < 0 ? !(vka_hal_defaults()->push_desc_force_off || (DM_GAME_PUSH_DESC_QCOM_OLD_OFF && vka_hal_defaults()->push_desc_profile_off)) : (push_cfg != 0);
     L->ndesc = ndesc; L->push = V.push_desc && push_on && ndesc <= V.max_push;   // PEANUTS
+    if (push_cfg < 0 && vka_hal_defaults()->push_desc_force_off) {
+        static _Atomic int noted_pd_off;
+        if (!atomic_exchange(&noted_pd_off, 1))
+            VLOG("push descriptors off by HAL default (DM_VK_PUSH_DESC=1 to override)");
+    }
     VkDescriptorSetLayoutBinding *lb = calloc(k.n ? k.n : 1, sizeof *lb);
     for (uint32_t i = 0; i < k.n; i++) lb[i] = (VkDescriptorSetLayoutBinding){k.b[i].binding, (VkDescriptorType)k.b[i].desc, k.b[i].count, k.b[i].stages, NULL};
     VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = L->push ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0, .bindingCount = k.n, .pBindings = lb};
@@ -219,11 +222,8 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
 
 
 // ---------- The pipeline cache ----------
-// DM_VK_PCACHE (restart): unset = $DM_TEMP/vk_pipelines[-<driver>]-fp0.bin (-fp0: the cache's generation, vka_fpenv.h VKA_PCACHE_GEN); a path = that file, as named; 0 = no
-// file (the run starts empty and keeps nothing: a cold run). DM_VK_GUEST_FPCR=1 keeps no file either: its pipelines are compiled with the game's FPCR, and no later run
-// may read them (vka_fpenv.h). The files of the generation before (vk_pipelines[-<driver>].bin, pipelines compiled with the game's flush-to-zero FPCR before 2026-11-08)
-// are removed when the default file is opened, with their stamps. Before 2026-11-03 "0"
-// was taken as a file named 0 in the working folder, so a second "cold" run read the first one's pipelines back (stutter-agent cold2gpl: 10 MB read, warm)
+// DM_VK_PCACHE (restart): unset = $DM_TEMP/vk_pipelines[-<driver>]-fp0.bin (VKA_PCACHE_GEN); path = that file; 0 = cold run (nothing read/saved). DM_VK_GUEST_FPCR=1 keeps no file.
+// Earlier-generation files (vk_pipelines[-<driver>].bin, pre-2026-11-08 FPCR) and their stamps are removed on open. Before 2026-11-03 "0" opened a file named "0" in cwd.
 // The file is kept for one shader library at a time: its stamp <file>.lib (vka_pckeep.h; written with each save) names the library it was saved with (vka_shader_lib_id) and
 // lists the shaders whose pipelines it holds with their entry hashes. A file of another library is read when its shaders are mostly byte for byte the same in this one
 // (a restamped library, a delta update): the stale shaders it holds (changed or dropped since) may be at most DM_VK_PCACHE_KEEP percent (restart; default 50; 0 = a file of
