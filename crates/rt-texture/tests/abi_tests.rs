@@ -339,10 +339,24 @@ fn same_scan_and_fill_roundtrip() {
     let mut hashes = vec![0u64; np as usize];
     unsafe {
         // Mismatched page count is ignored safely (matching pn_tex_same_scan).
-        pn_tex_same_fill(buf.as_ptr(), buf.len(), 0, buf.len(), hashes.as_mut_ptr(), np - 1);
+        pn_tex_same_fill(
+            buf.as_ptr(),
+            buf.len(),
+            0,
+            buf.len(),
+            hashes.as_mut_ptr(),
+            np - 1,
+        );
         assert!(hashes.iter().all(|&h| h == 0));
 
-        pn_tex_same_fill(buf.as_ptr(), buf.len(), 0, buf.len(), hashes.as_mut_ptr(), np);
+        pn_tex_same_fill(
+            buf.as_ptr(),
+            buf.len(),
+            0,
+            buf.len(),
+            hashes.as_mut_ptr(),
+            np,
+        );
         let (mut lo, mut hi) = (0usize, buf.len());
         assert!(pn_tex_same_scan(
             buf.as_ptr(),

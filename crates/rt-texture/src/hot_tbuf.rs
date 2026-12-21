@@ -145,7 +145,9 @@ pub unsafe fn hash_guest_page(mem: *const u8, size: usize, pa0: usize, k: u32) -
     }
     let a = mem as usize;
     let e = a.saturating_add(size);
-    let p = pa0.saturating_add((k as usize).saturating_mul(HOT_PAGE_BYTES)).max(a);
+    let p = pa0
+        .saturating_add((k as usize).saturating_mul(HOT_PAGE_BYTES))
+        .max(a);
     let q = pa0
         .saturating_add(((k as usize) + 1).saturating_mul(HOT_PAGE_BYTES))
         .min(e);

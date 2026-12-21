@@ -359,6 +359,7 @@ DM_VK_CS_LANE	developer	Performance			text			both
 DM_VK_CS_WARM	developer	Performance			text		1 on Turnip, 0 elsewhere; DM_VK_CS_WARM=1 forces it on	both						
 DM_VK_CUBE_VIEW_FIX	developer	Diagnostics			text			both						
 DM_VK_DEFER_FREE	developer	Graphics			text			both						
+DM_VK_DEPTH_EQ_RELAX	developer	Diagnostics			toggle		0 (off), 1 on	both						
 DM_VK_DEPTH_FEEDBACK_SPLIT	developer	Diagnostics			text			both						
 DM_VK_DEPTH_OFF_OP	developer	Diagnostics			text			both						
 DM_VK_DEPTH_ONLY_BLEND	developer	Graphics			text		On with Qualcomm's driver before 512.800, off elsewhere	both						
@@ -426,7 +427,7 @@ DM_VK_GPU_FLOOR_LO	developer	Graphics			text			both
 DM_VK_GPU_FLOOR_LOG	developer	Diagnostics			text			both						
 DM_VK_GPU_FLOOR_OVER	developer	Graphics			text			both						
 DM_VK_GPU_FLOOR_PERIOD	developer	Graphics			text			both						
-DM_VK_GPU_FLOOR_SMOOTH	developer	Graphics			bool			both						
+DM_VK_GPU_FLOOR_SMOOTH	developer	Graphics			toggle			both						
 DM_VK_GPU_FLOOR_VIA	developer	Graphics			text			both						
 DM_VK_GPU_TIME_JOB	developer	Graphics			text			both						
 DM_VK_GSR2_CLARITY	developer	Graphics			text			both						
@@ -541,7 +542,7 @@ DM_VK_PREWARM_WHY	developer	Diagnostics			text			both
 DM_VK_PROF	developer	Diagnostics			text			both						
 DM_VK_PRUNE_MS	developer	Graphics			text			both						
 DM_VK_PSO_ASYNC	advanced	Performance	Background pipelines		toggle			game		Game settings > Background pipelines				
-DM_VK_PSO_FIRST_ATLAS	developer	Performance			bool		0 (off), 1 on	both						
+DM_VK_PSO_FIRST_ATLAS	developer	Performance			toggle		0 (off), 1 on	both						
 DM_VK_PSO_LINK_NOW	developer	Performance			text			both						
 DM_VK_PSO_MISS_BUDGET_MS	developer	Performance			text			both						
 DM_VK_PSO_PARTS_DELTA	developer	Performance			text			both						

@@ -478,7 +478,8 @@ fn hot_shape_ok(
 }
 
 /// Callback asking whether guest page `k` starting at `pa0` was written since the image's stamp.
-pub type PnPageWrittenFn = Option<unsafe extern "C" fn(ctx: *mut c_void, pa0: usize, k: u32) -> bool>;
+pub type PnPageWrittenFn =
+    Option<unsafe extern "C" fn(ctx: *mut c_void, pa0: usize, k: u32) -> bool>;
 
 /// Returns the number of 4 KiB pages spanned by `[mem, mem + size)`.
 #[unsafe(no_mangle)]
@@ -507,7 +508,8 @@ pub unsafe extern "C" fn pn_tex_same_scan(
     lo: *mut usize,
     hi: *mut usize,
 ) -> bool {
-    let (Some(written), Some(lo), Some(hi)) = (written, unsafe { lo.as_mut() }, unsafe { hi.as_mut() })
+    let (Some(written), Some(lo), Some(hi)) =
+        (written, unsafe { lo.as_mut() }, unsafe { hi.as_mut() })
     else {
         return false;
     };
@@ -604,12 +606,7 @@ pub unsafe extern "C" fn pn_tex_hash_bytes(p: *const u8, n: usize) -> u64 {
 /// # Safety
 /// `mem` must be null or valid for reads of `size` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_tex_hash_page(
-    mem: *const u8,
-    size: usize,
-    pa0: usize,
-    k: u32,
-) -> u64 {
+pub unsafe extern "C" fn pn_tex_hash_page(mem: *const u8, size: usize, pa0: usize, k: u32) -> u64 {
     // SAFETY: caller guarantees `[mem, mem + size)` is readable.
     unsafe { hot_tbuf::hash_guest_page(mem, size, pa0, k) }
 }
