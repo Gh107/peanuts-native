@@ -91,7 +91,7 @@ class Decision(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_launch_upgrades_before_its_shader_check(self):
         s = read(MAIN)
-        launch = s[s.index('    void launch(Game card) {'):s.index('    private void launchModShaders(')]
+        launch = s[s.index('void launch(Game card) {'):s.index('    private void launchModShaders(')]
         self.assertRegex(launch, r'if \(dev\.peanuts\.build\.ShaderUpgradeUi\.before\(this, g\.titleId, new File\(g\.packDir\), shaderInputs\(g\.titleId\), true, \(\) -> launchModShaders\(g, gd, dump, pickPack\)\)\) return;\s*launchModShaders\(g, gd, dump, pickPack\);')
         # then the mods' own shaders (dev.peanuts.build.ModShadersUi), and only then launch's shader check
         self.assertRegex(method(s, '    private void launchModShaders('), r'if \(dev\.peanuts\.build\.ModShadersUi\.before\(this, g\.titleId, new File\(g\.packDir\), dev\.peanuts\.build\.NspDirect\.gameHome\(gd\), true, \(\) -> launchShaders\(g, gd, dump, pickPack\)\)\) return;[^\n]*\s*launchShaders\(g, gd, dump, pickPack\);')
@@ -155,7 +155,7 @@ class Wiring(unittest.TestCase):
     def test_the_build_settings_that_make_its_bytes(self):
         up = method(read(PACK), '    private void upgrade(Message m) {')
         self.assertIn('PackEngine.setenv("DMSH_VK_ZSTD_LEVEL", "3");', up)   # as the shaders step: the result must be a full build's byte for byte
-        self.assertRegex(read(PACK), r'PackEngine\.setenv\("DMSH_VK_ZSTD_LEVEL", "3"\);   // the library')
+        self.assertIn('PackEngine.setenv("DMSH_VK_ZSTD_LEVEL", "3");', method(read(PACK), '    private String step(Job j, int i)'))
         self.assertIn('BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI', up)
         self.assertIn('PackEngine.setenv("DM_VK_UPGRADE_VALIDATE", "1");', up)   # review m1: spirv-val on the rewritten modules, the APK's SPIRV-Tools by ctypes
         self.assertIn('PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");', up)
