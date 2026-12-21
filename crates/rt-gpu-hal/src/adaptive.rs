@@ -185,12 +185,33 @@ fn stall_pressure(sample: &PnAdaptiveSample) -> PnMemPressure {
         } else {
             PnMemPressure::Normal
         }
-    } else if sample.major_faults_per_s >= FAULTS_CRIT {
-        PnMemPressure::Critical
-    } else if sample.major_faults_per_s >= FAULTS_TIGHT {
-        PnMemPressure::Tight
+    } else if sample.avail_ram_mb == 0 {
+        if sample.major_faults_per_s >= FAULTS_CRIT {
+            PnMemPressure::Critical
+        } else if sample.major_faults_per_s >= FAULTS_TIGHT {
+            PnMemPressure::Tight
+        } else {
+            PnMemPressure::Normal
+        }
     } else {
-        PnMemPressure::Normal
+        // Gate the major-fault fallback on low available RAM so cold file-backed page-ins with
+        // plenty of free RAM do not trigger false memory pressure.
+        let (tight_enter, _, margin) = mem_thresholds_mb(sample.total_ram_mb);
+        let tight_band = tight_enter.saturating_add(margin);
+        let avail = sample.avail_ram_mb;
+        if sample.major_faults_per_s >= FAULTS_CRIT {
+            if avail <= tight_enter {
+                PnMemPressure::Critical
+            } else if avail <= tight_band {
+                PnMemPressure::Tight
+            } else {
+                PnMemPressure::Normal
+            }
+        } else if sample.major_faults_per_s >= FAULTS_TIGHT && avail <= tight_band {
+            PnMemPressure::Tight
+        } else {
+            PnMemPressure::Normal
+        }
     }
 }
 

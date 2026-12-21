@@ -28,6 +28,11 @@ pub const PN_MEM_TRIM_NONE: u32 = 0;
 pub const PN_MEM_TRIM_TIGHT: u32 = 1;
 pub const PN_MEM_TRIM_CRITICAL: u32 = 2;
 
+/// Minimum image cache caps kept under trim so small boot-time caches do not collapse
+/// while 400 to 540 MiB caches still shrink under real memory pressure.
+pub const PN_MEM_TRIM_FLOOR_TIGHT: u64 = 192 << 20;
+pub const PN_MEM_TRIM_FLOOR_CRIT: u64 = 128 << 20;
+
 /// The bytes of staging the upload batches may hold in flight: `cap_mb` MiB scaled by the HAL's
 /// `staging_burst_pct` (0: not known, the whole cap; over 100 counts as 100), never under 16 MiB.
 pub fn inflight_cap(cap_mb: f64, burst_pct: u32) -> f64 {
@@ -64,7 +69,12 @@ impl Trim {
         } else {
             self.base / 4
         };
-        (self.base > 0).then_some(part.max(ws_bytes).max(1))
+        let floor = if level == PN_MEM_TRIM_TIGHT {
+            PN_MEM_TRIM_FLOOR_TIGHT
+        } else {
+            PN_MEM_TRIM_FLOOR_CRIT
+        };
+        (self.base > 0).then_some(part.max(ws_bytes).max(floor))
     }
 
     /// What the prune keeps at least: the working set under a trim level, else `keep`

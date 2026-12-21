@@ -5,7 +5,10 @@
 // the only one in this binary that touches the global trim state.
 
 use rt_memory::texlimit::{FLOOR, MIB, PnTexLimitCfg, PnTexLimitIn};
-use rt_memory::trim::{PN_MEM_TRIM_CRITICAL, PN_MEM_TRIM_NONE, PN_MEM_TRIM_TIGHT, Trim};
+use rt_memory::trim::{
+    PN_MEM_TRIM_CRITICAL, PN_MEM_TRIM_FLOOR_CRIT, PN_MEM_TRIM_FLOOR_TIGHT, PN_MEM_TRIM_NONE,
+    PN_MEM_TRIM_TIGHT, Trim,
+};
 use rt_memory::{
     pn_mem_bg_hold, pn_mem_bg_pause, pn_mem_tl_guard_ws, pn_mem_tl_limit, pn_mem_tl_log_due,
 };
@@ -31,8 +34,8 @@ fn a_trim_shrinks_from_the_most_images_since_the_step_out_of_normal() {
     );
     assert_eq!(
         t.update(PN_MEM_TRIM_CRITICAL, 250 * MIB, ws),
-        Some(120 * MIB),
-        "a quarter of the same base"
+        Some(PN_MEM_TRIM_FLOOR_CRIT),
+        "a quarter of the same base (120 MiB) is clamped to the critical floor"
     );
     assert_eq!(t.update(PN_MEM_TRIM_TIGHT, 130 * MIB, ws), Some(240 * MIB));
     assert_eq!(t.update(PN_MEM_TRIM_NONE, 130 * MIB, ws), None);
@@ -54,8 +57,8 @@ fn a_trim_waits_for_images_and_never_cuts_the_working_set() {
     );
     assert_eq!(
         t.update(PN_MEM_TRIM_TIGHT, 20 * MIB, 20 * MIB),
-        Some(20 * MIB),
-        "a loading screen's few images: the working set"
+        Some(PN_MEM_TRIM_FLOOR_TIGHT),
+        "a loading screen's few images are kept at the tight floor"
     );
     assert_eq!(
         t.update(PN_MEM_TRIM_TIGHT, 400 * MIB, 100 * MIB),
@@ -67,9 +70,50 @@ fn a_trim_waits_for_images_and_never_cuts_the_working_set() {
         Some(150 * MIB),
         "a quarter would cut the working set: the working set"
     );
-    assert_eq!(t.update(PN_MEM_TRIM_CRITICAL, 1, 0), Some(100 * MIB));
+    assert_eq!(
+        t.update(PN_MEM_TRIM_CRITICAL, 1, 0),
+        Some(PN_MEM_TRIM_FLOOR_CRIT)
+    );
     let mut tiny = Trim::default();
-    assert_eq!(tiny.update(PN_MEM_TRIM_CRITICAL, 3, 0), Some(1), "never 0");
+    assert_eq!(
+        tiny.update(PN_MEM_TRIM_CRITICAL, 3, 0),
+        Some(PN_MEM_TRIM_FLOOR_CRIT),
+        "never below the critical floor"
+    );
+}
+
+#[test]
+fn trim_floors_stop_boot_collapse_while_shrinking_large_caches() {
+    let mut small = Trim::default();
+    assert_eq!(small.update(PN_MEM_TRIM_TIGHT, 0, 0), None);
+    assert_eq!(
+        small.update(PN_MEM_TRIM_TIGHT, 33 * MIB, 0),
+        Some(PN_MEM_TRIM_FLOOR_TIGHT)
+    );
+    assert_eq!(
+        small.update(PN_MEM_TRIM_CRITICAL, 33 * MIB, 0),
+        Some(PN_MEM_TRIM_FLOOR_CRIT)
+    );
+
+    let mut large = Trim::default();
+    assert_eq!(
+        large.update(PN_MEM_TRIM_TIGHT, 480 * MIB, 0),
+        Some(240 * MIB)
+    );
+    assert_eq!(
+        large.update(PN_MEM_TRIM_CRITICAL, 480 * MIB, 0),
+        Some(PN_MEM_TRIM_FLOOR_CRIT)
+    );
+
+    let mut ws_wins = Trim::default();
+    assert_eq!(
+        ws_wins.update(PN_MEM_TRIM_TIGHT, 33 * MIB, 220 * MIB),
+        Some(220 * MIB)
+    );
+    assert_eq!(
+        ws_wins.update(PN_MEM_TRIM_CRITICAL, 33 * MIB, 160 * MIB),
+        Some(160 * MIB)
+    );
 }
 
 #[test]
@@ -167,8 +211,8 @@ fn the_trim_through_the_abi() {
         i.img_bytes = 250 * MIB;
         assert_eq!(
             pn_mem_tl_limit(&i, &cfg, false),
-            120 * MIB,
-            "a quarter of the base"
+            PN_MEM_TRIM_FLOOR_CRIT,
+            "a quarter of the base (120 MiB) is clamped to the critical floor"
         );
         assert!(
             pn_mem_bg_hold(true, PN_MEM_TRIM_CRITICAL),

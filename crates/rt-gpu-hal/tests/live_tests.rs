@@ -52,13 +52,27 @@ fn the_kernels_pressure_enters_tight_and_critical() {
         (sample(plenty, big, 1500, 0, 0), PnMemPressure::Tight),
         (sample(plenty, big, 2500, 0, 0), PnMemPressure::Critical),
         (sample(plenty, big, 500, 1200, 0), PnMemPressure::Critical),
-        // PSI unknown: the major fault rate decides
+        // PSI unknown with plenty of RAM (3000 > tight_enter 960 + margin 480 = 1440): cold
+        // file-backed page-ins do not trigger false pressure.
         (
             sample(plenty, big, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 400),
-            PnMemPressure::Tight,
+            PnMemPressure::Normal,
         ),
         (
             sample(plenty, big, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1200),
+            PnMemPressure::Normal,
+        ),
+        // PSI unknown with RAM in the tight hysteresis band (960 < 1400 <= 1440) or <= tight_enter.
+        (
+            sample(1400, big, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 400),
+            PnMemPressure::Tight,
+        ),
+        (
+            sample(1400, big, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1200),
+            PnMemPressure::Tight,
+        ),
+        (
+            sample(900, big, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1200),
             PnMemPressure::Critical,
         ),
         // PSI known: the faults are not read
@@ -69,6 +83,85 @@ fn the_kernels_pressure_enters_tight_and_critical() {
         let mut st = adapt_init(80);
         assert_eq!(adapt_step(&mut st, &s).mem_pressure, want, "{s:?}");
     }
+}
+
+#[test]
+fn major_fault_fallback_is_gated_by_available_ram() {
+    // For total_ram_mb = 7305: tight_enter = 1280, crit_enter = 800, margin = 292 (band = 1572).
+    let total = 7305;
+    for (s, want, want_trim) in [
+        // Cold boot page-ins with plenty of free RAM stay Normal.
+        (
+            sample(2194, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 8173),
+            PnMemPressure::Normal,
+            0,
+        ),
+        // Inside the tight hysteresis band (1280 < 1464 <= 1572): Tight (not Critical).
+        (
+            sample(1464, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 557),
+            PnMemPressure::Tight,
+            1,
+        ),
+        (
+            sample(1464, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1580),
+            PnMemPressure::Tight,
+            1,
+        ),
+        // Real low-RAM thrashing (1039 <= 1280): Critical.
+        (
+            sample(1039, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1580),
+            PnMemPressure::Critical,
+            2,
+        ),
+        // Unknown MemAvailable keeps the fault-rate fallback unchanged.
+        (
+            sample(0, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 557),
+            PnMemPressure::Tight,
+            1,
+        ),
+        (
+            sample(0, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1580),
+            PnMemPressure::Critical,
+            2,
+        ),
+        // Readable PSI is unchanged regardless of free RAM.
+        (sample(2194, total, 1500, 0, 0), PnMemPressure::Tight, 1),
+        (sample(2194, total, 2500, 0, 0), PnMemPressure::Critical, 2),
+    ] {
+        let mut st = adapt_init(80);
+        let adv = adapt_step(&mut st, &s);
+        assert_eq!(adv.mem_pressure, want, "{s:?}");
+        assert_eq!(adv.cache_trim_level, want_trim, "{s:?}");
+    }
+
+    // Recovery relieves cleanly even while major faults stay high if RAM is well above the band.
+    let mut st = adapt_init(80);
+    let crit = sample(1039, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 1580);
+    let recovered = sample(2194, total, PN_PSI_UNKNOWN, PN_PSI_UNKNOWN, 8173);
+    assert_eq!(
+        adapt_step(&mut st, &crit).mem_pressure,
+        PnMemPressure::Critical
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            adapt_step(&mut st, &recovered).mem_pressure,
+            PnMemPressure::Critical
+        );
+    }
+    assert_eq!(
+        adapt_step(&mut st, &recovered).mem_pressure,
+        PnMemPressure::Tight
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            adapt_step(&mut st, &recovered).mem_pressure,
+            PnMemPressure::Tight
+        );
+    }
+    assert_eq!(
+        adapt_step(&mut st, &recovered).mem_pressure,
+        PnMemPressure::Normal
+    );
 }
 
 #[test]

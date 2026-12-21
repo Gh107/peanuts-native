@@ -192,6 +192,14 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_TRIM_CRITICAL 2
 
 /**
+ * Minimum image cache caps kept under trim so small boot-time caches do not collapse
+ * while 400 to 540 MiB caches still shrink under real memory pressure.
+ */
+#define PN_MEM_TRIM_FLOOR_TIGHT (192 << 20)
+
+#define PN_MEM_TRIM_FLOOR_CRIT (128 << 20)
+
+/**
  * The sparse binding granule the windows use (the pools are 2 MiB aligned).
  */
 #define PN_MEM_VW_GRAN 65536
