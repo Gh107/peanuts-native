@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::astc_spv;
 use crate::format::{self, PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan};
+use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
 use crate::pool;
 use crate::upload::{self, PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
@@ -827,4 +828,432 @@ pub extern "C" fn pn_tex_hot_remove(serial: u64) -> bool {
         return g.as_mut().is_some_and(|t| t.remove(serial));
     }
     hot_with(false, |t| t.remove(serial))
+}
+
+// ---------- GPU writes into guest memory (gpu_writes.rs; vka_tex.c) ----------
+
+/// Allocates a new GPU-write ledger (`pn_tex_gw_free` frees it).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_gw_new() -> *mut PnTexGw {
+    catch_unwind(AssertUnwindSafe(|| Box::into_raw(Box::new(PnTexGw::new()))))
+        .unwrap_or(core::ptr::null_mut())
+}
+
+/// Frees a GPU-write ledger allocated by `pn_tex_gw_new` (null: no-op).
+///
+/// # Safety
+/// `gw` must be null or a live pointer returned by `pn_tex_gw_new` with no concurrent users.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_free(gw: *mut PnTexGw) {
+    if !gw.is_null() {
+        // SAFETY: created by Box::into_raw in pn_tex_gw_new.
+        drop(unsafe { Box::from_raw(gw) });
+    }
+}
+
+/// Frees a byte buffer returned by `pn_tex_gw_content_locked` (null or len 0: no-op).
+///
+/// # Safety
+/// `(ptr, len)` must come from `pn_tex_gw_content_locked` and not yet be freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_buf_free(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        // SAFETY: created from Vec::into_boxed_slice in pn_tex_gw_content_locked.
+        let slice = core::ptr::slice_from_raw_parts_mut(ptr, len);
+        drop(unsafe { Box::from_raw(slice) });
+    }
+}
+
+/// Frees an entry-view array returned by `pn_tex_gw_drain_done_locked` (null or len 0: no-op).
+///
+/// # Safety
+/// `(ptr, len)` must come from `pn_tex_gw_drain_done_locked` and not yet be freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_views_free(ptr: *mut PnGwEntryView, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        // SAFETY: created from Vec::into_boxed_slice in pn_tex_gw_drain_done_locked.
+        let slice = core::ptr::slice_from_raw_parts_mut(ptr, len);
+        drop(unsafe { Box::from_raw(slice) });
+    }
+}
+
+/// Lock-free count of non-update writes recorded (copies, fills, opaque writes, raw stores).
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_other(gw: *const PnTexGw) -> u64 {
+    unsafe { gw.as_ref() }.map_or(0, PnTexGw::other_count)
+}
+
+/// Lock-free increment of the non-update write counter (used for zero-length non-update writes).
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_note_other(gw: *const PnTexGw) {
+    if let Some(g) = unsafe { gw.as_ref() } {
+        g.note_other();
+    }
+}
+
+/// Lock-free check whether any pending GPU writes are tracked.
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_has(gw: *const PnTexGw) -> bool {
+    unsafe { gw.as_ref() }.is_some_and(PnTexGw::has_any)
+}
+
+/// Lock-free check whether any storage texel buffer stores are tracked.
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_tbuf_has(gw: *const PnTexGw) -> bool {
+    unsafe { gw.as_ref() }.is_some_and(PnTexGw::tbuf_has)
+}
+
+/// Lock-free newest GPU write sequence number.
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_seq(gw: *const PnTexGw) -> u64 {
+    unsafe { gw.as_ref() }.map_or(0, PnTexGw::seq)
+}
+
+/// Lock-free 64-KiB chunk bloom check over `[addr, addr + n)`.
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_may_hit(gw: *const PnTexGw, addr: u64, n: u64) -> bool {
+    unsafe { gw.as_ref() }.is_some_and(|g| g.may_hit(addr, n))
+}
+
+/// Lock-free 64-KiB chunk bloom check over storage texel buffer stores for `[addr, addr + n)`.
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_tbuf_may_hit(gw: *const PnTexGw, addr: u64, n: u64) -> bool {
+    unsafe { gw.as_ref() }.is_some_and(|g| g.tbuf_may_hit(addr, n))
+}
+
+/// Lock-free pre-check for `vka_tex_gw_since`: returns true only when the sequence moved,
+/// the ledger is non-empty, and the chunk bloom may hit `[addr, addr + n)`.
+///
+/// # Safety
+/// `gw` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_since(gw: *const PnTexGw, addr: u64, n: u64, seq: u64) -> bool {
+    unsafe { gw.as_ref() }.is_some_and(|g| g.since_may_hit(addr, n, seq))
+}
+
+/// Records a GPU write into guest memory (caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held; for `GwKind::Update`, `data` must be null or readable for `n` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_add(
+    gw: *mut PnTexGw,
+    kind: u32,
+    dst: u64,
+    n: u64,
+    src: u64,
+    value: u32,
+    data: *const u8,
+) {
+    let (Some(g), Some(k)) = (unsafe { gw.as_ref() }, GwKind::from_u32(kind)) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let slice = if k == GwKind::Update && !data.is_null() {
+            usize::try_from(n)
+                .ok()
+                .map(|sz| unsafe { core::slice::from_raw_parts(data, sz) })
+        } else {
+            None
+        };
+        unsafe { g.add_locked(k, dst, n, src, value, slice) };
+    }));
+}
+
+/// Records a fenced opaque write (for raw global memory write log entries/pages; caller holds `g_tmu`).
+/// Returns `true` when appended, `false` when coalesced away, zero-length, or overflowed.
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_add_opaque_fenced(
+    gw: *mut PnTexGw,
+    dst: u64,
+    n: u64,
+    fence: u64,
+    coalesce_window: usize,
+) -> bool {
+    let Some(g) = (unsafe { gw.as_ref() }) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        g.add_opaque_fenced_locked(dst, n, fence, coalesce_window)
+    }))
+    .unwrap_or(false)
+}
+
+/// Marks unfenced, unqueued tail writes as submitted in a chunk part (caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_part(gw: *mut PnTexGw) {
+    if let Some(g) = unsafe { gw.as_ref() } {
+        let _ = catch_unwind(AssertUnwindSafe(|| unsafe { g.part_locked() }));
+    }
+}
+
+/// Assigns `fence` to all unfenced tail writes (caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_commit(gw: *mut PnTexGw, fence: u64) {
+    if let Some(g) = unsafe { gw.as_ref() } {
+        let _ = catch_unwind(AssertUnwindSafe(|| unsafe { g.commit_locked(fence) }));
+    }
+}
+
+/// Checks whether a storage texel buffer store over `[addr, addr + n)` is pending as of the
+/// last `pn_tex_gw_drain_done_locked` snapshot (caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_tbuf_pending_locked(
+    gw: *mut PnTexGw,
+    addr: u64,
+    n: u64,
+) -> bool {
+    let Some(g) = (unsafe { gw.as_ref() }) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        g.tbuf_pending_locked(addr, n)
+    }))
+    .unwrap_or(true)
+}
+
+/// Checks whether any write with sequence > `seq` overlaps `[addr, addr + n)` (caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_since_locked(
+    gw: *mut PnTexGw,
+    addr: u64,
+    n: u64,
+    seq: u64,
+) -> bool {
+    let Some(g) = (unsafe { gw.as_ref() }) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe { g.since_locked(addr, n, seq) })).unwrap_or(true)
+}
+
+/// Checks whether any pending entry overlaps `[addr, addr + n)` (or, when `check_copy_src` is
+/// true, whether any pending `Copy` reads from it; caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_overlaps_range_locked(
+    gw: *mut PnTexGw,
+    addr: u64,
+    n: u64,
+    check_copy_src: bool,
+) -> bool {
+    let Some(g) = (unsafe { gw.as_ref() }) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        g.overlaps_range_locked(addr, n, check_copy_src)
+    }))
+    .unwrap_or(true)
+}
+
+/// Extends `*lo`/`*hi` and lowers `*cap` across all pending entries overlapping `[a, a + size)`
+/// (caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held; `lo`, `hi`, and `cap` must be valid writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_rows_extend_locked(
+    gw: *const PnTexGw,
+    a: u64,
+    size: u64,
+    done: u64,
+    lo: *mut u64,
+    hi: *mut u64,
+    cap: *mut u64,
+) {
+    let (Some(g), Some(lo), Some(hi), Some(cap)) = (
+        unsafe { gw.as_ref() },
+        unsafe { lo.as_mut() },
+        unsafe { hi.as_mut() },
+        unsafe { cap.as_mut() },
+    ) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let (nlo, nhi, ncap) = unsafe { g.rows_extend_locked(a, size, done, *lo, *hi, *cap) };
+        *lo = nlo;
+        *hi = nhi;
+        *cap = ncap;
+    }));
+}
+
+/// Applies pending writes newest-first over `out` (or validates readability when `out` is null;
+/// caller holds `g_tmu`).
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held; `out` is null or writable for `n` bytes; `out_scanned`
+/// is null or writable.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_tex_gw_overlay_locked(
+    gw: *mut PnTexGw,
+    addr: u64,
+    n: u64,
+    done: u64,
+    out: *mut u8,
+    read_cb: PnGwReadCb,
+    ctx: *mut c_void,
+    out_scanned: *mut usize,
+) -> bool {
+    let Some(g) = (unsafe { gw.as_ref() }) else {
+        return false;
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let slice = if !out.is_null() {
+            let Ok(sz) = usize::try_from(n) else {
+                return (false, 0);
+            };
+            Some(unsafe { core::slice::from_raw_parts_mut(out, sz) })
+        } else {
+            None
+        };
+        unsafe {
+            g.overlay_locked(addr, n, done, slice, |src, len, dst| {
+                if let Some(cb) = read_cb {
+                    cb(ctx, src, len, dst.as_mut_ptr())
+                } else {
+                    false
+                }
+            })
+        }
+    }))
+    .unwrap_or((false, 0));
+    if let Some(s) = unsafe { out_scanned.as_mut() } {
+        *s = res.1;
+    }
+    res.0
+}
+
+/// Reconstructs `[addr, addr + n)` oldest-first with pending writes applied over a copy filled
+/// by `base_read_cb` (caller holds `g_tmu`). Returns a Rust-allocated buffer of `*out_len` bytes
+/// (free with `pn_tex_gw_buf_free`), or null when no non-opaque pending write overlapped.
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held; `out_seen` and `out_len` must be valid writable pointers.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_tex_gw_content_locked(
+    gw: *mut PnTexGw,
+    addr: u64,
+    n: u64,
+    done: u64,
+    base_read_cb: PnGwReadCb,
+    copy_read_cb: PnGwReadCb,
+    ctx: *mut c_void,
+    out_seen: *mut u64,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if let Some(l) = unsafe { out_len.as_mut() } {
+        *l = 0;
+    }
+    let Some(g) = (unsafe { gw.as_ref() }) else {
+        if let Some(s) = unsafe { out_seen.as_mut() } {
+            *s = 0;
+        }
+        return core::ptr::null_mut();
+    };
+    let (buf, seen) = catch_unwind(AssertUnwindSafe(|| unsafe {
+        g.content_locked(
+            addr,
+            n,
+            done,
+            |a, len, dst| {
+                if let Some(cb) = base_read_cb {
+                    cb(ctx, a, len, dst.as_mut_ptr())
+                } else {
+                    false
+                }
+            },
+            |a, len, dst| {
+                if let Some(cb) = copy_read_cb {
+                    cb(ctx, a, len, dst.as_mut_ptr())
+                } else {
+                    false
+                }
+            },
+        )
+    }))
+    .unwrap_or((None, 0));
+    if let Some(s) = unsafe { out_seen.as_mut() } {
+        *s = seen;
+    }
+    match buf {
+        Some(v) if !v.is_empty() => {
+            let boxed = v.into_boxed_slice();
+            let len = boxed.len();
+            let ptr = Box::into_raw(boxed).cast::<u8>();
+            if let Some(l) = unsafe { out_len.as_mut() } {
+                *l = len;
+            }
+            ptr
+        }
+        _ => core::ptr::null_mut(),
+    }
+}
+
+/// Updates the `done` snapshot, removes entries with `0 < fence <= done`, rebuilds span indexes
+/// and bloom filters if any were removed, and returns the drained entry views (free with
+/// `pn_tex_gw_views_free`). Caller holds `g_tmu`.
+///
+/// # Safety
+/// `gw` must be valid with `g_tmu` held; `out_count` must be non-null and writable (returns
+/// null immediately when `out_count` is null so no buffer length can be lost).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_gw_drain_done_locked(
+    gw: *mut PnTexGw,
+    done: u64,
+    out_count: *mut usize,
+) -> *mut PnGwEntryView {
+    let Some(c) = (unsafe { out_count.as_mut() }) else {
+        return core::ptr::null_mut();
+    };
+    *c = 0;
+    let Some(g) = (unsafe { gw.as_ref() }) else {
+        return core::ptr::null_mut();
+    };
+    let drained =
+        catch_unwind(AssertUnwindSafe(|| unsafe { g.drain_done_locked(done) })).unwrap_or_default();
+    if drained.is_empty() {
+        return core::ptr::null_mut();
+    }
+    let boxed = drained.into_boxed_slice();
+    *c = boxed.len();
+    Box::into_raw(boxed).cast::<PnGwEntryView>()
 }

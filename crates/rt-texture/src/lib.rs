@@ -9,6 +9,8 @@
 //!   texture, its pieces and the runs of block rows they deswizzle (and decode, for BCn).
 //! - [`viewlearn`]: the learned view formats: which other formats an image of a format and size
 //!   takes in its format list, learned from the views the game asks for, kept across runs.
+//! - [`gpu_writes`]: pending GPU writes into guest memory: ledger, chunk bloom filter, 4-KiB
+//!   span index, newest-first overlay, content reconstruction, and done-write draining.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
 
@@ -16,6 +18,7 @@
 pub mod astc_spv;
 pub mod ffi;
 pub mod format;
+pub mod gpu_writes;
 pub mod hot_tbuf;
 pub mod pool;
 pub mod upload;
@@ -27,6 +30,7 @@ pub use format::{
     PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan, PnTexDecode, bcn_astc_format_bpb,
     bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, plan, plan_astc_dispatch,
 };
+pub use gpu_writes::{GwEntry, GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 pub use hot_tbuf::{
     HOT_DEFAULT_MAX_BYTES, HOT_DEMOTE_IDLE_FRAMES, HOT_MAX_FRAME_GAP, HOT_PAGE_BYTES,
     HOT_PROMOTE_STREAK, HotScanOutcome, HotTbufTracker, changed_pages_to_byte_span, hot_page_span,
