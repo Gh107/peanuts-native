@@ -927,6 +927,21 @@ static int sl_room(seglist *l) {   // room for one more; 0 = no memory (red line
 }
 static int sl_add(seglist *l, uintptr_t lo) { if (!sl_room(l)) return 0; l->lo[l->n++] = lo; return 1; }
 static int sl_has(const seglist *l, uintptr_t lo) { for (int i = 0; i < l->n; i++) if (l->lo[i] == lo) return 1; return 0; }
+// A placement can drop g_pl in pend_wait after growing its list. Keep the
+// active list visible to joins until publication, including the window
+// between table removal and uncover on deletion. Register and unregister under
+// g_pmu; touch entries under g_pl while registered.
+typedef struct sl_work { seglist *list; struct sl_work *next; } sl_work;
+static sl_work *g_sl_work;
+static void sl_begin(sl_work *w, seglist *l) {
+    *w = (sl_work){l, g_sl_work};
+    g_sl_work = w;
+}
+static void sl_end(sl_work *w) {
+    sl_work **p = &g_sl_work;
+    while (*p != w) p = &(*p)->next;
+    *p = w->next;
+}
 static int place_ref(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, seglist *l) { if (!sl_room(l) || !place(lo, hi, grow)) return 0; sl_add(l, lo); return 1; }   // (room first: a placed segment is always listed)
 // Make [lo, hi) GPU-visible: segments over what no segment covers yet, references on the ones that do, all listed in l. 0 = some part is not placed. Caller holds g_pl
 // (so the table changes under no one else here: it is read without g_rw, and written under it), except while pend_wait waits: then the step starts again at a.
@@ -1471,11 +1486,84 @@ static struct PnPoolPolicyCfg mem_pool_policy_cfg(void) {
         .part_gran_bytes = part_gran(),
     };
 }
+enum { NTEX_DEFER = 512 };
+typedef struct { uint64_t lo, hi; } tex_defer_ent;
+// Leaf mutex guarding deferred texture-address ranges; never held across gpb_pool_need.
+static pthread_mutex_t g_defmu = PTHREAD_MUTEX_INITIALIZER;
+static tex_defer_ent g_def[NTEX_DEFER];
+static int g_ndef;
+static _Atomic int g_def_any;
+static void tex_defer_drain(void) {
+    tex_defer_ent local[NTEX_DEFER];
+    for (;;) {
+        pthread_mutex_lock(&g_defmu);
+        int n = g_ndef;
+        if (n > 0) {
+            memcpy(local, g_def, (size_t)n * sizeof *local);
+            g_ndef = 0;
+        }
+        atomic_store_explicit(&g_def_any, 0, memory_order_release);
+        pthread_mutex_unlock(&g_defmu);
+        if (!n) break;
+        for (int i = 0; i < n; i++) {
+            gpb_pool_need((const void *)(uintptr_t)local[i].lo, local[i].hi - local[i].lo, "a deferred texture's address (gmem_map active)");
+        }
+    }
+}
+void vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size) {
+    if (!addr) return;
+    uint64_t lo = addr;
+    uint64_t len = size ? size : 1;
+    uint64_t hi = len > UINT64_MAX - lo ? UINT64_MAX : lo + len;
+    if (pn_mem_pool_gmem_active()) {
+        gpb_pool_need((const void *)(uintptr_t)lo, hi - lo, "a texture's address (gmem_map active)");
+        return;
+    }
+    int flush_now = 0;
+    pthread_mutex_lock(&g_defmu);
+    if (pn_mem_pool_gmem_active()) {
+        flush_now = 1;
+    } else {
+        int hit = -1;
+        for (int i = 0; i < g_ndef; i++) {
+            if (g_def[i].lo <= hi && lo <= g_def[i].hi) {
+                if (g_def[i].lo < lo) lo = g_def[i].lo;
+                if (g_def[i].hi > hi) hi = g_def[i].hi;
+                if (hit < 0) {
+                    hit = i;
+                } else {
+                    g_def[i] = g_def[--g_ndef];
+                    i--;
+                }
+            }
+        }
+        if (hit >= 0) {
+            g_def[hit] = (tex_defer_ent){lo, hi};
+            atomic_store_explicit(&g_def_any, 1, memory_order_release);
+        } else if (g_ndef < NTEX_DEFER) {
+            g_def[g_ndef++] = (tex_defer_ent){lo, hi};
+            atomic_store_explicit(&g_def_any, 1, memory_order_release);
+        } else {
+            flush_now = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_defmu);
+    if (flush_now) {
+        gpb_pool_need((const void *)(uintptr_t)lo, hi - lo, "a deferred texture's address (overflow)");
+    }
+}
 void vka_mem_set_gmem_active(int active) {
-    if (active && pn_mem_pool_mark_gmem_active())
-        VLOG("pool policy: gmem_map became active; addressed texture-only pools may now materialize");
-    else if (!active)
+    if (active) {
+        int first = pn_mem_pool_mark_gmem_active();
+        if (first) {
+            VLOG("pool policy: gmem_map became active; addressed texture-only pools may now materialize");
+        }
+        if (first || atomic_load_explicit(&g_def_any, memory_order_acquire)) {
+            tex_defer_drain();
+        }
+    } else {
         pn_mem_pool_set_gmem_active(false);
+    }
 }
 int vka_mem_gmem_active(void) { return pn_mem_pool_gmem_active() ? 1 : 0; }
 int vka_mem_tex_pool_deferred(uint64_t size) {
@@ -1734,10 +1822,14 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         if (k < 0) { *ng = (negent){gen, a, e, join}; pthread_mutex_unlock(&g_pmu); if (cp.id && join) join_placed(&cp, a, e, why); return; }   // join   // (gen read before the scan: a pool added since bumped it)
         if (ndone == NDONE) { pthread_mutex_unlock(&g_pmu); static _Atomic int nr; if (!atomic_fetch_add(&nr, 1)) VRED("the GPU is given %#lx+%#lx across more than %d memory pools placed by parts: the rest is not placed", (unsigned long)a, (unsigned long)(e - a), NDONE); return; }
         pool_ent pe = g_pool[k]; g_pool[k].lazy = 2;
+        sl_work work;
+        seglist l = pe.segs;
+        g_pool[k].segs = (seglist){0};
+        sl_begin(&work, &l);
         pthread_mutex_unlock(&g_pmu);
         uint64_t plo = pe.mem, phi = pe.mem + pe.size;
         int whole = !(pe.part && vkp_part(pe.mem, pe.size, a, e, part_gran(), &plo, &phi));
-        seglist l = pe.segs; int lg = 0, span = 0, joinq = 0; uint64_t tot = 0, t0 = mono_ns(), mine = 0;   // (l: the parts it holds already)
+        int lg = 0, span = 0, joinq = 0; uint64_t tot = 0, t0 = mono_ns(), mine = 0;   // (l: the parts it holds already)
         uintptr_t sa = a > pe.mem ? a : pe.mem, se = e < pe.mem + pe.size ? e : pe.mem + pe.size;   // the ask in the pool
         pthread_mutex_lock(&g_pl);
         int placed = place_pool(plo, phi - plo, &l, &lg, &tot, &mine);
@@ -1745,6 +1837,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         if (placed && !whole && join) span = !vka_addr(sa, se - sa, NULL, NULL, NULL);   // join (no ask to join, nothing to report)
         pthread_mutex_unlock(&g_pl);
         pthread_mutex_lock(&g_pmu);   // (gpb_pool_del waits while the pool is being placed: it is still in the table)
+        sl_end(&work);
         uint32_t nparts = 0, nspan = 0;
         for (int i = 0; i < g_npool; i++) if (g_pool[i].id == pe.id) {
             pool_ent *p = &g_pool[i]; p->segs = l;
@@ -1838,16 +1931,18 @@ static int giveback_queue(segvec *v, uintptr_t lo, uintptr_t hi) {   // 1 = queu
 }
 void gpb_pool_del(const void *mem) {
     pool_ent e = {0};
+    sl_work work = {0};
     pthread_mutex_lock(&g_pmu);
     for (int i = 0; i < g_npool; i++) if (g_pool[i].mem == (uintptr_t)mem) {
         if (g_pool[i].lazy == 2) { pthread_cond_wait(&g_lzcv, &g_pmu); i = -1; continue; }   // being placed (gpb_pool_need): its segments are given back below once it is
         e = g_pool[i]; g_pool[i] = g_pool[--g_npool];
+        if (e.segs.n) sl_begin(&work, &e.segs);
         if (e.lazy == 1) { atomic_fetch_sub(&g_nlazy, 1); g_lazy_bytes -= e.size - (e.pbytes < e.size ? e.pbytes : e.size); }   // (a pool placed by parts: its parts are in segs)
         break;
     }
     pthread_mutex_unlock(&g_pmu);
     free(e.gmap);
-    if (!e.segs.n) {
+    if (!work.list) {
         free(e.segs.lo);
         fb_gone((uintptr_t)mem, (uintptr_t)mem + e.size, 1);
         if (e.size) pn_mem_bounds_remove_range((uint64_t)(uintptr_t)mem, (uint64_t)(uintptr_t)mem + e.size);
@@ -1857,6 +1952,9 @@ void gpb_pool_del(const void *mem) {
     // Asynchronous: the pool's whole range becomes pending too, in the same step as its segments (under g_pl), and stays so until the worker is done with the job,
     // its file-backed pieces included (fb_gone runs after the segments' own entries end)
     pthread_mutex_lock(&g_pl); atomic_fetch_add_explicit(&g_pg.gb_pl_ns, mono_ns() - t0, memory_order_relaxed);
+    pthread_mutex_lock(&g_pmu);
+    sl_end(&work);
+    pthread_mutex_unlock(&g_pmu);
     pthread_rwlock_wrlock(&g_rw); uncover(&e.segs, &v);
     int job = v.n && giveback_async() && pend_add((uintptr_t)mem, (uintptr_t)mem + e.size);   // (no memory to note the range: given back here)
     pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);
@@ -1871,10 +1969,10 @@ void gpb_pool_del(const void *mem) {
     if (e.size) pn_mem_bounds_remove_range((uint64_t)(uintptr_t)mem, (uint64_t)(uintptr_t)mem + e.size);
     if (job) pend_done((uintptr_t)mem, (uintptr_t)mem + e.size);   // (no worker: given back here)
 }
-// Joining parts (see above). Segments k0..k1 (end to end, held by this pool alone: l) into one: a new allocation of the guest type mapped placed over their range with
+// Joining parts (see above). Segments k0..k1 (end to end) into one: a new allocation of the guest type mapped placed over their range with
 // their bytes. Caller holds g_pl, on the replay thread at a submission's start with the queue idle (vka_mem_join_due). 1 = joined, 0 = not (the parts as they were)
-static void join_finish(seg_t *sp, seg_t *old, int cnt, seglist *l);
-static int join(int k0, int k1, seglist *l) {
+static void join_finish(seg_t *sp, seg_t *old, int cnt);
+static int join(int k0, int k1) {
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi; size_t n = hi - lo; int cnt = k1 - k0 + 1;
     seg_t s = {lo, hi, .refs = 1}; VkMemoryRequirements mr; VkResult r; void *p = NULL;
     if (!(s.buf = seg_buffer(n))) return 0;
@@ -1928,17 +2026,24 @@ static int join(int k0, int k1, seglist *l) {
     swap_end();
     nvn_dirty_unhold();
     prefault_line();
-    join_finish(&s, old, cnt, l);
+    join_finish(&s, old, cnt);
     return 1;
 }
 // The table and the pools' lists after a join: the new segment in, every pool that referenced a part referencing it instead (caller holds g_pl; frees old)
-static void join_finish(seg_t *sp, seg_t *old, int cnt, seglist *l) {
+static void join_finish(seg_t *sp, seg_t *old, int cnt) {
     seg_t s = *sp; uintptr_t lo = s.lo;
     if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
     pthread_mutex_lock(&g_pmu);
     int nrefs = 0;
-    for (int p = 0; p < g_npool; p++) {
-        seglist *sl = &g_pool[p].segs;
+    sl_work *wip = g_sl_work;
+    for (int p = 0; p < g_npool || wip; p++) {
+        seglist *sl;
+        if (p < g_npool) {
+            sl = &g_pool[p].segs;
+        } else {
+            sl = wip->list;
+            wip = wip->next;
+        }
         int hit = 0, w = 0;
         for (int j = 0; j < sl->n; j++) {
             int gone = 0;
@@ -1946,16 +2051,17 @@ static void join_finish(seg_t *sp, seg_t *old, int cnt, seglist *l) {
             if (!gone) sl->lo[w++] = sl->lo[j];
         }
         sl->n = w;
-        if (hit) { sl_add(sl, lo); nrefs++; }
+        if (hit) {
+            if (sl_add(sl, lo)) {
+                nrefs++;
+            } else {
+                VRED_ONCE("joined pool memory %#lx+%#lx: not listed for a referencing pool: it stays placed after that pool is finalized", (unsigned long)lo, (unsigned long)(s.hi - lo));
+            }
+        }
     }
     pthread_mutex_unlock(&g_pmu);
     s.refs = nrefs > 0 ? nrefs : 1;
     pthread_rwlock_wrlock(&g_rw); sg_insert(&s); pthread_rwlock_unlock(&g_rw);   // (the placed bytes are the same)
-    if (l) {
-        int w = 0; for (int j = 0; j < l->n; j++) { int gone = 0; for (int i = 0; i < cnt; i++) if (l->lo[j] == old[i].lo) gone = 1; if (!gone) l->lo[w++] = l->lo[j]; }
-        l->n = w;
-        if (!sl_add(l, lo)) VRED_ONCE("joined pool memory %#lx+%#lx: not listed for the pool being placed: it stays placed after that pool is finalized", (unsigned long)lo, (unsigned long)(s.hi - lo));
-    }
     free(old);
 }
 // Joining parts on a driver without placed maps (the exported alias, vka_fd_alias.h: the host maps the memory's fd at the guest address itself): one new exported
@@ -1963,7 +2069,7 @@ static void join_finish(seg_t *sp, seg_t *old, int cnt, seglist *l) {
 // driver maps live elsewhere, so freeing them takes nothing in the guest range down). The swap as in join. Before this, a range the GPU is given across two parts of a
 // pool placed by parts stayed apart on such a driver: Kirby and the Forgotten Land on the Adreno 740's system driver skipped the draws of textures in its 1.4 GiB pool
 // that lie across a 16 MiB part's end (missing background textures; `which are not joined (a part is an exported alias)`, 2026-11-13)
-static int join_alias(int k0, int k1, seglist *l) {
+static int join_alias(int k0, int k1) {
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi; size_t n = hi - lo; int cnt = k1 - k0 + 1;
     vka_fd_memory ex; VkResult r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda, V.fd_ahb, &ex);
     if (r) { VRED("joining pool memory %#lx+%#zx (exported alias): no allocation for it (%d; %.2f GiB placed): its %d parts stay apart", (unsigned long)lo, n, r, g_placed_bytes / 1073741824.0, cnt); return 0; }
@@ -1997,7 +2103,7 @@ static int join_alias(int k0, int k1, seglist *l) {
     swap_end();
     nvn_dirty_unhold();
     prefault_line();
-    join_finish(&s, old, cnt, l);
+    join_finish(&s, old, cnt);
     return 1;
 }
 // Contiguous segments are joined only under memory-map pressure: the process's maps at the last count (maps_tick) at DM_VK_COALESCE_PCT (default 40, the share where
@@ -2005,7 +2111,7 @@ static int join_alias(int k0, int k1, seglist *l) {
 // replay thread with the queue idle: Kirby and the Forgotten Land places its 1.4 GiB pool in 16 MiB parts as the player walks, and joining them (up to 256 MiB, 32 a
 // submission) held the frame 100-700 ms at the same two spots of the first path at 7 % of the limit (130,000-770,000 page faults on the replay thread, 2026-11-13).
 // Ocarina of Time's thousands of small pools, which the joins are for, pass the share long before the 75 % budget. Not counted yet (the first count, DM_VK_MAPS=0): no joins
-static int join_shadow(int k0, int k1, seglist *l) {
+static int join_shadow(int k0, int k1) {
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi;
     int cnt = k1 - k0 + 1;
     seg_t s = {lo, hi, .refs = 1};
@@ -2019,7 +2125,7 @@ static int join_shadow(int k0, int k1, seglist *l) {
     memmove(&g_sg[k0], &g_sg[k1 + 1], (size_t)(g_nsg - k1 - 1) * sizeof *g_sg); g_nsg -= cnt;
     pthread_rwlock_unlock(&g_rw);
     for (int i = 0; i < cnt; i++) seg_free(&old[i], 1, 0);
-    join_finish(&s, old, cnt, l);
+    join_finish(&s, old, cnt);
     return 1;
 }
 static int coalesce_pressure(void) {
@@ -2077,31 +2183,62 @@ void vka_mem_join_due(void) {
         }
         if (r < 0) { atomic_store(&g_join_n, g_njoin); pthread_mutex_unlock(&g_pmu); break; }
         typeof(g_join[0]) q = g_join[r]; g_join[r] = g_join[--g_njoin]; atomic_store(&g_join_n, g_njoin);
+        // Peek without consuming the next request; a failed combined join leaves both originals possible.
+        typeof(q) next = r < g_njoin ? g_join[r] : q;
         pool_ent pe = g_pool[pi]; g_pool[pi].lazy = 2;   // (as a placement: gpb_pool_need and gpb_pool_del wait for it)
         pthread_mutex_unlock(&g_pmu);
-        seglist l = pe.segs; uintptr_t jlo = 0, jhi = 0; int k0 = 0, k1 = 0, c, done = 0, shared = 0, across = 0, alias = 0; uint64_t tj = mono_ns();
+        uintptr_t jlo = 0, jhi = 0; int k0 = 0, k1 = 0, c, done = 0, shared = 0, across = 0, alias = 0; uint64_t tj = mono_ns();
         join_mem_t jm; uint64_t cap = join_cap_m(&jm);   // read once: the decision and the [RED] reason below are the same reading
         pthread_mutex_lock(&g_pl);
         _Static_assert(sizeof(uintptr_t) == 8 && offsetof(seg_t, lo) == 0 && offsetof(seg_t, hi) == 8, "vkp_join reads a segment's bounds as two uint64_t");
         c = vkp_join(g_sg, sizeof *g_sg, g_nsg, q.a, q.e, &k0, &k1);
-        if (c > 1) {
+        // Combine adjacent private requests that share the middle segment so we allocate and copy once.
+        int can_comb = c > 1
+            && next.id == q.id
+            && next.e > g_sg[k1].hi
+            && next.a >= g_sg[k1].lo
+            && next.a < g_sg[k1].hi;
+        if (can_comb) {
+            int a = 0, b = 0;
+            if (vkp_join(g_sg, sizeof *g_sg, g_nsg, next.a, next.e, &a, &b) > 1 && a == k1) {
+                uintptr_t lo = g_sg[k0].lo, hi = g_sg[b].hi;
+                int own = hi - lo <= cap && (!V.max_alloc || hi - lo <= V.max_alloc);
+                int sh0 = g_sg[k0].shadow != NULL;
+                for (int k = k0; own && k <= b; k++) {
+                    own = g_sg[k].fd_alias == g_sg[k0].fd_alias
+                        && (g_sg[k].shadow != NULL) == sh0
+                        && g_sg[k].refs == 1
+                        && sl_has(&pe.segs, g_sg[k].lo);
+                }
+                if (own && (sh0 ? join_shadow(k0, b) : g_sg[k0].fd_alias ? join_alias(k0, b) : join(k0, b))) {
+                    done = 1;
+                    c = b - k0 + 1;
+                    jlo = lo;
+                    jhi = hi;
+                }
+            }
+        }
+        if (c > 1 && !done) {
             jlo = g_sg[k0].lo; jhi = g_sg[k1].hi;
-            int nalias = 0, nshadow = 0; for (int k = k0; k <= k1; k++) { nalias += g_sg[k].fd_alias != 0; nshadow += (g_sg[k].shadow != NULL); if (g_sg[k].refs != 1 || !sl_has(&l, g_sg[k].lo)) shared = 1; }
-            alias = (nalias && nalias != c) || (nshadow && nshadow != c) || (nalias && nshadow);
+            int nalias = 0, nshadow = 0, fa_mix = 0;
+            for (int k = k0; k <= k1; k++) {
+                nalias += g_sg[k].fd_alias != 0;
+                nshadow += (g_sg[k].shadow != NULL);
+                if (g_sg[k].fd_alias != g_sg[k0].fd_alias) fa_mix = 1;
+                if (g_sg[k].refs != 1 || !sl_has(&pe.segs, g_sg[k].lo)) shared = 1;
+            }
+            alias = fa_mix || (nalias && nalias != c) || (nshadow && nshadow != c) || (nalias && nshadow);
             int fits = jhi - jlo <= cap && (!V.max_alloc || jhi - jlo <= V.max_alloc);
             if (fits && join_measured() && jhi - jlo > ((uint64_t)VKP_JOIN_MIN_MB << 20)) {   // a join the old fixed 256 MiB refused ([RED] … which are not joined)
                 static _Atomic int nbig; if (atomic_fetch_add(&nbig, 1) < 8) VLOG("memory pool %#lx+%#llx: a join of %llu MiB, past the old 256 MiB cap, taken: %llu MiB available, the texture cache's reserve %llu MiB",
                                                                                   (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long long)((jhi - jlo) >> 20),
                                                                                   (unsigned long long)(jm.avail >> 20), (unsigned long long)(jm.reserve >> 20)); }
-            // A part shared with another pool is joined as the contiguous joins do (join with no list: every pool that references the parts takes the new segment),
-            // since the range is one the GPU is given now. These were left to the contiguous joins at each submission's start, which ran whatever the memory-map count
-            // and are now kept for map pressure (DM_VK_COALESCE_PCT): without this, Kirby and the Forgotten Land's textures in a shader-code pool that lie across a
-            // part shared with another pool were skipped (missing textures, `which are not joined (a part is shared with another pool)`, 2026-11-13)
-            if (!alias && fits) { seglist *lp = shared ? NULL : &l; done = nshadow ? join_shadow(k0, k1, lp) : nalias ? join_alias(k0, k1, lp) : join(k0, k1, lp); across = done && shared; }
+            if (!alias && fits) { done = nshadow ? join_shadow(k0, k1) : nalias ? join_alias(k0, k1) : join(k0, k1); across = done && shared; }
         }
         pthread_mutex_unlock(&g_pl);
         pthread_mutex_lock(&g_pmu);
-        for (int i = 0; i < g_npool; i++) if (g_pool[i].id == pe.id) { if (!across) g_pool[i].segs = l; g_pool[i].lazy = 1; break; }   // (a join across pools updated every pool's list itself)
+        // join_finish updated this pool's live segs directly; do not restore a stale snapshot.
+        for (int i = 0; i < g_npool; i++) if (g_pool[i].id == pe.id) { g_pool[i].lazy = 1; break; }
         pthread_cond_broadcast(&g_lzcv);
         pthread_mutex_unlock(&g_pmu);
         static uint64_t nj; static _Atomic int nred;
@@ -2128,7 +2265,7 @@ void vka_mem_join_due(void) {
                 cnt = k1 - k0 + 1; clo = g_sg[k0].lo; chi = g_sg[k1].hi;
                 int all_shadow = 1;
                 for (int k = k0; k <= k1; k++) if (!g_sg[k].shadow) { all_shadow = 0; break; }
-                done = plan == 2 ? join_alias(k0, k1, NULL) : all_shadow ? join_shadow(k0, k1, NULL) : join(k0, k1, NULL);
+                done = plan == 2 ? join_alias(k0, k1) : all_shadow ? join_shadow(k0, k1) : join(k0, k1);
             }
             uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
             pthread_mutex_unlock(&g_pl);
@@ -2167,7 +2304,7 @@ void vka_mem_join_due(void) {
             }
             if (k0 < 0) break;
             uintptr_t clo = g_sg[k0].lo, chi = g_sg[k1].hi; int ccnt = k1 - k0 + 1;
-            if (!join(k0, k1, NULL)) break;
+            if (!join(k0, k1)) break;
             static uint64_t n_cjoin;
             if (++n_cjoin <= 16 || !(n_cjoin & 63))
                 VLOG("placed memory coalesced: %d contiguous segments joined into one %#lx+%#lx (total: %llu)", ccnt, (unsigned long)clo, (unsigned long)(chi - clo), (unsigned long long)n_cjoin);
@@ -2318,6 +2455,8 @@ static void maps_hist_log(const mscan *m, int pct, int step, int hist_pct, uint6
     void vka_pso_builds_log(void); vka_pso_builds_log();   // the compiles running now (the driver's compiler is the suspect for the scudo secondary maps)
     armed = 0; last_step = step; last_ns = now;
 }
+__attribute__((weak)) int pn_hal_os_trim_level(void);
+static void fb_sweep_aged_holes(void);
 static void maps_tick(int *line_due) {
     static uint64_t last_compact_ns, last_line_ns; static int last_step = -1, nred_read, nred_cover;
     int mx = 0; plat_maps_count(&mx);   // (vm.max_map_count, read once)
@@ -2375,6 +2514,7 @@ static void maps_tick(int *line_due) {
         last_line_ns = now; last_step = step; *line_due = 0;
     }
     maps_hist_log(&m, pct, step, hist_pct, now);
+    fb_sweep_aged_holes();
 }
 static void *maps_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-maps");
@@ -2445,10 +2585,35 @@ int vka_mod_off(uint64_t addr, const char **name, uint64_t *off) {
 // CPU only (keys_hash), so its flash writes are about the game's shader code a boot. A failure
 // leaves the range anonymous with its bytes ([RED] line), never half moved. Logged: each pool moved and given back (the first 8, then every 64th), the MiB moved and read
 // back, the file's blocks on disk, the process's write_bytes since the first move (all of its writes to storage, not only these), the failures
-static pthread_mutex_t g_fbmu = PTHREAD_MUTEX_INITIALIZER;   // the table and the file's size; lock order g_pl, then g_fbmu (never held across a swap)
+static pthread_mutex_t g_fbmu = PTHREAD_MUTEX_INITIALIZER;   // the table and the file's size; lock order g_pl, then g_fbmu (never held across a swap, mincore, or punch)
 static vkfb_tab g_fb; static _Atomic int g_fb_n;            // pieces still mapped from the file (g_fb_n: their count, read without the lock)
 static int g_fb_fd = -2, g_fb_pm = -2, g_fb_err; static uint64_t g_fb_next;
 static struct { uint64_t pools, moved, back, cut, fails, back_fails, gone; int64_t wb0; } g_fbs;
+// Queue an unmapped file range for aged hole-punching, falling back to an immediate punch when full.
+// Never call while holding g_fbmu.
+static void fb_punch_or_defer(int fd, uint64_t off, uint64_t len) {
+    if (fd < 0 || !len) return;
+    if (!pn_mem_bss_record_unmap(off, len, mono_ns() / 1000000ull)) {
+        vkfb_punch(fd, off, len);
+    }
+}
+// Background aged hole-punch sweep (runs on vk-maps thread, never on the render thread).
+static void fb_sweep_aged_holes(void) {
+    pthread_mutex_lock(&g_fbmu);
+    int fd = g_fb_fd;
+    pthread_mutex_unlock(&g_fbmu);
+    if (fd < 0) return;
+    uint64_t now_ms = mono_ns() / 1000000ull;
+    int urgent = pn_hal_os_trim_level && pn_hal_os_trim_level() >= 15;
+    uint64_t sweep_ms = urgent ? now_ms + PN_MEM_BSS_PUNCH_AGE_MS : now_ms;
+    struct PnPunchRange ranges[64];
+    size_t n;
+    while ((n = pn_mem_bss_drain_aged(sweep_ms, ranges, 64)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            vkfb_punch(fd, ranges[i].off, ranges[i].len);
+        }
+    }
+}
 static int fb_kinds(void) {   // bit 1 shader, bit 2 texture; 0 off
     static int v = -1;
     if (v >= 0) return v;
@@ -2493,6 +2658,15 @@ int dm_gfx_fileback_line(char *b, size_t n) {   // nvn_shpool.c shp_report: the 
     pthread_mutex_unlock(&g_fbmu);
     return any;
 }
+// File-backed pool bytes for the texture cache RAM rule (read under g_tmu via trylock so no lock order with g_fbmu is created).
+uint64_t vka_fileback_bytes(void) {
+    static _Atomic uint64_t last;
+    if (!pthread_mutex_trylock(&g_fbmu)) {
+        atomic_store_explicit(&last, vkfb_tab_bytes(&g_fb), memory_order_relaxed);
+        pthread_mutex_unlock(&g_fbmu);
+    }
+    return atomic_load_explicit(&last, memory_order_relaxed);
+}
 // The readable runs of a range (vka_fileback.h's copies): 0 = a run is not mapped or the runs were not read (not moved then)
 static int fb_runs(uintptr_t lo, uintptr_t hi, prun *pr, int *npr, vkfb_run *rr, int *nrr) {
     *npr = prot_runs(lo, hi, pr, MAXRUN); *nrr = 0;
@@ -2509,20 +2683,26 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // nvn_p
     pthread_mutex_lock(&g_pl);   // no placement over it meanwhile
     int si = sg_find(hi - 1), placed = si >= 0 && g_sg[si].hi > lo;   // (the last segment starting below hi: segments are disjoint and sorted)
     pthread_mutex_lock(&g_fbmu);
-    int over = 0; for (int i = 0; i < g_fb.n; i++) over |= g_fb.p[i].lo < hi && lo < g_fb.p[i].hi;
+    int over = vkfb_overlaps(&g_fb, lo, hi);
     if (g_fb_fd == -2) {
         const char *dir = mem_tmpdir_str(); g_fb_fd = dir && *dir ? vkfb_open(dir, &g_fb_err) : (g_fb_err = ENOENT, -1);
         g_fb_pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC); g_fbs.wb0 = proc_write_bytes();
         if (g_fb_fd < 0) VRED("file-backed pools: no unlinked file in TMPDIR %s (%s): pools stay anonymous memory", dir ? dir : "(unset)", strerror(g_fb_err));
         else VLOG("file-backed pools: unlinked file in %s (descriptor %d)%s", dir, g_fb_fd, g_fb_pm < 0 ? "; /proc/self/pagemap not readable: every readable page of a pool is looked at (zero pages still skipped)" : "");
     }
-    int64_t off = g_fb_fd < 0 || placed || over ? -1 : vkfb_alloc(g_fb_fd, &g_fb_next, size);
+    // Reserve the table entry before touching guest bytes so publication cannot fail after moving.
+    int no_slot = g_fb_fd >= 0 && !placed && !over && !vkfb_tab_room(&g_fb, 1);
+    int64_t off = g_fb_fd < 0 || placed || over || no_slot ? -1 : vkfb_alloc(g_fb_fd, &g_fb_next, size);
+    int fb_fd = g_fb_fd;
+    if (off >= 0) g_fb.reserved++;
+    else if (g_fb_fd >= 0 && !placed && !over) g_fbs.fails++;
     pthread_mutex_unlock(&g_fbmu);
     if (off < 0) {
         pthread_mutex_unlock(&g_pl);
-        if (g_fb_fd >= 0 && (placed || over)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("file-backed pools: pool %#lx+%#llx (%s) %s: stays as it is", (unsigned long)lo, (unsigned long long)size, what,
-                                                                                     placed ? "is placed memory already" : "overlaps a file-backed piece"); }
-        else if (g_fb_fd >= 0) { g_fbs.fails++; static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("file-backed pools: pool %#lx+%#llx (%s): the file did not grow (%s): stays anonymous memory", (unsigned long)lo, (unsigned long long)size, what, strerror((int)-off)); }
+        if (fb_fd >= 0 && (placed || over)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("file-backed pools: pool %#lx+%#llx (%s) %s: stays as it is", (unsigned long)lo, (unsigned long long)size, what,
+                                                                                     placed ? "is placed memory already" : "may overlap a file-backed piece"); }
+        else if (no_slot) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("file-backed pools: no room in the table: pool stays anonymous"); }
+        else if (fb_fd >= 0) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("file-backed pools: pool %#lx+%#llx (%s): the file did not grow (%s): stays anonymous memory", (unsigned long)lo, (unsigned long long)size, what, strerror((int)-off)); }
         return;
     }
     nvn_dirty_hold(mem, size);   // (as place: the tracker's protections must not change under the swap)
@@ -2531,10 +2711,15 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // nvn_p
     if (known) {
         swap_begin(lo, hi);
         prot_readonly(pr, npr);   // writers wait in the fault hook from here
-        r = vkfb_to_file(g_fb_fd, (uint64_t)off, lo, size, rr, nrr, g_fb_pm, &copied, &lost);
-        if (lost) plat_mem_name_guest((void *)lo, size);   // (mapped again as anonymous memory from the copy)
-        if (!r || lost) prot_apply(pr, npr);   // the new mapping is read-write: the protections the range had
-        else for (int i = 0; i < npr; i++) sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot);   // not moved: the old pages, their protections back
+        r = vkfb_to_file(fb_fd, (uint64_t)off, lo, size, rr, nrr, g_fb_pm, &copied, &lost);
+        if (lost > 0) plat_mem_name_guest((void *)lo, size);   // (mapped again as anonymous memory from the copy)
+        if (!r || lost > 0) {
+            prot_apply(pr, npr);   // the new mapping is read-write: the protections the range had
+        } else if (!lost) {
+            for (int i = 0; i < npr; i++) {
+                sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot);   // not moved: the old pages, their protections back
+            }
+        }
         swap_end_ok(exact && !lost);
         swap_end();
     }
@@ -2542,66 +2727,164 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // nvn_p
     pthread_mutex_unlock(&g_pl);
     char st[400];
     pthread_mutex_lock(&g_fbmu);
-    if (!r && !vkfb_tab_add(&g_fb, lo, hi, (uint64_t)off)) r = -ENOMEM;   // (not in the table: it would never go back; a table that cannot grow is a failure, the pool is moved back below)
-    int nlog = 0; if (!r) { g_fbs.pools++; g_fbs.moved += copied; atomic_store(&g_fb_n, g_fb.n); nlog = g_fbs.pools <= 8 || !(g_fbs.pools & 63); } else g_fbs.fails++;
-    if (r && r != -ENOMEM) vkfb_punch(g_fb_fd, (uint64_t)off, size);
+    g_fb.reserved--;
+    int nlog = 0;
+    if (!r) {
+        vkfb_tab_insert(&g_fb, lo, hi, (uint64_t)off);
+        g_fbs.pools++;
+        g_fbs.moved += copied;
+        atomic_store(&g_fb_n, g_fb.n);
+        nlog = g_fbs.pools <= 8 || !(g_fbs.pools & 63);
+    } else {
+        g_fbs.fails++;
+    }
     fb_line(st, sizeof st);
     pthread_mutex_unlock(&g_fbmu);
-    if (r == -ENOMEM && known) {   // moved, but not recorded: back to anonymous memory now
-        pthread_mutex_lock(&g_pl); swap_begin(lo, hi); prot_readonly(pr, npr); uint64_t c2; int l2;
-        int r2 = vkfb_to_anon(g_fb_fd, (uint64_t)off, lo, size, rr, nrr, &c2, &l2); if (!r2 || l2) plat_mem_name_guest((void *)lo, size); prot_apply(pr, npr); swap_end_ok(0); swap_end(); pthread_mutex_unlock(&g_pl);
-        if (!r2 || l2) { pthread_mutex_lock(&g_fbmu); vkfb_punch(g_fb_fd, (uint64_t)off, size); pthread_mutex_unlock(&g_fbmu); }
-        VRED("file-backed pools: pool %#lx+%#llx (%s): no room in the table: %s", (unsigned long)lo, (unsigned long long)size, what, !r2 || l2 ? "moved back to anonymous memory" : "STAYS FILE-BACKED, not in the table");
-    } else if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8)
-        VRED("file-backed pools: pool %#lx+%#llx (%s) not moved: %s%s; it stays anonymous memory with its bytes. %s", (unsigned long)lo, (unsigned long long)size, what,
-             known ? strerror(-r) : "its protections were not read or a page of it is not mapped", lost ? " (the range was taken down by the failed mremap and mapped again from the copy)" : "", st); }
+    if (r && lost >= 0) vkfb_punch(fb_fd, (uint64_t)off, size);
+    if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8)
+        VRED("file-backed pools: pool %#lx+%#llx (%s) not moved: %s%s; %s. %s", (unsigned long)lo, (unsigned long long)size, what,
+             known ? strerror(-r) : "its protections were not read or a page of it is not mapped",
+             lost > 0 ? " (the range was taken down by the failed mremap and mapped again from the copy)" : lost < 0 ? " (recovery mmap failed; file extent retained)" : "",
+             lost < 0 ? "range unmapped" : "it stays anonymous memory with its bytes", st); }
     else if (nlog) VLOG("file-backed pools: pool %#lx+%.1f MiB (%s): %.1f MiB of data moved to the file (%.1f ms); %s", (unsigned long)lo, size / 1048576.0, what, copied / 1048576.0, (mono_ns() - t0) / 1e6, st);
-    if (!r) sync_file_range(g_fb_fd, off, (off64_t)size, SYNC_FILE_RANGE_WRITE);   // its dirty pages start to go to flash now (no wait), so they are clean, and droppable, sooner
+    if (!r) sync_file_range(fb_fd, off, (off64_t)size, SYNC_FILE_RANGE_WRITE);   // its dirty pages start to go to flash now (no wait), so they are clean, and droppable, sooner
 }
-// A placement replaced [lo, hi) (caller holds g_pl): file-backed pieces there are no longer mapped; their file ranges are punched (the bytes went into the placed memory)
+// Detach one piece under g_fbmu; the caller punches or schedules its file range after dropping g_fbmu.
+static int fb_take(uintptr_t lo, uintptr_t hi, int back, vkfb_piece *piece, int *fd_out) {
+    uintptr_t end = 0;
+    int r = vkfb_take(&g_fb, lo, hi, back, piece, &end);
+    if (r <= 0) return r;
+    if (end > piece->hi) {
+        VRED("file-backed pools: split allocation failed, tail %#lx-%#lx remains mapped but untracked",
+             (unsigned long)piece->hi, (unsigned long)end);
+    }
+    if (!back) g_fbs.cut += piece->hi - piece->lo;
+    *fd_out = g_fb_fd;
+    return 1;
+}
+// A placement replaced [lo, hi) (caller holds g_pl): file-backed pieces there are no longer mapped; their file ranges are scheduled for punching.
 static void fb_placed(uintptr_t lo, uintptr_t hi) {
     if (!atomic_load_explicit(&g_fb_n, memory_order_relaxed)) return;
-    pthread_mutex_lock(&g_fbmu);
-    vkfb_piece cut[16]; int k = vkfb_cut(&g_fb, lo, hi, cut, 16);
-    for (int i = 0; i < k && i < 16; i++) { vkfb_punch(g_fb_fd, cut[i].off, cut[i].hi - cut[i].lo); g_fbs.cut += cut[i].hi - cut[i].lo; }
-    int bad = k < 0 || k > 16; atomic_store(&g_fb_n, g_fb.n);
-    pthread_mutex_unlock(&g_fbmu);
-    if (bad) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("file-backed pools: placement %#lx-%#lx over %d pieces (or the table could not grow): some file ranges are not punched (disk space only)", (unsigned long)lo, (unsigned long)hi, k); }
-    else if (k) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("file-backed pools: placement %#lx-%#lx took %d file-backed piece%s (punched out of the file)", (unsigned long)lo, (unsigned long)hi, k, k == 1 ? "" : "s"); }
+    int k = 0;
+    for (;;) {
+        vkfb_piece piece;
+        int fd = -1;
+        pthread_mutex_lock(&g_fbmu);
+        int taken = fb_take(lo, hi, 0, &piece, &fd);
+        atomic_store(&g_fb_n, g_fb.n);
+        pthread_mutex_unlock(&g_fbmu);
+        if (taken <= 0) break;
+        k++;
+        fb_punch_or_defer(fd, piece.off, piece.hi - piece.lo);
+    }
+    if (k) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("file-backed pools: placement %#lx-%#lx took %d file-backed piece%s (queued for hole-punch)", (unsigned long)lo, (unsigned long)hi, k, k == 1 ? "" : "s"); }
 }
 // [lo, hi) finalized (back: its pieces go back to anonymous memory, with their bytes) or released by the host (back 0: dropped, the host maps fresh pages there)
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
     if (!atomic_load_explicit(&g_fb_n, memory_order_relaxed) || hi <= lo) return;
-    uint64_t t0 = mono_ns();
+    uint64_t t0 = mono_ns(), rb = 0;
+    int k = 0, failed = 0, lostn = 0, unmapped = 0;
     if (back) pthread_mutex_lock(&g_pl);   // (no placement over it meanwhile; a release runs with the range going away)
-    pthread_mutex_lock(&g_fbmu);
-    int cap = g_fb.n + 1; vkfb_piece *cut = malloc((size_t)cap * sizeof *cut);
-    int k = cut ? vkfb_cut(&g_fb, lo, hi, cut, cap) : 0;
-    if (k > cap) k = cap;
-    if (!back) for (int i = 0; i < k; i++) { vkfb_punch(g_fb_fd, cut[i].off, cut[i].hi - cut[i].lo); g_fbs.cut += cut[i].hi - cut[i].lo; }
-    atomic_store(&g_fb_n, g_fb.n);
-    pthread_mutex_unlock(&g_fbmu);
-    uint64_t rb = 0; int failed = 0, lostn = 0;
-    for (int i = 0; back && i < k; i++) {
-        uintptr_t a = cut[i].lo, e = cut[i].hi; prun pr[MAXRUN]; vkfb_run rr[MAXRUN]; int npr, nrr, l = 0, r = -EFAULT; uint64_t c = 0;
+    uintptr_t cursor = lo;
+    while (cursor < hi) {
+        vkfb_piece piece;
+        int fd = -1;
+        pthread_mutex_lock(&g_fbmu);
+        int taken = fb_take(cursor, hi, back, &piece, &fd);
+        if (taken < 0) {
+            g_fbs.back_fails++;
+            atomic_store(&g_fb_n, g_fb.n);
+            pthread_mutex_unlock(&g_fbmu);
+            VRED("file-backed pools: no slot to restore %#lx-%#lx, remaining pieces stay file-backed", (unsigned long)cursor, (unsigned long)hi);
+            break;
+        }
+        atomic_store(&g_fb_n, g_fb.n);
+        pthread_mutex_unlock(&g_fbmu);
+        if (!taken) break;
+        k++;
+        cursor = piece.hi;   // never retry a failed move in this pass
+        if (!back) {
+            fb_punch_or_defer(fd, piece.off, piece.hi - piece.lo);
+            continue;
+        }
+        uintptr_t a = piece.lo, e = piece.hi;
+        prun pr[MAXRUN]; vkfb_run rr[MAXRUN]; int npr, nrr, l = 0, r = -EFAULT; uint64_t c = 0;
         int known = fb_runs(a, e, pr, &npr, rr, &nrr);
         if (known) {
             swap_begin(a, e); prot_readonly(pr, npr);
-            r = vkfb_to_anon(g_fb_fd, cut[i].off, a, e - a, rr, nrr, &c, &l);
-            if (!r || l) plat_mem_name_guest((void *)a, e - a);   // (named as the guest block again, as sw_mmap_fixed does: it merges with its neighbours)
-            if (!r || l) prot_apply(pr, npr); else for (int j = 0; j < npr; j++) sw_mprotect(pr[j].lo, pr[j].hi - pr[j].lo, pr[j].prot);
+            r = vkfb_to_anon(fd, piece.off, a, e - a, rr, nrr, &c, &l);
+            if (!r || l > 0) plat_mem_name_guest((void *)a, e - a);   // (named as the guest block again, as sw_mmap_fixed does: it merges with its neighbours)
+            if (!r || l > 0) {
+                prot_apply(pr, npr);
+            } else if (!l) {
+                for (int j = 0; j < npr; j++) {
+                    sw_mprotect(pr[j].lo, pr[j].hi - pr[j].lo, pr[j].prot);
+                }
+            }
             swap_end_ok(!r && !l); swap_end();
         }
+        int punch = 0;
         pthread_mutex_lock(&g_fbmu);
-        if (!r || l) { vkfb_punch(g_fb_fd, cut[i].off, e - a); rb += c; lostn += l; }
-        else { failed++; vkfb_tab_add(&g_fb, a, e, cut[i].off); atomic_store(&g_fb_n, g_fb.n); }   // still the file's: kept in the table (a later release or this range's next pool finds it)
+        g_fb.reserved--;
+        if (l < 0) {
+            unmapped++;
+            VRED("file-backed pools: guest range %#lx-%#lx unmapped after failed recovery (%s), file extent retained at %#llx",
+                 (unsigned long)a, (unsigned long)e, strerror(-r), (unsigned long long)piece.off);
+        } else if (!r || l > 0) {
+            punch = 1;
+            rb += c;
+            lostn += l;
+        } else {
+            failed++;
+            vkfb_tab_insert(&g_fb, a, e, piece.off);   // slot was reserved before unlock
+        }
+        atomic_store(&g_fb_n, g_fb.n);
         pthread_mutex_unlock(&g_fbmu);
+        if (punch) fb_punch_or_defer(fd, piece.off, e - a);
     }
     if (back) pthread_mutex_unlock(&g_pl);
-    free(cut);
     if (!k) return;
-    char st[400]; pthread_mutex_lock(&g_fbmu); g_fbs.back += rb; g_fbs.back_fails += (uint64_t)failed; g_fbs.gone++; uint64_t ng = g_fbs.gone; fb_line(st, sizeof st); pthread_mutex_unlock(&g_fbmu);
+    char st[400];
+    pthread_mutex_lock(&g_fbmu);
+    g_fbs.back += rb;
+    g_fbs.back_fails += (uint64_t)(failed + unmapped);
+    g_fbs.gone++;
+    uint64_t ng = g_fbs.gone;
+    fb_line(st, sizeof st);
+    pthread_mutex_unlock(&g_fbmu);
     if (failed) VRED("file-backed pools: %#lx-%#lx: %d of %d pieces did not go back to anonymous memory (a mapping or the protections failed): they stay file-backed with their bytes. %s", (unsigned long)lo, (unsigned long)hi, failed, k, st);
     else if (ng <= 8 || !(ng & 63) || lostn) VLOG("file-backed pools: %#lx-%#lx %s: %d piece%s, %.1f MiB read back (%.1f ms)%s; %s", (unsigned long)lo, (unsigned long)hi, back ? "finalized, back to anonymous memory" : "released (dropped)",
                                                   k, k == 1 ? "" : "s", rb / 1048576.0, (mono_ns() - t0) / 1e6, lostn ? " (a failed mremap took a range down: mapped again from the copy)" : "", st);
+}
+// Piecewise fresh-page sweep across split file-backed pools; re-locks g_fbmu after each unlocked mincore/unwrite.
+__attribute__((unused)) static uint64_t fb_fresh(uintptr_t d, uintptr_t s, size_t n, size_t *skipped_out) {
+    if (!n) return 0;
+    const uintptr_t end = d + n;
+    if (end <= d || (s < end && (n > UINTPTR_MAX - s || s + n > d))) return 0;
+    size_t skipped = 0;
+    uint64_t fresh = 0;
+    for (uintptr_t at = d; at < end;) {
+        // Pieces are sorted and disjoint; look up each by address because a
+        // release can edit g_fb while mincore runs outside g_fbmu.
+        pthread_mutex_lock(&g_fbmu);
+        int fd = g_fb_fd;
+        int lo = 0, hi = g_fb.n;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (g_fb.p[mid].hi <= at) lo = mid + 1;
+            else hi = mid;
+        }
+        if (fd < 0 || lo == g_fb.n || g_fb.p[lo].lo >= end) {
+            pthread_mutex_unlock(&g_fbmu);
+            break;
+        }
+        vkfb_piece p = g_fb.p[lo];
+        int more = lo + 1 < g_fb.n && g_fb.p[lo + 1].lo < end;
+        pthread_mutex_unlock(&g_fbmu);
+        fresh += vkfb_fresh(fd, &p, at, s + (at - d), end - at, &skipped);
+        if (!more) break;
+        at = p.hi;
+    }
+    if (skipped_out) *skipped_out = skipped;
+    return fresh;
 }
