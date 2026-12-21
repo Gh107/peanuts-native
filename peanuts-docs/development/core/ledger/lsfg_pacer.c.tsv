@@ -1,7 +1,7 @@
 line	ref	note	disposition	proof	phase	function
-89	note	accept sample_interval override when display/FIFO backpressure throttles arrival	open		intake	lsfg_pacer_plan_paced
-99	note	wall-clock arrival vs paced sample_interval	open		intake	lsfg_pacer_plan_paced
-107	note	reject short drained-queue bursts (< 5 frames) while allowing sustained rate recoveries, clamped to the burst bound	open		intake	lsfg_pacer_plan_paced
+-	note	accept sample_interval override when display/FIFO backpressure throttles arrival	test	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	intake	lsfg_pacer_plan_paced
+-	note	wall-clock arrival vs paced sample_interval	test	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	intake	lsfg_pacer_plan_paced
+-	note	reject short drained-queue bursts (< 5 frames) while allowing sustained rate recoveries, clamped to the burst bound	test	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	intake	lsfg_pacer_plan_paced
 -	PEANUTS	PEANUTS(upstream-candidate): accept sample_interval override when display/FIFO backpressure throttles arrival	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		lsfg_pacer_plan_paced
 -	PEANUTS	PEANUTS(upstream-candidate): wall-clock arrival vs paced sample_interval	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		lsfg_pacer_plan_paced
 -	PEANUTS	PEANUTS(upstream-candidate): reject short drained-queue bursts (< 5 frames) while allowing sustained rate recoveries, clamped to the burst bound	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		lsfg_pacer_plan_paced

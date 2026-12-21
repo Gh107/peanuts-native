@@ -1,5 +1,5 @@
 line	ref	note	disposition	proof	phase	function
-33	note	sustained rate recovery across burst filter	open		intake	
-39	note	multiplier 2..4 (images per game frame with target_rate 0), target_rate 0 or the output rate to hold (the multiplier then follows it). sample_interval > 0 overrides a longer wall-clock interval for smoothed_interval when display/FIFO backpressure throttled arrival	open		intake	
+-	note	sustained rate recovery across burst filter	test	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	intake
+-	note	multiplier 2..4 (images per game frame with target_rate 0), target_rate 0 or the output rate to hold (the multiplier then follows it). sample_interval > 0 overrides a longer wall-clock interval for smoothed_interval when display/FIFO backpressure throttled arrival	test	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	intake
 -	PEANUTS	PEANUTS(upstream-candidate): sustained rate recovery across burst filter	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		
 -	PEANUTS	PEANUTS(upstream-candidate): sample_interval > 0 overrides a longer wall-clock interval for smoothed_interval when display/FIFO backpressure throttled arrival	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		

@@ -1,7 +1,7 @@
 line	ref	note	disposition	proof	phase	function
 20	note	closed-loop pacing math	open		intake	
 68	note	let window display policy observe initialized requested FG state independently of rendering warm-up.	open		intake	nxhost_framegen_enabled
-107	note	prev_ng	open		intake	
+-	note	prev_ng	test	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	intake
 430	note	DM_RES_SCALE: the crop in a scaled window texture's pixels (the chain is then made at that size, as the present reads it)	open		intake	vka_fg_frame
 455	note	break FIFO/display_timing slowdown feedback loop in vka_fg_pace_step	open		intake	vka_fg_frame
 510	driver	The game frame done on the GPU before the queue lock is taken, as the present's own pre-wait (vka_present.c present_one): on Turnip/KGSL a submission that waits for a timeline value still pending can block inside vkQueueSubmit with the lock held. The time is the game's GPU wait for the pacer (*wait_ns, present_main). DM_VK_PRESENT_PREWAIT=0 turns this off too	open		intake	vka_fg_frame

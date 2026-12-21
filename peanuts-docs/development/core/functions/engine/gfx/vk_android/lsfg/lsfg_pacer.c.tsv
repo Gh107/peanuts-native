@@ -1,2 +1,10 @@
 kind	name	function	commit	fate	where	test	why
 function	lsfg_pacer_plan		ba5eb6f58a	gone			dead: unused lsfg_pacer_plan removed in upstream #3581
+function	defer_evaluations			moved	crates/rt-framegen/src/pacer.rs::defer_evaluations	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.
+function	fmin_			moved	crates/rt-framegen/src/pacer.rs::plan_paced	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.
+function	lsfg_pacer_plan_paced			moved	crates/rt-framegen/src/pacer.rs::plan_paced	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.
+function	lsfg_pacer_reset			moved	crates/rt-framegen/src/pacer.rs::pn_fg_pacer_init	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.
+function	probe_backoff			moved	crates/rt-framegen/src/pacer.rs::probe_backoff	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.
+function	stabilize			moved	crates/rt-framegen/src/pacer.rs::stabilize	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.
+function	update_limit			moved	crates/rt-framegen/src/pacer.rs::update_limit	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.
+function	zmin			moved	crates/rt-framegen/src/pacer.rs::plan_paced	crates/rt-framegen/tests/framegen_tests.rs::closed_loop_pacer_warmups_caps_and_backpressure	Rust pacer owns the scheduling state.

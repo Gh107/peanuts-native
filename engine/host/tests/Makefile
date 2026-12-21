@@ -848,11 +848,11 @@ $(B)/t_android_tf: t_android_tf.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_tf
 .PHONY: android-tf
 android-tf: $(B)/t_android_tf
 	$(B)/t_android_tf
-# frame-generation pacing loop (vka_fg_pace.h + lsfg/lsfg_pacer.c): closed-loop FIFO + display-timing recovery from temporary slowdowns.
+# frame-generation pacing loop (vka_fg_pace.h + rt-framegen): closed-loop FIFO + display-timing recovery from temporary slowdowns.
 # Built with run; android-fgpace builds and runs it
 run: $(B)/t_android_fgpace
-$(B)/t_android_fgpace: t_android_fgpace.c $(VKA)/vka_fg_pace.h $(VKA)/lsfg/lsfg_pacer.c $(VKA)/lsfg/lsfg.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fgpace.c $(VKA)/lsfg/lsfg_pacer.c -lm
+$(B)/t_android_fgpace: t_android_fgpace.c $(VKA)/vka_fg_pace.h ../../include/pn_framegen.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fgpace.c $(call RT_LINK,framegen)
 .PHONY: android-fgpace
 android-fgpace: $(B)/t_android_fgpace
 	$(B)/t_android_fgpace

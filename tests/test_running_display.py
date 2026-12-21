@@ -281,10 +281,12 @@ public class DisplayTest {
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-static _Atomic int g_on=-1,g_mult=2,g_target,g_flow=75;
+static _Atomic int g_on=-1,g_mult=2,g_target,g_flow,g_force_no_null_desc=-1;
 static int initial;
-static const char *environment(const char *key) {return !strcmp(key,"DM_LSFG") ? initial ? "1" : "0" : NULL;}
-#define getenv environment
+static int vka_rt_force_no_null_desc(void) { return 0; }
+static void vka_rt_lsfg_env(int *on, int *mult, int *target, int *flow) {
+    *on = initial; *mult = 2; *target = *flow = 0;
+}
 #define VLOG(...) ((void)0)
 '''+init+requested+setter+r'''
 int main(void) {
@@ -309,7 +311,7 @@ int main(void) {
 #include <stdatomic.h>
 #include <vulkan/vulkan_core.h>
 #include "vka_fg_pace.h"
-static struct { struct { void *held; VkFence fence; int submitted; } fr[1]; struct { int issued; } pacer; int count, warm_streak, prev_ng; } F;
+static struct { struct { void *held; VkFence fence; int submitted; } fr[1]; PnFgPacer pacer; } F;
 static struct { VkDevice dev; } V;
 static int image, next, drops, waits, lost;
 static VkResult wait_result;
@@ -322,36 +324,36 @@ static int fence_step(void *f) { return (int)vk.vkWaitForFences(V.dev, 1, (VkFen
 #define vka_device_lost(what) (lost++)
 static void vka_tex_drop(void *im) { assert(im == (wait_result ? &next : &image)); drops++; }
 static int frame(void *im, VkResult r) {
-    int k = 0, count = F.count, ng = 1;
-    F.count = count + 1;
-    F.pacer.issued = F.warm_streak = 1;
+    int k = 0, count = F.pacer.frame_count, ng = 1;
+    F.pacer.frame_count = count + 1;
+    F.pacer.issued = F.pacer.warm_streak = 1;
 ''' + src[reuse:src.index('vk.vkResetFences', reuse)] + src[submit:src.index('    { static int last, left;', submit)] + r'''
     return ng;
 }
 static int hang_frame(void *im) {
-    int k = 0, count = F.count;
-    F.count = count + 1;
-    F.pacer.issued = F.warm_streak = F.prev_ng = F.fr[0].submitted = 1;
+    int k = 0, count = F.pacer.frame_count;
+    F.pacer.frame_count = count + 1;
+    F.pacer.issued = F.pacer.warm_streak = F.pacer.prev_ng = F.fr[0].submitted = 1;
 ''' + hang + r'''
     return 1;
 }
 int main(void) {
     assert(!frame(&image, VK_ERROR_OUT_OF_DEVICE_MEMORY));
-    assert(drops == 1 && !F.count && !F.warm_streak && !F.pacer.issued);
-    assert(frame(&image, VK_SUCCESS) && !waits && F.count == 1 && drops == 1);
+    assert(drops == 1 && !F.pacer.frame_count && !F.pacer.warm_streak && !F.pacer.issued);
+    assert(frame(&image, VK_SUCCESS) && !waits && F.pacer.frame_count == 1 && drops == 1);
     wait_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     assert(!frame(&next, VK_SUCCESS));
-    assert(waits == 1 && drops == 2 && F.count == 1 && F.fr[0].held == &image);
+    assert(waits == 1 && drops == 2 && F.pacer.frame_count == 1 && F.fr[0].held == &image);
     wait_result = VK_SUCCESS;
     assert(frame(&image, VK_SUCCESS) && waits == 2 && drops == 3);
     assert(!frame(&image, VK_ERROR_DEVICE_LOST) && lost == 1);
     assert(frame(&image, VK_SUCCESS) && waits == 3 && drops == 5);
     wait_result = VK_TIMEOUT; hung = 1;   // a GPU hang: the bounded wait gives up and the input is dropped
     assert(!frame(&next, VK_SUCCESS) && waits == 4 && drops == 6 && F.fr[0].held == &image);
-    int c0 = F.count;   // a hang declared during the CPU pre-wait: no submit, the input dropped as a failed submit drops it
-    assert(!hang_frame(&next) && drops == 7 && F.count == c0 && !F.fr[0].submitted && !F.warm_streak && !F.pacer.issued && !F.prev_ng);
+    uint64_t c0 = F.pacer.frame_count;   // a hang declared during the CPU pre-wait: no submit, the input dropped as a failed submit drops it
+    assert(!hang_frame(&next) && drops == 7 && F.pacer.frame_count == c0 && !F.fr[0].submitted && !F.pacer.warm_streak && !F.pacer.issued && !F.pacer.prev_ng);
     hung = 0;
-    assert(hang_frame(&next) && drops == 7 && F.count == c0 + 1);
+    assert(hang_frame(&next) && drops == 7 && F.pacer.frame_count == c0 + 1);
     return 0;
 }
 ''')
