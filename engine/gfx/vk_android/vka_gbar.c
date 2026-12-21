@@ -16,8 +16,11 @@
 #include "../../include/pn_engine_config.h"
 #define GBAR_LIVE_BOOL(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (int)(def); })
+#define GBAR_LIVE_I32(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (int)atomic_load_explicit(&l_->field, memory_order_relaxed) : (int)(def); })
 #else
 #define GBAR_LIVE_BOOL(field, def) ((int)(def))
+#define GBAR_LIVE_I32(field, def) ((int)(def))
 #endif
 
 static _Atomic(VkCommandBuffer) g_tcb;   // the replay's command buffer being recorded (vka_gbar_cb); the state below is the replay thread's
@@ -90,10 +93,22 @@ void vka_gbar_cb(VkCommandBuffer cb) {
     pn_rg_gbar_reset(&G);
     atomic_store_explicit(&g_tcb, cb, memory_order_relaxed);
 }
-// Mark the next vkCmdBeginRendering / vkCmdBeginRenderPass on the replay's command buffer as clear-only (one-shot).
-// Callers must only mark passes with no draws and no shader stages reading prior pending writes (gbar.rs Cmd::ClearOnly).
+// Mark the next pass begin on g_tcb as clear-only (one-shot; gbar.rs Cmd::ClearOnly).
 void vka_gbar_clear_only(int on) {
     atomic_store_explicit(&g_clear_only, on ? 1 : 0, memory_order_relaxed);
+}
+static PnRgGbarTarget gbar_target(const vka_img *im) {
+    if (!im || !im->serial || !im->mem || !im->L.size || im->vpool || im->par || im->gl_ahb || im->m.z || im->m.fam)
+        return (PnRgGbarTarget){im ? im->serial : 0, 0, 0};
+    uint64_t lo = (uint64_t)(uintptr_t)im->mem;
+    uint64_t hi = lo + im->L.size;
+    return (PnRgGbarTarget){im->serial, lo, hi > lo ? hi : 0};
+}
+void vka_gbar_try_clear_only(VkCommandBuffer cb, const vka_img *im) {
+    int rules = GBAR_LIVE_I32(rg_rules, -1);
+    if (!cb || cb != atomic_load_explicit(&g_tcb, memory_order_relaxed) || !im || !pn_rg_rule_on(rules, PN_RG_RULE_B3_CLEAR_ONLY)) return;
+    PnRgGbarTarget t = gbar_target(im);
+    if (pn_rg_gbar_can_clear_only(&G, &t, rules)) vka_gbar_clear_only(1);
 }
 // Before the command buffer ends (a part of the submission goes to the queue): what is pending or owed, recorded (a barrier in one part covers the parts after it)
 void vka_gbar_settle(VkCommandBuffer cb) { pre(cb, PN_RG_GBAR_C_WORK); }
@@ -107,9 +122,28 @@ int vka_gbar_game(VkCommandBuffer cb, uint32_t bits) {
 }
 // A pass's end barrier (vka_draw.c rp_end): rule B3 (DM_VK_RG_RULES) leaves it pending, and the command recorded next decides it (gbar.rs pass_end)
 void vka_gbar_pass_end(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, int rules) {
+    vka_gbar_pass_end_imgs(cb, src, src_acc, dst, dst_acc, rules, NULL, 0);
+}
+void vka_gbar_pass_end_imgs(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, int rules, vka_img *const *ims, int n) {
     PnRgBarrier eb = {src, src_acc, dst, dst_acc, true};
     int ours = cb && cb == atomic_load_explicit(&g_tcb, memory_order_relaxed);
-    if (!ours || pn_rg_gbar_pass_end(&G, &eb, rules, vka_bar_scoped()))
+    PnRgGbarTarget ts[PN_RG_GBAR_MAX_TARGETS];
+    const PnRgGbarTarget *tp = NULL;
+    size_t nt = 0;
+    if (ours && pn_rg_rule_on(rules, PN_RG_RULE_B3_CLEAR_ONLY) && ims && n >= 0 && n <= PN_RG_GBAR_MAX_TARGETS) {
+        for (int i = 0; i < n; i++) ts[i] = gbar_target(ims[i]);
+        tp = ts;
+        nt = (size_t)n;
+    }
+    if (!ours || pn_rg_gbar_pass_end_targets(&G, &eb, rules, vka_bar_scoped(), tp, nt))
+        vka_barrier_stages(cb, eb.src_stage, eb.src_access, eb.dst_stage, eb.dst_access);
+}
+void vka_gbar_clear_end(VkCommandBuffer cb, uint32_t src, uint32_t src_acc, uint32_t dst, uint32_t dst_acc, const vka_img *im) {
+    PnRgBarrier eb = {src, src_acc, dst, dst_acc, true};
+    int ours = cb && cb == atomic_load_explicit(&g_tcb, memory_order_relaxed);
+    int rules = GBAR_LIVE_I32(rg_rules, -1);
+    PnRgGbarTarget t = (ours && im && pn_rg_rule_on(rules, PN_RG_RULE_B3_CLEAR_ONLY)) ? gbar_target(im) : (PnRgGbarTarget){0};
+    if (!ours || pn_rg_gbar_clear_end(&G, &eb, rules, vka_bar_scoped(), im ? &t : NULL))
         vka_barrier_stages(cb, eb.src_stage, eb.src_access, eb.dst_stage, eb.dst_access);
 }
 // The replay statistics line (vka_exec.c, every 300 frames)

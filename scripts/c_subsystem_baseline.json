@@ -152,8 +152,8 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka.h": {
-      "ceiling": 962,
-      "exception": "ASTC 4x4 probe fields, vka_after_drain, vka_scratch_trim_urgent, vka_imem_trim, vka_fileback_bytes, vka_hal_bcn_astc, vka_bcn_astc_* declarations, and vka_tex_demote_astc"
+      "ceiling": 966,
+      "exception": "ASTC 4x4 probe fields, vka_after_drain, vka_scratch_trim_urgent, vka_imem_trim, vka_fileback_bytes, vka_hal_bcn_astc, vka_bcn_astc_* declarations, vka_tex_demote_astc, and vka_gbar_clear_only / vka_gbar_try_clear_only / vka_gbar_pass_end_imgs / vka_gbar_clear_end declarations"
     },
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_acqwait.h": 18,
@@ -187,8 +187,8 @@
     "engine/gfx/vk_android/vka_dlss.c": 258,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
     "engine/gfx/vk_android/vka_draw.c": {
-      "ceiling": 4893,
-      "exception": "PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, and 4-way LRU drv_seg memo",
+      "ceiling": 4908,
+      "exception": "PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, 4-way LRU drv_seg memo, and R.dim + R.sread/draw_reads_img + vka_gbar_pass_end_imgs target pass-through",
       "platform_lines": 12,
       "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"
     },
@@ -201,8 +201,8 @@
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
     "engine/gfx/vk_android/vka_exec.c": {
-      "ceiling": 2528,
-      "exception": "PR #65 closing #endif for __ANDROID__"
+      "ceiling": 2533,
+      "exception": "PR #65 closing #endif for __ANDROID__; clear_rect return-checked vka_gbar_try_clear_only and vka_clear_outside vka_gbar_clear_end hookup"
     },
     "engine/gfx/vk_android/vka_extents.h": 60,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
@@ -231,8 +231,8 @@
     },
     "engine/gfx/vk_android/vka_fsr3.c": 428,
     "engine/gfx/vk_android/vka_gbar.c": {
-      "ceiling": 117,
-      "exception": "thin clear-only pass flag hook for rt-rendergraph gbar"
+      "ceiling": 151,
+      "exception": "thin clear-only pass flag hook, GBAR_LIVE_I32, gbar_target, vka_gbar_try_clear_only, vka_gbar_pass_end_imgs, and vka_gbar_clear_end wrappers for rt-rendergraph gbar"
     },
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,

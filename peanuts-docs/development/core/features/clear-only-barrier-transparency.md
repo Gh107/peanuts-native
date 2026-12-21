@@ -2,7 +2,7 @@
 
 Author: `davdxpx` (clean-room implementation in `rt-rendergraph` and `vka_gbar.c`).
 
-Status: Rust state machine, C ABI header, and one-shot `vka_gbar.c` hook are implemented and unit-tested. Caller wiring in `vka.h`, `vka_exec.c`, and `vka_draw.c` is queued as a follow-up integration step; on-device frame-time impact has not yet been measured on hardware.
+Status: Rust state machine with target-disjointness guard, opt-in `DM_VK_RG_RULES` gate (`PN_RG_RULE_B3_CLEAR_ONLY = 1 << 18`, `262144`, default OFF in `-1`), C ABI 1.13 header, thin `vka_gbar.c` wrappers, and caller wiring in `vka.h`, `vka_draw.c`, and `vka_exec.c` are implemented and unit-tested. On-device frame-time impact has not yet been measured on hardware.
 
 ## Problem and Motivation
 
@@ -16,7 +16,7 @@ Previously, `vka_gbar.c` treated every `vkCmdBeginRendering`, `vkCmdBeginRenderP
 - A pending game barrier between compute dispatches was prematurely promoted to `Barrier::Settle` (`ALL_COMMANDS` to `ALL_COMMANDS`), forcing the next dispatch to emit a full barrier or split a compute run in half.
 - A pending rule B3 pass-end barrier was prematurely flushed as a full `STAGE_ALL` barrier, and `owed_end` was drained instead of staying deferred until the next real draw pass that reads attachment outputs or shader-written memory.
 
-On tile-based deferred renderers (TBDR), unnecessary `ALL_COMMANDS` drains interrupt the overlap between tiling/binning (TA) and fragment shading (3D). Making clear-only passes transparent in the barrier tracker should preserve compute-to-compute narrowing and rule B3 pass-end overlap across interstitial clear-only passes, once the caller sites mark proven clear-only passes.
+On tile-based deferred renderers (TBDR), unnecessary `ALL_COMMANDS` drains interrupt the overlap between tiling/binning (TA) and fragment shading (3D). Making proven disjoint clear-only passes transparent in the barrier tracker should preserve rule B3 pass-end overlap across interstitial `clear_rect` passes without introducing WAW or RAW hazards.
 
 ## Architecture and State Machine
 
@@ -66,14 +66,19 @@ Although `Cmd::ClearOnly` has the same state-preservation transition as `Cmd::St
 
 All decision logic lives in `crates/rt-rendergraph/src/gbar.rs`. The checked-in header `engine/include/pn_rendergraph.h` is regenerated with `cbindgen` and verified by `crates/rt-rendergraph/tests/header.rs`.
 
-Exported additions:
+Exported additions (ABI `1.13`):
 
+- `PN_RG_RULE_B3_CLEAR_ONLY` (`1 << 18`, decimal `262144`) in `crates/rt-rendergraph/src/abi.rs` and `engine/include/pn_rendergraph.h`. Excluded from `PN_RG_RULES_DEFAULT` (`0x36f80` / `225152`) so default `-1` leaves clear-only barrier transparency disabled until dual-device ABBA proof. Pass `DM_VK_RG_RULES=487296` (`0x76f80` = `PN_RG_RULES_DEFAULT | PN_RG_RULE_B3_CLEAR_ONLY`) to opt in live alongside the default rule set.
 - `Cmd::ClearOnly` in Rust (`crates/rt-rendergraph/src/gbar.rs`).
-- `#define PN_RG_GBAR_C_CLEAR_ONLY 8` in `engine/include/pn_rendergraph.h`.
+- `#define PN_RG_GBAR_C_CLEAR_ONLY 8` and `#define PN_RG_GBAR_MAX_TARGETS 16` in `engine/include/pn_rendergraph.h`.
+- `PnRgGbarTarget` (`serial`, `addr_lo`, `addr_hi`) and pending target tracking fields (`pending_targets[PN_RG_GBAR_MAX_TARGETS]`, `pending_targets_n`, `pending_targets_overflow`) inside `PnRgGbar` (mirrored in `GameBarriers`).
+- `pn_rg_gbar_pass_end_targets` (records written render-target serials and guest byte ranges `[addr_lo, addr_hi)` on a deferred rule B3 pass-end barrier when `PN_RG_RULE_B3_CLEAR_ONLY` is enabled; when disabled, skips target tracking and conservatively marks `pending_targets_overflow = true`, matching `pn_rg_gbar_pass_end`; when enabled, `targets == NULL` or exceeding 16 distinct targets marks overflow, while a non-null pointer with `ntargets == 0` represents a zero-attachment pass without overflow).
+- `pn_rg_gbar_clear_end` (dedicated post-`clear_rect` attachment barrier helper for `vka_clear_outside`: defers and tracks `target` only when `scoped`, `PN_RG_RULE_B3_END_NARROW`, and `PN_RG_RULE_B3_CLEAR_ONLY` are all enabled; when `PN_RG_RULE_B3_CLEAR_ONLY` is off, returns `true` so the caller emits `vka_barrier_stages` immediately, matching prior default behavior).
+- `pn_rg_gbar_can_clear_only` (takes `rules` and returns `false` immediately unless `PN_RG_RULE_B3_CLEAR_ONLY` is enabled; otherwise returns `true` only when a rule B3 pass-end barrier is pending, neither `pending` nor `owed` compute barriers are active, `owed_end.src_stage == 0`, `!pending_targets_overflow`, the candidate target has a valid serial and non-empty guest byte range `addr_lo < addr_hi`, and the candidate is strictly disjoint in both serial and `[addr_lo, addr_hi)` from every tracked pending target).
 - `uint64_t clear_only;` appended at the end of `PnRgGbarStats` (and mirrored in `GameBarrierStats`).
 - `pn_rg_gbar_stats_line` appends `; clear-only transparent {:.1}` only when `clear_only` delta is non-zero, keeping existing log lines byte-identical when no clear-only pass is recorded.
 
-The thin C hook in `engine/gfx/vk_android/vka_gbar.c` exposes a one-shot atomic setter:
+The thin C hook in `engine/gfx/vk_android/vka_gbar.c` exposes a one-shot atomic setter plus target-aware wrappers declared in `engine/gfx/vk_android/vka.h`:
 
 ```c
 static _Atomic int g_clear_only;
@@ -82,6 +87,8 @@ void vka_gbar_clear_only(int on) {
     atomic_store_explicit(&g_clear_only, on ? 1 : 0, memory_order_relaxed);
 }
 ```
+
+`vka_gbar_try_clear_only(VkCommandBuffer cb, const vka_img *im)` reads the live `DM_VK_RG_RULES` control via `GBAR_LIVE_I32(rg_rules, -1)` (zero `getenv`), short-circuits immediately when `PN_RG_RULE_B3_CLEAR_ONLY` is off, and otherwise converts `im` via `gbar_target(im)` (requiring a non-zero `serial`, non-null `mem`, non-zero `L.size`, no virtual pool `vpool`, no level parent `par`, no imported `gl_ahb`, no zero-shared `m.z` or family-aliased `m.fam` `VkDeviceMemory`, and overflow-checked `lo + L.size > lo`) and arms `vka_gbar_clear_only(1)` only when `pn_rg_gbar_can_clear_only(&G, &t, rules)` returns `true` (checked zero-copy directly against `PnRgGbar`). `vka_gbar_pass_end_imgs(...)` short-circuits target copying when `PN_RG_RULE_B3_CLEAR_ONLY` is off and otherwise forwards up to `PN_RG_GBAR_MAX_TARGETS` attachment images to `pn_rg_gbar_pass_end_targets(...)` (passing `NULL` when `!ims`, `n < 0`, or `n > PN_RG_GBAR_MAX_TARGETS` so Rust conservatively sets overflow). `vka_gbar_clear_end(...)` reads `GBAR_LIVE_I32(rg_rules, -1)` and calls `pn_rg_gbar_clear_end(...)`, emitting `vka_barrier_stages(...)` whenever `!ours` or Rust returns `true`.
 
 Inside `pre(VkCommandBuffer cb, int kind)`:
 
@@ -96,13 +103,12 @@ if (kind == PN_RG_GBAR_C_BEGIN) {
 
 `vka_gbar_cb(VkCommandBuffer cb)` resets `g_clear_only` to `0` on every command-buffer switch so a pending hint can never leak across submissions or command-buffer parts. Because `atomic_exchange_explicit` consumes the flag on the very next pass begin, a caller that forgets to clear it cannot accidentally suppress barriers on subsequent draw passes.
 
-### Integration Contract for Follow-Up Callers
+### Caller Hookup in `vka_draw.c` and `vka_exec.c`
 
-Because `vka.h`, `vka_exec.c`, and `vka_draw.c` are outside this feature patch, the caller hookup is intentionally deferred:
-
-1. Declare `void vka_gbar_clear_only(int on);` in `engine/gfx/vk_android/vka.h` beside `vka_gbar_pass_end`.
-2. Call `vka_gbar_clear_only(1)` immediately before `vk.vkCmdBeginRendering` only at call sites where the pass is proven to emit zero draws and zero shader reads of pending writes (and where the cleared attachment does not race with an unordered prior pending write).
-3. Do not blindly swap `g_vkCmdClearColorImage` or `g_vkCmdClearDepthStencilImage` to `PN_RG_GBAR_C_CLEAR_ONLY` inside `vka_gbar.c`. Those entry points can be invoked by the game immediately after a compute dispatch writing the same image; suppressing the pending barrier there would create a write-after-write hazard.
+1. `engine/gfx/vk_android/vka.h` declares `vka_gbar_clear_only`, `vka_gbar_try_clear_only`, `vka_gbar_pass_end_imgs`, and `vka_gbar_clear_end` beside `vka_gbar_pass_end`.
+2. `engine/gfx/vk_android/vka_draw.c` stores the open render pass's depth/stencil attachment in `R.dim` (zeroed by `memset(&R, 0, sizeof R)` in `rp_begin` and assigned where `s_im[8] = im`), and latches `R.sread` in `draw_body` via `draw_reads_img(sh, d)` whenever any active shader stage fails its resource walk, reads bindless texture pools (`VKA_POOL_READS`), or accesses textures, storage images, texel buffers, or raw global memory (`VKA_R_TEX`, `VKA_R_IMG`, `VKA_R_TBUF`, `VKA_R_GMEM_MAP`, `VKA_R_GMEM_LOG`). Latching `R.sread` per pass regardless of live switch changes keeps mid-pass `DM_VK_RG_RULES` toggling safe. In `rp_end`, if `R.sread || R.nbc` is set (preventing WAR races on textures sampled by the pass and defending against `bcrt`/`zrt` shadow passes), it passes `NULL, 0` to `vka_gbar_pass_end_imgs(...)` so Rust marks `pending_targets_overflow = true`; otherwise it gathers `R.cim[0..R.nci-1]` plus `R.dim` (when non-null) and forwards them to `vka_gbar_pass_end_imgs(...)`, which only copies targets when `PN_RG_RULE_B3_CLEAR_ONLY` is enabled.
+3. `engine/gfx/vk_android/vka_exec.c` calls `vka_gbar_try_clear_only(g_cb, im)` in `clear_rect` immediately before `vk.vkCmdBeginRendering(g_cb, &ri)` (after all early returns), and returns `1` only when a render pass was actually recorded (`0` on early return). Both `vka_clear_outside` and `clear_tex` invoke `clear_rect` for partial clears (`clear_tex` follows with an unconditional `vka_barrier(g_cb)`). In both `!whole` branches of `vka_clear_outside`, `vka_gbar_clear_end(g_cb, ..., im)` is called only when `clear_rect` returned `1` (avoiding phantom deferred pass-end barriers on early return): under default `-1` it emits `vka_barrier_stages` immediately, while under `PN_RG_RULE_B3_CLEAR_ONLY` (`DM_VK_RG_RULES=487296`) it lets chained disjoint `clear_rect` passes union their attachment barriers and append their cleared target into `pending_targets`. Whole-image `vkCmdClearColorImage` and `vkCmdClearDepthStencilImage` transfer barriers remain unchanged.
+4. `g_vkCmdClearColorImage` and `g_vkCmdClearDepthStencilImage` remain classified as `PN_RG_GBAR_C_WORK` inside `vka_gbar.c` because those entry points can run immediately after a compute dispatch writing the same image.
 
 ### Interaction with Command Encoding and Rule B3
 
@@ -112,7 +118,7 @@ If rule B3 leaves a pass-end barrier pending (`end_pending == true`), followed b
 
 ## Multi-GPU Matrix
 
-The barrier tracker itself is hardware-independent; expected behavior per backend once callers mark proven clear-only passes is summarized below (all unmeasured on real hardware and stated as expectations with "should"):
+The barrier tracker itself is hardware-independent; expected behavior per backend with the clear-only caller hookup active is summarized below (all unmeasured on real hardware and stated as expectations with "should"):
 
 | Backend / Architecture | Expected Behavior | Caveat / Risk |
 | --- | --- | --- |
@@ -126,7 +132,7 @@ The barrier tracker itself is hardware-independent; expected behavior per backen
 ## Safety and Failure Modes
 
 1. **Write-after-write (WAW) hazard on cleared target:** if a caller marks a pass as clear-only when the attachment being cleared was just written by a still-pending compute dispatch or pending pass-end barrier, skipping the barrier can allow the clear to execute before the prior write finishes, leaving stale pixels after the clear. Mitigation: callers must only call `vka_gbar_clear_only(1)` when the target is known disjoint from pending unordered writes, or after issuing an explicit targeted image barrier.
-2. **Stale one-shot flag:** if a caller calls `vka_gbar_clear_only(1)` and returns early before calling `vkCmdBeginRendering` (for example on a failed `vka_view`), the flag remains set. Mitigation: `vka_gbar_cb` resets `g_clear_only` at every command-buffer switch, and future caller sites should call `vka_gbar_clear_only(1)` only after all early-return checks immediately before `vkCmdBeginRendering`.
+2. **Stale one-shot flag:** if a caller calls `vka_gbar_clear_only(1)` and returns early before calling `vkCmdBeginRendering` (for example on a failed `vka_view`), the flag remains set. Mitigation: `vka_gbar_cb` resets `g_clear_only` at every command-buffer switch, and caller sites (`clear_rect` via `vka_gbar_try_clear_only`) mark the flag only after all early-return checks immediately before `vkCmdBeginRendering`.
 3. **Wrong command buffer:** if `vkCmdBeginRendering` is called on a command buffer other than `g_tcb`, `pre()` returns early without consuming `g_clear_only`. Mitigation: only the replay thread marks `g_clear_only` right before issuing a command on `g_cb` (which equals `g_tcb`).
 4. **Cross-pass owed barrier loss:** verified by unit tests that `Cmd::ClearOnly` never clears `owed`, `owed_indirect`, `bits`, `end`, or `owed_end`. The next real work command or `vka_gbar_settle` at command-buffer end still delivers the full barrier.
 5. **Log format regression:** when `clear_only == 0`, `stats_line` emits the exact historical format string without the new suffix, so existing log parsers and tests remain unaffected.
@@ -177,7 +183,7 @@ Without `Cmd::ClearOnly`, step 4 would have prematurely flushed the pending comp
 | --- | --- |
 | `DM_VK_BAR_NARROW` | When `1`, pending compute barriers survive `ClearOnly`. When `0`, game barriers are emitted immediately as full barriers. |
 | `DM_VK_BAR_SCOPED` | Governs host barrier classification (`HostBarrier::classify`) and whether rule B3 defers pass-end barriers. `ClearOnly` never invokes `HostBarrier::classify`. |
-| `DM_VK_RG_RULES` (rule B3) | When enabled, pending and owed pass-end barriers survive `ClearOnly`. When disabled, `pass_end` emits immediately. |
+| `DM_VK_RG_RULES` (rule B3 + `PN_RG_RULE_B3_CLEAR_ONLY`) | Clear-only transparency is opt-in via bit `1 << 18` (`262144`, e.g. `DM_VK_RG_RULES=487296` = `0x76f80`) and off in default `-1`. When enabled alongside B3 (`512`) and `DM_VK_BAR_SCOPED`, pending pass-end barriers survive disjoint `clear_rect` passes and post-clear barriers defer via `pn_rg_gbar_clear_end`. When off, `pn_rg_gbar_can_clear_only` returns `false` and `pn_rg_gbar_clear_end` emits immediately. |
 | `vka_gbar_settle` | Always passes `PN_RG_GBAR_C_WORK`, so any state preserved across `ClearOnly` is flushed before `vkEndCommandBuffer`. |
 
 ## Verification and Tests
@@ -188,21 +194,22 @@ Unit tests live in `crates/rt-rendergraph/src/gbar.rs`:
 - `multiple_clear_only_passes_keep_game_barriers_pending_until_real_work`: verifies `dispatch -> game barrier (NVN_ORDER_INDIRECT_DATA) -> 4x clear-only -> dispatch` emits `Barrier::Narrow { indirect: true }`, then `2x clear-only -> work` settles `owed` exactly once.
 - `clear_only_leaves_all_since_states_and_owed_pass_end_intact`: verifies `Since::Nothing`, `Since::Compute`, `Since::Other`, and `owed_end` survive `Cmd::ClearOnly` untouched and settle properly at the next real work command.
 - `clear_only_c_abi_matches_and_reports_stats`: drives `pn_rg_gbar_reset`, `pn_rg_gbar_game`, `pn_rg_gbar_cmd(..., PN_RG_GBAR_C_CLEAR_ONLY, ...)`, `pn_rg_gbar_pass_end`, and `pn_rg_gbar_stats_line`, confirming exact C ABI parity and suffix formatting.
+- `can_clear_only_disjoint_target_preserves_end_and_unions`, `can_clear_only_rejects_overlapping_serial_or_guest_range`, `can_clear_only_rejects_unranged_zero_serial_and_legacy_pass_end`, `can_clear_only_rejects_pending_or_owed_compute_and_owed_end`, `can_clear_only_handles_overflow_and_deduplication`, `chained_disjoint_clear_only_passes_track_all_targets_and_narrow_quiet_draw`, `pass_end_targets_and_can_clear_only_c_abi_roundtrip_and_null_safety`, and `clear_end_c_abi_respects_b3_clear_only_gate_and_unions`: verify target-disjointness safety, overflow handling, chained clear-only unioning, default-off `PN_RG_RULE_B3_CLEAR_ONLY` gating, live toggle flushing, and C ABI null safety.
 - Existing exhaustive checks (`every_sequence_of_up_to_seven_commands_keeps_nvns_order` and `every_short_sequence_of_passes_orders_each_pass_before_its_readers`) continue to pass.
 - `crates/rt-rendergraph/tests/header.rs` (`checked_in_header_matches_cbindgen`) confirms `engine/include/pn_rendergraph.h` matches `cbindgen` output byte-for-byte.
 
 ### Commands Executed
 
 ```sh
-cargo test --offline -p rt-rendergraph --lib gbar
-cargo test --offline -p rt-rendergraph --test header
-cargo fmt --check -p rt-rendergraph
+cargo test --manifest-path crates/Cargo.toml -p rt-rendergraph --locked --offline
+cargo clippy --manifest-path crates/Cargo.toml -p rt-rendergraph --all-targets -- -D warnings
+cargo fmt --manifest-path crates/Cargo.toml -p rt-rendergraph -- --check
 ```
 
 ### Not Yet Verified on Device
 
 - No real-device ABBA frame-time or power measurements have been collected yet.
-- Caller wiring in `vka.h`, `vka_exec.c`, and `vka_draw.c` is intentionally left for integration so the feature patch stays strictly scoped.
+- On-device validation across Qualcomm stock, Turnip, and Mali should confirm zero visual regressions and measure rule B3 overlap gains on titles with interstitial partial clears.
 
 ## Author
 

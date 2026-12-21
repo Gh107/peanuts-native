@@ -19,7 +19,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 12;
+pub const PN_RG_ABI_MINOR: u32 = 13;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -81,6 +81,11 @@ pub const PN_RG_RULE_L8_DEAD_STORE: u32 = 1 << 16;
 /// replay compares and draws nothing (`Lowered::quiet_marks`). Without it any loud draw up to
 /// the next work op makes the begin loud, however many passes lie between.
 pub const PN_RG_RULE_B3_TARGETS: u32 = 1 << 17;
+/// ABI 1.13: opt-in clear-only barrier transparency (`vka_gbar.c`, `gbar.rs`):
+/// preserves pending rule B3 pass-end barriers across disjoint `clear_rect` passes
+/// and defers their post-clear attachment barriers via rule B3. Off in default `-1`
+/// until dual-device ABBA proof.
+pub const PN_RG_RULE_B3_CLEAR_ONLY: u32 = 1 << 18;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
 /// and B3-targets.
@@ -2427,6 +2432,13 @@ mod tests {
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_RT_SERIAL_KEEP));
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_L8_DEAD_STORE));
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_B3_TARGETS));
+        assert_eq!(PN_RG_RULE_B3_CLEAR_ONLY, 262144);
+        assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_B3_CLEAR_ONLY, 0);
+        assert!(!pn_rg_rule_on(-1, PN_RG_RULE_B3_CLEAR_ONLY));
+        assert!(pn_rg_rule_on(
+            (PN_RG_RULES_DEFAULT | PN_RG_RULE_B3_CLEAR_ONLY) as i32,
+            PN_RG_RULE_B3_CLEAR_ONLY
+        ));
         assert_eq!(pn_rg_rules(0), 0);
         assert!(!pn_rg_rule_on(0, PN_RG_RULE_B2_UB_KEEP));
         assert!(!pn_rg_rule_on(
