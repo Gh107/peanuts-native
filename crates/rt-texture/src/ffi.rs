@@ -85,6 +85,29 @@ pub extern "C" fn pn_tex_needs_no_compression(
     format::needs_no_compression(vk_format, is_storage, has_rgb9e5_alias)
 }
 
+/// Whether an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4
+/// (`format::bcn_astc_eligible`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_bcn_astc_eligible(
+    nvn_format: i32,
+    target: u32,
+    flags: u32,
+    samples: u32,
+    is_sparse_pool: bool,
+    has_uncomp_alias: bool,
+    astc_4x4_ok: bool,
+) -> bool {
+    format::bcn_astc_eligible(
+        nvn_format,
+        target,
+        flags,
+        samples,
+        is_sparse_pool,
+        has_uncomp_alias,
+        astc_4x4_ok,
+    )
+}
+
 /// The block rows the deswizzler gives a texture level (`nvn_deswizzle_block_rows`), < 0 for none.
 pub type PnTexRowsFn = Option<unsafe extern "C" fn(ctx: *mut c_void, level: u32) -> i32>;
 

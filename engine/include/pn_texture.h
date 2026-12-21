@@ -55,6 +55,10 @@ enum PnTexDecode
      * Block-compressed (BCn) blocks decoded on the CPU into an uncompressed format.
      */
     PnTexDecode_CpuBcn = 1,
+    /**
+     * Block-compressed (BCn) blocks transcoded on the GPU into ASTC 4x4.
+     */
+    PnTexDecode_GpuBcnToAstc = 2,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -241,6 +245,18 @@ uint8_t pn_tex_texel_bytes(int32_t vk_format);
  * `RGB9E5` (`format::needs_no_compression`).
  */
 bool pn_tex_needs_no_compression(int32_t vk_format, bool is_storage, bool has_rgb9e5_alias);
+
+/**
+ * Whether an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4
+ * (`format::bcn_astc_eligible`).
+ */
+bool pn_tex_bcn_astc_eligible(int32_t nvn_format,
+                              uint32_t target,
+                              uint32_t flags,
+                              uint32_t samples,
+                              bool is_sparse_pool,
+                              bool has_uncomp_alias,
+                              bool astc_4x4_ok);
 
 /**
  * The parallel upload's plan for `*input` (`upload::plan`), or null when the serial path takes the

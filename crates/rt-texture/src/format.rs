@@ -107,6 +107,8 @@ pub enum PnTexDecode {
     Native = 0,
     /// Block-compressed (BCn) blocks decoded on the CPU into an uncompressed format.
     CpuBcn = 1,
+    /// Block-compressed (BCn) blocks transcoded on the GPU into ASTC 4x4.
+    GpuBcnToAstc = 2,
 }
 
 /// One NVN format's plan on this device (`vka_fmt` in C).
@@ -302,7 +304,11 @@ pub fn srgb_twin(f: i32) -> i32 {
         BC2_UNORM_BLOCK => BC2_SRGB_BLOCK,
         BC3_UNORM_BLOCK => BC3_SRGB_BLOCK,
         BC7_UNORM_BLOCK => BC7_SRGB_BLOCK,
-        _ if (ASTC_4X4_UNORM_BLOCK..=ASTC_12X12_SRGB_BLOCK).contains(&f) => f + 1,
+        _ if (ASTC_4X4_UNORM_BLOCK..=ASTC_12X12_SRGB_BLOCK).contains(&f)
+            && ((f - ASTC_4X4_UNORM_BLOCK) & 1) == 0 =>
+        {
+            f + 1
+        }
         _ => f,
     }
 }
@@ -314,6 +320,11 @@ pub fn raw_unorm_twin(f: i32) -> i32 {
         R8G8B8A8_SRGB => R8G8B8A8_UNORM,
         B8G8R8A8_SRGB => B8G8R8A8_UNORM,
         A8B8G8R8_SRGB_PACK32 => A8B8G8R8_UNORM_PACK32,
+        _ if (ASTC_4X4_UNORM_BLOCK..=ASTC_12X12_SRGB_BLOCK).contains(&f)
+            && ((f - ASTC_4X4_UNORM_BLOCK) & 1) == 1 =>
+        {
+            f - 1
+        }
         _ => f,
     }
 }
@@ -422,4 +433,51 @@ pub fn needs_no_compression(vk_format: i32, is_storage: bool, has_rgb9e5_alias: 
         return false;
     }
     vk_format == vk::E5B9G9R9_UFLOAT_PACK32 || (vk_format == vk::R32_UINT && has_rgb9e5_alias)
+}
+
+// NVN texture target and flag constants from engine/gfx/nvn/include/nvn.h.
+const NVN_TEXTURE_TARGET_2D: u32 = 0x1;
+const NVN_TEXTURE_TARGET_2D_ARRAY: u32 = 0x4;
+const NVN_TEXTURE_TARGET_CUBEMAP: u32 = 0x8;
+const NVN_TEXTURE_TARGET_CUBEMAP_ARRAY: u32 = 0x9;
+
+const NVN_TEXTURE_FLAGS_DISPLAY: u32 = 0x1;
+const NVN_TEXTURE_FLAGS_IMAGE: u32 = 0x4;
+const NVN_TEXTURE_FLAGS_COMPRESSIBLE: u32 = 0x8;
+const NVN_TEXTURE_FLAGS_LINEAR: u32 = 0x10;
+const NVN_TEXTURE_FLAGS_SPARSE: u32 = 0x20;
+const NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET: u32 = 0x40;
+
+const NVN_ASTC_DISALLOWED_FLAGS: u32 = NVN_TEXTURE_FLAGS_LINEAR
+    | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET
+    | NVN_TEXTURE_FLAGS_DISPLAY
+    | NVN_TEXTURE_FLAGS_IMAGE
+    | NVN_TEXTURE_FLAGS_SPARSE
+    | NVN_TEXTURE_FLAGS_COMPRESSIBLE;
+
+/// Returns `true` when an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4.
+pub fn bcn_astc_eligible(
+    nvn_format: i32,
+    target: u32,
+    flags: u32,
+    samples: u32,
+    is_sparse_pool: bool,
+    has_uncomp_alias: bool,
+    astc_4x4_ok: bool,
+) -> bool {
+    if !astc_4x4_ok || is_sparse_pool || has_uncomp_alias || samples > 1 {
+        return false;
+    }
+    let fmt_ok = matches!(
+        nvn_format,
+        0x41 | 0x42 | 0x45 | 0x46 | 0x43 | 0x47 | 0x44 | 0x48 | 0x4D | 0x4E
+    );
+    let target_ok = matches!(
+        target,
+        NVN_TEXTURE_TARGET_2D
+            | NVN_TEXTURE_TARGET_2D_ARRAY
+            | NVN_TEXTURE_TARGET_CUBEMAP
+            | NVN_TEXTURE_TARGET_CUBEMAP_ARRAY
+    );
+    fmt_ok && target_ok && (flags & NVN_ASTC_DISALLOWED_FLAGS) == 0
 }

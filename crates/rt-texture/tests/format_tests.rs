@@ -189,13 +189,21 @@ fn twins_and_texel_bytes_answer_what_the_c_functions_answered() {
     let mut n = 0;
     for l in t.lines().skip(1) {
         let c: Vec<i32> = l.split('\t').map(|x| x.parse().unwrap()).collect();
+        let is_astc_srgb = (vk::ASTC_4X4_UNORM_BLOCK..=vk::ASTC_12X12_SRGB_BLOCK).contains(&c[0])
+            && ((c[0] - vk::ASTC_4X4_UNORM_BLOCK) & 1) == 1;
+        let expected = if is_astc_srgb {
+            // Fixed off-by-one from the historical C table: sRGB ASTC stays on itself and maps back to UNORM.
+            [c[0], c[0] - 1, c[3]]
+        } else {
+            [c[1], c[2], c[3]]
+        };
         assert_eq!(
             [
                 srgb_twin(c[0]),
                 raw_unorm_twin(c[0]),
                 texel_bytes(c[0]) as i32
             ],
-            [c[1], c[2], c[3]],
+            expected,
             "VkFormat {}",
             c[0]
         );
@@ -296,4 +304,60 @@ fn rgb9e5_compression_guard_rules() {
             "VkFormat {fmt}"
         );
     }
+}
+
+#[test]
+fn astc_twins_are_idempotent_and_round_trip() {
+    for unorm in (vk::ASTC_4X4_UNORM_BLOCK..=vk::ASTC_12X12_SRGB_BLOCK).step_by(2) {
+        let srgb = unorm + 1;
+        assert_eq!(srgb_twin(unorm), srgb, "unorm={unorm}");
+        assert_eq!(srgb_twin(srgb), srgb, "srgb={srgb} must be idempotent");
+        assert_eq!(raw_unorm_twin(unorm), unorm, "unorm={unorm}");
+        assert_eq!(raw_unorm_twin(srgb), unorm, "srgb={srgb} must map back");
+    }
+}
+
+#[test]
+fn bcn_astc_eligible_matrix() {
+    use rt_texture::format::bcn_astc_eligible;
+    use rt_texture::pn_tex_bcn_astc_eligible;
+
+    assert_eq!(PnTexDecode::GpuBcnToAstc as u8, 2);
+
+    // Accepted BC1, BC2, BC3, BC7 formats across supported targets.
+    for fmt in [0x41, 0x42, 0x45, 0x46, 0x43, 0x47, 0x44, 0x48, 0x4D, 0x4E] {
+        for target in [0x1u32, 0x4, 0x8, 0x9] {
+            assert!(
+                bcn_astc_eligible(fmt, target, 0, 1, false, false, true),
+                "fmt={fmt:#x} target={target}"
+            );
+            assert!(pn_tex_bcn_astc_eligible(
+                fmt, target, 0, 0, false, false, true
+            ));
+        }
+    }
+
+    // Rejected BC4, BC5, BC6H, SNORM, and unrelated formats.
+    for fmt in [0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50, 0x25, 0x26, 0x79, 0x00] {
+        assert!(!bcn_astc_eligible(fmt, 0x1, 0, 1, false, false, true));
+    }
+
+    // Rejected targets: 1D, 3D, 1D_ARRAY, 2D_MS, 2D_MS_ARRAY, RECT, BUFFER.
+    for target in [0x0u32, 0x2, 0x3, 0x5, 0x6, 0x7, 0xA, 0xFF] {
+        assert!(!bcn_astc_eligible(0x42, target, 0, 1, false, false, true));
+    }
+
+    // Rejected flags: DISPLAY, IMAGE, COMPRESSIBLE, LINEAR, SPARSE, LINEAR_RENDER_TARGET.
+    for flag in [0x1u32, 0x4, 0x8, 0x10, 0x20, 0x40] {
+        assert!(!bcn_astc_eligible(0x42, 0x1, flag, 1, false, false, true));
+    }
+
+    // Non-blocking flags (e.g. VIDEO_DECODE=0x2, ADAPTIVE_ZCULL=0x80) do not reject.
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x2, 1, false, false, true));
+
+    // Rejected by multisample, sparse pool, uncompressed alias, or missing ASTC 4x4 support.
+    assert!(!bcn_astc_eligible(0x42, 0x1, 0, 2, false, false, true));
+    assert!(!bcn_astc_eligible(0x42, 0x1, 0, 1, true, false, true));
+    assert!(!bcn_astc_eligible(0x42, 0x1, 0, 1, false, true, true));
+    assert!(!bcn_astc_eligible(0x42, 0x1, 0, 1, false, false, false));
 }
