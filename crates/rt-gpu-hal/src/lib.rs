@@ -53,9 +53,9 @@ pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
 };
 pub use live::{
-    due_at, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim, pn_hal_live_due,
-    pn_hal_live_reset, pn_hal_live_staging_burst_pct, pn_hal_live_step, pn_hal_os_trim,
-    pn_hal_os_trim_gen, pn_hal_os_trim_level, pn_hal_os_trim_take_urgent,
+    due_at, os_trim_snapshot, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim,
+    pn_hal_live_due, pn_hal_live_reset, pn_hal_live_staging_burst_pct, pn_hal_live_step,
+    pn_hal_os_trim, pn_hal_os_trim_gen, pn_hal_os_trim_level, pn_hal_os_trim_take_urgent,
 };
 pub use guard::{
     pn_guard_enter, pn_guard_hold, pn_guard_leave, pn_guard_line, pn_guard_open, pn_guard_prewarm_pick, pn_guard_prewarm_threads, pn_guard_stop,

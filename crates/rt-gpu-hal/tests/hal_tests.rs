@@ -1128,6 +1128,17 @@ fn bcn_astc_transcode_follows_bcn_fallback_and_astc_probe() {
     });
     assert!(mali_astc.bcn_astc_transcode);
 
+    // Path A buffer fallback still enables transcoding without block-texel view support.
+    let mali_astc_path_a = evaluate_hal(&PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_ARM_PROPRIETARY,
+        vendor_id: VK_VENDOR_ARM,
+        has_bcn_native: false,
+        has_astc_4x4: true,
+        has_astc_block_texel_view: false,
+        ..Default::default()
+    });
+    assert!(mali_astc_path_a.bcn_astc_transcode);
+
     let turnip_astc = evaluate_hal(&PnHalProbeInput {
         driver_id: VK_DRIVER_ID_MESA_TURNIP,
         vendor_id: VK_VENDOR_QUALCOMM,

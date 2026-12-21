@@ -669,7 +669,9 @@ typedef struct PnHalProbeInput {
      */
     bool has_astc_4x4;
     /**
-     * `VK_EXT_astc_decode_mode` / block-texel view compatibility for GPU BCn-to-ASTC transcoding.
+     * Selects Path B (direct ASTC storage view) vs Path A (buffer fallback) for GPU BCn-to-ASTC
+     * transcoding; Path A still enables `bcn_astc_transcode` when `has_astc_4x4` is `true` and
+     * this field is `false`.
      */
     bool has_astc_block_texel_view;
 } PnHalProbeInput;
@@ -1116,6 +1118,7 @@ struct PnMemorySample pn_hal_memory_sample(bool pressure);
 
 /**
  * The next HAL start begins with a fresh controller (the device's flow default may differ).
+ * OS trim state (`pn_hal_os_trim`) persists across HAL resets until cleared with `pn_hal_os_trim(0)`.
  */
 void pn_hal_live_reset(void);
 
@@ -1141,7 +1144,7 @@ bool pn_hal_live_step(int32_t thermal_status,
 bool pn_hal_live_due(void);
 
 /**
- * Records Android `ComponentCallbacks2.onTrimMemory(level)` without locks or allocations.
+ * Records Android `ComponentCallbacks2.onTrimMemory(level)` in a single lock-free atomic word.
  */
 void pn_hal_os_trim(int32_t level);
 
@@ -1156,7 +1159,8 @@ bool pn_hal_os_trim_take_urgent(void);
 int32_t pn_hal_os_trim_level(void);
 
 /**
- * Returns the monotonic generation counter incremented for each `onTrimMemory(level >= 5)`.
+ * Returns the monotonic 31-bit wrapping generation counter incremented for each
+ * `onTrimMemory(level >= 5)`.
  */
 uint32_t pn_hal_os_trim_gen(void);
 

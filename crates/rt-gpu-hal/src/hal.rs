@@ -138,7 +138,9 @@ pub struct PnHalProbeInput {
     pub caps_off: u32,
     /// Native `VK_FORMAT_ASTC_4x4_UNORM_BLOCK` (and sRGB) sampled image support.
     pub has_astc_4x4: bool,
-    /// `VK_EXT_astc_decode_mode` / block-texel view compatibility for GPU BCn-to-ASTC transcoding.
+    /// Selects Path B (direct ASTC storage view) vs Path A (buffer fallback) for GPU BCn-to-ASTC
+    /// transcoding; Path A still enables `bcn_astc_transcode` when `has_astc_4x4` is `true` and
+    /// this field is `false`.
     pub has_astc_block_texel_view: bool,
 }
 

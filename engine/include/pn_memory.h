@@ -1132,8 +1132,9 @@ bool pn_mem_sh_tick(bool on);
 void pn_mem_sh_reset(void);
 
 /**
- * Enables or disables diagnostic history maps (`stale`, `gone`, `dropped`, `dropped_order`)
- * in the process lifetime table while keeping fence retirement active.
+ * Enables or disables the `dropped` / `dropped_order` diagnostic archive and diagnostic counters
+ * in the process lifetime table while keeping `stale` / `gone` stale-view rejection and fence
+ * retirement active.
  */
 void pn_mem_sh_set_diag(bool on);
 

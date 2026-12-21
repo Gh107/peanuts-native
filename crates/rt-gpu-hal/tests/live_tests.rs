@@ -258,24 +258,68 @@ fn os_trim_updates_lock_free_atomics_and_combines_with_live_advice() {
     assert_eq!(pn_hal_live_cache_trim(), 1);
     assert_eq!(pn_hal_live_staging_burst_pct(), 75);
 
-    // BACKGROUND+ (40, 60, 80): advice 2, urgent.
-    pn_hal_os_trim(60);
-    assert_eq!(pn_hal_os_trim_level(), 60);
-    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(5));
-    assert!(pn_hal_os_trim_take_urgent());
-    assert_eq!(pn_hal_live_cache_trim(), 2);
-    assert_eq!(pn_hal_live_staging_burst_pct(), 25);
+    // BACKGROUND (40) and higher levels (60): advice 2, urgent, clamps burst <= 25.
+    for bg in [40, 60] {
+        let prev_gen = pn_hal_os_trim_gen();
+        pn_hal_os_trim(bg);
+        assert_eq!(pn_hal_os_trim_level(), bg);
+        assert_eq!(pn_hal_os_trim_gen(), prev_gen.wrapping_add(1));
+        assert!(pn_hal_os_trim_take_urgent());
+        assert_eq!(pn_hal_live_cache_trim(), 2);
+        assert_eq!(pn_hal_live_staging_burst_pct(), 25);
+    }
 
     // Intermediate positive levels map conservatively to advice 1 (urgent if >= 10).
+    let g_mid = pn_hal_os_trim_gen();
     pn_hal_os_trim(3);
-    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(5));
+    assert_eq!(pn_hal_os_trim_gen(), g_mid);
     assert!(!pn_hal_os_trim_take_urgent());
     assert_eq!(pn_hal_live_cache_trim(), 1);
     pn_hal_os_trim(12);
-    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(6));
+    assert_eq!(pn_hal_os_trim_gen(), g_mid.wrapping_add(1));
     assert!(pn_hal_os_trim_take_urgent());
     assert_eq!(pn_hal_live_cache_trim(), 1);
 
+    // Combine with non-zero live TRIM/STAGING advice from pn_hal_live_step.
+    let mut adv = std::mem::MaybeUninit::uninit();
+    // SAFETY: `adv` is writable.
+    assert!(unsafe { pn_hal_live_step(3, 6000, 12000, 333, 333, 80, adv.as_mut_ptr()) });
+    // SAFETY: initialized by the call above.
+    let adv = unsafe { adv.assume_init() };
+    pn_hal_os_trim(5);
+    assert_eq!(pn_hal_live_cache_trim(), adv.cache_trim_level.max(1));
+    assert_eq!(pn_hal_live_staging_burst_pct(), adv.staging_burst_pct.min(75));
+    pn_hal_os_trim(15);
+    assert_eq!(pn_hal_live_cache_trim(), adv.cache_trim_level.max(2));
+    assert_eq!(pn_hal_live_staging_burst_pct(), adv.staging_burst_pct.min(25));
+
+    // Concurrent writers (15 vs 0) never produce a torn (level, advice, urgent) tuple.
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_w1 = std::sync::Arc::clone(&done);
+    let done_w2 = std::sync::Arc::clone(&done);
+    let w1 = std::thread::spawn(move || {
+        while !done_w1.load(std::sync::atomic::Ordering::Relaxed) {
+            pn_hal_os_trim(15);
+        }
+    });
+    let w2 = std::thread::spawn(move || {
+        while !done_w2.load(std::sync::atomic::Ordering::Relaxed) {
+            pn_hal_os_trim(0);
+        }
+    });
+    for _ in 0..20_000 {
+        let (level, advice, urgent, _) = rt_gpu_hal::os_trim_snapshot();
+        match level {
+            0 => assert_eq!((advice, urgent), (0, false)),
+            15 => assert_eq!((advice, urgent), (2, true)),
+            other => panic!("unexpected torn OS trim level: {other}"),
+        }
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    w1.join().unwrap();
+    w2.join().unwrap();
+
+    pn_hal_live_reset();
     pn_hal_os_trim(0);
     assert_eq!(pn_hal_os_trim_level(), 0);
     assert!(!pn_hal_os_trim_take_urgent());

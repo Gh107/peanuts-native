@@ -390,7 +390,7 @@ pub struct PnPrepBudgetDecision {
 pub fn prep_budget_step(input: &PnPrepBudgetInput) -> PnPrepBudgetDecision {
     let rss_delta = input.rss_anon_mb.saturating_sub(input.baseline_rss_mb);
     let max_rss_delta_mb = if input.total_ram_mb > 0 {
-        (input.total_ram_mb / 3).min(PN_PREP_DEFAULT_MAX_RSS_DELTA_MB)
+        (input.total_ram_mb / 3).clamp(1, PN_PREP_DEFAULT_MAX_RSS_DELTA_MB)
     } else {
         PN_PREP_DEFAULT_MAX_RSS_DELTA_MB
     };
@@ -792,5 +792,11 @@ mod tests {
         });
         assert_eq!(below_base.target_threads, 3);
         assert_eq!(below_base.actions, PN_PREP_ACT_CONTINUE);
+
+        let tiny_ram = prep_budget_step(&PnPrepBudgetInput {
+            total_ram_mb: 2,
+            ..Default::default()
+        });
+        assert_eq!(tiny_ram.max_rss_delta_mb, 1);
     }
 }

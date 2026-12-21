@@ -324,15 +324,41 @@ fn live_only_mode_skips_diag_history_but_enforces_retire_fence() {
     assert!(s.use_view(VIEW_1, 10));
     assert_eq!(s.release(IMG_A, 6, 8), 10);
     assert_eq!(s.stats.retire_short, 1);
+    // Released view still rejects later submissions in live-only mode.
+    assert!(s.use_view(VIEW_1, 8));
+    assert!(!s.use_view(VIEW_1, 9));
+    assert_eq!(s.stats.stale_uses, 1);
     s.destroyed(IMG_A, 9);
     assert_eq!(s.stats.destroy_early, 1);
+    assert!(!s.use_view(VIEW_1, 5));
+    assert_eq!(s.stats.stale_uses, 2);
+    // Diagnostic archive and diagnostic counters stay skipped in live-only mode.
+    s.shape_miss(IMG_A, PN_MEM_SH_SHAPE_CUBE);
     s.gpu_dropped(0x5000, 100, PN_MEM_SH_DROP_PRESSURE);
     s.made(0x5000, 110);
-    assert_eq!(s.stats.gpu_dropped, [0, 1]);
+    assert_eq!(s.stats.shape_misses, [0, 0, 0, 0]);
+    assert_eq!(s.stats.gpu_dropped, [0, 0]);
     assert_eq!(s.stats.gpu_remade, [0, 0]);
+    assert_eq!(s.diag_len().2, 0);
+    assert_eq!(s.diag_len().3, 0);
+    assert!(s.diag_len().0 > 0 && s.diag_len().1 > 0);
+
+    // tick(false) preserves live-only diag setting.
+    assert!(!s.tick(false));
+    assert!(!s.diag_enabled());
     assert_eq!(s.diag_len(), (0, 0, 0, 0));
 
-    // Disabling diag on an active diagnostic shadow clears existing history.
+    // set_diag(true) re-enables diagnostic archive and counters.
+    s.set_diag(true);
+    assert!(s.diag_enabled());
+    s.gpu_dropped(0x5000, 100, PN_MEM_SH_DROP_PRESSURE);
+    assert_eq!(s.diag_len().2, 1);
+    s.made(0x5000, 110);
+    assert_eq!(s.stats.gpu_dropped, [0, 1]);
+    assert_eq!(s.stats.gpu_remade, [0, 1]);
+
+    // Disabling diag on an active diagnostic shadow clears only dropped/dropped_order,
+    // keeping stale/gone intact for UAF rejection.
     let mut d = MemShadow::new();
     d.view(VIEW_2, IMG_B);
     d.release(IMG_B, 1, 1);
@@ -340,5 +366,25 @@ fn live_only_mode_skips_diag_history_but_enforces_retire_fence() {
     d.gpu_dropped(0x6000, 10, PN_MEM_SH_DROP_DEAD);
     assert!(d.diag_len().0 > 0 && d.diag_len().1 > 0 && d.diag_len().2 > 0);
     d.set_diag(false);
-    assert_eq!(d.diag_len(), (0, 0, 0, 0));
+    assert!(d.diag_len().0 > 0 && d.diag_len().1 > 0);
+    assert_eq!(d.diag_len().2, 0);
+    assert_eq!(d.diag_len().3, 0);
+    assert!(!d.use_view(VIEW_2, 2));
+    assert_eq!(d.stats.stale_uses, 1);
+
+    // Verify FFI setter toggles live-only mode without disabling stale-view rejection.
+    pn_mem_sh_reset();
+    pn_mem_sh_set_diag(false);
+    pn_mem_sh_view(VIEW_1, IMG_A);
+    pn_mem_sh_release(IMG_A, 1, 1);
+    assert!(!pn_mem_sh_use(VIEW_1, 2));
+    pn_mem_sh_gpu_dropped(0x7000, 10, PN_MEM_SH_DROP_DEAD);
+    pn_mem_sh_made(0x7000, 11);
+    let mut st = PnMemShadowStats::default();
+    assert_eq!(unsafe { pn_mem_sh_stats(&mut st) }, 1);
+    assert_eq!(st.stale_uses, 1);
+    assert_eq!(st.gpu_dropped, [0, 0]);
+    assert_eq!(st.gpu_remade, [0, 0]);
+    pn_mem_sh_set_diag(true);
+    pn_mem_sh_reset();
 }

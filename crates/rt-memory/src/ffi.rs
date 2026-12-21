@@ -704,8 +704,9 @@ pub extern "C" fn pn_mem_sh_reset() {
     shadow((), |s| *s = MemShadow::new())
 }
 
-/// Enables or disables diagnostic history maps (`stale`, `gone`, `dropped`, `dropped_order`)
-/// in the process lifetime table while keeping fence retirement active.
+/// Enables or disables the `dropped` / `dropped_order` diagnostic archive and diagnostic counters
+/// in the process lifetime table while keeping `stale` / `gone` stale-view rejection and fence
+/// retirement active.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_sh_set_diag(on: bool) {
     shadow((), |s| s.set_diag(on))

@@ -7,7 +7,7 @@
 //! changes.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::adaptive::{
@@ -17,10 +17,47 @@ use crate::adaptive::{
 static TRIM: AtomicU8 = AtomicU8::new(0);
 static STAGING: AtomicU32 = AtomicU32::new(100);
 static FLOOR_CAP: AtomicU32 = AtomicU32::new(100);
-static OS_TRIM_LEVEL: AtomicI32 = AtomicI32::new(0);
-static OS_TRIM_GEN: AtomicU32 = AtomicU32::new(0);
-static OS_TRIM_ADVICE: AtomicU8 = AtomicU8::new(0);
-static OS_TRIM_URGENT: AtomicBool = AtomicBool::new(false);
+
+// Single atomic word packing Android onTrimMemory state:
+// bits 0..=31: level (i32 as u32), bit 32: urgent flag, bits 33..=63: 31-bit wrapping generation.
+const OS_TRIM_URGENT_BIT: u64 = 1u64 << 32;
+const OS_TRIM_GEN_SHIFT: u32 = 33;
+const OS_TRIM_GEN_MASK: u64 = 0x7FFF_FFFF;
+static OS_TRIM_STATE: AtomicU64 = AtomicU64::new(0);
+
+const fn os_trim_advice(level: i32) -> u8 {
+    if level <= 0 {
+        0
+    } else if level == 15 || level >= 40 {
+        2
+    } else {
+        1
+    }
+}
+
+const fn os_trim_is_urgent(level: i32) -> bool {
+    level >= 10
+}
+
+const fn pack_os_trim(level: i32, urgent: bool, generation: u32) -> u64 {
+    (level as u32 as u64)
+        | if urgent { OS_TRIM_URGENT_BIT } else { 0 }
+        | (((generation as u64) & OS_TRIM_GEN_MASK) << OS_TRIM_GEN_SHIFT)
+}
+
+const fn unpack_os_trim(word: u64) -> (i32, bool, u32) {
+    (
+        word as u32 as i32,
+        (word & OS_TRIM_URGENT_BIT) != 0,
+        ((word >> OS_TRIM_GEN_SHIFT) & OS_TRIM_GEN_MASK) as u32,
+    )
+}
+
+/// Returns a tear-free `(level, advice, urgent, gen)` snapshot from the single atomic state word.
+pub fn os_trim_snapshot() -> (i32, u8, bool, u32) {
+    let (level, urgent, generation) = unpack_os_trim(OS_TRIM_STATE.load(Ordering::Acquire));
+    (level, os_trim_advice(level), urgent, generation)
+}
 
 struct Live {
     state: Option<PnAdaptiveState>,
@@ -139,6 +176,7 @@ pub fn parse_majflt(stat: &str) -> Option<u64> {
 }
 
 /// The next HAL start begins with a fresh controller (the device's flow default may differ).
+/// OS trim state (`pn_hal_os_trim`) persists across HAL resets until cleared with `pn_hal_os_trim(0)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_live_reset() {
     if let Ok(mut l) = LIVE.lock() {
@@ -279,61 +317,62 @@ pub extern "C" fn pn_hal_live_due() -> bool {
         .is_ok_and(|mut l| due_at(&mut l, Instant::now()))
 }
 
-/// Records Android `ComponentCallbacks2.onTrimMemory(level)` without locks or allocations.
+/// Records Android `ComponentCallbacks2.onTrimMemory(level)` in a single lock-free atomic word.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_os_trim(level: i32) {
-    let (stored_level, advice, urgent) = if level <= 0 {
-        (0, 0, false)
-    } else if level == 5 {
-        // TRIM_MEMORY_RUNNING_MODERATE
-        (level, 1, false)
-    } else if level == 10 {
-        // TRIM_MEMORY_RUNNING_LOW
-        (level, 1, true)
-    } else if level == 15 {
-        // TRIM_MEMORY_RUNNING_CRITICAL
-        (level, 2, true)
-    } else if level == 20 {
-        // TRIM_MEMORY_UI_HIDDEN
-        (level, 1, true)
-    } else if level >= 40 {
-        // TRIM_MEMORY_BACKGROUND and stronger levels
-        (level, 2, true)
-    } else {
-        (level, 1, level >= 10)
-    };
-    OS_TRIM_LEVEL.store(stored_level, Ordering::Release);
-    OS_TRIM_ADVICE.store(advice, Ordering::Release);
-    OS_TRIM_URGENT.store(urgent, Ordering::Release);
-    if level >= 5 {
-        OS_TRIM_GEN.fetch_add(1, Ordering::Release);
+    let stored_level = if level <= 0 { 0 } else { level };
+    let urgent = os_trim_is_urgent(stored_level);
+    let mut cur = OS_TRIM_STATE.load(Ordering::Acquire);
+    loop {
+        let (_, _, generation) = unpack_os_trim(cur);
+        let next_gen = if stored_level >= 5 {
+            generation.wrapping_add(1)
+        } else {
+            generation
+        };
+        let next = pack_os_trim(stored_level, urgent, next_gen);
+        match OS_TRIM_STATE.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => break,
+            Err(actual) => cur = actual,
+        }
     }
 }
 
 /// Consumes the pending urgent OS trim flag, returning `true` once per urgent notification.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_os_trim_take_urgent() -> bool {
-    OS_TRIM_URGENT.swap(false, Ordering::AcqRel)
+    let mut cur = OS_TRIM_STATE.load(Ordering::Acquire);
+    loop {
+        if (cur & OS_TRIM_URGENT_BIT) == 0 {
+            return false;
+        }
+        let next = cur & !OS_TRIM_URGENT_BIT;
+        match OS_TRIM_STATE.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(actual) => cur = actual,
+        }
+    }
 }
 
 /// Returns the last recorded Android `onTrimMemory` level (0 when none or cleared).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_os_trim_level() -> i32 {
-    OS_TRIM_LEVEL.load(Ordering::Acquire)
+    unpack_os_trim(OS_TRIM_STATE.load(Ordering::Acquire)).0
 }
 
-/// Returns the monotonic generation counter incremented for each `onTrimMemory(level >= 5)`.
+/// Returns the monotonic 31-bit wrapping generation counter incremented for each
+/// `onTrimMemory(level >= 5)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_os_trim_gen() -> u32 {
-    OS_TRIM_GEN.load(Ordering::Acquire)
+    unpack_os_trim(OS_TRIM_STATE.load(Ordering::Acquire)).2
 }
 
 /// The image cache trim the last tick or OS trim advised: 0 none, 1 Tight (evict to half),
 /// 2 Critical (to a quarter); 0 before the first tick.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_live_cache_trim() -> u8 {
-    TRIM.load(Ordering::Relaxed)
-        .max(OS_TRIM_ADVICE.load(Ordering::Relaxed))
+    let level = unpack_os_trim(OS_TRIM_STATE.load(Ordering::Acquire)).0;
+    TRIM.load(Ordering::Relaxed).max(os_trim_advice(level))
 }
 
 /// The share of the upload burst the last tick and OS trim allow, 25 to 100 %; 100 before the
@@ -341,7 +380,8 @@ pub extern "C" fn pn_hal_live_cache_trim() -> u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_live_staging_burst_pct() -> u32 {
     let base = STAGING.load(Ordering::Relaxed);
-    match OS_TRIM_ADVICE.load(Ordering::Relaxed) {
+    let level = unpack_os_trim(OS_TRIM_STATE.load(Ordering::Acquire)).0;
+    match os_trim_advice(level) {
         a if a >= 2 => base.min(25),
         1 => base.min(75),
         _ => base,
