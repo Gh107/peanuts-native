@@ -196,6 +196,12 @@ typedef struct PnTfLayout {
     uint8_t comp[4][32];
 } PnTfLayout;
 
+typedef struct PnGmemBindings {
+    uint64_t cbuf;
+    uint64_t sbuf;
+    uint32_t map;
+} PnGmemBindings;
+
 typedef struct PnStampEntry {
     uint64_t key;
     uint64_t hash;
@@ -1009,6 +1015,27 @@ uint64_t pn_shlib_key(const uint8_t *md);
  * p points to n contiguous 64-byte entries sorted by key.
  */
 const uint8_t *pn_shlib_find(const uint8_t *p, uint32_t n, uint64_t key);
+
+/**
+ * Count every matching entry, writing at most max keys in library order.
+ * # Safety
+ * entries covers count checked 64-byte records. A non-null out has room
+ * for max keys and does not overlap the library.
+ */
+int32_t pn_shlib_stage_keys(const uint8_t *entries,
+                            uint32_t count,
+                            int32_t stage,
+                            uint64_t *out,
+                            int32_t max);
+
+/**
+ * Draw set binding kinds and offsets from dmsh_abi_vk.h.
+ * # Safety
+ * A non-null bindings pointer covers count checked 24-byte records.
+ */
+struct PnGmemBindings pn_shlib_gmem_bindings(const uint8_t *bindings,
+                                             uint16_t count,
+                                             uint32_t base);
 
 /**
  * # Safety

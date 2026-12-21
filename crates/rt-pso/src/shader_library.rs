@@ -139,6 +139,124 @@ pub unsafe extern "C" fn pn_shlib_find(p: *const u8, n: u32, key: u64) -> *const
         .map_or(std::ptr::null(), |i| entries[i].as_ptr())
 }
 
+/// Count every matching entry, writing at most max keys in library order.
+/// # Safety
+/// entries covers count checked 64-byte records. A non-null out has room
+/// for max keys and does not overlap the library.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_shlib_stage_keys(
+    entries: *const u8,
+    count: u32,
+    stage: i32,
+    out: *mut u64,
+    max: i32,
+) -> i32 {
+    if entries.is_null() {
+        return 0;
+    }
+    // SAFETY: the host holds the checked mapping throughout the scan.
+    let rows = unsafe { std::slice::from_raw_parts(entries.cast::<[u8; 64]>(), count as usize) };
+    let mut n = 0usize;
+    let capacity = max.max(0) as usize;
+    for e in rows {
+        if i32::from(e[16]) != stage {
+            continue;
+        }
+        if n < capacity && !out.is_null() {
+            // SAFETY: n is within the caller's output capacity.
+            unsafe { out.add(n).write(u64_at(e, 0)) };
+        }
+        n += 1;
+    }
+    i32::try_from(n).unwrap_or(-1)
+}
+
+#[repr(C)]
+pub struct PnGmemBindings {
+    pub cbuf: u64,
+    pub sbuf: u64,
+    pub map: u32,
+}
+
+/// Draw set binding kinds and offsets from dmsh_abi_vk.h.
+/// # Safety
+/// A non-null bindings pointer covers count checked 24-byte records.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_shlib_gmem_bindings(
+    bindings: *const u8,
+    count: u16,
+    base: u32,
+) -> PnGmemBindings {
+    let mut result = PnGmemBindings {
+        cbuf: 0,
+        sbuf: 0,
+        map: u32::MAX,
+    };
+    if bindings.is_null() {
+        return result;
+    }
+    // SAFETY: the original library's binding span was validated at open.
+    for b in unsafe { std::slice::from_raw_parts(bindings.cast::<[u8; 24]>(), count as usize) } {
+        if b[4] != 0 {
+            continue;
+        }
+        let binding = u32::from(u16_at(b, 2));
+        if b[0] == 20 {
+            result.map = binding;
+            continue;
+        }
+        let bit = 1u64.checked_shl(binding.wrapping_sub(base)).unwrap_or(0);
+        match b[0] {
+            1 => result.cbuf |= bit,
+            6 => result.sbuf |= bit,
+            _ => {}
+        }
+    }
+    result
+}
+
+#[test]
+fn stage_keys_count_past_capacity() {
+    let mut rows = [[0u8; 64]; 3];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = 10 + i as u8;
+        row[16] = if i == 1 { 0 } else { 5 };
+    }
+    let p = rows.as_ptr().cast();
+    let mut out = [0, 99];
+    // SAFETY: three full records and room for two keys.
+    unsafe {
+        assert_eq!(pn_shlib_stage_keys(p, 3, 5, out.as_mut_ptr(), 1), 2);
+        assert_eq!(pn_shlib_stage_keys(p, 3, 5, out.as_mut_ptr(), -1), 2);
+        assert_eq!(out, [10, 99]);
+        assert_eq!(pn_shlib_stage_keys(p, 3, 5, std::ptr::null_mut(), 0), 2);
+        assert_eq!(pn_shlib_stage_keys(p, 3, 5, out.as_mut_ptr(), 2), 2);
+        assert_eq!(out, [10, 12]);
+        assert_eq!(pn_shlib_stage_keys(p, 3, 256, out.as_mut_ptr(), 2), 0);
+    }
+}
+
+#[test]
+fn draw_binding_masks() {
+    let mut rows = [[0u8; 24]; 7];
+    for (row, (kind, binding, set)) in rows.iter_mut().zip([
+        (1, 64, 0),
+        (6, 127, 0),
+        (20, 2, 0),
+        (1, 63, 0),
+        (6, 128, 0),
+        (1, 67, 1),
+        (20, 5, 1),
+    ]) {
+        row[0] = kind;
+        row[2] = binding;
+        row[4] = set;
+    }
+    // SAFETY: seven complete binding records.
+    let b = unsafe { pn_shlib_gmem_bindings(rows.as_ptr().cast(), 7, 64) };
+    assert_eq!((b.cbuf, b.sbuf, b.map), (1, 1 << 63, 2));
+}
+
 /// # Safety
 /// p points to n contiguous 16-byte module records.
 #[unsafe(no_mangle)]
