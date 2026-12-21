@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::astc_spv;
-use crate::format::{self, PnFormatPlan};
+use crate::format::{self, PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
 use crate::pool;
 use crate::upload::{self, PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
@@ -195,6 +195,34 @@ pub unsafe extern "C" fn pn_tex_astc_spv(variant: u32, out_words: *mut usize) ->
             }
             core::ptr::null()
         }
+    }
+}
+
+/// Validates and plans a GPU BCn-to-ASTC 4x4 compute dispatch (`format::plan_astc_dispatch`).
+/// Returns `false` and zeroes `*out` on invalid input, null pointers, or a panic.
+///
+/// # Safety
+/// `input` and `out` are null or valid, aligned pointers for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_astc_dispatch_plan(
+    input: *const PnAstcDispatchIn,
+    out: *mut PnAstcDispatchPlan,
+) -> bool {
+    // SAFETY: caller passes null or a valid writable pointer.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return false;
+    };
+    *out = PnAstcDispatchPlan::default();
+    // SAFETY: caller passes null or a valid readable pointer.
+    let Some(input) = (unsafe { input.as_ref() }) else {
+        return false;
+    };
+    match catch_unwind(AssertUnwindSafe(|| format::plan_astc_dispatch(input))) {
+        Ok(Some(plan)) => {
+            *out = plan;
+            true
+        }
+        _ => false,
     }
 }
 

@@ -2770,6 +2770,13 @@ vka_img *vka_tex_get_src(const tex_t *t, VkCommandBuffer cb) {   // PEANUTS: vka
     g_first_copy_src = prev;
     return im;
 }
+vka_img *vka_tex_get_no_astc(const tex_t *t, VkCommandBuffer cb) {
+    int saved = g_astc_no_img;
+    g_astc_no_img = 1;
+    vka_img *im = vka_tex_get(t, cb);
+    g_astc_no_img = saved;
+    return im;
+}
 // PEANUTS begin: GL interop (hle_nvn.c, vka_gl.c). An NVN texture made from a GL texture has no storage: its image is the GL texture's AHardwareBuffer, imported (dedicated memory),
 // which GL draws into and the replay samples. Its content is GL's: img_first_use neither clears nor uploads it, and it is the GPU's (gpu_owned). NULL for any other texture
 // Known gap: VK_EXT_queue_family_foreign is enabled with the import, but no queue family ownership transfer is recorded: no acquire from VK_QUEUE_FAMILY_FOREIGN_EXT before the
@@ -4990,12 +4997,9 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
     if (eager) {
         pthread_mutex_unlock(&g_tmu);
         nvn_pool_use(1);
-        int saved = g_astc_no_img;
-        if (e->img) g_astc_no_img = 1;
         g_first_sampled = !e->img;   // (a texture ID in the sampled table: a first use here is a sample, storage_sampled_content)   // PEANUTS(upstream-candidate)
-        im = treg_dead(id, e) ? NULL : vka_tex_get(&e->t, cb);
+        im = treg_dead(id, e) ? NULL : (e->img ? vka_tex_get_no_astc(&e->t, cb) : vka_tex_get(&e->t, cb));
         g_first_sampled = 0;
-        g_astc_no_img = saved;
         nvn_pool_use(0);
         if (im) { pthread_mutex_lock(&g_tmu); im->holds++; pthread_mutex_unlock(&g_tmu); }
     } else {
@@ -5355,11 +5359,8 @@ int vka_tex_csa_probe(const int *tids, const uint8_t *dims, const uint8_t *rws, 
     if (get_mask) {
         pthread_mutex_unlock(&g_tmu);
         nvn_pool_use(1);
-        int saved = g_astc_no_img;
-        g_astc_no_img = 1;
         for (int k = 0; k < nb; k++)
-            if ((get_mask & (1u << k)) && !treg_dead(tids[k], &to_get[k])) vka_tex_get(&to_get[k].t, cb);
-        g_astc_no_img = saved;
+            if ((get_mask & (1u << k)) && !treg_dead(tids[k], &to_get[k])) vka_tex_get_no_astc(&to_get[k].t, cb);
         nvn_pool_use(0);
         pthread_mutex_lock(&g_tmu);
     }
@@ -5403,10 +5404,7 @@ VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t
     treg_ent e = *te;
     if (TEX_LIVE_BOOL(img_upgrade, 1)) e.t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;
     pthread_mutex_unlock(&g_tmu);
-    int saved = g_astc_no_img;
-    g_astc_no_img = 1;
-    nvn_pool_use(1); vka_img *im = treg_dead(id, &e) ? NULL : vka_tex_get(&e.t, cb); nvn_pool_use(0);
-    g_astc_no_img = saved;
+    nvn_pool_use(1); vka_img *im = treg_dead(id, &e) ? NULL : vka_tex_get_no_astc(&e.t, cb); nvn_pool_use(0);
     if (!im) return VK_NULL_HANDLE;
     pthread_mutex_lock(&g_tmu);
     int dem = im->astc_transcode;
@@ -5535,10 +5533,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     if (stamp) *stamp = vksm_stamp_of(g_tmap_gen, e.t.serial);   // PEANUTS(upstream-candidate): snapshot under the registry lock
     if (storage && TEX_LIVE_BOOL(img_upgrade, 1)) e.t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // bound to an image slot: image intent (img_storage_upgrade)
     pthread_mutex_unlock(&g_tmu);
-    int saved = g_astc_no_img;
-    if (storage) g_astc_no_img = 1;
-    nvn_pool_use(1); g_first_sampled = !storage; vka_img *im = treg_dead(id, &e) ? NULL : vka_tex_get(&e.t, cb); g_first_sampled = 0; nvn_pool_use(0);
-    g_astc_no_img = saved;
+    nvn_pool_use(1); g_first_sampled = !storage; vka_img *im = treg_dead(id, &e) ? NULL : (storage ? vka_tex_get_no_astc(&e.t, cb) : vka_tex_get(&e.t, cb)); g_first_sampled = 0; nvn_pool_use(0);
     if (!im) return VK_NULL_HANDLE;
     pthread_mutex_lock(&g_tmu);
     im->holds++;

@@ -89,8 +89,7 @@ typedef struct {
 
 static struct {
     pthread_mutex_t mu;
-    int ready;
-    int failed;
+    uint8_t state[2];
     VkDescriptorSetLayout dsl[2];
     VkPipelineLayout lay[2];
     VkPipeline pipe[2];
@@ -98,46 +97,28 @@ static struct {
     .mu = PTHREAD_MUTEX_INITIALIZER,
 };
 
-static int astc_format_bpb(int nf) {
-    switch (nf) {
-        case 0x41:
-        case 0x42:
-        case 0x45:
-        case 0x46:
-            return 8;
-        case 0x43:
-        case 0x44:
-        case 0x47:
-        case 0x48:
-        case 0x4D:
-        case 0x4E:
-            return 16;
-        default:
-            return 0;
+static void astc_destroy_variant_locked(int v) {
+    if (V.dev != VK_NULL_HANDLE) {
+        if (g_astc.pipe[v] != VK_NULL_HANDLE) {
+            vk.vkDestroyPipeline(V.dev, g_astc.pipe[v], NULL);
+        }
+        if (g_astc.lay[v] != VK_NULL_HANDLE) {
+            vk.vkDestroyPipelineLayout(V.dev, g_astc.lay[v], NULL);
+        }
+        if (g_astc.dsl[v] != VK_NULL_HANDLE) {
+            vk.vkDestroyDescriptorSetLayout(V.dev, g_astc.dsl[v], NULL);
+        }
     }
+    g_astc.pipe[v] = VK_NULL_HANDLE;
+    g_astc.lay[v] = VK_NULL_HANDLE;
+    g_astc.dsl[v] = VK_NULL_HANDLE;
+    g_astc.state[v] = 0;
 }
 
 static void astc_destroy_locked(void) {
-    if (V.dev != VK_NULL_HANDLE) {
-        for (int i = 0; i < 2; i++) {
-            if (g_astc.pipe[i] != VK_NULL_HANDLE) {
-                vk.vkDestroyPipeline(V.dev, g_astc.pipe[i], NULL);
-            }
-            if (g_astc.lay[i] != VK_NULL_HANDLE) {
-                vk.vkDestroyPipelineLayout(V.dev, g_astc.lay[i], NULL);
-            }
-            if (g_astc.dsl[i] != VK_NULL_HANDLE) {
-                vk.vkDestroyDescriptorSetLayout(V.dev, g_astc.dsl[i], NULL);
-            }
-        }
-    }
     for (int i = 0; i < 2; i++) {
-        g_astc.pipe[i] = VK_NULL_HANDLE;
-        g_astc.lay[i] = VK_NULL_HANDLE;
-        g_astc.dsl[i] = VK_NULL_HANDLE;
+        astc_destroy_variant_locked(i);
     }
-    g_astc.ready = 0;
-    g_astc.failed = 0;
 }
 
 static int astc_build_variant_locked(int v) {
@@ -213,33 +194,38 @@ static int astc_build_variant_locked(int v) {
     return (r == VK_SUCCESS) ? 0 : -1;
 }
 
-int vka_bcn_astc_init(void) {
-    pthread_mutex_lock(&g_astc.mu);
-    if (g_astc.ready) {
-        pthread_mutex_unlock(&g_astc.mu);
+static int astc_ensure_variant_locked(int v) {
+    if (v < 0 || v > 1) {
+        return -1;
+    }
+    if (g_astc.state[v] == 1) {
         return 0;
     }
-    if (g_astc.failed) {
-        pthread_mutex_unlock(&g_astc.mu);
+    if (g_astc.state[v] == 2) {
         return -1;
     }
     if (V.dev == VK_NULL_HANDLE || !vk.vkCreateComputePipelines || !vk.vkCreateShaderModule) {
-        g_astc.failed = 1;
-        pthread_mutex_unlock(&g_astc.mu);
+        g_astc.state[v] = 2;
         return -1;
     }
-    int ok = (astc_build_variant_locked(0) == 0 && astc_build_variant_locked(1) == 0);
+    int ok = astc_build_variant_locked(v) == 0;
     if (!ok) {
-        astc_destroy_locked();
-        g_astc.failed = 1;
+        astc_destroy_variant_locked(v);
+        g_astc.state[v] = 2;
         VRED_ONCE("BCn->ASTC compute pipeline creation failed; staying on fallback decode");
-        pthread_mutex_unlock(&g_astc.mu);
         return -1;
     }
-    g_astc.ready = 1;
-    VLOG("BCn->ASTC 4x4 compute transcoder ready (push_desc=%d)", V.push_desc);
-    pthread_mutex_unlock(&g_astc.mu);
+    g_astc.state[v] = 1;
+    VLOG("BCn->ASTC 4x4 compute transcoder ready (variant=%d, push_desc=%d)", v, V.push_desc);
     return 0;
+}
+
+int vka_bcn_astc_init(void) {
+    int v = V.astc_block_texel ? 1 : 0;
+    pthread_mutex_lock(&g_astc.mu);
+    int r = astc_ensure_variant_locked(v);
+    pthread_mutex_unlock(&g_astc.mu);
+    return r;
 }
 
 void vka_bcn_astc_destroy(void) {
@@ -262,68 +248,41 @@ int vka_bcn_astc_dispatch(
     uint32_t row_blocks,
     uint32_t layer,
     int emit_barrier) {
-    int bpb = astc_format_bpb(nvn_format);
-    if (cb == VK_NULL_HANDLE || src_buf == VK_NULL_HANDLE || bpb == 0) {
-        return -1;
-    }
-    if (width == 0 || height == 0 || row_blocks == 0) {
-        return -1;
-    }
-    uint32_t blocks_x = (width - 1u) / 4u + 1u;
-    uint32_t blocks_y = (height - 1u) / 4u + 1u;
-    if (row_blocks < blocks_x) {
-        return -1;
-    }
-    if ((src_off & 3u) != 0) {
-        return -1;
-    }
-    VkDeviceSize total_blocks = (VkDeviceSize)(blocks_y - 1u) * (VkDeviceSize)row_blocks + blocks_x;
-    if (total_blocks > UINT64_MAX / 16u) {
-        return -1;
-    }
-    if (src_size < total_blocks * (VkDeviceSize)bpb) {
-        return -1;
-    }
     int is_img = (dst_img_view != VK_NULL_HANDLE);
+    if (cb == VK_NULL_HANDLE || src_buf == VK_NULL_HANDLE) {
+        return -1;
+    }
     if (is_img && dst_buf != VK_NULL_HANDLE) {
         return -1;
     }
-    if (!is_img && (dst_buf == VK_NULL_HANDLE || (dst_off & 15u) != 0)) {
+    if (!is_img && dst_buf == VK_NULL_HANDLE) {
         return -1;
     }
-    if (vka_bcn_astc_init() != 0) {
+    PnAstcDispatchIn in = {
+        .nvn_format = nvn_format,
+        .width = width,
+        .height = height,
+        .row_blocks = row_blocks,
+        .src_off = (uint64_t)src_off,
+        .src_size = (uint64_t)src_size,
+        .dst_off = (uint64_t)dst_off,
+        .sb_align = (uint64_t)(V.sb_align ? V.sb_align : 16u),
+        .is_img = is_img ? true : false,
+    };
+    PnAstcDispatchPlan plan;
+    if (!pn_tex_astc_dispatch_plan(&in, &plan)) {
         return -1;
     }
-    VkDeviceSize sb_align = V.sb_align ? V.sb_align : 16u;
-    VkDeviceSize src_base = (src_off / sb_align) * sb_align;
-    VkDeviceSize src_delta = src_off - src_base;
-    if ((src_delta & 3u) != 0 || (src_delta / 4u) > UINT32_MAX) {
+    int v = (int)plan.variant;
+    pthread_mutex_lock(&g_astc.mu);
+    int ready = astc_ensure_variant_locked(v);
+    pthread_mutex_unlock(&g_astc.mu);
+    if (ready != 0) {
         return -1;
     }
-    uint32_t src_word_off = (uint32_t)(src_delta / 4u);
-    uint32_t dst_block_off = 0;
-    VkDeviceSize src_range = (src_size == VK_WHOLE_SIZE || src_size > UINT64_MAX - src_delta)
-        ? VK_WHOLE_SIZE
-        : (src_delta + src_size);
-    VkDescriptorBufferInfo src_bi = {src_buf, src_base, src_range};
-    VkDescriptorBufferInfo dst_bi = {VK_NULL_HANDLE, 0, 0};
+    VkDescriptorBufferInfo src_bi = {src_buf, (VkDeviceSize)plan.src_base, (VkDeviceSize)plan.src_range};
+    VkDescriptorBufferInfo dst_bi = {dst_buf, (VkDeviceSize)plan.dst_base, (VkDeviceSize)plan.dst_range};
     VkDescriptorImageInfo dst_ii = {VK_NULL_HANDLE, dst_img_view, VK_IMAGE_LAYOUT_GENERAL};
-    if (!is_img) {
-        VkDeviceSize dst_align = sb_align > 16u ? sb_align : 16u;
-        VkDeviceSize dst_base = (dst_off / dst_align) * dst_align;
-        VkDeviceSize dst_delta = dst_off - dst_base;
-        if ((dst_delta & 15u) != 0 || (dst_delta / 16u) > UINT32_MAX) {
-            return -1;
-        }
-        if (dst_delta > UINT64_MAX - total_blocks * 16u) {
-            return -1;
-        }
-        dst_block_off = (uint32_t)(dst_delta / 16u);
-        dst_bi.buffer = dst_buf;
-        dst_bi.offset = dst_base;
-        dst_bi.range = dst_delta + total_blocks * 16u;
-    }
-    int v = is_img ? 1 : 0;
     VkDescriptorSet set = VK_NULL_HANDLE;
     if (!V.push_desc) {
         set = vka_aux_desc_alloc(g_astc.dsl[v]);
@@ -369,13 +328,13 @@ int vka_bcn_astc_dispatch(
         width,
         height,
         row_blocks,
-        src_word_off,
-        dst_block_off,
+        plan.src_word_off,
+        plan.dst_block_off,
         layer,
         0u,
     };
     vk.vkCmdPushConstants(cb, g_astc.lay[v], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-    vk.vkCmdDispatch(cb, (blocks_x - 1u) / 8u + 1u, (blocks_y - 1u) / 8u + 1u, 1u);
+    vk.vkCmdDispatch(cb, plan.groups_x, plan.groups_y, 1u);
     vka_dyn_invalidate();
     if (emit_barrier) {
         VkMemoryBarrier mb = {

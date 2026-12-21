@@ -10,7 +10,7 @@ style = "both"
 usize_is_size_t = true
 
 [export]
-include = ["PnFormatPlan", "PnTexDecode", "PnUploadIn", "PnUploadPiece", "PnUploadPart"]
+include = ["PnFormatPlan", "PnTexDecode", "PnUploadIn", "PnUploadPiece", "PnUploadPart", "PnAstcDispatchIn", "PnAstcDispatchPlan"]
 # The VkFormat and feature constants are vulkan_core.h's: C has them.
 exclude = ["FEAT_SAMPLED_IMAGE", "FEAT_DEPTH_STENCIL_ATTACHMENT", "FEAT_TRANSFER_DST", "MAX_PIECES", "BCN_MAX_BYTES", "PART_BYTES"]
 

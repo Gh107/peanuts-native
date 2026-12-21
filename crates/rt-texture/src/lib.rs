@@ -24,7 +24,8 @@ pub mod views;
 
 pub use ffi::*;
 pub use format::{
-    PnFormatPlan, PnTexDecode, bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, plan,
+    PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan, PnTexDecode, bcn_astc_format_bpb,
+    bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, plan, plan_astc_dispatch,
 };
 pub use hot_tbuf::{
     HOT_DEFAULT_MAX_BYTES, HOT_DEMOTE_IDLE_FRAMES, HOT_MAX_FRAME_GAP, HOT_PAGE_BYTES,

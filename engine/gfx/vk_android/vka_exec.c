@@ -1432,7 +1432,7 @@ out:
 // Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 static void copy_bt(const p_copy_b2t *c, int to_tex) {
     if (!c->tex) return;
-    vka_img *im = to_tex ? vka_tex_get(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);   // a texture → buffer copy reads it (vka_tex_get_src)
+    vka_img *im = to_tex ? vka_tex_get_no_astc(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);   // a texture → buffer copy reads it (vka_tex_get_src)
     if (!im) return;
     if (to_tex) vka_tex_own(im, g_cb);
     if (im->astc_transcode) {

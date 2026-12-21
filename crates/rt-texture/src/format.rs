@@ -691,3 +691,103 @@ pub fn bcn_astc_eligible(
         astc_4x4_ok,
     ) == PnBcnAstcReason::Ok
 }
+
+/// Source bytes per 4x4 block for NVN BCn formats supported by the GPU ASTC transcoder, else `0`.
+pub const fn bcn_astc_format_bpb(nvn_format: i32) -> u8 {
+    match nvn_format {
+        0x41 | 0x42 | 0x45 | 0x46 => 8,
+        0x43 | 0x44 | 0x47 | 0x48 | 0x4D | 0x4E => 16,
+        _ => 0,
+    }
+}
+
+/// Inputs for validating and planning a GPU BCn-to-ASTC 4x4 compute dispatch.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnAstcDispatchIn {
+    pub nvn_format: i32,
+    pub width: u32,
+    pub height: u32,
+    pub row_blocks: u32,
+    pub src_off: u64,
+    pub src_size: u64,
+    pub dst_off: u64,
+    pub sb_align: u64,
+    pub is_img: bool,
+}
+
+/// Validated descriptor offsets, ranges, workgroup counts, and shader variant for ASTC dispatch.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnAstcDispatchPlan {
+    pub src_base: u64,
+    pub src_range: u64,
+    pub dst_base: u64,
+    pub dst_range: u64,
+    pub src_word_off: u32,
+    pub dst_block_off: u32,
+    pub groups_x: u32,
+    pub groups_y: u32,
+    pub variant: u8,
+}
+
+/// Validates geometry, alignment, bounds, and computes descriptor ranges and dispatch dimensions.
+pub fn plan_astc_dispatch(input: &PnAstcDispatchIn) -> Option<PnAstcDispatchPlan> {
+    let bpb = bcn_astc_format_bpb(input.nvn_format);
+    if bpb == 0 || input.width == 0 || input.height == 0 || input.row_blocks == 0 {
+        return None;
+    }
+    let blocks_x = (input.width - 1) / 4 + 1;
+    let blocks_y = (input.height - 1) / 4 + 1;
+    if input.row_blocks < blocks_x || (input.src_off & 3) != 0 {
+        return None;
+    }
+    let total_blocks = (blocks_y - 1) as u64 * input.row_blocks as u64 + blocks_x as u64;
+    if total_blocks > u64::MAX / 16 || input.src_size < total_blocks * bpb as u64 {
+        return None;
+    }
+    let sb_align = if input.sb_align != 0 {
+        input.sb_align
+    } else {
+        16
+    };
+    let src_base = (input.src_off / sb_align) * sb_align;
+    let src_delta = input.src_off - src_base;
+    if (src_delta & 3) != 0 || (src_delta / 4) > u32::MAX as u64 {
+        return None;
+    }
+    let src_range = if input.src_size == u64::MAX || input.src_size > u64::MAX - src_delta {
+        u64::MAX
+    } else {
+        src_delta + input.src_size
+    };
+    let (dst_base, dst_range, dst_block_off) = if input.is_img {
+        (0, 0, 0)
+    } else {
+        if (input.dst_off & 15) != 0 {
+            return None;
+        }
+        let dst_align = sb_align.max(16);
+        let dst_base = (input.dst_off / dst_align) * dst_align;
+        let dst_delta = input.dst_off - dst_base;
+        let dst_bytes = total_blocks * 16;
+        if (dst_delta & 15) != 0
+            || (dst_delta / 16) > u32::MAX as u64
+            || dst_delta > u64::MAX - dst_bytes
+        {
+            return None;
+        }
+        (dst_base, dst_delta + dst_bytes, (dst_delta / 16) as u32)
+    };
+    Some(PnAstcDispatchPlan {
+        src_base,
+        src_range,
+        dst_base,
+        dst_range,
+        src_word_off: (src_delta / 4) as u32,
+        dst_block_off,
+        groups_x: (blocks_x - 1) / 8 + 1,
+        groups_y: (blocks_y - 1) / 8 + 1,
+        variant: u8::from(input.is_img),
+    })
+}

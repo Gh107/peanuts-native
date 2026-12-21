@@ -626,3 +626,133 @@ fn bcn_astc_skip_histograms_and_ffi() {
     pn_tex_bcn_astc_hist_reset();
     assert_eq!(fmt_to_string(64), (0, String::new()));
 }
+
+#[test]
+fn bcn_astc_format_bpb_and_dispatch_plan() {
+    use rt_texture::{
+        PnAstcDispatchIn, PnAstcDispatchPlan, bcn_astc_format_bpb, plan_astc_dispatch,
+        pn_tex_astc_dispatch_plan,
+    };
+
+    for fmt in [0x41, 0x42, 0x45, 0x46] {
+        assert_eq!(bcn_astc_format_bpb(fmt), 8);
+    }
+    for fmt in [0x43, 0x44, 0x47, 0x48, 0x4D, 0x4E] {
+        assert_eq!(bcn_astc_format_bpb(fmt), 16);
+    }
+    for fmt in [0x00, 0x25, 0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50] {
+        assert_eq!(bcn_astc_format_bpb(fmt), 0);
+    }
+
+    // Path A (buffer) with offsets unaligned relative to sb_align=256.
+    let in_a = PnAstcDispatchIn {
+        nvn_format: 0x42,
+        width: 16,
+        height: 16,
+        row_blocks: 4,
+        src_off: 268,
+        src_size: 128,
+        dst_off: 544,
+        sb_align: 256,
+        is_img: false,
+    };
+    let plan_a = plan_astc_dispatch(&in_a).expect("valid Path A plan");
+    assert_eq!(plan_a.src_base, 256);
+    assert_eq!(plan_a.src_word_off, 3);
+    assert_eq!(plan_a.src_range, 140);
+    assert_eq!(plan_a.dst_base, 512);
+    assert_eq!(plan_a.dst_block_off, 2);
+    assert_eq!(plan_a.dst_range, 32 + 16 * 16);
+    assert_eq!(plan_a.groups_x, 1);
+    assert_eq!(plan_a.groups_y, 1);
+    assert_eq!(plan_a.variant, 0);
+
+    // Path B (storage image) with VK_WHOLE_SIZE and non-4x4-multiple dims.
+    let in_b = PnAstcDispatchIn {
+        nvn_format: 0x4D,
+        width: 2,
+        height: 2,
+        row_blocks: 1,
+        src_off: 68,
+        src_size: u64::MAX,
+        dst_off: 3, // ignored for Path B
+        sb_align: 64,
+        is_img: true,
+    };
+    let plan_b = plan_astc_dispatch(&in_b).expect("valid Path B plan");
+    assert_eq!(plan_b.src_base, 64);
+    assert_eq!(plan_b.src_word_off, 1);
+    assert_eq!(plan_b.src_range, u64::MAX);
+    assert_eq!(plan_b.dst_base, 0);
+    assert_eq!(plan_b.dst_range, 0);
+    assert_eq!(plan_b.dst_block_off, 0);
+    assert_eq!(plan_b.groups_x, 1);
+    assert_eq!(plan_b.groups_y, 1);
+    assert_eq!(plan_b.variant, 1);
+
+    // Zero sb_align defaults to 16; larger image spans multiple workgroups.
+    let in_big = PnAstcDispatchIn {
+        nvn_format: 0x44,
+        width: 65,
+        height: 33,
+        row_blocks: 20,
+        src_off: 20,
+        src_size: 16 * (8 * 20 + 17),
+        dst_off: 32,
+        sb_align: 0,
+        is_img: false,
+    };
+    let plan_big = plan_astc_dispatch(&in_big).expect("valid large plan");
+    assert_eq!(plan_big.src_base, 16);
+    assert_eq!(plan_big.src_word_off, 1);
+    assert_eq!(plan_big.dst_base, 32);
+    assert_eq!(plan_big.dst_block_off, 0);
+    assert_eq!(plan_big.groups_x, 3);
+    assert_eq!(plan_big.groups_y, 2);
+
+    // Rejection cases.
+    let bad_cases = [
+        PnAstcDispatchIn {
+            nvn_format: 0x49,
+            ..in_a
+        },
+        PnAstcDispatchIn { width: 0, ..in_a },
+        PnAstcDispatchIn { height: 0, ..in_a },
+        PnAstcDispatchIn {
+            row_blocks: 0,
+            ..in_a
+        },
+        PnAstcDispatchIn {
+            row_blocks: 3,
+            ..in_a
+        },
+        PnAstcDispatchIn {
+            src_off: 266,
+            ..in_a
+        },
+        PnAstcDispatchIn {
+            src_size: 127,
+            ..in_a
+        },
+        PnAstcDispatchIn {
+            dst_off: 520,
+            ..in_a
+        },
+        PnAstcDispatchIn {
+            src_off: (u32::MAX as u64 + 1) * 4,
+            sb_align: (u32::MAX as u64 + 2) * 4,
+            ..in_a
+        },
+    ];
+    for case in bad_cases {
+        assert_eq!(plan_astc_dispatch(&case), None, "expected reject: {case:?}");
+    }
+
+    // C ABI round-trip and null guards.
+    let mut out = PnAstcDispatchPlan::default();
+    assert!(unsafe { pn_tex_astc_dispatch_plan(&in_a, &mut out) });
+    assert_eq!(out, plan_a);
+    assert!(!unsafe { pn_tex_astc_dispatch_plan(core::ptr::null(), &mut out) });
+    assert_eq!(out, PnAstcDispatchPlan::default());
+    assert!(!unsafe { pn_tex_astc_dispatch_plan(&in_a, core::ptr::null_mut()) });
+}

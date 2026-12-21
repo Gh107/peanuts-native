@@ -154,6 +154,36 @@ typedef struct PnFormatPlan {
 } PnFormatPlan;
 
 /**
+ * Inputs for validating and planning a GPU BCn-to-ASTC 4x4 compute dispatch.
+ */
+typedef struct PnAstcDispatchIn {
+    int32_t nvn_format;
+    uint32_t width;
+    uint32_t height;
+    uint32_t row_blocks;
+    uint64_t src_off;
+    uint64_t src_size;
+    uint64_t dst_off;
+    uint64_t sb_align;
+    bool is_img;
+} PnAstcDispatchIn;
+
+/**
+ * Validated descriptor offsets, ranges, workgroup counts, and shader variant for ASTC dispatch.
+ */
+typedef struct PnAstcDispatchPlan {
+    uint64_t src_base;
+    uint64_t src_range;
+    uint64_t dst_base;
+    uint64_t dst_range;
+    uint32_t src_word_off;
+    uint32_t dst_block_off;
+    uint32_t groups_x;
+    uint32_t groups_y;
+    uint8_t variant;
+} PnAstcDispatchPlan;
+
+/**
  * A texture upload as the texture cache sees it. Sizes are the image's (a CPU-decoded BCn texture
  * has the decoded format's block: 1x1 and its bytes per texel).
  */
@@ -351,6 +381,16 @@ void pn_tex_bcn_astc_hist_reset(void);
  * `out_words` is null or a valid writable pointer.
  */
 const uint32_t *pn_tex_astc_spv(uint32_t variant, size_t *out_words);
+
+/**
+ * Validates and plans a GPU BCn-to-ASTC 4x4 compute dispatch (`format::plan_astc_dispatch`).
+ * Returns `false` and zeroes `*out` on invalid input, null pointers, or a panic.
+ *
+ * # Safety
+ * `input` and `out` are null or valid, aligned pointers for the duration of the call.
+ */
+bool pn_tex_astc_dispatch_plan(const struct PnAstcDispatchIn *input,
+                               struct PnAstcDispatchPlan *out);
 
 /**
  * The parallel upload's plan for `*input` (`upload::plan`), or null when the serial path takes the
