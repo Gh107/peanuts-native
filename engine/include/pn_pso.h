@@ -891,6 +891,40 @@ uint32_t *pn_pso_xfb_alloc(const uint32_t *w,
                            size_t errn);
 
 /**
+ * # Safety
+ * base covers size bytes. A non-null error buffer covers cap writable bytes.
+ */
+bool pn_shlib_check(const uint8_t *base, size_t size, char *err, size_t cap);
+
+/**
+ * # Safety
+ * md points to eight digest bytes.
+ */
+uint64_t pn_shlib_key(const uint8_t *md);
+
+/**
+ * # Safety
+ * p points to n contiguous 64-byte entries sorted by key.
+ */
+const uint8_t *pn_shlib_find(const uint8_t *p, uint32_t n, uint64_t key);
+
+/**
+ * # Safety
+ * p points to n contiguous 16-byte module records.
+ */
+const uint8_t *pn_shlib_module(const uint8_t *p, uint8_t n, int32_t variant);
+
+/**
+ * # Safety
+ * e is a validated 64-byte entry. binds, modules and blob point to the
+ * starts of its library's validated tables and payload.
+ */
+uint64_t pn_shlib_hash(const uint8_t *e,
+                       const uint8_t *binds,
+                       const uint8_t *modules,
+                       const uint8_t *blob);
+
+/**
  * C ABI of [`spec_freeze`]. Writes the rewritten module into `out` (room for `out_cap` words; the result is never
  * longer than the input, so `nw` words are always enough) and its length into `*out_nw`.
  * Returns 1 when rewritten, 0 when there is nothing to do, -1 on a null pointer, too little room or a panic.

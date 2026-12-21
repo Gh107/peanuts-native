@@ -29,6 +29,7 @@ pub mod pso_cache;
 pub mod quad_shfl;
 pub mod relay_cache;
 pub mod replay;
+mod shader_library;
 pub mod spec_freeze;
 mod stamp;
 pub mod subgroup_rows;
