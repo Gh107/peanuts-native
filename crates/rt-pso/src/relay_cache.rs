@@ -57,8 +57,8 @@ const DEC_SPEC_ID: u32 = 1;
 /// Modules, and their words, kept for the fold (the alpha test's pixel modules; with [`FOLD_ALL`] twice as many,
 /// every module with a SpecId); past either, a module is not kept (its pipelines keep the specialization) and the log
 /// says so once.
-const ALPHA_MAX_ENTRIES: usize = 4096;
-const ALPHA_MAX_WORDS: usize = (32 << 20) / 4;
+const ALPHA_MAX_ENTRIES: usize = 8192;
+const ALPHA_MAX_WORDS: usize = (64 << 20) / 4;
 const MODEL_COMPUTE: u32 = 5;
 /// `fold` bits of [`pn_pso_relay_init`]: the alpha test's function (`DM_VK_ALPHA_FREEZE`), every stage's
 /// specialization (`DM_VK_SPEC_FOLD`).
@@ -1073,9 +1073,9 @@ pub unsafe extern "C" fn pn_pso_relay_note(
                     use std::io::Write as _;
                     let _ = writeln!(
                         std::io::stderr(),
-                        "[dm] [RED] shader: more modules with a specialization than kept ({} or {} MB): the later ones keep their specialization",
+                        "[dm] shader: more modules with a specialization than kept ({} or {} MB): the later ones keep their specialization",
                         ALPHA_MAX_ENTRIES * scale,
-                        32 * scale
+                        (ALPHA_MAX_WORDS * scale * 4) >> 20
                     );
                 }
             }

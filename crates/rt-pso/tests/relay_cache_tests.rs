@@ -1133,3 +1133,40 @@ fn clip_lower_edge_cases_eviction_no_relay_stages_and_make_failure() {
 
     pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
 }
+
+#[test]
+fn alpha_fold_keeps_up_to_8192_modules_before_falling_back() {
+    struct ForgetRange(u64, u64);
+    impl Drop for ForgetRange {
+        fn drop(&mut self) {
+            for m in self.0..=self.1 {
+                pn_pso_relay_forget(m);
+            }
+            pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
+        }
+    }
+    let _g = setup();
+    pn_pso_relay_init(0, 0, 64, 64, Some(make), Some(drop_module), 1);
+    let w = alpha_module();
+    let base = 0x1_0000_0001u64;
+    let cap = 8192u64;
+    let _cleanup = ForgetRange(base, base + cap);
+    for i in 0..=cap {
+        note(base + i, &w, None);
+    }
+    // Past the old 4096 cap (and allowing for entries left by sibling tests such as 0xa_0003/0xa_0004).
+    for m in [base, base + 4096, base + cap - 3] {
+        let mut st = [stage(0x10, m)];
+        st[0].p_spec = std::ptr::dangling();
+        pick(&mut st, 0, 1);
+        assert!(st[0].p_spec.is_null(), "module {m:#x} should be folded");
+        assert_ne!(st[0].module, m, "module {m:#x} should be replaced");
+    }
+    // Past the new 8192 cap, modules fall back to keeping their specialization.
+    let over = base + cap;
+    let mut st = [stage(0x10, over)];
+    st[0].p_spec = std::ptr::dangling();
+    pick(&mut st, 0, 1);
+    assert!(!st[0].p_spec.is_null(), "module past cap should keep specialization");
+    assert_eq!(st[0].module, over, "module past cap should keep original handle");
+}

@@ -143,7 +143,7 @@ When moving a struct member's decorations onto a `Private` backing variable, `cl
 
 In [relay_cache.rs](../../../../crates/rt-pso/src/relay_cache.rs), commit `a8a982a668` bounded memory growth and hardened edge cases for paired module lowering:
 
-1. **Bounded cache:** Caps kept module records and total word storage (`ALPHA_MAX_ENTRIES = 4096`, `ALPHA_MAX_WORDS = (32 << 20) / 4`), refusing extra entries cleanly when exceeded so long play sessions cannot grow shader-word memory indefinitely.
+1. **Bounded cache:** Caps kept module records and total word storage (initially `ALPHA_MAX_ENTRIES = 4096`, `ALPHA_MAX_WORDS = (32 << 20) / 4`; later raised to `8192` entries and `(64 << 20) / 4` words), refusing extra entries cleanly when exceeded so long play sessions cannot grow shader-word memory indefinitely.
 2. **Paired VS/FS dispatch:** Only vertex + fragment pipelines trigger `ClipDistance[0]` lowering; pipelines containing tessellation, geometry, task, or mesh stages (`STAGES_NO_RELAY = 0x2 | 0x4 | 0x8 | 0x40 | 0x80`) skip relay lowering conservatively.
 3. **Derived modules:** Handles derived vertex/fragment modules (such as specialization-folded or pool-feedback variants) consistently during pipeline creation so the lowered VS and FS stay matched at the exact same `<loc>`.
 4. **C ABI allocation safety:** `pn_pso_clip_dist_vertex_alloc` and `pn_pso_clip_dist_fragment_alloc` validate pointers, wrap work in `catch_unwind`, allocate output buffers with `malloc` (freed by the C caller), and return clear null/error states on failure.
