@@ -21,6 +21,8 @@ pub mod upload;
 pub mod viewlearn;
 
 pub use ffi::*;
-pub use format::{PnFormatPlan, PnTexDecode, plan};
+pub use format::{
+    PnFormatPlan, PnTexDecode, bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, plan,
+};
 pub use upload::{PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
 pub mod views;

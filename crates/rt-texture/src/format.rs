@@ -534,6 +534,139 @@ pub fn bcn_astc_reason(
     PnBcnAstcReason::Ok
 }
 
+const BCN_ASTC_HIST_SLOTS: usize = 8;
+
+struct AtomicHist {
+    keys: [core::sync::atomic::AtomicU64; BCN_ASTC_HIST_SLOTS],
+    counts: [core::sync::atomic::AtomicU64; BCN_ASTC_HIST_SLOTS],
+    overflow: core::sync::atomic::AtomicU64,
+}
+
+impl AtomicHist {
+    const fn new() -> Self {
+        const ZERO: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+        Self {
+            keys: [ZERO; BCN_ASTC_HIST_SLOTS],
+            counts: [ZERO; BCN_ASTC_HIST_SLOTS],
+            overflow: ZERO,
+        }
+    }
+
+    fn record(&self, key: u64) {
+        use core::sync::atomic::Ordering;
+        if key == 0 {
+            return;
+        }
+        for i in 0..BCN_ASTC_HIST_SLOTS {
+            let cur = self.keys[i].load(Ordering::Acquire);
+            if cur == key {
+                self.counts[i].fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            if cur == 0 {
+                match self.keys[i].compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => {
+                        self.counts[i].fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    Err(winner) if winner == key => {
+                        self.counts[i].fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        self.overflow.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> (Vec<(u64, u64)>, u64) {
+        use core::sync::atomic::Ordering;
+        let mut entries = Vec::with_capacity(BCN_ASTC_HIST_SLOTS);
+        for i in 0..BCN_ASTC_HIST_SLOTS {
+            let key = self.keys[i].load(Ordering::Acquire);
+            if key == 0 {
+                continue;
+            }
+            let count = self.counts[i].load(Ordering::Relaxed);
+            if count > 0 {
+                entries.push((key, count));
+            }
+        }
+        entries.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let overflow = self.overflow.load(Ordering::Relaxed);
+        (entries, overflow)
+    }
+
+    fn reset(&self) {
+        use core::sync::atomic::Ordering;
+        for i in 0..BCN_ASTC_HIST_SLOTS {
+            self.counts[i].store(0, Ordering::Relaxed);
+            self.keys[i].store(0, Ordering::Release);
+        }
+        self.overflow.store(0, Ordering::Relaxed);
+    }
+}
+
+static FLAG_SKIPS: AtomicHist = AtomicHist::new();
+static FMT_SKIPS: AtomicHist = AtomicHist::new();
+
+/// Records a `Flags` or `Format` skip reason into the lock-free fixed-size histograms.
+pub(crate) fn record_bcn_astc_skip(
+    reason: PnBcnAstcReason,
+    nvn_format: i32,
+    flags: u32,
+    is_sparse_pool: bool,
+) {
+    match reason {
+        PnBcnAstcReason::Flags => {
+            let key = ((is_sparse_pool as u64) << 32) | (flags as u64);
+            FLAG_SKIPS.record(key);
+        }
+        PnBcnAstcReason::Format => {
+            let key = (nvn_format as u32 as u64) | (1u64 << 32);
+            FMT_SKIPS.record(key);
+        }
+        _ => {}
+    }
+}
+
+/// Formats the lock-free BCn->ASTC flag and format skip histograms as pure ASCII.
+/// Returns an empty string when both histograms have no entries and zero overflow.
+pub fn bcn_astc_skip_hist_summary() -> String {
+    use core::fmt::Write;
+    let (flags_entries, flags_ovf) = FLAG_SKIPS.snapshot();
+    let (fmt_entries, fmt_ovf) = FMT_SKIPS.snapshot();
+    let mut out = String::new();
+    if !flags_entries.is_empty() || flags_ovf > 0 {
+        out.push_str("flags:");
+        for (key, count) in flags_entries {
+            let pool = if (key >> 32) != 0 { "vpool" } else { "plain" };
+            let flags = key as u32;
+            let _ = write!(out, " {flags:#x}({pool})={count}");
+        }
+        let _ = write!(out, " (+{flags_ovf})");
+    }
+    if !fmt_entries.is_empty() || fmt_ovf > 0 {
+        if !out.is_empty() {
+            out.push_str("; ");
+        }
+        out.push_str("fmt:");
+        for (key, count) in fmt_entries {
+            let fmt = key as u32;
+            let _ = write!(out, " {fmt:#x}={count}");
+        }
+        let _ = write!(out, " (+{fmt_ovf})");
+    }
+    out
+}
+
+/// Clears all BCn->ASTC skip histogram slots and overflow counters (for unit tests).
+pub fn bcn_astc_skip_hist_reset() {
+    FLAG_SKIPS.reset();
+    FMT_SKIPS.reset();
+}
+
 /// Returns `true` when an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4.
 pub fn bcn_astc_eligible(
     nvn_format: i32,

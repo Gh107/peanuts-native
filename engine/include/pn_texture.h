@@ -290,6 +290,21 @@ uint32_t pn_tex_bcn_astc_reason(int32_t nvn_format,
                                 bool astc_4x4_ok);
 
 /**
+ * Formats the lock-free BCn->ASTC flag/format skip histograms into `buf` (NUL-terminated ASCII).
+ * Returns bytes written excluding the NUL terminator, or 0 when empty, `buf` is null, or `cap` is 0.
+ *
+ * # Safety
+ * `buf` is null or valid for writes of `cap` bytes.
+ */
+size_t pn_tex_bcn_astc_hist_fmt(char *buf,
+                                size_t cap);
+
+/**
+ * Clears the lock-free BCn->ASTC flag and format skip histograms.
+ */
+void pn_tex_bcn_astc_hist_reset(void);
+
+/**
  * Returns a pointer to the validated Vulkan 1.1 SPIR-V words for the GPU
  * BCn to ASTC 4x4 transcoder (`variant`: 0 = Path A storage buffer `uvec4`,
  * 1 = Path B `rgba32ui` storage `uimage2D`). Returns null and writes 0 to

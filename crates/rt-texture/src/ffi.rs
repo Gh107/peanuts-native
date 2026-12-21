@@ -121,7 +121,7 @@ pub extern "C" fn pn_tex_bcn_astc_reason(
     has_uncomp_alias: bool,
     astc_4x4_ok: bool,
 ) -> u32 {
-    format::bcn_astc_reason(
+    let reason = format::bcn_astc_reason(
         nvn_format,
         target,
         flags,
@@ -129,7 +129,39 @@ pub extern "C" fn pn_tex_bcn_astc_reason(
         is_sparse_pool,
         has_uncomp_alias,
         astc_4x4_ok,
-    ) as u32
+    );
+    format::record_bcn_astc_skip(reason, nvn_format, flags, is_sparse_pool);
+    reason as u32
+}
+
+/// Formats the lock-free BCn->ASTC flag/format skip histograms into `buf` (NUL-terminated ASCII).
+/// Returns bytes written excluding the NUL terminator, or 0 when empty, `buf` is null, or `cap` is 0.
+///
+/// # Safety
+/// `buf` is null or valid for writes of `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_bcn_astc_hist_fmt(buf: *mut c_char, cap: usize) -> usize {
+    if buf.is_null() || cap == 0 {
+        return 0;
+    }
+    let summary =
+        catch_unwind(AssertUnwindSafe(format::bcn_astc_skip_hist_summary)).unwrap_or_default();
+    let bytes = summary.as_bytes();
+    let n = bytes.len().min(cap - 1);
+    // SAFETY: caller guarantees `buf` is writable for `cap` bytes and `n < cap`.
+    unsafe {
+        if n > 0 {
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), n);
+        }
+        *buf.add(n) = 0;
+    }
+    n
+}
+
+/// Clears the lock-free BCn->ASTC flag and format skip histograms.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_bcn_astc_hist_reset() {
+    format::bcn_astc_skip_hist_reset();
 }
 
 /// Returns a pointer to the validated Vulkan 1.1 SPIR-V words for the GPU

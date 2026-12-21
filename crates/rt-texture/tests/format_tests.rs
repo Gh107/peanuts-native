@@ -454,3 +454,153 @@ fn bcn_astc_eligible_matrix() {
         PnBcnAstcReason::NoAstcCap
     );
 }
+
+#[test]
+fn bcn_astc_skip_histograms_and_ffi() {
+    use core::ffi::{CStr, c_char};
+    use rt_texture::format::{
+        PN_TEX_ASTC_FLAGS, PN_TEX_ASTC_FORMAT, PN_TEX_ASTC_NO_ASTC_CAP, PN_TEX_ASTC_OK,
+        bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary,
+    };
+    use rt_texture::{
+        pn_tex_bcn_astc_hist_fmt, pn_tex_bcn_astc_hist_reset, pn_tex_bcn_astc_reason,
+    };
+
+    let fmt_to_string = |cap: usize| -> (usize, String) {
+        let mut buf = vec![0x5Au8 as c_char; cap];
+        let n = unsafe { pn_tex_bcn_astc_hist_fmt(buf.as_mut_ptr(), cap) };
+        assert!(n < cap, "n={n} cap={cap}");
+        assert_eq!(buf[n], 0, "missing NUL terminator at {n}");
+        let s = unsafe { CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(s.len(), n);
+        (n, s)
+    };
+
+    // Start clean and verify empty summary and null/zero-cap safety.
+    pn_tex_bcn_astc_hist_reset();
+    assert_eq!(bcn_astc_skip_hist_summary(), "");
+    assert_eq!(
+        unsafe { pn_tex_bcn_astc_hist_fmt(core::ptr::null_mut(), 64) },
+        0
+    );
+    let mut one = [0x7Fu8 as c_char; 1];
+    assert_eq!(unsafe { pn_tex_bcn_astc_hist_fmt(one.as_mut_ptr(), 0) }, 0);
+    assert_eq!(one[0], 0x7Fu8 as c_char, "cap==0 must not write");
+    assert_eq!(fmt_to_string(1), (0, String::new()));
+    assert_eq!(fmt_to_string(32), (0, String::new()));
+
+    // Non-flag/non-format outcomes (Ok, NoAstcCap) do not populate the histograms.
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x42, 0x1, 0, 1, false, false, true),
+        PN_TEX_ASTC_OK
+    );
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x42, 0x1, 0, 1, false, false, false),
+        PN_TEX_ASTC_NO_ASTC_CAP
+    );
+    assert_eq!(bcn_astc_skip_hist_summary(), "");
+
+    // Flag-only section (plain vs vpool) and descending sort order.
+    for _ in 0..3 {
+        assert_eq!(
+            pn_tex_bcn_astc_reason(0x42, 0x1, 0x10, 1, false, false, true),
+            PN_TEX_ASTC_FLAGS
+        );
+    }
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x42, 0x1, 0x28, 1, true, false, true),
+        PN_TEX_ASTC_FLAGS
+    );
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x42, 0x1, 0x10, 1, true, false, true),
+        PN_TEX_ASTC_FLAGS
+    );
+    // Same flags (0x10) in plain vs vpool stay separate; ties sort by key ascending (plain < vpool).
+    assert_eq!(
+        bcn_astc_skip_hist_summary(),
+        "flags: 0x10(plain)=3 0x10(vpool)=1 0x28(vpool)=1 (+0)"
+    );
+
+    // Format-only section including nvn_format == 0 (bit 32 keeps key non-zero).
+    bcn_astc_skip_hist_reset();
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x4b, 0x1, 0, 1, false, false, true),
+        PN_TEX_ASTC_FORMAT
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            pn_tex_bcn_astc_reason(0x49, 0x1, 0, 1, false, false, true),
+            PN_TEX_ASTC_FORMAT
+        );
+    }
+    for _ in 0..4 {
+        assert_eq!(
+            pn_tex_bcn_astc_reason(0x00, 0x1, 0, 1, false, false, true),
+            PN_TEX_ASTC_FORMAT
+        );
+    }
+    assert_eq!(
+        bcn_astc_skip_hist_summary(),
+        "fmt: 0x0=4 0x49=2 0x4b=1 (+0)"
+    );
+
+    // Combined sections + overflow (>8 distinct keys per histogram).
+    pn_tex_bcn_astc_hist_reset();
+    // 10 distinct flag keys (8 slots + 2 overflow); give key 0x10(plain) count 2 so it sorts first.
+    let flag_cases: [(u32, bool); 10] = [
+        (0x01, false),
+        (0x02, false),
+        (0x04, false),
+        (0x10, false),
+        (0x40, false),
+        (0x01, true),
+        (0x02, true),
+        (0x04, true),
+        (0x10, true),
+        (0x28, true),
+    ];
+    for (flags, vpool) in flag_cases {
+        assert_eq!(
+            pn_tex_bcn_astc_reason(0x42, 0x1, flags, 1, vpool, false, true),
+            PN_TEX_ASTC_FLAGS
+        );
+    }
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x42, 0x1, 0x10, 1, false, false, true),
+        PN_TEX_ASTC_FLAGS
+    );
+    for fmt in [0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50, 0x51, 0x52, 0x25, 0x26] {
+        assert_eq!(
+            pn_tex_bcn_astc_reason(fmt, 0x1, 0, 1, false, false, true),
+            PN_TEX_ASTC_FORMAT
+        );
+    }
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x4b, 0x1, 0, 1, false, false, true),
+        PN_TEX_ASTC_FORMAT
+    );
+
+    let full = bcn_astc_skip_hist_summary();
+    assert!(full.is_ascii(), "summary must be pure ASCII: {full}");
+    assert!(full.starts_with("flags: 0x10(plain)=2 "), "{full}");
+    assert!(full.contains("(+2); fmt: 0x4b=2 "), "{full}");
+    assert!(full.ends_with(" (+2)"), "{full}");
+
+    // C ABI exact fit and truncation.
+    let (n_full, s_full) = fmt_to_string(full.len() + 1);
+    assert_eq!(n_full, full.len());
+    assert_eq!(s_full, full);
+
+    let (n_trunc, s_trunc) = fmt_to_string(16);
+    assert_eq!(n_trunc, 15);
+    assert_eq!(s_trunc, &full[..15]);
+
+    assert_eq!(fmt_to_string(1), (0, String::new()));
+
+    // Final reset leaves global statics clean.
+    pn_tex_bcn_astc_hist_reset();
+    assert_eq!(fmt_to_string(64), (0, String::new()));
+}

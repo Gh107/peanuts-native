@@ -313,6 +313,9 @@ static void astc_log_summary(const char *pfx) {
          (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_FLAGS], memory_order_relaxed),
          (unsigned long long)atomic_load_explicit(&g_astc_skip_bl, memory_order_relaxed),
          (unsigned long long)atomic_load_explicit(&g_astc_skip_init, memory_order_relaxed));
+    char hbuf[512];
+    if (pn_tex_bcn_astc_hist_fmt(hbuf, sizeof hbuf))
+        VLOG("%sBCn->ASTC skip detail: %s", pfx, hbuf);
 }
 static void astc_decision_tick(void) {
     if (atomic_fetch_add_explicit(&g_astc_decisions, 1, memory_order_relaxed) + 1 >= 64 &&
@@ -325,7 +328,6 @@ static uint64_t g_img_made_n, g_img_made_b, g_img_evict_n, g_img_evict_b;
 static vksoft_set g_soft_hard; static uint64_t g_soft_n, g_soft_bytes, g_soft_made, g_soft_whole;   // (under g_tmu) soft textures ("Soft textures" below): live, the storage bytes left out, made, made whole
 static int g_zwant;   // (under g_tmu) img_create_ may make a zero-shared image: vka_tex_get's new image whose content is ST_ZERO ("Zero-shared images" below)
 static int g_rswant;   // PEANUTS: (under g_tmu) img_create_ makes the image at DM_RES_SCALE times the texture's size (vka_resscale.inc rs_set_locked)
-
 // The images' memory for the stats line: all of it, and the part whose content the GPU wrote (render targets, copy and storage destinations); the rest was filled from the
 // texture's storage in guest memory, which stays in its memory pool, so those bytes are held twice
 uint64_t vka_tex_mem_nolock(int *n) { if (n) *n = g_nlive; return g_img_bytes + vka_imem_zbytes_nolock(); }   // (zero-shared allocations counted once each)
@@ -536,8 +538,6 @@ static int vl_learn(VkFormat a, VkFormat b, uint32_t w, uint32_t h) {   // calle
     else if (r == PN_TEX_VL_NEW_EVICTED && ne++ < 4) VLOG("learned view formats: the table is full: VkFormat %d as a view of VkFormat %d (%ux%u) takes the place of the pair used longest ago", b, a, w, h);
     return r > 0;
 }
-
-
 uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse); void nvn_pool_use(int on);   // hle_nvn.c: the replay reads a texture's pool only through it (the game may have finalized it)
 uint64_t nvn_pool_fin(void);
 static int pool_sparse(const void *pool) { int sp = 0; return pool && nvn_pool_live(pool, NULL, &sp) && sp; }
