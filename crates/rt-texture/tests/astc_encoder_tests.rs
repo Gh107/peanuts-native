@@ -543,6 +543,198 @@ fn pca_endpoints_rgba(px: &[[u8; 4]; 16]) -> ([f32; 4], [f32; 4]) {
     (e0, e1)
 }
 
+/// Mirror of the shader's `refit_endpoints_dual_rgba`: least squares endpoints for the RGB plane's and the second
+/// plane's weights (2-bit).
+fn refit_endpoints_dual_rgba(
+    px: &[[u8; 4]; 16],
+    q_rgb: &[u32; 16],
+    q_a: &[u32; 16],
+    e0: &mut [f32; 4],
+    e1: &mut [f32; 4],
+) {
+    let (mut a00, mut a01, mut a11) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut b0, mut b1) = ([0.0f32; 3], [0.0f32; 3]);
+    let (mut c00, mut c01, mut c11) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut d0, mut d1) = (0.0f32, 0.0f32);
+    for i in 0..16 {
+        let wr = ASTC_W2[q_rgb[i] as usize] as f32 * (1.0 / 64.0);
+        let iwr = 1.0 - wr;
+        a00 += iwr * iwr;
+        a01 += iwr * wr;
+        a11 += wr * wr;
+        for c in 0..3 {
+            b0[c] += iwr * px[i][c] as f32;
+            b1[c] += wr * px[i][c] as f32;
+        }
+        let wa = ASTC_W2[q_a[i] as usize] as f32 * (1.0 / 64.0);
+        let iwa = 1.0 - wa;
+        c00 += iwa * iwa;
+        c01 += iwa * wa;
+        c11 += wa * wa;
+        d0 += iwa * px[i][3] as f32;
+        d1 += wa * px[i][3] as f32;
+    }
+    let detr = a00 * a11 - a01 * a01;
+    if detr > 1e-4 {
+        let inv = 1.0 / detr;
+        for c in 0..3 {
+            e0[c] = ((a11 * b0[c] - a01 * b1[c]) * inv).clamp(0.0, 255.0);
+            e1[c] = ((a00 * b1[c] - a01 * b0[c]) * inv).clamp(0.0, 255.0);
+        }
+    }
+    let deta = c00 * c11 - c01 * c01;
+    if deta > 1e-4 {
+        let inv = 1.0 / deta;
+        e0[3] = ((c11 * d0 - c01 * d1) * inv).clamp(0.0, 255.0);
+        e1[3] = ((c00 * d1 - c01 * d0) * inv).clamp(0.0, 255.0);
+    }
+}
+
+/// Mirror of the shader's `OPAQUE_DUAL_SSE`.
+const OPAQUE_DUAL_SSE: u32 = 16 * 4;
+
+/// Dual-plane CEM 12 with channel `ccs` on the second plane (mirror of `eval_sse_dual_cem12`).
+fn eval_dual_cem12(
+    px_in: &[[u8; 4]; 16],
+    ccs: usize,
+) -> ([u32; 8], [u32; 8], [u32; 16], [u32; 16], u32) {
+    // The channel `ccs` takes alpha's place, as in the shader, and is swapped back below.
+    let mut sp = *px_in;
+    if ccs < 3 {
+        for p in &mut sp {
+            p.swap(ccs, 3);
+        }
+    }
+    let px = &sp;
+    let (e0r, e1r) = pca_endpoints_rgb(px);
+    let amin = px.iter().map(|p| p[3]).min().unwrap() as f32;
+    let amax = px.iter().map(|p| p[3]).max().unwrap() as f32;
+    let mut e0 = [e0r[0], e0r[1], e0r[2], amin];
+    let mut e1 = [e1r[0], e1r[1], e1r[2], amax];
+    let dr = [e1[0] - e0[0], e1[1] - e0[1], e1[2] - e0[2]];
+    let dr2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+    let da = e1[3] - e0[3];
+    let (mut qr, mut qa) = ([0u32; 16], [0u32; 16]);
+    for i in 0..16 {
+        let tr = if dr2 > 1e-5 {
+            let num = (px[i][0] as f32 - e0[0]) * dr[0]
+                + (px[i][1] as f32 - e0[1]) * dr[1]
+                + (px[i][2] as f32 - e0[2]) * dr[2];
+            (num / dr2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let ta = if da.abs() > 1e-5 {
+            ((px[i][3] as f32 - e0[3]) / da).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        qr[i] = (tr * 3.0).round() as u32;
+        qa[i] = (ta * 3.0).round() as u32;
+    }
+    refit_endpoints_dual_rgba(px, &qr, &qa, &mut e0, &mut e1);
+    let (mut m, mut t, mut u) = ([0u32; 8], [0u32; 8], [0u32; 8]);
+    for c in 0..4 {
+        let (m0, t0, u0) = quant_48(e0[c].round() as u32);
+        let (m1, t1, u1) = quant_48(e1[c].round() as u32);
+        m[c * 2] = m0;
+        t[c * 2] = t0;
+        u[c * 2] = u0;
+        m[c * 2 + 1] = m1;
+        t[c * 2 + 1] = t1;
+        u[c * 2 + 1] = u1;
+    }
+    let mut tot = 0u32;
+    for i in 0..16 {
+        let mut br = (0u32, u32::MAX);
+        for wq in 0..4u32 {
+            let w = ASTC_W2[wq as usize];
+            let iw = 64 - w;
+            let mut sse = 0u32;
+            for c in 0..3 {
+                let est = (u[c * 2] * iw + u[c * 2 + 1] * w + 32) >> 6;
+                let df = est as i32 - px[i][c] as i32;
+                sse += (df * df) as u32;
+            }
+            if sse < br.1 {
+                br = (wq, sse);
+            }
+        }
+        let mut ba = (0u32, u32::MAX);
+        for wq in 0..4u32 {
+            let w = ASTC_W2[wq as usize];
+            let iw = 64 - w;
+            let est = (u[6] * iw + u[7] * w + 32) >> 6;
+            let df = est as i32 - px[i][3] as i32;
+            let sse = (df * df) as u32;
+            if sse < ba.1 {
+                ba = (wq, sse);
+            }
+        }
+        qr[i] = br.0;
+        qa[i] = ba.0;
+        tot += br.1 + ba.1;
+    }
+    if ccs < 3 {
+        for e in 0..2 {
+            m.swap(ccs * 2 + e, 6 + e);
+            t.swap(ccs * 2 + e, 6 + e);
+            u.swap(ccs * 2 + e, 6 + e);
+        }
+    }
+    if u[0] + u[2] + u[4] > u[1] + u[3] + u[5] {
+        for c in 0..4 {
+            m.swap(c * 2, c * 2 + 1);
+            t.swap(c * 2, c * 2 + 1);
+        }
+        for i in 0..16 {
+            qr[i] = 3 - qr[i];
+            qa[i] = 3 - qa[i];
+        }
+    }
+    (m, t, qr, qa, tot)
+}
+
+/// Dual-plane CEM 12 block with `ccs` on the second plane (mirror of `write_dual_cem12`).
+fn write_dual_cem12(
+    md: [u32; 8],
+    td: [u32; 8],
+    qr: [u32; 16],
+    qa: [u32; 16],
+    ccs: usize,
+) -> [u32; 4] {
+    let mut out = [0u32; 4];
+    let mut pos = 0;
+    write_bits(&mut out, &mut pos, 0x442, 11);
+    write_bits(&mut out, &mut pos, 0, 2);
+    write_bits(&mut out, &mut pos, 12, 4);
+    write_bise_trit_group(
+        &mut out,
+        &mut pos,
+        [md[0], md[1], md[2], md[3], md[4]],
+        [td[0], td[1], td[2], td[3], td[4]],
+        4,
+        5,
+    );
+    write_bise_trit_group(
+        &mut out,
+        &mut pos,
+        [md[5], md[6], md[7], 0, 0],
+        [td[5], td[6], td[7], 0, 0],
+        4,
+        3,
+    );
+    out[1] |= (ccs as u32) << 30;
+    let (mut w_lo, mut w_hi) = (0u32, 0u32);
+    for i in 0..8 {
+        w_lo |= ((qr[i] & 3) | ((qa[i] & 3) << 2)) << (i * 4);
+        w_hi |= ((qr[i + 8] & 3) | ((qa[i + 8] & 3) << 2)) << (i * 4);
+    }
+    out[3] = w_lo.reverse_bits();
+    out[2] = w_hi.reverse_bits();
+    out
+}
+
 fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
     let all_same = px.iter().all(|&p| p == px[0]);
     if all_same {
@@ -561,6 +753,7 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
 
     let has_alpha = px.iter().any(|p| p[3] < 255);
     if !has_alpha {
+        let mut sse8 = 0u32;
         let (mut e0, mut e1) = pca_endpoints_rgb(px);
         let dir = [e1[0] - e0[0], e1[1] - e0[1], e1[2] - e0[2]];
         let d2 = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
@@ -626,6 +819,7 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
                 }
             }
             q[i] = best.0;
+            sse8 += best.1;
         }
         if u[0] + u[2] + u[4] > u[1] + u[3] + u[5] {
             for c in 0..3 {
@@ -664,6 +858,16 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
         }
         out[3] = w_lo.reverse_bits();
         out[2] = w_hi.reverse_bits();
+        if sse8 > OPAQUE_DUAL_SSE {
+            let mut best = sse8;
+            for c in 0..3 {
+                let (md, td, qr, qa, ssed) = eval_dual_cem12(px, c);
+                if ssed < best {
+                    best = ssed;
+                    out = write_dual_cem12(md, td, qr, qa, c);
+                }
+            }
+        }
         return out;
     }
 
@@ -744,119 +948,14 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
         (m, t, q, tot)
     };
 
-    let (md, td, qr, qa, ssed) = {
-        let (e0r, e1r) = pca_endpoints_rgb(px);
-        let amin = px.iter().map(|p| p[3]).min().unwrap() as f32;
-        let amax = px.iter().map(|p| p[3]).max().unwrap() as f32;
-        let e0 = [e0r[0], e0r[1], e0r[2], amin];
-        let e1 = [e1r[0], e1r[1], e1r[2], amax];
-        let dr = [e1[0] - e0[0], e1[1] - e0[1], e1[2] - e0[2]];
-        let dr2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-        let da = e1[3] - e0[3];
-        let (mut qr, mut qa) = ([0u32; 16], [0u32; 16]);
-        for i in 0..16 {
-            let tr = if dr2 > 1e-5 {
-                let num = (px[i][0] as f32 - e0[0]) * dr[0]
-                    + (px[i][1] as f32 - e0[1]) * dr[1]
-                    + (px[i][2] as f32 - e0[2]) * dr[2];
-                (num / dr2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let ta = if da.abs() > 1e-5 {
-                ((px[i][3] as f32 - e0[3]) / da).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            qr[i] = (tr * 3.0).round() as u32;
-            qa[i] = (ta * 3.0).round() as u32;
-        }
-        let (mut m, mut t, mut u) = ([0u32; 8], [0u32; 8], [0u32; 8]);
-        for c in 0..4 {
-            let (m0, t0, u0) = quant_48(e0[c].round() as u32);
-            let (m1, t1, u1) = quant_48(e1[c].round() as u32);
-            m[c * 2] = m0;
-            t[c * 2] = t0;
-            u[c * 2] = u0;
-            m[c * 2 + 1] = m1;
-            t[c * 2 + 1] = t1;
-            u[c * 2 + 1] = u1;
-        }
-        let mut tot = 0u32;
-        for i in 0..16 {
-            let mut br = (0u32, u32::MAX);
-            for wq in 0..4u32 {
-                let w = ASTC_W2[wq as usize];
-                let iw = 64 - w;
-                let mut sse = 0u32;
-                for c in 0..3 {
-                    let est = (u[c * 2] * iw + u[c * 2 + 1] * w + 32) >> 6;
-                    let df = est as i32 - px[i][c] as i32;
-                    sse += (df * df) as u32;
-                }
-                if sse < br.1 {
-                    br = (wq, sse);
-                }
-            }
-            let mut ba = (0u32, u32::MAX);
-            for wq in 0..4u32 {
-                let w = ASTC_W2[wq as usize];
-                let iw = 64 - w;
-                let est = (u[6] * iw + u[7] * w + 32) >> 6;
-                let df = est as i32 - px[i][3] as i32;
-                let sse = (df * df) as u32;
-                if sse < ba.1 {
-                    ba = (wq, sse);
-                }
-            }
-            qr[i] = br.0;
-            qa[i] = ba.0;
-            tot += br.1 + ba.1;
-        }
-        if u[0] + u[2] + u[4] > u[1] + u[3] + u[5] {
-            for c in 0..4 {
-                m.swap(c * 2, c * 2 + 1);
-                t.swap(c * 2, c * 2 + 1);
-            }
-            for i in 0..16 {
-                qr[i] = 3 - qr[i];
-                qa[i] = 3 - qa[i];
-            }
-        }
-        (m, t, qr, qa, tot)
-    };
+    let (md, td, qr, qa, ssed) = eval_dual_cem12(px, 3);
 
+    if ssed < sse1 {
+        return write_dual_cem12(md, td, qr, qa, 3);
+    }
     let mut out = [0u32; 4];
     let mut pos = 0;
-    if ssed < sse1 {
-        write_bits(&mut out, &mut pos, 0x442, 11);
-        write_bits(&mut out, &mut pos, 0, 2);
-        write_bits(&mut out, &mut pos, 12, 4);
-        write_bise_trit_group(
-            &mut out,
-            &mut pos,
-            [md[0], md[1], md[2], md[3], md[4]],
-            [td[0], td[1], td[2], td[3], td[4]],
-            4,
-            5,
-        );
-        write_bise_trit_group(
-            &mut out,
-            &mut pos,
-            [md[5], md[6], md[7], 0, 0],
-            [td[5], td[6], td[7], 0, 0],
-            4,
-            3,
-        );
-        out[1] |= 3 << 30;
-        let (mut w_lo, mut w_hi) = (0u32, 0u32);
-        for i in 0..8 {
-            w_lo |= ((qr[i] & 3) | ((qa[i] & 3) << 2)) << (i * 4);
-            w_hi |= ((qr[i + 8] & 3) | ((qa[i + 8] & 3) << 2)) << (i * 4);
-        }
-        out[3] = w_lo.reverse_bits();
-        out[2] = w_hi.reverse_bits();
-    } else {
+    {
         write_bits(&mut out, &mut pos, 0x242, 11);
         write_bits(&mut out, &mut pos, 0, 2);
         write_bits(&mut out, &mut pos, 12, 4);
@@ -1534,4 +1633,52 @@ fn spirv_blobs_and_ffi_are_valid() {
     assert_eq!(ptr_null_len, ptr_a);
     let ptr_bad_null = unsafe { pn_tex_astc_spv(99, core::ptr::null_mut()) };
     assert!(ptr_bad_null.is_null());
+}
+
+#[test]
+fn opaque_channels_off_one_line_take_a_second_plane() {
+    // A font's two layers in R and G, B 0 and A 255: no line through RGB fits them, so one goes on the second plane.
+    let mut font = [[0u8; 4]; 16];
+    for y in 0..4 {
+        for x in 0..4 {
+            let fill = if x >= 2 { 255 } else { 0 };
+            let outline = if y == 1 || y == 2 { 230 } else { 10 };
+            font[y * 4 + x] = [fill, outline, 0, 255];
+        }
+    }
+    let blk = encode_astc_4x4(&font);
+    assert_eq!(blk[0] & 0x7FF, 0x442, "dual plane");
+    let ccs = (blk[1] >> 30) & 3;
+    assert!(
+        ccs == 0 || ccs == 1,
+        "R or G on the second plane, got {ccs}"
+    );
+    let dec = decode_astc_4x4(blk).unwrap();
+    let p = psnr_rgba(&font, &dec);
+    eprintln!("PSNR font_rg_layers = {p:.2} dB (second plane {ccs})");
+    assert!(p >= 40.0, "font R/G layers PSNR too low: {p:.2}");
+    assert!(
+        dec.iter().all(|t| t[2] == 0 && t[3] == 255),
+        "B and A kept exactly"
+    );
+
+    // Colours on one line keep the single-plane RGB block.
+    let mut line = [[0u8; 4]; 16];
+    for (i, t) in line.iter_mut().enumerate() {
+        let v = (i * 16) as u8;
+        *t = [v, v / 2, 255 - v, 255];
+    }
+    assert_eq!(
+        encode_astc_4x4(&line)[0] & 0x7FF,
+        0x242,
+        "one line: single plane"
+    );
+    // A block with alpha keeps alpha on its second plane.
+    let mut alpha = font;
+    alpha[0][3] = 0;
+    let b = encode_astc_4x4(&alpha);
+    assert!(
+        b[0] & 0x7FF != 0x442 || (b[1] >> 30) & 3 == 3,
+        "alpha keeps CCS 3"
+    );
 }

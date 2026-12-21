@@ -31,7 +31,7 @@ Non-multiple-of-4 mip tail edge blocks clamp out-of-bounds texels to the valid s
 Every 4x4 block selects one of three valid 128-bit ASTC 2D LDR layouts:
 
 1. **Constant block (all 16 texels identical RGBA):** 2D LDR void-extent (`0xFFFFFDFC`, `0xFFFFFFFF`, 16-bit expanded RG, 16-bit expanded BA). Exact lossless output.
-2. **Opaque block (all 16 texels `a == 255`):** single-partition `CEM 8` (LDR RGB Direct), block mode `0x242` (`4x4` weight grid, `D=0`, `H=1`, `R=100`, 4-bit weights `0..15`), `QUANT_192` endpoints (1 trit + 6 bits per value, 46 bits), mean and covariance principal-axis fitting with 4 power iterations and a closed-form least-squares endpoint refit.
+2. **Opaque block (all 16 texels `a == 255`):** single-partition `CEM 8` (LDR RGB Direct), block mode `0x242` (`4x4` weight grid, `D=0`, `H=1`, `R=100`, 4-bit weights `0..15`), `QUANT_192` endpoints (1 trit + 6 bits per value, 46 bits), mean and covariance principal-axis fitting with 4 power iterations and a closed-form least-squares endpoint refit. When that block's squared error is over `OPAQUE_DUAL_SSE` (64, an average of 2 per texel), the encoder also tries dual-plane `CEM 12` `0x442` with R, G or B on the second weight plane (`CCS=0/1/2`, alpha endpoints 255) and keeps whichever comes closest. This is for colours that aren't on one line, such as a font atlas with independent fill and outline in R and G (Trails in the Sky 1st Chapter's BC7 font: RMSE 19.7 → 3.4, measured with the shader on Apple M2 through MoltenVK).
 3. **Alpha block (any texel `a < 255`):** single-partition `CEM 12` (LDR RGBA Direct) comparing:
    - Single-plane mode `0x242` (`4x4` grid, 4-bit weights `0..15`, `QUANT_48` endpoints in 45 bits).
    - Dual-plane mode `0x442` (`4x4` grid, `D=1`, `H=0`, `R=100`, interleaved 2-bit RGB and Alpha weight planes, `CCS=3` at bits `[63:62]`, `QUANT_48` endpoints in 45 bits).
@@ -69,6 +69,7 @@ To avoid blue contraction surprises on hardware decoders, quantized endpoints en
 | BC1 punch-through alpha | `CEM 12` `0x242` `QUANT_48` | 52.39 dB |
 | Smooth alpha gradient | `CEM 12` `0x242` `QUANT_48` | 43.76 dB |
 | Uncorrelated RGB + Alpha | `CEM 12` dual-plane `0x442` (`CCS=3`) | 43.94 dB |
+| Opaque R and G layers (font fill and outline) | `CEM 12` dual-plane `0x442` (`CCS=0`) | 50.17 dB |
 
 ### Pending Device Verification
 

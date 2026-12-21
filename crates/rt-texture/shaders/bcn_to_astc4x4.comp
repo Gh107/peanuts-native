@@ -4,7 +4,8 @@
 // Clean-room 1-pass BC1/BC2/BC3/BC4/BC5/BC7 -> ASTC 4x4 LDR compute transcoder.
 // Implemented strictly from the public Khronos Data Format Specification:
 // - BPTC / RGTC / S3TC (BC1, BC2, BC3, BC4, BC5, BC7 modes 0..7)
-// - ASTC LDR 2D 4x4 (void-extent, CEM 0/4 single/dual-plane, CEM 8 single-plane, CEM 12 single/dual-plane)
+// - ASTC LDR 2D 4x4 (void-extent, CEM 0/4 single/dual-plane, CEM 8 single-plane, CEM 12 single/dual-plane, any
+//   channel on the second plane)
 //
 // Compile variants:
 //   -DPATH_IMAGE=0  Path A: std430 writeonly storage buffer of uvec4 blocks
@@ -25,6 +26,9 @@ layout(std430, binding = 1) writeonly buffer DstBuf {
     uvec4 dst_blocks[];
 };
 #endif
+
+// Squared error of a single-plane RGB block above which the dual-plane encodings are tried (2 per texel).
+const uint OPAQUE_DUAL_SSE = 16u * 4u;
 
 layout(push_constant) uniform Push {
     uint nvn_format;
@@ -695,7 +699,8 @@ uvec4 encode_void_extent(uvec4 c) {
     return uvec4(0xFFFFFDFCu, 0xFFFFFFFFu, (g16 << 16u) | r16, (a16 << 16u) | b16);
 }
 
-uvec4 encode_opaque_cem8(uvec4 px[16]) {
+uvec4 encode_opaque_cem8(uvec4 px[16], out uint out_sse) {
+    out_sse = 0u;
     vec3 e0f, e1f;
     pca_endpoints_rgb(px, e0f, e1f);
     vec3 dir = e1f - e0f;
@@ -731,6 +736,11 @@ uvec4 encode_opaque_cem8(uvec4 px[16]) {
             }
         }
         q[i] = best_q;
+        uint w8 = ASTC_W4[best_q];
+        for (uint c = 0u; c < 3u; c++) {
+            int dd = int((uint(u0[c]) * (64u - w8) + uint(u1[c]) * w8 + 32u) >> 6u) - int(px[i][c]);
+            out_sse += uint(dd * dd);
+        }
     }
 
     // Avoid blue contraction: enforce (u0.r+u0.g+u0.b) <= (u1.r+u1.g+u1.b).
@@ -823,8 +833,18 @@ uint eval_sse_1plane_cem12(uvec4 px[16], out uint out_m[8], out uint out_t[8], o
     return total_sse;
 }
 
-uint eval_sse_dual_cem12(uvec4 px[16], out uint out_m[8], out uint out_t[8],
+// Dual-plane CEM 12 with channel `ccs` (0..3) on the second weight plane. It is found with that channel in alpha's
+// place, then swapped back: `out_m` / `out_t` are in R, G, B, A order and `out_qa` holds the `ccs` channel's weights.
+uint eval_sse_dual_cem12(uvec4 px_in[16], uint ccs, out uint out_m[8], out uint out_t[8],
                          out uint out_qr[16], out uint out_qa[16]) {
+    uvec4 px[16];
+    for (uint i = 0u; i < 16u; i++) {
+        px[i] = px_in[i];
+        if (ccs < 3u) {
+            px[i][ccs] = px_in[i].a;
+            px[i].a = px_in[i][ccs];
+        }
+    }
     vec3 e0r, e1r;
     pca_endpoints_rgb(px, e0r, e1r);
     uint amin = 255u, amax = 0u;
@@ -888,6 +908,15 @@ uint eval_sse_dual_cem12(uvec4 px[16], out uint out_m[8], out uint out_t[8],
         total_sse += best_rsse + best_asse;
     }
 
+    if (ccs < 3u) {
+        for (uint e = 0u; e < 2u; e++) {
+            uint a = ccs * 2u + e;
+            uint b = 6u + e;
+            uint tm = out_m[a]; out_m[a] = out_m[b]; out_m[b] = tm;
+            uint tt = out_t[a]; out_t[a] = out_t[b]; out_t[b] = tt;
+            uint tu = u[a]; u[a] = u[b]; u[b] = tu;
+        }
+    }
     if (u[0] + u[2] + u[4] > u[1] + u[3] + u[5]) {
         for (uint c = 0u; c < 4u; c++) {
             uint tm = out_m[c * 2u]; out_m[c * 2u] = out_m[c * 2u + 1u]; out_m[c * 2u + 1u] = tm;
@@ -901,68 +930,74 @@ uint eval_sse_dual_cem12(uvec4 px[16], out uint out_m[8], out uint out_t[8],
     return total_sse;
 }
 
+uvec4 write_dual_cem12(uint md[8], uint td[8], uint qr[16], uint qa[16], uint ccs) {
+    uvec4 out_blk = uvec4(0u);
+    uint pos = 0u;
+    // Block mode 0x442: 4x4 weight grid, D=1, H=0, R=100 (0..3, 2-bit x 2 planes = 64 bits).
+    // CCS at bits [63:62].
+    // Endpoint bits: 128 - 17 - 2 - 64 = 45 -> QUANT_48 (45 bits exact).
+    write_bits(out_blk, pos, 0x442u, 11u);
+    write_bits(out_blk, pos, 0u, 2u);
+    write_bits(out_blk, pos, 12u, 4u);
+    write_bise_trit_group(out_blk, pos,
+                          md[0], md[1], md[2], md[3], md[4],
+                          td[0], td[1], td[2], td[3], td[4],
+                          4u, 5u);
+    write_bise_trit_group(out_blk, pos,
+                          md[5], md[6], md[7], 0u, 0u,
+                          td[5], td[6], td[7], 0u, 0u,
+                          4u, 3u);
+    // CCS (the second plane's channel) at bits [63:62].
+    out_blk.y |= (ccs << 30u);
+
+    uint w_lo = 0u;
+    uint w_hi = 0u;
+    for (uint i = 0u; i < 8u; i++) {
+        uint pair = (qr[i] & 3u) | ((qa[i] & 3u) << 2u);
+        w_lo |= pair << (i * 4u);
+        uint pair2 = (qr[i + 8u] & 3u) | ((qa[i + 8u] & 3u) << 2u);
+        w_hi |= pair2 << (i * 4u);
+    }
+    out_blk.w = bitfieldReverse(w_lo);
+    out_blk.z = bitfieldReverse(w_hi);
+    return out_blk;
+}
+
+uvec4 write_single_cem12(uint m1[8], uint t1[8], uint q1[16]) {
+    uvec4 out_blk = uvec4(0u);
+    uint pos = 0u;
+    // Block mode 0x242: 4x4 weight grid, D=0, H=1, R=100 (0..15, 4-bit weights = 64 bits).
+    // Endpoint bits: 128 - 17 - 64 = 47 -> QUANT_48 (45 bits).
+    write_bits(out_blk, pos, 0x242u, 11u);
+    write_bits(out_blk, pos, 0u, 2u);
+    write_bits(out_blk, pos, 12u, 4u);
+    write_bise_trit_group(out_blk, pos,
+                          m1[0], m1[1], m1[2], m1[3], m1[4],
+                          t1[0], t1[1], t1[2], t1[3], t1[4],
+                          4u, 5u);
+    write_bise_trit_group(out_blk, pos,
+                          m1[5], m1[6], m1[7], 0u, 0u,
+                          t1[5], t1[6], t1[7], 0u, 0u,
+                          4u, 3u);
+
+    uint w_lo = 0u;
+    uint w_hi = 0u;
+    for (uint i = 0u; i < 8u; i++) {
+        w_lo |= (q1[i] & 15u) << (i * 4u);
+        w_hi |= (q1[i + 8u] & 15u) << (i * 4u);
+    }
+    out_blk.w = bitfieldReverse(w_lo);
+    out_blk.z = bitfieldReverse(w_hi);
+    return out_blk;
+}
+
 uvec4 encode_alpha_cem12(uvec4 px[16]) {
     uint m1[8], t1[8], q1[16];
     uint sse1 = eval_sse_1plane_cem12(px, m1, t1, q1);
 
     uint md[8], td[8], qr[16], qa[16];
-    uint ssed = eval_sse_dual_cem12(px, md, td, qr, qa);
-
-    uvec4 out_blk = uvec4(0u);
-    uint pos = 0u;
-    if (ssed < sse1) {
-        // Block mode 0x442: 4x4 weight grid, D=1, H=0, R=100 (0..3, 2-bit x 2 planes = 64 bits).
-        // CCS=3 (alpha on plane 1) at bits [63:62].
-        // Endpoint bits: 128 - 17 - 2 - 64 = 45 -> QUANT_48 (45 bits exact).
-        write_bits(out_blk, pos, 0x442u, 11u);
-        write_bits(out_blk, pos, 0u, 2u);
-        write_bits(out_blk, pos, 12u, 4u);
-        write_bise_trit_group(out_blk, pos,
-                              md[0], md[1], md[2], md[3], md[4],
-                              td[0], td[1], td[2], td[3], td[4],
-                              4u, 5u);
-        write_bise_trit_group(out_blk, pos,
-                              md[5], md[6], md[7], 0u, 0u,
-                              td[5], td[6], td[7], 0u, 0u,
-                              4u, 3u);
-        // CCS = 3 (alpha) at bits [63:62].
-        out_blk.y |= (3u << 30u);
-
-        uint w_lo = 0u;
-        uint w_hi = 0u;
-        for (uint i = 0u; i < 8u; i++) {
-            uint pair = (qr[i] & 3u) | ((qa[i] & 3u) << 2u);
-            w_lo |= pair << (i * 4u);
-            uint pair2 = (qr[i + 8u] & 3u) | ((qa[i + 8u] & 3u) << 2u);
-            w_hi |= pair2 << (i * 4u);
-        }
-        out_blk.w = bitfieldReverse(w_lo);
-        out_blk.z = bitfieldReverse(w_hi);
-    } else {
-        // Block mode 0x242: 4x4 weight grid, D=0, H=1, R=100 (0..15, 4-bit weights = 64 bits).
-        // Endpoint bits: 128 - 17 - 64 = 47 -> QUANT_48 (45 bits).
-        write_bits(out_blk, pos, 0x242u, 11u);
-        write_bits(out_blk, pos, 0u, 2u);
-        write_bits(out_blk, pos, 12u, 4u);
-        write_bise_trit_group(out_blk, pos,
-                              m1[0], m1[1], m1[2], m1[3], m1[4],
-                              t1[0], t1[1], t1[2], t1[3], t1[4],
-                              4u, 5u);
-        write_bise_trit_group(out_blk, pos,
-                              m1[5], m1[6], m1[7], 0u, 0u,
-                              t1[5], t1[6], t1[7], 0u, 0u,
-                              4u, 3u);
-
-        uint w_lo = 0u;
-        uint w_hi = 0u;
-        for (uint i = 0u; i < 8u; i++) {
-            w_lo |= (q1[i] & 15u) << (i * 4u);
-            w_hi |= (q1[i + 8u] & 15u) << (i * 4u);
-        }
-        out_blk.w = bitfieldReverse(w_lo);
-        out_blk.z = bitfieldReverse(w_hi);
-    }
-    return out_blk;
+    uint ssed = eval_sse_dual_cem12(px, 3u, md, td, qr, qa);
+    return ssed < sse1 ? write_dual_cem12(md, td, qr, qa, 3u) : write_single_cem12(m1, t1, q1);
 }
 
 uvec4 encode_bc4_cem0(uint r[16]) {
@@ -1287,7 +1322,21 @@ void main() {
         if (all_same) {
             out_blk = encode_void_extent(c0);
         } else if (!has_alpha) {
-            out_blk = encode_opaque_cem8(px);
+            uint sse8;
+            out_blk = encode_opaque_cem8(px, sse8);
+            // Colours that are not on one line (a font's fill and outline in R and G, say): one channel on a second
+            // weight plane, where that comes closer. Not tried below an error of 2 per texel.
+            if (sse8 > OPAQUE_DUAL_SSE) {
+                uint best = sse8;
+                uint md[8], td[8], qr[16], qa[16];
+                for (uint c = 0u; c < 3u; c++) {
+                    uint ssed = eval_sse_dual_cem12(px, c, md, td, qr, qa);
+                    if (ssed < best) {
+                        best = ssed;
+                        out_blk = write_dual_cem12(md, td, qr, qa, c);
+                    }
+                }
+            }
         } else {
             out_blk = encode_alpha_cem12(px);
         }
