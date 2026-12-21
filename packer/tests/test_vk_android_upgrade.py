@@ -149,6 +149,22 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.cli('--path', self.old_lib(MID, name='mid/dmsh_vk.lib')), (0, f'{MID} {SAMP} {NEW}\n'))
         self.assertEqual(self.cli('--path', self.old_lib(SAMP, NEW_ABI, name='samp/dmsh_vk.lib')), (0, f'{SAMP} {NEW}\n'))
 
+    def test_bad_records_refused_without_pinning_the_map(self):
+        old = self.old_lib()
+        new = self.d / 'new.lib'
+        original = old.read_bytes()
+        lib = delta.Library(str(old))
+        eo, mo = lib.eo, lib.mo
+        lib.close()
+        for offset, value in [(eo + 16, 255), (eo + delta.ENTRY.size, 1),
+                              (mo + 4, 1), (mo + 13, 255), (mo + delta.MOD.size + 3, 127)]:
+            with self.subTest(offset=offset):
+                data = bytearray(original)
+                data[offset] = value
+                old.write_bytes(data)
+                with self.assertRaises(U.NoPath): U.upgrade(str(old), str(new))
+                self.assertFalse(new.exists())
+
     def test_domain_shader_refused(self):
         """68162be2976c -> 327c6383b614 (bb3158fb) reads a domain shader's control section, which the library does not keep: a library with a domain shader has no path"""
         p = self.d / 'ds/dmsh_vk.lib'

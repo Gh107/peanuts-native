@@ -17,7 +17,7 @@
 #   another DMSH_CHAIN (the translator's front half), subgroup size or storage buffer alignment than this tree's, and one whose abi is not the first hop's
 # Environment: J (threads, default 8), DMSH_VK_ZSTD_LEVEL (as vk_android_build.py), DM_VK_UPGRADE_VALIDATE=1 runs spirv-val (SPIRV_VAL, a program or libSPIRV-Tools-shared,
 #   default spirv-val on PATH) on every rewritten module; a module that fails is a refusal (exit 3): a full build would not hold that shader
-import ast, concurrent.futures as cf, ctypes, mmap, os, re, shutil, struct, subprocess, sys, tempfile, threading, time  # the in-place shader upgrade (0.1.8)
+import ast, copy, concurrent.futures as cf, ctypes, mmap, os, re, shutil, struct, subprocess, sys, tempfile, threading, time  # the in-place shader upgrade (0.1.8)
 HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.join(HERE, '../engine/gfx')
 sys.path.insert(0, HERE)
 import dmsh_chain, vk_android_spv as spv, vk_android_delta as delta
@@ -64,15 +64,7 @@ def committed(name):
 
 
 # ---- the old library, read as the replay reads it, its stored bytes left in the map
-class Ref:
-    """A module's stored bytes in the old library's map, read when the new library is written"""
-    __slots__ = ('m', 'off', 'n')
-    def __init__(self, m, off, n): self.m, self.off, self.n = m, off, n
-    def __len__(self): return self.n
-    def read(self): return self.m[self.off:self.off + self.n]
-
-
-def stored_bytes(s): return s.read() if isinstance(s, Ref) else s
+def stored_bytes(s): return bytes(s)
 
 
 def library_id(path):
@@ -113,26 +105,26 @@ def open_library(path):
     return L
 
 
-def entries_of(L):
-    """[[key, entry bytearray, binding records, c1 bytes, [[variant, size, stored (Ref), codec]]]] in key order, every range checked (vk_android_build.py check_library)"""
-    out, last = [], -1
-    for i in range(L.ne):
-        o = L.eo + delta.ENTRY.size * i
-        e = bytearray(L.m[o:o + delta.ENTRY.size])
-        key, _, stage, mc, _, m0, b0, bc = struct.unpack_from('<QQBBHIIH', e)
-        c1o, c1n = delta.c1_off(e), struct.unpack_from('<I', e, 48)[0]
-        if key <= last: raise NoPath(f'{L.path}: entries not sorted by key, or a key twice')
-        last = key
-        if m0 + mc > L.nm or b0 + bc > L.nb or stage > VK['STAGE_MS'] or c1o + c1n > L.blob_size: raise NoPath(f'{L.path}: entry {key:016x} out of range')
-        mods = []
-        for j in range(m0, m0 + mc):
-            off, size, n, variant, codec, off_hi = delta.MOD.unpack_from(L.m, L.mo + delta.MOD.size * j)
-            off = delta.mod_off(off, off_hi)
-            if off + n > L.blob_size or codec not in (VK['CODEC_RAW'], VK['CODEC_ZSTD']): raise NoPath(f'{L.path}: entry {key:016x}: a module out of the blob or of codec {codec}')
-            mods.append([variant, size, Ref(L.m, L.blob_off + off, n), codec])
-        vs = [m[0] for m in mods]
-        if not vs or vs[0] != VK['MOD_BASE'] or len(set(vs)) != len(vs): raise NoPath(f'{L.path}: entry {key:016x}: modules {vs}: the base module first, each variant once')
-        out.append([f'{key:016x}', e, bytes(L.m[L.bo + VK['BIND_SIZE'] * b0:L.bo + VK['BIND_SIZE'] * (b0 + bc)]), bytes(L.m[L.blob_off + c1o:L.blob_off + c1o + c1n]), mods])
+def entries_of(L, views):
+    """Use delta's range checks, keeping stored modules mapped until the writer needs them."""
+    out, last = [], ''
+    reader = copy.copy(L)
+    with memoryview(L.m) as reader.m:
+        for i in range(L.ne):
+            try: key, e, binds, c1, mods = reader.entry(i)
+            except ValueError as exc:
+                # A partial entry can hold views in the parser's traceback.
+                raise NoPath(str(exc)) from exc.with_traceback(None)
+            views.extend(m[2] for m in mods)
+            if key <= last: raise NoPath(f'{L.path}: entries not sorted by key, or a key twice')
+            last = key
+            if e[16] > VK['STAGE_MS']: raise NoPath(f'{L.path}: entry {key} out of range')
+            vs = [m[0] for m in mods]
+            if not vs or vs[0] != VK['MOD_BASE'] or len(set(vs)) != len(vs): raise NoPath(f'{L.path}: entry {key}: modules {vs}: the base module first, each variant once')
+            for variant, size, stored, codec in mods:
+                if codec not in (VK['CODEC_RAW'], VK['CODEC_ZSTD']) or size < 20 or size % 4 or (codec == VK['CODEC_RAW'] and len(stored) != size):
+                    raise NoPath(f'{L.path}: entry {key}: invalid module {variant} size or codec {codec}')
+            out.append([key, bytearray(e), binds, c1, mods])
     return out
 
 
@@ -283,10 +275,11 @@ def upgrade(old, new, nj=None, target=None):
     t0 = time.monotonic(); nj = nj or int(os.environ.get('J', '8'))
     if os.path.abspath(old) == os.path.abspath(new): raise ValueError('the new library must be another file')
     L = open_library(old)
+    views = []
     try:
         hops = path_of(L.version, L.abi, target); check_header(L, hops, target is not None); refusals(L, hops)
         say('stage: upgrading the shaders')
-        ents = entries_of(L); total = len(ents); done = [0]
+        ents = entries_of(L, views); total = len(ents); done = [0]
         validate = os.environ.get('DM_VK_UPGRADE_VALIDATE') == '1'
         val = None
         if validate:
@@ -309,7 +302,9 @@ def upgrade(old, new, nj=None, target=None):
         if bad: raise NoPath(f'{len(bad)} rewritten modules fail spirv-val (a full build would not hold those shaders), e.g. {bad[0][:200]}')
         version, abi = hops[-1][1], hops[-1][3]
         write(L, ents, new, version, abi)
-    finally: L.close()
+    finally:
+        for view in views: view.release()
+        L.close()
     return L.game, L.version, version, total, counts, n_rewritten, time.monotonic() - t0
 
 
