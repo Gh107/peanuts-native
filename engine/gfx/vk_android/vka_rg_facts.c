@@ -15,8 +15,8 @@
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
-// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early answers, L7, RT_SERIAL_KEEP); -1, the default (pn_rg_rules: B3, its early and buffer rules, and L7)
-#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE | PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_BUFFERS | PN_RG_RULE_RT_SERIAL_KEEP); })
+// DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early answers, L7, RT_SERIAL_KEEP, L8); -1, the default (pn_rg_rules)
+#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE | PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_BUFFERS | PN_RG_RULE_RT_SERIAL_KEEP | PN_RG_RULE_L8_DEAD_STORE); })
 #else
 #define RG_LIVE_ON() 0
 #define RG_RULES() 0u
@@ -94,12 +94,16 @@ static uint32_t bind_cb(void *ctx, uint64_t prog, uint32_t stages, PnRgProgramFa
     PnPsoFsFacts ff;
     if (fs && fs->e && pn_pso_facts_get(fs->key, &ff)) pn_rg_fs_facts(out, ff.discard, ff.sample_mask, ff.depth_write, ff.unbounded_reads, fs->e->fout_mask, fs->fcomp);
     out->pre_frag_quiet = true;   // B3: no shader before the pixel shader reads an image or memory (with B3_BUFFERS: an image) or writes memory
+    bool no_img_read = true;      // L8: no stage (including fragment) reads images/textures or writes memory
     for (int st = 0; st < VKA_NSTAGE; st++) {
         const vka_shader *s = ps.sh[st];
         uint32_t use = s ? pn_rg_shader_use((const uint8_t *)s->b, offsetof(dmsh_vk_bind, kind), offsetof(dmsh_vk_bind, flags), sizeof *s->b, s->e->bind_count) : 0;
         if (s && ((st == 2 && s->gs_fx > 0) || (use & PN_RG_USE_WRITES))) out->writing_stages |= 1u << st;
         if (st != 1 && (pn_rg_use_loud(use, g_rules) || (out->writing_stages >> st & 1))) out->pre_frag_quiet = false;
+        if (use & (PN_RG_USE_READS | PN_RG_USE_WRITES)) no_img_read = false;
     }
+    if (fs && (!out->facts_known || (out->unbounded_reads & 2))) no_img_read = false;
+    out->img_read_free = no_img_read;
     out->tf_capture = ps.sh[0] && !ps.sh[2] && !ps.sh[3] && !ps.sh[4] && vka_tf_noted(ps.sh[0]);
     return m;
 }
@@ -147,6 +151,18 @@ void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint3
     if (d && (none & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
     if (s && (none & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
 }
+// L8 (pn_rg_plan_dead_store): attachments proven overwritten/discarded later in the same submission use STORE_OP_DONT_CARE
+void vka_rg_dead_store(VkRenderingAttachmentInfo *ca, int n, uint8_t *c_dc, VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s) {
+    uint32_t col_dc = 0, ds_dc = 0;
+    if (!vka_rg_n || !(g_rules & PN_RG_RULE_L8_DEAD_STORE) || !pn_rg_plan_dead_store(g_rg, g_sub, vka_rg_at, &col_dc, &ds_dc)) return;
+    for (int i = 0; i < n && i < 8; i++)
+        if (ca && ca[i].imageView && ca[i].storeOp == VK_ATTACHMENT_STORE_OP_STORE && (col_dc & (1u << i))) {
+            ca[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            if (c_dc) *c_dc |= (uint8_t)(1u << i);
+        }
+    if (d && d->imageView && d->storeOp == VK_ATTACHMENT_STORE_OP_STORE && (ds_dc & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    if (s && s->imageView && s->storeOp == VK_ATTACHMENT_STORE_OP_STORE && (ds_dc & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+}
 void vka_rg_flush_wait(VkCommandBuffer cb) { PnRgBarrier b; if (vka_rg_n && g_rg && cb && !pn_rg_cb_switch(g_rg, PN_RG_CB_FLUSH_WAIT, &b) && b.emit) vka_barrier_stages(cb, b.src_stage, b.src_access, b.dst_stage, b.dst_access); }   // (the tracker is not fed in the comparison: no barrier until passes are planned)
 #else
 int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n) { (void)queue; (void)sub; (void)h; (void)n; return 0; }
@@ -160,5 +176,6 @@ int vka_rg_quiet(void) { return 0; }
 int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h) { (void)c; (void)n; (void)w; (void)h; return -1; }
 void vka_rg_flush_wait(VkCommandBuffer cb) { (void)cb; }
 void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint32_t kept) { (void)d; (void)s; (void)kept; }
+void vka_rg_dead_store(VkRenderingAttachmentInfo *ca, int n, uint8_t *c_dc, VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s) { (void)ca; (void)n; (void)c_dc; (void)d; (void)s; }
 #endif
 #endif

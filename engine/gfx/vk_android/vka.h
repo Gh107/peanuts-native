@@ -834,6 +834,7 @@ typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint
 int vka_rg_quiet(void);   // vka_rg_facts.c: rule B3, a pass begun at the record replayed may overlap the passes before it
 int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h);   // vka_rg_facts.c: DM_VK_RG_RULES L2, the queued clears the plan folds into the begin at this record, -1: none planned
 void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint32_t kept);   // vka_rg_facts.c: DM_VK_RG_RULES L7, depth / stencil storeOp NONE where the plan sees no write
+void vka_rg_dead_store(VkRenderingAttachmentInfo *ca, int n, uint8_t *c_dc, VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s);   // vka_rg_facts.c: DM_VK_RG_RULES L8, dead storeOp DONT_CARE
 void vka_clear_outside(const vka_pclear *c);         // the clear on the image, outside any pass, then a barrier
 // A clear of bound target c->ci (< 0: depth / stencil) into the render pass over those targets: an open one takes it as vkCmdClearAttachments; with none open it waits for
 // the next draw's pass (loadOp CLEAR), or is done outside when anything else comes first (vka_rp_end). 0 = not taken: the caller ends the pass and clears outside

@@ -105,6 +105,9 @@ pub struct PnRgProgramFacts {
     /// memory (`pn_rg_shader_use` of each), so its draws may begin before the passes before them
     /// end (rule B3). false when not told.
     pub pre_frag_quiet: bool,
+    /// ABI 1.11: no bound shader stage (including fragment) reads images/textures or writes memory
+    /// (rule L8 dead-store analysis). false (conservative) when not told.
+    pub img_read_free: bool,
 }
 
 /// Callbacks into the replay, used only during `pn_rg_shadow_submit`. All three are required.
@@ -417,6 +420,7 @@ impl Facts for HookFacts<'_> {
             tf_capture: out.tf_capture,
             known: out.known,
             pre_frag_quiet: out.pre_frag_quiet,
+            img_read_free: out.img_read_free,
             fs: out.facts_known.then_some(FsFacts {
                 outputs: out.fs_outputs,
                 full_outputs: out.fs_full_outputs,
@@ -874,6 +878,18 @@ impl ShadowState {
         p.plan.ds_uses_at(at).ok_or(3)
     }
 
+    /// Rule L8 (`SkeletonPlan::l8_dc_at`) for a pass begun at op `at` of `sub`, including in
+    /// `MARKS_ONLY` mode and early conditional plans.
+    pub(crate) fn l8_dc_at(&self, sub: u64, at: u32) -> Option<(u32, u32)> {
+        let Some(Current::Planned(p)) = self.open.get(&sub) else {
+            return None;
+        };
+        if p.uncertain != 0 || (p.deferred.is_some() && !p.early) {
+            return None;
+        }
+        p.plan.l8_dc_at(at)
+    }
+
     /// Rule B3 (`SkeletonPlan::quiet_at`) for a pass begun at op `at` of `sub`; with `early`
     /// (`PN_RG_RULE_B3_EARLY`) also before a deferred plan is made, from the marks.
     pub(crate) fn quiet_at(&mut self, sub: u64, at: u32, early: bool) -> bool {
@@ -1312,12 +1328,14 @@ mod tests {
     use crate::abi::{
         PN_RG_END_DEPTH, PN_RG_END_TARGETS, PN_RG_END_UB_HAZARD, PN_RG_END_WORK,
         PN_RG_RULE_B3_EARLY, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_L7_DS_NONE,
-        PN_RG_RULE_NO_COMPARE, PnRgConfig, PnRgStatsV1, pn_rg_abi_version, pn_rg_create,
-        pn_rg_destroy, pn_rg_plan_ds, pn_rg_plan_pass_count, pn_rg_plan_quiet, pn_rg_stats,
+        PN_RG_RULE_L8_DEAD_STORE, PN_RG_RULE_NO_COMPARE, PnRgConfig, PnRgStatsV1,
+        pn_rg_abi_version, pn_rg_create, pn_rg_destroy, pn_rg_plan_dead_store, pn_rg_plan_ds,
+        pn_rg_plan_pass_count, pn_rg_plan_quiet, pn_rg_stats,
     };
     use rt_ir::{
-        OP_BIND_STATE, OP_DISPATCH, OP_DRAW, OP_END, OP_RENDER_COND, OP_SET_RT, PBindState,
-        PRenderCond,
+        OP_BIND_PROGRAM, OP_BIND_STATE, OP_CLEAR_COLOR, OP_CLEAR_DS, OP_DISCARD, OP_DISPATCH,
+        OP_DRAW, OP_END, OP_RENDER_COND, OP_SCISSOR, OP_SET_RT, PBindProgram, PBindState,
+        PClearColor, PClearDs, PDiscard, PRenderCond, PScissor,
     };
 
     struct World {
@@ -2370,5 +2388,390 @@ mod tests {
             (0, 0, 0),
             "the viewport's then"
         );
+    }
+
+    #[test]
+    fn l8_dead_store_soundness_and_marks_only() {
+        const PROG_CLEAN: u64 = 0x100;
+        const PROG_IMG_READ: u64 = 0x200;
+        const PROG_UNKNOWN: u64 = 0x300;
+        const PROG_UNBOUNDED: u64 = 0x400;
+
+        unsafe extern "C" fn l8_targets_cb(
+            _ctx: *mut c_void,
+            rt: *const c_void,
+            out: *mut PnRgTargets,
+        ) {
+            let rt = unsafe { &*(rt as *const PSetRt) };
+            let out = unsafe { &mut *out };
+            let n = rt.n.clamp(0, 8) as usize;
+            out.n_colors = n as u8;
+            out.width = 1280;
+            out.height = 720;
+            out.layers = 1;
+            for i in 0..n {
+                if rt.color[i] != 0 {
+                    out.colors[i] = PnRgAttachment {
+                        serial: rt.color[i],
+                        view: 0,
+                        width: 1280,
+                        height: 720,
+                        layers: 1,
+                        channels: 0xf,
+                        present: true,
+                    };
+                }
+            }
+            if rt.depth != 0 {
+                out.depth = PnRgAttachment {
+                    serial: rt.depth,
+                    view: 0,
+                    width: 1280,
+                    height: 720,
+                    layers: 1,
+                    channels: 0,
+                    present: true,
+                };
+                out.depth_aspect = true;
+                out.stencil_aspect = true;
+            }
+        }
+
+        unsafe extern "C" fn l8_bind_cb(
+            _ctx: *mut c_void,
+            prog: u64,
+            stages: u32,
+            out: *mut PnRgProgramFacts,
+        ) -> u32 {
+            let (known, img_read_free, unbounded_reads) = match prog {
+                PROG_CLEAN => (true, true, 0),
+                PROG_IMG_READ => (true, false, 0),
+                PROG_UNBOUNDED => (true, true, 2),
+                _ => (false, false, 0),
+            };
+            unsafe {
+                *out = PnRgProgramFacts {
+                    key: prog,
+                    writing_stages: 0,
+                    tf_capture: false,
+                    bound: prog != 0,
+                    known,
+                    facts_known: known,
+                    img_read_free,
+                    unbounded_reads,
+                    ..Default::default()
+                }
+            };
+            stages
+        }
+
+        fn bytes_of<T>(p: &T) -> &[u8] {
+            unsafe { std::slice::from_raw_parts((p as *const T).cast::<u8>(), size_of::<T>()) }
+        }
+        fn set_rt_mrt(colors: &[u64], depth: u64) -> Vec<u8> {
+            let mut p: PSetRt = unsafe { std::mem::zeroed() };
+            p.n = colors.len() as i32;
+            for (i, &c) in colors.iter().enumerate() {
+                p.color[i] = c;
+            }
+            p.depth = depth;
+            rec(OP_SET_RT, bytes_of(&p))
+        }
+        fn bind_prog(prog: u64) -> Vec<u8> {
+            let mut p: PBindProgram = unsafe { std::mem::zeroed() };
+            p.prog = prog;
+            p.stages = 0x3; // VS + FS
+            rec(OP_BIND_PROGRAM, bytes_of(&p))
+        }
+        fn clear_c(index: i32, mask: i32) -> Vec<u8> {
+            let mut p: PClearColor = unsafe { std::mem::zeroed() };
+            p.index = index;
+            p.mask = mask;
+            rec(OP_CLEAR_COLOR, bytes_of(&p))
+        }
+        fn clear_ds(depth_mask: i32, stencil_mask: i32) -> Vec<u8> {
+            let mut p: PClearDs = unsafe { std::mem::zeroed() };
+            p.depth_mask = depth_mask;
+            p.stencil_mask = stencil_mask;
+            rec(OP_CLEAR_DS, bytes_of(&p))
+        }
+        fn scissor(x: i32, y: i32, w: i32, h: i32) -> Vec<u8> {
+            let p = PScissor { x, y, w, h };
+            rec(OP_SCISSOR, bytes_of(&p))
+        }
+        fn discard_c(index: i32) -> Vec<u8> {
+            let p = PDiscard { index, kind: 0 };
+            rec(OP_DISCARD, bytes_of(&p))
+        }
+
+        let run = |parts: &[Vec<u8>], at: u32, marks_only: bool, chunk_pass: u32| -> (bool, u32, u32) {
+            let w = world(parts);
+            let h = PnRgShadowHooks {
+                ctx: (&w as *const World).cast_mut().cast(),
+                segment: Some(seg_cb),
+                targets: Some(l8_targets_cb),
+                bind: Some(l8_bind_cb),
+            };
+            let mut s = switches();
+            s.chunk_pass_draws = chunk_pass;
+            let mut rules = PN_RG_RULE_L8_DEAD_STORE;
+            if marks_only {
+                rules |= PN_RG_RULE_MARKS_ONLY | PN_RG_RULE_NO_COMPARE;
+            }
+            let cfg = PnRgConfig {
+                abi_version: pn_rg_abi_version(),
+                rule_mask: rules,
+                ..Default::default()
+            };
+            let rg = unsafe { pn_rg_create(&cfg) };
+            let handles = [0x1000u64];
+            assert_eq!(
+                unsafe { pn_rg_shadow_submit(rg, 1, S1, handles.as_ptr(), 1, &h, &s) },
+                0
+            );
+            if marks_only {
+                assert_eq!(unsafe { pn_rg_plan_pass_count(rg, S1) }, 0);
+            }
+            let mut col = 0xdeadbeefu32;
+            let mut ds = 0xdeadbeefu32;
+            let ok = unsafe { pn_rg_plan_dead_store(rg, S1, at, &mut col, &mut ds) };
+            unsafe { pn_rg_destroy(rg) };
+            (ok, col, ds)
+        };
+
+        // 1. Full clear after pass with no intervening reads -> DEAD (and works in MARKS_ONLY).
+        let ops_dead = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2 <- pass 1
+            set_rt_mrt(&[20], 0),  // 3
+            draw(),                // 4 <- pass 2
+            set_rt_mrt(&[10], 0),  // 5
+            clear_c(0, 0xf),       // 6 <- full clear of 10
+        ];
+        assert_eq!(run(&ops_dead, 2, false, 0), (true, 0b1, 0));
+        assert_eq!(run(&ops_dead, 2, true, 0), (true, 0b1, 0));
+        assert_eq!(run(&ops_dead, 2, true, 150), (true, 0b1, 0));
+
+        // 2. MRT where slot 0 is full-cleared and slot 1 is not -> only slot 0 bit set.
+        let ops_mrt = [
+            bind_prog(PROG_CLEAN),    // 0
+            set_rt_mrt(&[10, 11], 0), // 1
+            draw(),                   // 2
+            set_rt_mrt(&[20], 0),     // 3
+            draw(),                   // 4
+            set_rt_mrt(&[10], 0),     // 5
+            clear_c(0, 0xf),          // 6
+        ];
+        assert_eq!(run(&ops_mrt, 2, true, 0), (true, 0b01, 0));
+
+        // 3. Scissor partial clear -> stays STORE.
+        let ops_sc = [
+            bind_prog(PROG_CLEAN),      // 0
+            set_rt_mrt(&[10], 0),       // 1
+            draw(),                     // 2
+            set_rt_mrt(&[20], 0),       // 3
+            draw(),                     // 4
+            set_rt_mrt(&[10], 0),       // 5
+            scissor(0, 0, 640, 720),    // 6
+            clear_c(0, 0xf),            // 7
+        ];
+        assert_eq!(run(&ops_sc, 2, true, 0), (false, 0, 0));
+
+        // 4. Partial channel mask clear (0x7) -> stays STORE.
+        let ops_mask = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2
+            set_rt_mrt(&[20], 0),  // 3
+            draw(),                // 4
+            set_rt_mrt(&[10], 0),  // 5
+            clear_c(0, 0x7),       // 6
+        ];
+        assert_eq!(run(&ops_mask, 2, true, 0), (false, 0, 0));
+
+        // 5. Texture/image read, unbounded image read, unknown program before clear -> stays STORE.
+        for bad_prog in [PROG_IMG_READ, PROG_UNBOUNDED, PROG_UNKNOWN] {
+            let ops_haz = [
+                bind_prog(PROG_CLEAN), // 0
+                set_rt_mrt(&[10], 0),  // 1
+                draw(),                // 2
+                set_rt_mrt(&[20], 0),  // 3
+                bind_prog(bad_prog),   // 4
+                draw(),                // 5
+                set_rt_mrt(&[10], 0),  // 6
+                clear_c(0, 0xf),       // 7
+            ];
+            assert_eq!(run(&ops_haz, 2, true, 0), (false, 0, 0), "prog={bad_prog:#x}");
+        }
+
+        // 6. Work op (dispatch) before clear -> stays STORE.
+        let ops_work = [
+            bind_prog(PROG_CLEAN),           // 0
+            set_rt_mrt(&[10], 0),            // 1
+            draw(),                          // 2
+            set_rt_mrt(&[20], 0),            // 3
+            rec(OP_DISPATCH, &[0u8; 64]),    // 4
+            set_rt_mrt(&[10], 0),            // 5
+            clear_c(0, 0xf),                 // 6
+        ];
+        assert_eq!(run(&ops_work, 2, true, 0), (false, 0, 0));
+
+        // 7. Re-bound RT drawn to before clear -> stays STORE.
+        let ops_rebound = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2
+            set_rt_mrt(&[20], 0),  // 3
+            draw(),                // 4
+            set_rt_mrt(&[10], 0),  // 5
+            draw(),                // 6 <- re-bound draw before clear
+            set_rt_mrt(&[30], 0),  // 7
+            draw(),                // 8
+            set_rt_mrt(&[10], 0),  // 9
+            clear_c(0, 0xf),       // 10
+        ];
+        assert_eq!(run(&ops_rebound, 2, true, 0), (false, 0, 0));
+
+        // 8. End of submission with no clear -> stays STORE.
+        let ops_eos = [bind_prog(PROG_CLEAN), set_rt_mrt(&[10], 0), draw()];
+        assert_eq!(run(&ops_eos, 2, true, 0), (false, 0, 0));
+
+        // 9. Same-pass clear must NOT discard the clear's own result.
+        let ops_same = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2
+            clear_c(0, 0xf),       // 3
+        ];
+        assert_eq!(run(&ops_same, 2, true, 0), (false, 0, 0));
+
+        // 10. Conditional clear under memory RenderCond must NOT kill prior store.
+        let ops_cond = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2
+            set_rt_mrt(&[20], 0),  // 3
+            draw(),                // 4
+            render_cond(),         // 5
+            set_rt_mrt(&[10], 0),  // 6
+            clear_c(0, 0xf),       // 7
+        ];
+        assert_eq!(run(&ops_cond, 2, true, 0), (false, 0, 0));
+
+        // 11. Depth/stencil full clear vs partial stencil mask.
+        let ops_ds_full = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 99), // 1
+            draw(),                // 2
+            set_rt_mrt(&[20], 0),  // 3
+            draw(),                // 4
+            set_rt_mrt(&[], 99),   // 5
+            clear_ds(1, 0xff),     // 6
+        ];
+        assert_eq!(
+            run(&ops_ds_full, 2, true, 0),
+            (true, 0, PN_RG_DS_DEPTH | PN_RG_DS_STENCIL)
+        );
+        let ops_ds_partial = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 99), // 1
+            draw(),                // 2
+            set_rt_mrt(&[20], 0),  // 3
+            draw(),                // 4
+            set_rt_mrt(&[], 99),   // 5
+            clear_ds(1, 0x0f),     // 6 <- partial stencil mask
+        ];
+        assert_eq!(run(&ops_ds_partial, 2, true, 0), (false, 0, 0));
+
+        // 12. OP_DISCARD kills trailing store, but NOT when another draw follows in the same pass.
+        let ops_disc = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2
+            discard_c(0),          // 3
+        ];
+        assert_eq!(run(&ops_disc, 2, true, 0), (true, 0b1, 0));
+        let ops_disc_draw = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2
+            discard_c(0),          // 3
+            draw(),                // 4
+        ];
+        assert_eq!(run(&ops_disc_draw, 2, true, 0), (false, 0, 0));
+
+        // 13. Multi-draw run is strictly conservative (even when chunk_pass=0): D1 stays STORE,
+        // only the final single draw D2 before RT switch gets dead-store.
+        let ops_multi = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2 <- D1
+            draw(),                // 3 <- D2
+            set_rt_mrt(&[20], 0),  // 4
+            draw(),                // 5
+            set_rt_mrt(&[10], 0),  // 6
+            clear_c(0, 0xf),       // 7
+        ];
+        assert_eq!(run(&ops_multi, 2, true, 0), (false, 0, 0));
+        assert_eq!(run(&ops_multi, 2, true, 150), (false, 0, 0));
+        assert_eq!(run(&ops_multi, 3, true, 0), (true, 0b1, 0));
+
+        // 13b. Regression (BLOCKER 1): Draw1 between Draw0 and Clear/Discard(DS) must NOT allow
+        // the clear or discard to flush backward across Draw1 onto Draw0.
+        let ops_intervening_clear = [
+            bind_prog(PROG_CLEAN),  // 0
+            set_rt_mrt(&[10], 99),  // 1
+            draw(),                 // 2 <- Draw0
+            set_rt_mrt(&[30], 99),  // 3
+            draw(),                 // 4 <- Draw1 (reads depth=99 before Clear)
+            clear_ds(1, 0xff),      // 5 <- full clear after Draw1
+            draw(),                 // 6 <- Draw2
+        ];
+        assert_eq!(run(&ops_intervening_clear, 2, true, 0), (false, 0, 0));
+        assert_eq!(run(&ops_intervening_clear, 4, true, 0), (false, 0, 0));
+
+        let ops_intervening_discard = [
+            bind_prog(PROG_CLEAN),  // 0
+            set_rt_mrt(&[10], 99),  // 1
+            draw(),                 // 2 <- Draw0
+            set_rt_mrt(&[30], 99),  // 3
+            draw(),                 // 4 <- Draw1 (reads depth=99 before Discard)
+            rec(OP_DISCARD, bytes_of(&PDiscard { index: 0, kind: rt_ir::DISCARD_DS })), // 5
+            draw(),                 // 6 <- Draw2
+        ];
+        assert_eq!(run(&ops_intervening_discard, 2, true, 0), (false, 0, 0));
+        assert_eq!(run(&ops_intervening_discard, 4, true, 0), (false, 0, 0));
+
+        // 14. Disabled L8 rule bit and null output pointers stay safe.
+        {
+            let w = world(&ops_dead);
+            let h = PnRgShadowHooks {
+                ctx: (&w as *const World).cast_mut().cast(),
+                segment: Some(seg_cb),
+                targets: Some(l8_targets_cb),
+                bind: Some(l8_bind_cb),
+            };
+            let s = switches();
+            let handles = [0x1000u64];
+            let cfg_off = PnRgConfig {
+                abi_version: pn_rg_abi_version(),
+                rule_mask: 0,
+                ..Default::default()
+            };
+            let rg_off = unsafe { pn_rg_create(&cfg_off) };
+            assert_eq!(
+                unsafe { pn_rg_shadow_submit(rg_off, 1, S1, handles.as_ptr(), 1, &h, &s) },
+                0
+            );
+            let mut col = 7u32;
+            let mut ds = 9u32;
+            assert!(!unsafe { pn_rg_plan_dead_store(rg_off, S1, 2, &mut col, &mut ds) });
+            assert_eq!((col, ds), (0, 0));
+            assert!(!unsafe {
+                pn_rg_plan_dead_store(rg_off, S1, 2, std::ptr::null_mut(), std::ptr::null_mut())
+            });
+            unsafe { pn_rg_destroy(rg_off) };
+        }
     }
 }

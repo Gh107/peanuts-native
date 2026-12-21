@@ -223,7 +223,7 @@ impl Rect {
         self.w == 0 || self.h == 0
     }
     /// The replay's `whole`: offset 0 and exactly the pass extent.
-    fn is_exactly(&self, w: u32, h: u32) -> bool {
+    pub(crate) fn is_exactly(&self, w: u32, h: u32) -> bool {
         self.x == 0 && self.y == 0 && self.w == w && self.h == h
     }
     fn inside(&self, w: u32, h: u32) -> bool {
@@ -431,6 +431,9 @@ pub struct SkeletonPlan {
     /// Rule L7 (`ds_uses_at`): per draw and clear, in op order, the depth and stencil uses
     /// (`DS_*`) of it and the later ones on its depth target up to the next work op.
     pub ds_marks: Vec<(u32, u8)>,
+    /// Rule L8 (`l8_dc_at`): per draw/clear with at least one provably dead attachment store,
+    /// `(op, color_dc_mask, ds_dc_mask)` in ascending op order.
+    pub l8_marks: Vec<(u32, u32, u32)>,
 }
 
 /// Rule L7: what draws and clears do to the depth and stencil attachment (`SkeletonPlan::ds_marks`).
@@ -448,6 +451,15 @@ impl SkeletonPlan {
     pub fn ds_uses_at(&self, at: u32) -> Option<u8> {
         let i = self.ds_marks.binary_search_by_key(&at, |&(x, _)| x).ok()?;
         Some(self.ds_marks[i].1)
+    }
+
+    /// Rule L8: dead color and depth/stencil attachment masks `(color_dc_mask, ds_dc_mask)` for a
+    /// pass begun at op `at`, if at least one attachment is provably overwritten or discarded
+    /// before any read or ambiguity hazard in the same submission.
+    pub fn l8_dc_at(&self, at: u32) -> Option<(u32, u32)> {
+        let i = self.l8_marks.binary_search_by_key(&at, |&(x, _, _)| x).ok()?;
+        let (_, c, ds) = self.l8_marks[i];
+        Some((c, ds))
     }
 
     /// Rule B3: from op `at` on, until the next op that ends any pass (work, a transform

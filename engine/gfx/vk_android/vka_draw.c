@@ -1160,6 +1160,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         last = cur; lastw = w;
     }
     if (!R.classic) vka_rg_ds(dp, sp, (uint32_t)R.dwrote);   // PEANUTS: DM_VK_RG_RULES L7, depth / stencil storeOp NONE where nothing writes them (vka_rg_facts.c)
+    if (!R.classic) { uint8_t l8_dc = 0; vka_rg_dead_store(ca, n, &l8_dc, dp, sp); }   // PEANUTS: DM_VK_RG_RULES L8, dead storeOp DONT_CARE (separate from R.c_dc so rasterized draws stay in-pass)
     if (!R.classic) vk.vkCmdBeginRendering(g_cb, &ri);
     att_count(ca, n, dp, sp, s_im, (uint64_t)R.area.extent.width * R.area.extent.height * layers * R.samples);   // its load and store ops (vka_rp_end_stats)
     R.on = 1; vka_n_rp++; if (g_dyn_filter == 2) vka_dyn_invalidate();   // DM_VK_DYN_FILTER=2: the dynamic state set again at each pass (bisect)

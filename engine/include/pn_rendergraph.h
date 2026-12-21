@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 10
+#define PN_RG_ABI_MINOR 11
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -99,10 +99,16 @@
 #define PN_RG_RULE_MARKS_ONLY (1 << 15)
 
 /**
- * The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
- * B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early and B3-buffers.
+ * ABI 1.11: intra-submission dead-store elimination (`STORE_OP_DONT_CARE`) for attachments
+ * proven full-area cleared or discarded before any read or ambiguity hazard (`pn_rg_plan_dead_store`).
  */
-#define PN_RG_RULES_DEFAULT 12160
+#define PN_RG_RULE_L8_DEAD_STORE (1 << 16)
+
+/**
+ * The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
+ * B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, and L8 dead store.
+ */
+#define PN_RG_RULES_DEFAULT 94080
 
 /**
  * What a shader's bindings use (`pn_rg_shader_use`): it writes memory (the replay's
@@ -759,6 +765,11 @@ typedef struct PnRgProgramFacts {
      * end (rule B3). false when not told.
      */
     bool pre_frag_quiet;
+    /**
+     * ABI 1.11: no bound shader stage (including fragment) reads images/textures or writes memory
+     * (rule L8 dead-store analysis). false (conservative) when not told.
+     */
+    bool img_read_free;
 } PnRgProgramFacts;
 
 typedef struct PnDrawAxis {
@@ -1282,6 +1293,22 @@ int32_t pn_rg_plan_pass_at(struct PnRenderGraph *rg,
  * `rg` from `pn_rg_create` or null.
  */
 bool pn_rg_plan_quiet(struct PnRenderGraph *rg, uint64_t sub, uint32_t op_seq);
+
+/**
+ * ABI 1.11: rule L8, returns true and fills `*color_dc_mask` (slot bits `0..8`) and
+ * `*ds_dc_mask` (`PN_RG_DS_*`) when a pass begun at op `at` of `sub` has at least one attachment
+ * provably overwritten or discarded later in the same submission before any read or ambiguity
+ * hazard. Returns false (with zeroed outputs) when L8 is disabled, no plan/mark exists, or no
+ * attachment is provably dead.
+ *
+ * # Safety
+ * `rg` from `pn_rg_create` or null; `color_dc_mask` and `ds_dc_mask` null or writable.
+ */
+bool pn_rg_plan_dead_store(const struct PnRenderGraph *rg,
+                           uint64_t sub,
+                           uint32_t at,
+                           uint32_t *color_dc_mask,
+                           uint32_t *ds_dc_mask);
 
 /**
  * ABI 1.7: rule L7, of the aspects `present` (`PN_RG_DS_*`) of the depth/stencil attachment of

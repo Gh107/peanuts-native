@@ -19,7 +19,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 10;
+pub const PN_RG_ABI_MINOR: u32 = 11;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -72,9 +72,12 @@ pub const PN_RG_RULE_RT_SERIAL_KEEP: u32 = 1 << 14;
 /// ABI 1.10: the caller only queries the B3 and L7 marks. With NO_COMPARE and neither
 /// L1 nor L2, skip the pass skeleton. Pass queries then report no plan for the submission.
 pub const PN_RG_RULE_MARKS_ONLY: u32 = 1 << 15;
+/// ABI 1.11: intra-submission dead-store elimination (`STORE_OP_DONT_CARE`) for attachments
+/// proven full-area cleared or discarded before any read or ambiguity hazard (`pn_rg_plan_dead_store`).
+pub const PN_RG_RULE_L8_DEAD_STORE: u32 = 1 << 16;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
-/// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early and B3-buffers.
-pub const PN_RG_RULES_DEFAULT: u32 = 0x2f80;
+/// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, and L8 dead store.
+pub const PN_RG_RULES_DEFAULT: u32 = 0x16f80;
 const _: () = assert!(
     PN_RG_RULES_DEFAULT
         == PN_RG_RULE_B1_UB_BARRIER
@@ -83,6 +86,8 @@ const _: () = assert!(
             | PN_RG_RULE_L7_DS_NONE
             | PN_RG_RULE_B3_EARLY
             | PN_RG_RULE_B3_BUFFERS
+            | PN_RG_RULE_RT_SERIAL_KEEP
+            | PN_RG_RULE_L8_DEAD_STORE
 );
 
 /// What a shader's bindings use (`pn_rg_shader_use`): it writes memory (the replay's
@@ -1283,6 +1288,57 @@ pub unsafe extern "C" fn pn_rg_plan_quiet(rg: *mut PnRenderGraph, sub: u64, op_s
         .unwrap_or(false)
 }
 
+/// ABI 1.11: rule L8, returns true and fills `*color_dc_mask` (slot bits `0..8`) and
+/// `*ds_dc_mask` (`PN_RG_DS_*`) when a pass begun at op `at` of `sub` has at least one attachment
+/// provably overwritten or discarded later in the same submission before any read or ambiguity
+/// hazard. Returns false (with zeroed outputs) when L8 is disabled, no plan/mark exists, or no
+/// attachment is provably dead.
+///
+/// # Safety
+/// `rg` from `pn_rg_create` or null; `color_dc_mask` and `ds_dc_mask` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_plan_dead_store(
+    rg: *const PnRenderGraph,
+    sub: u64,
+    at: u32,
+    color_dc_mask: *mut u32,
+    ds_dc_mask: *mut u32,
+) -> bool {
+    if !color_dc_mask.is_null() {
+        // SAFETY: checked non-null; caller guarantees writable.
+        unsafe { *color_dc_mask = 0 };
+    }
+    if !ds_dc_mask.is_null() {
+        // SAFETY: checked non-null; caller guarantees writable.
+        unsafe { *ds_dc_mask = 0 };
+    }
+    let Some(inner) = (unsafe { rg.as_ref() }).and_then(|h| unsafe { h.enter() }) else {
+        return false;
+    };
+    inner
+        .guarded(|g| {
+            if g.config.rule_mask & PN_RG_RULE_L8_DEAD_STORE == 0 {
+                return false;
+            }
+            let Some((c, ds)) = g.shadow.l8_dc_at(sub, at) else {
+                return false;
+            };
+            if c == 0 && ds == 0 {
+                return false;
+            }
+            if !color_dc_mask.is_null() {
+                // SAFETY: checked non-null; caller guarantees writable.
+                unsafe { *color_dc_mask = c };
+            }
+            if !ds_dc_mask.is_null() {
+                // SAFETY: checked non-null; caller guarantees writable.
+                unsafe { *ds_dc_mask = ds };
+            }
+            true
+        })
+        .unwrap_or(false)
+}
+
 /// The uses (`DS_*`) of the aspects `aspects` (`PN_RG_DS_*`).
 pub(crate) fn ds_bits(aspects: u32) -> u8 {
     (if aspects & PN_RG_DS_DEPTH != 0 {
@@ -2350,7 +2406,7 @@ mod tests {
 
     #[test]
     fn rules_apply_when_set_and_the_default_is_b1_b2_b3() {
-        assert_eq!(pn_rg_rules(-1), 0x2f80);
+        assert_eq!(pn_rg_rules(-1), 0x16f80);
         assert_eq!(pn_rg_rules(-7), PN_RG_RULES_DEFAULT);
         assert_eq!(pn_rg_rules(2), PN_RG_RULE_L2_CLEAR);
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_B2_UB_KEEP));
@@ -2359,6 +2415,8 @@ mod tests {
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_L7_DS_NONE));
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_B3_EARLY));
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_B3_BUFFERS));
+        assert!(pn_rg_rule_on(-1, PN_RG_RULE_RT_SERIAL_KEEP));
+        assert!(pn_rg_rule_on(-1, PN_RG_RULE_L8_DEAD_STORE));
         assert_eq!(pn_rg_rules(0), 0);
         assert!(!pn_rg_rule_on(0, PN_RG_RULE_B2_UB_KEEP));
         assert!(!pn_rg_rule_on(
@@ -2434,8 +2492,9 @@ mod tests {
         // Different pointers and different non-zero serials: always unequal.
         assert!(!pn_rg_tex_same(0x100, 42, 0x200, 43, true));
         assert!(!pn_rg_tex_same(0x100, 42, 0x200, 43, false));
-        // Default rule mask keeps RT_SERIAL_KEEP opt-in.
-        assert_eq!(PN_RG_RULES_DEFAULT, 0x2f80);
-        assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_RT_SERIAL_KEEP, 0);
+        // Default rule mask enables RT_SERIAL_KEEP and L8_DEAD_STORE.
+        assert_eq!(PN_RG_RULES_DEFAULT, 0x16f80);
+        assert_ne!(PN_RG_RULES_DEFAULT & PN_RG_RULE_RT_SERIAL_KEEP, 0);
+        assert_ne!(PN_RG_RULES_DEFAULT & PN_RG_RULE_L8_DEAD_STORE, 0);
     }
 }
