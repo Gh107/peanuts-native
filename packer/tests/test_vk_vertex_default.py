@@ -41,7 +41,7 @@ static vka_span g_zero = {11, 0, 0}, g_vdef = {22, 64, 0};
 #define VRED_ONCE(...) ((void)0)
 #define UNPLACED(k, a) ((void)0)
 #define VLOG(...) ((void)0)
-#define VKA_VIN_CVT 16
+#define PN_PSO_VIN_CVT 16
 static VkFormat vin_format(int f, int want, int *changed, int *retype, int *cvt) { (void)f; (void)want; (void)changed; (void)retype; (void)cvt; return VK_FORMAT_R8G8B8A8_UNORM; }
 static uint64_t vka_gpu_addr_run(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o) { *b = 33; *o = a; return n; }
 typedef struct { uint64_t seg, sparse; } vka_gmem_gen_t;   // vka.h: the placement generation a cached vertex buffer range was resolved in

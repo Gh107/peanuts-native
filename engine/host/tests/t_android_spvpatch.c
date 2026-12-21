@@ -4,7 +4,6 @@
 // that writes memory> puts its writes under a per-primitive claim (vka_spv_gs_claim, after the one-invocation subgroup rewrite) and validates it. A small culling
 // geometry shader gets a degenerate primitive where a run emits nothing (vka_spv_gs_fill)
 #include "../../include/pn_pso.h"
-#include "../../include/pn_pso.h"
 #include "../../gfx/vk_android/vka_selftest_spv.h"
 #include <dirent.h>
 #include <stdio.h>

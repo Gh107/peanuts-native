@@ -10,7 +10,7 @@
 #include "vka_hal.h"
 #include "../../include/pn_rt_env.h"
 #include "../../include/pn_rendergraph.h"   // PN_RG_END_* (why a pass ended) and PN_RG_FB_* (vka_rp_end_why)
-#include "../../include/pn_pso.h"           // pn_pso_vin_format
+#include "../../include/pn_pso.h"           // pn_pso_vin_format, PN_PSO_VIN_CVT (vin_build)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define DRAW_DBG(mask) (__builtin_expect((vka_rt_debug_flags() & (uint64_t)(mask)) != 0, 0))
@@ -108,7 +108,6 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "vka_wbfollow.h"
 #include "vka_csalias.h"   // PEANUTS: cross-format compute storage image aliasing
 #include "vka_oqsys.h"   // PEANUTS: DM_VK_OQ_SYSMEM
-#include "../../include/pn_pso.h"   // PEANUTS: PN_PSO_VIN_CVT (vin_build)
 #include "../../host/dm_mod.h"   // the vertex hook and the viewport request a mod library may set (vka_vertex_hook, vka_vp_adjust)
 #include <math.h>
 #include <stdio.h>
