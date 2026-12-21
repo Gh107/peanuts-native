@@ -11,7 +11,7 @@ line	ref	note	disposition	proof	phase	function
 112	PEANUTS	PEANUTS: depth feedback loop keep-pass decision	obsolete	Include label; held by engine/gfx/vk_android/vka_dloop.h (engine/host/tests/t_android_dloop.c).	1	
 113	PEANUTS	PEANUTS: DM_VK_OQ_SYSMEM	obsolete	Include label; held by the comment in engine/gfx/vk_android/vka_oqsys.h (engine/host/tests/t_android_oqsys.c).	1	
 114	PEANUTS	PEANUTS(upstream-candidate): image-store-only pass storeOp check	obsolete	Include label; held by vka_draw.c "PEANUTS end PEANUTS(upstream-candidate) begin: colour attach...".	1	
-115	PEANUTS	PEANUTS: VKA_VIN_CVT (vin_build)	obsolete	Include label; held by vka_draw.c "The Vulkan format for NVN vertex format f whose shader input...".	1	
+115	PEANUTS	PEANUTS: PN_PSO_VIN_CVT (vin_build)	obsolete	Include label; held by vka_draw.c "The Vulkan format for NVN vertex format f whose shader input...".	1	
 132	PEANUTS	PEANUTS: the skips while a pipeline is made in the background (DM_VK_PSO_ASYNC), not a device cause; also counted in g_skipped (vka_warmnote.h)	open	plan: test - rt-pso/backend skip accounting: a draw skipped because its pipeline is still compiling counts as warm-up, not as a device cause (t_android_warmnote.c covers only the notice, not this classification).	1	
 137	PEANUTS	PEANUTS begin: the uses of guest memory that is not placed, counted by kind. Each site's [RED] line prints its first one to four times only, so a log did not say whether four draws were lost or every model for the rest of the session (Pokemon Brilliant Diamond after guest memory was given back inside a placed segment, vka_mem.c vka_mem_release); the replay statistics print the counts while they move (vka_draw_unplaced, every 300 frames)	open	plan: test - rt-vk-backend statistics: every use of unplaced guest memory is counted by kind and the counts are reported while they move, not only the first log lines.	1	
 171	PEANUTS	PEANUTS(upstream-candidate): NVN's default patch size	open	plan: test - rt-nvn state defaults: reset state has patch size 3.	1	vka_dstate_reset
@@ -271,7 +271,7 @@ line	ref	note	disposition	proof	phase	function
 2952	PEANUTS	PEANUTS: (the lookup moved to prog_ps)	obsolete	Note that the lookup moved, self-evident.	1	resolve
 2959	PEANUTS	PEANUTS: bounded draw ranges	obsolete	Field label; rules are in vka_draw_range.h.	1	
 2962	PEANUTS	PEANUTS: bounded draw ranges	obsolete	Reset label; rules are in vka_draw_range.h.	1	vin_build
-2969	PEANUTS	PEANUTS: attributes feed locations 0-15 only, so the high half is free for VKA_VIN_CVT	open	plan: test - port to the owning crate: engine/host/tests/t_android_spvpatch.c (location converted through the 1u << VKA_VIN_CVT high half, refused if not retyped).	1	vin_build
+2969	PEANUTS	PEANUTS: attributes feed locations 0-15 only, so the high half is free for PN_PSO_VIN_CVT	open	plan: test - port to the owning crate: engine/host/tests/t_android_spvpatch.c (location converted through the 1u << PN_PSO_VIN_CVT high half, refused if not retyped).	1	vin_build
 2971	PEANUTS	PEANUTS: once per format	obsolete	Once-per-format log comment.	1	vin_build
 2986	PEANUTS	PEANUTS: with zero stride every fetch addresses the same element, independently of the instance or divisor.	open	plan: test - vertex input test: stride 0 forces divisor 0 and no instance stream.	1	vin_build
 3030	PEANUTS	PEANUTS: a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)	open	plan: test - vertex binding test: a zero-size or unplaced stream is bound to the zero buffer.	1	vin_bind

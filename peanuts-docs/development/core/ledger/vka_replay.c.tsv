@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-204	note	the generic host's nxreplay needs a profile too - the DM_GAME_ID check below reads it	open		intake	nxhost_replay
--	PEANUTS	PEANUTS: the generic host's nxreplay needs a profile too - the DM_GAME_ID check below reads it	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		nxhost_replay
+282	PEANUTS	PEANUTS: the generic host's nxreplay needs a profile too - the DM_GAME_ID check below reads it	open		intake	nxhost_replay
+-	note	the generic host's nxreplay needs a profile too - the DM_GAME_ID check below reads it	obsolete	PR #45 replay restored PEANUTS prefix; tracked open above		nxhost_replay
