@@ -105,6 +105,11 @@ pub unsafe extern "C" fn pn_shlib_check(
         unsafe { std::slice::from_raw_parts(base, size) }
     };
     let Err(msg) = check(data) else { return true };
+    unsafe { error(err, cap, &msg) };
+    false
+}
+
+unsafe fn error(err: *mut c_char, cap: usize, msg: &str) {
     if !err.is_null() && cap != 0 {
         let n = msg.len().min(cap - 1);
         // SAFETY: at most cap bytes, including the terminator.
@@ -113,7 +118,6 @@ pub unsafe extern "C" fn pn_shlib_check(
             err.add(n).write(0);
         }
     }
-    false
 }
 
 /// # Safety
@@ -195,6 +199,163 @@ pub unsafe extern "C" fn pn_shlib_hash(
         }
         (h ^ (h >> 32)).max(1)
     }
+}
+
+/// # Safety
+/// Header has passed pn_shlib_check. Optional strings are NUL-terminated.
+/// compat is the host table result, or -1 when unavailable. err covers cap bytes when present.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_shlib_match(
+    header: *const u8,
+    chain: *const c_char,
+    vk: *const c_char,
+    game: *const c_char,
+    abi: *const c_char,
+    compat: i32,
+    err: *mut c_char,
+    cap: usize,
+) -> i32 {
+    // SAFETY: the caller provides the checked header and optional C strings.
+    let h = unsafe { std::slice::from_raw_parts(header, 128) };
+    let field = |i: usize| h[i..i + 16].split(|&b| b == 0).next().unwrap();
+    let requested = |p: *const c_char| {
+        (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes())
+    };
+    let mut mode = 0;
+    for (i, name, want) in [
+        (8, "translator", chain),
+        (24, "Vulkan", vk),
+        (40, "game", game),
+    ] {
+        let Some(want) = requested(want) else {
+            continue;
+        };
+        if field(i) == want {
+            continue;
+        }
+        let actual = &h[116..128];
+        if i != 40 {
+            if mode != 0 {
+                continue;
+            }
+            if requested(abi) == Some(actual) {
+                mode = 1;
+                continue;
+            }
+            if compat >= 0 {
+                mode = 2;
+                continue;
+            }
+        }
+        let got = String::from_utf8_lossy(field(i));
+        let want = String::from_utf8_lossy(want);
+        let msg = if i == 40 {
+            format!("built for game {got}, this is {want}")
+        } else {
+            let lib = if actual.iter().all(|b| (32..=126).contains(b)) {
+                actual
+            } else {
+                b"none"
+            };
+            format!(
+                "{name} chain {got}, this host has {want} (library ABI {}, this host's {})",
+                String::from_utf8_lossy(lib),
+                String::from_utf8_lossy(requested(abi).unwrap_or(b"not asked"))
+            )
+        };
+        unsafe { error(err, cap, &msg) };
+        return -1;
+    }
+    mode
+}
+
+/// Prefer native over compatible over unversioned. Keep the first on ties.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_shlib_prefer(mode: i32, time: i64, best: i32, modified: i64) -> bool {
+    (mode.max(1), std::cmp::Reverse(time)) < (best.max(1), std::cmp::Reverse(modified))
+}
+
+#[test]
+fn library_matching() {
+    use std::ptr::{null, null_mut};
+    let mut h = [0u8; 128];
+    h[116..].copy_from_slice(b"0123456789ab");
+    // SAFETY: full header, C string literals and no diagnostic buffer.
+    let pick = |abi, game, compat| unsafe {
+        pn_shlib_match(
+            h.as_ptr(),
+            c"other".as_ptr(),
+            null(),
+            game,
+            abi,
+            compat,
+            null_mut(),
+            0,
+        )
+    };
+    assert_eq!(pick(null(), null(), -1), -1);
+    assert_eq!(pick(c"0123456789ab".as_ptr(), null(), -1), 1);
+    assert_eq!(pick(c"older".as_ptr(), null(), 0), 2);
+    assert_eq!(pick(c"older".as_ptr(), c"wrong".as_ptr(), 0), -1);
+}
+
+#[test]
+fn library_priority() {
+    assert!(pn_shlib_prefer(0, 1, 2, 9));
+    assert!(pn_shlib_prefer(2, 1, 3, 9));
+    assert!(pn_shlib_prefer(1, 2, 0, 1));
+    assert!(!pn_shlib_prefer(2, 9, 1, 1));
+    assert!(!pn_shlib_prefer(0, 1, 1, 1));
+}
+
+/// Decode a checked module into caller-owned storage. The host supplies its linked zstd.
+/// # Safety
+/// m and blob belong to the checked library, dst covers the declared output size,
+/// and a non-null err covers cap bytes. The decoder follows ZSTD_decompress.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_shlib_decode(
+    m: *const u8,
+    blob: *const u8,
+    dst: *mut u32,
+    decompress: unsafe extern "C" fn(
+        *mut std::ffi::c_void,
+        usize,
+        *const std::ffi::c_void,
+        usize,
+    ) -> usize,
+    err: *mut c_char,
+    cap: usize,
+) -> bool {
+    // SAFETY: pn_shlib_check verified both sizes and the full stored range.
+    let m = unsafe { std::slice::from_raw_parts(m, 16) };
+    let size = u32_at(m, 4) as usize;
+    let src = unsafe { blob.add(offset(m) as usize) };
+    if m[13] == 0 {
+        unsafe { std::ptr::copy_nonoverlapping(src, dst.cast(), size) };
+    } else {
+        let got = unsafe { decompress(dst.cast(), size, src.cast(), u32_at(m, 8) as usize) };
+        if got != size {
+            unsafe {
+                error(
+                    err,
+                    cap,
+                    if got > size {
+                        "zstd: invalid frame"
+                    } else {
+                        "zstd: short frame"
+                    },
+                )
+            };
+            return false;
+        }
+    }
+    // SAFETY: a successful decode wrote at least the five header words.
+    let word = unsafe { dst.read() };
+    if word != 0x07230203 {
+        unsafe { error(err, cap, &format!("not SPIR-V (first word {word:#x})")) };
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]

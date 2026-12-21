@@ -1027,6 +1027,38 @@ uint64_t pn_shlib_hash(const uint8_t *e,
                        const uint8_t *blob);
 
 /**
+ * # Safety
+ * Header has passed pn_shlib_check. Optional strings are NUL-terminated.
+ * compat is the host table result, or -1 when unavailable. err covers cap bytes when present.
+ */
+int32_t pn_shlib_match(const uint8_t *header,
+                       const char *chain,
+                       const char *vk,
+                       const char *game,
+                       const char *abi,
+                       int32_t compat,
+                       char *err,
+                       size_t cap);
+
+/**
+ * Prefer native over compatible over unversioned. Keep the first on ties.
+ */
+bool pn_shlib_prefer(int32_t mode, int64_t time, int32_t best, int64_t modified);
+
+/**
+ * Decode a checked module into caller-owned storage. The host supplies its linked zstd.
+ * # Safety
+ * m and blob belong to the checked library, dst covers the declared output size,
+ * and a non-null err covers cap bytes. The decoder follows ZSTD_decompress.
+ */
+bool pn_shlib_decode(const uint8_t *m,
+                     const uint8_t *blob,
+                     uint32_t *dst,
+                     size_t (*decompress)(void*, size_t, const void*, size_t),
+                     char *err,
+                     size_t cap);
+
+/**
  * C ABI of [`spec_freeze`]. Writes the rewritten module into `out` (room for `out_cap` words; the result is never
  * longer than the input, so `nw` words are always enough) and its length into `*out_nw`.
  * Returns 1 when rewritten, 0 when there is nothing to do, -1 on a null pointer, too little room or a panic.
