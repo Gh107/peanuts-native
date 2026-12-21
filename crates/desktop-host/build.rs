@@ -392,6 +392,7 @@ mod native {
             .define("PN_HAS_RT_CONFIG", "1")
             .define("PN_HAS_RT_GPU_HAL", "1")
             .define("PN_HAS_RT_MEMORY", "1")
+            .define("PN_HAS_RT_SCHEDULER", "1")
             // Only the replay's C units call dlopen; keep the libvulkan.so -> libvulkan.so.1
             // fallback out of the process-wide dynamic symbol table (libLLVM, libxml2, ICU).
             .define("dlopen", "dm_desktop_dlopen")

@@ -67,7 +67,16 @@ class TestWatchdog(unittest.TestCase):
 
     def test_one_dump_per_stall_and_the_shared_hang_report(self) -> None:
         main = _func(self.dev, "static void *wd_main(void *arg) {")
-        self.assertIn("if (!stalled) { stalled = 1; wd_dump(", main)   # one dump per stall episode
+        self.assertIn("PnWatchdog wd = {0};", main)
+        self.assertIn("pn_sched_watchdog_slice_ms(", main)
+        self.assertIn("pn_sched_watchdog_look(&wd, &wi)", main)
+        self.assertIn("if (act == PnWatchdogAction_Wait) continue;", main)
+        self.assertIn("atomic_load(&g_wd_on) ? atomic_load(&g_wd_present_ms) : 0", main)
+        self.assertIn("if (act == PnWatchdogAction_DumpCall) wd_dump(", main)   # one dump per stall episode
+        self.assertIn("else if (act == PnWatchdogAction_DumpNoPresent) wd_dump(", main)
+        self.assertNotIn("fast ? 50000000L", main)   # no inline slice duplicate in C
+        self.assertNotIn("int stalled = 0;", main)   # no inline episode duplicate in C
+        self.assertNotIn("if (!stalled) { stalled = 1; wd_dump(", main)
         self.assertIn("wd_install(1)", main)
         self.assertIn("wd_install(0)", main)
         self.assertIn("vka_hung()", main)   # no stall dumps once a GPU hang is declared

@@ -7,7 +7,7 @@ The decisions behind the runtime's threads and clocks: the audio renderer's upda
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_scheduler.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the audio update and catch-up decisions inline in `engine/host/hle_audren.c` (compared beside them today); the buffer depth and underrun concealment are new rules for `hle_audio.c`, and the watchdog's episode rule is not called from `vka_dev.c` yet |
+| Takes the place of | the audio update, boost/unboost, and gap-stats decisions in `engine/host/hle_audren.c`; the buffer depth and underrun concealment rules in `engine/host/hle_audio.c`; and the stall watchdog's slice and episode rule in `engine/gfx/vk_android/vka_dev.c` |
 | Switches | `DM_AUDREN_BOOST`, `DM_AUDIO_CONCEAL`, `DM_VK_WATCHDOG` |
 
 ## Tests

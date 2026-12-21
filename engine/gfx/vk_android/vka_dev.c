@@ -15,6 +15,7 @@
 #include "vka_auto.h"
 #include "vka_hal.h"
 #include "../../include/pn_memory.h"   // the upload batches' staging cap under the HAL's advice (pn_mem_up_cap, crates/rt-memory trim.rs)
+#include "../../include/pn_scheduler.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 
@@ -1352,31 +1353,30 @@ static void wd_dump(uint64_t now, uint64_t thresh, int why_present, int worst_ca
 }
 static void *wd_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-watchdog");
-    int stalled = 0;   // a stall is going on and was dumped: one dump per stall, until no call is over the threshold and presents come again
-    uint64_t last = 0;
+    PnWatchdog wd = {0};   // last check time and stall episode state (crates/rt-scheduler watchdog.rs)
     for (;;) {
-        // In 50 ms slices while on or under a test period (a new period takes effect at once), 500 ms while off: an idle game is not woken 20 times a second for nothing
-        int fast = atomic_load_explicit(&g_wd_on, memory_order_relaxed) || atomic_load(&g_wd_period_ms);
-        struct timespec ts = {0, fast ? 50000000L : 500000000L}; nanosleep(&ts, NULL);
-        uint64_t period = atomic_load(&g_wd_period_ms); if (!period) period = 1000;
-        uint64_t t = wd_ms(); if (t - last < period) continue;
-        last = t;
+        uint32_t slice = PN_SCHED(pn_sched_watchdog_slice_ms(atomic_load_explicit(&g_wd_on, memory_order_relaxed), atomic_load(&g_wd_period_ms)), PN_WATCHDOG_IDLE_SLICE_MS);
+        struct timespec ts = {0, (long)slice * 1000000L}; nanosleep(&ts, NULL);
+        uint64_t period = atomic_load(&g_wd_period_ms), now = wd_ms(), worst_age = 0, worst_word = 0;
         uint64_t thresh = wd_setting_ms();
+        int hung = vka_hung();
+        if (thresh && !hung) {
+            int n = atomic_load(&g_wd_n); if (n > WD_NSLOT) n = WD_NSLOT;
+            for (int i = 0; i < n; i++) {
+                uint64_t w = atomic_load_explicit(&g_wd[i].word, memory_order_acquire), start = w & ((1ull << 56) - 1);
+                if (w && now > start && now - start > worst_age) { worst_age = now - start; worst_word = w; }
+            }
+        }
+        uint64_t pm = atomic_load(&g_wd_on) ? atomic_load(&g_wd_present_ms) : 0;
+        PnWatchdogInput wi = {now, period, thresh, hung != 0, worst_age, pm};
+        PnWatchdogAction act = PN_SCHED(pn_sched_watchdog_look(&wd, &wi), ((void)wd, (void)wi, PnWatchdogAction_Wait));
+        if (act == PnWatchdogAction_Wait) continue;
         if (thresh) wd_install(1);   // (wrappers in before the stamps count, out after they stop)
         if (thresh && !atomic_load(&g_wd_on)) atomic_store(&g_wd_present_ms, 0);   // (the "no present" clock starts at the first present after it was switched on)
         atomic_store_explicit(&g_wd_on, thresh ? 1 : 0, memory_order_relaxed);
         if (!thresh) wd_install(0);
-        if (!thresh || vka_hung()) { stalled = 0; continue; }
-        uint64_t now = wd_ms(), worst_age = 0, worst_word = 0;
-        int n = atomic_load(&g_wd_n); if (n > WD_NSLOT) n = WD_NSLOT;
-        for (int i = 0; i < n; i++) {
-            uint64_t w = atomic_load_explicit(&g_wd[i].word, memory_order_acquire), start = w & ((1ull << 56) - 1);
-            if (w && now > start && now - start > worst_age) { worst_age = now - start; worst_word = w; }
-        }
-        uint64_t pm = atomic_load(&g_wd_present_ms);
-        if (worst_age > thresh) { if (!stalled) { stalled = 1; wd_dump(now, thresh, 0, (int)(worst_word >> 56), worst_age); } }
-        else if (pm && now > pm && now - pm > thresh) { if (!stalled) { stalled = 1; wd_dump(now, thresh, 1, 0, now - pm); } }
-        else stalled = 0;
+        if (act == PnWatchdogAction_DumpCall) wd_dump(now, thresh, 0, (int)(worst_word >> 56), worst_age);
+        else if (act == PnWatchdogAction_DumpNoPresent) wd_dump(now, thresh, 1, 0, now - pm);
     }
     return NULL;
 }

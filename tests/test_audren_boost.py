@@ -40,18 +40,20 @@ class TestAudrenBoost(unittest.TestCase):
 
     def test_boost_spans_catch_up_render_and_sdk_update(self) -> None:
         upd = _func(self.src, "Result, h_ars_Update")
-        up = upd.index("if (up && setpriority(PRIO_PROCESS, (id_t)gettid(), -16))")
+        up = upd.index("if (up != -1000 && setpriority(PRIO_PROCESS, (id_t)gettid(), up))")
         catch_up = upd.index("render_once(a, sys, a->cq[t % CQ]")
         orig = upd.index("Result res = orig(sys, o, on, p, pn, in, inn);")
-        down = upd.index("if (!errno && now == -16) setpriority(PRIO_PROCESS, (id_t)gettid(), nice0);")
+        down = upd.index("if (up != -1000) { errno = 0; int n = getpriority(PRIO_PROCESS, (id_t)gettid()); if (PN_SCHED(pn_sched_audio_update_unboost(!errno, n), ((void)n, false))) setpriority(PRIO_PROCESS, (id_t)gettid(), nice0); }")
         self.assertLess(up, catch_up)
         self.assertLess(catch_up, orig)
         self.assertLess(orig, down)
         self.assertLess(down, upd.index("return res;"))
         # a failed boost says so once
         self.assertIn('LOG("[RED] audren: the update boost failed (errno %d)", errno)', upd)
-        # only when the priority was read and is below the render thread's (a thread already at -16 or above is left alone)
-        self.assertIn("up = boost && !errno && nice0 > -16;", upd)
+        # boost and unboost decisions live in rt-scheduler (no inline duplicate in C)
+        self.assertIn("up = PN_SCHED(pn_sched_audio_update_boost(boost, !errno, nice0), -1000);", upd)
+        self.assertNotIn("nice0 > -16", upd)
+        self.assertNotIn("now == -16", upd)
         # the one early return happens before the boost, so every boosted path reaches the restore
         self.assertEqual(_returns(upd[:up]), 1)
         self.assertEqual(_returns(upd[up:down]), 0)
@@ -62,8 +64,14 @@ class TestAudrenBoost(unittest.TestCase):
     def test_underrun_line(self) -> None:
         main = _func(self.src, "static void render_main(void *arg)")
         self.assertIn("longest gap between blocks handed to the output %.1f ms; render lock wait mean %.2f ms / max %.1f ms (last %llu frames)", main)
-        # the frames counted are the frames whose lock wait was measured
-        self.assertIn("uint64_t tl = now_ns(); render_lock(); tl = now_ns() - tl; st_lock_sum += tl; if (tl > st_lock_max) st_lock_max = tl; st_n++;", main)
+        # gap and lock-wait tracking lives in rt-scheduler (no inline duplicate in C)
+        self.assertIn("PnAudioGapStats st = {0};", main)
+        self.assertIn("uint64_t tl = now_ns(); render_lock(); PN_SCHED(pn_sched_audio_gap_lock_wait(&st, now_ns() - tl), ((void)st, (void)tl));", main)
+        self.assertIn("else PN_SCHED(pn_sched_audio_gap_appended(&st, now_ns()), (void)0);", main)
+        self.assertIn("PN_SCHED(pn_sched_audio_gap_report(&st, 2000, &sr), ((void)sr, false))", main)
+        self.assertNotIn("st_lock_sum", main)
+        self.assertNotIn("st_gap_max", main)
+        self.assertNotIn("st_n >=", main)
 
 
 class TestUpdateRuleFromScheduler(unittest.TestCase):

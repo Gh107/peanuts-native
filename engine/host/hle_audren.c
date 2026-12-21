@@ -205,7 +205,7 @@ static void render_main(void *arg) {
     // at once, and the thread rendered four frames in 1.6 ms then nothing for 18 ms: the renderer event fired in bursts (one or two wakes for four frames), the game's updates between bursts rendered catch-up frames (Fire Emblem: Three Houses: 550 per 2000) and the sound dragged
     uint64_t next = now_ns();
     // PEANUTS: where an output underrun comes from (one line per 2000 frames): the longest gap between two blocks handed to the output (with the default eight 5 ms blocks queued, a gap over ~35 ms leaves the sound card nothing to play), and how long this thread waited for the render lock, which the game's catch-up renders hold too (its wait for the SDK's update lock is in render_once's render time)
-    uint64_t st_append = 0, st_gap_max = 0, st_lock_sum = 0, st_lock_max = 0, st_n = 0;
+    PnAudioGapStats st = {0};
     while (atomic_load(&a->open)) {   // PEANUTS: a->
         int held = 0;   // PEANUTS: the output held the thread back (see the pacing below)
         int depth = (int)dm_pcmout_depth(out);   // PEANUTS: the blocks in flight it allows now (above NBUF it cannot be)
@@ -225,7 +225,7 @@ static void render_main(void *arg) {
         else if (next > t) { struct timespec ts = {0, (long)(next - t)}; nanosleep(&ts, NULL); }
         next += FRAME_NS - FRAME_NS / 200;
         const int16_t *src; int got;
-        uint64_t tl = now_ns(); render_lock(); tl = now_ns() - tl; st_lock_sum += tl; if (tl > st_lock_max) st_lock_max = tl; st_n++;   // PEANUTS: render lock (see above), its wait counted
+        uint64_t tl = now_ns(); render_lock(); PN_SCHED(pn_sched_audio_gap_lock_wait(&st, now_ns() - tl), ((void)st, (void)tl));   // PEANUTS: render lock (see above), its wait counted
         uint32_t h = atomic_load(&a->cq_head);   // PEANUTS: the renderer's own queue and frame (a->), here and in the two lines below
         if (h != atomic_load(&a->cq_tail)) { src = a->cq[h % CQ]; got = a->cq_n[h % CQ]; atomic_store(&a->cq_head, h + 1); cq_popped(a); }   // play queued catch-up output first
         else { a->frame_n = 0; exec(a->handle[0], a->handle[1]); src = a->frame; got = a->frame_n; cq_popped(a); }   // SDK: generate commands → CPU processing (output taken in the host takeover) → signal the game's renderer event. cq_popped wakes an update that waits for this render (h_ars_Update)
@@ -240,8 +240,8 @@ static void render_main(void *arg) {
         render_unlock();   // render lock (see above)
         if (!n) { free_list[nfree++] = b; continue; }   // nothing to play yet (the stretch fills its look-ahead, peanuts_audiosync.c)
         if (!dm_pcmout_append(out, b)) free_list[nfree++] = b;
-        else { uint64_t t2 = now_ns(); if (st_append && t2 - st_append > st_gap_max) st_gap_max = t2 - st_append; st_append = t2; }
-        if (st_n >= 2000) { LOG("audren: renderer %d: longest gap between blocks handed to the output %.1f ms; render lock wait mean %.2f ms / max %.1f ms (last %llu frames)", ar_index(a), st_gap_max / 1e6, st_lock_sum / st_n / 1e6, st_lock_max / 1e6, (unsigned long long)st_n); st_gap_max = st_lock_sum = st_lock_max = st_n = 0; }
+        else PN_SCHED(pn_sched_audio_gap_appended(&st, now_ns()), (void)0);
+        PnAudioGapReport sr = {0}; if (PN_SCHED(pn_sched_audio_gap_report(&st, 2000, &sr), ((void)sr, false))) LOG("audren: renderer %d: longest gap between blocks handed to the output %.1f ms; render lock wait mean %.2f ms / max %.1f ms (last %llu frames)", ar_index(a), sr.gap_max_ms, sr.lock_mean_ms, sr.lock_max_ms, (unsigned long long)sr.frames);
     }
     dm_pcmout_close(out);   // the output would otherwise keep its sound card callback or silent sink running and hold one of the AudioOut slots after the renderer closes
     cq_popped(a);   // an update waiting for queue space (catch-up pacing) sees open cleared   // a
@@ -653,7 +653,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
     // PEANUTS: priority inheritance by hand (DM_AUDREN_BOOST=1, read once; off by default): this update holds what the render thread (nice -16, render_main) waits for, the render lock through a catch-up render and the SDK's update lock through the SDK's Update.
     // At the game's nice -4 on a throttled core the game's other threads preempted it there, and the render thread with it: the sound card ran dry (a game throttled below 30 fps: 177 of its 184 underruns in those stretches). Run at the render thread's priority until the update returns
     static int boost = -1; if (boost < 0) { const char *e = pn_env_get("DM_AUDREN_BOOST"); boost = e && atoi(e) != 0; }
-    errno = 0; int nice0 = boost ? getpriority(PRIO_PROCESS, (id_t)gettid()) : 0, up = boost && !errno && nice0 > -16; if (up && setpriority(PRIO_PROCESS, (id_t)gettid(), -16)) { static _Atomic int failed; if (!atomic_fetch_add(&failed, 1)) LOG("[RED] audren: the update boost failed (errno %d)", errno); }
+    errno = 0; int nice0 = boost ? getpriority(PRIO_PROCESS, (id_t)gettid()) : 0, up = PN_SCHED(pn_sched_audio_update_boost(boost, !errno, nice0), -1000); if (up != -1000 && setpriority(PRIO_PROCESS, (id_t)gettid(), up)) { static _Atomic int failed; if (!atomic_fetch_add(&failed, 1)) LOG("[RED] audren: the update boost failed (errno %d)", errno); }
     uint64_t u = atomic_fetch_add(&a->updates, 1) + 1, r = atomic_load(&a->renders);
     // PEANUTS: an update with nothing rendered since the one before first waits for the render thread's next frame (at most 15 ms; DM_AUDREN_WAIT=0: no wait, as before), and renders a catch-up frame only when none came. The console's renderer runs by its own 5 ms timer whatever the game does, so a sound thread that wakes late and updates
     // twice in a row moves nothing there; a catch-up frame here ran the voices 5 ms ahead of the clock each time. Fire Emblem: Three Houses streams its music through a voice's four 5 ms wave buffers and refills them by the clock: one update in four rendered a catch-up frame, the voice reached buffers not refilled yet, and a quarter of the sounding blocks were exact copies of the block 20 ms before (crackle); Animal Crossing: New Horizons the same
@@ -702,7 +702,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
     static int tr = -1; if (tr < 0) tr = pn_env_get("DM_AUDREN_TRACE") != NULL;
     if (tr && u < 200) LOG("audren update #%llu t=%.3f ms, %llu frames rendered since the last update", (unsigned long long)u, now_ns() / 1e6, (unsigned long long)(atomic_load(&a->renders) - (a->updated ? a->last_r : 0)));   // PEANUTS: a->
     Result res = orig(sys, o, on, p, pn, in, inn);
-    if (up) { errno = 0; int now = getpriority(PRIO_PROCESS, (id_t)gettid()); if (!errno && now == -16) setpriority(PRIO_PROCESS, (id_t)gettid(), nice0); }   // PEANUTS: the boost ends with the SDK's update lock (above), unless the thread's priority changed meanwhile (a QoS class set in an SVC)
+    if (up != -1000) { errno = 0; int n = getpriority(PRIO_PROCESS, (id_t)gettid()); if (PN_SCHED(pn_sched_audio_update_unboost(!errno, n), ((void)n, false))) setpriority(PRIO_PROCESS, (id_t)gettid(), nice0); }   // PEANUTS: the boost ends with the SDK's update lock (above), unless the thread's priority changed meanwhile (a QoS class set in an SVC)
     a->last_r = atomic_load(&a->renders); a->updated = 1;   // PEANUTS: a->
     return res;
 }
