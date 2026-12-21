@@ -120,7 +120,7 @@ list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_local.c)   # Peanuts Local, th
 # the RomFS read straight from the player's dumps (DM_ROMFS=nsp:..., engine/peanuts/peanuts_nsp.h, DM_NSP_DIRECT below): the image over the dumps and
 # the three files of the importer that read them (keys, containers, NCA sections, AES, LZ4; engine/peanuts/import). Their AES and SHA paths for arm64 are picked at
 # run time and carry their own target attributes, so no file needs a flag for them; -O2 as the importer's own build (the cipher and the decoder are the cost of a read)
-set(NSP_C ${ROOT}/engine/peanuts/peanuts_nsp.c ${ROOT}/engine/peanuts/import/nx_nca.c ${ROOT}/engine/peanuts/import/nx_crypto.c ${ROOT}/engine/peanuts/import/nx_lz4.c)
+set(NSP_C ${ROOT}/engine/peanuts/peanuts_nsp.c ${ROOT}/engine/peanuts/import/nx_nca.c ${ROOT}/engine/peanuts/import/nx_crypto.c)
 set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)
 list(APPEND HOST_C ${NSP_C})
 file(GLOB PN_NET_C CONFIGURE_DEPENDS ${ROOT}/engine/peanuts/net/*.c)   # online play on Nextendo Network (PN_ONLINE=1, engine/peanuts/net), with Mbed TLS (third_party/mbedtls)

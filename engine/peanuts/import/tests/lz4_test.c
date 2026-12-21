@@ -1,4 +1,4 @@
-// lz4_test — nx_lz4.c's decoder against the plain decoder it replaced (tests/nx_selftest.h keeps that one and has the list of checks): malformed blocks
+// lz4_test — nx_lz4.rs's decoder against the original C decoder (tests/nx_selftest.h keeps that one and has the list of checks): malformed blocks
 // are rejected, valid ones give the same bytes, nothing is read or written outside the buffers. No keys needed.
 //   lz4_test [rounds = 2000]                           generated blocks only
 //   lz4_test <rounds> <entries.bin> <entries.tsv>      then also a game's own blocks: entries.bin holds the compressed blocks one after another, entries.tsv

@@ -1,10 +1,10 @@
-// nx_selftest.h — the self-tests of the importer's AES (nx_crypto.c) and LZ4 (nx_lz4.c) routines, in a header so the same checks run from
+// nx_selftest.h — the self-tests of the importer's AES (nx_crypto.c) and LZ4 (nx_lz4.rs) routines, in a header so the same checks run from
 // tests/crypto_test.c and tests/lz4_test.c on a PC and from any tool built for a device, where the ARMv8 path can only be run on the hardware.
 //   nx_selftest_crypto(rounds): known answers (FIPS-197 C.1, SP 800-38A F.1.1/F.1.2 ECB and F.5.1/F.5.2 CTR, IEEE 1619 XTS vector 1) under the hardware
 //     cipher and under the portable one; then the hardware cipher against the portable one, byte for byte and counter for counter: CTR over every length
 //     0..300 with counters at and around a wrap of the low 64 bits and of all 128, in place and not, at unaligned addresses; `rounds` random cases up to
 //     4 MB; a stream decrypted in pieces against one call; single blocks, ECB and XTS.
-//   nx_selftest_lz4(rounds): nx_lz4_decompress against the plain decoder it replaced (kept below as the reference): hand-made malformed blocks that must
+//   nx_selftest_lz4(rounds): nx_lz4_decompress against the original C decoder (kept below as the reference): hand-made malformed blocks that must
 //     be rejected, `rounds` generated blocks with every kind of run, each also cut short, with single bytes changed and with too little or spare output.
 // Both return the number of failed checks and print one line per group. Every buffer is allocated at its exact size, so a build with an address sanitizer
 // sees any access past an end; without one, guard bytes after the output catch a write past it.
@@ -160,7 +160,7 @@ static int nx_selftest_crypto(unsigned rounds) {
 }
 
 // ---------------------------------------------------------------- LZ4
-// The decoder nx_lz4.c had before it copied in 16-byte pieces: one memcpy per run, overlapping matches byte by byte. Kept word for word as the reference.
+// Original C decoder: one memcpy per run, overlapping matches byte by byte. Kept word for word as the reference.
 static long st_lz4_ref(const uint8_t *src, size_t slen, uint8_t *dst, size_t dlen) {
     size_t ip = 0, op = 0;
     while (ip < slen) {

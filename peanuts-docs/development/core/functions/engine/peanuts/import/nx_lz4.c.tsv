@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	nx_lz4_decompress			moved	crates/rt-host/src/nx_lz4.rs::nx_lz4_decompress	crates/rt-host/src/nx_lz4.rs::overlapping_match_respects_capacity	One bounded decoder for the importer and direct reader.

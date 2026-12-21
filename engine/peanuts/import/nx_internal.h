@@ -148,7 +148,7 @@ NxNode *nx_pfs0_tree(NxNca *n, int sec);   // the files of a PFS0 section as one
 NxNode *nx_romfs_tree(NxNca *n, int sec);  // the RomFS of a section (its root directory)
 int nx_node_read_whole(const NxNode *f, uint8_t **out, size_t max);   // a small file in memory (malloc), -1 if bigger than max
 
-// ---- LZ4 (nx_lz4.c): one block (no frame) into dst; the decoded length, -1 when malformed or not fitting
+// ---- LZ4 (nx_lz4.rs): one block (no frame) into dst; the decoded length, -1 when malformed or not fitting
 long nx_lz4_decompress(const uint8_t *src, size_t slen, uint8_t *dst, size_t dlen);
 
 // ---- titles (CNMT)

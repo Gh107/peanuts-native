@@ -17,3 +17,5 @@ pub use rt_pso;
 pub use rt_rendergraph;
 pub use rt_scheduler;
 pub use rt_texture;
+
+mod nx_lz4;

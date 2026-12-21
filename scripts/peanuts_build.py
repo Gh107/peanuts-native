@@ -14,7 +14,7 @@
 #   peanuts_build.py "Game [01006BB00C6F0000][v131072].nup" --push --dest "/sdcard/Peanut Roms/Game" -- -j 8         a .nup; the words after -- go to pack_android.py
 #   peanuts_build.py "Dump folder" --dry-run --push                                                                    print the commands, write nothing
 # Keys: --keys, else NX_KEYS, else ~/.switch/prod.keys: the importer needs your own prod.keys (the import only; packs need none).
-# Importer: --importer, else NX_IMPORTER, else built into .build/nximport (needs cmake and a C compiler).
+# Importer: --importer, else NX_IMPORTER, else built into .build/nximport (needs cmake, rustc and a C compiler).
 # Oodle and Unreal games (games/<title ID>/pc_build.tsv), on Linux and macOS (x86-64 or arm64): the Oodle decoding worker unoodle (third_party/ooz, a GPL-3.0-or-later program
 # of its own, built into .build/ooz with a C++ compiler and patch) and, for the Unreal ones on Linux, the _nxaes module (.build/pymod, a C compiler
 # and Python's headers; macOS has CommonCrypto); the pack step then gets DM_OODLE_OOZ and DM_UE_DECODE. Every other game with such a step, and Windows, is refused
@@ -148,7 +148,8 @@ def classify(inputs):
 
 
 def importer_sources_newer(exe):
-    srcs = sorted(IMPORT_SRC.glob('*.c')) + sorted(IMPORT_SRC.glob('*.h')) + [IMPORT_SRC / 'CMakeLists.txt']
+    srcs = sorted(IMPORT_SRC.glob('*.c')) + sorted(IMPORT_SRC.glob('*.h')) + [IMPORT_SRC / 'CMakeLists.txt',
+            REPO / 'crates/rt-host/src/nx_lz4.rs', REPO / 'crates/rust-toolchain.toml']
     t = exe.stat().st_mtime
     return any(s.is_file() and s.stat().st_mtime > t for s in srcs)
 
@@ -156,7 +157,7 @@ def importer_sources_newer(exe):
 def build_importer():
     cmake = shutil.which('cmake')
     if not cmake:
-        die('the importer needs cmake and a C compiler: cmake (brew install cmake on macOS, your package manager on Linux, cmake.org on Windows), '
+        die('the importer needs cmake, rustc and a C compiler: cmake (brew install cmake on macOS, your package manager on Linux, cmake.org on Windows), '
             'a C compiler (clang or gcc; on Windows MinGW-w64 GCC from MSYS2 UCRT64 or WinLibs), on PATH; or pass --importer / NX_IMPORTER')
     conf = [cmake, '-S', str(IMPORT_SRC), '-B', str(IMPORT_BUILD), '-DCMAKE_BUILD_TYPE=Release']
     if WINDOWS and not os.environ.get('CMAKE_GENERATOR'): conf += ['-G', 'MinGW Makefiles']

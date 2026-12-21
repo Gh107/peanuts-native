@@ -1,7 +1,7 @@
 """A game's icon kept with its .nup (issue #158: a game built from an NSP lost its icon once the NSP was gone and the app's data was cleared).
 
 The importer writes each package's meta block into the .nup it makes (engine/peanuts/import/nximport.c pkg_meta, SPEC §5: main.npdm, the NACP, the display version,
-and in the base the icon, title and publisher): its own test, tests/nup_meta_test.c, is compiled here when there is a C compiler, and the .nups it writes are
+and in the base the icon, title and publisher): its own test, tests/nup_meta_test.c, is compiled here with the native importer toolchain, and the .nups it writes are
 read with the other readers too (packer/nup.py, scripts/nup_meta.py's records, the launcher's Nup). The library reads the icon back and keeps one beside a
 .nup that carries none (dev.peanuts.ui.NupIcon, on the JVM with upstream's Nup reader and app/src/jvmtest's NupIconJvmTest; skipped without a JDK).
 The source checks say that the library and Free up space use it."""
@@ -36,8 +36,9 @@ def png(w=4, h=4):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
 
 
-def cc():
-    return next((c for c in ('cc', 'gcc', 'clang') if shutil.which(c)), None)
+def can_build_importer():
+    return (os.name != 'nt' and shutil.which('cmake') and shutil.which('rustc')
+            and any(shutil.which(c) for c in ('cc', 'gcc', 'clang')))
 
 
 class Icon(unittest.TestCase):
@@ -58,21 +59,17 @@ class Icon(unittest.TestCase):
         (d / 'notpng.png').write_text('not a picture')
         # the importer's own test, which leaves its dumps and .nups here (quest.nup, bare.nup, french.nup, update-only.nup)
         cls.importer = None
-        if cc():
-            exe = d / 'nup_meta_test'
-            # NXIMPORT_SOURCES of the importer's CMakeLists: the NCZ reader (nx_ncz.c) and the vendored zstd decoder it uses (.nsz / .xcz, issue #149), the check of a
-            # plain NCA's hash layers (nx_verify.c, issue #561)
-            srcs = [IMPORT / 'tests/nup_meta_test.c'] + [IMPORT / f for f in ('nx_crypto.c', 'nx_lz4.c', 'nx_nca.c', 'nx_ncz.c', 'nx_verify.c', 'nx_icon.c', 'nx_zip.c', 'nximport.c')]
-            srcs.append(IMPORT.parent.parent.parent / 'third_party/zstd/zstddeclib.c')
-            b = subprocess.run([cc(), '-std=gnu11', '-O1', '-w', '-DZSTDLIB_VISIBLE=', '-DZSTDERRORLIB_VISIBLE=', '-I', str(IMPORT)] + [str(s) for s in srcs]
-                               + ['-lz', '-lpthread', '-lm', '-ldl', '-o', str(exe)], capture_output=True, text=True)
-            cls.importer = b if b.returncode else subprocess.run([str(exe), str(d)], capture_output=True, text=True)
+        if can_build_importer():
+            build = d / 'build'
+            subprocess.run(['cmake', '-S', str(IMPORT), '-B', str(build), f'-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG={build}'], check=True)
+            subprocess.run(['cmake', '--build', str(build), '--config', 'Debug', '--target', 'nup_meta_test'], check=True, stdout=subprocess.DEVNULL)
+            cls.importer = subprocess.run([str(build / 'nup_meta_test'), str(d)], capture_output=True, text=True)
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    @unittest.skipUnless(cc(), 'no C compiler')
+    @unittest.skipUnless(can_build_importer(), 'needs the Unix importer toolchain')
     def test_importer_writes_meta(self):
         r = self.importer
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
