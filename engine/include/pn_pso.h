@@ -90,6 +90,15 @@
  */
 #define PN_PSO_INIT_DEMOTE_KILL 16
 
+typedef enum PnStampDecision {
+    VKA_PCK_SAME,
+    VKA_PCK_CARRIED,
+    VKA_PCK_UNVERIFIED,
+    VKA_PCK_NO_STAMP,
+    VKA_PCK_STALE,
+    VKA_PCK_OFF,
+} PnStampDecision;
+
 typedef struct PnAddr64 {
     size_t nwords;
     int32_t lowered;
@@ -170,6 +179,19 @@ typedef struct PnTfLayout {
     uint8_t loc[4][32];
     uint8_t comp[4][32];
 } PnTfLayout;
+
+typedef struct PnStampEntry {
+    uint64_t key;
+    uint64_t hash;
+} PnStampEntry;
+
+typedef struct PnCacheStamp {
+    uint64_t lib;
+    int32_t table;
+    uint64_t dead;
+    struct PnStampEntry *ent;
+    size_t n;
+} PnCacheStamp;
 
 /**
  * Descriptor mapping for one handle-table sampled-image array.
@@ -883,6 +905,52 @@ int32_t pn_pso_spec_freeze(const uint32_t *w,
                            uint32_t *out,
                            size_t out_cap,
                            size_t *out_nw);
+
+/**
+ * # Safety
+ * s must own a stamp returned by this module, with no outstanding borrows.
+ */
+void pn_pck_free(struct PnCacheStamp *s);
+
+/**
+ * # Safety
+ * text must cover len bytes. Release the resulting stamp with pn_pck_free.
+ */
+void pn_pck_parse(const char *text, size_t len, struct PnCacheStamp *out);
+
+/**
+ * # Safety
+ * path is a terminated native path. Release the returned stamp with pn_pck_free.
+ */
+struct PnCacheStamp pn_pck_load(const char *path);
+
+/**
+ * # Safety
+ * old owns n readable entries. hash_of must accept ctx for the duration of this call.
+ * All outputs are writable and disjoint. Release out with pn_pck_free.
+ */
+enum PnStampDecision pn_pck_decide(const struct PnCacheStamp *old,
+                                   uint64_t cur,
+                                   int32_t pct,
+                                   uint64_t (*hash_of)(void*, uint64_t),
+                                   void *ctx,
+                                   struct PnCacheStamp *out,
+                                   size_t *live,
+                                   size_t *changed,
+                                   uint64_t *dead);
+
+/**
+ * # Safety
+ * keep and run cover nk and nr entries respectively, or may be null for zero.
+ * len is writable. The caller frees the returned text with free.
+ */
+char *pn_pck_format(uint64_t lib,
+                    uint64_t dead,
+                    const struct PnStampEntry *keep,
+                    size_t nk,
+                    const struct PnStampEntry *run,
+                    size_t nr,
+                    size_t *len);
 
 /**
  * C ABI of [`subgroup_rows`]: 1 or 0 (also for a null `w` or a panic).

@@ -316,11 +316,9 @@ static void pc_open_once(void) {
     memset(&g_pck, 0, sizeof g_pck);
     if (n && g_pc_lib) {   // the stamp: the library the file was saved with and the shaders it holds
         char sp[1100]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path);
-        char *sb = NULL; long sl = 0; FILE *sf = fopen(sp, "rb");
-        if (sf) { fseek(sf, 0, SEEK_END); sl = ftell(sf); fseek(sf, 0, SEEK_SET); if (sl > 0 && sl < (64l << 20) && (sb = malloc((size_t)sl)) && fread(sb, 1, (size_t)sl, sf) != (size_t)sl) sl = 0; fclose(sf); }
-        vka_pck_stamp old; vka_pck_parse(sb ? sb : "", sb ? (size_t)sl : 0, &old); free(sb);
+        vka_pck_stamp old = pn_pck_load(sp);
         int keep = PSO_CFG_GET(pcache_keep_pct, 50); size_t live, changed; uint64_t dead; uint64_t t0 = now_ns();
-        int d = vka_pck_decide(&old, g_pc_lib, keep, pck_hash_of, NULL, &g_pck, &live, &changed, &dead);
+        int d = pn_pck_decide(&old, g_pc_lib, keep, pck_hash_of, NULL, &g_pck, &live, &changed, &dead);
         double ms = (now_ns() - t0) / 1e6;
         switch (d) {
         case VKA_PCK_CARRIED:
@@ -333,7 +331,7 @@ static void pc_open_once(void) {
         case VKA_PCK_STALE:
             VLOG("pipeline cache %s (%zu bytes) is of another shader library: started empty, %zu of the %zu shaders it lists are the same in this one, %llu stale (changed or "
                  "dropped by this and earlier updates), over DM_VK_PCACHE_KEEP=%d%% of them; the next save replaces it (%.0f ms)", g_pc_path, n, live, old.n,
-                 (unsigned long long)(old.dead + changed), keep, ms); n = 0; break;
+                 (unsigned long long)(changed > UINT64_MAX - old.dead ? UINT64_MAX : old.dead + changed), keep, ms); n = 0; break;
         case VKA_PCK_OFF:
             VLOG("pipeline cache %s (%zu bytes) is of another shader library: started empty (DM_VK_PCACHE_KEEP=0; the next save replaces it)", g_pc_path, n); n = 0; break;
         case VKA_PCK_NO_STAMP:
@@ -341,12 +339,12 @@ static void pc_open_once(void) {
                  "save replaces it)", g_pc_path, n); n = 0; break;
         default: break;
         }
-        if (!vka_pck_reads(d)) vka_pck_free(&g_pck);
-        vka_pck_free(&old);
+        if (!vka_pck_reads(d)) pn_pck_free(&g_pck);
+        pn_pck_free(&old);
     }
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = n ? data : NULL};
     VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pc);
-    if (r && n) { ci.initialDataSize = 0; ci.pInitialData = NULL; r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pc); vka_pck_free(&g_pck); n = 0; }   // (started empty after all)
+    if (r && n) { ci.initialDataSize = 0; ci.pInitialData = NULL; r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pc); pn_pck_free(&g_pck); n = 0; }   // (started empty after all)
     if (!r) __atomic_store_n(&g_pc_bytes, n, __ATOMIC_RELAXED);   // g_pc_bytes
     if (r) { g_pc = VK_NULL_HANDLE; VRED("vkCreatePipelineCache %d: pipelines are built without a cache", r); }
     else VLOG("pipeline cache %s: %zu bytes read (its stamp lists %zu shaders, %llu stale)", g_pc_path[0] ? g_pc_path : pc_off ? "(none: DM_VK_PCACHE=0)" : vka_fp_guest() ? "(none: DM_VK_GUEST_FPCR=1)" : "(not kept: no DM_TEMP or HOME)", n,
@@ -407,7 +405,7 @@ static void save_now(void) {
                 // cannot be written is removed, and the next run starts empty)
                 char sp[1100], st[1200]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path); snprintf(st, sizeof st, "%s.lib.tmp", g_pc_path);
                 size_t nr = 0, tl = 0; vka_pck_ent *run = g_pc_lib ? vka_shader_made(&nr) : NULL;
-                char *txt = g_pc_lib ? vka_pck_format(g_pc_lib, g_pck.dead, g_pck.ent, g_pck.n, run, nr, &tl) : NULL; free(run);
+                char *txt = g_pc_lib ? pn_pck_format(g_pc_lib, g_pck.dead, g_pck.ent, g_pck.n, run, nr, &tl) : NULL; free(run);
                 if (!pc_write_atomic(sp, st, txt, tl)) unlink(sp);   // a failed stamp invalidates the newly replaced cache
                 free(txt);
             }
