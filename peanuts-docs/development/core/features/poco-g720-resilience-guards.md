@@ -71,10 +71,10 @@ Previously, the pipeline-cache loader refused to read `.parts` blobs exceeding `
 
 Exact locations in [vka_pso.c](../../../../engine/gfx/vk_android/vka_pso.c):
 
-- Line `2071`: `static const size_t PL_MAX_BYTES = (size_t)1024u << 20;`
-- Line `2076`: `pl_slurp` rejects files with `sz >= (long)PL_MAX_BYTES`, logs `%s is %ld MiB: not read (cap %zu MiB%s)`, and unlinks when `is_parts` is true.
-- Line `2274`: `pcl_save` refuses before allocation if `q >= PL_MAX_BYTES`.
-- Line `2283`: `pcl_save` refuses after `vkGetPipelineCacheData` returns `VK_SUCCESS` if `n >= PL_MAX_BYTES`.
+- `static const size_t PL_MAX_BYTES = (size_t)1024u << 20;`
+- `pl_slurp` rejects files at or above the caller’s exclusive limit before allocating memory. Only oversized shader parts are removed.
+- `pcl_save` refuses before allocation if `q >= PL_MAX_BYTES`.
+- `pcl_save` refuses after `vkGetPipelineCacheData` returns `VK_SUCCESS` if `n >= PL_MAX_BYTES`.
 
 Redundant prose comments nearby were trimmed so `vka_pso.c` stayed at **`3002 -> 3002` lines** in commit `984e7e226a` (`0` net C lines added, zero statement packing; `3018` lines at current HEAD `005ea8a80e` after subsequent unrelated commits).
 
@@ -83,8 +83,9 @@ Redundant prose comments nearby were trimmed so `vka_pso.c` stayed at **`3002 ->
 | Scenario | Condition | Action Taken | Disk State After |
 |---|---|---|---|
 | Load normal `.parts` | `sz < 1024 MiB` | Reads into memory normally | Kept |
-| Load oversized `.parts` / `.parts.delta` | `sz >= 1024 MiB` (`is_parts == true`) | Skips read, logs `not read (cap 1024 MiB, removing)` | **Unlinked** (rebuilds cleanly) |
-| Load oversized non-parts file | `sz >= 1024 MiB` (`is_parts == false`) | Skips read, logs `not read (cap 1024 MiB)` | Kept |
+| Load oversized `.parts` / `.parts.delta` | `sz >= 1024 MiB` (`is_parts == true`) | Skips read, logs `not read (maximum 1073741823 bytes, removing)` | **Unlinked** (rebuilds cleanly) |
+| Load oversized history (.hot or .tf) | Larger than the header plus 4096 or 64 records respectively | Skips allocation and read | Kept |
+| Load oversized other non-parts file | `sz >= 1024 MiB` (`is_parts == false`) | Skips read, logs `not read (maximum 1073741823 bytes)` | Kept |
 | Pre-save size query | `q >= 1024 MiB` | Logs `save refused` **before** `malloc` | No oversized write |
 | Post-`vkGetPipelineCacheData` check | `gr == VK_SUCCESS && n >= 1024 MiB` | Logs `save refused`, skips write | No oversized write |
 
@@ -152,7 +153,7 @@ When reviewing a crash zip from a Mali or PanVK phone, distinguish all three fai
 
 1. **Driver crash inside compiler:** Look for `SIGSEGV` in `libGLES_mali.so` (`cmpbe_v2_compile_multiple_shaders`) or `libvulkan_panfrost.so` (`vk-psoprep*`). With `prep_guard`'s updated wording, the next launch reports `low memory or driver crash?` rather than claiming OOM.
 2. **True memory pressure / LMK kill:** Check Android `last-exit` reason (`REASON_LOW_MEMORY`) and peak PSS/RSS right before termination alongside `ram_total_mb`.
-3. **Oversized pipeline cache:** Look for `not read (cap 1024 MiB, removing)` or `save refused` lines referencing `.parts` / `.parts.delta`. One clean rebuild replaces the oversized file instead of looping on disk.
+3. **Oversized pipeline cache:** Look for `not read (maximum 1073741823 bytes, removing)` or `save refused` lines referencing `.parts` / `.parts.delta`. One clean rebuild replaces the oversized file instead of looping on disk.
 
 ## Follow-up: `4 MiB` downward SSBO virtual-pool mirror
 

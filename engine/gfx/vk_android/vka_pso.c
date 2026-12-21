@@ -265,7 +265,8 @@ static _Atomic uint32_t g_sw_new; static _Atomic int g_sw_open;   // the records
 static _Atomic int g_sw_on = -1, g_sw_dirty, g_sw_loaded, g_sw_wait; static char g_sw_path[1200]; static uint32_t g_sw_hot_n; static _Atomic uint32_t g_sw_hot_done; static int g_sw_only;
 static _Atomic int g_pw_counting;   // the prewarm threads count into g_pw_processed: only while the start waits for them (pp_prepare counts its own there after)
 static __thread uint64_t t_sw_h;   // the record a prewarm thread is making (gfx_obtain / cs_obtain keep it in the entry for sw_used)
-struct gval; static int sw_on(void); static void sw_path(void); static void sw_load(void); static void sw_save(void); static void sw_wait_hot(void); static void sw_used(struct gval *g); static void sw_run_add(uint64_t h, int learned); static void *pl_slurp(const char *path, size_t *n);
+static const size_t PL_MAX_BYTES = (size_t)1024u << 20;
+struct gval; static int sw_on(void); static void sw_path(void); static void sw_load(void); static void sw_save(void); static void sw_wait_hot(void); static void sw_used(struct gval *g); static void sw_run_add(uint64_t h, int learned); static void *pl_slurp(const char *path, size_t *n, size_t limit);
 static void sw_tf_note(vka_shader *const sh[5], const void *kb, uint32_t klen);   // Smoother next start: a capture pipeline made while the game ran
 static pthread_mutex_t g_pw_start_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -886,7 +887,7 @@ static void heap_purge(void);
 
 static int shard_open_file(const char *path, size_t *out_bytes, VkPipelineCache *out_cache) {
     size_t n = 0;
-    void *d = pl_slurp(path, &n);
+    void *d = pl_slurp(path, &n, PL_MAX_BYTES);
     if (!d || n <= 32) { free(d); return 0; }
     uint32_t hl, ver, vendor, devid;
     uint8_t uuid[VK_UUID_SIZE];
@@ -1574,16 +1575,16 @@ static void sw_path(void) {
 }
 static void sw_load_now(void) {   // the file of the runs before, once (sw_load, vka_pso_watch_learn)
     if (!g_sw_path[0] || atomic_exchange(&g_sw_loaded, 1)) return;
-    size_t len = 0; uint8_t *d = pl_slurp(g_sw_path, &len);
+    size_t len = 0; uint8_t *d = pl_slurp(g_sw_path, &len, sizeof(pn_sw_hdr) + PN_SW_MAX * sizeof(pn_sw_ent) + 1);
     pn_sw_ent *e = NULL; size_t n = 0; uint64_t lib = 0;
     const char *why = d ? pn_sw_parse(d, len, vka_pw_layout(), &e, &n, &lib) : NULL;
-    int had = d != NULL;
-    free(d);
-    if (!had) VLOG("Smoother next start: on, %s none yet (written as this run uses pipelines)", g_sw_path);
+    if (!d) VLOG("Smoother next start: on, %s none yet (written as this run uses pipelines)", g_sw_path);
     else if (why) VLOG("Smoother next start: on, %s %s: not used (this run's replaces it)", g_sw_path, why);
     else VLOG("Smoother next start: on, %s: %zu pipelines of the runs before%s", g_sw_path, n, lib && g_pc_lib && lib != g_pc_lib ? " (another shader library: what it no longer has is skipped)" : "");
+    free(d);
     pthread_mutex_lock(&g_sw_mu); free(g_sw_old); g_sw_old = e; g_sw_oldn = n; g_sw_next = (uint32_t)n; pthread_mutex_unlock(&g_sw_mu);
-    size_t tl = 0; uint8_t *td = pl_slurp(g_sw_tf_path, &tl);
+    size_t tl = 0;
+    uint8_t *td = pl_slurp(g_sw_tf_path, &tl, sizeof(pn_swtf_hdr) + PN_SWTF_MAX * sizeof(pn_swtf_ent) + 1);
     pn_swtf_ent *te = NULL; size_t tn = 0, tskip = 0;
     const char *twhy = td ? pn_swtf_parse(td, tl, vka_pw_layout(), &te, &tn, &tskip) : NULL;
     if (td && twhy) VLOG("Smoother next start: %s %s: not used", g_sw_tf_path, twhy);
@@ -2307,15 +2308,14 @@ static int pl_add(uint64_t h) {   // 1 = new; under g_pl_mu
     g_pl_set[j] = h; g_pl_n++;
     return 1;
 }
-static const size_t PL_MAX_BYTES = (size_t)1024u << 20;
-static void *pl_slurp(const char *path, size_t *n) {
+static void *pl_slurp(const char *path, size_t *n, size_t limit) {
     *n = 0;
     FILE *f = path && *path ? fopen(path, "rb") : NULL; if (!f) return NULL;
     fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
-    if (sz >= (long)PL_MAX_BYTES) {
+    if (sz >= (long)limit) {
         fclose(f);
         int is_parts = (g_pcl_path[0] && !strcmp(path, g_pcl_path)) || (g_pcd_path[0] && !strcmp(path, g_pcd_path));
-        VRED_ONCE("%s is %ld MiB: not read (cap %zu MiB%s)", path, sz >> 20, PL_MAX_BYTES >> 20, is_parts ? ", removing" : "");
+        VRED_ONCE("%s is %ld bytes: not read (maximum %zu bytes%s)", path, sz, limit - 1, is_parts ? ", removing" : "");
         if (is_parts) unlink(path);
         return NULL;
     }
@@ -2439,14 +2439,14 @@ static void pcl_open(void) {
     size_t shard_bytes = 0;
     shard_discover(&shard_bytes);
     // The pairs: 16 bytes a row (the vertex key, the pixel key, each its 16 hexadecimal digits as bytes)
-    size_t pn = 0; uint8_t *pd = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_PAIRS), &pn) : NULL;
+    size_t pn = 0; uint8_t *pd = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_PAIRS), &pn, PL_MAX_BYTES) : NULL;
     // and the profile's program list (DM_PROFILE_PROGRAMS: games/<id>/vk_programs.bin, PNTPGRP3 16-byte header + 144-byte records or legacy 64-byte records): the
     // programs the game sets that its files do not pair, and the states its draws asked for; after the pairs, as one list
-    size_t qn = 0; uint8_t *qd = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_PROGRAMS), &qn) : NULL; size_t nq = plearn_parse(qd, qn, NULL, 0, NULL);
+    size_t qn = 0; uint8_t *qd = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_PROGRAMS), &qn, PL_MAX_BYTES) : NULL; size_t nq = plearn_parse(qd, qn, NULL, 0, NULL);
     // PEANUTS: and the programs the profile's pso_manifest.tsv recorded in real play (DM_PROFILE_MANIFEST, made by the launcher from its R rows: dev.peanuts.build.ProfileManifest,
     // the same 64-byte records with their samples and alpha to coverage): the real pixel shaders where the pairs hold only a cover. 12,465 programs over 55 profiles,
     // 7,510 of them in no pair table (2026-12-06). Appended to the program list, so they share its hash in the stamp
-    size_t mn = 0; uint8_t *md = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_MANIFEST), &mn) : NULL; size_t nm = mn / sizeof(prec);
+    size_t mn = 0; uint8_t *md = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_MANIFEST), &mn, PL_MAX_BYTES) : NULL; size_t nm = mn / sizeof(prec);
     size_t ncps = 0, all_pairs = pn / 16; g_npairs = pd ? (PSO_CFG_GET(pso_prep_cover, true) ? all_pairs : vkpc_drop_cover(pd, all_pairs, &ncps)) : 0;   // PEANUTS: the pixel-input cover pairs left out
     if (nm) VLOG("shader parts: %zu programs of the profile's real-play manifest (DM_PROFILE_MANIFEST) added to the preparing step", nm);   // PEANUTS
     if (g_npairs < all_pairs) VLOG("shader parts: %zu of the profile's %zu pairs left out of the preparing step: vertex shaders paired only with %zu pixel-input cover shader(s) "
@@ -2467,7 +2467,7 @@ static void pcl_open(void) {
         g_npairs += nm;
     }
     free(pd); free(qd); free(md);
-    size_t ln = 0; uint8_t *ld = pl_slurp(g_pl_path, &ln);
+    size_t ln = 0; uint8_t *ld = pl_slurp(g_pl_path, &ln, PL_MAX_BYTES);
     pthread_mutex_lock(&g_pl_mu);
     for (size_t i = 0; i < g_npairs; i++) pl_add(lrec_hash(&g_pairs[i]));
     int l_leg = 0;
@@ -2479,7 +2479,7 @@ static void pcl_open(void) {
     free(ld);
     // The stamp: how far the lists were compiled into this cache file, for which library and pairs
     char sp[1200]; snprintf(sp, sizeof sp, "%s.done", g_pcl_path);
-    size_t sn = 0; pstamp *st = g_pcl_path[0] ? pl_slurp(sp, &sn) : NULL;
+    size_t sn = 0; pstamp *st = g_pcl_path[0] ? pl_slurp(sp, &sn, PL_MAX_BYTES) : NULL;
     uint32_t pdone = 0, ldone = 0;
     // a cache of another library or list, or one whose stamp is gone, is kept (it was started empty): the driver keys the parts by their shaders' bytes and state,
     // so the lists are walked again and the parts of unchanged shaders are found in it instead of compiled (a fraction of a millisecond each against 10-22 ms); only
@@ -2520,7 +2520,7 @@ static void pcl_open(void) {
     if (pdone > g_npairs) pdone = (uint32_t)g_npairs;
     if (ldone > g_nlearn) ldone = (uint32_t)g_nlearn;
     atomic_store(&g_pairs_done, pdone); atomic_store(&g_learn_done, ldone);
-    void *data = n ? pl_slurp(g_pcl_path, &n) : NULL;
+    void *data = n ? pl_slurp(g_pcl_path, &n, PL_MAX_BYTES) : NULL;
     if (data && n > 32) {
         VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = data};
         VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl);
@@ -2584,7 +2584,7 @@ static void pcl_open(void) {
     // the parts the last runs compiled while the game ran (<parts>.delta, pcl_save): merged into the main cache, which pcl_fold saves before the game. A delta that
     // does not read or merge: the learned programs it held count as not prepared (the stamp's learn_main), so this start prepares them again
     if (g_pcl_path[0]) snprintf(g_pcd_path, sizeof g_pcd_path, "%s.delta", g_pcl_path);
-    size_t dn = 0; void *dd = g_pcl ? pl_slurp(g_pcd_path, &dn) : NULL; int dok = 0;
+    size_t dn = 0; void *dd = g_pcl ? pl_slurp(g_pcd_path, &dn, PL_MAX_BYTES) : NULL; int dok = 0;
     if (dd && dn > 32 && vk.vkMergePipelineCaches && vk.vkDestroyPipelineCache) {
         uint32_t hl, ver, vendor, devid; uint8_t uuid[VK_UUID_SIZE];
         memcpy(&hl, dd, 4); memcpy(&ver, (uint8_t *)dd + 4, 4); memcpy(&vendor, (uint8_t *)dd + 8, 4); memcpy(&devid, (uint8_t *)dd + 12, 4); memcpy(uuid, (uint8_t *)dd + 16, VK_UUID_SIZE);
