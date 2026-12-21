@@ -451,7 +451,6 @@ const NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET: u32 = 0x40;
 
 const NVN_ASTC_DISALLOWED_FLAGS: u32 = NVN_TEXTURE_FLAGS_DISPLAY
     | NVN_TEXTURE_FLAGS_VIDEO_DECODE
-    | NVN_TEXTURE_FLAGS_IMAGE
     | NVN_TEXTURE_FLAGS_LINEAR
     | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
 
@@ -481,6 +480,11 @@ pub enum PnBcnAstcReason {
 
 /// Returns the reason an NVN BC1/BC2/BC3/BC7 texture is eligible or skipped for GPU transcoding
 /// to ASTC 4x4.
+///
+/// `IMAGE` (`0x4`) is allowed in plain CPU-tracked pools because `vk_android` lazily demotes
+/// the image back to a native/decoded format if it is actually used as storage, copy target,
+/// render target, or through an incompatible alias. It remains rejected in virtual pools
+/// (`is_sparse_pool`).
 ///
 /// Non-residency `SPARSE`-flagged BC1/BC2/BC3/BC7 textures are allowed in plain CPU-tracked
 /// pools (including `SPARSE | COMPRESSIBLE`) and in virtual pools (`is_sparse_pool`) when
@@ -525,6 +529,7 @@ pub fn bcn_astc_reason(
         return PnBcnAstcReason::Target;
     }
     if (flags & NVN_ASTC_DISALLOWED_FLAGS) != 0
+        || (is_sparse_pool && (flags & NVN_TEXTURE_FLAGS_IMAGE) != 0)
         || (is_sparse_pool
             && (flags & NVN_TEXTURE_FLAGS_SPARSE) != 0
             && (flags & NVN_TEXTURE_FLAGS_COMPRESSIBLE) != 0)

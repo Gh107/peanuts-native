@@ -278,16 +278,23 @@ static int bcn_astc_on(void) {
     }
     return v >= 0 ? v : vka_hal_bcn_astc();
 }
-enum { ASTC_BL_CAP = 512 };
+enum { ASTC_BL_CAP = 4096 };
 static const void *g_astc_bl[ASTC_BL_CAP];
 static uint32_t g_astc_bl_pos;
+static int g_astc_bl_full;
+static _Thread_local int g_astc_no_img;
 static void astc_bl_add_locked(const void *addr) {
-    if (!addr) return;
+    if (!addr || g_astc_bl_full) return;
     for (int i = 0; i < ASTC_BL_CAP; i++) if (g_astc_bl[i] == addr) return;
     g_astc_bl[g_astc_bl_pos] = addr;
     g_astc_bl_pos = (g_astc_bl_pos + 1u) % ASTC_BL_CAP;
+    if (!g_astc_bl_pos) {
+        g_astc_bl_full = 1;
+        VRED_ONCE("astc transcode: blacklist table full (%d entries); stopping new ASTC transcodes", ASTC_BL_CAP);
+    }
 }
 static int astc_bl_has_locked(const void *addr) {
+    if (g_astc_bl_full) return 1;
     if (!addr) return 0;
     for (int i = 0; i < ASTC_BL_CAP; i++) if (g_astc_bl[i] == addr) return 1;
     return 0;
@@ -493,15 +500,10 @@ static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int le
 }
 
 // ---------- Learned view formats ----------
-// Textures of one memory and shape share one image (same_shape) when the image's format list takes their formats: content passes between them through it, whatever the
-// operation (draws, copies, clears, presents, write-back). Images keep Adreno's compression with a short format list (own format, sRGB twin) instead of a bare
-// MUTABLE_FORMAT, and an image cannot take a new format once made, so the formats are learned: a texture of another format over the memory (same_shape), or a view asked
-// in a format outside the list (vka_view: a texture view's own format), records the pair (image format, other format, size), and every image made from then on with that
-// format and size takes the other format in its list (MUTABLE_FORMAT; that image loses UBWC). The pairs are kept in $DM_TEMP/vk_view_formats.txt, so the next run makes
-// the image right from its first use. Meanwhile the texture gets its own image (same_shape), and a view keeps the fallback to the image's own format ([RED]) for the life
-// of an image made before the pair was learned (its views are in use; replacing it would mean rebinding every view and descriptor); so it stays in a run without DM_TEMP,
-// or with VL_PER_IMAGE formats learned for that image format and size. The table (crates/rt-texture viewlearn.rs) holds 512 pairs; a full one gives the place of the pair
-// used longest ago (it held 64 and learned nothing more: Mario Kart 8 Deluxe's many render target sizes filled it in its first race).
+// Textures of one memory and shape share one image (same_shape) when its format list takes their formats (draws, copies, clears, presents, write-back).
+// Images keep Adreno compression with a short format list (own format, sRGB twin) rather than bare MUTABLE_FORMAT; since formats cannot be added later, another-format textures (same_shape) or views (vka_view) record the (image format, other format, size) pair so new images include it (MUTABLE_FORMAT, losing UBWC).
+// Pairs persist in $DM_TEMP/vk_view_formats.txt for future runs. Existing images keep their fallback ([RED]) since replacing them would require rebinding views/descriptors (so it stays without DM_TEMP or past VL_PER_IMAGE pairs).
+// The table (crates/rt-texture viewlearn.rs) holds 512 pairs and evicts the least recently used (64 filled during the first race).
 // A pair is taken (learned, or read from the file) only when both formats are uncompressed colour formats (kind 0) of one texel size: a format list may hold only formats
 // compatible with the image's, and a bad pair in the file (an older build's, a hand edit) would break that rule on every image of its format in every run. The file is
 // written whole (a temporary file renamed over it), so a run that ends while writing leaves the old one. DM_VK_VIEW_LEARN=0: nothing learned or read (views in the image's
@@ -560,14 +562,11 @@ static uint64_t g_rows_up;   // bytes of partial row re-uploads (upload_rows_tra
 
 // ---------- Sparse textures: images of their mapped levels ----------
 // A sampled texture of a sparse virtual pool holds what the physical pages mapped behind it hold (hle_nvn.c), and games map only part of it: Mario Kart World's 8192x8192 x 68-layer
-// ASTC 8x8 arrays (1.45 GB each, 12 levels) have 25 to 130 MB mapped at the title, its levels from 2048 or 1024 texels down; 45 such textures were 8.8 GB uploaded in one frame
-// ("Sparse texture arrays made at their full size" in peanuts-docs/reference/nvn-objects.md). Vulkan's answer, sparse residency, does not fit them on the Adreno 840: its 3 GiB of sparse
-// address space is under the 6.8 GB these textures span. So the image holds only the levels where pages are mapped: image level 0 is the texture's finest level with a mapped
-// page in any layer (base), the finer ones are left out. A view or a target of a left-out level starts at the image's level 0 (the finest data there is). Sampling with an
-// implicit level of detail picks the same texels as with the whole chain (normalized coordinates on an image 2^base times smaller: the level of detail is base lower, which is
-// the level the image numbers from 0), except that the levels finer than base read base; an explicit level of detail, a texel fetch with a level or a size query sees the image's
-// numbering (open, nvn-objects.md). Each level and layer is uploaded from the page table only when its pages or mappings change, unmapped pages as zero texels; when a finer level
-// is mapped the image is made again with it (rebase), and when the finest mapped level becomes two or more levels coarser it is made again without the finer ones, which frees them.
+// ASTC 8x8 arrays (1.45 GB each, 12 levels) have 25 to 130 MB mapped at the title, its levels from 2048 or 1024 texels down; 45 such textures were 8.8 GB uploaded in one frame ("Sparse texture arrays made at their full size" in peanuts-docs/reference/nvn-objects.md).
+// Vulkan's answer, sparse residency, does not fit them on the Adreno 840 (3 GiB sparse space < 6.8 GB). So the image holds only the levels where pages are mapped: image level 0 is the finest level with a mapped page in any layer (base); finer ones are left out.
+// A view or target of a left-out level starts at image level 0. Sampling with implicit LOD picks the same texels (normalized coords on an image 2^base smaller shift LOD by -base), except levels finer than base read base; explicit LOD, texelFetch level, or size queries see image numbering (open, nvn-objects.md).
+// Each level and layer uploads from the page table only when its pages or mappings change, unmapped pages as zeros.
+// When a finer level is mapped the image is remade with it (rebase); when the finest mapped level becomes two or more levels coarser it is remade without the finer ones, freeing them.
 static int sparse_sampled(const tex_t *t, const vka_fmt *f) {   // a sparse pool's texture whose content is its storage (storage_mode ST_SPARSE)
     const nvn_texdesc *d = &t->d;
     return t->mem && t->pool && pool_sparse(t->pool) && d->samples <= 1 && f->kind < 3 && d->target != NVN_TEXTURE_TARGET_BUFFER
@@ -654,8 +653,14 @@ static vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {
         VRED("sparse texture serial %llu %ux%u format %#x: dense from level %u (levels %u-%u left out: the sparse address space is full)", (unsigned long long)t->serial, t->d.width, t->d.height, t->d.format, b, base, b - 1); }
     return im;
 }
-// res: a sparse residency image; *why (with res, on NULL): 1 = the sparse address space is full, 2 = refused otherwise (a dense one may be made), 3 = the format has no sparse
-// residency at this shape (a dense one may be made)
+static vka_img *img_create_no_astc(const tex_t *t, const vka_fmt *f, uint32_t base) {
+    int saved = g_astc_no_img;
+    g_astc_no_img = 1;
+    vka_img *im = img_create(t, f, base);
+    g_astc_no_img = saved;
+    return im;
+}
+// res: a sparse residency image; *why (with res, on NULL): 1 = sparse address space full, 2 = refused otherwise (dense allowed), 3 = format lacks sparse residency at this shape (dense allowed)
 static VkFormat class_twin(VkFormat v, int cls);
 // PEANUTS: DM_VK_UBWC_RAWVIEW (default 1, every game; found on Xenoblade Chronicles: Definitive Edition): raw uint views of packed 4-byte formats (class_twin) and uncompressed
 // images that hold one (img_create_ rawv). 0: both as before. Read once with the device (restart)
@@ -703,7 +708,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
         }
     }
     int astc_decided = 0;
-    if (!res && !tbuf && !is_vid && !is3d && !is1d && !g_rswant && !compressed(f) && vka_bcn_is_nvn(d->format) &&
+    if (!res && !tbuf && !is_vid && !is3d && !is1d && !g_rswant && !g_astc_no_img && !compressed(f) && vka_bcn_is_nvn(d->format) &&
         !(im->vpool && t->L.size > (16u << 20)) && (bcn_astc_on() || !V.astc_4x4)) {
         uint32_t areason = pn_tex_bcn_astc_reason(d->format, (uint32_t)d->target, (uint32_t)d->flags,
                                                   im->samples, im->vpool != NULL, has_uncomp_alias != 0,
@@ -715,7 +720,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
             }
         }
         if (areason == PN_TEX_ASTC_OK) {
-            int bl_hit = astc_bl_has_locked(bl_addr);
+            int bl_hit = astc_bl_has_locked(bl_addr) || (t->mem && astc_bl_has_locked(t->mem));
             if (bl_hit) {
                 atomic_fetch_add_explicit(&g_astc_skip_bl, 1, memory_order_relaxed);
             } else if (!vka_bcn_astc_init) {
@@ -957,11 +962,8 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
 
 // Where a new image's content comes from (nvn_mtl.m tex_mtl_, tex_from_storage, tex_cpu_content, tex_init_fill, tex_linear). On the Switch a texture is its storage: the GPU reads
 // what the pool holds, whoever wrote it. The replay keeps images in memory of their own, so content the CPU put into the storage is copied in:
-//   ST_TRACK: uploaded now and again whenever the CPU writes its pages (write-protected after each upload, nvn_dirty.c; vka_tex_prepare re-uploads at the next submission):
-//     a packaged layout (BNTX assets: the game loads the file into the pool and sets the layout; only compressed formats used to be uploaded, so every uncompressed asset
-//     texture, font sheets among them, read zeros: Donkey Kong Bananza's menus had their panels but no text), CPU-written ones (WriteTexels, packaged data), linear textures in a
-//     pool the CPU can write (Metal makes those on the pool buffer itself: SMBW's glyph cache, rasterized into an R8 linear texture by the CPU), and block-compressed textures
-//     whose storage holds data at their first use (the GPU cannot render into them)
+//   ST_TRACK: re-uploaded whenever CPU writes its pages (write-protected after each upload, nvn_dirty.c; vka_tex_prepare re-uploads next submission):
+//     packaged layout (BNTX assets; uncompressed font sheets included), CPU-written (WriteTexels, packaged data), linear textures in CPU-writable pools, and BC textures with non-zero data at first use.
 //   ST_FILL: uploaded once: what a CPU_NO_ACCESS or CPU_UNCACHED pool, or a range the CPU flushed before the first use, holds (the CPU cannot or did not say it would write it again)
 //   ST_ZERO: GPU content (render targets, copy destinations): cleared
 // PEANUTS(upstream-candidate): GPU-only writes end tracking. A streamed mip mirrored into guest storage is not GPU-only. DM_VK_TEX_TRACK=0 uploads ST_TRACK textures once (no write protection).
@@ -1807,12 +1809,9 @@ static void copy_bound(vka_img *im, VkCommandBuffer cb, const vka_span *s, uint3
     }
     if (n) vk.vkCmdCopyBufferToImage(cb, s->buf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg);
 }
-// Levels and layers of a sparse texture's image whose pages or mappings changed since (gen, stamp), or all of them, gathered from the page table and deswizzled by bands:
-// a band is one row of GOB blocks (8 << block height block rows), which is one range of the storage. Bands with nothing mapped are zero texels from the zero buffer, bands that
-// did not change (all = 0) are left alone, and runs of mapped bands go through scratch memory of at most 16 MiB a run, gathered from the page table (unmapped pages of a
-// band as zero texels): the staging is about what is mapped, never a whole level (Mario Kart World 1.8.0's 6144x6144 RGBA8 array levels, 144 MiB each, have about half of
-// their pages mapped at boot, and its 8192x8192 x68 arrays' levels a few MiB in all). 3D textures go by whole levels, as before. Each run is a point where the upload
-// batch may go to the queue (vka_up_point)
+// Sparse levels/layers whose pages or mappings changed since (gen, stamp), or all of them, gathered from the page table and deswizzled by bands (one row of GOB blocks: 8 << block height block rows, one storage range).
+// Unmapped bands use the zero buffer; unchanged bands (all = 0) are skipped; runs of mapped bands stage through at most 16 MiB scratch with unmapped pages zeroed (staging matches mapped bytes, not whole levels: e.g. 6144x6144 RGBA8 arrays 144 MiB/level half-mapped, 8192x8192x68 arrays a few MiB total).
+// 3D textures go by whole levels, as before. Each run is a point where the upload batch may go to the queue (vka_up_point).
 static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, uint64_t stamp, int all, int bind_only) {
     const nvn_texdesc *d = &im->d; const vka_fmt *f = &im->f; uint64_t mem = (uint64_t)(uintptr_t)im->mem;
     int bcn_fb = vka_bcn_is_nvn(d->format) && !compressed(f);
@@ -1906,7 +1905,7 @@ out:
              (unsigned long long)im->serial, im->d.width, im->d.height, im->layers, im->base, im->levels, im->base + im->levels, d->format, nsub, nzero, up / 1048576.0, zeroed / 1048576.0, mapped / 1048576.0, all ? "" : " (changed since the last upload)");
 }
 static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes);
-static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags);
+static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool);
 static void upload_sparse(vka_img *im, VkCommandBuffer cb, int all) {   // generation and stamp, protect the physical pages behind it, then read (nvn_mtl.m pkg_upload)
     uint64_t gen = im->vgen, stamp = im->stamp;
     im->vgen = nvn_sparse_gen(); im->stamp = nvn_dirty_now(); nvn_sparse_protect(im->vpool, (uint64_t)(uintptr_t)im->mem, im->L.size);
@@ -1918,7 +1917,7 @@ static void upload_sparse(vka_img *im, VkCommandBuffer cb, int all) {   // gener
             atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
             return;
         }
-        if (!astc_demote_locked(im, cb, "sparse dispatch failed", 1, 0)) return;
+        if (!astc_demote_locked(im, cb, "sparse dispatch failed", 1, 0, 1)) return;
         all = 1;
     }
     upload_sparse_parts(im, cb, gen, stamp, all, 0);
@@ -1956,7 +1955,7 @@ static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     if ((im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !im->astc_transcode) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it: its storage use and learned formats stay; ASTC Path B adds synthetic storage)
     vka_fmt rf = im->f;
     if (im->astc_transcode) { vka_fmt uf; if (vka_fmt_of(im->d.format, &uf)) rf = uf; }
-    vka_img *n = img_create(&t, &rf, base);
+    vka_img *n = im->astc_transcode ? img_create(&t, &rf, base) : img_create_no_astc(&t, &rf, base);
     if (!n) return 0;
     // Going finer but the address space (which still counts this image's own) did not take it: the image stays as it is, rather than one at a coarser level or dense
     // (and a sparse image is not swapped for a dense one from a finer level: a large memory jump when only the residency image was refused)
@@ -2060,31 +2059,25 @@ void vka_tex_big_stats(char *b, size_t n) {
 }
 
 // ---------- Zero-shared images ----------
-// A large image whose content is the GPU's (ST_ZERO: render targets, copy destinations, shader images) holds zeros until the GPU first writes it, and many engines make such
-// targets long before they draw into them, or never: Mario Kart World 1.8.0 keeps four 16384² R8 terrain targets (341 MiB each, flags SPARSE | COMPRESSIBLE, no sparse
-// residency for 8-bit formats on the Adreno 840) and about 300 MB of other cleared images that its scene never writes. On the Switch such a texture costs only its pool
-// storage. So a new image of at least 4 MiB (NVN storage bytes) that is dense, single-sampled, not 3D, not block-compressed, not linear and not a display
-// texture, made with ST_ZERO content, is created with VK_IMAGE_CREATE_ALIAS_BIT and bound at offset 0 of one zeroed allocation per identical create info (vka_imgmem.c
-// vka_imem_bind_zero; Vulkan's "Memory Aliasing": images of identical create info with ALIAS_BIT bound at the same offset read the memory alike). Each image's first use clears
-// it to zero behind a full barrier as before (zeros onto zeros, which also sets that image's layout and the driver's compression metadata). Before its first write (vka_tex_own:
-// an attachment at render-pass begin, a clear, a copy or blit destination, a buffer-to-image copy, a shader image, a CPU re-upload) it gets memory of its own (img_own): a new
-// image of the same texture, cleared to zero in the upload batch (nothing recorded before reads it), swapped in place as img_storage_upgrade does (every serial and view that
-// shares it follows; the recording memo and the texture IDs that name it are made again), the old one destroyed after the submission, or once its holders let it go.
-// A write that comes without it is logged [RED] (vka_img_written_at). DM_VK_ZSHARE=0 (live: images made from then on): every image has memory of its own, as before
+// A large GPU-content image (ST_ZERO: render targets, copy destinations, shader images) holds zeros until first write, and engines often allocate them long before drawing or never (e.g. four 16384² R8 targets at 341 MiB each, flags SPARSE | COMPRESSIBLE, no 8-bit sparse residency on Adreno 840, plus ~300 MB never written).
+// On the Switch such a texture costs only its pool storage. So a new dense, single-sampled, non-3D, non-BC, non-linear, non-display ST_ZERO image >= 4 MiB (NVN storage bytes) gets VK_IMAGE_CREATE_ALIAS_BIT and binds at offset 0 of one zeroed allocation per identical create info (vka_imgmem.c vka_imem_bind_zero; Vulkan Memory Aliasing).
+// Each image's first use clears it to zero behind a full barrier (also setting layout and compression metadata).
+// Before its first write (vka_tex_own: attachment at render-pass begin, clear, copy/blit dst, buffer-to-image copy, shader image, CPU re-upload) it gets memory of its own (img_own): a new image cleared to zero in the upload batch, swapped in place as img_storage_upgrade does (serials and views follow; recording memo and texture IDs rebuilt), old one destroyed after submission or last hold.
+// A write without it logs [RED] (vka_img_written_at). DM_VK_ZSHARE=0 (live: images made from then on): every image has memory of its own.
 static uint64_t g_zown;
-// A depth / stencil image's first content (its zero clear at its first use, img_first_use, or with the memory of its own a zero-shared one gets, img_own) is recorded into
-// the submission being recorded when no pass is open there, not into the upload batch: a clear has no staging for the batch to retire. On Turnip (Adreno 840, Mainline
-// Turnip v32) a depth image first cleared in the upload batch (another command buffer, earlier on the queue) and then cleared and drawn into with LRZ by a pass right after a
-// pass over another depth target lost the device (peanuts-docs/reference/rendering.md "Turnip hangs in the first 3D frame of a cold run"); with the clear in the pass's own command
-// buffer it did not. No valid-usage rule of ours was found broken (queue order, a full barrier at the batch's end), so this is a workaround for the driver, whose cause is
-// open; it holds for every driver
+// A depth / stencil image's first content (zero clear in img_first_use or img_own) is recorded into the current submission when no pass is open, not the upload batch (no staging to retire).
+// On Turnip (Adreno 840, Mainline v32) clearing depth in the upload batch before LRZ drawing after another depth pass lost the device (peanuts-docs/reference/rendering.md); recording in the pass's CB avoids it.
+// Cause open (no valid-usage rule found broken); applies to every driver.
 static int ds_here(const vka_img *im, VkCommandBuffer cb) { return im->f.kind >= 3 && cb && cb == vka_rp_cb() && !vka_rp_is_open(); }
 static int img_own(vka_img *im, VkCommandBuffer cb) {   // caller holds g_tmu; 1 = im has memory of its own
     if (!im->m.z) return 1;
     tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; t.L = im->L;
     if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it)
     VkCommandBuffer ucb = !vka_scr_up && !ds_here(im, cb) && cb && cb == vka_rp_cb() ? vka_up_begin() : VK_NULL_HANDLE, rc = ucb ? ucb : cb;
-    vka_img *n = rc ? img_create(&t, &im->f, im->base) : NULL;   // (g_zwant is 0: memory of its own)
+    vka_img *n = NULL;
+    if (rc) {
+        n = im->astc_transcode ? img_create(&t, &im->f, im->base) : img_create_no_astc(&t, &im->f, im->base);
+    }
     if (!n) { if (ucb) vka_up_end();
         static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("zero-shared image serial %llu %ux%u format %#x: no memory of its own (%.0f MiB%s): its writes go to the memory it shares", (unsigned long long)im->serial,
                                                                       im->w, im->h, im->d.format, im->m.size / 1048576.0, rc ? "" : ", no command buffer");
@@ -2352,7 +2345,7 @@ static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     uint32_t bw = (dst->w + dst->f.bw - 1) / dst->f.bw, bh = (dst->h + dst->f.bh - 1) / dst->f.bh;
     return src->w == bw && src->h == bh;
 }
-static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags);
+static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool);
 static int bc_alias_astc_check_locked(const vka_img *src, vka_img *dst, VkCommandBuffer cb) {
     if (!src || !dst || !dst->astc_transcode || src == dst || !src->mem || src->mem != dst->mem) return 0;
     if (compressed(&src->f) || src->levels != dst->levels || src->layers != dst->layers) return 0;
@@ -2360,7 +2353,7 @@ static int bc_alias_astc_check_locked(const vka_img *src, vka_img *dst, VkComman
     int sbpb = nvn_fmt_bpb(dst->d.format, &sbw, &sbh);
     uint32_t bw = (dst->w + (uint32_t)sbw - 1u) / (uint32_t)sbw, bh = (dst->h + (uint32_t)sbh - 1u) / (uint32_t)sbh;
     if ((int)src->f.bpb != sbpb || src->w != bw || src->h != bh) return 0;
-    return astc_demote_locked(dst, cb, "bc_alias", 0, 0);
+    return astc_demote_locked(dst, cb, "bc_alias", 0, 0, 0);
 }
 // PEANUTS begin: which queued BC alias writes a draw or dispatch reads (PR #824)
 static int bc_sync_src_matches_read_locked(vka_img *src, int id) {
@@ -2512,12 +2505,9 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
     vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     im->inited = 1;
     if (im->gl_ahb) return;   // PEANUTS: GL interop: GL draws its content (a linear buffer: the layout change keeps its bytes); nothing to clear or upload
-    // An image family's image (vka_imgfam.h vkif_heap_use): the allocation is zeroed whole at the first use of any of its images, so no later image, the one that made
-    // the allocation included, wipes what another drew; on the console a new description over the storage clears nothing. The image whose use came first takes its
-    // content as before but no clear (the bytes are zero, and a family image is uncompressed); a later one keeps the family's bytes (a GPU-only pool's storage holds
-    // nothing the CPU wrote: neither the clear nor the fill from storage). Without the buffer to zero it through, an image reaching past the bytes cleared so far is
-    // cleared over its own extent
-    // (content tracked from storage, ST_TRACK / ST_SPARSE, is uploaded as before, after the zeroing when its use is the first)
+    // Image family allocation (vka_imgfam.h vkif_heap_use): zeroed whole on first use of any image in it so no later image wipes what another drew (a new descriptor clears nothing on console).
+    // First-use image skips its own clear (already zero; family images are uncompressed); later images keep family bytes (GPU-only pools skip clear/fill). Without a buffer to fill, clear the new extent past cleared bytes.
+    // (ST_TRACK / ST_SPARSE storage-tracked content still uploads after zeroing on first use.)
     if (im->m.fam && cb) {
         VkBuffer zb; uint64_t zn; int fuse = vka_imem_fam_use(&im->m, &zb, &zn);
         if (fuse == VKIF_USE_ALL) { vk.vkCmdFillBuffer(cb, zb, 0, zn, 0); vka_barrier(cb); }
@@ -3129,10 +3119,8 @@ static int up_part_do(const up_part *q) {   // nonzero: not deswizzled or not de
     free(tmp);
     return bad;
 }
-// The cursor holds the batch size in its high word and the next index in its low word.
-// Claim both together: a delayed worker can see the same index in a smaller batch where that index is out of bounds.
-// Publishing the cursor makes the parts visible to a successful claim. If the same cursor recurs in a later batch,
-// the claim acquires that batch's parts. The owner can replace them only after the worker publishes its completion.
+// Cursor packs batch size (high word) and next index (low word) so a delayed worker never indexes a smaller batch out of bounds.
+// Publishing the cursor makes parts visible on claim; if reused in a later batch it acquires those parts, and the owner replaces them only after completion is published.
 static struct {
     pthread_mutex_t mu;
     pthread_cond_t cv, done_cv;
@@ -3243,9 +3231,9 @@ static void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (call
     uint64_t t0 = now_ns(), nb = 0; upload_(im, t, cb, &nb);
     atomic_fetch_add_explicit(&g_up_ns, now_ns() - t0, memory_order_relaxed); atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
 }
-static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags) {
+static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool) {
     if (!im) return 0;
-    const void *bl_addr = im->pool ? (const void *)im->pool : (const void *)im->mem;
+    const void *bl_addr = (bl_pool && im->pool) ? (const void *)im->pool : (im->mem ? (const void *)im->mem : (const void *)im->pool);
     astc_bl_add_locked(bl_addr);
     if (!im->astc_transcode) return 0;
     vka_fmt uf;
@@ -3358,7 +3346,7 @@ int vka_tex_demote_astc(vka_img *im, VkCommandBuffer cb, const char *why) {
         nvn_pool_use(0);
         return 0;
     }
-    int ok = astc_demote_locked(im, cb, why, cb != VK_NULL_HANDLE, 0);
+    int ok = astc_demote_locked(im, cb, why, cb != VK_NULL_HANDLE, 0, 0);
     if (ok && cb) astc_demote_fill_locked(im, cb, why);
     if (ok) im->holds++;
     pthread_mutex_unlock(&g_tmu);
@@ -3508,7 +3496,7 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
     if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) { uint64_t nb = 0; tbuf_rows_copy(im, t, cb, 0, im->h, &nb); *nbytes = nb; return; }   // PEANUTS: a buffer texture: its rows (img_create_)
     if (im->astc_transcode) {
         if (upload_bcn_astc(im, t, cb, nbytes)) return;
-        if (!astc_demote_locked(im, cb, "dispatch failed", 1, 0)) return;
+        if (!astc_demote_locked(im, cb, "dispatch failed", 1, 0, 1)) return;
     }
     if (!im->vpool && upload_mt(im, t, cb, nbytes)) return;   // (a sparse pool's storage is read through its page table below, never at its address)
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
@@ -4845,7 +4833,7 @@ static int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) {
             im->no_storage = 1;
             return 0;
         }
-        if (!astc_demote_locked(im, cb, "storage_upgrade", 1, NVN_TEXTURE_FLAGS_IMAGE)) return 0;
+        if (!astc_demote_locked(im, cb, "storage_upgrade", 1, NVN_TEXTURE_FLAGS_IMAGE, 0)) return 0;
         astc_demote_fill_locked(im, cb, "storage_upgrade");
         if (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) {
             im->no_storage = 1;
@@ -4861,7 +4849,7 @@ static int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) {
     // Subtract rb_holds (readbacks only keep the old VkImage via zold); t_decl_remake allows the present frame slot's hold too.
     if (!cb || !storage_able(im, need) || im->holds - (int)im->rb_holds > 1 + t_decl_remake) return 0;
     tex_t t = {0}; t.serial = im->serial; t.mem = im->mem; t.d = im->d; t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE; t.L = im->L;
-    vka_img *n = img_create(&t, &im->f, im->base);
+    vka_img *n = img_create_no_astc(&t, &im->f, im->base);
     if (!n) return 0;
     if (need && !img_lists(n, need)) {   // the pair is not in the table (full, or DM_VK_VIEW_LEARN=0): the image stays as it is
         g_img_bytes -= n->bytes; img_destroy(n); return 0; }
@@ -4936,7 +4924,7 @@ static int img_relist(vka_img *im, VkCommandBuffer cb, VkFormat v, int *put_off)
     if (!relist_cb_ok(cb) || im->holds - (int)im->rb_holds > 1) { *put_off = 1; return 0; }
     tex_t t = {0}; t.serial = im->serial; t.mem = im->mem; t.d = im->d; t.L = im->L;
     if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (storage use it was given, img_storage_upgrade, stays)
-    vka_img *n = img_create(&t, &im->f, im->base);
+    vka_img *n = img_create_no_astc(&t, &im->f, im->base);
     if (!n) { *put_off = 1; return 0; }
     if (!img_lists(n, v) || n->samples != im->samples || n->levels != im->levels || n->layers != im->layers || n->depth != im->depth || n->w != im->w || n->h != im->h ||
         ((im->usage & ~n->usage) & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) {
@@ -4999,9 +4987,12 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
     if (eager) {
         pthread_mutex_unlock(&g_tmu);
         nvn_pool_use(1);
+        int saved = g_astc_no_img;
+        if (e->img) g_astc_no_img = 1;
         g_first_sampled = !e->img;   // (a texture ID in the sampled table: a first use here is a sample, storage_sampled_content)   // PEANUTS(upstream-candidate)
         im = treg_dead(id, e) ? NULL : vka_tex_get(&e->t, cb);
         g_first_sampled = 0;
+        g_astc_no_img = saved;
         nvn_pool_use(0);
         if (im) { pthread_mutex_lock(&g_tmu); im->holds++; pthread_mutex_unlock(&g_tmu); }
     } else {
@@ -5361,8 +5352,11 @@ int vka_tex_csa_probe(const int *tids, const uint8_t *dims, const uint8_t *rws, 
     if (get_mask) {
         pthread_mutex_unlock(&g_tmu);
         nvn_pool_use(1);
+        int saved = g_astc_no_img;
+        g_astc_no_img = 1;
         for (int k = 0; k < nb; k++)
             if ((get_mask & (1u << k)) && !treg_dead(tids[k], &to_get[k])) vka_tex_get(&to_get[k].t, cb);
+        g_astc_no_img = saved;
         nvn_pool_use(0);
         pthread_mutex_lock(&g_tmu);
     }
@@ -5406,7 +5400,10 @@ VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t
     treg_ent e = *te;
     if (TEX_LIVE_BOOL(img_upgrade, 1)) e.t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;
     pthread_mutex_unlock(&g_tmu);
+    int saved = g_astc_no_img;
+    g_astc_no_img = 1;
     nvn_pool_use(1); vka_img *im = treg_dead(id, &e) ? NULL : vka_tex_get(&e.t, cb); nvn_pool_use(0);
+    g_astc_no_img = saved;
     if (!im) return VK_NULL_HANDLE;
     pthread_mutex_lock(&g_tmu);
     int dem = im->astc_transcode;
@@ -5535,7 +5532,10 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     if (stamp) *stamp = vksm_stamp_of(g_tmap_gen, e.t.serial);   // PEANUTS(upstream-candidate): snapshot under the registry lock
     if (storage && TEX_LIVE_BOOL(img_upgrade, 1)) e.t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // bound to an image slot: image intent (img_storage_upgrade)
     pthread_mutex_unlock(&g_tmu);
+    int saved = g_astc_no_img;
+    if (storage) g_astc_no_img = 1;
     nvn_pool_use(1); g_first_sampled = !storage; vka_img *im = treg_dead(id, &e) ? NULL : vka_tex_get(&e.t, cb); g_first_sampled = 0; nvn_pool_use(0);
+    g_astc_no_img = saved;
     if (!im) return VK_NULL_HANDLE;
     pthread_mutex_lock(&g_tmu);
     im->holds++;

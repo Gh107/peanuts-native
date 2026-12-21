@@ -414,8 +414,8 @@ fn bcn_astc_eligible_matrix() {
         PnBcnAstcReason::Flags
     );
 
-    // Rejected flags: DISPLAY, VIDEO_DECODE, IMAGE, LINEAR, LINEAR_RENDER_TARGET return Flags.
-    for flag in [0x1u32, 0x2, 0x4, 0x10, 0x40] {
+    // Rejected flags: DISPLAY, VIDEO_DECODE, LINEAR, LINEAR_RENDER_TARGET return Flags.
+    for flag in [0x1u32, 0x2, 0x10, 0x40] {
         assert!(!bcn_astc_eligible(0x42, 0x1, flag, 1, false, false, true));
         assert_eq!(
             bcn_astc_reason(0x42, 0x1, flag, 1, false, false, true),
@@ -423,14 +423,36 @@ fn bcn_astc_eligible_matrix() {
         );
     }
 
-    // SPARSE | IMAGE is still rejected as Flags, and SPARSE with an uncomp alias as UncompAlias.
+    // IMAGE (0x4) is allowed in plain pools (lazy demote in vk_android) and rejected in virtual
+    // pools, including SPARSE | IMAGE and SPARSE | COMPRESSIBLE | IMAGE combinations.
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x4, 1, false, false, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x4, 1, false, false, true),
+        PnBcnAstcReason::Ok
+    );
     assert_eq!(
         bcn_astc_reason(0x42, 0x1, 0x20 | 0x4, 1, false, false, true),
+        PnBcnAstcReason::Ok
+    );
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x28 | 0x4, 1, false, false, true),
+        PnBcnAstcReason::Ok
+    );
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x4, 1, true, false, true),
         PnBcnAstcReason::Flags
     );
     assert_eq!(
         bcn_astc_reason(0x42, 0x1, 0x20 | 0x4, 1, true, false, true),
         PnBcnAstcReason::Flags
+    );
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x28 | 0x4, 1, true, false, true),
+        PnBcnAstcReason::Flags
+    );
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x4, 1, false, true, true),
+        PnBcnAstcReason::UncompAlias
     );
     assert_eq!(
         bcn_astc_reason(0x42, 0x1, 0x20, 1, false, true, true),
@@ -553,7 +575,6 @@ fn bcn_astc_skip_histograms_and_ffi() {
     let flag_cases: [(u32, bool); 10] = [
         (0x01, false),
         (0x02, false),
-        (0x04, false),
         (0x10, false),
         (0x40, false),
         (0x01, true),
@@ -561,6 +582,7 @@ fn bcn_astc_skip_histograms_and_ffi() {
         (0x04, true),
         (0x10, true),
         (0x28, true),
+        (0x40, true),
     ];
     for (flags, vpool) in flag_cases {
         assert_eq!(
