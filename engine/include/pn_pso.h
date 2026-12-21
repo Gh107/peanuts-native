@@ -1193,6 +1193,25 @@ uint32_t *pn_pso_table_pool_alloc(const uint32_t *w,
                                   size_t errn);
 
 /**
+ * C ABI of [`rewrite_tbuf_atomics`].
+ *
+ * Returns:
+ * - `1` when rewritten (`*out_words` allocated via `malloc`, caller frees with `free`;
+ *   `*out_nwords` and `*out_mask` populated).
+ * - `0` when unchanged / fast-path (`*out_words = NULL`, `*out_nwords = 0`, `*out_mask = 0`).
+ * - `-1` on invalid arguments, out-of-memory, or panic.
+ *
+ * # Safety
+ * `words` must point to `nwords` readable `u32` words. `out_words`, `out_nwords`, and
+ * `out_mask` must be valid, writable, non-null pointers.
+ */
+int32_t pn_pso_tbuf_atomic_rewrite(const uint32_t *words,
+                                   size_t nwords,
+                                   uint32_t **out_words,
+                                   size_t *out_nwords,
+                                   uint64_t *out_mask);
+
+/**
  * 1 for a capture, 0 for none, -1 for an unsupported layout.
  * # Safety
  * ctl is null or readable for n bytes. out is writable and disjoint from ctl.

@@ -55,6 +55,8 @@ pub const PN_QUIRK_NO_SAMPLER_MINMAX: u32 = 1 << 12;
 pub const PN_QUIRK_NO_MIDPASS_SPLIT: u32 = 1 << 13;
 /// Driver lacks `occlusionQueryPrecise`: occlusion queries give only zero / nonzero.
 pub const PN_QUIRK_NO_OCCLUSION_PRECISE: u32 = 1 << 14;
+/// Proprietary ARM Mali driver wraps `R32ui`/`R32i` storage texel buffer atomic coordinates at 16 bits.
+pub const PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP: u32 = 1 << 15;
 
 /// Quirk bits with no reader yet, so `evaluate_hal` never sets them (a bit is set only where
 /// code acts on it). Each gets its reader with its phase: `SLOW_DYNAMIC_PIPELINE` with the
@@ -416,7 +418,8 @@ pub fn evaluate_hal(input: &PnHalProbeInput) -> PnHalProfile {
             quirks |= PN_QUIRK_SLOW_DYNAMIC_PIPELINE
                 | PN_QUIRK_PREFER_AFBC_READONLY
                 | PN_QUIRK_NO_IMAGE_ALIASING
-                | PN_QUIRK_NO_MIDPASS_SPLIT;
+                | PN_QUIRK_NO_MIDPASS_SPLIT
+                | PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP;
         }
         PnGpuBackend::MaliPanVk => {
             quirks |= PN_QUIRK_PREFER_AFBC_READONLY | PN_QUIRK_NO_MIDPASS_SPLIT;

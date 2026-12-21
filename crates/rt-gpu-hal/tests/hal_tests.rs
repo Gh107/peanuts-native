@@ -1151,3 +1151,34 @@ fn bcn_astc_transcode_follows_bcn_fallback_and_astc_probe() {
     assert!(!turnip_astc.bcn_fallback);
     assert!(!turnip_astc.bcn_astc_transcode);
 }
+
+#[test]
+fn mali_texel_atomic_wrap_quirk_only_on_mali_stock() {
+    use rt_gpu_hal::hal::PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP;
+    use rt_gpu_hal::PN_QUIRK_RESERVED_MASK;
+
+    assert_eq!(PN_QUIRK_RESERVED_MASK & PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP, 0);
+
+    let cases = [
+        (VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, PnGpuBackend::MaliStock, true),
+        (VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, PnGpuBackend::TurnipAdreno, false),
+        (VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_VENDOR_QUALCOMM, PnGpuBackend::QualcommStock, false),
+        (VK_DRIVER_ID_MESA_PANVK, VK_VENDOR_ARM, PnGpuBackend::MaliPanVk, false),
+        (VK_DRIVER_ID_SAMSUNG_PROPRIETARY, VK_VENDOR_SAMSUNG, PnGpuBackend::XclipseRadv, false),
+        (VK_DRIVER_ID_IMAGINATION_PROPRIETARY, VK_VENDOR_IMG, PnGpuBackend::PowerVr, false),
+        (0, 0x9999, PnGpuBackend::GenericFallback, false),
+    ];
+    for (driver_id, vendor_id, expected_backend, expected_set) in cases {
+        let profile = evaluate_hal(&PnHalProbeInput {
+            driver_id,
+            vendor_id,
+            ..Default::default()
+        });
+        assert_eq!(profile.backend, expected_backend);
+        assert_eq!(
+            profile.quirks & PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP != 0,
+            expected_set,
+            "unexpected PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP state for {expected_backend:?}"
+        );
+    }
+}

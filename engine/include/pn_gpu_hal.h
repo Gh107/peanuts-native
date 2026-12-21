@@ -172,6 +172,11 @@
 #define PN_QUIRK_NO_OCCLUSION_PRECISE (1 << 14)
 
 /**
+ * Proprietary ARM Mali driver wraps `R32ui`/`R32i` storage texel buffer atomic coordinates at 16 bits.
+ */
+#define PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP (1 << 15)
+
+/**
  * Quirk bits with no reader yet, so `evaluate_hal` never sets them (a bit is set only where
  * code acts on it). Each gets its reader with its phase: `SLOW_DYNAMIC_PIPELINE` with the
  * pipeline strategy (`rt-pso`; intended for Qualcomm and Mali stock, PowerVR, generic),
