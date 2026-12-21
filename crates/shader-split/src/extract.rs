@@ -7,6 +7,10 @@
 // packer/shader_split.py (davdxpx, igawa6).
 
 mod cpck;
+pub mod fenrir;
+pub mod monogame;
+pub mod rgg;
+pub mod saber;
 mod zip;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1776,6 +1780,21 @@ fn scan_blob_inner(
     if data.starts_with(b"CPCK") && label.to_ascii_lowercase().ends_with(".fxcb") {
         return cpck::scan(data, label, out, max_blob_bytes, &mut left.as_mut().unwrap()[1]);
     }
+    if data.starts_with(b"PARC")
+        && label
+            .to_ascii_lowercase()
+            .rsplit('.')
+            .next()
+            .is_some_and(|e| e.starts_with("par"))
+    {
+        return rgg::scan_parc(data, label, out, max_blob_bytes);
+    }
+    if data.starts_with(b"HSPK") {
+        return fenrir::scan_hspk(data, label, out, max_blob_bytes);
+    }
+    if label.to_ascii_lowercase().ends_with(".zxnb") {
+        return monogame::scan_zxnb(data, label, out, max_blob_bytes);
+    }
     if data.starts_with(b"PK\x03\x04") {
         return zip::scan(Cursor::new(data), data.len() as u64, label, out, cur_depth, left, max_blob_bytes);
     }
@@ -1802,7 +1821,7 @@ fn scan_blob_inner(
         return scan_unity_serialized(data, label, &CommonStringTable::empty(), &mut trees, out);
     }
 
-    if data.len() >= 0x2d && parse_pak_footer(&mut Cursor::new(data), data.len() as u64).is_ok() {
+    if data.len() >= 0x2c && parse_pak_footer(&mut Cursor::new(data), data.len() as u64).is_ok() {
         return scan_ue_pak(Cursor::new(data), label, None, out, max_blob_bytes);
     }
 
@@ -1844,6 +1863,18 @@ fn scan_blob_inner(
     }
     if data.windows(4).any(|w| w == GLSLC_MAGIC) {
         out.extend(extract_glslc(data, label, false)?)?;
+    }
+    if data.windows(6).any(|w| w == b"MGFX\x0a\x28") {
+        let _ = monogame::scan_mgfx10(data, label, out)?;
+    }
+    if label.to_ascii_lowercase().ends_with(".nvn") {
+        let ts = saber::extract_truesky_nvn(data, label);
+        if !ts.is_empty() {
+            out.extend(ts)?;
+        }
+    }
+    if label.to_ascii_lowercase().ends_with(".sdc") {
+        let _ = saber::scan_sdc(data, label, out, max_blob_bytes)?;
     }
 
     Ok(())
@@ -1918,7 +1949,7 @@ fn scan_stream<R: Read + Seek>(
         );
     }
 
-    if total_size >= 0x2d && parse_pak_footer(&mut reader, total_size).is_ok() {
+    if total_size >= 0x2c && parse_pak_footer(&mut reader, total_size).is_ok() {
         reader.seek(SeekFrom::Start(0))?;
         return scan_ue_pak(reader, label, None, out, max_blob_bytes);
     }
@@ -1965,6 +1996,8 @@ fn scan_stream<R: Read + Seek>(
         scan_blob_with_limit(&image, label, out, max_blob_bytes)?;
         if label == "main" {
             scan_tfxo_streams(&image, label, out, max_blob_bytes)?;   // after main's own records, as split_once reads main
+            rgg::scan_sllz_streams(&image, label, out, max_blob_bytes)?;
+            fenrir::scan_nsgz_streams(&image, label, out, max_blob_bytes)?;
         }
         return Ok(());
     }
@@ -2030,17 +2063,56 @@ pub fn scan_directory(
         let mut romfs_files = Vec::new();
         collect_files_recursive(&romfs_sub, &romfs_sub, &mut romfs_files)?;
         romfs_files.sort_by(|a, b| a.1.cmp(&b.1));
-        for (abs, rel) in romfs_files {
-            scan_file_path(&abs, &rel, out, max_blob_bytes)?;
-        }
+        scan_directory_file_list(&romfs_files, out, max_blob_bytes)?;
         return Ok(());
     }
 
     let mut files = Vec::new();
     collect_files_recursive(romfs_dir, romfs_dir, &mut files)?;
     files.sort_by(|a, b| a.1.cmp(&b.1));
-    for (abs, rel) in files {
-        scan_file_path(&abs, &rel, out, max_blob_bytes)?;
+    scan_directory_file_list(&files, out, max_blob_bytes)
+}
+
+fn scan_directory_file_list(
+    files: &[(std::path::PathBuf, String)],
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
+    let by_lower: HashMap<String, usize> = files
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, rel))| (rel.to_ascii_lowercase(), idx))
+        .collect();
+    let mut paired_pkh: HashSet<usize> = HashSet::new();
+    for (idx, (abs, rel)) in files.iter().enumerate() {
+        if paired_pkh.contains(&idx) {
+            continue;
+        }
+        if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
+            if let Some(&pkh_idx) = by_lower.get(&pkh_key) {
+                let pkh_path = &files[pkh_idx].0;
+                let pkh_meta = std::fs::metadata(pkh_path)?;
+                if pkh_meta.len() <= max_blob_bytes as u64 {
+                    let pkh_bytes = std::fs::read(pkh_path)?;
+                    if pkh_bytes.starts_with(b"PKH\0") {
+                        paired_pkh.insert(pkh_idx);
+                        let pk_meta = std::fs::metadata(abs)?;
+                        let mut pk_file = BufReader::new(File::open(abs)?);
+                        let label = format!("/{rel}");
+                        saber::scan_pk_pkh_reader(
+                            &mut pk_file,
+                            pk_meta.len(),
+                            &pkh_bytes,
+                            &label,
+                            out,
+                            max_blob_bytes,
+                        )?;
+                        continue;
+                    }
+                }
+            }
+        }
+        scan_file_path(abs, rel, out, max_blob_bytes)?;
     }
     Ok(())
 }
@@ -2080,10 +2152,42 @@ pub fn scan_switch_romfs<R: Read + Seek>(
     })?;
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-    for (rel, entry) in entries {
+    let by_lower: HashMap<String, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(idx, (rel, _))| (rel.to_ascii_lowercase(), idx))
+        .collect();
+    let mut paired_pkh: HashSet<usize> = HashSet::new();
+
+    for (idx, (rel, entry)) in entries.iter().enumerate() {
+        if paired_pkh.contains(&idx) {
+            continue;
+        }
         let label = format!("/{rel}");
-        let bounded = BufReader::new(romfs.open_entry(&entry)?);
-        scan_reader(bounded, entry.size, &rel, &label, out, max_blob_bytes)?;
+        if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
+            if let Some(&pkh_idx) = by_lower.get(&pkh_key) {
+                let pkh_entry = &entries[pkh_idx].1;
+                if pkh_entry.size <= max_blob_bytes as u64 {
+                    let mut pkh_bytes = vec![0u8; pkh_entry.size as usize];
+                    romfs.open_entry(pkh_entry)?.read_exact(&mut pkh_bytes)?;
+                    if pkh_bytes.starts_with(b"PKH\0") {
+                        paired_pkh.insert(pkh_idx);
+                        let mut bounded = BufReader::new(romfs.open_entry(entry)?);
+                        saber::scan_pk_pkh_reader(
+                            &mut bounded,
+                            entry.size,
+                            &pkh_bytes,
+                            &label,
+                            out,
+                            max_blob_bytes,
+                        )?;
+                        continue;
+                    }
+                }
+            }
+        }
+        let bounded = BufReader::new(romfs.open_entry(entry)?);
+        scan_reader(bounded, entry.size, rel, &label, out, max_blob_bytes)?;
     }
     Ok(())
 }
@@ -2166,7 +2270,17 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
-    for (rel, f) in files {
+    let by_lower: HashMap<String, usize> = files
+        .iter()
+        .enumerate()
+        .map(|(idx, (rel, _))| (rel.to_ascii_lowercase(), idx))
+        .collect();
+    let mut paired_pkh: HashSet<usize> = HashSet::new();
+
+    for (idx, (rel, f)) in files.iter().enumerate() {
+        if paired_pkh.contains(&idx) {
+            continue;
+        }
         let label = match label_prefix {
             Some(pfx) => {
                 let trimmed = pfx.trim_end_matches('/');
@@ -2187,53 +2301,64 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
                 _ => format!("/{rel}"),
             },
         };
+        if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
+            if let Some(&pkh_idx) = by_lower.get(&pkh_key) {
+                let (pkh_rel, pkh_node) = &files[pkh_idx];
+                if pkh_node.size <= max_blob_bytes as u64 {
+                    let pkh_bytes = read_nup_file_bytes(nup, pkh_rel, pkh_node, max_blob_bytes)?;
+                    if pkh_bytes.starts_with(b"PKH\0") {
+                        paired_pkh.insert(pkh_idx);
+                        match f.codec {
+                            NupCodec::Raw => {
+                                let mut bounded = BufReader::new(nup.open_file_node(f)?);
+                                saber::scan_pk_pkh_reader(
+                                    &mut bounded,
+                                    f.size,
+                                    &pkh_bytes,
+                                    &label,
+                                    out,
+                                    max_blob_bytes,
+                                )?;
+                            }
+                            NupCodec::Zstd => {
+                                let pk_bytes = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
+                                saber::scan_pk_pkh(
+                                    &pk_bytes,
+                                    &pkh_bytes,
+                                    &label,
+                                    out,
+                                    max_blob_bytes,
+                                )?;
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
         match f.codec {
             NupCodec::Raw => {
-                let bounded = BufReader::new(nup.open_file_node(&f)?);
-                scan_reader(bounded, f.size, &rel, &label, out, max_blob_bytes)?;
+                let bounded = BufReader::new(nup.open_file_node(f)?);
+                scan_reader(bounded, f.size, rel, &label, out, max_blob_bytes)?;
             }
             NupCodec::Zstd => {
                 if f.size > max_blob_bytes as u64 {
-                    if is_known_non_shader_media_ext(&rel) {
+                    if is_known_non_shader_media_ext(rel) {
                         continue;
                     }
                     return Err(bad(
-                        &rel,
+                        rel,
                         format!(
                             "file size {} exceeds bounded scan limit {max_blob_bytes}",
                             f.size
                         ),
                     ));
                 }
-                if f.extent_stored > max_blob_bytes as u64 {
-                    return Err(bad(
-                        &rel,
-                        format!(
-                            "compressed extent size {} exceeds bounded scan limit {max_blob_bytes}",
-                            f.extent_stored
-                        ),
-                    ));
-                }
-                let extent = nup.open_file_stored_extent(&f)?;
-                let mut input = std::io::BufReader::with_capacity(64 * 1024, extent);
-                let decoded = archives::zstd_dec::decompress_reader_with_limit(&mut input, f.size as usize)?;
-                if input.get_ref().position() != f.extent_stored {
-                    return Err(bad(&rel, "truncated compressed extent"));
-                }
-                if decoded.len() as u64 != f.size {
-                    return Err(bad(
-                        &rel,
-                        format!(
-                            "Zstd NUP entry decompressed to {} bytes, expected {}",
-                            decoded.len(),
-                            f.size
-                        ),
-                    ));
-                }
+                let decoded = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
                 scan_stream(
                     Cursor::new(decoded),
                     f.size,
-                    &rel,
+                    rel,
                     &label,
                     out,
                     max_blob_bytes,
@@ -2243,4 +2368,57 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
         }
     }
     Ok(())
+}
+
+fn read_nup_file_bytes<R: Read + Seek>(
+    nup: &mut NupReader<R>,
+    rel: &str,
+    f: &archives::nup::NupFileRecord,
+    max_blob_bytes: usize,
+) -> Result<Vec<u8>, SplitError> {
+    if f.size > max_blob_bytes as u64 {
+        return Err(bad(
+            rel,
+            format!(
+                "file size {} exceeds bounded scan limit {max_blob_bytes}",
+                f.size
+            ),
+        ));
+    }
+    match f.codec {
+        NupCodec::Raw => {
+            let mut buf = vec![0u8; f.size as usize];
+            nup.open_file_node(f)?.read_exact(&mut buf)?;
+            Ok(buf)
+        }
+        NupCodec::Zstd => {
+            if f.extent_stored > max_blob_bytes as u64 {
+                return Err(bad(
+                    rel,
+                    format!(
+                        "compressed extent size {} exceeds bounded scan limit {max_blob_bytes}",
+                        f.extent_stored
+                    ),
+                ));
+            }
+            let extent = nup.open_file_stored_extent(f)?;
+            let mut input = std::io::BufReader::with_capacity(64 * 1024, extent);
+            let decoded =
+                archives::zstd_dec::decompress_reader_with_limit(&mut input, f.size as usize)?;
+            if input.get_ref().position() != f.extent_stored {
+                return Err(bad(rel, "truncated compressed extent"));
+            }
+            if decoded.len() as u64 != f.size {
+                return Err(bad(
+                    rel,
+                    format!(
+                        "Zstd NUP entry decompressed to {} bytes, expected {}",
+                        decoded.len(),
+                        f.size
+                    ),
+                ));
+            }
+            Ok(decoded)
+        }
+    }
 }

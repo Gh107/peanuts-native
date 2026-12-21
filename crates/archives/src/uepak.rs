@@ -306,7 +306,7 @@ pub fn parse_pak_footer<R: Read + Seek>(
     // Legacy footer: 1 (enc) + 4 (magic) + 4 (ver) + 8 (ioff) + 8 (isz) + 20 (sha1) = 0x2d (magic at -0x2c).
     // Extended footer: 16 (GUID) + 1 (enc) = 17 bytes before magic.
     const CANDIDATES: [(u64, u64); 5] = [
-        (0x2c, 0x2d),
+        (0x2c, 0x2c),
         (0xc8, 0xc8 + 17),
         (0xcc, 0xcc + 17),
         (0xcd, 0xcd + 17),
@@ -336,7 +336,8 @@ pub fn parse_pak_footer<R: Read + Seek>(
     };
 
     let valid_layout = match ver {
-        4..=7 => back == 0x2c,
+        3 => back == 0x2c,
+        4..=7 => back == 0x2c && file_len >= 0x2d,
         8 => back == 0xcc || back == 0xac,
         9 => back == 0xcd,
         11 | 12 => back == 0xc8 || back == 0xcc,
@@ -346,6 +347,41 @@ pub fn parse_pak_footer<R: Read + Seek>(
         return Err(ArchiveError::CorruptData {
             format: PAK_FORMAT,
             detail: format!("unsupported pak version {ver} with footer magic -{back:#x} from EOF"),
+        });
+    }
+
+    if ver == 3 {
+        let mut ft = [0u8; 44];
+        read_exact_at(reader, file_len - 44, &mut ft)?;
+        let index_offset = u64::from_le_bytes(ft[8..16].try_into().unwrap());
+        let index_size = u64::from_le_bytes(ft[16..24].try_into().unwrap());
+        let mut index_sha1 = [0u8; 20];
+        index_sha1.copy_from_slice(&ft[24..44]);
+        let index_end =
+            index_offset
+                .checked_add(index_size)
+                .ok_or_else(|| ArchiveError::IntegerOverflow {
+                    format: PAK_FORMAT,
+                    detail: "index_offset + index_size overflow".to_string(),
+                })?;
+        if index_end > file_len {
+            return Err(ArchiveError::OutOfBounds {
+                format: PAK_FORMAT,
+                detail: format!(
+                    "index ({index_size:#x} bytes at {index_offset:#x}) exceeds file length {file_len:#x}"
+                ),
+            });
+        }
+        let compression_methods = (1..8).map(legacy_method_name).collect();
+        return Ok(UePakFooter {
+            version: ver,
+            encrypted_index: false,
+            index_offset,
+            index_size,
+            index_sha1,
+            encryption_key_guid: [0u8; 16],
+            compression_methods,
+            frozen_index: false,
         });
     }
 
@@ -605,7 +641,7 @@ impl<R: Read + Seek> UePakReader<R> {
             if footer.version == 6 {
                 let files = parse_v6_index(&mut r, entry_count)?;
                 (mount_point, UePakIndexStorage::Legacy(files))
-            } else if (4..=9).contains(&footer.version) {
+            } else if (3..=9).contains(&footer.version) {
                 let files = parse_legacy_index(
                     &mut r,
                     footer.version,
