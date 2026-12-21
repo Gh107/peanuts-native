@@ -763,8 +763,8 @@ $(B)/t_android_dynsrc: t_android_dynsrc.c $(VKA)/vka_dynsrc.h | $(B)
 $(B)/t_android_zonly: t_android_zonly.c $(VKA)/vka_zonly.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_zonly.c
 run: $(B)/t_android_zonly
-# The pipeline cache stamp: which file a run reads after a shader library update (vka_pckeep.h; vka_pso.c pc_open_once)
-$(B)/t_android_pckeep: t_android_pckeep.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_pckeep.h | $(B)
+# The pipeline cache stamp: which file a run reads after a shader library update (rt-pso/src/stamp.rs; vka_pso.c pc_open_once)
+$(B)/t_android_pckeep: t_android_pckeep.c $(RT_LIB) ../../include/pn_pso.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pckeep.c $(call RT_LINK,pso)
 # The prewarm list's records and the profiles' seed lists (vka_pwlist.h; vka_pso.c pw_*): a seed of another key layout fails here, not silently on the phone
 $(B)/t_android_pwlist: t_android_pwlist.c $(VKA)/vka_pwlist.h $(VKA)/vka_gkey.h $(wildcard ../../games/*/vk_prewarm.bin) | $(B)

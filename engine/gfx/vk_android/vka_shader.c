@@ -1551,20 +1551,20 @@ int vka_shader_memu_key(uint64_t key) {
     }
     return 0;
 }
-// The pipeline cache's stamp (vka_pso.c, vka_pckeep.h): key's entry in the game's library as a hash of its bytes (vka_shlib_entry_hash), 0 = not in it or no library
+// The pipeline cache's stamp (vka_pso.c, rt-pso/src/stamp.rs): key's entry in the game's library as a hash of its bytes (vka_shlib_entry_hash), 0 = not in it or no library
 uint64_t vka_shader_content(uint64_t key) {
     pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu);
     const dmsh_vk_entry *e = ok ? vka_shlib_find(&g_lib, key) : NULL;
     return e ? vka_shlib_entry_hash(&g_lib, e) : 0;
 }
 // The game library's shaders this run made (refused ones and instanced variants left out), with their entry hashes: malloc'd, *n of them (NULL, 0 = none)
-vka_pck_ent *vka_shader_made(size_t *n) {
+PnStampEntry *vka_shader_made(size_t *n) {
     *n = 0;
     pthread_mutex_lock(&g_mu);
-    vka_pck_ent *out = g_lib_state > 0 && g_shn ? malloc(g_shn * sizeof *out) : NULL;
+    PnStampEntry *out = g_lib_state > 0 && g_shn ? malloc(g_shn * sizeof *out) : NULL;
     for (size_t i = 0; out && i < g_shcap; i++) {
         const shent *h = &g_sh[i];
-        if (h->sh && h->lib == &g_lib && !h->sh->bad && h->sh->e && h->sh->e->key == h->key && h->sh->chash) out[(*n)++] = (vka_pck_ent){h->key, h->sh->chash};
+        if (h->sh && h->lib == &g_lib && !h->sh->bad && h->sh->e && h->sh->e->key == h->key && h->sh->chash) out[(*n)++] = (PnStampEntry){h->key, h->sh->chash};
     }
     pthread_mutex_unlock(&g_mu);
     return out;

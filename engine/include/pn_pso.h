@@ -906,6 +906,8 @@ int32_t pn_pso_spec_freeze(const uint32_t *w,
                            size_t out_cap,
                            size_t *out_nw);
 
+bool pn_pck_reads(enum PnStampDecision decision);
+
 /**
  * # Safety
  * s must own a stamp returned by this module, with no outstanding borrows.

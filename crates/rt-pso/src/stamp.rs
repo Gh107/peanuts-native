@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Pipeline cache .lib stamps. A truncated table still identifies the library.
+//! Each pipeline cache has a .lib stamp. Its first line is the 16-digit hex
+//! library ID, also readable by legacy hosts. A missing or truncated table
+//! still identifies the library. The remaining lines are:
+//!
+//! ```text
+//! keep 1 dead <stale count> shaders <n>
+//! <16-digit hex shader key> <16-digit hex entry hash>   (n rows, sorted by key)
+//! ```
+//!
+//! Vulkan matches the module and pipeline state, so stale pipelines waste
+//! space without matching changed shaders. Drivers such as Turnip can upload
+//! every cached shader on load. Across updates, DM_VK_PCACHE_KEEP limits the
+//! accumulated stale count as a percentage of the surviving entries.
 use std::ffi::{CStr, c_char, c_void};
 use std::io::{Read, Write};
 use std::ptr;
@@ -24,7 +36,7 @@ pub struct PnCacheStamp {
 
 #[repr(C)]
 #[allow(non_camel_case_types)]
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PnStampDecision {
     VKA_PCK_SAME,
     VKA_PCK_CARRIED,
@@ -34,6 +46,14 @@ pub enum PnStampDecision {
     VKA_PCK_OFF,
 }
 use PnStampDecision::*;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pck_reads(decision: PnStampDecision) -> bool {
+    matches!(
+        decision,
+        VKA_PCK_SAME | VKA_PCK_CARRIED | VKA_PCK_UNVERIFIED
+    )
+}
 
 impl PnCacheStamp {
     fn set_entries(&mut self, entries: Vec<PnStampEntry>) {
@@ -312,6 +332,44 @@ pub unsafe extern "C" fn pn_pck_format(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retention_across_updates() {
+        let records = [
+            PnStampEntry { key: 1, hash: 1 },
+            PnStampEntry { key: 2, hash: 2 },
+        ];
+        let mut old = PnCacheStamp {
+            lib: 1,
+            table: 1,
+            ..Default::default()
+        };
+        for (stale, expected) in [(0, VKA_PCK_CARRIED), (1, VKA_PCK_STALE)] {
+            old.dead = stale;
+            let mut out = PnCacheStamp {
+                lib: 2,
+                ..Default::default()
+            };
+            let (mut live, mut changed) = (0, 0);
+            let decision = carry(
+                &old,
+                &records,
+                100,
+                |_| 1,
+                &mut out,
+                &mut live,
+                &mut changed,
+            );
+            assert_eq!(decision, expected);
+            assert_eq!(pn_pck_reads(decision), stale == 0);
+            // SAFETY: carry transferred the retained entries to out.
+            unsafe { pn_pck_free(&mut out) };
+        }
+        assert!(pn_pck_reads(VKA_PCK_SAME));
+        assert!(pn_pck_reads(VKA_PCK_UNVERIFIED));
+        assert!(!pn_pck_reads(VKA_PCK_OFF));
+        assert!(!pn_pck_reads(VKA_PCK_NO_STAMP));
+    }
 
     #[test]
     fn truncated_counts_keep_only_library() {

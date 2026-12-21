@@ -224,7 +224,7 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
 // ---------- The pipeline cache ----------
 // DM_VK_PCACHE (restart): unset = $DM_TEMP/vk_pipelines[-<driver>]-fp0.bin (VKA_PCACHE_GEN); path = that file; 0 = cold run (nothing read/saved). DM_VK_GUEST_FPCR=1 keeps no file.
 // Earlier-generation files (vk_pipelines[-<driver>].bin, pre-2026-11-08 FPCR) and their stamps are removed on open. Before 2026-11-03 "0" opened a file named "0" in cwd.
-// The file is kept for one shader library at a time: its stamp <file>.lib (vka_pckeep.h; written with each save) names the library it was saved with (vka_shader_lib_id) and
+// The file is kept for one shader library at a time: its stamp <file>.lib (rt-pso/src/stamp.rs; written with each save) names the library it was saved with (vka_shader_lib_id) and
 // lists the shaders whose pipelines it holds with their entry hashes. A file of another library is read when its shaders are mostly byte for byte the same in this one
 // (a restamped library, a delta update): the stale shaders it holds (changed or dropped since) may be at most DM_VK_PCACHE_KEEP percent (restart; default 50; 0 = a file of
 // another library is never read) of the live ones, counted over every update the file was carried across; otherwise, or with no stamp, the run starts empty and its first
@@ -235,7 +235,7 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
 // library update started empty, and the first start after one waited minutes for its pipelines (peanuts-docs/reference/memory.md "A shader library update that threw the
 // pipeline cache away")
 static uint64_t g_pc_lib;   // the library this run's cache file is stamped with (0: none known; no stamp written)
-static vka_pck_stamp g_pck;   // the shaders the file was read with that this library has the same, and the stale estimate (the stamp's; written again with this run's)
+static PnCacheStamp g_pck;   // the shaders the file was read with that this library has the same, and the stale estimate (the stamp's; written again with this run's)
 static uint64_t pck_hash_of(void *ctx, uint64_t key) { (void)ctx; return vka_shader_content(key); }
 static VkPipelineCache g_pc; static char g_pc_path[1024], g_pw_path[1100]; static uint64_t g_made, g_saved_at, g_save_ns; static double g_create_ms;
 static size_t g_pc_bytes;   // the pipeline cache file's size at its last read or save (vka_pso_save)
@@ -316,9 +316,9 @@ static void pc_open_once(void) {
     memset(&g_pck, 0, sizeof g_pck);
     if (n && g_pc_lib) {   // the stamp: the library the file was saved with and the shaders it holds
         char sp[1100]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path);
-        vka_pck_stamp old = pn_pck_load(sp);
+        PnCacheStamp old = pn_pck_load(sp);
         int keep = PSO_CFG_GET(pcache_keep_pct, 50); size_t live, changed; uint64_t dead; uint64_t t0 = now_ns();
-        int d = pn_pck_decide(&old, g_pc_lib, keep, pck_hash_of, NULL, &g_pck, &live, &changed, &dead);
+        PnStampDecision d = pn_pck_decide(&old, g_pc_lib, keep, pck_hash_of, NULL, &g_pck, &live, &changed, &dead);
         double ms = (now_ns() - t0) / 1e6;
         switch (d) {
         case VKA_PCK_CARRIED:
@@ -339,7 +339,7 @@ static void pc_open_once(void) {
                  "save replaces it)", g_pc_path, n); n = 0; break;
         default: break;
         }
-        if (!vka_pck_reads(d)) pn_pck_free(&g_pck);
+        if (!pn_pck_reads(d)) pn_pck_free(&g_pck);
         pn_pck_free(&old);
     }
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = n ? data : NULL};
@@ -404,7 +404,7 @@ static void save_now(void) {
                 // Its stamp after it: the shaders it was read with that this library keeps, and those this run made. Written whole or not at all (a stamp that
                 // cannot be written is removed, and the next run starts empty)
                 char sp[1100], st[1200]; snprintf(sp, sizeof sp, "%s.lib", g_pc_path); snprintf(st, sizeof st, "%s.lib.tmp", g_pc_path);
-                size_t nr = 0, tl = 0; vka_pck_ent *run = g_pc_lib ? vka_shader_made(&nr) : NULL;
+                size_t nr = 0, tl = 0; PnStampEntry *run = g_pc_lib ? vka_shader_made(&nr) : NULL;
                 char *txt = g_pc_lib ? pn_pck_format(g_pc_lib, g_pck.dead, g_pck.ent, g_pck.n, run, nr, &tl) : NULL; free(run);
                 if (!pc_write_atomic(sp, st, txt, tl)) unlink(sp);   // a failed stamp invalidates the newly replaced cache
                 free(txt);

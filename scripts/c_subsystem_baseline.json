@@ -285,7 +285,6 @@
     "engine/gfx/vk_android/vka_ovl.h": 31,
     "engine/gfx/vk_android/vka_pace.h": 78,
     "engine/gfx/vk_android/vka_panel.h": 132,
-    "engine/gfx/vk_android/vka_pckeep.h": 23,
     "engine/gfx/vk_android/vka_pend.h": 50,
     "engine/gfx/vk_android/vka_perf.c": {
       "ceiling": 475,

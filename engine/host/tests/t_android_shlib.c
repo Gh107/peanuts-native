@@ -111,7 +111,7 @@ static void test_made(void) {
     free(I.p);
 }
 
-// The entry hash of the pipeline cache's stamp (vka_pso.c, vka_pckeep.h): the same for an entry whose bytes are the same in another library, wherever they lie and
+// The entry hash of the pipeline cache's stamp (vka_pso.c, rt-pso/src/stamp.rs): the same for an entry whose bytes are the same in another library, wherever they lie and
 // whatever its header says (a restamped library, a delta update's reused entry); another for a changed module or c1 byte
 static void test_entry_hash(void) {
     img_t I = make_lib(); vka_shlib L; char err[256];

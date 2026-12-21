@@ -4,3 +4,4 @@ function	vka_pck_decide			moved	crates/rt-pso/src/stamp.rs::pn_pck_decide	crates
 function	vka_pck_format			moved	crates/rt-pso/src/stamp.rs::pn_pck_format	crates/rt-pso/src/stamp.rs::cold_stamp_round_trip	Preserve the on-disk format and current shader precedence.
 function	vka_pck_free			moved	crates/rt-pso/src/stamp.rs::pn_pck_free	crates/rt-pso/src/stamp.rs::cold_stamp_round_trip	Release entries with their allocating runtime.
 function	vka_pck_parse			moved	crates/rt-pso/src/stamp.rs::pn_pck_parse	crates/rt-pso/src/stamp.rs::cold_stamp_round_trip	Validate the table before trusting its count.
+function	vka_pck_reads			moved	crates/rt-pso/src/stamp.rs::pn_pck_reads	crates/rt-pso/src/stamp.rs::retention_across_updates	Keep the read policy with the cache decision.
