@@ -18,6 +18,8 @@ void gpb_pool_del(const void *mem);
 // yet, or the parts of a large pool that [addr, addr+len) touches (vka_mem.c; why names the ask in its log lines)
 void gpb_pool_need(const void *addr, uint64_t len, const char *why);
 void gpb_pool_place(const void *addr, uint64_t len, const char *why);   // as gpb_pool_need for a range the GPU never needs in one piece (a texture's storage): its parts are placed, never joined (vka_mem.c)
+int vka_mem_tex_pool_deferred(uint64_t size);          // vka_mem.c: 1 when addressed non-linear texture pools stay deferred while gmem_map is inactive
+void vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size);   // vka_mem.c: remember a deferred texture range to materialize when gmem_map turns on
 int nvn_shader_pools_deferred(void);                 // nvn_shpool.c "Shader-code pools": 1 = SHADER_CODE pools are not placed for their address (DM_VK_PLACE_SHADER_POOLS=0)
 int nvn_shader_code_readable(uint64_t a, uint64_t n);   // nvn_shpool.c: [a, a+n) lies in one live shader-code pool of its table (read on the CPU as guest memory)
 // memory pool Finalize: evict the textures built on this pool (pool object address) from the storage-sharing table

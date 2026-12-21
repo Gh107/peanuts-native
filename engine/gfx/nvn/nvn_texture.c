@@ -139,6 +139,8 @@ void nvn_ft_stats(uint64_t *registered, uint64_t *marks) {   // textures registe
     *marks = atomic_load_explicit(&g_ft_marks, memory_order_relaxed);
 }
 __attribute__((weak)) int dm_codec_is_video_mem(const void *mem, uint64_t size, uint32_t *stride) { (void)mem; (void)size; (void)stride; return 0; }
+__attribute__((weak)) int vka_mem_tex_pool_deferred(uint64_t size) { (void)size; return 0; }
+__attribute__((weak)) void vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size) { (void)addr; (void)size; }
 NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b) {
     const tex_builder_t *s = (const tex_builder_t *)b; tex_t *o = TX(t);
     // Re-initializing a texture object that is still live (without a Finalize first): release the host texture of the old serial first. SMBW re-initializes its transient render targets on the same object every frame and never Finalizes them;
@@ -197,7 +199,19 @@ NVN(nvnTextureGetSamples, int, const NVNtexture *t) { return CTX(t)->d.samples; 
 NVN(nvnTextureGetMemoryPool, NVNmemoryPool *, const NVNtexture *t) { return (NVNmemoryPool *)CTX(t)->pool; }
 NVN(nvnTextureGetMemoryOffset, ptrdiff_t, const NVNtexture *t) { return (ptrdiff_t)CTX(t)->off; }
 // The GPU address of the texture's storage (DRAGON QUEST XI S, Unreal Engine 4.18, asks for it at start): pool address + offset, the same address space as nvnMemoryPoolGetBufferAddress
-NVN(nvnTextureGetTextureAddress, NVNtextureAddress, const NVNtexture *t) { const tex_t *o = CTX(t); if (o->pool && o->pool->mem) gpb_pool_need(o->pool->mem + o->off, o->L.size, nvn_fmt_why(o->d.format, "a texture's address", "a texture's address, block-compressed")); return o->pool ? (NVNtextureAddress)(o->pool->mem + o->off) : 0; }
+NVN(nvnTextureGetTextureAddress, NVNtextureAddress, const NVNtexture *t) {
+    const tex_t *o = CTX(t);
+    if (o->pool && o->pool->mem) {
+        int can_defer = !(o->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))
+            && o->d.target != NVN_TEXTURE_TARGET_BUFFER;
+        if (can_defer && vka_mem_tex_pool_deferred(o->pool->size)) {
+            vka_mem_tex_pool_defer_note((uint64_t)(uintptr_t)(o->pool->mem + o->off), o->L.size);
+        } else {
+            gpb_pool_need(o->pool->mem + o->off, o->L.size, nvn_fmt_why(o->d.format, "a texture's address", "a texture's address, block-compressed"));
+        }
+    }
+    return o->pool ? (NVNtextureAddress)(o->pool->mem + o->off) : 0;
+}
 // The size of a texture's ZCull save area (SaveZCullData / RestoreZCullData). The host does no ZCull and never touches the area, but games allocate it from their own pools, and NVN
 // does not report 0. Cuphead (Unity 2017.4) allocates one per depth target (main+0x1948060) from its pool allocator, which gives a zero-size request the offset of a live block; its
 // map of allocations then loses that block (the zero-size one's size overwrites it, and freeing the zero-size one deletes it), and the block's own free later pushes a garbage-sized
