@@ -12,9 +12,7 @@ use rt_texture::pn_tex_astc_spv;
 
 // ---------- Independent Khronos DFS ASTC 4x4 LDR Decoder ----------
 
-const ASTC_W4: [u32; 16] = [
-    0, 4, 8, 12, 17, 21, 25, 29, 35, 39, 43, 47, 52, 56, 60, 64,
-];
+const ASTC_W4: [u32; 16] = [0, 4, 8, 12, 17, 21, 25, 29, 35, 39, 43, 47, 52, 56, 60, 64];
 const ASTC_W2: [u32; 4] = [0, 21, 43, 64];
 
 fn read_bits_128(blk: [u32; 4], pos: &mut u32, count: u32) -> u32 {
@@ -149,10 +147,18 @@ fn color_quant_bits(num_vals: usize, avail_bits: u32) -> Result<(u32, bool, u32)
     // Specifically checks QUANT_256, QUANT_192, QUANT_128, QUANT_64, QUANT_48, QUANT_32.
     let candidates: [(u32, bool, u32); 6] = [
         (8, false, num_vals as u32 * 8),
-        (6, true, (num_vals as u32 * 8).div_ceil(5) + num_vals as u32 * 6),
+        (
+            6,
+            true,
+            (num_vals as u32 * 8).div_ceil(5) + num_vals as u32 * 6,
+        ),
         (7, false, num_vals as u32 * 7),
         (6, false, num_vals as u32 * 6),
-        (4, true, (num_vals as u32 * 8).div_ceil(5) + num_vals as u32 * 4),
+        (
+            4,
+            true,
+            (num_vals as u32 * 8).div_ceil(5) + num_vals as u32 * 4,
+        ),
         (5, false, num_vals as u32 * 5),
     ];
     // Order strictly by precision: 256, 192, 128, 64, 48, 32.
@@ -234,11 +240,7 @@ fn decode_astc_4x4(blk: [u32; 4]) -> Result<[[u8; 4]; 16], &'static str> {
     }
     let _ = (&mut e0, &mut e1);
 
-    let ccs = if dual != 0 {
-        (blk[1] >> 30) & 3
-    } else {
-        0
-    };
+    let ccs = if dual != 0 { (blk[1] >> 30) & 3 } else { 0 };
 
     // Unpack bit-reversed weight stream from bits [127 : 128-total_wbits].
     let w_lo = blk[3].reverse_bits();
@@ -520,7 +522,12 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
         let g16 = ((c[1] as u32) << 8) | c[1] as u32;
         let b16 = ((c[2] as u32) << 8) | c[2] as u32;
         let a16 = ((c[3] as u32) << 8) | c[3] as u32;
-        return [0xFFFF_FDFC, 0xFFFF_FFFF, (g16 << 16) | r16, (a16 << 16) | b16];
+        return [
+            0xFFFF_FDFC,
+            0xFFFF_FFFF,
+            (g16 << 16) | r16,
+            (a16 << 16) | b16,
+        ];
     }
 
     let has_alpha = px.iter().any(|p| p[3] < 255);
@@ -605,8 +612,22 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
         write_bits(&mut out, &mut pos, 0x242, 11);
         write_bits(&mut out, &mut pos, 0, 2);
         write_bits(&mut out, &mut pos, 8, 4);
-        write_bise_trit_group(&mut out, &mut pos, [m[0], m[1], m[2], m[3], m[4]], [t[0], t[1], t[2], t[3], t[4]], 6, 5);
-        write_bise_trit_group(&mut out, &mut pos, [m[5], 0, 0, 0, 0], [t[5], 0, 0, 0, 0], 6, 1);
+        write_bise_trit_group(
+            &mut out,
+            &mut pos,
+            [m[0], m[1], m[2], m[3], m[4]],
+            [t[0], t[1], t[2], t[3], t[4]],
+            6,
+            5,
+        );
+        write_bise_trit_group(
+            &mut out,
+            &mut pos,
+            [m[5], 0, 0, 0, 0],
+            [t[5], 0, 0, 0, 0],
+            6,
+            1,
+        );
         let (mut w_lo, mut w_hi) = (0u32, 0u32);
         for i in 0..8 {
             w_lo |= (q[i] & 15) << (i * 4);
@@ -782,8 +803,22 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
         write_bits(&mut out, &mut pos, 0x442, 11);
         write_bits(&mut out, &mut pos, 0, 2);
         write_bits(&mut out, &mut pos, 12, 4);
-        write_bise_trit_group(&mut out, &mut pos, [md[0], md[1], md[2], md[3], md[4]], [td[0], td[1], td[2], td[3], td[4]], 4, 5);
-        write_bise_trit_group(&mut out, &mut pos, [md[5], md[6], md[7], 0, 0], [td[5], td[6], td[7], 0, 0], 4, 3);
+        write_bise_trit_group(
+            &mut out,
+            &mut pos,
+            [md[0], md[1], md[2], md[3], md[4]],
+            [td[0], td[1], td[2], td[3], td[4]],
+            4,
+            5,
+        );
+        write_bise_trit_group(
+            &mut out,
+            &mut pos,
+            [md[5], md[6], md[7], 0, 0],
+            [td[5], td[6], td[7], 0, 0],
+            4,
+            3,
+        );
         out[1] |= 3 << 30;
         let (mut w_lo, mut w_hi) = (0u32, 0u32);
         for i in 0..8 {
@@ -796,8 +831,22 @@ fn encode_astc_4x4(px: &[[u8; 4]; 16]) -> [u32; 4] {
         write_bits(&mut out, &mut pos, 0x242, 11);
         write_bits(&mut out, &mut pos, 0, 2);
         write_bits(&mut out, &mut pos, 12, 4);
-        write_bise_trit_group(&mut out, &mut pos, [m1[0], m1[1], m1[2], m1[3], m1[4]], [t1[0], t1[1], t1[2], t1[3], t1[4]], 4, 5);
-        write_bise_trit_group(&mut out, &mut pos, [m1[5], m1[6], m1[7], 0, 0], [t1[5], t1[6], t1[7], 0, 0], 4, 3);
+        write_bise_trit_group(
+            &mut out,
+            &mut pos,
+            [m1[0], m1[1], m1[2], m1[3], m1[4]],
+            [t1[0], t1[1], t1[2], t1[3], t1[4]],
+            4,
+            5,
+        );
+        write_bise_trit_group(
+            &mut out,
+            &mut pos,
+            [m1[5], m1[6], m1[7], 0, 0],
+            [t1[5], t1[6], t1[7], 0, 0],
+            4,
+            3,
+        );
         let (mut w_lo, mut w_hi) = (0u32, 0u32);
         for i in 0..8 {
             w_lo |= (q1[i] & 15) << (i * 4);
@@ -853,7 +902,10 @@ fn quant_192_and_48_monotonic_and_full_range() {
     for k in 0..96u32 {
         let u = unquant_192((k / 3) << 1, k % 3);
         if let Some(p) = prev {
-            assert!(u > p, "QUANT_192 not strictly increasing at k={k}: {p} -> {u}");
+            assert!(
+                u > p,
+                "QUANT_192 not strictly increasing at k={k}: {p} -> {u}"
+            );
         }
         prev = Some(u);
         // Mirror symmetry check
@@ -867,7 +919,10 @@ fn quant_192_and_48_monotonic_and_full_range() {
     for k in 0..24u32 {
         let u = unquant_48((k / 3) << 1, k % 3);
         if let Some(p) = prev48 {
-            assert!(u > p, "QUANT_48 not strictly increasing at k={k}: {p} -> {u}");
+            assert!(
+                u > p,
+                "QUANT_48 not strictly increasing at k={k}: {p} -> {u}"
+            );
         }
         prev48 = Some(u);
         let um = unquant_48(((k / 3) << 1) | 1, k % 3);
@@ -882,7 +937,10 @@ fn astc_4x4_decoder_proof_and_psnr() {
     // 1. Constant solid color (exact void-extent, lossless)
     let solid = [[37u8, 142, 211, 255]; 16];
     let dec_solid = decode_astc_4x4(encode_astc_4x4(&solid)).expect("valid solid block");
-    assert_eq!(dec_solid, solid, "void-extent must be exact 0-error lossless");
+    assert_eq!(
+        dec_solid, solid,
+        "void-extent must be exact 0-error lossless"
+    );
 
     let solid_a = [[120u8, 80, 200, 96]; 16];
     let dec_solid_a = decode_astc_4x4(encode_astc_4x4(&solid_a)).expect("valid solid alpha");
@@ -898,7 +956,10 @@ fn astc_4x4_decoder_proof_and_psnr() {
     }
     let p_h = psnr_rgba(&hgrad, &decode_astc_4x4(encode_astc_4x4(&hgrad)).unwrap());
     eprintln!("PSNR horizontal_rgb_gradient = {p_h:.2} dB");
-    assert!(p_h >= 32.0, "horizontal RGB gradient PSNR too low: {p_h:.2}");
+    assert!(
+        p_h >= 32.0,
+        "horizontal RGB gradient PSNR too low: {p_h:.2}"
+    );
 
     // 3. Diagonal RGB gradient
     let mut dgrad = [[0u8; 4]; 16];
@@ -970,8 +1031,14 @@ fn astc_4x4_decoder_proof_and_psnr() {
         "uncorrelated RGB+A must select dual-plane mode 0x442"
     );
     let p_u = psnr_rgba(&uncorr, &decode_astc_4x4(blk_u).unwrap());
-    eprintln!("PSNR uncorrelated_dual_plane = {p_u:.2} dB (mode=0x{:03X})", blk_u[0] & 0x7FF);
-    assert!(p_u >= 32.0, "dual-plane uncorrelated alpha PSNR too low: {p_u:.2}");
+    eprintln!(
+        "PSNR uncorrelated_dual_plane = {p_u:.2} dB (mode=0x{:03X})",
+        blk_u[0] & 0x7FF
+    );
+    assert!(
+        p_u >= 32.0,
+        "dual-plane uncorrelated alpha PSNR too low: {p_u:.2}"
+    );
 }
 
 #[test]
