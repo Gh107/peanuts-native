@@ -12,6 +12,8 @@
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
 
+/// cbindgen:ignore
+pub mod astc_spv;
 pub mod ffi;
 pub mod format;
 pub mod pool;

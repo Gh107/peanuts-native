@@ -259,6 +259,17 @@ bool pn_tex_bcn_astc_eligible(int32_t nvn_format,
                               bool astc_4x4_ok);
 
 /**
+ * Returns a pointer to the validated Vulkan 1.1 SPIR-V words for the GPU
+ * BCn to ASTC 4x4 transcoder (`variant`: 0 = Path A storage buffer `uvec4`,
+ * 1 = Path B `rgba32ui` storage `uimage2D`). Returns null and writes 0 to
+ * `*out_words` for invalid variants or on a panic.
+ *
+ * # Safety
+ * `out_words` is null or a valid writable pointer.
+ */
+const uint32_t *pn_tex_astc_spv(uint32_t variant, size_t *out_words);
+
+/**
  * The parallel upload's plan for `*input` (`upload::plan`), or null when the serial path takes the
  * upload (also on a null pointer or a panic). `rows(ctx, level)` answers the texture level's block
  * rows. Free it with `pn_tex_upload_plan_free`.
