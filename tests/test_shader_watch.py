@@ -100,7 +100,7 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('self.pso.shaderwatch = parse_c_bool', parse)
 
     def test_every_step_asks_the_switch(self):
-        for head in ('static void sw_load(void)', 'static void sw_save(void)', 'static uint32_t sw_order('):
+        for head in ('static void sw_load(void)', 'static void sw_save(void)', 'static PnPrewarmOrder sw_order('):
             b = body(self.s, head)
             first = b.split('\n')[1] if '\n' in b else b   # the first statement (a one-line body is its own)
             self.assertIn('sw_on()', first, head + ' must return first when learning is off')
@@ -144,10 +144,10 @@ class OffMeansOff(unittest.TestCase):
     def test_the_memory_floor_never_waits(self):
         # on a driver that does not prewarm every thread stops below the floor, before the wait for the others (which would wait for a thread that stopped)
         m = body(self.s, 'static void *pw_main(void *a)')
-        floor = m.index('if (pn_pso_prewarm_should_stop(')
-        wait = m.index('if (me > 0 && mem_mb && !g_sw_only) {')
-        self.assertLess(floor, wait)
-        self.assertIn('break;', m[floor:wait])
+        guard = 'if (g_sw_only)'
+        self.assertLess(m.index(guard), m.index('if (me > 0 && mem_mb && !g_sw_only) {'))
+        floor = body(body(m, guard), 'if (pn_pso_prewarm_should_stop(')
+        self.assertIn('break;', floor)
 
     def test_the_start_counts_only_what_it_waits_for(self):
         self.assertIn('for (;; sw_step(&sw_cur)) {', self.s)
@@ -198,7 +198,7 @@ class OffMeansOff(unittest.TestCase):
         # the functions sit in one block, from its heading comment to its blank line
         a = self.s.index("// Smoother next start, learning on (the quick menu's Peanuts tab")
         block = self.s[a:self.s.index('\n\n', a)]
-        for f in ('static int sw_on(void) {', 'static void sw_save(void) {', 'static uint32_t sw_order(', 'void vka_pso_watch_learn(int on) {'):
+        for f in ('static int sw_on(void) {', 'static void sw_save(void) {', 'static PnPrewarmOrder sw_order(', 'void vka_pso_watch_learn(int on) {'):
             self.assertIn(f, block)
         # the lines outside it that use them: the hooks, and no other line
         first = self.s[:a].count('\n')

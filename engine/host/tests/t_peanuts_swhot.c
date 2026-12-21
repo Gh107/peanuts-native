@@ -1,5 +1,5 @@
 // Smoother next start's file of the pipelines a game's runs used (engine/peanuts/peanuts_swhot.h, vka_pso.c sw_*): the set, the file's check, the save's merge (this run first,
-// the runs before by age, aged out after PN_SW_AGE_MAX runs, at most PN_SW_MAX) and the prewarm's order (the hot records first in their part, mesh records in front)
+// the runs before by age, aged out after PN_SW_AGE_MAX runs, at most PN_SW_MAX)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,19 +78,6 @@ int main(void) {
     CHECK(m == PN_SW_MAX);
     for (size_t i = 0; i < m; i++) CHECK(bout[i].age == 0);
     free(big); free(run);
-
-    // the order: 3 mesh records then 5 others; hot ones first in each part, the list's order kept; with only, the hot ones alone
-    uint8_t hot[8] = {0, 1, 0, 1, 0, 0, 1, 1}; uint32_t order[8], hn, nm = 3; uint8_t mark[8];
-    uint32_t k = pn_sw_order(hot, 8, &nm, 0, order, mark, &hn);
-    uint32_t want[8] = {1, 0, 2, 3, 6, 7, 4, 5}; uint8_t wmark[8] = {1, 0, 0, 1, 1, 1, 0, 0};
-    CHECK(k == 8 && nm == 3 && hn == 4 && !memcmp(order, want, sizeof want) && !memcmp(mark, wmark, sizeof wmark));
-    nm = 3; k = pn_sw_order(hot, 8, &nm, 1, order, mark, &hn);
-    uint32_t want1[4] = {1, 3, 6, 7};
-    CHECK(k == 4 && nm == 1 && hn == 4 && !memcmp(order, want1, sizeof want1) && mark[0] && mark[1] && mark[2] && mark[3]);
-    uint8_t none[4] = {0}; nm = 0; k = pn_sw_order(none, 4, &nm, 1, order, mark, &hn);
-    CHECK(k == 0 && hn == 0 && nm == 0);   // nothing the runs before used: a driver that does not prewarm makes nothing
-    nm = 9; k = pn_sw_order(hot, 8, &nm, 0, order, mark, &hn);   // a mesh count past the list: every record is a mesh one
-    CHECK(k == 8 && nm == 8 && hn == 4);
 
     if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }
     printf("t_peanuts_swhot: ok\n");

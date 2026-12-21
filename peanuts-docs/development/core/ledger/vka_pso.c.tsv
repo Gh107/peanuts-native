@@ -117,13 +117,13 @@ line	ref	note	disposition	proof	phase	function
 1931	note	count this as dropped on this driver, and keep the other vertex-input mode's key on disk.	open		intake	pw_main
 1944	note	back under the game's threads if a waiting frame path raised it (busy_wait)	open		intake	pw_main
 1947	PEANUTS	PEANUTS: the last worker releases the shared list	open			pw_main
-1948	PEANUTS	PEANUTS: and Smoother next start's marks	open			pw_main
+-	PEANUTS	PEANUTS: and Smoother next start's marks	test	crates/rt-pso/src/pso_cache.rs::prewarm_preserves_first_use_and_counts_only_retained_hot_records	rt-pso	pw_main
 1955	note	end of the last-worker block	open		intake	pw_main
 1959	driver	DM_VK_PREWARM threads (default 4, at most 4; 2 before 2026-11-08). With the pipeline cache warm a key costs a few milliseconds (297 in 0.1 s on 2 threads); with it cold each is a compile of 60-100 ms, some vertex and mesh ones 2-9 s on Qualcomm's compiler, and Ocarina of Time's title scene alone needs about 130, so the list is done before the game's first 3D frame only on more threads. They run at nice 10, under the game's threads, during logos and menus that leave most cores idle. Default off on Qualcomm's driver before 512.800 (the HAL's qcom_old): 512.676 appears to keep about 6 MB of memory outside the process per pipeline (MemAvailable against the pipeline count), and the list's ~650 pipelines took MemAvailable from 3.3 GB to 1.1-1.6 GB in Fire Emblem Fortune's Weave's opening (321 made without it); the low-memory killer then ended the game in the class showcase. DM_VK_PREWARM=<n> wins prepare one ordered list, then either detach or join its workers.	open		intake	pw_start
 1968	PEANUTS	PEANUTS: Smoother next start's capture pipelines (sw_tf_make; none where the device cannot capture)	open			pw_start
 1969	PEANUTS	PEANUTS: Smoother next start on a driver that does not prewarm	open			pw_start
 1970	PEANUTS	PEANUTS: the pipelines the runs before used, only, on two threads (sw_order; pw_main stops them when memory is short)	open			pw_start
-1975	note	Smoother next start: every record ordered, the cap after sw_order (the runs before's records are never the ones it cuts)	open		intake	pw_start
+-	note	Smoother next start: every record ordered, the cap after sw_order (the runs before's records are never the ones it cuts)	test	crates/rt-pso/src/pso_cache.rs::prewarm_preserves_first_use_and_counts_only_retained_hot_records	rt-pso	pw_start
 1991	note	Smoother next start (learning on): the records the runs before used first, and the start waits for them alone (sw_wait_hot), with a cold pipeline cache too; on a driver that does not prewarm, only those are made	open		intake	pw_start
 2005	note	publish worker count before workers enter the loop	open		intake	pw_start
 2009	note	g_pw_running	open		intake	pw_start

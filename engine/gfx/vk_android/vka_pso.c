@@ -1527,7 +1527,7 @@ static pn_sw_ent *g_sw_old; static size_t g_sw_oldn;   // the file as read: the 
 static uint64_t *g_sw_run; static size_t g_sw_runcap, g_sw_runn;   // this run's records used (under g_sw_mu)
 static _Atomic uint32_t g_sw_learned;   // of them, made while the game ran (not ahead)
 static uint32_t g_sw_next;   // the entries the last save wrote, or the file's: what the next start makes first (under g_sw_mu)
-static uint8_t *g_sw_mark;   // pw_start's order: 1 where it holds a record the runs before used (sw_step)
+static PnPrewarmOrder g_sw_order;   // immutable while prewarm workers run
 // The transform feedback capture pipelines (engine/peanuts/peanuts_swtf.h, <list>.<driver>.tf): the list never takes them (a capture variant's modules carry the layout
 // the game's program notes while it runs, vka_tf.c), so each is kept with its layout, and the next start makes its variant (vka_tf_learned) and pipeline first, before
 // the game starts; a draw's first use checks that this run's program notes the same layout. Each has an entry in the .hot file too and ages out with it
@@ -1645,31 +1645,27 @@ void vka_pso_watch_learn(int on) {
     }
     pthread_mutex_unlock(&g_pw_mu);
 }
-// pw_start: the loaded records the runs before used go first in their kind's part, in the list's order (pn_sw_order); with only (a driver that does not prewarm),
-// none of the others. *n and *nm follow. Returns their count; 0 and the order upstream's when not learning
-static uint32_t sw_order(size_t *offs, uint32_t *n, uint32_t *nm, int only) {
-    if (!sw_on() || !*n) return 0;
+// Each worker range starts with the records used on earlier runs. Limit the list after ordering.
+static PnPrewarmOrder sw_order(size_t *offs, uint32_t n, uint32_t nm, uint32_t max, int only) {
+    if (!sw_on() || !n) return pn_pso_prewarm_order(offs, NULL, n, nm, max, only);
     pthread_mutex_lock(&g_sw_mu);
     uint64_t *set = NULL; size_t cap = 0, cnt = 0;
     for (size_t i = 0; i < g_sw_oldn; i++) pn_sw_set_add(&set, &cap, &cnt, g_sw_old[i].h);
     pthread_mutex_unlock(&g_sw_mu);
-    uint8_t *hot = cnt ? calloc(*n, 1) : NULL, *mark = hot ? calloc(*n, 1) : NULL; uint32_t *order = mark ? malloc(*n * sizeof *order) : NULL;
-    size_t *was = order ? malloc(*n * sizeof *was) : NULL;
-    uint32_t hn = 0;
-    if (was) {
-        for (uint32_t i = 0; i < *n; i++) { pwrec r; memcpy(&r, g_pw_load + offs[i], sizeof r); hot[i] = (uint8_t)pn_sw_set_has(set, cap, vka_pw_hash(&r, g_pw_load + offs[i] + sizeof r)); }
-        memcpy(was, offs, *n * sizeof *was);
-        uint32_t m = pn_sw_order(hot, *n, nm, only, order, mark, &hn);
-        for (uint32_t i = 0; i < m; i++) offs[i] = was[order[i]];
-        *n = m;
-        free(g_sw_mark); g_sw_mark = mark; mark = NULL;
+    uint8_t *hot = cnt ? malloc(n) : NULL;
+    if (hot) for (uint32_t i = 0; i < n; i++) {
+        pwrec r; memcpy(&r, g_pw_load + offs[i], sizeof r);
+        hot[i] = (uint8_t)pn_sw_set_has(set, cap, vka_pw_hash(&r, g_pw_load + offs[i] + sizeof r));
     }
-    free(hot); free(mark); free(order); free(was); free(set);
-    return hn;
+    free(set);
+    PnPrewarmOrder order = pn_pso_prewarm_order(offs, hot, n, nm, max, only);
+    free(hot);
+    return order;
 }
 static void sw_step(uint32_t *cur) {   // pw_main, after each record: the start's count while it waits for the threads, and one of those done
     if (atomic_load(&g_pw_counting)) atomic_fetch_add(&g_pw_processed, 1);
-    if (*cur != UINT32_MAX && g_sw_mark && *cur < g_pw_limit && g_sw_mark[*cur]) atomic_fetch_add(&g_sw_hot_done, 1);
+    if (*cur < g_sw_order.hot_mesh || (*cur >= g_sw_order.mesh && *cur - g_sw_order.mesh < g_sw_order.hot_other))
+        atomic_fetch_add(&g_sw_hot_done, 1);
     *cur = UINT32_MAX;
 }
 // vka_pso_prepare_launch: the start waits for those records only; the threads go on with the rest of the list in the background (where the driver prewarms it)
@@ -1930,7 +1926,6 @@ static void *pw_main(void *a) {
     }
     if (atomic_fetch_add(&g_pw_done, 1) + 1 == (uint32_t)g_pw_threads) {
         free(g_pw_offsets);   // PEANUTS: the last worker releases the shared list
-        free(g_sw_mark); g_sw_mark = NULL;   // PEANUTS: and Smoother next start's marks
         if (pn_guard_leave(PN_GUARD_PREWARM)) VLOG("%s", pn_guard_line());
         VLOG("prewarm: %u of %u pipeline keys in %.1f s on %d threads: %u made, %u already there, %u dropped (shaders no longer in the library, another device's keys); the frame path waited %.0f ms for them; "
              "threads waited %.1f s for memory (DM_VK_PREWARM_MEM_MB), %.1f s for a long compile (VKPG_HEAVY_MS)",
@@ -1957,7 +1952,7 @@ static void pw_start(int wait) {
     max = pn_pso_prewarm_cap_for_ram(max, pn_env_get("DM_VK_PREWARM_MAX") != NULL, total_ram_mb());
     if (nt <= 0 || !g_pw_load_n || !max) { if (g_pw_load_n) VLOG("prewarm: off (%s): %u keys not made ahead", prewarm_set ? "DM_VK_PREWARM=0" : "the HAL's default (Qualcomm's driver before 512.800) or the guard (DM_VK_ADAPT); DM_VK_PREWARM=4 on", g_pw_load_n); return; }
     g_pw_limit = max < g_pw_load_n ? max : g_pw_load_n;
-    if (sw_on()) g_pw_limit = g_pw_load_n;   // Smoother next start: every record ordered, the cap after sw_order (the runs before's records are never the ones it cuts)
+    if (sw_on()) g_pw_limit = g_pw_load_n;   // Smoother next start: every record ordered, sw_order caps each startup list after prioritizing earlier runs
     g_pw_offsets = malloc(g_pw_limit * sizeof *g_pw_offsets);
     if (!g_pw_offsets) return;
     // Mesh first (compiled by one worker), then compute, then graphics. Within each kind keep the first-use order.
@@ -1975,9 +1970,10 @@ static void pw_start(int wait) {
     g_pw_limit = iout;
     // Smoother next start (learning on): the records the runs before used first, and the start waits for them alone (sw_wait_hot), with a cold
     // pipeline cache too; on a driver that does not prewarm, only those are made
-    g_sw_hot_n = sw_order(g_pw_offsets, &g_pw_limit, &g_pw_mesh_count, sw_only);
-    if (g_pw_limit > max) { g_pw_limit = max; if (g_pw_mesh_count > max) g_pw_mesh_count = max; }
-    if (g_sw_mark) { uint32_t c = 0; for (uint32_t i = 0; i < g_pw_limit; i++) c += g_sw_mark[i]; g_sw_hot_n = c; }
+    g_sw_order = sw_order(g_pw_offsets, g_pw_limit, g_pw_mesh_count, max, sw_only);
+    g_pw_limit = g_sw_order.count;
+    g_pw_mesh_count = g_sw_order.mesh;
+    g_sw_hot_n = g_sw_order.hot_mesh + g_sw_order.hot_other;
     g_sw_hot_n += g_sw_tf_n;   // (the capture pipelines are the runs before's too: made first, waited for)
     g_sw_only = sw_only; g_sw_wait = g_pw_startup && g_sw_hot_n > 0;
     if (g_sw_wait) wait = 0;   // (a cold cache too: the start waits for those, the rest is made in the background)

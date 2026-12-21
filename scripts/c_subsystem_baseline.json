@@ -306,7 +306,7 @@
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": {
-      "ceiling": 3889,
+      "ceiling": 3877,
       "exception": "pn_prep_budget_step controller, sharded g_pcl_active, mallopt(M_PURGE), worker recycling, and post-Skip 2560 MiB floor"
     },
     "engine/gfx/vk_android/vka_psogate.h": 73,
@@ -767,7 +767,7 @@
       "ceiling": 329,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_peanuts_swhot.c": 94,
+    "engine/host/tests/t_peanuts_swhot.c": 85,
     "engine/host/tests/t_peanuts_swtf.c": 149,
     "engine/host/tests/t_peanuts_syncstress.c": {
       "ceiling": 630,

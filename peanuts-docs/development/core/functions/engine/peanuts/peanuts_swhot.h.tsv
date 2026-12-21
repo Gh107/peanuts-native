@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	pn_sw_order			moved	crates/rt-pso/src/pso_cache.rs::pn_pso_prewarm_order	crates/rt-pso/src/pso_cache.rs::prewarm_preserves_first_use_and_counts_only_retained_hot_records

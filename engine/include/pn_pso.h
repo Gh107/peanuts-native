@@ -142,6 +142,16 @@ typedef struct PnPsoFsFacts {
 typedef int32_t (*PnPsoCsmFn)(void*, const void*, const void*, void*);
 
 /**
+ * Each worker range starts with the pipelines used in previous runs.
+ */
+typedef struct PnPrewarmOrder {
+    uint32_t count;
+    uint32_t mesh;
+    uint32_t hot_mesh;
+    uint32_t hot_other;
+} PnPrewarmOrder;
+
+/**
  * Makes a shader module of `nw` words into `*out`; 0 when made (the replay's vkCreateShaderModule below its hooks).
  */
 typedef int32_t (*PnPsoMakeModuleFn)(const uint32_t *w, size_t nw, uint64_t *out);
@@ -692,6 +702,20 @@ int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured,
  * C ABI of [`prewarm_should_stop`].
  */
 bool pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb);
+
+/**
+ * Order offsets within the mesh and non-mesh ranges, preserving first use
+ * within each group. Only the capped prefix is read by prewarm workers.
+ * # Safety
+ * For nonzero n, offsets and hot are disjoint arrays of n initialized
+ * elements. offsets is writable. A null hot means no history is available.
+ */
+struct PnPrewarmOrder pn_pso_prewarm_order(size_t *offsets,
+                                           const uint8_t *hot,
+                                           uint32_t n,
+                                           uint32_t mesh,
+                                           uint32_t limit,
+                                           bool only);
 
 /**
  * C ABI of [`quad_shfl`]. Returns a `malloc`'d module (release with `free`), or null.
