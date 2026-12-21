@@ -38,8 +38,8 @@
     "engine/gfx/nvn/nvn_dpool.h": 137,
     "engine/gfx/nvn/nvn_fstep.h": 142,
     "engine/gfx/nvn/nvn_gpu.h": {
-      "ceiling": 44,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 46,
+      "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
     "engine/gfx/nvn/nvn_gpu_ts.h": 29,
     "engine/gfx/nvn/nvn_hmap.h": 78,
@@ -87,8 +87,8 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/nvn/nvn_texture.c": {
-      "ceiling": 571,
-      "exception": "upstream/dev intake ba5eb6f58a"
+      "ceiling": 585,
+      "exception": "upstream/dev intake ba5eb6f58a; defer addressed non-linear texture pools while gmem_map inactive"
     },
     "engine/gfx/nvn/nvn_timestamp.h": 7,
     "engine/gfx/nvn/nvn_vpool.c": {
@@ -216,8 +216,8 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka_fileback.h": {
-      "ceiling": 177,
-      "exception": "statvfs free-bytes helper for sparse .bss file-backing guard"
+      "ceiling": 298,
+      "exception": "statvfs free-bytes helper; vkfb_take rollback reserve, unknown_lo/hi guard, and overflow-safe vkfb_fresh"
     },
     "engine/gfx/vk_android/vka_fmtlist.h": 42,
     "engine/gfx/vk_android/vka_fpenv.h": 52,
@@ -260,8 +260,8 @@
     "engine/gfx/vk_android/vka_mapbudget.h": 153,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
     "engine/gfx/vk_android/vka_mem.c": {
-      "ceiling": 2607,
-      "exception": "upstream/dev intake ba5eb6f58a; deferred pool policy, Tier-1 buffer bounds hooks, and Apple mmap guard"
+      "ceiling": 2890,
+      "exception": "upstream/dev intake ba5eb6f58a; sl_work refcount fix, adjacent join combining, aged hole-punch sweep, vka_fileback_bytes, and deferred texture pool flush"
     },
     "engine/gfx/vk_android/vka_memu.c": 220,
     "engine/gfx/vk_android/vka_memu.h": 34,
