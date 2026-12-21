@@ -122,7 +122,12 @@ unsafe fn spec_values(p: *const c_void) -> Option<Vec<(u32, u32)>> {
             return None;
         }
         // SAFETY: 4 bytes inside the data, checked above; the data need not be aligned.
-        let v = unsafe { info.data.add(e.offset as usize).cast::<u32>().read_unaligned() };
+        let v = unsafe {
+            info.data
+                .add(e.offset as usize)
+                .cast::<u32>()
+                .read_unaligned()
+        };
         out.push((e.id, v));
     }
     out.sort_unstable();
@@ -446,7 +451,11 @@ fn fold_for(m: u64, values: Vec<(u32, u32)>, pixel: bool) -> Option<u64> {
             tex_binding: POOL_TEX_BINDING,
             fb_set: POOL_FB_SET,
             fb_binding: POOL_FB_BINDING,
-            flags: if pixel { flags & !PN_PSO_PFB_EARLY } else { flags },
+            flags: if pixel {
+                flags & !PN_PSO_PFB_EARLY
+            } else {
+                flags
+            },
             alpha_spec: SPEC_ALPHA_FUNC,
         };
         match crate::pool_fb(&folded, &a) {
@@ -530,9 +539,17 @@ fn make_module(
 ) -> Result<u64, String> {
     let mut out = 0u64;
     // (the callback passes by the module hook: its position invariance and early-kill lowering are given here)
-    let inv = if pos_invariant_on() { crate::pos_invariant::pos_invariant_made(w) } else { None };
+    let inv = if pos_invariant_on() {
+        crate::pos_invariant::pos_invariant_made(w)
+    } else {
+        None
+    };
     let w = inv.as_deref().unwrap_or(w);
-    let dem = if demote_kill_on() { crate::demote_kill::demote_early_kill_made(w) } else { None };
+    let dem = if demote_kill_on() {
+        crate::demote_kill::demote_early_kill_made(w)
+    } else {
+        None
+    };
     let w = dem.as_deref().unwrap_or(w);
     // SAFETY: `w` is live for the call and `out` a writable u64, as the callback's contract.
     let r = unsafe { make(w.as_ptr(), w.len(), &mut out) };
@@ -976,13 +993,15 @@ pub extern "C" fn pn_pso_relay_init(
     let _ = catch_unwind(|| {
         let mut s = state();
         let has_cb = make.is_some() && drop.is_some();
-        s.fold = if has_cb { fold & (FOLD_ALPHA | FOLD_ALL) } else { 0 };
+        s.fold = if has_cb {
+            fold & (FOLD_ALPHA | FOLD_ALL)
+        } else {
+            0
+        };
         s.clip_lower = has_cb && (fold & PN_PSO_INIT_CLIP_DIST) != 0;
         // on only with DM_VK_POOL_RELAY, the pool feedback on, and a device whose vertex stages cannot report themselves
-        s.on = relay != 0
-            && pfb_flags != 0
-            && pfb_flags & crate::PN_PSO_PFB_VTX_STORES == 0
-            && has_cb;
+        s.on =
+            relay != 0 && pfb_flags != 0 && pfb_flags & crate::PN_PSO_PFB_VTX_STORES == 0 && has_cb;
         s.pfb_flags = pfb_flags;
         s.max_locations = max_vertex_out_components.min(max_fragment_in_components) / 4;
         s.max_clip_locs = s.max_locations.min(32);
@@ -1043,7 +1062,9 @@ pub unsafe extern "C" fn pn_pso_relay_note(
                 s.alpha_words_total -= old.len();
             }
             let scale = if fold & FOLD_ALL != 0 { 2 } else { 1 };
-            if s.alpha_words.len() < ALPHA_MAX_ENTRIES * scale && s.alpha_words_total + words.len() <= ALPHA_MAX_WORDS * scale {
+            if s.alpha_words.len() < ALPHA_MAX_ENTRIES * scale
+                && s.alpha_words_total + words.len() <= ALPHA_MAX_WORDS * scale
+            {
                 s.alpha_words_total += words.len();
                 s.alpha_words.insert(m, words);
             } else {
@@ -1079,8 +1100,7 @@ pub unsafe extern "C" fn pn_pso_relay_note(
             }
         }
         if clip_lower {
-            let is_clip_vs =
-                has_model(w, MODEL_VERTEX) && crate::clip_dist::clip_dist_scan(w) != 0;
+            let is_clip_vs = has_model(w, MODEL_VERTEX) && crate::clip_dist::clip_dist_scan(w) != 0;
             let is_clip_fs = has_model(w, MODEL_FRAGMENT);
             if is_clip_vs || is_clip_fs {
                 if w.len() > CLIP_MAX_WORDS {
@@ -1175,7 +1195,8 @@ pub extern "C" fn pn_pso_relay_forget(m: u64) {
             if let Some(old) = s.alpha_words.remove(&m) {
                 s.alpha_words_total -= old.len();
             }
-            let folded: Vec<(u64, Vec<(u32, u32)>)> = s.alpha_made.keys().filter(|k| k.0 == m).cloned().collect();
+            let folded: Vec<(u64, Vec<(u32, u32)>)> =
+                s.alpha_made.keys().filter(|k| k.0 == m).cloned().collect();
             let mut gone_alpha = Vec::new();
             for k in folded {
                 gone_alpha.extend(s.alpha_made.remove(&k));
@@ -1280,7 +1301,8 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
-    static TEST_MADE: LazyLock<Mutex<Vec<(u64, Vec<u32>)>>> = LazyLock::new(Default::default);
+    type TestMadeList = Vec<(u64, Vec<u32>)>;
+    static TEST_MADE: LazyLock<Mutex<TestMadeList>> = LazyLock::new(Default::default);
     static TEST_DROPPED: LazyLock<Mutex<Vec<u64>>> = LazyLock::new(Default::default);
     static TEST_NEXT: AtomicU64 = AtomicU64::new(0x9000_0000);
     static TEST_FAIL_AT: AtomicU64 = AtomicU64::new(0);
@@ -1574,7 +1596,11 @@ mod tests {
         assert!(has_shared_loc(&vs_w, &fs_w));
         assert_eq!(count_op(&vs_w, 241), 0, "VS lacks PN_PSO_PFB_VTX_STORES");
         assert!(has_set_binding(&fs_w, POOL_FB_SET, POOL_FB_BINDING));
-        assert_eq!(count_op(&fs_w, 241), 1, "FS must get pool_fb atomic OR once");
+        assert_eq!(
+            count_op(&fs_w, 241),
+            1,
+            "FS must get pool_fb atomic OR once"
+        );
         assert!(
             !has_exec_mode(&fs_w, 9),
             "ClipDistance-lowered FS injects OpKill and must never emit EarlyFragmentTests"
@@ -1601,7 +1627,11 @@ mod tests {
         assert_eq!(crate::clip_dist::clip_dist_scan(&vs_w), 0);
         assert!(has_shared_loc(&vs_w, &fs_w));
         assert!(has_set_binding(&fs_w, POOL_FB_SET, POOL_FB_BINDING));
-        assert_eq!(count_op(&fs_w, 241), 1, "late-twin FS must get pool_fb once");
+        assert_eq!(
+            count_op(&fs_w, 241),
+            1,
+            "late-twin FS must get pool_fb once"
+        );
         assert!(
             !has_exec_mode(&fs_w, 9),
             "late-twin FS must mask out PN_PSO_PFB_EARLY"
@@ -1631,9 +1661,17 @@ mod tests {
         assert_eq!(crate::clip_dist::clip_dist_scan(&vs_w), 0);
         assert!(has_shared_loc(&vs_w, &fs_w));
         assert!(has_set_binding(&vs_w, POOL_FB_SET, POOL_FB_BINDING));
-        assert_eq!(count_op(&vs_w, 241), 1, "VS must get pool_fb atomic OR once");
+        assert_eq!(
+            count_op(&vs_w, 241),
+            1,
+            "VS must get pool_fb atomic OR once"
+        );
         assert!(has_set_binding(&fs_w, POOL_FB_SET, POOL_FB_BINDING));
-        assert_eq!(count_op(&fs_w, 241), 1, "FS must get pool_fb atomic OR once");
+        assert_eq!(
+            count_op(&fs_w, 241),
+            1,
+            "FS must get pool_fb atomic OR once"
+        );
 
         pn_pso_relay_forget(vs);
         assert_eq!(*TEST_DROPPED.lock().unwrap(), vec![vm, fm]);
@@ -1748,7 +1786,11 @@ mod tests {
         let vs_w = made_words(vm);
         let fs_w = made_words(fm);
         assert_eq!(crate::clip_dist::clip_dist_scan(&vs_w), 0);
-        assert_eq!(count_op(&vs_w, 49), 0, "VS SpecConstantFalse must stay folded");
+        assert_eq!(
+            count_op(&vs_w, 49),
+            0,
+            "VS SpecConstantFalse must stay folded"
+        );
         assert!(has_shared_loc(&vs_w, &fs_w));
         assert!(has_set_binding(&vs_w, POOL_FB_SET, POOL_FB_BINDING));
         assert_eq!(

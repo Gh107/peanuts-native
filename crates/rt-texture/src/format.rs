@@ -549,11 +549,10 @@ struct AtomicHist {
 
 impl AtomicHist {
     const fn new() -> Self {
-        const ZERO: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
         Self {
-            keys: [ZERO; BCN_ASTC_HIST_SLOTS],
-            counts: [ZERO; BCN_ASTC_HIST_SLOTS],
-            overflow: ZERO,
+            keys: [const { core::sync::atomic::AtomicU64::new(0) }; BCN_ASTC_HIST_SLOTS],
+            counts: [const { core::sync::atomic::AtomicU64::new(0) }; BCN_ASTC_HIST_SLOTS],
+            overflow: core::sync::atomic::AtomicU64::new(0),
         }
     }
 

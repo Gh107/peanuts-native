@@ -50,6 +50,7 @@ impl AtlasState {
         true
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_miss_reason(
         &mut self,
         writes: bool,
@@ -135,7 +136,10 @@ pub extern "C" fn pn_pso_is_first_square_draw(
     {
         return false;
     }
-    catch_unwind(AssertUnwindSafe(|| is_first_square_draw(serial, frame, w, h))).unwrap_or(false)
+    catch_unwind(AssertUnwindSafe(|| {
+        is_first_square_draw(serial, frame, w, h)
+    }))
+    .unwrap_or(false)
 }
 
 /// Decides whether a missing graphics pipeline is built synchronously on the frame path
@@ -184,11 +188,7 @@ pub unsafe extern "C" fn pn_pso_sync_miss_reason(
 /// Charges `elapsed_ns` against the current frame's `VKPS_BUDGET` miss allowance when
 /// `why == VKPS_BUDGET`, returning `last_pending` for budget builds and `0` otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_sync_miss_finish(
-    why: i32,
-    elapsed_ns: u64,
-    last_pending: i32,
-) -> i32 {
+pub extern "C" fn pn_pso_sync_miss_finish(why: i32, elapsed_ns: u64, last_pending: i32) -> i32 {
     if why != VKPS_BUDGET {
         return 0;
     }
@@ -231,28 +231,71 @@ mod tests {
 
     #[test]
     fn ffi_wrapper_respects_enabled_target_linear_and_budget() {
-        assert!(!pn_pso_is_first_square_draw(false, 903, 2, 0, 0x1, 0, 256, 256));
-        assert!(!pn_pso_is_first_square_draw(true, 903, 2, 1, 0x1, 0, 256, 256));
-        assert!(!pn_pso_is_first_square_draw(true, 903, 2, 0, 0x2, 0, 256, 256));
+        assert!(!pn_pso_is_first_square_draw(
+            false, 903, 2, 0, 0x1, 0, 256, 256
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 903, 2, 1, 0x1, 0, 256, 256
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 903, 2, 0, 0x2, 0, 256, 256
+        ));
         // Assert against literal nvn.h values: LINEAR (0x10) and LINEAR_RENDER_TARGET (0x40) are rejected.
-        assert!(!pn_pso_is_first_square_draw(true, 903, 2, 0, 0x1, 0x10, 256, 256));
-        assert!(!pn_pso_is_first_square_draw(true, 903, 2, 0, 0x1, 0x40, 256, 256));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 903, 2, 0, 0x1, 0x10, 256, 256
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 903, 2, 0, 0x1, 0x40, 256, 256
+        ));
         // SPARSE (0x20) is not a linear flag and must not be masked out.
-        assert!(pn_pso_is_first_square_draw(true, 904, 2, 0, 0x1, 0x20, 256, 256));
-        assert!(pn_pso_is_first_square_draw(true, 903, 2, 0, 0x1, 0, 256, 256));
-        assert!(pn_pso_is_first_square_draw(true, 903, 2, 0, 0x1, 0, 256, 256));
-        assert!(!pn_pso_is_first_square_draw(true, 903, 3, 0, 0x1, 0, 256, 256));
+        assert!(pn_pso_is_first_square_draw(
+            true, 904, 2, 0, 0x1, 0x20, 256, 256
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            true, 903, 2, 0, 0x1, 0, 256, 256
+        ));
+        assert!(pn_pso_is_first_square_draw(
+            true, 903, 2, 0, 0x1, 0, 256, 256
+        ));
+        assert!(!pn_pso_is_first_square_draw(
+            true, 903, 3, 0, 0x1, 0, 256, 256
+        ));
 
         let (mut w, mut h) = (0u32, 0u32);
         unsafe {
-            assert_eq!(pn_pso_sync_miss_reason(false, 10, -1, 0, false, 64, 64, 1.0, 1, false, &mut w, &mut h), VKPS_SMALL);
+            assert_eq!(
+                pn_pso_sync_miss_reason(
+                    false, 10, -1, 0, false, 64, 64, 1.0, 1, false, &mut w, &mut h
+                ),
+                VKPS_SMALL
+            );
             assert_eq!((w, h), (64, 64));
-            assert_eq!(pn_pso_sync_miss_reason(false, 10, -1, 0, false, 128, 128, 1.0, 6, false, &mut w, &mut h), VKPS_SMALL);
-            assert_eq!(pn_pso_sync_miss_reason(false, 10, -1, 0, true, 2048, 2048, 1.0, 1, false, &mut w, &mut h), VKPS_WRITES);
-            assert_eq!(pn_pso_sync_miss_reason(false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h), VKPS_BUDGET);
+            assert_eq!(
+                pn_pso_sync_miss_reason(
+                    false, 10, -1, 0, false, 128, 128, 1.0, 6, false, &mut w, &mut h
+                ),
+                VKPS_SMALL
+            );
+            assert_eq!(
+                pn_pso_sync_miss_reason(
+                    false, 10, -1, 0, true, 2048, 2048, 1.0, 1, false, &mut w, &mut h
+                ),
+                VKPS_WRITES
+            );
+            assert_eq!(
+                pn_pso_sync_miss_reason(
+                    false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
+                ),
+                VKPS_BUDGET
+            );
             assert_eq!(pn_pso_sync_miss_finish(VKPS_BUDGET, 3_000_000, 1), 1);
             assert_eq!(pn_pso_sync_miss_finish(VKPS_WRITES, 3_000_000, 1), 0);
-            assert_eq!(pn_pso_sync_miss_reason(false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h), 0);
+            assert_eq!(
+                pn_pso_sync_miss_reason(
+                    false, 10, -1, 2, false, 1280, 720, 1.0, 1, true, &mut w, &mut h
+                ),
+                0
+            );
         }
     }
 }

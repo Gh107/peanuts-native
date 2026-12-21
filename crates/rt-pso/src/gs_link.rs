@@ -317,9 +317,9 @@ pub fn gs_link(gw: &[u32], vw: &[u32], fw: &[u32]) -> Result<Option<(Vec<u32>, u
         }
     }
 
-    for id in 0..g.bound {
+    for (id, slot) in isconst.iter_mut().enumerate().take(g.bound) {
         let ty = g.a1[id] as usize;
-        isconst[id] = u8::from(g.op[id] == OP_CONSTANT && ty < g.bound && g.op[ty] == OP_TYPE_INT);
+        *slot = u8::from(g.op[id] == OP_CONSTANT && ty < g.bound && g.op[ty] == OP_TYPE_INT);
     }
 
     let mut nb = gw[3];
@@ -373,8 +373,9 @@ pub fn gs_link(gw: &[u32], vw: &[u32], fw: &[u32]) -> Result<Option<(Vec<u32>, u
         let mut t = sc_t[k];
         if n > 1 {
             if vec_t[k][n] == 0 {
-                vec_t[k][n] =
-                    g.find(|x| g.op[x] == OP_TYPE_VECTOR && g.a1[x] == sc_t[k] && g.a2[x] == n as u32);
+                vec_t[k][n] = g.find(|x| {
+                    g.op[x] == OP_TYPE_VECTOR && g.a1[x] == sc_t[k] && g.a2[x] == n as u32
+                });
                 if vec_t[k][n] == 0 {
                     vec_t[k][n] = fresh()?;
                     decl.extend_from_slice(&[

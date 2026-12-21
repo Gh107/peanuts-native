@@ -115,12 +115,12 @@ impl Keys {
                 continue;
             };
             let kek = dec(m, kek_src);
-            for i in 0..3 {
-                if k.kaek[i][g].is_some() {
+            for (kaek_row, src_key) in k.kaek.iter_mut().zip(&src[..3]) {
+                if kaek_row[g].is_some() {
                     continue;
                 }
-                if let Some(s) = &src[i] {
-                    k.kaek[i][g] = Some(dec(&dec(&kek, s), key_src));
+                if let Some(s) = src_key {
+                    kaek_row[g] = Some(dec(&dec(&kek, s), key_src));
                 }
             }
         }
