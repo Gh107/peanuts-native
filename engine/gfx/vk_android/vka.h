@@ -503,6 +503,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb);   // the texture's ima
 vka_img *vka_tex_get_src(const tex_t *t, VkCommandBuffer cb);   // PEANUTS: as vka_tex_get for a copy source (copy_t2t / texture → buffer): tracks CPU writes on first use under tex_dirty_upload
 int vka_tex_rt_extent(const tex_t *t, const view_t *v, int has_v, uint32_t *w, uint32_t *h, uint32_t *nl);   // PEANUTS: a render target's level extent and layers from its image, made nothing (1; 0 no image yet; -1 none)
 int vka_tex_mirror_mip(const p_copy_t2t *c, vka_img *s, vka_img *d);   // PEANUTS(upstream-candidate): a whole mip copied into both the image and its CPU backing
+int vka_tex_demote_astc(vka_img *im, VkCommandBuffer cb, const char *why);   // demote an ASTC-transcoded image to its uncompressed fallback format and re-initialize it in cb (caller must be outside a render pass)
 uint64_t vka_tex_mem(int *n, uint64_t *gpu_written);   // bytes of image memory now: n images, of which gpu_written bytes the GPU wrote (the rest copies pool storage)
 void vka_tex_alias_stats(char *b, size_t n);        // image bytes by content (cleared, filled once, tracked) and how many of them could live on their pool storage
 void vka_tex_join_mem(uint64_t *avail, uint64_t *reserve, int *pressed);   // MemAvailable, the texture cache's RAM reserve and memory pressure as it reads it, for the pool join cap (vka_mem.c join_cap)

@@ -3236,6 +3236,47 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
     }
     return 1;
 }
+int vka_tex_demote_astc(vka_img *im, VkCommandBuffer cb, const char *why) {
+    if (!im) return 0;
+    nvn_pool_use(1);
+    pthread_mutex_lock(&g_tmu);
+    if (!im->astc_transcode) {
+        pthread_mutex_unlock(&g_tmu);
+        nvn_pool_use(0);
+        return 0;
+    }
+    int ok = astc_demote_locked(im, cb, why, cb != VK_NULL_HANDLE);
+    if (ok && cb) {
+        if (!im->gpu_owned && im->mem && !img_pool_dead(im)) {
+            tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
+            nvn_tex_layout(&t.d, &t.L);
+            if (im->track) upload_tracked(im, &t, cb);
+            else upload_fill(im, &t, cb);
+            im->cap_gen++;
+        } else {
+            if (im->gpu_owned)
+                VRED_ONCE("astc transcode: demoted gpu-owned serial %llu %ux%u format %#x (%s); previous GPU content cleared",
+                          (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
+            if (!compressed(&im->f) && im->f.kind < 3 && (im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+                VkImageSubresourceRange rg = {im->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+                VkClearColorValue z = {{0}};
+                vk.vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg);
+            }
+        }
+        im->inited = 1;
+        vka_barrier(cb);
+    }
+    if (ok) im->holds++;
+    pthread_mutex_unlock(&g_tmu);
+    nvn_pool_use(0);
+    if (ok) {
+        rewrite_pool_slots_now(im);
+        pthread_mutex_lock(&g_tmu);
+        im_unhold_locked(im);
+        pthread_mutex_unlock(&g_tmu);
+    }
+    return ok;
+}
 typedef struct {
     VkBuffer buf;
     VkBufferImageCopy copy;
@@ -4012,13 +4053,7 @@ int vka_tex_mirror_mip(const p_copy_t2t *c, vka_img *s, vka_img *d) {   // calle
     if ((s && s->astc_transcode) || (d && d->astc_transcode)) {
         int bad_align = ((c->sr.xoffset | c->sr.yoffset | c->sr.width | c->sr.height |
                           c->dr.xoffset | c->dr.yoffset | c->dr.width | c->dr.height) & 3) != 0;
-        if (bad_align) {
-            pthread_mutex_lock(&g_tmu);
-            if (s && s->astc_transcode) astc_demote_locked(s, VK_NULL_HANDLE, "non-4x4 copy_t2t", 0);
-            if (d && d->astc_transcode) astc_demote_locked(d, VK_NULL_HANDLE, "non-4x4 copy_t2t", 0);
-            pthread_mutex_unlock(&g_tmu);
-            return 0;
-        }
+        if (bad_align) return 0;
     }
     unsigned sl = c->has_sv && c->sv.set_levels ? c->sv.base_level : 0, dl = c->has_dv && c->dv.set_levels ? c->dv.base_level : 0;
     int sp_all = tex_sparse_plain_all_on();

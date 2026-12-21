@@ -1792,6 +1792,36 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!c->src || !c->dst) return;
     vka_img *s = vka_tex_get_src(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);   // the source is read (vka_tex_get_src)
     if (!s || !d) return;
+    if (s->astc_transcode || d->astc_transcode) {
+        int bad_align = ((c->sr.xoffset | c->sr.yoffset | c->sr.width | c->sr.height |
+                          c->dr.xoffset | c->dr.yoffset | c->dr.width | c->dr.height) & 3) != 0;
+        int not_plain = c->sr.width != c->dr.width || c->sr.height != c->dr.height ||
+                        (c->flags & (DM_COPY_RESOLVE | NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT)) != 0 ||
+                        s->samples != d->samples;
+        int view_mm = c->src->d.format != s->d.format || c->dst->d.format != d->d.format;
+        int mismatch = s->astc_transcode != d->astc_transcode || s->f.vk != d->f.vk || s->f.srgb != d->f.srgb || view_mm;
+        if (bad_align || not_plain || mismatch) {
+            const char *why = mismatch ? "astc copy_t2t format mismatch" :
+                              not_plain ? "astc copy_t2t non-plain copy" :
+                                          "non-4x4 copy_t2t";
+            int need_s = s->astc_transcode != 0;
+            int need_d = d->astc_transcode != 0 && d != s;
+            if ((need_s && !vka_tex_demote_astc(s, g_cb, why)) ||
+                (need_d && !vka_tex_demote_astc(d, g_cb, why))) {
+                VRED_ONCE("astc transcode: copy_t2t %#x -> %#x demote failed (%s): skipped",
+                          c->src->d.format, c->dst->d.format, why);
+                return;
+            }
+            s = vka_tex_get_src(c->src, g_cb);
+            d = vka_tex_get(c->dst, g_cb);
+            if (!s || !d) return;
+            if (s->astc_transcode || d->astc_transcode || !s->inited || !d->inited) {
+                VRED_ONCE("astc transcode: copy_t2t %#x -> %#x still transcoded or uninitialized after demote: skipped",
+                          c->src->d.format, c->dst->d.format);
+                return;
+            }
+        }
+    }
     vka_tex_own(d, g_cb);
     // the copy goes by the formats of the two textures the game named, not by their images'. A texture may be a view of an image of another format (textures of
     // two formats over one memory share an image: vka_tex.c, Learned view formats), and judged by the images a copy between two R11G11B10 textures, the second sharing an

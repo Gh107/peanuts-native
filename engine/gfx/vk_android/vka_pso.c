@@ -2823,6 +2823,7 @@ static const lrec *pp_rec(uint32_t i) {   // the i-th program to prepare: the pa
 }
 // The guard (crates/rt-gpu-hal prep_guard.rs): the program each thread is in is written to <parts>.inflight, those a killed run left in it go to <parts>.skip and are left out
 static _Atomic uint32_t g_pg_skipped; static _Atomic int g_pg_lowmem;
+static _Atomic int g_pp_shard_failed;
 static _Atomic int g_pp_target_threads = 1;
 static _Atomic uint32_t g_pp_actions;
 static _Atomic int g_pp_recycle_req[PP_MAXT];
@@ -2951,6 +2952,16 @@ static uint32_t pp_compute_low_locked(int up) {
 }
 static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fallback_low, uint32_t *out_persisted) {
     if (pn_prep_gone_any()) return 0;
+    if (atomic_load(&g_pp_shard_failed)) {
+        pthread_rwlock_wrlock(&g_pcl_rw);
+        VkPipelineCache old = g_pcl_active;
+        g_pcl_active = VK_NULL_HANDLE;
+        pthread_rwlock_unlock(&g_pcl_rw);
+        atomic_store(&g_pp_done_in_shard, 0);
+        atomic_store(&g_pp_shard_bytes, 0);
+        if (old) vk.vkDestroyPipelineCache(V.dev, old, NULL);
+        return 0;
+    }
     VkPipelineCache next = VK_NULL_HANDLE;
     if (create_next) {
         VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -2974,7 +2985,14 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
     if (old) {
         size_t q = 0;
         VkResult gr = vk.vkGetPipelineCacheData(V.dev, old, &q, NULL);
-        if (!gr && q > 0 && q < PL_MAX_BYTES) {
+        if (gr != VK_SUCCESS || q >= PL_MAX_BYTES) {
+            shard_empty = 0;
+            if (!pn_prep_gone_any()) {
+                atomic_store(&g_pp_shard_failed, 1);
+                atomic_store(&g_pg_lowmem, 1);
+                VRED_ONCE("preparing shaders: shard %u size query failed or hit cap (VkResult %d, %zu bytes); stopping at last persisted watermark", g_pcl_shard_next, (int)gr, q);
+            }
+        } else if (q > 0) {
             shard_empty = 0;
             uint64_t pk = atomic_load(&g_pp_peak_shard_bytes);
             while ((uint64_t)q > pk && !atomic_compare_exchange_weak(&g_pp_peak_shard_bytes, &pk, (uint64_t)q)) {}
@@ -2994,10 +3012,11 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                 }
                 if (gr == VK_SUCCESS && d && n > 0 && n < PL_MAX_BYTES) {
                     char spath[1200], stmp[1300];
-                    if (snprintf(spath, sizeof spath, "%s.s%04u.bin", g_pcl_path, idx) < (int)sizeof spath &&
-                        snprintf(stmp, sizeof stmp, "%s.tmp", spath) < (int)sizeof stmp &&
+                    int n1 = snprintf(spath, sizeof spath, "%s.s%04u.bin", g_pcl_path, idx);
+                    int n2 = (n1 >= 0 && n1 < (int)sizeof spath) ? snprintf(stmp, sizeof stmp, "%s.tmp", spath) : -1;
+                    if (n1 >= 0 && n1 < (int)sizeof spath && n2 >= 0 && n2 < (int)sizeof stmp &&
                         pc_write_atomic(spath, stmp, d, n)) {
-                        if (!pn_prep_gone_any()) {
+                        if (!pn_prep_gone_any() && !atomic_load(&g_pp_shard_failed)) {
                             pthread_rwlock_wrlock(&g_pcl_rw);
                             if (g_nshards < PP_MAX_SHARDS) {
                                 pp_shard_ent *e = &g_shards[g_nshards++];
@@ -3019,19 +3038,32 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                             VLOG("preparing shaders: flushed shard %u (%.1f MiB, up to program %u)", idx, (double)n / 1048576.0, persisted);
                         }
                     } else {
-                        VRED_ONCE("preparing shaders: shard %u not written to %s", idx, spath);
+                        if (!pn_prep_gone_any()) {
+                            atomic_store(&g_pp_shard_failed, 1);
+                            atomic_store(&g_pg_lowmem, 1);
+                            VRED_ONCE("preparing shaders: shard %u not written to %s; stopping at last persisted watermark", idx, n1 >= 0 ? spath : "(path error)");
+                        }
+                    }
+                } else {
+                    if (!pn_prep_gone_any()) {
+                        atomic_store(&g_pp_shard_failed, 1);
+                        atomic_store(&g_pg_lowmem, 1);
+                        VRED_ONCE("preparing shaders: shard %u read failed (VkResult %d, %zu bytes); stopping at last persisted watermark", idx, (int)gr, n);
                     }
                 }
                 free(d);
             } else {
                 shard_cap_hit = 1;
-                atomic_store(&g_pg_lowmem, 1);
-                VRED_ONCE("preparing shaders: shard count cap (%d) reached; stopping at last persisted watermark", PP_MAX_SHARDS);
+                if (!pn_prep_gone_any()) {
+                    atomic_store(&g_pp_shard_failed, 1);
+                    atomic_store(&g_pg_lowmem, 1);
+                    VRED_ONCE("preparing shaders: shard count cap (%d) reached; stopping at last persisted watermark", PP_MAX_SHARDS);
+                }
             }
         }
         vk.vkDestroyPipelineCache(V.dev, old, NULL);
     }
-    if (mark_stamp && shard_empty && !shard_cap_hit && !wrote_stamp && !pn_prep_gone_any()) {
+    if (mark_stamp && shard_empty && !shard_cap_hit && !wrote_stamp && !pn_prep_gone_any() && !atomic_load(&g_pp_shard_failed)) {
         pp_mark(fallback_low);
         wrote_stamp = pcl_write_stamp();
         if (wrote_stamp && out_persisted && fallback_low > *out_persisted) *out_persisted = fallback_low;
@@ -3060,6 +3092,7 @@ static void pp_prepare(void) {
     atomic_store(&g_pp_purge_count, 0);
     atomic_store(&g_pp_recycle_count, 0);
     atomic_store(&g_pp_shards_flushed, 0);
+    atomic_store(&g_pp_shard_failed, 0);
     atomic_store(&g_pp_done_since_purge, 0);
     atomic_store(&g_pp_done_since_recycle, 0);
     atomic_store(&g_pp_done_in_shard, 0);
@@ -3264,6 +3297,7 @@ static void pp_prepare(void) {
     if (made_to > low) made_to = low;
     if (atomic_load(&g_pg_skipped)) VLOG("preparing shaders: %u program(s) left out (a run ended inside them)", (unsigned)atomic_load(&g_pg_skipped));
     if (atomic_load(&g_pp_shard_mode)) {
+        if (atomic_load(&g_pp_shard_failed)) made_to = persisted_low;
         pp_shard_flush(up, 0, 1, made_to, &persisted_low);
         pl_save_learned();
         atomic_store(&g_pp_shard_mode, 0);

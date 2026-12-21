@@ -152,7 +152,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka.h": {
-      "ceiling": 960,
+      "ceiling": 961,
       "exception": "ASTC 4x4 probe fields, vka_after_drain, vka_scratch_trim_urgent, vka_imem_trim, vka_fileback_bytes, vka_hal_bcn_astc, and vka_bcn_astc_* declarations"
     },
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
@@ -201,7 +201,7 @@
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
     "engine/gfx/vk_android/vka_exec.c": {
-      "ceiling": 2498,
+      "ceiling": 2528,
       "exception": "PR #65 closing #endif for __ANDROID__"
     },
     "engine/gfx/vk_android/vka_extents.h": 60,
@@ -307,7 +307,7 @@
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": {
-      "ceiling": 3855,
+      "ceiling": 3889,
       "exception": "pn_prep_budget_step controller, sharded g_pcl_active, mallopt(M_PURGE), worker recycling, and post-Skip 2560 MiB floor"
     },
     "engine/gfx/vk_android/vka_psogate.h": 73,
@@ -364,7 +364,7 @@
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
     "engine/gfx/vk_android/vka_tex.c": {
-      "ceiling": 6327,
+      "ceiling": 6362,
       "exception": "g_retiring_bytes, atomic g_recorded_fence, urgent OS trim bypass, vka_fileback_bytes to texlimit, live-only MemShadow, and ASTC 4x4 transcode hookup"
     },
     "engine/gfx/vk_android/vka_texcontent.h": 30,
