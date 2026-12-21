@@ -1519,10 +1519,10 @@ void vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size) {
         gpb_pool_need((const void *)(uintptr_t)lo, hi - lo, "a texture's address (gmem_map active)");
         return;
     }
-    int flush_now = 0;
+    const char *flush_why = NULL;
     pthread_mutex_lock(&g_defmu);
     if (pn_mem_pool_gmem_active()) {
-        flush_now = 1;
+        flush_why = "a texture's address (gmem_map active)";
     } else {
         int hit = -1;
         for (int i = 0; i < g_ndef; i++) {
@@ -1544,12 +1544,12 @@ void vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size) {
             g_def[g_ndef++] = (tex_defer_ent){lo, hi};
             atomic_store_explicit(&g_def_any, 1, memory_order_release);
         } else {
-            flush_now = 1;
+            flush_why = "a deferred texture's address (overflow)";
         }
     }
     pthread_mutex_unlock(&g_defmu);
-    if (flush_now) {
-        gpb_pool_need((const void *)(uintptr_t)lo, hi - lo, "a deferred texture's address (overflow)");
+    if (flush_why) {
+        gpb_pool_need((const void *)(uintptr_t)lo, hi - lo, flush_why);
     }
 }
 void vka_mem_set_gmem_active(int active) {
@@ -2856,35 +2856,34 @@ static void fb_gone(uintptr_t lo, uintptr_t hi, int back) {
     else if (ng <= 8 || !(ng & 63) || lostn) VLOG("file-backed pools: %#lx-%#lx %s: %d piece%s, %.1f MiB read back (%.1f ms)%s; %s", (unsigned long)lo, (unsigned long)hi, back ? "finalized, back to anonymous memory" : "released (dropped)",
                                                   k, k == 1 ? "" : "s", rb / 1048576.0, (mono_ns() - t0) / 1e6, lostn ? " (a failed mremap took a range down: mapped again from the copy)" : "", st);
 }
-// Piecewise fresh-page sweep across split file-backed pools; re-locks g_fbmu after each unlocked mincore/unwrite.
+// Piecewise fresh-page sweep across split file-backed pools. Holds g_fbmu
+// across vkfb_fresh so a concurrent fb_gone/fb_placed cannot detach or punch
+// p->off mid-unwrite (fb_fresh is not called on any render hotpath).
 __attribute__((unused)) static uint64_t fb_fresh(uintptr_t d, uintptr_t s, size_t n, size_t *skipped_out) {
-    if (!n) return 0;
+    if (!n || n > UINTPTR_MAX - d) return 0;
     const uintptr_t end = d + n;
-    if (end <= d || (s < end && (n > UINTPTR_MAX - s || s + n > d))) return 0;
+    if (s < end && (n > UINTPTR_MAX - s || s + n > d)) return 0;
     size_t skipped = 0;
     uint64_t fresh = 0;
-    for (uintptr_t at = d; at < end;) {
-        // Pieces are sorted and disjoint; look up each by address because a
-        // release can edit g_fb while mincore runs outside g_fbmu.
-        pthread_mutex_lock(&g_fbmu);
-        int fd = g_fb_fd;
-        int lo = 0, hi = g_fb.n;
-        while (lo < hi) {
-            int mid = (lo + hi) / 2;
-            if (g_fb.p[mid].hi <= at) lo = mid + 1;
-            else hi = mid;
+    pthread_mutex_lock(&g_fbmu);
+    int fd = g_fb_fd;
+    if (fd >= 0) {
+        for (uintptr_t at = d; at < end;) {
+            // Pieces are sorted and disjoint.
+            int lo = 0, hi = g_fb.n;
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                if (g_fb.p[mid].hi <= at) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo == g_fb.n || g_fb.p[lo].lo >= end) break;
+            vkfb_piece p = g_fb.p[lo];
+            fresh += vkfb_fresh(fd, &p, at, s + (at - d), end - at, &skipped);
+            if (lo + 1 >= g_fb.n || g_fb.p[lo + 1].lo >= end) break;
+            at = p.hi;
         }
-        if (fd < 0 || lo == g_fb.n || g_fb.p[lo].lo >= end) {
-            pthread_mutex_unlock(&g_fbmu);
-            break;
-        }
-        vkfb_piece p = g_fb.p[lo];
-        int more = lo + 1 < g_fb.n && g_fb.p[lo + 1].lo < end;
-        pthread_mutex_unlock(&g_fbmu);
-        fresh += vkfb_fresh(fd, &p, at, s + (at - d), end - at, &skipped);
-        if (!more) break;
-        at = p.hi;
     }
+    pthread_mutex_unlock(&g_fbmu);
     if (skipped_out) *skipped_out = skipped;
     return fresh;
 }

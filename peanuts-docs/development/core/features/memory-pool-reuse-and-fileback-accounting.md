@@ -26,7 +26,7 @@ Previously, `vkfb_cut(..., 16)` could silently truncate placements spanning more
 
 `vkfb_fresh()` clips a destination copy range `[d, d + n)` to one tracked piece, rejects overflowing or overlapping `src`/`dst` ranges, and uses `mincore()` plus `fallocate(FALLOC_FL_ZERO_RANGE | FALLOC_FL_KEEP_SIZE)` (`vkfb_unwrite()`) to mark non-resident runs of at least `VKFB_FRESH_RUN` (4) pages unwritten without faulting old flash data in.
 
-`fb_fresh()` iterates across split file-backed pools using binary search under `g_fbmu`, releasing `g_fbmu` before each `vkfb_fresh()` call and re-locking to look up the next piece so concurrent releases remain safe.
+`fb_fresh()` iterates across split file-backed pools using binary search while holding `g_fbmu` across each `vkfb_fresh()` call so a concurrent `fb_gone()` or `fb_placed()` cannot detach or punch `p->off` mid-unwrite (`fb_fresh()` is not called on any render hotpath).
 
 ## `vka_fileback_bytes()` Accounting
 

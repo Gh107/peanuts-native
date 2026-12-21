@@ -15,6 +15,7 @@
 #define _GNU_SOURCE 1
 #endif
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
@@ -181,9 +182,10 @@ static inline int vkfb_overlaps(const vkfb_tab *t, uintptr_t lo, uintptr_t hi) {
 // Moves hold g_pl but drop g_fbmu. Reserve slots so concurrent splits leave
 // room for publication or rollback on failure.
 static inline int vkfb_tab_room(vkfb_tab *t, int extra) {
+    if (extra < 0 || t->n > INT_MAX - t->reserved || extra > INT_MAX - t->n - t->reserved) return 0;
     int need = t->n + t->reserved + extra;
     if (need <= t->cap) return 1;
-    int c = t->cap ? 2 * t->cap : 16;
+    int c = t->cap ? (t->cap <= INT_MAX / 2 ? 2 * t->cap : INT_MAX) : 16;
     if (c < need) c = need;
     void *q = realloc(t->p, (size_t)c * sizeof *t->p);
     if (!q) return 0;
@@ -264,10 +266,10 @@ static inline int vkfb_cut(vkfb_tab *t, uintptr_t lo, uintptr_t hi, vkfb_piece *
 // copy from s to d does not fault old file data in. Runs shorter than
 // VKFB_FRESH_RUN pages are left alone and accumulated into *skipped.
 static inline uint64_t vkfb_fresh(int fd, const vkfb_piece *p, uintptr_t d, uintptr_t s, size_t n, size_t *skipped) {
+    if (n > UINTPTR_MAX - d || d > UINTPTR_MAX - (VKFB_PG - 1)) return 0;
     uintptr_t a = (d + VKFB_PG - 1) & ~(uintptr_t)(VKFB_PG - 1);
     uintptr_t e = (d + n) & ~(uintptr_t)(VKFB_PG - 1);
     uint64_t done = 0;
-    if (d + n < d) return 0;
     if (a < p->lo) a = p->lo;
     if (e > p->hi) e = p->hi;
     if (e <= a) return 0;
