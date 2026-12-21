@@ -380,7 +380,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         if not compile_db.exists():
             self.skipTest("compile_commands.json not present")
         entries = json.loads(compile_db.read_text(encoding="utf-8"))
-        for target in ("vka_hal.c", "vka_exec.c", "vka_spvpatch.c", "vka_shader.c", "vka_draw.c"):
+        for target in ("vka_hal.c", "vka_exec.c", "vka_shader.c", "vka_draw.c"):
             ent = next(e for e in entries if e["file"].replace("\\", "/").endswith("/" + target))
             raw = [a.strip('"') for a in shlex.split(ent["command"], posix=False)]
             args = []

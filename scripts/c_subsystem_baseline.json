@@ -348,8 +348,6 @@
     "engine/gfx/vk_android/vka_spanix.h": 155,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 32,
-    "engine/gfx/vk_android/vka_spvpatch.c": 1701,
-    "engine/gfx/vk_android/vka_spvpatch.h": 64,
     "engine/gfx/vk_android/vka_t2tpath.h": 39,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
