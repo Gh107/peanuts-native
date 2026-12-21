@@ -444,6 +444,7 @@ const NVN_TEXTURE_TARGET_CUBEMAP_ARRAY: u32 = 0x9;
 const NVN_TEXTURE_FLAGS_DISPLAY: u32 = 0x1;
 const NVN_TEXTURE_FLAGS_VIDEO_DECODE: u32 = 0x2;
 const NVN_TEXTURE_FLAGS_IMAGE: u32 = 0x4;
+const NVN_TEXTURE_FLAGS_COMPRESSIBLE: u32 = 0x8;
 const NVN_TEXTURE_FLAGS_LINEAR: u32 = 0x10;
 const NVN_TEXTURE_FLAGS_SPARSE: u32 = 0x20;
 const NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET: u32 = 0x40;
@@ -452,7 +453,6 @@ const NVN_ASTC_DISALLOWED_FLAGS: u32 = NVN_TEXTURE_FLAGS_DISPLAY
     | NVN_TEXTURE_FLAGS_VIDEO_DECODE
     | NVN_TEXTURE_FLAGS_IMAGE
     | NVN_TEXTURE_FLAGS_LINEAR
-    | NVN_TEXTURE_FLAGS_SPARSE
     | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
 
 /// `pn_tex_bcn_astc_reason` answers (matching [`PnBcnAstcReason`]).
@@ -482,8 +482,12 @@ pub enum PnBcnAstcReason {
 /// Returns the reason an NVN BC1/BC2/BC3/BC7 texture is eligible or skipped for GPU transcoding
 /// to ASTC 4x4.
 ///
-/// Non-`SPARSE`-flagged textures in virtual pools (`is_sparse_pool`) are allowed because
-/// `upload_bcn_astc()` copies mapped physical pages via `nvn_sparse_copy()`.
+/// Non-residency `SPARSE`-flagged BC1/BC2/BC3/BC7 textures are allowed in plain CPU-tracked
+/// pools (including `SPARSE | COMPRESSIBLE`) and in virtual pools (`is_sparse_pool`) when
+/// `COMPRESSIBLE` is not set, because `upload_bcn_astc()` reads mapped physical pages via
+/// `nvn_sparse_copy()`. `SPARSE | COMPRESSIBLE` inside a virtual pool is rejected so
+/// `sparse_gpu()` dense fallbacks keep `ST_ZERO` clear and never transcode GPU-written storage;
+/// residency images (`im->vbind || im->rs != NULL`) are gated in `vka_tex.c`.
 /// `PnBcnAstcReason::SparsePool` is retained for ABI numbering stability.
 pub fn bcn_astc_reason(
     nvn_format: i32,
@@ -494,15 +498,11 @@ pub fn bcn_astc_reason(
     has_uncomp_alias: bool,
     astc_4x4_ok: bool,
 ) -> PnBcnAstcReason {
-    let _ = is_sparse_pool;
     if !astc_4x4_ok {
         return PnBcnAstcReason::NoAstcCap;
     }
     if samples > 1 {
         return PnBcnAstcReason::Samples;
-    }
-    if (flags & NVN_TEXTURE_FLAGS_SPARSE) != 0 {
-        return PnBcnAstcReason::Flags;
     }
     if has_uncomp_alias {
         return PnBcnAstcReason::UncompAlias;
@@ -524,7 +524,11 @@ pub fn bcn_astc_reason(
     if !target_ok {
         return PnBcnAstcReason::Target;
     }
-    if (flags & NVN_ASTC_DISALLOWED_FLAGS) != 0 {
+    if (flags & NVN_ASTC_DISALLOWED_FLAGS) != 0
+        || (is_sparse_pool
+            && (flags & NVN_TEXTURE_FLAGS_SPARSE) != 0
+            && (flags & NVN_TEXTURE_FLAGS_COMPRESSIBLE) != 0)
+    {
         return PnBcnAstcReason::Flags;
     }
     PnBcnAstcReason::Ok

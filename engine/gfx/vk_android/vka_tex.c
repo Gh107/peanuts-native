@@ -704,7 +704,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     }
     int astc_decided = 0;
     if (!res && !tbuf && !is_vid && !is3d && !is1d && !g_rswant && !compressed(f) && vka_bcn_is_nvn(d->format) &&
-        (bcn_astc_on() || !V.astc_4x4)) {
+        !(im->vpool && t->L.size > (16u << 20)) && (bcn_astc_on() || !V.astc_4x4)) {
         uint32_t areason = pn_tex_bcn_astc_reason(d->format, (uint32_t)d->target, (uint32_t)d->flags,
                                                   im->samples, im->vpool != NULL, has_uncomp_alias != 0,
                                                   V.astc_4x4 != 0);
@@ -3394,7 +3394,7 @@ static int astc_copy_slice(const vka_img *im, const tex_t *t, int linear, uint32
 static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
     if (!im->astc_transcode || !vka_bcn_astc_dispatch || !cb) return 0;
     const nvn_texdesc *d = &t->d;
-    if (d->target == NVN_TEXTURE_TARGET_3D || im->is_video || (d->flags & NVN_TEXTURE_FLAGS_SPARSE)) return 0;
+    if (d->target == NVN_TEXTURE_TARGET_3D || im->is_video || im->vbind || im->rs != NULL) return 0;
     int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0;
     int sbw = 4, sbh = 4;
     int sbpb = nvn_fmt_bpb(d->format, &sbw, &sbh);
@@ -3406,7 +3406,7 @@ static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint
     uint8_t *vpart = NULL;
     const uint8_t *src = t->mem;
     if (im->vpool) {
-        if (!t->mem || !t->L.size) return 0;
+        if (!t->mem || !t->L.size || t->L.size > (16u << 20)) return 0;
         vpart = malloc(t->L.size);
         if (!vpart) return 0;
         nvn_sparse_copy(im->vpool, vpart, (uint64_t)(uintptr_t)t->mem, t->L.size);

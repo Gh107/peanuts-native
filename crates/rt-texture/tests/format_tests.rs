@@ -364,7 +364,7 @@ fn bcn_astc_eligible_matrix() {
     );
     assert!(bcn_astc_eligible(0x42, 0x1, 0x80, 1, false, false, true));
 
-    // Non-sparse textures in virtual pools are allowed (copied via nvn_sparse_copy).
+    // Non-SPARSE textures in virtual pools are allowed (copied via nvn_sparse_copy).
     assert!(bcn_astc_eligible(0x42, 0x1, 0, 1, true, false, true));
     assert!(bcn_astc_eligible(0x42, 0x1, 0x8, 1, true, false, true));
     assert_eq!(
@@ -390,8 +390,32 @@ fn bcn_astc_eligible_matrix() {
         );
     }
 
-    // Rejected flags: DISPLAY, VIDEO_DECODE, IMAGE, LINEAR, SPARSE, LINEAR_RENDER_TARGET return Flags.
-    for flag in [0x1u32, 0x2, 0x4, 0x10, 0x20, 0x40] {
+    // Plain-pool SPARSE (0x20) and SPARSE | COMPRESSIBLE (0x28), and virtual-pool non-COMPRESSIBLE
+    // SPARSE (0x20), are eligible. Virtual-pool SPARSE | COMPRESSIBLE (0x28) is rejected so
+    // sparse_gpu() dense fallbacks never transcode GPU-written storage.
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x20, 1, false, false, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x20, 1, false, false, true),
+        PnBcnAstcReason::Ok
+    );
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x20, 1, true, false, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x20, 1, true, false, true),
+        PnBcnAstcReason::Ok
+    );
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x28, 1, false, false, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x28, 1, false, false, true),
+        PnBcnAstcReason::Ok
+    );
+    assert!(!bcn_astc_eligible(0x42, 0x1, 0x28, 1, true, false, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x28, 1, true, false, true),
+        PnBcnAstcReason::Flags
+    );
+
+    // Rejected flags: DISPLAY, VIDEO_DECODE, IMAGE, LINEAR, LINEAR_RENDER_TARGET return Flags.
+    for flag in [0x1u32, 0x2, 0x4, 0x10, 0x40] {
         assert!(!bcn_astc_eligible(0x42, 0x1, flag, 1, false, false, true));
         assert_eq!(
             bcn_astc_reason(0x42, 0x1, flag, 1, false, false, true),
@@ -399,14 +423,18 @@ fn bcn_astc_eligible_matrix() {
         );
     }
 
-    // SPARSE flag is rejected even inside a virtual pool or with an uncomp alias.
+    // SPARSE | IMAGE is still rejected as Flags, and SPARSE with an uncomp alias as UncompAlias.
     assert_eq!(
-        bcn_astc_reason(0x42, 0x1, 0x20, 1, true, false, true),
+        bcn_astc_reason(0x42, 0x1, 0x20 | 0x4, 1, false, false, true),
+        PnBcnAstcReason::Flags
+    );
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x20 | 0x4, 1, true, false, true),
         PnBcnAstcReason::Flags
     );
     assert_eq!(
         bcn_astc_reason(0x42, 0x1, 0x20, 1, false, true, true),
-        PnBcnAstcReason::Flags
+        PnBcnAstcReason::UncompAlias
     );
 
     // Rejected by multisample, uncompressed alias, or missing ASTC 4x4 support.
