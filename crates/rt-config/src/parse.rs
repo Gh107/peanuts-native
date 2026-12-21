@@ -1014,6 +1014,12 @@ impl PnEngineConfig {
         {
             self.shader.quad_shfl = i32::from(i != 0);
         }
+        if let Some(v) = get_nonempty("DM_VK_QUAD_DERIV")
+            && let Some(i) = parse_c_i32(&v)
+            && i >= 0
+        {
+            self.shader.quad_deriv = i != 0;
+        }
         if let Some(v) = get_nonempty("DM_VK_IMG_DECL")
             && let Some(i) = parse_c_i32(&v)
         {

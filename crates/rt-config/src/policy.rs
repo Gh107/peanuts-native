@@ -518,6 +518,7 @@ impl PnEngineConfig {
         self.gpu.img_gpu_once = epoch_active(b, PnEpochGateId::VkImgGpuOnce, h);
         self.gpu.reup_same = epoch_active(b, PnEpochGateId::VkReupSame, h);
         self.gpu.ub_inc = epoch_active(b, PnEpochGateId::VkUbInc, h);
+        self.shader.quad_deriv = epoch_active(b, PnEpochGateId::VkQuadDeriv, h);
         self.gpu.chunk_draws = if epoch_active(b, PnEpochGateId::VkChunkBaseline600, h) {
             600
         } else {

@@ -26,6 +26,7 @@ pub mod pool_fb;
 pub mod pos_invariant;
 pub mod precise_depth;
 pub mod pso_cache;
+pub mod quad_deriv;
 pub mod quad_shfl;
 pub mod relay_cache;
 pub mod replay;
@@ -78,6 +79,7 @@ pub use pso_cache::{
     prewarm_prefetch_mode_for_ram, prewarm_should_stop, should_save_blob,
     take_post_prewarm_save_due,
 };
+pub use quad_deriv::{OneLane, one_lane, pn_pso_one_lane_alloc, quad_deriv};
 pub use quad_shfl::{pn_pso_quad_shfl_alloc, quad_shfl};
 pub use relay_cache::{
     PnPsoDropModuleFn, PnPsoMakeModuleFn, PnPsoModuleInfo, PnPsoStageInfo, pn_pso_relay_forget,

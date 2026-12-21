@@ -56,6 +56,9 @@ pub enum PnEpochGateId {
     VkReupSame = 14,
     /// Epoch 3 (Vulkan): build uniform shadows from the previous clean shadow in the pass (`DM_VK_UB_INC`).
     VkUbInc = 15,
+    /// Epoch 4 (Vulkan): a pixel shader's quad shuffles through fine derivatives where the fragment stage has no
+    /// subgroup operations (`DM_VK_QUAD_DERIV`).
+    VkQuadDeriv = 16,
 }
 
 impl TryFrom<u32> for PnEpochGateId {
@@ -78,6 +81,7 @@ impl TryFrom<u32> for PnEpochGateId {
             13 => Ok(Self::PackerRewriterSpinWait),
             14 => Ok(Self::VkReupSame),
             15 => Ok(Self::VkUbInc),
+            16 => Ok(Self::VkQuadDeriv),
             _ => Err(()),
         }
     }
@@ -210,6 +214,13 @@ pub const EPOCH_GATES: &[PnEpochGateInfo] = &[
         id: PnEpochGateId::VkUbInc,
         subsystem: PnEpochSubsystem::Vulkan,
         epoch: 3,
+        old_default: 0,
+        retired: false,
+    },
+    PnEpochGateInfo {
+        id: PnEpochGateId::VkQuadDeriv,
+        subsystem: PnEpochSubsystem::Vulkan,
+        epoch: 4,
         old_default: 0,
         retired: false,
     },

@@ -718,6 +718,21 @@ struct PnPrewarmOrder pn_pso_prewarm_order(size_t *offsets,
                                            bool only);
 
 /**
+ * C ABI of [`one_lane()`]. Returns a `malloc`'d module (release with `free`), or null when nothing changed. `err` says
+ * why a rewrite was refused and may be filled with a module returned: the other rewrite's.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their stated sizes.
+ */
+uint32_t *pn_pso_one_lane_alloc(const uint32_t *w,
+                                size_t nw,
+                                bool quad,
+                                size_t *out_nw,
+                                int *sites,
+                                char *err,
+                                size_t errn);
+
+/**
  * C ABI of [`quad_shfl`]. Returns a `malloc`'d module (release with `free`), or null.
  *
  * # Safety

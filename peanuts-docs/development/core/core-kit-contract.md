@@ -83,7 +83,7 @@ On top of the family preset, `crates/rt-config/src/policy.rs` enforces **15 type
 
 Every behavior-changing core default across Vulkan, NVN, Host, and Packer registers a numbered gate in `crates/rt-config/src/epochs.rs` (`PnEpochSubsystem`: `Vulkan`, `Nvn`, `Host`, `Packer`; `PN_EPOCH_FLOOR = 0`, `PN_EPOCH_CURRENT = 4`):
 
-| Epoch | `PnEpochGateId` (`1..15`) | Subsystem | Controlled Core Behavior |
+| Epoch | `PnEpochGateId` (`1..16`) | Subsystem | Controlled Core Behavior |
 |---|---|---|---|
 | `1` | `VkImgDeclRemake` | `Vulkan` | Declarative image remake (`DM_VK_IMG_DECL_REMAKE`) |
 | `2` | `VkImgDead` | `Vulkan` | Dead image sweep (`DM_VK_IMG_DEAD`) |
@@ -100,6 +100,7 @@ Every behavior-changing core default across Vulkan, NVN, Host, and Packer regist
 | `4` | `PackerRewriterSpinWait` | `Packer` | Low-power `dm_spin_wait` rewriter lowering |
 | `3` | `VkReupSame` | `Vulkan` | Skip re-uploading unchanged written texture ranges (`DM_VK_REUP_SAME`) |
 | `3` | `VkUbInc` | `Vulkan` | Incremental uniform-buffer shadows (`DM_VK_UB_INC`) |
+| `4` | `VkQuadDeriv` | `Vulkan` | Quad shuffles through fine derivatives where the fragment stage has no subgroups (`DM_VK_QUAD_DERIV`) |
 
 In `kit.toml`, `[abi].engine_baseline` pins the highest verified epoch for that game, while optional `engine_holds` (`{ gate, reason }`) pause individual gates via a 64-bit `holds_mask` evaluated in O(1) time by `pn_epoch_active(baseline, gate_id, holds_mask)`. At probe time, `pn_epoch_window_status` classifies the kit against `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]` into `BelowFloor`, `InWindow` (or `in_window_with_holds:<count>`), or `AboveCurrent`:
 

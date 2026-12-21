@@ -166,7 +166,7 @@ Startup-immutable Vulkan replay switches live in eight C99 sub-structs inside `P
 7. **`PnMemConfig` (`vka_mem.c`, `vka_fd_alias.h`)**:
    - `mem_fileback_ram_gb` (`9`), `place_part_mb` (`1024`), `giveback_async` (`-1`), `mem_fileback` (`-1`), `placed` (`true`), `prefault` (`true`), `release_part` (`true`), `defer_free` (`false`), `lc_global` (`true`), `vwin` (`true`), `fd_alias` (`true`).
 8. **`PnShaderConfig` (`vka_shader.c`, `vka_spvpatch.c`)**:
-   - `one_lane_keys[16]`, `one_lane_mode` (`0`), `one_lane_nkeys` (`0`), `subgroup_pin` (`-1`), `subgroup_gs` (`-1`), `shuffle_lds` (`-1`), `i64_addr_lower` (`-1`), `tex_dyn` (`-1`), `gs_fill` (`-1`), `quad_shfl` (`-1`), `img_decl` (`-1`), `one_lane_base` (`true`), `shlib_check` (`false`), `table_pool` (`true`), `cs_img_ubo` (`true`), `fout_comps` (`true`), `gs_claim` (`true`), `pool_relay` (`0`; `DM_VK_POOL_RELAY`: a vertex module's pool reads relayed through the pixel stage on a device without vertex-pipeline stores), `alpha_freeze` (`true`; `DM_VK_ALPHA_FREEZE`: an alpha-tested pipeline's pixel module with the test's function folded in instead of a specialization constant), `spec_fold` (`false`; `DM_VK_SPEC_FOLD`: every stage's specialization folded in), `pos_invariant` (`false`; `DM_VK_POS_INVARIANT`: position outputs made `Invariant`), `fold` (the three as the relay cache's bits: 1 alpha, 2 every stage, 4 the position invariant).
+   - `one_lane_keys[16]`, `one_lane_mode` (`0`), `one_lane_nkeys` (`0`), `subgroup_pin` (`-1`), `subgroup_gs` (`-1`), `shuffle_lds` (`-1`), `i64_addr_lower` (`-1`), `tex_dyn` (`-1`), `gs_fill` (`-1`), `quad_shfl` (`-1`), `quad_deriv` (gate `VkQuadDeriv`), `img_decl` (`-1`), `one_lane_base` (`true`), `shlib_check` (`false`), `table_pool` (`true`), `cs_img_ubo` (`true`), `fout_comps` (`true`), `gs_claim` (`true`), `pool_relay` (`0`; `DM_VK_POOL_RELAY`: a vertex module's pool reads relayed through the pixel stage on a device without vertex-pipeline stores), `alpha_freeze` (`true`; `DM_VK_ALPHA_FREEZE`: an alpha-tested pipeline's pixel module with the test's function folded in instead of a specialization constant), `spec_fold` (`false`; `DM_VK_SPEC_FOLD`: every stage's specialization folded in), `pos_invariant` (`false`; `DM_VK_POS_INVARIANT`: position outputs made `Invariant`), `fold` (the three as the relay cache's bits: 1 alpha, 2 every stage, 4 the position invariant).
 
 ### 51-slot `PnConfigStrTable` (`PnConfigStrId`)
 
@@ -281,12 +281,13 @@ The runtime defines an active compatibility window `[PN_EPOCH_FLOOR .. PN_EPOCH_
 | 13 | `PackerRewriterSpinWait` | `Packer` | 4 | `0` | `1ULL << 13` | Low-power `dm_spin_wait` ARM64 rewriter lowering |
 | 14 | `VkReupSame` | `Vulkan` | 3 | `0` | `1ULL << 14` | Skip re-uploading unchanged written texture ranges (`DM_VK_REUP_SAME`) |
 | 15 | `VkUbInc` | `Vulkan` | 3 | `0` | `1ULL << 15` | Incremental uniform-buffer shadows (`DM_VK_UB_INC`) |
+| 16 | `VkQuadDeriv` | `Vulkan` | 4 | `0` | `1ULL << 16` | Quad shuffles through fine derivatives where the fragment stage has no subgroups (`DM_VK_QUAD_DERIV`) |
 
 ### O(1) gate evaluation and `.pnk` pins
 
 A `.pnk` kit declares `engine_baseline` and optional per-gate `engine_holds` bitmasks (`u64` via `pn_epoch_hold_bit(gate_id)`). `pn_epoch_active(baseline, gate_id, holds_mask)` resolves any gate in O(1) time without allocations or string comparisons:
 
-1. If `gate_id` is invalid (`0` or `> 13`), return `false` safely without undefined behavior.
+1. If `gate_id` is invalid (`0` or `> 16`), return `false` safely without undefined behavior.
 2. If `gate.retired || gate.epoch <= PN_EPOCH_FLOOR`, return `true` (legacy fallback paths are deleted).
 3. If `(holds_mask & (1u64 << gate_id)) != 0`, return `false` (explicit kit hold preserves legacy behavior).
 4. Otherwise return `baseline >= gate.epoch`.

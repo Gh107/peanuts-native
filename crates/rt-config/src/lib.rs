@@ -568,6 +568,17 @@ thermal_cap_30fps = true
         let cur = pn_engine_config_for_baseline(3, 0);
         assert!(cur.gpu.reup_same && cur.gpu.ub_inc);
 
+        // DM_VK_QUAD_DERIV: the gate's default below and at epoch 4, held, and the switch over both.
+        let quad = |baseline, holds, v: &str| {
+            let mut c = pn_engine_config_for_baseline(baseline, holds);
+            c.apply_env_with(|k| (k == "DM_VK_QUAD_DERIV").then(|| v.to_owned()));
+            c.shader.quad_deriv
+        };
+        assert!(!quad(3, 0, "") && quad(4, 0, ""));
+        assert!(!quad(4, pn_epoch_hold_bit(PnEpochGateId::VkQuadDeriv as u32), ""));
+        assert!(quad(3, 0, "1") && !quad(4, 0, "0"));
+        assert!(!quad(3, 0, "-1") && quad(4, 0, "-1"));
+
         let mut env = HashMap::new();
         env.insert("DM_VK_IR3_NOPREAMBLE", "");
         env.insert("DM_VK_GMEM_BYPASS", "0");

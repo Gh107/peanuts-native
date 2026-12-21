@@ -726,8 +726,11 @@ static void single_lane(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     // A task or mesh workgroup uses its subgroup operations across the workgroup (output counts, compaction): one-lane subgroups give it wrong results. The Adreno 840's
     // driver has them in both stages at its fixed 64 (subgroupSupportedStages 0xf0), so this is a device the library was not made for
     if (stage >= DMSH_VK_STAGE_TS) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("%s shader %016llx: its subgroup operations run as one lane (the device's subgroups in this stage do not fit the library): its output is likely wrong", stage == DMSH_VK_STAGE_TS ? "task" : "mesh", (unsigned long long)key); }
-    size_t on = 0; int ch = 0; char e[256] = ""; uint32_t *o = pn_pso_subgroup_single_alloc(*w, *nb / 4, &on, &ch, e, sizeof e);
-    if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: subgroup operations in a stage without them not rewritten: %s", (unsigned long long)key, e); } return; }
+    // DM_VK_QUAD_DERIV (restart; crates/rt-pso quad_deriv.rs has the why): with no fragment subgroups (the Adreno 650), a pixel shader's shuffles and lane reads inside the quad first
+    int qd = stage == DMSH_VK_STAGE_FS && !forced && !(V.subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) && SHADER_CFG_GET(quad_deriv, true), sites = 0;
+    size_t on = 0; char e[256] = ""; uint32_t *o = pn_pso_one_lane_alloc(*w, *nb / 4, qd, &on, &sites, e, sizeof e);
+    if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: subgroup operations in a stage without them not rewritten: %s", (unsigned long long)key, e); } if (!o) return;
+    if (sites) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: %d warp shuffles and lane reads inside the quad through fine derivatives (DM_VK_QUAD_DERIV)", (unsigned long long)key, sites); }
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("shader %016llx: subgroup operations rewritten as one-invocation subgroups (%s)", (unsigned long long)key,
                                                             forced ? "profile subgroup_one_lane / DM_VK_ONE_LANE" : stage == DMSH_VK_STAGE_GS && !vka_hal_defaults()->subgroup_gs ? "Turnip's geometry stage (DM_VK_SUBGROUP_GS)" : V.subgroup_stages & g_stage_bit[stage] ? "the device's subgroup size in this stage is not the library's and cannot be pinned" : "the device has none in this stage");
     free(*w); *w = o; *nb = on * 4;

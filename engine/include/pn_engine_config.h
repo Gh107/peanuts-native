@@ -257,6 +257,11 @@ enum PnEpochGateId
      * Epoch 3 (Vulkan): build uniform shadows from the previous clean shadow in the pass (`DM_VK_UB_INC`).
      */
     PnEpochGateId_VkUbInc = 15,
+    /**
+     * Epoch 4 (Vulkan): a pixel shader's quad shuffles through fine derivatives where the fragment stage has no
+     * subgroup operations (`DM_VK_QUAD_DERIV`).
+     */
+    PnEpochGateId_VkQuadDeriv = 16,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -2642,6 +2647,12 @@ typedef struct PnShaderConfig {
      * `DM_VK_QUAD_SHFL`: `-1` = auto (`driver == Turnip`), `0` = off, `1` = on.
      */
     int32_t quad_shfl;
+    /**
+     * `DM_VK_QUAD_DERIV`: `-1` = epoch gate `VkQuadDeriv` (resolved here by `apply_epoch_gates`), `0` = off, `1` = on:
+     * where the fragment stage has no subgroup operations, a pixel shader's quad shuffles and lane reads go through
+     * fine derivatives.
+     */
+    bool quad_deriv;
     /**
      * `DM_VK_IMG_DECL`: `-1` = auto (`driver != QCOM`), `0` = off, `1` = on.
      */

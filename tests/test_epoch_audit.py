@@ -22,7 +22,7 @@ class EpochAuditTests(unittest.TestCase):
         report = epoch_audit.collect_status(REPO, datetime.date(2026, 12, 16))
         self.assertEqual(report["rt_config"]["floor"], 0)
         self.assertEqual(report["rt_config"]["current"], 4)
-        self.assertEqual(len(report["rt_config"]["gates"]), 15)
+        self.assertEqual(len(report["rt_config"]["gates"]), 16)
         self.assertEqual(report["profiles"]["total"], 282)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
