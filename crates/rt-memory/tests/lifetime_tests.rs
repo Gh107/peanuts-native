@@ -152,3 +152,41 @@ fn many_images_retire_in_fence_order() {
     assert_eq!(drain(&mut t, 49).len(), 0);
     assert_eq!(drain(&mut t, 1000).len(), 50);
 }
+
+#[test]
+fn forget_removes_head_middle_tail_and_absent_in_o1() {
+    let mut t = Lifetimes::new();
+    let hs: Vec<_> = (0..5u32)
+        .map(|i| t.create(Vk::Image(10 + i), None).unwrap())
+        .collect();
+    for &h in &hs {
+        t.release(h, 5).unwrap();
+    }
+    assert_eq!(t.retiring_count(), 5);
+
+    // Absent / out-of-range index returns None and keeps count intact.
+    assert_eq!(t.forget(99), None);
+    assert_eq!(t.retiring_count(), 5);
+
+    // Forget head (index 0): tail swaps into pos 0.
+    assert_eq!(t.forget(hs[0].index), Some(Vk::Image(10)));
+    assert_eq!(t.retiring_count(), 4);
+    // Forgetting it again returns None.
+    assert_eq!(t.forget(hs[0].index), None);
+
+    // Forget middle (index 2).
+    assert_eq!(t.forget(hs[2].index), Some(Vk::Image(12)));
+    assert_eq!(t.retiring_count(), 3);
+
+    // Forget original tail (index 4, which swapped into head position earlier).
+    assert_eq!(t.forget(hs[4].index), Some(Vk::Image(14)));
+    assert_eq!(t.retiring_count(), 2);
+
+    // Remaining two collect cleanly and leave zero retiring.
+    let rest = drain(&mut t, 10);
+    assert_eq!(rest.len(), 2);
+    assert!(rest.contains(&Vk::Image(11)));
+    assert!(rest.contains(&Vk::Image(13)));
+    assert_eq!(t.retiring_count(), 0);
+    assert_eq!(t.live_count(), 0);
+}

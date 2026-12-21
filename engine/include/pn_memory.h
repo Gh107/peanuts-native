@@ -398,6 +398,10 @@ typedef struct PnTexLimitIn {
      * The HAL's `cache_trim_level` (0, 1, 2; `trim.rs`), applied by `pn_mem_tl_limit`.
      */
     uint32_t trim_level;
+    /**
+     * Bytes reserved by active framebuffers/swapchain allocations subtracted from `mem_avail`.
+     */
+    uint64_t fb_bytes;
 } PnTexLimitIn;
 
 /**
@@ -1126,6 +1130,12 @@ bool pn_mem_sh_tick(bool on);
  * Forgets everything the shadow followed and its counts (the switch was turned off).
  */
 void pn_mem_sh_reset(void);
+
+/**
+ * Enables or disables diagnostic history maps (`stale`, `gone`, `dropped`, `dropped_order`)
+ * in the process lifetime table while keeping fence retirement active.
+ */
+void pn_mem_sh_set_diag(bool on);
 
 /**
  * A hole table (`guest::PnHoles`, once `vka_holes.h`'s `vkh_tab`; the functions below answer as

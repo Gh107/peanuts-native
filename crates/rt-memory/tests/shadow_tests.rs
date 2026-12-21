@@ -315,3 +315,30 @@ fn a_storage_dropped_again_keeps_its_newest_entry() {
     assert_eq!(s.stats.gpu_remade, [2, 0]);
     assert_eq!(s.stats.gpu_remade_soon, [1, 0]);
 }
+
+#[test]
+fn live_only_mode_skips_diag_history_but_enforces_retire_fence() {
+    let mut s = MemShadow::new_live_only();
+    assert!(!s.diag_enabled());
+    s.view(VIEW_1, IMG_A);
+    assert!(s.use_view(VIEW_1, 10));
+    assert_eq!(s.release(IMG_A, 6, 8), 10);
+    assert_eq!(s.stats.retire_short, 1);
+    s.destroyed(IMG_A, 9);
+    assert_eq!(s.stats.destroy_early, 1);
+    s.gpu_dropped(0x5000, 100, PN_MEM_SH_DROP_PRESSURE);
+    s.made(0x5000, 110);
+    assert_eq!(s.stats.gpu_dropped, [0, 1]);
+    assert_eq!(s.stats.gpu_remade, [0, 0]);
+    assert_eq!(s.diag_len(), (0, 0, 0, 0));
+
+    // Disabling diag on an active diagnostic shadow clears existing history.
+    let mut d = MemShadow::new();
+    d.view(VIEW_2, IMG_B);
+    d.release(IMG_B, 1, 1);
+    d.destroyed(IMG_B, 1);
+    d.gpu_dropped(0x6000, 10, PN_MEM_SH_DROP_DEAD);
+    assert!(d.diag_len().0 > 0 && d.diag_len().1 > 0 && d.diag_len().2 > 0);
+    d.set_diag(false);
+    assert_eq!(d.diag_len(), (0, 0, 0, 0));
+}

@@ -97,7 +97,7 @@ struct Released {
 const GONE_CAP: usize = 1 << 16;
 
 /// The shadow's state. One per process behind the C ABI; tests make their own.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MemShadow {
     lt: Lifetimes<u64>,
     images: HashMap<u64, PnResHandle>,
@@ -111,13 +111,72 @@ pub struct MemShadow {
     /// Guest storage address -> frame and why its GPU-written image was evicted.
     dropped: HashMap<u64, (u64, u32)>,
     dropped_order: VecDeque<(u64, u64)>,
+    /// Whether diagnostic history (`stale`, `gone`, `dropped`, `dropped_order`) is populated.
+    diag: bool,
     ticks: u64,
     pub stats: PnMemShadowStats,
+}
+
+impl Default for MemShadow {
+    fn default() -> Self {
+        Self {
+            lt: Lifetimes::new(),
+            images: HashMap::new(),
+            views: HashMap::new(),
+            image_views: HashMap::new(),
+            released: HashMap::new(),
+            stale: HashMap::new(),
+            gone: VecDeque::new(),
+            dropped: HashMap::new(),
+            dropped_order: VecDeque::new(),
+            diag: true,
+            ticks: 0,
+            stats: PnMemShadowStats::default(),
+        }
+    }
 }
 
 impl MemShadow {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a slim live-only table that skips diagnostic history maps (`stale`, `gone`,
+    /// `dropped`, `dropped_order`) while still enforcing fence retirement through [`Lifetimes`].
+    pub fn new_live_only() -> Self {
+        Self {
+            diag: false,
+            ..Self::default()
+        }
+    }
+
+    /// Toggles diagnostic history tracking; turning it off clears and shrinks diagnostic storage.
+    pub fn set_diag(&mut self, on: bool) {
+        self.diag = on;
+        if !on {
+            self.stale.clear();
+            self.stale.shrink_to_fit();
+            self.gone.clear();
+            self.gone.shrink_to_fit();
+            self.dropped.clear();
+            self.dropped.shrink_to_fit();
+            self.dropped_order.clear();
+            self.dropped_order.shrink_to_fit();
+        }
+    }
+
+    pub fn diag_enabled(&self) -> bool {
+        self.diag
+    }
+
+    /// Returns `(stale, gone, dropped, dropped_order)` entry counts for diagnostics and tests.
+    pub fn diag_len(&self) -> (usize, usize, usize, usize) {
+        (
+            self.stale.len(),
+            self.gone.len(),
+            self.dropped.len(),
+            self.dropped_order.len(),
+        )
     }
 
     fn image(&mut self, image: u64) -> Option<PnResHandle> {
@@ -136,7 +195,9 @@ impl MemShadow {
             let _ = self.lt.release(old, 0);
             self.lt.forget(old.index);
         }
-        self.stale.remove(&view);
+        if self.diag {
+            self.stale.remove(&view);
+        }
         let Some(ih) = self.image(image) else {
             return;
         };
@@ -153,7 +214,9 @@ impl MemShadow {
             self.lt.use_at(h, fence);
             return true;
         }
-        if let Some(&(image, c_fence, gone)) = self.stale.get(&view) {
+        if self.diag
+            && let Some(&(image, c_fence, gone)) = self.stale.get(&view)
+        {
             if gone || fence > c_fence {
                 self.stats.stale_uses += 1;
                 return false;
@@ -193,8 +256,10 @@ impl MemShadow {
         if c_fence < at {
             self.stats.retire_short += 1;
         }
-        for (k, _) in &views {
-            self.stale.insert(*k, (image, c_fence, false));
+        if self.diag {
+            for (k, _) in &views {
+                self.stale.insert(*k, (image, c_fence, false));
+            }
         }
         self.released.insert(
             image,
@@ -224,16 +289,20 @@ impl MemShadow {
         }
         for (k, idx) in r.views {
             self.lt.forget(idx);
-            if let Some(e) = self.stale.get_mut(&k) {
-                if e.0 == image && !e.2 {
-                    e.2 = true; // destroyed: any use from now on is stale
-                    self.gone.push_back(k);
-                }
+            if self.diag
+                && let Some(e) = self.stale.get_mut(&k)
+                && e.0 == image
+                && !e.2
+            {
+                e.2 = true; // destroyed: any use from now on is stale
+                self.gone.push_back(k);
             }
         }
-        while self.gone.len() > GONE_CAP {
-            if let Some(k) = self.gone.pop_front() {
-                if self.stale.get(&k).is_some_and(|e| e.2) {
+        if self.diag {
+            while self.gone.len() > GONE_CAP {
+                if let Some(k) = self.gone.pop_front()
+                    && self.stale.get(&k).is_some_and(|e| e.2)
+                {
                     self.stale.remove(&k);
                 }
             }
@@ -285,6 +354,9 @@ impl MemShadow {
     pub fn gpu_dropped(&mut self, storage: u64, frame: u64, why: u32) {
         let w = why.min(1);
         self.stats.gpu_dropped[w as usize] += 1;
+        if !self.diag {
+            return;
+        }
         self.dropped.insert(storage, (frame, w));
         self.dropped_order.push_back((storage, frame));
         while self.dropped_order.len() > DROP_CAP {
@@ -299,6 +371,9 @@ impl MemShadow {
 
     /// The cache made a new image over guest storage `storage` in frame `frame`.
     pub fn made(&mut self, storage: u64, frame: u64) {
+        if !self.diag {
+            return;
+        }
         if let Some((at, w)) = self.dropped.remove(&storage) {
             self.stats.gpu_remade[w as usize] += 1;
             if frame.saturating_sub(at) <= DROP_SOON_FRAMES {

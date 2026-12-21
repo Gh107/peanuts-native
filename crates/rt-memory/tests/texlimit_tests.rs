@@ -800,6 +800,47 @@ fn gpu_written_images_stay_unless_pressed_and_redrawn() {
 }
 
 #[test]
+fn fb_bytes_lowers_limit_and_saturates_cleanly() {
+    let fix = fix();
+    let base = PnTexLimitIn {
+        mem_total: 15 * GIB,
+        mem_avail: 4 * GIB,
+        img_bytes: GIB,
+        ..Default::default()
+    };
+    let expected_base = GIB + 4 * GIB - 512 * MIB;
+    assert_eq!(limit(&base, &fix, false), expected_base);
+
+    // Nonzero fb_bytes lowers available RAM before subtracting the reserve.
+    let with_fb = PnTexLimitIn {
+        fb_bytes: 512 * MIB,
+        ..base
+    };
+    assert_eq!(limit(&with_fb, &fix, false), expected_base - 512 * MIB);
+
+    // fb_bytes exceeding mem_avail saturates to zero headroom (keeps img_bytes >= FLOOR).
+    let huge_fb = PnTexLimitIn {
+        fb_bytes: 8 * GIB,
+        ..base
+    };
+    assert_eq!(limit(&huge_fb, &fix, false), GIB);
+
+    let max_fb = PnTexLimitIn {
+        fb_bytes: u64::MAX,
+        img_bytes: 200 * MIB,
+        ..base
+    };
+    assert_eq!(limit(&max_fb, &fix, false), FLOOR);
+
+    // Huge img_bytes saturates instead of wrapping around.
+    let sat_img = PnTexLimitIn {
+        img_bytes: u64::MAX - 16 * MIB,
+        ..base
+    };
+    assert_eq!(limit(&sat_img, &fix, false), u64::MAX);
+}
+
+#[test]
 fn prune_plan_counts_the_gpu_written_images_it_keeps() {
     let fix = fix();
     let c = |last_frame, gpu_owned, gpu_allow| PnEvictCand {

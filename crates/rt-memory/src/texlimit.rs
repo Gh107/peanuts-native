@@ -73,6 +73,8 @@ pub struct PnTexLimitIn {
     pub hal_cap_bytes: u64,
     /// The HAL's `cache_trim_level` (0, 1, 2; `trim.rs`), applied by `pn_mem_tl_limit`.
     pub trim_level: u32,
+    /// Bytes reserved by active framebuffers/swapchain allocations subtracted from `mem_avail`.
+    pub fb_bytes: u64,
 }
 
 fn mark_ok(v: f64) -> bool {
@@ -176,19 +178,24 @@ pub fn pressure_limit(lim: u64, i: &PnTexLimitIn, c: &PnTexLimitCfg, pressed: bo
 /// The limit in bytes; the floor when nothing is known.
 pub fn limit(i: &PnTexLimitIn, c: &PnTexLimitCfg, pressed: bool) -> u64 {
     let mut lim = u64::MAX;
+    let mut bounded = false;
     if i.mem_total != 0 && i.mem_avail != 0 {
+        let avail = sub(i.mem_avail, i.fb_bytes);
         lim = lim.min(
             i.img_bytes
-                .wrapping_add(sub(i.mem_avail, reserve(i.mem_total, c, pressed))),
+                .saturating_add(sub(avail, reserve(i.mem_total, c, pressed))),
         );
+        bounded = true;
     }
     if i.heap_budget != 0 {
         let other = sub(i.heap_usage, i.img_bytes);
         lim = lim.min(sub(i.heap_budget - i.heap_budget / 16, other));
+        bounded = true;
     } else if i.heap_size != 0 {
         lim = lim.min(i.heap_size / 2);
+        bounded = true;
     }
-    if lim == u64::MAX || lim < FLOOR {
+    if !bounded || lim < FLOOR {
         lim = FLOOR;
     }
     if c.psi != 0 {

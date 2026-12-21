@@ -704,6 +704,13 @@ pub extern "C" fn pn_mem_sh_reset() {
     shadow((), |s| *s = MemShadow::new())
 }
 
+/// Enables or disables diagnostic history maps (`stale`, `gone`, `dropped`, `dropped_order`)
+/// in the process lifetime table while keeping fence retirement active.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_sh_set_diag(on: bool) {
+    shadow((), |s| s.set_diag(on))
+}
+
 /// A hole table (`guest::PnHoles`, once `vka_holes.h`'s `vkh_tab`; the functions below answer as
 /// the `vkh_*` ones did); the caller keeps its own locks. Free it with `pn_mem_holes_free`.
 #[unsafe(no_mangle)]

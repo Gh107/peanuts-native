@@ -82,6 +82,8 @@ pub struct Lifetimes<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
     retiring: Vec<u32>,
+    /// Per-slot position inside `retiring` (`pos + 1`), or `0` when not retiring.
+    retiring_pos: Vec<u32>,
     live: usize,
 }
 
@@ -104,8 +106,17 @@ impl<T> Lifetimes<T> {
             slots: Vec::new(),
             free: Vec::new(),
             retiring: Vec::new(),
+            retiring_pos: Vec::new(),
             live: 0,
         }
+    }
+
+    fn set_retiring_pos(&mut self, index: u32, pos_plus_one: u32) {
+        let idx = index as usize;
+        if idx >= self.retiring_pos.len() {
+            self.retiring_pos.resize(idx + 1, 0);
+        }
+        self.retiring_pos[idx] = pos_plus_one;
     }
 
     fn live_ref(&self, h: PnResHandle) -> Option<&Live<T>> {
@@ -250,7 +261,9 @@ impl<T> Lifetimes<T> {
             at,
             kid,
         };
+        let pos = self.retiring.len();
         self.retiring.push(index);
+        self.set_retiring_pos(index, (pos + 1) as u32);
         self.live -= 1;
     }
 
@@ -287,7 +300,9 @@ impl<T> Lifetimes<T> {
     /// their slots. Returns how many.
     pub fn collect(&mut self, done: Fence, mut f: impl FnMut(T)) -> usize {
         let mut ready: Vec<(bool, u32)> = Vec::new();
-        self.retiring.retain(|&i| {
+        let mut k = 0;
+        while k < self.retiring.len() {
+            let i = self.retiring[k];
             let ok =
                 matches!(self.slots[i as usize].state, State::Retiring { at, .. } if at <= done);
             if ok {
@@ -296,9 +311,16 @@ impl<T> Lifetimes<T> {
                     State::Retiring { kid: true, .. }
                 );
                 ready.push((!kid, i));
+                self.retiring.swap_remove(k);
+                self.retiring_pos[i as usize] = 0;
+                if k < self.retiring.len() {
+                    let moved = self.retiring[k];
+                    self.retiring_pos[moved as usize] = (k + 1) as u32;
+                }
+            } else {
+                k += 1;
             }
-            !ok
-        });
+        }
         ready.sort_unstable();
         for &(_, i) in &ready {
             let s = &mut self.slots[i as usize];
@@ -327,7 +349,18 @@ impl<T> Lifetimes<T> {
         if s.generation != u32::MAX {
             self.free.push(index);
         }
-        self.retiring.retain(|&i| i != index);
+        if let Some(pos_slot) = self.retiring_pos.get_mut(index as usize) {
+            let pos_plus_one = *pos_slot;
+            *pos_slot = 0;
+            if pos_plus_one != 0 {
+                let pos = (pos_plus_one - 1) as usize;
+                self.retiring.swap_remove(pos);
+                if pos < self.retiring.len() {
+                    let moved = self.retiring[pos];
+                    self.retiring_pos[moved as usize] = (pos + 1) as u32;
+                }
+            }
+        }
         Some(payload)
     }
 
