@@ -777,6 +777,11 @@ static VkImageCopy bcrt_region(const vka_img *im, uint32_t lv, uint32_t l0, uint
 }
 // The shadow's view for colour target i of a pass, or VK_NULL_HANDLE (not this case, or it cannot: logged); *f the view's format, *shp the shadow
 static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_fmt *f, uint32_t *w, uint32_t *h, uint32_t *nlo, vka_img **shp) {
+    if (im->astc_transcode) {
+        vka_tex_demote_astc(im, g_cb, "bcrt_attach");
+        im = vka_tex_get(rt->color[i], g_cb);
+        if (!im || im->astc_transcode || !im->inited) return VK_NULL_HANDLE;
+    }
     int sw_bcn = !bc_fmt(&im->f) && vka_bcn_is_nvn(im->d.format);
     int nbw = im->f.bw, nbh = im->f.bh, nbpb = im->f.bpb;
     if (sw_bcn) {
@@ -789,12 +794,7 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
     uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
     if (lv >= im->levels || !nl || R.nbc == 8) return VK_NULL_HANDLE;
     uint32_t mw = im->w >> lv ? im->w >> lv : 1, mh = im->h >> lv ? im->h >> lv : 1;
-    // PEANUTS(upstream-candidate): a tail mip smaller than one block (2x2, 1x1, ...) still occupies exactly one whole
-    // block in a BC texture's real storage, on the Switch as on desktop GPUs -- a compressed mip chain is always padded
-    // up to block granularity, never truncated. Rounding up here (instead of refusing the level outright) lets the
-    // BC render-target shadow path cover a game's full mip chain, down to 1x1, matching that padding; general fix, not
-    // Peanuts-specific (MK8D's attract-mode race replay regenerates such a chain and went almost entirely black for
-    // ~20s with the old all-or-nothing check: issue #6).
+    // PEANUTS(upstream-candidate): round up tail mips (<1 block) to full block granularity (issue #6).
     uint32_t bw = (mw + (uint32_t)nbw - 1) / (uint32_t)nbw, bh = (mh + (uint32_t)nbh - 1) / (uint32_t)nbh;
     vka_img *sh = bcrt_shadow(rt->cview[i].format, bw, bh, nl);
     if (!sh || !(sh->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) { VRED_ONCE("block-compressed render target: no shadow image of NVN format %#x: not drawn into", rt->cview[i].format); return VK_NULL_HANDLE; }
