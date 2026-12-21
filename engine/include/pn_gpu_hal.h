@@ -57,7 +57,7 @@
 /**
  * Layout version of `PnBackendDefaults`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 4
+#define PN_BACKEND_DEFAULTS_VERSION 5
 
 /**
  * No queue family can run the replay.
@@ -439,28 +439,6 @@ typedef const char *(*PnCompatGetFn)(const char*);
 typedef void (*PnCompatSetFn)(const char*, const char*);
 
 /**
- * What the defaults depend on besides the backend.
- */
-typedef struct PnBackendDefaultsInput {
-    /**
-     * `PnGpuBackend` as its `u8` value (an unknown value counts as `GenericFallback`).
-     */
-    uint8_t backend;
-    /**
-     * `VkPhysicalDeviceDriverProperties.driverID`.
-     */
-    int32_t driver_id;
-    /**
-     * `VkPhysicalDeviceProperties.driverVersion`.
-     */
-    uint32_t driver_version;
-    /**
-     * The device name names an Adreno 740 (probed in `vka_dev.c`).
-     */
-    bool adreno_740;
-} PnBackendDefaultsInput;
-
-/**
  * Typed per-backend defaults. `true` means the switch is on when nothing sets it.
  */
 typedef struct PnBackendDefaults {
@@ -610,7 +588,34 @@ typedef struct PnBackendDefaults {
      * by default to avoid escalating `vkCmdPushDescriptorSetKHR` drain stalls.
      */
     bool push_desc_force_off;
+    /**
+     * `DM_VK_DEPTH_EQ_RELAX`: relax `NVN_DEPTH_FUNC_EQUAL` to `NVN_DEPTH_FUNC_LEQUAL` for
+     * non-depth-writing draws (off on every backend until proven on hardware).
+     */
+    bool depth_eq_relax;
 } PnBackendDefaults;
+
+/**
+ * What the defaults depend on besides the backend.
+ */
+typedef struct PnBackendDefaultsInput {
+    /**
+     * `PnGpuBackend` as its `u8` value (an unknown value counts as `GenericFallback`).
+     */
+    uint8_t backend;
+    /**
+     * `VkPhysicalDeviceDriverProperties.driverID`.
+     */
+    int32_t driver_id;
+    /**
+     * `VkPhysicalDeviceProperties.driverVersion`.
+     */
+    uint32_t driver_version;
+    /**
+     * The device name names an Adreno 740 (probed in `vka_dev.c`).
+     */
+    bool adreno_740;
+} PnBackendDefaultsInput;
 
 /**
  * The device extensions the HAL probe looks at (1 = present; a KHR extension or its EXT predecessor counts as one).
@@ -987,6 +992,22 @@ bool pn_compat_draw_skip(uint64_t key);
  */
 uintptr_t pn_compat_line(char *out,
                          uintptr_t n);
+
+/**
+ * Resolves the NVN depth compare op for a draw whose state is `NVN_DEPTH_FUNC_EQUAL`.
+ *
+ * When `eq_relax` is non-zero (mesh prepass cut), always returns `LEQUAL`. Otherwise, when the
+ * draw does not write depth (`dw == 0`), `live_val >= 0` overrides the backend default (`!= 0`
+ * enables relaxation, `0` keeps `EQUAL`), and `live_val < 0` follows `defaults.depth_eq_relax`
+ * (`false` when `defaults` is null).
+ *
+ * # Safety
+ * `defaults` must be null or a valid, aligned pointer to `PnBackendDefaults`.
+ */
+uint32_t pn_hal_depth_eq(int32_t dw,
+                         int32_t eq_relax,
+                         int32_t live_val,
+                         const struct PnBackendDefaults *defaults);
 
 /**
  * Fills `out` with the defaults for `input`. Returns `false` on a null pointer or a panic.

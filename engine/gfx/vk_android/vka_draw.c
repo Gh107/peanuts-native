@@ -4060,7 +4060,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     uint32_t dt_on = (uint32_t)(hd && d->ds.dt);
     DY_SET1(dt, dt_on, vk.vkCmdSetDepthTestEnable(g_cb, DY.dt));
     DY_SET1(dw, (uint32_t)(dt_on && d->ds.dw), vk.vkCmdSetDepthWriteEnable(g_cb, DY.dw));
-    uint32_t dfv = eq_relax && d->ds.df == NVN_DEPTH_FUNC_EQUAL ? NVN_DEPTH_FUNC_LEQUAL : d->ds.df;   // mesh_cut
+    uint32_t dfv = d->ds.df == NVN_DEPTH_FUNC_EQUAL ? pn_hal_depth_eq(d->ds.dw, eq_relax, DRAW_LIVE_I32(depth_eq_relax, -1), vka_hal_defaults()) : d->ds.df;   // mesh_cut / DM_VK_DEPTH_EQ_RELAX
     // PEANUTS: when depth testing is disabled (or the pass has no depth attachment), emit
     // VK_COMPARE_OP_ALWAYS: older Arm Mali Vulkan 1.3 drivers (e.g. Mali-G57 r40p0) still evaluate
     // dynamic depthCompareOp with depthTestEnable == VK_FALSE, culling draws against z = 0.0.

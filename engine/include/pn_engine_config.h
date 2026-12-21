@@ -1878,6 +1878,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) depth_off_op;
     /**
+     * `DM_VK_DEPTH_EQ_RELAX`: relax `NVN_DEPTH_FUNC_EQUAL` to `NVN_DEPTH_FUNC_LEQUAL` for non-depth-writing draws: `-1` = HAL default (`depth_eq_relax`), `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) depth_eq_relax;
+    /**
      * `DM_VK_RG_RULES`: the render graph's rules the replay applies (`PN_RG_RULE_*` bits of `pn_rendergraph.h`; applied today: L2, queued clears folded into the load op, B1, the inline update copy's barrier taken by the pass end's, B2, inline updates deferred past a pass end a draw causes, and B3, a pass end's barrier left pending for the command after it): `-1` = the default, B1, B2 and B3 on every GPU (`pn_rg_rules`), `0` = none.
      */
     PN_ATOMIC(int32_t) rg_rules;

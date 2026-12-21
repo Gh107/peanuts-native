@@ -1340,6 +1340,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_RG_RULES", "2"),
         ("DM_VK_READBACK_LOG", "1"),
         ("DM_VK_DEPTH_OFF_OP", "0"),
+        ("DM_VK_DEPTH_EQ_RELAX", "1"),
     ];
 
     assert_eq!(overrides.len(), ALL_LIVE_KEYS.len());
@@ -1488,6 +1489,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), 1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), 1);
     assert_eq!(live.depth_off_op.load(Ordering::Acquire), 0);
+    assert_eq!(live.depth_eq_relax.load(Ordering::Acquire), 1);
     assert_eq!(live.rg_rules.load(Ordering::Acquire), 2);
     assert_eq!(live.readback_log.load(Ordering::Acquire), 1);
 
@@ -1532,6 +1534,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.mem_lifetime.load(Ordering::Acquire), -1);
     assert_eq!(live.upload_mt_bcn.load(Ordering::Acquire), -1);
     assert_eq!(live.depth_off_op.load(Ordering::Acquire), -1);
+    assert_eq!(live.depth_eq_relax.load(Ordering::Acquire), -1);
     assert_eq!(live.rg_rules.load(Ordering::Acquire), -1);
     assert_eq!(live.readback_log.load(Ordering::Acquire), 0);
 
@@ -1555,6 +1558,24 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         pn_live_controls_apply_kv(&raw mut ffi_live, k_unknown.as_ptr(), v_on.as_ptr())
     });
     assert_eq!(unsafe { pn_live_controls_generation(&raw const ffi_live) }, 2);
+
+    // Verify DM_VK_DEPTH_EQ_RELAX tri-state round-trip (-1 / 0 / 1)
+    let k_deq = CString::new("DM_VK_DEPTH_EQ_RELAX").unwrap();
+    let v_off = CString::new("0").unwrap();
+    let v_def = CString::new("-1").unwrap();
+    assert_eq!(ffi_live.depth_eq_relax.load(Ordering::Acquire), -1);
+    assert!(unsafe { pn_live_controls_apply_kv(&raw mut ffi_live, k_deq.as_ptr(), v_on.as_ptr()) });
+    assert_eq!(ffi_live.depth_eq_relax.load(Ordering::Acquire), 1);
+    assert!(unsafe { pn_live_controls_apply_kv(&raw mut ffi_live, k_deq.as_ptr(), v_off.as_ptr()) });
+    assert_eq!(ffi_live.depth_eq_relax.load(Ordering::Acquire), 0);
+    assert!(unsafe { pn_live_controls_apply_kv(&raw mut ffi_live, k_deq.as_ptr(), v_def.as_ptr()) });
+    assert_eq!(ffi_live.depth_eq_relax.load(Ordering::Acquire), -1);
+    assert!(unsafe { pn_live_controls_apply_kv(&raw mut ffi_live, k_deq.as_ptr(), v_on.as_ptr()) });
+    assert_eq!(ffi_live.depth_eq_relax.load(Ordering::Acquire), 1);
+    assert!(unsafe {
+        pn_live_controls_apply_kv(&raw mut ffi_live, k_deq.as_ptr(), std::ptr::null())
+    });
+    assert_eq!(ffi_live.depth_eq_relax.load(Ordering::Acquire), -1);
 }
 
 #[test]

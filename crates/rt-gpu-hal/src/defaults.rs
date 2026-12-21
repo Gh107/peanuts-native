@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 4;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 5;
 
 /// What the defaults depend on besides the backend.
 #[repr(C)]
@@ -116,6 +116,9 @@ pub struct PnBackendDefaults {
     /// PanVK builds before Mesa 27.0.0-devel (encoded as `26.99.x`) force `DM_VK_PUSH_DESC=0`
     /// by default to avoid escalating `vkCmdPushDescriptorSetKHR` drain stalls.
     pub push_desc_force_off: bool,
+    /// `DM_VK_DEPTH_EQ_RELAX`: relax `NVN_DEPTH_FUNC_EQUAL` to `NVN_DEPTH_FUNC_LEQUAL` for
+    /// non-depth-writing draws (off on every backend until proven on hardware).
+    pub depth_eq_relax: bool,
 }
 
 /// Qualcomm's own driver before 512.800: driver ID 8 and version 512.x with x below 800
@@ -209,6 +212,48 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         classic_rp: false,
         robust_buffer_access: false,
         push_desc_force_off: panvk_push_desc_broken(input.driver_id, input.driver_version),
+        depth_eq_relax: false,
+    }
+}
+
+/// NVN compare function values relaxed by `depth_eq_relax`.
+const NVN_DEPTH_FUNC_EQUAL: u32 = 3;
+const NVN_DEPTH_FUNC_LEQUAL: u32 = 4;
+
+/// Resolves the NVN depth compare op for a draw whose state is `NVN_DEPTH_FUNC_EQUAL`.
+///
+/// When `eq_relax` is non-zero (mesh prepass cut), always returns `LEQUAL`. Otherwise, when the
+/// draw does not write depth (`dw == 0`), `live_val >= 0` overrides the backend default (`!= 0`
+/// enables relaxation, `0` keeps `EQUAL`), and `live_val < 0` follows `defaults.depth_eq_relax`
+/// (`false` when `defaults` is null).
+///
+/// # Safety
+/// `defaults` must be null or a valid, aligned pointer to `PnBackendDefaults`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_depth_eq(
+    dw: i32,
+    eq_relax: i32,
+    live_val: i32,
+    defaults: *const PnBackendDefaults,
+) -> u32 {
+    if eq_relax != 0 {
+        return NVN_DEPTH_FUNC_LEQUAL;
+    }
+    if dw != 0 {
+        return NVN_DEPTH_FUNC_EQUAL;
+    }
+    let relax = if live_val >= 0 {
+        live_val != 0
+    } else if !defaults.is_null() {
+        // SAFETY: caller guarantees a valid aligned pointer when non-null.
+        unsafe { (*defaults).depth_eq_relax }
+    } else {
+        false
+    };
+    if relax {
+        NVN_DEPTH_FUNC_LEQUAL
+    } else {
+        NVN_DEPTH_FUNC_EQUAL
     }
 }
 
