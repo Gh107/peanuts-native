@@ -410,6 +410,8 @@ pub struct PnLiveControls {
     pub gpl_opt: AtomicBool,
     /// `DM_VK_PSO_PREFETCH`: compile newly discovered program parts in background (default `true`).
     pub pso_prefetch: AtomicBool,
+    /// `DM_VK_PSO_FIRST_ATLAS`: build pipelines synchronously on first-frame square pow2 (`>= 256`) colour atlases (default `false`, opt-in).
+    pub pso_first_atlas: AtomicBool,
     /// `DM_VK_CS_ASYNC`: build missing compute pipelines asynchronously (default `true`).
     pub cs_async: AtomicBool,
     /// `DM_VK_CS_ASYNC_RETYPE`: also build retyped compute pipelines asynchronously (default `true`).
@@ -779,6 +781,7 @@ impl PnLiveControls {
             gpl_probe: AtomicBool::new(false),
             gpl_opt: AtomicBool::new(true),
             pso_prefetch: AtomicBool::new(true),
+            pso_first_atlas: AtomicBool::new(false),
             cs_async: AtomicBool::new(true),
             cs_async_retype: AtomicBool::new(true),
             skip_ndve: AtomicBool::new(true),
@@ -1215,6 +1218,9 @@ impl PnLiveControls {
             "DM_VK_PSO_PREFETCH" => {
                 self.pso_prefetch.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
                 self.pso_prefetch_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
+            }
+            "DM_VK_PSO_FIRST_ATLAS" => {
+                self.pso_first_atlas.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_CS_ASYNC" => {
                 self.cs_async.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
@@ -1975,6 +1981,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_GPL_OPT",
     "DM_VK_PSO_SLOTS",
     "DM_VK_PSO_PREFETCH",
+    "DM_VK_PSO_FIRST_ATLAS",
     "DM_VK_CS_ASYNC",
     "DM_VK_CS_ASYNC_RETYPE",
     "DM_VK_SKIP_NDVE",

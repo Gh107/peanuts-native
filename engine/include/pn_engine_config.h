@@ -1558,6 +1558,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) pso_prefetch;
     /**
+     * `DM_VK_PSO_FIRST_ATLAS`: build pipelines synchronously on first-frame square pow2 (`>= 256`) colour atlases (default `false`, opt-in).
+     */
+    PN_ATOMIC(bool) pso_first_atlas;
+    /**
      * `DM_VK_CS_ASYNC`: build missing compute pipelines asynchronously (default `true`).
      */
     PN_ATOMIC(bool) cs_async;

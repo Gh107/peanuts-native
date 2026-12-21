@@ -655,6 +655,45 @@ int32_t pn_pso_precise_depth(const uint32_t *w,
                              size_t *out_nw);
 
 /**
+ * C ABI entry for first-frame power-of-two square 2D non-linear level-0 colour atlas detection.
+ */
+bool pn_pso_is_first_square_draw(bool enabled,
+                                 uint64_t serial,
+                                 uint64_t frame,
+                                 uint32_t level,
+                                 uint32_t target,
+                                 uint32_t flags,
+                                 uint32_t w,
+                                 uint32_t h);
+
+/**
+ * Decides whether a missing graphics pipeline is built synchronously on the frame path
+ * (`VKPS_SMALL=1`, `VKPS_WRITES=2`, `VKPS_BUDGET=3`, or `0` to skip while background compiles),
+ * writing the unscaled game-pixel target dimensions to `*out_w` / `*out_h`.
+ *
+ * # Safety
+ * `out_w` and `out_h` may be null or valid writable pointers.
+ */
+int32_t pn_pso_sync_miss_reason(bool writes,
+                                uint64_t frame,
+                                int32_t budget_env,
+                                uint32_t budget_default_ms,
+                                bool first_square,
+                                uint32_t full_w,
+                                uint32_t full_h,
+                                float rsf,
+                                uint32_t layers,
+                                bool warm,
+                                uint32_t *out_w,
+                                uint32_t *out_h);
+
+/**
+ * Charges `elapsed_ns` against the current frame's `VKPS_BUDGET` miss allowance when
+ * `why == VKPS_BUDGET`, returning `last_pending` for budget builds and `0` otherwise.
+ */
+int32_t pn_pso_sync_miss_finish(int32_t why, uint64_t elapsed_ns, int32_t last_pending);
+
+/**
  * C ABI of [`blob_hash`]: returns `0` when `data` is null or `len == 0`.
  *
  * # Safety

@@ -25,6 +25,7 @@ mod operands;
 pub mod pool_fb;
 pub mod pos_invariant;
 pub mod precise_depth;
+pub mod pso_atlas;
 pub mod pso_cache;
 pub mod quad_deriv;
 pub mod quad_shfl;
@@ -70,6 +71,10 @@ pub use pool_fb::{
 };
 pub use pos_invariant::{PnPsoCsmFn, pn_pso_pos_csm, pos_invariant};
 pub use precise_depth::{pn_pso_precise_depth, precise_depth};
+pub use pso_atlas::{
+    is_first_square_draw, pn_pso_is_first_square_draw, pn_pso_sync_miss_finish,
+    pn_pso_sync_miss_reason,
+};
 pub use pso_cache::{
     FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_DEFAULT, PN_PSO_PREWARM_CAP_LOW_MEM,
     PN_PSO_PREWARM_MIN_AVAIL_PCT, PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash,
