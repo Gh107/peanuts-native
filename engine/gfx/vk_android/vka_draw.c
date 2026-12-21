@@ -189,6 +189,15 @@ void vka_dstate_moved(vka_dstate *to, const vka_dstate *from) {
     for (int st = 0; st < VKA_NSTAGE; st++) to->bst[st] = nvn_prog_moved(to->bst[st], from->pown, to->pown, VKA_NSTAGE + 2);
     to->cprog = nvn_prog_moved(to->cprog, from->pown, to->pown, VKA_NSTAGE + 2);
 }
+static inline void vstate_put(void *dst, const void *src, size_t elem, unsigned first, unsigned n, int *cnt, uint64_t *stamp) {
+    if (first > 16 || n > 16u - first) return;
+    int end = (int)(first + n); size_t sz = elem * n;
+    if ((cnt && end > *cnt) || (sz && memcmp((uint8_t *)dst + elem * first, src, sz) != 0)) {
+        if (sz) memcpy((uint8_t *)dst + elem * first, src, sz);
+        if (cnt && end > *cnt) *cnt = end;
+        *stamp = vka_stamp();
+    }
+}
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     if (!d->inited) vka_dstate_reset(d);
     if (op != OP_BIND_UBO && op != OP_BIND_UBO_SMALL) { d->bind_gen++; }
@@ -216,16 +225,14 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
         case 5: memcpy(&d->ds, b->bytes, sizeof d->ds); break;
         }
         break; }
-    case OP_BIND_VATTR: { const p_bind_vattr *b = a; d->s_vfmt = vka_stamp();
-        // The bind replaces the attribute state, as the Metal backend does (S.nattr = b->n): shader inputs past its count read the default attribute (0, 0, 0, 1) (vin_build).
-        // Merging kept the attributes past the count from earlier binds, so such an input read another mesh's format and offset from this mesh's stream.
+    case OP_BIND_VATTR: { const p_bind_vattr *b = a;   // replaces attribute state (S.nattr = b->n): inputs past count read (0,0,0,1)
         if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // PEANUTS: bounded draw ranges
-            if (g_vattr_clear) { memset(d->attr, 0, sizeof d->attr); d->nattr = 0; }
-            memcpy(&d->attr[b->first], b->st, 4 * (size_t)b->n); if (b->first + b->n > d->nattr) d->nattr = b->first + b->n;
-        }
-        break; }
-    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a; d->s_vfmt = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) { memcpy(&d->stream[b->first], b->st, 8 * (size_t)b->n); if (b->first + b->n > d->nstream) d->nstream = b->first + b->n; } break; }   // PEANUTS: bounded draw ranges
-    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp); d->s_vbuf = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) memcpy(&d->vbuf[b->first], b->r, sizeof *b->r * (size_t)b->n); break; }
+            if (!g_vattr_clear) vstate_put(d->attr, b->st, 4, (unsigned)b->first, (unsigned)b->n, &d->nattr, &d->s_vfmt);
+            else { va_st tmp[16] = {0}; int end = b->first + b->n; if (b->n) memcpy(&tmp[b->first], b->st, 4 * (size_t)b->n);
+                   if (d->nattr != end || memcmp(d->attr, tmp, sizeof d->attr)) { memcpy(d->attr, tmp, sizeof d->attr); d->nattr = end; d->s_vfmt = vka_stamp(); } }
+        } break; }
+    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a; vstate_put(d->stream, b->st, 8, (unsigned)b->first, (unsigned)b->n, &d->nstream, &d->s_vfmt); break; }   // PEANUTS: bounded draw ranges
+    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp); vstate_put(d->vbuf, b->r, sizeof *b->r, (unsigned)b->first, (unsigned)b->n, NULL, &d->s_vbuf); break; }
     case OP_BIND_UBO: case OP_BIND_UBO_SMALL: { p_bind_buf tmp; const p_bind_buf *b = bind_buf_rec(op, a, &tmp); if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->ubo_dirty[b->stage] |= 1u << b->index; d->b.ubo[b->stage][b->index] = (vka_range){b->addr, b->size}; } break; }
     case OP_BIND_SSBO: { const p_bind_buf *b = a;
         if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) {
@@ -2657,12 +2664,11 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
         VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
         for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
         set_no_nulls();
-        if (g_w.n) vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL);
-        vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 0, 1, &set, 0, NULL);
+        vka_enc_update_bind_set(g_cb, bp, lay->layout, set, g_w.n, g_w.w);
     }
     if (g_prof) g_ps[2] += cntvct() - t2_;
-    if (any_pool) vka_tex_pfb_draw();   // (its pool reads are reported: this submission copies the bitmap out, vka_tex.c "Texture pool reads")
-    if (any_pool) {   // set 1 the pool, and in the same call set 2 the pool reads' bitmap when they are reported (vka_tex.c "Texture pool reads")
+    if (any_pool) {   // set 1 the pool, and set 2 the pool reads' bitmap when reported (vka_tex.c "Texture pool reads")
+        vka_tex_pfb_draw();
         VkDescriptorSet ps[2] = {vka_bindless_set(), vka_pfb_set()};
         if (ps[0]) vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 1, ps[1] ? 2 : 1, ps, 0, NULL); else VRED_ONCE("a shader reads the texture pool and there is no pool set");
     }
@@ -3017,9 +3023,7 @@ static void vin_build(const vka_dstate *d, const vka_shader *vs, vka_gkey *k) {
         for (uint32_t i = 0; i < VI.nb; i++) { uint32_t b = VI.b[i].binding; k->vb[b].stride = VI.b[i].stride; k->vb[b].divisor = VI.b[i].inputRate ? VI.b[i].divisor : 0; k->vb[b].used = 1; }
     }
 }
-// The vertex buffers the command buffer holds (slot: buffer, offset, size): a draw binds only the slots that changed, consecutive ones in one call. Vulkan keeps vertex
-// buffer bindings across pipeline binds and passes for the life of the command buffer; forgotten with the dynamic state (vka_dyn_invalidate: a new command buffer or
-// part). Profile p2: vin_bind was 13 % of the replay thread, one vkCmdBindVertexBuffers2 a stream a draw. DM_VK_VB_FILTER=0 (live): every slot every draw
+// Bound vertex buffer cache: bind only changed slots (consecutive runs batched); cleared by vka_dyn_invalidate (new CB/part). DM_VK_VB_FILTER=0 (live) binds every slot.
 static struct { int valid, vin_stale; VkBuffer b[33]; VkDeviceSize o[33], sz[33]; uint32_t vnb, vna; VkVertexInputBindingDescription2EXT vb[33]; VkVertexInputAttributeDescription2EXT va[32]; } VB;
 static void vb_set(uint32_t slot, VkBuffer b, VkDeviceSize o, VkDeviceSize sz, uint32_t *n0, uint32_t *nn, VkBuffer *rb, VkDeviceSize *ro, VkDeviceSize *rs) {
     if (slot >= 33) return;
@@ -3035,8 +3039,7 @@ static void vb_set(uint32_t slot, VkBuffer b, VkDeviceSize o, VkDeviceSize sz, u
 static struct { uint64_t addr, size; vka_gmem_gen_t gen; VkBuffer buf; VkDeviceSize off; } VRC[16];
 static void vin_bind(const vka_dstate *d) {
     if (!VB.valid) memset(&VB, 0, sizeof VB);
-    // The vertex input state too only when it changed (it was set every draw: up to 65 descriptions copied into the encoder's ring and the driver), and again after
-    // every pipeline bind: Vulkan keeps dynamic vertex input across vkCmdBindPipeline, but drivers have lost it there before (hardening; the buffers stay filtered)
+    // Re-emit dynamic vertex input only on change or after pipeline bind (hardening against drivers losing it across vkCmdBindPipeline; buffers stay filtered).
     if (V.vin_dyn) {
         int same = VB.valid && !VB.vin_stale && g_vb_filter && VB.vnb == VI.nb && VB.vna == VI.na && !memcmp(VB.vb, VI.b, VI.nb * sizeof *VI.b) && !memcmp(VB.va, VI.a, VI.na * sizeof *VI.a);
         if (!same) { vk.vkCmdSetVertexInputEXT(g_cb, VI.nb, VI.b, VI.na, VI.a); VB.vnb = VI.nb; VB.vna = VI.na; memcpy(VB.vb, VI.b, VI.nb * sizeof *VI.b); memcpy(VB.va, VI.a, VI.na * sizeof *VI.a); }
@@ -3057,11 +3060,8 @@ static void vin_bind(const vka_dstate *d) {
     if (nn) vk.vkCmdBindVertexBuffers2(g_cb, n0, nn, rb, ro, rs, NULL);
     VB.valid = 1;
 }
-// The vertex input unchanged since the last draw (DM_VK_VIN_SKIP, live from the next submission, default 1; 0: built and compared every draw, as before). With vertex input
-// dynamic state the descriptions (VI) are a function of the vertex shader and the attribute and stream records alone (vin_build), so a draw with the same shader and no
-// such record since (d->s_vfmt) keeps VI and the key's retyped inputs (VC). And vin_bind of an unchanged VI, with no vertex buffer record since (d->s_vbuf) and no segment
-// come or gone (vka_mem_gen: the address lookups), into a command buffer that holds what the last vin_bind bound (VB.valid, no pipeline bind since: vin_stale), sets and
-// binds nothing (every slot equal to the bound one, DM_VK_VB_FILTER), so it is not run (VBC). Any other vin_bind (an instanced run's) forgets VBC
+// Unchanged vertex input skip (DM_VK_VIN_SKIP, live, default 1): VC reuses VI while shader and s_vfmt match; VBC skips vin_bind while VI, s_vbuf, and gmem gen match
+// (re-emitting only vkCmdSetVertexInputEXT when VB.vin_stale is set). Any direct vin_bind (instanced runs) clears VBC.
 static uint64_t g_vin_kept, g_vin_built, g_vb_kept, g_vb_bound;
 static struct { int valid; const vka_shader *vs; uint64_t s_vfmt; uint32_t vin_u, vin_s;
     typeof(((vka_gkey *)0)->va) va; typeof(((vka_gkey *)0)->vb) vb; } VC;
@@ -3081,7 +3081,10 @@ static void vin_build_kept(const vka_dstate *d, const vka_shader *vs, vka_gkey *
 }
 static void vin_bind_kept(const vka_dstate *d) {
     vka_gmem_gen_t mg = vka_gmem_gen();   // PEANUTS: segment + sparse pair gen
-    if (g_vin_skip && g_vb_filter && VB.valid && (!V.vin_dyn || !VB.vin_stale) && VBC.valid && VBC.ser == g_vi_ser && VBC.s_vbuf == d->s_vbuf && vka_gmem_gen_eq(VBC.mg, mg)) { g_vb_kept++; return; }   // PEANUTS
+    if (g_vin_skip && g_vb_filter && VB.valid && VBC.valid && VBC.ser == g_vi_ser && VBC.s_vbuf == d->s_vbuf && vka_gmem_gen_eq(VBC.mg, mg)) {
+        if (V.vin_dyn && VB.vin_stale) { vk.vkCmdSetVertexInputEXT(g_cb, VI.nb, VI.b, VI.na, VI.a); VB.vin_stale = 0; }
+        g_vb_kept++; return;
+    }
     vin_bind(d); g_vb_bound++;
     VBC.valid = 1; VBC.ser = g_vi_ser; VBC.s_vbuf = d->s_vbuf; VBC.mg = mg;
 }
@@ -3761,7 +3764,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                          e->draws++; e->inst += inst; if (ind) e->ind++; else e->verts += (double)(c > 0 ? c : 0) * inst; }
         ss_tick();
     }
-
     PT(1);
     // The last draw's shaders' layout (layouts live as long as the device): the layout table's lock and hash a draw
     static vka_shader *lsh[VKA_NSTAGE]; static vka_layout llay; static int lok;
@@ -3941,7 +3943,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
     }
     if (src1_used) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VRED("fragment shader %016llx: a SRC1 blend factor with no dual-source module (MOD_DUAL; add its key to the profile's dual_want.tsv) or no dualSrcBlend: the second source reads as zero", (unsigned long long)fs->key); }   // PEANUTS: the shader named, as nvn_mtl.m does, for the profile's list
-
     PT(3);
     if (!mesh) vin_build_kept(d, sh[0], &k);
     PT(4);
@@ -4224,7 +4225,6 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     }
     g_zpart_d++;
     vka_oq_draw();   // counting samples passed: the pass's first draw (or the first after a report, a reset or a clear) begins an occlusion query
-
     PT(7);
     if (g_fs_sub) g_sub_drawn = 1;   // (prepass_draw: its depth reached the draw)
     // The draw
