@@ -337,11 +337,198 @@ pub fn prewarm_should_stop(avail_mb: u64, total_ram_mb: u64, min_avail_mb: u64) 
     total_ram_mb > 0 && avail_mb.saturating_mul(100) < total_ram_mb.saturating_mul(PN_PREWARM_MIN_AVAIL_PCT)
 }
 
+/// Action bitflags returned by [`pn_prep_budget_step`] for `pp_prepare()`.
+pub const PN_PREP_ACT_CONTINUE: u32 = 0;
+pub const PN_PREP_ACT_DROP_MODS: u32 = 1 << 0;
+pub const PN_PREP_ACT_PURGE_HEAP: u32 = 1 << 1;
+pub const PN_PREP_ACT_FLUSH_SHARD: u32 = 1 << 2;
+pub const PN_PREP_ACT_RECYCLE_WORKER: u32 = 1 << 3;
+pub const PN_PREP_ACT_THROTTLE_WAIT: u32 = 1 << 4;
+pub const PN_PREP_ACT_STOP: u32 = 1 << 5;
+
+const PN_PREP_HYST_MB: u64 = 256;
+const PN_PREP_PURGE_EVERY: u32 = 128;
+const PN_PREP_RECYCLE_DEFAULT: u32 = 512;
+const PN_PREP_RECYCLE_PANVK: u32 = 256;
+const PN_PREP_SHARD_MAX_PROGS: u32 = 512;
+const PN_PREP_SHARD_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const PN_PREP_DEFAULT_MAX_RSS_DELTA_MB: u64 = 2560;
+const PN_PREP_SKIPPED_FLOOR_MB: u64 = 2560;
+
+/// Inputs sampled during `pp_prepare()` for memory-budgeted throttling and recycling.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnPrepBudgetInput {
+    pub avail_mb: u64,
+    pub total_ram_mb: u64,
+    pub rss_anon_mb: u64,
+    pub baseline_rss_mb: u64,
+    pub shard_bytes: u64,
+    pub min_avail_mb: u64,
+    pub done_since_purge: u32,
+    pub done_since_recycle: u32,
+    pub done_in_shard: u32,
+    pub configured_threads: i32,
+    pub current_target_threads: i32,
+    pub explicit_threads: u8,
+    pub is_panvk: u8,
+    pub skipped: u8,
+    pub pad: u8,
+}
+
+/// Decision returned by [`prep_budget_step`] and [`pn_prep_budget_step`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnPrepBudgetDecision {
+    pub target_threads: i32,
+    pub actions: u32,
+    pub stop_floor_mb: u32,
+    pub max_rss_delta_mb: u32,
+}
+
+/// Computes thread target and maintenance actions for `pp_prepare()` under current memory usage.
+pub fn prep_budget_step(input: &PnPrepBudgetInput) -> PnPrepBudgetDecision {
+    let rss_delta = input.rss_anon_mb.saturating_sub(input.baseline_rss_mb);
+    let max_rss_delta_mb = if input.total_ram_mb > 0 {
+        (input.total_ram_mb / 3).min(PN_PREP_DEFAULT_MAX_RSS_DELTA_MB)
+    } else {
+        PN_PREP_DEFAULT_MAX_RSS_DELTA_MB
+    };
+    let mut stop_floor_mb = input.min_avail_mb.max(if input.total_ram_mb > 0 {
+        input.total_ram_mb / 4
+    } else {
+        0
+    });
+    if input.skipped != 0 {
+        stop_floor_mb = stop_floor_mb.max(PN_PREP_SKIPPED_FLOOR_MB);
+    }
+
+    let recycle_every = if input.is_panvk != 0 {
+        PN_PREP_RECYCLE_PANVK
+    } else {
+        PN_PREP_RECYCLE_DEFAULT
+    };
+
+    let cfg_cap = if input.configured_threads > 0 {
+        input.configured_threads.clamp(1, 8)
+    } else {
+        3
+    };
+
+    let hard_avail_low = input.avail_mb > 0 && input.avail_mb < stop_floor_mb;
+    let soft_rss_limit = (max_rss_delta_mb * 3) / 4;
+    let rss_hard = input.rss_anon_mb > 0 && rss_delta >= max_rss_delta_mb;
+    let rss_soft = input.rss_anon_mb > 0 && rss_delta >= soft_rss_limit;
+
+    let mut target_threads = if input.explicit_threads != 0
+        && rss_delta < soft_rss_limit
+        && (input.avail_mb == 0 || input.avail_mb >= stop_floor_mb)
+    {
+        input.configured_threads.clamp(1, 8)
+    } else if input.is_panvk != 0 {
+        let base = if input.avail_mb >= 6144 && rss_delta < 1024 {
+            2
+        } else {
+            1
+        };
+        base.min(cfg_cap)
+    } else {
+        let raw_cap = if (input.avail_mb > 0 && input.avail_mb < 4096) || rss_delta >= 1800 {
+            1
+        } else if (input.avail_mb > 0 && input.avail_mb < 6144) || rss_delta >= 1200 {
+            2
+        } else {
+            3
+        };
+        let mut cap = raw_cap;
+        if input.current_target_threads > 0 && !hard_avail_low && !rss_hard {
+            let cur = input.current_target_threads;
+            if cur <= 1 && cap > 1 {
+                let avail_ok = input.avail_mb == 0 || input.avail_mb >= 4096 + PN_PREP_HYST_MB;
+                let rss_ok = rss_delta < 1800 - PN_PREP_HYST_MB;
+                if !(avail_ok && rss_ok) {
+                    cap = 1;
+                }
+            }
+            if cur <= 2 && cap > 2 {
+                let avail_ok = input.avail_mb == 0 || input.avail_mb >= 6144 + PN_PREP_HYST_MB;
+                let rss_ok = rss_delta < 1200 - PN_PREP_HYST_MB;
+                if !(avail_ok && rss_ok) {
+                    cap = 2;
+                }
+            }
+        }
+        cap.min(cfg_cap)
+    };
+
+    let mut actions = PN_PREP_ACT_CONTINUE;
+    if hard_avail_low {
+        target_threads = 0;
+        actions |= PN_PREP_ACT_STOP
+            | PN_PREP_ACT_FLUSH_SHARD
+            | PN_PREP_ACT_PURGE_HEAP
+            | PN_PREP_ACT_DROP_MODS;
+    } else if rss_hard {
+        target_threads = 0;
+        actions |= PN_PREP_ACT_FLUSH_SHARD
+            | PN_PREP_ACT_PURGE_HEAP
+            | PN_PREP_ACT_DROP_MODS
+            | PN_PREP_ACT_RECYCLE_WORKER
+            | PN_PREP_ACT_THROTTLE_WAIT;
+    } else if rss_soft {
+        target_threads = target_threads.min(1);
+        actions |= PN_PREP_ACT_FLUSH_SHARD | PN_PREP_ACT_PURGE_HEAP | PN_PREP_ACT_DROP_MODS;
+    }
+
+    if input.done_since_purge >= PN_PREP_PURGE_EVERY {
+        actions |= PN_PREP_ACT_PURGE_HEAP;
+    }
+    if input.done_since_recycle >= recycle_every {
+        actions |= PN_PREP_ACT_RECYCLE_WORKER;
+    }
+    if input.done_in_shard >= PN_PREP_SHARD_MAX_PROGS || input.shard_bytes >= PN_PREP_SHARD_MAX_BYTES
+    {
+        actions |= PN_PREP_ACT_FLUSH_SHARD;
+    }
+
+    PnPrepBudgetDecision {
+        target_threads,
+        actions,
+        stop_floor_mb: stop_floor_mb.min(u32::MAX as u64) as u32,
+        max_rss_delta_mb: max_rss_delta_mb.min(u32::MAX as u64) as u32,
+    }
+}
+
+/// C ABI of [`prep_budget_step`]. Returns a safe default decision on a null pointer or panic.
+///
+/// # Safety
+/// `in_ptr` must be null or point to a valid, aligned `PnPrepBudgetInput`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_prep_budget_step(
+    in_ptr: *const PnPrepBudgetInput,
+) -> PnPrepBudgetDecision {
+    let fallback = PnPrepBudgetDecision {
+        target_threads: 1,
+        actions: PN_PREP_ACT_CONTINUE,
+        stop_floor_mb: 1024,
+        max_rss_delta_mb: PN_PREP_DEFAULT_MAX_RSS_DELTA_MB as u32,
+    };
+    if in_ptr.is_null() {
+        return fallback;
+    }
+    // SAFETY: Caller guarantees a valid, aligned pointer when non-null.
+    let inp = unsafe { *in_ptr };
+    std::panic::catch_unwind(|| prep_budget_step(&inp)).unwrap_or(fallback)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        PN_PREWARM_CAP_DEFAULT, PN_PREWARM_CAP_LOW_MEM, PN_PREWARM_TIGHT_RAM_MB, ended_line,
-        prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram, prewarm_should_stop,
+        PN_PREP_ACT_CONTINUE, PN_PREP_ACT_DROP_MODS, PN_PREP_ACT_FLUSH_SHARD,
+        PN_PREP_ACT_PURGE_HEAP, PN_PREP_ACT_RECYCLE_WORKER, PN_PREP_ACT_STOP,
+        PN_PREP_ACT_THROTTLE_WAIT, PN_PREWARM_CAP_DEFAULT, PN_PREWARM_CAP_LOW_MEM,
+        PN_PREWARM_TIGHT_RAM_MB, PnPrepBudgetInput, ended_line, pn_prep_budget_step,
+        prep_budget_step, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram, prewarm_should_stop,
     };
 
     #[test]
@@ -386,5 +573,224 @@ mod tests {
         assert!(prewarm_should_stop(2047, 8192, 0));
         assert!(!prewarm_should_stop(2048, 8192, 0));
         assert!(!prewarm_should_stop(3072, 12288, 0));
+    }
+
+    #[test]
+    fn budget_all_zero_proc_is_safe_default() {
+        let inp = PnPrepBudgetInput::default();
+        let d = prep_budget_step(&inp);
+        assert_eq!(d.target_threads, 3);
+        assert_eq!(d.actions, PN_PREP_ACT_CONTINUE);
+        assert_eq!(d.stop_floor_mb, 0);
+        assert_eq!(d.max_rss_delta_mb, 2560);
+        // SAFETY: null pointer returns the safe fallback decision.
+        let null_d = unsafe { pn_prep_budget_step(core::ptr::null()) };
+        assert_eq!(null_d.target_threads, 1);
+        assert_eq!(null_d.actions, PN_PREP_ACT_CONTINUE);
+        assert_eq!(null_d.stop_floor_mb, 1024);
+        assert_eq!(null_d.max_rss_delta_mb, 2560);
+    }
+
+    #[test]
+    fn budget_hysteresis_prevents_flapping() {
+        let base = PnPrepBudgetInput {
+            avail_mb: 8192,
+            total_ram_mb: 12288,
+            baseline_rss_mb: 1000,
+            configured_threads: 3,
+            ..Default::default()
+        };
+        // Oscillating around 1200 MiB while currently at 2 threads stays at 2 until below 944.
+        let stay2 = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 2150,
+            current_target_threads: 2,
+            ..base
+        });
+        assert_eq!(stay2.target_threads, 2);
+        let up3 = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 1943,
+            current_target_threads: 2,
+            ..base
+        });
+        assert_eq!(up3.target_threads, 3);
+
+        // Oscillating around 1800 MiB while currently at 1 thread stays at 1 until below 1544.
+        let stay1 = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 2750,
+            current_target_threads: 1,
+            ..base
+        });
+        assert_eq!(stay1.target_threads, 1);
+        let up2 = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 2543,
+            current_target_threads: 1,
+            ..base
+        });
+        assert_eq!(up2.target_threads, 2);
+    }
+
+    #[test]
+    fn budget_panvk_cap_and_recycle_interval() {
+        let base = PnPrepBudgetInput {
+            avail_mb: 6144,
+            total_ram_mb: 12288,
+            rss_anon_mb: 1500,
+            baseline_rss_mb: 1000,
+            configured_threads: 4,
+            is_panvk: 1,
+            ..Default::default()
+        };
+        let d2 = prep_budget_step(&base);
+        assert_eq!(d2.target_threads, 2);
+        assert_eq!(d2.actions & PN_PREP_ACT_RECYCLE_WORKER, 0);
+
+        let d1_avail = prep_budget_step(&PnPrepBudgetInput {
+            avail_mb: 6143,
+            ..base
+        });
+        assert_eq!(d1_avail.target_threads, 1);
+
+        let d1_rss = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 2024,
+            ..base
+        });
+        assert_eq!(d1_rss.target_threads, 1);
+
+        let rec = prep_budget_step(&PnPrepBudgetInput {
+            done_since_recycle: 256,
+            ..base
+        });
+        assert_ne!(rec.actions & PN_PREP_ACT_RECYCLE_WORKER, 0);
+    }
+
+    #[test]
+    fn budget_post_skip_raises_floor_to_2560() {
+        let d = prep_budget_step(&PnPrepBudgetInput {
+            avail_mb: 2500,
+            total_ram_mb: 8192,
+            min_avail_mb: 1024,
+            skipped: 1,
+            ..Default::default()
+        });
+        assert_eq!(d.stop_floor_mb, 2560);
+        assert_eq!(d.target_threads, 0);
+        assert_ne!(d.actions & PN_PREP_ACT_STOP, 0);
+    }
+
+    #[test]
+    fn budget_explicit_threads_respect_hard_pressure() {
+        let base = PnPrepBudgetInput {
+            avail_mb: 8192,
+            total_ram_mb: 12288,
+            baseline_rss_mb: 500,
+            configured_threads: 6,
+            explicit_threads: 1,
+            ..Default::default()
+        };
+        let ok = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 1500,
+            ..base
+        });
+        assert_eq!(ok.target_threads, 6);
+        assert_eq!(ok.actions, PN_PREP_ACT_CONTINUE);
+
+        let soft = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 500 + 1920,
+            ..base
+        });
+        assert_eq!(soft.target_threads, 1);
+        assert_eq!(
+            soft.actions,
+            PN_PREP_ACT_FLUSH_SHARD | PN_PREP_ACT_PURGE_HEAP | PN_PREP_ACT_DROP_MODS
+        );
+
+        let hard = prep_budget_step(&PnPrepBudgetInput {
+            rss_anon_mb: 500 + 2560,
+            ..base
+        });
+        assert_eq!(hard.target_threads, 0);
+        assert_eq!(
+            hard.actions,
+            PN_PREP_ACT_FLUSH_SHARD
+                | PN_PREP_ACT_PURGE_HEAP
+                | PN_PREP_ACT_DROP_MODS
+                | PN_PREP_ACT_RECYCLE_WORKER
+                | PN_PREP_ACT_THROTTLE_WAIT
+        );
+    }
+
+    #[test]
+    fn budget_shard_and_periodic_thresholds() {
+        let base = PnPrepBudgetInput {
+            avail_mb: 8192,
+            total_ram_mb: 12288,
+            ..Default::default()
+        };
+        assert_ne!(
+            prep_budget_step(&PnPrepBudgetInput {
+                done_since_purge: 128,
+                ..base
+            })
+            .actions
+                & PN_PREP_ACT_PURGE_HEAP,
+            0
+        );
+        assert_ne!(
+            prep_budget_step(&PnPrepBudgetInput {
+                done_since_recycle: 512,
+                ..base
+            })
+            .actions
+                & PN_PREP_ACT_RECYCLE_WORKER,
+            0
+        );
+        assert_ne!(
+            prep_budget_step(&PnPrepBudgetInput {
+                done_in_shard: 512,
+                ..base
+            })
+            .actions
+                & PN_PREP_ACT_FLUSH_SHARD,
+            0
+        );
+        assert_ne!(
+            prep_budget_step(&PnPrepBudgetInput {
+                shard_bytes: 64 * 1024 * 1024,
+                ..base
+            })
+            .actions
+                & PN_PREP_ACT_FLUSH_SHARD,
+            0
+        );
+    }
+
+    #[test]
+    fn budget_stop_floor_and_rss_below_baseline() {
+        let stop = prep_budget_step(&PnPrepBudgetInput {
+            avail_mb: 1999,
+            total_ram_mb: 8192,
+            min_avail_mb: 1024,
+            ..Default::default()
+        });
+        assert_eq!(stop.stop_floor_mb, 2048);
+        assert_eq!(stop.target_threads, 0);
+        assert_eq!(
+            stop.actions,
+            PN_PREP_ACT_STOP
+                | PN_PREP_ACT_FLUSH_SHARD
+                | PN_PREP_ACT_PURGE_HEAP
+                | PN_PREP_ACT_DROP_MODS
+        );
+
+        let below_base = prep_budget_step(&PnPrepBudgetInput {
+            avail_mb: 8192,
+            total_ram_mb: 12288,
+            rss_anon_mb: 400,
+            baseline_rss_mb: 1200,
+            configured_threads: 3,
+            ..Default::default()
+        });
+        assert_eq!(below_base.target_threads, 3);
+        assert_eq!(below_base.actions, PN_PREP_ACT_CONTINUE);
     }
 }

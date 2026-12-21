@@ -7,7 +7,7 @@
 //! changes.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 use std::time::Instant;
 
 use crate::adaptive::{
@@ -17,6 +17,10 @@ use crate::adaptive::{
 static TRIM: AtomicU8 = AtomicU8::new(0);
 static STAGING: AtomicU32 = AtomicU32::new(100);
 static FLOOR_CAP: AtomicU32 = AtomicU32::new(100);
+static OS_TRIM_LEVEL: AtomicI32 = AtomicI32::new(0);
+static OS_TRIM_GEN: AtomicU32 = AtomicU32::new(0);
+static OS_TRIM_ADVICE: AtomicU8 = AtomicU8::new(0);
+static OS_TRIM_URGENT: AtomicBool = AtomicBool::new(false);
 
 struct Live {
     state: Option<PnAdaptiveState>,
@@ -275,17 +279,73 @@ pub extern "C" fn pn_hal_live_due() -> bool {
         .is_ok_and(|mut l| due_at(&mut l, Instant::now()))
 }
 
-/// The image cache trim the last tick advised: 0 none, 1 Tight (evict to half), 2 Critical (to a quarter); 0 before
-/// the first tick.
+/// Records Android `ComponentCallbacks2.onTrimMemory(level)` without locks or allocations.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_os_trim(level: i32) {
+    let (stored_level, advice, urgent) = if level <= 0 {
+        (0, 0, false)
+    } else if level == 5 {
+        // TRIM_MEMORY_RUNNING_MODERATE
+        (level, 1, false)
+    } else if level == 10 {
+        // TRIM_MEMORY_RUNNING_LOW
+        (level, 1, true)
+    } else if level == 15 {
+        // TRIM_MEMORY_RUNNING_CRITICAL
+        (level, 2, true)
+    } else if level == 20 {
+        // TRIM_MEMORY_UI_HIDDEN
+        (level, 1, true)
+    } else if level >= 40 {
+        // TRIM_MEMORY_BACKGROUND and stronger levels
+        (level, 2, true)
+    } else {
+        (level, 1, level >= 10)
+    };
+    OS_TRIM_LEVEL.store(stored_level, Ordering::Release);
+    OS_TRIM_ADVICE.store(advice, Ordering::Release);
+    OS_TRIM_URGENT.store(urgent, Ordering::Release);
+    if level >= 5 {
+        OS_TRIM_GEN.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Consumes the pending urgent OS trim flag, returning `true` once per urgent notification.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_os_trim_take_urgent() -> bool {
+    OS_TRIM_URGENT.swap(false, Ordering::AcqRel)
+}
+
+/// Returns the last recorded Android `onTrimMemory` level (0 when none or cleared).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_os_trim_level() -> i32 {
+    OS_TRIM_LEVEL.load(Ordering::Acquire)
+}
+
+/// Returns the monotonic generation counter incremented for each `onTrimMemory(level >= 5)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_os_trim_gen() -> u32 {
+    OS_TRIM_GEN.load(Ordering::Acquire)
+}
+
+/// The image cache trim the last tick or OS trim advised: 0 none, 1 Tight (evict to half),
+/// 2 Critical (to a quarter); 0 before the first tick.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_live_cache_trim() -> u8 {
     TRIM.load(Ordering::Relaxed)
+        .max(OS_TRIM_ADVICE.load(Ordering::Relaxed))
 }
 
-/// The share of the upload burst the last tick allows, 25 to 100 %; 100 before the first tick.
+/// The share of the upload burst the last tick and OS trim allow, 25 to 100 %; 100 before the
+/// first tick.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_live_staging_burst_pct() -> u32 {
-    STAGING.load(Ordering::Relaxed)
+    let base = STAGING.load(Ordering::Relaxed);
+    match OS_TRIM_ADVICE.load(Ordering::Relaxed) {
+        a if a >= 2 => base.min(25),
+        1 => base.min(75),
+        _ => base,
+    }
 }
 
 /// The GPU clock floor to use, in % of the highest clock: `floor` (`DM_VK_GPU_FLOOR`) clamped to 0..100 and capped by

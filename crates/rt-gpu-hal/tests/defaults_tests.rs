@@ -329,3 +329,21 @@ fn pso_miss_frame_budget_ms_defaults_only_for_old_qcom_stock() {
         );
     }
 }
+
+#[test]
+fn mali_r49_and_newer_caps_prewarm_threads_to_one() {
+    use rt_gpu_hal::mali_driver_at_least_r49;
+    let arm = VK_DRIVER_ID_ARM_PROPRIETARY;
+    assert!(!mali_driver_at_least_r49(arm, 48 << 22));
+    assert!(mali_driver_at_least_r49(arm, 49 << 22));
+    assert!(mali_driver_at_least_r49(arm, (49 << 22) | (1 << 12)));
+    assert!(mali_driver_at_least_r49(arm, 50 << 22));
+    assert!(!mali_driver_at_least_r49(VK_DRIVER_ID_MESA_PANVK, 49 << 22));
+    assert_eq!(hal(arm, VK_VENDOR_ARM, 48 << 22, false).prewarm_threads, 4);
+    assert_eq!(hal(arm, VK_VENDOR_ARM, 49 << 22, false).prewarm_threads, 1);
+    assert_eq!(
+        hal(arm, VK_VENDOR_ARM, (49 << 22) | (1 << 12), false).prewarm_threads,
+        1
+    );
+    assert_eq!(hal(arm, VK_VENDOR_ARM, 50 << 22, false).prewarm_threads, 1);
+}

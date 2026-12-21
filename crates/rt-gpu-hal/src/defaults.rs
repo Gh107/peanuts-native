@@ -5,7 +5,10 @@
 // (engine/gfx/vk_android, igawa6's per-driver rules); the call sites now read these fields.
 // A set switch (game option, env.txt, profile) still wins over the field at the call site.
 
-use crate::hal::{PnGpuBackend, VK_DRIVER_ID_MESA_RADV, VK_DRIVER_ID_QUALCOMM_PROPRIETARY};
+use crate::hal::{
+    PnGpuBackend, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_RADV,
+    VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+};
 
 /// Layout version of `PnBackendDefaults`; bump on any field change.
 pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 3;
@@ -120,6 +123,11 @@ pub const fn qcom_driver_before_512_800(driver_id: i32, driver_version: u32) -> 
         && ((driver_version >> 12) & 0x3ff) < 800
 }
 
+/// Arm's proprietary Mali driver at `r49p0` or newer (packed with `major << 22`).
+pub const fn mali_driver_at_least_r49(driver_id: i32, driver_version: u32) -> bool {
+    driver_id == VK_DRIVER_ID_ARM_PROPRIETARY && (driver_version >> 22) >= 49
+}
+
 /// `PnGpuBackend` from its `u8` value; an unknown value is `GenericFallback`.
 pub const fn backend_from_u8(v: u8) -> PnGpuBackend {
     match v {
@@ -139,7 +147,16 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
     let qcom = backend == PnGpuBackend::QualcommStock;
     let mali_stock = backend == PnGpuBackend::MaliStock;
     let old = qcom_driver_before_512_800(input.driver_id, input.driver_version);
-    let prewarm_threads = if old { 0 } else { 4 };
+    let mali_r49 = mali_driver_at_least_r49(input.driver_id, input.driver_version);
+    let prewarm_threads = if old {
+        0
+    } else if mali_r49 {
+        // Arm Mali r49p1 crashes in libGLES_mali.so (`cmpbe_v2_compile_multiple_shaders`) when
+        // prewarming compiles pipelines concurrently on multiple threads.
+        1
+    } else {
+        4
+    };
     let pso_miss_frame_budget_ms = if old && prewarm_threads == 0 { 6 } else { 0 };
     PnBackendDefaults {
         version: PN_BACKEND_DEFAULTS_VERSION,

@@ -207,6 +207,23 @@
  */
 #define PN_PREP_SKIP_MAX 256
 
+/**
+ * Action bitflags returned by [`pn_prep_budget_step`] for `pp_prepare()`.
+ */
+#define PN_PREP_ACT_CONTINUE 0
+
+#define PN_PREP_ACT_DROP_MODS (1 << 0)
+
+#define PN_PREP_ACT_PURGE_HEAP (1 << 1)
+
+#define PN_PREP_ACT_FLUSH_SHARD (1 << 2)
+
+#define PN_PREP_ACT_RECYCLE_WORKER (1 << 3)
+
+#define PN_PREP_ACT_THROTTLE_WAIT (1 << 4)
+
+#define PN_PREP_ACT_STOP (1 << 5)
+
 enum PnThermalLevel
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -647,6 +664,14 @@ typedef struct PnHalProbeInput {
      * `PN_CAP_OFF_*` bits from `pn_hal_caps_off` (`DM_VK_CAPS_OFF`): capabilities counted as missing.
      */
     uint32_t caps_off;
+    /**
+     * Native `VK_FORMAT_ASTC_4x4_UNORM_BLOCK` (and sRGB) sampled image support.
+     */
+    bool has_astc_4x4;
+    /**
+     * `VK_EXT_astc_decode_mode` / block-texel view compatibility for GPU BCn-to-ASTC transcoding.
+     */
+    bool has_astc_block_texel_view;
 } PnHalProbeInput;
 
 typedef struct PnHalProfile {
@@ -702,6 +727,11 @@ typedef struct PnHalProfile {
      * BCn formats are native; `DM_VK_UPLOAD_MT_BCN` overrides it.
      */
     bool upload_mt_bcn;
+    /**
+     * Transcode eligible BCn textures to ASTC 4x4 on the GPU when native BCn support is missing
+     * and the device supports native ASTC 4x4 sampling.
+     */
+    bool bcn_astc_transcode;
 } PnHalProfile;
 
 /**
@@ -713,6 +743,37 @@ typedef struct PnMemorySample {
     double some;
     double full;
 } PnMemorySample;
+
+/**
+ * Decision returned by [`prep_budget_step`] and [`pn_prep_budget_step`].
+ */
+typedef struct PnPrepBudgetDecision {
+    int32_t target_threads;
+    uint32_t actions;
+    uint32_t stop_floor_mb;
+    uint32_t max_rss_delta_mb;
+} PnPrepBudgetDecision;
+
+/**
+ * Inputs sampled during `pp_prepare()` for memory-budgeted throttling and recycling.
+ */
+typedef struct PnPrepBudgetInput {
+    uint64_t avail_mb;
+    uint64_t total_ram_mb;
+    uint64_t rss_anon_mb;
+    uint64_t baseline_rss_mb;
+    uint64_t shard_bytes;
+    uint64_t min_avail_mb;
+    uint32_t done_since_purge;
+    uint32_t done_since_recycle;
+    uint32_t done_in_shard;
+    int32_t configured_threads;
+    int32_t current_target_threads;
+    uint8_t explicit_threads;
+    uint8_t is_panvk;
+    uint8_t skipped;
+    uint8_t pad;
+} PnPrepBudgetInput;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1080,13 +1141,34 @@ bool pn_hal_live_step(int32_t thermal_status,
 bool pn_hal_live_due(void);
 
 /**
- * The image cache trim the last tick advised: 0 none, 1 Tight (evict to half), 2 Critical (to a quarter); 0 before
- * the first tick.
+ * Records Android `ComponentCallbacks2.onTrimMemory(level)` without locks or allocations.
+ */
+void pn_hal_os_trim(int32_t level);
+
+/**
+ * Consumes the pending urgent OS trim flag, returning `true` once per urgent notification.
+ */
+bool pn_hal_os_trim_take_urgent(void);
+
+/**
+ * Returns the last recorded Android `onTrimMemory` level (0 when none or cleared).
+ */
+int32_t pn_hal_os_trim_level(void);
+
+/**
+ * Returns the monotonic generation counter incremented for each `onTrimMemory(level >= 5)`.
+ */
+uint32_t pn_hal_os_trim_gen(void);
+
+/**
+ * The image cache trim the last tick or OS trim advised: 0 none, 1 Tight (evict to half),
+ * 2 Critical (to a quarter); 0 before the first tick.
  */
 uint8_t pn_hal_live_cache_trim(void);
 
 /**
- * The share of the upload burst the last tick allows, 25 to 100 %; 100 before the first tick.
+ * The share of the upload burst the last tick and OS trim allow, 25 to 100 %; 100 before the
+ * first tick.
  */
 uint32_t pn_hal_live_staging_burst_pct(void);
 
@@ -1140,6 +1222,14 @@ int pn_prep_threads(int configured,
  * Whether the step leaves program `h` out (a run ended inside it).
  */
 bool pn_prep_skip(uint64_t h);
+
+/**
+ * C ABI of [`prep_budget_step`]. Returns a safe default decision on a null pointer or panic.
+ *
+ * # Safety
+ * `in_ptr` must be null or point to a valid, aligned `PnPrepBudgetInput`.
+ */
+struct PnPrepBudgetDecision pn_prep_budget_step(const struct PnPrepBudgetInput *in_ptr);
 
 #ifdef __cplusplus
 }  // extern "C"

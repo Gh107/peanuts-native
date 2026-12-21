@@ -2,11 +2,16 @@
 // Copyright (C) 2026 davdxpx
 //! The adaptive controller's memory pressure from PSI and major faults, and its advice kept for the readers.
 
+use std::sync::Mutex;
+
 use rt_gpu_hal::{
     PN_PSI_UNKNOWN, PnAdaptiveSample, PnMemPressure, adapt_init, adapt_step, parse_majflt,
     parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim, pn_hal_live_reset,
-    pn_hal_live_staging_burst_pct, pn_hal_live_step,
+    pn_hal_live_staging_burst_pct, pn_hal_live_step, pn_hal_os_trim, pn_hal_os_trim_gen,
+    pn_hal_os_trim_level, pn_hal_os_trim_take_urgent,
 };
+
+static LIVE_LOCK: Mutex<()> = Mutex::new(());
 
 fn sample(avail: u32, total: u32, some: u32, full: u32, faults: u32) -> PnAdaptiveSample {
     PnAdaptiveSample {
@@ -114,6 +119,8 @@ fn phones_under_8_gb_enter_earlier_and_relief_waits_for_the_stall() {
 
 #[test]
 fn a_tick_keeps_the_advice_for_its_readers() {
+    let _g = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    pn_hal_os_trim(0);
     pn_hal_live_reset();
     assert_eq!(
         (pn_hal_live_cache_trim(), pn_hal_live_staging_burst_pct()),
@@ -200,4 +207,78 @@ fn the_controller_ticks_on_its_own_clock() {
     // a long pause (a menu, the app in the background): one tick, not one per missed 5 s
     assert!(due_at(&mut last, t0 + Duration::from_secs(300)));
     assert!(!due_at(&mut last, t0 + Duration::from_secs(301)));
+}
+
+#[test]
+fn os_trim_updates_lock_free_atomics_and_combines_with_live_advice() {
+    let _g = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    pn_hal_live_reset();
+    pn_hal_os_trim(0);
+    let g0 = pn_hal_os_trim_gen();
+    assert_eq!(pn_hal_os_trim_level(), 0);
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 0);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 100);
+
+    // Negative clears without bumping generation.
+    pn_hal_os_trim(-5);
+    assert_eq!(pn_hal_os_trim_level(), 0);
+    assert_eq!(pn_hal_os_trim_gen(), g0);
+
+    // RUNNING_MODERATE (5): advice 1, not urgent, clamps burst <= 75, bumps gen.
+    pn_hal_os_trim(5);
+    assert_eq!(pn_hal_os_trim_level(), 5);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(1));
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 1);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 75);
+
+    // RUNNING_LOW (10): advice 1, urgent consumed once.
+    pn_hal_os_trim(10);
+    assert_eq!(pn_hal_os_trim_level(), 10);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(2));
+    assert!(pn_hal_os_trim_take_urgent());
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 1);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 75);
+
+    // RUNNING_CRITICAL (15): advice 2, urgent, clamps burst <= 25.
+    pn_hal_os_trim(15);
+    assert_eq!(pn_hal_os_trim_level(), 15);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(3));
+    assert!(pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 2);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 25);
+
+    // UI_HIDDEN (20): advice 1, urgent.
+    pn_hal_os_trim(20);
+    assert_eq!(pn_hal_os_trim_level(), 20);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(4));
+    assert!(pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 1);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 75);
+
+    // BACKGROUND+ (40, 60, 80): advice 2, urgent.
+    pn_hal_os_trim(60);
+    assert_eq!(pn_hal_os_trim_level(), 60);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(5));
+    assert!(pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 2);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 25);
+
+    // Intermediate positive levels map conservatively to advice 1 (urgent if >= 10).
+    pn_hal_os_trim(3);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(5));
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 1);
+    pn_hal_os_trim(12);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(6));
+    assert!(pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 1);
+
+    pn_hal_os_trim(0);
+    assert_eq!(pn_hal_os_trim_level(), 0);
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 0);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 100);
 }

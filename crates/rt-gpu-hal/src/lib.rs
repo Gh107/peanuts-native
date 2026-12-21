@@ -32,8 +32,8 @@ pub use compat::{
     pn_compat_switch, CompatRow, Effect, Facts,
 };
 pub use defaults::{
-    backend_defaults, backend_from_u8, driver_profile, pn_hal_backend_defaults,
-    pn_hal_driver_profile, pn_hal_driver_profile_note,
+    backend_defaults, backend_from_u8, driver_profile, mali_driver_at_least_r49,
+    pn_hal_backend_defaults, pn_hal_driver_profile, pn_hal_driver_profile_note,
     qcom_driver_before_512_800, PnBackendDefaults, PnBackendDefaultsInput, PnDriverProfile,
     PN_BACKEND_DEFAULTS_VERSION,
 };
@@ -43,15 +43,19 @@ pub use caps_off::{
 };
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
 pub use prep_guard::{
-    pn_prep_gone, pn_prep_gone_any, pn_prep_open, pn_prep_skip, pn_prep_slot, pn_prep_threads,
-    prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram, prewarm_should_stop,
+    pn_prep_budget_step, pn_prep_gone, pn_prep_gone_any, pn_prep_open, pn_prep_skip, pn_prep_slot,
+    pn_prep_threads, prep_budget_step, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram,
+    prewarm_should_stop, PnPrepBudgetDecision, PnPrepBudgetInput, PN_PREP_ACT_CONTINUE,
+    PN_PREP_ACT_DROP_MODS, PN_PREP_ACT_FLUSH_SHARD, PN_PREP_ACT_PURGE_HEAP,
+    PN_PREP_ACT_RECYCLE_WORKER, PN_PREP_ACT_STOP, PN_PREP_ACT_THROTTLE_WAIT,
 };
 pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
 };
 pub use live::{
-    due_at, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim, pn_hal_live_due, pn_hal_live_reset,
-    pn_hal_live_staging_burst_pct, pn_hal_live_step,
+    due_at, parse_majflt, parse_psi, pn_hal_floor_top, pn_hal_live_cache_trim, pn_hal_live_due,
+    pn_hal_live_reset, pn_hal_live_staging_burst_pct, pn_hal_live_step, pn_hal_os_trim,
+    pn_hal_os_trim_gen, pn_hal_os_trim_level, pn_hal_os_trim_take_urgent,
 };
 pub use guard::{
     pn_guard_enter, pn_guard_hold, pn_guard_leave, pn_guard_line, pn_guard_open, pn_guard_prewarm_pick, pn_guard_prewarm_threads, pn_guard_stop,

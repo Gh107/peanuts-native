@@ -226,6 +226,7 @@ fn hal_evaluate_quirks_and_lsfg_defaults_per_backend() {
         ahb_alias: true,
         mem_lifetime: true,
         upload_mt_bcn: true,
+        bcn_astc_transcode: false,
     };
     assert!(unsafe { pn_hal_evaluate(&forced_in, &mut ffi_out) });
     assert!(!unsafe { pn_hal_evaluate(core::ptr::null(), &mut ffi_out) });
@@ -1104,4 +1105,37 @@ fn occlusion_precise_is_a_reported_fact() {
         ..Default::default()
     });
     assert_ne!(without.quirks & PN_QUIRK_NO_OCCLUSION_PRECISE, 0);
+}
+
+#[test]
+fn bcn_astc_transcode_follows_bcn_fallback_and_astc_probe() {
+    let default_mali = evaluate_hal(&PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_ARM_PROPRIETARY,
+        vendor_id: VK_VENDOR_ARM,
+        has_bcn_native: false,
+        ..Default::default()
+    });
+    assert!(default_mali.bcn_fallback);
+    assert!(!default_mali.bcn_astc_transcode);
+
+    let mali_astc = evaluate_hal(&PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_ARM_PROPRIETARY,
+        vendor_id: VK_VENDOR_ARM,
+        has_bcn_native: false,
+        has_astc_4x4: true,
+        has_astc_block_texel_view: true,
+        ..Default::default()
+    });
+    assert!(mali_astc.bcn_astc_transcode);
+
+    let turnip_astc = evaluate_hal(&PnHalProbeInput {
+        driver_id: VK_DRIVER_ID_MESA_TURNIP,
+        vendor_id: VK_VENDOR_QUALCOMM,
+        has_bcn_native: true,
+        has_astc_4x4: true,
+        has_astc_block_texel_view: true,
+        ..Default::default()
+    });
+    assert!(!turnip_astc.bcn_fallback);
+    assert!(!turnip_astc.bcn_astc_transcode);
 }
