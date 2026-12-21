@@ -227,7 +227,11 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     case OP_BIND_VSTREAM: { const p_bind_vstream *b = a; d->s_vfmt = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) { memcpy(&d->stream[b->first], b->st, 8 * (size_t)b->n); if (b->first + b->n > d->nstream) d->nstream = b->first + b->n; } break; }   // PEANUTS: bounded draw ranges
     case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp); d->s_vbuf = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) memcpy(&d->vbuf[b->first], b->r, sizeof *b->r * (size_t)b->n); break; }
     case OP_BIND_UBO: case OP_BIND_UBO_SMALL: { p_bind_buf tmp; const p_bind_buf *b = bind_buf_rec(op, a, &tmp); if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->ubo_dirty[b->stage] |= 1u << b->index; d->b.ubo[b->stage][b->index] = (vka_range){b->addr, b->size}; } break; }
-    case OP_BIND_SSBO: { const p_bind_buf *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->b.ssbo[b->stage][b->index] = (vka_range){b->addr, b->size}; d->s_ssbo[b->stage] = vka_stamp(); } break; }
+    case OP_BIND_SSBO: { const p_bind_buf *b = a;
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) {
+            vka_range *dst = &d->b.ssbo[b->stage][b->index];
+            if (dst->addr != b->addr || dst->size != b->size) { *dst = (vka_range){b->addr, b->size}; d->s_ssbo[b->stage] = vka_stamp(); }
+        } break; }
     case OP_BIND_TEX: case OP_BIND_TEX1: { p_bind_handles t1; const p_bind_handles *b = bind_rec(op, a, &t1);
         if (b->n < 0 || b->n > 32) { VRED_ONCE("texture bind record with count %d: overwritten after recording", b->n); break; }
         uint64_t h[32]; memcpy(h, b->h, 8 * (size_t)b->n);
@@ -237,10 +241,15 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
             else if (!plat_mem_read(b->src, w, 4 * (size_t)b->n)) for (int k = 0; k < b->n; k++) h[k] = w[k];   // one read for the run (they are in the game's heap; profile p2: 3.4 % in process_vm_readv)
             else for (int k = 0; k < b->n; k++) if (!plat_mem_read(b->src + 4u * k, &w[k], 4)) h[k] = w[k];   // a run across an unreadable page: word by word
         }
-        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->first + b->n <= VKA_NTEX) { memcpy(&d->b.tex[b->stage][b->first], h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); }
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->first + b->n <= VKA_NTEX && b->n && memcmp(&d->b.tex[b->stage][b->first], h, 8 * (size_t)b->n) != 0) {
+            memcpy(&d->b.tex[b->stage][b->first], h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); }
         break; }
-    case OP_BIND_SAMP: { const p_bind_handles *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n >= 0 && b->first + b->n <= 128) { memcpy(&d->b.samp[b->stage][b->first], b->h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); } break; }
-    case OP_BIND_IMG: { const p_bind_handles *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n >= 0 && b->first + b->n <= 32) { memcpy(&d->b.img[b->stage][b->first], b->h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); } break; }
+    case OP_BIND_SAMP: { const p_bind_handles *b = a;
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n > 0 && b->first + b->n <= 128 && memcmp(&d->b.samp[b->stage][b->first], b->h, 8 * (size_t)b->n) != 0) {
+            memcpy(&d->b.samp[b->stage][b->first], b->h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); } break; }
+    case OP_BIND_IMG: { const p_bind_handles *b = a;
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n > 0 && b->first + b->n <= 32 && memcmp(&d->b.img[b->stage][b->first], b->h, 8 * (size_t)b->n) != 0) {
+            memcpy(&d->b.img[b->stage][b->first], b->h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); } break; }
     case OP_STENCIL: { const p_stencil *b = a;
         for (int f = 0; f < 2; f++) if (b->face & (1 << f)) { if (b->which == 0) d->st_vmask[f] = (uint32_t)b->value_mask; else if (b->which == 1) d->st_wmask[f] = (uint32_t)b->mask; else d->st_ref[f] = (uint32_t)b->ref; }
         break; }
@@ -258,7 +267,11 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     case OP_VP_SWIZZLE: { const p_vp_swizzle *b = a; if (nvn_vp_range_ok(b->first, b->n)) memcpy(d->vp_sw[b->first], b->sw, 4 * (size_t)b->n); break; }
     case OP_BLEND_COLOR: memcpy(d->blend_color, ((const p_blend_color *)a)->rgba, 16); break;
     case OP_ALPHA_REF: d->alpha_ref = ((const p_alpha_ref *)a)->ref; break;
-    case OP_PUSH_CONST: { const p_push_const *b = a; if ((uint32_t)b->offset + b->size <= DMSH_PUSH_SIZE) { memcpy(d->b.push[b->compute ? 1 : 0] + b->offset, b->data, b->size); d->s_push = vka_stamp(); } break; }
+    case OP_PUSH_CONST: { const p_push_const *b = a;
+        if ((uint32_t)b->offset + b->size <= DMSH_PUSH_SIZE) {
+            uint8_t *p = d->b.push[b->compute ? 1 : 0] + b->offset;
+            if (b->size && memcmp(p, b->data, b->size) != 0) { memcpy(p, b->data, b->size); if (!b->compute) d->s_push = vka_stamp(); }
+        } break; }
     case OP_TF_BIND: { const p_tf_bind *b = a; if (b->index >= 0 && b->index < 4) d->tf[b->index] = *b; break; }   // PEANUTS: kept for the captures (vka_tf.c)
     case OP_TF_STATE: { const p_tf_state *b = a; d->tf_on = b->what == 0 || b->what == 3; break; }
     case OP_PRIM_RESTART: d->restart = *(const p_prim_restart *)a; break;
@@ -1832,12 +1845,13 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
 // Graphics stages only: an indirect dispatch's counts are copied into its c0 by the GPU (vka_dispatch). A span lives until the submission's fence (vka_scratch_retire at
 // its commit), so the memo is forgotten at each submission's start (vka_draw_sub_begin)
 typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
-static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3];   // k: what the bytes were filled from (drv_key)
+enum { DM_WAYS = 4 };
+static struct { int valid; uint64_t use; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3][DM_WAYS];   // k: what the bytes were filled from (drv_key)
 static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS: segment + sparse pair gen
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 static struct { int valid, alpha; uint32_t ref; float rs0, v; vka_span s; } g_sm_rs;   // PEANUTS: the support buffer with the resolution scale in it (rs_support), kept as g_sm_ref is
-static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
-static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = DRAW_LIVE_BOOL(drv_memo, 1); g_drv_stamp = DRAW_LIVE_BOOL(drv_stamp, 1); }
+static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp, g_dm_use;
+static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) for (int w = 0; w < DM_WAYS; w++) g_dm[st][b][w].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_sm_rs.valid = 0; /* PEANUTS: g_sm_rs */ g_drv_memo = DRAW_LIVE_BOOL(drv_memo, 1); g_drv_stamp = DRAW_LIVE_BOOL(drv_stamp, 1); }
 // What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample
 // PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same
 // key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission,
@@ -1854,13 +1868,23 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
     int bi_ = bank == 0 ? 0 : bank == 2 ? 1 : bank == DMSH_PUSH_BANK ? 2 : -1;
     if (g_drv_memo && bi_ >= 0 && st != 5 && sz <= DMSH_DRV_SIZE) {
         static uint8_t tmp[DMSH_DRV_SIZE];
-        typeof(g_dm[0][0]) *m = &g_dm[st][bi_];
+        typeof(g_dm[0][0][0]) *ms = g_dm[st][bi_], *vic = &ms[0];
         uint64_t key[3]; drv_key(d, st, bi_, pool, key);
-        if (g_drv_stamp && m->valid && !memcmp(m->k, key, sizeof key)) { g_dm_hit++; g_dm_stamp++; *bi = (VkDescriptorBufferInfo){m->s.buf, m->s.off, sz}; return 1; }
+        if (g_drv_stamp) for (int w = 0; w < DM_WAYS; w++) if (ms[w].valid && !memcmp(ms[w].k, key, sizeof key)) {
+            ms[w].use = ++g_dm_use; g_dm_hit++; g_dm_stamp++;
+            *bi = (VkDescriptorBufferInfo){ms[w].s.buf, ms[w].s.off, sz}; return 1;
+        }
         vka_drv_fill(&d->b, st, bank, pool, tmp);
-        if (m->valid && !memcmp(m->b, tmp, sz)) { memcpy(m->k, key, sizeof key); g_dm_hit++; *bi = (VkDescriptorBufferInfo){m->s.buf, m->s.off, sz}; return 1; }
+        for (int w = 0; w < DM_WAYS; w++) {
+            if (ms[w].valid && !memcmp(ms[w].b, tmp, sz)) {
+                memcpy(ms[w].k, key, sizeof key); ms[w].use = ++g_dm_use; g_dm_hit++;
+                *bi = (VkDescriptorBufferInfo){ms[w].s.buf, ms[w].s.off, sz}; return 1;
+            }
+            if (!ms[w].valid || (vic->valid && ms[w].use < vic->use)) vic = &ms[w];
+        }
         if (!vka_scratch(sz, V.ub_align, &s)) return 0;
-        memcpy(s.ptr, tmp, sz); memcpy(m->b, tmp, sz); memcpy(m->k, key, sizeof key); m->s = s; m->valid = 1; g_dm_miss++;
+        memcpy(s.ptr, tmp, sz); memcpy(vic->b, tmp, sz); memcpy(vic->k, key, sizeof key);
+        vic->s = s; vic->use = ++g_dm_use; vic->valid = 1; g_dm_miss++;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz};
         return 1;
     }
@@ -3011,16 +3035,25 @@ static void vin_bind(const vka_dstate *d) {
 // come or gone (vka_mem_gen: the address lookups), into a command buffer that holds what the last vin_bind bound (VB.valid, no pipeline bind since: vin_stale), sets and
 // binds nothing (every slot equal to the bound one, DM_VK_VB_FILTER), so it is not run (VBC). Any other vin_bind (an instanced run's) forgets VBC
 static uint64_t g_vin_kept, g_vin_built, g_vb_kept, g_vb_bound;
-static struct { int valid; const vka_shader *vs; uint64_t s_vfmt; uint32_t vin_u, vin_s; } VC;
+static struct { int valid; const vka_shader *vs; uint64_t s_vfmt; uint32_t vin_u, vin_s;
+    typeof(((vka_gkey *)0)->va) va; typeof(((vka_gkey *)0)->vb) vb; } VC;
 static struct { int valid; uint32_t ser; uint64_t s_vbuf; vka_gmem_gen_t mg; } VBC;   // PEANUTS: segment + sparse pair gen
 static void vin_build_kept(const vka_dstate *d, const vka_shader *vs, vka_gkey *k) {
-    if (g_vin_skip && V.vin_dyn && VC.valid && VC.vs == vs && VC.s_vfmt == d->s_vfmt) { k->vin_u = VC.vin_u; k->vin_s = VC.vin_s; g_vin_kept++; return; }
+    if (g_vin_skip && VC.valid && VC.vs == vs && VC.s_vfmt == d->s_vfmt) {
+        k->vin_u = VC.vin_u; k->vin_s = VC.vin_s;
+        if (!V.vin_dyn) {
+            k->vin_static = 1;
+            memcpy(k->va, VC.va, sizeof VC.va); memcpy(k->vb, VC.vb, sizeof VC.vb);
+        }
+        g_vin_kept++; return;
+    }
     vin_build(d, vs, k); g_vin_built++;
     VC.valid = 1; VC.vs = vs; VC.s_vfmt = d->s_vfmt; VC.vin_u = k->vin_u; VC.vin_s = k->vin_s;
+    if (!V.vin_dyn) { memcpy(VC.va, k->va, sizeof VC.va); memcpy(VC.vb, k->vb, sizeof VC.vb); }
 }
 static void vin_bind_kept(const vka_dstate *d) {
     vka_gmem_gen_t mg = vka_gmem_gen();   // PEANUTS: segment + sparse pair gen
-    if (g_vin_skip && V.vin_dyn && g_vb_filter && VB.valid && !VB.vin_stale && VBC.valid && VBC.ser == g_vi_ser && VBC.s_vbuf == d->s_vbuf && vka_gmem_gen_eq(VBC.mg, mg)) { g_vb_kept++; return; }   // PEANUTS
+    if (g_vin_skip && g_vb_filter && VB.valid && (!V.vin_dyn || !VB.vin_stale) && VBC.valid && VBC.ser == g_vi_ser && VBC.s_vbuf == d->s_vbuf && vka_gmem_gen_eq(VBC.mg, mg)) { g_vb_kept++; return; }   // PEANUTS
     vin_bind(d); g_vb_bound++;
     VBC.valid = 1; VBC.ser = g_vi_ser; VBC.s_vbuf = d->s_vbuf; VBC.mg = mg;
 }
