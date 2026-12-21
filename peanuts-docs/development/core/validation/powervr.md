@@ -12,15 +12,30 @@ driver ID 7, driver version `0x6a5136`, Vulkan 1.4.344). Its reports led to the 
 | `core-0.1.4` | Simulated Mali | 9/9 PASS | `PowerVr`, `ShadowBufferPool`, BCn decoded in software | 205.93 FPS | the simulated path on the device |
 | `core-0.1.5+` (`001c40c42`) | Standard | 12/12 PASS (`11 PASS`, `1 PASS-FALLBACK`) | `PowerVr`, `ExportedAlias`, `bcn_mask=0x1f`, native ASTC 4x4 | 126.79 FPS median (`cpu=3.978 ms`, `gpu=7.887 ms`, `0.979 W`, `0.18 MiB` delta) | all 3 new scenarios (`tex.bcn_copy`, `gfx.clear.readback`, `hal.watchdog`) passed; `perf.soak` fps lower vs `159.74` baseline while CPU ms, watts, and RSS improved |
 | `core-0.1.5+` (`001c40c42`) | Simulated Mali | 11/12 PASS (`1 NEW-FAIL`: `tex.bcn_copy` 3/3) | `PowerVr`, `ShadowBufferPool`, `DM_VK_BCN_ASTC=1` default | 127.62 FPS median (`cpu=3.91 ms`, spread `1.41%`) | `tex.bcn_copy` timed out (`submission did not finish`, `bcn_copy_max_diff=255`) with `bpb 8 (image 16)` on format `157`; passed 100% (`186.4 ms`, max diff `0/255`) with `DM_VK_BCN_ASTC=0` |
+| `core-0.1.5+` (`c0368e3d2`) | Standard | **12/12 PASS** (`11 PASS`, `1 PASS-FALLBACK`) | `PowerVr`, `ExportedAlias`, `bcn_mask=0x1f`, native ASTC 4x4 | 124.26 FPS median (`cpu=4.19 ms`, `gpu=8.05 ms`, `0.30 MiB` delta, spread `0.14%`) | `tex.bcn_copy` `70.56 ms`, max diff `0/255`; baseline updated after `DM_VK_CHUNK_PASS=0` ABA proof (see below) |
+| `core-0.1.5+` (`c0368e3d2`) | Simulated Mali | **12/12 PASS** (`2 PASS`, `10 PASS-FALLBACK`) | `PowerVr`, `ShadowBufferPool`, `DM_VK_BCN_ASTC=1` default | 122.89 FPS median (`cpu=4.24 ms`, `gpu=8.14 ms`, `0.14 MiB` delta, spread `3.85%`) | `tex.bcn_copy` fixed: `61.26 ms` (`7` checks, max diff `0/255`, `slow waits 1`, `0` ASTC demotions) after lazy single-variant ASTC pipeline init and `vka_tex_get_no_astc` on `copy_b2t`; baseline updated |
 
-The `PowerVr` backend with `PN_QUIRK_NO_SAMPLER_MINMAX` and `PN_QUIRK_NO_IMAGE_ALIASING` came with `cded737fdc`. Both
-`core-0.1.4` runs are the device's baselines in `tests/testlab/certified.tsv` (`powervr`, `powervr-sim`, `02140a3fbf`).
+The `PowerVr` backend with `PN_QUIRK_NO_SAMPLER_MINMAX` and `PN_QUIRK_NO_IMAGE_ALIASING` came with `cded737fdc`. The
+`core-0.1.5+` (`c0368e3d2`) runs replace the `core-0.1.4` baselines (`powervr`, `powervr-sim`).
 Chunked passes are off by default on PowerVR since `1fa82f6a96`.
 
-## Gameplay validation (`001c40c42`, Super Mario Odyssey)
+## `perf.soak` baseline delta (`159.74` to `124.26` FPS)
 
-- **Rendergraph default rules (`DM_VK_RG_RULES=12160` vs `94080` ABBA):** FPS rose from `37.84` to `39.56 to 39.81` (`+4.9%`, up from `29.91 FPS` at `8cdc30326`), p50/p95 improved from `27.84 / 34.58 ms` to `26.13 to 26.17 / 33.42 to 33.80 ms`, replay CPU dropped from `14.7` to `13.6 to 14.0 ms` (`-6.1%`), GPU p50 dropped from `18.5` to `17.5 to 18.0 ms` (`-4.1%`), passes dropped from `132.0` to `114.0 to 115.0` (`-13.3%`), barriers dropped from `95.0` to `85.5 to 86.0` (`-9.7%`), and attachments loaded/stored dropped from `78.83 / 64.77 MB/f` to `49.63 to 50.24 / 46.96 to 47.43 MB/f` (`-36.7%` / `-27.1%`). Power held near `2.35 to 3.08 W` with `0` `[RED]` lines.
-- **GPU BCn to ASTC 4x4 (`DM_VK_FORCE_BCN_FALLBACK=1`, `DM_VK_BCN_ASTC=0` vs `1`):** ran cleanly (`38.55` vs `39.06 FPS`, `0` `[RED]`, clean hardware screenshots). On `001c40c42`, the lock-free histogram logged `ok=0 (vpool=0, saved 0.0 MiB), skip(fmt=244 flags=139)` (`flags: 0x4(plain)=139; fmt: 0x49=144 0x4c=93 0x4b=7`). Plain-pool `IMAGE` unlock (`b6e615d9e`) and pre-copy/RT ASTC demotion (`ab97f43d7`) landed immediately after this capture and should be re-run on Pixel 10.
+Both `core-0.1.4` and `core-0.1.5+` ran on the same Pixel 10 driver (`26.1@6967606`, Android 17). A direct ABA on Pixel 10
+(`9e66a6610`) at steady `0.9` to `1.0 W` proved the FPS drop is caused solely by `DM_VK_CHUNK_PASS=0` (`1fa82f6a96`):
+
+- `DM_VK_CHUNK_PASS=0` (PowerVR default): `127.9` to `129.5 FPS` (`cpu=4.12 / 3.78 ms`, `frame=7.82 / 7.72 ms`)
+- `DM_VK_CHUNK_PASS=150` (`core-0.1.4` default): `180.9 FPS` (`cpu=3.32 ms`, `frame=5.53 ms`, `+41.4%`)
+
+`perf.soak` runs a synchronous submit-and-wait loop over a single 1,000-draw pass on a `256x256` target, where chunking
+overlaps GPU execution with CPU recording. Disabling mid-pass splits remains the right default for full-resolution TBDR
+games, and CPU time (`4.45` to `3.98 to 4.19 ms`), power (`1.036` to `0.979 W`), and RSS delta (`6.11` to `0.12 to 0.30 MiB`)
+all improved.
+
+## Gameplay validation (`001c40c42` and `b6e615d9e`, Super Mario Odyssey)
+
+- **Rendergraph default rules (`DM_VK_RG_RULES=12160` vs `94080` ABBA, `001c40c42`):** FPS rose from `37.84` to `39.56 to 39.81` (`+4.9%`, up from `29.91 FPS` at `8cdc30326`), p50/p95 improved from `27.84 / 34.58 ms` to `26.13 to 26.17 / 33.42 to 33.80 ms`, replay CPU dropped from `14.7` to `13.6 to 14.0 ms` (`-6.1%`), GPU p50 dropped from `18.5` to `17.5 to 18.0 ms` (`-4.1%`), passes dropped from `132.0` to `114.0 to 115.0` (`-13.3%`), barriers dropped from `95.0` to `85.5 to 86.0` (`-9.7%`), and attachments loaded/stored dropped from `78.83 / 64.77 MB/f` to `49.63 to 50.24 / 46.96 to 47.43 MB/f` (`-36.7%` / `-27.1%`). Power held near `2.35 to 3.08 W` with `0` `[RED]` lines.
+- **GPU BCn to ASTC 4x4 (`DM_VK_FORCE_BCN_FALLBACK=1`, `DM_VK_BCN_ASTC=0` vs `1`):** on `001c40c42`, the lock-free histogram logged `ok=0 (vpool=0, saved 0.0 MiB), skip(fmt=244 flags=139)` (`flags: 0x4(plain)=139; fmt: 0x49=144 0x4c=93 0x4b=7`). After plain-pool `IMAGE` unlock (`b6e615d9e`) and pre-copy/RT ASTC demotion (`ab97f43d7`), SMO with forced `DM_VK_BCN_ASTC=1` transcoded `ok=139` (`144.8 MiB` saved, `0` `[RED]`, `0` demotions, `36.61 -> 36.60 FPS`, power `2.298 -> 2.125 W` or `-0.17 W`, `p99 41.14 -> 37.0 ms`).
 
 ## Tester reports
 
@@ -28,4 +43,5 @@ Chunked passes are off by default on PowerVR since `1fa82f6a96`.
 |---|---|---|---|---|---|---|---|---|
 | `core-0.1.3` wave | conformance, Standard | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`0x6a5136`) | `core-0.1.3` | none | 9/9 under the generic backend; no `samplerFilterMinmax`, BCn mask `0x1f` | fixed in `cded737fdc` (`PowerVr` backend) | the `core-0.1.4` runs |
 | 2026-12-15 | conformance, Standard and simulated Mali | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`0x6a5136`) | `core-0.1.4` | none | 9/9 in both modes on the `PowerVr` backend | nothing to fix | `tests/testlab/certified.tsv` |
-| 2026-12-21 | conformance, Standard and simulated Mali + SMO ABBA | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`26.1@6967606`, `0x6a5136`) | `core-0.1.5+` (`001c40c42`) | `tex.bcn_copy` fails 3/3 in SimMali (`submission did not finish`) | `DM_VK_BCN_ASTC=1` broke `b2t` mirror (`bpb 8 (image 16)` on format `157`); `DM_VK_BCN_ASTC=0` passed (`186.4 ms`, diff `0/255`). Standard 12/12 PASS. SMO `12160 -> 94080`: `37.84 -> 39.56 to 39.81 FPS`, `-36.7%` loaded / `-27.1%` stored | ASTC demote fix (`ab97f43d7`) and plain-pool unlock (`b6e615d9e`) landed after capture; re-run pending | `powervr-001c40c42-20261221-145839.json`, `powervr-sim-001c40c42-20261221-150217.json` |
+| 2026-12-21 | conformance, Standard and simulated Mali + SMO ABBA | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`26.1@6967606`, `0x6a5136`) | `core-0.1.5+` (`001c40c42`) | `tex.bcn_copy` fails 3/3 in SimMali (`submission did not finish`) | `DM_VK_BCN_ASTC=1` triggered synchronous compile of both ASTC compute variants and unnecessary first-use ASTC creation on `copy_b2t`, blowing past the 2.0 s wait timeout | fixed in `c0368e3d2` (lazy single-variant compile + `vka_tex_get_no_astc` on `copy_b2t`) | `powervr-001c40c42-20261221-145839.json`, `powervr-sim-001c40c42-20261221-150217.json` |
+| 2026-12-21 | conformance, Standard and simulated Mali + SMO AB | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`26.1@6967606`, `0x6a5136`) | `core-0.1.5+` (`c0368e3d2`) | none | 12/12 PASS in both Standard (`124.26 FPS`) and SimMali (`122.89 FPS`, `tex.bcn_copy` `61.26 ms`, diff `0/255`). SMO `b6e615d9e`+ `DM_VK_BCN_ASTC=1`: `ok=139`, `144.8 MiB` saved, `-0.17 W`, `0` `[RED]` | baselines updated | `tests/conformance/baselines/powervr.json`, `tests/conformance/baselines/powervr-sim.json` |

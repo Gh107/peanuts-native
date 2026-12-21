@@ -38,6 +38,7 @@ Qualcomm Adreno GPUs span both `QualcommStock` (`VK_DRIVER_ID_QUALCOMM_PROPRIETA
 | Poco F6 (`24069PC21G`) | `SM8635` / API 34 / `120 Hz` | Adreno 735 (`0x802fa012`, ID 8) | `0.1.4` (`7011ebca3`) | SimMali | **9/9 PASS** | `0x00` | `ShadowBufferPool` | **225.09** (`2.21 / 4.44 ms`) | `+0.15 MiB` (`0 B`) |
 | `AYN Odin 3` | `CQ8725S` / API 35 / `120 Hz` | Adreno 830 (`0x80320048`, ID 8) | `0.1.5+` (`001c40c42`) | Std | **11/12 PASS** (`hal.watchdog` 2/3, screen off) | `0x7f` | `QualcommStock` / `ExportedAlias` | **665.00** (`1.00 ms` CPU) | `0` REGRESSION |
 | `AYN Odin 3` | `CQ8725S` / API 35 / `120 Hz` | Adreno 830 (`0x80320048`, ID 8) | `0.1.5+` (`001c40c42`) | SimMali | **11/12 PASS** (`tex.bcn_copy` 0/3) | `0x00` | `QualcommStock` / `ShadowBufferPool` | **667.72** (`0.98 ms` CPU) | `0` REGRESSION; `DM_VK_BCN_ASTC=0` passed (`147.1 ms`, diff `0/255`) |
+| `AYN Odin 3` | `CQ8725S` / API 35 / `120 Hz` | Adreno 830 (`0x80320048`, ID 8) | `0.1.5+` (`c0368e3d2`) | SimMali | **12/12 PASS** (`tex.bcn_copy` 3/3) | `0x00` | `QualcommStock` / `ShadowBufferPool` | **656.60** (`1.01 ms` CPU, spread `1.67%`) | `0` REGRESSION; `ab97f43d7` / `b6e615d9e` / `c0368e3d2` verified |
 | `vivo V2404` | `SM7550` / API 36 / `60 Hz` | Adreno 720 (`0x802a4001`, ID 8) | `0.1.0` | Std | **8/8 PASS** | `0x7f` | `ExportedAlias` | **194.54** (`2.20 / 5.14 ms`) | `0.00 MiB` (`0 B`) |
 
 ## Key engineering observations across Adreno devices
