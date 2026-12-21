@@ -198,6 +198,38 @@ int32_t pn_pso_addr64_wanted(int32_t sw,
 uint32_t *pn_pso_lower_addr64(struct PnAddr64 *lo, const uint32_t *spv, size_t nspv);
 
 /**
+ * # Safety
+ * For a file larger than 32 bytes, header and uuid must point to at least
+ * 32 and 16 readable bytes respectively. Discovery only reads the prefix.
+ */
+bool pn_pso_cache_matches(const uint8_t *header,
+                          size_t size,
+                          uint32_t vendor,
+                          uint32_t device,
+                          const uint8_t *uuid);
+
+/**
+ * Accept exactly the writer's .s%04u.bin suffix. Noncanonical aliases must
+ * neither occupy a second slot nor change the order returned by discovery.
+ * # Safety
+ * suffix is a NUL-terminated byte string.
+ */
+int32_t pn_pso_shard_index(const char *suffix, uint32_t limit);
+
+/**
+ * Copy the newest usable records in original order. A zero keep means unlimited.
+ * # Safety
+ * input and out are disjoint buffers of len bytes (input may be null for
+ * zero length). written and count point to separate writable outputs.
+ */
+bool pn_pso_prewarm_save(const uint8_t *input,
+                         size_t len,
+                         uint32_t keep,
+                         uint8_t *out,
+                         size_t *written,
+                         uint32_t *count);
+
+/**
  * C ABI of [`clip_dist_scan`]: 0 when unused or invalid.
  *
  * # Safety

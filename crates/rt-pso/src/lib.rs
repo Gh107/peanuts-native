@@ -3,6 +3,7 @@
 //! Pipeline-time SPIR-V rewrites for Vulkan replay. These do not affect the build-time shader chain.
 
 mod addr64;
+mod cache_files;
 pub mod clip_dist;
 mod cs_img;
 pub mod demote_kill;
