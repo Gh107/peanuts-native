@@ -13,6 +13,7 @@ use crate::format::{self, PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan};
 use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
 use crate::pool;
+use crate::region_writes::{self, PnRwDrainItem, PnRwPushResult, PnRwValidateIn, PnTexRwQueue};
 use crate::upload::{self, PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
 use crate::viewlearn::{self, Learned, ViewLearn};
 
@@ -1256,4 +1257,184 @@ pub unsafe extern "C" fn pn_tex_gw_drain_done_locked(
     let boxed = drained.into_boxed_slice();
     *c = boxed.len();
     Box::into_raw(boxed).cast::<PnGwEntryView>()
+}
+
+// ---------- region-write queue (region_writes.rs; vka_tex.c) ----------
+
+/// Allocates a new region-write queue (`pn_tex_rw_free` frees it).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_rw_new() -> *mut PnTexRwQueue {
+    Box::into_raw(Box::new(PnTexRwQueue::new()))
+}
+
+/// Frees a region-write queue allocated by `pn_tex_rw_new` (null: no-op).
+///
+/// # Safety
+/// `q` must be null or a live pointer returned by `pn_tex_rw_new` with no concurrent users.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_free(q: *mut PnTexRwQueue) {
+    if !q.is_null() {
+        // SAFETY: allocated by Box::into_raw in pn_tex_rw_new.
+        drop(unsafe { Box::from_raw(q) });
+    }
+}
+
+/// Pending region-write coalesce limit scaled by texture storage size (clamped to 64..=2048).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_rw_coalesce_limit(storage_size: u64) -> u32 {
+    region_writes::coalesce_limit(storage_size)
+}
+
+/// Number of queued region writes (caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_len(q: *const PnTexRwQueue) -> usize {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return 0;
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe { queue.len() })).unwrap_or(0)
+}
+
+/// Validates, checks coalesce limits, repacks per-z-slice rows from `src`, and enqueues
+/// all slices atomically (caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held; `input` must be null or valid; when `src`
+/// is non-null, all bytes read within `src_cap` must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_push(
+    q: *mut PnTexRwQueue,
+    im_key: u64,
+    owner_key: u64,
+    input: *const PnRwValidateIn,
+    src: *const u8,
+    src_cap: usize,
+) -> PnRwPushResult {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return PnRwPushResult::default();
+    };
+    let Some(inp) = (unsafe { input.as_ref() }) else {
+        return PnRwPushResult::default();
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        queue.push(im_key, owner_key, inp, src, src_cap)
+    }))
+    .unwrap_or_default()
+}
+
+/// Removes all queued region writes for `im_key`, preserving order of all other entries,
+/// and returns how many were removed (caller holds `g_tmu`).
+///
+/// Must not be called while a drain pass is active (returns `0` as a no-op between
+/// `pn_tex_rw_drain_begin` and `pn_tex_rw_drain_end`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_cancel(q: *mut PnTexRwQueue, im_key: u64) -> u32 {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return 0;
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe { queue.cancel(im_key) })).unwrap_or(0)
+}
+
+/// Returns true if any queued region write matches `(im_key, level)` (and `layer` unless
+/// `any_layer`; caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_has_pending(
+    q: *const PnTexRwQueue,
+    im_key: u64,
+    level: u32,
+    layer: u32,
+    any_layer: bool,
+) -> bool {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        queue.has_pending(im_key, level, layer, any_layer)
+    }))
+    .unwrap_or(false)
+}
+
+/// Begins a drain pass over queued region writes and resets the overlap tracker (caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_drain_begin(q: *mut PnTexRwQueue) {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe { queue.drain_begin() }));
+}
+
+/// Yields the next queued region write into `*out` and reports whether it overlaps any copy
+/// noted since the last barrier (caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held; `out` must be null or writable.
+/// `out->data_ptr` stays valid until `pn_tex_rw_drain_end`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_drain_next(
+    q: *mut PnTexRwQueue,
+    out: *mut PnRwDrainItem,
+) -> bool {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return false;
+    };
+    let Some(out_ref) = (unsafe { out.as_mut() }) else {
+        return false;
+    };
+    match catch_unwind(AssertUnwindSafe(|| unsafe { queue.drain_next() })) {
+        Ok(Some(item)) => {
+            *out_ref = item;
+            true
+        }
+        _ => {
+            *out_ref = PnRwDrainItem::default();
+            false
+        }
+    }
+}
+
+/// Marks drained item `idx` as copied and records it in the overlap tracker (caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_drain_note_copied(q: *mut PnTexRwQueue, idx: usize) {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe { queue.drain_note_copied(idx) }));
+}
+
+/// Records a transfer barrier emitted during drain, resetting the overlap tracker (caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_drain_barrier(q: *mut PnTexRwQueue) {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe { queue.drain_barrier() }));
+}
+
+/// Ends the drain pass, freeing drained payloads and resetting the overlap tracker (caller holds `g_tmu`).
+///
+/// # Safety
+/// `q` must be null or valid with `g_tmu` held; callers must not access any `data_ptr` afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_rw_drain_end(q: *mut PnTexRwQueue) {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe { queue.drain_end() }));
 }

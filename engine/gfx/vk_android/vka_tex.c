@@ -3971,17 +3971,12 @@ void gpb_tex_cpu_written(const tex_t *t) {
     pthread_mutex_unlock(&g_tmu);
 }
 
-typedef struct {
-    vka_img *im;
-    uint32_t level, layer;
-    int32_t x, y, z;
-    uint32_t w, h;
-    uint8_t *data;
-    size_t size;
-    int copied;   // the drain recorded its copy (two copies over the same texels need a barrier between them)
-} tex_region_write_t;
-static tex_region_write_t *g_reg_writes;
-static int g_nreg_writes, g_reg_writes_cap;
+// Region-write queue, validator, coalescer, and overlap tracker live in crates/rt-texture/src/region_writes.rs (PnTexRwQueue).
+// This file owns g_tmu and updates im->refs / im->rw_pend from the returned counts.
+static PnTexRwQueue *g_rw;
+static pthread_once_t g_rw_once = PTHREAD_ONCE_INIT;
+static void rw_init_once(void) { g_rw = pn_tex_rw_new(); }
+static inline PnTexRwQueue *rw_get(void) { pthread_once(&g_rw_once, rw_init_once); return g_rw; }
 // Unreal grows a texture by copying the old mip chain into the new one, then writing the finer levels from the CPU. Giving the GPU ownership of the entire destination
 // on that first copy drops those CPU writes. Frame 492 of Yoshi 1.0.1: 53 BC images with mip 0 all zero on the GPU and texels in the pool (including the 4096-wide lightmaps).
 // PEANUTS(upstream-candidate): mirror the level in guest layout like Metal. NVN's SPARSE texture layout in a CPU-accessible physical pool is fine; a virtual pool is not.
@@ -4008,7 +4003,7 @@ static int mirror_mip_storage(const tex_t *t, vka_img *im, unsigned lv, unsigned
         uintptr_t lo = (uintptr_t)t->mem + off;
         if (dm_guest_unmapped(lo, len)) return 0;
         // WriteTexels of a different mip/layer (often the fine one that just streamed in) need not land before this copy. A write into this level+layer makes the CPU mirror ambiguous.
-        if (im->rw_pend) for (int i = 0; i < g_nreg_writes; i++) if (g_reg_writes[i].im == im && g_reg_writes[i].level == lv && (!sp_all || g_reg_writes[i].layer == la)) return 0;   // PEANUTS: with sparse_plain_all off any pending write on the level blocks, as before
+        if (im->rw_pend && pn_tex_rw_has_pending(rw_get(), (uint64_t)(uintptr_t)im, lv, la, !sp_all)) return 0;   // PEANUTS: with sparse_plain_all off any pending write on the level blocks, as before
         // A buffer write that prepare has not consumed can leave the image and storage with different bytes. An earlier buffer copy must not read our destination early.
         if (pn_tex_gw_overlaps_range_locked(gw_get(), (uint64_t)lo, len, dst != 0)) return 0;
     }
@@ -4068,40 +4063,16 @@ void gpb_tex_flushed(const tex_t *t) {
     }
     pthread_mutex_unlock(&g_tmu);
 }
-// Whether a region copy already recorded in this prepare writes texels this one also writes: the copies must then be separated by a barrier, since a write-after-write hazard
-// between two transfer commands has no order of its own (a tile baked twice in one frame must keep the game's order)
-static int reg_write_overlap(const tex_region_write_t *a, const tex_region_write_t *b) {
-    if (!a->copied || a->im != b->im || a->level != b->level || a->layer != b->layer) return 0;
-    return a->x < b->x + (int32_t)b->w && b->x < a->x + (int32_t)a->w && a->y < b->y + (int32_t)b->h && b->y < a->y + (int32_t)a->h;
-}
 // PEANUTS(upstream-candidate): drop queued region writes for im (caller holds g_tmu).
 // drop_refs=0 is for vka_tex_drop_pool (which forces im->refs = 1 and destroys it);
 // drop_refs=1 is for coalescing/fallback while im remains live, releasing each entry's reference.
 static void rw_cancel_locked(vka_img *im, int drop_refs) {
     if (!im->rw_pend) return;
-    int dropped = 0;
-    for (int i = 0; i < g_nreg_writes; i++) {
-        if (g_reg_writes[i].im == im) {
-            free(g_reg_writes[i].data);
-            g_reg_writes[i].data = NULL;
-            g_reg_writes[i].im = NULL;
-            g_reg_writes[i].copied = 0;
-            dropped++;
-        }
-    }
+    uint32_t dropped = pn_tex_rw_cancel(rw_get(), (uint64_t)(uintptr_t)im);
     im->rw_pend = 0;
-    while (g_nreg_writes > 0 && !g_reg_writes[g_nreg_writes - 1].im) g_nreg_writes--;
     if (drop_refs) {
-        for (int i = 0; i < dropped; i++) unref_locked(im);
+        for (uint32_t i = 0; i < dropped; i++) unref_locked(im);
     }
-}
-// PEANUTS(upstream-candidate): above this many pending region writes for one image in a single submission, a single whole-image re-upload from guest storage
-// is cheaper than recording hundreds/thousands of vkCmdCopyBufferToImage commands; scaled by storage size so large tile atlases (e.g. 85 MiB) keep region copies.
-static uint32_t rw_coalesce_limit(const vka_img *im) {
-    uint64_t lim = im->L.size >> 14;   // ~1 region copy per 16 KiB (64 for <=1 MiB, 128 for 2 MiB, capped at 2048)
-    if (lim < 64) lim = 64;
-    if (lim > 2048) lim = 2048;
-    return (uint32_t)lim;
 }
 static void rw_fallback_whole_locked(vka_img *im) {
     // Schedule whole-image upload from guest storage and drop any queued region writes for dst/im so vka_tex_prepare's drain (after g_redo) cannot overwrite it with older bytes.
@@ -4110,50 +4081,6 @@ static void rw_fallback_whole_locked(vka_img *im) {
     rw_cancel_locked(dst, 1);
     if (im != dst) rw_cancel_locked(im, 1);
 }
-// PEANUTS begin: the overlap check of a prepare's region copies without the scan of every earlier copy. Metroid Dread redraws its map after Game Over → Continue with one
-// WriteTexels per texel (main+0x160e80), tens of thousands of disjoint 1×1 copies in one prepare; checking each against all before it (O(n²), never an early exit, g_tmu
-// held) kept the replay thread there for minutes while the game thread waited for g_tmu: no frames, the music on (issue #8). Only copies since the last barrier can
-// overlap a new one; small copies (RW_SMALL texels or fewer) are kept as texels in a hash set, larger ones in a list scanned exactly, and a barrier empties both
-enum { RW_SMALL = 16 };
-static uint64_t *g_rw_set; static uint32_t g_rw_cap, g_rw_n;   // texel keys of the small copies since the last barrier (open addressing, 0 = empty)
-static int *g_rw_large, g_rw_nlarge, g_rw_large_cap;            // indices of the larger copies since the last barrier
-static uint64_t rw_key(const vka_img *im, uint32_t level, uint32_t layer, int32_t x, int32_t y) {
-    uint64_t k = (uint64_t)(uintptr_t)im * 0x9E3779B97F4A7C15ull ^ ((uint64_t)level << 56) ^ ((uint64_t)layer << 44) ^ ((uint64_t)(uint32_t)y << 22) ^ (uint64_t)(uint32_t)x;
-    return k ? k : 1;
-}
-static int rw_set_has(uint64_t k) {
-    if (!g_rw_cap) return 0;
-    for (uint32_t i = (uint32_t)(k >> 7) & (g_rw_cap - 1);; i = (i + 1) & (g_rw_cap - 1)) { if (g_rw_set[i] == k) return 1; if (!g_rw_set[i]) return 0; }
-}
-static void rw_set_add(uint64_t k) {
-    if ((g_rw_n + 1) * 2 > g_rw_cap) {   // grow at half full
-        uint32_t nc = g_rw_cap ? g_rw_cap * 2 : 4096; uint64_t *ns = calloc(nc, sizeof *ns); if (!ns) return;
-        for (uint32_t i = 0; i < g_rw_cap; i++) if (g_rw_set[i]) { uint32_t j = (uint32_t)(g_rw_set[i] >> 7) & (nc - 1); while (ns[j]) j = (j + 1) & (nc - 1); ns[j] = g_rw_set[i]; }
-        free(g_rw_set); g_rw_set = ns; g_rw_cap = nc;
-    }
-    uint32_t i = (uint32_t)(k >> 7) & (g_rw_cap - 1);
-    while (g_rw_set[i]) { if (g_rw_set[i] == k) return; i = (i + 1) & (g_rw_cap - 1); }
-    g_rw_set[i] = k; g_rw_n++;
-}
-static void rw_reset(void) { if (g_rw_n) memset(g_rw_set, 0, (size_t)g_rw_cap * sizeof *g_rw_set); g_rw_n = 0; g_rw_nlarge = 0; }
-static int rw_small(const tex_region_write_t *w) { return (uint64_t)w->w * w->h <= RW_SMALL; }
-// whether w writes texels a copy since the last barrier wrote (same answer as reg_write_overlap over those copies)
-static int rw_overlaps(const tex_region_write_t *w, int since) {
-    if (rw_small(w)) {
-        for (uint32_t y = 0; y < w->h; y++) for (uint32_t x = 0; x < w->w; x++) if (rw_set_has(rw_key(w->im, w->level, w->layer, w->x + (int32_t)x, w->y + (int32_t)y))) return 1;
-        for (int k = 0; k < g_rw_nlarge; k++) if (reg_write_overlap(&g_reg_writes[g_rw_large[k]], w)) return 1;
-        return 0;
-    }
-    for (int j = since; j < (int)(w - g_reg_writes); j++) if (reg_write_overlap(&g_reg_writes[j], w)) return 1;   // a large copy: every copy since the barrier
-    return 0;
-}
-static void rw_note(int i) {   // copy i recorded
-    const tex_region_write_t *w = &g_reg_writes[i];
-    if (rw_small(w)) { for (uint32_t y = 0; y < w->h; y++) for (uint32_t x = 0; x < w->w; x++) rw_set_add(rw_key(w->im, w->level, w->layer, w->x + (int32_t)x, w->y + (int32_t)y)); return; }
-    if (g_rw_nlarge == g_rw_large_cap) { int nc = g_rw_large_cap ? g_rw_large_cap * 2 : 64; int *nl = realloc(g_rw_large, (size_t)nc * sizeof *nl); if (!nl) return; g_rw_large = nl; g_rw_large_cap = nc; }
-    g_rw_large[g_rw_nlarge++] = i;
-}
-// PEANUTS end
 
 void gpb_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img) {
     if (!t || !r || !src) return;
@@ -4185,77 +4112,61 @@ void gpb_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const
         return;
     }
     const vka_fmt *f = &im->f;
-    int nz = r->depth ? r->depth : 1;
-    // The raw guest bytes are only the image's texels when no conversion lies between them (depth/stencil, video, a mapped format: the whole-image upload handles those),
-    // and only valid Vulkan usage inside the image: otherwise the storage holds the write and the next prepare reads all of it
-    uint32_t lw = im->w >> level ? im->w >> level : 1, lh = im->h >> level ? im->h >> level : 1;
-    // (an image from a finer texture level, a soft or sparse texture's: im->base, its levels are not the texture's; the whole re-upload maps them)
-    if (f->kind >= 3 || im->m.z || im->is_video || im->par || im->base || im->rsc /* PEANUTS: a scaled image (DM_RES_SCALE): the region is the texture's pixels; the whole upload makes it 1x first */
-        || im->astc_transcode || (vka_bcn_is_nvn(im->d.format) && !compressed(f)) /* software-decoded or transcoded BCn: the guest bytes are BCn blocks, the image holds texels or ASTC blocks; the whole upload converts them */ || level >= im->levels || r->zoffset < 0 || nz < 0 || layer0 + (unsigned)r->zoffset + (unsigned)nz > im->layers ||
-        r->xoffset < 0 || r->yoffset < 0 || r->width <= 0 || r->height <= 0 ||
-        (uint64_t)r->xoffset + (uint64_t)r->width > lw || (uint64_t)r->yoffset + (uint64_t)r->height > lh ||
-        // a compressed copy (Vulkan): offsets on block corners, an extent of whole blocks or one reaching the level's edge
-        r->xoffset % f->bw || r->yoffset % f->bh || (r->width % f->bw && (uint32_t)(r->xoffset + r->width) != lw) || (r->height % f->bh && (uint32_t)(r->yoffset + r->height) != lh)) {
-        rw_fallback_whole_locked(im);   // PEANUTS(upstream-candidate)
+    PnRwValidateIn in = {
+        .storage_size = im->L.size,
+        .src_row = row,
+        .src_img = img,
+        .level = level,
+        .layer0 = layer0,
+        .im_w = im->w,
+        .im_h = im->h,
+        .im_levels = im->levels,
+        .im_layers = im->layers,
+        .x = r->xoffset,
+        .y = r->yoffset,
+        .zoffset = r->zoffset,
+        .w = r->width,
+        .h = r->height,
+        .depth = r->depth,
+        .im_rw_pend = im->rw_pend,
+        .fmt_kind = (uint8_t)f->kind,
+        .bw = (uint8_t)f->bw,
+        .bh = (uint8_t)f->bh,
+        .bpb = (uint8_t)f->bpb,
+        .is_zshare = im->m.z != 0,
+        .is_video = im->is_video != 0,
+        .is_child = im->par != NULL,
+        .has_base = im->base != 0,
+        .is_rsc = im->rsc != 0,
+        .astc_transcode = im->astc_transcode != 0,
+        .is_bcn_decoded = vka_bcn_is_nvn(im->d.format) && !compressed(f),
+    };
+    PnRwPushResult res = pn_tex_rw_push(rw_get(), (uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)owner, &in, src, SIZE_MAX);
+    if (res.enqueued) {
+        im->refs += (int)res.enqueued;
+        im->rw_pend += res.enqueued;
+        im->sb_ok = 0;
         pthread_mutex_unlock(&g_tmu);
         return;
     }
-    uint32_t bx = (r->width + f->bw - 1) / f->bw;
-    uint32_t by = (r->height + f->bh - 1) / f->bh;
-    size_t row_bytes = (size_t)bx * f->bpb;
-    size_t slice_bytes = row_bytes * by;
-    size_t src_row = row ? row : row_bytes;
-    size_t src_img = img ? img : src_row * by;
-    if (!slice_bytes) {
-        pthread_mutex_unlock(&g_tmu);
-        return;
-    }
-    if ((uint64_t)im->rw_pend + (uint64_t)(unsigned)nz > rw_coalesce_limit(im)) {   // PEANUTS(upstream-candidate)
+    if (res.coalesced) {
         static int n_rw_coal;
         if (n_rw_coal++ < 8)
             VLOG("region write serial %llu (%ux%u): %u pending writes coalesced into whole-image upload",
                  (unsigned long long)im->serial, im->w, im->h, im->rw_pend);
-        rw_fallback_whole_locked(im);
+    }
+    if (res.zero_size || !res.fallback_whole) {
         pthread_mutex_unlock(&g_tmu);
         return;
     }
-    for (int z = 0; z < nz; z++) {
-        uint8_t *data = malloc(slice_bytes);
-        if (!data) {
-            rw_fallback_whole_locked(im);   // PEANUTS(upstream-candidate)
-            break;
-        }
-        for (uint32_t y = 0; y < by; y++) {
-            memcpy(data + (size_t)y * row_bytes,
-                   src + (size_t)z * src_img + (size_t)y * src_row,
-                   row_bytes);
-        }
-        if (g_nreg_writes == g_reg_writes_cap) {
-            int ncap = g_reg_writes_cap ? g_reg_writes_cap * 2 : 32;   // PEANUTS(upstream-candidate)
-            tex_region_write_t *nw = realloc(g_reg_writes, (size_t)ncap * sizeof *g_reg_writes);
-            if (!nw) {
-                free(data);
-                rw_fallback_whole_locked(im);
-                break;
-            }
-            g_reg_writes = nw;
-            g_reg_writes_cap = ncap;
-        }
-        g_reg_writes[g_nreg_writes++] = (tex_region_write_t){
-            .im = im,
-            .level = level,
-            .layer = layer0 + (unsigned)(r->zoffset + z),
-            .x = r->xoffset,
-            .y = r->yoffset,
-            .z = 0,
-            .w = (uint32_t)r->width,
-            .h = (uint32_t)r->height,
-            .data = data,
-            .size = slice_bytes,
-        };
-        im->refs++;
-        im->rw_pend++;   // PEANUTS: (not evicted while it waits: vka_tex_prune_locked)
-        im->sb_ok = 0;   // PEANUTS: DM_VK_REUP_SAME: a region write changes the image
+    redo_add_locked(owner);
+    owner->rw_pend = 0;
+    for (uint32_t i = 0; i < res.dropped_for_owner; i++)
+        unref_locked(owner);
+    if (im != owner) {
+        im->rw_pend = 0;
+        for (uint32_t i = 0; i < res.dropped_for_im; i++)
+            unref_locked(im);
     }
     pthread_mutex_unlock(&g_tmu);
 }
@@ -5913,48 +5824,47 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     }
     g_nredo = 0;
     int any_rw = 0;
-    if (n_up && g_nreg_writes) vka_barrier(cb);   // the whole-image uploads above before the region copies below, which may write the same texels
-    rw_reset(); int rw_since = 0;   // PEANUTS: copies since the last barrier (rw_overlaps)
-    for (int i = 0; i < g_nreg_writes; i++) {
-        tex_region_write_t *w = &g_reg_writes[i];
-        vka_img *im = w->im;
-        if (!im) continue;                    // PEANUTS: its image went with its pool before the copy (rw_cancel_locked)
+    PnTexRwQueue *rw = rw_get();
+    if (n_up && pn_tex_rw_len(rw)) vka_barrier(cb);   // the whole-image uploads above before the region copies below, which may write the same texels
+    pn_tex_rw_drain_begin(rw);
+    PnRwDrainItem it;
+    while (pn_tex_rw_drain_next(rw, &it)) {
+        vka_img *im = (vka_img *)(uintptr_t)it.im_key;
+        if (!im) continue;
         if (im->rw_pend) im->rw_pend--;       // PEANUTS: (the entry's own reference is let go below)
         if (!im->gpu_owned && !img_pool_dead(im) && !im->rsc) {   // PEANUTS: rsc (a region in the texture's pixels: never into a scaled image, which the GPU owns anyway)
             vka_span s;
-            if (vka_scratch(w->size, 16, &s)) {
-                if (rw_overlaps(w, rw_since)) { vka_barrier(cb); rw_reset(); rw_since = i; }   // PEANUTS: only copies since the last barrier, small ones by texel (rw_overlaps)
-                memcpy(s.ptr, w->data, w->size);
+            if (vka_scratch(it.data_len, 16, &s)) {
+                if (it.overlaps_prev) { vka_barrier(cb); pn_tex_rw_drain_barrier(rw); }
+                memcpy(s.ptr, it.data_ptr, it.data_len);
                 VkBufferImageCopy c = {
                     .bufferOffset = s.off,
                     .bufferRowLength = 0,
                     .bufferImageHeight = 0,
                     .imageSubresource = {
                         .aspectMask = im->aspect,
-                        .mipLevel = w->level,
-                        .baseArrayLayer = w->layer,
+                        .mipLevel = it.level,
+                        .baseArrayLayer = it.layer,
                         .layerCount = 1,
                     },
-                    .imageOffset = {w->x, w->y, w->z},
-                    .imageExtent = {w->w, w->h, 1},
+                    .imageOffset = {it.x, it.y, it.z},
+                    .imageExtent = {it.w, it.h, 1},
                 };
                 vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-                w->copied = 1;
                 im->rec_fence = atomic_load_explicit(&g_recorded_fence, memory_order_acquire);
                 im->cap_gen++;
-                rw_note(i);   // PEANUTS: (rw_overlaps)
+                pn_tex_rw_drain_note_copied(rw, it.idx);
                 any_rw = 1;
-                atomic_fetch_add_explicit(&g_up_bytes, w->size, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_up_bytes, it.data_len, memory_order_relaxed);
                 g_reup++;
                 static int n_rw_log;
                 if (n_rw_log++ < 16) VLOG("region write serial %llu: %ux%u at [%d,%d] level %u layer %u (%zu bytes copied to image)",
-                                         (unsigned long long)im->serial, w->w, w->h, w->x, w->y, w->level, w->layer, w->size);
+                                         (unsigned long long)im->serial, it.w, it.h, it.x, it.y, it.level, it.layer, it.data_len);
             } else redo_add_locked(im);   // no staging: the storage holds the write, read it again at the next prepare
         }
-        free(w->data);
         unref_locked(im);
     }
-    g_nreg_writes = 0;
+    pn_tex_rw_drain_end(rw);
     if (any_rw) vka_barrier(cb);
     // GPU writes whose submission is done: the images over them that did not get their bytes are uploaded again (see gw_t above)
     gml_poll();

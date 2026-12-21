@@ -119,6 +119,13 @@ typedef uint8_t PnTexDecode;
 typedef struct PnTexGw PnTexGw;
 
 /**
+ * Queue of pending `WriteTexels` region writes plus prepare-time texel-overlap tracker.
+ *
+ * The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
+ */
+typedef struct PnTexRwQueue PnTexRwQueue;
+
+/**
  * The plan: pieces in level, then layer order, and the parts of each piece in row order after
  * those of the pieces before it.
  */
@@ -314,6 +321,75 @@ typedef struct PnGwEntryView {
  * Callback reading `n` bytes from guest/GPU address `addr` into `out`.
  */
 typedef bool (*PnGwReadCb)(void *ctx, uint64_t addr, uint64_t n, uint8_t *out);
+
+/**
+ * Result of `pn_tex_rw_push`.
+ *
+ * When `fallback_whole` is true, the queue has already cancelled all pending entries
+ * for `owner_key` and (when distinct) `im_key`, and reports the exact counts so the
+ * caller can zero `rw_pend` and release the corresponding references.
+ */
+typedef struct PnRwPushResult {
+    uint32_t enqueued;
+    uint32_t dropped_for_im;
+    uint32_t dropped_for_owner;
+    bool fallback_whole;
+    bool coalesced;
+    bool zero_size;
+} PnRwPushResult;
+
+/**
+ * Inputs for validating and queuing a `WriteTexels` region write.
+ */
+typedef struct PnRwValidateIn {
+    uint64_t storage_size;
+    size_t src_row;
+    size_t src_img;
+    uint32_t level;
+    uint32_t layer0;
+    uint32_t im_w;
+    uint32_t im_h;
+    uint32_t im_levels;
+    uint32_t im_layers;
+    int32_t x;
+    int32_t y;
+    int32_t zoffset;
+    int32_t w;
+    int32_t h;
+    int32_t depth;
+    uint32_t im_rw_pend;
+    uint8_t fmt_kind;
+    uint8_t bw;
+    uint8_t bh;
+    uint8_t bpb;
+    bool is_zshare;
+    bool is_video;
+    bool is_child;
+    bool has_base;
+    bool is_rsc;
+    bool astc_transcode;
+    bool is_bcn_decoded;
+} PnRwValidateIn;
+
+/**
+ * One queued region write yielded by `pn_tex_rw_drain_next`.
+ *
+ * `data_ptr` remains valid until `pn_tex_rw_drain_end` is called.
+ */
+typedef struct PnRwDrainItem {
+    size_t idx;
+    uint64_t im_key;
+    const uint8_t *data_ptr;
+    size_t data_len;
+    uint32_t level;
+    uint32_t layer;
+    int32_t x;
+    int32_t y;
+    int32_t z;
+    uint32_t w;
+    uint32_t h;
+    bool overlaps_prev;
+} PnRwDrainItem;
 
 #ifdef __cplusplus
 extern "C" {
@@ -841,6 +917,114 @@ uint8_t *pn_tex_gw_content_locked(struct PnTexGw *gw,
 struct PnGwEntryView *pn_tex_gw_drain_done_locked(struct PnTexGw *gw,
                                                   uint64_t done,
                                                   size_t *out_count);
+
+/**
+ * Allocates a new region-write queue (`pn_tex_rw_free` frees it).
+ */
+struct PnTexRwQueue *pn_tex_rw_new(void);
+
+/**
+ * Frees a region-write queue allocated by `pn_tex_rw_new` (null: no-op).
+ *
+ * # Safety
+ * `q` must be null or a live pointer returned by `pn_tex_rw_new` with no concurrent users.
+ */
+void pn_tex_rw_free(struct PnTexRwQueue *q);
+
+/**
+ * Pending region-write coalesce limit scaled by texture storage size (clamped to 64..=2048).
+ */
+uint32_t pn_tex_rw_coalesce_limit(uint64_t storage_size);
+
+/**
+ * Number of queued region writes (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+size_t pn_tex_rw_len(const struct PnTexRwQueue *q);
+
+/**
+ * Validates, checks coalesce limits, repacks per-z-slice rows from `src`, and enqueues
+ * all slices atomically (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held; `input` must be null or valid; when `src`
+ * is non-null, all bytes read within `src_cap` must be readable.
+ */
+struct PnRwPushResult pn_tex_rw_push(struct PnTexRwQueue *q,
+                                     uint64_t im_key,
+                                     uint64_t owner_key,
+                                     const struct PnRwValidateIn *input,
+                                     const uint8_t *src,
+                                     size_t src_cap);
+
+/**
+ * Removes all queued region writes for `im_key`, preserving order of all other entries,
+ * and returns how many were removed (caller holds `g_tmu`).
+ *
+ * Must not be called while a drain pass is active (returns `0` as a no-op between
+ * `pn_tex_rw_drain_begin` and `pn_tex_rw_drain_end`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+uint32_t pn_tex_rw_cancel(struct PnTexRwQueue *q, uint64_t im_key);
+
+/**
+ * Returns true if any queued region write matches `(im_key, level)` (and `layer` unless
+ * `any_layer`; caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+bool pn_tex_rw_has_pending(const struct PnTexRwQueue *q,
+                           uint64_t im_key,
+                           uint32_t level,
+                           uint32_t layer,
+                           bool any_layer);
+
+/**
+ * Begins a drain pass over queued region writes and resets the overlap tracker (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+void pn_tex_rw_drain_begin(struct PnTexRwQueue *q);
+
+/**
+ * Yields the next queued region write into `*out` and reports whether it overlaps any copy
+ * noted since the last barrier (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held; `out` must be null or writable.
+ * `out->data_ptr` stays valid until `pn_tex_rw_drain_end`.
+ */
+bool pn_tex_rw_drain_next(struct PnTexRwQueue *q, struct PnRwDrainItem *out);
+
+/**
+ * Marks drained item `idx` as copied and records it in the overlap tracker (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+void pn_tex_rw_drain_note_copied(struct PnTexRwQueue *q, size_t idx);
+
+/**
+ * Records a transfer barrier emitted during drain, resetting the overlap tracker (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+void pn_tex_rw_drain_barrier(struct PnTexRwQueue *q);
+
+/**
+ * Ends the drain pass, freeing drained payloads and resetting the overlap tracker (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held; callers must not access any `data_ptr` afterwards.
+ */
+void pn_tex_rw_drain_end(struct PnTexRwQueue *q);
 
 int32_t pn_tex_target_view(int32_t target, uint32_t layers);
 

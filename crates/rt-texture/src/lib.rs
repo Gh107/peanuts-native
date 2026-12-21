@@ -11,6 +11,8 @@
 //!   takes in its format list, learned from the views the game asks for, kept across runs.
 //! - [`gpu_writes`]: pending GPU writes into guest memory: ledger, chunk bloom filter, 4-KiB
 //!   span index, newest-first overlay, content reconstruction, and done-write draining.
+//! - [`region_writes`]: pending `WriteTexels` region-write queue, alignment validator, coalescer,
+//!   and prepare-time texel-overlap tracker.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
 
@@ -21,6 +23,7 @@ pub mod format;
 pub mod gpu_writes;
 pub mod hot_tbuf;
 pub mod pool;
+pub mod region_writes;
 pub mod upload;
 pub mod viewlearn;
 pub mod views;
@@ -35,5 +38,9 @@ pub use hot_tbuf::{
     HOT_DEFAULT_MAX_BYTES, HOT_DEMOTE_IDLE_FRAMES, HOT_MAX_FRAME_GAP, HOT_PAGE_BYTES,
     HOT_PROMOTE_STREAK, HotScanOutcome, HotTbufTracker, changed_pages_to_byte_span, hot_page_span,
     hot_tbuf_max_bytes,
+};
+pub use region_writes::{
+    PnRwDrainItem, PnRwPushResult, PnRwValidateIn, PnTexRwQueue, RW_COALESCE_MAX, RW_COALESCE_MIN,
+    RW_SMALL, coalesce_limit,
 };
 pub use upload::{PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
