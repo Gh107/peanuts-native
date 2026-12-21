@@ -95,6 +95,7 @@ DM_DRS_FLOOR_ROWS	developer	Graphics			text			both
 DM_DYNAMIC_RESOLUTION	developer	Game			text			both						
 DM_EOS_STANDIN	developer	Game			text			both						
 DM_FASTBOOT	developer	Game			text			both						
+DM_FB_SET	developer	Game			text			both						
 DM_FD_LOG	developer	Diagnostics			text			both						
 DM_FG_BACKEND	developer	Performance			text			both						
 DM_FIXED_TIME	developer	Game			text			both						

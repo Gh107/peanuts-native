@@ -7,6 +7,9 @@
 // copy then the render thread's. The games' configs set the limit to 30 and the interval to 2 (their notes name the .ini files)
 #include "hle.h"
 #include "../include/pn_rt_env.h"
+#if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
+#include "../include/pn_memory.h"
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
@@ -198,58 +201,37 @@ static void dynamic_resolution_tick(void) {
 // address into its type info (adrp / add of the record, then str into the type info just made by adrp / add), and the code that reads the settings asks the settings registry for the
 // instance with that type info in x1 and a cache word in x2 (adrp / add each, then bl), which keeps the instance's address. The instance holds its type info at +8, which checks the cache.
 // Both fields are written each frame they differ (the game may load its settings again), like the frame limits above
-static struct { int n; uint8_t *base; uint64_t ti, cache[8]; int ncache; uint32_t off_rate, off_max; } fb;
-static int fb_name_at(uint8_t *base, uint64_t size, uint64_t p, const char *want) {   // p, a relocated pointer, points into the module at the string want
-    uint64_t b = (uint64_t)(uintptr_t)base; size_t n = strlen(want);
-    return p >= b && p - b + n + 1 <= size && !memcmp((const void *)(uintptr_t)p, want, n + 1);
-}
-static int64_t fb_pair(const uint32_t *t, uint64_t i, int reg) {   // the target of adrp / add into reg at words i, i + 1, or -1 (module offsets: the text sits at offset 0)
-    uint32_t w = t[i], x = t[i + 1];
-    if ((w & 0x9F000000u) != 0x90000000u || (int)(w & 31) != reg || (x & 0xFFC00000u) != 0x91000000u || (x & 31) != (uint32_t)reg || ((x >> 5) & 31) != (uint32_t)reg) return -1;
-    int64_t imm = (int64_t)(((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2)); if (imm & (1 << 20)) imm -= 1 << 21;
-    return (int64_t)((i * 4) & ~0xfffull) + imm * 4096 + ((x >> 10) & 0xfff);
+typedef struct { int n; uint8_t *base; uint64_t ti, cache[8]; int ncache; uint32_t off_rate, off_max; } fb_sim_t;
+static fb_sim_t fb;
+#if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
+static module_t *fb_main_image(PnFbMainImage *im) {
+    for (int i = 0; i < g_nmod; i++) {
+        if (strcmp(g_mod[i].name, "main")) continue;
+        module_t *m = &g_mod[i];
+        if (!m->text_end || !m->ro_off || m->ro_off >= m->size) return NULL;
+        *im = (PnFbMainImage){ (uintptr_t)m->base, (size_t)m->text_end, (size_t)m->ro_off, (size_t)(m->back_off ? m->back_off : m->size), (size_t)m->size };
+        return m;
+    }
+    return NULL;
 }
 static void fb_find(void) {
-    module_t *m = NULL; for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) m = &g_mod[i];
-    if (!m || !m->text_end || !m->ro_off || m->ro_off >= m->size) return;
-    static const char cls[] = "SimulationTimeSettings";
-    uint8_t *base = m->base, *ro = base + m->ro_off; uint64_t size = m->back_off ? m->back_off : m->size, b = (uint64_t)(uintptr_t)base;
-    const uint8_t *s = memmem(ro, (size_t)(size - m->ro_off), "\0SimulationTimeSettings\0", sizeof cls + 1); if (!s) return;   // not Frostbite
-    uint64_t name = (uint64_t)(uintptr_t)(s + 1), rec = 0;
-    for (uint64_t o = (m->ro_off + 7) & ~7ull; o + 0x48 <= size && !rec; o += 8) {
-        if (*(uint64_t *)(base + o) != name) continue;
-        uint64_t fl = *(uint64_t *)(base + o + 0x40); if (fl < b || fl - b + 0x20 > size) continue;
-        for (uint64_t f = fl - b; f + 0x20 <= size; f += 0x20) {   // the field list ends where a name stops being one
-            uint64_t fn = *(uint64_t *)(base + f); if (fn < b || fn - b >= size) break;
-            uint32_t off = *(uint32_t *)(base + f + 0x10);
-            if (fb_name_at(base, size, fn, "ForceSimRate")) fb.off_rate = off;
-            else if (fb_name_at(base, size, fn, "MaxSimFps")) fb.off_max = off;
-        }
-        if (fb.off_rate && fb.off_max) rec = o;
+    PnFbMainImage im; PnFbSimTimeFound f = {0};
+    module_t *m = fb_main_image(&im);
+    if (!m) return;
+    static const char *const err[3] = { "found, but not its ForceSimRate and MaxSimFps fields", ": its type info was not found", ": no settings lookup found" };
+    int rc = pn_mem_fb_find_sim_time(&im, &f);
+    if (rc <= 0) {
+        if (rc < 0 && rc >= -3) LOG("[RED] main: Frostbite's SimulationTimeSettings %s; leaving the simulation rate", err[-rc - 1]);
+        return;
     }
-    if (!rec) { LOG("[RED] main: Frostbite's %s found, but not its ForceSimRate and MaxSimFps fields; leaving the simulation rate", cls); return; }
-    const uint32_t *t = (const uint32_t *)base; uint64_t nw = m->text_end / 4;
-    for (uint64_t i = 0; i + 3 < nw && !fb.ti; i++) {   // the registration: adrp / add xR = record, str xR, [xT] with xT = the type info from an adrp / add just before
-        int r = (int)(t[i] & 31); if (fb_pair(t, i, r) != (int64_t)rec) continue;
-        uint32_t st = t[i + 2]; if ((st & 0xFFFFFC00u) != 0xF9000000u || (int)(st & 31) != r) continue;   // str xR, [xT] (no offset)
-        int xt = (int)((st >> 5) & 31);
-        for (uint64_t k = i >= 6 ? i - 6 : 0; k < i; k++) { int64_t ti = fb_pair(t, k, xt); if (ti > 0) fb.ti = (uint64_t)ti; }
-    }
-    if (!fb.ti) { LOG("[RED] main: Frostbite's %s: its type info was not found; leaving the simulation rate", cls); return; }
-    for (uint64_t i = 8; i + 12 < nw && fb.ncache < 8; i++) {   // the readers: adrp / add x1 = type info, adrp / add x2 = cache word, near each other before a bl
-        if (fb_pair(t, i, 1) != (int64_t)fb.ti) continue;
-        for (uint64_t k = i - 8; k < i + 10; k++) {
-            int64_t c = fb_pair(t, k, 2); if (c <= 0 || (uint64_t)c + 8 > m->size) continue;
-            int known = 0; for (int j = 0; j < fb.ncache; j++) known |= fb.cache[j] == (uint64_t)c;
-            if (!known) fb.cache[fb.ncache++] = (uint64_t)c;
-            break;
-        }
-    }
-    if (!fb.ncache) { LOG("[RED] main: Frostbite's %s: no settings lookup found; leaving the simulation rate", cls); return; }
-    fb.base = base; fb.n = 1;
-    LOG("main: Frostbite %s at main+%#llx (ForceSimRate +%#x, MaxSimFps +%#x), type info main+%#llx, %d instance caches", cls, (unsigned long long)rec, fb.off_rate, fb.off_max,
-        (unsigned long long)fb.ti, fb.ncache);
+    fb = (fb_sim_t){ 1, m->base, f.ti_off, {0}, (int)f.ncache, f.off_rate, f.off_max };
+    memcpy(fb.cache, f.cache, sizeof fb.cache);
+    LOG("main: Frostbite SimulationTimeSettings at main+%#llx (ForceSimRate +%#x, MaxSimFps +%#x), type info main+%#llx, %d instance caches",
+        (unsigned long long)f.rec_off, fb.off_rate, fb.off_max, (unsigned long long)fb.ti, fb.ncache);
 }
+#else
+static void fb_find(void) {}
+#endif
 static void fb_tick(int target, const char *src) {
     static int nlog; uint64_t ti = (uint64_t)(uintptr_t)(fb.base + fb.ti);
     for (int j = 0; j < fb.ncache; j++) {
@@ -716,9 +698,25 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
     }
 }
 
+static void fb_set_host_tick(void) {
+#if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
+    static uint32_t poll, enabled;   // re-polled every 32 frames while idle so DM_FB_SET can be turned on live
+    if (!enabled) {
+        if (poll++ & 31u) return;
+        const char *spec = pn_env_get("DM_FB_SET");
+        if (!spec || !*spec) return;
+        enabled = 1;
+    }
+    PnFbMainImage im;
+    const PnFbMainImage *imp = __atomic_load_n(&dm_mods_ready, __ATOMIC_ACQUIRE) && fb_main_image(&im) ? &im : NULL;
+    pn_mem_fb_set_tick(imp, pn_env_get, plat_mem_read, dm_guest_write_prepare);
+#endif
+}
+
 void dm_fps_lock_tick(void) {
     fps_limit_wait();
     atomic_fetch_add_explicit(&g_presents, 1, memory_order_relaxed);   // sead_rate's frame count
+    fb_set_host_tick();
     if (fpslocker_tick()) return;   // one engine-FPS method at a time
     dynamic_resolution_tick();   // separate from the FPS cap
     static int state = -2, nlog[NROWS], target, gen = -1, start_cap; static const char *src; static uint8_t over[NROWS];

@@ -30,6 +30,7 @@
 
 pub mod bounds;
 pub mod bss_fileback;
+pub mod fb_set;
 pub mod ffi;
 pub mod gmem_radix;
 pub mod gml_coalesce;
@@ -47,6 +48,11 @@ pub use bss_fileback::{
     HolePunchSweep, PN_MEM_BSS_DISK_RESERVE, PN_MEM_BSS_MIN_BYTES, PN_MEM_BSS_PAGE,
     PN_MEM_BSS_PUNCH_AGE_MS, PN_MEM_BSS_RAM_CEIL_MB, PN_MEM_BSS_SWEEP_DEFAULT_CAP, PnBssDecision,
     PnPunchRange,
+};
+pub use fb_set::{
+    FbSetSpec, FbSettingVal, PnFbEnvGetFn, PnFbMainImage, PnFbMemReadFn, PnFbSimTimeFound,
+    PnFbWritePrepFn, decode_aarch64_adrp_add, parse_fb_set_spec, pn_mem_fb_find_sim_time,
+    pn_mem_fb_set_tick,
 };
 
 pub use ffi::*;

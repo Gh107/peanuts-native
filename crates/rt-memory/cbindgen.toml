@@ -63,6 +63,11 @@ include = [
     "PN_MEM_SH_SHAPE_CUBE",
     "PN_MEM_SH_DROP_DEAD",
     "PN_MEM_SH_DROP_PRESSURE",
+    "PnFbMainImage",
+    "PnFbSimTimeFound",
+    "PnFbMemReadFn",
+    "PnFbWritePrepFn",
+    "PnFbEnvGetFn",
 ]
 
 [enum]

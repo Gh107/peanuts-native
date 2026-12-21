@@ -371,6 +371,44 @@ typedef struct PnHoles PnHoles;
 typedef struct PnLifetimes PnLifetimes;
 
 /**
+ * Relocated `main` module geometry passed from `engine/host/hle_fpslock.c`.
+ */
+typedef struct PnFbMainImage {
+    size_t base;
+    size_t text_end;
+    size_t ro_off;
+    size_t len;
+    size_t span;
+} PnFbMainImage;
+
+/**
+ * Frostbite `SimulationTimeSettings` reflection match returned to `engine/host/hle_fpslock.c`.
+ */
+typedef struct PnFbSimTimeFound {
+    uint64_t rec_off;
+    uint64_t ti_off;
+    uint32_t off_rate;
+    uint32_t off_max;
+    uint32_t ncache;
+    uint64_t cache[8];
+} PnFbSimTimeFound;
+
+/**
+ * Environment lookup callback (`pn_env_get`); returns NUL-terminated string or null.
+ */
+typedef const char *(*PnFbEnvGetFn)(const char *name);
+
+/**
+ * Safe guest-memory read callback (`0` on success, non-zero on invalid address).
+ */
+typedef int32_t (*PnFbMemReadFn)(uint64_t addr, void *out, size_t len);
+
+/**
+ * Pre-write guest-memory hook (`dm_guest_write_prepare`).
+ */
+typedef void (*PnFbWritePrepFn)(void *addr, size_t len);
+
+/**
  * The switches: `DM_VK_IMG_RESERVE_MB` (`mb`), `DM_VK_IMG_PSI` (`psi`, 0 or 1) and its marks.
  */
 typedef struct PnTexLimitCfg {
@@ -789,6 +827,36 @@ typedef struct PnAliasFlushIn {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Locate Frostbite's `SimulationTimeSettings` (`ForceSimRate`, `MaxSimFps`), its
+ * type info, and up to 8 instance-cache offsets in `main_img`.
+ *
+ * Returns `1` if found, `0` if not a Frostbite image (or null input), `-1` if the class
+ * was found without both fields, `-2` if type info was not found, or `-3` if no lookup
+ * caches were found.
+ *
+ * # Safety
+ * `main_img` and `out` must be null or point to valid memory; `main_img`'s backing image
+ * must remain mapped for the duration of the call.
+ */
+int32_t pn_mem_fb_find_sim_time(const struct PnFbMainImage *main_img, struct PnFbSimTimeFound *out);
+
+/**
+ * Per-frame `DM_FB_SET` tick called from `engine/host/hle_fpslock.c`.
+ *
+ * Re-reads `DM_FB_SET` via `env_get` every 32 frames, scans `main_img` on a background thread
+ * for any newly requested `<Class>.<Field>` entries, applies matching values to live instances,
+ * and restores original values when entries are cleared or changed to `?`.
+ *
+ * # Safety
+ * `main_img` is null or points to a valid relocated `main` descriptor whose memory remains
+ * mapped for the process lifetime; callbacks must be safe to call from the host frame thread.
+ */
+void pn_mem_fb_set_tick(const struct PnFbMainImage *main_img,
+                        PnFbEnvGetFn env_get,
+                        PnFbMemReadFn mem_read,
+                        PnFbWritePrepFn write_prep);
 
 uint32_t pn_mem_abi_version(void);
 

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	fb_name_at			moved	crates/rt-memory/src/fb_set.rs::cstr_eq	crates/rt-memory/src/fb_set.rs::find_sim_time_locates_force_sim_rate_and_max_sim_fps	
+function	fb_pair			moved	crates/rt-memory/src/fb_set.rs::decode_aarch64_adrp_add	crates/rt-memory/src/fb_set.rs::decode_aarch64_adrp_add_resolves_positive_and_negative_page_offsets	
