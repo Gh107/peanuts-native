@@ -2340,7 +2340,7 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     if (vka_ok()) {
         snprintf(selected_backend, sizeof selected_backend, "%s", vka_hal_backend_name());
         snprintf(memory_strategy, sizeof memory_strategy, "%s", vka_hal_mem_name());
-    }
+    } else if (g_conf_force_shadow) snprintf(memory_strategy, sizeof memory_strategy, "ShadowBufferPool");
     int driver_id = json_extract_int(g_hal_json, "driver_id", 0);
 
     const char *app_ver = getenv("DM_APP_VERSION");
@@ -2359,10 +2359,7 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
 
     int jcap = 262144;
     char *jmem = malloc((size_t)jcap);
-    if (!jmem) {
-        free(results); free(statuses); free(durations); free(ran);
-        return -1;
-    }
+    if (!jmem) { free(results); free(statuses); free(durations); free(ran); return -1; }
     jbuf_t jb = {jmem, jcap, 0, 0};
     jput(&jb, "{\n");
     jput(&jb, "  \"format\": \"peanuts-conformance/2\",\n");
@@ -2400,7 +2397,9 @@ __attribute__((visibility("default"))) int nxhost_vk_conformance(ANativeWindow *
     jput(&jb, "    \"force_no_null_desc\": %s,\n", g_conf_force_no_null_desc ? "true" : "false");
     jput(&jb, "    \"bcn_fallback_active\": %s\n", (vka_ok() && vka_hal_bcn_fallback()) ? "true" : "false");
     jput(&jb, "  },\n");
-    jput(&jb, "  \"driver_profile\": %s,\n", (g_hal_rc >= 0 && g_hal_json[0] == '{') ? g_hal_json : "{}");
+    const char *dp = (g_hal_rc >= 0 && g_hal_json[0] == '{') ? g_hal_json : "{}", *mk = "\n  \"memory_strategy\": \"", *ms = memory_strategy[0] ? strstr(dp, mk) : NULL, *me = ms ? ms + strlen(mk) : NULL;
+    while (me && *me && *me != '"') me += (*me == '\\' && me[1]) ? 2 : 1;
+    jput(&jb, "  \"driver_profile\": "); if (me && *me == '"') { jput(&jb, "%.*s", (int)(ms + strlen(mk) - 1 - dp), dp); jstr_esc(&jb, memory_strategy); jput(&jb, "%s,\n", me + 1); } else jput(&jb, "%s,\n", dp);
     jput(&jb, "  \"summary\": {\n");
     jput(&jb, "    \"passed\": %d,\n", passed);
     jput(&jb, "    \"passed_fallback\": %d,\n", passed_fallback);

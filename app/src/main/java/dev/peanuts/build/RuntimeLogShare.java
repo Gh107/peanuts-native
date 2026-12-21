@@ -95,6 +95,52 @@ public final class RuntimeLogShare {
         }
     }
 
+    static String formatLastExit(Map<String, String> rec, String titleId) {
+        if (rec == null || rec.isEmpty()) return "none";
+        String state = rec.get("state");
+        if (state == null || state.isEmpty()) return "unknown";
+        StringBuilder sb = new StringBuilder("state=").append(state);
+        if ("stopped".equals(state)) sb.append(" (player stop)");
+        String rc = rec.get("rc");
+        if (rc != null && !rc.isEmpty()) sb.append(", rc=").append(rc);
+        String pid = rec.get("pid");
+        if (pid != null && !pid.isEmpty()) sb.append(", pid=").append(pid);
+        String recTitle = rec.get("title");
+        if (titleId != null && !titleId.isEmpty() && recTitle != null && !recTitle.isEmpty()
+                && !titleId.equalsIgnoreCase(recTitle)) {
+            sb.append(", title=").append(recTitle).append(" (different game)");
+        }
+        return sb.toString();
+    }
+
+    static void annotateStoppedExits(List<String> exits, Map<String, String> rec, String titleId) {
+        if (exits == null || rec == null || !"stopped".equals(rec.get("state"))) return;
+        String recTitle = rec.get("title");
+        if (titleId == null || titleId.isEmpty() || recTitle == null || recTitle.isEmpty()
+                || !titleId.equalsIgnoreCase(recTitle)) return;
+        String pid = rec.get("pid");
+        if (pid == null || pid.isEmpty()) return;
+        String pidToken = "pid " + pid;
+        boolean inGame = false;
+        for (int i = 0; i < exits.size(); i++) {
+            String l = exits.get(i);
+            if (!l.startsWith("  ")) {
+                inGame = l.startsWith(":game (") || l.contains(":game),");
+                continue;
+            }
+            if (!inGame) continue;
+            if (!(l.endsWith(", " + pidToken) || l.contains(", " + pidToken + ","))) continue;
+            if (l.contains("SIGKILL")) {
+                exits.set(i, l + " [player stopped the game: SIGKILL from Stop button, not LMK]");
+            } else if (l.contains("low_memory") || l.contains("low memory") || l.contains("free memory")) {
+                exits.set(i, l + " [note: last-exit.txt says state=stopped]");
+            } else {
+                exits.set(i, l + " [player stopped the game]");
+            }
+            break;
+        }
+    }
+
     /**
      * Builds a complete runtime log bundle ({@code runtime-log-*.zip}) into {@code outDir}.
      * Always run on a worker thread. Never throws on missing optional components.
@@ -163,6 +209,10 @@ public final class RuntimeLogShare {
             List<String> exits = new ArrayList<>();
             Map<String, String> traces = new LinkedHashMap<>();
             BuildLogShare.exits(c, exits, traces);
+            Map<String, String> exitRec = lastExit.isFile()
+                    ? dev.peanuts.ctl.ExitRecord.parse(BuildLog.tail(lastExit, 16 << 10))
+                    : java.util.Collections.emptyMap();
+            annotateStoppedExits(exits, exitRec, t);
             for (Map.Entry<String, String> e : traces.entrySet()) z.text("exits/" + e.getKey(), e.getValue());
 
             BuildLogBundle.Text s = new BuildLogBundle.Text();
@@ -174,6 +224,7 @@ public final class RuntimeLogShare {
             s.head("Runtime");
             s.kv("run log", log != null && log.isFile() ? log.getName() + ", " + BuildLogBundle.size(log.length()) : "none");
             s.kv("digest", dig != null && dig.isFile() ? dig.getName() + ", " + BuildLogBundle.size(dig.length()) : "none");
+            s.kv("last exit record", formatLastExit(exitRec, t));
             String repDesc = (repTxt != null ? repTxt.getName() : "") + (repTxt != null && repJson != null ? " + " : "") + (repJson != null ? repJson.getName() : "");
             s.kv("session report", repDesc.isEmpty() ? "none" : repDesc);
             if (liveSaved != null) {
