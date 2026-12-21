@@ -193,6 +193,7 @@ fn hal_evaluate_quirks_and_lsfg_defaults_per_backend() {
     assert_eq!(qcom.mem_strategy, PnMemStrategy::ExportedAlias);
     assert_eq!(qcom.lsfg_defaults.recommended_flow_pct, 65);
     assert_ne!(qcom.quirks & PN_QUIRK_SCALED_VERTEX_CVT, 0);
+    assert_ne!(qcom.quirks & PN_QUIRK_NO_MIDPASS_SPLIT, 0);
 
     // Forced overrides + FFI entrypoint.
     let forced_in = PnHalProbeInput {
@@ -514,7 +515,7 @@ fn powervr_and_malistock_image_aliasing_quirks() {
     });
     assert_eq!(adreno840.backend, PnGpuBackend::QualcommStock);
     assert_eq!(adreno840.mem_strategy, PnMemStrategy::ExportedAlias);
-    assert_eq!(adreno840.quirks & PN_QUIRK_NO_MIDPASS_SPLIT, 0);
+    assert_ne!(adreno840.quirks & PN_QUIRK_NO_MIDPASS_SPLIT, 0);
 
     // Without fd_alias, QualcommStock still uses PlacedMap; Turnip keeps PlacedMap when both exist.
     let qcom_placed_only = evaluate_hal(&PnHalProbeInput {

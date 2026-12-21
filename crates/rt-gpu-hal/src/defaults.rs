@@ -189,8 +189,9 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         prewarm_startup: !old,
         push_desc_profile_off: old,
         depth_only_blend: old,
-        // Mali r49p1 `cmpbe_v2_compile_multiple_shaders` SIGSEGV on concurrent compiles (Mali-G720 MC7 and Immortalis-G925 MC12).
-        pso_single_slot: turnip || mali_stock,
+        // Mali r49p1 `cmpbe_v2_compile_multiple_shaders` SIGSEGV on concurrent compiles (Mali-G720 MC7 and Immortalis-G925 MC12);
+        // Qualcomm Stock also serializes concurrent background PSO compiles.
+        pso_single_slot: turnip || mali_stock || qcom,
         cs_warm: turnip,
         terrain_normal_centroid: turnip,
         // Arm proprietary Mali (r40p0 verified) has a mid-pass dynamic-state tracking bug.

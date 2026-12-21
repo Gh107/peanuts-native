@@ -39,7 +39,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         prewarm_startup: !old,                    // vka_pso.c startup wait
         push_desc_profile_off: old,               // vka_pso.c layout_slow
         depth_only_blend: old,                    // vka_pso.c pstate_fill
-        pso_single_slot: t || m,                  // vka_pso.c gate_cap (Turnip + MaliStock)
+        pso_single_slot: t || m || q,             // vka_pso.c gate_cap (Turnip + MaliStock + QualcommStock)
         cs_warm: t,                               // vka_pso.c cw_start
         terrain_normal_centroid: t, // vka_pso.c (PR #164)
         dyn_filter: !old && !m,                   // vka_draw.c (off on MaliStock)
@@ -420,4 +420,41 @@ fn depth_eq_relax_defaults_false_and_resolves_overrides() {
         assert_eq!(pn_hal_depth_eq(0, 0, 1, &d), 4);
         assert_eq!(pn_hal_depth_eq(1, 0, -1, &d), 3);
     }
+}
+
+#[test]
+fn qcom_stock_serializes_background_pso_compiles_without_changing_prewarm() {
+    let qcom_old = hal(
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_VENDOR_QUALCOMM,
+        QCOM_512_676,
+        false,
+    );
+    assert!(qcom_old.pso_single_slot);
+    assert_eq!(qcom_old.prewarm_threads, 0);
+
+    let qcom_new = hal(
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_VENDOR_QUALCOMM,
+        QCOM_512_800,
+        false,
+    );
+    assert!(qcom_new.pso_single_slot);
+    assert_eq!(qcom_new.prewarm_threads, 4);
+
+    let qcom_800 = hal(
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_VENDOR_QUALCOMM,
+        (800 << 22) | (74 << 12),
+        false,
+    );
+    assert!(qcom_800.pso_single_slot);
+    assert_eq!(qcom_800.prewarm_threads, 4);
+
+    assert!(hal(VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, 0x0680_2063, false).pso_single_slot);
+    assert!(hal(VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 0x0a00_0000, false).pso_single_slot);
+    assert!(!hal(VK_DRIVER_ID_MESA_PANVK, VK_VENDOR_ARM, 0x0686_3063, false).pso_single_slot);
+    assert!(!hal(VK_DRIVER_ID_SAMSUNG_PROPRIETARY, VK_VENDOR_SAMSUNG, 0, false).pso_single_slot);
+    assert!(!hal(VK_DRIVER_ID_IMAGINATION_PROPRIETARY, VK_VENDOR_IMG, 0, false).pso_single_slot);
+    assert!(!hal(0, 0x1234, 0, false).pso_single_slot);
 }
