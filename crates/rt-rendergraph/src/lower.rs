@@ -888,11 +888,7 @@ impl Lowered {
                                 && a.serial != 0
                             {
                                 let asp = (if rt.depth_aspect { L8_ASP_DEPTH } else { 0 })
-                                    | (if rt.stencil_aspect {
-                                        L8_ASP_STENCIL
-                                    } else {
-                                        0
-                                    });
+                                    | (if rt.stencil_aspect { L8_ASP_STENCIL } else { 0 });
                                 add_dead(&mut cur_clears, (a.serial, a.view), asp);
                                 if !cur_saw_write {
                                     if rt.depth_aspect {

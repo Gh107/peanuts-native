@@ -457,7 +457,10 @@ impl SkeletonPlan {
     /// pass begun at op `at`, if at least one attachment is provably overwritten or discarded
     /// before any read or ambiguity hazard in the same submission.
     pub fn l8_dc_at(&self, at: u32) -> Option<(u32, u32)> {
-        let i = self.l8_marks.binary_search_by_key(&at, |&(x, _, _)| x).ok()?;
+        let i = self
+            .l8_marks
+            .binary_search_by_key(&at, |&(x, _, _)| x)
+            .ok()?;
         let (_, c, ds) = self.l8_marks[i];
         Some((c, ds))
     }

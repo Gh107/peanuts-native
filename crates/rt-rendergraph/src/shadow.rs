@@ -2504,40 +2504,41 @@ mod tests {
             rec(OP_DISCARD, bytes_of(&p))
         }
 
-        let run = |parts: &[Vec<u8>], at: u32, marks_only: bool, chunk_pass: u32| -> (bool, u32, u32) {
-            let w = world(parts);
-            let h = PnRgShadowHooks {
-                ctx: (&w as *const World).cast_mut().cast(),
-                segment: Some(seg_cb),
-                targets: Some(l8_targets_cb),
-                bind: Some(l8_bind_cb),
+        let run =
+            |parts: &[Vec<u8>], at: u32, marks_only: bool, chunk_pass: u32| -> (bool, u32, u32) {
+                let w = world(parts);
+                let h = PnRgShadowHooks {
+                    ctx: (&w as *const World).cast_mut().cast(),
+                    segment: Some(seg_cb),
+                    targets: Some(l8_targets_cb),
+                    bind: Some(l8_bind_cb),
+                };
+                let mut s = switches();
+                s.chunk_pass_draws = chunk_pass;
+                let mut rules = PN_RG_RULE_L8_DEAD_STORE;
+                if marks_only {
+                    rules |= PN_RG_RULE_MARKS_ONLY | PN_RG_RULE_NO_COMPARE;
+                }
+                let cfg = PnRgConfig {
+                    abi_version: pn_rg_abi_version(),
+                    rule_mask: rules,
+                    ..Default::default()
+                };
+                let rg = unsafe { pn_rg_create(&cfg) };
+                let handles = [0x1000u64];
+                assert_eq!(
+                    unsafe { pn_rg_shadow_submit(rg, 1, S1, handles.as_ptr(), 1, &h, &s) },
+                    0
+                );
+                if marks_only {
+                    assert_eq!(unsafe { pn_rg_plan_pass_count(rg, S1) }, 0);
+                }
+                let mut col = 0xdeadbeefu32;
+                let mut ds = 0xdeadbeefu32;
+                let ok = unsafe { pn_rg_plan_dead_store(rg, S1, at, &mut col, &mut ds) };
+                unsafe { pn_rg_destroy(rg) };
+                (ok, col, ds)
             };
-            let mut s = switches();
-            s.chunk_pass_draws = chunk_pass;
-            let mut rules = PN_RG_RULE_L8_DEAD_STORE;
-            if marks_only {
-                rules |= PN_RG_RULE_MARKS_ONLY | PN_RG_RULE_NO_COMPARE;
-            }
-            let cfg = PnRgConfig {
-                abi_version: pn_rg_abi_version(),
-                rule_mask: rules,
-                ..Default::default()
-            };
-            let rg = unsafe { pn_rg_create(&cfg) };
-            let handles = [0x1000u64];
-            assert_eq!(
-                unsafe { pn_rg_shadow_submit(rg, 1, S1, handles.as_ptr(), 1, &h, &s) },
-                0
-            );
-            if marks_only {
-                assert_eq!(unsafe { pn_rg_plan_pass_count(rg, S1) }, 0);
-            }
-            let mut col = 0xdeadbeefu32;
-            let mut ds = 0xdeadbeefu32;
-            let ok = unsafe { pn_rg_plan_dead_store(rg, S1, at, &mut col, &mut ds) };
-            unsafe { pn_rg_destroy(rg) };
-            (ok, col, ds)
-        };
 
         // 1. Full clear after pass with no intervening reads -> DEAD (and works in MARKS_ONLY).
         let ops_dead = [
@@ -2567,14 +2568,14 @@ mod tests {
 
         // 3. Scissor partial clear -> stays STORE.
         let ops_sc = [
-            bind_prog(PROG_CLEAN),      // 0
-            set_rt_mrt(&[10], 0),       // 1
-            draw(),                     // 2
-            set_rt_mrt(&[20], 0),       // 3
-            draw(),                     // 4
-            set_rt_mrt(&[10], 0),       // 5
-            scissor(0, 0, 640, 720),    // 6
-            clear_c(0, 0xf),            // 7
+            bind_prog(PROG_CLEAN),   // 0
+            set_rt_mrt(&[10], 0),    // 1
+            draw(),                  // 2
+            set_rt_mrt(&[20], 0),    // 3
+            draw(),                  // 4
+            set_rt_mrt(&[10], 0),    // 5
+            scissor(0, 0, 640, 720), // 6
+            clear_c(0, 0xf),         // 7
         ];
         assert_eq!(run(&ops_sc, 2, true, 0), (false, 0, 0));
 
@@ -2602,18 +2603,22 @@ mod tests {
                 set_rt_mrt(&[10], 0),  // 6
                 clear_c(0, 0xf),       // 7
             ];
-            assert_eq!(run(&ops_haz, 2, true, 0), (false, 0, 0), "prog={bad_prog:#x}");
+            assert_eq!(
+                run(&ops_haz, 2, true, 0),
+                (false, 0, 0),
+                "prog={bad_prog:#x}"
+            );
         }
 
         // 6. Work op (dispatch) before clear -> stays STORE.
         let ops_work = [
-            bind_prog(PROG_CLEAN),           // 0
-            set_rt_mrt(&[10], 0),            // 1
-            draw(),                          // 2
-            set_rt_mrt(&[20], 0),            // 3
-            rec(OP_DISPATCH, &[0u8; 64]),    // 4
-            set_rt_mrt(&[10], 0),            // 5
-            clear_c(0, 0xf),                 // 6
+            bind_prog(PROG_CLEAN),        // 0
+            set_rt_mrt(&[10], 0),         // 1
+            draw(),                       // 2
+            set_rt_mrt(&[20], 0),         // 3
+            rec(OP_DISPATCH, &[0u8; 64]), // 4
+            set_rt_mrt(&[10], 0),         // 5
+            clear_c(0, 0xf),              // 6
         ];
         assert_eq!(run(&ops_work, 2, true, 0), (false, 0, 0));
 
@@ -2720,25 +2725,31 @@ mod tests {
         // 13b. Regression (BLOCKER 1): Draw1 between Draw0 and Clear/Discard(DS) must NOT allow
         // the clear or discard to flush backward across Draw1 onto Draw0.
         let ops_intervening_clear = [
-            bind_prog(PROG_CLEAN),  // 0
-            set_rt_mrt(&[10], 99),  // 1
-            draw(),                 // 2 <- Draw0
-            set_rt_mrt(&[30], 99),  // 3
-            draw(),                 // 4 <- Draw1 (reads depth=99 before Clear)
-            clear_ds(1, 0xff),      // 5 <- full clear after Draw1
-            draw(),                 // 6 <- Draw2
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 99), // 1
+            draw(),                // 2 <- Draw0
+            set_rt_mrt(&[30], 99), // 3
+            draw(),                // 4 <- Draw1 (reads depth=99 before Clear)
+            clear_ds(1, 0xff),     // 5 <- full clear after Draw1
+            draw(),                // 6 <- Draw2
         ];
         assert_eq!(run(&ops_intervening_clear, 2, true, 0), (false, 0, 0));
         assert_eq!(run(&ops_intervening_clear, 4, true, 0), (false, 0, 0));
 
         let ops_intervening_discard = [
-            bind_prog(PROG_CLEAN),  // 0
-            set_rt_mrt(&[10], 99),  // 1
-            draw(),                 // 2 <- Draw0
-            set_rt_mrt(&[30], 99),  // 3
-            draw(),                 // 4 <- Draw1 (reads depth=99 before Discard)
-            rec(OP_DISCARD, bytes_of(&PDiscard { index: 0, kind: rt_ir::DISCARD_DS })), // 5
-            draw(),                 // 6 <- Draw2
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 99), // 1
+            draw(),                // 2 <- Draw0
+            set_rt_mrt(&[30], 99), // 3
+            draw(),                // 4 <- Draw1 (reads depth=99 before Discard)
+            rec(
+                OP_DISCARD,
+                bytes_of(&PDiscard {
+                    index: 0,
+                    kind: rt_ir::DISCARD_DS,
+                }),
+            ), // 5
+            draw(),                // 6 <- Draw2
         ];
         assert_eq!(run(&ops_intervening_discard, 2, true, 0), (false, 0, 0));
         assert_eq!(run(&ops_intervening_discard, 4, true, 0), (false, 0, 0));
