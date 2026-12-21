@@ -296,6 +296,29 @@ static void astc_view_destroy(void *arg) {
     VkImageView v = (VkImageView)(uintptr_t)arg;
     if (v) vk.vkDestroyImageView(V.dev, v, NULL);
 }
+static _Atomic uint64_t g_astc_ok, g_astc_vpool_ok, g_astc_saved_bytes, g_astc_skip[8], g_astc_skip_bl, g_astc_skip_init, g_astc_decisions;
+static _Atomic int g_astc_summary_logged;
+static void astc_log_summary(const char *pfx) {
+    VLOG("%sBCn->ASTC summary: ok=%llu (vpool=%llu, saved %.1f MiB), skip(cap=%llu samples=%llu vpool=%llu alias=%llu fmt=%llu target=%llu flags=%llu bl=%llu init=%llu)",
+         pfx,
+         (unsigned long long)atomic_load_explicit(&g_astc_ok, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_vpool_ok, memory_order_relaxed),
+         (double)atomic_load_explicit(&g_astc_saved_bytes, memory_order_relaxed) / 1048576.0,
+         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_NO_ASTC_CAP], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_SAMPLES], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_SPARSE_POOL], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_UNCOMP_ALIAS], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_FORMAT], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_TARGET], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_FLAGS], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip_bl, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_astc_skip_init, memory_order_relaxed));
+}
+static void astc_decision_tick(void) {
+    if (atomic_fetch_add_explicit(&g_astc_decisions, 1, memory_order_relaxed) + 1 >= 64 &&
+        atomic_exchange_explicit(&g_astc_summary_logged, 1, memory_order_relaxed) == 0)
+        astc_log_summary("");
+}
 // Since start, for the diagnostics (`ctl stats`, the `image cache pressure` line): what the cache made and what it took back. An eviction a scene undoes by asking for the same
 // texture again is the cost the whole limit exists to weigh, so both sides are counted
 static uint64_t g_img_made_n, g_img_made_b, g_img_evict_n, g_img_evict_b;
@@ -679,21 +702,40 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
             if (!compressed(&o->f)) { has_uncomp_alias = 1; break; }
         }
     }
+    int astc_decided = 0;
     if (!res && !tbuf && !is_vid && !is3d && !is1d && !g_rswant && !compressed(f) && vka_bcn_is_nvn(d->format) &&
-        bcn_astc_on() && !astc_bl_has_locked(bl_addr) && vka_bcn_astc_init &&
-        pn_tex_bcn_astc_eligible(d->format, (uint32_t)d->target, (uint32_t)d->flags, im->samples,
-                                 im->vpool != NULL, has_uncomp_alias != 0, V.astc_4x4 != 0) &&
-        vka_bcn_astc_init() == 0) {
-        int is_srgb = f->srgb || pn_tex_raw_unorm_twin(f->view) != f->view;
-        im->astc_transcode = 1;
-        im->f.vk = VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
-        im->f.view = is_srgb ? VK_FORMAT_ASTC_4x4_SRGB_BLOCK : VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
-        im->f.kind = 0;
-        im->f.srgb = (uint8_t)(is_srgb ? 1 : 0);
-        im->f.bpb = 16;
-        im->f.bw = 4;
-        im->f.bh = 4;
-        f = &im->f;
+        (bcn_astc_on() || !V.astc_4x4)) {
+        uint32_t areason = pn_tex_bcn_astc_reason(d->format, (uint32_t)d->target, (uint32_t)d->flags,
+                                                  im->samples, im->vpool != NULL, has_uncomp_alias != 0,
+                                                  V.astc_4x4 != 0);
+        astc_decided = 1;
+        if (areason != PN_TEX_ASTC_OK) {
+            if (areason < 8u) {
+                atomic_fetch_add_explicit(&g_astc_skip[areason], 1, memory_order_relaxed);
+            }
+        }
+        if (areason == PN_TEX_ASTC_OK) {
+            int bl_hit = astc_bl_has_locked(bl_addr);
+            if (bl_hit) {
+                atomic_fetch_add_explicit(&g_astc_skip_bl, 1, memory_order_relaxed);
+            } else if (!vka_bcn_astc_init) {
+                atomic_fetch_add_explicit(&g_astc_skip_init, 1, memory_order_relaxed);
+            } else if (vka_bcn_astc_init() != 0) {
+                atomic_fetch_add_explicit(&g_astc_skip_init, 1, memory_order_relaxed);
+            } else {
+                int is_srgb = f->srgb || pn_tex_raw_unorm_twin(f->view) != f->view;
+                im->astc_transcode = 1;
+                im->f.vk = VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+                im->f.view = is_srgb ? VK_FORMAT_ASTC_4x4_SRGB_BLOCK : VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+                im->f.kind = 0;
+                im->f.srgb = (uint8_t)(is_srgb ? 1 : 0);
+                im->f.bpb = 16;
+                im->f.bw = 4;
+                im->f.bh = 4;
+                f = &im->f;
+            }
+        }
+        if (!im->astc_transcode) astc_decision_tick();
     }
     VkFormatFeatureFlags ff = feats(f->vk);
     VkImageUsageFlags u = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -884,6 +926,23 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
                  im->w, im->h, im->layers, im->levels, d->format, d->flags, mr.size / 1048576.0, fresh ? "made for its create info" : "shared with images of the same create info");
     } else { uint64_t own = fgrew ? fgrew : mr.size; im->bytes = own; g_img_bytes += own; vka_mem_grew(own); }   // (fgrew: a family allocation the table had no room for, this image's own)
     g_img_made_n++; g_img_made_b += im->bytes ? im->bytes : fresh ? mr.size : 0;   // (a zero-shared image's bytes are the shared allocation's: counted once, when it is made)
+    if (astc_decided && im->astc_transcode) {
+        atomic_fetch_add_explicit(&g_astc_ok, 1, memory_order_relaxed);
+        if (im->vpool) {
+            atomic_fetch_add_explicit(&g_astc_vpool_ok, 1, memory_order_relaxed);
+        }
+        if (im->bytes > 0) {
+            uint64_t rgba_est = 0;
+            for (uint32_t lv = 0; lv < im->levels; lv++) {
+                uint32_t lw = im->w >> lv ? im->w >> lv : 1;
+                uint32_t lh = im->h >> lv ? im->h >> lv : 1;
+                rgba_est += (uint64_t)lw * (uint64_t)lh * 4ull * (uint64_t)im->layers;
+            }
+            if (rgba_est > im->bytes)
+                atomic_fetch_add_explicit(&g_astc_saved_bytes, rgba_est - im->bytes, memory_order_relaxed);
+        }
+        astc_decision_tick();
+    }
     if (mr.size >= (VkDeviceSize)((double)TEX_LIVE_F32(bigimg_mb_bits, 64.0f) * 1048576.0)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // large images, for memory walls
         VLOG("large image: texture serial %llu %ux%ux%u layers %u levels %u (base %u) samples %u format %#x target %d flags %#x: %.1f MiB of image memory (storage %.1f MiB at %p, pool flags %#x)",
              (unsigned long long)t->serial, im->w, im->h, im->depth, im->layers, im->levels, im->base, im->samples, t->d.format, t->d.target, t->d.flags, mr.size / 1048576.0,
@@ -1846,9 +1905,22 @@ out:
         VLOG("sparse texture serial %llu %ux%u layers %u levels %u+%u of %u format %#x: %u levels x layers uploaded (%u with nothing mapped), %.1f MiB through staging, %.1f MiB of zero texels, %.1f MiB of pages mapped behind them%s",
              (unsigned long long)im->serial, im->d.width, im->d.height, im->layers, im->base, im->levels, im->base + im->levels, d->format, nsub, nzero, up / 1048576.0, zeroed / 1048576.0, mapped / 1048576.0, all ? "" : " (changed since the last upload)");
 }
+static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes);
+static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload);
 static void upload_sparse(vka_img *im, VkCommandBuffer cb, int all) {   // generation and stamp, protect the physical pages behind it, then read (nvn_mtl.m pkg_upload)
     uint64_t gen = im->vgen, stamp = im->stamp;
     im->vgen = nvn_sparse_gen(); im->stamp = nvn_dirty_now(); nvn_sparse_protect(im->vpool, (uint64_t)(uintptr_t)im->mem, im->L.size);
+    if (im->astc_transcode) {
+        if (im->vbind) return;
+        tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; t.L = im->L; t.pool = (pool_t *)im->vpool;
+        uint64_t nb = 0;
+        if (upload_bcn_astc(im, &t, cb, &nb)) {
+            atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
+            return;
+        }
+        if (!astc_demote_locked(im, cb, "sparse dispatch failed", 1)) return;
+        all = 1;
+    }
     upload_sparse_parts(im, cb, gen, stamp, all, 0);
 }
 // A GPU-written sparse texture's residency image (sparse_gpu): its tiles bound where pages are mapped and unbound where none is, nothing read (all: every tile; else those whose
@@ -1881,8 +1953,10 @@ static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with 
 }
 static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem; t.pool = (pool_t *)im->vpool;   // (the pool: a sparse residency image again)
-    if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it: its storage use and learned formats stay)
-    vka_img *n = img_create(&t, &im->f, base);
+    if ((im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !im->astc_transcode) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it: its storage use and learned formats stay; ASTC Path B adds synthetic storage)
+    vka_fmt rf = im->f;
+    if (im->astc_transcode) { vka_fmt uf; if (vka_fmt_of(im->d.format, &uf)) rf = uf; }
+    vka_img *n = img_create(&t, &rf, base);
     if (!n) return 0;
     // Going finer but the address space (which still counts this image's own) did not take it: the image stays as it is, rather than one at a coarser level or dense
     // (and a sparse image is not swapped for a dense one from a finer level: a large memory jump when only the residency image was refused)
@@ -1900,6 +1974,7 @@ static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     uint32_t ob = im->base, ol = im->levels; uint64_t obytes = im->bytes;
     g_img_bytes -= im->bytes;
     im->img = n->img; im->m = n->m; im->views = NULL; MEM_SH(pn_mem_sh_move((uint64_t)(uintptr_t)im, (uint64_t)(uintptr_t)old, vka_fence_last() + 1)); im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->w = n->w; im->h = n->h; im->levels = n->levels; im->base = n->base; im->bytes = n->bytes; im->fl = n->fl;
+    im->f = n->f; im->astc_transcode = n->astc_transcode;
     im->rs = n->rs; im->va = n->va; im->rs_tw = n->rs_tw; im->rs_th = n->rs_th; im->bfloor = n->bfloor; im->bneed = n->bneed; im->dcap = n->dcap;   // (old's address space, still counted, goes back
                                                                                                                            // at its img_destroy: a finer start is tried again once enough is free)
     free(n);
@@ -2215,6 +2290,7 @@ void vka_tex_kind_log(void) {
              ik_name[img_kind(im)], ir_name[img_keep_reason(im, cur, done, ws_kept(cur, im->last_frame))], im->last_frame ? (long long)(cur - im->last_frame) : -1LL, im->holds, im->nsamp,
              im->soft ? ", soft" : "", im->is_video ? ", video" : "");
     }
+    if (atomic_load_explicit(&g_astc_decisions, memory_order_relaxed) > 0) astc_log_summary("ctl: ");
     pthread_mutex_unlock(&g_tmu);
 }
 // The image of a soft texture made again from level 0 and uploaded whole from its storage, swapped in place (every serial and view that shares it follows; the texture IDs
@@ -3197,6 +3273,8 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
     VkImage oi = im->img;
     vka_imem om = im->m;
     void *ov = im->views;
+    struct vks_img *ors = im->rs;
+    uint64_t ova = im->va;
     uint64_t ob = im->bytes;
     im->img = n->img;
     im->m = n->m;
@@ -3207,9 +3285,20 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
     im->cflags = n->cflags;
     im->nvf = n->nvf;
     memcpy(im->vf, n->vf, sizeof im->vf);
+    im->w = n->w;
+    im->h = n->h;
+    im->levels = n->levels;
+    im->base = n->base;
     im->bytes = n->bytes;
     im->fl = n->fl;
     im->pool_fit = n->pool_fit;
+    im->rs = n->rs;
+    im->va = n->va;
+    im->rs_tw = n->rs_tw;
+    im->rs_th = n->rs_th;
+    im->bfloor = n->bfloor;
+    im->bneed = n->bneed;
+    im->dcap = n->dcap;
     im->astc_transcode = 0;
     if (!will_reupload) {
         im->inited = 0;
@@ -3218,6 +3307,8 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
     n->img = oi;
     n->m = om;
     n->views = ov;
+    n->rs = ors;
+    n->va = ova;
     n->bytes = 0;
     g_img_bytes -= ob;
     if (im->holds) {
@@ -3281,10 +3372,29 @@ typedef struct {
     VkBuffer buf;
     VkBufferImageCopy copy;
 } astc_path_a_copy;
+static int astc_copy_slice(const vka_img *im, const tex_t *t, int linear, uint32_t lv, uint32_t ly,
+                           uint32_t by, size_t spitch, size_t spiece, size_t stride,
+                           const uint8_t *src, int is_vpart, uint8_t *dst) {
+    const nvn_texdesc *d = &t->d;
+    if (linear) {
+        if ((is_vpart || t->L.size) && by && (uint64_t)(by - 1) * stride + spitch > t->L.size)
+            return 0;
+        for (uint32_t y = 0; y < by; y++)
+            memcpy(dst + y * spitch, src + y * stride, spitch);
+        return 1;
+    }
+    if (is_vpart) {
+        uint64_t lv_off = 0, lv_len = 0;
+        sub_range(d, &t->L, lv + im->base, ly, &lv_off, &lv_len);
+        if (lv_off > t->L.size || lv_len > t->L.size - lv_off || spiece > lv_len)
+            return 0;
+    }
+    return nvn_deswizzle(d, lv + im->base, ly, src, dst, spitch) == 0;
+}
 static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
     if (!im->astc_transcode || !vka_bcn_astc_dispatch || !cb) return 0;
     const nvn_texdesc *d = &t->d;
-    if (d->target == NVN_TEXTURE_TARGET_3D || im->vpool || im->is_video) return 0;
+    if (d->target == NVN_TEXTURE_TARGET_3D || im->is_video || (d->flags & NVN_TEXTURE_FLAGS_SPARSE)) return 0;
     int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0;
     int sbw = 4, sbh = 4;
     int sbpb = nvn_fmt_bpb(d->format, &sbw, &sbh);
@@ -3293,14 +3403,25 @@ static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint
     uint32_t nly = linear ? 1u : im->layers;
     uint32_t total = nlv * nly;
     if (!total) return 0;
+    uint8_t *vpart = NULL;
+    const uint8_t *src = t->mem;
+    if (im->vpool) {
+        if (!t->mem || !t->L.size) return 0;
+        vpart = malloc(t->L.size);
+        if (!vpart) return 0;
+        nvn_sparse_copy(im->vpool, vpart, (uint64_t)(uintptr_t)t->mem, t->L.size);
+        src = vpart;
+    } else if (!src) {
+        return 0;
+    }
+    int ok = 0;
     int path_b = V.astc_block_texel && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT);
     astc_path_a_copy *copies = NULL;
     uint32_t ncopies = 0;
     if (!path_b) {
         copies = malloc((size_t)total * sizeof *copies);
-        if (!copies) return 0;
+        if (!copies) goto out;
     }
-    const uint8_t *src = t->mem;
     uint64_t bytes = 0;
     uint32_t idx = 0;
     for (uint32_t lv = 0; lv < nlv; lv++) {
@@ -3312,8 +3433,7 @@ static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint
         size_t spiece = spitch * by;
         size_t stride = !linear ? spitch : (im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, spitch));
         if (stride < spitch) {
-            free(copies);
-            return 0;
+            goto out;
         }
         for (uint32_t ly = 0; ly < nly; ly++) {
             int last_slice = (++idx == total) ? 1 : 0;
@@ -3321,14 +3441,10 @@ static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint
             if (sb_align < 16) sb_align = 16;
             vka_span src_s;
             if (!vka_scratch(spiece, sb_align, &src_s)) {
-                free(copies);
-                return 0;
+                goto out;
             }
-            if (linear) {
-                for (uint32_t y = 0; y < by; y++) memcpy(src_s.ptr + y * spitch, src + y * stride, spitch);
-            } else if (nvn_deswizzle(d, lv + im->base, ly, src, src_s.ptr, spitch)) {
-                free(copies);
-                return 0;
+            if (!astc_copy_slice(im, t, linear, lv, ly, by, spitch, spiece, stride, src, vpart != NULL, src_s.ptr)) {
+                goto out;
             }
             if (path_b) {
                 VkImageViewUsageCreateInfo vu = {
@@ -3345,29 +3461,25 @@ static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint
                 };
                 VkImageView view = VK_NULL_HANDLE;
                 if (vk.vkCreateImageView(V.dev, &vci, NULL, &view) != VK_SUCCESS || !view) {
-                    free(copies);
-                    return 0;
+                    goto out;
                 }
                 int dr = vka_bcn_astc_dispatch(cb, d->format, src_s.buf, src_s.off, spiece,
                                                VK_NULL_HANDLE, 0, view, w, h, bx, 0, last_slice);
                 vka_after(vka_fence_last() + 1, astc_view_destroy, (void *)(uintptr_t)view);
                 if (dr != 0) {
-                    free(copies);
-                    return 0;
+                    goto out;
                 }
                 bytes += (uint64_t)bx * by * 16ull;
             } else {
                 size_t dpiece = (size_t)bx * by * 16u;
                 vka_span dst_s;
                 if (!vka_scratch(dpiece, sb_align, &dst_s)) {
-                    free(copies);
-                    return 0;
+                    goto out;
                 }
                 int dr = vka_bcn_astc_dispatch(cb, d->format, src_s.buf, src_s.off, spiece,
                                                dst_s.buf, dst_s.off, VK_NULL_HANDLE, w, h, bx, 0, last_slice);
                 if (dr != 0) {
-                    free(copies);
-                    return 0;
+                    goto out;
                 }
                 copies[ncopies++] = (astc_path_a_copy){
                     .buf = dst_s.buf,
@@ -3381,10 +3493,13 @@ static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint
         for (uint32_t i = 0; i < ncopies; i++) {
             vk.vkCmdCopyBufferToImage(cb, copies[i].buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &copies[i].copy);
         }
-        free(copies);
     }
     *nbytes = bytes;
-    return 1;
+    ok = 1;
+out:
+    free(copies);
+    free(vpart);
+    return ok;
 }
 static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
     if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) { uint64_t nb = 0; tbuf_rows_copy(im, t, cb, 0, im->h, &nb); *nbytes = nb; return; }   // PEANUTS: a buffer texture: its rows (img_create_)

@@ -109,6 +109,29 @@ pub extern "C" fn pn_tex_bcn_astc_eligible(
     )
 }
 
+/// Reason an NVN BC1/BC2/BC3/BC7 texture is eligible or skipped for GPU transcoding to ASTC 4x4
+/// (`format::bcn_astc_reason`, `PN_TEX_ASTC_*`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_bcn_astc_reason(
+    nvn_format: i32,
+    target: u32,
+    flags: u32,
+    samples: u32,
+    is_sparse_pool: bool,
+    has_uncomp_alias: bool,
+    astc_4x4_ok: bool,
+) -> u32 {
+    format::bcn_astc_reason(
+        nvn_format,
+        target,
+        flags,
+        samples,
+        is_sparse_pool,
+        has_uncomp_alias,
+        astc_4x4_ok,
+    ) as u32
+}
+
 /// Returns a pointer to the validated Vulkan 1.1 SPIR-V words for the GPU
 /// BCn to ASTC 4x4 transcoder (`variant`: 0 = Path A storage buffer `uvec4`,
 /// 1 = Path B `rgba32ui` storage `uimage2D`). Returns null and writes 0 to

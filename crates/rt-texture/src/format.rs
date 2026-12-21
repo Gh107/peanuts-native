@@ -442,18 +442,93 @@ const NVN_TEXTURE_TARGET_CUBEMAP: u32 = 0x8;
 const NVN_TEXTURE_TARGET_CUBEMAP_ARRAY: u32 = 0x9;
 
 const NVN_TEXTURE_FLAGS_DISPLAY: u32 = 0x1;
+const NVN_TEXTURE_FLAGS_VIDEO_DECODE: u32 = 0x2;
 const NVN_TEXTURE_FLAGS_IMAGE: u32 = 0x4;
-const NVN_TEXTURE_FLAGS_COMPRESSIBLE: u32 = 0x8;
 const NVN_TEXTURE_FLAGS_LINEAR: u32 = 0x10;
 const NVN_TEXTURE_FLAGS_SPARSE: u32 = 0x20;
 const NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET: u32 = 0x40;
 
-const NVN_ASTC_DISALLOWED_FLAGS: u32 = NVN_TEXTURE_FLAGS_LINEAR
-    | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET
-    | NVN_TEXTURE_FLAGS_DISPLAY
+const NVN_ASTC_DISALLOWED_FLAGS: u32 = NVN_TEXTURE_FLAGS_DISPLAY
+    | NVN_TEXTURE_FLAGS_VIDEO_DECODE
     | NVN_TEXTURE_FLAGS_IMAGE
+    | NVN_TEXTURE_FLAGS_LINEAR
     | NVN_TEXTURE_FLAGS_SPARSE
-    | NVN_TEXTURE_FLAGS_COMPRESSIBLE;
+    | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
+
+/// `pn_tex_bcn_astc_reason` answers (matching [`PnBcnAstcReason`]).
+pub const PN_TEX_ASTC_OK: u32 = 0;
+pub const PN_TEX_ASTC_NO_ASTC_CAP: u32 = 1;
+pub const PN_TEX_ASTC_SAMPLES: u32 = 2;
+pub const PN_TEX_ASTC_SPARSE_POOL: u32 = 3;
+pub const PN_TEX_ASTC_UNCOMP_ALIAS: u32 = 4;
+pub const PN_TEX_ASTC_FORMAT: u32 = 5;
+pub const PN_TEX_ASTC_TARGET: u32 = 6;
+pub const PN_TEX_ASTC_FLAGS: u32 = 7;
+
+/// Reason an NVN BCn texture was accepted or skipped for GPU transcoding to ASTC 4x4.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PnBcnAstcReason {
+    Ok = 0,
+    NoAstcCap = 1,
+    Samples = 2,
+    SparsePool = 3,
+    UncompAlias = 4,
+    Format = 5,
+    Target = 6,
+    Flags = 7,
+}
+
+/// Returns the reason an NVN BC1/BC2/BC3/BC7 texture is eligible or skipped for GPU transcoding
+/// to ASTC 4x4.
+///
+/// Non-`SPARSE`-flagged textures in virtual pools (`is_sparse_pool`) are allowed because
+/// `upload_bcn_astc()` copies mapped physical pages via `nvn_sparse_copy()`.
+/// `PnBcnAstcReason::SparsePool` is retained for ABI numbering stability.
+pub fn bcn_astc_reason(
+    nvn_format: i32,
+    target: u32,
+    flags: u32,
+    samples: u32,
+    is_sparse_pool: bool,
+    has_uncomp_alias: bool,
+    astc_4x4_ok: bool,
+) -> PnBcnAstcReason {
+    let _ = is_sparse_pool;
+    if !astc_4x4_ok {
+        return PnBcnAstcReason::NoAstcCap;
+    }
+    if samples > 1 {
+        return PnBcnAstcReason::Samples;
+    }
+    if (flags & NVN_TEXTURE_FLAGS_SPARSE) != 0 {
+        return PnBcnAstcReason::Flags;
+    }
+    if has_uncomp_alias {
+        return PnBcnAstcReason::UncompAlias;
+    }
+    let fmt_ok = matches!(
+        nvn_format,
+        0x41 | 0x42 | 0x45 | 0x46 | 0x43 | 0x47 | 0x44 | 0x48 | 0x4D | 0x4E
+    );
+    if !fmt_ok {
+        return PnBcnAstcReason::Format;
+    }
+    let target_ok = matches!(
+        target,
+        NVN_TEXTURE_TARGET_2D
+            | NVN_TEXTURE_TARGET_2D_ARRAY
+            | NVN_TEXTURE_TARGET_CUBEMAP
+            | NVN_TEXTURE_TARGET_CUBEMAP_ARRAY
+    );
+    if !target_ok {
+        return PnBcnAstcReason::Target;
+    }
+    if (flags & NVN_ASTC_DISALLOWED_FLAGS) != 0 {
+        return PnBcnAstcReason::Flags;
+    }
+    PnBcnAstcReason::Ok
+}
 
 /// Returns `true` when an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4.
 pub fn bcn_astc_eligible(
@@ -465,19 +540,13 @@ pub fn bcn_astc_eligible(
     has_uncomp_alias: bool,
     astc_4x4_ok: bool,
 ) -> bool {
-    if !astc_4x4_ok || is_sparse_pool || has_uncomp_alias || samples > 1 {
-        return false;
-    }
-    let fmt_ok = matches!(
+    bcn_astc_reason(
         nvn_format,
-        0x41 | 0x42 | 0x45 | 0x46 | 0x43 | 0x47 | 0x44 | 0x48 | 0x4D | 0x4E
-    );
-    let target_ok = matches!(
         target,
-        NVN_TEXTURE_TARGET_2D
-            | NVN_TEXTURE_TARGET_2D_ARRAY
-            | NVN_TEXTURE_TARGET_CUBEMAP
-            | NVN_TEXTURE_TARGET_CUBEMAP_ARRAY
-    );
-    fmt_ok && target_ok && (flags & NVN_ASTC_DISALLOWED_FLAGS) == 0
+        flags,
+        samples,
+        is_sparse_pool,
+        has_uncomp_alias,
+        astc_4x4_ok,
+    ) == PnBcnAstcReason::Ok
 }

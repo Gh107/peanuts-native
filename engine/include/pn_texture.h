@@ -8,6 +8,25 @@
 #include <stdbool.h>
 
 /**
+ * `pn_tex_bcn_astc_reason` answers (matching [`PnBcnAstcReason`]).
+ */
+#define PN_TEX_ASTC_OK 0
+
+#define PN_TEX_ASTC_NO_ASTC_CAP 1
+
+#define PN_TEX_ASTC_SAMPLES 2
+
+#define PN_TEX_ASTC_SPARSE_POOL 3
+
+#define PN_TEX_ASTC_UNCOMP_ALIAS 4
+
+#define PN_TEX_ASTC_FORMAT 5
+
+#define PN_TEX_ASTC_TARGET 6
+
+#define PN_TEX_ASTC_FLAGS 7
+
+/**
  * Pairs the table holds.
  */
 #define PN_TEX_VL_CAP 512
@@ -257,6 +276,18 @@ bool pn_tex_bcn_astc_eligible(int32_t nvn_format,
                               bool is_sparse_pool,
                               bool has_uncomp_alias,
                               bool astc_4x4_ok);
+
+/**
+ * Reason an NVN BC1/BC2/BC3/BC7 texture is eligible or skipped for GPU transcoding to ASTC 4x4
+ * (`format::bcn_astc_reason`, `PN_TEX_ASTC_*`).
+ */
+uint32_t pn_tex_bcn_astc_reason(int32_t nvn_format,
+                                uint32_t target,
+                                uint32_t flags,
+                                uint32_t samples,
+                                bool is_sparse_pool,
+                                bool has_uncomp_alias,
+                                bool astc_4x4_ok);
 
 /**
  * Returns a pointer to the validated Vulkan 1.1 SPIR-V words for the GPU

@@ -319,10 +319,25 @@ fn astc_twins_are_idempotent_and_round_trip() {
 
 #[test]
 fn bcn_astc_eligible_matrix() {
-    use rt_texture::format::bcn_astc_eligible;
-    use rt_texture::pn_tex_bcn_astc_eligible;
+    use rt_texture::format::{
+        PN_TEX_ASTC_FLAGS, PN_TEX_ASTC_FORMAT, PN_TEX_ASTC_NO_ASTC_CAP, PN_TEX_ASTC_OK,
+        PN_TEX_ASTC_SAMPLES, PN_TEX_ASTC_SPARSE_POOL, PN_TEX_ASTC_TARGET, PN_TEX_ASTC_UNCOMP_ALIAS,
+        PnBcnAstcReason, bcn_astc_eligible, bcn_astc_reason,
+    };
+    use rt_texture::{pn_tex_bcn_astc_eligible, pn_tex_bcn_astc_reason};
 
     assert_eq!(PnTexDecode::GpuBcnToAstc as u8, 2);
+    assert_eq!(PnBcnAstcReason::Ok as u32, PN_TEX_ASTC_OK);
+    assert_eq!(PnBcnAstcReason::NoAstcCap as u32, PN_TEX_ASTC_NO_ASTC_CAP);
+    assert_eq!(PnBcnAstcReason::Samples as u32, PN_TEX_ASTC_SAMPLES);
+    assert_eq!(PnBcnAstcReason::SparsePool as u32, PN_TEX_ASTC_SPARSE_POOL);
+    assert_eq!(
+        PnBcnAstcReason::UncompAlias as u32,
+        PN_TEX_ASTC_UNCOMP_ALIAS
+    );
+    assert_eq!(PnBcnAstcReason::Format as u32, PN_TEX_ASTC_FORMAT);
+    assert_eq!(PnBcnAstcReason::Target as u32, PN_TEX_ASTC_TARGET);
+    assert_eq!(PnBcnAstcReason::Flags as u32, PN_TEX_ASTC_FLAGS);
 
     // Accepted BC1, BC2, BC3, BC7 formats across supported targets.
     for fmt in [0x41, 0x42, 0x45, 0x46, 0x43, 0x47, 0x44, 0x48, 0x4D, 0x4E] {
@@ -334,30 +349,80 @@ fn bcn_astc_eligible_matrix() {
             assert!(pn_tex_bcn_astc_eligible(
                 fmt, target, 0, 0, false, false, true
             ));
+            assert_eq!(
+                pn_tex_bcn_astc_reason(fmt, target, 0, 1, false, false, true),
+                PN_TEX_ASTC_OK
+            );
         }
     }
 
-    // Rejected BC4, BC5, BC6H, SNORM, and unrelated formats.
+    // COMPRESSIBLE (0x8) is allowed for read-only BCn textures; non-blocking flags (0x80) also pass.
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x8, 1, false, false, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x8, 1, false, false, true),
+        PnBcnAstcReason::Ok
+    );
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x80, 1, false, false, true));
+
+    // Non-sparse textures in virtual pools are allowed (copied via nvn_sparse_copy).
+    assert!(bcn_astc_eligible(0x42, 0x1, 0, 1, true, false, true));
+    assert!(bcn_astc_eligible(0x42, 0x1, 0x8, 1, true, false, true));
+    assert_eq!(
+        pn_tex_bcn_astc_reason(0x42, 0x1, 0x8, 1, true, false, true),
+        PN_TEX_ASTC_OK
+    );
+
+    // Rejected BC4, BC5, BC6H, SNORM, and unrelated formats return Format.
     for fmt in [0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50, 0x25, 0x26, 0x79, 0x00] {
         assert!(!bcn_astc_eligible(fmt, 0x1, 0, 1, false, false, true));
+        assert_eq!(
+            bcn_astc_reason(fmt, 0x1, 0, 1, false, false, true),
+            PnBcnAstcReason::Format
+        );
     }
 
-    // Rejected targets: 1D, 3D, 1D_ARRAY, 2D_MS, 2D_MS_ARRAY, RECT, BUFFER.
+    // Rejected targets: 1D, 3D, 1D_ARRAY, 2D_MS, 2D_MS_ARRAY, RECT, BUFFER return Target.
     for target in [0x0u32, 0x2, 0x3, 0x5, 0x6, 0x7, 0xA, 0xFF] {
         assert!(!bcn_astc_eligible(0x42, target, 0, 1, false, false, true));
+        assert_eq!(
+            bcn_astc_reason(0x42, target, 0, 1, false, false, true),
+            PnBcnAstcReason::Target
+        );
     }
 
-    // Rejected flags: DISPLAY, IMAGE, COMPRESSIBLE, LINEAR, SPARSE, LINEAR_RENDER_TARGET.
-    for flag in [0x1u32, 0x4, 0x8, 0x10, 0x20, 0x40] {
+    // Rejected flags: DISPLAY, VIDEO_DECODE, IMAGE, LINEAR, SPARSE, LINEAR_RENDER_TARGET return Flags.
+    for flag in [0x1u32, 0x2, 0x4, 0x10, 0x20, 0x40] {
         assert!(!bcn_astc_eligible(0x42, 0x1, flag, 1, false, false, true));
+        assert_eq!(
+            bcn_astc_reason(0x42, 0x1, flag, 1, false, false, true),
+            PnBcnAstcReason::Flags
+        );
     }
 
-    // Non-blocking flags (e.g. VIDEO_DECODE=0x2, ADAPTIVE_ZCULL=0x80) do not reject.
-    assert!(bcn_astc_eligible(0x42, 0x1, 0x2, 1, false, false, true));
+    // SPARSE flag is rejected even inside a virtual pool or with an uncomp alias.
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x20, 1, true, false, true),
+        PnBcnAstcReason::Flags
+    );
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0x20, 1, false, true, true),
+        PnBcnAstcReason::Flags
+    );
 
-    // Rejected by multisample, sparse pool, uncompressed alias, or missing ASTC 4x4 support.
+    // Rejected by multisample, uncompressed alias, or missing ASTC 4x4 support.
     assert!(!bcn_astc_eligible(0x42, 0x1, 0, 2, false, false, true));
-    assert!(!bcn_astc_eligible(0x42, 0x1, 0, 1, true, false, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0, 2, false, false, true),
+        PnBcnAstcReason::Samples
+    );
     assert!(!bcn_astc_eligible(0x42, 0x1, 0, 1, false, true, true));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0, 1, false, true, true),
+        PnBcnAstcReason::UncompAlias
+    );
     assert!(!bcn_astc_eligible(0x42, 0x1, 0, 1, false, false, false));
+    assert_eq!(
+        bcn_astc_reason(0x42, 0x1, 0, 1, false, false, false),
+        PnBcnAstcReason::NoAstcCap
+    );
 }
