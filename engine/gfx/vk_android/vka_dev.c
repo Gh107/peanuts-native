@@ -487,6 +487,46 @@ static int init_once(void) {
         vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_D24_UNORM_S8_UINT, &fp_d24);
         has_d24_s8 = (fp_d24.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
     }
+    V.astc_4x4 = 0;
+    V.astc_block_texel = 0;
+    if (f2.features.textureCompressionASTC_LDR) {
+        const VkFormatFeatureFlags astc_req = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                              VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        VkFormatProperties fp_au, fp_as;
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, &fp_au);
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, &fp_as);
+        if ((fp_au.optimalTilingFeatures & astc_req) == astc_req &&
+            (fp_as.optimalTilingFeatures & astc_req) == astc_req) {
+            VkImageFormatProperties ifp_au = {0}, ifp_as = {0};
+            VkImageUsageFlags au = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            VkResult ru = vk.vkGetPhysicalDeviceImageFormatProperties(
+                V.pd, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                au, VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, &ifp_au);
+            VkResult rs = vk.vkGetPhysicalDeviceImageFormatProperties(
+                V.pd, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                au, VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, &ifp_as);
+            if (ru == VK_SUCCESS && rs == VK_SUCCESS) {
+                V.astc_4x4 = 1;
+                VkFormatProperties fp_r32u;
+                vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R32G32B32A32_UINT, &fp_r32u);
+                if (fp_r32u.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) {
+                    VkImageFormatProperties ifp_b = {0};
+                    VkImageCreateFlags bf = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT |
+                                            VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT |
+                                            VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+                    VkImageUsageFlags bu = au | VK_IMAGE_USAGE_STORAGE_BIT;
+                    if (vk.vkGetPhysicalDeviceImageFormatProperties(
+                            V.pd, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, VK_IMAGE_TYPE_2D,
+                            VK_IMAGE_TILING_OPTIMAL, bu, bf, &ifp_b) == VK_SUCCESS) {
+                        V.astc_block_texel = 1;
+                    }
+                }
+            }
+        }
+    }
+    VLOG("astc 4x4: %s (block-texel storage view: %s)",
+         V.astc_4x4 ? "yes" : "no", V.astc_block_texel ? "yes" : "no");
     fxfb.geometryStreams = VK_FALSE; V.xfb = x_xfb && fxfb.transformFeedback;   // PEANUTS: transform feedback (vka_tf.c): captures of stream 0 only
     V.fb_loop = x_fbl && ffbl.attachmentFeedbackLoopLayout && ffbd.attachmentFeedbackLoopDynamicState;   // PEANUTS: feedback loops (vka_draw.c)
     V.comp_ctl = x_icc && ficc.imageCompressionControl;   // PEANUTS: raw views without UBWC (vka_tex.c)
@@ -976,6 +1016,7 @@ void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *, int)) {
     if (fence > g_submitted) g_submitted = fence;
     if (fence > g_done) __atomic_store_n(&g_done, fence, __ATOMIC_RELEASE);
     pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
+    vka_after_drain();
 }
 uint64_t vka_done(void) { return __atomic_load_n(&g_done, __ATOMIC_ACQUIRE); }
 int vka_wait_done(uint64_t fence, uint64_t timeout_ns) {
@@ -998,6 +1039,31 @@ void vka_after(uint64_t fence, void (*fn)(void *), void *arg) {
     if (g_done >= fence) { pthread_mutex_unlock(&g_fmu); fn(arg); return; }
     after_rec *a = malloc(sizeof *a); *a = (after_rec){g_after, fence, fn, arg}; g_after = a;
     pthread_mutex_unlock(&g_fmu);
+}
+void vka_after_drain(void) {
+    pthread_mutex_lock(&g_fmu);
+    after_rec *run = NULL, **pp = &g_after;
+    while (*pp) {
+        after_rec *a = *pp;
+        if (a->fence <= g_done) {
+            *pp = a->next;
+            a->next = run;
+            run = a;
+        } else {
+            pp = &a->next;
+        }
+    }
+    pthread_mutex_unlock(&g_fmu);
+    for (after_rec *a = run, *n; a; a = n) {
+        n = a->next;
+        a->fn(a->arg);
+        free(a);
+    }
+}
+#pragma weak vka_bcn_astc_destroy
+void vka_bcn_astc_destroy(void);
+void vka_dev_teardown(void) {
+    if (vka_bcn_astc_destroy && !vka_hung()) vka_bcn_astc_destroy();
 }
 // ---------- Gates ----------
 // A GPU wait for an event the CPU sets (vka_qsched.h "Waits for the CPU"): the replay records the waiting work at once and its next vkQueueSubmit waits for a value of the
@@ -1561,16 +1627,24 @@ void vka_mem_grew(uint64_t bytes) {
 // Idle blocks (their value reached) larger than the standard 16 MiB, or beyond 64 MiB of idle blocks in all, are freed (under g_smu): at every miss and at every retire.
 // Kept, every block stayed for the process's life: Mario Kart World 1.8.0's boot uploads (levels of up to 144 MiB, each in a block of its size) left 1.4 GB of scratch
 // before its first frame, and the phone's low-memory killer stopped it
-static void sblk_trim(uint64_t done, uint64_t udone) {
+static void sblk_trim_cap(uint64_t done, uint64_t udone, VkDeviceSize idle_cap) {
     VkDeviceSize idle = 0;
     for (sblk **pp = &g_busy; *pp;) {
         sblk *b = *pp;
         int id = sblk_idle(b, done, udone);
-        if (id && (b->size > (16u << 20) || idle + b->size > (64u << 20))) {
+        if (id && (b->size > (16u << 20) || idle + b->size > idle_cap)) {
             *pp = b->next; vk.vkUnmapMemory(V.dev, b->mem); vk.vkDestroyBuffer(V.dev, b->buf, NULL); vk.vkFreeMemory(V.dev, b->mem, NULL);
             atomic_fetch_sub(&g_scratch_bytes, b->size); atomic_fetch_sub(&g_scratch_n, 1); free(b);
         } else { if (id) idle += b->size; pp = &b->next; }
     }
+}
+static void sblk_trim(uint64_t done, uint64_t udone) {
+    sblk_trim_cap(done, udone, 64u << 20);
+}
+void vka_scratch_trim_urgent(uint64_t idle_cap_bytes) {
+    pthread_mutex_lock(&g_smu);
+    sblk_trim_cap(vka_done(), up_done(), (VkDeviceSize)idle_cap_bytes);
+    pthread_mutex_unlock(&g_smu);
 }
 int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     if (!align) align = 16;

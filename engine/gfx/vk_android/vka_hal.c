@@ -47,6 +47,7 @@ static atomic_int g_hal_backend = VKA_BACKEND_GENERIC_FALLBACK;
 static atomic_int g_hal_mem = VKA_MEM_SHADOW;
 static atomic_int g_hal_bcn_native = 1;
 static atomic_int g_hal_bcn_fb = 0;
+static atomic_int g_hal_bcn_astc = 0;
 static atomic_uint g_hal_quirks = PN_QUIRK_NONE;
 static atomic_uint g_hal_flow_pct = 50u;
 static atomic_uint g_hal_bcn_mask = VKA_BCN_MASK_ALL;
@@ -108,8 +109,12 @@ static vka_hal_info_t g_hal_info = {
 
 static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, int force_bcn_fb) {
     int has_null_desc = 1;
+    int has_astc_4x4 = 0;
+    int has_astc_block_texel_view = 0;
 #if defined(__ANDROID__)
     has_null_desc = V.null_desc != 0;
+    has_astc_4x4 = V.astc_4x4 != 0;
+    has_astc_block_texel_view = V.astc_block_texel != 0;
 #endif
 
     struct PnHalProbeInput in = {
@@ -137,6 +142,8 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
         .ram_available_mb = g_init_ram_avail_mb,
         .has_occlusion_query_precise = caps->has_occlusion_precise != 0,
         .caps_off = g_caps_off,
+        .has_astc_4x4 = has_astc_4x4 != 0,
+        .has_astc_block_texel_view = has_astc_block_texel_view != 0,
     };
     struct PnHalProfile prof = {0};
     // pn_hal_evaluate only rejects null pointers. Both arguments are local addresses.
@@ -170,6 +177,7 @@ static void evaluate_and_store(const vka_hal_caps_in_t *caps, int force_shadow, 
     atomic_store_explicit(&g_hal_mem, (int)g_hal_info.mem_strategy, memory_order_release);
     atomic_store_explicit(&g_hal_bcn_native, g_hal_info.bcn_native, memory_order_release);
     atomic_store_explicit(&g_hal_bcn_fb, g_hal_info.bcn_fallback, memory_order_release);
+    atomic_store_explicit(&g_hal_bcn_astc, prof.bcn_astc_transcode ? 1 : 0, memory_order_release);
     atomic_store_explicit(&g_hal_quirks, g_hal_info.quirks, memory_order_release);
     atomic_store_explicit(&g_hal_flow_pct, g_hal_info.recommended_flow_pct, memory_order_release);
     atomic_store_explicit(&g_hal_bcn_mask, (uint32_t)g_hal_info.bcn_native_mask, memory_order_release);
@@ -279,6 +287,10 @@ int vka_hal_bcn_native(void) {
 
 int vka_hal_bcn_fallback(void) {
     return atomic_load_explicit(&g_hal_bcn_fb, memory_order_acquire);
+}
+
+int vka_hal_bcn_astc(void) {
+    return atomic_load_explicit(&g_hal_bcn_astc, memory_order_acquire) ? 1 : 0;
 }
 
 uint8_t vka_hal_bcn_mask(void) {

@@ -19,6 +19,9 @@
 #if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
 #include "../../include/pn_memory.h"
 #endif
+#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
+#include "../../include/pn_gpu_hal.h"
+#endif
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define IMEM_LIVE_BOOL(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
@@ -244,6 +247,43 @@ void vka_imem_free(vka_imem *m) {
     pthread_mutex_unlock(&g_imu);
     if (gone) { vk.vkFreeMemory(V.dev, gone->dm, NULL); vke_fini(&gone->free); free(gone); }
     memset(m, 0, sizeof *m);
+}
+
+void vka_imem_trim(int drop_all_empty) {
+    int drop_all = drop_all_empty != 0;
+#if defined(PN_HAS_RT_GPU_HAL) && PN_HAS_RT_GPU_HAL
+    if (!drop_all && pn_hal_live_cache_trim() >= 1) drop_all = 1;
+#endif
+    iblock *gone = NULL;
+    pthread_mutex_lock(&g_imu);
+    int zero_slack = drop_all || imem_zero_slack();
+    for (uint32_t type = 0; type < VK_MAX_MEMORY_TYPES; type++) {
+        int kept_empty = zero_slack;
+        for (iblock **pp = &g_blocks[type]; *pp;) {
+            iblock *b = *pp;
+            if (vke_empty(&b->free)) {
+                if (!kept_empty) {
+                    kept_empty = 1;
+                    pp = &b->next;
+                } else {
+                    *pp = b->next;
+                    b->next = gone;
+                    gone = b;
+                    S.blocks--;
+                    S.freed++;
+                }
+            } else {
+                pp = &b->next;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_imu);
+    for (iblock *b = gone, *n; b; b = n) {
+        n = b->next;
+        vk.vkFreeMemory(V.dev, b->dm, NULL);
+        vke_fini(&b->free);
+        free(b);
+    }
 }
 
 // For the stats line: the blocks, the bytes the images in them take, what rounding to units and the blocks' free space leave unused, the dedicated allocations
