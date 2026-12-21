@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 11
+#define PN_RG_ABI_MINOR 12
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -103,6 +103,15 @@
  * proven full-area cleared or discarded before any read or ambiguity hazard (`pn_rg_plan_dead_store`).
  */
 #define PN_RG_RULE_L8_DEAD_STORE (1 << 16)
+
+/**
+ * ABI 1.12: rule B3 looks only at the draws on the targets of the pass begin, from it up to
+ * the next work op or transform feedback end: a pass the replay begins at a draw holds only
+ * draws on its targets (`rt_same`), as a draw on others ends it or is dropped before the
+ * replay compares and draws nothing (`Lowered::quiet_marks`). Without it any loud draw up to
+ * the next work op makes the begin loud, however many passes lie between.
+ */
+#define PN_RG_RULE_B3_TARGETS (1 << 17)
 
 /**
  * The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):

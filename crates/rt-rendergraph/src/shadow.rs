@@ -213,7 +213,7 @@ struct Pending {
     /// (each flushed its deferred updates).
     replan: Option<Box<(Lowered, SkeletonConfig)>>,
     /// Deferred: `plan` holds the marks of rules L7 and B3 from the records before the outcomes
-    /// (`ds_marks`, `quiet_breaks`), nothing else.
+    /// (`ds_marks`, `quiet_breaks`, `quiet_marks`, `l8_marks`), nothing else.
     early: bool,
     outcomes: Vec<u8>,
     queue: u64,
@@ -891,15 +891,21 @@ impl ShadowState {
     }
 
     /// Rule B3 (`SkeletonPlan::quiet_at`) for a pass begun at op `at` of `sub`; with `early`
-    /// (`PN_RG_RULE_B3_EARLY`) also before a deferred plan is made, from the marks.
-    pub(crate) fn quiet_at(&mut self, sub: u64, at: u32, early: bool) -> bool {
+    /// (`PN_RG_RULE_B3_EARLY`) also before a deferred plan is made, from the marks; with
+    /// `targets` (`PN_RG_RULE_B3_TARGETS`) from the draws on its targets only
+    /// (`SkeletonPlan::quiet_on_targets`).
+    pub(crate) fn quiet_at(&mut self, sub: u64, at: u32, early: bool, targets: bool) -> bool {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return false;
         };
         if p.uncertain != 0 || (p.deferred.is_some() && !(early && p.early)) {
             return false;
         }
-        let quiet = p.plan.quiet_at(at);
+        let quiet = if targets {
+            p.plan.quiet_on_targets(at)
+        } else {
+            p.plan.quiet_at(at)
+        };
         if p.deferred.is_some() {
             self.updates.b3_early[usize::from(quiet)] += 1;
         }
@@ -1327,15 +1333,15 @@ mod tests {
     use super::*;
     use crate::abi::{
         PN_RG_END_DEPTH, PN_RG_END_TARGETS, PN_RG_END_UB_HAZARD, PN_RG_END_WORK,
-        PN_RG_RULE_B3_EARLY, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_L7_DS_NONE,
-        PN_RG_RULE_L8_DEAD_STORE, PN_RG_RULE_NO_COMPARE, PnRgConfig, PnRgStatsV1,
-        pn_rg_abi_version, pn_rg_create, pn_rg_destroy, pn_rg_plan_dead_store, pn_rg_plan_ds,
-        pn_rg_plan_pass_count, pn_rg_plan_quiet, pn_rg_stats,
+        PN_RG_RULE_B3_EARLY, PN_RG_RULE_B3_END_NARROW, PN_RG_RULE_B3_TARGETS,
+        PN_RG_RULE_L7_DS_NONE, PN_RG_RULE_L8_DEAD_STORE, PN_RG_RULE_NO_COMPARE, PnRgConfig,
+        PnRgStatsV1, pn_rg_abi_version, pn_rg_create, pn_rg_destroy, pn_rg_plan_dead_store,
+        pn_rg_plan_ds, pn_rg_plan_pass_count, pn_rg_plan_quiet, pn_rg_stats,
     };
     use rt_ir::{
         OP_BIND_PROGRAM, OP_BIND_STATE, OP_CLEAR_COLOR, OP_CLEAR_DS, OP_DISCARD, OP_DISPATCH,
-        OP_DRAW, OP_END, OP_RENDER_COND, OP_SCISSOR, OP_SET_RT, PBindProgram, PBindState,
-        PClearColor, PClearDs, PDiscard, PRenderCond, PScissor,
+        OP_DRAW, OP_END, OP_RENDER_COND, OP_SCISSOR, OP_SET_RT, OP_TF_STATE, PBindProgram,
+        PBindState, PClearColor, PClearDs, PDiscard, PRenderCond, PScissor,
     };
 
     struct World {
@@ -1583,6 +1589,61 @@ mod tests {
             done(rg);
             unsafe { pn_rg_destroy(rg) };
         }
+    }
+
+    #[test]
+    fn marks_only_keeps_b3_targets_parity() {
+        let bind_prog = |prog: u64| {
+            let mut p: PBindProgram = unsafe { std::mem::zeroed() };
+            p.prog = prog;
+            p.stages = 1;
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&p as *const PBindProgram).cast::<u8>(),
+                    std::mem::size_of::<PBindProgram>(),
+                )
+            };
+            rec(OP_BIND_PROGRAM, b)
+        };
+        let w = world(&[
+            set_rt(1),         // 0
+            draw(),            // 1: quiet on target 1
+            set_rt(2),         // 2
+            bind_prog(0x2000), // 3
+            draw(),            // 4: loud on target 2 (bind_cb leaves pre_frag_quiet false)
+            bind_prog(0),      // 5: unbind
+            set_rt(1),         // 6
+            draw(),            // 7: quiet on target 1
+        ]);
+        let marks = PN_RG_RULE_MARKS_ONLY | PN_RG_RULE_NO_COMPARE;
+        let base = PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_B3_TARGETS;
+        for (flags, passes) in [(marks, 0), (PN_RG_RULE_NO_COMPARE, 3)] {
+            let cfg = PnRgConfig {
+                abi_version: pn_rg_abi_version(),
+                rule_mask: flags | base,
+                ..Default::default()
+            };
+            let rg = unsafe { pn_rg_create(&cfg) };
+            assert_eq!(submit(rg, 7, &w), 0);
+            assert!(unsafe { pn_rg_plan_quiet(rg, S1, 1) });
+            assert!(!unsafe { pn_rg_plan_quiet(rg, S1, 4) });
+            assert!(unsafe { pn_rg_plan_quiet(rg, S1, 7) });
+            assert_eq!(unsafe { pn_rg_plan_pass_count(rg, S1) }, passes);
+            done(rg);
+            unsafe { pn_rg_destroy(rg) };
+        }
+        // Without B3_TARGETS, the loud draw on target 2 makes target 1 loud as well.
+        let cfg = PnRgConfig {
+            abi_version: pn_rg_abi_version(),
+            rule_mask: marks | PN_RG_RULE_B3_END_NARROW,
+            ..Default::default()
+        };
+        let rg = unsafe { pn_rg_create(&cfg) };
+        assert_eq!(submit(rg, 7, &w), 0);
+        assert!(!unsafe { pn_rg_plan_quiet(rg, S1, 1) });
+        assert!(unsafe { pn_rg_plan_quiet(rg, S1, 7) });
+        done(rg);
+        unsafe { pn_rg_destroy(rg) };
     }
 
     #[test]
@@ -2358,6 +2419,149 @@ mod tests {
             );
             unsafe { pn_rg_destroy(rg) };
         }
+    }
+
+    #[test]
+    fn b3_targets_with_early_and_without_end_narrow() {
+        let bind_prog = |prog: u64| {
+            let mut p: PBindProgram = unsafe { std::mem::zeroed() };
+            p.prog = prog;
+            p.stages = 1;
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&p as *const PBindProgram).cast::<u8>(),
+                    size_of::<PBindProgram>(),
+                )
+            };
+            rec(OP_BIND_PROGRAM, b)
+        };
+        let tf_op = |what: i32| {
+            let mut p: rt_ir::PTfState = unsafe { std::mem::zeroed() };
+            p.what = what;
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&p as *const rt_ir::PTfState).cast::<u8>(),
+                    size_of::<rt_ir::PTfState>(),
+                )
+            };
+            rec(OP_TF_STATE, b)
+        };
+        // Conditional submission without TfEnd: B3_TARGETS + B3_EARLY answers target 1 quiet
+        // despite the loud draw on target 2.
+        let w = world(&[
+            set_rt(1),         // 0
+            render_cond(),     // 1: deferred conditional submission
+            draw(),            // 2: quiet on target 1
+            set_rt(2),         // 3
+            bind_prog(0x2000), // 4
+            draw(),            // 5: loud on target 2
+            bind_prog(0),      // 6
+            set_rt(1),         // 7
+            draw(),            // 8: quiet on target 1
+        ]);
+        for (rules, quiet_2, quiet_5, quiet_8) in [
+            (PN_RG_RULE_B3_TARGETS, false, false, false),
+            (
+                PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_B3_TARGETS,
+                false,
+                false,
+                false,
+            ),
+            (
+                PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_TARGETS,
+                true,
+                false,
+                true,
+            ),
+        ] {
+            let cfg = PnRgConfig {
+                abi_version: pn_rg_abi_version(),
+                rule_mask: rules,
+                ..Default::default()
+            };
+            let rg = unsafe { pn_rg_create(&cfg) };
+            assert_eq!(submit(rg, 1, &w), 0);
+            assert_eq!(
+                unsafe { pn_rg_plan_quiet(rg, S1, 2) },
+                quiet_2,
+                "rules {rules:#x}"
+            );
+            assert_eq!(
+                unsafe { pn_rg_plan_quiet(rg, S1, 5) },
+                quiet_5,
+                "rules {rules:#x}"
+            );
+            assert_eq!(
+                unsafe { pn_rg_plan_quiet(rg, S1, 8) },
+                quiet_8,
+                "rules {rules:#x}"
+            );
+            unsafe { pn_rg_destroy(rg) };
+        }
+
+        // Conditional submission with a TF end: force a real PlanOp::TfEnd via tf_capture=true.
+        unsafe extern "C" fn tf_bind_cb(
+            _ctx: *mut c_void,
+            prog: u64,
+            stages: u32,
+            out: *mut PnRgProgramFacts,
+        ) -> u32 {
+            unsafe {
+                *out = PnRgProgramFacts {
+                    key: prog,
+                    tf_capture: prog == 0x3000,
+                    bound: prog != 0,
+                    known: true,
+                    pre_frag_quiet: prog == 0x3000,
+                    ..Default::default()
+                }
+            };
+            stages
+        }
+        let w_tf_real = world(&[
+            set_rt(1),         // 0
+            render_cond(),     // 1
+            draw(),            // 2
+            tf_op(0),          // 3: begin TF
+            bind_prog(0x3000), // 4: tf_capture = true
+            draw(),            // 5: captures TF
+            tf_op(1),          // 6: emits PlanOp::TfEnd
+            set_rt(1),         // 7
+            draw(),            // 8
+        ]);
+        let cfg = PnRgConfig {
+            abi_version: pn_rg_abi_version(),
+            rule_mask: PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_TARGETS,
+            ..Default::default()
+        };
+        let rg = unsafe { pn_rg_create(&cfg) };
+        let hooks = PnRgShadowHooks {
+            ctx: (&w_tf_real as *const World).cast_mut().cast(),
+            segment: Some(seg_cb),
+            targets: Some(targets_cb),
+            bind: Some(tf_bind_cb),
+        };
+        let sw = switches();
+        assert_eq!(
+            unsafe { pn_rg_shadow_submit(rg, 1, S1, [0x1000u64].as_ptr(), 1, &hooks, &sw) },
+            0
+        );
+        {
+            let inner = unsafe { (*rg).enter() }.unwrap();
+            let Current::Planned(p) = &inner.shadow.open[&S1] else {
+                panic!("submission did not lower");
+            };
+            assert!(!p.early, "submission with TfEnd must have early = false");
+        }
+        assert!(
+            !unsafe { pn_rg_plan_quiet(rg, S1, 2) },
+            "conditional submission with TfEnd must not answer early under B3_TARGETS"
+        );
+        assert!(
+            !unsafe { pn_rg_plan_quiet(rg, S1, 8) },
+            "conditional submission with TfEnd must not answer early under B3_TARGETS"
+        );
+        unsafe { pn_rg_destroy(rg) };
     }
 
     #[test]

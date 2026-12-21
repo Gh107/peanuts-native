@@ -188,6 +188,10 @@ pub struct QueueState {
     /// Rule L7: the depth target as the replay's `rt_same` compares it (texture and view,
     /// `view_identity`), `None` before this walk saw an `OP_SET_RT` on the queue.
     pub ds_key: Option<u64>,
+    /// Rule B3 with `PN_RG_RULE_B3_TARGETS`: the targets as `rt_same` compares them (their count,
+    /// and each colour and the depth texture with its view, via `att_identity`), hashed; `None`
+    /// as `ds_key`.
+    pub rt_key: Option<u64>,
     pub scissor: Option<[i32; 4]>,
     pub programs: [Option<ProgramFacts>; STAGES],
     pub rast_discard: bool,
@@ -453,13 +457,49 @@ const L8_ASP_COLOR: u8 = 1 << 0;
 const L8_ASP_DEPTH: u8 = 1 << 1;
 const L8_ASP_STENCIL: u8 = 1 << 2;
 
-/// One draw or clear for rule L7: its op index, its depth target (`QueueState::ds_key`) and what
-/// it does to it (`DS_*`).
+/// One draw or clear for rules L7 and B3: its op index, its depth target (`QueueState::ds_key`)
+/// and what it does to it (`DS_*`), its targets (`QueueState::rt_key`) and whether it is loud
+/// for rule B3 (`QueueState::draw_quiet`; a clear is not).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DsMark {
     pub op: u32,
     pub key: Option<u64>,
     pub uses: u8,
+    pub targets: Option<u64>,
+    pub loud: bool,
+}
+
+/// `QueueState::rt_key` of a render-target record: what the replay's `rt_same` compares
+/// (respecting `RT_SERIAL_KEEP` via `att_identity`, matching `ds_key`). Returns `None` when
+/// `serial_keep` is true and any non-null attachment has `serial == 0`, because `pn_rg_tex_same`
+/// falls back to pointer equality if either side has serial `0` (non-transitive), so hashing by
+/// domain could miss a match with a non-zero serial on the same pointer.
+fn rt_key(p: &PSetRt, rt: &RtSet, serial_keep: bool) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    p.n.hash(&mut h);
+    for i in 0..usize::try_from(p.n).unwrap_or(0).min(8) {
+        let ser = rt.colors[i].map_or(0, |c| c.serial);
+        if serial_keep && p.color[i] != 0 && ser == 0 {
+            return None;
+        }
+        let has_view = p.has_cview[i] != 0;
+        has_view.hash(&mut h);
+        att_identity(
+            p.color[i],
+            ser,
+            p.color[i] != 0 && has_view,
+            &p.cview[i],
+            serial_keep,
+        )
+        .hash(&mut h);
+    }
+    let dser = rt.depth.map_or(0, |d| d.serial);
+    if serial_keep && p.depth != 0 && dser == 0 {
+        return None;
+    }
+    att_identity(p.depth, dser, p.has_dview != 0, &p.dview, serial_keep).hash(&mut h);
+    Some(h.finish())
 }
 
 /// `OP_BIND_STATE` kind of the colour write mask (vka_draw.c `vka_state_op` case 2).
@@ -536,6 +576,7 @@ impl Lowered {
         SkeletonPlan {
             ds_marks: self.ds_marks(),
             quiet_breaks: self.quiet_breaks(),
+            quiet_marks: self.quiet_marks(),
             l8_marks: self.l8_marks(),
             ..SkeletonPlan::default()
         }
@@ -546,6 +587,7 @@ impl Lowered {
         let mut p = plan_with_reads(&self.ops, &self.targets, &self.reads, self.initial, cfg);
         p.quiet_breaks = self.quiet_breaks();
         p.ds_marks = self.ds_marks();
+        p.quiet_marks = self.quiet_marks();
         p.l8_marks = self.l8_marks();
         p
     }
@@ -559,27 +601,68 @@ impl Lowered {
     /// ends nothing here. A draw before the queue's targets are known (only before the walk's
     /// first `OP_SET_RT`, so before every known one) does everything.
     pub(crate) fn ds_marks(&self) -> Vec<(u32, u8)> {
+        self.per_key(|m| m.key, |m| m.uses, DS_ALL, false)
+    }
+
+    /// Rule B3 with `PN_RG_RULE_B3_TARGETS` (`SkeletonPlan::quiet_on_targets`): per draw and
+    /// clear still in the ops, whether it or a later one on the same targets is loud, up to the
+    /// next work op or transform feedback end. A pass the replay begins at a draw holds only
+    /// draws on its targets (`rt_same`): a draw on others ends it, or is dropped before the
+    /// replay compares and draws nothing. As `ds_marks`, a draw before the targets are known (or
+    /// with an unhashable `rt_key` under `RT_SERIAL_KEEP` when an attachment has `serial == 0`)
+    /// is loud, and a loud draw with `targets == None` conservatively marks earlier draws in the
+    /// same stretch loud too (since pointer fallback in `pn_rg_tex_same` could match any target).
+    pub(crate) fn quiet_marks(&self) -> Vec<(u32, bool)> {
+        self.per_key(|m| m.targets, |m| u8::from(m.loud), 1, true)
+            .into_iter()
+            .map(|(op, loud)| (op, loud != 0))
+            .collect()
+    }
+
+    /// Per draw and clear still in the ops (one a render condition skipped is none), the OR of
+    /// `val` over it and every later one with the same `key` up to the next work op or transform
+    /// feedback end; `unknown` for one without a key. When `taint_unknown` is true, a later mark
+    /// with `key == None` also ORs its `val` into every earlier mark in the stretch.
+    fn per_key(
+        &self,
+        key: impl Fn(&DsMark) -> Option<u64>,
+        val: impl Fn(&DsMark) -> u8,
+        unknown: u8,
+        taint_unknown: bool,
+    ) -> Vec<(u32, u8)> {
         let mut out = Vec::with_capacity(self.ds.len());
         let mut marks = self.ds.iter().rev().peekable();
-        // per depth target, what the later marks on it do
+        // per key, what the later marks with it do
         let mut seen: Vec<(u64, u8)> = Vec::new();
+        let mut unknown_val = 0u8;
         for (i, op) in self.ops.iter().enumerate().rev() {
             match op {
-                PlanOp::Work | PlanOp::TfEnd => seen.clear(),
+                PlanOp::Work | PlanOp::TfEnd => {
+                    seen.clear();
+                    unknown_val = 0;
+                }
                 PlanOp::Draw { .. } | PlanOp::Clear { .. } => {
                     while marks.next_if(|m| m.op as usize > i).is_some() {}
                     let Some(m) = marks.next_if(|m| m.op as usize == i) else {
                         continue;
                     };
-                    let uses = m.key.map_or(DS_ALL, |k| {
-                        let at = seen.iter().position(|&(x, _)| x == k).unwrap_or_else(|| {
-                            seen.push((k, 0));
-                            seen.len() - 1
-                        });
-                        seen[at].1 |= m.uses;
-                        seen[at].1
-                    });
-                    out.push((m.op, uses));
+                    let v = match key(m) {
+                        Some(k) => {
+                            let at = seen.iter().position(|&(x, _)| x == k).unwrap_or_else(|| {
+                                seen.push((k, 0));
+                                seen.len() - 1
+                            });
+                            seen[at].1 |= val(m);
+                            seen[at].1 | unknown_val
+                        }
+                        None => {
+                            if taint_unknown {
+                                unknown_val |= val(m);
+                            }
+                            unknown
+                        }
+                    };
+                    out.push((m.op, v));
                 }
                 _ => {}
             }
@@ -921,6 +1004,7 @@ impl Lowered {
         );
         p.quiet_breaks = self.quiet_breaks();
         p.ds_marks = self.ds_marks();
+        p.quiet_marks = self.quiet_marks();
         p.l8_marks = self.l8_marks();
         p
     }
@@ -1212,6 +1296,7 @@ fn lower_one(
                 &p.dview,
                 facts.serial_keep(),
             ));
+            q.rt_key = rt_key(&p, &rt, facts.serial_keep());
             let idx = out.intern(rt);
             out.cur_rt_idx = Some(idx);
             PlanOp::SetRt(idx)
@@ -1440,6 +1525,8 @@ fn lower_one(
                     op: out.ops.len() as u32,
                     key: q.ds_key,
                     uses,
+                    targets: q.rt_key,
+                    loud: matches!(op, PlanOp::Draw { .. }) && !q.draw_quiet(),
                 });
                 out.l8.push(L8Op {
                     op: out.ops.len() as u32,
@@ -1502,6 +1589,7 @@ fn lower_capped<'a>(
     cap: usize,
 ) -> Result<Lowered, LowerError> {
     let mut out = Lowered::default();
+    q.rt_key = None;
     if let Some(rt) = q.targets {
         let idx = out.intern(rt);
         out.initial = Some(idx);
@@ -2732,5 +2820,470 @@ mod tests {
             .unwrap()
             .plan(turnip());
         assert_eq!(p_on.ds_uses_at(2), Some(DEPTH));
+    }
+
+    #[test]
+    fn b3_on_targets_looks_only_at_the_draws_on_the_pass_begins_targets() {
+        let mut q = QueueState::default();
+        let ops = [
+            set_rt(7, 9), // 0
+            draw(),       // 1: no program: quiet
+            set_rt(8, 9), // 2: other targets
+            bind(0x1234, 1),
+            draw(), // 4: loud draw on target (8, 9)
+            bind(0, 1),
+            set_rt(7, 9), // 6
+            draw(),       // 7
+            set_rt(8, 9), // 8
+            draw(),       // 9: quiet again on (8, 9)
+        ];
+        let lowered = lower_seg(&ops, &mut q).unwrap();
+        let p = lowered.plan(turnip());
+        let m = lowered.marks();
+        assert_eq!(m.quiet_marks, p.quiet_marks, "MARKS_ONLY parity");
+        assert!(!p.quiet_at(1), "a loud draw up to the next work op");
+        assert!(p.quiet_on_targets(1), "the loud draw is on other targets");
+        assert!(m.quiet_on_targets(1));
+        assert!(!p.quiet_on_targets(2), "no draw there");
+        assert!(!p.quiet_on_targets(4));
+        assert!(p.quiet_on_targets(7) && p.quiet_on_targets(9));
+        // before the queue's targets are known: loud
+        let mut fresh = QueueState::default();
+        let p = lower_seg(&[draw()], &mut fresh).unwrap().plan(turnip());
+        assert!(!p.quiet_on_targets(0));
+    }
+
+    #[test]
+    fn b3_on_targets_respects_rt_serial_keep_and_views() {
+        struct SerialRtMock {
+            serial_keep: bool,
+            serial_b: u64,
+        }
+        impl Facts for SerialRtMock {
+            fn serial_keep(&self) -> bool {
+                self.serial_keep
+            }
+            fn targets(&mut self, rt: &PSetRt) -> RtSet {
+                let mut r = RtSet {
+                    n_colors: rt.n.clamp(0, 8) as u8,
+                    width: W,
+                    height: H,
+                    layers: 1,
+                    ..Default::default()
+                };
+                if rt.color[0] != 0 {
+                    let serial = if rt.color[0] == 0x200 {
+                        self.serial_b
+                    } else if rt.color[0] == 0x100 {
+                        42
+                    } else {
+                        rt.color[0]
+                    };
+                    r.colors[0] = Some(AttId {
+                        serial,
+                        view: 1,
+                        width: W,
+                        height: H,
+                        layers: 1,
+                        channels: 0xf,
+                    });
+                }
+                if rt.depth != 0 {
+                    let serial = if rt.depth == 0x200 {
+                        self.serial_b
+                    } else if rt.depth == 0x100 {
+                        42
+                    } else {
+                        rt.depth
+                    };
+                    r.depth = Some(AttId {
+                        serial,
+                        view: 2,
+                        width: W,
+                        height: H,
+                        layers: 1,
+                        channels: 0,
+                    });
+                    r.depth_aspect = true;
+                }
+                r
+            }
+            fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+                Mock.bind(prog, stages)
+            }
+        }
+        let set_rt_view = |c: u64, d: u64, level: u16| {
+            let mut p: PSetRt = zeroed();
+            p.n = 1;
+            p.color[0] = c;
+            p.depth = d;
+            p.has_dview = 1;
+            p.dview[0] = 1; // set_levels
+            p.dview[1] = level;
+            rec(OP_SET_RT, &bytes(&p))
+        };
+        let lower_with = |ops: &[Vec<u8>], serial_keep: bool, serial_b: u64| {
+            let mut seg: Vec<u8> = ops.concat();
+            seg.extend(rec(OP_END, &[]));
+            let segs: HashMap<u64, &[u8]> = HashMap::from([(0x1000u64, seg.as_slice())]);
+            let handles = [0x1000u64];
+            let view = SubmissionView::new(&handles, &segs);
+            let mut q = QueueState::default();
+            lower(
+                view.ops(),
+                &mut SerialRtMock {
+                    serial_keep,
+                    serial_b,
+                },
+                &mut q,
+            )
+            .unwrap()
+            .plan(turnip())
+        };
+
+        // Reused pointer 0x100 (serial 42) vs 0x200 (serial 43):
+        // With serial_keep=true they are distinct targets (quiet preserved);
+        // same pointer 0x100 vs same serial 42 with serial_keep=false matches by pointer.
+        let ops_ptr_vs_serial = [
+            set_rt(0x100, 9), // 0: color ptr 0x100, serial 42
+            draw(),           // 1: quiet
+            set_rt(0x200, 9), // 2: color ptr 0x200, serial serial_b
+            bind(0x1234, 1),  // 3
+            draw(),           // 4: loud
+        ];
+        // Same serial (42 == 42), different pointers:
+        // serial_keep=true merges (loud invalidated); serial_keep=false separates (quiet).
+        let p_same_ser_on = lower_with(&ops_ptr_vs_serial, true, 42);
+        assert!(!p_same_ser_on.quiet_on_targets(1));
+        let p_same_ser_off = lower_with(&ops_ptr_vs_serial, false, 42);
+        assert!(p_same_ser_off.quiet_on_targets(1));
+        // Different serial (42 != 43), different pointers: distinct in both modes.
+        let p_diff_ser_on = lower_with(&ops_ptr_vs_serial, true, 43);
+        assert!(p_diff_ser_on.quiet_on_targets(1));
+
+        // Same pointer (0x100), different serial (42 vs 43) via depth slot:
+        // serial_keep=true separates (quiet preserved); serial_keep=false merges (loud).
+        let mut rt_mismatch: PSetRt = zeroed();
+        rt_mismatch.n = 1;
+        rt_mismatch.color[0] = 7;
+        rt_mismatch.depth = 0x100;
+        let rt_same_ptr = rt_mismatch;
+        let mut mock_on = SerialRtMock {
+            serial_keep: true,
+            serial_b: 43,
+        };
+        let mut rt_a = mock_on.targets(&rt_mismatch);
+        let mut rt_b = mock_on.targets(&rt_same_ptr);
+        rt_a.depth.as_mut().unwrap().serial = 42;
+        rt_b.depth.as_mut().unwrap().serial = 43;
+        assert_ne!(
+            rt_key(&rt_mismatch, &rt_a, true),
+            rt_key(&rt_same_ptr, &rt_b, true),
+            "RT_SERIAL_KEEP must distinguish reused pointers with different serials"
+        );
+        assert_eq!(
+            rt_key(&rt_mismatch, &rt_a, false),
+            rt_key(&rt_same_ptr, &rt_b, false),
+            "without RT_SERIAL_KEEP, same pointer must match despite serial mismatch"
+        );
+
+        // With RT_SERIAL_KEEP, serial == 0 on any non-null attachment yields rt_key == None
+        // (conservative loud) because pn_rg_tex_same falls back to pointer equality.
+        let mut rt_zero = rt_a;
+        rt_zero.depth.as_mut().unwrap().serial = 0;
+        assert_eq!(rt_key(&rt_mismatch, &rt_zero, true), None);
+        assert!(rt_key(&rt_mismatch, &rt_zero, false).is_some());
+
+        let mut rt_color_zero = rt_a;
+        rt_color_zero.colors[0].as_mut().unwrap().serial = 0;
+        assert_eq!(rt_key(&rt_mismatch, &rt_color_zero, true), None);
+        assert!(rt_key(&rt_mismatch, &rt_color_zero, false).is_some());
+
+        // Same texture and serial, different depth view level -> distinct targets (quiet).
+        let ops_diff_view = [
+            set_rt_view(7, 0x100, 0), // 0
+            draw(),                   // 1: quiet
+            set_rt_view(7, 0x100, 1), // 2: different view level
+            bind(0x1234, 1),          // 3
+            draw(),                   // 4: loud
+        ];
+        assert!(lower_with(&ops_diff_view, true, 42).quiet_on_targets(1));
+        assert!(lower_with(&ops_diff_view, false, 42).quiet_on_targets(1));
+
+        // Same texture, serial, and view level -> same target (loud invalidated).
+        let ops_same_view = [
+            set_rt_view(7, 0x100, 1), // 0
+            draw(),                   // 1: quiet
+            set_rt_view(7, 0x100, 1), // 2: same view level
+            bind(0x1234, 1),          // 3
+            draw(),                   // 4: loud
+        ];
+        assert!(!lower_with(&ops_same_view, true, 42).quiet_on_targets(1));
+    }
+
+    #[test]
+    fn b3_on_targets_serial_zero_and_cross_submission_are_conservative() {
+        struct DynSerialMock {
+            serial_keep: bool,
+            ptr_p_serial: u64,
+        }
+        impl Facts for DynSerialMock {
+            fn serial_keep(&self) -> bool {
+                self.serial_keep
+            }
+            fn targets(&mut self, rt: &PSetRt) -> RtSet {
+                let mut r = RtSet {
+                    n_colors: rt.n.clamp(0, 8) as u8,
+                    width: W,
+                    height: H,
+                    layers: 1,
+                    ..Default::default()
+                };
+                for i in 0..usize::from(r.n_colors) {
+                    if rt.color[i] != 0 {
+                        let serial = if rt.color[i] == 0x100 {
+                            self.ptr_p_serial
+                        } else {
+                            rt.color[i]
+                        };
+                        if serial != 0 {
+                            r.colors[i] = Some(AttId {
+                                serial,
+                                view: 1,
+                                width: W,
+                                height: H,
+                                layers: 1,
+                                channels: 0xf,
+                            });
+                        }
+                    }
+                }
+                if rt.depth != 0 {
+                    r.depth = Some(AttId {
+                        serial: rt.depth,
+                        view: 2,
+                        width: W,
+                        height: H,
+                        layers: 1,
+                        channels: 0,
+                    });
+                    r.depth_aspect = true;
+                }
+                r
+            }
+            fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+                Mock.bind(prog, stages)
+            }
+        }
+        let lower_one_sub = |ops: &[Vec<u8>], mock: &mut DynSerialMock, q: &mut QueueState| {
+            let mut seg: Vec<u8> = ops.concat();
+            seg.extend(rec(OP_END, &[]));
+            let segs: HashMap<u64, &[u8]> = HashMap::from([(0x1000u64, seg.as_slice())]);
+            let handles = [0x1000u64];
+            let view = SubmissionView::new(&handles, &segs);
+            lower(view.ops(), mock, q).unwrap().plan(turnip())
+        };
+
+        // Order A: (P, 0) quiet followed by (P, S) loud -> draw 1 must NOT be quiet.
+        let mut q = QueueState::default();
+        let mut m0 = DynSerialMock {
+            serial_keep: true,
+            ptr_p_serial: 0,
+        };
+        let mut seg: Vec<u8> = Vec::new();
+        let s1 = set_rt(0x100, 9);
+        let s2 = set_rt(0x100, 9);
+        // Walk with serial=0 on first OP_SET_RT and serial=42 on second by flipping in targets.
+        struct FlipMock {
+            flip: bool,
+            calls: usize,
+        }
+        impl Facts for FlipMock {
+            fn serial_keep(&self) -> bool {
+                true
+            }
+            fn targets(&mut self, rt: &PSetRt) -> RtSet {
+                self.calls += 1;
+                let ser = if (self.calls == 1) ^ self.flip { 0 } else { 42 };
+                let mut d = DynSerialMock {
+                    serial_keep: true,
+                    ptr_p_serial: ser,
+                };
+                d.targets(rt)
+            }
+            fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+                Mock.bind(prog, stages)
+            }
+        }
+        seg.extend(&s1); // 0
+        seg.extend(draw()); // 1: quiet
+        seg.extend(&s2); // 2
+        seg.extend(bind(0x1234, 1)); // 3
+        seg.extend(draw()); // 4: loud
+        seg.extend(rec(OP_END, &[]));
+        let segs: HashMap<u64, &[u8]> = HashMap::from([(0x1000u64, seg.as_slice())]);
+        let handles = [0x1000u64];
+
+        // (P, 0) quiet -> (P, 42) loud
+        let p_a = lower(
+            SubmissionView::new(&handles, &segs).ops(),
+            &mut FlipMock {
+                flip: false,
+                calls: 0,
+            },
+            &mut QueueState::default(),
+        )
+        .unwrap()
+        .plan(turnip());
+        assert!(
+            !p_a.quiet_on_targets(1),
+            "(P, 0) quiet before (P, S) loud must stay loud"
+        );
+        assert!(!p_a.quiet_on_targets(4));
+
+        // Order B: (P, 42) quiet -> (P, 0) loud -> draw 1 MUST also be poisoned loud!
+        let p_b = lower(
+            SubmissionView::new(&handles, &segs).ops(),
+            &mut FlipMock {
+                flip: true,
+                calls: 0,
+            },
+            &mut QueueState::default(),
+        )
+        .unwrap()
+        .plan(turnip());
+        assert!(
+            !p_b.quiet_on_targets(1),
+            "(P, S) quiet before (P, 0) loud must be tainted loud"
+        );
+        assert!(!p_b.quiet_on_targets(4));
+
+        // Cross-submission: sub 1 binds (P, 42); P->serial changes to 99; sub 2 draws before
+        // OP_SET_RT -> stale q.rt_key must have been cleared at start of lower_capped().
+        let _ = lower_one_sub(
+            &[set_rt(0x100, 9), draw()],
+            &mut {
+                DynSerialMock {
+                    serial_keep: true,
+                    ptr_p_serial: 42,
+                }
+            },
+            &mut q,
+        );
+        assert!(q.rt_key.is_some());
+        m0.ptr_p_serial = 99;
+        let sub2 = lower_one_sub(
+            &[draw(), set_rt(0x100, 9), bind(0x1234, 1), draw()],
+            &mut m0,
+            &mut q,
+        );
+        assert!(
+            !sub2.quiet_on_targets(0),
+            "draw before first OP_SET_RT of submission must not reuse stale q.rt_key"
+        );
+        assert!(!sub2.quiet_on_targets(3));
+    }
+
+    #[test]
+    fn b3_on_targets_shapes_resets_and_plan_flushed() {
+        let rt_rec =
+            |n: i32, colors: &[u64], depth: u64, has_cview: [u8; 8], cview_lvl: [u16; 8]| {
+                let mut p: PSetRt = zeroed();
+                p.n = n;
+                for (i, &c) in colors.iter().enumerate().take(8) {
+                    p.color[i] = c;
+                }
+                p.depth = depth;
+                p.has_cview = has_cview;
+                for i in 0..8 {
+                    if has_cview[i] != 0 {
+                        p.cview[i][0] = 1; // set_levels
+                        p.cview[i][1] = cview_lvl[i];
+                    }
+                }
+                let rt = Mock.targets(&p);
+                (p, rt)
+            };
+        let z = [0u8; 8];
+        let zl = [0u16; 8];
+
+        // Depth-only (n=0), color-only (depth=0), MRT (n=2) and slot reordering.
+        let (p_d1, r_d1) = rt_rec(0, &[], 9, z, zl);
+        let (p_d2, r_d2) = rt_rec(0, &[], 10, z, zl);
+        let (p_c1, r_c1) = rt_rec(1, &[7], 0, z, zl);
+        let (p_ab, r_ab) = rt_rec(2, &[7, 8], 9, z, zl);
+        let (p_ba, r_ba) = rt_rec(2, &[8, 7], 9, z, zl);
+        assert_ne!(rt_key(&p_d1, &r_d1, true), rt_key(&p_d2, &r_d2, true));
+        assert_ne!(rt_key(&p_d1, &r_d1, true), rt_key(&p_c1, &r_c1, true));
+        assert_ne!(rt_key(&p_ab, &r_ab, true), rt_key(&p_ba, &r_ba, true));
+        assert_ne!(rt_key(&p_ab, &r_ab, true), rt_key(&p_c1, &r_c1, true));
+
+        // Null color slot with has_cview=1 ignores differing cview bytes (matching rt_same).
+        let (p_nv1, r_nv1) = rt_rec(1, &[0], 9, [1, 0, 0, 0, 0, 0, 0, 0], [0; 8]);
+        let (p_nv2, r_nv2) = rt_rec(
+            1,
+            &[0],
+            9,
+            [1, 0, 0, 0, 0, 0, 0, 0],
+            [5, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let (p_nv0, r_nv0) = rt_rec(1, &[0], 9, z, zl);
+        assert_eq!(rt_key(&p_nv1, &r_nv1, true), rt_key(&p_nv2, &r_nv2, true));
+        assert_ne!(rt_key(&p_nv1, &r_nv1, true), rt_key(&p_nv0, &r_nv0, true));
+
+        // PlanOp::Work and PlanOp::TfEnd reset seen (and unknown_val) in per_key;
+        // plan_flushed() preserves quiet_marks.
+        struct QuietTfMock;
+        impl Facts for QuietTfMock {
+            fn targets(&mut self, rt: &PSetRt) -> RtSet {
+                Mock.targets(rt)
+            }
+            fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+                let (m, mut f) = Mock.bind(prog, stages);
+                if prog == TF_PROG {
+                    if let Some(ref mut pf) = f {
+                        pf.pre_frag_quiet = true;
+                    }
+                }
+                (m, f)
+            }
+        }
+        let ops = [
+            set_rt(7, 9),        // 0
+            draw(),              // 1: quiet (Work at 4 resets seen)
+            set_rt(7, 9),        // 2
+            bind(0x1234, 1),     // 3
+            simple(OP_DISPATCH), // 4: PlanOp::Work
+            draw(),              // 5: loud on (7, 9) after Work
+            set_rt(7, 9),        // 6
+            bind(0, 1),          // 7
+            draw(),              // 8: quiet (TfEnd at 12 resets seen)
+            tf(0),               // 9: Begin TF
+            bind(TF_PROG, 1),    // 10: quiet TF-capturing program
+            draw(),              // 11: quiet TF capture on (7, 9)
+            tf(1),               // 12: PlanOp::TfEnd
+            set_rt(7, 9),        // 13
+            bind(0x1234, 1),     // 14
+            draw(),              // 15: loud on (7, 9) after TfEnd
+        ];
+        let mut seg: Vec<u8> = ops.concat();
+        seg.extend(rec(OP_END, &[]));
+        let segs: HashMap<u64, &[u8]> = HashMap::from([(0x1000u64, seg.as_slice())]);
+        let handles = [0x1000u64];
+        let mut q = QueueState::default();
+        let lowered = lower(
+            SubmissionView::new(&handles, &segs).ops(),
+            &mut QuietTfMock,
+            &mut q,
+        )
+        .unwrap();
+        let p = lowered.plan(turnip());
+        let pf = lowered.plan_flushed(turnip(), &[]);
+        assert_eq!(pf.quiet_marks, p.quiet_marks, "plan_flushed parity");
+        assert!(p.quiet_on_targets(1), "Work at op 4 resets seen");
+        assert!(!p.quiet_on_targets(5));
+        assert!(p.quiet_on_targets(8), "TfEnd at op 12 resets seen");
+        assert!(p.quiet_on_targets(11), "TfEnd at op 12 resets seen");
+        assert!(!p.quiet_on_targets(15));
     }
 }

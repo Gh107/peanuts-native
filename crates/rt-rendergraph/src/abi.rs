@@ -19,7 +19,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 11;
+pub const PN_RG_ABI_MINOR: u32 = 12;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -75,6 +75,12 @@ pub const PN_RG_RULE_MARKS_ONLY: u32 = 1 << 15;
 /// ABI 1.11: intra-submission dead-store elimination (`STORE_OP_DONT_CARE`) for attachments
 /// proven full-area cleared or discarded before any read or ambiguity hazard (`pn_rg_plan_dead_store`).
 pub const PN_RG_RULE_L8_DEAD_STORE: u32 = 1 << 16;
+/// ABI 1.12: rule B3 looks only at the draws on the targets of the pass begin, from it up to
+/// the next work op or transform feedback end: a pass the replay begins at a draw holds only
+/// draws on its targets (`rt_same`), as a draw on others ends it or is dropped before the
+/// replay compares and draws nothing (`Lowered::quiet_marks`). Without it any loud draw up to
+/// the next work op makes the begin loud, however many passes lie between.
+pub const PN_RG_RULE_B3_TARGETS: u32 = 1 << 17;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, and L8 dead store.
 pub const PN_RG_RULES_DEFAULT: u32 = 0x16f80;
@@ -1282,8 +1288,9 @@ pub unsafe extern "C" fn pn_rg_plan_quiet(rg: *mut PnRenderGraph, sub: u64, op_s
     inner
         .guarded(|g| {
             let early = g.config.rule_mask & PN_RG_RULE_B3_EARLY != 0;
+            let targets = g.config.rule_mask & PN_RG_RULE_B3_TARGETS != 0;
             g.config.rule_mask & PN_RG_RULE_B3_END_NARROW != 0
-                && g.shadow.quiet_at(sub, op_seq, early)
+                && g.shadow.quiet_at(sub, op_seq, early, targets)
         })
         .unwrap_or(false)
 }
@@ -2496,5 +2503,13 @@ mod tests {
         assert_eq!(PN_RG_RULES_DEFAULT, 0x16f80);
         assert_ne!(PN_RG_RULES_DEFAULT & PN_RG_RULE_RT_SERIAL_KEEP, 0);
         assert_ne!(PN_RG_RULES_DEFAULT & PN_RG_RULE_L8_DEAD_STORE, 0);
+        // B3 target scope stays opt-in until dual-device validation completes.
+        assert_eq!(PN_RG_RULE_B3_TARGETS, 131072);
+        assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_B3_TARGETS, 0);
+        assert!(!pn_rg_rule_on(-1, PN_RG_RULE_B3_TARGETS));
+        assert!(pn_rg_rule_on(
+            PN_RG_RULE_B3_TARGETS as i32,
+            PN_RG_RULE_B3_TARGETS
+        ));
     }
 }

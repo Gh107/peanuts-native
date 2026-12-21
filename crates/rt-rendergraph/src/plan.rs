@@ -431,6 +431,9 @@ pub struct SkeletonPlan {
     /// Rule L7 (`ds_uses_at`): per draw and clear, in op order, the depth and stencil uses
     /// (`DS_*`) of it and the later ones on its depth target up to the next work op.
     pub ds_marks: Vec<(u32, u8)>,
+    /// Rule B3 with `PN_RG_RULE_B3_TARGETS` (`quiet_on_targets`): per draw and clear, in op
+    /// order, whether it or a later one on its targets is loud up to the next work op.
+    pub quiet_marks: Vec<(u32, bool)>,
     /// Rule L8 (`l8_dc_at`): per draw/clear with at least one provably dead attachment store,
     /// `(op, color_dc_mask, ds_dc_mask)` in ascending op order.
     pub l8_marks: Vec<(u32, u32, u32)>,
@@ -473,6 +476,14 @@ impl SkeletonPlan {
     pub fn quiet_at(&self, at: u32) -> bool {
         let i = self.quiet_breaks.partition_point(|&(x, _)| x < at);
         self.quiet_breaks.get(i).is_none_or(|&(_, loud)| !loud)
+    }
+
+    /// Rule B3 with `PN_RG_RULE_B3_TARGETS`: as `quiet_at`, from the draws on the targets of op
+    /// `at` (a draw or a clear) only; false for any other op.
+    pub fn quiet_on_targets(&self, at: u32) -> bool {
+        self.quiet_marks
+            .binary_search_by_key(&at, |&(x, _)| x)
+            .is_ok_and(|i| !self.quiet_marks[i].1)
     }
 }
 
