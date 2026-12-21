@@ -932,8 +932,7 @@ static const csimg_ent *csimg_of(const vka_shlib *L, const dmsh_vk_entry *e) {
 
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too
-static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
-    uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, uint32_t *w, size_t *nb, char *err, size_t errn) {
     const csimg_ent *ci = w ? csimg_of(L, e) : NULL;   // compute UBO_PTR NOSLOT storage image arrays -> scalar IMG_UBO
     if (ci) e = ci->orig_e;   // The copied entry's larger bind_count belongs to ci->b, not L->bind.
     const tp_ent *tp = w && (!ci || ci->table_pool) ? tabpool_of(L, e) : NULL;   // its arrays over tables of handles read through the pool (above)
@@ -945,19 +944,11 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     // Bypass bogus non-c0 UBO size checks in multi-target global-memory helpers so they reach their GMEM_MAP fallback (vka_spv_gmem_bypass)
     if (w && e && SHADER_CFG_GET(gmem_bypass, true)) {
         const dmsh_vk_bind *b = vka_shlib_binds(L, e);
-        uint32_t base = e->stage == DMSH_VK_STAGE_CS ? 0 : (uint32_t)e->stage * DMSH_VK_STAGE_BINDINGS, gmem_b = ~0u;
-        uint64_t cm = 0, sm = 0;
-        for (unsigned i = 0; i < e->bind_count; i++) if (b[i].set == DMSH_VK_SET_DRAW) {
-            if (b[i].kind == DMSH_VK_KIND_GMEM_MAP) gmem_b = b[i].binding;
-            else if (b[i].binding >= base && b[i].binding - base < 64) {
-                uint64_t bit = 1ull << (b[i].binding - base);
-                if (b[i].kind == DMSH_VK_KIND_CBUF) cm |= bit;
-                else if (b[i].kind == DMSH_VK_KIND_SBUF_UBO) sm |= bit;
-            }
-        }
-        if (gmem_b != ~0u && cm && sm) {
+        uint32_t base = e->stage == DMSH_VK_STAGE_CS ? 0 : (uint32_t)e->stage * DMSH_VK_STAGE_BINDINGS;
+        struct PnGmemBindings masks = pn_shlib_gmem_bindings((const uint8_t *)b, e->bind_count, base);
+        if (masks.map != UINT32_MAX && masks.cbuf && masks.sbuf) {
             size_t on = 0; int sites = 0; char e2[200] = "";
-            uint32_t *o = pn_pso_gmem_bypass_alloc(w, *nb / 4, base, cm, sm, gmem_b, &on, &sites, e2, sizeof e2);
+            uint32_t *o = pn_pso_gmem_bypass_alloc(w, *nb / 4, base, masks.cbuf, masks.sbuf, masks.map, &on, &sites, e2, sizeof e2);
             if (o) {
                 free(w); w = o; *nb = on * 4;
                 static _Atomic int nlog;
@@ -974,6 +965,14 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
         else if (e2[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("pixel shader %016llx: per-primitive inputs not made flat (%s): its pipelines are refused", (unsigned long long)e->key, e2); }
     }
     return w;
+}
+static uint32_t *load_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
+    uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+    return lib_words(L, e, w, nb, err, errn);
+}
+static uint32_t *base_words(vka_shader *s, size_t *nb, char *err, size_t errn) {
+    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
+    return m ? load_words(s->lib, s->e, m, nb, err, errn) : NULL;
 }
 int vka_shader_centroid_loc(uint64_t key) {
 #ifdef DM_RUNTIME_PROFILE   // the generic host reads the profile's own rows instead of a static const initialized from the macro
@@ -1010,8 +1009,7 @@ static int centroid_input(uint32_t **words, size_t *bytes, uint32_t loc) {
     }
     return 0;
 }
-static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {
-    size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
+static VkShaderModule spv_module(uint32_t *w, size_t nb, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {
     if (!w) { *why = err; return VK_NULL_HANDLE; }
     if (variant == VKA_MOD_CENTROID_INPUT && !centroid_input(&w, &nb, (uint32_t)vka_shader_centroid_loc(key))) {
         free(w); *why = "the centroid_input variant could not be made (no input at that location)"; return VK_NULL_HANDLE;
@@ -1029,7 +1027,7 @@ static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, con
 // library's SPIR-V; the caller caches it. VK_NULL_HANDLE (the reason logged a few times) when the shader cannot take it
 VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc) {
     char err[256]; const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; uint32_t *w = m ? load_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
     if (!w) return VK_NULL_HANDLE;
     prep_words(s->e, s->key, &w, &nb);
     size_t on = 0; uint32_t *o = pn_pso_instance_alloc(w, nb / 4, binding, loc, &on, err, sizeof err);
@@ -1050,8 +1048,7 @@ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) {
     pthread_mutex_lock(&mu);
     for (int i = 0; i < ncache; i++) if (cache[i].s == s && cache[i].map == map) { vka_shader *v = cache[i].v; pthread_mutex_unlock(&mu); return v; }
     vka_shader *v = NULL; char err[256] = ""; uint32_t mv = 0, cs = 0;
-    const dmsh_vk_module *m = ncache < 32 ? vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE) : NULL;
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; uint32_t *w = ncache < 32 ? base_words(s, &nb, err, sizeof err) : NULL;
     if (w && (s->e->flags & DMSH_VK_F_SUBGROUP)) single_lane(s->key, s->e->stage, &w, &nb);
     size_t on = 0; uint32_t *o = w ? pn_pso_input_remap_alloc(w, nb / 4, map, &on, &mv, &cs, err, sizeof err) : NULL;
     free(w);
@@ -1085,10 +1082,9 @@ VkShaderModule vka_shader_module(vka_shader *s, int variant) {
         if (s->e->stage != DMSH_VK_STAGE_FS || (s->e->fout_mask & 3u) != 3u ||
             __atomic_load_n(&s->dual_fail, __ATOMIC_ACQUIRE))
             return VK_NULL_HANDLE;
-        const dmsh_vk_module *bm = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
         char err[256] = "";
         size_t nb = 0;
-        uint32_t *w = bm ? lib_words(s->lib, s->e, bm, &nb, err, sizeof err) : NULL;
+        uint32_t *w = base_words(s, &nb, err, sizeof err);
         if (w) prep_words(s->e, s->key, &w, &nb);
         size_t on = 0;
         uint32_t *o = w ? pn_pso_dual_src_alloc(w, nb / 4, &on, err, sizeof err) : NULL;
@@ -1124,7 +1120,9 @@ VkShaderModule vka_shader_module(vka_shader *s, int variant) {
     }
     if (!m) return VK_NULL_HANDLE;
     const char *why = NULL; char err[256];
-    VkShaderModule mod = spv_module(s->lib, s->e, m, s->key, &why, err, sizeof err, NULL, variant);
+    size_t nb = 0;
+    uint32_t *w = load_words(s->lib, s->e, m, &nb, err, sizeof err);
+    VkShaderModule mod = spv_module(w, nb, s->e, m, s->key, &why, err, sizeof err, NULL, variant);
     if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx variant %d: %s", (unsigned long long)s->key, variant, why); return VK_NULL_HANDLE; }
     pthread_mutex_lock(&g_mu);
     VkShaderModule had = __atomic_load_n(&s->mods[variant], __ATOMIC_RELAXED);
@@ -1146,8 +1144,7 @@ int vka_shader_has_dual(vka_shader *s) {
 // A geometry shader that writes memory, with those writes made by one run per primitive (vka_spv_gs_claim: the Adreno 840 runs a geometry shader several times for each
 // primitive, each run writing memory). out NULL: only counts them. Made from the base module after the one-invocation subgroup rewrite
 static int gs_words(vka_shader *s, uint32_t **out, size_t *on, char *err, size_t errn) {
-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, errn) : NULL;
+    size_t nb = 0; uint32_t *w = base_words(s, &nb, err, errn);
     if (!w) return -1;
     prep_words(s->e, s->key, &w, &nb);
     int r = pn_pso_gs_claim_alloc(w, nb / 4, VKA_GS_CLAIM_BINDING, out, on, err, errn);
@@ -1186,8 +1183,7 @@ VkShaderModule vka_shader_spec_module(vka_shader *s, int gl) {
     pthread_mutex_lock(&g_mu); VkShaderModule have = s->frz[gl]; int none = s->frz_none; pthread_mutex_unlock(&g_mu);
     if (have || none) return have;
     char err[256] = ""; VkShaderModule mod = VK_NULL_HANDLE;
-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; uint32_t *w = base_words(s, &nb, err, sizeof err);
     if (w) prep_words(s->e, s->key, &w, &nb);
     size_t on = 0; uint32_t *o = w ? pn_pso_spec_freeze_alloc(w, nb / 4, DMSH_VK_SPEC_GL_DEPTH, (uint32_t)gl, &on) : NULL;
     free(w);
@@ -1207,10 +1203,6 @@ VkShaderModule vka_shader_spec_module(vka_shader *s, int gl) {
 // translated alone lacks; Qualcomm's driver refuses such a pipeline with -13). Made once per pair (and claim choice), kept for the process. VK_NULL_HANDLE: nothing to add, or
 // not made (logged): the caller's module as before
 struct vka_gslink { struct vka_gslink *next; uint64_t vs, fs; int claim; VkShaderModule mod; };
-static uint32_t *base_words(vka_shader *s, size_t *nb, char *err, size_t errn) {
-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    return m ? lib_words(s->lib, s->e, m, nb, err, errn) : NULL;
-}
 VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim) {
     if (!gs || !vs || !fs) return VK_NULL_HANDLE;
     pthread_mutex_lock(&g_mu);
@@ -1242,8 +1234,7 @@ VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t sma
     for (struct vka_vinmod *v = s->vin; v; v = v->next) if (v->u == umask && v->s == smask) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = ""; int own = 0;   // own: made here (the base module of the fallback is the shader's, never destroyed)
-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; uint32_t *w = base_words(s, &nb, err, sizeof err);
     if (w) prep_words(s->e, s->key, &w, &nb);
     size_t on = 0; uint32_t *o = w ? pn_pso_vin_retype_alloc(w, nb / 4, umask, smask, &on, err, sizeof err) : NULL;
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
@@ -1267,8 +1258,7 @@ VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t sm
     for (struct vka_vinmod *v = s->fout; v; v = v->next) if (v->u == umask && v->s == smask) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = ""; int own = 0;
-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; uint32_t *w = base_words(s, &nb, err, sizeof err);
     if (w) prep_words(s->e, s->key, &w, &nb);
     size_t on = 0; uint32_t *o = w ? pn_pso_fout_retype_alloc(w, nb / 4, umask, smask, &on, err, sizeof err) : NULL;
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
@@ -1302,7 +1292,7 @@ VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t sma
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = "";
     int var = cs_variant(s);
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, var);
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; uint32_t *w = m ? load_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
     if (w) prep_words(s->e, s->key, &w, &nb);
     if (w && fmask) {   // (compute: stage 0's binding range)
         size_t fn = 0; uint32_t *f = pn_pso_img_floatize_alloc(w, nb / 4, 0, fmask, h4mask, h2mask, &fn, err, sizeof err);
@@ -1353,10 +1343,9 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     pthread_mutex_unlock(&g_mu);
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = "";
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, k.variant);
-    size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; uint32_t *w = m ? load_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
     if (!m && k.variant == DMSH_VK_MOD_DUAL) {
-        const dmsh_vk_module *bm = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-        w = bm ? lib_words(s->lib, s->e, bm, &nb, err, sizeof err) : NULL;
+        w = base_words(s, &nb, err, sizeof err);
         if (w) {
             prep_words(s->e, s->key, &w, &nb);
             size_t dn = 0;
@@ -1439,28 +1428,25 @@ int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
 // resolution scale (DM_RES_SCALE, vka_tex.c vka_resscale.inc): what a shader made while it is on does with the translator's scale code: rs_fetch
 // (it reads render_scale[1 + i]: vka_draw.c rs_fetch_fix brings its 2D textures to one scale), and the counts of the `res scale:` statistics line. A shader that
 // fetches or sizes an image by pixel through no helper at all (texture arrays, pool reads, other shapes) reads a scaled image at the wrong texels: the first 16 are named
-static void rs_scan(vka_shader *s, const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m) {
-    size_t nb = 0; char err[96]; uint32_t *w = vka_shlib_spirv(L, m, &nb, err, sizeof err);
-    if (!w) return;
+static unsigned rs_scan(vka_shader *s, const uint32_t *w, size_t nb) {
     uint32_t bind = UINT32_MAX;
-    for (uint32_t k = 0; k < e->bind_count; k++) if (s->b[k].kind == DMSH_VK_KIND_SUPPORT && s->b[k].set == DMSH_VK_SET_DRAW) bind = s->b[k].binding;
+    for (uint32_t k = 0; k < s->e->bind_count; k++) if (s->b[k].kind == DMSH_VK_KIND_SUPPORT && s->b[k].set == DMSH_VK_SET_DRAW) bind = s->b[k].binding;
     unsigned fl = vkrs_spv_scan(w, nb / 4, bind, &s->rs_fb);
-    free(w);
+    return fl;
+}
+static void rs_note(vka_shader *s, unsigned fl) {
     s->rs_fetch = (fl & VKRS_SPV_TEX) != 0;
     atomic_fetch_add(&vka_rs_sh[0], 1);
     if (fl & VKRS_SPV_TEX) atomic_fetch_add(&vka_rs_sh[1], 1);
     if ((fl & VKRS_SPV_PIXEL) && !(fl & VKRS_SPV_TEX) && atomic_fetch_add(&vka_rs_sh[2], 1) < 16)
         VLOG("res scale: %s shader %016llx fetches from or sizes an image by pixel with no scale helper (a texture array, a pool read or a shape the translator does not scale): a scaled image it reads that way is read at the texture's coordinates",
-             stage_name(e->stage), (unsigned long long)s->key);
+             stage_name(s->e->stage), (unsigned long long)s->key);
 }
 // PEANUTS end
 // PEANUTS begin: a geometry module that declares MultiViewport (the packer adds it for a ViewportIndex output, vk_android_spv.py geometry_viewport_cap) needs the device's
 // multiViewport feature, which vka_dev.c enables only where the device has it (Mali's stock driver does not): there the shader is refused like any other it cannot run
-static int gs_multi_vp(const vka_shlib *L, const dmsh_vk_module *m) {
-    size_t nb = 0; char err[96]; uint32_t *w = vka_shlib_spirv(L, m, &nb, err, sizeof err);
-    int r = w && pn_pso_has_cap(w, nb / 4, 57);   // 57: MultiViewport
-    free(w);
-    return r;
+static int gs_multi_vp(const uint32_t *w, size_t nb) {
+    return pn_pso_has_cap(w, nb / 4, 57);
 }
 // PEANUTS end
 static _Atomic uint64_t g_idecl;   // PEANUTS: the shaders that declare an image's format (vka_shader_make's log at 1, 2, 4, 8, ...; ctl stats: vka_shader_imgdecl_count)
@@ -1481,24 +1467,34 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         { const csimg_ent *ci = why ? NULL : csimg_of(L, e); if (ci) { s->e = ci->e; s->b = ci->b; } }   // compute UBO_PTR NOSLOT storage image arrays -> scalar IMG_UBO
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";
-        if (!why && e->stage == DMSH_VK_STAGE_GS && !V.multi_vp && gs_multi_vp(L, m)) why = "a geometry shader that writes ViewportIndex on a device without multiViewport";   // PEANUTS (gs_multi_vp)
-        memset(s->fcomp, 0xf, sizeof s->fcomp);
-        if (m && V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
-        else if (m && !why) s->mods[DMSH_VK_MOD_BASE] = spv_module(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && SHADER_CFG_GET(fout_comps, true) ? s->fcomp : NULL, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
-        if (m && !why && vka_rs_on() && s->mods[DMSH_VK_MOD_BASE]) rs_scan(s, L, s->e, m);   // PEANUTS: DM_RES_SCALE: its use of the translator's scale code (above)
         // PEANUTS: the formats its shader images declare (vka_imgdecl.h), when it has any. Not on Qualcomm's driver (512.676, Adreno 740): an R32_UINT / R32G32_UINT view
         // puts that format in the image's format list, the driver then makes the image without UBWC, and Kirby Star Allies' G-buffer, drawn uncompressed, came out in five
         // vertical strips (DM_VK_UBWC=0 gives the same strips with no such view); the declared format's views stay off there (peanuts-docs/reference/rendering.md)
         // A compute shader's formats are read there too: img_retype (vka_draw.c) tells a raw access from a formatted one by them (vka_imgdecl.h vkid_float_rule)
         int idv = SHADER_CFG_GET(img_decl, -1);
         s->idecl_views = (uint8_t)((idv >= 0 ? idv : vka_hal_defaults()->img_decl) != 0);
-        if (m && !why && (s->idecl_views || e->stage == DMSH_VK_STAGE_CS)) {
-            int img = 0; for (uint32_t k = 0; k < s->e->bind_count; k++) img |= s->b[k].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-            size_t nb = 0; char e3[96]; uint32_t *w = img ? vka_shlib_spirv(L, m, &nb, e3, sizeof e3) : NULL;
-            if (w) { int nd = vkid_spv_scan(w, nb / 4, &s->idecl); free(w);
-                     if (nd && s->idecl_views) { uint64_t k = atomic_fetch_add(&g_idecl, 1) + 1;   // which games it changes: the count at 1, 2, 4, 8, ...
-                               if (k == 1 || !(k & (k - 1))) VLOG("shader images in their declared format: %llu shaders declare one (this one %016llx, %d image%s; DM_VK_IMG_DECL=0 off)",
-                                                                  (unsigned long long)k, (unsigned long long)key, nd, nd == 1 ? "" : "s"); } }
+        int deferred = V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS);
+        int img = 0;
+        if (m && (s->idecl_views || e->stage == DMSH_VK_STAGE_CS))
+            for (uint32_t k = 0; k < s->e->bind_count; k++) img |= s->b[k].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        // Inspect the decoded words before lib_words can replace or free them.
+        size_t nb = 0;
+        uint32_t *w = m && (!deferred || img) ? vka_shlib_spirv(L, m, &nb, err, sizeof err) : NULL;
+        if (w && e->stage == DMSH_VK_STAGE_GS && !V.multi_vp && gs_multi_vp(w, nb)) why = "a geometry shader that writes ViewportIndex on a device without multiViewport";   // PEANUTS (gs_multi_vp)
+        int rs = w && !why && !deferred && vka_rs_on();
+        unsigned fl = rs ? rs_scan(s, w, nb) : 0;
+        int nd = w && !why && img ? vkid_spv_scan(w, nb / 4, &s->idecl) : 0;
+        memset(s->fcomp, 0xf, sizeof s->fcomp);
+        if (deferred || why) free(w);
+        else {
+            w = lib_words(L, e, w, &nb, err, sizeof err);
+            s->mods[DMSH_VK_MOD_BASE] = spv_module(w, nb, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && SHADER_CFG_GET(fout_comps, true) ? s->fcomp : NULL, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
+        }
+        if (rs && s->mods[DMSH_VK_MOD_BASE]) rs_note(s, fl);   // PEANUTS: DM_RES_SCALE: its use of the translator's scale code (above)
+        if (!why && nd && s->idecl_views) {
+            uint64_t k = atomic_fetch_add(&g_idecl, 1) + 1;   // which games it changes: the count at 1, 2, 4, 8, ...
+            if (k == 1 || !(k & (k - 1))) VLOG("shader images in their declared format: %llu shaders declare one (this one %016llx, %d image%s; DM_VK_IMG_DECL=0 off)",
+                (unsigned long long)k, (unsigned long long)key, nd, nd == 1 ? "" : "s");
         }
         if (!why && e->stage == DMSH_VK_STAGE_GS && SHADER_CFG_GET(gs_claim, true)) {   // memory writes: made once per primitive (vka_spv_gs_claim)
             char e2[256] = ""; s->gs_fx = gs_words(s, NULL, NULL, e2, sizeof e2);
@@ -1537,7 +1533,7 @@ vka_shader *vka_shader_by_key(uint64_t key) {
 // max written), -1 = no library. For the compute warm-up (vka_pso.c cw_main)
 int vka_shader_lib_stage_keys(int stage, uint64_t *out, int max) {
     pthread_mutex_lock(&g_mu); int ok = lib_load(), n = 0;
-    if (ok) for (uint32_t i = 0; i < g_lib.h->entry_count; i++) if (g_lib.ent[i].stage == stage) { if (n < max) out[n] = g_lib.ent[i].key; n++; }
+    if (ok) n = pn_shlib_stage_keys((const uint8_t *)g_lib.ent, g_lib.h->entry_count, stage, out, max);
     pthread_mutex_unlock(&g_mu);
     return ok ? n : -1;
 }
@@ -1720,7 +1716,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
 // needs it (sg_plan's compute row, not the mesh stage's). malloc'd
 uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn) {
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    uint32_t *w = m ? lib_words(s->lib, s->e, m, nb, err, errn) : NULL;
+    uint32_t *w = m ? load_words(s->lib, s->e, m, nb, err, errn) : NULL;
     if (!m) snprintf(err, errn, "no base module");
     if (w && (s->e->flags & DMSH_VK_F_SUBGROUP)) single_lane(s->key, DMSH_VK_STAGE_CS, &w, nb);
     return w;
