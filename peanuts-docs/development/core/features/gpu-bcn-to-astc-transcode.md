@@ -15,7 +15,7 @@ The compute shader (`crates/rt-texture/shaders/bcn_to_astc4x4.comp`) uses an `8x
 - **Path A (`-DPATH_IMAGE=0`, `variant = 0`):** writes `uvec4` blocks to a `std430` storage buffer binding (`binding = 1`).
 - **Path B (`-DPATH_IMAGE=1`, `variant = 1`):** writes `uvec4` blocks to an `rgba32ui` `writeonly uimage2D` storage view (`binding = 1`).
 
-Push constants occupy 32 bytes: `nvn_format`, `width`, `height`, `row_blocks`, `src_word_off`, `dst_block_off`, `layer`, and `pad`.
+Push constants occupy 32 bytes: `nvn_format`, `width`, `height`, `row_blocks`, `src_word_off`, `dst_block_off`, `layer`, and `pad`. `pc.layer` is currently unused by the shader: Path B callers pass a single-layer 2D `VkImageView` per slice/layer, and Path A callers pass a per-layer `dst_off`. `row_blocks` is the block stride for both `src_buf` and Path A `dst_buf` (`bufferRowLength = row_blocks * 4`).
 
 ### Supported BCn Input Formats
 

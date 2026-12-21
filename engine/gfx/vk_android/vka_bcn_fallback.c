@@ -269,8 +269,8 @@ int vka_bcn_astc_dispatch(
     if (width == 0 || height == 0 || row_blocks == 0) {
         return -1;
     }
-    uint32_t blocks_x = (width + 3u) / 4u;
-    uint32_t blocks_y = (height + 3u) / 4u;
+    uint32_t blocks_x = (width - 1u) / 4u + 1u;
+    uint32_t blocks_y = (height - 1u) / 4u + 1u;
     if (row_blocks < blocks_x) {
         return -1;
     }
@@ -302,7 +302,10 @@ int vka_bcn_astc_dispatch(
     }
     uint32_t src_word_off = (uint32_t)(src_delta / 4u);
     uint32_t dst_block_off = 0;
-    VkDescriptorBufferInfo src_bi = {src_buf, src_base, src_delta + src_size};
+    VkDeviceSize src_range = (src_size == VK_WHOLE_SIZE || src_size > UINT64_MAX - src_delta)
+        ? VK_WHOLE_SIZE
+        : (src_delta + src_size);
+    VkDescriptorBufferInfo src_bi = {src_buf, src_base, src_range};
     VkDescriptorBufferInfo dst_bi = {VK_NULL_HANDLE, 0, 0};
     VkDescriptorImageInfo dst_ii = {VK_NULL_HANDLE, dst_img_view, VK_IMAGE_LAYOUT_GENERAL};
     if (!is_img) {
@@ -310,6 +313,9 @@ int vka_bcn_astc_dispatch(
         VkDeviceSize dst_base = (dst_off / dst_align) * dst_align;
         VkDeviceSize dst_delta = dst_off - dst_base;
         if ((dst_delta & 15u) != 0 || (dst_delta / 16u) > UINT32_MAX) {
+            return -1;
+        }
+        if (dst_delta > UINT64_MAX - total_blocks * 16u) {
             return -1;
         }
         dst_block_off = (uint32_t)(dst_delta / 16u);
@@ -369,7 +375,8 @@ int vka_bcn_astc_dispatch(
         0u,
     };
     vk.vkCmdPushConstants(cb, g_astc.lay[v], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-    vk.vkCmdDispatch(cb, (blocks_x + 7u) / 8u, (blocks_y + 7u) / 8u, 1u);
+    vk.vkCmdDispatch(cb, (blocks_x - 1u) / 8u + 1u, (blocks_y - 1u) / 8u + 1u, 1u);
+    vka_dyn_invalidate();
     if (emit_barrier) {
         VkMemoryBarrier mb = {
             VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -380,7 +387,10 @@ int vka_bcn_astc_dispatch(
         vk.vkCmdPipelineBarrier(
             cb,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT
+                | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0,
             1,
             &mb,
