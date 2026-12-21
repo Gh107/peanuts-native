@@ -8,7 +8,6 @@
 #include "map_limit.h"
 #include <errno.h>
 #include <unistd.h>
-#include <unistd.h>
 #include <sched.h>
 #include <time.h>
 #include <stdatomic.h>
@@ -233,6 +232,10 @@ static int64_t alias_unmapped(uint64_t off, uint64_t n) {
     return c;
 }
 static _Atomic int64_t g_alias_mapped;   // bytes mapped in the alias region (page bitmap)
+// One figure for used memory beside the heap: GetInfo reports heap + this, and SetHeapSize / MapPhysicalMemory charge it against the pool.
+static uint64_t used_beside_heap(void) {
+    return (uint64_t)DM_GAME_MEM_USED + big_bss_bytes() + (g_ml ? (uint64_t)atomic_load(&g_alias_mapped) : 0);
+}
 // Readers of guest memory on the host's behalf that the guest names by address (the Vulkan replay's texture uploads from pool storage): a page the guest has not mapped
 // is inaccessible here (PROT_NONE), so it is read as zeros instead. No lock: UnmapPhysicalMemory holds g_map_lock while vka_mem_release waits for GPU fences the replay thread
 // completes, so a reader taking it could deadlock. The bitmap is read atomically, Unmap clears a range's bits before it releases the pages, and the copy itself goes through
@@ -724,19 +727,15 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         // os::ResultOutOfMemory and aborts on anything else; Donkey Kong Country: Tropical Freeze finds its heap size by a binary search between 3 and 6 GB, which needs the error back
         if (size > g_heap_cap) { LOG("SetHeapSize OOM: req %#zx > cap %#zx", size, g_heap_cap); regs[0] = 0xD001; return 0; }
         pthread_mutex_lock(&g_map_lock);
-        size_t previous = g_heap_cur, image = image_bytes();
+        size_t previous = g_heap_cur;
         if (size < previous && map_source_busy((uintptr_t)g_heap + size, previous - size)) {
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0xD401; return 0;
         }
-        if (image > APP_POOL || size > APP_POOL - image) {   // ResultLimitReached; games retry in 2 MB decrements
-            // Logged once (Mario's retries would repeat it): a game that sizes its heap as pool − used memory and does not retry stops here when its modules are larger than the used memory reported
-            // (profile mem_used; the NSP script's probe boot reads this line, and sets mem_used when no SetHeapSize succeeds afterwards)
-            static int once; if (!once++) LOG("[mem] SetHeapSize %#zx + modules %#zx > app pool %#llx (used memory reported %#llx + bss %#zx)", size, image_bytes() - big_bss_bytes(),
-                                              (unsigned long long)APP_POOL, (unsigned long long)DM_GAME_MEM_USED, big_bss_bytes());
-            pthread_mutex_unlock(&g_map_lock); regs[0] = 0x10801; return 0;
-        }
-        uint64_t charged = (uint64_t)DM_GAME_MEM_USED + big_bss_bytes() + atomic_load(&g_alias_mapped);
-        if (g_ml && (charged > g_ml_pool || size > g_ml_pool - charged)) {
+        uint64_t used = used_beside_heap();
+        uint64_t pool = g_ml ? g_ml_pool : APP_POOL;
+        if (used > pool || size > pool - used) {   // ResultLimitReached; games retry in 2 MB decrements
+            static int once;
+            if (!once++) LOG("[mem] SetHeapSize %#zx > pool %#llx less used memory %#llx", size, (unsigned long long)pool, (unsigned long long)used);
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0x10801; return 0;
         }
         int rc = 0;
@@ -896,7 +895,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         // On for every game (profile mem_map_limit off turns it off): Mario Kart World's heap sizes its free space by total − used and let no block go without it, so mapped memory grew race by race.
         // Ace Attorney Investigations Collection (Switch 1, not supported) maps a little more than the 1 GB pool its profile reports
         if (g_ml && num == 0x2C) {
-            int64_t room = (int64_t)g_ml_pool - (int64_t)(g_heap_cur + DM_GAME_MEM_USED + big_bss_bytes()) - atomic_load(&g_alias_mapped);
+            int64_t room = (int64_t)g_ml_pool - (int64_t)(g_heap_cur + used_beside_heap());
             if (need && need > room) {
                 pthread_mutex_unlock(&g_map_lock);
                 static _Atomic int nref; if (atomic_fetch_add(&nref, 1) < 8) LOG("[mem] MapPhysicalMemory +%#zx refused: %.2f GB mapped, the application pool is full (ResultLimitReached, the SDK frees cached pages and retries)",
@@ -976,9 +975,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         case I_StackAddr: v = (uint64_t)g_stack; break;   case I_StackSize: v = g_stack_cap; break;
         case I_TotalMem: case I_TotalNonSys: case I_UsedMem: case I_UsedNonSys: {
             pthread_mutex_lock(&g_map_lock);
-            uint64_t used = g_heap_cur + DM_GAME_MEM_USED + big_bss_bytes();   // profile mem_used, 64 MB unless the game needs more (see mem_used in games/README.md)
-            // with mem_map_limit, the pages mapped in the alias region count too, as on Horizon (the limit in MapPhysicalMemory is the pool less this)
-            if (g_ml) used += (uint64_t)atomic_load(&g_alias_mapped);
+            uint64_t used = g_heap_cur + used_beside_heap();
             // a reported total below the pool (reported_total, above): used memory is the true value; within 64 MiB of that total, the total is lifted to the profile's pool for the
             // session, and to the limit's pool only once used memory is past the profile's (map_limit_lift: possible only under the larger limit, map_limit.h)
             uint64_t rt = reported_total(), nt = map_limit_lift(rt, used, REP_LIFT_MARGIN, APP_POOL, g_ml_pool);
