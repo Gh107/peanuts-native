@@ -3,3 +3,6 @@ function	vka_shader_pfb_pick			moved	crates/rt-pso/src/relay_cache.rs::pn_pso_tw
 function	mtl_prog_prefetch		ba5eb6f58a	gone			replaced by gpb_prog_prefetch in upstream #3446
 function	mtl_prog_release		ba5eb6f58a	gone			replaced by gpb_prog_release in upstream #3446
 function	terrain_normal_centroid		ba5eb6f58a	gone			replaced by vka_shader_centroid_loc (upstream #3505)
+branch	else if (!*best && *old && vka_shlib_open(&g_lib, old, NULL, NULL, DM_GAME_ID, NULL, err, sizeof err))	lib_load		moved	crates/rt-pso/src/shader_library.rs::pn_shlib_prefer	crates/rt-pso/src/shader_library.rs::library_priority	Rank by ABI before modification time.
+branch	if (*best && vka_shlib_open(&g_lib, best, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_ABI, err, sizeof err))	lib_load		moved	crates/rt-pso/src/shader_library.rs::pn_shlib_prefer	crates/rt-pso/src/shader_library.rs::library_priority	Rank by ABI before modification time.
+branch	if (vka_shlib_open(&t, p, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_ABI, e2, sizeof e2))	lib_load		moved	crates/rt-pso/src/shader_library.rs::pn_shlib_prefer	crates/rt-pso/src/shader_library.rs::library_priority	Rank by ABI before modification time.

@@ -341,11 +341,11 @@
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
     "engine/gfx/vk_android/vka_shader.c": {
-      "ceiling": 1729,
+      "ceiling": 1727,
       "exception": "single_lane calls pn_pso_one_lane_alloc (DM_VK_QUAD_DERIV) and logs its sites; prepare shader pin/unpin table freeing derived lists and acquire/release handle atomics"
     },
     "engine/gfx/vk_android/vka_shadow.c": 990,
-    "engine/gfx/vk_android/vka_shlib.c": 105,
+    "engine/gfx/vk_android/vka_shlib.c": 96,
     "engine/gfx/vk_android/vka_shlib.h": {
       "ceiling": 42,
       "exception": "vka_shlib_advise_drop declaration"
