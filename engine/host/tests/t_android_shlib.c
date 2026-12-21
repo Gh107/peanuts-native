@@ -117,7 +117,7 @@ static void test_entry_hash(void) {
     img_t I = make_lib(); vka_shlib L; char err[256];
     CHECK(vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, NULL, err, sizeof err), "made library refused: %s", err);
     uint64_t h0 = vka_shlib_entry_hash(&L, &L.ent[0]), h1 = vka_shlib_entry_hash(&L, &L.ent[1]);
-    CHECK(h0 && h1 && h0 != h1, "entry hashes %llx %llx", (unsigned long long)h0, (unsigned long long)h1);
+    CHECK(h0 == 0x0cabbc756dfd5aa5ull && h1 == 0x2d486a7450ef6d75ull, "entry hashes %llx %llx", (unsigned long long)h0, (unsigned long long)h1);
     // Restamped: another header (inputs, ABI), the same entries
     img_t R = {malloc(I.n), I.n}; memcpy(R.p, I.p, I.n); dmsh_vk_header *rh = (dmsh_vk_header *)R.p; put_str(rh->inputs, "restamped"); memset(rh->abi, '7', sizeof rh->abi);
     vka_shlib LR; CHECK(vka_shlib_check(&LR, R.p, R.n, NULL, NULL, NULL, NULL, err, sizeof err), "restamped library refused: %s", err);

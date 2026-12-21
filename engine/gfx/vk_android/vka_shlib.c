@@ -1,5 +1,6 @@
 // The Vulkan shader library reader (vka_shlib.h). Every offset in the file is checked once at open, so lookups afterwards index the tables without further checks
 #include "vka_shlib.h"
+#include "../../include/pn_pso.h"
 #include "vka_abi_compat.h"
 #include <fcntl.h>
 #include <stdarg.h>
@@ -28,10 +29,8 @@ static int str_is(const char field[16], const char *want) { char s[17]; vka_shli
 
 int vka_shlib_check(vka_shlib *L, const void *base, size_t size, const char *chain, const char *vk_chain, const char *game, const char *abi, char *err, size_t errn) {
     memset(L, 0, sizeof *L);
-    if (!base || size < sizeof(dmsh_vk_header)) return fail(err, errn, "%zu bytes: shorter than the header", size);
+    if (!pn_shlib_check(base, size, err, errn)) return 0;
     const dmsh_vk_header *h = base; char s[17];
-    if (h->magic != DMSH_VK_LIB_MAGIC) return fail(err, errn, "magic %#x, not a Vulkan shader library", h->magic);
-    if (h->version != DMSH_VK_LIB_VERSION) return fail(err, errn, "library format %u, this host reads %u", h->version, DMSH_VK_LIB_VERSION);
     // Another version is taken only by the ABI the header records (12 characters, no NUL; zero in a library made before the field): what this host reads of it is the same
     // or by an older ABI this host plays too (vka_abi_compat.h), when the ABI asked is this host's own: differs says what its modules do otherwise
     int by_abi = 0, compat = -1;
@@ -43,28 +42,9 @@ int vka_shlib_check(vka_shlib *L, const void *base, size_t size, const char *cha
         if (!by_abi) { vka_shlib_str(h->vk_chain, s); return fail(err, errn, "Vulkan chain %s, this host has %s (library ABI %s, this host's %s)", s, vk_chain, *a ? a : "none", abi ? abi : "not asked"); }
     }
     if (game && !str_is(h->game, game)) { vka_shlib_str(h->game, s); return fail(err, errn, "built for game %s, this is %s", s, game); }
-    uint64_t sz = size;
-    if ((uint64_t)h->entry_off + (uint64_t)h->entry_count * sizeof(dmsh_vk_entry) > sz || (h->entry_off & 7)) return fail(err, errn, "entry table out of the file");
-    if ((uint64_t)h->bind_off + (uint64_t)h->bind_count * sizeof(dmsh_vk_bind) > sz || (h->bind_off & 7)) return fail(err, errn, "binding table out of the file");
-    if ((uint64_t)h->mod_off + (uint64_t)h->mod_count * sizeof(dmsh_vk_module) > sz || (h->mod_off & 7)) return fail(err, errn, "module table out of the file");
-    if (h->blob_off > sz || h->blob_size > sz - h->blob_off) return fail(err, errn, "blob out of the file");
     const uint8_t *b = base;
     L->base = b; L->size = size; L->h = h; L->by_abi = by_abi; L->differs = compat > 0 ? (unsigned)compat : 0;
     L->ent = (const dmsh_vk_entry *)(b + h->entry_off); L->bind = (const dmsh_vk_bind *)(b + h->bind_off); L->mod = (const dmsh_vk_module *)(b + h->mod_off); L->blob = b + h->blob_off;
-    for (uint32_t i = 0; i < h->entry_count; i++) {
-        const dmsh_vk_entry *e = &L->ent[i];
-        if (i && e->key <= L->ent[i - 1].key) return fail(err, errn, "entry %u (key %016llx) out of order", i, (unsigned long long)e->key);
-        if ((uint64_t)e->bind + e->bind_count > h->bind_count) return fail(err, errn, "entry %016llx: bindings past the table", (unsigned long long)e->key);
-        if ((uint64_t)e->mod + e->mod_count > h->mod_count || !e->mod_count) return fail(err, errn, "entry %016llx: modules past the table", (unsigned long long)e->key);
-        if (vka_shlib_c1_off(e) > h->blob_size || e->c1_len > h->blob_size - vka_shlib_c1_off(e)) return fail(err, errn, "entry %016llx: c1 bytes past the blob", (unsigned long long)e->key);
-        if (e->stage > DMSH_VK_STAGE_MS) return fail(err, errn, "entry %016llx: stage %u", (unsigned long long)e->key, e->stage);
-    }
-    for (uint32_t i = 0; i < h->mod_count; i++) {
-        const dmsh_vk_module *m = &L->mod[i];
-        if (vka_shlib_mod_off(m) + m->stored > h->blob_size) return fail(err, errn, "module %u past the blob", i);
-        if (m->codec != DMSH_VK_CODEC_RAW && m->codec != DMSH_VK_CODEC_ZSTD) return fail(err, errn, "module %u: codec %u", i, m->codec);
-        if (m->size & 3 || m->size < 20 || (m->codec == DMSH_VK_CODEC_RAW && m->stored != m->size)) return fail(err, errn, "module %u: %u bytes of SPIR-V, %u stored", i, m->size, m->stored);
-    }
     return 1;
 }
 
@@ -94,41 +74,16 @@ void vka_shlib_close(vka_shlib *L) {
     memset(L, 0, sizeof *L);
 }
 
-uint64_t vka_shlib_key(const uint8_t md[8]) { uint64_t k = 0; for (int i = 0; i < 8; i++) k = k << 8 | md[i]; return k; }
+uint64_t vka_shlib_key(const uint8_t md[8]) { return pn_shlib_key(md); }
 
 const dmsh_vk_entry *vka_shlib_find(const vka_shlib *L, uint64_t key) {
-    if (!L->h) return NULL;
-    uint32_t lo = 0, hi = L->h->entry_count;
-    while (lo < hi) {
-        uint32_t m = lo + (hi - lo) / 2; uint64_t k = L->ent[m].key;
-        if (k == key) return &L->ent[m];
-        if (k < key) lo = m + 1; else hi = m;
-    }
-    return NULL;
-}
-static uint64_t eh_mix(const void *p, size_t n, uint64_t h) {   // 8 bytes a step (the stored modules of a game's shaders are tens of MB)
-    const uint8_t *b = p; size_t i = 0;
-    for (; i + 8 <= n; i += 8) { uint64_t w; memcpy(&w, b + i, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
-    for (; i < n; i++) h = (h ^ b[i]) * 1099511628211ull;
-    return h;
+    return L->h ? (const dmsh_vk_entry *)pn_shlib_find((const uint8_t *)L->ent, L->h->entry_count, key) : NULL;
 }
 uint64_t vka_shlib_entry_hash(const vka_shlib *L, const dmsh_vk_entry *e) {
-    dmsh_vk_entry z = *e; z.mod = 0; z.bind = 0; z.c1_off = 0; z.c1_off_hi = 0;
-    uint64_t h = eh_mix("DMVKPC1", 8, 1469598103934665603ull);
-    h = eh_mix(&z, sizeof z, h);
-    h = eh_mix(L->bind + e->bind, (size_t)e->bind_count * sizeof(dmsh_vk_bind), h);
-    if (e->c1_len) h = eh_mix(vka_shlib_c1(L, e), e->c1_len, h);
-    for (unsigned i = 0; i < e->mod_count; i++) {
-        dmsh_vk_module m = L->mod[e->mod + i]; const uint8_t *src = L->blob + vka_shlib_mod_off(&m);
-        m.off = 0; m.off_hi = 0;
-        h = eh_mix(&m, sizeof m, h); h = eh_mix(src, m.stored, h);
-    }
-    h ^= h >> 32;
-    return h ? h : 1;
+    return pn_shlib_hash((const uint8_t *)e, (const uint8_t *)L->bind, (const uint8_t *)L->mod, L->blob);
 }
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *L, const dmsh_vk_entry *e, int variant) {
-    for (unsigned i = 0; i < e->mod_count; i++) if (L->mod[e->mod + i].variant == variant) return &L->mod[e->mod + i];
-    return NULL;
+    return (const dmsh_vk_module *)pn_shlib_module((const uint8_t *)(L->mod + e->mod), e->mod_count, variant);
 }
 
 uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_module *m, size_t *nbytes, char *err, size_t errn) {

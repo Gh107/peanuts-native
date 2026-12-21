@@ -348,10 +348,7 @@
       "exception": "prepare shader pin/unpin table freeing derived lists and acquire/release handle atomics"
     },
     "engine/gfx/vk_android/vka_shadow.c": 990,
-    "engine/gfx/vk_android/vka_shlib.c": {
-      "ceiling": 150,
-      "exception": "vka_shlib_advise_drop MADV_DONTNEED helper guarded on mapped page-aligned files"
-    },
+    "engine/gfx/vk_android/vka_shlib.c": 105,
     "engine/gfx/vk_android/vka_shlib.h": {
       "ceiling": 42,
       "exception": "vka_shlib_advise_drop declaration"
