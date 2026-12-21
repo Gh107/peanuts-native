@@ -115,9 +115,10 @@
 
 /**
  * The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
- * B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, and L8 dead store.
+ * B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
+ * and B3-targets.
  */
-#define PN_RG_RULES_DEFAULT 94080
+#define PN_RG_RULES_DEFAULT 225152
 
 /**
  * What a shader's bindings use (`pn_rg_shader_use`): it writes memory (the replay's

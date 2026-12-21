@@ -82,8 +82,9 @@ pub const PN_RG_RULE_L8_DEAD_STORE: u32 = 1 << 16;
 /// the next work op makes the begin loud, however many passes lie between.
 pub const PN_RG_RULE_B3_TARGETS: u32 = 1 << 17;
 /// The rules every GPU applies while `DM_VK_RG_RULES` is -1, its default (`pn_rg_rules`):
-/// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, and L8 dead store.
-pub const PN_RG_RULES_DEFAULT: u32 = 0x16f80;
+/// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
+/// and B3-targets.
+pub const PN_RG_RULES_DEFAULT: u32 = 0x36f80;
 const _: () = assert!(
     PN_RG_RULES_DEFAULT
         == PN_RG_RULE_B1_UB_BARRIER
@@ -94,6 +95,7 @@ const _: () = assert!(
             | PN_RG_RULE_B3_BUFFERS
             | PN_RG_RULE_RT_SERIAL_KEEP
             | PN_RG_RULE_L8_DEAD_STORE
+            | PN_RG_RULE_B3_TARGETS
 );
 
 /// What a shader's bindings use (`pn_rg_shader_use`): it writes memory (the replay's
@@ -2413,7 +2415,7 @@ mod tests {
 
     #[test]
     fn rules_apply_when_set_and_the_default_is_b1_b2_b3() {
-        assert_eq!(pn_rg_rules(-1), 0x16f80);
+        assert_eq!(pn_rg_rules(-1), 0x36f80);
         assert_eq!(pn_rg_rules(-7), PN_RG_RULES_DEFAULT);
         assert_eq!(pn_rg_rules(2), PN_RG_RULE_L2_CLEAR);
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_B2_UB_KEEP));
@@ -2424,6 +2426,7 @@ mod tests {
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_B3_BUFFERS));
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_RT_SERIAL_KEEP));
         assert!(pn_rg_rule_on(-1, PN_RG_RULE_L8_DEAD_STORE));
+        assert!(pn_rg_rule_on(-1, PN_RG_RULE_B3_TARGETS));
         assert_eq!(pn_rg_rules(0), 0);
         assert!(!pn_rg_rule_on(0, PN_RG_RULE_B2_UB_KEEP));
         assert!(!pn_rg_rule_on(
@@ -2499,14 +2502,14 @@ mod tests {
         // Different pointers and different non-zero serials: always unequal.
         assert!(!pn_rg_tex_same(0x100, 42, 0x200, 43, true));
         assert!(!pn_rg_tex_same(0x100, 42, 0x200, 43, false));
-        // Default rule mask enables RT_SERIAL_KEEP and L8_DEAD_STORE.
-        assert_eq!(PN_RG_RULES_DEFAULT, 0x16f80);
+        // Default rule mask enables RT_SERIAL_KEEP, L8_DEAD_STORE, and B3_TARGETS.
+        assert_eq!(PN_RG_RULES_DEFAULT, 0x36f80);
         assert_ne!(PN_RG_RULES_DEFAULT & PN_RG_RULE_RT_SERIAL_KEEP, 0);
         assert_ne!(PN_RG_RULES_DEFAULT & PN_RG_RULE_L8_DEAD_STORE, 0);
-        // B3 target scope stays opt-in until dual-device validation completes.
         assert_eq!(PN_RG_RULE_B3_TARGETS, 131072);
-        assert_eq!(PN_RG_RULES_DEFAULT & PN_RG_RULE_B3_TARGETS, 0);
-        assert!(!pn_rg_rule_on(-1, PN_RG_RULE_B3_TARGETS));
+        assert_ne!(PN_RG_RULES_DEFAULT & PN_RG_RULE_B3_TARGETS, 0);
+        assert!(pn_rg_rule_on(-1, PN_RG_RULE_B3_TARGETS));
+        assert!(!pn_rg_rule_on(94080, PN_RG_RULE_B3_TARGETS));
         assert!(pn_rg_rule_on(
             PN_RG_RULE_B3_TARGETS as i32,
             PN_RG_RULE_B3_TARGETS
