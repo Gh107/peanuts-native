@@ -81,6 +81,17 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         t2t = _func(self.exec_c, "static void copy_t2t(const p_copy_t2t *c) {")
         self.assertLess(t2t.index("ssw != dsw"), t2t.index("vkCmdCopyImage(g_cb"))
 
+    def test_partial_uploads_exclude_astc_transcoded_bcn(self) -> None:
+        # a transcoded image's own format is compressed, so "BCn and not compressed" alone lets raw BCn blocks into the ASTC image
+        for header, copy in (
+            ("static int upload_rows_tracked(", "vkCmdCopyBufferToImage"),
+            ("static int upload_bands_tracked(", "vkCmdCopyBufferToImage"),
+            ("void gpb_tex_write_region(", "g_reg_writes[g_nreg_writes"),
+        ):
+            with self.subTest(header):
+                body = _func(self.tex_c, header)
+                self.assertLess(body.index("im->astc_transcode ||"), body.index(copy))
+
     def test_tiled_write_back_looks_up_each_level(self) -> None:
         rec = _func(self.tex_c, "static uint32_t tiled_wb_record(")
         self.assertNotIn("im->L.size, &dst", rec)
