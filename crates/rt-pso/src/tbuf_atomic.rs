@@ -86,8 +86,24 @@ const DEC_OFFSET: u32 = 35;
 #[derive(Debug, PartialEq, Eq)]
 pub struct TbufAtomicResult {
     pub words: Vec<u32>,
-    /// Bit `b` is set for each rewritten `(set == 0, binding == b)` with `b < 64`.
+    /// Bit `b - base_binding` is set for each rewritten `(set == 0, binding == b)` in
+    /// `base_binding..base_binding + 64`.
     pub rewritten_bindings: u64,
+}
+
+const VK_DESC_STORAGE_TEXEL_BUFFER: u8 = 5;
+const VK_DESC_STORAGE_BUFFER: u8 = 7;
+
+/// Returns the set-0 base binding (`range * 64`) for NVN shader stage ID `stage`
+/// (matching `dmsh_abi_vk.h` and `vka_shader_tex_range`). Unknown stage IDs fall back to `0`.
+pub fn stage_binding_base(stage: u8) -> u32 {
+    match stage {
+        1 | 6 => 64,
+        2 => 128,
+        3 => 192,
+        4 => 256,
+        _ => 0,
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -227,14 +243,16 @@ fn has_image_texel_pointer(words: &[u32]) -> bool {
 }
 
 /// Rewrites eligible `UniformConstant` `R32ui`/`R32i` storage texel buffer variables used with
-/// `OpImageTexelPointer` into `StorageBuffer` runtime-array blocks.
+/// `OpImageTexelPointer` into `StorageBuffer` runtime-array blocks, considering `(set == 0)`
+/// bindings in `base_binding..base_binding.saturating_add(64)`.
 ///
 /// Returns `None` with zero heap allocations when the module has no `OpImageTexelPointer`
 /// instruction, or when no variable is eligible for safe rewriting.
-pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
+pub fn rewrite_tbuf_atomics_base(words: &[u32], base_binding: u32) -> Option<TbufAtomicResult> {
     if !has_image_texel_pointer(words) {
         return None;
     }
+    let end_binding = base_binding.saturating_add(64);
     let nw = words.len();
     let version = words[1];
     let bound = words[3];
@@ -450,8 +468,8 @@ pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
             continue;
         }
         let set = if has_set[vid] { desc_set[vid] } else { 0 };
-        if has_binding[vid] && set == 0 && desc_bind[vid] < 64 {
-            set0_binding_count[desc_bind[vid] as usize] += 1;
+        if has_binding[vid] && set == 0 && desc_bind[vid] >= base_binding && desc_bind[vid] < end_binding {
+            set0_binding_count[(desc_bind[vid] - base_binding) as usize] += 1;
         }
         let pi = ptr_info[pty];
         if sc == SC_STORAGE_BUFFER && pi.storage_class == SC_STORAGE_BUFFER {
@@ -475,7 +493,7 @@ pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
             continue;
         }
         let binding = desc_bind[vid];
-        if set != 0 || binding >= 64 {
+        if set != 0 || binding < base_binding || binding >= end_binding {
             continue;
         }
         // Only handle OpVariable with no initializer operand (len == 4).
@@ -510,7 +528,7 @@ pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
 
     // Disqualify any binding that collides with another descriptor variable at (set=0, binding).
     for (vid, c) in cands.iter_mut().enumerate() {
-        if c.eligible && set0_binding_count[c.binding as usize] > 1 {
+        if c.eligible && set0_binding_count[(c.binding - base_binding) as usize] > 1 {
             c.disqualified = true;
             let _ = vid;
         }
@@ -705,7 +723,7 @@ pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
             p.elem_ty = c.elem_ty;
             p.is_signed = c.is_signed;
             p.needs_read |= c.needs_read;
-            rewritten_bindings |= 1u64 << c.binding;
+            rewritten_bindings |= 1u64 << (c.binding - base_binding);
             any_rewritten = true;
         } else {
             c.eligible = false;
@@ -1006,6 +1024,78 @@ pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
         words: out,
         rewritten_bindings,
     })
+}
+
+/// Rewrites eligible storage texel buffer atomics using `base_binding = 0`.
+pub fn rewrite_tbuf_atomics(words: &[u32]) -> Option<TbufAtomicResult> {
+    rewrite_tbuf_atomics_base(words, 0)
+}
+
+/// C ABI of [`rewrite_tbuf_atomics_base`] for a shader stage ID (`dmsh_abi_vk.h`).
+///
+/// Returns a `malloc`'d buffer owned by the caller (release with `free`) when rewritten,
+/// populating `*out_nwords` and `*out_mask` (when non-null). Returns null when unchanged,
+/// on fast-path skip, on null/empty input, or on error/panic.
+///
+/// # Safety
+/// `words` must be null or point to `nwords` readable `u32` words. Non-null outputs
+/// (`out_nwords`, `out_mask`) must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_pso_tbuf_atomic_stage_alloc(
+    words: *const u32,
+    nwords: usize,
+    stage: u8,
+    out_nwords: *mut usize,
+    out_mask: *mut u64,
+) -> *mut u32 {
+    if !out_nwords.is_null() {
+        // SAFETY: caller guarantees `out_nwords` is writable when non-null.
+        unsafe { *out_nwords = 0 };
+    }
+    if !out_mask.is_null() {
+        // SAFETY: caller guarantees `out_mask` is writable when non-null.
+        unsafe { *out_mask = 0 };
+    }
+    if words.is_null() || nwords == 0 {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: caller guarantees `words` points to `nwords` readable words.
+    let slice = unsafe { c_words(words, nwords) };
+    let base = stage_binding_base(stage);
+    match std::panic::catch_unwind(|| rewrite_tbuf_atomics_base(slice, base)) {
+        Ok(Some(res)) => {
+            let mut n = 0usize;
+            // SAFETY: `n` is local writable storage; `to_c` allocates with `malloc`.
+            let ptr = unsafe { to_c(&res.words, &mut n) };
+            if ptr.is_null() {
+                return core::ptr::null_mut();
+            }
+            if !out_nwords.is_null() {
+                // SAFETY: caller guarantees `out_nwords` is writable when non-null.
+                unsafe { *out_nwords = n };
+            }
+            if !out_mask.is_null() {
+                // SAFETY: caller guarantees `out_mask` is writable when non-null.
+                unsafe { *out_mask = res.rewritten_bindings };
+            }
+            ptr
+        }
+        _ => core::ptr::null_mut(),
+    }
+}
+
+/// Maps `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5) to `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` (7)
+/// when `binding` is inside `stage`'s 64-slot window and its bit is set in `mask`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_tbuf_atomic_desc(desc: u8, binding: u16, stage: u8, mask: u64) -> u8 {
+    if mask != 0 && desc == VK_DESC_STORAGE_TEXEL_BUFFER {
+        let base = stage_binding_base(stage);
+        let b = u32::from(binding);
+        if b >= base && b < base.saturating_add(64) && ((mask >> (b - base)) & 1) != 0 {
+            return VK_DESC_STORAGE_BUFFER;
+        }
+    }
+    desc
 }
 
 /// C ABI of [`rewrite_tbuf_atomics`].

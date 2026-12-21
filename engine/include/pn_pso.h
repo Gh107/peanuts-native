@@ -1193,6 +1193,29 @@ uint32_t *pn_pso_table_pool_alloc(const uint32_t *w,
                                   size_t errn);
 
 /**
+ * C ABI of [`rewrite_tbuf_atomics_base`] for a shader stage ID (`dmsh_abi_vk.h`).
+ *
+ * Returns a `malloc`'d buffer owned by the caller (release with `free`) when rewritten,
+ * populating `*out_nwords` and `*out_mask` (when non-null). Returns null when unchanged,
+ * on fast-path skip, on null/empty input, or on error/panic.
+ *
+ * # Safety
+ * `words` must be null or point to `nwords` readable `u32` words. Non-null outputs
+ * (`out_nwords`, `out_mask`) must be writable.
+ */
+uint32_t *pn_pso_tbuf_atomic_stage_alloc(const uint32_t *words,
+                                         size_t nwords,
+                                         uint8_t stage,
+                                         size_t *out_nwords,
+                                         uint64_t *out_mask);
+
+/**
+ * Maps `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER` (5) to `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` (7)
+ * when `binding` is inside `stage`'s 64-slot window and its bit is set in `mask`.
+ */
+uint8_t pn_pso_tbuf_atomic_desc(uint8_t desc, uint16_t binding, uint8_t stage, uint64_t mask);
+
+/**
  * C ABI of [`rewrite_tbuf_atomics`].
  *
  * Returns:

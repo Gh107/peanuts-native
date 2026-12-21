@@ -678,6 +678,7 @@ typedef struct vka_shader {
     uint8_t idecl_views;                // its idecl formats are also the views of those images (DM_VK_IMG_DECL); without, idecl only tells img_retype what each access is
     uint8_t rs_fetch;                   // PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
     uint8_t dual_fail;                  // runtime dual-source synthesis failed; do not retry per draw
+    uint64_t tbuf_ssbo_mask;            // rewritten set-0 storage texel buffer bindings (relative to stage base)
 } vka_shader;
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
 // binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)
@@ -719,9 +720,6 @@ void vka_shader_relay_init(void);             // vka_dev.c: the texture pool rea
 void vka_shader_addr64_hook(int has_int64);    // PEANUTS: vka_dev.c, before vka_shader_pfb_hook: modules with address-only 64-bit integers made without them (DM_VK_I64_ADDR_LOWER)
 int vka_shader_centroid_loc(uint64_t key);
 int vka_is_ndve_key(uint64_t key);   // vka_draw.c   // the profile's centroid_input location of this pixel shader, -1 for none
-vka_shader *vka_shader_remap(vka_shader *s, uint64_t map);   // a pixel shader with its inputs moved / made constant for another mesh module (vka_spv_input_remap), NULL = refused
-void vka_shader_pfb_hook(void);               // vka_dev.c, once the device's functions are loaded: modules made from then on report their pool reads (vka_tex_pfb_flags)
-void vka_shader_addr64_hook(int has_int64);    // vka_dev.c, before vka_shader_pfb_hook: modules with address-only 64-bit integers made without them (DM_VK_I64_ADDR_LOWER)
 VkShaderModule vka_shader_pfb_pick(VkShaderModule m, int a2c, int alpha_func);   // a pixel module given early tests, or its twin without them for a pipeline that needs late ones
 uint32_t vka_shader_sg_pin(int stage);              // DMSH_VK_STAGE_*: the subgroup size its subgroup shaders' pipelines require (vka_shader.c sg_plan), 0 = none
 VkShaderModule vka_shader_cs_module(vka_shader *s);  // a compute shader's module: its DMSH_VK_MOD_SHUFFLE_LDS one where the device takes it (vka_shader.c shuffle_plan) and the shader does not run as one-invocation subgroups, else the base

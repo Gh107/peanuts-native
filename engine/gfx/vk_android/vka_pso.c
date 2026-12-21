@@ -173,7 +173,8 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
             const dmsh_vk_bind *b = &s->b[i];
             if (b->set != DMSH_VK_SET_DRAW || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL) continue;
             if (k.n == MAXB) { VRED_ONCE("more than %d set-0 bindings in one pipeline", MAXB); return 0; }
-            k.b[k.n].binding = b->binding; k.b[k.n].desc = b->desc; k.b[k.n].count = b->count ? b->count : 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage);
+            k.b[k.n].binding = b->binding; k.b[k.n].count = b->count ? b->count : 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage);
+            k.b[k.n].desc = pn_pso_tbuf_atomic_desc(b->desc, b->binding, s->e->stage, s->tbuf_ssbo_mask);
             ndesc += k.b[k.n].count; k.n++;
         }
         if (s->memu && k.n + 2 <= MAXB) {   // a task / mesh shader drawn through compute (vka_memu.c): the arena, and for its compute form the records and the push constant
@@ -219,7 +220,6 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
     pthread_mutex_unlock(&g_mu);
     return out->layout != VK_NULL_HANDLE;
 }
-
 
 // ---------- The pipeline cache ----------
 // DM_VK_PCACHE (restart): unset = $DM_TEMP/vk_pipelines[-<driver>]-fp0.bin (VKA_PCACHE_GEN); path = that file; 0 = cold run (nothing read/saved). DM_VK_GUEST_FPCR=1 keeps no file.

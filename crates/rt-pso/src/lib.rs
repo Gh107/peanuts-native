@@ -101,7 +101,11 @@ pub use spec_freeze::{pn_pso_spec_freeze, spec_fold, spec_freeze, spec_set};
 pub use subgroup_rows::{pn_pso_subgroup_rows, subgroup_rows};
 pub use subgroup_single::{pn_pso_subgroup_single_alloc, subgroup_single};
 pub use table_pool::{PnTabPool, pn_pso_table_pool_alloc, table_pool};
-pub use tbuf_atomic::{TbufAtomicResult, pn_pso_tbuf_atomic_rewrite, rewrite_tbuf_atomics};
+pub use tbuf_atomic::{
+    TbufAtomicResult, pn_pso_tbuf_atomic_desc, pn_pso_tbuf_atomic_rewrite,
+    pn_pso_tbuf_atomic_stage_alloc, rewrite_tbuf_atomics, rewrite_tbuf_atomics_base,
+    stage_binding_base,
+};
 pub use tf::{PnTfLayout, xfb};
 pub use vin_format::{pn_pso_vin_format, vin_format};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};

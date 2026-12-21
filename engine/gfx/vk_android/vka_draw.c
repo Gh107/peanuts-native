@@ -18,12 +18,16 @@
 #define DRAW_LIVE_I32(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (int)atomic_load_explicit(&l_->field, memory_order_relaxed) : (int)(def); })
 #define DRAW_LIVE_U32(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (uint32_t)atomic_load_explicit(&l_->field, memory_order_relaxed) : (uint32_t)(def); })
 #define DRAW_LIVE_F32(field, def) ({ struct PnLiveControls *l_ = vka_rt_live(); float f_ = (def); if (l_) { uint32_t b_ = atomic_load_explicit(&l_->field, memory_order_relaxed); memcpy(&f_, &b_, sizeof f_); } f_; })
+#define DRAW_CFG_GET(field, def) ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->draw.field : (def); })
+#define DRAW_STR_ID(id) (id)
 #else
 #define DRAW_DBG(mask) (0)
 #define DRAW_LIVE_BOOL(field, def) ((int)(def))
 #define DRAW_LIVE_I32(field, def) ((int)(def))
 #define DRAW_LIVE_U32(field, def) ((uint32_t)(def))
 #define DRAW_LIVE_F32(field, def) ((float)(def))
+#define DRAW_CFG_GET(field, def) (def)
+#define DRAW_STR_ID(id) (0u)
 #endif
 static inline uint64_t draw_log_from(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -66,31 +70,16 @@ static inline int keylist_match(uint32_t str_id, vka_keylist_cache *c, uint64_t 
     return 0;
 }
 static inline int draw_skip_key_hit(uint64_t key) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     static vka_keylist_cache c = { .gen = ~0u };
-    return keylist_match(PnConfigStrId_DrawSkipKey, &c, key, 0);
-#else
-    (void)key;
-    return 0;
-#endif
+    return keylist_match(DRAW_STR_ID(PnConfigStrId_DrawSkipKey), &c, key, 0);
 }
 static inline int bindlog_hit(uint64_t k0, uint64_t k1) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     static vka_keylist_cache c = { .gen = ~0u };
-    return keylist_match(PnConfigStrId_BindLog, &c, k0, k1);
-#else
-    (void)k0; (void)k1;
-    return 0;
-#endif
+    return keylist_match(DRAW_STR_ID(PnConfigStrId_BindLog), &c, k0, k1);
 }
 static inline int dispatch_skip_key_hit(uint64_t key) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     static vka_keylist_cache c = { .gen = ~0u };
-    return keylist_match(PnConfigStrId_DispatchSkipKey, &c, key, 0);
-#else
-    (void)key;
-    return 0;
-#endif
+    return keylist_match(DRAW_STR_ID(PnConfigStrId_DispatchSkipKey), &c, key, 0);
 }
 static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY)
 #include "vka_skipwarn.h"
@@ -115,7 +104,6 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include <stdlib.h>
 #include <time.h>
 #include <string.h>
-
 static VkCommandBuffer g_cb; static unsigned g_slot; static int g_prof, g_dyn_filter = 1, g_pass_keep = 1, g_vb_filter = 1;   // g_prof: this draw is timed (vka_draw)
 static int g_prof_all, g_prof_every;   // DM_VK_PROF: every draw timed; the pace line's sample (DM_VK_PACE_PROF): one draw in g_prof_every
 static int g_vin_skip = 1;             // DM_VK_VIN_SKIP (vin_build_kept)
@@ -1832,6 +1820,14 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
+static uint64_t sb_sparse_run(uint64_t addr, uint64_t want, int is_rw, uint64_t run, VkBuffer *b, VkDeviceSize *o) {
+    uint64_t ph;
+    if (!want || run >= want || nvn_sparse_run(addr, 1, &ph) <= 0) return run;
+    VkBuffer wb; VkDeviceSize wo;
+    uint64_t wr = vka_vwin_run(addr, want, is_rw, &wb, &wo);
+    if (!wr) return run;
+    *b = wb; *o = wo; return wr;
+}
 // PEANUTS: DM_VK_SB_UNBOUNDED (default 1, every game; 0: the declared size, as before): a storage buffer is bound with its whole placed run (up to the device's range)
 // whatever size the game declares, as a size of 0 is. The Switch does not bounds-check a shader's global memory, so a game can declare a size smaller than what its
 // shader reads and writes; Vulkan's range drops those stores and reads zeros. INAZUMA ELEVEN: Victory Road binds its luminance chain's buffers with size 4 and averages
@@ -1840,26 +1836,11 @@ uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
 static int ssbo_desc(uint64_t addr, uint64_t size, int is_rw, VkDescriptorBufferInfo *bi) {
     VkBuffer b; VkDeviceSize o;
     uint64_t want = size;   // the declared size: the sparse window below
-    int sb_unbounded = 1;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    const struct PnEngineConfig *cfg = vka_rt_cfg();
-    if (cfg) sb_unbounded = cfg->draw.sb_unbounded;
-#endif
-    if (sb_unbounded) size = 0;
+    if (DRAW_CFG_GET(sb_unbounded, 1)) size = 0;
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     // PEANUTS: a range of a virtual pool across several runs of physical memory, as one sparse buffer. Only an address that is in a virtual pool: any other buffer keeps the
     // first run (or, not placed, is counted below), so games without virtual pools bind as before (nvn_sparse_run is 0 at once while no virtual pool exists)
-    uint64_t ph;
-    if (want && run < want && nvn_sparse_run(addr, 1, &ph) > 0) {
-        VkBuffer wb;
-        VkDeviceSize wo;
-        uint64_t wr = vka_vwin_run(addr, want, is_rw, &wb, &wo);
-        if (wr) {
-            b = wb;
-            o = wo;
-            run = wr;
-        }
-    }
+    run = sb_sparse_run(addr, want, is_rw, run, &b, &o);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
     ub_trk_add(addr, run);
@@ -1954,11 +1935,7 @@ static uint32_t spill_bytes(const vka_shader *cs) {
 static int spill_buf(uint32_t slice) {
     static int failed;
     if (!g_spill.buf && !failed) {   // made once, at the first such dispatch (one try: a failure is logged once and their dispatches are skipped)
-        uint32_t spill_mb = 16u;
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        const struct PnEngineConfig *cfg = vka_rt_cfg();
-        if (cfg) spill_mb = cfg->draw.shared_spill_mb;
-#endif
+        uint32_t spill_mb = DRAW_CFG_GET(shared_spill_mb, 16u);
         VkDeviceSize cap = (VkDeviceSize)spill_mb << 20, lim = V.props.limits.maxStorageBufferRange;
         if (lim && cap > lim) cap = lim;
         if (cap < (VkDeviceSize)DMSH_VK_SHARED_MAX * 2) cap = (VkDeviceSize)DMSH_VK_SHARED_MAX * 2;   // at least one slice of any program the build moves (they declare under twice the limit)
@@ -1985,7 +1962,6 @@ static int gmem_log(VkDescriptorBufferInfo *bi) {
     memset(s.ptr, 0, n);
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;
 }
-
 // Placeholders for unbound images when the device has no null descriptors: 1x1 images of the shapes a shader may declare, zero (float, sint and uint views)
 VkImageView placeholder(uint8_t dim, int storage) {
     static vka_img *images[3][3]; static VkImageView cache[3][7][3];   // PEANUTS: shape and numeric class each own their image
@@ -2328,6 +2304,28 @@ static int csa_find(uint16_t binding, uint16_t elem, VkImageView *v, VkFormat *f
     return 0;
 }
 // PEANUTS end
+static int tbuf_ssbo_desc(const vka_shader *sh, const vka_res *r, VkDescriptorBufferInfo *bi) {
+    int tm = DRAW_LIVE_I32(tbuf_mode, 1);
+    if (!tm || tm == 2 || !r->tid) return 0;
+    uint64_t addr = 0, bytes = 0; VkFormat f; uint32_t texel;
+    int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
+    if (!vka_tex_id_tbuf_rec(r->tid, want, 1, &addr, &bytes, &f, &texel)) return 0;
+    VkBuffer b = VK_NULL_HANDLE; VkDeviceSize o = 0;
+    uint64_t run = sb_sparse_run(addr, bytes, 1, vka_gpu_addr_run(addr, bytes, &b, &o), &b, &o);
+    if (!b || !bytes || run < bytes || (V.sb_align > 1 && (o % V.sb_align))) {
+        VRED_ONCE("shader %016llx binding %u: atomic texel buffer %#llx (%llu bytes) unusable as storage buffer", (unsigned long long)sh->key, r->binding, (unsigned long long)addr, (unsigned long long)bytes);
+        return 0;
+    }
+    uint64_t range = bytes > V.sb_range ? V.sb_range : bytes;
+    ub_trk_add(addr, range);
+    if (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) {
+        if (DRAW_LIVE_BOOL(tbuf_gw, 1)) vka_tex_gw_tbuf(addr, range);
+        else vka_tex_gw_opaque(addr, range);
+        vka_shadow_note_write(addr, range);
+    }
+    *bi = (VkDescriptorBufferInfo){b, o, range};
+    return 1;
+}
 static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r, int n, int pool, c0_at *c0) {
     int tbuf_gw = vka_tex_gw_tbuf_has();   // PEANUTS(upstream-candidate)
     for (int i = 0; i < n; i++) {
@@ -2335,11 +2333,12 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
         uint32_t k = g_w.n;
         VkWriteDescriptorSet *w = &g_w.w[k]; VkDescriptorBufferInfo *bi = &g_w.bi[k]; VkDescriptorImageInfo *ii = &g_w.ii[k];
         g_w.ad[k] = r[i].what == VKA_R_BUF ? r[i].addr : 0; g_w.dim[k] = r[i].dim;
-        *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = r[i].binding, .dstArrayElement = r[i].elem, .descriptorCount = 1, .descriptorType = (VkDescriptorType)r[i].desc};
+        uint8_t desc = pn_pso_tbuf_atomic_desc(r[i].desc, r[i].binding, sh->e->stage, sh->tbuf_ssbo_mask);
+        *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = r[i].binding, .dstArrayElement = r[i].elem, .descriptorCount = 1, .descriptorType = (VkDescriptorType)desc};
         int ok = 1;
-        switch (r[i].desc) {
+        switch (desc) {
         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: {
-            int storage = r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            int storage = desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             switch (r[i].what) {
             case VKA_R_BUF: ok = storage ? ssbo_desc(r[i].addr, r[i].size, (r[i].flags & DMSH_VK_BF_RW) != 0, bi) : ubo_desc(r[i].addr, r[i].size, bi);
                 // A storage buffer bound shorter than the game bound it (a range of a virtual pool cut at the first run of physical memory, ssbo_desc): the shader's reads past what is bound are undefined
@@ -2383,6 +2382,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             case VKA_R_GMEM_MAP: ok = gmem_map(bi); if (ok) vka_ub_trk_mark_all(); break;
             case VKA_R_GMEM_LOG: ok = gmem_log(bi); break;
             case VKA_R_SHARED_SPILL: ok = st == 5 && g_spill_range && g_spill.buf; if (ok) *bi = (VkDescriptorBufferInfo){g_spill.buf, g_spill.off, g_spill_range}; break;
+            case VKA_R_IMG: case VKA_R_TBUF: ok = storage && tbuf_ssbo_desc(sh, &r[i], bi); break;
             default: ok = 0; break;
             }
             int has_null = V.null_desc && !(vka_hal_get()->quirks & PN_QUIRK_NO_NULL_DESCRIPTOR);

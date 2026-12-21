@@ -7,7 +7,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
-use rt_pso::tbuf_atomic::{pn_pso_tbuf_atomic_rewrite, rewrite_tbuf_atomics};
+use rt_pso::tbuf_atomic::{
+    pn_pso_tbuf_atomic_desc, pn_pso_tbuf_atomic_rewrite, pn_pso_tbuf_atomic_stage_alloc,
+    rewrite_tbuf_atomics, rewrite_tbuf_atomics_base, stage_binding_base,
+};
 
 unsafe extern "C" {
     fn free(p: *mut c_void);
@@ -628,4 +631,95 @@ fn constant_null_not_reused_as_struct_member_index() {
     assert!(saw_ac);
     validate_bound(&res.words);
     validate_with_spirv_val(&res.words, "vulkan1.1", "const_null_rewritten");
+}
+
+#[test]
+fn stage_binding_base_matches_dmsh_abi_vk() {
+    assert_eq!(stage_binding_base(0), 0); // VS
+    assert_eq!(stage_binding_base(1), 64); // TCS
+    assert_eq!(stage_binding_base(2), 128); // TES
+    assert_eq!(stage_binding_base(3), 192); // GS
+    assert_eq!(stage_binding_base(4), 256); // FS
+    assert_eq!(stage_binding_base(5), 0); // CS
+    assert_eq!(stage_binding_base(6), 64); // TS
+    assert_eq!(stage_binding_base(7), 0); // MS
+    assert_eq!(stage_binding_base(255), 0); // unknown fallback
+}
+
+#[test]
+fn rewrites_fs_and_gs_binding_windows_and_validates() {
+    // FS window: 256..319
+    let fs_in = build_atomic_tbuf_module(SPV_1_3, Some(0), 256 + 11, false, 5, 33, 0, true, false);
+    let fs_res = rewrite_tbuf_atomics_base(&fs_in, stage_binding_base(4)).expect("fs rewritten");
+    assert_eq!(fs_res.rewritten_bindings, 1u64 << 11);
+    assert_eq!(count_op(&fs_res.words, OP_IMAGE_TEXEL_POINTER), 0);
+    assert_eq!(var_storage_class(&fs_res.words, 20), Some(SC_STORAGE_BUFFER));
+    validate_bound(&fs_res.words);
+    validate_with_spirv_val(&fs_res.words, "vulkan1.1", "fs_window_rewritten");
+    // Out of FS window (binding 255 or 320) -> skipped
+    assert!(rewrite_tbuf_atomics_base(
+        &build_atomic_tbuf_module(SPV_1_3, Some(0), 255, false, 5, 33, 0, false, false),
+        256
+    )
+    .is_none());
+    assert!(rewrite_tbuf_atomics_base(
+        &build_atomic_tbuf_module(SPV_1_3, Some(0), 320, false, 5, 33, 0, false, false),
+        256
+    )
+    .is_none());
+
+    // GS window: 192..255
+    let gs_in = build_atomic_tbuf_module(SPV_1_3, Some(0), 192 + 63, true, 5, 24, 0, false, false);
+    let gs_res = rewrite_tbuf_atomics_base(&gs_in, stage_binding_base(3)).expect("gs rewritten");
+    assert_eq!(gs_res.rewritten_bindings, 1u64 << 63);
+    assert_eq!(count_op(&gs_res.words, OP_IMAGE_TEXEL_POINTER), 0);
+    assert_eq!(var_storage_class(&gs_res.words, 20), Some(SC_STORAGE_BUFFER));
+    validate_bound(&gs_res.words);
+    validate_with_spirv_val(&gs_res.words, "vulkan1.1", "gs_window_rewritten");
+}
+
+#[test]
+fn stage_alloc_and_desc_ffi_behavior() {
+    let mut out_nw: usize = 77;
+    let mut out_mask: u64 = 77;
+
+    // Null input zeroes outputs and returns null.
+    let p_null = unsafe {
+        pn_pso_tbuf_atomic_stage_alloc(core::ptr::null(), 0, 4, &mut out_nw, &mut out_mask)
+    };
+    assert!(p_null.is_null());
+    assert_eq!(out_nw, 0);
+    assert_eq!(out_mask, 0);
+
+    // FS module with binding 261 (slot 5 in FS window 256..319).
+    let fs_mod = build_atomic_tbuf_module(SPV_1_3, Some(0), 261, false, 5, 33, 0, false, false);
+    // Wrong stage (GS = 3, window 192..255) -> null, zeroed outputs.
+    let p_wrong = unsafe {
+        pn_pso_tbuf_atomic_stage_alloc(fs_mod.as_ptr(), fs_mod.len(), 3, &mut out_nw, &mut out_mask)
+    };
+    assert!(p_wrong.is_null());
+    assert_eq!(out_nw, 0);
+    assert_eq!(out_mask, 0);
+
+    // Right stage (FS = 4, window 256..319) -> rewritten malloc buffer.
+    let p_ok = unsafe {
+        pn_pso_tbuf_atomic_stage_alloc(fs_mod.as_ptr(), fs_mod.len(), 4, &mut out_nw, &mut out_mask)
+    };
+    assert!(!p_ok.is_null());
+    assert!(out_nw >= fs_mod.len());
+    assert_eq!(out_mask, 1u64 << 5);
+    let rewritten = unsafe { core::slice::from_raw_parts(p_ok, out_nw) };
+    validate_with_spirv_val(rewritten, "vulkan1.1", "ffi_stage_fs_rewritten");
+    unsafe { free(p_ok.cast::<c_void>()) };
+
+    // pn_pso_tbuf_atomic_desc checks:
+    let mask = 1u64 << 5;
+    assert_eq!(pn_pso_tbuf_atomic_desc(5, 261, 4, mask), 7); // positive FS hit
+    assert_eq!(pn_pso_tbuf_atomic_desc(5, 262, 4, mask), 5); // negative: wrong bit
+    assert_eq!(pn_pso_tbuf_atomic_desc(5, 261, 4, 0), 5); // mask = 0
+    assert_eq!(pn_pso_tbuf_atomic_desc(4, 261, 4, mask), 4); // wrong desc (UNIFORM_TEXEL_BUFFER)
+    assert_eq!(pn_pso_tbuf_atomic_desc(5, 261, 3, mask), 5); // wrong stage window (GS)
+    assert_eq!(pn_pso_tbuf_atomic_desc(5, 5, 5, mask), 7); // positive CS hit
+    assert_eq!(pn_pso_tbuf_atomic_desc(5, 197, 3, mask), 7); // positive GS hit
+    assert_eq!(pn_pso_tbuf_atomic_desc(5, 69, 6, mask), 7); // positive TS hit
 }
