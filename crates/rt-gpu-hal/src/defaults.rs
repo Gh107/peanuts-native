@@ -193,7 +193,8 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         pso_single_slot: turnip || mali_stock,
         cs_warm: turnip,
         terrain_normal_centroid: turnip,
-        dyn_filter: !old,
+        // Arm proprietary Mali (r40p0 verified) has a mid-pass dynamic-state tracking bug.
+        dyn_filter: !old && !mali_stock,
         push_delta: turnip || qcom,
         mesh_prepass_skip: qcom,
         d16_depth_split: turnip,

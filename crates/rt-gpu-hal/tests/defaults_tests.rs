@@ -42,7 +42,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         pso_single_slot: t || m,                  // vka_pso.c gate_cap (Turnip + MaliStock)
         cs_warm: t,                               // vka_pso.c cw_start
         terrain_normal_centroid: t, // vka_pso.c (PR #164)
-        dyn_filter: !old,                         // vka_draw.c
+        dyn_filter: !old && !m,                   // vka_draw.c (off on MaliStock)
         push_delta: t || q,                       // vka_draw.c push_same
         mesh_prepass_skip: q,                     // vka_draw.c mesh_cut (with !memu)
         d16_depth_split: t,                       // vka_draw.c
@@ -357,6 +357,20 @@ fn mali_r49_and_newer_caps_prewarm_threads_to_one() {
         1
     );
     assert_eq!(hal(arm, VK_VENDOR_ARM, 50 << 22, false).prewarm_threads, 1);
+}
+
+#[test]
+fn mali_stock_disables_dyn_filter_by_default() {
+    assert!(!hal(VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 0x0a00_0000, false).dyn_filter);
+    assert!(!hal(VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 49 << 22, false).dyn_filter);
+    assert!(hal(VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, 0x0680_2063, false).dyn_filter);
+    assert!(hal(VK_DRIVER_ID_MESA_PANVK, VK_VENDOR_ARM, 0x0686_3063, false).dyn_filter);
+    assert!(
+        !hal(VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_VENDOR_QUALCOMM, QCOM_512_676, false).dyn_filter
+    );
+    assert!(
+        hal(VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_VENDOR_QUALCOMM, QCOM_512_800, false).dyn_filter
+    );
 }
 
 #[test]
