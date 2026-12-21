@@ -22,6 +22,10 @@ static int has_ent(const pn_sw_ent *e, size_t n, uint64_t h, int age) {
 int main(void) {
     // the set: added once, found with or without bit 0, grown past its first size
     uint64_t *set = NULL; size_t cap = 0, n = 0;
+    CHECK(pn_pw_set_insert(&set, &cap, &n, 0x10));
+    CHECK(pn_pw_set_insert(&set, &cap, &n, 0x11));
+    CHECK(pn_pw_set_insert(&set, &cap, &n, 0) && !pn_pw_set_insert(&set, &cap, &n, 1));
+    free(set); set = NULL; cap = n = 0;
     CHECK(pn_sw_set_add(&set, &cap, &n, 0x10) == 1);
     CHECK(pn_sw_set_add(&set, &cap, &n, 0x11) == 0);   // the same hash with bit 0 set: 0 is an empty slot, every hash is stored with bit 0
     CHECK(pn_sw_set_has(set, cap, 0x10) && pn_sw_set_has(set, cap, 0x11) && !pn_sw_set_has(set, cap, 0x20));

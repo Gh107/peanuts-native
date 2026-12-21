@@ -20,8 +20,9 @@ typedef struct { uint64_t h; uint8_t age, pad[7]; } pn_sw_ent;
 _Static_assert(sizeof(pn_sw_hdr) == 24 && sizeof(pn_sw_ent) == 16, "file records");
 
 // A set of hashes (open addressing, a power of two slots, at most half full): 1 = added, 0 = there already (or no memory)
-static inline int pn_sw_set_add(uint64_t **set, size_t *cap, size_t *n, uint64_t h) {
-    h |= 1;
+static inline int pn_pw_set_insert(uint64_t **set, size_t *cap, size_t *n, uint64_t h) {
+    if (!h)
+        h = 1;
     if (2 * (*n + 1) > *cap) {
         size_t nc = *cap ? 2 * *cap : 1024; uint64_t *t = (uint64_t *)calloc(nc, sizeof *t); if (!t) return 0;
         for (size_t i = 0; i < *cap; i++) if ((*set)[i]) { size_t j = (*set)[i] & (nc - 1); while (t[j]) j = (j + 1) & (nc - 1); t[j] = (*set)[i]; }
@@ -31,6 +32,10 @@ static inline int pn_sw_set_add(uint64_t **set, size_t *cap, size_t *n, uint64_t
     for (; (*set)[j]; j = (j + 1) & (*cap - 1)) if ((*set)[j] == h) return 0;
     (*set)[j] = h; (*n)++;
     return 1;
+}
+// The prewarm list preserves even hashes. Only the .hot format reserves bit zero.
+static inline int pn_sw_set_add(uint64_t **set, size_t *cap, size_t *n, uint64_t h) {
+    return pn_pw_set_insert(set, cap, n, h | 1);
 }
 static inline int pn_sw_set_has(const uint64_t *set, size_t cap, uint64_t h) {
     if (!cap) return 0;

@@ -1413,15 +1413,7 @@ static size_t *g_pw_offsets; static uint32_t g_pw_limit, g_pw_mesh_count;   // o
 static _Atomic uint32_t g_pw_next, g_pw_next_mesh, g_pw_tix, g_pw_done, g_pw_made, g_pw_had, g_pw_bad; static uint64_t g_pw_t0; static uint32_t g_pw_seed_n;
 static size_t pw_size(const pwrec *r) { return vka_pw_size(r); }
 static int pw_set_add(uint64_t h) {   // 1 = new
-    if (!h) h = 1;
-    if (2 * (g_pw_setn + 1) > g_pw_setcap) {
-        size_t nc = g_pw_setcap ? 2 * g_pw_setcap : 1024; uint64_t *n = calloc(nc, sizeof *n); if (!n) return 0;
-        for (size_t i = 0; i < g_pw_setcap; i++) if (g_pw_set[i]) { size_t j = g_pw_set[i] & (nc - 1); while (n[j]) j = (j + 1) & (nc - 1); n[j] = g_pw_set[i]; }
-        free(g_pw_set); g_pw_set = n; g_pw_setcap = nc;
-    }
-    size_t j = h & (g_pw_setcap - 1);
-    for (; g_pw_set[j]; j = (j + 1) & (g_pw_setcap - 1)) if (g_pw_set[j] == h) return 0;
-    g_pw_set[j] = h; g_pw_setn++; return 1;
+    return pn_pw_set_insert(&g_pw_set, &g_pw_setcap, &g_pw_setn, h);
 }
 // Every record is kept in memory for the run (the loaded ones first, then the new ones); DM_VK_PREWARM_KEEP applies when the list is written (pw_save keeps the newest).
 // The cap was checked here against the count including the loaded records, so a list that had reached it took no new key ever again: it froze
