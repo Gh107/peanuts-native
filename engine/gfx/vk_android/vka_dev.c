@@ -1680,9 +1680,8 @@ void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
 
 // ---------- Upload batches ----------
 // The first content of an image the replay makes (its upload from guest memory, or its clear) is recorded into a command buffer of its own, an upload batch, instead of
-// the submission being recorded. The batch goes to the queue when its staging passes 64 MiB and always before the replay's next part
-// or submission goes (vka_exec.c: chunk, vka_rp_sub_commit), so the queue runs it before every command that uses the image; it ends with a full barrier, whose second
-// scope covers every later submission. Its staging retires when the GPU reaches the batch's value on the upload timeline, not at the fence of the submission it was made
+// the submission being recorded. The batch goes to the queue when its staging passes 64 MiB and always before the replay's next part or submission goes
+// (vka_exec.c: chunk, vka_rp_sub_commit), so the queue runs it before every command that uses the image; it ends with a full barrier, whose second scope covers every later submission. Its staging retires when the GPU reaches the batch's value on the upload timeline, not at the fence of the submission it was made
 // in: one submission that makes hundreds of images (Mario Kart World 1.8.0 at boot: 29,000 images, 1.5 GB of staging in one submission) no longer holds all of it.
 // When the batches in flight hold more than DM_VK_UPLOAD_INFLIGHT_MB (live, default 256) of staging, the replay thread waits for the oldest. Only a new image is safe here:
 // nothing recorded earlier in the submission reads it (a re-upload of a live image stays in the submission, in order with the draws before it).
@@ -1736,6 +1735,7 @@ VkCommandBuffer vka_up_cur(VkCommandBuffer cb) {   // the open batch when cb was
     if (g_ui >= 0) return g_ub[g_ui].cb;
     VkCommandBuffer n = vka_up_begin(); return n ? n : up_fallback();
 }
+int vka_up_is_open(VkCommandBuffer cb) { return g_ui >= 0 && cb == g_ub[g_ui].cb; }
 VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
     if (g_ui < 0 || cb != g_ub[g_ui].cb) return cb;
     pthread_mutex_lock(&g_smu); VkDeviceSize n = g_ubytes; pthread_mutex_unlock(&g_smu);

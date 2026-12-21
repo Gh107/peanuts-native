@@ -271,11 +271,11 @@ void vka_scratch_trim_urgent(uint64_t idle_cap_bytes);   // trim idle staging bl
 // Upload batches (vka_dev.c): a new image's first content recorded into a command buffer of its own, whose staging retires on its own completion. Replay thread only.
 // vka_up_begin: the open batch (begun when none; NULL = none, record into the submission), and vka_scratch on this thread takes the batch's staging until vka_up_end.
 // vka_up_point: in an upload's loop, cb itself, or, when cb is the batch and its staging has passed the batch budget, the batch sent and the next one (NULL: none could
-// be begun, the upload stops). vka_up_cur: after such a loop, the open batch when cb was a batch. vka_up_flush: the open batch to the queue (before every part or
-// submission the replay hands to the queue)
+// be begun, the upload stops). vka_up_cur: after such a loop, the open batch when cb was a batch. vka_up_flush: the open batch to the queue (before every part or submission).
 extern _Thread_local int vka_scr_up;
 VkCommandBuffer vka_up_begin(void);
 void vka_up_end(void);
+int vka_up_is_open(VkCommandBuffer cb);
 VkCommandBuffer vka_up_point(VkCommandBuffer cb);
 VkCommandBuffer vka_up_cur(VkCommandBuffer cb);
 void vka_up_flush(void);
