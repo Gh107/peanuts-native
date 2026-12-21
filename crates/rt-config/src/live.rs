@@ -400,6 +400,8 @@ pub struct PnLiveControls {
     pub done_last: AtomicBool,
     /// `DM_VK_GPU_FLOOR_ADPF`: allow ADPF GPU clock floor fallback (default `true`).
     pub gpu_floor_adpf: AtomicBool,
+    /// `DM_VK_GPU_FLOOR_SMOOTH`: smooth 60 Hz host-DCVS hysteresis (default `false`).
+    pub gpu_floor_smooth: AtomicBool,
     /// `DM_VK_GPL_PROBE`: probe refused pre-rasterization GPLs (default `false`).
     pub gpl_probe: AtomicBool,
     /// `DM_VK_GPL_OPT`: build optimized pipelines in background for linked GPLs (default `true`).
@@ -768,6 +770,7 @@ impl PnLiveControls {
             tl_poll: AtomicBool::new(false),
             done_last: AtomicBool::new(false),
             gpu_floor_adpf: AtomicBool::new(true),
+            gpu_floor_smooth: AtomicBool::new(false),
             gpl_probe: AtomicBool::new(false),
             gpl_opt: AtomicBool::new(true),
             pso_prefetch: AtomicBool::new(true),
@@ -1163,6 +1166,9 @@ impl PnLiveControls {
             "DM_VK_GPU_FLOOR_OVER" => {
                 let ms = v.and_then(parse_c_f32).unwrap_or(0.5);
                 self.gpu_floor_over_ms_bits.store(ms.to_bits(), Ordering::Release);
+            }
+            "DM_VK_GPU_FLOOR_SMOOTH" => {
+                self.gpu_floor_smooth.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_LOG" => {
                 let lv = v.and_then(parse_c_u32).unwrap_or(0);
@@ -1944,6 +1950,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_GPU_FLOOR_HI",
     "DM_VK_GPU_FLOOR_LO",
     "DM_VK_GPU_FLOOR_OVER",
+    "DM_VK_GPU_FLOOR_SMOOTH",
     "DM_VK_GPU_FLOOR_LOG",
     "PN_GPU_FLOOR_BEAT",
     "PN_GPU_FLOOR_BEAT_MS",

@@ -12,6 +12,7 @@
 
 pub mod audio;
 pub mod conceal;
+pub mod gpu_floor;
 pub mod watchdog;
 
 pub use audio::{
@@ -28,6 +29,14 @@ pub use audio::{
 pub use conceal::{
     PN_AUDIO_CONCEAL_FRAMES, PN_AUDIO_CONCEAL_MAX_CHANNELS, PnAudioConceal,
     pn_sched_audio_conceal_fill,
+};
+pub use gpu_floor::{
+    PnGpuFloorBackend, PnGpuFloorConfig, PnGpuFloorController, PnGpuFloorDecision,
+    PnGpuFloorSample, PnGpuFloorStats, adjust_span_for_order_wait, clamp_floor_pct,
+    clamp_period_with_cap, p90_ms_from_ns, pn_sched_gpu_floor_clamp_period,
+    pn_sched_gpu_floor_init, pn_sched_gpu_floor_p90_ms, pn_sched_gpu_floor_step,
+    pn_sched_gpu_floor_take_stats, pn_sched_gpu_floor_trimmed_present_avg_ms,
+    trimmed_present_avg_ms,
 };
 pub use watchdog::{
     PN_WATCHDOG_DEFAULT_PERIOD_MS, PN_WATCHDOG_FAST_SLICE_MS, PN_WATCHDOG_IDLE_SLICE_MS,

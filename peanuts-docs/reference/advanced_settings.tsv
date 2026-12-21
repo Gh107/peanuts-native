@@ -425,6 +425,7 @@ DM_VK_GPU_FLOOR_LO	developer	Graphics			text			both
 DM_VK_GPU_FLOOR_LOG	developer	Diagnostics			text			both						
 DM_VK_GPU_FLOOR_OVER	developer	Graphics			text			both						
 DM_VK_GPU_FLOOR_PERIOD	developer	Graphics			text			both						
+DM_VK_GPU_FLOOR_SMOOTH	developer	Graphics			bool			both						
 DM_VK_GPU_FLOOR_VIA	developer	Graphics			text			both						
 DM_VK_GPU_TIME_JOB	developer	Graphics			text			both						
 DM_VK_GSR2_CLARITY	developer	Graphics			text			both						

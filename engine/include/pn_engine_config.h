@@ -1533,6 +1533,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) gpu_floor_adpf;
     /**
+     * `DM_VK_GPU_FLOOR_SMOOTH`: smooth 60 Hz host-DCVS hysteresis (default `false`).
+     */
+    PN_ATOMIC(bool) gpu_floor_smooth;
+    /**
      * `DM_VK_GPL_PROBE`: probe refused pre-rasterization GPLs (default `false`).
      */
     PN_ATOMIC(bool) gpl_probe;

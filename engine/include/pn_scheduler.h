@@ -108,6 +108,32 @@ typedef enum PnAudioUpdateStep {
 } PnAudioUpdateStep;
 
 /**
+ * Driver-agnostic classification of the active GPU clock floor transport.
+ */
+typedef enum PnGpuFloorBackend {
+    /**
+     * Vulkan queue performance hint extension (`VK_QCOM_queue_perf_hint`).
+     */
+    PnGpuFloorBackend_QcomQueueHint = 0,
+    /**
+     * Direct KGSL kernel ioctl with GMU DCVS (accepts percentage floor levels).
+     */
+    PnGpuFloorBackend_KgslGmu = 1,
+    /**
+     * Direct KGSL kernel ioctl with host DCVS (binary: default governor or highest clock).
+     */
+    PnGpuFloorBackend_KgslHostDcvs = 2,
+    /**
+     * Android Dynamic Performance Framework (`ADPF`) session reporting.
+     */
+    PnGpuFloorBackend_Adpf = 3,
+    /**
+     * No GPU clock floor backend active.
+     */
+    PnGpuFloorBackend_None = 4,
+} PnGpuFloorBackend;
+
+/**
  * What the look decides.
  */
 typedef enum PnWatchdogAction {
@@ -222,6 +248,88 @@ typedef struct PnAudioConceal {
 } PnAudioConceal;
 
 /**
+ * Stateful hysteresis controller for automatic GPU clock floor scaling.
+ */
+typedef struct PnGpuFloorController {
+    int32_t cur;
+    uint64_t last_f;
+    uint64_t changed_f;
+    uint64_t hold_until;
+    uint64_t backoff;
+    uint64_t lowered_f;
+    uint32_t gpu_tight;
+    uint32_t over_streak;
+    uint64_t frame_buckets[5];
+    double p90_sum;
+    uint64_t p90_n;
+} PnGpuFloorController;
+
+/**
+ * Configuration snapshot passed to [`PnGpuFloorController::step`] on each frame.
+ */
+typedef struct PnGpuFloorConfig {
+    enum PnGpuFloorBackend backend;
+    int32_t top_pct;
+    double period_ms;
+    double hi_ms;
+    /**
+     * Negative means unset (use default 5.0 ms / 20% of period for GPU drop).
+     */
+    double lo_ms_env;
+    /**
+     * Negative means unset (use `min(period_ms * 0.03, 0.5)`).
+     */
+    double over_ms_env;
+    /**
+     * Enable 6-frame raise debounce, 65% GPU busy bar, and 600-frame backoff window
+     * on host-DCVS backends (`DM_VK_GPU_FLOOR_SMOOTH`).
+     */
+    bool smooth_hysteresis;
+} PnGpuFloorConfig;
+
+/**
+ * Per-frame timing observations passed to [`PnGpuFloorController::step`].
+ */
+typedef struct PnGpuFloorSample {
+    uint64_t frame;
+    /**
+     * 90th-percentile recording-start-to-GPU-end span (ms), valid when `has_span_p90` is true.
+     */
+    double span_p90_ms;
+    /**
+     * 90th-percentile pure GPU time (ms), valid when `has_gpu_p90` is true.
+     */
+    double gpu_p90_ms;
+    /**
+     * Trimmed mean present-to-present interval (ms), valid when `has_present_avg` is true.
+     */
+    double present_avg_ms;
+    bool has_span_p90;
+    bool has_gpu_p90;
+    bool has_present_avg;
+} PnGpuFloorSample;
+
+/**
+ * Result of a single [`PnGpuFloorController::step`] evaluation.
+ */
+typedef struct PnGpuFloorDecision {
+    int32_t cur_pct;
+    int32_t prev_pct;
+    bool changed;
+    double span_p90_ms;
+    double period_ms;
+} PnGpuFloorDecision;
+
+/**
+ * Aggregated statistics snapshot returned by [`PnGpuFloorController::take_stats`].
+ */
+typedef struct PnGpuFloorStats {
+    uint64_t total_frames;
+    double bucket_pcts[5];
+    double avg_p90_ms;
+} PnGpuFloorStats;
+
+/**
  * The watchdog's state between looks.
  */
 typedef struct PnWatchdog {
@@ -334,6 +442,68 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
                                  uint64_t data,
                                  uint64_t gap,
                                  uint32_t ch);
+
+/**
+ * Initializes a [`PnGpuFloorController`] in place.
+ *
+ * # Safety
+ * `ctl` is null or points to writable storage.
+ */
+void pn_sched_gpu_floor_init(struct PnGpuFloorController *ctl);
+
+/**
+ * Evaluates one frame of the GPU clock floor hysteresis controller.
+ *
+ * Returns `false` if any pointer is null or if evaluation panics.
+ *
+ * # Safety
+ * `ctl`, `cfg`, `sample`, and `out` are null or point to valid objects.
+ */
+bool pn_sched_gpu_floor_step(struct PnGpuFloorController *ctl,
+                             const struct PnGpuFloorConfig *cfg,
+                             const struct PnGpuFloorSample *sample,
+                             struct PnGpuFloorDecision *out);
+
+/**
+ * Snapshots and resets the accumulated floor stats into `*out`.
+ *
+ * Returns `true` when at least one frame was recorded, `false` otherwise or on null pointers.
+ *
+ * # Safety
+ * `ctl` and `out` are null or point to valid objects.
+ */
+bool pn_sched_gpu_floor_take_stats(struct PnGpuFloorController *ctl, struct PnGpuFloorStats *out);
+
+/**
+ * Computes the 90th-percentile duration in ms from nanosecond samples (sorts in place).
+ *
+ * Returns `false` when fewer than 20 samples are provided or on null pointers.
+ *
+ * # Safety
+ * `samples` must be valid for `len` mutable `u64` elements when `len > 0`; `out_ms` must be null or writable.
+ */
+bool pn_sched_gpu_floor_p90_ms(uint64_t *samples,
+                               size_t len,
+                               double *out_ms);
+
+/**
+ * Computes the trimmed mean present interval in ms from nanosecond samples (sorts in place).
+ *
+ * Drops the single largest sample and caps remaining samples at `2 * period_ms`.
+ * Returns `false` when fewer than 20 samples are provided or on null pointers.
+ *
+ * # Safety
+ * `samples` must be valid for `len` mutable `u64` elements when `len > 0`; `out_ms` must be null or writable.
+ */
+bool pn_sched_gpu_floor_trimmed_present_avg_ms(uint64_t *samples,
+                                               size_t len,
+                                               double period_ms,
+                                               double *out_ms);
+
+/**
+ * Applies an active FPS cap to a target frame period (ns), returning the longer period.
+ */
+int64_t pn_sched_gpu_floor_clamp_period(int64_t period_ns, int32_t cap_fps);
 
 /**
  * # Safety

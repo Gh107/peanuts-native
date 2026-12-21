@@ -7,6 +7,7 @@ no_includes = true
 sys_includes = ["stddef.h", "stdint.h", "stdbool.h"]
 tab_width = 4
 style = "both"
+usize_is_size_t = true
 trailer = """
 /* PN_SCHED(call, fallback): the call where the host links rt-scheduler (PN_HAS_RT_SCHEDULER), else the fallback; the call is not compiled without it */
 #if defined(PN_HAS_RT_SCHEDULER) && PN_HAS_RT_SCHEDULER
@@ -31,6 +32,12 @@ include = [
     "PnWatchdog",
     "PnWatchdogInput",
     "PnWatchdogAction",
+    "PnGpuFloorBackend",
+    "PnGpuFloorConfig",
+    "PnGpuFloorSample",
+    "PnGpuFloorDecision",
+    "PnGpuFloorStats",
+    "PnGpuFloorController",
 ]
 
 [enum]

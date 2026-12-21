@@ -16,13 +16,23 @@ class FloorAuto(unittest.TestCase):
         end = dev_src.index('void vka_floor_stats(', start)
         dev_block = dev_src[start:end]
 
+        lib_path = ROOT / 'crates' / 'target' / 'debug' / 'librt_scheduler.a'
+        if not lib_path.is_file():
+            built_rs = subprocess.run(
+                ['cargo', 'build', '--manifest-path', str(ROOT / 'crates' / 'Cargo.toml'), '-p', 'rt-scheduler', '--locked'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(built_rs.returncode, 0, built_rs.stderr)
+
         harness = r'''
 #include <assert.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pn_scheduler.h"
 
 static struct { int perf_hint; } V = {0};
 static int g_lim = 60;
@@ -247,7 +257,9 @@ int main(int argc, char **argv) {
             src, exe = Path(td) / 'floor_auto.c', Path(td) / 'floor_auto'
             src.write_text(harness)
             built = subprocess.run(
-                ['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-address', str(src), '-o', str(exe)],
+                ['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-address',
+                 '-DPN_HAS_RT_SCHEDULER=1', f'-I{ROOT / "engine" / "include"}',
+                 str(src), str(lib_path), '-lpthread', '-ldl', '-lm', '-o', str(exe)],
                 capture_output=True, text=True,
             )
             self.assertEqual(built.returncode, 0, built.stderr)

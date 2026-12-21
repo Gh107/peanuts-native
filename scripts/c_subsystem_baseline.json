@@ -169,7 +169,7 @@
     "engine/gfx/vk_android/vka_capture.h": 49,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
-    "engine/gfx/vk_android/vka_conformance.c": 2503,
+    "engine/gfx/vk_android/vka_conformance.c": 2502,
     "engine/gfx/vk_android/vka_csalias.h": 63,
     "engine/gfx/vk_android/vka_ctl.c": 599,
     "engine/gfx/vk_android/vka_ctlenv.h": {
@@ -178,10 +178,7 @@
     },
     "engine/gfx/vk_android/vka_cubeview.h": 21,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
-    "engine/gfx/vk_android/vka_dev.c": {
-      "ceiling": 2146,
-      "exception": "ASTC 4x4 and Path B format probes, vka_after_drain in vka_fence_cpu, vka_scratch_trim_urgent, weak vka_bcn_astc_destroy"
-    },
+    "engine/gfx/vk_android/vka_dev.c": 2113,
     "engine/gfx/vk_android/vka_dgate.h": 28,
     "engine/gfx/vk_android/vka_dgates.h": 9,
     "engine/gfx/vk_android/vka_dlss.c": 258,
@@ -265,10 +262,7 @@
     "engine/gfx/vk_android/vka_livemap.h": 63,
     "engine/gfx/vk_android/vka_mapbudget.h": 153,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
-    "engine/gfx/vk_android/vka_mem.c": {
-      "ceiling": 2890,
-      "exception": "upstream/dev intake ba5eb6f58a; sl_work refcount fix, adjacent join combining, aged hole-punch sweep, vka_fileback_bytes, and deferred texture pool flush"
-    },
+    "engine/gfx/vk_android/vka_mem.c": 2889,
     "engine/gfx/vk_android/vka_memu.c": 220,
     "engine/gfx/vk_android/vka_memu.h": 34,
     "engine/gfx/vk_android/vka_memu_abi.h": 57,
@@ -306,7 +300,7 @@
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": {
-      "ceiling": 3877,
+      "ceiling": 3854,
       "exception": "pn_prep_budget_step controller, sharded g_pcl_active, mallopt(M_PURGE), worker recycling, and post-Skip 2560 MiB floor"
     },
     "engine/gfx/vk_android/vka_psogate.h": 73,
@@ -480,10 +474,7 @@
     "engine/host/hle_sdk16.c": 552,
     "engine/host/hle_sdkinit.c": 15,
     "engine/host/hle_sf.c": 221,
-    "engine/host/hle_svc.c": {
-      "ceiling": 1048,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/host/hle_svc.c": 1047,
     "engine/host/hle_swkbd.c": 402,
     "engine/host/hle_table.c": 14,
     "engine/host/hle_thread.c": 2032,
@@ -624,7 +615,7 @@
     "engine/host/tests/t_android_soft.c": 62,
     "engine/host/tests/t_android_spanix.c": 346,
     "engine/host/tests/t_android_sparse_plain.c": 48,
-    "engine/host/tests/t_android_spvpatch.c": 1298,
+    "engine/host/tests/t_android_spvpatch.c": 1297,
     "engine/host/tests/t_android_t2tpath.c": 40,
     "engine/host/tests/t_android_tbstatic.c": 133,
     "engine/host/tests/t_android_tbuf.c": 150,
