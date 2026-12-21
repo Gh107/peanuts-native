@@ -4,7 +4,7 @@
 
 This change covers two independent memory-handling improvements:
 
-1. **Consistent `used_beside_heap()` accounting (`engine/host/hle_svc.c`):** `SetHeapSize`, `MapPhysicalMemory`, and `GetInfo(I_UsedMem / I_UsedNonSys)` all compute non-heap used memory through a single helper. `SetHeapSize` stays capped at `APP_POOL` and preserves its `image_bytes()` guard.
+1. **Consistent `used_beside_heap()` accounting (`engine/host/hle_svc.c`):** `SetHeapSize`, `MapPhysicalMemory`, and `GetInfo(I_UsedMem / I_UsedNonSys)` all compute non-heap used memory through a single helper. `SetHeapSize` keeps its `image_bytes()` guard against `APP_POOL` and checks `used_beside_heap()` against `g_ml_pool` when `g_ml` is active.
 2. **Lock-free Android memory-pressure bridge (`GameActivity` -> `Native` -> `nxlaunch.c` -> `input_android.c`):** `onTrimMemory`, `onLowMemory`, and `onResume` (when clearing a background/UI-hidden trim level `>= 20`) forward Android trim levels through a weak C hook (`pn_hal_os_trim`) with zero locks, zero heap allocations, and zero `/proc` I/O on the UI thread.
 
 ## 1. `used_beside_heap()` consistency in `hle_svc.c`
@@ -28,7 +28,7 @@ static uint64_t used_beside_heap(void) {
 
 All three call sites now use `used_beside_heap()`:
 
-- **`SetHeapSize` (SVC `0x01`):** stays capped at `APP_POOL` (preserving the `map_limit.h` contract and `games/profile_guess.py` log parsing). It keeps the `image_bytes()` check against `APP_POOL` with its `[mem] SetHeapSize %#zx + modules %#zx > app pool %#llx` log format, and then checks `used_beside_heap()` against `APP_POOL`, returning `0x10801` (`ResultLimitReached`) if either guard is exceeded.
+- **`SetHeapSize` (SVC `0x01`):** preserves the `image_bytes()` guard against `APP_POOL` with its `[mem] SetHeapSize %#zx + modules %#zx > app pool %#llx` log format (keeping the `map_limit.h` contract and `games/profile_guess.py` log parsing intact), and checks `used_beside_heap()` against `g_ml_pool` when `g_ml` is active, returning `0x10801` (`ResultLimitReached`) if either guard is exceeded.
 - **`MapPhysicalMemory` (SVC `0x2C`):** computes available room as `(int64_t)g_ml_pool - (int64_t)(g_heap_cur + used_beside_heap())` when `g_ml` is active.
 - **`GetInfo` (SVC `0x29`, `I_UsedMem` / `I_UsedNonSys`):** reports `g_heap_cur + used_beside_heap()`.
 

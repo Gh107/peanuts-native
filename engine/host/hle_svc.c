@@ -735,9 +735,9 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0x10801; return 0;
         }
         uint64_t used = used_beside_heap();
-        if (used > APP_POOL || size > APP_POOL - used) {   // ResultLimitReached; games retry in 2 MB decrements
+        if (g_ml && (used > g_ml_pool || size > g_ml_pool - used)) {   // ResultLimitReached; games retry in 2 MB decrements
             static int once_u;
-            if (!once_u++) LOG("[mem] SetHeapSize %#zx > app pool %#llx less used memory %#llx", size, (unsigned long long)APP_POOL, (unsigned long long)used);
+            if (!once_u++) LOG("[mem] SetHeapSize %#zx > pool %#llx less used memory %#llx", size, (unsigned long long)g_ml_pool, (unsigned long long)used);
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0x10801; return 0;
         }
         int rc = 0;
