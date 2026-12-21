@@ -419,3 +419,219 @@ fn os_trim_updates_lock_free_atomics_and_combines_with_live_advice() {
     assert_eq!(pn_hal_live_cache_trim(), 0);
     assert_eq!(pn_hal_live_staging_burst_pct(), 100);
 }
+
+#[test]
+fn adpf_plan_scales_mali_inversely_and_keeps_adreno_unchanged() {
+    use rt_gpu_hal::adaptive::{PnAdpfPlan, adpf_plan};
+    use rt_gpu_hal::live::pn_hal_adpf_plan;
+
+    let p60 = 16_666_667i64;
+    let p30 = 33_333_333i64;
+
+    // Mali (adpf_transport = true), API 35+ (has_gpu_report = true), unset span (-1):
+    // Android ADPF boosts when actual > target, so thermal relief MUST stretch target_ns.
+    for (cap, want_span, want_target, want_suppress) in [
+        (100, 100, 16_666_667, false),
+        (75, 100, 22_222_222, false),
+        (40, 100, 41_666_667, false),
+        (0, 0, 50_000_001, true),
+    ] {
+        assert_eq!(
+            adpf_plan(p60, p60, cap, true, -1, true, cap),
+            PnAdpfPlan {
+                span_pct: want_span,
+                target_ns: want_target,
+                suppress_report: want_suppress,
+            },
+            "mali gpu_report cap={cap}"
+        );
+    }
+
+    // Mali, Android 13-14 (has_gpu_report = false): span stays 0, target still stretches.
+    for (cap, want_target, want_suppress) in [
+        (100, 16_666_667, false),
+        (75, 22_222_222, false),
+        (40, 41_666_667, false),
+        (0, 50_000_001, true),
+    ] {
+        assert_eq!(
+            adpf_plan(p60, p60, cap, true, -1, false, cap),
+            PnAdpfPlan {
+                span_pct: 0,
+                target_ns: want_target,
+                suppress_report: want_suppress,
+            },
+            "mali no_gpu_report cap={cap}"
+        );
+    }
+
+    // Mali, Android 13-14 with present_period = 33.33 ms while shortest = 16.67 ms.
+    assert_eq!(
+        adpf_plan(p60, p30, 75, true, -1, false, 75),
+        PnAdpfPlan {
+            span_pct: 0,
+            target_ns: 44_444_444,
+            suppress_report: false,
+        }
+    );
+
+    // 30 fps cap (33.33 ms) at Hot (40%): 83.33 ms <= 100 ms; Critical stays <= 100 ms.
+    let hot30 = adpf_plan(p30, p30, 40, true, -1, true, 40);
+    assert_eq!(hot30.span_pct, 100);
+    assert_eq!(hot30.target_ns, 83_333_332);
+    assert!(hot30.target_ns <= 100_000_000);
+    assert!(!hot30.suppress_report);
+
+    let crit30 = adpf_plan(p30, p30, 0, true, -1, true, 0);
+    assert_eq!(crit30.span_pct, 0);
+    assert_eq!(crit30.target_ns, 99_999_999);
+    assert!(crit30.suppress_report);
+
+    // 20 fps (50 ms) at Hot (40%) clamps at 100 ms.
+    assert_eq!(
+        adpf_plan(50_000_000, 50_000_000, 40, true, -1, true, 40).target_ns,
+        100_000_000
+    );
+
+    // Explicit DM_VK_ADPF_SPAN on Mali:
+    assert_eq!(
+        adpf_plan(p60, p60, 75, true, 50, true, 75),
+        PnAdpfPlan {
+            span_pct: 50,
+            target_ns: 11_111_110,
+            suppress_report: false,
+        }
+    );
+    assert_eq!(
+        adpf_plan(p60, p60, 75, true, 0, true, 75),
+        PnAdpfPlan {
+            span_pct: 0,
+            target_ns: 22_222_222,
+            suppress_report: false,
+        }
+    );
+
+    // Explicit user floor 50% (cool and warm both yield 50% -> 33.33 ms):
+    assert_eq!(
+        adpf_plan(p60, p60, 50, true, -1, true, 100),
+        PnAdpfPlan {
+            span_pct: 100,
+            target_ns: 33_333_334,
+            suppress_report: false,
+        }
+    );
+    assert_eq!(
+        adpf_plan(p60, p60, 50, true, -1, true, 75),
+        PnAdpfPlan {
+            span_pct: 100,
+            target_ns: 33_333_334,
+            suppress_report: false,
+        }
+    );
+
+    // User disabled floor (adpf_floor_pct = 0) while not Critical: passthrough, no suppress.
+    assert_eq!(
+        adpf_plan(p60, p30, 0, true, -1, true, 100),
+        PnAdpfPlan {
+            span_pct: 0,
+            target_ns: p30,
+            suppress_report: false,
+        }
+    );
+    assert_eq!(
+        adpf_plan(p60, p30, 0, true, 80, true, 75),
+        PnAdpfPlan {
+            span_pct: 80,
+            target_ns: p60 * 80 / 100,
+            suppress_report: false,
+        }
+    );
+
+    // Adreno (adpf_transport = false): unchanged across all thermal levels.
+    for cap in [100, 75, 40, 0] {
+        assert_eq!(
+            adpf_plan(p60, p30, cap, false, -1, true, cap),
+            PnAdpfPlan {
+                span_pct: 0,
+                target_ns: p30,
+                suppress_report: false,
+            }
+        );
+        assert_eq!(
+            adpf_plan(p60, p30, cap, false, 80, true, cap),
+            PnAdpfPlan {
+                span_pct: 80,
+                target_ns: p60 * 80 / 100,
+                suppress_report: false,
+            }
+        );
+        assert_eq!(
+            adpf_plan(p60, p30, cap, false, 80, false, cap),
+            PnAdpfPlan {
+                span_pct: 0,
+                target_ns: p30,
+                suppress_report: false,
+            }
+        );
+    }
+
+    // Zero/negative period guards never panic or divide by zero.
+    for (s, p) in [(0, 0), (-1, -5)] {
+        let out = adpf_plan(s, p, 40, true, -1, true, 40);
+        assert_eq!(out.target_ns, 41_666_667);
+        assert!(!out.suppress_report);
+    }
+
+    // Live FFI wrapper reads FLOOR_CAP set by pn_hal_live_step.
+    let _g = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    pn_hal_os_trim(0);
+    pn_hal_live_reset();
+    assert_eq!(
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        PnAdpfPlan {
+            span_pct: 100,
+            target_ns: 16_666_667,
+            suppress_report: false,
+        }
+    );
+    // Warm (status 1 -> cap 75%)
+    assert!(unsafe { pn_hal_live_step(1, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
+    assert_eq!(
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        PnAdpfPlan {
+            span_pct: 100,
+            target_ns: 22_222_222,
+            suppress_report: false,
+        }
+    );
+    // Hot (status 3 -> cap 40%)
+    assert!(unsafe { pn_hal_live_step(3, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
+    assert_eq!(
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        PnAdpfPlan {
+            span_pct: 100,
+            target_ns: 41_666_667,
+            suppress_report: false,
+        }
+    );
+    // Critical (status 5 -> cap 0%)
+    assert!(unsafe { pn_hal_live_step(5, 6000, 12000, 333, 333, 80, std::ptr::null_mut()) });
+    assert_eq!(
+        pn_hal_adpf_plan(p60, p60, pn_hal_floor_top(100), true, -1, true),
+        PnAdpfPlan {
+            span_pct: 0,
+            target_ns: 50_000_001,
+            suppress_report: true,
+        }
+    );
+    // Adreno unaffected even during Critical.
+    assert_eq!(
+        pn_hal_adpf_plan(p60, p30, pn_hal_floor_top(100), false, -1, true),
+        PnAdpfPlan {
+            span_pct: 0,
+            target_ns: p30,
+            suppress_report: false,
+        }
+    );
+    pn_hal_live_reset();
+}

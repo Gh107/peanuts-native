@@ -2076,7 +2076,7 @@ int vka_floor_adpf(void) {
 #else
     int adpf_on = 1;
 #endif
-    return !V.perf_hint && !g_kg_n && floor_top() > 0 && adpf_on && floor_via("adpf");   // DM_VK_GPU_FLOOR_ADPF=0: the old name of DM_VK_GPU_FLOOR_VIA=kgsl (or off)
+    return (!V.perf_hint && !g_kg_n && adpf_on && floor_via("adpf")) ? floor_top() : 0;   // DM_VK_GPU_FLOOR_ADPF=0: the old name of DM_VK_GPU_FLOOR_VIA=kgsl (or off)
 }
 int vka_floor_tail_add(void) { if (floor_mode() != 2) return 0; atomic_fetch_add(&g_tail_n, 1); return 1; }   // vka_exec.c, a submission with draws: 1 = counted
 void vka_floor_commit(int counted) { if (counted) floor_set_(floor_top(), 1, 0); }   // before that submission is handed to the queue

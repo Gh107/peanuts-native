@@ -331,6 +331,90 @@ pub fn adapt_step(state: &mut PnAdaptiveState, sample: &PnAdaptiveSample) -> PnA
     }
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PnAdpfPlan {
+    pub span_pct: i32,
+    pub target_ns: i64,
+    pub suppress_report: bool,
+}
+
+/// Computes the ADPF span percentage, work duration target (ns), and report suppression flag.
+///
+/// Android ADPF boosts clocks when actual work exceeds `target_ns`, so thermal relief on the
+/// ADPF transport stretches (increases) `target_ns` inversely with `adpf_floor_pct`.
+pub fn adpf_plan(
+    shortest_period_ns: i64,
+    present_period_ns: i64,
+    adpf_floor_pct: i32,
+    adpf_transport: bool,
+    explicit_span_pct: i32,
+    has_gpu_report: bool,
+    thermal_cap_pct: i32,
+) -> PnAdpfPlan {
+    let shortest = if shortest_period_ns > 0 {
+        shortest_period_ns
+    } else {
+        16_666_667
+    };
+    let present = if present_period_ns > 0 {
+        present_period_ns
+    } else {
+        16_666_667
+    };
+    let passthrough = || {
+        let span_pct = if has_gpu_report && explicit_span_pct > 0 {
+            explicit_span_pct.clamp(1, 100)
+        } else {
+            0
+        };
+        let target_ns = if span_pct > 0 {
+            (shortest.saturating_mul(span_pct as i64) / 100).max(1)
+        } else {
+            present
+        };
+        PnAdpfPlan {
+            span_pct,
+            target_ns,
+            suppress_report: false,
+        }
+    };
+    if !adpf_transport {
+        return passthrough();
+    }
+    if thermal_cap_pct == 0 {
+        let floor_ns = shortest.saturating_mul(3).min(100_000_000);
+        return PnAdpfPlan {
+            span_pct: 0,
+            target_ns: present.max(floor_ns),
+            suppress_report: true,
+        };
+    }
+    if adpf_floor_pct <= 0 {
+        return passthrough();
+    }
+    let span_pct = if !has_gpu_report {
+        0
+    } else if explicit_span_pct >= 0 {
+        explicit_span_pct.clamp(0, 100)
+    } else {
+        100
+    };
+    let base_ns = (if span_pct > 0 {
+        shortest.saturating_mul(span_pct as i64) / 100
+    } else {
+        present
+    })
+    .max(1_000_000);
+    let floor = adpf_floor_pct.min(100) as i64;
+    let target_ns = (base_ns.saturating_mul(100) / floor).clamp(4_000_000, 100_000_000);
+    PnAdpfPlan {
+        span_pct,
+        target_ns,
+        suppress_report: false,
+    }
+}
+
 /// Initializes an adaptive thermal and memory-pressure controller state.
 ///
 /// # Safety

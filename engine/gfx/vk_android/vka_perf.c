@@ -129,8 +129,8 @@ void vka_perf_thread(int nice) {
 // holds the frame rate low after the phone cools is open (peanuts-docs/reference/frame-rate.md "A dynamic interval that does not step back up after the phone cools on the Vulkan
 // replay"): DM_VK_ADPF_SPAN=100 is that A/B arm, the default stays until a phone run shows it helps
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
-static int span_pct(void) { int vka_floor_adpf(void); int p = PERF_LIVE_I32(adpf_span_pct, -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
-static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
+static int adpf_gpu_ok(void) { return H.report2 && H.wd_create && H.wd_gpu && PERF_LIVE_BOOL(adpf_gpu, 1); }
+static PnAdpfPlan adpf_plan_now(int64_t pres_ns, int with_gpu) { int vka_floor_adpf(void), vka_floor_kgsl(void); int64_t vka_floor_period_ns(void); return pn_hal_adpf_plan(vka_floor_period_ns(), pres_ns, vka_floor_adpf(), !V.perf_hint && !vka_floor_kgsl(), PERF_LIVE_I32(adpf_span_pct, -1), with_gpu != 0); }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
 void vka_shadow_cost(uint64_t *bytes, uint64_t *ns);   // vka_shadow.c: bytes copied into the shadow slabs and the time spent in their syncs ("shadow pool" in pace_tick)
@@ -150,14 +150,14 @@ void vka_perf_frame(double period_s) {
     static __thread int64_t last; struct timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     int64_t c = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec, work = last ? c - last : 0; last = c;
     static __thread int64_t wlast; clock_gettime(CLOCK_MONOTONIC, &ts); int64_t w = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec, w0 = wlast; wlast = w;
-    int64_t gpu = 0;   // the newest frame whose GPU time is in (it comes in a few frames late)
-    int64_t s_start = 0, s_total = 0;   // DM_VK_ADPF_SPAN: that frame's start (CLOCK_MONOTONIC) and its span
-    int with_gpu = H.report2 && H.wd_create && H.wd_gpu && PERF_LIVE_BOOL(adpf_gpu, 1), pct = with_gpu ? span_pct() : 0;   // (the span goes in the reports with GPU time only)
+    int64_t gpu = 0, s_start = 0, s_total = 0;   // newest frame with GPU time, its start (CLOCK_MONOTONIC) and its span
+    int with_gpu = adpf_gpu_ok();
+    PnAdpfPlan plan = adpf_plan_now(vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667), with_gpu);   // (the span goes in the reports with GPU time only)
     if (with_gpu) {
         static __thread uint64_t reported; uint64_t f = vka_frame();
         for (uint64_t k = 2; k < 14 && k < f; k++) {
             uint64_t g = f - k; double gm = gpb_gpu_ms(g); if (!(gm > 0)) continue;
-            if (!pct) { gpu = (int64_t)(gm * 1e6); break; }
+            if (!plan.span_pct) { gpu = (int64_t)(gm * 1e6); break; }
             if (g <= reported) break;   // reported already: nothing newer is in
             uint64_t sp = vka_floor_span_of(g), st = vka_frame_start_ns(g), now = now_ns();
             if (!sp || !st || st > now || now - st > 2000000000ull) continue;
@@ -165,21 +165,21 @@ void vka_perf_frame(double period_s) {
             break;
         }
     }
-    int64_t tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // the frame cap's period for the GPU floor and ADPF (0.1.8)
+    int64_t tgt = plan.target_ns;   // the frame cap's period for the GPU floor and ADPF (0.1.8)
     pthread_mutex_lock(&g_mu);
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
-    if (g_s && pct) {
+    if (g_s && !plan.suppress_report && plan.span_pct) {
         if (gpu > 0 && s_total > 0 && s_start > 0) {
             static void *wd; if (!wd) wd = H.wd_create();
             if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, gpu / 1e6, tgt / 1e6, pct); }
+                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, gpu / 1e6, tgt / 1e6, plan.span_pct); }
         }
-    } else if (g_s && gpu > 0 && w0 && w > w0) {
+    } else if (g_s && !plan.suppress_report && gpu > 0 && w0 && w > w0) {
         static void *wd; if (!wd) wd = H.wd_create();
         if (wd) { H.wd_start(wd, w0); H.wd_total(wd, w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
                   int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
-    } else if (g_s && work > 0) H.report(g_s, work);
+    } else if (g_s && !plan.suppress_report && work > 0) H.report(g_s, work);
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (vka_pace.h) ----------
@@ -298,7 +298,7 @@ static void pace_tick(double period_s) {
     char itv[96], cpus[160], gpus[48]; vkpace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
     float head; int th = pace_thermal(&head);
-    int pct = H.report2 && H.wd_create && H.wd_gpu && PERF_LIVE_BOOL(adpf_gpu, 1) ? span_pct() : 0;
+    int pct = adpf_plan_now(0, adpf_gpu_ok()).span_pct;
     pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
     char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);
     char flb[48]; if (fl < 0) snprintf(flb, sizeof flb, "%s", fk); else snprintf(flb, sizeof flb, "%s %d %% (%d)", fk, fl, flr);
@@ -333,7 +333,8 @@ void dm_perf_time_constraint(uint64_t period_ns) {
     if (!avail()) return;
     pthread_mutex_lock(&g_mu);
     int64_t c_ns = vka_cap_period_clamp((int64_t)period_ns);   // the frame cap's period for the GPU floor and ADPF (0.1.8)
-    if (!(H.report2 && span_pct()) && period_ns >= 4000000 && period_ns <= 200000000 && c_ns != g_target) { g_target = c_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
+    PnAdpfPlan p = adpf_plan_now(c_ns, adpf_gpu_ok());
+    if (!p.span_pct && period_ns >= 4000000 && period_ns <= 200000000 && p.target_ns != g_target) { g_target = p.target_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The [longframe] line's attribution on the Vulkan replay (nvn_present.c lf_attr's hooks) ----------
@@ -344,8 +345,7 @@ void dm_perf_time_constraint(uint64_t period_ns) {
 // pipeline; "pool placement" the time memory pools took to become placed Vulkan memory on any thread (vka_mem.c; the work only, not the wait for another placement),
 // "give-back" the time finalized pools took to become anonymous memory again (with the wait for the GPU to be done with them), and "the pool table's lock waited for"
 // the lookups that waited for the segment table meanwhile, on the replay thread and on the others (the game's NVN calls); "waited for give-backs" (only when some did) the
-// placements and releases that waited for a give-back over their range to end (vka_mem.c pend_wait), the time and the number of waits. gpb_gpu_extra, when the line is printed (8 frames later): the GPU's span against its busy time (vka_exec.c): a span far above the busy time is GPU time spent
-// waiting for the recording, i.e. a CPU stall on the replay thread, not GPU work
+// placements and releases that waited for a give-back over their range to end (vka_mem.c pend_wait), the time and the number of waits. gpb_gpu_extra, when the line is printed (8 frames later): the GPU's span against its busy time (vka_exec.c): a span far above the busy time is GPU time spent waiting for the recording, i.e. a CPU stall on the replay thread, not GPU work
 void vka_worker_waits(uint64_t *room_ns, uint64_t *sub_ns); uint64_t vka_enc_waits(void); uint64_t vka_worker_sub_cpu(void);
 void vka_mem_waits(uint64_t *place_ns, uint64_t *place_bytes, uint64_t *place_n, uint64_t *give_ns, uint64_t *wait_rec_ns, uint64_t *wait_other_ns);
 void vka_mem_pend_waits(uint64_t *ns, uint64_t *n);   // vka_mem.c: the waits for give-backs (pend_wait), for "waited for give-backs" below

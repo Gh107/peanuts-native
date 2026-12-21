@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::adaptive::{
-    PN_PSI_UNKNOWN, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, adapt_init, adapt_step,
+    PN_PSI_UNKNOWN, PnAdaptiveAdvice, PnAdaptiveSample, PnAdaptiveState, PnAdpfPlan, adapt_init,
+    adapt_step, adpf_plan,
 };
 
 static TRIM: AtomicU8 = AtomicU8::new(0);
@@ -395,4 +396,26 @@ pub extern "C" fn pn_hal_floor_top(floor: i32) -> i32 {
     floor
         .clamp(0, 100)
         .min(FLOOR_CAP.load(Ordering::Relaxed) as i32)
+}
+
+/// Computes the live ADPF span percentage, target duration (ns), and report suppression flag
+/// using the latest adaptive controller thermal cap (`FLOOR_CAP`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_adpf_plan(
+    shortest_period_ns: i64,
+    present_period_ns: i64,
+    adpf_floor_pct: i32,
+    adpf_transport: bool,
+    explicit_span_pct: i32,
+    has_gpu_report: bool,
+) -> PnAdpfPlan {
+    adpf_plan(
+        shortest_period_ns,
+        present_period_ns,
+        adpf_floor_pct,
+        adpf_transport,
+        explicit_span_pct,
+        has_gpu_report,
+        FLOOR_CAP.load(Ordering::Relaxed) as i32,
+    )
 }
