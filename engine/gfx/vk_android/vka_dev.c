@@ -491,6 +491,7 @@ static int init_once(void) {
     V.astc_block_texel = 0;
     if (f2.features.textureCompressionASTC_LDR) {
         const VkFormatFeatureFlags astc_req = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                              VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
                                               VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
         VkFormatProperties fp_au, fp_as;
@@ -499,7 +500,9 @@ static int init_once(void) {
         if ((fp_au.optimalTilingFeatures & astc_req) == astc_req &&
             (fp_as.optimalTilingFeatures & astc_req) == astc_req) {
             VkImageFormatProperties ifp_au = {0}, ifp_as = {0};
-            VkImageUsageFlags au = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            VkImageUsageFlags au = VK_IMAGE_USAGE_SAMPLED_BIT |
+                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             VkResult ru = vk.vkGetPhysicalDeviceImageFormatProperties(
                 V.pd, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
                 au, VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, &ifp_au);
