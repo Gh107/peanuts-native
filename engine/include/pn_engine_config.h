@@ -1063,6 +1063,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) tbuf_copy;
     /**
+     * `DM_VK_TBUF_HOT`: IEEE-754 f32 bits for adaptive hot texel buffer bypass (`0` = off default, `1` = 8 MiB cap, `N` = N KiB up to 64 MiB).
+     */
+    PN_ATOMIC(uint32_t) tbuf_hot_kb_bits;
+    /**
      * `DM_VK_TBUF_LOG`: max texel buffer diagnostic log lines (default `0`).
      */
     PN_ATOMIC(int32_t) tbuf_log_lines;

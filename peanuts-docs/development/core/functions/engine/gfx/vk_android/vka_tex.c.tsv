@@ -21,3 +21,7 @@ function	mtl_tex_release		ba5eb6f58a	gone			replaced by gpb_tex_release in upstr
 function	mtl_tex_write_region		ba5eb6f58a	gone			replaced by gpb_tex_write_region in upstream #3446
 function	mtl_upload_bytes		ba5eb6f58a	gone			replaced by gpb_upload_bytes in upstream #3446
 function	mtl_upload_ns_take		ba5eb6f58a	gone			replaced by gpb_upload_ns_take in upstream #3446
+function	sb_hash			moved	crates/rt-texture/src/hot_tbuf.rs::hash_bytes_4lane	crates/rt-texture/tests/abi_tests.rs::hot_tbuf_ffi_lifecycle	
+function	sb_hash_page			moved	crates/rt-texture/src/hot_tbuf.rs::hash_guest_page	crates/rt-texture/tests/abi_tests.rs::same_scan_and_fill_roundtrip	
+function	sb_pages			moved	crates/rt-texture/src/hot_tbuf.rs::hot_page_span	crates/rt-texture/tests/abi_tests.rs::same_scan_and_fill_roundtrip	
+function	sb_span			moved	crates/rt-texture/src/ffi.rs::pn_tex_same_scan	crates/rt-texture/tests/abi_tests.rs::same_scan_and_fill_roundtrip	

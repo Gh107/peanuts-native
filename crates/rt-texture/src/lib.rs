@@ -16,13 +16,19 @@
 pub mod astc_spv;
 pub mod ffi;
 pub mod format;
+pub mod hot_tbuf;
 pub mod pool;
 pub mod upload;
 pub mod viewlearn;
+pub mod views;
 
 pub use ffi::*;
 pub use format::{
     PnFormatPlan, PnTexDecode, bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, plan,
 };
+pub use hot_tbuf::{
+    HOT_DEFAULT_MAX_BYTES, HOT_DEMOTE_IDLE_FRAMES, HOT_MAX_FRAME_GAP, HOT_PAGE_BYTES,
+    HOT_PROMOTE_STREAK, HotScanOutcome, HotTbufTracker, changed_pages_to_byte_span, hot_page_span,
+    hot_tbuf_max_bytes,
+};
 pub use upload::{PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
-pub mod views;

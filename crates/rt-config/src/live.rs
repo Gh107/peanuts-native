@@ -156,6 +156,8 @@ pub struct PnLiveControls {
     pub tbuf_mode: AtomicI32,
     /// `DM_VK_TBUF_COPY`: `-1` = profile `!DM_GAME_TBUF_COPY_OFF`, `0` = in-place, `1` = copy.
     pub tbuf_copy: AtomicI32,
+    /// `DM_VK_TBUF_HOT`: IEEE-754 f32 bits for adaptive hot texel buffer bypass (`0` = off default, `1` = 8 MiB cap, `N` = N KiB up to 64 MiB).
+    pub tbuf_hot_kb_bits: AtomicU32,
     /// `DM_VK_TBUF_LOG`: max texel buffer diagnostic log lines (default `0`).
     pub tbuf_log_lines: AtomicI32,
     /// `DM_VK_PUSH_DELTA`: `-1` = auto (`Turnip || Qcom`), `0` = full push, `1` = delta.
@@ -669,6 +671,7 @@ impl PnLiveControls {
             lrz_touch: AtomicU32::new(0),
             tbuf_mode: AtomicI32::new(1),
             tbuf_copy: AtomicI32::new(-1),
+            tbuf_hot_kb_bits: AtomicU32::new(0.0f32.to_bits()),
             tbuf_log_lines: AtomicI32::new(0),
             push_delta: AtomicI32::new(-1),
             mesh_prepass_skip: AtomicI32::new(-1),
@@ -1304,6 +1307,10 @@ impl PnLiveControls {
             }
             "DM_VK_TBUF_COPY" => {
                 self.tbuf_copy.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+            }
+            "DM_VK_TBUF_HOT" => {
+                let kb = v.and_then(parse_c_f32).unwrap_or(1.0);
+                self.tbuf_hot_kb_bits.store(kb.to_bits(), Ordering::Release);
             }
             "DM_VK_TBUF_LOG" => {
                 let n = v.and_then(parse_c_i32).unwrap_or(0);
@@ -1997,6 +2004,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_TBUF",
     "DM_VK_TBUF_GW",
     "DM_VK_TBUF_COPY",
+    "DM_VK_TBUF_HOT",
     "DM_VK_TBUF_LOG",
     "DM_VK_SB_GW",
     "DM_VK_TEXU_ELEM",

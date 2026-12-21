@@ -27,6 +27,32 @@
 #define PN_TEX_ASTC_FLAGS 7
 
 /**
+ * Page granularity matching `SB_PG`.
+ */
+#define HOT_PAGE_BYTES 4096
+
+/**
+ * Consecutive frames of CPU write faults required before promoting a buffer.
+ */
+#define HOT_PROMOTE_STREAK 4
+
+/**
+ * Maximum frame gap between consecutive faults that still counts toward a streak
+ * (2 covers 30 fps / double-buffered resources as well as 60 fps).
+ */
+#define HOT_MAX_FRAME_GAP 2
+
+/**
+ * Consecutive unchanged frames before demoting a hot buffer back to `PROT_READ`.
+ */
+#define HOT_DEMOTE_IDLE_FRAMES 16
+
+/**
+ * Default maximum size (bytes) eligible for unprotected hash tracking when `DM_VK_TBUF_HOT=1`.
+ */
+#define HOT_DEFAULT_MAX_BYTES ((8 * 1024) * 1024)
+
+/**
  * Pairs the table holds.
  */
 #define PN_TEX_VL_CAP 512
@@ -224,6 +250,17 @@ typedef struct PnUploadPart {
     bool decode;
 } PnUploadPart;
 
+/**
+ * Callback asking whether guest page `k` starting at `pa0` was written since the image's stamp.
+ */
+typedef bool (*PnPageWrittenFn)(void *ctx, size_t pa0, uint32_t k);
+
+/**
+ * Callback that uploads rows covering `[lo, hi)` (`reprotect = true` re-arms `PROT_READ`;
+ * `lo == 0 && hi == 0 && reprotect` requests re-arming `PROT_READ` without uploading).
+ */
+typedef bool (*PnHotUploadFn)(void *ctx, size_t lo, size_t hi, bool reprotect);
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -402,6 +439,112 @@ int32_t pn_tex_vl_formats(int32_t a, uint32_t w, uint32_t h, bool img, int32_t *
  * written): `PN_TEX_VL_*` (a pair kept across runs is written at once).
  */
 int32_t pn_tex_vl_learn(int32_t a, int32_t b, uint32_t w, uint32_t h, bool run);
+
+/**
+ * Returns the number of 4 KiB pages spanned by `[mem, mem + size)`.
+ */
+uint32_t pn_tex_page_count(const uint8_t *mem, size_t size);
+
+/**
+ * Scans written 4 KiB pages of `[mem, mem + size)` within `[*lo, *hi)` against stored hashes `ph[..np]`.
+ * Returns `true` when every written page still matches (skip upload); otherwise narrows `*lo`/`*hi`
+ * to the changed page span and returns `false`.
+ *
+ * # Safety
+ * `[mem, mem + size)` and `ph[..np]` must be readable; `lo`/`hi` must be valid writable pointers.
+ */
+bool pn_tex_same_scan(const uint8_t *mem,
+                      size_t size,
+                      const uint64_t *ph,
+                      uint32_t np,
+                      PnPageWrittenFn written,
+                      void *ctx,
+                      size_t *lo,
+                      size_t *hi);
+
+/**
+ * Fills stored 4 KiB page hashes `ph[..np]` covering `[lo, hi)` of `[mem, mem + size)`.
+ *
+ * # Safety
+ * `[mem, mem + size)` must be readable and `ph[..np]` writable.
+ */
+void pn_tex_same_fill(const uint8_t *mem,
+                      size_t size,
+                      size_t lo,
+                      size_t hi,
+                      uint64_t *ph,
+                      uint32_t np);
+
+/**
+ * 4-lane FNV-1a + fmix64 byte hash (`hot_tbuf::hash_bytes_4lane`).
+ *
+ * # Safety
+ * `p` must be null or valid for reads of `n` bytes.
+ */
+uint64_t pn_tex_hash_bytes(const uint8_t *p, size_t n);
+
+/**
+ * Hashes page `k` of `[mem, mem + size)` starting at page-aligned `pa0`; never returns 0.
+ *
+ * # Safety
+ * `mem` must be null or valid for reads of `size` bytes.
+ */
+uint64_t pn_tex_hash_page(const uint8_t *mem, size_t size, size_t pa0, uint32_t k);
+
+/**
+ * Number of buffers currently active in unprotected page-hash mode (lock-free fast path).
+ */
+size_t pn_tex_hot_active_count(void);
+
+/**
+ * Records a dirty-page fault upload for `serial` and promotes it directly into unprotected
+ * page-hash mode once it reaches `HOT_PROMOTE_STREAK` consecutive frames.
+ * Returns `true` when promoted (the caller should upload without re-arming `PROT_READ`).
+ *
+ * # Safety
+ * When `eligible` is true, `[mem, mem + size)` must be readable guest memory.
+ */
+bool pn_tex_hot_try_promote(uint64_t serial,
+                            const uint8_t *mem,
+                            size_t size,
+                            uint64_t frame,
+                            double env_val,
+                            uint32_t target,
+                            uint32_t flags,
+                            uint32_t levels,
+                            uint32_t layers,
+                            uint32_t depth,
+                            uint32_t fmt_kind,
+                            bool eligible);
+
+/**
+ * Runs the per-submission hot-buffer scan/upload/demote step for `serial`.
+ * Returns `true` if `serial` was handled in hot mode (caller skips normal dirty-page scan).
+ *
+ * # Safety
+ * When `eligible && !dead`, `[mem, mem + size)` must be readable guest memory. `upload` may be
+ * invoked synchronously with `ctx`.
+ */
+bool pn_tex_hot_prepare(uint64_t serial,
+                        const uint8_t *mem,
+                        size_t size,
+                        uint64_t frame,
+                        double env_val,
+                        uint32_t target,
+                        uint32_t flags,
+                        uint32_t levels,
+                        uint32_t layers,
+                        uint32_t depth,
+                        uint32_t fmt_kind,
+                        bool eligible,
+                        bool dead,
+                        PnHotUploadFn upload,
+                        void *ctx);
+
+/**
+ * Removes `serial` from the tracker; returns true if it was active.
+ */
+bool pn_tex_hot_remove(uint64_t serial);
 
 int32_t pn_tex_target_view(int32_t target, uint32_t layers);
 

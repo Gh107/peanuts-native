@@ -6,9 +6,11 @@ use core::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::astc_spv;
 use crate::format::{self, PnFormatPlan};
+use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
 use crate::pool;
 use crate::upload::{self, PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
 use crate::viewlearn::{self, Learned, ViewLearn};
@@ -425,4 +427,379 @@ pub extern "C" fn pn_tex_vl_learn(a: i32, b: i32, w: u32, h: u32, run: bool) -> 
             }
         }
     })
+}
+
+// ---------- adaptive hot texel buffer bypass (hot_tbuf.rs; vka_tex.c) ----------
+
+static HOT: Mutex<Option<HotTbufTracker>> = Mutex::new(None);
+static HOT_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static HOT_EVER_USED: AtomicBool = AtomicBool::new(false);
+static HOT_STATS: Mutex<(u64, u64, u64)> = Mutex::new((0, 0, 0));
+
+fn hot_with<R>(fallback: R, f: impl FnOnce(&mut HotTbufTracker) -> R) -> R {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut g = HOT.lock().ok()?;
+        let t = g.get_or_insert_with(HotTbufTracker::new);
+        let r = f(t);
+        HOT_ACTIVE.store(t.active_count(), Ordering::Relaxed);
+        Some(r)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(fallback)
+}
+
+/// Callback that uploads rows covering `[lo, hi)` (`reprotect = true` re-arms `PROT_READ`;
+/// `lo == 0 && hi == 0 && reprotect` requests re-arming `PROT_READ` without uploading).
+pub type PnHotUploadFn =
+    Option<unsafe extern "C" fn(ctx: *mut c_void, lo: usize, hi: usize, reprotect: bool) -> bool>;
+
+// Must match engine/gfx/nvn/include/nvn.h:
+//   NVN_TEXTURE_TARGET_BUFFER = 0xA
+//   NVN_TEXTURE_FLAGS_LINEAR = 0x10 (1 << 4)
+//   NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET = 0x40 (1 << 6)
+const NVN_TARGET_BUFFER: u32 = 0xA;
+const NVN_FLAGS_LINEAR_MASK: u32 = 0x10 | 0x40;
+
+#[inline]
+fn hot_shape_ok(
+    target: u32,
+    flags: u32,
+    levels: u32,
+    layers: u32,
+    depth: u32,
+    fmt_kind: u32,
+) -> bool {
+    levels <= 1
+        && layers <= 1
+        && depth <= 1
+        && fmt_kind < 3
+        && (target == NVN_TARGET_BUFFER || (flags & NVN_FLAGS_LINEAR_MASK) != 0)
+}
+
+/// Callback asking whether guest page `k` starting at `pa0` was written since the image's stamp.
+pub type PnPageWrittenFn = Option<unsafe extern "C" fn(ctx: *mut c_void, pa0: usize, k: u32) -> bool>;
+
+/// Returns the number of 4 KiB pages spanned by `[mem, mem + size)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_page_count(mem: *const u8, size: usize) -> u32 {
+    if mem.is_null() || size == 0 {
+        return 0;
+    }
+    hot_tbuf::hot_page_span(mem as usize, size).1
+}
+
+/// Scans written 4 KiB pages of `[mem, mem + size)` within `[*lo, *hi)` against stored hashes `ph[..np]`.
+/// Returns `true` when every written page still matches (skip upload); otherwise narrows `*lo`/`*hi`
+/// to the changed page span and returns `false`.
+///
+/// # Safety
+/// `[mem, mem + size)` and `ph[..np]` must be readable; `lo`/`hi` must be valid writable pointers.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_tex_same_scan(
+    mem: *const u8,
+    size: usize,
+    ph: *const u64,
+    np: u32,
+    written: PnPageWrittenFn,
+    ctx: *mut c_void,
+    lo: *mut usize,
+    hi: *mut usize,
+) -> bool {
+    let (Some(written), Some(lo), Some(hi)) = (written, unsafe { lo.as_mut() }, unsafe { hi.as_mut() })
+    else {
+        return false;
+    };
+    if mem.is_null() || ph.is_null() || size == 0 || np == 0 {
+        return false;
+    }
+    let a = mem as usize;
+    let (pa0, expect_np) = hot_tbuf::hot_page_span(a, size);
+    if expect_np != np {
+        return false;
+    }
+    let k0 = (a.saturating_add(*lo).saturating_sub(pa0) / hot_tbuf::HOT_PAGE_BYTES) as u32;
+    let k1 = ((a
+        .saturating_add(*hi)
+        .saturating_sub(pa0)
+        .saturating_add(hot_tbuf::HOT_PAGE_BYTES - 1))
+        / hot_tbuf::HOT_PAGE_BYTES)
+        .min(np as usize) as u32;
+    let hashes = unsafe { core::slice::from_raw_parts(ph, np as usize) };
+    let mut c0: Option<u32> = None;
+    let mut c1 = 0u32;
+    for k in k0..k1 {
+        if unsafe { written(ctx, pa0, k) }
+            && unsafe { hot_tbuf::hash_guest_page(mem, size, pa0, k) } != hashes[k as usize]
+        {
+            if c0.is_none() {
+                c0 = Some(k);
+            }
+            c1 = k + 1;
+        }
+    }
+    let Some(first) = c0 else {
+        return true;
+    };
+    let (nlo, nhi) = hot_tbuf::changed_pages_to_byte_span(a, size, pa0, first, c1);
+    if nlo > *lo {
+        *lo = nlo;
+    }
+    if nhi < *hi {
+        *hi = nhi;
+    }
+    false
+}
+
+/// Fills stored 4 KiB page hashes `ph[..np]` covering `[lo, hi)` of `[mem, mem + size)`.
+///
+/// # Safety
+/// `[mem, mem + size)` must be readable and `ph[..np]` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_same_fill(
+    mem: *const u8,
+    size: usize,
+    lo: usize,
+    hi: usize,
+    ph: *mut u64,
+    np: u32,
+) {
+    if mem.is_null() || ph.is_null() || size == 0 || np == 0 {
+        return;
+    }
+    let a = mem as usize;
+    let (pa0, expect_np) = hot_tbuf::hot_page_span(a, size);
+    if expect_np != np {
+        return;
+    }
+    let k0 = (a.saturating_add(lo).saturating_sub(pa0) / hot_tbuf::HOT_PAGE_BYTES) as u32;
+    let k1 = ((a
+        .saturating_add(hi)
+        .saturating_sub(pa0)
+        .saturating_add(hot_tbuf::HOT_PAGE_BYTES - 1))
+        / hot_tbuf::HOT_PAGE_BYTES)
+        .min(np as usize) as u32;
+    let hashes = unsafe { core::slice::from_raw_parts_mut(ph, np as usize) };
+    for k in k0..k1 {
+        hashes[k as usize] = unsafe { hot_tbuf::hash_guest_page(mem, size, pa0, k) };
+    }
+}
+
+/// 4-lane FNV-1a + fmix64 byte hash (`hot_tbuf::hash_bytes_4lane`).
+///
+/// # Safety
+/// `p` must be null or valid for reads of `n` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_hash_bytes(p: *const u8, n: usize) -> u64 {
+    if p.is_null() || n == 0 {
+        return hot_tbuf::hash_bytes_4lane(&[]);
+    }
+    // SAFETY: caller guarantees `[p, p + n)` is readable.
+    hot_tbuf::hash_bytes_4lane(unsafe { core::slice::from_raw_parts(p, n) })
+}
+
+/// Hashes page `k` of `[mem, mem + size)` starting at page-aligned `pa0`; never returns 0.
+///
+/// # Safety
+/// `mem` must be null or valid for reads of `size` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_hash_page(
+    mem: *const u8,
+    size: usize,
+    pa0: usize,
+    k: u32,
+) -> u64 {
+    // SAFETY: caller guarantees `[mem, mem + size)` is readable.
+    unsafe { hot_tbuf::hash_guest_page(mem, size, pa0, k) }
+}
+
+/// Number of buffers currently active in unprotected page-hash mode (lock-free fast path).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_hot_active_count() -> usize {
+    HOT_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Records a dirty-page fault upload for `serial` and promotes it directly into unprotected
+/// page-hash mode once it reaches `HOT_PROMOTE_STREAK` consecutive frames.
+/// Returns `true` when promoted (the caller should upload without re-arming `PROT_READ`).
+///
+/// # Safety
+/// When `eligible` is true, `[mem, mem + size)` must be readable guest memory.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_tex_hot_try_promote(
+    serial: u64,
+    mem: *const u8,
+    size: usize,
+    frame: u64,
+    env_val: f64,
+    target: u32,
+    flags: u32,
+    levels: u32,
+    layers: u32,
+    depth: u32,
+    fmt_kind: u32,
+    eligible: bool,
+) -> bool {
+    let max_bytes = hot_tbuf::hot_tbuf_max_bytes(env_val);
+    if !eligible
+        || max_bytes == 0
+        || mem.is_null()
+        || size == 0
+        || size > max_bytes
+        || !hot_shape_ok(target, flags, levels, layers, depth, fmt_kind)
+    {
+        return false;
+    }
+    HOT_EVER_USED.store(true, Ordering::Relaxed);
+    let mem_addr = mem as usize;
+    let should = hot_with(false, |t| {
+        t.note_fault(serial, mem_addr, size, frame, max_bytes)
+    });
+    if !should {
+        return false;
+    }
+    let (pa0, np) = hot_tbuf::hot_page_span(mem_addr, size);
+    let mut hashes = Vec::with_capacity(np as usize);
+    for k in 0..np {
+        // SAFETY: caller guarantees `[mem, mem + size)` is readable when `eligible` is true.
+        hashes.push(unsafe { hot_tbuf::hash_guest_page(mem, size, pa0, k) });
+    }
+    let activated = hot_with(false, |t| {
+        t.activate(serial, mem_addr, size, frame, pa0, hashes);
+        true
+    });
+    if activated {
+        if let Ok(mut st) = HOT_STATS.lock() {
+            st.1 += 1;
+        }
+    }
+    activated
+}
+
+/// Runs the per-submission hot-buffer scan/upload/demote step for `serial`.
+/// Returns `true` if `serial` was handled in hot mode (caller skips normal dirty-page scan).
+///
+/// # Safety
+/// When `eligible && !dead`, `[mem, mem + size)` must be readable guest memory. `upload` may be
+/// invoked synchronously with `ctx`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn pn_tex_hot_prepare(
+    serial: u64,
+    mem: *const u8,
+    size: usize,
+    frame: u64,
+    env_val: f64,
+    target: u32,
+    flags: u32,
+    levels: u32,
+    layers: u32,
+    depth: u32,
+    fmt_kind: u32,
+    eligible: bool,
+    dead: bool,
+    upload: PnHotUploadFn,
+    ctx: *mut c_void,
+) -> bool {
+    if HOT_ACTIVE.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    let is_active = hot_with(false, |t| t.is_active(serial));
+    if !is_active {
+        return false;
+    }
+    let max_bytes = hot_tbuf::hot_tbuf_max_bytes(env_val);
+    if dead
+        || !eligible
+        || max_bytes == 0
+        || mem.is_null()
+        || size == 0
+        || size > max_bytes
+        || !hot_shape_ok(target, flags, levels, layers, depth, fmt_kind)
+    {
+        hot_with(false, |t| t.remove(serial));
+        if !dead {
+            if let Some(up) = upload {
+                // SAFETY: caller callback with caller context (hi == 0 -> reprotect only).
+                let _ = unsafe { up(ctx, 0, 0, true) };
+            }
+        }
+        return false;
+    }
+    let mem_addr = mem as usize;
+    let (pa0, _) = hot_tbuf::hot_page_span(mem_addr, size);
+    let outcome = hot_with(HotScanOutcome::NotActive, |t| {
+        t.scan_and_update(serial, mem_addr, size, frame, |k| {
+            // SAFETY: caller guarantees `[mem, mem + size)` is readable.
+            unsafe { hot_tbuf::hash_guest_page(mem, size, pa0, k) }
+        })
+    });
+    match outcome {
+        HotScanOutcome::NotActive => false,
+        HotScanOutcome::Unchanged => true,
+        HotScanOutcome::Changed { lo, hi } => {
+            if let Some(up) = upload {
+                // SAFETY: caller callback with caller context.
+                if unsafe { up(ctx, lo, hi, false) } {
+                    if let Ok(mut st) = HOT_STATS.lock() {
+                        st.0 += 1;
+                        if st.0 >= 64 && (st.0 & (st.0 - 1)) == 0 {
+                            eprintln!(
+                                "[dm] [vk] hot texel buffers uploaded without page faults (DM_VK_TBUF_HOT): {} uploads ({} promoted, {} demoted, {} active)",
+                                st.0,
+                                st.1,
+                                st.2,
+                                HOT_ACTIVE.load(Ordering::Relaxed)
+                            );
+                        }
+                    }
+                    return true;
+                }
+            }
+            hot_with(false, |t| t.remove(serial));
+            if let Some(up) = upload {
+                // SAFETY: caller callback with caller context.
+                let _ = unsafe { up(ctx, 0, 0, true) };
+            }
+            false
+        }
+        HotScanOutcome::Demote => {
+            if let Some(up) = upload {
+                // SAFETY: caller callback with caller context.
+                let _ = unsafe { up(ctx, 0, 0, true) };
+            }
+            let late = hot_with(None, |t| {
+                t.diff_without_update(serial, mem_addr, size, |k| {
+                    // SAFETY: caller guarantees `[mem, mem + size)` is readable.
+                    unsafe { hot_tbuf::hash_guest_page(mem, size, pa0, k) }
+                })
+            });
+            hot_with(false, |t| t.remove(serial));
+            if let Ok(mut st) = HOT_STATS.lock() {
+                st.2 += 1;
+            }
+            if let (Some((dlo, dhi)), Some(up)) = (late, upload) {
+                // SAFETY: caller callback with caller context.
+                let _ = unsafe { up(ctx, dlo, dhi, true) };
+            }
+            true
+        }
+    }
+}
+
+/// Removes `serial` from the tracker; returns true if it was active.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_hot_remove(serial: u64) -> bool {
+    if !HOT_EVER_USED.load(Ordering::Relaxed) {
+        return false;
+    }
+    if HOT_ACTIVE.load(Ordering::Relaxed) == 0 {
+        let Ok(mut g) = HOT.lock() else {
+            return false;
+        };
+        return g.as_mut().is_some_and(|t| t.remove(serial));
+    }
+    hot_with(false, |t| t.remove(serial))
 }

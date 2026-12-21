@@ -141,3 +141,230 @@ fn checked_in_header_matches_cbindgen() {
         "engine/include/pn_texture.h is stale: regenerate it with cbindgen"
     );
 }
+
+#[derive(Default)]
+struct HotCbState {
+    reprots: u32,
+    uploads: Vec<(usize, usize, bool)>,
+}
+
+unsafe extern "C" fn test_hot_upload(
+    ctx: *mut c_void,
+    lo: usize,
+    hi: usize,
+    reprotect: bool,
+) -> bool {
+    let st = unsafe { &mut *(ctx as *mut HotCbState) };
+    if lo == 0 && hi == 0 && reprotect {
+        st.reprots += 1;
+        return true;
+    }
+    st.uploads.push((lo, hi, reprotect));
+    true
+}
+
+#[test]
+fn hot_tbuf_ffi_lifecycle() {
+    let serial = 777_001u64;
+    pn_tex_hot_remove(serial);
+    let mut buf = vec![0x11u8; 12 * 1024];
+    let mut st = HotCbState::default();
+
+    unsafe {
+        assert_ne!(pn_tex_hash_bytes(buf.as_ptr(), buf.len()), 0);
+        // Opt-in disabled (env_val = 0) never promotes.
+        for f in 1..=5 {
+            assert!(!pn_tex_hot_try_promote(
+                serial,
+                buf.as_ptr(),
+                buf.len(),
+                f,
+                0.0,
+                0xA, // NVN_TEXTURE_TARGET_BUFFER
+                0,
+                1,
+                1,
+                1,
+                0,
+                true,
+            ));
+        }
+        // Reject cubemap (target = 0x8) and sparse/bogus flags (0x20, 0x800) against literal nvn.h values.
+        for &(bad_serial, bad_target, bad_flags) in &[
+            (777_002u64, 0x8u32, 0u32),     // NVN_TEXTURE_TARGET_CUBEMAP
+            (777_003u64, 0x1u32, 0x20u32),  // 2D + NVN_TEXTURE_FLAGS_SPARSE
+            (777_004u64, 0x1u32, 0x800u32), // 2D + undefined flag bit
+        ] {
+            for f in 1..=5 {
+                assert!(!pn_tex_hot_try_promote(
+                    bad_serial,
+                    buf.as_ptr(),
+                    buf.len(),
+                    f,
+                    1.0,
+                    bad_target,
+                    bad_flags,
+                    1,
+                    1,
+                    1,
+                    0,
+                    true,
+                ));
+            }
+        }
+        // Accept literal NVN_TEXTURE_FLAGS_LINEAR (0x10) and NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET (0x40).
+        for &(lin_serial, lin_flags) in &[(777_005u64, 0x10u32), (777_006u64, 0x40u32)] {
+            for f in 1..=3 {
+                assert!(!pn_tex_hot_try_promote(
+                    lin_serial,
+                    buf.as_ptr(),
+                    buf.len(),
+                    f,
+                    1.0,
+                    0x1, // NVN_TEXTURE_TARGET_2D
+                    lin_flags,
+                    1,
+                    1,
+                    1,
+                    0,
+                    true,
+                ));
+            }
+            assert!(pn_tex_hot_try_promote(
+                lin_serial,
+                buf.as_ptr(),
+                buf.len(),
+                4,
+                1.0,
+                0x1,
+                lin_flags,
+                1,
+                1,
+                1,
+                0,
+                true,
+            ));
+            assert!(pn_tex_hot_remove(lin_serial));
+        }
+        // Enabled (env_val = 1.0 -> 8 MiB cap) promotes real NVN_TEXTURE_TARGET_BUFFER (0xA) on 4th consecutive frame.
+        for f in 10..=12 {
+            assert!(!pn_tex_hot_try_promote(
+                serial,
+                buf.as_ptr(),
+                buf.len(),
+                f,
+                1.0,
+                0xA,
+                0,
+                1,
+                1,
+                1,
+                0,
+                true,
+            ));
+        }
+        assert!(pn_tex_hot_try_promote(
+            serial,
+            buf.as_ptr(),
+            buf.len(),
+            13,
+            1.0,
+            0xA,
+            0,
+            1,
+            1,
+            1,
+            0,
+            true,
+        ));
+        assert!(pn_tex_hot_active_count() >= 1);
+
+        // Mutating page 1 triggers an unprotected upload covering that page.
+        buf[5000] = 0x22;
+        assert!(pn_tex_hot_prepare(
+            serial,
+            buf.as_ptr(),
+            buf.len(),
+            14,
+            1.0,
+            0xA,
+            0,
+            1,
+            1,
+            1,
+            0,
+            true,
+            false,
+            Some(test_hot_upload),
+            &mut st as *mut HotCbState as *mut c_void,
+        ));
+        assert_eq!(st.uploads.len(), 1);
+        assert!(!st.uploads[0].2);
+        assert!(st.uploads[0].0 <= 5000 && st.uploads[0].1 > 5000);
+
+        // Unchanged for HOT_DEMOTE_IDLE_FRAMES demotes and re-arms PROT_READ.
+        for f in 15..=(15 + HOT_DEMOTE_IDLE_FRAMES as u64) {
+            let _ = pn_tex_hot_prepare(
+                serial,
+                buf.as_ptr(),
+                buf.len(),
+                f,
+                1.0,
+                0xA,
+                0,
+                1,
+                1,
+                1,
+                0,
+                true,
+                false,
+                Some(test_hot_upload),
+                &mut st as *mut HotCbState as *mut c_void,
+            );
+        }
+        assert_eq!(st.reprots, 1);
+        assert!(!pn_tex_hot_remove(serial));
+    }
+}
+
+unsafe extern "C" fn all_written(_ctx: *mut c_void, _pa0: usize, _k: u32) -> bool {
+    true
+}
+
+#[test]
+fn same_scan_and_fill_roundtrip() {
+    let mut buf = vec![0x5au8; 12 * 1024];
+    let np = pn_tex_page_count(buf.as_ptr(), buf.len());
+    assert!(np >= 3);
+    let mut hashes = vec![0u64; np as usize];
+    unsafe {
+        // Mismatched page count is ignored safely (matching pn_tex_same_scan).
+        pn_tex_same_fill(buf.as_ptr(), buf.len(), 0, buf.len(), hashes.as_mut_ptr(), np - 1);
+        assert!(hashes.iter().all(|&h| h == 0));
+
+        pn_tex_same_fill(buf.as_ptr(), buf.len(), 0, buf.len(), hashes.as_mut_ptr(), np);
+        let (mut lo, mut hi) = (0usize, buf.len());
+        assert!(pn_tex_same_scan(
+            buf.as_ptr(),
+            buf.len(),
+            hashes.as_ptr(),
+            np,
+            Some(all_written),
+            core::ptr::null_mut(),
+            &mut lo,
+            &mut hi,
+        ));
+        buf[5000] = 0xa5;
+        assert!(!pn_tex_same_scan(
+            buf.as_ptr(),
+            buf.len(),
+            hashes.as_ptr(),
+            np,
+            Some(all_written),
+            core::ptr::null_mut(),
+            &mut lo,
+            &mut hi,
+        ));
+        assert!(lo <= 5000 && hi > 5000);
+    }
+}
