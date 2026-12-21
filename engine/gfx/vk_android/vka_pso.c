@@ -6,6 +6,7 @@
 // so the next start builds from it. Layouts follow dmsh_abi_vk.h: set 0 the per-draw records of every stage (push descriptors when they fit), set 1 the pools (vka_tex_desc.c)
 #include "vka.h"
 #include "vka_hal.h"
+#include "../../include/pn_gpu_hal.h"
 #include "../../include/pn_pso.h"
 #include "../../include/pn_rt_env.h"
 #include "../../include/pn_memory.h"   // the background work's hold (pn_mem_bg_*, crates/rt-memory trim.rs)
@@ -31,6 +32,15 @@
 #include <sys/resource.h>
 #include <errno.h>
 #include <time.h>
+#include <dirent.h>
+#if defined(__BIONIC__) || defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
+extern void vka_shader_pp_pin(vka_shader *s);
+extern void vka_shader_pp_unpin(vka_shader *s);
+extern void vka_shader_pp_allow_drop(int allow);
+extern void vka_shader_lib_advise_drop(void);
 
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
@@ -244,6 +254,9 @@ static _Atomic uint32_t g_pw_processed;
 static pthread_t g_pw_workers[4];
 static int g_pw_threads;
 static _Atomic int g_pp_skip;   // Play anyway (nxhost_prewarm_skip): the startup prewarm and the preparing step stop where they are
+static _Atomic int g_pp_skipped;
+static _Atomic uint64_t g_pg_floor;
+static _Atomic uint64_t g_pg_skip_floor = 2560;
 static _Atomic int g_pw_running;   // prewarm threads not yet returned (paused via g_pw_quiesce during pp_prepare so shader modules can be dropped)
 static _Atomic int g_pp_busy;   // vka_pso_prepare_launch is running pp_prepare (cw_main waits for it before using shader modules)
 static vka_pwq g_pw_quiesce = VKA_PWQ_INIT;   // pauses detached pw_main workers during pp_prepare
@@ -473,7 +486,15 @@ void vka_pso_prepare_launch(void) {
 }
 
 // the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start
-void nxhost_prewarm_skip(void) { atomic_store(&g_pp_skip, 1); vka_pwq_wake(&g_pw_quiesce); }
+void nxhost_prewarm_skip(void) {
+    atomic_store(&g_pp_skip, 1);
+    atomic_store(&g_pp_skipped, 1);
+    uint64_t sf = atomic_load(&g_pg_skip_floor);
+    if (!sf) sf = 2560;
+    uint64_t cur = atomic_load(&g_pg_floor);
+    while (cur < sf && !atomic_compare_exchange_weak(&g_pg_floor, &cur, sf)) {}
+    vka_pwq_wake(&g_pw_quiesce);
+}
 
 int64_t nxhost_prewarm_progress(void) {
     int total = atomic_load(&g_pw_start_total);
@@ -842,26 +863,186 @@ static _Atomic uint64_t g_ft_pre_miss, g_ft_fs_miss;   // PEANUTS: the fetches t
 // and wrote the whole main cache while the game ran: Tears of the Kingdom's 418 MB seven times in seven minutes, and a frame-path fetch waited 78-129 ms behind
 // the copy (vkGetPipelineCacheData holds the driver's cache). The next start merges the delta into the main cache before the game (pcl_open, pcl_fold)
 static VkPipelineCache g_pcl_dt; static _Atomic int g_pcl_ig;
+enum { PP_MAX_SHARDS = 256, PP_SHARD_LRU_LOW = 2, PP_SHARD_LRU_HIGH = 4 };
+typedef struct {
+    char path[1200];
+    uint32_t idx;
+    size_t bytes;
+    _Atomic uint64_t last_used;
+    uint8_t merged;
+    VkPipelineCache cache;
+} pp_shard_ent;
+static pp_shard_ent g_shards[PP_MAX_SHARDS];
+static int g_nshards;
+static uint32_t g_pcl_shard_next;
+static _Atomic uint64_t g_shard_lru_clock;
+static int g_shard_lru_cap = PP_SHARD_LRU_LOW;
+static VkPipelineCache g_pcl_active;
+static _Atomic int g_pp_shard_mode;
+static _Atomic uint64_t g_pp_shards_flushed;
+static _Atomic uint64_t g_pp_shard_bytes, g_pp_peak_shard_bytes;
+static uint64_t total_ram_mb(void);
+static void heap_purge(void);
+
+static int shard_open_file(const char *path, size_t *out_bytes, VkPipelineCache *out_cache) {
+    size_t n = 0;
+    void *d = pl_slurp(path, &n);
+    if (!d || n <= 32) { free(d); return 0; }
+    uint32_t hl, ver, vendor, devid;
+    uint8_t uuid[VK_UUID_SIZE];
+    memcpy(&hl, d, 4);
+    memcpy(&ver, (uint8_t *)d + 4, 4);
+    memcpy(&vendor, (uint8_t *)d + 8, 4);
+    memcpy(&devid, (uint8_t *)d + 12, 4);
+    memcpy(uuid, (uint8_t *)d + 16, VK_UUID_SIZE);
+    if (hl < 32 || ver != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || vendor != V.props.vendorID ||
+        devid != V.props.deviceID || memcmp(uuid, V.props.pipelineCacheUUID, VK_UUID_SIZE)) {
+        free(d);
+        return 0;
+    }
+    VkPipelineCache c = VK_NULL_HANDLE;
+    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = d};
+    VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &c);
+    free(d);
+    if (r || !c) return 0;
+    if (out_bytes) *out_bytes = n;
+    *out_cache = c;
+    return 1;
+}
+
+static VkResult shard_try_one(VkPipelineCache c, const VkGraphicsPipelineCreateInfo *ci, int force_fail, VkPipeline *p) {
+    VkGraphicsPipelineCreateInfo q = *ci;
+    if (force_fail) q.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    *p = VK_NULL_HANDLE;
+    return vk.vkCreateGraphicsPipelines(V.dev, c, 1, &q, NULL, p);
+}
+
+static int shards_probe_open_locked(const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p, VkResult *out_r) {
+    for (int i = g_nshards - 1; i >= 0; i--) {
+        VkPipelineCache sc = g_shards[i].cache;
+        if (!sc) continue;
+        VkResult r = shard_try_one(sc, ci, 1, p);
+        if (r != VK_PIPELINE_COMPILE_REQUIRED) {
+            atomic_store_explicit(&g_shards[i].last_used, atomic_fetch_add_explicit(&g_shard_lru_clock, 1, memory_order_relaxed) + 1, memory_order_relaxed);
+            *out_r = r;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int shards_probe_cold(const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p, VkResult *out_r) {
+    int cap = g_shard_lru_cap > 0 ? g_shard_lru_cap : PP_SHARD_LRU_LOW;
+    int n = 0;
+    pthread_rwlock_rdlock(&g_pcl_rw);
+    n = g_nshards;
+    pthread_rwlock_unlock(&g_pcl_rw);
+    for (int i = n - 1; i >= 0; i--) {
+        char path[1200];
+        pthread_rwlock_rdlock(&g_pcl_rw);
+        if (i >= g_nshards || g_shards[i].merged || g_shards[i].cache) {
+            pthread_rwlock_unlock(&g_pcl_rw);
+            continue;
+        }
+        memcpy(path, g_shards[i].path, sizeof path);
+        pthread_rwlock_unlock(&g_pcl_rw);
+        size_t sz = 0;
+        VkPipelineCache nc = VK_NULL_HANDLE;
+        if (!shard_open_file(path, &sz, &nc)) continue;
+        VkPipelineCache evict = VK_NULL_HANDLE;
+        int installed = 0;
+        pthread_rwlock_wrlock(&g_pcl_rw);
+        if (i < g_nshards && !g_shards[i].merged && !g_shards[i].cache) {
+            int open_n = 0, victim = -1;
+            uint64_t oldest = UINT64_MAX;
+            for (int j = 0; j < g_nshards; j++) {
+                if (!g_shards[j].cache) continue;
+                open_n++;
+                uint64_t lu = atomic_load_explicit(&g_shards[j].last_used, memory_order_relaxed);
+                if (lu < oldest) { oldest = lu; victim = j; }
+            }
+            if (open_n >= cap && victim >= 0) {
+                evict = g_shards[victim].cache;
+                g_shards[victim].cache = VK_NULL_HANDLE;
+            }
+            g_shards[i].cache = nc;
+            g_shards[i].bytes = sz;
+            atomic_store_explicit(&g_shards[i].last_used, atomic_fetch_add_explicit(&g_shard_lru_clock, 1, memory_order_relaxed) + 1, memory_order_relaxed);
+            installed = 1;
+        }
+        pthread_rwlock_unlock(&g_pcl_rw);
+        if (evict) {
+            vk.vkDestroyPipelineCache(V.dev, evict, NULL);
+            heap_purge();
+        }
+        if (!installed) {
+            vk.vkDestroyPipelineCache(V.dev, nc, NULL);
+            continue;
+        }
+        pthread_rwlock_rdlock(&g_pcl_rw);
+        VkPipelineCache sc = i < g_nshards ? g_shards[i].cache : VK_NULL_HANDLE;
+        VkResult r = sc ? shard_try_one(sc, ci, 1, p) : VK_PIPELINE_COMPILE_REQUIRED;
+        pthread_rwlock_unlock(&g_pcl_rw);
+        if (r != VK_PIPELINE_COMPILE_REQUIRED) {
+            *out_r = r;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static VkResult parts_create(int cache_mode, const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p) {
     if (cache_mode < 0) return vk.vkCreateGraphicsPipelines(V.dev, VK_NULL_HANDLE, 1, ci, NULL, p);
     if (cache_mode == 0) return vk.vkCreateGraphicsPipelines(V.dev, g_pc, 1, ci, NULL, p);
     int ig = atomic_load_explicit(&g_pcl_ig, memory_order_acquire);
+    int is_fetch = (ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
     pthread_rwlock_rdlock(&g_pcl_rw);
     VkPipelineCache pcl = g_pcl;
-    if (!pcl) {
-        pthread_rwlock_unlock(&g_pcl_rw);
-        VkPipelineCache fb = (ig && g_pcl_dt) ? g_pcl_dt : g_pc;
-        return vk.vkCreateGraphicsPipelines(V.dev, fb, 1, ci, NULL, p);
-    }
+    VkPipelineCache act = g_pcl_active;
     if (!ig) {
+        if (act) {
+            VkResult r;
+            if (pcl) {
+                r = shard_try_one(pcl, ci, 1, p);
+                if (r != VK_PIPELINE_COMPILE_REQUIRED) {
+                    pthread_rwlock_unlock(&g_pcl_rw);
+                    return r;
+                }
+            }
+            if (shards_probe_open_locked(ci, p, &r)) {
+                pthread_rwlock_unlock(&g_pcl_rw);
+                return r;
+            }
+            r = vk.vkCreateGraphicsPipelines(V.dev, act, 1, ci, NULL, p);
+            pthread_rwlock_unlock(&g_pcl_rw);
+            return r;
+        }
+        if (!pcl) {
+            pthread_rwlock_unlock(&g_pcl_rw);
+            return vk.vkCreateGraphicsPipelines(V.dev, g_pc, 1, ci, NULL, p);
+        }
         VkResult r = vk.vkCreateGraphicsPipelines(V.dev, pcl, 1, ci, NULL, p);
         pthread_rwlock_unlock(&g_pcl_rw);
         return r;
     }
-    VkGraphicsPipelineCreateInfo c = *ci; c.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
-    VkResult r = vk.vkCreateGraphicsPipelines(V.dev, pcl, 1, &c, NULL, p);
+    VkResult r = VK_PIPELINE_COMPILE_REQUIRED;
+    if (pcl) {
+        r = shard_try_one(pcl, ci, 1, p);
+        if (r != VK_PIPELINE_COMPILE_REQUIRED) {
+            pthread_rwlock_unlock(&g_pcl_rw);
+            return r;
+        }
+    }
+    if (shards_probe_open_locked(ci, p, &r)) {
+        pthread_rwlock_unlock(&g_pcl_rw);
+        return r;
+    }
     pthread_rwlock_unlock(&g_pcl_rw);
-    if (r != VK_PIPELINE_COMPILE_REQUIRED) return r;   // (made from the main cache, or refused)
+    if (!is_fetch && g_pcl_dt) {
+        VkResult dr = shard_try_one(g_pcl_dt, ci, 1, p);
+        if (dr != VK_PIPELINE_COMPILE_REQUIRED) return dr;
+    }
+    if (!is_fetch && shards_probe_cold(ci, p, &r)) return r;
     *p = VK_NULL_HANDLE;
     return vk.vkCreateGraphicsPipelines(V.dev, g_pcl_dt ? g_pcl_dt : g_pc, 1, ci, NULL, p);   // (a fetch keeps its FAIL flag: from the delta or not at all)
 }
@@ -1573,6 +1754,26 @@ static uint64_t total_ram_mb(void) {
     if (v) atomic_store_explicit(&cached, v, memory_order_relaxed);
     return v;
 }
+static uint64_t rss_anon_mb(void) {
+    FILE *f = fopen("/proc/self/status", "r");
+    char line[128];
+    uint64_t kb = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "RssAnon:", 8)) {
+            kb = strtoull(line + 8, NULL, 10);
+            break;
+        }
+    }
+    if (f) fclose(f);
+    return kb >> 10;
+}
+static void heap_purge(void) {
+#if defined(__BIONIC__) && defined(M_PURGE)
+    mallopt(M_PURGE, 0);
+#elif defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+}
 static _Atomic uint64_t g_pw_memwait_ns, g_pw_heavywait_ns;
 // A record of a run that drew mesh draws through compute (vka_memu.c): a compute form or a vertex shader of a task / mesh shader, whose keys are no library keys
 static int pw_memu_rec(const pwrec *r) {
@@ -2148,6 +2349,79 @@ static int prep_depth_list(void) {
     free(d); fclose(f);
     return zero + gl ? zero > gl : -1;
 }
+static int shard_header_ok(const char *path, size_t *out_bytes) {
+    if (out_bytes) *out_bytes = 0;
+    FILE *f = path && *path ? fopen(path, "rb") : NULL;
+    if (!f) return 0;
+    uint8_t hdr[32];
+    int ok = 0;
+    if (!fseek(f, 0, SEEK_END)) {
+        long sz = ftell(f);
+        if (sz > 32 && (size_t)sz < PL_MAX_BYTES && !fseek(f, 0, SEEK_SET) && fread(hdr, 1, sizeof hdr, f) == sizeof hdr) {
+            uint32_t hl, ver, vendor, devid;
+            memcpy(&hl, hdr, 4);
+            memcpy(&ver, hdr + 4, 4);
+            memcpy(&vendor, hdr + 8, 4);
+            memcpy(&devid, hdr + 12, 4);
+            if (hl >= 32 && ver == VK_PIPELINE_CACHE_HEADER_VERSION_ONE && vendor == V.props.vendorID &&
+                devid == V.props.deviceID && !memcmp(hdr + 16, V.props.pipelineCacheUUID, VK_UUID_SIZE)) {
+                if (out_bytes) *out_bytes = (size_t)sz;
+                ok = 1;
+            }
+        }
+    }
+    fclose(f);
+    return ok;
+}
+static int shard_cmp(const void *a, const void *b) {
+    uint32_t x = ((const pp_shard_ent *)a)->idx;
+    uint32_t y = ((const pp_shard_ent *)b)->idx;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+static void shard_discover(size_t *out_total_bytes) {
+    *out_total_bytes = 0;
+    g_nshards = 0;
+    g_pcl_shard_next = 0;
+    if (!g_pcl_path[0]) return;
+    char dir[1100];
+    const char *slash = strrchr(g_pcl_path, '/');
+    const char *base = slash ? slash + 1 : g_pcl_path;
+    if (slash) {
+        size_t dl = (size_t)(slash - g_pcl_path);
+        if (dl >= sizeof dir) return;
+        memcpy(dir, g_pcl_path, dl);
+        dir[dl] = 0;
+    } else {
+        strcpy(dir, ".");
+    }
+    size_t blen = strlen(base);
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        const char *nm = de->d_name;
+        if (strncmp(nm, base, blen) || nm[blen] != '.' || nm[blen + 1] != 's') continue;
+        const char *p = nm + blen + 2;
+        if (*p < '0' || *p > '9') continue;
+        char *end = NULL;
+        unsigned long idx = strtoul(p, &end, 10);
+        if (!end || strcmp(end, ".bin") || idx >= PP_MAX_SHARDS) continue;
+        if (g_nshards >= PP_MAX_SHARDS) break;
+        char full[1200];
+        if (snprintf(full, sizeof full, "%s/%s", dir, nm) >= (int)sizeof full) continue;
+        size_t sz = 0;
+        if (!shard_header_ok(full, &sz)) continue;
+        pp_shard_ent *e = &g_shards[g_nshards++];
+        memset(e, 0, sizeof *e);
+        snprintf(e->path, sizeof e->path, "%s", full);
+        e->idx = (uint32_t)idx;
+        e->bytes = sz;
+        *out_total_bytes += sz;
+    }
+    closedir(d);
+    if (g_nshards > 1) qsort(g_shards, (size_t)g_nshards, sizeof g_shards[0], shard_cmp);
+    if (g_nshards > 0) g_pcl_shard_next = g_shards[g_nshards - 1].idx + 1;
+}
 // the pixel-input cover pairs (vka_ppcover.h) are prepared by default: their vertex shaders' parts are reused by the real programs' background builds. Hyrule
 // Warriors: Age of Calamity unseeded on the AYN Thor (2026-12-06): with them 22 misses, 681 draws skipped, longest wait 91 ms, ~7 ms a background build; without
 // them 115 misses, 42,240 draws skipped, longest wait 6.0 s, ~150 ms a build. Yoshi's Crafted World (seeded) lost nothing without them but gained 29 s of start.
@@ -2156,12 +2430,11 @@ static void pcl_open(void) {
     if (!V.gpl) return;
     if (g_pc_path[0]) snprintf(g_pcl_path, sizeof g_pcl_path, "%s.parts", g_pc_path);
     if (g_pw_path[0]) snprintf(g_pl_path, sizeof g_pl_path, "%s.programs2", g_pw_path);
-    size_t n = 0; void *data = pl_slurp(g_pcl_path, &n);
-    if (n > 32) {
-        uint32_t hl, ver, vendor, devid; uint8_t uuid[VK_UUID_SIZE];
-        memcpy(&hl, data, 4); memcpy(&ver, (uint8_t *)data + 4, 4); memcpy(&vendor, (uint8_t *)data + 8, 4); memcpy(&devid, (uint8_t *)data + 12, 4); memcpy(uuid, (uint8_t *)data + 16, VK_UUID_SIZE);
-        if (hl < 32 || ver != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || vendor != V.props.vendorID || devid != V.props.deviceID || memcmp(uuid, V.props.pipelineCacheUUID, VK_UUID_SIZE)) n = 0;
-    } else n = 0;
+    size_t n = 0;
+    int legacy_ok = shard_header_ok(g_pcl_path, &n);
+    if (!legacy_ok) n = 0;
+    size_t shard_bytes = 0;
+    shard_discover(&shard_bytes);
     // The pairs: 16 bytes a row (the vertex key, the pixel key, each its 16 hexadecimal digits as bytes)
     size_t pn = 0; uint8_t *pd = prep_full() ? pl_slurp(pso_str(PSO_STR_PROFILE_PAIRS), &pn) : NULL;
     // and the profile's program list (DM_PROFILE_PROGRAMS: games/<id>/vk_programs.bin, PNTPGRP3 16-byte header + 144-byte records or legacy 64-byte records): the
@@ -2213,17 +2486,25 @@ static void pcl_open(void) {
     size_t keep_max = (size_t)PSO_CFG_GET(pso_parts_keep_mb, 640u) << 20; int kept = 0;
     const char *keep_env = pn_env_get("DM_VK_PSO_PARTS_KEEP_MB");
     if ((!keep_env || !*keep_env) && keep_max > (192u << 20)) keep_max = (192u << 20);
-    size_t orig_n = n;
+    size_t orig_total = n + shard_bytes;
+    int have_any = (n > 0) || (g_nshards > 0);
     if (st && sn == sizeof *st && st->magic == PSTAMP_MAGIC) {
         atomic_store(&g_prep_depth_zero, st->depth_zero ? 1 : 0);   // (the last run's depth mode holds whatever the cache)
-        if (n && st->lib == vka_shader_lib_id() && st->pairs_id == g_pairs_id) { pdone = st->pairs_done; ldone = st->learn_done; uint32_t lm = st->learn_main & PSTAMP_LM_SET ? st->learn_main & ~PSTAMP_LM_SET : ldone; g_learn_main = lm <= ldone ? lm : ldone; }   // an older host's stamp (no flag): all in the main file
-        else if (n && n <= keep_max) kept = 1;   // another library's or another list's parts: kept, walked again (above)
-        else n = 0;   // started empty
-    } else if (n && n <= keep_max) kept = 1; else n = 0;   // kept (above)
-    if (kept) VLOG("shader parts cache %s (%zu bytes) is of another shader library or list, or its stamp is gone: kept, the lists are walked again; the parts of unchanged "
-                   "shaders are found in it, not compiled (over DM_VK_PSO_PARTS_KEEP_MB it starts empty)", g_pcl_path, n);
-    else if (orig_n > keep_max && !n)
-        VLOG("shader parts cache %s (%.1f MiB) exceeded %.0f MiB cap on stamp mismatch: rebuilding cleanly", g_pcl_path, (double)orig_n / 1048576.0, (double)keep_max / 1048576.0);
+        if (have_any && st->lib == vka_shader_lib_id() && st->pairs_id == g_pairs_id) { pdone = st->pairs_done; ldone = st->learn_done; uint32_t lm = st->learn_main & PSTAMP_LM_SET ? st->learn_main & ~PSTAMP_LM_SET : ldone; g_learn_main = lm <= ldone ? lm : ldone; }   // an older host's stamp (no flag): all in the main file
+        else if (have_any && orig_total <= keep_max) kept = 1;   // another library's or another list's parts: kept, walked again (above)
+        else { have_any = 0; }   // started empty
+    } else if (have_any && orig_total <= keep_max) kept = 1; else have_any = 0;   // kept (above)
+    if (!have_any) {
+        for (int i = 0; i < g_nshards; i++) unlink(g_shards[i].path);
+        g_nshards = 0;
+        g_pcl_shard_next = 0;
+        shard_bytes = 0;
+        n = 0;
+    }
+    if (kept) VLOG("shader parts cache %s (%zu bytes, %d shard(s)) is of another shader library or list, or its stamp is gone: kept, the lists are walked again; the parts of unchanged "
+                   "shaders are found in it, not compiled (over DM_VK_PSO_PARTS_KEEP_MB it starts empty)", g_pcl_path, orig_total, g_nshards);
+    else if (orig_total > keep_max && !have_any)
+        VLOG("shader parts cache %s (%.1f MiB) exceeded %.0f MiB cap on stamp mismatch: rebuilding cleanly", g_pcl_path, (double)orig_total / 1048576.0, (double)keep_max / 1048576.0);
     free(st);
     if (atomic_load(&g_prep_depth_zero) < 0) {   // PEANUTS: a first start: the depth mode from this device's prewarm list or the profile's seed, else near = 0, so the parts are not prepared for the other one
         int dz = PSO_CFG_GET(pso_prep_depth0, -1); const char *src = "DM_VK_PSO_PREP_DEPTH0";
@@ -2236,13 +2517,67 @@ static void pcl_open(void) {
     if (pdone > g_npairs) pdone = (uint32_t)g_npairs;
     if (ldone > g_nlearn) ldone = (uint32_t)g_nlearn;
     atomic_store(&g_pairs_done, pdone); atomic_store(&g_learn_done, ldone);
-    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = n ? data : NULL};
-    VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl);
-    if (r && n) { ci.initialDataSize = 0; ci.pInitialData = NULL; n = 0; atomic_store(&g_pairs_done, 0); atomic_store(&g_learn_done, 0); r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl); }
-    if (r) g_pcl = VK_NULL_HANDLE;
-    if (!n) { atomic_store(&g_pairs_done, 0); atomic_store(&g_learn_done, 0); }
-    g_pcl_bytes = g_pcl ? n : 0;
+    void *data = n ? pl_slurp(g_pcl_path, &n) : NULL;
+    if (data && n > 32) {
+        VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = n, .pInitialData = data};
+        VkResult r = vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl);
+        if (r) {
+            g_pcl = VK_NULL_HANDLE;
+            n = 0;
+        }
+    } else {
+        n = 0;
+    }
     free(data);
+    int is_panvk = vka_hal_backend() == VKA_BACKEND_MALI_PANVK;
+    uint64_t tram = total_ram_mb();
+    g_shard_lru_cap = (tram >= 8192 && !is_panvk) ? PP_SHARD_LRU_HIGH : PP_SHARD_LRU_LOW;
+    if (!g_pcl && !g_nshards) {
+        VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl)) g_pcl = VK_NULL_HANDLE;
+    }
+    if (!n && !g_nshards) { atomic_store(&g_pairs_done, 0); atomic_store(&g_learn_done, 0); }
+    size_t merged_bytes = 0;
+    int merged_cnt = 0;
+    if (g_nshards > 0) {
+        int can_merge = tram >= 12288 && !is_panvk && (n + shard_bytes) <= (192u << 20) && vk.vkMergePipelineCaches && vk.vkDestroyPipelineCache;
+        if (can_merge) {
+            if (!g_pcl) {
+                VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+                if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl)) g_pcl = VK_NULL_HANDLE;
+            }
+            if (g_pcl) {
+                for (int i = 0; i < g_nshards; i++) {
+                    size_t sb = 0;
+                    VkPipelineCache sc = VK_NULL_HANDLE;
+                    if (!shard_open_file(g_shards[i].path, &sb, &sc)) continue;
+                    if (!vk.vkMergePipelineCaches(V.dev, g_pcl, 1, &sc)) {
+                        g_shards[i].merged = 1;
+                        merged_bytes += sb;
+                        merged_cnt++;
+                    }
+                    vk.vkDestroyPipelineCache(V.dev, sc, NULL);
+                }
+                if (merged_cnt) {
+                    heap_purge();
+                    VLOG("shader parts cache: merged %d shard(s) (%.1f MiB) into runtime cache (RAM %llu MiB)", merged_cnt, (double)merged_bytes / 1048576.0, (unsigned long long)tram);
+                }
+            }
+        } else {
+            int opened = 0;
+            for (int i = g_nshards - 1; i >= 0 && opened < g_shard_lru_cap; i--) {
+                size_t sb = 0;
+                VkPipelineCache sc = VK_NULL_HANDLE;
+                if (!shard_open_file(g_shards[i].path, &sb, &sc)) continue;
+                g_shards[i].cache = sc;
+                g_shards[i].bytes = sb;
+                atomic_store_explicit(&g_shards[i].last_used, atomic_fetch_add_explicit(&g_shard_lru_clock, 1, memory_order_relaxed) + 1, memory_order_relaxed);
+                opened++;
+            }
+            VLOG("shader parts cache: %d shard(s) (%.1f MiB) in bounded LRU (cap %d, %d open, %s)", g_nshards, (double)shard_bytes / 1048576.0, g_shard_lru_cap, opened, is_panvk ? "PanVK" : "RAM policy");
+        }
+    }
+    g_pcl_bytes = g_pcl ? (n + merged_bytes) : 0;
     // the parts the last runs compiled while the game ran (<parts>.delta, pcl_save): merged into the main cache, which pcl_fold saves before the game. A delta that
     // does not read or merge: the learned programs it held count as not prepared (the stamp's learn_main), so this start prepares them again
     if (g_pcl_path[0]) snprintf(g_pcd_path, sizeof g_pcd_path, "%s.delta", g_pcl_path);
@@ -2259,39 +2594,60 @@ static void pcl_open(void) {
     }
     free(dd);
     if (dok) { g_pcl_fold = 1; atomic_fetch_add(&g_pcl_made, 1); g_learn_main = atomic_load(&g_learn_done); VLOG("shader parts cache: %zu bytes compiled in earlier runs' play (%s) merged", dn, g_pcd_path); }
-    else if (atomic_load(&g_learn_done) > g_learn_main) { VLOG("shader parts cache: %s %s: %u learned programs prepared again", g_pcd_path, dn ? "did not merge" : "is gone", atomic_load(&g_learn_done) - g_learn_main);
-                                                          atomic_store(&g_learn_done, g_learn_main); }
-    VLOG("shader parts cache %s: %zu bytes read; programs: %zu of the profile (%u prepared), %zu set by the game in earlier runs (%u prepared)%s%s", g_pcl_path[0] ? g_pcl_path : "(not kept)", n,
-         g_npairs, (unsigned)atomic_load(&g_pairs_done), g_nlearn, (unsigned)atomic_load(&g_learn_done), g_pcl ? "" : "; no cache made: the parts go into the pipelines' cache",
+    else if (atomic_load(&g_learn_done) > g_learn_main && (g_pcl || !g_pcd_path[0] || !shard_header_ok(g_pcd_path, NULL))) {
+        VLOG("shader parts cache: %s %s: %u learned programs prepared again", g_pcd_path, dn ? "did not merge" : "is gone", atomic_load(&g_learn_done) - g_learn_main);
+        atomic_store(&g_learn_done, g_learn_main);
+    }
+    VLOG("shader parts cache %s: %zu bytes read (+%d shards, %.1f MiB); programs: %zu of the profile (%u prepared), %zu set by the game in earlier runs (%u prepared)%s%s", g_pcl_path[0] ? g_pcl_path : "(not kept)", n,
+         g_nshards, (double)shard_bytes / 1048576.0, g_npairs, (unsigned)atomic_load(&g_pairs_done), g_nlearn, (unsigned)atomic_load(&g_learn_done), (g_pcl || g_nshards) ? "" : "; no cache made: the parts go into the pipelines' cache",
          prep_full() ? "" : "; under 10000 MiB of memory: only the programs whose draws missed are prepared, not the profile's lists");
+}
+static void pl_save_learned(void) {
+    if (!g_pl_path[0]) return;
+    pthread_mutex_lock(&g_pl_mu);
+    size_t nl = g_nlearn;
+    int dirty = nl != g_learn_saved || (g_learn_upgraded && nl > 0);
+    uint8_t *cp = dirty ? malloc(sizeof(plearn_hdr) + nl * sizeof(lrec)) : NULL;
+    if (cp) {
+        plearn_hdr hdr = {PLEARN_MAGIC, sizeof(lrec)};
+        memcpy(cp, &hdr, sizeof hdr);
+        if (nl) memcpy(cp + sizeof hdr, g_learn, nl * sizeof(lrec));
+    }
+    pthread_mutex_unlock(&g_pl_mu);
+    if (cp) {
+        char tmp[1300];
+        snprintf(tmp, sizeof tmp, "%s.tmp", g_pl_path);
+        if (pc_write_atomic(g_pl_path, tmp, cp, sizeof(plearn_hdr) + nl * sizeof(lrec))) {
+            pthread_mutex_lock(&g_pl_mu);
+            g_learn_saved = nl;
+            g_learn_upgraded = 0;
+            pthread_mutex_unlock(&g_pl_mu);
+        }
+        free(cp);
+    }
+}
+static int pcl_write_stamp(void) {
+    if (!g_pcl_path[0]) return 0;
+    uint32_t ld = atomic_load(&g_learn_done);
+    int ig = atomic_load(&g_pcl_ig) && g_pcl_dt && g_pcd_path[0];
+    pstamp st = {PSTAMP_MAGIC, vka_shader_lib_id(), g_pairs_id, atomic_load(&g_pairs_done), ld, (uint32_t)(atomic_load(&g_prep_depth_zero) > 0), (ig ? g_learn_main : ld) | PSTAMP_LM_SET};
+    char sp[1200], stt[1300];
+    snprintf(sp, sizeof sp, "%s.done", g_pcl_path);
+    snprintf(stt, sizeof stt, "%s.done.tmp", g_pcl_path);
+    return pc_write_atomic(sp, stt, &st, sizeof st);
 }
 // The shader parts' cache, its stamp and the learned programs to their files: force 1 now, else when parts were made since and the last save is a minute old
 static void pcl_save(int force) {
     uint64_t t = now_ns();
-    if (g_pl_path[0]) {
-        pthread_mutex_lock(&g_pl_mu);
-        size_t nl = g_nlearn; int dirty = nl != g_learn_saved || (g_learn_upgraded && nl > 0);
-        uint8_t *cp = dirty ? malloc(sizeof(plearn_hdr) + nl * sizeof(lrec)) : NULL;
-        if (cp) {
-            plearn_hdr hdr = {PLEARN_MAGIC, sizeof(lrec)}; memcpy(cp, &hdr, sizeof hdr);
-            if (nl) memcpy(cp + sizeof hdr, g_learn, nl * sizeof(lrec));
-        }
-        pthread_mutex_unlock(&g_pl_mu);
-        if (cp) {
-            char tmp[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", g_pl_path);
-            if (pc_write_atomic(g_pl_path, tmp, cp, sizeof(plearn_hdr) + nl * sizeof(lrec))) {
-                pthread_mutex_lock(&g_pl_mu); g_learn_saved = nl; g_learn_upgraded = 0; pthread_mutex_unlock(&g_pl_mu);
-            }
-            free(cp);
-        }
-    }
+    pl_save_learned();
+    int ig = atomic_load(&g_pcl_ig) && g_pcl_dt && g_pcd_path[0];
+    if (!ig && atomic_load(&g_pp_shard_mode)) return;
     if ((!g_pcl && !(atomic_load(&g_pcl_ig) && g_pcl_dt)) || !g_pcl_path[0]) return;
     uint64_t made = atomic_load(&g_pcl_made);
     if (made == g_pcl_saved) return;
     // (the copy holds the driver's cache for its 250 MB: a fetch on the frame path waited 78 ms for one. Not every minute: when the background thread has caught
     // up with the game's programs (pf_main), at a forced save, else every ten minutes)
     // once the game runs, only the in-game cache is copied and written (<parts>.delta, small): no ten-minute floor then, a minute
-    int ig = atomic_load(&g_pcl_ig) && g_pcl_dt && g_pcd_path[0];
     if (!force && t - g_pcl_save_ns < (ig ? 60000000000ull : 600000000000ull)) return;
     g_pcl_save_ns = t;
     uint32_t ld = atomic_load(&g_learn_done);
@@ -2334,13 +2690,22 @@ static void pcl_save(int force) {
 // in-game cache is made: from here on parts compile into it (parts_create) and saves write it alone
 static void pcl_fold(void) {
     if (!PSO_CFG_GET(glslc_capture, false) && vka_init()) pc_open();   // (the preparing step may not have opened it: DM_VK_PSO_PREP=0)
-    if (!g_pcl || !g_pcl_path[0]) return;
-    if (g_pcl_fold) { pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu); }
+    if ((!g_pcl && !g_nshards) || !g_pcl_path[0]) return;
+    if (g_pcl_fold && g_pcl) { pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu); }
     // A merged delta the main file could not take (a full disk): one cache this run, written whole as before, so the next delta save cannot replace the old one's parts
     if (g_pcl_fold) { VRED_ONCE("shader parts cache: the main file was not written: no in-game cache this run"); return; }
     if (atomic_load(&g_pcl_ig) || !PSO_CFG_GET(pso_parts_delta, true)) return;
-    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    if (!vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl_dt)) {
+    VkPipelineCache dt = VK_NULL_HANDLE;
+    if (!g_pcl && g_pcd_path[0]) {
+        size_t db = 0;
+        shard_open_file(g_pcd_path, &db, &dt);
+    }
+    if (!dt) {
+        VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &dt)) dt = VK_NULL_HANDLE;
+    }
+    if (dt) {
+        g_pcl_dt = dt;
         g_pcl_fold_ns = now_ns();
         g_pcl_last_act_ns = g_pcl_fold_ns;
         g_pcl_last_act_cnt = atomic_load(&g_ft_n) + atomic_load(&g_ft_miss);
@@ -2360,7 +2725,7 @@ static void pcl_maybe_reclaim(uint64_t now) {
     if (!atomic_load_explicit(&g_pcl_ig, memory_order_acquire) || !g_pcl_dt || g_pcl_fold) return;
     if (!atomic_load_explicit(&g_pp_done, memory_order_acquire) || atomic_load_explicit(&g_pf_busy, memory_order_acquire)) return;
     if (pn_prep_gone_any()) return;   // a preparing thread given up may still be in the driver holding g_pcl_rw: the write lock would wait for it
-    if (g_pcl_bytes < (32u << 20)) return;
+    if (g_pcl_bytes < (32u << 20) && !g_nshards) return;
     if (!g_pcl_fold_ns || now - g_pcl_fold_ns < 60000000000ull) return;
     uint64_t cnt = atomic_load(&g_ft_n) + atomic_load(&g_ft_miss);
     if (cnt != g_pcl_last_act_cnt) {
@@ -2372,32 +2737,55 @@ static void pcl_maybe_reclaim(uint64_t now) {
     uint64_t idle_ns = (avail_mb > 0u && avail_mb < 2048u) ? 15000000000ull : 30000000000ull;
     if (now - g_pcl_last_act_ns < idle_ns) return;
     if (!vk.vkDestroyPipelineCache) return;
+    VkPipelineCache drop_sh[PP_MAX_SHARDS];
+    int ndrop = 0;
+    size_t freed_bytes = 0;
     pthread_rwlock_wrlock(&g_pcl_rw);
     VkPipelineCache old = g_pcl;
     g_pcl = VK_NULL_HANDLE;
+    for (int i = 0; i < g_nshards; i++) {
+        if (g_shards[i].cache) {
+            drop_sh[ndrop++] = g_shards[i].cache;
+            freed_bytes += g_shards[i].bytes;
+            g_shards[i].cache = VK_NULL_HANDLE;
+        }
+    }
     pthread_rwlock_unlock(&g_pcl_rw);
-    if (!old) return;
-    double mib = (double)g_pcl_bytes / (1024.0 * 1024.0);
+    if (!old && !ndrop) return;
+    double mib = (double)(g_pcl_bytes + freed_bytes) / (1024.0 * 1024.0);
     double idle_s = (double)(now - g_pcl_last_act_ns) / 1e9;
-    g_pcl_bytes = 0;
-    vk.vkDestroyPipelineCache(V.dev, old, NULL);
-    VLOG("shader parts cache: reclaimed %.1f MiB main cache after %.0fs idle (avail %u MiB; delta cache active)", mib, idle_s, avail_mb);
+    if (old) {
+        g_pcl_bytes = 0;
+        vk.vkDestroyPipelineCache(V.dev, old, NULL);
+    }
+    for (int i = 0; i < ndrop; i++) vk.vkDestroyPipelineCache(V.dev, drop_sh[i], NULL);
+    heap_purge();
+    VLOG("shader parts cache: reclaimed %.1f MiB (%d shard cache(s)) after %.0fs idle (avail %u MiB; delta cache active)", mib, ndrop, idle_s, avail_mb);
 }
 // The shader parts of one program, compiled into the driver's cache (or found there). 1 = made; 0 = not a program of this kind (a missing shader, mesh, compute) or refused
-static int prog_parts(const lrec *lr) {
+static int prog_parts(const lrec *lr, int is_prep) {
     const prec *r = &lr->p;
     vka_shader *sh[VKA_NSTAGE] = {0}; vka_layout lay;
-    if (!r->n || r->n > 6 || !vka_shaders_by_keys(r->md, r->n, sh) || !sh[0] || sh[5] || sh[6] || sh[7]) return 0;
-    if (!vka_layout_of(sh, 0, &lay)) return 0;
-    vka_gkey k; memset(&k, 0, sizeof k);
-    k.samples = r->samples ? r->samples : 1; k.topo = (uint8_t)VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; k.gl_depth = atomic_load(&g_prep_depth_zero) <= 0; k.vin_static = !V.vin_dyn;
-    k.fs_variant = r->fs_variant; k.alpha_func = r->alpha_func; k.a2c = r->a2c; k.depth_clamp = r->depth_clamp; k.poly_mode = r->poly_mode; k.vin_u = r->vin_u; k.vin_s = r->vin_s;
-    k.patch_cp = r->pad;
-    memcpy(k.tex_u, lr->tex_u, sizeof k.tex_u); memcpy(k.tex_s, lr->tex_s, sizeof k.tex_s);
-    if (k.fs_variant >= VKA_FS_RETYPE) return 0;   // (retyped by the targets' formats: not a state kept here)
-    pstate *P = malloc(sizeof *P); int ok = 0;
-    if (P && pstate_fill(P, sh, &lay, &k)) ok = gpl_link(P, &k, GPL_SHADERS) != VK_NULL_HANDLE;
-    free(P);
+    if (!r->n || r->n > 6 || !vka_shaders_by_keys(r->md, r->n, sh)) return 0;
+    if (is_prep) {
+        for (int st = 0; st < VKA_NSTAGE; st++) if (sh[st]) vka_shader_pp_pin(sh[st]);
+    }
+    int ok = 0;
+    if (sh[0] && !sh[5] && !sh[6] && !sh[7] && vka_layout_of(sh, 0, &lay)) {
+        vka_gkey k; memset(&k, 0, sizeof k);
+        k.samples = r->samples ? r->samples : 1; k.topo = (uint8_t)VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; k.gl_depth = atomic_load(&g_prep_depth_zero) <= 0; k.vin_static = !V.vin_dyn;
+        k.fs_variant = r->fs_variant; k.alpha_func = r->alpha_func; k.a2c = r->a2c; k.depth_clamp = r->depth_clamp; k.poly_mode = r->poly_mode; k.vin_u = r->vin_u; k.vin_s = r->vin_s;
+        k.patch_cp = r->pad;
+        memcpy(k.tex_u, lr->tex_u, sizeof k.tex_u); memcpy(k.tex_s, lr->tex_s, sizeof k.tex_s);
+        if (k.fs_variant < VKA_FS_RETYPE) {   // (retyped by the targets' formats: not a state kept here)
+            pstate *P = malloc(sizeof *P);
+            if (P && pstate_fill(P, sh, &lay, &k)) ok = gpl_link(P, &k, GPL_SHADERS) != VK_NULL_HANDLE;
+            free(P);
+        }
+    }
+    if (is_prep) {
+        for (int st = 0; st < VKA_NSTAGE; st++) if (sh[st]) vka_shader_pp_unpin(sh[st]);
+    }
     return ok;
 }
 // The preparing step (vka_pso_prepare_launch, before the game's code runs): the programs of the lists this cache file lacks, on DM_VK_PSO_PREP_THREADS threads. The
@@ -2410,32 +2798,84 @@ static const lrec *pp_rec(uint32_t i) {   // the i-th program to prepare: the pa
     return i < np ? &g_pairs[g_pp_base_pairs + i] : &g_learn[g_pp_base_learn + (i - np)];
 }
 // The guard (crates/rt-gpu-hal prep_guard.rs): the program each thread is in is written to <parts>.inflight, those a killed run left in it go to <parts>.skip and are left out
-static _Atomic uint32_t g_pg_skipped; static _Atomic int g_pg_lowmem; static uint64_t g_pg_floor;
+static _Atomic uint32_t g_pg_skipped; static _Atomic int g_pg_lowmem;
+static _Atomic int g_pp_target_threads = 1;
+static _Atomic uint32_t g_pp_actions;
+static _Atomic int g_pp_recycle_req[PP_MAXT];
+static _Atomic int g_pp_worker_done[PP_MAXT];
+static _Atomic uint32_t g_pp_done_since_purge, g_pp_done_since_recycle, g_pp_done_in_shard, g_pp_since_budget;
+static _Atomic uint64_t g_pp_baseline_rss_mb, g_pp_peak_rss_mb, g_pp_purge_count, g_pp_recycle_count;
+
 static void pg_open(void) {
-    g_pg_floor = (uint64_t)PSO_CFG_GET(pso_prep_min_avail_mb, (uint32_t)VKPG_MIN_AVAIL_MB);
+    atomic_store(&g_pg_floor, (uint64_t)PSO_CFG_GET(pso_prep_min_avail_mb, (uint32_t)VKPG_MIN_AVAIL_MB));
+    const char *skip_env = pn_env_get("DM_VK_PSO_SKIP_MIN_AVAIL_MB");
+    uint64_t sf = 2560;
+    if (skip_env && *skip_env) {
+        unsigned long long v = strtoull(skip_env, NULL, 10);
+        if (v > 0) sf = (uint64_t)v;
+    }
+    atomic_store(&g_pg_skip_floor, sf);
     if (pn_prep_open(g_pcl_path, PSO_CFG_GET(pso_prep_guard, true), (uint64_t)PSO_CFG_GET(pso_prep_stuck_s, 90u) * 1000u)) VLOG("%s", pn_guard_line());
 }
 static void *pp_main(void *a) {
     int me = (int)(intptr_t)a; char nm[16]; snprintf(nm, sizeof nm, "vk-psoprep%d", me); pthread_setname_np(pthread_self(), nm); vka_fp_host("vk-psoprep");
     for (;;) {
+        if (atomic_load(&g_pp_skip) || atomic_load(&g_pg_lowmem)) {
+            uint32_t nxt = atomic_load(&g_pp_next);
+            if (nxt < g_pp_total) {
+                uint32_t l = atomic_load(&g_pp_left);
+                while (nxt < l && !atomic_compare_exchange_weak(&g_pp_left, &l, nxt)) {}
+            }
+            atomic_store(&g_pp_cur[me], UINT32_MAX);
+            atomic_store(&g_pp_worker_done[me], 1);
+            break;
+        }
+        int tgt = atomic_load(&g_pp_target_threads);
+        if (me >= tgt || (atomic_load(&g_pp_actions) & PN_PREP_ACT_THROTTLE_WAIT)) {
+            atomic_store(&g_pp_cur[me], UINT32_MAX);
+            usleep(200000);
+            continue;
+        }
+        if (atomic_exchange(&g_pp_recycle_req[me], 0)) {
+            atomic_store(&g_pp_cur[me], UINT32_MAX);
+            atomic_store(&g_pp_worker_done[me], 1);
+            return NULL;
+        }
         uint32_t i = atomic_fetch_add(&g_pp_next, 1);
-        if (i < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && vkpg_low_mem(mem_avail_mb(), g_pg_floor)) {
-            if (!atomic_exchange(&g_pg_lowmem, 1)) VLOG("preparing shaders: MemAvailable %llu MiB, under %llu MiB (DM_VK_PSO_PREP_MIN_AVAIL_MB): stopped before program %u; the rest is prepared at the next start", (unsigned long long)mem_avail_mb(), (unsigned long long)g_pg_floor, i);
+        uint64_t fl = atomic_load(&g_pg_floor);
+        if (i < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && vkpg_low_mem(mem_avail_mb(), fl)) {
+            if (!atomic_exchange(&g_pg_lowmem, 1)) VLOG("preparing shaders: MemAvailable %llu MiB, under %llu MiB (DM_VK_PSO_PREP_MIN_AVAIL_MB): stopped before program %u; the rest is prepared at the next start", (unsigned long long)mem_avail_mb(), (unsigned long long)fl, i);
         }
         if (i < g_pp_total && (atomic_load(&g_pp_skip) || atomic_load(&g_pg_lowmem))) { uint32_t l = atomic_load(&g_pp_left); while (i < l && !atomic_compare_exchange_weak(&g_pp_left, &l, i)) {} i = g_pp_total; }
-        if (i >= g_pp_total) { atomic_store(&g_pp_cur[me], UINT32_MAX); break; }
+        if (i >= g_pp_total) {
+            atomic_store(&g_pp_cur[me], UINT32_MAX);
+            atomic_store(&g_pp_worker_done[me], 1);
+            break;
+        }
         atomic_store(&g_pp_cur[me], i);
         uint64_t t0 = now_ns();
         uint64_t ph = lrec_hash(pp_rec(i));
         if (pn_prep_skip(ph)) { atomic_fetch_add(&g_pg_skipped, 1); atomic_fetch_add(&g_pw_processed, 1); continue; }
         pn_prep_slot(me, ph);
-        int pm = prog_parts(pp_rec(i));
+        int pm = prog_parts(pp_rec(i), 1);
         pn_prep_slot(me, 0);
-        if (pn_prep_gone(me)) return NULL;   // given up while it compiled: the step went on without this thread
+        if (pn_prep_gone(me)) {
+            atomic_store(&g_pp_worker_done[me], 1);
+            return NULL;
+        }   // given up while it compiled: the step went on without this thread
         if (pm) atomic_fetch_add(&g_pp_made, 1); else atomic_fetch_add(&g_pp_none, 1);
         uint64_t dpp = now_ns() - t0; if (pm && dpp < 3000000ull) atomic_fetch_add(&g_pp_quick, 1);   // under 3 ms: found in the driver's cache (a kept cache walked again)
         atomic_fetch_add(&g_pp_ns, dpp);
         atomic_fetch_add(&g_pw_processed, 1);
+        atomic_fetch_add(&g_pp_done_since_purge, 1);
+        atomic_fetch_add(&g_pp_done_since_recycle, 1);
+        atomic_fetch_add(&g_pp_done_in_shard, 1);
+        atomic_fetch_add(&g_pp_since_budget, 1);
+        if (atomic_exchange(&g_pp_recycle_req[me], 0)) {
+            atomic_store(&g_pp_cur[me], UINT32_MAX);
+            atomic_store(&g_pp_worker_done[me], 1);
+            return NULL;
+        }
         if ((i & 15u) == 15u) {
             uint8_t th = vka_hal_live_thermal();
             uint32_t av = mem_avail_mb();
@@ -2449,58 +2889,354 @@ static void pp_mark(uint32_t upto) {   // the first upto programs of this step a
     atomic_store(&g_pairs_done, g_pp_base_pairs + (upto < np ? upto : np));
     atomic_store(&g_learn_done, g_pp_base_learn + (upto < np ? 0 : upto - np));
 }
+static uint64_t pp_sample_shard_bytes(void) {
+    uint64_t q = 0;
+    pthread_rwlock_rdlock(&g_pcl_rw);
+    VkPipelineCache act = g_pcl_active;
+    if (act) {
+        size_t sz = 0;
+        if (!vk.vkGetPipelineCacheData(V.dev, act, &sz, NULL)) q = (uint64_t)sz;
+    }
+    pthread_rwlock_unlock(&g_pcl_rw);
+    atomic_store(&g_pp_shard_bytes, q);
+    uint64_t pk = atomic_load(&g_pp_peak_shard_bytes);
+    while (q > pk && !atomic_compare_exchange_weak(&g_pp_peak_shard_bytes, &pk, q)) {}
+    return q;
+}
+static uint32_t pp_compute_low_locked(int up) {
+    uint32_t low = atomic_load(&g_pp_next);
+    if (low > g_pp_total) low = g_pp_total;
+    for (int i = 0; i < up; i++) {
+        uint32_t c = atomic_load(&g_pp_cur[i]);
+        if (c != UINT32_MAX && !pn_prep_gone(i) && c < low) low = c;
+    }
+    return low;
+}
+static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fallback_low) {
+    VkPipelineCache next = VK_NULL_HANDLE;
+    if (create_next) {
+        VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &next)) next = VK_NULL_HANDLE;
+        if (!next) return 0;
+    }
+    pthread_rwlock_wrlock(&g_pcl_rw);
+    uint32_t flush_low = pp_compute_low_locked(up);
+    VkPipelineCache old = g_pcl_active;
+    g_pcl_active = next;
+    pthread_rwlock_unlock(&g_pcl_rw);
+    atomic_store(&g_pp_done_in_shard, 0);
+    atomic_store(&g_pp_shard_bytes, 0);
+    int wrote_stamp = 0;
+    if (old) {
+        size_t q = 0;
+        VkResult gr = vk.vkGetPipelineCacheData(V.dev, old, &q, NULL);
+        if (!gr && q > 0 && q < PL_MAX_BYTES) {
+            uint64_t pk = atomic_load(&g_pp_peak_shard_bytes);
+            while ((uint64_t)q > pk && !atomic_compare_exchange_weak(&g_pp_peak_shard_bytes, &pk, (uint64_t)q)) {}
+            uint32_t idx = g_pcl_shard_next;
+            if (idx < PP_MAX_SHARDS) {
+                void *d = NULL;
+                size_t n = 0;
+                gr = VK_INCOMPLETE;
+                for (int tr = 0; tr < 3 && gr == VK_INCOMPLETE; tr++) {
+                    size_t rq = 0;
+                    if (vk.vkGetPipelineCacheData(V.dev, old, &rq, NULL) || !rq || rq >= PL_MAX_BYTES) { gr = VK_ERROR_UNKNOWN; break; }
+                    n = rq + rq / 4;
+                    free(d);
+                    d = malloc(n);
+                    if (!d) { gr = VK_ERROR_OUT_OF_HOST_MEMORY; break; }
+                    gr = vk.vkGetPipelineCacheData(V.dev, old, &n, d);
+                }
+                if (gr == VK_SUCCESS && d && n > 0 && n < PL_MAX_BYTES) {
+                    char spath[1200], stmp[1300];
+                    if (snprintf(spath, sizeof spath, "%s.s%04u.bin", g_pcl_path, idx) < (int)sizeof spath &&
+                        snprintf(stmp, sizeof stmp, "%s.tmp", spath) < (int)sizeof stmp &&
+                        pc_write_atomic(spath, stmp, d, n)) {
+                        pthread_rwlock_wrlock(&g_pcl_rw);
+                        if (g_nshards < PP_MAX_SHARDS) {
+                            pp_shard_ent *e = &g_shards[g_nshards++];
+                            memset(e, 0, sizeof *e);
+                            snprintf(e->path, sizeof e->path, "%s", spath);
+                            e->idx = idx;
+                            e->bytes = n;
+                        }
+                        pthread_rwlock_unlock(&g_pcl_rw);
+                        g_pcl_shard_next = idx + 1;
+                        atomic_fetch_add(&g_pp_shards_flushed, 1);
+                        pp_mark(mark_stamp && fallback_low < flush_low ? fallback_low : flush_low);
+                        wrote_stamp = pcl_write_stamp();
+                        if (wrote_stamp) g_learn_main = atomic_load(&g_learn_done);
+                        VLOG("preparing shaders: flushed shard %u (%.1f MiB, up to program %u)", idx, (double)n / 1048576.0, mark_stamp && fallback_low < flush_low ? fallback_low : flush_low);
+                    } else {
+                        VRED_ONCE("preparing shaders: shard %u not written to %s", idx, spath);
+                    }
+                }
+                free(d);
+            } else {
+                VRED_ONCE("preparing shaders: shard count cap (%d) reached", PP_MAX_SHARDS);
+            }
+        }
+        vk.vkDestroyPipelineCache(V.dev, old, NULL);
+    }
+    if (mark_stamp && !wrote_stamp) {
+        pp_mark(fallback_low);
+        pcl_write_stamp();
+    }
+    heap_purge();
+    vka_shader_lib_advise_drop();
+    atomic_fetch_add(&g_pp_purge_count, 1);
+    return 1;
+}
 static void pp_prepare(void) {
     if (!PSO_CFG_GET(pso_prep, 1) || PSO_CFG_GET(glslc_capture, false) || !vka_init()) return;
     pc_open();
-    if (!gpl_on() || !g_pcl || !g_pcl_path[0]) return;
+    if (!gpl_on() || !g_pcl_path[0]) return;
     if (vka_classic_rp()) { VLOG("preparing shaders: skipped under classic render passes (DM_VK_CLASSIC_RP=1)"); return; }
     g_pp_base_pairs = atomic_load(&g_pairs_done); g_pp_base_learn = atomic_load(&g_learn_done);
     g_pp_total = (uint32_t)(g_npairs - g_pp_base_pairs) + (uint32_t)(g_nlearn - g_pp_base_learn);
     if (!g_pp_total) return;
     pg_open();
-    int nt = pn_prep_threads(PSO_CFG_GET(pso_prep_threads, 4), pn_env_get("DM_VK_PSO_PREP_THREADS") != NULL, vka_hal_mem_avail_mb(), PP_MAXT);   // (capped by memory unless set)
-    uint64_t t0 = now_ns(), last = t0;
-    VLOG("preparing shaders: the shader parts of %u programs (%u of the profile, %u set by the game in earlier runs) on %d threads, before the game starts", g_pp_total,
-         (unsigned)(g_npairs - g_pp_base_pairs), (unsigned)(g_nlearn - g_pp_base_learn), nt);
+    int cfg_threads = PSO_CFG_GET(pso_prep_threads, 4);
+    int exp_threads = pn_env_get("DM_VK_PSO_PREP_THREADS") != NULL;
+    int is_panvk = vka_hal_backend() == VKA_BACKEND_MALI_PANVK;
+    int nt = pn_prep_threads(cfg_threads, exp_threads, vka_hal_mem_avail_mb(), PP_MAXT);   // (capped by memory unless set)
+    uint64_t base_rss = rss_anon_mb();
+    atomic_store(&g_pp_baseline_rss_mb, base_rss);
+    atomic_store(&g_pp_peak_rss_mb, base_rss);
+    atomic_store(&g_pp_purge_count, 0);
+    atomic_store(&g_pp_recycle_count, 0);
+    atomic_store(&g_pp_shards_flushed, 0);
+    atomic_store(&g_pp_done_since_purge, 0);
+    atomic_store(&g_pp_done_since_recycle, 0);
+    atomic_store(&g_pp_done_in_shard, 0);
+    atomic_store(&g_pp_since_budget, 0);
+    atomic_store(&g_pp_shard_bytes, 0);
+    atomic_store(&g_pp_peak_shard_bytes, 0);
+    PnPrepBudgetInput init_in = {
+        .avail_mb = mem_avail_mb(),
+        .total_ram_mb = total_ram_mb(),
+        .rss_anon_mb = base_rss,
+        .baseline_rss_mb = base_rss,
+        .shard_bytes = 0,
+        .min_avail_mb = atomic_load(&g_pg_floor),
+        .configured_threads = cfg_threads,
+        .current_target_threads = nt,
+        .explicit_threads = (uint8_t)(exp_threads != 0),
+        .is_panvk = (uint8_t)(is_panvk != 0),
+        .skipped = (uint8_t)(atomic_load(&g_pp_skipped) != 0),
+    };
+    PnPrepBudgetDecision dec = pn_prep_budget_step(&init_in);
+    if (dec.actions & PN_PREP_ACT_STOP) {
+        VLOG("preparing shaders: skipped before start (MemAvailable %llu MiB < floor %u MiB)", (unsigned long long)init_in.avail_mb, dec.stop_floor_mb);
+        return;
+    }
+    int tgt = dec.target_threads > 0 ? dec.target_threads : 1;
+    if (tgt > nt) tgt = nt;
+    atomic_store(&g_pp_target_threads, tgt);
+    atomic_store(&g_pp_actions, dec.actions);
+    vka_pwq_pause(&g_pw_quiesce);
+    int quiesced = vka_pwq_wait_quiesced(&g_pw_quiesce, &g_pp_skip);
+    pthread_mutex_lock(&g_mu); int kept = g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
+    vka_shader_pp_allow_drop(!kept && quiesced && !pn_prep_gone_any());
+    VkPipelineCacheCreateInfo aci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    VkPipelineCache act = VK_NULL_HANDLE;
+    if (!vk.vkCreatePipelineCache(V.dev, &aci, NULL, &act)) {
+        pthread_rwlock_wrlock(&g_pcl_rw);
+        g_pcl_active = act;
+        pthread_rwlock_unlock(&g_pcl_rw);
+        atomic_store(&g_pp_shard_mode, 1);
+    } else if (!g_pcl) {
+        vka_shader_pp_allow_drop(0);
+        vka_pwq_resume(&g_pw_quiesce);
+        return;
+    }
+    uint64_t t0 = now_ns(), last_budget = t0, throttle_since = 0;
+    int throttle_rounds = 0;
+    VLOG("preparing shaders: the shader parts of %u programs (%u of the profile, %u set by the game in earlier runs) on %d threads (budget target %d, baseline RssAnon %llu MiB, floor %u MiB, max delta %u MiB%s), before the game starts",
+         g_pp_total,
+         (unsigned)(g_npairs - g_pp_base_pairs),
+         (unsigned)(g_nlearn - g_pp_base_learn),
+         nt,
+         tgt,
+         (unsigned long long)base_rss,
+         dec.stop_floor_mb,
+         dec.max_rss_delta_mb,
+         atomic_load(&g_pp_shard_mode) ? ", sharded" : "");
     atomic_store(&g_pw_processed, 0); atomic_store(&g_pp_next, 0); atomic_store(&g_pw_start_total, (int)g_pp_total);
-    pthread_t th[PP_MAXT]; int up = 0;
-    for (int i = 0; i < nt; i++) { atomic_store(&g_pp_cur[up], 0); if (!pthread_create(&th[up], NULL, pp_main, (void *)(intptr_t)up)) up++; else atomic_store(&g_pp_cur[up], UINT32_MAX); }
+    pthread_t th[PP_MAXT];
+    int alive[PP_MAXT] = {0};
+    int up = 0;
+    for (int i = 0; i < nt; i++) {
+        atomic_store(&g_pp_cur[up], 0);
+        atomic_store(&g_pp_recycle_req[up], 0);
+        atomic_store(&g_pp_worker_done[up], 0);
+        if (!pthread_create(&th[up], NULL, pp_main, (void *)(intptr_t)up)) { alive[up] = 1; up++; }
+        else atomic_store(&g_pp_cur[up], UINT32_MAX);
+    }
     // Play anyway (g_pp_skip): a thread ends once the program it is at is made, and the step waits for that: a single large shader takes 40 s of it in Super
     // Mario Odyssey. Leaving that thread to finish beside the game's start was tried (2026-11-20): the game crashed in its own code in one of two starts.
     // Only a thread past DM_VK_PSO_PREP_STUCK_S is left so (pn_prep_gone: detached, its program left out, the shader modules then kept)
-    if (!up) { VRED_ONCE("preparing shaders: no thread could be started: nothing prepared"); return; }   // (nothing is marked made)
-    vka_pwq_pause(&g_pw_quiesce);
+    if (!up) {
+        VRED_ONCE("preparing shaders: no thread could be started: nothing prepared");
+        vka_shader_pp_allow_drop(0);
+        pp_shard_flush(0, 0, 0, 0);
+        atomic_store(&g_pp_shard_mode, 0);
+        vka_pwq_resume(&g_pw_quiesce);
+        return;
+    }
     uint32_t low = 0;   // the first program not known made (all threads given up: those after it were never started)
+    int cur_target = tgt;
     while (up) {
         usleep(200000);
-        low = atomic_load(&g_pp_next); int live = 0;
+        int any_gone = 0;
+        for (int i = 0; i < up; i++) {
+            if (alive[i] && pn_prep_gone(i)) any_gone = 1;
+        }
+        if (any_gone) vka_shader_pp_allow_drop(0);
+        low = atomic_load(&g_pp_next);
         if (low > g_pp_total) low = g_pp_total;
-        for (int i = 0; i < up; i++) { uint32_t c = atomic_load(&g_pp_cur[i]); if (c != UINT32_MAX && !pn_prep_gone(i)) { live = 1; if (c < low) low = c; } }
+        int stopping = atomic_load(&g_pp_skip) || atomic_load(&g_pg_lowmem);
+        for (int i = 0; i < up; i++) {
+            if (alive[i] && atomic_load(&g_pp_worker_done[i]) && !pn_prep_gone(i)) {
+                pthread_join(th[i], NULL);
+                alive[i] = 0;
+                if (!stopping && i < atomic_load(&g_pp_target_threads) && atomic_load(&g_pp_next) < g_pp_total) {
+                    atomic_store(&g_pp_cur[i], 0);
+                    atomic_store(&g_pp_worker_done[i], 0);
+                    atomic_store(&g_pp_recycle_req[i], 0);
+                    if (!pthread_create(&th[i], NULL, pp_main, (void *)(intptr_t)i)) {
+                        alive[i] = 1;
+                        atomic_fetch_add(&g_pp_recycle_count, 1);
+                    } else {
+                        atomic_store(&g_pp_cur[i], UINT32_MAX);
+                    }
+                }
+            }
+        }
+        int live = 0;
+        for (int i = 0; i < up; i++) {
+            uint32_t c = atomic_load(&g_pp_cur[i]);
+            if (alive[i] && !pn_prep_gone(i) && (c != UINT32_MAX || (!stopping && atomic_load(&g_pp_next) < g_pp_total))) {
+                live = 1;
+                if (c != UINT32_MAX && c < low) low = c;
+            } else if (alive[i] && c != UINT32_MAX && !pn_prep_gone(i) && c < low) {
+                low = c;
+            }
+        }
         if (!live) break;
         if (atomic_load(&g_pp_skip)) continue;   // (no more saves: the threads are ending)
-        if (now_ns() - last > 30000000000ull) {
-            last = now_ns(); pp_mark(low);
-            pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu);
-            VLOG("preparing shaders: %u of %u programs, %.0f s", low, g_pp_total, (last - t0) / 1e9);
+        uint64_t now = now_ns();
+        if (atomic_load(&g_pp_since_budget) >= 16 || now - last_budget >= 1000000000ull) {
+            atomic_store(&g_pp_since_budget, 0);
+            last_budget = now;
+            uint64_t av = mem_avail_mb();
+            uint64_t rss = rss_anon_mb();
+            uint64_t pk = atomic_load(&g_pp_peak_rss_mb);
+            while (rss > pk && !atomic_compare_exchange_weak(&g_pp_peak_rss_mb, &pk, rss)) {}
+            uint64_t sb = atomic_load(&g_pp_shard_mode) && atomic_load(&g_pp_done_in_shard) > 0 ? pp_sample_shard_bytes() : atomic_load(&g_pp_shard_bytes);
+            PnPrepBudgetInput in = {
+                .avail_mb = av,
+                .total_ram_mb = total_ram_mb(),
+                .rss_anon_mb = rss,
+                .baseline_rss_mb = base_rss,
+                .shard_bytes = sb,
+                .min_avail_mb = atomic_load(&g_pg_floor),
+                .done_since_purge = atomic_load(&g_pp_done_since_purge),
+                .done_since_recycle = atomic_load(&g_pp_done_since_recycle),
+                .done_in_shard = atomic_load(&g_pp_done_in_shard),
+                .configured_threads = cfg_threads,
+                .current_target_threads = cur_target,
+                .explicit_threads = (uint8_t)(exp_threads != 0),
+                .is_panvk = (uint8_t)(is_panvk != 0),
+                .skipped = (uint8_t)(atomic_load(&g_pp_skipped) != 0),
+            };
+            dec = pn_prep_budget_step(&in);
+            cur_target = dec.target_threads;
+            atomic_store(&g_pp_target_threads, cur_target);
+            atomic_store(&g_pp_actions, dec.actions);
+            if (dec.actions & PN_PREP_ACT_STOP) {
+                if (!atomic_exchange(&g_pg_lowmem, 1))
+                    VLOG("preparing shaders: budget stop at program %u (MemAvailable %llu MiB < %u MiB, RssAnon %llu MiB)", low, (unsigned long long)av, dec.stop_floor_mb, (unsigned long long)rss);
+                continue;
+            }
+            int did_purge = 0;
+            if ((dec.actions & PN_PREP_ACT_FLUSH_SHARD) && atomic_load(&g_pp_shard_mode) && atomic_load(&g_pp_done_in_shard) > 0) {
+                pp_shard_flush(up, 1, 0, low);
+                pl_save_learned();
+                did_purge = 1;
+            }
+            if ((dec.actions & PN_PREP_ACT_DROP_MODS) && !kept && quiesced && !pn_prep_gone_any()) {
+                vka_shader_drop_modules();
+            }
+            if (dec.actions & PN_PREP_ACT_PURGE_HEAP) {
+                atomic_store(&g_pp_done_since_purge, 0);
+                if (!did_purge) {
+                    heap_purge();
+                    vka_shader_lib_advise_drop();
+                    atomic_fetch_add(&g_pp_purge_count, 1);
+                }
+            }
+            if ((dec.actions & PN_PREP_ACT_RECYCLE_WORKER) && !pn_prep_gone_any()) {
+                atomic_store(&g_pp_done_since_recycle, 0);
+                for (int i = 0; i < up; i++) if (alive[i]) atomic_store(&g_pp_recycle_req[i], 1);
+            }
+            if (dec.actions & PN_PREP_ACT_THROTTLE_WAIT) {
+                if (!throttle_since) throttle_since = now;
+                throttle_rounds++;
+                if (now - throttle_since >= 15000000000ull || throttle_rounds >= 15) {
+                    if (!atomic_exchange(&g_pg_lowmem, 1))
+                        VLOG("preparing shaders: RssAnon stayed at %llu MiB (baseline %llu, max delta %u) after %d throttle cycles: stopping cleanly at program %u", (unsigned long long)rss, (unsigned long long)base_rss, dec.max_rss_delta_mb, throttle_rounds, low);
+                }
+            } else {
+                throttle_since = 0;
+                throttle_rounds = 0;
+            }
         }
     }
-    for (int i = 0; i < up; i++)   // (a thread given up is left to its driver call)
-        if (pn_prep_gone(i)) pthread_detach(th[i]); else pthread_join(th[i], NULL);
+    for (int i = 0; i < up; i++) {   // (a thread given up is left to its driver call)
+        if (!alive[i]) continue;
+        if (pn_prep_gone(i)) pthread_detach(th[i]);
+        else pthread_join(th[i], NULL);
+    }
+    vka_shader_pp_allow_drop(0);
     uint32_t made_to = atomic_load(&g_pp_left) < g_pp_total ? atomic_load(&g_pp_left) : g_pp_total;
     if (made_to > low) made_to = low;
     pp_mark(made_to);
     if (atomic_load(&g_pg_skipped)) VLOG("preparing shaders: %u program(s) left out (a run ended inside them)", (unsigned)atomic_load(&g_pg_skipped));
     if (made_to < g_pp_total) VLOG("preparing shaders: stopped at %u of %u programs (Play anyway): the rest is prepared at the next start", made_to, g_pp_total);
-    pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu);
+    if (atomic_load(&g_pp_shard_mode)) {
+        pp_shard_flush(up, 0, 1, made_to);
+        pl_save_learned();
+        atomic_store(&g_pp_shard_mode, 0);
+    } else {
+        pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu);
+    }
     // pause detached vk-prewarm workers during pp_prepare and wait only for any already-in-flight build
     // (at most one key on 1-slot Turnip, typically already 0), drop shader modules while quiesced, then resume prewarm
-    int quiesced = vka_pwq_wait_quiesced(&g_pw_quiesce, &g_pp_skip);
-    pthread_mutex_lock(&g_mu); int kept = g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
+    quiesced = vka_pwq_wait_quiesced(&g_pw_quiesce, &g_pp_skip);
+    pthread_mutex_lock(&g_mu); kept = g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
     size_t dropped = (kept || !quiesced || pn_prep_gone_any()) ? 0 : vka_shader_drop_modules();
+    heap_purge();
+    vka_shader_lib_advise_drop();
+    atomic_fetch_add(&g_pp_purge_count, 1);
     vka_pwq_resume(&g_pw_quiesce);
     VLOG("preparing shaders: done, %u programs in %.1f s (%llu with their shader parts made, %llu of them in under 3 ms: found in the cache; %llu without: a shader the library lacks or the driver refused; %.0f ms of compiles over %d threads); "
-         "%zu shader modules made for it dropped", g_pp_total, (now_ns() - t0) / 1e9, (unsigned long long)atomic_load(&g_pp_made), (unsigned long long)atomic_load(&g_pp_quick), (unsigned long long)atomic_load(&g_pp_none),
-         atomic_load(&g_pp_ns) / 1e6, up, dropped);   // g_pp_quick
+         "%zu shader modules made for it dropped; budget: peak RssAnon %llu MiB (baseline %llu MiB), peak shard %.1f MiB, purges %llu, recycles %llu, shards %llu, final MemAvailable %llu MiB",
+         g_pp_total,
+         (now_ns() - t0) / 1e9,
+         (unsigned long long)atomic_load(&g_pp_made),
+         (unsigned long long)atomic_load(&g_pp_quick),
+         (unsigned long long)atomic_load(&g_pp_none),
+         atomic_load(&g_pp_ns) / 1e6,
+         up,
+         dropped,
+         (unsigned long long)atomic_load(&g_pp_peak_rss_mb),
+         (unsigned long long)base_rss,
+         (double)atomic_load(&g_pp_peak_shard_bytes) / 1048576.0,
+         (unsigned long long)atomic_load(&g_pp_purge_count),
+         (unsigned long long)atomic_load(&g_pp_recycle_count),
+         (unsigned long long)atomic_load(&g_pp_shards_flushed),
+         (unsigned long long)mem_avail_mb());   // g_pp_quick
 }
 // The programs the game sets (nvnProgramSetShaders): one the lists lack is added to the learned list and its shader parts are compiled here, while no draw waits for
 // a pipeline (the asynchronous queue is empty: Turnip compiles one at a time, and a draw's pipeline goes first)
@@ -2583,7 +3319,7 @@ static void *pf_main(void *a) {
         atomic_store_explicit(&g_pf_busy, 1, memory_order_release);
         uint64_t t0 = now_ns();
         int tok = gate_enter(0, 0);
-        if (prog_parts(&rec)) atomic_fetch_add(&g_pf_made, 1);
+        if (prog_parts(&rec, 0)) atomic_fetch_add(&g_pf_made, 1);
         gate_leave(tok);
         atomic_store_explicit(&g_pf_busy, 0, memory_order_release);
         uint64_t dt = now_ns() - t0;
