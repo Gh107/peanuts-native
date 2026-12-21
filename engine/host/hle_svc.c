@@ -712,10 +712,7 @@ static uint32_t process_perm(uint64_t *regs) {
     LOG("SetProcessMemoryPermission %s+%#llx +%#llx %s", m->name, (unsigned long long)(addr - (uintptr_t)m->base), (unsigned long long)size, perm == 5 ? "r-x" : perm == 3 ? "rw-" : "r--");
     return 0;
 }
-
-
 int svc_thread(int num, uint64_t *regs);   // hle_thread.c: thread and synchronization kind
-
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
     mem_init();
@@ -731,11 +728,16 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         if (size < previous && map_source_busy((uintptr_t)g_heap + size, previous - size)) {
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0xD401; return 0;
         }
-        uint64_t used = used_beside_heap();
-        uint64_t pool = g_ml ? g_ml_pool : APP_POOL;
-        if (used > pool || size > pool - used) {   // ResultLimitReached; games retry in 2 MB decrements
+        uint64_t image = image_bytes();
+        if (image > APP_POOL || size > APP_POOL - image) {
             static int once;
-            if (!once++) LOG("[mem] SetHeapSize %#zx > pool %#llx less used memory %#llx", size, (unsigned long long)pool, (unsigned long long)used);
+            if (!once++) LOG("[mem] SetHeapSize %#zx + modules %#zx > app pool %#llx", size, (size_t)(image - big_bss_bytes()), (unsigned long long)APP_POOL);
+            pthread_mutex_unlock(&g_map_lock); regs[0] = 0x10801; return 0;
+        }
+        uint64_t used = used_beside_heap();
+        if (used > APP_POOL || size > APP_POOL - used) {   // ResultLimitReached; games retry in 2 MB decrements
+            static int once_u;
+            if (!once_u++) LOG("[mem] SetHeapSize %#zx > app pool %#llx less used memory %#llx", size, (unsigned long long)APP_POOL, (unsigned long long)used);
             pthread_mutex_unlock(&g_map_lock); regs[0] = 0x10801; return 0;
         }
         int rc = 0;

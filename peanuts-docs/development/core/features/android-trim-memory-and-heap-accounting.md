@@ -4,8 +4,8 @@
 
 This change covers two independent memory-handling improvements:
 
-1. **Consistent `used_beside_heap()` accounting (`engine/host/hle_svc.c`):** `SetHeapSize`, `MapPhysicalMemory`, and `GetInfo(I_UsedMem / I_UsedNonSys)` all compute non-heap used memory through a single helper instead of mixing rewritten module sizes with Horizon memory accounting.
-2. **Lock-free Android memory-pressure bridge (`GameActivity` -> `Native` -> `nxlaunch.c` -> `input_android.c`):** `onTrimMemory`, `onLowMemory`, and `onResume` forward Android trim levels through a weak C hook (`pn_hal_os_trim`) with zero locks, zero heap allocations, and zero `/proc` I/O on the UI thread.
+1. **Consistent `used_beside_heap()` accounting (`engine/host/hle_svc.c`):** `SetHeapSize`, `MapPhysicalMemory`, and `GetInfo(I_UsedMem / I_UsedNonSys)` all compute non-heap used memory through a single helper. `SetHeapSize` stays capped at `APP_POOL` and preserves its `image_bytes()` guard.
+2. **Lock-free Android memory-pressure bridge (`GameActivity` -> `Native` -> `nxlaunch.c` -> `input_android.c`):** `onTrimMemory`, `onLowMemory`, and `onResume` (when clearing a background/UI-hidden trim level `>= 20`) forward Android trim levels through a weak C hook (`pn_hal_os_trim`) with zero locks, zero heap allocations, and zero `/proc` I/O on the UI thread.
 
 ## 1. `used_beside_heap()` consistency in `hle_svc.c`
 
@@ -28,20 +28,11 @@ static uint64_t used_beside_heap(void) {
 
 All three call sites now use `used_beside_heap()`:
 
-- **`SetHeapSize` (SVC `0x01`):** removes the stale `image_bytes()` check against `APP_POOL` and checks `used_beside_heap()` against `g_ml ? g_ml_pool : APP_POOL`, returning `0x10801` (`ResultLimitReached`) when exceeded.
+- **`SetHeapSize` (SVC `0x01`):** stays capped at `APP_POOL` (preserving the `map_limit.h` contract and `games/profile_guess.py` log parsing). It keeps the `image_bytes()` check against `APP_POOL` with its `[mem] SetHeapSize %#zx + modules %#zx > app pool %#llx` log format, and then checks `used_beside_heap()` against `APP_POOL`, returning `0x10801` (`ResultLimitReached`) if either guard is exceeded.
 - **`MapPhysicalMemory` (SVC `0x2C`):** computes available room as `(int64_t)g_ml_pool - (int64_t)(g_heap_cur + used_beside_heap())` when `g_ml` is active.
 - **`GetInfo` (SVC `0x29`, `I_UsedMem` / `I_UsedNonSys`):** reports `g_heap_cur + used_beside_heap()`.
 
-The `image_bytes()` helper itself remains defined in `hle_svc.c` because `engine/host/tests/t_svc_memory.c` asserts on it directly. The duplicate `#include <unistd.h>` line was also removed so the file shrinks below its existing baseline ceiling without packing statements.
-
-### Known test follow-ups
-
-Two assertions in `engine/host/tests/t_svc_memory.c` still reflect the pre-change `SetHeapSize` check:
-
-- `--heap-probe` checks `resize(0x800000) == LIMIT` after setting `g_mod[0].size = 0xa00000` (which only triggered the removed `image_bytes()` check).
-- `switch_pool()` checks `resize(DM_GAME_APP_POOL + 2 * 1024 * 1024) == LIMIT` even when `g_ml_pool` is `DM_SWITCH_APP_POOL`.
-
-Both test expectations should be reviewed and updated alongside any `t_svc_memory.c` run.
+The `image_bytes()` helper remains defined and active in `hle_svc.c` (and `engine/host/tests/t_svc_memory.c` asserts on it directly). Unused blank separator lines were removed so the file stays within its existing baseline ceiling without packing statements.
 
 ## 2. Lock-free Android `onTrimMemory` / `onLowMemory` bridge
 
@@ -50,7 +41,7 @@ Both test expectations should be reviewed and updated alongside any `t_svc_memor
 ```text
 GameActivity.onTrimMemory(level)
 GameActivity.onLowMemory()           -> ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-GameActivity.onResume()              -> 0 (clears pressure hint)
+GameActivity.onResume()              -> 0 (only when mLastTrimLevel >= TRIM_MEMORY_UI_HIDDEN / 20)
     |
     v  trimMemorySafe(level)          [checks started || hostRunning, catches UnsatisfiedLinkError]
 Native.trimMemory(level)
@@ -68,7 +59,7 @@ pn_hal_os_trim(level)                 [weak symbol; implemented by runtime/HAL w
 |---|---:|---|
 | `onTrimMemory(int level)` | `level` | Forwards the OS `ComponentCallbacks2.TRIM_MEMORY_*` level verbatim |
 | `onLowMemory()` | `ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL` (15) | Signals critical low-memory pressure |
-| `onResume()` | `0` | Clears any prior pressure hint when the activity resumes |
+| `onResume()` | `0` | Clears a prior background/UI-hidden trim hint (`mLastTrimLevel >= 20`) without erasing active `RUNNING_*` pressure hints |
 
 ### Safety invariants
 

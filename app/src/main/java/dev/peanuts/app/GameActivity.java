@@ -1888,7 +1888,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onResume();
         resumedNow = true;   // also before the start: start() can come after the first onResume (the readiness check), and hostSetup() then starts the sensors
         if (!started) return;
-        trimMemorySafe(0);
+        if (mLastTrimLevel >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) trimMemorySafe(0);
         Native.lifecycle(3);
         rotationWatch.resume();   // told again, then every turn while resumed (#811: a half turn between the landscape sides changes no configuration)
         for (int id : pads) padSetup(id);   // the Controllers page may have changed a controller's setup while this screen was away
@@ -1934,8 +1934,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (started) rotationWatch.now();   // through RotationWatch, which tells the host only a change (#811)
     }
 
+    private int mLastTrimLevel;
     private void trimMemorySafe(int level) {
         if (!started && !hostRunning) return;
+        mLastTrimLevel = level;
         try {
             Native.trimMemory(level);
         } catch (UnsatisfiedLinkError ignored) {}
