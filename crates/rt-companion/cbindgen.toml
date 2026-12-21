@@ -9,6 +9,8 @@ tab_width = 4
 style = "both"
 
 [export]
+# The interval ring uses peanuts_frametime.h and the Java bridge, outside the extension API.
+exclude = ["pn_ft_push", "pn_ft_note", "pn_ft_read", "pn_ft_reset", "Java_dev_peanuts_Bridge_frameTimes"]
 include = [
     "PN_CORE_HOST_API_VERSION_1",
     "PN_COMPANION_MAX_EXTENSIONS",
