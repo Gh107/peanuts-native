@@ -743,9 +743,9 @@ static void chunk(void) {
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_gbar_settle(g_cb);   // a game barrier left pending (vka_gbar.c), in this part: it covers the parts after it
     vka_ub_flush();          // flush outside-pass deferred inline uniform updates before part submit
+    vka_shadow_sync_pre();
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
     vka_tex_gw_part();   // PEANUTS(upstream-candidate): the part's GPU writes are on the queue from here (vka_tex.c gw_src_overwritten)
-    vka_shadow_sync_pre();
     vka_shadow_mark_pending(g_cur_fence);
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
     if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
@@ -762,10 +762,10 @@ int vka_rp_flush_wait(void) {
     vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
     vka_rg_flush_wait(g_cb); vka_gbar_settle(g_cb);
     vka_enc_stop();
+    vka_shadow_sync_pre();
     vka_up_flush();
     vka_up_throttle();
     vka_tex_gw_part();
-    vka_shadow_sync_pre();
     VkResult r = vk.vkEndCommandBuffer(g_cb);
     static VkFence g_sync_fence;
     if (!g_sync_fence) {

@@ -45,16 +45,52 @@ uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical) { if (!
 
 DRAW_STUBS = r'''
 static void ub_trk_add(uint64_t addr, uint64_t size) { }   // (the replay's uniform-buffer tracker: not what this test looks at)
-uint64_t vka_vwin_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) { g_vwin_calls++; if (!g_np) return 0; *buf = WIN; *off = 0; return len; }
+static int g_last_rw;
+uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkDeviceSize *off) { g_vwin_calls++; g_last_rw = is_rw; if (!g_np) return 0; *buf = WIN; *off = 0; return len; }
 '''
 
 MEM_STUBS = r'''
 #include <stdatomic.h>
 #include <stdbool.h>
 #define MEM_CFG_BOOL(field, def) (def)
-static int g_live_mirror = -1, g_copy_ok = 1, g_copies, g_news, g_win_mirror; static uint64_t g_lo;
+#define VLOG(...) ((void)0)
+enum PnMemChoice { PnMemChoice_PlacedMap = 0 };
+enum PnRamTier { PnRamTier_LowMem = 0, PnRamTier_Mid = 1, PnRamTier_High = 2 };
+enum PnVwMirrorReason {
+    PnVwMirrorReason_Disabled = 0,
+    PnVwMirrorReason_ForcedOn = 1,
+    PnVwMirrorReason_AutoNoSparse = 2,
+    PnVwMirrorReason_AutoSparseRefused = 3,
+    PnVwMirrorReason_SkippedNonReplay = 4,
+    PnVwMirrorReason_SkippedRw = 5,
+};
+struct PnVwAutoIn {
+    int32_t vmirror_live;
+    bool sparse_ok, is_replay_thread, is_rw;
+    enum PnMemChoice mem_strategy;
+    enum PnRamTier ram_tier;
+    bool sparse_refused;
+};
+struct PnVwMirrorPlan {
+    bool allow_mirror, auto_triggered;
+    uint64_t mirror_cap_bytes;
+    enum PnVwMirrorReason reason;
+};
+static int g_live_mirror = -1, g_copy_ok = 1, g_copies, g_news, g_win_mirror, g_sync_ret = 1, g_demotes;
+static uint64_t g_lo;
 #define MEM_LIVE_I32(field, def) (g_live_mirror)
-static inline bool pn_mem_switch_on(int32_t live, int hal_default) { return live < 0 ? (hal_default != 0) : (live != 0); }
+static enum PnMemChoice mem_strategy_kind(void) { return PnMemChoice_PlacedMap; }
+static enum PnRamTier mem_ram_tier(void) { return PnRamTier_Mid; }
+static struct PnVwMirrorPlan pn_mem_vw_decide_mirror(const struct PnVwAutoIn *i) {
+    struct PnVwMirrorPlan p = {false, false, 256ull << 20, PnVwMirrorReason_Disabled};
+    if (i->vmirror_live == 0) return p;
+    if (!i->is_replay_thread) { p.reason = PnVwMirrorReason_SkippedNonReplay; return p; }
+    if (i->vmirror_live > 0) { p.allow_mirror = true; p.reason = PnVwMirrorReason_ForcedOn; return p; }
+    if (i->is_rw) { p.reason = PnVwMirrorReason_SkippedRw; return p; }
+    if (!i->sparse_ok) { p.allow_mirror = true; p.auto_triggered = true; p.reason = PnVwMirrorReason_AutoNoSparse; return p; }
+    if (i->sparse_refused) { p.allow_mirror = true; p.auto_triggered = true; p.reason = PnVwMirrorReason_AutoSparseRefused; return p; }
+    return p;
+}
 static _Atomic(void *) g_rlc_tp; static int g_me;
 #define __builtin_thread_pointer() ((void *)&g_me)
 int vks_timeline(void) { return 1; }
@@ -63,9 +99,10 @@ static uint64_t vw_up(uint64_t n) { return (n + 65535) & ~(uint64_t)65535; }
 typedef struct { uint64_t lo, hi, buf; bool mirror; uint32_t pieces; } PnVwInfo;
 static pthread_mutex_t g_vwmu = PTHREAD_MUTEX_INITIALIZER;
 static int pn_mem_vw_find(uint64_t addr, uint64_t len) { return g_news ? 0 : -1; }
-static int vw_new(uint64_t lo, uint64_t hi, int sparse, int mirror) { g_news++; g_lo = lo; g_win_mirror = !sparse; return 0; }
+static int vw_new(uint64_t lo, uint64_t hi, int sparse, const struct PnVwAutoIn *ai, const struct PnVwMirrorPlan *mp) { g_news++; g_lo = lo; g_win_mirror = !sparse; return 0; }
+static int vw_demote(int w, const PnVwInfo *wi, uint64_t cap, int auto_trig) { g_demotes++; g_win_mirror = 1; g_sync_ret = 1; return 1; }
 static bool pn_mem_vw_window(int w, PnVwInfo *o) { o->lo = g_lo; o->hi = g_lo + (1u << 20); o->buf = (uint64_t)(uintptr_t)WIN; o->mirror = g_win_mirror; o->pieces = g_np; return 1; }
-static int vw_sync(int w, const PnVwInfo *wi) { return 1; }   // the pieces found behind the range: g_np
+static int vw_sync(int w, const PnVwInfo *wi) { return g_sync_ret; }
 static int vw_copy(int w, const PnVwInfo *wi) { g_copies++; return g_copy_ok; }
 '''
 
@@ -74,32 +111,32 @@ int main(void) {
     VkDescriptorBufferInfo bi;
     // 1: a 16 MiB storage buffer in a virtual pool, its first run 4 MiB: the window, all of it
     g_run = 4u << 20; g_sparse = 4u << 20; g_np = 4; memset(&bi, 0, sizeof bi);
-    int ok = ssbo_desc(0x80000000, 16u << 20, &bi);
-    printf("virtual %d %d %llu %d\n", ok, bi.buffer == WIN, (unsigned long long)bi.range, g_vwin_calls);
+    int ok = ssbo_desc(0x80000000, 16u << 20, 0, &bi);
+    printf("virtual %d %d %llu %d %d\n", ok, bi.buffer == WIN, (unsigned long long)bi.range, g_vwin_calls, g_last_rw);
     // 2: a short storage buffer outside any virtual pool: its first run, as before, and no window is asked for
     g_vwin_calls = 0; g_run = 0x1000; g_sparse = 0; memset(&bi, 0, sizeof bi);
-    ok = ssbo_desc(0x90000000, 0x4000, &bi);
+    ok = ssbo_desc(0x90000000, 0x4000, 0, &bi);
     printf("plain %d %d %llu %llu %d\n", ok, bi.buffer == SEG, (unsigned long long)bi.offset, (unsigned long long)bi.range, g_vwin_calls);
     // 3: not placed and not in a virtual pool: not bound, and counted
     g_vwin_calls = 0; g_run = 0; g_sparse = 0; g_unplaced = 0;
-    ok = ssbo_desc(0xa0000000, 0x4000, &bi);
+    ok = ssbo_desc(0xa0000000, 0x4000, 0, &bi);
     printf("unplaced %d %d %d\n", ok, g_unplaced, g_vwin_calls);
     // 4: in a virtual pool but nothing behind it placed: the window gives 0, so it is counted as before
     g_vwin_calls = 0; g_run = 0; g_sparse = 0x1000; g_np = 0; g_unplaced = 0;
-    ok = ssbo_desc(0xb0000000, 0x4000, &bi);
+    ok = ssbo_desc(0xb0000000, 0x4000, 0, &bi);
     printf("empty %d %d %d\n", ok, g_unplaced, g_vwin_calls);
     // 5: a 0x750 buffer in a virtual pool whose one linear run covers it (a pool mapped whole onto a physical one): the first run, whole, and no window is asked for
     g_vwin_calls = 0; g_run = 0x750; g_sparse = 0x7300000; g_np = 1; memset(&bi, 0, sizeof bi);
-    ok = ssbo_desc(0xc0000000, 0x750, &bi);
+    ok = ssbo_desc(0xc0000000, 0x750, 0, &bi);
     printf("linear %d %d %llu %d\n", ok, bi.buffer == SEG, (unsigned long long)bi.range, g_vwin_calls);
     // 6: a 0x750 buffer outside any virtual pool whose segment ends 0x600 bytes in (BotW): 0x600 bound, as dev binds it, and no window
     g_vwin_calls = 0; g_run = 0x600; g_sparse = 0; memset(&bi, 0, sizeof bi);
-    ok = ssbo_desc(0xd0000000, 0x750, &bi);
+    ok = ssbo_desc(0xd0000000, 0x750, 0, &bi);
     printf("cut %d %d %llu %d\n", ok, bi.buffer == SEG, (unsigned long long)bi.range, g_vwin_calls);
     // 7: several runs in a virtual pool but the window cannot be made: the first run, as dev binds it (never shorter)
     g_vwin_calls = 0; g_run = 0x600; g_sparse = 0x600; g_np = 0; memset(&bi, 0, sizeof bi);
-    ok = ssbo_desc(0xe0000000, 0x750, &bi);
-    printf("refused %d %d %llu %d\n", ok, bi.buffer == SEG, (unsigned long long)bi.range, g_vwin_calls);
+    ok = ssbo_desc(0xe0000000, 0x750, 1, &bi);
+    printf("refused %d %d %llu %d %d\n", ok, bi.buffer == SEG, (unsigned long long)bi.range, g_vwin_calls, g_last_rw);
     return 0;
 }
 '''
@@ -107,8 +144,8 @@ int main(void) {
 MEM_MAIN = r'''
 int main(void) {
     VkBuffer b = 0; VkDeviceSize o = 7;
-    g_np = 0; uint64_t r0 = vka_vwin_run(0x80008000, 0x100000, &b, &o);
-    g_np = 3; uint64_t r1 = vka_vwin_run(0x80008000, 0x100000, &b, &o);
+    g_np = 0; uint64_t r0 = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
+    g_np = 3; uint64_t r1 = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
     printf("%llu %llu %d %llu\n", (unsigned long long)r0, (unsigned long long)r1, b == WIN, (unsigned long long)o);
     return 0;
 }
@@ -117,27 +154,42 @@ int main(void) {
 MIRROR_MAIN = r'''
 int main(void) {
     VkBuffer b = 0; VkDeviceSize o = 7; V.sparse_buf = 0; g_np = 2;
-    g_live_mirror = -1;
-    uint64_t auto_off = vka_vwin_run(0x80008000, 0x100000, &b, &o);   // auto (-1) resolves to off: nothing, no window made
-    printf("auto %llu %d\n", (unsigned long long)auto_off, g_news);
+    atomic_store(&g_rlc_tp, (void *)1);   // another thread records
     g_live_mirror = 0;
-    uint64_t off = vka_vwin_run(0x80008000, 0x100000, &b, &o);   // explicit off (0): nothing, no window made
+    uint64_t off = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
     printf("off %llu %d\n", (unsigned long long)off, g_news);
-    g_live_mirror = 1; atomic_store(&g_rlc_tp, (void *)1);   // explicit on (1), but another thread records
-    uint64_t other = vka_vwin_run(0x80008000, 0x100000, &b, &o);
+    g_live_mirror = 1;
+    uint64_t other = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
     printf("other %llu %d\n", (unsigned long long)other, g_news);
     atomic_store(&g_rlc_tp, (void *)&g_me);   // the replay thread
-    uint64_t on = vka_vwin_run(0x80008000, 0x100000, &b, &o);
-    printf("on %llu %d %d %llu %d\n", (unsigned long long)on, g_news, b == WIN, (unsigned long long)o, g_copies);
+    g_live_mirror = -1;
+    uint64_t auto_rw = vka_vwin_run(0x80008000, 0x100000, 1, &b, &o);
+    printf("auto_rw %llu %d\n", (unsigned long long)auto_rw, g_news);
+    uint64_t auto_ro = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
+    printf("auto_ro %llu %d %d %llu %d\n", (unsigned long long)auto_ro, g_news, b == WIN, (unsigned long long)o, g_copies);
     g_copy_ok = 0; b = 0;
-    uint64_t nobatch = vka_vwin_run(0x80008000, 0x1000, &b, &o);
+    uint64_t nobatch = vka_vwin_run(0x80008000, 0x1000, 0, &b, &o);
     printf("nobatch %llu %d %d\n", (unsigned long long)nobatch, b == WIN, g_copies);
     g_live_mirror = 0; g_copy_ok = 1;
-    uint64_t later = vka_vwin_run(0x80008000, 0x1000, &b, &o);   // switched off live: the mirror is not used
+    uint64_t later = vka_vwin_run(0x80008000, 0x1000, 0, &b, &o);
     printf("later %llu %d\n", (unsigned long long)later, g_copies);
-    g_live_mirror = -1; V.sparse_buf = 1; b = 0;   // sparse windows on, mirror auto (off): the mirror window that holds the range is not used either
-    uint64_t sparse_on = vka_vwin_run(0x80008000, 0x1000, &b, &o);
-    printf("sparse %llu %d %d\n", (unsigned long long)sparse_on, b == WIN, g_copies);
+    g_live_mirror = -1; b = 0;
+    uint64_t rw_existing = vka_vwin_run(0x80008000, 0x1000, 1, &b, &o);
+    printf("rw_existing %llu %d %d\n", (unsigned long long)rw_existing, b == WIN, g_copies);
+    return 0;
+}
+'''
+
+DEMOTE_MAIN = r'''
+int main(void) {
+    VkBuffer b = 0; VkDeviceSize o = 7; V.sparse_buf = 1; g_np = 2; g_live_mirror = -1;
+    atomic_store(&g_rlc_tp, (void *)&g_me);
+    g_sync_ret = -2;
+    uint64_t rw_no_demote = vka_vwin_run(0x80008000, 0x100000, 1, &b, &o);
+    printf("rw %llu %d %d\n", (unsigned long long)rw_no_demote, g_demotes, g_copies);
+    g_sync_ret = -2; b = 0;
+    uint64_t ro_demote = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
+    printf("ro %llu %d %d %d\n", (unsigned long long)ro_demote, g_demotes, g_copies, b == WIN);
     return 0;
 }
 '''
@@ -156,27 +208,61 @@ def run_c(source):
 class VirtualPoolWindow(unittest.TestCase):
     def test_ssbo_desc(self):
         out = run_c(PRELUDE + DRAW_STUBS + c_function(VKA / 'vka_draw.c', 'static int ssbo_desc(') + MAIN).splitlines()
-        self.assertEqual(out[0], f'virtual 1 1 {16 << 20} 1')     # several runs of a virtual pool: one sparse buffer over the whole range
-        self.assertEqual(out[1], 'plain 1 1 256 4096 0')           # outside a virtual pool: the first run, byte for byte as before
-        self.assertEqual(out[2], 'unplaced 0 1 0')                 # not placed: not bound and counted, no window made
-        self.assertEqual(out[3], 'empty 0 1 1')                    # a window with no piece behind it: still counted
-        self.assertEqual(out[4], f'linear 1 1 {0x750} 0')          # one linear run covers it: bound whole from its segment, no window
-        self.assertEqual(out[5], f'cut 1 1 {0x600} 0')             # outside a virtual pool and cut at its segment's end: the same bytes as dev
-        self.assertEqual(out[6], f'refused 1 1 {0x600} 1')         # no window: the first run, as dev, never less
+        self.assertEqual(out[0], f'virtual 1 1 {16 << 20} 1 0')
+        self.assertEqual(out[1], 'plain 1 1 256 4096 0')
+        self.assertEqual(out[2], 'unplaced 0 1 0')
+        self.assertEqual(out[3], 'empty 0 1 1')
+        self.assertEqual(out[4], f'linear 1 1 {0x750} 0')
+        self.assertEqual(out[5], f'cut 1 1 {0x600} 0')
+        self.assertEqual(out[6], f'refused 1 1 {0x600} 1 1')
 
     def test_window_without_pieces(self):
         out = run_c(PRELUDE + MEM_STUBS + c_function(VKA / 'vka_mem.c', 'uint64_t vka_vwin_run(') + MEM_MAIN).strip()
-        self.assertEqual(out, f'0 {0x100000} 1 0')                 # no piece: 0 (the caller keeps what it had); pieces: the range, at the window's start
+        self.assertEqual(out, f'0 {0x100000} 1 0')
 
     def test_mirror(self):
         out = run_c(PRELUDE + MEM_STUBS + c_function(VKA / 'vka_mem.c', 'uint64_t vka_vwin_run(') + MIRROR_MAIN).splitlines()
-        self.assertEqual(out[0], 'auto 0 0')                         # no sparse binding and DM_VK_VMIRROR auto (-1): resolves to off, no window
-        self.assertEqual(out[1], 'off 0 0')                          # no sparse binding and DM_VK_VMIRROR=0: cut as before, no window
-        self.assertEqual(out[2], 'other 0 0')                        # DM_VK_VMIRROR=1, but not the replay thread (its upload batch): none
-        self.assertEqual(out[3], f'on {0x100000} 1 1 0 1')           # the replay thread: a mirror, the whole range, copied once
-        self.assertEqual(out[4], 'nobatch 0 0 2')                    # its copies could not be recorded: 0, the caller keeps its first run
-        self.assertEqual(out[5], 'later 0 2')                        # switched off (0): a mirror window is not used, nothing copied
-        self.assertEqual(out[6], 'sparse 0 0 2')                     # sparse on and mirror auto (off): an existing mirror window is not used
+        self.assertEqual(out[0], 'off 0 0')
+        self.assertEqual(out[1], 'other 0 0')
+        self.assertEqual(out[2], 'auto_rw 0 0')
+        self.assertEqual(out[3], f'auto_ro {0x100000} 1 1 0 1')
+        self.assertEqual(out[4], 'nobatch 0 0 2')
+        self.assertEqual(out[5], 'later 0 2')
+        self.assertEqual(out[6], 'rw_existing 0 0 2')
+
+    def test_granule_demote(self):
+        out = run_c(PRELUDE + MEM_STUBS + c_function(VKA / 'vka_mem.c', 'uint64_t vka_vwin_run(') + DEMOTE_MAIN).splitlines()
+        self.assertEqual(out[0], 'rw 0 0 0')
+        self.assertEqual(out[1], f'ro {0x100000} 1 1 1')
+
+    def test_shadow_read_hook_in_vw_pieces(self):
+        src = c_function(VKA / 'vka_mem.c', 'static void vw_pieces(')
+        read_pos = src.find('vka_shadow_note_read(ph + done, n)')
+        piece_pos = src.find('pn_mem_vw_piece(')
+        self.assertGreater(read_pos, 0)
+        self.assertGreater(piece_pos, read_pos)
+
+    def test_demote_and_fallback_safety_contracts(self):
+        dem = c_function(VKA / 'vka_mem.c', 'static int vw_demote(')
+        self.assertIn('vka_retire_fence()', dem)
+        self.assertNotIn('vka_fence_last()', dem)
+        self.assertIn('vkDestroyBuffer(V.dev, mb, NULL)', dem)
+        self.assertIn('vkFreeMemory(V.dev, mm, NULL)', dem)
+        self.assertIn('OOM defer-destroying', dem)
+
+        vnew = c_function(VKA / 'vka_mem.c', 'static int vw_new(')
+        self.assertIn('refused = 1', vnew)
+        self.assertIn('ri.sparse_refused = true', vnew)
+
+        valloc = c_function(VKA / 'vka_mem.c', 'static VkBuffer vw_alloc_mirror(')
+        self.assertIn('pn_mem_vw_admit_mirror_cap(', valloc)
+
+        vsync = c_function(VKA / 'vka_mem.c', 'static int vw_sync(')
+        self.assertIn('demotion to mirror pending', vsync)
+
+        fb = c_function(VKA / 'vka_mem.c', 'void dm_gfx_pool_fileback(')
+        self.assertIn('PN_MEM_BSS_DISK_RESERVE', fb)
+        self.assertIn('!free_b', fb)
 
 
 if __name__ == '__main__':

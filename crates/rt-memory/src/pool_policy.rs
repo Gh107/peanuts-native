@@ -150,6 +150,27 @@ pub fn zero_slack(tier: PnRamTier) -> bool {
     tier == PnRamTier::LowMem
 }
 
+/// Effective minimum pool size in bytes before placing by parts (`16 MiB` granules).
+///
+/// When `env_explicit` is false and `tier` is [`PnRamTier::LowMem`], the default `1024 MiB`
+/// threshold is lowered to `256 MiB` so mid-sized pools are placed on demand. `0` stays disabled.
+pub fn effective_part_min_bytes(cfg_part_min_mb: u32, env_explicit: bool, tier: PnRamTier) -> u64 {
+    if cfg_part_min_mb == 0 {
+        return 0;
+    }
+    let mb = if !env_explicit && tier == PnRamTier::LowMem {
+        cfg_part_min_mb.min(256)
+    } else {
+        cfg_part_min_mb
+    };
+    (mb as u64) << 20
+}
+
+/// Minimum cap in MiB for memory pool joins while memory is under pressure.
+pub fn low_mem_join_floor_mb(tier: PnRamTier) -> u64 {
+    if tier == PnRamTier::LowMem { 128 } else { 256 }
+}
+
 /// Rounds `requested` up to `align` without adding extra slack headroom in [`PnRamTier::LowMem`].
 ///
 /// Returns `requested` unchanged when `align <= 1`. Uses saturating arithmetic so oversized

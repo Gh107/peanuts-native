@@ -613,5 +613,65 @@ fn the_window_table_through_the_abi() {
         assert_eq!(pn_mem_vw_commit(-1, 0, 0, why.as_mut_ptr(), why.len()), -1);
         let text = core::ffi::CStr::from_ptr(why.as_ptr()).to_string_lossy();
         assert_eq!(text, "no such window");
+
+        // Null pointer safety for decide_mirror
+        let null_plan = pn_mem_vw_decide_mirror(core::ptr::null());
+        assert!(!null_plan.allow_mirror && !null_plan.auto_triggered);
+        assert_eq!(null_plan.reason, PnVwMirrorReason::Disabled);
+
+        let inp = PnVwAutoIn {
+            vmirror_live: -1,
+            sparse_ok: false,
+            is_replay_thread: true,
+            is_rw: false,
+            mem_strategy: PnMemChoice::PlacedMap,
+            ram_tier: PnRamTier::LowMem,
+            sparse_refused: false,
+        };
+        let plan = pn_mem_vw_decide_mirror(&inp);
+        assert!(plan.allow_mirror && plan.auto_triggered);
+        assert_eq!(plan.mirror_cap_bytes, PN_MEM_VW_MIRROR_CAP_LOW);
+        assert_eq!(plan.reason, PnVwMirrorReason::AutoNoSparse);
+
+        // admit_cap enforces caller cap and reports the tier cap in text
+        assert!(!pn_mem_vw_admit_cap(
+            0x7000_0000_0000,
+            0x7000_0000_0000 + (130 << 20),
+            PN_MEM_VW_MIRROR,
+            PN_MEM_VW_MIRROR_CAP_LOW,
+            why.as_mut_ptr(),
+            why.len()
+        ));
+        assert_eq!(
+            core::ffi::CStr::from_ptr(why.as_ptr()).to_string_lossy(),
+            "the mirrors would hold more than 128 MiB"
+        );
+        assert!(pn_mem_vw_admit_mirror_cap(
+            0x7000_0000_0000,
+            0x7000_0000_0000 + (2 << 20),
+            PN_MEM_VW_MIRROR_CAP_MID,
+            why.as_mut_ptr(),
+            why.len()
+        ));
+
+        // Sparse window granule refusal returns -2 and demote_to_mirror converts in place
+        let slo = 0x7100_0000_0000u64;
+        let sw = pn_mem_vw_add(slo, slo + (4 << 20), PN_MEM_VW_SPARSE, 0xaa);
+        assert!(sw >= 0 && pn_mem_vw_stale(sw, 9, 9));
+        pn_mem_vw_piece(slo + 0x1000, 0x1000, 1, 0, 4 << 20, 2);
+        assert_eq!(pn_mem_vw_commit(sw, 9, 9, why.as_mut_ptr(), why.len()), -2);
+        assert_eq!(pn_mem_vw_demote_to_mirror(-1, 0xcc), 0);
+        assert_eq!(pn_mem_vw_demote_to_mirror(i32::MAX, 0xcc), 0);
+        assert_eq!(pn_mem_vw_demote_to_mirror(sw, 0xbb), 0xaa);
+        assert_eq!(pn_mem_vw_demote_to_mirror(sw, 0xcc), 0);
+        assert!(pn_mem_vw_window(sw, &mut info) && info.mirror && info.buf == 0xbb);
+
+        // Pool policy B1 helpers through C ABI
+        assert_eq!(
+            pn_mem_pool_part_min(1024, false, PnRamTier::LowMem),
+            256 << 20
+        );
+        assert_eq!(pn_mem_join_floor_mb(PnRamTier::LowMem), 128);
+        assert_eq!(pn_mem_join_floor_mb(PnRamTier::Mid), 256);
     }
 }

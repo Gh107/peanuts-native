@@ -263,3 +263,53 @@ fn gmem_active_latch_and_c_abi_safety() {
         );
     }
 }
+
+#[test]
+fn low_mem_part_min_and_join_floor_helpers() {
+    // LowMem lowers default 1024 MiB threshold to 256 MiB when env is not explicit
+    assert_eq!(
+        effective_part_min_bytes(1024, false, PnRamTier::LowMem),
+        256 << 20
+    );
+    assert_eq!(
+        effective_part_min_bytes(1024, true, PnRamTier::LowMem),
+        1024 << 20
+    );
+    assert_eq!(
+        effective_part_min_bytes(512, false, PnRamTier::LowMem),
+        256 << 20
+    );
+    assert_eq!(
+        effective_part_min_bytes(128, false, PnRamTier::LowMem),
+        128 << 20
+    );
+    assert_eq!(effective_part_min_bytes(0, false, PnRamTier::LowMem), 0);
+    assert_eq!(effective_part_min_bytes(0, true, PnRamTier::LowMem), 0);
+    assert_eq!(
+        effective_part_min_bytes(1024, false, PnRamTier::Mid),
+        1024 << 20
+    );
+    assert_eq!(
+        effective_part_min_bytes(1024, false, PnRamTier::High),
+        1024 << 20
+    );
+
+    // Pressed join floor halves to 128 MiB on LowMem only
+    assert_eq!(low_mem_join_floor_mb(PnRamTier::LowMem), 128);
+    assert_eq!(low_mem_join_floor_mb(PnRamTier::Mid), 256);
+    assert_eq!(low_mem_join_floor_mb(PnRamTier::High), 256);
+
+    // C ABI parity
+    assert_eq!(
+        pn_mem_pool_part_min(1024, false, PnRamTier::LowMem),
+        256 << 20
+    );
+    assert_eq!(
+        pn_mem_pool_part_min(1024, true, PnRamTier::LowMem),
+        1024 << 20
+    );
+    assert_eq!(pn_mem_pool_part_min(0, false, PnRamTier::LowMem), 0);
+    assert_eq!(pn_mem_join_floor_mb(PnRamTier::LowMem), 128);
+    assert_eq!(pn_mem_join_floor_mb(PnRamTier::Mid), 256);
+    assert_eq!(pn_mem_join_floor_mb(PnRamTier::High), 256);
+}

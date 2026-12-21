@@ -207,9 +207,19 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_VW_PIECES 128
 
 /**
- * Bytes all mirrors may hold together.
+ * Bytes all mirrors may hold together on high-RAM devices (`>= 10 GiB`).
  */
 #define PN_MEM_VW_MIRROR_CAP (384 << 20)
+
+/**
+ * Bytes all mirrors may hold together on low-RAM devices (`< 6 GiB`).
+ */
+#define PN_MEM_VW_MIRROR_CAP_LOW (128 << 20)
+
+/**
+ * Bytes all mirrors may hold together on mid-RAM devices (`6..10 GiB`, or unknown).
+ */
+#define PN_MEM_VW_MIRROR_CAP_MID (256 << 20)
 
 /**
  * A window's kind (`pn_mem_vw_admit`, `pn_mem_vw_add`).
@@ -235,6 +245,36 @@ typedef enum PnMemChoice {
     PnMemChoice_ShadowBufferPool = 2,
     PnMemChoice_AhbAlias = 3,
 } PnMemChoice;
+
+/**
+ * Why the mirror planner allowed or skipped a mirror window.
+ */
+typedef enum PnVwMirrorReason {
+    /**
+     * Mirroring is disabled (or sparse binding is available and not refused).
+     */
+    PnVwMirrorReason_Disabled = 0,
+    /**
+     * Explicitly enabled (`vmirror_live > 0`).
+     */
+    PnVwMirrorReason_ForcedOn = 1,
+    /**
+     * Automatically enabled because sparse buffer binding is unavailable.
+     */
+    PnVwMirrorReason_AutoNoSparse = 2,
+    /**
+     * Automatically enabled because sparse creation or granule alignment was refused.
+     */
+    PnVwMirrorReason_AutoSparseRefused = 3,
+    /**
+     * Skipped because the caller is not the replay thread (no upload batch available).
+     */
+    PnVwMirrorReason_SkippedNonReplay = 4,
+    /**
+     * Skipped under auto mode because the storage buffer is read-write.
+     */
+    PnVwMirrorReason_SkippedRw = 5,
+} PnVwMirrorReason;
 
 /**
  * Device RAM tier used to tune allocation slack and deferral strictness.
@@ -585,6 +625,62 @@ typedef struct PnMemGsAnswer {
     uint64_t mem;
     uint64_t shadow;
 } PnMemGsAnswer;
+
+/**
+ * Decision returned by [`decide_mirror`].
+ */
+typedef struct PnVwMirrorPlan {
+    /**
+     * Whether mirror creation/use is permitted for this lookup.
+     */
+    bool allow_mirror;
+    /**
+     * Whether mirroring was chosen automatically rather than forced on.
+     */
+    bool auto_triggered;
+    /**
+     * Aggregate byte cap for all mirror windows at the active RAM tier.
+     */
+    uint64_t mirror_cap_bytes;
+    /**
+     * Structured reason for the decision.
+     */
+    enum PnVwMirrorReason reason;
+} PnVwMirrorPlan;
+
+/**
+ * Inputs to [`decide_mirror`].
+ */
+typedef struct PnVwAutoIn {
+    /**
+     * Live `DM_VK_VMIRROR` tri-state: `< 0` auto, `0` off, `> 0` forced on.
+     */
+    int32_t vmirror_live;
+    /**
+     * Whether sparse buffer binding is supported and enabled.
+     */
+    bool sparse_ok;
+    /**
+     * Whether the current thread owns the replay upload batch.
+     */
+    bool is_replay_thread;
+    /**
+     * Whether the bound storage buffer may be written by the shader.
+     */
+    bool is_rw;
+    /**
+     * Active guest memory strategy.
+     */
+    enum PnMemChoice mem_strategy;
+    /**
+     * Classified device RAM tier.
+     */
+    enum PnRamTier ram_tier;
+    /**
+     * Whether sparse buffer creation or commit already refused this range.
+     */
+    bool sparse_refused;
+} PnVwAutoIn;
 
 /**
  * A window: guest `[lo, hi)`, its buffer, whether it is a mirror, and its pieces now.
@@ -1397,6 +1493,42 @@ uint32_t pn_mem_gs_lookup(const struct PnHoles *holes,
 int32_t pn_mem_vw_find(uint64_t addr, uint64_t len);
 
 /**
+ * Decides whether a mirror window may be created or used for the current lookup.
+ * A null `inp` returns a disabled plan.
+ *
+ * # Safety
+ * `inp` is null or a valid pointer.
+ */
+struct PnVwMirrorPlan pn_mem_vw_decide_mirror(const struct PnVwAutoIn *inp);
+
+/**
+ * May a window of `kind` (`PN_MEM_VW_SPARSE`, `PN_MEM_VW_MIRROR`) over `[lo, hi)` be made under
+ * aggregate mirror cap `cap_bytes`? When not, why into `why`.
+ *
+ * # Safety
+ * `why` is null or holds `cap` bytes.
+ */
+bool pn_mem_vw_admit_cap(uint64_t lo,
+                         uint64_t hi,
+                         uint32_t kind,
+                         uint64_t cap_bytes,
+                         char *why,
+                         size_t cap);
+
+/**
+ * Checks only the aggregate mirror byte cap (skipping `PN_MEM_VW_MAX`) for in-place demotion of
+ * an existing sparse window slot. When refused, writes the reason into `why`.
+ *
+ * # Safety
+ * `why` is null or holds `cap` bytes.
+ */
+bool pn_mem_vw_admit_mirror_cap(uint64_t lo,
+                                uint64_t hi,
+                                uint64_t cap_bytes,
+                                char *why,
+                                size_t cap);
+
+/**
  * May a window of `kind` (`PN_MEM_VW_SPARSE`, `PN_MEM_VW_MIRROR`) over `[lo, hi)` be made? When
  * not, why into `why`.
  *
@@ -1404,6 +1536,13 @@ int32_t pn_mem_vw_find(uint64_t addr, uint64_t len);
  * `why` is null or holds `cap` bytes.
  */
 bool pn_mem_vw_admit(uint64_t lo, uint64_t hi, uint32_t kind, char *why, size_t cap);
+
+/**
+ * Converts failed sparse window `w` in place to a mirror holding `mirror_buf`.
+ * Returns the old sparse buffer handle for deferred destruction, or `0` if invalid or already a mirror.
+ */
+uint64_t pn_mem_vw_demote_to_mirror(int32_t w,
+                                    uint64_t mirror_buf);
 
 /**
  * The C side made window `[lo, hi)` of `kind` with buffer `buf`; its index (-1: the table
@@ -1439,8 +1578,8 @@ void pn_mem_vw_piece(uint64_t v,
 
 /**
  * The pieces given since `pn_mem_vw_stale` become window `w`'s: the number of sparse binds to
- * queue (`pn_mem_vw_bind`; 0 for a mirror), or -1 when the window cannot take them (why into
- * `why`; it keeps what it had).
+ * queue (`pn_mem_vw_bind`; 0 for a mirror), `-2` on a sparse granule alignment refusal, or `-1`
+ * on any other refusal (why into `why`; the window keeps what it had).
  *
  * # Safety
  * `why` is null or holds `cap` bytes.
@@ -1488,6 +1627,16 @@ bool pn_mem_pool_zero_slack(enum PnRamTier tier);
  * Aligns `requested` to `align` using zero-slack sizing under `LowMem` (saturating arithmetic).
  */
 uint64_t pn_mem_pool_alloc_size(uint64_t requested, uint64_t align, enum PnRamTier tier);
+
+/**
+ * Effective minimum pool size in bytes before placing by parts (`16 MiB` granules).
+ */
+uint64_t pn_mem_pool_part_min(uint32_t cfg_mb, bool env_explicit, enum PnRamTier tier);
+
+/**
+ * Minimum cap in MiB for memory pool joins while memory is under pressure.
+ */
+uint64_t pn_mem_join_floor_mb(enum PnRamTier tier);
 
 /**
  * Returns whether any shader has bound `gmem_map` in this session.

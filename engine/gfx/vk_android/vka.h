@@ -312,7 +312,7 @@ uint64_t vka_tex_mem_nolock(int *n);
 typedef struct vks_img vks_img;
 int vks_timeline(void);                             // the sparse timeline exists (made on the first call): 1 = yes
 int vks_buf_bind(VkBuffer buf, VkDeviceSize at, VkDeviceSize n, VkDeviceMemory mem, VkDeviceSize moff);   // queue a bind of n bytes of a sparse buffer at `at` to mem + moff (mem NULL: unbind); 1 = queued
-uint64_t vka_vwin_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);   // vka_mem.c: a range of a virtual pool across several runs of physical memory as one buffer range (len), or 0
+uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkDeviceSize *off);   // vka_mem.c: a range of a virtual pool across several runs of physical memory as one buffer range (len), or 0
 int vks_on(void);                                   // the device can (V.sparse_res) and DM_VK_SPARSE_RES is not 0
 int vks_va_take(uint64_t bytes);                    // sparse address space for an image of that virtual size: 1 = taken
 void vks_va_give(uint64_t bytes);

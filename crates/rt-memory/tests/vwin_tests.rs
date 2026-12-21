@@ -3,9 +3,13 @@
 // Windows over a virtual pool (vwin.rs): which window a range uses, whether one may be made, how
 // pieces merge, which sparse binds change and which copies a mirror needs.
 
+use rt_memory::pool_policy::PnRamTier;
+use rt_memory::strategy::PnMemChoice;
 use rt_memory::vwin::{
-    PN_MEM_VW_GRAN, PN_MEM_VW_MAX, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP, PN_MEM_VW_PIECES,
-    PN_MEM_VW_SPARSE, PnVwBind, PnVwCopy, PnVwPiece, Refusal, Windows,
+    PN_MEM_VW_GRAN, PN_MEM_VW_MAX, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP,
+    PN_MEM_VW_MIRROR_CAP_LOW, PN_MEM_VW_MIRROR_CAP_MID, PN_MEM_VW_PIECES, PN_MEM_VW_SPARSE,
+    PnVwAutoIn, PnVwBind, PnVwCopy, PnVwMirrorReason, PnVwPiece, Refusal, Windows, decide_mirror,
+    mirror_cap_for_tier,
 };
 
 const MIB: u64 = 1 << 20;
@@ -59,7 +63,7 @@ fn windows_are_limited_in_number_and_mirrors_in_bytes() {
     );
     assert_eq!(
         t.admit(1 << 40, (1 << 40) + 2 * MIB, PN_MEM_VW_MIRROR),
-        Err(Refusal::MirrorCap)
+        Err(Refusal::MirrorCap(PN_MEM_VW_MIRROR_CAP))
     );
     assert_eq!(
         t.admit(1 << 40, (1 << 40) + 2 * MIB, PN_MEM_VW_SPARSE),
@@ -267,4 +271,199 @@ fn too_many_pieces_are_refused() {
         t.piece(piece(i * 2 * G, G, i, 0));
     }
     assert_eq!(t.commit(w, (1, 1)), Err(Refusal::TooManyPieces));
+}
+
+#[test]
+fn mirror_cap_scales_with_ram_tier_and_admit_with_cap_enforces_it() {
+    assert_eq!(
+        mirror_cap_for_tier(PnRamTier::LowMem),
+        PN_MEM_VW_MIRROR_CAP_LOW
+    );
+    assert_eq!(
+        mirror_cap_for_tier(PnRamTier::Mid),
+        PN_MEM_VW_MIRROR_CAP_MID
+    );
+    assert_eq!(mirror_cap_for_tier(PnRamTier::High), PN_MEM_VW_MIRROR_CAP);
+
+    let mut t = Windows::default();
+    assert_eq!(
+        t.admit_with_cap(
+            0,
+            PN_MEM_VW_MIRROR_CAP_LOW,
+            PN_MEM_VW_MIRROR,
+            PN_MEM_VW_MIRROR_CAP_LOW
+        ),
+        Ok(())
+    );
+    t.add(0, PN_MEM_VW_MIRROR_CAP_LOW, PN_MEM_VW_MIRROR, 1);
+    assert_eq!(
+        t.admit_with_cap(
+            1 << 40,
+            (1 << 40) + MIB,
+            PN_MEM_VW_MIRROR,
+            PN_MEM_VW_MIRROR_CAP_LOW
+        ),
+        Err(Refusal::MirrorCap(PN_MEM_VW_MIRROR_CAP_LOW))
+    );
+    assert_eq!(
+        Refusal::MirrorCap(PN_MEM_VW_MIRROR_CAP_LOW).text(&Default::default(), &[]),
+        "the mirrors would hold more than 128 MiB"
+    );
+    assert_eq!(
+        Refusal::MirrorCap(PN_MEM_VW_MIRROR_CAP_MID).text(&Default::default(), &[]),
+        "the mirrors would hold more than 256 MiB"
+    );
+    assert_eq!(
+        Refusal::MirrorCap(PN_MEM_VW_MIRROR_CAP).text(&Default::default(), &[]),
+        "the mirrors would hold more than 384 MiB"
+    );
+    assert_eq!(
+        t.admit_with_cap(
+            1 << 40,
+            (1 << 40) + MIB,
+            PN_MEM_VW_MIRROR,
+            PN_MEM_VW_MIRROR_CAP_MID
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        t.admit_with_cap(1 << 40, (1 << 40) + MIB, PN_MEM_VW_SPARSE, 0),
+        Ok(()),
+        "sparse windows consume no mirror cap"
+    );
+    // Overflow safety on oversized range
+    assert_eq!(
+        t.admit_with_cap(0, u64::MAX, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP),
+        Err(Refusal::MirrorCap(PN_MEM_VW_MIRROR_CAP))
+    );
+}
+
+#[test]
+fn admit_mirror_cap_allows_in_place_demotion_at_max_windows() {
+    let mut t = Windows::default();
+    for i in 0..PN_MEM_VW_MAX as u64 {
+        t.add(i * 32 * MIB, i * 32 * MIB + MIB, PN_MEM_VW_SPARSE, i + 1);
+    }
+    assert_eq!(
+        t.admit_with_cap(0, MIB, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP_LOW),
+        Err(Refusal::Full)
+    );
+    assert_eq!(t.admit_mirror_cap(0, MIB, PN_MEM_VW_MIRROR_CAP_LOW), Ok(()));
+    assert_eq!(t.demote_to_mirror(0, 0x999), Some(1));
+    assert!(t.wins[0].mirror && t.wins[0].buf == 0x999);
+    assert_eq!(
+        t.admit_mirror_cap(
+            32 * MIB,
+            32 * MIB + PN_MEM_VW_MIRROR_CAP_LOW,
+            PN_MEM_VW_MIRROR_CAP_LOW
+        ),
+        Err(Refusal::MirrorCap(PN_MEM_VW_MIRROR_CAP_LOW))
+    );
+}
+
+#[test]
+fn decide_mirror_handles_tri_state_rw_thread_and_sparse_refusal() {
+    let base = PnVwAutoIn {
+        vmirror_live: -1,
+        sparse_ok: false,
+        is_replay_thread: true,
+        is_rw: false,
+        mem_strategy: PnMemChoice::PlacedMap,
+        ram_tier: PnRamTier::LowMem,
+        sparse_refused: false,
+    };
+
+    // Auto + no sparse + replay thread + read-only -> AutoNoSparse with low-RAM cap
+    let p = decide_mirror(&base);
+    assert!(p.allow_mirror && p.auto_triggered);
+    assert_eq!(p.mirror_cap_bytes, PN_MEM_VW_MIRROR_CAP_LOW);
+    assert_eq!(p.reason, PnVwMirrorReason::AutoNoSparse);
+
+    // Explicit off overrides everything
+    let mut off = base;
+    off.vmirror_live = 0;
+    let p = decide_mirror(&off);
+    assert!(!p.allow_mirror && !p.auto_triggered);
+    assert_eq!(p.reason, PnVwMirrorReason::Disabled);
+
+    // Non-replay thread skips even when forced on
+    let mut non_replay = base;
+    non_replay.vmirror_live = 1;
+    non_replay.is_replay_thread = false;
+    let p = decide_mirror(&non_replay);
+    assert!(!p.allow_mirror && !p.auto_triggered);
+    assert_eq!(p.reason, PnVwMirrorReason::SkippedNonReplay);
+
+    // Forced on allows even RW on replay thread
+    let mut forced_rw = base;
+    forced_rw.vmirror_live = 1;
+    forced_rw.is_rw = true;
+    let p = decide_mirror(&forced_rw);
+    assert!(p.allow_mirror && !p.auto_triggered);
+    assert_eq!(p.reason, PnVwMirrorReason::ForcedOn);
+
+    // Auto skips RW SSBOs
+    let mut auto_rw = base;
+    auto_rw.is_rw = true;
+    let p = decide_mirror(&auto_rw);
+    assert!(!p.allow_mirror && !p.auto_triggered);
+    assert_eq!(p.reason, PnVwMirrorReason::SkippedRw);
+
+    // Auto with sparse_ok=true stays disabled until sparse is refused
+    let mut sparse_ok = base;
+    sparse_ok.sparse_ok = true;
+    sparse_ok.ram_tier = PnRamTier::Mid;
+    let p = decide_mirror(&sparse_ok);
+    assert!(!p.allow_mirror && !p.auto_triggered);
+    assert_eq!(p.mirror_cap_bytes, PN_MEM_VW_MIRROR_CAP_MID);
+    assert_eq!(p.reason, PnVwMirrorReason::Disabled);
+
+    // Auto with sparse_ok=true and sparse_refused=true -> AutoSparseRefused
+    sparse_ok.sparse_refused = true;
+    sparse_ok.ram_tier = PnRamTier::High;
+    let p = decide_mirror(&sparse_ok);
+    assert!(p.allow_mirror && p.auto_triggered);
+    assert_eq!(p.mirror_cap_bytes, PN_MEM_VW_MIRROR_CAP);
+    assert_eq!(p.reason, PnVwMirrorReason::AutoSparseRefused);
+
+    // Auto with sparse_refused=true still skips RW
+    sparse_ok.is_rw = true;
+    let p = decide_mirror(&sparse_ok);
+    assert!(!p.allow_mirror && !p.auto_triggered);
+    assert_eq!(p.reason, PnVwMirrorReason::SkippedRw);
+}
+
+#[test]
+fn demote_to_mirror_converts_sparse_slot_in_place() {
+    let lo = 0x5000_0000u64;
+    let mut t = Windows::default();
+    let w = t.add(lo, lo + 8 * MIB, PN_MEM_VW_SPARSE, 0x111);
+    assert!(t.stale(w, (1, 1)));
+    t.piece(piece(lo, 4 * MIB, 0, 0));
+    assert_eq!(t.commit(w, (1, 1)), Ok(()));
+    assert!(!t.wins[w].mirror);
+    assert_eq!(t.wins[w].pieces.len(), 1);
+    assert_eq!(t.wins[w].generation, Some((1, 1)));
+
+    // Demote returns old sparse VkBuffer and resets pieces/gen/copied while preserving [lo, hi)
+    assert_eq!(t.demote_to_mirror(w, 0x222), Some(0x111));
+    assert!(t.wins[w].mirror);
+    assert_eq!(
+        (t.wins[w].lo, t.wins[w].hi, t.wins[w].buf),
+        (lo, lo + 8 * MIB, 0x222)
+    );
+    assert!(t.wins[w].pieces.is_empty());
+    assert_eq!(t.wins[w].generation, None);
+    assert_eq!(t.wins[w].copied, None);
+
+    // Second demote or out-of-range index returns None
+    assert_eq!(t.demote_to_mirror(w, 0x333), None);
+    assert_eq!(t.demote_to_mirror(99, 0x333), None);
+    assert_eq!(t.wins[w].buf, 0x222);
+
+    // Mirror now accepts off-granule pieces and plans copies cleanly
+    assert!(t.stale(w, (1, 1)));
+    t.piece(piece(lo, 4 * MIB, 0, 0x8000));
+    assert_eq!(t.commit(w, (1, 1)), Ok(()));
+    assert_eq!(t.plan_copies(w, 7), 2);
 }

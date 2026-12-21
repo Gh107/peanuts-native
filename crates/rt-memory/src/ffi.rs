@@ -20,7 +20,9 @@ use crate::shadow::{MemShadow, PnMemShadowStats};
 use crate::strategy::{self, PnMemChoice, PnMemProbe};
 use crate::texlimit::{self, PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn, PsiState};
 use crate::trim::{self, Trim};
-use crate::vwin::{PnVwBind, PnVwCopy, PnVwPiece, Window, Windows};
+use crate::vwin::{
+    self, PnVwAutoIn, PnVwBind, PnVwCopy, PnVwMirrorPlan, PnVwPiece, Refusal, Window, Windows,
+};
 
 pub const PN_MEM_ABI_VERSION: u32 = 1;
 // Literal values, so cbindgen writes them into the header; tests/abi_tests.rs checks they are texlimit's.
@@ -1154,6 +1156,77 @@ pub extern "C" fn pn_mem_vw_find(addr: u64, len: u64) -> i32 {
     vw(-1, |t| t.find(addr, len).map_or(-1, |i| i as i32))
 }
 
+/// Decides whether a mirror window may be created or used for the current lookup.
+/// A null `inp` returns a disabled plan.
+///
+/// # Safety
+/// `inp` is null or a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_decide_mirror(inp: *const PnVwAutoIn) -> PnVwMirrorPlan {
+    // SAFETY: caller passes null or a valid pointer.
+    let Some(i) = (unsafe { inp.as_ref() }) else {
+        return PnVwMirrorPlan::default();
+    };
+    guard(PnVwMirrorPlan::default(), || vwin::decide_mirror(i))
+}
+
+/// May a window of `kind` (`PN_MEM_VW_SPARSE`, `PN_MEM_VW_MIRROR`) over `[lo, hi)` be made under
+/// aggregate mirror cap `cap_bytes`? When not, why into `why`.
+///
+/// # Safety
+/// `why` is null or holds `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_admit_cap(
+    lo: u64,
+    hi: u64,
+    kind: u32,
+    cap_bytes: u64,
+    why: *mut c_char,
+    cap: usize,
+) -> bool {
+    let r = vw(
+        Some("the window table stopped after a panic".to_owned()),
+        |t| {
+            t.admit_with_cap(lo, hi, kind, cap_bytes)
+                .err()
+                .map(|e| e.text(&Window::default(), &[]))
+        },
+    );
+    if let Some(text) = &r {
+        // SAFETY: as documented.
+        unsafe { put_text(text, why, cap) };
+    }
+    r.is_none()
+}
+
+/// Checks only the aggregate mirror byte cap (skipping `PN_MEM_VW_MAX`) for in-place demotion of
+/// an existing sparse window slot. When refused, writes the reason into `why`.
+///
+/// # Safety
+/// `why` is null or holds `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_admit_mirror_cap(
+    lo: u64,
+    hi: u64,
+    cap_bytes: u64,
+    why: *mut c_char,
+    cap: usize,
+) -> bool {
+    let r = vw(
+        Some("the window table stopped after a panic".to_owned()),
+        |t| {
+            t.admit_mirror_cap(lo, hi, cap_bytes)
+                .err()
+                .map(|e| e.text(&Window::default(), &[]))
+        },
+    );
+    if let Some(text) = &r {
+        // SAFETY: as documented.
+        unsafe { put_text(text, why, cap) };
+    }
+    r.is_none()
+}
+
 /// May a window of `kind` (`PN_MEM_VW_SPARSE`, `PN_MEM_VW_MIRROR`) over `[lo, hi)` be made? When
 /// not, why into `why`.
 ///
@@ -1167,19 +1240,19 @@ pub unsafe extern "C" fn pn_mem_vw_admit(
     why: *mut c_char,
     cap: usize,
 ) -> bool {
-    let r = vw(
-        Some("the window table stopped after a panic".to_owned()),
-        |t| {
-            t.admit(lo, hi, kind)
-                .err()
-                .map(|e| e.text(&Window::default(), &[]))
-        },
-    );
-    if let Some(text) = &r {
-        // SAFETY: as documented.
-        unsafe { put_text(text, why, cap) };
-    }
-    r.is_none()
+    // SAFETY: as documented.
+    unsafe { pn_mem_vw_admit_cap(lo, hi, kind, vwin::PN_MEM_VW_MIRROR_CAP, why, cap) }
+}
+
+/// Converts failed sparse window `w` in place to a mirror holding `mirror_buf`.
+/// Returns the old sparse buffer handle for deferred destruction, or `0` if invalid or already a mirror.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_demote_to_mirror(w: i32, mirror_buf: u64) -> u64 {
+    vw(None, |t| {
+        let i = usize::try_from(w).ok()?;
+        t.demote_to_mirror(i, mirror_buf)
+    })
+    .unwrap_or(0)
 }
 
 /// The C side made window `[lo, hi)` of `kind` with buffer `buf`; its index (-1: the table
@@ -1246,8 +1319,8 @@ pub extern "C" fn pn_mem_vw_piece(v: u64, n: u64, mem: u64, moff: u64, msize: u6
 }
 
 /// The pieces given since `pn_mem_vw_stale` become window `w`'s: the number of sparse binds to
-/// queue (`pn_mem_vw_bind`; 0 for a mirror), or -1 when the window cannot take them (why into
-/// `why`; it keeps what it had).
+/// queue (`pn_mem_vw_bind`; 0 for a mirror), `-2` on a sparse granule alignment refusal, or `-1`
+/// on any other refusal (why into `why`; the window keeps what it had).
 ///
 /// # Safety
 /// `why` is null or holds `cap` bytes.
@@ -1260,22 +1333,29 @@ pub unsafe extern "C" fn pn_mem_vw_commit(
     cap: usize,
 ) -> i32 {
     let r = vw(
-        Err("the window table stopped after a panic".to_owned()),
+        Err((-1, "the window table stopped after a panic".to_owned())),
         |t| {
             let i = usize::try_from(w)
                 .ok()
                 .filter(|&i| i < t.wins.len())
-                .ok_or("no such window")?;
+                .ok_or((-1, "no such window".to_owned()))?;
             match t.commit(i, (gen_seg, gen_sparse)) {
                 Ok(()) => Ok(t.binds.len() as i32),
-                Err(e) => Err(e.text(&t.wins[i], &t.staged)),
+                Err(e) => {
+                    let code = if matches!(e, Refusal::Granule(_)) {
+                        -2
+                    } else {
+                        -1
+                    };
+                    Err((code, e.text(&t.wins[i], &t.staged)))
+                }
             }
         },
     );
-    r.unwrap_or_else(|text| {
+    r.unwrap_or_else(|(code, text)| {
         // SAFETY: as documented.
         unsafe { put_text(&text, why, cap) };
-        -1
+        code
     })
 }
 
@@ -1347,6 +1427,18 @@ pub extern "C" fn pn_mem_pool_zero_slack(tier: PnRamTier) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_pool_alloc_size(requested: u64, align: u64, tier: PnRamTier) -> u64 {
     pool_policy::allocation_size_with_slack(requested, align, tier)
+}
+
+/// Effective minimum pool size in bytes before placing by parts (`16 MiB` granules).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_pool_part_min(cfg_mb: u32, env_explicit: bool, tier: PnRamTier) -> u64 {
+    pool_policy::effective_part_min_bytes(cfg_mb, env_explicit, tier)
+}
+
+/// Minimum cap in MiB for memory pool joins while memory is under pressure.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_join_floor_mb(tier: PnRamTier) -> u64 {
+    pool_policy::low_mem_join_floor_mb(tier)
 }
 
 /// Returns whether any shader has bound `gmem_map` in this session.

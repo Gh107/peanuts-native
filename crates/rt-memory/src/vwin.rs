@@ -24,16 +24,155 @@
 //! pieces the C side finds merge, whether a sparse window can bind them, which binds change, and
 //! which copies a mirror needs; the C side makes the buffers and records the binds and copies.
 
+use crate::pool_policy::PnRamTier;
+use crate::strategy::PnMemChoice;
+
 /// The sparse binding granule the windows use (the pools are 2 MiB aligned).
 pub const PN_MEM_VW_GRAN: u64 = 65536;
 /// Windows at most (they are never given back).
 pub const PN_MEM_VW_MAX: u32 = 24;
 /// Pieces a window takes at most.
 pub const PN_MEM_VW_PIECES: u32 = 128;
-/// Bytes all mirrors may hold together.
-// shortcut: a fixed cap, not the device's memory budget; take it from rt-memory's budget once one
-// game needs more than 384 MiB of mirrors.
+/// Bytes all mirrors may hold together on high-RAM devices (`>= 10 GiB`).
 pub const PN_MEM_VW_MIRROR_CAP: u64 = 384 << 20;
+/// Bytes all mirrors may hold together on low-RAM devices (`< 6 GiB`).
+pub const PN_MEM_VW_MIRROR_CAP_LOW: u64 = 128 << 20;
+/// Bytes all mirrors may hold together on mid-RAM devices (`6..10 GiB`, or unknown).
+pub const PN_MEM_VW_MIRROR_CAP_MID: u64 = 256 << 20;
+
+/// Why the mirror planner allowed or skipped a mirror window.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PnVwMirrorReason {
+    /// Mirroring is disabled (or sparse binding is available and not refused).
+    #[default]
+    Disabled = 0,
+    /// Explicitly enabled (`vmirror_live > 0`).
+    ForcedOn = 1,
+    /// Automatically enabled because sparse buffer binding is unavailable.
+    AutoNoSparse = 2,
+    /// Automatically enabled because sparse creation or granule alignment was refused.
+    AutoSparseRefused = 3,
+    /// Skipped because the caller is not the replay thread (no upload batch available).
+    SkippedNonReplay = 4,
+    /// Skipped under auto mode because the storage buffer is read-write.
+    SkippedRw = 5,
+}
+
+/// Inputs to [`decide_mirror`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PnVwAutoIn {
+    /// Live `DM_VK_VMIRROR` tri-state: `< 0` auto, `0` off, `> 0` forced on.
+    pub vmirror_live: i32,
+    /// Whether sparse buffer binding is supported and enabled.
+    pub sparse_ok: bool,
+    /// Whether the current thread owns the replay upload batch.
+    pub is_replay_thread: bool,
+    /// Whether the bound storage buffer may be written by the shader.
+    pub is_rw: bool,
+    /// Active guest memory strategy.
+    pub mem_strategy: PnMemChoice,
+    /// Classified device RAM tier.
+    pub ram_tier: PnRamTier,
+    /// Whether sparse buffer creation or commit already refused this range.
+    pub sparse_refused: bool,
+}
+
+impl Default for PnVwAutoIn {
+    fn default() -> Self {
+        Self {
+            vmirror_live: -1,
+            sparse_ok: false,
+            is_replay_thread: false,
+            is_rw: false,
+            mem_strategy: PnMemChoice::PlacedMap,
+            ram_tier: PnRamTier::Mid,
+            sparse_refused: false,
+        }
+    }
+}
+
+/// Decision returned by [`decide_mirror`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVwMirrorPlan {
+    /// Whether mirror creation/use is permitted for this lookup.
+    pub allow_mirror: bool,
+    /// Whether mirroring was chosen automatically rather than forced on.
+    pub auto_triggered: bool,
+    /// Aggregate byte cap for all mirror windows at the active RAM tier.
+    pub mirror_cap_bytes: u64,
+    /// Structured reason for the decision.
+    pub reason: PnVwMirrorReason,
+}
+
+/// Aggregate mirror byte cap for `tier`.
+pub fn mirror_cap_for_tier(tier: PnRamTier) -> u64 {
+    match tier {
+        PnRamTier::LowMem => PN_MEM_VW_MIRROR_CAP_LOW,
+        PnRamTier::Mid => PN_MEM_VW_MIRROR_CAP_MID,
+        PnRamTier::High => PN_MEM_VW_MIRROR_CAP,
+    }
+}
+
+/// Decides whether a mirror window may be created or used for the current lookup.
+pub fn decide_mirror(inp: &PnVwAutoIn) -> PnVwMirrorPlan {
+    let mirror_cap_bytes = mirror_cap_for_tier(inp.ram_tier);
+    if inp.vmirror_live == 0 {
+        return PnVwMirrorPlan {
+            allow_mirror: false,
+            auto_triggered: false,
+            mirror_cap_bytes,
+            reason: PnVwMirrorReason::Disabled,
+        };
+    }
+    if !inp.is_replay_thread {
+        return PnVwMirrorPlan {
+            allow_mirror: false,
+            auto_triggered: false,
+            mirror_cap_bytes,
+            reason: PnVwMirrorReason::SkippedNonReplay,
+        };
+    }
+    if inp.vmirror_live > 0 {
+        return PnVwMirrorPlan {
+            allow_mirror: true,
+            auto_triggered: false,
+            mirror_cap_bytes,
+            reason: PnVwMirrorReason::ForcedOn,
+        };
+    }
+    if inp.is_rw {
+        PnVwMirrorPlan {
+            allow_mirror: false,
+            auto_triggered: false,
+            mirror_cap_bytes,
+            reason: PnVwMirrorReason::SkippedRw,
+        }
+    } else if !inp.sparse_ok {
+        PnVwMirrorPlan {
+            allow_mirror: true,
+            auto_triggered: true,
+            mirror_cap_bytes,
+            reason: PnVwMirrorReason::AutoNoSparse,
+        }
+    } else if inp.sparse_refused {
+        PnVwMirrorPlan {
+            allow_mirror: true,
+            auto_triggered: true,
+            mirror_cap_bytes,
+            reason: PnVwMirrorReason::AutoSparseRefused,
+        }
+    } else {
+        PnVwMirrorPlan {
+            allow_mirror: false,
+            auto_triggered: false,
+            mirror_cap_bytes,
+            reason: PnVwMirrorReason::Disabled,
+        }
+    }
+}
 
 /// A window's kind (`pn_mem_vw_admit`, `pn_mem_vw_add`).
 pub const PN_MEM_VW_SPARSE: u32 = 0;
@@ -81,8 +220,8 @@ pub struct PnVwCopy {
 pub enum Refusal {
     /// All `PN_MEM_VW_MAX` windows are in use.
     Full,
-    /// The mirrors would hold more than `PN_MEM_VW_MIRROR_CAP` bytes.
-    MirrorCap,
+    /// The mirrors would hold more than the carried cap (bytes).
+    MirrorCap(u64),
     /// More than `PN_MEM_VW_PIECES` pieces.
     TooManyPieces,
     /// A piece a sparse window cannot bind: its virtual start, its memory offset, or its rounded-up
@@ -94,10 +233,9 @@ impl Refusal {
     pub fn text(&self, w: &Window, pieces: &[PnVwPiece]) -> String {
         match *self {
             Refusal::Full => format!("all {PN_MEM_VW_MAX} windows are in use"),
-            Refusal::MirrorCap => format!(
-                "the mirrors would hold more than {} MiB",
-                PN_MEM_VW_MIRROR_CAP >> 20
-            ),
+            Refusal::MirrorCap(cap) => {
+                format!("the mirrors would hold more than {} MiB", cap >> 20)
+            }
             Refusal::TooManyPieces => format!("more than {PN_MEM_VW_PIECES} pieces"),
             Refusal::Granule(i) => {
                 let p = pieces[i];
@@ -157,15 +295,52 @@ impl Windows {
             .sum()
     }
 
-    /// May a window of `kind` over `[lo, hi)` be made?
+    /// May a window of `kind` over `[lo, hi)` be made under the default cap?
     pub fn admit(&self, lo: u64, hi: u64, kind: u32) -> Result<(), Refusal> {
+        self.admit_with_cap(lo, hi, kind, PN_MEM_VW_MIRROR_CAP)
+    }
+
+    /// May a window of `kind` over `[lo, hi)` be made with aggregate mirror cap `cap_bytes`?
+    pub fn admit_with_cap(
+        &self,
+        lo: u64,
+        hi: u64,
+        kind: u32,
+        cap_bytes: u64,
+    ) -> Result<(), Refusal> {
         if self.wins.len() >= PN_MEM_VW_MAX as usize {
             return Err(Refusal::Full);
         }
-        if kind == PN_MEM_VW_MIRROR && self.mirror_bytes() + (hi - lo) > PN_MEM_VW_MIRROR_CAP {
-            return Err(Refusal::MirrorCap);
+        if kind == PN_MEM_VW_MIRROR {
+            return self.admit_mirror_cap(lo, hi, cap_bytes);
         }
         Ok(())
+    }
+
+    /// Checks only the aggregate mirror byte cap (skipping `PN_MEM_VW_MAX`) for in-place demotion
+    /// of an existing sparse window slot.
+    pub fn admit_mirror_cap(&self, lo: u64, hi: u64, cap_bytes: u64) -> Result<(), Refusal> {
+        if self.mirror_bytes().saturating_add(hi.saturating_sub(lo)) > cap_bytes {
+            return Err(Refusal::MirrorCap(cap_bytes));
+        }
+        Ok(())
+    }
+
+    /// Converts a failed sparse window slot in place to a mirror holding `mirror_buf`, preserving
+    /// `[lo, hi)` and resetting its pieces, generation, and copy batch. Returns the old sparse
+    /// buffer handle so the caller can defer-destroy it after in-flight GPU work finishes.
+    pub fn demote_to_mirror(&mut self, w: usize, mirror_buf: u64) -> Option<u64> {
+        let win = self.wins.get_mut(w)?;
+        if win.mirror {
+            return None;
+        }
+        let old = win.buf;
+        win.mirror = true;
+        win.buf = mirror_buf;
+        win.pieces.clear();
+        win.generation = None;
+        win.copied = None;
+        Some(old)
     }
 
     /// A window the C side made; its index.
