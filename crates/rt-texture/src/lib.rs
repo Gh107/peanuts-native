@@ -13,6 +13,7 @@
 //!   span index, newest-first overlay, content reconstruction, and done-write draining.
 //! - [`region_writes`]: pending `WriteTexels` region-write queue, alignment validator, coalescer,
 //!   and prepare-time texel-overlap tracker.
+//! - [`writeback`]: mip write-back and storage-mirror queue and planners.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
 
@@ -27,11 +28,13 @@ pub mod region_writes;
 pub mod upload;
 pub mod viewlearn;
 pub mod views;
+pub mod writeback;
 
 pub use ffi::*;
 pub use format::{
-    PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan, PnTexDecode, bcn_astc_format_bpb,
-    bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary, plan, plan_astc_dispatch,
+    PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan, PnTexDecode, astc_compose_swizzle,
+    astc_view_sign_mismatch, bcn_astc_format_bpb, bcn_astc_skip_hist_reset,
+    bcn_astc_skip_hist_summary, plan, plan_astc_dispatch,
 };
 pub use gpu_writes::{GwEntry, GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 pub use hot_tbuf::{
@@ -44,3 +47,9 @@ pub use region_writes::{
     RW_SMALL, coalesce_limit,
 };
 pub use upload::{PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
+pub use writeback::{
+    PnB2tMirrorIn, PnB2tMirrorPlan, PnB2tSkipReason, PnLinearWbRun, PnMirrorMipIn, PnTexWbQueue,
+    PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
+    PnTiledWbPlanOut, img_wb_kind, linear_wb_split, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb,
+    tiled_wb_kind,
+};

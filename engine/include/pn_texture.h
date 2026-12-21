@@ -114,6 +114,32 @@ typedef uint8_t PnTexDecode;
 #endif // __cplusplus
 
 /**
+ * Skip reason returned by [`plan_b2t_mirror`].
+ */
+typedef enum PnB2tSkipReason {
+    PnB2tSkipReason_Ok = 0,
+    PnB2tSkipReason_NoSrcBuf = 1,
+    PnB2tSkipReason_NoImageOrTex = 2,
+    PnB2tSkipReason_LevelChild = 3,
+    PnB2tSkipReason_AstcTranscode = 4,
+    PnB2tSkipReason_NoStorage = 5,
+    PnB2tSkipReason_SamplesOrKind = 6,
+    PnB2tSkipReason_TexFlags = 7,
+    PnB2tSkipReason_Target = 8,
+    PnB2tSkipReason_LevelRange = 9,
+    PnB2tSkipReason_Pool = 10,
+    PnB2tSkipReason_Geometry = 11,
+    PnB2tSkipReason_PartialRegion = 12,
+    PnB2tSkipReason_NoGobs = 13,
+    PnB2tSkipReason_SourceAlign = 14,
+    PnB2tSkipReason_StorageOverflow = 15,
+    PnB2tSkipReason_Workgroups = 16,
+    PnB2tSkipReason_AddrUnplaced = 17,
+    PnB2tSkipReason_DstAlign = 18,
+    PnB2tSkipReason_RangeOverflow = 19,
+} PnB2tSkipReason;
+
+/**
  * GPU-write ledger with lock-free atomic mirrors and caller-locked mutable state.
  */
 typedef struct PnTexGw PnTexGw;
@@ -124,6 +150,13 @@ typedef struct PnTexGw PnTexGw;
  * The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
  */
 typedef struct PnTexRwQueue PnTexRwQueue;
+
+/**
+ * Queue of images pending linear or block-linear mip write-back.
+ *
+ * The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
+ */
+typedef struct PnTexWbQueue PnTexWbQueue;
 
 /**
  * The plan: pieces in level, then layer order, and the parts of each piece in row order after
@@ -391,6 +424,219 @@ typedef struct PnRwDrainItem {
     bool overlaps_prev;
 } PnRwDrainItem;
 
+/**
+ * Inputs for [`tiled_wb_kind`].
+ */
+typedef struct PnTiledWbKindIn {
+    bool track;
+    bool tf;
+    bool tf_key;
+    bool has_mem;
+    uint32_t samples;
+    uint32_t layers;
+    uint32_t target;
+    uint32_t im_w;
+    uint32_t im_h;
+    uint32_t desc_w;
+    uint32_t desc_h;
+    uint8_t fmt_kind;
+    uint8_t bw;
+    uint8_t bh;
+    uint8_t bpb;
+    bool is_bcn_nvn;
+    uint32_t tex_flags;
+    bool pgen_live_match;
+    bool pool_sparse;
+    uint32_t pool_flags;
+} PnTiledWbKindIn;
+
+/**
+ * Device and image parameters for [`plan_tiled_wb`].
+ */
+typedef struct PnTiledWbPlanIn {
+    uint32_t im_bpb;
+    uint64_t storage_size;
+    uint64_t sb_align;
+    uint64_t sb_range;
+    uint32_t max_wg_x;
+    uint32_t is_switch2;
+} PnTiledWbPlanIn;
+
+/**
+ * Per-level geometry and storage placement queried by C for [`plan_tiled_wb`].
+ */
+typedef struct PnTiledWbLevelIn {
+    uint32_t lv;
+    uint32_t row;
+    uint32_t rows;
+    uint32_t slices;
+    uint32_t td;
+    uint32_t bpb;
+    uint64_t base;
+    uint32_t gobs;
+    uint32_t th;
+    uint64_t bytes;
+    bool geom_ok;
+    bool addr_ok;
+    uint64_t dst_buf;
+    uint64_t dst_off;
+} PnTiledWbLevelIn;
+
+/**
+ * Planned staging copy and compute dispatch parameters for one mip level.
+ */
+typedef struct PnTiledWbLevelPlan {
+    uint32_t lv;
+    uint64_t buf_offset;
+    uint32_t buf_row_len;
+    uint32_t img_w;
+    uint32_t img_h;
+    uint64_t dst_buf;
+    uint64_t dst_off;
+    uint64_t base;
+    uint64_t bytes;
+    uint32_t push_g[9];
+    uint32_t groups_x;
+} PnTiledWbLevelPlan;
+
+/**
+ * One descriptor-set binding group covering consecutive planned levels in one destination buffer.
+ */
+typedef struct PnTiledWbGroupPlan {
+    uint32_t first;
+    uint32_t count;
+    uint64_t dst_buf;
+    uint64_t bind_base;
+    uint64_t bind_size;
+} PnTiledWbGroupPlan;
+
+/**
+ * Summary produced by [`plan_tiled_wb`].
+ */
+typedef struct PnTiledWbPlanOut {
+    uint64_t staging_size;
+    uint64_t staging_align;
+    uint32_t n_levels;
+    uint32_t n_groups;
+    uint32_t miss_mask;
+    bool valid;
+} PnTiledWbPlanOut;
+
+/**
+ * Inputs for validating and planning a buffer-to-texture block-linear storage mirror.
+ */
+typedef struct PnB2tMirrorIn {
+    bool has_sbuf;
+    bool has_im_and_tex;
+    bool is_child;
+    bool astc_transcode;
+    bool has_storage;
+    uint32_t samples;
+    uint8_t fmt_kind;
+    uint32_t tex_flags;
+    uint32_t target;
+    uint32_t level;
+    uint32_t levels;
+    bool pgen_live_match;
+    bool pool_sparse;
+    uint32_t pool_flags;
+    bool geom_ok;
+    uint32_t td;
+    uint32_t slices;
+    uint32_t bpb;
+    uint32_t ibpb;
+    uint32_t bw;
+    uint32_t bh;
+    uint64_t base;
+    uint32_t row_bytes;
+    uint32_t rows;
+    int32_t r_xoffset;
+    int32_t r_yoffset;
+    int32_t r_width;
+    int32_t r_height;
+    uint32_t gobs;
+    uint32_t th;
+    uint64_t bytes;
+    uint64_t storage_size;
+    size_t src_row;
+    uint64_t src_off;
+    size_t src_span;
+    uint64_t sb_align;
+    uint64_t sb_range;
+    uint32_t max_wg_x;
+    uint32_t is_switch2;
+    bool addr_ok;
+    uint64_t dst_off;
+} PnB2tMirrorIn;
+
+/**
+ * Validated dispatch parameters produced by [`plan_b2t_mirror`].
+ */
+typedef struct PnB2tMirrorPlan {
+    enum PnB2tSkipReason reason;
+    uint64_t src_base;
+    uint64_t src_bytes;
+    uint64_t dst_base;
+    uint64_t dst_bytes;
+    uint32_t groups_x;
+    uint32_t push_g[9];
+} PnB2tMirrorPlan;
+
+/**
+ * Callback returning the contiguous buffer-backed byte span at `addr` (up to `need` bytes).
+ */
+typedef uint64_t (*PnLinearRunFn)(void *ctx,
+                                  uint64_t addr,
+                                  uint64_t need,
+                                  uint64_t *out_buf,
+                                  uint64_t *out_off);
+
+/**
+ * One contiguous buffer-backed run of rows produced by [`linear_wb_split`].
+ */
+typedef struct PnLinearWbRun {
+    uint64_t buf;
+    uint64_t offset;
+    uint32_t buf_row_len;
+    uint32_t buf_img_h;
+    int32_t y_off;
+    uint32_t w;
+    uint32_t rows;
+} PnLinearWbRun;
+
+/**
+ * Inputs for [`mirror_mip_ok`].
+ */
+typedef struct PnMirrorMipIn {
+    bool mem_match;
+    bool pool_match;
+    bool pgen_live_match;
+    uint32_t pool_flags;
+    bool gpu_owned;
+    bool vpool;
+    bool is_child;
+    bool is_rsc;
+    bool desc_match;
+    uint32_t samples;
+    uint32_t layers;
+    uint8_t fmt_kind;
+    uint32_t target;
+    uint32_t levels;
+    uint32_t lv;
+    uint32_t tex_flags;
+    uint32_t width;
+    uint32_t height;
+    uint32_t layer0;
+    int32_t xoffset;
+    int32_t yoffset;
+    int32_t zoffset;
+    int32_t r_width;
+    int32_t r_height;
+    int32_t r_depth;
+    bool sp_all;
+    bool astc_transcode;
+} PnMirrorMipIn;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -491,6 +737,20 @@ const uint32_t *pn_tex_astc_spv(uint32_t variant, size_t *out_words);
  */
 bool pn_tex_astc_dispatch_plan(const struct PnAstcDispatchIn *input,
                                struct PnAstcDispatchPlan *out);
+
+/**
+ * Composes a guest `VkComponentSwizzle` mapping over the canonical ASTC-transcoded layout for
+ * `nvn_fmt` (`0x49` BC4_UNORM, `0x4B` BC5_UNORM; passthrough otherwise).
+ *
+ * # Safety
+ * `guest_swz` and `out_swz` must be null or valid pointers to 4 `u8` entries.
+ */
+bool pn_tex_astc_swizzle(int32_t nvn_fmt, const uint8_t *guest_swz, uint8_t *out_swz);
+
+/**
+ * Returns `true` when viewing an ASTC-transcoded BC4/BC5 image crosses UNORM/SNORM signedness.
+ */
+bool pn_tex_astc_view_sign_mismatch(int32_t img_nvn_fmt, int32_t view_nvn_fmt);
 
 /**
  * The parallel upload's plan for `*input` (`upload::plan`), or null when the serial path takes the
@@ -1025,6 +1285,111 @@ void pn_tex_rw_drain_barrier(struct PnTexRwQueue *q);
  * `q` must be null or valid with `g_tmu` held; callers must not access any `data_ptr` afterwards.
  */
 void pn_tex_rw_drain_end(struct PnTexRwQueue *q);
+
+/**
+ * Allocates a new write-back queue (`pn_tex_wb_free` frees it).
+ */
+struct PnTexWbQueue *pn_tex_wb_new(void);
+
+/**
+ * Frees a write-back queue allocated by `pn_tex_wb_new` (null: no-op).
+ *
+ * # Safety
+ * `q` must be null or a live pointer returned by `pn_tex_wb_new` with no concurrent users.
+ */
+void pn_tex_wb_free(struct PnTexWbQueue *q);
+
+/**
+ * Enqueues `im_key` if non-zero and not already pending (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+bool pn_tex_wb_queue_push(struct PnTexWbQueue *q, uint64_t im_key);
+
+/**
+ * Cancels `im_key` in place, preserving the order of all other entries (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held.
+ */
+bool pn_tex_wb_queue_cancel(struct PnTexWbQueue *q, uint64_t im_key);
+
+/**
+ * Drains up to `cap` live entries in recording order into `out` (caller holds `g_tmu`).
+ *
+ * # Safety
+ * `q` must be null or valid with `g_tmu` held; `out` must be null or writable for `cap` entries.
+ */
+size_t pn_tex_wb_queue_drain(struct PnTexWbQueue *q, uint64_t *out, size_t cap);
+
+/**
+ * Whether a linear texture's GPU writes are copied back into guest storage.
+ */
+bool pn_tex_img_wb_kind(uint32_t flags,
+                        bool has_mem,
+                        uint32_t samples,
+                        uint8_t fmt_kind,
+                        uint8_t bw,
+                        bool is_bcn_nvn);
+
+/**
+ * Whether a block-linear 2D texture qualifies for compute mip write-back.
+ *
+ * # Safety
+ * `input` must be null or a valid pointer.
+ */
+bool pn_tex_tiled_wb_kind(const struct PnTiledWbKindIn *input);
+
+/**
+ * Validates and groups block-linear write-back mip levels (`writeback::plan_tiled_wb`).
+ *
+ * # Safety
+ * Input and output pointers must be null or valid for their documented element counts.
+ */
+bool pn_tex_tiled_wb_plan(const struct PnTiledWbPlanIn *cfg,
+                          const struct PnTiledWbLevelIn *levels_in,
+                          size_t n_in,
+                          struct PnTiledWbLevelPlan *out_levels,
+                          size_t levels_cap,
+                          struct PnTiledWbGroupPlan *out_groups,
+                          size_t groups_cap,
+                          struct PnTiledWbPlanOut *out);
+
+/**
+ * Validates and plans a buffer-to-texture block-linear storage mirror (`writeback::plan_b2t_mirror`).
+ *
+ * # Safety
+ * `input` and `out` must be null or valid pointers.
+ */
+bool pn_tex_b2t_mirror_plan(const struct PnB2tMirrorIn *input,
+                            struct PnB2tMirrorPlan *out);
+
+/**
+ * Splits a linear texture write-back into contiguous buffer-backed row runs.
+ * Returns the run count (`0..=max_runs`) or `-1` on error/refusal.
+ *
+ * # Safety
+ * `out` must be null or writable for `max_runs` elements; `run_cb` may be called with `ctx`.
+ */
+int32_t pn_tex_linear_wb_split(uint64_t mem,
+                               uint32_t w,
+                               uint32_t h,
+                               uint32_t bpb,
+                               size_t row,
+                               bool pgen_ok,
+                               PnLinearRunFn run_cb,
+                               void *ctx,
+                               struct PnLinearWbRun *out,
+                               size_t max_runs);
+
+/**
+ * Validates one side of a texture-to-texture mip copy for guest storage mirroring.
+ *
+ * # Safety
+ * `input` must be null or valid; `out_la0` and `out_nz` are null or valid writable pointers.
+ */
+bool pn_tex_mirror_mip_ok(const struct PnMirrorMipIn *input, uint32_t *out_la0, uint32_t *out_nz);
 
 int32_t pn_tex_target_view(int32_t target, uint32_t layers);
 

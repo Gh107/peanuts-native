@@ -513,7 +513,7 @@ pub fn bcn_astc_reason(
     }
     let fmt_ok = matches!(
         nvn_format,
-        0x41 | 0x42 | 0x45 | 0x46 | 0x43 | 0x47 | 0x44 | 0x48 | 0x4D | 0x4E
+        0x41 | 0x42 | 0x45 | 0x46 | 0x43 | 0x47 | 0x44 | 0x48 | 0x49 | 0x4B | 0x4D | 0x4E
     );
     if !fmt_ok {
         return PnBcnAstcReason::Format;
@@ -671,7 +671,8 @@ pub fn bcn_astc_skip_hist_reset() {
     FMT_SKIPS.reset();
 }
 
-/// Returns `true` when an NVN BC1/BC2/BC3/BC7 texture is eligible for GPU transcoding to ASTC 4x4.
+/// Whether an NVN BC1/BC2/BC3/BC4-UNORM/BC5-UNORM/BC7 texture is eligible for GPU transcoding to
+/// ASTC 4x4. SNORM BC4/BC5 (`0x4A`/`0x4C`) remain excluded (`PnBcnAstcReason::Format`).
 pub fn bcn_astc_eligible(
     nvn_format: i32,
     target: u32,
@@ -695,10 +696,58 @@ pub fn bcn_astc_eligible(
 /// Source bytes per 4x4 block for NVN BCn formats supported by the GPU ASTC transcoder, else `0`.
 pub const fn bcn_astc_format_bpb(nvn_format: i32) -> u8 {
     match nvn_format {
-        0x41 | 0x42 | 0x45 | 0x46 => 8,
-        0x43 | 0x44 | 0x47 | 0x48 | 0x4D | 0x4E => 16,
+        0x41 | 0x42 | 0x45 | 0x46 | 0x49 => 8,
+        0x43 | 0x44 | 0x47 | 0x48 | 0x4B | 0x4D | 0x4E => 16,
         _ => 0,
     }
+}
+
+/// Composes a guest `VkComponentSwizzle` mapping over the canonical channel layout produced by the
+/// GPU BCn-to-ASTC 4x4 transcoder (`0=IDENTITY, 1=ZERO, 2=ONE, 3=R, 4=G, 5=B, 6=A`).
+///
+/// - `0x49` (`BC4_UNORM`): base `[R, ZERO, ZERO, ONE]`
+/// - `0x4B` (`BC5_UNORM`): base `[R, A, ZERO, ONE]`
+/// - All other formats: returns `guest_swz` unchanged.
+pub const fn astc_compose_swizzle(nvn_fmt: i32, guest_swz: [u8; 4]) -> [u8; 4] {
+    const ID: u8 = 0;
+    const ZERO: u8 = 1;
+    const ONE: u8 = 2;
+    const R: u8 = 3;
+    const G: u8 = 4;
+    const B: u8 = 5;
+    const A: u8 = 6;
+
+    let base = match nvn_fmt {
+        0x49 => [R, ZERO, ZERO, ONE],
+        0x4B => [R, A, ZERO, ONE],
+        _ => return guest_swz,
+    };
+
+    let mut out = [0u8; 4];
+    let mut c = 0usize;
+    while c < 4 {
+        out[c] = match guest_swz[c] {
+            ID => base[c],
+            ZERO => ZERO,
+            ONE => ONE,
+            R => base[0],
+            G => base[1],
+            B => base[2],
+            A => base[3],
+            other => other,
+        };
+        c += 1;
+    }
+    out
+}
+
+/// Returns `true` when viewing an ASTC-transcoded BC4/BC5 image crosses UNORM/SNORM signedness,
+/// preventing UNORM data from being silently served as SNORM (or vice versa).
+pub const fn astc_view_sign_mismatch(img_nvn_fmt: i32, view_nvn_fmt: i32) -> bool {
+    matches!(
+        (img_nvn_fmt, view_nvn_fmt),
+        (0x49, 0x4A) | (0x4A, 0x49) | (0x4B, 0x4C) | (0x4C, 0x4B)
+    )
 }
 
 /// Inputs for validating and planning a GPU BCn-to-ASTC 4x4 compute dispatch.

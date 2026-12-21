@@ -339,8 +339,10 @@ fn bcn_astc_eligible_matrix() {
     assert_eq!(PnBcnAstcReason::Target as u32, PN_TEX_ASTC_TARGET);
     assert_eq!(PnBcnAstcReason::Flags as u32, PN_TEX_ASTC_FLAGS);
 
-    // Accepted BC1, BC2, BC3, BC7 formats across supported targets.
-    for fmt in [0x41, 0x42, 0x45, 0x46, 0x43, 0x47, 0x44, 0x48, 0x4D, 0x4E] {
+    // Accepted BC1, BC2, BC3, BC4-UNORM, BC5-UNORM, BC7 formats across supported targets.
+    for fmt in [
+        0x41, 0x42, 0x45, 0x46, 0x43, 0x47, 0x44, 0x48, 0x49, 0x4B, 0x4D, 0x4E,
+    ] {
         for target in [0x1u32, 0x4, 0x8, 0x9] {
             assert!(
                 bcn_astc_eligible(fmt, target, 0, 1, false, false, true),
@@ -372,8 +374,8 @@ fn bcn_astc_eligible_matrix() {
         PN_TEX_ASTC_OK
     );
 
-    // Rejected BC4, BC5, BC6H, SNORM, and unrelated formats return Format.
-    for fmt in [0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50, 0x25, 0x26, 0x79, 0x00] {
+    // Rejected BC4/BC5 SNORM, BC6H, and unrelated formats return Format.
+    for fmt in [0x4A, 0x4C, 0x4F, 0x50, 0x25, 0x26, 0x79, 0x00] {
         assert!(!bcn_astc_eligible(fmt, 0x1, 0, 1, false, false, true));
         assert_eq!(
             bcn_astc_reason(fmt, 0x1, 0, 1, false, false, true),
@@ -549,12 +551,12 @@ fn bcn_astc_skip_histograms_and_ffi() {
     // Format-only section including nvn_format == 0 (bit 32 keeps key non-zero).
     bcn_astc_skip_hist_reset();
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x4b, 0x1, 0, 1, false, false, true),
+        pn_tex_bcn_astc_reason(0x4c, 0x1, 0, 1, false, false, true),
         PN_TEX_ASTC_FORMAT
     );
     for _ in 0..2 {
         assert_eq!(
-            pn_tex_bcn_astc_reason(0x49, 0x1, 0, 1, false, false, true),
+            pn_tex_bcn_astc_reason(0x4a, 0x1, 0, 1, false, false, true),
             PN_TEX_ASTC_FORMAT
         );
     }
@@ -566,7 +568,7 @@ fn bcn_astc_skip_histograms_and_ffi() {
     }
     assert_eq!(
         bcn_astc_skip_hist_summary(),
-        "fmt: 0x0=4 0x49=2 0x4b=1 (+0)"
+        "fmt: 0x0=4 0x4a=2 0x4c=1 (+0)"
     );
 
     // Combined sections + overflow (>8 distinct keys per histogram).
@@ -594,21 +596,21 @@ fn bcn_astc_skip_histograms_and_ffi() {
         pn_tex_bcn_astc_reason(0x42, 0x1, 0x10, 1, false, false, true),
         PN_TEX_ASTC_FLAGS
     );
-    for fmt in [0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50, 0x51, 0x52, 0x25, 0x26] {
+    for fmt in [0x4A, 0x4C, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x25, 0x26] {
         assert_eq!(
             pn_tex_bcn_astc_reason(fmt, 0x1, 0, 1, false, false, true),
             PN_TEX_ASTC_FORMAT
         );
     }
     assert_eq!(
-        pn_tex_bcn_astc_reason(0x4b, 0x1, 0, 1, false, false, true),
+        pn_tex_bcn_astc_reason(0x4c, 0x1, 0, 1, false, false, true),
         PN_TEX_ASTC_FORMAT
     );
 
     let full = bcn_astc_skip_hist_summary();
     assert!(full.is_ascii(), "summary must be pure ASCII: {full}");
     assert!(full.starts_with("flags: 0x10(plain)=2 "), "{full}");
-    assert!(full.contains("(+2); fmt: 0x4b=2 "), "{full}");
+    assert!(full.contains("(+2); fmt: 0x4c=2 "), "{full}");
     assert!(full.ends_with(" (+2)"), "{full}");
 
     // C ABI exact fit and truncation.
@@ -634,13 +636,13 @@ fn bcn_astc_format_bpb_and_dispatch_plan() {
         pn_tex_astc_dispatch_plan,
     };
 
-    for fmt in [0x41, 0x42, 0x45, 0x46] {
+    for fmt in [0x41, 0x42, 0x45, 0x46, 0x49] {
         assert_eq!(bcn_astc_format_bpb(fmt), 8);
     }
-    for fmt in [0x43, 0x44, 0x47, 0x48, 0x4D, 0x4E] {
+    for fmt in [0x43, 0x44, 0x47, 0x48, 0x4B, 0x4D, 0x4E] {
         assert_eq!(bcn_astc_format_bpb(fmt), 16);
     }
-    for fmt in [0x00, 0x25, 0x49, 0x4A, 0x4B, 0x4C, 0x4F, 0x50] {
+    for fmt in [0x00, 0x25, 0x4A, 0x4C, 0x4F, 0x50] {
         assert_eq!(bcn_astc_format_bpb(fmt), 0);
     }
 
@@ -713,7 +715,11 @@ fn bcn_astc_format_bpb_and_dispatch_plan() {
     // Rejection cases.
     let bad_cases = [
         PnAstcDispatchIn {
-            nvn_format: 0x49,
+            nvn_format: 0x4A,
+            ..in_a
+        },
+        PnAstcDispatchIn {
+            nvn_format: 0x4C,
             ..in_a
         },
         PnAstcDispatchIn { width: 0, ..in_a },
@@ -755,4 +761,121 @@ fn bcn_astc_format_bpb_and_dispatch_plan() {
     assert!(!unsafe { pn_tex_astc_dispatch_plan(core::ptr::null(), &mut out) });
     assert_eq!(out, PnAstcDispatchPlan::default());
     assert!(!unsafe { pn_tex_astc_dispatch_plan(&in_a, core::ptr::null_mut()) });
+}
+
+#[test]
+fn bcn_astc_bc4_bc5_dispatch_swizzle_and_sign_guard() {
+    use rt_texture::{
+        PnAstcDispatchIn, astc_compose_swizzle, astc_view_sign_mismatch, plan_astc_dispatch,
+        pn_tex_astc_swizzle, pn_tex_astc_view_sign_mismatch,
+    };
+
+    // BC4_UNORM (0x49, 8 bpb) Path A and Path B.
+    let bc4_a = plan_astc_dispatch(&PnAstcDispatchIn {
+        nvn_format: 0x49,
+        width: 16,
+        height: 16,
+        row_blocks: 4,
+        src_off: 0,
+        src_size: 16 * 8,
+        dst_off: 0,
+        sb_align: 16,
+        is_img: false,
+    })
+    .expect("BC4 Path A");
+    assert_eq!(bc4_a.variant, 0);
+    assert_eq!(bc4_a.dst_range, 16 * 16);
+
+    let bc4_b = plan_astc_dispatch(&PnAstcDispatchIn {
+        nvn_format: 0x49,
+        width: 16,
+        height: 16,
+        row_blocks: 4,
+        src_off: 0,
+        src_size: 16 * 8,
+        dst_off: 0,
+        sb_align: 16,
+        is_img: true,
+    })
+    .expect("BC4 Path B");
+    assert_eq!(bc4_b.variant, 1);
+    assert_eq!(bc4_b.dst_range, 0);
+
+    // BC5_UNORM (0x4B, 16 bpb) Path A and Path B.
+    let bc5_a = plan_astc_dispatch(&PnAstcDispatchIn {
+        nvn_format: 0x4B,
+        width: 16,
+        height: 16,
+        row_blocks: 4,
+        src_off: 0,
+        src_size: 16 * 16,
+        dst_off: 0,
+        sb_align: 16,
+        is_img: false,
+    })
+    .expect("BC5 Path A");
+    assert_eq!(bc5_a.variant, 0);
+    assert_eq!(bc5_a.dst_range, 16 * 16);
+
+    let bc5_b = plan_astc_dispatch(&PnAstcDispatchIn {
+        nvn_format: 0x4B,
+        width: 16,
+        height: 16,
+        row_blocks: 4,
+        src_off: 0,
+        src_size: 16 * 16,
+        dst_off: 0,
+        sb_align: 16,
+        is_img: true,
+    })
+    .expect("BC5 Path B");
+    assert_eq!(bc5_b.variant, 1);
+    assert_eq!(bc5_b.dst_range, 0);
+
+    // VkComponentSwizzle: 0=IDENTITY, 1=ZERO, 2=ONE, 3=R, 4=G, 5=B, 6=A.
+    const ID: u8 = 0;
+    const Z: u8 = 1;
+    const O: u8 = 2;
+    const R: u8 = 3;
+    const G: u8 = 4;
+    const B: u8 = 5;
+    const A: u8 = 6;
+
+    // BC4_UNORM base = [R, ZERO, ZERO, ONE].
+    assert_eq!(astc_compose_swizzle(0x49, [ID, ID, ID, ID]), [R, Z, Z, O]);
+    assert_eq!(astc_compose_swizzle(0x49, [R, R, R, O]), [R, R, R, O]);
+    assert_eq!(astc_compose_swizzle(0x49, [G, B, A, R]), [Z, Z, O, R]);
+
+    // BC5_UNORM base = [R, A, ZERO, ONE].
+    assert_eq!(astc_compose_swizzle(0x4B, [ID, ID, ID, ID]), [R, A, Z, O]);
+    assert_eq!(astc_compose_swizzle(0x4B, [G, R, O, Z]), [A, R, O, Z]);
+    assert_eq!(astc_compose_swizzle(0x4B, [R, G, B, A]), [R, A, Z, O]);
+
+    // Non-BC4/BC5 passthrough.
+    assert_eq!(astc_compose_swizzle(0x42, [ID, G, B, A]), [ID, G, B, A]);
+    assert_eq!(astc_compose_swizzle(0x4D, [R, G, B, O]), [R, G, B, O]);
+
+    // Invalid swizzle values (> 6) pass through unchanged.
+    assert_eq!(astc_compose_swizzle(0x49, [7, 8, 255, R]), [7, 8, 255, R]);
+    assert_eq!(astc_compose_swizzle(0x4B, [9, G, 200, ID]), [9, A, 200, O]);
+
+    // C ABI round-trip and null safety.
+    let gs = [G, R, B, A];
+    let mut os = [0u8; 4];
+    assert!(unsafe { pn_tex_astc_swizzle(0x4B, gs.as_ptr(), os.as_mut_ptr()) });
+    assert_eq!(os, [A, R, Z, O]);
+    assert!(!unsafe { pn_tex_astc_swizzle(0x4B, core::ptr::null(), os.as_mut_ptr()) });
+    assert!(!unsafe { pn_tex_astc_swizzle(0x4B, gs.as_ptr(), core::ptr::null_mut()) });
+
+    // UNORM/SNORM reinterpret guard.
+    assert!(astc_view_sign_mismatch(0x49, 0x4A));
+    assert!(astc_view_sign_mismatch(0x4A, 0x49));
+    assert!(astc_view_sign_mismatch(0x4B, 0x4C));
+    assert!(astc_view_sign_mismatch(0x4C, 0x4B));
+    assert!(pn_tex_astc_view_sign_mismatch(0x49, 0x4A));
+    assert!(pn_tex_astc_view_sign_mismatch(0x4B, 0x4C));
+    assert!(!astc_view_sign_mismatch(0x49, 0x49));
+    assert!(!astc_view_sign_mismatch(0x4B, 0x4B));
+    assert!(!astc_view_sign_mismatch(0x49, 0x4B));
+    assert!(!astc_view_sign_mismatch(0x42, 0x46));
 }
