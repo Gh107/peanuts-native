@@ -2922,13 +2922,22 @@ def trpfs_jobs(files, parts=64, targeted=False):   # PEANUTS: select Trinity pac
         # PEANUTS begin: a Trinity source records the pack name after the archive path. Compare all result tables before accepting this subset.
         if targeted:
             prefix = r + '#'
-            wanted = {source[len(prefix):].split('#', 1)[0] for source in sources if source.startswith(prefix)}
-            if wanted and wanted.issubset(name for _, name, _ in packs):
+            wanted = set()
+            for source in sources:
+                if source.startswith(prefix):
+                    wanted.add(source[len(prefix):].split('#', 1)[0])
+                elif ver := profile_source_version('/' + source):
+                    stripped = source_for_version('/' + source, ver)[1:]
+                    if stripped.startswith(prefix):
+                        wanted.add(stripped[len(prefix):].split('#', 1)[0])
+            pack_name_set = {name for _, name, _ in packs}
+            matched = wanted & pack_name_set
+            if matched:
                 count = len(packs)
                 # The map names first appearances. Other packs of the same resource types can pair those shaders again.
-                suffixes = tuple({'.' + '.'.join(name.rsplit('.', 2)[-2:]) for name in wanted if name.count('.') >= 2 and name.endswith('.trpak')})
-                packs = [pack for pack in packs if pack[1] in wanted or pack[1].endswith(suffixes)]
-                print(f'targeted Trinity: /{r}: reading {len(packs):,} of {count:,} packs', flush=True)
+                suffixes = tuple({'.' + '.'.join(name.rsplit('.', 2)[-2:]) for name in matched if name.count('.') >= 2 and name.endswith('.trpak')})
+                packs = [pack for pack in packs if pack[1] in matched or pack[1].endswith(suffixes)]
+                print(f'targeted Trinity: /{r}: reading {len(packs):,} of {count:,} packs (matched {len(matched):,} of {len(wanted):,} profile packs)', flush=True)
         # PEANUTS end
         cur, size, step = [], 0, sum(s for _, _, s in packs) / parts
         for off, name, s in sorted(packs):
@@ -5472,7 +5481,6 @@ def split_once():   # PEANUTS: was main(); its outputs are written by save
                 out = None; why = f'the {mode} scan ' + why
                 if failed:
                     with open(failed, 'w') as f: f.write(mdg + '\n')
-                if mode == modes[-1][0] and ooz_fallback(): raise OozDiffers(why)   # PEANUTS: not a full scan with ooz: main runs the split again with the game's own decoder
                 if mode != modes[-1][0]: print(f'{mode} split: not taken, {why}: the whole files are scanned', flush=True)
         if out is None: print(f'targeted split: not taken, {why}: every file is scanned', flush=True)
     if out is None:

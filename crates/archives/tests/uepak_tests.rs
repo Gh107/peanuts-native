@@ -755,3 +755,78 @@ fn uepak_rejects_uncompressed_entry_with_inflated_raw_size() {
         })
     ));
 }
+
+#[test]
+fn uepak_first_unsupported_compression_checks_live_entries_only() {
+    let entries_v8 = [
+        UePakBuildEntry {
+            path: "Game/Data/a.plain",
+            data: b"PLAIN_DATA_BYTES",
+            compression: UePakBuildCompression::None,
+            encrypted: false,
+            block_size: 4096,
+        },
+        UePakBuildEntry {
+            path: "Game/Data/z.oodle",
+            data: b"OODLE_SOURCE_BYTES",
+            compression: UePakBuildCompression::Custom {
+                id: 3,
+                name: "Oodle",
+            },
+            encrypted: false,
+            block_size: 4096,
+        },
+    ];
+    let pak_v8 = build_uepak_v8("../../../", &entries_v8, false, None).unwrap();
+    let reader_v8 = UePakReader::open(Cursor::new(&pak_v8)).unwrap();
+    assert_eq!(
+        reader_v8.first_unsupported_compression().as_deref(),
+        Some("Oodle")
+    );
+
+    let pak_v11_oodle = build_uepak_v11("../../../", &entries_v8, &[], false, None).unwrap();
+    let reader_v11_oodle = UePakReader::open(Cursor::new(&pak_v11_oodle)).unwrap();
+    assert_eq!(
+        reader_v11_oodle.first_unsupported_compression().as_deref(),
+        Some("Oodle")
+    );
+
+    // A tombstoned Oodle entry is skipped when checking live entries.
+    let pak_v11_deleted_oodle =
+        build_uepak_v11("../../../", &entries_v8, &["Game/Data/z.oodle"], false, None).unwrap();
+    let reader_v11_deleted_oodle = UePakReader::open(Cursor::new(&pak_v11_deleted_oodle)).unwrap();
+    assert!(reader_v11_deleted_oodle
+        .deleted_paths()
+        .contains("Game/Data/z.oodle"));
+    assert_eq!(reader_v11_deleted_oodle.first_unsupported_compression(), None);
+
+    // Supported-only v11 with an unused Oodle footer slot must return None.
+    let entries_ok = [
+        UePakBuildEntry {
+            path: "Game/Data/a.zlib",
+            data: b"ZLIB_PAYLOAD_DATA".as_slice(),
+            compression: UePakBuildCompression::Zlib,
+            encrypted: false,
+            block_size: 4096,
+        },
+        UePakBuildEntry {
+            path: "Game/Data/b.lz4",
+            data: b"LZ4_PAYLOAD_DATA".as_slice(),
+            compression: UePakBuildCompression::Lz4,
+            encrypted: false,
+            block_size: 4096,
+        },
+    ];
+    let mut pak_v11_ok = build_uepak_v11("../../../", &entries_ok, &[], false, None).unwrap();
+    let reader_ok = UePakReader::open(Cursor::new(&pak_v11_ok)).unwrap();
+    assert_eq!(reader_ok.first_unsupported_compression(), None);
+    // Write "Oodle" into footer compression slot index 4 (unused by any entry).
+    let slot4 = pak_v11_ok.len() - 32;
+    pak_v11_ok[slot4..slot4 + 5].copy_from_slice(b"Oodle");
+    let reader_unused_slot = UePakReader::open(Cursor::new(&pak_v11_ok)).unwrap();
+    assert_eq!(
+        reader_unused_slot.compression_methods()[4],
+        "Oodle"
+    );
+    assert_eq!(reader_unused_slot.first_unsupported_compression(), None);
+}

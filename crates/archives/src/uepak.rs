@@ -781,6 +781,59 @@ impl<R: Read + Seek> UePakReader<R> {
         &self.deleted
     }
 
+    /// Returns the first unsupported compression method referenced by any live entry in the index,
+    /// without reading or decompressing payload data.
+    pub fn first_unsupported_compression(&self) -> Option<String> {
+        match &self.index {
+            UePakIndexStorage::Legacy(files) => {
+                for (path, entry) in files {
+                    if self.deleted.contains(path) {
+                        continue;
+                    }
+                    if let UePakCompressionMethod::Unsupported(ref method) = entry.compression {
+                        return Some(method.clone());
+                    }
+                }
+                None
+            }
+            UePakIndexStorage::Encoded {
+                files,
+                encoded_entries,
+            } => {
+                let methods = &self.footer.compression_methods;
+                if !methods.iter().any(|m| {
+                    matches!(
+                        UePakCompressionMethod::from_name(m),
+                        UePakCompressionMethod::Unsupported(_)
+                    )
+                }) {
+                    return None;
+                }
+                for (path, &at) in files {
+                    if self.deleted.contains(path) {
+                        continue;
+                    }
+                    let Some(bytes) = at
+                        .checked_add(4)
+                        .and_then(|end| encoded_entries.get(at..end))
+                    else {
+                        continue;
+                    };
+                    let v = u32::from_le_bytes(bytes.try_into().unwrap());
+                    let meth = ((v >> 23) & 0x3f) as usize;
+                    if meth > 0 && meth <= methods.len() {
+                        if let UePakCompressionMethod::Unsupported(method) =
+                            UePakCompressionMethod::from_name(&methods[meth - 1])
+                        {
+                            return Some(method);
+                        }
+                    }
+                }
+                None
+            }
+        }
+    }
+
     /// Resolves and validates metadata for `path` without reading payload data.
     pub fn entry(&self, path: &str) -> Result<UePakEntry, ArchiveError> {
         let ent = match &self.index {

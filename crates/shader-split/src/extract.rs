@@ -1195,6 +1195,13 @@ pub fn scan_ue_pak_reader<R: Read + Seek>(
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
+    if let Some(method) = pak.first_unsupported_compression() {
+        return Err(archives::ArchiveError::UnsupportedCompression {
+            format: "UEPak",
+            method,
+        }
+        .into());
+    }
     let mount = pak.mount_point().to_owned();
     let names: Vec<String> = pak
         .file_names()
@@ -2420,5 +2427,87 @@ fn read_nup_file_bytes<R: Read + Seek>(
             }
             Ok(decoded)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use archives::uepak::{build_uepak_v11, UePakBuildCompression, UePakBuildEntry};
+    use archives::ArchiveError;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct TrackingReader<'a> {
+        inner: Cursor<&'a [u8]>,
+        payload_range: std::ops::Range<u64>,
+        touched_payload: Rc<Cell<bool>>,
+    }
+
+    impl Read for TrackingReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let start = self.inner.position();
+            let n = self.inner.read(buf)?;
+            let end = start + n as u64;
+            if n > 0 && start < self.payload_range.end && end > self.payload_range.start {
+                self.touched_payload.set(true);
+            }
+            Ok(n)
+        }
+    }
+
+    impl Seek for TrackingReader<'_> {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    #[test]
+    fn scan_ue_pak_fast_fails_on_oodle_without_reading_earlier_payload() {
+        let plain = vec![0x41u8; 64 * 1024];
+        let entries = [
+            UePakBuildEntry {
+                path: "Game/Data/a_plain.bin",
+                data: &plain,
+                compression: UePakBuildCompression::None,
+                encrypted: false,
+                block_size: 4096,
+            },
+            UePakBuildEntry {
+                path: "Game/Data/z_oodle.bin",
+                data: b"OODLE_COMPRESSED_PAYLOAD",
+                compression: UePakBuildCompression::Custom {
+                    id: 3,
+                    name: "Oodle",
+                },
+                encrypted: false,
+                block_size: 4096,
+            },
+        ];
+        let pak = build_uepak_v11("../../../", &entries, &[], false, None).unwrap();
+        let touched = Rc::new(Cell::new(false));
+        let reader = TrackingReader {
+            inner: Cursor::new(&pak),
+            // Inline header for uncompressed entry is 53 bytes at offset 0.
+            payload_range: 53..(53 + plain.len() as u64),
+            touched_payload: Rc::clone(&touched),
+        };
+        let mut collector = ShaderCollector::new(Default::default());
+        let err = scan_ue_pak(reader, "/hogwarts.pak", None, &mut collector, DEFAULT_MAX_BLOB_BYTES)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                SplitError::Archive(ArchiveError::UnsupportedCompression {
+                    format: "UEPak",
+                    ref method,
+                }) if method == "Oodle"
+            ),
+            "expected UEPak UnsupportedCompression(Oodle), got {err:?}"
+        );
+        assert!(
+            !touched.get(),
+            "scan_ue_pak read payload bytes of an earlier entry before failing on Oodle"
+        );
     }
 }
