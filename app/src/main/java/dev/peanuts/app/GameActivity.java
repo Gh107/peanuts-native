@@ -1888,6 +1888,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onResume();
         resumedNow = true;   // also before the start: start() can come after the first onResume (the readiness check), and hostSetup() then starts the sensors
         if (!started) return;
+        trimMemorySafe(0);
         Native.lifecycle(3);
         rotationWatch.resume();   // told again, then every turn while resumed (#811: a half turn between the landscape sides changes no configuration)
         for (int id : pads) padSetup(id);   // the Controllers page may have changed a controller's setup while this screen was away
@@ -1931,6 +1932,21 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         fitOrientation();   // a fold or an unfold changes the display: the other screen may want the other answer
         dev.peanuts.screens.TvPicture.fit(this);   // the game moved to a TV or back to the device's screen (#358)
         if (started) rotationWatch.now();   // through RotationWatch, which tells the host only a change (#811)
+    }
+
+    private void trimMemorySafe(int level) {
+        if (!started && !hostRunning) return;
+        try {
+            Native.trimMemory(level);
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        trimMemorySafe(level);
+    }
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        trimMemorySafe(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
     }
 
     @Override public void surfaceCreated(SurfaceHolder h) { Native.setSurface(h.getSurface()); }

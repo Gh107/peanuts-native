@@ -100,7 +100,6 @@ int android_controller_support(const void *arg, int *count);   // host-internal 
 // DM_LAUNCH_PARAM. 0: audio and graphics resume and the game carries on
 typedef int (*nxhost_exec_program_fn)(void *ctx, int index, const void *param, size_t size);
 NXHOST_API void nxhost_exec_program_callback(nxhost_exec_program_fn fn, void *ctx);
-
 // ---- Lifecycle ----
 // event: 0 onPause, 1 onStop, 2 onStart (after onStop), 3 onResume, 4 pause, 5 continue. The app is suspended while it is stopped (1 until 2) or paused (4 until 5):
 // audio suspended, the guest clock frozen, the graphics drained and gated, the guest threads stopped at their next SVC (dm_guest_suspend), the game told Background; it
@@ -108,6 +107,7 @@ NXHOST_API void nxhost_exec_program_callback(nxhost_exec_program_fn fn, void *ct
 NXHOST_API void nxhost_lifecycle(int event);
 // Whether the game is paused (4 until 5), whatever the screen: a game screen created again while the game runs (the activity recreated) shows the pause it finds
 NXHOST_API int nxhost_paused(void);
+NXHOST_API void nxhost_trim_memory(int level);
 NXHOST_API void nxhost_audio_interrupt(bool on);
 // The audio device changed (AudioDeviceCallback: headphones in or out); the streams are opened again on the new route. The host also notices a disconnected stream by itself
 NXHOST_API void nxhost_audio_route_changed(void);

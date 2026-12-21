@@ -622,7 +622,6 @@ void nxhost_motion_stop(void) {
     }
     pthread_mutex_unlock(&g_mo_mu);
 }
-
 // ---- Rumble: the host's snapshots (hle_haptics.h) go to a thread of their own, which calls the launcher ----
 static pthread_mutex_t g_rb_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_rb_cv = PTHREAD_COND_INITIALIZER;
 static nxhost_rumble_fn g_rb_fn; static void *g_rb_ctx;
@@ -663,7 +662,6 @@ void nxhost_rumble_callback(nxhost_rumble_fn fn, void *ctx) {
     if (fn) pthread_once(&once, rumble_start);
 }
 void nxhost_rumble_route(int player, bool on) { dm_haptics_route(player, on); }
-
 // ---- Lifecycle ----
 static pthread_mutex_t g_lc_mu = PTHREAD_MUTEX_INITIALIZER;
 // The app is suspended while it is in the background (onStop) or paused (the user's Pause, or the screen coming back with pause-on-return on: events 4 / 5): the guest clock
@@ -749,7 +747,9 @@ int nxhost_paused(void) {
     pthread_mutex_lock(&g_lc_mu); int p = g_pause; pthread_mutex_unlock(&g_lc_mu);
     return p;
 }
-
+#pragma weak pn_hal_os_trim
+void pn_hal_os_trim(int level);
+void nxhost_trim_memory(int level) { if (pn_hal_os_trim) pn_hal_os_trim(level); }
 // Which decoders the phone has, for a bring-up log (input_android.h): created and deleted at once
 void nxhost_codecs_log(void) {
     static const char *types[] = {"video/avc", "video/hevc", "video/x-vnd.on2.vp8", "video/x-vnd.on2.vp9", "video/av01", "audio/mp4a-latm"};

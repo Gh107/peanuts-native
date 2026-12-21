@@ -122,6 +122,9 @@ public final class Native {
     /** Whether the host is paused (4 until 5; nxhost_paused): 1 or 0, -1 when this host has no such entry point. */
     static native int paused();
 
+    /** Hints the host of Android memory pressure (ComponentCallbacks2.TRIM_MEMORY_*; 0 clears). Lock-free and allocation-free. */
+    static native void trimMemory(int level);
+
     static native void audioInterrupt(boolean on);
 
     static native void audioRouteChanged();
