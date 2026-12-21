@@ -456,6 +456,8 @@ DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_IMG_UPGRADE	developer	Memory			text			both						
 DM_VK_INSTANCE	advanced	Performance	Instanced draws		toggle			game		Game settings > Instanced draws				
 DM_VK_IR3_NOPREAMBLE	developer	Graphics			text			both						
+DM_VK_LATENCY	internal	Performance			text			global		Settings > Low latency (experimental)				Controlled by the Graphics setting and benchmark
+DM_VK_LATENCY_UNSUPPORTED	internal	Performance			text			global		Settings > Low latency (experimental)				Explicit opt-in for untested GPU drivers
 DM_VK_LC_GLOBAL	developer	Graphics			text			both						
 DM_VK_LOG_FROM	developer	Diagnostics			text			both						
 DM_VK_LOG_LINES	developer	Diagnostics			text			both						

@@ -1,11 +1,6 @@
-// Touchscreen: the front end pushes the whole set of touch points (dm_touch_set, front.h), and the game reads them every frame through nn::hid::GetTouchScreenState(s) (hle_hid.c → touch_fill_n).
-// How the game reads (main 0x1b65260): it clears 16 states, asks for 16, and looks only at state 0 -- the touch count and each touch point's finger_id / x / y; the panel coordinate system is 1280x720
-// (it writes the constant 0x2d0_00000500 = 720 << 32 | 1280 in the same function). Therefore:
-//   · front-end normalized coordinates [0,1) (origin at the top left of the output picture) → x = nx·1280, y = ny·720, clamped to [0,1279] / [0,719];
-//   · short-press latch: the game only looks at the newest state, so a finger pressed and lifted between two reads would be lost entirely without a latch -- in this table every finger is first reported once as Start,
-//     and is released only after being reported once more as End after lifting (pressed and lifted between two reads = Start in this report, End in the next).
-// TouchState (0x28 bytes, = libnx HidTouchState): +0 delta_time (ns, i64), +8 attributes (bit0 Start / bit1 End), +0xc finger_id,
-// +0x10 x, +0x14 y, +0x18 diameter x, +0x1c diameter y, +0x20 rotation angle, +0x24 reserved. TouchScreenState<16>: +0 sample number, +8 touch count, 16 TouchState from +0x10.
+// Map normalized contacts to the 1280x720 HID panel. Games may inspect only the newest state.
+// Always publish Start before End, even when a contact begins and ends between reads.
+// TouchScreenState stores sample and count before 16 HidTouchState records of 0x28 bytes each.
 #include "dm.h"
 #include "../include/pn_rt_env.h"
 #include "front.h"
@@ -41,8 +36,11 @@ static void touch_apply(const dm_touch *t, int n) {
 // The front ends' touches (the Mac mouse, the iPhone's screen) go through dm_touch_set, which DM_REC sees (hle_hid.c sets the observer); DM_KEYS and DM_CTL touch through
 // dm_touch_script, which it does not, so a recording never holds scripted input
 void (*_Atomic dm_touch_observer)(const dm_touch *t, int n);
+__attribute__((weak)) void vka_latency_input(uint32_t sources, uint32_t kinds, int read);
 void dm_touch_set(const dm_touch *t, int n) {
     touch_apply(t, n);
+    if (vka_latency_input) vka_latency_input(1, 8, 0);   // INPUT_TOUCH
+
     void (*o)(const dm_touch *, int) = atomic_load_explicit(&dm_touch_observer, memory_order_relaxed); if (o) o(t, n);
 }
 void dm_touch_script(const dm_touch *t, int n) { touch_apply(t, n); }

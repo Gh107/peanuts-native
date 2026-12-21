@@ -10,7 +10,6 @@
 #include "../nvn/dmsh_chain_vk.h"
 #include <math.h>
 #include <stdlib.h>
-#include <string.h>
 #include <sys/mman.h>
 #include "../../include/pn_engine_config.h"
 
@@ -201,17 +200,17 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     vka_draw_force(1);
     _Alignas(8) uint8_t cmd[4][8192];   // The worker retains each command pointer until its fence.
     uint64_t q = nvn_new_serial(), last = 0, fences[4] = {0};
-    if (frames <= 0) frames = 1;
-    for (int f = 0; f < frames; f++) {
+    for (int f = 0; f < (frames > 0 ? frames : 1); f++) {
         if (fences[f & 3] && !gpb_wait(fences[f & 3], 2000000000ull)) {
             bad++;
             break;
         }
         float a = (float)(f * 2 * M_PI / 360.0), u[8] = {cosf(a), sinf(a), 0, 0, 0.5f * 720 / 1280, 0.5f, 0, 0};   // a turn every 6 s, the aspect kept
         memcpy(ubo + 256 * (f & 3), u, sizeof u);
+        PnLatencyScene scene = vka_latency_benchmark(f);
         PnTestFrame frame = {.target = (uintptr_t)&t, .graphics = (uintptr_t)&gp, .compute = (uintptr_t)&cp,
             .vertices = (uintptr_t)vbuf, .uniform = (uintptr_t)ubo + 256 * (f & 3), .storage = (uintptr_t)sbuf,
-            .event = (uintptr_t)ev, .readback = (uintptr_t)rb, .frame = f};
+            .event = (uintptr_t)ev, .readback = (uintptr_t)rb, .frame = f, .draws = scene.draws, .instances = scene.instances, .green = scene.green};
         if (!pn_rg_test_commands(cmd[f & 3], 0, frame, 0)) { bad++; break; }
         gpb_queue_activate(q);
         gpb_sub_begin(); gpb_exec(cmd[f & 3]); uint64_t fence = gpb_sub_commit();
@@ -229,7 +228,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     }
     gpb_present_flush(); gpb_finish();
     bad += draw_texture_regressions(cmd[0], base + (44u << 20), rb + 128);
-    bad += streamed_mip_test(cmd[0], rb + 64);   
+    bad += streamed_mip_test(cmd[0], rb + 64);
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     const char *gl = vka_rt_str(PnConfigStrId_Shlib);

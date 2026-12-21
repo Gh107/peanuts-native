@@ -472,6 +472,29 @@ public final class Prefs {
      */
     static boolean testerRows(Context c) { return of(c).getBoolean("tester_rows", false); }
     static void testerRows(Context c, boolean on) { of(c).edit().putBoolean("tester_rows", on).commit(); }
+    static final String[] LATENCY = {"Enable low latency", "Player 1 prediction", "All-input prediction",
+        "Early handoff", "Queue limit", "GPU-side wait", "Display phase", "Input-aware pacing", "Adaptive queue",
+        "Auto comparison", "Full comparison", "Quick comparison", "Extended comparison"};
+    static String latencyLabel(int mode) {
+        if (mode == 0) return "Off";
+        if (mode == 1) return "Measure only";
+        java.util.StringJoiner names = new java.util.StringJoiner(" + ");
+        for (int i = 1; i < LATENCY.length; i++)
+            if (LatencyModes.checked(mode, i)) names.add(LATENCY[i]);
+        return names.toString();
+    }
+    static boolean unsupportedLatency(Context c) { return of(c).getBoolean("latency_unsupported", false); }
+    static void unsupportedLatency(Context c, boolean on) { of(c).edit().putBoolean("latency_unsupported", on).commit(); }
+    static void latencyEnv(Context c, java.util.Collection<String> env, int mode) {
+        if (mode == 0) return;
+        env.add("DM_VK_LATENCY=" + mode);
+        if (unsupportedLatency(c)) env.add("DM_VK_LATENCY_UNSUPPORTED=1");
+    }
+    static int latency(Context c) {
+        int m = of(c).getInt("vk_latency", 0);
+        return m >= 0 && m <= LatencyModes.MAX ? m : 0;
+    }
+    static void latency(Context c, int mode) { of(c).edit().putInt("vk_latency", mode).commit(); }
     /** Whether a game shows the simple Resolution only: its profile has Resolution presets and the tester rows are off */
     public static boolean simpleRes(Context c, String titleId) { return !testerRows(c) && !ResPresets.presets(Profile.of(titleId)).isEmpty(); }
     /** Whether the player chose this game's Resolution: a preset or Advanced, or (from before the presets) its own window or 3D scene */

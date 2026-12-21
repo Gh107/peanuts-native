@@ -1,15 +1,14 @@
-// Internal interface of the NVN → Vulkan replay (engine/gfx/vk_android): the device (vka_dev.c), placed guest memory and pools (vka_mem.c), textures and descriptor tables (vka_tex.c, vka_tex_*.c),
-// the command replay (vka_exec.c) and the present (vka_present.c). They implement the gpb_* interface the NVN layer (engine/gfx/nvn) calls (nvn_gpu.h, nvn_obj.h).
-// Vulkan comes from the headers in third_party (newer than the NDK's 1.3.275: VK_EXT_map_memory_placed, VK_KHR_present_wait2); every entry point is loaded through vkGetInstanceProcAddr
+// NVN replay on Vulkan. Load entry points through vkGetInstanceProcAddr.
 #pragma once
 #define VK_NO_PROTOTYPES 1
 #include <vulkan/vulkan_core.h>
 #include <android/native_window.h>
 #include <vulkan/vulkan_android.h>
 #include <pthread.h>
+#include "../../include/pn_scheduler.h"
 #include <stdatomic.h>
 #include <string.h>
-#include <stdlib.h>   // getenv/atoi (vka_red_repeat)
+#include <stdlib.h>
 #include "../nvn/nvn_obj.h"
 #include "../nvn/nvn_progsnap.h"   // vka_dstate.pown: the queue's own copies of the programs it binds
 #include "../../host/dm.h"
@@ -20,19 +19,10 @@
 
 #define VLOG(...) LOG("[vk] " __VA_ARGS__)
 #define VRED(...) LOG("[RED] vk: " __VA_ARGS__)
-// DM_VK_RED_REPEAT=<n> prints each VRED_ONCE site up to n times (default 1, as before): a failure that recurs later in a run, after its first
-// print, was silent (Mario Kart 8 Deluxe's black attract race, issue #6, printed nothing while it was black)
+// Limit repeated diagnostics per call site (DM_VK_RED_REPEAT).
 #if defined(__ANDROID__)
 int vka_rt_red_repeat(void);
-static inline int vka_red_repeat(void) {
-    static _Atomic int n = -1;
-    int v = atomic_load_explicit(&n, memory_order_relaxed);
-    if (v < 0) {
-        v = vka_rt_red_repeat();
-        atomic_store_explicit(&n, v, memory_order_relaxed);
-    }
-    return v;
-}
+#define vka_red_repeat vka_rt_red_repeat
 #else
 static inline int vka_red_repeat(void) { return 1; }
 #endif
@@ -130,7 +120,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
 typedef struct {
     VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
-    int placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
+    int latency_clock, placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
     int fd_ahb;   // the exported alias's memory comes from AHardwareBuffers (DM_VK_AHB_ALIAS, vka_fd_alias.h vka_ahb_create)
     int mem_budget;                                 // VK_EXT_memory_budget: the texture cache's limit reads the image heap's budget and usage (vka_tex.c, crates/rt-memory texlimit.rs)
     void *perf_hint;                                // vkQueueSetPerfHintQCOM (VK_QCOM_queue_perf_hint), NULL without it: vka_gpu_floor
@@ -903,6 +893,15 @@ int vka_present_origin_ll(void);   // the presented window's origin (vka_exec.c)
 int vka_queue_origin_ll(void);   // the submitting queue's raster origin (nvnQueueBuilder flags): the winding flips with it
 int vka_depth_zero(void);        // nvnDeviceSetDepthMode NEAR_IS_ZERO (else GL's near = -w)
 void vka_present_init(void);
+enum { VKA_PRESENT_SLOTS = 3 };
+void vka_copy_retire(int k);
+int vka_copy_begin(VkCommandBuffer cb, int k);
+void vka_copy_end(VkCommandBuffer cb, int k);
+void vka_copy_submitted(int k, uint64_t ticket);
+uint64_t vka_replay_tick(uint64_t frame);
+void vka_replay_time(uint64_t ticket);
+PnLatencyScene vka_latency_benchmark(unsigned frame);
+void vka_latency_draw(uint64_t frame, uint64_t submitted);
 // The overlay's counts (vka_fps.c): each image the present thread handed to the swapchain (shown), the game's own or a generated one; frame generation's state
 void vka_fps_note(int shown, int generated);
 void vka_fps_fg(int state, int mult);

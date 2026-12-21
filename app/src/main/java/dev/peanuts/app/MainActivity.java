@@ -418,6 +418,9 @@ public final class MainActivity extends Activity {
         perf.addView(lsfgRow.view);
         fgOptionsRow = new Ui.Setting(this, "🎚️", "Frame generation options", v -> frameGen()).chevron(this);
         perf.addView(fgOptionsRow.view);
+        Ui.Setting latency = new Ui.Setting(this, "⏱", "Low latency (experimental)", null).chevron(this);
+        latency.view.setOnClickListener(v -> latencySettings(latency));
+        perf.addView(latency.value(Prefs.latencyLabel(Prefs.latency(this))).view);
         TextView hint = Ui.small(this, "A game's own settings (tap its tile) override these.");
         hint.setPadding(dp(4), 0, dp(4), 0);
         Ui.add(content, hint, 8);
@@ -1883,6 +1886,50 @@ public final class MainActivity extends Activity {
         return new String[] {"Landscape: the game window stays horizontal on a phone", "Landscape (fixed): the game window keeps one landscape side and never flips",
                 "Reverse landscape (fixed): the game window keeps the other landscape side and never flips", "Automatic: the game follows the phone's rotation, portrait too"}[r];
     }
+    private void latencySettings(Ui.Setting summary) {
+        dev.peanuts.ui.Sheet.Body body = new dev.peanuts.ui.Sheet.Body(this);
+        body.addView(Ui.small(this, "Relaunch the game to apply changes. Other drivers measure only unless you opt in."));
+        body.addView(new Ui.Setting(this, "⚠", "Allow timing changes on non-Qualcomm GPUs and other drivers", null)
+                .value("Untested and unsupported. May cause stutter or instability. Disable if problems occur.")
+                .toggle(this, Prefs.unsupportedLatency(this), (button, on) -> Prefs.unsupportedLatency(this, on)).view);
+        String[] titles = Prefs.LATENCY;
+        String[] hints = {"Measure only when no options are selected", "Delay frame start using the first player 1 pad read",
+                "Predict frame start using all inputs", "Overlap rendering with the frame cap wait. Requires a cap.",
+                "Wait for the presenter to take the previous frame. May lower FPS.",
+                "Let the GPU wait for the frame copy. May cause stutter.",
+                "Use display timing to move spare cap time before rendering.",
+                "Delay frame start when input reads follow a stable pattern. Requires a cap.",
+                "Limit queued work when CPU and GPU have headroom. Queue limit takes precedence.",
+                "8 combinations of early handoff, queue limit and GPU wait. Allow 3 min at 60 FPS or 6 at 30.",
+                "24 combinations including both predictors. Allow 6 min at 60 FPS or 12 at 30.",
+                "Baseline and 8 GPU wait combinations with display phase, input pacing and adaptive queue. Allow 3 min at 60 FPS or 6 at 30.",
+                "Optional 192 settings. Allow 40 min at 60 FPS or 80 at 30. Heat can affect results."};
+        Ui.Setting[] rows = new Ui.Setting[titles.length];
+        for (int i = 0; i < rows.length; ++i) {
+            if (i == LatencyModes.PAD) body.group(Ui.section(this, "Prediction (choose at most one)"));
+            if (i == LatencyModes.EARLY) body.group(Ui.section(this, "Presentation (combine freely)"));
+            if (i == LatencyModes.AUTO) body.group(Ui.section(this, "Comparison (replaces manual settings)"));
+            int option = i;
+            rows[i] = new Ui.Setting(this, "⏱", titles[i], null).value(hints[i])
+                    .toggle(this, LatencyModes.checked(Prefs.latency(this), i), (button, on) -> {
+                        int current = Prefs.latency(this);
+                        int next = LatencyModes.change(current, option, on);
+                        if (next == current) return; // Synchronizing the other switches.
+                        Prefs.latency(this, next);
+                        summary.value(Prefs.latencyLabel(next));
+                        for (int j = 0; j < rows.length; ++j)
+                            rows[j].toggle.setChecked(LatencyModes.checked(next, j));
+                    });
+            body.addView(rows[i].view);
+        }
+        body.group(Ui.section(this, "Without a game"));
+        body.addView(new Ui.Setting(this, "⏱", "Synthetic latency test", v ->
+                startActivity(new Intent(this, SelftestActivity.class).putExtra("latency", 12)))
+                .value("Compare prediction and GPU-side wait on this driver. About 80 seconds at 60 FPS. Shows a recommendation without changing settings.").chevron(this).view);
+        new dev.peanuts.ui.Sheet(this).setTitle("Low latency (experimental)").setView(body)
+                .setPositiveButton("Done", null).show();
+    }
+
     /** A default's choice in Settings (no "Default" entry: this is the default) */
     private void pick(String title, String[] items, int cur, java.util.function.IntConsumer set) {
         new dev.peanuts.ui.Sheet(this).setTitle(title).setSingleChoiceItems(items, cur, (d, w) -> { set.accept(w); refreshSettings(); d.dismiss(); }).setNegativeButton("Cancel", null).show();

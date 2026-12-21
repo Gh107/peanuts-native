@@ -1056,6 +1056,9 @@ typedef struct PnTestFrame {
     uint64_t event;
     uint64_t readback;
     uint32_t frame;
+    uint32_t draws;
+    uint32_t instances;
+    bool green;
 } PnTestFrame;
 
 /**

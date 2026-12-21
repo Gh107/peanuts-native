@@ -1,10 +1,5 @@
-// the panel's refresh grid as the display reports it (VK_GOOGLE_display_timing, vka_present.c timing_poll), for two uses:
-//   - the host's pacing clocks tick in whole refreshes of the panel instead of a free-running 60.000 Hz (DM_VK_PACE_PANEL: the acquire pacer in nvn_present.c, the frame
-//     limiter in hle_fpslock.c, the vi vsync event in hle_sdk16.c). An AYN Thor's panel refreshes every 16.71-16.72 ms (59.83 Hz): a game on the 60.000 Hz clock ran
-//     0.28 % faster than the panel, filled the present queue and waited about 24 ms in an acquire every few seconds
-//   - each game frame gets a desired present time on that grid, a whole number of refreshes after the one before (DM_VK_PRESENT_GRID). Before, a frame had a time only
-//     when its period was over 1.5 refreshes, and that time was the last one plus 33.333 ms, which drifts across a 33.43 ms pair of refreshes every few hundred frames
-// The parts here are free of Android and Vulkan so a unit test on Linux can check them (engine/host/tests/t_android_panel.c)
+// Fit host pacing and desired presentation times to the measured refresh grid.
+// Keep this independent of Android and Vulkan for t_android_panel.c.
 #ifndef VKA_PANEL_H
 #define VKA_PANEL_H
 #include <stdint.h>

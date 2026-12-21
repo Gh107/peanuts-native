@@ -101,6 +101,33 @@ Folded on a phone; tap **Show**. These are for testers; the defaults are the tes
 | **Pause on return** | Returning from the background shows the game paused until a tap. | On |
 | **Extra environment** | One `KEY=VALUE` line per setting, for testers. | None |
 
+## Low latency (experimental)
+
+Run **Synthetic latency test** without a game on the selected GPU driver. Allow about 80 seconds at 60 FPS.
+It compares measurement alone, **All-input prediction**, **GPU-side wait** and both together in both orders.
+It recommends a combination for this device and driver without changing settings. It measures synthetic input
+to display. Physical controller delay and the timing of a particular game can differ.
+
+Qualcomm's system driver and Turnip allow timing changes. Other drivers measure only unless you opt in.
+This option is **untested and unsupported**. Disable it if you see stutter or instability.
+
+Enable the suggested switches and relaunch the game. Compare the same scene at the same frame cap.
+Enable low latency alone to measure. Turning it off clears the combination.
+
+| Setting | What it does |
+|---|---|
+| Player 1 prediction | Times frame start from the first pad read. |
+| All-input prediction | Uses the earliest pad, touch or motion read. Choose only one predictor. |
+| Early handoff | Overlaps rendering with the host cap wait. |
+| Queue limit | Waits for the presenter to take the last frame. May lower FPS. |
+| GPU-side wait | Lets the GPU wait for rendering before copying. Can cause stutter. |
+| Display phase | Uses display timing to move spare cap time before rendering. |
+| Input-aware pacing | Moves the wait when input reads are predictable under a cap. |
+| Adaptive queue | Limits queued work when there is headroom. Queue limit takes precedence. |
+
+**Quick comparison** tests nine combinations in a game. Auto, Full and Extended comparisons cover eight,
+24 and 192 combinations respectively. See [testing instructions](../development/android/TESTING.md#latency-benchmark).
+
 ## Frame generation
 
 - **What it does:** adds generated frames between the game's frames, using Lossless Scaling frame generation (`crates/rt-framegen`) and a `Lossless.dll` you already own: the app looks in `Documents/Emulation/bios`, `Switch2` and `Download` on the phone's storage and copies the first it finds, or you pick one in **Lossless.dll source** with **Pick Lossless.dll**. Without a usable file the overlay says LSFG is unavailable.

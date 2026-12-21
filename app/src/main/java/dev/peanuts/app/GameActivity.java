@@ -705,6 +705,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // line of env.txt or the game's settings comes later and wins
         if (env.contains("DM_VK_BAR_SPLIT=1")) env.add("DM_VK_BAR_KEEP=0");
         Lsfg.env(this, id, env);   // frame generation: the user's Lossless.dll and the settings (on / off: the game's own, else Settings')
+        int latency = Prefs.latency(this);
+        Prefs.latencyEnv(this, env, latency);
         GameUpscaler.env(this, id, env);   // the Upscaler (Game settings, the in-game panel): the game's own upscaler and the present's scaling
         env.add(CrtFilter.line(this, id));   // the CRT filter (Settings › Display, Game settings, the in-game panel; CrtFilter)
         if (Prefs.drsGame(id)) { int[] drs = Prefs.DRS[Prefs.drs(this, id)]; env.add("DM_DRS=" + drs[0] + "," + drs[1]); }   // dynamic resolution range (Prefs.DRS)
@@ -2052,7 +2054,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (input && gamepad(e.getSource()) && e.getDevice() != null && !e.getDevice().isVirtual()
                 && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP)
                 && (order.plays(e.getDeviceId()) || e.getAction() == KeyEvent.ACTION_DOWN && padKey(e.getKeyCode()) && order.active(pad(e.getDevice())))
-                && (CtrlScreen.key(e) || Native.key(e.getDeviceId(), e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN))) {   // CtrlScreen: the Players window's own handling
+                && (CtrlScreen.key(e) || Native.keyAt(e.getDeviceId(), e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN, e.getEventTime()))) {   // CtrlScreen: the Players window's own handling
             HashSet<Integer> held = gameKeys.computeIfAbsent(e.getDeviceId(), x -> new HashSet<>());
             if (down) { held.add(k); order.used(e.getDeviceId()); } else held.remove(k);   // used: at a TV the handheld's own controls just pressed keep their player
             padConnected(e.getDeviceId());
@@ -2091,7 +2093,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!order.plays(e.getDeviceId()) && !(gamepadLike(e.getDevice()) && PadOrder.wakes(axisValues, have.length) && order.active(pad(e.getDevice()))))
             return super.onGenericMotionEvent(e);
         if (PadOrder.wakes(axisValues, have.length)) controls.setGamepad(true);   // Auto: a stick or trigger pushed past half hides the on-screen controls
-        return Native.axes(e.getDeviceId(), have, axisValues) || super.onGenericMotionEvent(e);   // the host reads have.length values
+        return Native.axesAt(e.getDeviceId(), have, axisValues, e.getEventTime()) || super.onGenericMotionEvent(e);   // the host reads have.length values
     }
 
 

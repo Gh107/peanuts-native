@@ -392,27 +392,10 @@ int dm_fps_lock_rates(void) {
     for (int i = 0; i < 6; i++) if (holds(k_rates[i])) m |= 1 << i;   // a floor's maximum is read each time: the panel asks again while the game runs
     return m;
 }
-// sead's dynamic interval controller (a floor row's object: Donkey Kong Bananza main+0x204a18) at a 60 cap, on a device whose GPU clocks up only under steady load (the
-// Odin 2 Portal's Adreno 740 at 401 of 680 MHz). The controller steps to a longer interval after +0x0c consecutive late frames (the game's 2) and back only when its
-// cooldown +0x4c, refilled from +0x10, has counted down on frames that fit the shorter interval. At a low clock no frame fits 60, so once at 30 it stays there and
-// the GPU, now idle half the time, never clocks up: the trap. Two writes break it:
-// - patience: +0x0c late frames before stepping down, as many as 3 seconds (what the GPU governor needs to raise the clock) take at the presents' real rate, kept between the game's own count and 180. Counted in time, not frames: the game steps its logic by the interval, so
-//   late frames at interval 1 run it slow, and 180 frames of a 20 fps scene were 9 s of slow motion;
-// - retry: after 10 seconds above the floor, the cooldown to 0 and the next shorter interval (+0x44) to one step shorter than now,
-//   so the controller tries the next faster rate (20 → 30, 30 → 60) on its next frame and the GPU gets the load that clocks it up. One step at a time: the same trap
-//   holds a light scene at 20 (a 2,000-draw area of Donkey Kong Bananza at 475-550 MHz), and a jump from 20 straight to 60 failed in heavy ones (8,000 draws)
-// Decoupling the game's speed from its present interval (DM_FPS_DECOUPLE, default 1; Android only): the controller hands the framework a frame rate of 60 / interval
-// (framework+0xe0, through main+0x204c60 in Donkey Kong Bananza v458752), and the game steps its world by that rate: a frame presented late at interval 1 (54 fps on
-// screen) still advanced the world 1/60 s, so the game ran slow. The framework's own VRR controller (main+0x204640, taken only on a display that reports VRR) hands
-// it the measured rate in the same field; this does the same in the interval controller. The rewriter puts observation gate OBS_SEAD_RATE on the controller's
-// sdiv of 60 by the interval in the main of a game whose profile opts in (fps_decouple sead; packer/nso_code.py sead_find: found by its code, no build ID; a profile's OBS row names it for a build), with the
-// dividend N, the divisor M (the interval) and the controller's register C in the gate number's upper bits. The callback writes N = rate * M, so the sdiv yields the
-// rate, and the controller stores it and hands it to the framework as it would its own. Measured on the Portal (2026-11-05, the earlier form that loaded the rate
-// from the controller): at interval 1 in a 20 fps area a half-second walk went as far as at the game's own interval 3, where without this it went a third of that.
-// The rate is a whole number of frames a second (the field is an int32), the game's time step 1 / rate. It is the time between this frame's start and the last
-// one's (the presents between two calls, so a frame the controller skips does not count twice), with the rounding error carried to the next frame: at 20.4 fps the
-// rates alternate 20 and 21 so that the steps add up to the time that passed. Clamped to 10..60: below 10 fps the game slows down, as on the Switch, and the debt is
-// dropped after a long frame (a load), so the game does not run ahead to catch up. sead_rate_log every 10 s: the game time handed out against the time that passed
+// A low GPU clock can trap the interval controller at a slower rate. Allow up to three seconds
+// of late frames for the governor to react, then retry one faster step after ten seconds above the floor.
+// OBS_SEAD_RATE substitutes measured FPS for 60 / interval by changing the dividend before sdiv.
+// Carry rounding debt into the next frame and discard it across loads. See reference/frame-rate.md.
 #define SEAD_RATE_MIN 10
 #define SEAD_RATE_MAX 60
 static _Atomic uint32_t g_presents;   // presents so far (dm_fps_lock_tick)
@@ -472,7 +455,6 @@ static void sead_rate_at(uint64_t *r, int param, struct timespec now) {
 // OBS_SEAD_RATE: on the game's main thread, once a frame, before the controller's sdiv. Also holds the controller's longest interval at 1 where the interval does not
 // pace the game (sead_pin)
 static void sead_pin(uint64_t ctl, int on);
-static int limit_raw(void);
 // Whether the controller's longest interval is held at 1. Wherever presentation follows the host's tick (DM_PRESENT_INTERVAL=display, the Android default of the profiles
 // that set it) with no frame rate cap, a frame lasts 1/60 s on screen whatever interval the game picked, so the game must not step 1/30 s (60 / 2) for it: that was the 2x
 // speed phases of #207 (Donkey Kong Bananza; the controller flips 1 <-> 2 after a few late frames). This holds whether or not Full game speed (decoupling) is on: decoupling
@@ -563,13 +545,8 @@ static void sead_ctl_tune(uint64_t ctl, int target, const char *src) {
     slow_since = now;
 }
 
-// The host's frame limiter: it holds the game to at most a limit's frames a second, waiting on the game's thread before the present until 1 / limit after the previous
-// frame's deadline; a frame that comes late starts a new schedule. For games whose speed follows the measured frame rate (sead_rate) it is the frame rate cap: with the
-// present interval no longer pacing the game (DM_PRESENT_INTERVAL=display) the game runs as fast as it can. For any other game it is a cap below the game's own rate: the
-// game keeps its present interval, so it is right only for a game whose logic steps by the time between frames (a game that counts frames would run slow); a steady
-// frame time and less heat in place of a rate that wanders below the game's own.
-// The limit: the launcher's in-game panel while the game runs (nxhost_fps_limit_set), else DM_FPS_LIMIT (the launcher's choice at start, or the player's own line),
-// else the profile's fps_limit (Android only); 0 = none. Only Android waits (fps_limit_wait)
+// The Android frame limiter paces wall time independently of the engine's simulation step.
+// Reset its phase when the live cap changes.
 static _Atomic int g_fps_limit = -1; static _Atomic uint32_t g_fps_limit_gen; static const char *g_fps_limit_src;
 void dm_fps_step_fold(void);
 __attribute__((visibility("default"))) void nxhost_fps_limit_set(int fps) { atomic_store(&g_fps_limit, fps > 0 ? fps : 0); atomic_fetch_add(&g_fps_limit_gen, 1); g_fps_limit_src = "the launcher's in-game panel"; LOG("main: frame limit %d fps%s", fps, fps > 0 ? "" : " (none)"); dm_fps_step_fold(); }
@@ -656,7 +633,7 @@ int nxhost_fps_decoupled(void) {
     lock_found();
     return PLAT_ANDROID && gate_obs_present(OBS_SEAD_RATE) && sead_rate_on();   // live: the in-game panel may turn it off
 }
-static void fps_limit_wait(void) {
+static void fps_limit_wait(uint64_t *after_enqueue) {
     if (!PLAT_ANDROID) return;   // only the Android launcher sets a frame limit
     int lim = limit_raw();
     // Preserve fixed-rate cinematics.
@@ -670,6 +647,18 @@ static void fps_limit_wait(void) {
     // DM_VK_PACE_PANEL: a limit that is the panel's rate or a whole division of it ticks in the panel's measured refreshes (60 on a 59.83 Hz panel: 16.71 ms)
     { uint64_t vka_panel_tick(uint64_t) __attribute__((weak)); if (!fixed && &vka_panel_tick) period = vka_panel_tick(period); }
     uint64_t wake = fps_pace_next(&next, now, period);   // fps_pace.h
+    // Report the scheduled slack, never count a late wake as available time.
+    void vka_latency_limit(uint64_t, uint64_t, uint64_t) __attribute__((weak));
+    if (vka_latency_limit) vka_latency_limit(now, next, period);
+    // Only NVN can defer the tail of this wait until after handing off the texture.
+    uint64_t vka_latency_advance(void) __attribute__((weak));
+    if (wake && after_enqueue && !fixed && vka_latency_advance) {
+        uint64_t advance = vka_latency_advance();
+        if (advance && advance <= wake - now) {
+            *after_enqueue = wake;
+            wake -= advance;
+        }
+    }
     if (wake) plat_wait_until(wake);   // fps_pace.h (#887)
 }
 
@@ -716,8 +705,18 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
     }
 }
 
+static void fps_engine_tick(void);
 void dm_fps_lock_tick(void) {
-    fps_limit_wait();
+    fps_limit_wait(NULL);
+    fps_engine_tick();
+}
+uint64_t dm_fps_lock_present(void) {
+    uint64_t deadline = 0;
+    fps_limit_wait(&deadline);
+    fps_engine_tick();
+    return deadline;
+}
+static void fps_engine_tick(void) {
     atomic_fetch_add_explicit(&g_presents, 1, memory_order_relaxed);   // sead_rate's frame count
     if (fpslocker_tick()) return;   // one engine-FPS method at a time
     dynamic_resolution_tick();   // separate from the FPS cap

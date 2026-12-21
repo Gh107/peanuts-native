@@ -306,6 +306,41 @@ public final class BuildLogBundle {
             raw += b.length;
         }
 
+        // Preserve complete benchmark lines from the omitted middle of a running
+        // log. Scan only the snapshot, with bounded storage even for a malformed line.
+        private void latencyRecords(RandomAccessFile r, long start, long end) throws IOException {
+            long budget = Math.min(perFile, total - raw);
+            byte[] buf = new byte[32768], line = new byte[8192];
+            java.io.ByteArrayOutputStream records = new java.io.ByteArrayOutputStream();
+            r.seek(start);
+            int used = 0;
+            while (start < end) {
+                int n = (int) Math.min(buf.length, end - start);
+                r.readFully(buf, 0, n);
+                start += n;
+                for (int i = 0; i < n; i++) {
+                    if (used < line.length) line[used++] = buf[i];
+                    if (buf[i] != '\n') continue;
+                    if (used < line.length && new String(line, 0, Math.min(used, 128), StandardCharsets.UTF_8).contains("[vk] latency: ")) {
+                        if (records.size() + used > budget) {
+                            cut.add("run/latency.txt: benchmark records exceed the export budget");
+                            end = start;
+                            break;
+                        }
+                        records.write(line, 0, used);
+                    }
+                    used = 0;
+                }
+            }
+            if (records.size() != 0) {
+                z.putNextEntry(entry("run/latency.txt", System.currentTimeMillis()));
+                records.writeTo(z);
+                z.closeEntry();
+                files++;
+                raw += records.size();
+            }
+        }
+
         /** A file, as it is now (its length when opened) and cut when long; false when it was not added (left out, not allowed, unreadable: said in the lists) */
         public boolean file(String path, File f) {
             if (f == null || !f.isFile()) return false;
@@ -314,6 +349,7 @@ public final class BuildLogBundle {
                 long len = r.length();
                 long take = Math.min(len, perFile);
                 if (raw + take > total) { left.add(path + " (" + size(len) + "): the bundle was full"); return false; }
+                long middleStart = 0, middleEnd = 0;
                 byte[] body;
                 if (len <= perFile) {
                     body = new byte[(int) len];
@@ -328,6 +364,10 @@ public final class BuildLogBundle {
                     r.readFully(t);
                     int ts = firstNewline(t);
                     long keptHead = he, keptTail = t.length - ts;
+                    if (path.startsWith("run/") && path.endsWith(".log")) {
+                        middleStart = keptHead;
+                        middleEnd = len - keptTail;
+                    }
                     String mark = "\n[Share build log: " + size(len - keptHead - keptTail) + " cut here. The file has " + size(len) + "; its first " + size(keptHead)
                             + " and its last " + size(keptTail) + " are kept]\n\n";
                     byte[] m = mark.getBytes(StandardCharsets.UTF_8);
@@ -342,6 +382,7 @@ public final class BuildLogBundle {
                 z.closeEntry();
                 files++;
                 raw += body.length;
+                if (middleEnd > middleStart) latencyRecords(r, middleStart, middleEnd);
                 return true;
             } catch (EOFException e) {
                 unreadable.add(path + ": it got shorter while it was read");

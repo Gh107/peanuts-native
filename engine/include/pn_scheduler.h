@@ -67,6 +67,11 @@
 #define PN_AUDIO_CONCEAL_MAX_CHANNELS 8
 
 /**
+ * Capacity of the standalone benchmark's draw command buffer.
+ */
+#define PN_LATENCY_MAX_DRAWS 64
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -221,6 +226,24 @@ typedef struct PnAudioConceal {
     uint32_t out_pos;
 } PnAudioConceal;
 
+typedef struct PnLatencySelection {
+    uint64_t block;
+    uint8_t mask;
+    uint8_t mode;
+    uint8_t predictor;
+    bool keep;
+} PnLatencySelection;
+
+/**
+ * Same workload for both drivers and both scheduling modes. The first draw
+ * must stay unchanged for the ordinary graphics self-test readback checks.
+ */
+typedef struct PnLatencyScene {
+    uint32_t draws;
+    uint32_t instances;
+    bool green;
+} PnLatencyScene;
+
 /**
  * The watchdog's state between looks.
  */
@@ -334,6 +357,156 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
                                  uint64_t data,
                                  uint64_t gap,
                                  uint32_t ch);
+
+struct PnLatencySelection pn_sched_latency_selection(uint8_t id, uint64_t ticket, bool reporting);
+
+struct PnLatencyScene pn_sched_latency_scene(uint32_t frame);
+
+void pn_sched_latency_window(void);
+
+bool pn_sched_latency_tight(uint64_t now, uint64_t period, uint8_t mask, uint8_t predictor);
+
+void pn_sched_latency_event(uint64_t now,
+                            uint32_t sources,
+                            uint32_t kinds,
+                            bool read,
+                            uint64_t origin);
+
+/**
+ * First and last player-one reads between reservations. Neither proves
+ * the game consumed that sample for this frame.
+ */
+void pn_sched_latency_sample(uint64_t now);
+
+/**
+ * First successful draw submission per replay frame, independent of copy tickets.
+ */
+void pn_sched_latency_draw(uint64_t frame, uint64_t submitted);
+
+/**
+ * Monotonic arrival at the host limiter and the next frame's absolute deadline.
+ */
+void pn_sched_latency_limit(uint64_t arrived, uint64_t next, uint64_t period);
+
+/**
+ * Part of the current cap wait that can follow enqueue. The original
+ * absolute deadline still governs when the producer can start again.
+ */
+uint64_t pn_sched_latency_advance(void);
+
+uint64_t pn_sched_latency_start(uint64_t now,
+                                uint64_t frame,
+                                uint64_t period,
+                                uint8_t predictor,
+                                uint8_t mask,
+                                uint64_t panel,
+                                bool tight);
+
+/**
+ * Time blocked at acquire until the previous ticket entered the presenter.
+ */
+void pn_sched_latency_queue_wait(uint64_t ns);
+
+void pn_sched_latency_woke(uint64_t start, uint64_t target, uint64_t woke);
+
+void pn_sched_latency_reserve(uint64_t id, uint64_t now);
+
+void pn_sched_latency_submit(uint64_t id, uint64_t submit, uint64_t returned);
+
+/**
+ * V7 changes only the automatic CPU pre-wait. The queue still waits for the submitted value.
+ */
+bool pn_sched_latency_bypass(uint8_t mode,
+                             int32_t override_value,
+                             bool host,
+                             bool generated,
+                             bool local,
+                             uint64_t fence,
+                             uint64_t queued);
+
+/**
+ * CPU timings measured around the shared queue. Keep zero durations distinct from missing samples.
+ */
+void pn_sched_latency_present(uint64_t id, uint64_t lock, uint64_t call, bool timed, bool bypass);
+
+void pn_sched_latency_feedback(uint32_t id, uint64_t actual, uint64_t earliest, uint64_t margin);
+
+/**
+ * A same-device duration remains usable even without a calibrated host clock.
+ */
+void pn_sched_latency_duration(uint64_t id, uint64_t ns);
+
+/**
+ * Both endpoints are calibrated to CLOCK_MONOTONIC. Present may return before or after GPU completion.
+ */
+void pn_sched_latency_copy(uint64_t id,
+                           uint64_t begin,
+                           uint64_t end,
+                           uint64_t deviation);
+
+/**
+ * Read the matching replay frame after the usual reporting lag, without waiting for GPU work.
+ */
+void pn_sched_latency_replay(uint64_t id, uint64_t (*read)(uint64_t));
+
+/**
+ * Only VK_GOOGLE_display_timing feedback belongs here. A successful return
+ * from vkQueuePresentKHR cannot tell us when a frame reached the display.
+ */
+void pn_sched_latency_shown(uint32_t id, uint64_t shown);
+
+/**
+ * Called once per real ticket. gpu_ms reads completed timestamp counters only.
+ * The returned string, if any, lasts until the next report on this thread.
+ */
+const char *pn_sched_latency_complete(uint64_t id,
+                                      bool generating,
+                                      uint64_t acquire,
+                                      uint64_t fence,
+                                      double (*gpu_ms)(uint64_t));
+
+struct PnLatencyScene pn_sched_latency_benchmark(uint32_t frame);
+
+uint8_t pn_sched_latency_configure(uint8_t request, bool supported, uint32_t driver);
+
+uint64_t pn_sched_latency_early(bool local);
+
+uint64_t pn_sched_latency_wait_ticket(uint64_t latest, bool local);
+
+bool pn_sched_latency_can_wait(void);
+
+uint64_t pn_sched_latency_period(uint64_t period, int32_t limit);
+
+uint64_t pn_sched_latency_acquire(uint64_t now,
+                                  uint64_t frame,
+                                  uint64_t period,
+                                  bool local,
+                                  uint64_t queued,
+                                  uint64_t panel,
+                                  bool generating,
+                                  bool tight);
+
+bool pn_sched_latency_skip_wait(uint64_t ticket,
+                                int32_t override_value,
+                                bool host,
+                                bool generated,
+                                bool local,
+                                uint64_t fence,
+                                uint64_t queued);
+
+bool pn_sched_latency_log_long(uint64_t now);
+
+bool pn_sched_latency_adaptive(uint64_t now, uint64_t period);
+
+/**
+ * Convert a GPU counter to CLOCK_MONOTONIC using the nearest modular delta.
+ * Reject stale samples and timestamps outside the host clock range.
+ */
+uint64_t pn_sched_latency_timestamp(uint64_t tick,
+                                    uint64_t device,
+                                    uint64_t mask,
+                                    uint64_t host,
+                                    double period);
 
 /**
  * # Safety

@@ -1,5 +1,4 @@
-// the panel's refresh grid (engine/gfx/vk_android/vka_panel.h): the period estimate from actual present times (jitter, frames held for several refreshes,
-// readings off the grid, pauses, a mode change, a period that jumps), a pacing period as whole refreshes, and the chain of desired present times
+// Exercise refresh estimation, pacing and desired presentation times with simulated panel readings.
 #include <stdio.h>
 #include <stdint.h>
 #include "../../gfx/vk_android/vka_panel.h"

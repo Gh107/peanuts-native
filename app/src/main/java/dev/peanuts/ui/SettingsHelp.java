@@ -60,6 +60,7 @@ public final class SettingsHelp {
         put(m, "Frame rate cap", "The highest frame rate games run at. A lower cap saves battery and keeps the device cooler.", "60 fps");
         put(m, "Frame generation", "Draws frames between the game's own, for smoother motion with a little more input delay. ZeroFG is built in. LSFG uses your own Lossless.dll.", "Off");
         put(m, "Frame generation options", "The target frame rate, the frames added for each game frame and, for LSFG, the motion estimation size. Pick Lossless.dll is here too.", "Fixed, 2x");
+        put(m, "Low latency (experimental)", "Run the synthetic latency test without a game. Combine early frame handoff, limit queued frames or GPU-side wait with prediction. Quick comparison also tests display phase, input-aware pacing and adaptive queue. Other GPU drivers require an untested, unsupported opt-in. Relaunch after changes.", "Off");
         put(m, "Use fast cores", "Keeps the game's busiest threads off the small cores of the processor. Faster, and a little warmer.", "Off");
         put(m, "Overlay", "Shows the frame rate and other values over the game. Tap the row to pick what it shows.", "On");
         // Controls

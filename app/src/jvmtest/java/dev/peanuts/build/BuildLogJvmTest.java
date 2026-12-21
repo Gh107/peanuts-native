@@ -271,6 +271,14 @@ public final class BuildLogJvmTest {
         check(z.files == 3, "three entries: " + z.files);
 
         // the total: a second file past it is listed, not added
+        File runtime = new File(dir, "out/benchmark.zip");
+        String window = "[dm] [vk] latency: mode=7 end=240 block=2 keep=1 predictor=4\n";
+        File run = write(new File(dir, "src/run.log"), b.substring(0, 5000) + "\n" + window + b.substring(0, 5000));
+        try (BuildLogBundle.Zip zip = new BuildLogBundle.Zip(runtime, 1000, 400, 3000)) {
+            check(zip.file("run/run.log", run), "runtime snapshot");
+            zip.finish();
+        }
+        check(window.equals(unzip(runtime).get("run/latency.txt")), "middle benchmark window survives the cut");
         File out2 = new File(dir, "out/" + BuildLogBundle.zipName(OTHER, 0));
         try (BuildLogBundle.Zip z2 = new BuildLogBundle.Zip(out2, 1000, 400, 1500)) {
             check(z2.file("a.log", longLog), "the first fits");

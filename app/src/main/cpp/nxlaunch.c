@@ -43,6 +43,7 @@ void nxhost_env_changed(void);
 void nxhost_prewarm_skip(void);
 #pragma weak nxhost_input_device_added
 #pragma weak nxhost_input_device_removed
+extern void nxhost_input_stamp(int64_t uptime_ms) __attribute__((weak));
 #pragma weak nxhost_input_key
 #pragma weak nxhost_input_axes
 #pragma weak nxhost_input_motion
@@ -472,15 +473,22 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_deviceSetup(JNIEnv *env, jcla
     (void)cls; if (!nxhost_input_device_setup) return;
     char *m = map ? jstr(env, map) : NULL; nxhost_input_device_setup(device, m, dzl, dzr, rl, rr); free(m);
 }
-JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_key(JNIEnv *env, jclass cls, jint device, jint keycode, jboolean down) {
-    (void)env; (void)cls; return nxhost_input_key ? nxhost_input_key(device, keycode, down) : JNI_FALSE;
+JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_keyAt(JNIEnv *env, jclass cls, jint device, jint keycode, jboolean down, jlong ms) {
+    (void)env; (void)cls;
+    if (ms && nxhost_input_stamp) nxhost_input_stamp(ms);
+    jboolean used = nxhost_input_key ? nxhost_input_key(device, keycode, down) : JNI_FALSE;
+    if (ms && nxhost_input_stamp) nxhost_input_stamp(0);
+    return used;
 }
-JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_axes(JNIEnv *env, jclass cls, jint device, jintArray axes, jfloatArray values) {
+JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_axesAt(JNIEnv *env, jclass cls, jint device, jintArray axes, jfloatArray values, jlong ms) {
     (void)cls; if (!nxhost_input_axes) return JNI_FALSE;
     jsize n = (*env)->GetArrayLength(env, axes), m = (*env)->GetArrayLength(env, values); if (m < n) n = m; if (n > 64) n = 64;
     jint a[64]; jfloat v[64];
     (*env)->GetIntArrayRegion(env, axes, 0, n, a); (*env)->GetFloatArrayRegion(env, values, 0, n, v);
-    return nxhost_input_axes(device, (const int *)a, v, n);
+    if (ms && nxhost_input_stamp) nxhost_input_stamp(ms);
+    jboolean used = nxhost_input_axes(device, (const int *)a, v, n);
+    if (ms && nxhost_input_stamp) nxhost_input_stamp(0);
+    return used;
 }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touch(JNIEnv *env, jclass cls, jint action, jint pointer, jfloat x, jfloat y) {
     (void)env; (void)cls; if (nxhost_input_touch) nxhost_input_touch(action, pointer, x, y);
