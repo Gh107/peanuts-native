@@ -81,6 +81,14 @@ int vka_shlib_open(vka_shlib *L, const char *path, const char *chain, const char
     L->mapped = 1;
     return 1;
 }
+void vka_shlib_advise_drop(const vka_shlib *L) {
+#if defined(__linux__) || defined(__ANDROID__)
+    if (L && L->base && L->size)
+        madvise((void *)L->base, L->size, MADV_DONTNEED);
+#else
+    (void)L;
+#endif
+}
 void vka_shlib_close(vka_shlib *L) {
     if (L->mapped && L->base) munmap((void *)L->base, L->size);
     memset(L, 0, sizeof *L);
