@@ -31,6 +31,9 @@
 #ifndef FALLOC_FL_PUNCH_HOLE
 #define FALLOC_FL_PUNCH_HOLE 0x02
 #endif
+#ifndef FALLOC_FL_ZERO_RANGE
+#define FALLOC_FL_ZERO_RANGE 0x10
+#endif
 #ifndef O_TMPFILE
 #define O_TMPFILE (020000000 | O_DIRECTORY)
 #endif
@@ -39,7 +42,7 @@
 #define SEEK_HOLE 4
 #endif
 
-enum { VKFB_PG = 4096 };
+enum { VKFB_PG = 4096, VKFB_FRESH_RUN = 4 };
 typedef struct { uintptr_t lo, hi; } vkfb_run;   // a readable run of the range
 
 // An unlinked file in dir: O_TMPFILE, else a named one unlinked at once. -1 with *err set when neither works
@@ -61,6 +64,10 @@ static inline int64_t vkfb_alloc(int fd, uint64_t *next, uint64_t n) {
     *next = e; return (int64_t)off;
 }
 static inline int vkfb_punch(int fd, uint64_t off, uint64_t n) { return fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)off, (off_t)n) ? -errno : 0; }
+// Make [off, off + n) unwritten again (zeros without a flash read, blocks kept reserved so later writes cannot hit ENOSPC/SIGBUS).
+static inline int vkfb_unwrite(int fd, uint64_t off, uint64_t n) {
+    return fallocate(fd, FALLOC_FL_ZERO_RANGE | FALLOC_FL_KEEP_SIZE, (off_t)off, (off_t)n) ? -errno : 0;
+}
 static inline int vkfb_zero_page(const void *p) { const uint64_t *w = (const uint64_t *)p; uint64_t o = 0; for (int i = 0; i < VKFB_PG / 8; i++) o |= w[i]; return !o; }
 // Pages of [a, a + 4096 k) with data: pagemap bits 63 (present) or 62 (swapped). pm < 0, or a read that fails: every page counts (the zero check still skips empty ones)
 static inline void vkfb_touched(int pm, uintptr_t a, size_t k, uint8_t *t) {
@@ -84,7 +91,12 @@ static inline int vkfb_move(void *t, uintptr_t lo, size_t n, int *lost_map) {
     int e = errno;
     if (!vkfb_mapped(lo, n)) {
         *lost_map = 1;
-        if (vkfb_mmap((void *)lo, n, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != (void *)lo) { int e2 = errno; munmap(t, n); return -e2; }
+        if (vkfb_mmap((void *)lo, n, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != (void *)lo) {
+            int e2 = errno;
+            munmap(t, n);
+            *lost_map = -1;
+            return -e2;
+        }
         memcpy((void *)lo, t, n);
     }
     munmap(t, n);
@@ -150,28 +162,135 @@ static inline uint64_t vkfb_free_bytes(const char *dir) {
 }
 // Bytes the file holds on disk (its allocated blocks); -1 unknown
 static inline int64_t vkfb_disk(int fd) { struct stat s; return fstat(fd, &s) ? -1 : (int64_t)s.st_blocks * 512; }
-// The pieces still mapped from the file, kept sorted by lo and disjoint. vkfb_cut takes [lo, hi) out of them (a placement or a release over it), writing the
-// file ranges it frees to out (at most max; the count returned, -1 when the table could not grow)
+// The pieces still mapped from the file, sorted by lo and disjoint.
 typedef struct { uintptr_t lo, hi; uint64_t off; } vkfb_piece;
-typedef struct { vkfb_piece *p; int n, cap; } vkfb_tab;
-static inline int vkfb_tab_add(vkfb_tab *t, uintptr_t lo, uintptr_t hi, uint64_t off) {
-    if (t->n == t->cap) { int c = t->cap ? 2 * t->cap : 16; void *q = realloc(t->p, (size_t)c * sizeof *t->p); if (!q) return 0; t->p = q; t->cap = c; }
-    int i = t->n; while (i > 0 && t->p[i - 1].lo > lo) { t->p[i] = t->p[i - 1]; i--; }
-    t->p[i] = (vkfb_piece){lo, hi, off}; t->n++; return 1;
+typedef struct {
+    vkfb_piece *p;
+    int n, cap, reserved;
+    uintptr_t unknown_lo, unknown_hi;
+} vkfb_tab;
+// A file page evicted from RAM looks untouched in pagemap. If a split ever
+// loses tracking, exclude the span covering those tails from future moves.
+static inline int vkfb_overlaps(const vkfb_tab *t, uintptr_t lo, uintptr_t hi) {
+    if (lo < t->unknown_hi && t->unknown_lo < hi) return 1;
+    for (int i = 0; i < t->n && t->p[i].lo < hi; i++) {
+        if (t->p[i].hi > lo) return 1;
+    }
+    return 0;
 }
+// Moves hold g_pl but drop g_fbmu. Reserve slots so concurrent splits leave
+// room for publication or rollback on failure.
+static inline int vkfb_tab_room(vkfb_tab *t, int extra) {
+    int need = t->n + t->reserved + extra;
+    if (need <= t->cap) return 1;
+    int c = t->cap ? 2 * t->cap : 16;
+    if (c < need) c = need;
+    void *q = realloc(t->p, (size_t)c * sizeof *t->p);
+    if (!q) return 0;
+    t->p = q;
+    t->cap = c;
+    return 1;
+}
+static inline void vkfb_tab_insert(vkfb_tab *t, uintptr_t lo, uintptr_t hi, uint64_t off) {
+    int i = t->n;
+    while (i > 0 && t->p[i - 1].lo > lo) {
+        t->p[i] = t->p[i - 1];
+        i--;
+    }
+    t->p[i] = (vkfb_piece){lo, hi, off};
+    t->n++;
+}
+static inline int vkfb_tab_add(vkfb_tab *t, uintptr_t lo, uintptr_t hi, uint64_t off) {
+    if (!vkfb_tab_room(t, 1)) return 0;
+    vkfb_tab_insert(t, lo, hi, off);
+    return 1;
+}
+// Take the first intersection with [lo, hi). For a move back to anonymous
+// memory, reserve its rollback slot until the move succeeds; on allocation
+// failure return -1 with the piece still tracked. Releases and placements
+// own the range and must detach it even if splitting runs out of space; in
+// that case the right tail stays mapped with its bytes, excluded from future
+// file moves via [unknown_lo, unknown_hi).
+static inline int vkfb_take(vkfb_tab *t, uintptr_t lo, uintptr_t hi, int back, vkfb_piece *out, uintptr_t *untrack_hi) {
+    if (hi <= lo) return 0;
+    for (int i = 0; i < t->n && t->p[i].lo < hi; i++) {
+        vkfb_piece p = t->p[i];
+        if (p.hi <= lo) continue;
+        uintptr_t a = p.lo > lo ? p.lo : lo;
+        uintptr_t b = p.hi < hi ? p.hi : hi;
+        int left = p.lo < a;
+        int right = p.hi > b;
+        int extra = left + right + back - 1;
+        *untrack_hi = b;
+        if (extra > 0 && !vkfb_tab_room(t, extra)) {
+            if (back) return -1;
+            if (!t->unknown_hi || b < t->unknown_lo) t->unknown_lo = b;
+            if (p.hi > t->unknown_hi) t->unknown_hi = p.hi;
+            *untrack_hi = p.hi;
+            right = 0;
+        }
+        *out = (vkfb_piece){a, b, p.off + (a - p.lo)};
+        if (left) {
+            t->p[i].hi = a;
+            if (right) vkfb_tab_insert(t, b, p.hi, p.off + (b - p.lo));
+        } else if (right) {
+            t->p[i].lo = b;
+            t->p[i].off = p.off + (b - p.lo);
+        } else {
+            memmove(&t->p[i], &t->p[i + 1], (size_t)(t->n - i - 1) * sizeof *t->p);
+            t->n--;
+        }
+        t->reserved += back;
+        return 1;
+    }
+    return 0;
+}
+// Legacy multi-piece cut helper retained for unit tests calling vkfb_cut; delegates to vkfb_take.
 static inline int vkfb_cut(vkfb_tab *t, uintptr_t lo, uintptr_t hi, vkfb_piece *out, int max) {
     int k = 0;
-    for (int i = 0; i < t->n; i++) {
-        vkfb_piece p = t->p[i]; if (p.hi <= lo || p.lo >= hi) continue;
-        uintptr_t a = p.lo > lo ? p.lo : lo, b = p.hi < hi ? p.hi : hi;
-        if (k < max) out[k] = (vkfb_piece){a, b, p.off + (a - p.lo)}; k++;
-        if (p.lo < a && p.hi > b) {   // a hole in the middle: two pieces
-            t->p[i].hi = a;
-            if (!vkfb_tab_add(t, b, p.hi, p.off + (b - p.lo))) return -1;
-        } else if (p.lo < a) t->p[i].hi = a;
-        else if (p.hi > b) { t->p[i].lo = b; t->p[i].off = p.off + (b - p.lo); }
-        else { memmove(&t->p[i], &t->p[i + 1], (size_t)(t->n - i - 1) * sizeof *t->p); t->n--; i--; }
+    uintptr_t cursor = lo;
+    while (cursor < hi) {
+        vkfb_piece p;
+        uintptr_t end = 0;
+        int r = vkfb_take(t, cursor, hi, 0, &p, &end);
+        if (r <= 0) break;
+        if (k < max) out[k] = p;
+        k++;
+        cursor = end > p.hi ? end : p.hi;
     }
     return k;
+}
+// Clip [d, d + n) to piece p and make non-resident whole pages unwritten so a
+// copy from s to d does not fault old file data in. Runs shorter than
+// VKFB_FRESH_RUN pages are left alone and accumulated into *skipped.
+static inline uint64_t vkfb_fresh(int fd, const vkfb_piece *p, uintptr_t d, uintptr_t s, size_t n, size_t *skipped) {
+    uintptr_t a = (d + VKFB_PG - 1) & ~(uintptr_t)(VKFB_PG - 1);
+    uintptr_t e = (d + n) & ~(uintptr_t)(VKFB_PG - 1);
+    uint64_t done = 0;
+    if (d + n < d) return 0;
+    if (a < p->lo) a = p->lo;
+    if (e > p->hi) e = p->hi;
+    if (e <= a) return 0;
+    if (s < e && (n > UINTPTR_MAX - s || s + n > a)) return 0;
+    unsigned char v[512];
+    while (a < e) {
+        size_t k = (e - a) / VKFB_PG < sizeof v ? (e - a) / VKFB_PG : sizeof v;
+        if (mincore((void *)a, k * VKFB_PG, v)) return done;
+        for (size_t i = 0; i < k;) {
+            size_t j = i;
+            while (j < k && !(v[j] & 1)) j++;
+            size_t pages = j - i;
+            if (pages > 0 && pages < VKFB_FRESH_RUN) {
+                if (skipped) *skipped += pages * VKFB_PG;
+            } else if (pages >= VKFB_FRESH_RUN) {
+                if (!vkfb_unwrite(fd, p->off + (a - p->lo) + i * VKFB_PG, pages * VKFB_PG)) {
+                    done += pages * VKFB_PG;
+                }
+            }
+            i = j + 1;
+        }
+        a += k * VKFB_PG;
+    }
+    return done;
 }
 static inline uint64_t vkfb_tab_bytes(const vkfb_tab *t) { uint64_t b = 0; for (int i = 0; i < t->n; i++) b += t->p[i].hi - t->p[i].lo; return b; }
