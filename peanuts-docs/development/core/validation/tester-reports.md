@@ -74,6 +74,11 @@ No tester device has run a build with them yet.
 | 2026-12-20 | *Monster Hunter Rise*, Zip 1 | Poco X7 Pro, Mali-G720 MC7 | system r49p1 | `0.3.0-core.1.5` | `vk-prewarm` `SIGSEGV` (`cmpbe_v2_compile_multiple_shaders`) | `pso_single_slot = true` on `MaliStock` (should fix, not yet proven on `r49p1`) | [Mali](mali.md#tester-reports) |
 | 2026-12-20 | *Monster Hunter Rise*, Zip 2 | Poco X7 Pro, Mali-G720 MC7 | PanVK faux123 v2.0.0 | `0.3.0-core.1.5` | `1526 MiB > 1024 MiB` `.parts` mismatch, SSBO truncation before `-4` | `.parts` cap + unlink in `vka_pso.c` (should fix); 4 MiB SSBO downward mirror routed to `0.1.7` | [Mali](mali.md#tester-reports) |
 | 2026-12-20 | *Monster Hunter Rise*, Zip 3 | Poco X7 Pro, Mali-G720 MC7 | PanVK kbase Mesa 27.0.0-devel (`f434375`) | `0.3.0-core.1.5` | `1,523,099,976 B` `.parts`; OOM line masking `vk-psoprep1` `SIGSEGV` | `.parts` cap + unlink and `prep_guard` reword (should fix, not yet proven on `r49p1`) | [Mali](mali.md#tester-reports) |
+| 2026-12-21 | conformance, Standard | Retroid Pocket 4 Pro, Mali-G77 MC9 | system `r32p1` (Vulkan `1.1.177`) | `0.3.0-core.1.5` | none | `1 PASS / 8 SKIP`, `0` fail, `GenericFallback` / `ShadowBufferPool` | [Mali](mali.md#tester-reports) |
+| 2026-12-21 | *Persona 4 Golden* | Retroid Pocket 4 Pro, Mali-G77 MC9 | system `r32p1` (Vulkan `1.1.177`) | `0.3.0-core.1.5` | black screen | readiness `FAIL` (`Vulkan 1.1`, needs `1.2+`); guarded in `54488d3772` | [Mali](mali.md#tester-reports) |
+| 2026-12-21 | *Persona 4 Golden* | Retroid Pocket 4 Pro, Mali-G77 MC9 | PanVK faux123 v2.0.0 (Mesa 26.3.0-devel) | `0.3.0-core.1.5` | slow (`7.9 fps` avg, `5.2-5.7` steady) | open (HAL): `vkCmdPushDescriptorSetKHR` escalated `52.39 -> 385.69 ms/frame`; `DM_VK_PUSH_DESC=0` candidate | [Mali](mali.md#tester-reports) |
+| 2026-12-21 | *Persona 4 Golden* | Retroid Pocket 4 Pro, Mali-G77 MC9 | PanVK kbase Mesa 27.0.0-devel (`f434375`) | `0.3.0-core.1.5` | colorful glitched screen (`59.8 fps`) | open (driver): `placed maps no`, zero rendering `[RED]` lines | [Mali](mali.md#tester-reports) |
+| 2026-12-21 | *Persona 4 Golden*, run and build | Retroid Pocket 4 Pro, Mali-G77 MC9 | malisx2 0.7.2 (`r44p1`) | `0.3.0-core.1.5` | none (`59.4-60.0 fps`) | nothing to fix; clean `30.9 MiB` / 26 shaders build | [Mali](mali.md#tester-reports) |
 
 ## Before 2026-12-14 (`core-0.1.0` to `core-0.1.4`)
 
