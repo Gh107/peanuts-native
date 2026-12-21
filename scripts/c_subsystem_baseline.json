@@ -152,13 +152,16 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka.h": {
-      "ceiling": 937,
-      "exception": "PR #65 DrawTexture/UBO rounding; V.demote flag; vka_mem_set_gmem_active declaration"
+      "ceiling": 960,
+      "exception": "ASTC 4x4 probe fields, vka_after_drain, vka_scratch_trim_urgent, vka_imem_trim, vka_fileback_bytes, vka_hal_bcn_astc, and vka_bcn_astc_* declarations"
     },
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_acqwait.h": 18,
     "engine/gfx/vk_android/vka_auto.h": 71,
-    "engine/gfx/vk_android/vka_bcn_fallback.c": 74,
+    "engine/gfx/vk_android/vka_bcn_fallback.c": {
+      "ceiling": 405,
+      "exception": "clean-room GPU compute BCn to ASTC 4x4 dispatch (Path A/B, push_desc + aux_desc fallback, serialized compile)"
+    },
     "engine/gfx/vk_android/vka_bind.c": 261,
     "engine/gfx/vk_android/vka_bind.h": 92,
     "engine/gfx/vk_android/vka_block_linear_spv.h": 108,
@@ -176,8 +179,8 @@
     "engine/gfx/vk_android/vka_cubeview.h": 21,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
     "engine/gfx/vk_android/vka_dev.c": {
-      "ceiling": 2069,
-      "exception": "record shaderClipDistance, shaderDemoteToHelperInvocation, and VK_KHR_portability_subset"
+      "ceiling": 2146,
+      "exception": "ASTC 4x4 and Path B format probes, vka_after_drain in vka_fence_cpu, vka_scratch_trim_urgent, weak vka_bcn_astc_destroy"
     },
     "engine/gfx/vk_android/vka_dgate.h": 28,
     "engine/gfx/vk_android/vka_dgates.h": 9,
@@ -247,13 +250,16 @@
     "engine/gfx/vk_android/vka_guest_ext.h": 24,
     "engine/gfx/vk_android/vka_guest_wsi.h": 17,
     "engine/gfx/vk_android/vka_gwrows.h": 25,
-    "engine/gfx/vk_android/vka_hal.c": 481,
+    "engine/gfx/vk_android/vka_hal.c": {
+      "ceiling": 493,
+      "exception": "pass ASTC 4x4 probe fields to rt-gpu-hal and expose vka_hal_bcn_astc"
+    },
     "engine/gfx/vk_android/vka_hal.h": 259,
     "engine/gfx/vk_android/vka_imgdecl.h": 74,
     "engine/gfx/vk_android/vka_imgfam.h": 126,
     "engine/gfx/vk_android/vka_imgmem.c": {
-      "ceiling": 263,
-      "exception": "zero-slack image allocation hook for LowMem tier"
+      "ceiling": 303,
+      "exception": "zero-slack image allocation hook and vka_imem_trim for urgent OS trim"
     },
     "engine/gfx/vk_android/vka_linger.h": 13,
     "engine/gfx/vk_android/vka_livemap.h": 63,
@@ -301,8 +307,8 @@
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": {
-      "ceiling": 3054,
-      "exception": "upstream/dev intake ba5eb6f58a; W5 1024 MiB cap; PSO cache hash+len dedup and tight-RAM prewarm guard"
+      "ceiling": 3855,
+      "exception": "pn_prep_budget_step controller, sharded g_pcl_active, mallopt(M_PURGE), worker recycling, and post-Skip 2560 MiB floor"
     },
     "engine/gfx/vk_android/vka_psogate.h": 73,
     "engine/gfx/vk_android/vka_psoguard.h": 13,
@@ -336,12 +342,18 @@
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
     "engine/gfx/vk_android/vka_shader.c": {
-      "ceiling": 1466,
-      "exception": "upstream/dev intake ba5eb6f58a; pass V.demote capability flag to rt-pso"
+      "ceiling": 1726,
+      "exception": "prepare shader pin/unpin table freeing derived lists and acquire/release handle atomics"
     },
     "engine/gfx/vk_android/vka_shadow.c": 990,
-    "engine/gfx/vk_android/vka_shlib.c": 142,
-    "engine/gfx/vk_android/vka_shlib.h": 41,
+    "engine/gfx/vk_android/vka_shlib.c": {
+      "ceiling": 150,
+      "exception": "vka_shlib_advise_drop MADV_DONTNEED helper guarded on mapped page-aligned files"
+    },
+    "engine/gfx/vk_android/vka_shlib.h": {
+      "ceiling": 42,
+      "exception": "vka_shlib_advise_drop declaration"
+    },
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
     "engine/gfx/vk_android/vka_smap.h": 76,
     "engine/gfx/vk_android/vka_soft.h": 56,
@@ -352,8 +364,8 @@
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
     "engine/gfx/vk_android/vka_tex.c": {
-      "ceiling": 5949,
-      "exception": "RGB9E5 mixed-view VK_EXT_image_compression_control guard; PR 45 unpacking and safety checks"
+      "ceiling": 6327,
+      "exception": "g_retiring_bytes, atomic g_recorded_fence, urgent OS trim bypass, vka_fileback_bytes to texlimit, live-only MemShadow, and ASTC 4x4 transcode hookup"
     },
     "engine/gfx/vk_android/vka_texcontent.h": 30,
     "engine/gfx/vk_android/vka_texfollow.h": 109,
