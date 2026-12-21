@@ -3,7 +3,7 @@
 // by validation. DM_VK_SPV_DIR=<folder of .spv vertex modules> also rewrites each of those (every vec4 input as uint) and validates it. DM_VK_GS_SPV=<a geometry module
 // that writes memory> puts its writes under a per-primitive claim (vka_spv_gs_claim, after the one-invocation subgroup rewrite) and validates it. A small culling
 // geometry shader gets a degenerate primitive where a run emits nothing (vka_spv_gs_fill)
-#include "../../gfx/vk_android/vka_spvpatch.h"
+#include "../../include/pn_pso.h"
 #include "../../include/pn_pso.h"
 #include "../../gfx/vk_android/vka_selftest_spv.h"
 #include <dirent.h>
@@ -448,9 +448,9 @@ int main(void) {
     }
     CHECK(!pn_pso_vin_retype_alloc(SPV_TRI_VERT, n, 4, 0, &on, err, sizeof err), "a location the module does not read is refused");
     CHECK(!pn_pso_vin_retype_alloc(SPV_TRI_VERT, n, 1, 1, &on, err, sizeof err), "a location both uint and int is refused");
-    {   // VKA_VIN_CVT: location 0 (uint) converted (OpConvertUToF, 112) instead of bit-cast (124), location 1 (int) still bit-cast; a converted location not retyped is refused
+    {   // PN_PSO_VIN_CVT: location 0 (uint) converted (OpConvertUToF, 112) instead of bit-cast (124), location 1 (int) still bit-cast; a converted location not retyped is refused
         size_t bn = 0; uint32_t *b = pn_pso_vin_retype_alloc(SPV_TRI_VERT, n, 1, 2, &bn, err, sizeof err);
-        uint32_t *c = pn_pso_vin_retype_alloc(SPV_TRI_VERT, n, 1 | 1u << VKA_VIN_CVT, 2, &on, err, sizeof err);
+        uint32_t *c = pn_pso_vin_retype_alloc(SPV_TRI_VERT, n, 1 | 1u << PN_PSO_VIN_CVT, 2, &on, err, sizeof err);
         CHECK(b && c, "selftest vertex shader not converted: %s", err);
         if (b && c) {
             int cast_all = count_op(b, bn, 124) - count_op(SPV_TRI_VERT, n, 124), conv = count_op(c, on, 112) - count_op(SPV_TRI_VERT, n, 112), cast = count_op(c, on, 124) - count_op(SPV_TRI_VERT, n, 124);
@@ -459,7 +459,7 @@ int main(void) {
             if (val) CHECK(validate(c, on, "selftest vertex converted"), "valid converted SPIR-V");
         }
         free(b); free(c);
-        CHECK(!pn_pso_vin_retype_alloc(SPV_TRI_VERT, n, 1, 2u << VKA_VIN_CVT, &on, err, sizeof err), "a converted location that is not retyped is refused");
+        CHECK(!pn_pso_vin_retype_alloc(SPV_TRI_VERT, n, 1, 2u << PN_PSO_VIN_CVT, &on, err, sizeof err), "a converted location that is not retyped is refused");
     }
     {   // Compacted id %3 on a retyped Input must not clash with pure-literal operands (OpCompositeExtract index 3, OpVectorShuffle 3, OpSwitch case 3)
         static const uint32_t lit_vs[] = {
@@ -561,7 +561,7 @@ int main(void) {
     {   // A float colour output into an integer target (vka_spv_fout_retype): the selftest's fragment shader, its vec4 output at location 0 as uvec4 / ivec4
         size_t fn = sizeof SPV_TRI_FRAG / 4;
         for (int c = 0; c < 2; c++) {
-            uint32_t *f = vka_spv_fout_retype(SPV_TRI_FRAG, fn, c ? 0 : 1, c ? 1 : 0, &on, err, sizeof err);
+            uint32_t *f = pn_pso_fout_retype_alloc(SPV_TRI_FRAG, fn, c ? 0 : 1, c ? 1 : 0, &on, err, sizeof err);
             CHECK(f, "selftest fragment shader output not retyped (%s): %s", c ? "int" : "uint", err);
             if (!f) continue;
             CHECK(count_op(f, on, 124) >= count_op(SPV_TRI_FRAG, fn, 124) + 1, "a bitcast before each store of the output");
@@ -569,8 +569,8 @@ int main(void) {
             if (val) CHECK(validate(f, on, c ? "selftest fragment (int)" : "selftest fragment (uint)"), "valid SPIR-V");
             free(f);
         }
-        CHECK(!vka_spv_fout_retype(SPV_TRI_FRAG, fn, 2, 0, &on, err, sizeof err), "a location the module does not write is refused");
-        CHECK(!vka_spv_fout_retype(SPV_TRI_FRAG, fn, 1, 1, &on, err, sizeof err), "a location both uint and int is refused");
+        CHECK(!pn_pso_fout_retype_alloc(SPV_TRI_FRAG, fn, 2, 0, &on, err, sizeof err), "a location the module does not write is refused");
+        CHECK(!pn_pso_fout_retype_alloc(SPV_TRI_FRAG, fn, 1, 1, &on, err, sizeof err), "a location both uint and int is refused");
     }
     {   // The components a pixel shader's colour outputs write (pn_pso_fout_comps): the selftest's whole vec4 store, and a module that stores only z and w of location 0
         uint8_t m[8]; size_t fn = sizeof SPV_TRI_FRAG / 4;
@@ -593,7 +593,7 @@ int main(void) {
     }
     {   // A geometry shader writing only gl_Position between the selftest's vertex and pixel shaders (vka_spv_gs_link): the pixel input at location 0 added, copied
         size_t gn = sizeof SPV_PASS_GEOM / 4, vn = sizeof SPV_TRI_VERT / 4, fn = sizeof SPV_TRI_FRAG / 4; uint32_t cp = 0, nl = 0;
-        uint32_t *g = vka_spv_gs_link(SPV_PASS_GEOM, gn, SPV_TRI_VERT, vn, SPV_TRI_FRAG, fn, &cp, &nl, &on, err, sizeof err);
+        uint32_t *g = pn_pso_gs_link_alloc(SPV_PASS_GEOM, gn, SPV_TRI_VERT, vn, SPV_TRI_FRAG, fn, &cp, &nl, &on, err, sizeof err);
         CHECK(g && cp == 1 && nl == 0, "geometry shader linked: location 0 copied (copied %#x, null %#x: %s)", cp, nl, err);
         if (g) {
             CHECK(count_op(g, on, 218) == count_op(SPV_PASS_GEOM, gn, 218), "emits as before");
@@ -601,16 +601,16 @@ int main(void) {
             if (val) CHECK(validate(g, on, "gs link"), "linked geometry module valid");
             free(g);
         }
-        g = vka_spv_gs_link(SPV_PASS_GEOM, gn, SPV_FILL_COMP, sizeof SPV_FILL_COMP / 4, SPV_TRI_FRAG, fn, &cp, &nl, &on, err, sizeof err);   // no vertex output there: null
+        g = pn_pso_gs_link_alloc(SPV_PASS_GEOM, gn, SPV_FILL_COMP, sizeof SPV_FILL_COMP / 4, SPV_TRI_FRAG, fn, &cp, &nl, &on, err, sizeof err);   // no vertex output there: null
         CHECK(g && cp == 0 && nl == 1, "an input no earlier stage writes is written null (copied %#x, null %#x: %s)", cp, nl, err);
         if (g && val) CHECK(validate(g, on, "gs link null"), "linked geometry module (null) valid");
         free(g);
-        g = vka_spv_gs_link(SPV_PASS_GEOM, gn, SPV_TRI_VERT, vn, SPV_FILL_COMP, sizeof SPV_FILL_COMP / 4, &cp, &nl, &on, err, sizeof err);   // a next stage with no inputs
+        g = pn_pso_gs_link_alloc(SPV_PASS_GEOM, gn, SPV_TRI_VERT, vn, SPV_FILL_COMP, sizeof SPV_FILL_COMP / 4, &cp, &nl, &on, err, sizeof err);   // a next stage with no inputs
         CHECK(!g && !err[0], "nothing to add: no module, no error (%s)", err);
         size_t at = first_body(SPV_PASS_GEOM, gn);
         for (int bad = 0; bad < 2; bad++) {   // the first body instruction 0 words long (the copy loop never moved on), then 16384 (the copy read past the module)
             uint32_t *m = malloc(gn * 4); memcpy(m, SPV_PASS_GEOM, gn * 4); m[at] = (m[at] & 0xffff) | (bad ? 0x4000u << 16 : 0);
-            g = vka_spv_gs_link(m, gn, SPV_TRI_VERT, vn, SPV_TRI_FRAG, fn, &cp, &nl, &on, err, sizeof err);
+            g = pn_pso_gs_link_alloc(m, gn, SPV_TRI_VERT, vn, SPV_TRI_FRAG, fn, &cp, &nl, &on, err, sizeof err);
             CHECK(!g && err[0], "gs link: a body instruction of %u words taken (%s)", m[at] >> 16, err);
             free(g); free(m);
         }
@@ -639,10 +639,10 @@ int main(void) {
     if (gs) {
         FILE *f = fopen(gs, "rb"); CHECK(f, "%s not readable", gs);
         if (f) { fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f); uint32_t *w = malloc((size_t)sz); size_t nw = fread(w, 1, (size_t)sz, f) / 4; fclose(f);
-            int ch = 0; size_t sn = 0; uint32_t *sg = vka_spv_subgroup_single(w, nw, &sn, &ch, err, sizeof err); if (sg) { free(w); w = sg; nw = sn; }
-            int found = vka_spv_gs_claim(w, nw, 255, NULL, NULL, err, sizeof err);
+            int ch = 0; size_t sn = 0; uint32_t *sg = pn_pso_subgroup_single_alloc(w, nw, &sn, &ch, err, sizeof err); if (sg) { free(w); w = sg; nw = sn; }
+            int found = pn_pso_gs_claim_alloc(w, nw, 255, NULL, NULL, err, sizeof err);
             CHECK(found >= 0, "%s: memory writes counted (%s)", gs, err);
-            uint32_t *x = NULL; size_t xn = 0; int r = found > 0 ? vka_spv_gs_claim(w, nw, 255, &x, &xn, err, sizeof err) : -1;
+            uint32_t *x = NULL; size_t xn = 0; int r = found > 0 ? pn_pso_gs_claim_alloc(w, nw, 255, &x, &xn, err, sizeof err) : -1;
             if (found > 0) CHECK(r == found && x, "claim module made (%s)", err);
             if (x) {
                 CHECK(count_op(x, xn, 218) == count_op(w, nw, 218), "emits as before");
@@ -664,7 +664,7 @@ int main(void) {
         fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f); uint32_t *w = malloc((size_t)sz); size_t nw = fread(w, 1, (size_t)sz, f) / 4; fclose(f);
         int reads = count_op(w, nw, 98), writes = count_op(w, nw, 99);
         for (int k = 0; k < 2; k++) {
-            uint32_t *x = vka_spv_img_retype(w, nw, b & ~63u, k ? 0 : 1ull << (b & 63), k ? 1ull << (b & 63) : 0, &on, err, sizeof err);
+            uint32_t *x = pn_pso_img_retype_alloc(w, nw, b & ~63u, k ? 0 : 1ull << (b & 63), k ? 1ull << (b & 63) : 0, &on, err, sizeof err);
             CHECK(x, "%s binding %u not retyped (%s): %s", path, b, k ? "int" : "uint", err);
             if (!x) continue;
             int bc = count_op(x, on, 124) - count_op(w, nw, 124);   // (the module's other images keep theirs as they are)
@@ -673,8 +673,8 @@ int main(void) {
             if (val) CHECK(validate(x, on, path), "%s retyped valid", path);
             free(x);
         }
-        CHECK((b & 63) == 63 || !vka_spv_img_retype(w, nw, b & ~63u, 1ull << 63, 0, &on, err, sizeof err), "%s: binding %u (no storage image) refused", path, (b | 63));
-        CHECK(!vka_spv_img_retype(w, nw, 0, 0, 0, &on, err, sizeof err), "an empty mask refused");
+        CHECK((b & 63) == 63 || !pn_pso_img_retype_alloc(w, nw, b & ~63u, 1ull << 63, 0, &on, err, sizeof err), "%s: binding %u (no storage image) refused", path, (b | 63));
+        CHECK(!pn_pso_img_retype_alloc(w, nw, 0, 0, 0, &on, err, sizeof err), "an empty mask refused");
         printf("t_android_spvpatch: %s binding %u retyped (%d reads, %d writes)\n", path, b, reads, writes);
         free(w);
     }
@@ -688,7 +688,7 @@ int main(void) {
         fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f); uint32_t *w = malloc((size_t)sz); size_t nw = fread(w, 1, (size_t)sz, f) / 4; fclose(f);
         int reads = 0; for (int op = 87; op <= 96; op++) if (op != 89 && op != 90 && op != 93 && op != 94) reads += count_op(w, nw, op);
         for (int k = 0; k < 2; k++) {
-            uint32_t *x = vka_spv_img_retype(w, nw, b & ~63u, k ? 0 : 1ull << (b & 63), k ? 1ull << (b & 63) : 0, &on, err, sizeof err);
+            uint32_t *x = pn_pso_img_retype_alloc(w, nw, b & ~63u, k ? 0 : 1ull << (b & 63), k ? 1ull << (b & 63) : 0, &on, err, sizeof err);
             CHECK(x, "%s texture binding %u not retyped (%s): %s", path, b, k ? "int" : "uint", err);
             if (!x) continue;
             int bc = count_op(x, on, 124) - count_op(w, nw, 124);
@@ -701,7 +701,7 @@ int main(void) {
     }
     {   // A geometry shader that may end a run without emitting (vka_spv_gs_fill): a run that emits nothing emits one degenerate triangle instead; one with streams is left alone
         size_t gn = sizeof GS_CULL / 4;
-        uint32_t *g = vka_spv_gs_fill(GS_CULL, gn, &on, err, sizeof err);
+        uint32_t *g = pn_pso_gs_fill_alloc(GS_CULL, gn, &on, err, sizeof err);
         CHECK(g, "culling geometry shader not filled: %s", err);
         if (g) {
             CHECK(count_op(g, on, 218) == count_op(GS_CULL, gn, 218) + 3, "three more OpEmitVertex: the degenerate triangle (%d)", count_op(g, on, 218));
@@ -712,11 +712,11 @@ int main(void) {
             free(g);
         }
         err[0] = 1;
-        CHECK(!vka_spv_gs_fill(GS_CULL_STREAM, sizeof GS_CULL_STREAM / 4, &on, err, sizeof err) && !err[0], "a geometry shader that emits to a stream is left alone: %s", err);
+        CHECK(!pn_pso_gs_fill_alloc(GS_CULL_STREAM, sizeof GS_CULL_STREAM / 4, &on, err, sizeof err) && !err[0], "a geometry shader that emits to a stream is left alone: %s", err);
     }
     {   // Texture pool reads (pn_pso_pool_fb_alloc): a bit set before each read of the pool, early depth tests where they give the same result
         size_t pn = sizeof SPV_PFB_FRAG / 4; int sites = 0, early = 0;
-        uint32_t *x = pn_pso_pool_fb_alloc(SPV_PFB_FRAG, pn, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
+        uint32_t *x = pn_pso_pool_fb_alloc(SPV_PFB_FRAG, pn, 1, 0, 2, 0, PN_PSO_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
         CHECK(x, "pool reads: not rewritten: %s", err);
         if (x) {
             CHECK(sites == 3, "pool reads: three reads (glslang loads t again for each, so the same-index test in a block does not apply): %d", sites);
@@ -733,15 +733,15 @@ int main(void) {
             free(x);
         }
         x = pn_pso_pool_fb_alloc(SPV_PFB_FRAG, pn, 1, 0, 2, 0, 0, 1, &on, &sites, &early, err, sizeof err);
-        CHECK(x && early == 0 && count_op(x, on, 16) == count_op(SPV_PFB_FRAG, pn, 16), "pool reads: without VKA_PFB_EARLY no mode added");
+        CHECK(x && early == 0 && count_op(x, on, 16) == count_op(SPV_PFB_FRAG, pn, 16), "pool reads: without PN_PSO_PFB_EARLY no mode added");
         if (x && val) CHECK(validate(x, on, "pool reads, late"), "pool reads (late) valid");
         free(x);
         size_t dn = sizeof SPV_PFB_DISCARD / 4;
-        x = pn_pso_pool_fb_alloc(SPV_PFB_DISCARD, dn, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
+        x = pn_pso_pool_fb_alloc(SPV_PFB_DISCARD, dn, 1, 0, 2, 0, PN_PSO_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
         CHECK(x && sites == 1 && early == 0, "pool reads: a discard of its own keeps late tests (sites %d, early %d)", sites, early);
         if (x && val) CHECK(validate(x, on, "pool reads, discard"), "pool reads (discard) valid");
         free(x);
-        x = pn_pso_pool_fb_alloc(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
+        x = pn_pso_pool_fb_alloc(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1, 0, 2, 0, PN_PSO_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
         CHECK(!x && !err[0], "pool reads: a module that reads no pool is left alone (%s)", err);
     }
     {   // vka_spv_input_remap: uv 5 -> 7, tint 6 -> 8, fade (location 0, read through an access chain) a constant (0, 0, 0, 1)
@@ -751,7 +751,7 @@ int main(void) {
             if ((SPV_REMAP_FRAG[i] & 0xffff) == 71 && SPV_REMAP_FRAG[i + 2] == 30 && SPV_REMAP_FRAG[i + 3] == 0 && storage_of(SPV_REMAP_FRAG, rn, SPV_REMAP_FRAG[i + 1]) == 1) v_fade = SPV_REMAP_FRAG[i + 1];
         CHECK(v_uv && v_tint && v_fade, "test module's inputs found");
         uint64_t map = (~0ull & ~(0xfull << 20) & ~(0xfull << 24)) | 7ull << 20 | 8ull << 24;
-        uint32_t *r = vka_spv_input_remap(SPV_REMAP_FRAG, rn, map, &ron, &mv, &cs, err, sizeof err);
+        uint32_t *r = pn_pso_input_remap_alloc(SPV_REMAP_FRAG, rn, map, &ron, &mv, &cs, err, sizeof err);
         CHECK(r, "input remap refused: %s", err);
         if (r) {
             uint32_t a = 0, b = 0;
@@ -763,11 +763,11 @@ int main(void) {
             if (val) CHECK(validate(r, ron, "input remap"), "input remap valid");
             free(r);
         }
-        r = vka_spv_input_remap(SPV_REMAP_FRAG, rn, 0x6543210ull | ~0ull << 28, &ron, &mv, &cs, err, sizeof err);
+        r = pn_pso_input_remap_alloc(SPV_REMAP_FRAG, rn, 0x6543210ull | ~0ull << 28, &ron, &mv, &cs, err, sizeof err);
         CHECK(!r && !err[0], "an identity map changes nothing (%s)", err);
         free(r);
         map = (~0ull & ~(0xfull << 20) & ~(0xfull << 24)) | 7ull << 20 | 7ull << 24;
-        r = vka_spv_input_remap(SPV_REMAP_FRAG, rn, map, &ron, &mv, &cs, err, sizeof err);
+        r = pn_pso_input_remap_alloc(SPV_REMAP_FRAG, rn, map, &ron, &mv, &cs, err, sizeof err);
         CHECK(!r && err[0], "two inputs at one location refused");
         free(r);
         {   // an access chain into the constant input whose result id is past the bound (it was marked in a table of `bound` entries)
@@ -775,7 +775,7 @@ int main(void) {
             const uint32_t ch[5] = {5u << 16 | 65, pt, 0x100000, v_fade, pt};
             uint32_t *m = insert_body(SPV_REMAP_FRAG, rn, ch, 5);
             map = (~0ull & ~(0xfull << 20) & ~(0xfull << 24)) | 7ull << 20 | 8ull << 24;
-            r = vka_spv_input_remap(m, rn + 5, map, &ron, &mv, &cs, err, sizeof err);
+            r = pn_pso_input_remap_alloc(m, rn + 5, map, &ron, &mv, &cs, err, sizeof err);
             CHECK(pt && !r && err[0], "input remap: a chain result past the bound taken (%s)", err);
             free(r); free(m);
         }
@@ -785,7 +785,7 @@ int main(void) {
             char path[1024]; snprintf(path, sizeof path, "%s", rs); char *c = strrchr(path, ':'); uint64_t m2 = c ? strtoull(c + 1, NULL, 16) : ~0ull; if (c) *c = 0;
             FILE *f = fopen(path, "rb"); long sz = f && !fseek(f, 0, SEEK_END) ? ftell(f) : -1;
             uint32_t *x = sz > 20 && !fseek(f, 0, SEEK_SET) ? malloc((size_t)sz) : NULL; size_t xn = x ? fread(x, 1, (size_t)sz, f) / 4 : 0; if (f) fclose(f);
-            r = x ? vka_spv_input_remap(x, xn, m2, &ron, &mv, &cs, err, sizeof err) : NULL;
+            r = x ? pn_pso_input_remap_alloc(x, xn, m2, &ron, &mv, &cs, err, sizeof err) : NULL;
             CHECK(r, "%s: input remap refused: %s", path, err);
             if (r && val) CHECK(validate(r, ron, path), "%s remapped valid", path);
             printf("t_android_spvpatch: %s remapped: moved %#x, constant %#x\n", path, mv, cs);
@@ -793,8 +793,8 @@ int main(void) {
         }
     }
     {   // vka_spv_table_pool: the array at binding 2 over the table at byte 16 of the block at binding 1 becomes a sampler, its two reads go through the pool
-        const vka_tabpool t = {2, 1, 16}; size_t tn = sizeof tab_frag / 4, tout = 0; int sites = 0;
-        uint32_t *x = vka_spv_table_pool(tab_frag, tn, &t, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err);
+        const PnTabPool t = {2, 1, 16}; size_t tn = sizeof tab_frag / 4, tout = 0; int sites = 0;
+        uint32_t *x = pn_pso_table_pool_alloc(tab_frag, tn, &t, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err);
         CHECK(x && sites == 2, "table array read through the pool: %d reads rewritten (%s)", sites, err);
         if (x) {
             uint32_t tv = 0, pool = 0, tvt = 0, samp = 0, rta = 0;
@@ -824,14 +824,14 @@ int main(void) {
                 }
                 CHECK(need == 6 && have == need && !twice, "NonUniform on every pool pointer, image and sampled image: %d of %d (%d twice)", have, need, twice);
             }
-            int fs = 0, fe = 0; size_t fn = 0; uint32_t *y = pn_pso_pool_fb_alloc(x, tout, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &fn, &fs, &fe, err, sizeof err);
+            int fs = 0, fe = 0; size_t fn = 0; uint32_t *y = pn_pso_pool_fb_alloc(x, tout, 1, 0, 2, 0, PN_PSO_PFB_EARLY, 1, &fn, &fs, &fe, err, sizeof err);
             CHECK(y && fs == 2, "the pool reads take the feedback code: %d (%s)", fs, err);
             if (val) CHECK(validate(x, tout, "table through the pool"), "valid SPIR-V");
             if (val && y) CHECK(validate(y, fn, "table through the pool, with feedback"), "valid SPIR-V with the feedback code");
             free(y); free(x);
         }
-        const vka_tabpool combined = {2, 1, 16, 1};
-        x = vka_spv_table_pool(tab_frag, tn, &combined, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err);
+        const PnTabPool combined = {2, 1, 16, 1};
+        x = pn_pso_table_pool_alloc(tab_frag, tn, &combined, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err);
         CHECK(x && sites == 2, "combined handles: both texture and sampler come from the table (%s)", err);
         if (x) {
             uint32_t sp = 0; int reads = 0, marked = 0;
@@ -849,19 +849,19 @@ int main(void) {
             CHECK(sp && reads == 2 && marked == 2, "both sampler reads use the non-uniform pool: %d reads, %d decorated", reads, marked);
             if (val) CHECK(validate(x, tout, "combined handle table through both pools"), "valid combined-handle SPIR-V");
             int fs = 0, fe = 0; size_t fn = 0;
-            uint32_t *y = pn_pso_pool_fb_alloc(x, tout, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &fn, &fs, &fe, err, sizeof err);
+            uint32_t *y = pn_pso_pool_fb_alloc(x, tout, 1, 0, 2, 0, PN_PSO_PFB_EARLY, 1, &fn, &fs, &fe, err, sizeof err);
             CHECK(y && fs == 2, "combined handles keep texture feedback: %d (%s)", fs, err);
             if (val && y) CHECK(validate(y, fn, "combined handles with feedback"), "valid combined handles with feedback");
             free(y); free(x);
         }
-        const vka_tabpool none = {7, 1, 0}; err[0] = 0;
-        CHECK(!vka_spv_table_pool(tab_frag, tn, &none, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err) && !err[0], "a module without the array is left alone, with no error");
-        const vka_tabpool past = {2, 1, 65536};
-        CHECK(!vka_spv_table_pool(tab_frag, tn, &past, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err) && err[0], "a table past the end of its block is refused");
+        const PnTabPool none = {7, 1, 0}; err[0] = 0;
+        CHECK(!pn_pso_table_pool_alloc(tab_frag, tn, &none, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err) && !err[0], "a module without the array is left alone, with no error");
+        const PnTabPool past = {2, 1, 65536};
+        CHECK(!pn_pso_table_pool_alloc(tab_frag, tn, &past, 1, 1, 0, 0xfffff, &tout, &sites, err, sizeof err) && err[0], "a table past the end of its block is refused");
     }
     {   // vka_spv_quad_shfl: the three calls inside a quad become two quad swaps (horizontal, vertical) and a quad broadcast of lane 0, the call across quads stays
         size_t qn = sizeof QSHFL_FRAG / 4, qo = 0; int sites = 0; err[0] = 0;
-        uint32_t *x = vka_spv_quad_shfl(QSHFL_FRAG, qn, &qo, &sites, err, sizeof err);
+        uint32_t *x = pn_pso_quad_shfl_alloc(QSHFL_FRAG, qn, &qo, &sites, err, sizeof err);
         CHECK(x && sites == 3, "quad shuffles: %d calls made quad operations (%s)", sites, err);
         if (x) {
             CHECK(count_op(x, qo, 366) == 2 && count_op(x, qo, 365) == 1, "two OpGroupNonUniformQuadSwap and one OpGroupNonUniformQuadBroadcast");
@@ -873,7 +873,7 @@ int main(void) {
             if (val) CHECK(validate(x, qo, "quad shuffles"), "valid SPIR-V");
             free(x);
         }
-        CHECK(!vka_spv_quad_shfl(tab_frag, sizeof tab_frag / 4, &qo, &sites, err, sizeof err) && !err[0] && !sites, "a module without shuffles is left alone, with no error");
+        CHECK(!pn_pso_quad_shfl_alloc(tab_frag, sizeof tab_frag / 4, &qo, &sites, err, sizeof err) && !err[0] && !sites, "a module without shuffles is left alone, with no error");
     }
     // DM_VK_SPV_DIR=<folder of .spv modules>: each one that reads the pool rewritten (vertex-pipeline stores allowed, early tests asked for) and validated
     const char *pd = getenv("DM_VK_SPV_DIR");
@@ -889,7 +889,7 @@ int main(void) {
             uint32_t *w = malloc((size_t)sz); size_t nw = w ? fread(w, 1, (size_t)sz, f) / 4 : 0; fclose(f);
             if (!w) continue;
             int sites = 0, early = 0; nmod++;
-            uint32_t *x = pn_pso_pool_fb_alloc(w, nw, 1, 0, 2, 0, VKA_PFB_VTX_STORES | VKA_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
+            uint32_t *x = pn_pso_pool_fb_alloc(w, nw, 1, 0, 2, 0, PN_PSO_PFB_VTX_STORES | PN_PSO_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
             CHECK(x || !err[0], "%s: pool reads refused: %s", path, err);
             if (x) { nrw++; if (val) CHECK(validate(x, on, path), "%s pool reads valid", path); free(x); }
             free(w);
@@ -900,7 +900,7 @@ int main(void) {
     // vka_spv_img_floatize: binding 7 raw over RGBA16F (the halves packed on read, unpacked on write), binding 9 formatted (bit-cast); refusals
     {
         size_t nw = sizeof FLOATIZE_CS / 4, on = 0; char err[256] = "";
-        uint32_t *x = vka_spv_img_floatize(FLOATIZE_CS, nw, 0, 1ull << 7 | 1ull << 9, 1ull << 7, 0, &on, err, sizeof err);
+        uint32_t *x = pn_pso_img_floatize_alloc(FLOATIZE_CS, nw, 0, 1ull << 7 | 1ull << 9, 1ull << 7, 0, &on, err, sizeof err);
         CHECK(x, "floatize: %s", err);
         if (x) {
             CHECK(float_images(x, on) == 1 && float_images(FLOATIZE_CS, nw) == 0, "floatize: one float image type of unknown format (3D, storage) for both bindings");
@@ -909,12 +909,12 @@ int main(void) {
             if (val) CHECK(validate(x, on, "floatize"), "floatized module valid");
             free(x);
         }
-        x = vka_spv_img_floatize(FLOATIZE_CS, nw, 0, 1ull << 7 | 1ull << 9, 0, 0, &on, err, sizeof err);
+        x = pn_pso_img_floatize_alloc(FLOATIZE_CS, nw, 0, 1ull << 7 | 1ull << 9, 0, 0, &on, err, sizeof err);
         CHECK(x && count_op(x, on, 12) == count_op(FLOATIZE_CS, nw, 12), "floatize without h4mask: no half packing (%s)", err);
         if (x && val) CHECK(validate(x, on, "floatize, bit-cast only"), "bit-cast only module valid");
         free(x);
-        CHECK(!vka_spv_img_floatize(FLOATIZE_CS, nw, 0, 1ull << 8, 0, 0, &on, err, sizeof err), "floatize: binding 8 (no image) refused");
-        CHECK(!vka_spv_img_floatize(FLOATIZE_CS, nw, 0, 0, 0, 0, &on, err, sizeof err), "floatize: an empty mask refused");
+        CHECK(!pn_pso_img_floatize_alloc(FLOATIZE_CS, nw, 0, 1ull << 8, 0, 0, &on, err, sizeof err), "floatize: binding 8 (no image) refused");
+        CHECK(!pn_pso_img_floatize_alloc(FLOATIZE_CS, nw, 0, 0, 0, 0, &on, err, sizeof err), "floatize: an empty mask refused");
     }
 
     // vka_spv_subgroup_single capability/built-in stripping and vka_spv_gs_link input array reuse
@@ -974,7 +974,7 @@ int main(void) {
             0x00000005, 0x000200f8, 0x0000000a, 0x0004003d, 0x00000007, 0x0000000b, 0x00000002, 0x0003003e, 0x00000003, 0x0000000b, 0x000100fd, 0x00010038
         };
         int chg = 0; size_t sn = 0; char serr[256] = "";
-        uint32_t *s0 = vka_spv_subgroup_single(GS_SG_STRIP, sizeof GS_SG_STRIP / 4, &sn, &chg, serr, sizeof serr);
+        uint32_t *s0 = pn_pso_subgroup_single_alloc(GS_SG_STRIP, sizeof GS_SG_STRIP / 4, &sn, &chg, serr, sizeof serr);
         CHECK(s0 && chg, "subgroup single strips GS (%s)", serr);
         if (s0) {
             int caps = 0, eq_vars = 0;
@@ -988,7 +988,7 @@ int main(void) {
             free(s0);
         }
         chg = 0; sn = 0; serr[0] = 0;
-        uint32_t *s1 = vka_spv_subgroup_single(CS_SG_KEEP, sizeof CS_SG_KEEP / 4, &sn, &chg, serr, sizeof serr);
+        uint32_t *s1 = pn_pso_subgroup_single_alloc(CS_SG_KEEP, sizeof CS_SG_KEEP / 4, &sn, &chg, serr, sizeof serr);
         CHECK(s1 && chg, "subgroup single keeps SubgroupId CS (%s)", serr);
         if (s1) {
             int caps = 0;
@@ -1001,12 +1001,12 @@ int main(void) {
         {   // an access chain into the SubgroupEqMask variable (%3, index %15 = 0) whose result id is past the bound
             const uint32_t ch[5] = {5u << 16 | 65, 18, 0x100000, 3, 15};
             uint32_t *m = insert_body(GS_SG_STRIP, sizeof GS_SG_STRIP / 4, ch, 5); serr[0] = 0;
-            uint32_t *s2 = vka_spv_subgroup_single(m, sizeof GS_SG_STRIP / 4 + 5, &sn, &chg, serr, sizeof serr);
+            uint32_t *s2 = pn_pso_subgroup_single_alloc(m, sizeof GS_SG_STRIP / 4 + 5, &sn, &chg, serr, sizeof serr);
             CHECK(!s2 && serr[0], "subgroup single: a chain result past the bound taken (%s)", serr);
             free(s2); free(m);
         }
         uint32_t copied = 0, nulled = 0; size_t ln = 0; char lerr[256] = "";
-        uint32_t *lg = vka_spv_gs_link(GS_REUSE_IN, sizeof GS_REUSE_IN / 4, VS_LOC0, sizeof VS_LOC0 / 4, FS_LOC0, sizeof FS_LOC0 / 4, &copied, &nulled, &ln, lerr, sizeof lerr);
+        uint32_t *lg = pn_pso_gs_link_alloc(GS_REUSE_IN, sizeof GS_REUSE_IN / 4, VS_LOC0, sizeof VS_LOC0 / 4, FS_LOC0, sizeof FS_LOC0 / 4, &copied, &nulled, &ln, lerr, sizeof lerr);
         CHECK(lg && copied == 1u && nulled == 0, "gs link reuses location 0 input (%s)", lerr);
         if (lg) {
             int in_loc0_vars = 0;
@@ -1045,12 +1045,12 @@ int main(void) {
             0x000200f8, 0x00000030, 0x00040039, 0x0000000d, 0x00000031, 0x0000001d, 0x000100fd, 0x00010038,
         };
         size_t gbn = 0; int gbs = 0; char gbe[200] = "";
-        uint32_t *gb = vka_spv_gmem_bypass(CS_GMEM_BYPASS, sizeof CS_GMEM_BYPASS / 4, 0, 1ull << 1, 1ull << 2, 3, &gbn, &gbs, gbe, sizeof gbe);
+        uint32_t *gb = pn_pso_gmem_bypass_alloc(CS_GMEM_BYPASS, sizeof CS_GMEM_BYPASS / 4, 0, 1ull << 1, 1ull << 2, 3, &gbn, &gbs, gbe, sizeof gbe);
         CHECK(gb && gbs == 1 && !gbe[0], "gmem_bypass rewrote only non-c0 check (sites=%d err=%s)", gbs, gbe);
         if (gb) {
             if (val) CHECK(validate(gb, gbn, "gmem_bypass"), "gmem_bypass valid SPIR-V");
             size_t gbn2 = 0; int gbs2 = 0; gbe[0] = 0;
-            uint32_t *gb2 = vka_spv_gmem_bypass(gb, gbn, 0, 1ull << 1, 1ull << 2, 3, &gbn2, &gbs2, gbe, sizeof gbe);
+            uint32_t *gb2 = pn_pso_gmem_bypass_alloc(gb, gbn, 0, 1ull << 1, 1ull << 2, 3, &gbn2, &gbs2, gbe, sizeof gbe);
             CHECK(!gb2 && gbs2 == 0 && !gbe[0], "gmem_bypass is idempotent (sites=%d err=%s)", gbs2, gbe);
             free(gb2);
             free(gb);
@@ -1203,8 +1203,8 @@ int main(void) {
         o = pn_pso_lower_addr64(&lr, SPV_PFB_FRAG, sizeof SPV_PFB_FRAG / 4);
         CHECK(!o && !lr.why[0] && lr.lowered == 0, "a module without Int64 is left alone, with no error (%s)", lr.why);
         free(o);
-        CHECK(vka_spv_addr64_wanted(-1, 0) == 1 && vka_spv_addr64_wanted(-1, 1) == 0, "unset: the rewrite follows the device's shaderInt64");
-        CHECK(vka_spv_addr64_wanted(1, 1) == 1 && vka_spv_addr64_wanted(0, 0) == 0, "DM_VK_I64_ADDR_LOWER=1 / 0 forces it on / off");
+        CHECK(pn_pso_addr64_wanted(-1, 0) == 1 && pn_pso_addr64_wanted(-1, 1) == 0, "unset: the rewrite follows the device's shaderInt64");
+        CHECK(pn_pso_addr64_wanted(1, 1) == 1 && pn_pso_addr64_wanted(0, 0) == 0, "DM_VK_I64_ADDR_LOWER=1 / 0 forces it on / off");
         // DM_VK_I64_SPV_DIR=<folder of .spv modules>: each one that declares Int64 rewritten and validated, or refused
         const char *idir = getenv("DM_VK_I64_SPV_DIR");
         if (idir) {

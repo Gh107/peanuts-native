@@ -108,7 +108,7 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "vka_wbfollow.h"
 #include "vka_csalias.h"   // PEANUTS: cross-format compute storage image aliasing
 #include "vka_oqsys.h"   // PEANUTS: DM_VK_OQ_SYSMEM
-#include "vka_spvpatch.h"   // PEANUTS: VKA_VIN_CVT (vin_build)
+#include "../../include/pn_pso.h"   // PEANUTS: PN_PSO_VIN_CVT (vin_build)
 #include "../../host/dm_mod.h"   // the vertex hook and the viewport request a mod library may set (vka_vertex_hook, vka_vp_adjust)
 #include <math.h>
 #include <stdio.h>
@@ -2934,7 +2934,7 @@ static void vin_build(const vka_dstate *d, const vka_shader *vs, vka_gkey *k) {
         int want = (int)(vs->e->vin_types >> (2 * loc) & 3), changed = 0, retype = 0, cvt = 0;
         const va_st *a = loc < 16 && (int)loc < d->nattr ? &d->attr[loc] : NULL;
         VkFormat f = a && a->fmt ? vin_format(a->fmt, want, &changed, &retype, &cvt) : VK_FORMAT_UNDEFINED;
-        uint32_t rb = 1u << loc | (cvt ? 1u << (loc + VKA_VIN_CVT) : 0);   // PEANUTS: attributes feed locations 0-15 only, so the high half is free for VKA_VIN_CVT
+        uint32_t rb = 1u << loc | (cvt ? 1u << (loc + PN_PSO_VIN_CVT) : 0);   // PEANUTS: attributes feed locations 0-15 only, so the high half is free for PN_PSO_VIN_CVT
         if (retype == DMSH_VK_TYPE_UINT) k->vin_u |= rb; else if (retype == DMSH_VK_TYPE_SINT) k->vin_s |= rb;
         if (cvt) { static uint64_t cseen[4]; unsigned b = a->fmt & 255; if (!(cseen[b >> 6] >> (b & 63) & 1)) { cseen[b >> 6] |= 1ull << (b & 63);   // PEANUTS: once per format
             VLOG("vertex attribute format %#x (integers read as floats) at location %u of vertex shader %016llx: fetched as VkFormat %d and converted in the shader (DM_VK_VIN_SCALED_CVT)", a->fmt, loc, (unsigned long long)vs->key, f); } }

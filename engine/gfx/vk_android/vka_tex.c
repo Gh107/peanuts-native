@@ -27,7 +27,7 @@
 #include "../../include/pn_texture.h"   // the format plan (pn_tex_*, crates/rt-texture format.rs)
 #include "../../include/pn_memory.h"   // the cache's limit and eviction rules (pn_mem_tl_*, crates/rt-memory texlimit.rs) and DM_VK_MEM_SHADOW (MEM_SH)
 #include "vka_linger.h"   // PEANUTS
-#include "vka_spvpatch.h"
+#include "../../include/pn_pso.h"
 #include "game_profile.h"
 #include "vka_texown.h"
 #include "vka_presentpin.h"   // PEANUTS(upstream-candidate): the present's pin only on a serial miss (engine/host/tests/t_android_presentpin.c)
@@ -4031,7 +4031,7 @@ static int pfb_avail(void) {
 }
 unsigned vka_tex_pfb_flags(void) {
     if (!pfb_avail()) return 0;
-    return pn_tex_pool_fb_flags(V.vstores, VKA_PFB_VTX_STORES, VKA_PFB_EARLY);   // (vertex-pipeline modules report only with vertexPipelineStoresAndAtomics; DM_VK_FORCE_NO_VSTORES: as without)
+    return pn_tex_pool_fb_flags(V.vstores, PN_PSO_PFB_VTX_STORES, PN_PSO_PFB_EARLY);   // (vertex-pipeline modules report only with vertexPipelineStoresAndAtomics; DM_VK_FORCE_NO_VSTORES: as without)
 }
 void vka_tex_pfb_draw(void) { if (atomic_load_explicit(&g_pfb, memory_order_relaxed) > 0) atomic_store_explicit(&g_pfb_any, 1, memory_order_relaxed); }
 void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence) {

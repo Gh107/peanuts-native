@@ -64,7 +64,7 @@ fn loc_of(w: &[u32], loc: u32) -> Option<u32> {
 
 #[test]
 fn remap_moves_and_constifies() {
-    let map = (!0u64 & !(0xfu64 << 20) & !(0xfu64 << 24)) | (7u64 << 20) | (8u64 << 24);
+    let map = (!(0xfu64 << 20) & !(0xfu64 << 24)) | (7u64 << 20) | (8u64 << 24);
     let (out, moved, consts) = input_remap(SPV_REMAP_FRAG, map)
         .expect("should succeed")
         .expect("should rewrite");
@@ -82,7 +82,7 @@ fn remap_identity_errors_and_ffi() {
     let identity = 0x6543210u64 | (!0u64 << 28);
     assert!(input_remap(SPV_REMAP_FRAG, identity).expect("ok").is_none());
 
-    let collide = (!0u64 & !(0xfu64 << 20) & !(0xfu64 << 24)) | (7u64 << 20) | (7u64 << 24);
+    let collide = (!(0xfu64 << 20) & !(0xfu64 << 24)) | (7u64 << 20) | (7u64 << 24);
     assert!(input_remap(SPV_REMAP_FRAG, collide).is_err());
 
     assert!(input_remap(&[], 0).is_err());
@@ -91,7 +91,7 @@ fn remap_identity_errors_and_ffi() {
     let mut m = SPV_REMAP_FRAG.to_vec();
     let end = m.len() - 2;
     m.splice(end..end, [(5u32 << 16) | 65, 0x08, 0x10_0000, 0x0f, 0x08]);
-    let map = (!0u64 & !(0xfu64 << 20) & !(0xfu64 << 24)) | (7u64 << 20) | (8u64 << 24);
+    let map = (!(0xfu64 << 20) & !(0xfu64 << 24)) | (7u64 << 20) | (8u64 << 24);
     assert!(input_remap(&m, map).is_err());
 
     let mut err = [0 as core::ffi::c_char; 128];

@@ -9,17 +9,29 @@ pub mod demote_kill;
 pub mod dual_src;
 pub mod facts;
 pub mod fout_comps;
+pub mod fout_retype;
+pub mod gmem_bypass;
+pub mod gs_claim;
+pub mod gs_fill;
+pub mod gs_link;
 pub mod has_cap;
+pub mod img_floatize;
+pub mod img_retype;
+pub mod input_remap;
+pub mod instance;
 mod layouts;
 mod operands;
 pub mod pool_fb;
 pub mod pos_invariant;
 pub mod precise_depth;
 pub mod pso_cache;
+pub mod quad_shfl;
 pub mod relay_cache;
 pub mod replay;
 pub mod spec_freeze;
 pub mod subgroup_rows;
+pub mod subgroup_single;
+pub mod table_pool;
 mod tf;
 pub mod vin_format;
 pub mod vin_retype;
@@ -37,7 +49,16 @@ pub use facts::{
     pn_pso_facts_note,
 };
 pub use fout_comps::{fout_comps, pn_pso_fout_comps};
+pub use fout_retype::{fout_retype, pn_pso_fout_retype_alloc};
+pub use gmem_bypass::{gmem_bypass, pn_pso_gmem_bypass_alloc};
+pub use gs_claim::{gs_claim, pn_pso_gs_claim_alloc};
+pub use gs_fill::{gs_fill, pn_pso_gs_fill_alloc};
+pub use gs_link::{gs_link, pn_pso_gs_link_alloc};
 pub use has_cap::{has_cap, pn_pso_has_cap};
+pub use img_floatize::{img_floatize, pn_pso_img_floatize_alloc};
+pub use img_retype::{img_retype, pn_pso_img_retype_alloc};
+pub use input_remap::{input_remap, pn_pso_input_remap_alloc};
+pub use instance::{instance, pn_pso_instance_alloc};
 pub use pool_fb::{
     PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES, PoolFbArgs, PoolFbOut, RelayPlan, pn_pso_pool_fb,
     pn_pso_relay_pixel, pn_pso_relay_plan, pn_pso_relay_vertex, pool_fb, relay_pixel, relay_plan,
@@ -54,6 +75,7 @@ pub use pso_cache::{
     prewarm_prefetch_mode_for_ram, prewarm_should_stop, should_save_blob,
     take_post_prewarm_save_due,
 };
+pub use quad_shfl::{pn_pso_quad_shfl_alloc, quad_shfl};
 pub use relay_cache::{
     PnPsoDropModuleFn, PnPsoMakeModuleFn, PnPsoModuleInfo, PnPsoStageInfo, pn_pso_relay_forget,
     pn_pso_relay_init, pn_pso_relay_line, pn_pso_relay_note, pn_pso_stages_pick, pn_pso_twin_add,
@@ -65,6 +87,17 @@ pub use replay::{
 };
 pub use spec_freeze::{pn_pso_spec_freeze, spec_fold, spec_freeze, spec_set};
 pub use subgroup_rows::{pn_pso_subgroup_rows, subgroup_rows};
-pub use vin_format::{pn_pso_vin_format, vin_format};
+pub use subgroup_single::{pn_pso_subgroup_single_alloc, subgroup_single};
+pub use table_pool::{PnTabPool, pn_pso_table_pool_alloc, table_pool};
 pub use tf::{PnTfLayout, xfb};
+pub use vin_format::{pn_pso_vin_format, vin_format};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};
+
+/// Bit offset for integer-to-float vertex input conversion masks (replaces `VKA_VIN_CVT`).
+pub const PN_PSO_VIN_CVT: u32 = 16;
+
+/// Whether a module goes through `pn_pso_lower_addr64`: `sw < 0` auto (`!has_int64`), `0` off, else on.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_addr64_wanted(sw: i32, has_int64: i32) -> i32 {
+    i32::from(if sw < 0 { has_int64 == 0 } else { sw != 0 })
+}

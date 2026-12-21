@@ -359,11 +359,11 @@ pub fn img_retype(
                 if mk_t[c][1] != 0 {
                     o.extend_from_slice(&[(4 << 16) | OP_TYPE_INT, mk_t[c][1], 32, c as u32]);
                 }
-                for n in 2..=4 {
-                    if mk_t[c][n] != 0 {
+                for (n, &tid) in mk_t[c].iter().enumerate().skip(2) {
+                    if tid != 0 {
                         o.extend_from_slice(&[
                             (4 << 16) | OP_TYPE_VECTOR,
-                            mk_t[c][n],
+                            tid,
                             t_ivec[c][1],
                             n as u32,
                         ]);

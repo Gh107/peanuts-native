@@ -8,6 +8,11 @@
 #include <stdbool.h>
 
 /**
+ * Bit offset for integer-to-float vertex input conversion masks (replaces `VKA_VIN_CVT`).
+ */
+#define PN_PSO_VIN_CVT 16
+
+/**
  * Scan bit: module declares `OpCapability ClipDistance`.
  */
 #define PN_PSO_CLIP_CAP (1 << 0)
@@ -161,9 +166,25 @@ typedef struct PnTfLayout {
     uint8_t comp[4][32];
 } PnTfLayout;
 
+/**
+ * Descriptor mapping for one handle-table sampled-image array.
+ */
+typedef struct PnTabPool {
+    uint32_t binding;
+    uint32_t ubo_binding;
+    uint32_t off;
+    uint32_t sampler_binding;
+} PnTabPool;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/**
+ * Whether a module goes through `pn_pso_lower_addr64`: `sw < 0` auto (`!has_int64`), `0` off, else on.
+ */
+int32_t pn_pso_addr64_wanted(int32_t sw,
+                             int32_t has_int64);
 
 /**
  * # Safety
@@ -280,12 +301,161 @@ int32_t pn_pso_fout_comps(const uint32_t *w,
                           uint8_t *comp);
 
 /**
+ * C ABI of [`fout_retype`]. Returns a malloc'd module owned by the caller (release with `free`),
+ * or null with the reason written to `err`.
+ *
+ * # Safety
+ * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `err`) must be
+ * writable for their stated sizes.
+ */
+uint32_t *pn_pso_fout_retype_alloc(const uint32_t *w,
+                                   size_t nw,
+                                   uint32_t umask,
+                                   uint32_t smask,
+                                   size_t *out_nw,
+                                   char *err,
+                                   size_t errn);
+
+/**
+ * C ABI of [`gmem_bypass`]. Returns a `malloc`'d module (release with `free`), or null.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
+ * stated sizes.
+ */
+uint32_t *pn_pso_gmem_bypass_alloc(const uint32_t *w,
+                                   size_t nw,
+                                   uint32_t base_binding,
+                                   uint64_t cbuf_mask,
+                                   uint64_t sbuf_ubo_mask,
+                                   uint32_t gmem_binding,
+                                   size_t *out_nw,
+                                   int *sites,
+                                   char *err,
+                                   size_t errn);
+
+/**
+ * C ABI of [`gs_claim`]. Returns the count of memory writes (`0`: nothing to do, `*out` null),
+ * or `-1` with `err` filled on failure. Passing `out == null` counts without allocating a module.
+ *
+ * # Safety
+ * `w` must be null or contain `nw` readable words. Non-null outputs (`out`, `out_nw`, `err`)
+ * must be writable for their stated sizes.
+ */
+int pn_pso_gs_claim_alloc(const uint32_t *w,
+                          size_t nw,
+                          uint32_t binding,
+                          uint32_t **out,
+                          size_t *out_nw,
+                          char *err,
+                          size_t errn);
+
+/**
+ * C ABI of [`gs_fill`]. Returns a malloc'd module owned by the caller (release with `free`),
+ * or null when nothing needed rewriting (`err` empty) or on error (`err` filled).
+ *
+ * # Safety
+ * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `err`) must be
+ * writable for their stated sizes.
+ */
+uint32_t *pn_pso_gs_fill_alloc(const uint32_t *w,
+                               size_t nw,
+                               size_t *out_nw,
+                               char *err,
+                               size_t errn);
+
+/**
+ * C ABI of [`gs_link`]. Returns a malloc'd module owned by the caller (release with `free`),
+ * or null when nothing needed linking (`err` empty) or on error (`err` filled).
+ *
+ * # Safety
+ * Input pointers must be null or contain the stated number of readable words. Non-null outputs
+ * (`copied`, `nulled`, `out_nw`, `err`) must be writable for their stated sizes.
+ */
+uint32_t *pn_pso_gs_link_alloc(const uint32_t *gw,
+                               size_t gn,
+                               const uint32_t *vw,
+                               size_t vn,
+                               const uint32_t *fw,
+                               size_t fn_,
+                               uint32_t *copied,
+                               uint32_t *nulled,
+                               size_t *out_nw,
+                               char *err,
+                               size_t errn);
+
+/**
  * C ABI of [`has_cap`]: 1 or 0 (also for a null `w` or a panic).
  *
  * # Safety
  * `w` must be null or point to `nw` readable words.
  */
 int32_t pn_pso_has_cap(const uint32_t *w, size_t nw, uint32_t cap);
+
+/**
+ * C ABI of [`img_floatize`]. Returns a `malloc`'d module (release with `free`), or null.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
+ * stated sizes.
+ */
+uint32_t *pn_pso_img_floatize_alloc(const uint32_t *w,
+                                    size_t nw,
+                                    uint32_t base,
+                                    uint64_t fmask,
+                                    uint64_t h4mask,
+                                    uint64_t h2mask,
+                                    size_t *out_nw,
+                                    char *err,
+                                    size_t errn);
+
+/**
+ * C ABI of [`img_retype`]. Returns a malloc'd module owned by the caller (release with `free`),
+ * or null with the reason written to `err`.
+ *
+ * # Safety
+ * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `err`) must be
+ * writable for their stated sizes.
+ */
+uint32_t *pn_pso_img_retype_alloc(const uint32_t *w,
+                                  size_t nw,
+                                  uint32_t base,
+                                  uint64_t umask,
+                                  uint64_t smask,
+                                  size_t *out_nw,
+                                  char *err,
+                                  size_t errn);
+
+/**
+ * C ABI of [`input_remap`]. Returns a `malloc`'d module (release with `free`), or null.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
+ * stated sizes.
+ */
+uint32_t *pn_pso_input_remap_alloc(const uint32_t *w,
+                                   size_t nw,
+                                   uint64_t map,
+                                   size_t *out_nw,
+                                   uint32_t *moved,
+                                   uint32_t *consts,
+                                   char *err,
+                                   size_t errn);
+
+/**
+ * C ABI of [`instance`]. Returns a `malloc`'d module (release with `free`), or null.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
+ * stated sizes.
+ */
+uint32_t *pn_pso_instance_alloc(const uint32_t *w,
+                                size_t nw,
+                                uint32_t binding,
+                                uint32_t loc,
+                                size_t *out_nw,
+                                char *err,
+                                size_t errn);
 
 /**
  * C ABI of [`pool_fb`]. Returns 1 with the rewritten module in `out`, its length in `*out_nw`, the reads given the
@@ -463,6 +633,20 @@ int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t configured,
  * C ABI of [`prewarm_should_stop`].
  */
 bool pn_pso_prewarm_should_stop(uint64_t avail_mb, uint64_t total_ram_mb, uint64_t min_avail_mb);
+
+/**
+ * C ABI of [`quad_shfl`]. Returns a `malloc`'d module (release with `free`), or null.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
+ * stated sizes.
+ */
+uint32_t *pn_pso_quad_shfl_alloc(const uint32_t *w,
+                                 size_t nw,
+                                 size_t *out_nw,
+                                 int *sites,
+                                 char *err,
+                                 size_t errn);
 
 /**
  * C ABI: pixel module `early` has the twin `late` without EarlyFragmentTests; `kind` as [`crate::PoolFbOut::early`]
@@ -670,6 +854,41 @@ int32_t pn_pso_spec_freeze(const uint32_t *w,
  * `w` must be null or point to `nw` readable words.
  */
 int32_t pn_pso_subgroup_rows(const uint32_t *w, size_t nw);
+
+/**
+ * C ABI of [`subgroup_single`]. Returns a malloc'd module owned by the caller (release with
+ * `free`), or null when there is nothing to rewrite (`*changed = 0`, `err` empty) or on error
+ * (`err` filled).
+ *
+ * # Safety
+ * `w` must be null or contain `nw` readable words. Non-null outputs (`out_nw`, `changed`, `err`)
+ * must be writable for their stated sizes.
+ */
+uint32_t *pn_pso_subgroup_single_alloc(const uint32_t *w,
+                                       size_t nw,
+                                       size_t *out_nw,
+                                       int *changed,
+                                       char *err,
+                                       size_t errn);
+
+/**
+ * C ABI of [`table_pool`]. Returns a `malloc`'d module (release with `free`), or null.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. `t` must be null (when `nt <= 0`) or point
+ * to `nt` readable [`PnTabPool`] entries. Non-null outputs must be writable for their stated sizes.
+ */
+uint32_t *pn_pso_table_pool_alloc(const uint32_t *w,
+                                  size_t nw,
+                                  const struct PnTabPool *t,
+                                  int nt,
+                                  uint32_t pool_set,
+                                  uint32_t pool_binding,
+                                  uint32_t max_id,
+                                  size_t *out_nw,
+                                  int *sites,
+                                  char *err,
+                                  size_t errn);
 
 /**
  * 1 for a capture, 0 for none, -1 for an unsupported layout.

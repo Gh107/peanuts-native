@@ -129,14 +129,9 @@ pub fn instance(w: &[u32], binding: u32, loc: u32) -> Result<Option<Vec<u32>>, S
         if op == OP_VARIABLE && first_fn == 0 {
             last_gvar = i;
         }
-        if (op == OP_CONSTANT || op == OP_SPEC_CONSTANT) && len >= 3 && ins[2] < bound {
-            type_of[ins[2] as usize] = ins[1];
-        } else if first_fn != 0
-            && op != OP_FUNCTION
-            && !no_result(op)
-            && len >= 3
-            && ins[2] < bound
-        {
+        let typed_def = (op == OP_CONSTANT || op == OP_SPEC_CONSTANT)
+            || (first_fn != 0 && op != OP_FUNCTION && !no_result(op));
+        if typed_def && len >= 3 && ins[2] < bound {
             type_of[ins[2] as usize] = ins[1];
         }
         i += len;
