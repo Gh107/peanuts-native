@@ -1559,7 +1559,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         try {
             GameLaunchPolicy.TailRead r = GameLaunchPolicy.readLogTail(log, tailSeen, drawing);
             tailSeen = r.newSeen;
-            if (r.firstFrameSeen) drawing = true;   // PEANUTS: [vk] fps: counted at each present (vka_fps.c), also a guest Vulkan game's
+            if (r.firstFrameSeen) drawing = true;   // PEANUTS: [vk] fps: counted at each present (rt-framegen), also a guest Vulkan game's
             String text = r.rawText;
             long from = r.fromOffset;
             if (LogDigest.runFailed(text, from > 0)) failed = true;   // PEANUTS(upstream-candidate): not a game's own "[game] … FATAL" line (LogDigest.runFailed)

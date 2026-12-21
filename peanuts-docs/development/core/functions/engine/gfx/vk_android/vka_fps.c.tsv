@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	gpu_ms			moved	crates/rt-framegen/src/fps.rs::gpu_ms	crates/rt-framegen/src/fps.rs::overlay_window	The Rust overlay counters retain the replay ABI.
+function	nxhost_fps			moved	crates/rt-framegen/src/fps.rs::nxhost_fps	crates/rt-framegen/src/fps.rs::overlay_window	The Rust overlay counters retain the replay ABI.
+function	vka_fps_fg			moved	crates/rt-framegen/src/fps.rs::vka_fps_fg	crates/rt-framegen/src/fps.rs::overlay_window	The Rust overlay counters retain the replay ABI.
+function	vka_fps_note			moved	crates/rt-framegen/src/fps.rs::vka_fps_note	crates/rt-framegen/src/fps.rs::overlay_window	The Rust overlay counters retain the replay ABI.

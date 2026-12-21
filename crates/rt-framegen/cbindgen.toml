@@ -9,6 +9,8 @@ tab_width = 4
 style = "both"
 
 [export]
+# The replay ABI is declared by vka.h and vk_android.h.
+exclude = ["vka_fps_fg", "vka_fps_note", "nxhost_fps"]
 include = [
     "PN_LSFG_MAX_GENERATIONS",
     "PN_LSFG_NMODULES",

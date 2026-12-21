@@ -33,7 +33,7 @@ rt-rendergraph = { path = "../rt-rendergraph", optional = true }
 rt-scheduler = { path = "../rt-scheduler", optional = true }
 rt-pso = { path = "../rt-pso", optional = true }
 rt-texture = { path = "../rt-texture", optional = true }
-rt-framegen = { path = "../rt-framegen", optional = true }
+rt-framegen = { path = "../rt-framegen", optional = true, features = ["native-replay"] }
 rt-companion = { path = "../rt-companion", optional = true }
 serde_json.workspace = true
 conformance = { path = "../conformance" }
