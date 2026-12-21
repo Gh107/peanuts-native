@@ -34,7 +34,7 @@ flowchart TD
 
 ### 1. Shader Library Page Release (`vka_shlib.h`, `vka_shlib.c`)
 
-`vka_shlib_advise_drop(const vka_shlib *L)` issues `madvise((void *)L->base, L->size, MADV_DONTNEED)` on Linux and Android when `L`, `L->base`, and `L->size` are valid. Because the shader library is mapped read-only from disk, dropping clean pages removes them from RSS immediately without affecting the backing file or causing data loss. `vka_shader_lib_advise_drop()` invokes this for the primary library and any loaded mod shader libraries.
+`vka_shlib_advise_drop(const vka_shlib *L)` issues `madvise((void *)L->base, L->size, MADV_DONTNEED)` on Linux and Android only when `L`, `L->mapped`, `L->base`, and `L->size` are valid and `L->base` is 4096-byte aligned. Because the shader library is mapped read-only from disk, dropping clean pages removes them from RSS immediately without affecting the backing file or causing data loss. `vka_shader_lib_advise_drop()` invokes this for the primary library and any loaded mod shader libraries.
 
 ### 2. Per-Shader Prepare Pinning and Derived List Cleanup (`vka_shader.c`)
 
@@ -43,9 +43,10 @@ No fields are added to `vka.h`. An internal mutex-guarded linear-probe hash tabl
 - `vka_shader_pp_pin(vka_shader *s)` increments the shader's active pin count.
 - `vka_shader_pp_unpin(vka_shader *s)` decrements the pin count. When it reaches `0` and dropping is permitted (`vka_shader_pp_allow_drop(1)`), it locks `g_mu`, detaches `s->mods[]` and all derived lists (`vin`, `fout`, `img`, `tex`, `gslink`, `gs_claim`, `frz`), unlocks both mutexes, and destroys unique non-null handles outside the locks.
 - `sh_destroy_mod()` routes destruction through `dsm_pfb()` when the pool-feedback hook is installed so paired late-depth twin modules and relay entries are released instead of leaking.
-- Handle deduplication (`sh_mod_push()`) ensures fallback entries in `vin` and `fout` that alias `s->mods[DMSH_VK_MOD_BASE]` are never double-destroyed.
-- `vka_shader_drop_modules()` now skips only currently pinned shaders instead of skipping every shader with derived lists, detaches under locks, and destroys outside `g_mu`.
-- `s->mods[variant]` and `s->gs_claim` fast-path reads use acquire atomic loads paired with release stores on clear.
+- Handle deduplication (`sh_mod_push()`) ensures fallback entries in `vin` and `fout` that alias `s->mods[DMSH_VK_MOD_BASE]` are never double-destroyed; if the dedup array cannot grow under OOM, the non-aliased derived handle is destroyed immediately rather than leaked.
+- All linear-probe loops in the pin table are bounded by `g_pin_cap`. If allocation fails during `sh_pin_grow()` or a slot cannot be placed, `g_pp_pin_oom` latches on and disables `vka_shader_pp_allow_drop()` and `vka_shader_drop_modules()` so an unpinned in-use shader is never destroyed.
+- `vka_shader_drop_modules()` skips currently pinned shaders instead of skipping every shader with derived lists, detaches under locks, and destroys outside `g_mu`.
+- `s->mods[variant]` and `s->gs_claim` fast-path reads use acquire atomic loads paired with release stores on write and clear, copying winning handles into locals before unlocking `g_mu`.
 - `prog_parts()` pins and unpins shaders strictly on the `pp_prepare()` (`LM_DISCARD`) path across both success and failure returns; background prefetch (`pf_main()`) does not pin or drop.
 
 Dropping during `pp_prepare()` is enabled only when detached prewarm workers are quiesced, no kept pipeline library maps (`L_PRE`, `L_FS`, `L_PREFS`) reference shader modules, and no worker has been marked stuck via `pn_prep_gone()`. If any worker becomes stuck, the supervisor calls `vka_shader_pp_allow_drop(0)` immediately.
@@ -78,25 +79,27 @@ During `pp_prepare()`, newly compiled shader parts go into an empty active shard
 
 On flush (`pp_shard_flush()`):
 
-1. A fresh empty replacement `VkPipelineCache` is created before taking `g_pcl_rw` (when continuing).
-2. Under the `g_pcl_rw` write lock, the supervisor computes the safe `low` watermark across `g_pp_next` and all live `g_pp_cur[]` slots, then swaps `g_pcl_active` to the new empty cache. Because no worker is inside `parts_create()` during the write lock, every program strictly below `low` has completed into the old shard or an earlier shard.
-3. Outside the lock, the old shard is serialized with `vkGetPipelineCacheData()` (so temporary allocation is bounded to the shard size instead of a monolithic cache), written atomically via `pc_write_atomic()` to `<parts>.s<NNNN>.bin`, recorded in `g_shards[]`, and reflected in `<parts>.done` (clamped to `fallback_low` on the final exit flush).
-4. The old shard handle is destroyed with `vkDestroyPipelineCache()`, followed by `heap_purge()` and `vka_shader_lib_advise_drop()`.
+1. If any worker was marked stuck (`pn_prep_gone_any()`), `pp_shard_flush()` bails out before taking `g_pcl_rw` write lock and leaves `.done` untouched.
+2. A fresh empty replacement `VkPipelineCache` is created before taking `g_pcl_rw` (when continuing).
+3. Claiming `g_pp_next` and updating `g_pp_cur[me]` are serialized under a leaf mutex (`g_pp_claim_mu`). Under `g_pcl_rw` write lock, the supervisor computes the safe `low` watermark under `g_pp_claim_mu`, then swaps `g_pcl_active` to the new empty cache. Because no worker is inside `parts_create()` during the write lock, every program strictly below `low` has completed into the old shard or an earlier shard.
+4. Outside the lock, the old shard is serialized with `vkGetPipelineCacheData()` (so temporary allocation is bounded to the shard size instead of a monolithic cache), written atomically via `pc_write_atomic()` to `<parts>.s<NNNN>.bin`, recorded in `g_shards[]`, and reflected in `<parts>.done` (clamped to `fallback_low` on the final exit flush). `.done` is advanced only when the shard write succeeds (or when the final shard is genuinely empty); if `PP_MAX_SHARDS` is reached or a write fails, the watermark does not advance past unpersisted data.
+5. Soft-RSS `PN_PREP_ACT_FLUSH_SHARD` requests are gated by `done_in_shard >= 64 || shard_bytes >= 16 MiB` (unless under `THROTTLE_WAIT`/`STOP` or final flush) to avoid burning shard slots prematurely.
+6. The old shard handle is destroyed with `vkDestroyPipelineCache()`, followed by `heap_purge()` and `vka_shader_lib_advise_drop()`.
 
 At `pcl_open()`:
 
 - Legacy monolithic `<parts>` headers are validated with a 32-byte header read (`shard_header_ok()`) before reading the full file.
 - Discovered `<parts>.s<NNNN>.bin` shards are validated by header and sorted ascending; `g_pcl_shard_next` resumes at `max_idx + 1`.
 - If the stamp mismatches and `legacy + shard_bytes > keep_max`, both legacy and shard files are removed for a clean rebuild.
-- When `total_ram_mb() >= 12288 && !is_panvk && (legacy + shard_bytes) <= 192 MiB`, shards are merged into the in-memory `g_pcl` handle and each temporary shard handle is destroyed immediately (without rewriting a monolithic blob on disk).
+- When `total_ram_mb() >= 12288 && !is_panvk && (legacy + shard_bytes) <= 192 MiB`, shards are merged into the in-memory `g_pcl` handle and each temporary shard handle is destroyed immediately; merged shard files are unlinked once `pcl_save(1)` persists the merged main cache (when `!pn_prep_gone_any()`).
 - Otherwise (low RAM, PanVK, or total above `192 MiB`), shards stay on disk behind a bounded LRU of open `VkPipelineCache` handles (`2` on low RAM or PanVK, `4` on `>= 8 GiB` non-PanVK).
-- In gameplay `parts_create()`, frame-path fetches (`LM_FETCH`, `FAIL_ON_PIPELINE_COMPILE_REQUIRED`) probe only already-open caches and `g_pcl_dt` with zero disk I/O. Non-fetch callers probe `g_pcl_dt` and then cold shards through the bounded LRU before compiling into `g_pcl_dt`.
+- In gameplay `parts_create()`, frame-path fetches (`LM_FETCH`, `FAIL_ON_PIPELINE_COMPILE_REQUIRED`) probe only already-open caches and `g_pcl_dt` with zero disk I/O. Non-fetch callers probe `g_pcl_dt` and then cold shards through the bounded LRU (bailing out before the write lock if `pn_prep_gone_any()`) before compiling into `g_pcl_dt`. Cold-shard LRU evictions do not call `heap_purge()` per eviction.
 - When `g_pcl == NULL` (pure shard mode), `pcl_fold()` loads any existing `<parts>.delta` directly into `g_pcl_dt` so previously compiled gameplay parts are preserved.
 - `pcl_maybe_reclaim()` closes idle open LRU shards alongside `g_pcl` and calls `heap_purge()`.
 
 ### 5. Post-Skip Memory Floor (`nxhost_prewarm_skip`)
 
-In `pg_open()`, `DM_VK_PSO_SKIP_MIN_AVAIL_MB` is read once at startup through `pn_env_get()` (default `2560` MiB; never read on hot paths). When `nxhost_prewarm_skip()` is invoked, it sets `g_pp_skipped = 1` and raises atomic `g_pg_floor` to at least `g_pg_skip_floor` (minimum `2560` MiB) so both `vkpg_low_mem()` and `pn_prep_budget_step()` enforce the higher floor.
+In `pg_open()`, `DM_VK_PSO_SKIP_MIN_AVAIL_MB` is read once at startup through `pn_env_get()` (default `2560` MiB; never read on hot paths), and `g_pg_floor` is raised monotonically via compare-exchange so an earlier `nxhost_prewarm_skip()` floor is never overwritten downward. When `nxhost_prewarm_skip()` is invoked, it sets `g_pp_skipped = 1` and raises atomic `g_pg_floor` to at least `g_pg_skip_floor` (minimum `2560` MiB) so both `vkpg_low_mem()` and `pn_prep_budget_step()` enforce the higher floor.
 
 ### 6. Exit Summary Log
 

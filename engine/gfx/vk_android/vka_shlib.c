@@ -83,7 +83,7 @@ int vka_shlib_open(vka_shlib *L, const char *path, const char *chain, const char
 }
 void vka_shlib_advise_drop(const vka_shlib *L) {
 #if defined(__linux__) || defined(__ANDROID__)
-    if (L && L->base && L->size)
+    if (L && L->mapped && L->base && L->size && (((uintptr_t)L->base & 4095u) == 0))
         madvise((void *)L->base, L->size, MADV_DONTNEED);
 #else
     (void)L;

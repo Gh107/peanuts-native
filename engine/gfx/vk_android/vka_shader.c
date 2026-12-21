@@ -398,6 +398,7 @@ static pthread_mutex_t g_pin_mu = PTHREAD_MUTEX_INITIALIZER;
 static sh_pin_ent *g_pins;
 static size_t g_pin_cap, g_pin_used, g_pin_live;
 static _Atomic int g_pp_drop_ok;
+static _Atomic int g_pp_pin_oom;
 
 static size_t sh_pin_slot(const vka_shader *s, size_t cap) {
     return (size_t)(((uintptr_t)s * 0x9E3779B97F4A7C15ull) >> 17) & (cap - 1);
@@ -406,7 +407,11 @@ static size_t sh_pin_slot(const vka_shader *s, size_t cap) {
 static void sh_pin_grow(void) {
     size_t nc = g_pin_cap ? (g_pin_live * 4 > g_pin_cap ? g_pin_cap * 2 : g_pin_cap) : 64;
     sh_pin_ent *n = calloc(nc, sizeof *n);
-    if (!n) return;
+    if (!n) {
+        atomic_store_explicit(&g_pp_pin_oom, 1, memory_order_release);
+        atomic_store_explicit(&g_pp_drop_ok, 0, memory_order_release);
+        return;
+    }
     for (size_t i = 0; i < g_pin_cap; i++) {
         vka_shader *s = g_pins[i].sh;
         if (!s || s == SH_PIN_TOMB || !g_pins[i].pins) continue;
@@ -422,11 +427,13 @@ static void sh_pin_grow(void) {
 
 static uint32_t sh_pin_count_locked(const vka_shader *s) {
     if (!g_pin_cap || !s) return 0;
-    for (size_t i = sh_pin_slot(s, g_pin_cap);; i = (i + 1) & (g_pin_cap - 1)) {
+    size_t i = sh_pin_slot(s, g_pin_cap);
+    for (size_t step = 0; step < g_pin_cap; step++, i = (i + 1) & (g_pin_cap - 1)) {
         vka_shader *cur = g_pins[i].sh;
         if (!cur) return 0;
         if (cur == s) return g_pins[i].pins;
     }
+    return 0;
 }
 
 static int sh_detach_locked(vka_shader *s, sh_detached *out) {
@@ -457,20 +464,21 @@ static int sh_detach_locked(vka_shader *s, sh_detached *out) {
     return any;
 }
 
-static void sh_mod_push(VkShaderModule *stk, VkShaderModule **heap, size_t *n, size_t *cap, VkShaderModule m) {
-    if (!m) return;
+static int sh_mod_push(VkShaderModule *stk, VkShaderModule **heap, size_t *n, size_t *cap, VkShaderModule m) {
+    if (!m) return 1;
     VkShaderModule *arr = *heap ? *heap : stk;
-    for (size_t i = 0; i < *n; i++) if (arr[i] == m) return;
+    for (size_t i = 0; i < *n; i++) if (arr[i] == m) return 1;
     if (*n == *cap) {
         size_t nc = *cap * 2;
         VkShaderModule *p = *heap ? realloc(*heap, nc * sizeof *p) : malloc(nc * sizeof *p);
-        if (!p) return;
+        if (!p) return 0;
         if (!*heap) memcpy(p, stk, *n * sizeof *p);
         *heap = p;
         *cap = nc;
         arr = p;
     }
     arr[(*n)++] = m;
+    return 1;
 }
 
 static void sh_destroy_mod(VkShaderModule m) {
@@ -482,6 +490,7 @@ static void sh_destroy_mod(VkShaderModule m) {
 static size_t sh_destroy_detached(sh_detached *d);
 
 void vka_shader_pp_allow_drop(int allow) {
+    if (allow && atomic_load_explicit(&g_pp_pin_oom, memory_order_acquire)) allow = 0;
     atomic_store_explicit(&g_pp_drop_ok, allow != 0, memory_order_release);
 }
 
@@ -496,15 +505,18 @@ void vka_shader_pp_pin(vka_shader *s) {
     if (!s) return;
     pthread_mutex_lock(&g_pin_mu);
     if (2 * (g_pin_used + 1) > g_pin_cap) sh_pin_grow();
+    int placed = 0;
     if (g_pin_cap) {
         size_t first_tomb = SIZE_MAX;
-        for (size_t i = sh_pin_slot(s, g_pin_cap);; i = (i + 1) & (g_pin_cap - 1)) {
+        size_t i = sh_pin_slot(s, g_pin_cap);
+        for (size_t step = 0; step < g_pin_cap; step++, i = (i + 1) & (g_pin_cap - 1)) {
             vka_shader *cur = g_pins[i].sh;
             if (!cur) {
                 size_t at = first_tomb != SIZE_MAX ? first_tomb : i;
                 if (at == i) g_pin_used++;
                 g_pins[at] = (sh_pin_ent){s, 1};
                 g_pin_live++;
+                placed = 1;
                 break;
             }
             if (cur == SH_PIN_TOMB) {
@@ -513,9 +525,19 @@ void vka_shader_pp_pin(vka_shader *s) {
             }
             if (cur == s) {
                 g_pins[i].pins++;
+                placed = 1;
                 break;
             }
         }
+        if (!placed && first_tomb != SIZE_MAX) {
+            g_pins[first_tomb] = (sh_pin_ent){s, 1};
+            g_pin_live++;
+            placed = 1;
+        }
+    }
+    if (!placed) {
+        atomic_store_explicit(&g_pp_pin_oom, 1, memory_order_release);
+        atomic_store_explicit(&g_pp_drop_ok, 0, memory_order_release);
     }
     pthread_mutex_unlock(&g_pin_mu);
 }
@@ -526,7 +548,8 @@ void vka_shader_pp_unpin(vka_shader *s) {
     int do_free = 0;
     pthread_mutex_lock(&g_pin_mu);
     if (g_pin_cap) {
-        for (size_t i = sh_pin_slot(s, g_pin_cap);; i = (i + 1) & (g_pin_cap - 1)) {
+        size_t i = sh_pin_slot(s, g_pin_cap);
+        for (size_t step = 0; step < g_pin_cap; step++, i = (i + 1) & (g_pin_cap - 1)) {
             vka_shader *cur = g_pins[i].sh;
             if (!cur) break;
             if (cur != s) continue;
@@ -540,7 +563,8 @@ void vka_shader_pp_unpin(vka_shader *s) {
                     memset(g_pins, 0, g_pin_cap * sizeof *g_pins);
                     g_pin_used = 0;
                 }
-                if (atomic_load_explicit(&g_pp_drop_ok, memory_order_acquire)) {
+                if (atomic_load_explicit(&g_pp_drop_ok, memory_order_acquire) &&
+                    !atomic_load_explicit(&g_pp_pin_oom, memory_order_acquire)) {
                     pthread_mutex_lock(&g_mu);
                     do_free = sh_detach_locked(s, &det);
                     pthread_mutex_unlock(&g_mu);
@@ -558,7 +582,7 @@ void vka_shader_pp_unpin(vka_shader *s) {
 // of which a session draws with a few hundred. Only while no other thread makes pipelines, and no kept pipeline library is keyed by a module. A shader with
 // derived modules (retyped inputs or textures, a geometry claim, folded constants) is left as it is. Returns the modules destroyed
 size_t vka_shader_drop_modules(void) {
-    // Derived lists are detached and destroyed outside g_mu via dsm_pfb for unpinned shaders so pool-fb twins do not leak.
+    if (atomic_load_explicit(&g_pp_pin_oom, memory_order_acquire)) return 0;
     sh_detached *list = NULL;
     size_t count = 0, cap = 0;
     pthread_mutex_lock(&g_pin_mu);
@@ -1083,12 +1107,13 @@ VkShaderModule vka_shader_module(vka_shader *s, int variant) {
             return VK_NULL_HANDLE;
         }
         pthread_mutex_lock(&g_mu);
-        if (s->mods[DMSH_VK_MOD_DUAL]) {
+        VkShaderModule had = __atomic_load_n(&s->mods[DMSH_VK_MOD_DUAL], __ATOMIC_RELAXED);
+        if (had) {
             pthread_mutex_unlock(&g_mu);
             vk.vkDestroyShaderModule(V.dev, mod, NULL);
-            return s->mods[DMSH_VK_MOD_DUAL];
+            return had;
         }
-        s->mods[DMSH_VK_MOD_DUAL] = mod;
+        __atomic_store_n(&s->mods[DMSH_VK_MOD_DUAL], mod, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&g_mu);
         static _Atomic int okc;
         if (atomic_fetch_add(&okc, 1) < 16)
@@ -1101,8 +1126,13 @@ VkShaderModule vka_shader_module(vka_shader *s, int variant) {
     VkShaderModule mod = spv_module(s->lib, s->e, m, s->key, &why, err, sizeof err, NULL, variant);
     if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx variant %d: %s", (unsigned long long)s->key, variant, why); return VK_NULL_HANDLE; }
     pthread_mutex_lock(&g_mu);
-    if (s->mods[variant]) { pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); return s->mods[variant]; }
-    s->mods[variant] = mod;
+    VkShaderModule had = __atomic_load_n(&s->mods[variant], __ATOMIC_RELAXED);
+    if (had) {
+        pthread_mutex_unlock(&g_mu);
+        vk.vkDestroyShaderModule(V.dev, mod, NULL);
+        return had;
+    }
+    __atomic_store_n(&s->mods[variant], mod, __ATOMIC_RELEASE);
     if (variant == VKA_MOD_CENTROID_INPUT) VLOG("pixel shader %016llx: input at location %d interpolated at the centroid (profile centroid_input)", (unsigned long long)s->key, vka_shader_centroid_loc(s->key));
     pthread_mutex_unlock(&g_mu);
     return mod;
@@ -1134,8 +1164,13 @@ VkShaderModule vka_shader_gs_module(vka_shader *s) {
     free(o);
     if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("geometry shader %016llx: module with the claim not made: %s", (unsigned long long)s->key, err); return VK_NULL_HANDLE; }
     pthread_mutex_lock(&g_mu);
-    if (s->gs_claim) { pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); return s->gs_claim; }
-    s->gs_claim = mod;
+    VkShaderModule had = __atomic_load_n(&s->gs_claim, __ATOMIC_RELAXED);
+    if (had) {
+        pthread_mutex_unlock(&g_mu);
+        vk.vkDestroyShaderModule(V.dev, mod, NULL);
+        return had;
+    }
+    __atomic_store_n(&s->gs_claim, mod, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_mu);
     return mod;
 }
@@ -1356,45 +1391,45 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
 }
 static size_t sh_destroy_detached(sh_detached *d) {
     VkShaderModule stk[16], *heap = NULL;
-    size_t n = 0, cap = sizeof stk / sizeof *stk;
+    size_t n = 0, cap = sizeof stk / sizeof *stk, extra = 0;
     for (size_t v = 0; v < sizeof d->mods / sizeof *d->mods; v++) sh_mod_push(stk, &heap, &n, &cap, d->mods[v]);
     sh_mod_push(stk, &heap, &n, &cap, d->gs_claim);
     sh_mod_push(stk, &heap, &n, &cap, d->frz[0]);
     sh_mod_push(stk, &heap, &n, &cap, d->frz[1]);
     for (struct vka_vinmod *v = d->vin; v; ) {
         struct vka_vinmod *nx = v->next;
-        sh_mod_push(stk, &heap, &n, &cap, v->mod);
+        if (!sh_mod_push(stk, &heap, &n, &cap, v->mod)) { sh_destroy_mod(v->mod); extra++; }
         free(v);
         v = nx;
     }
     for (struct vka_vinmod *v = d->fout; v; ) {
         struct vka_vinmod *nx = v->next;
-        sh_mod_push(stk, &heap, &n, &cap, v->mod);
+        if (!sh_mod_push(stk, &heap, &n, &cap, v->mod)) { sh_destroy_mod(v->mod); extra++; }
         free(v);
         v = nx;
     }
     for (struct vka_imgmod *v = d->img; v; ) {
         struct vka_imgmod *nx = v->next;
-        sh_mod_push(stk, &heap, &n, &cap, v->mod);
+        if (!sh_mod_push(stk, &heap, &n, &cap, v->mod)) { sh_destroy_mod(v->mod); extra++; }
         free(v);
         v = nx;
     }
     for (struct vka_texmod *v = d->tex; v; ) {
         struct vka_texmod *nx = v->next;
-        sh_mod_push(stk, &heap, &n, &cap, v->mod);
+        if (!sh_mod_push(stk, &heap, &n, &cap, v->mod)) { sh_destroy_mod(v->mod); extra++; }
         free(v);
         v = nx;
     }
     for (struct vka_gslink *v = d->gslink; v; ) {
         struct vka_gslink *nx = v->next;
-        sh_mod_push(stk, &heap, &n, &cap, v->mod);
+        if (!sh_mod_push(stk, &heap, &n, &cap, v->mod)) { sh_destroy_mod(v->mod); extra++; }
         free(v);
         v = nx;
     }
     VkShaderModule *arr = heap ? heap : stk;
     for (size_t i = 0; i < n; i++) sh_destroy_mod(arr[i]);
     free(heap);
-    return n;
+    return n + extra;
 }
 int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
     VkShaderModule m = vka_shader_fout_module(s, umask, smask);
