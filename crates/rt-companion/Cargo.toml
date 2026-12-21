@@ -13,3 +13,9 @@ crate-type = ["rlib"]
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys.workspace = true

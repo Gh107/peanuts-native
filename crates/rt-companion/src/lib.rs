@@ -8,6 +8,7 @@
 //! - `.pnk` `profile/anchors.toml` strict parser & validator
 
 pub mod anchors;
+mod frametime;
 pub mod host_api;
 pub mod registry;
 

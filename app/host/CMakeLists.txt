@@ -81,6 +81,8 @@ function(pn_rt_link tgt)
     target_compile_definitions(${tgt} PRIVATE PN_HAS_RT_${rt}=1)
   endforeach()
   target_link_libraries(${tgt} PRIVATE "${PN_RT_HOST_LIB}")
+  # The VM looks this up by name, so no C reference pulls it from the archive.
+  target_link_options(${tgt} PRIVATE -Wl,-u,Java_dev_peanuts_Bridge_frameTimes)
 endfunction()
 if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop.h" AND EXISTS "${ROOT}/engine/peanuts/coop/coop.h")   # PEANUTS: a build tree configured with an earlier default
   set(NX_COOP_VENDOR_DIR "${ROOT}/engine/peanuts/coop" CACHE PATH "The portable co-op module's sources (coop.h and its .c files)" FORCE)   # PEANUTS
@@ -109,7 +111,6 @@ list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts.c)   # the companion's reader 
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_nup.c)   # the companion runtime's RomFS provider over a .nup (peanuts_nup.h)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's side of the companion runtime's battery, frame totals and add-on content (rt/shim/shim_services.cpp)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_graph.c)   # the overlay graph's bars painted by the host on every game frame (Bridge.graphRect)
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_frametime.c)   # the time between the game's presented frames, for the launcher's frame-time graph (Bridge.frameTimes)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_audiosync.c)   # the audio renderer's output follows the game's pace (peanuts_audiosync.h)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_audiovoice.c)   # the game's voice play-state changes for the audio follower (peanuts_audiovoice.c)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_gpufloor.c)   # the GPU clock floor on "highest only" KGSL kernels and an earlier first part (peanuts_gpufloor.c)

@@ -1,7 +1,6 @@
-// the ring of the game's presented-frame intervals (engine/peanuts/peanuts_frametime.c), run on a Linux PC: pn_ft_push with given times (the first push only
+// the ring of the game's presented-frame intervals (rt-companion), run on a Linux PC: pn_ft_push with given times (the first push only
 // remembers, a gap over 1 s is not stored but still moves the previous time), the newest-first window of pn_ft_read, the ring's wrap at PN_FT_CAP, and n = 0.
-// The source is included, as the other peanuts tests include theirs; its JNI function is compiled out here (no __ANDROID__).
-#include "../../peanuts/peanuts_frametime.c"
+#include "../../peanuts/peanuts_frametime.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

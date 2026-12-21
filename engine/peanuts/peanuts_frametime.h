@@ -1,4 +1,4 @@
-// the time between the game's own presented frames, in a ring buffer in the host (peanuts_frametime.c), for the launcher's frame-time graph
+// the time between the game's own presented frames, in a ring buffer in the host (rt-companion), for the launcher's frame-time graph
 // (Bridge.frameTimes). Generated frames (frame generation) are not counted: the present path calls peanuts_tick once per shown game frame.
 #pragma once
 #include <stddef.h>

@@ -1,6 +1,5 @@
 // the host's drawing of the overlay's frame-time bars (engine/peanuts/peanuts_graph.c), run on a PC: the background sampled left of the box, the 48 columns and
 // their places, the colours, premultiplied bytes, a short window, a box that does not fit, and the block / frame path with a stand-in for the host's overlay.
-#include "../../peanuts/peanuts_frametime.c"
 #include "../../peanuts/peanuts_graph.c"
 #include <stdio.h>
 
@@ -8,6 +7,7 @@ static int g_fail;
 static void check(int ok, const char *what) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); g_fail += !ok; fflush(stdout); }
 
 static int g_sets, g_set_w, g_set_h; static uint8_t g_set_px[64 * 24 * 4];
+int nxhost_overlay_state(void) { return 0; }
 int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride) {
     (void)stride;
     if (slot == 1 && px && w * h * 4 <= (int)sizeof g_set_px) { memcpy(g_set_px, px, (size_t)w * h * 4); g_set_w = w; g_set_h = h; }

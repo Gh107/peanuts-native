@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	pn_ft_note			moved	crates/rt-companion/src/frametime.rs::pn_ft_note	crates/rt-companion/src/frametime.rs::recent_intervals	The companion owns the interval ring.
+function	pn_ft_push			moved	crates/rt-companion/src/frametime.rs::pn_ft_push	crates/rt-companion/src/frametime.rs::recent_intervals	The companion owns the interval ring.
+function	pn_ft_read			moved	crates/rt-companion/src/frametime.rs::pn_ft_read	crates/rt-companion/src/frametime.rs::recent_intervals	The companion owns the interval ring.
+function	pn_ft_reset			moved	crates/rt-companion/src/frametime.rs::pn_ft_reset	crates/rt-companion/src/frametime.rs::recent_intervals	The companion owns the interval ring.
+function	Java_dev_peanuts_Bridge_frameTimes			moved	crates/rt-companion/src/frametime.rs::Java_dev_peanuts_Bridge_frameTimes	crates/rt-companion/src/frametime.rs::recent_intervals	JNI copies the same bounded window.
