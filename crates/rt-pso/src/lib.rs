@@ -30,6 +30,7 @@ pub mod quad_shfl;
 pub mod relay_cache;
 pub mod replay;
 pub mod spec_freeze;
+mod stamp;
 pub mod subgroup_rows;
 pub mod subgroup_single;
 pub mod table_pool;
