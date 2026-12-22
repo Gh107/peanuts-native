@@ -100,12 +100,12 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 static VkCommandBuffer g_cb; static unsigned g_slot; static int g_prof, g_dyn_filter = 1, g_pass_keep = 1, g_vb_filter = 1;   // g_prof: this draw is timed (vka_draw)
 static int g_prof_all, g_prof_every;   // DM_VK_PROF: every draw timed; the pace line's sample (DM_VK_PACE_PROF): one draw in g_prof_every
 static int g_vin_skip = 1;             // DM_VK_VIN_SKIP (vin_build_kept)
-static int g_vattr_clear = 1;   // DM_VK_VATTR_CLEAR: a BindVertexAttribState replaces the whole attribute state, as the Metal backend does (S.nattr = b->n);
-                                // 0 = the old merge, where the attributes past its count keep the earlier binds' formats and offsets
+static int g_vattr_clear = 1;   // DM_VK_VATTR_CLEAR: a BindVertexAttribState replaces the whole attribute state (S.nattr = b->n); 0: attributes past its count keep the earlier binds'
 uint64_t vka_n_rp;   // render passes the draws opened (vka_exec.c replay statistics)
 static uint64_t g_draws, g_skipped, g_dispatches;
 static uint64_t g_skip_warm;   // PEANUTS: the skips while a pipeline is made in the background (DM_VK_PSO_ASYNC), not a device cause; also counted in g_skipped (vka_warmnote.h)
 static uint64_t g_skip_dev[VKS_N];   // the skips whose cause is the device or its driver (vka_skipwarn.h), also counted in g_skipped; read by vka_draw_skips
+static void skip_no_pipe(void) { g_skipped++; if (vka_pso_last_pending() == 1) g_skip_warm++; else g_skip_dev[VKS_PIPELINE]++; }   // a dispatch's: being made, or refused / left out
 static uint32_t g_claim_words;   // the draw's claim words (an upper bound of its primitives): 0 = its geometry shader takes no claim
 #define SKIPD(c, ...) do { g_skip_dev[c]++; SKIP(__VA_ARGS__); } while (0)   // (SKIP, counted as a device cause)
 #define SKIP(...) do { g_skipped++; static _Atomic int n_; if (atomic_fetch_add(&n_, 1) < 4) VRED(__VA_ARGS__); return; } while (0)
@@ -3817,7 +3817,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     vka_layout lay; if (!vka_layout_of(sh, 1, &lay)) SKIP("dispatch skipped: no pipeline layout");
     VkPipeline p = vka_cs_pipeline_frame(sh[5], &lay);   // (VK_NULL_HANDLE while being made in the background, DM_VK_CS_ASYNC: the dispatch skipped)
     if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
-    if (!p) { g_skipped++; if (vka_pso_last_pending()) g_skip_warm++; else g_skip_dev[VKS_PIPELINE]++; return; }   // PEANUTS: g_skip_warm
+    if (!p) { skip_no_pipe(); return; }   // PEANUTS: g_skip_warm
     d->b.dispatch[0] = (uint32_t)dp->x; d->b.dispatch[1] = (uint32_t)dp->y; d->b.dispatch[2] = (uint32_t)dp->z; d->b.nvn2 = (uint32_t)vka_nvn2();
     VkBuffer ib = VK_NULL_HANDLE; VkDeviceSize io = 0;
     if (dp->ind && (!vka_gpu_addr(dp->ind, 12, &ib, &io) || (io & 3))) SKIPU(UNP_INDIRECT, dp->ind, /* PEANUTS: counted + virtual pool */ "indirect dispatch arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)dp->ind);
@@ -3840,7 +3840,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (g_diag & PN_VKB_DIAG_DISP_OBJ) pn_vkb_diag_objects(sh[5]->key, (const PnVkbRes *)g_wk.r[5], g_wk.n[5]);   // DM_VK_DISP_OBJ
     p = img_retype(sh[5], &lay, p);
-    if (!p) { g_skipped++; g_skip_warm++; return; }   // PEANUTS: its retyped variant is being made in the background
+    if (!p) { skip_no_pipe(); return; }   // PEANUTS: its retyped variant is being made in the background
     {   // DM_VK_BIND_LOG=<hex key>[,…]: the binding records of those compute shaders' dispatches (the first 12 in all) (what each binding is bound to), to follow a pass's inputs and outputs
         static _Atomic int nb;
         if (bindlog_hit(sh[5]->key, 0) && atomic_fetch_add(&nb, 1) < 12)

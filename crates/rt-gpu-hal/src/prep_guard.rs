@@ -15,8 +15,9 @@
 //! (it is detached, and when the driver returns it ends without touching the step), and Play anyway starts the game.
 //!
 //! The files keep the layout the C guard wrote: `.inflight` = magic, then one hash per slot; `.skip` = magic, count,
-//! hashes; native-endian 64-bit words.
+//! hashes; native-endian 64-bit words. The pipelines made outside the step have a guard of their own, `compile_guard.rs`.
 
+use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -31,7 +32,7 @@ pub const PN_PREP_SKIP_MAX: usize = 256;
 const MAGIC: u64 = 0x3147_5050_5350_4e50;
 const INFLIGHT_BYTES: usize = 8 * (1 + PN_PREP_SLOTS);
 
-fn words(b: &[u8]) -> impl Iterator<Item = u64> + '_ {
+pub(crate) fn words(b: &[u8]) -> impl Iterator<Item = u64> + '_ {
     b.chunks_exact(8)
         .map(|c| u64::from_ne_bytes(c.try_into().unwrap_or([0; 8])))
 }
@@ -63,17 +64,17 @@ pub fn read_skip(b: &[u8]) -> Vec<u64> {
     w.take(n).collect()
 }
 
-fn bytes(ws: &[u64]) -> Vec<u8> {
+pub(crate) fn bytes(ws: &[u64]) -> Vec<u8> {
     ws.iter().flat_map(|w| w.to_ne_bytes()).collect()
 }
 
 #[cfg(unix)]
-fn put(f: &File, b: &[u8], off: u64) {
+pub(crate) fn put(f: &File, b: &[u8], off: u64) {
     use std::os::unix::fs::FileExt;
     let _ = f.write_at(b, off);
 }
 #[cfg(windows)]
-fn put(f: &File, b: &[u8], off: u64) {
+pub(crate) fn put(f: &File, b: &[u8], off: u64) {
     use std::os::windows::fs::FileExt;
     let _ = f.seek_write(b, off);
 }
@@ -87,11 +88,23 @@ static SKIP_PATH: Mutex<Option<String>> = Mutex::new(None);
 /// up only by swapping the time it read for `GIVEN_UP`, the thread leaves its program by swapping in 0.
 static SINCE: [AtomicU64; PN_PREP_SLOTS] = [const { AtomicU64::new(0) }; PN_PREP_SLOTS];
 static PROGRAM: [AtomicU64; PN_PREP_SLOTS] = [const { AtomicU64::new(0) }; PN_PREP_SLOTS];
+/// Which thread it is, for the compile lock.
+static THREAD: [AtomicU32; PN_PREP_SLOTS] = [const { AtomicU32::new(0) }; PN_PREP_SLOTS];
 /// The threads given up (bit per slot), the limit (ms; 0: never) and how many were given up.
 static GONE: AtomicU32 = AtomicU32::new(0);
 static STUCK_MS: AtomicU64 = AtomicU64::new(0);
 static SLOW: AtomicU32 = AtomicU32::new(0);
 const GIVEN_UP: u64 = u64::MAX;
+/// In `SINCE`: the thread waits for its turn in the driver (`compile_lock.rs`), its time stands still.
+const WAITING: u64 = u64::MAX - 1;
+thread_local! {
+    /// The slot whose program this thread is in.
+    #[allow(
+        clippy::missing_const_for_thread_local,
+        reason = "it is const; the lint misreads the pthread key expansion Android gets"
+    )]
+    static ME: Cell<Option<usize>> = const { Cell::new(None) };
+}
 
 fn now_ns() -> u64 {
     static T0: OnceLock<Instant> = OnceLock::new();
@@ -110,7 +123,7 @@ fn write_skip(path: &str, list: &[u64]) -> bool {
     true
 }
 
-fn open_rw(p: &str) -> Option<File> {
+pub(crate) fn open_rw(p: &str) -> Option<File> {
     let mut o = OpenOptions::new();
     o.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -185,8 +198,10 @@ pub extern "C" fn pn_prep_slot(me: c_int, h: u64) {
         return;
     }
     let k = me as usize;
+    ME.set((h != 0).then_some(k));
     if h != 0 {
         PROGRAM[k].store(h, Ordering::Relaxed);
+        THREAD[k].store(crate::compile_guard::thread(), Ordering::Relaxed);
         SINCE[k].store(now_ns(), Ordering::Release);
     } else if SINCE[k].swap(0, Ordering::AcqRel) == GIVEN_UP {
         GONE.fetch_or(1 << k, Ordering::AcqRel);
@@ -196,6 +211,26 @@ pub extern "C" fn pn_prep_slot(me: c_int, h: u64) {
     {
         put(f, &h.to_ne_bytes(), 8 * (1 + me as u64));
     }
+}
+
+/// Runs `turn`, which waits for this thread's turn in the driver. The wait is no part of the time its program takes: a
+/// healthy program behind others would be given up just as it begins.
+pub(crate) fn waiting<T>(turn: impl FnOnce() -> T) -> T {
+    let Some(since) = ME.get().map(|k| &SINCE[k]) else {
+        return turn();
+    };
+    let began = since.load(Ordering::Acquire);
+    let now = now_ns();
+    // (a thread given up already stays so)
+    let stopped = began != GIVEN_UP
+        && since
+            .compare_exchange(began, WAITING, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok();
+    let r = turn();
+    if stopped {
+        since.store(now_ns() - now.saturating_sub(began), Ordering::Release);
+    }
+    r
 }
 
 /// Whether the step goes on without thread `me`: it was given up before, or it has been inside one program for longer
@@ -217,7 +252,7 @@ pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
     if since == GIVEN_UP {
         return true;
     }
-    if since == 0 || limit == 0 || now_ns().saturating_sub(since) < limit.saturating_mul(1_000_000)
+    if since == 0 || since == WAITING || limit == 0 || now_ns().saturating_sub(since) < limit.saturating_mul(1_000_000)
     {
         return false;
     }
@@ -230,6 +265,7 @@ pub extern "C" fn pn_prep_gone(me: c_int) -> bool {
         return false; // it left its program meanwhile
     }
     GONE.fetch_or(bit, Ordering::AcqRel);
+    crate::compile_lock::give_up(THREAD[k].load(Ordering::Relaxed));
     let n = SLOW.fetch_add(1, Ordering::Relaxed) + 1;
     let mut kept = false;
     if let Ok(mut s) = SKIP.lock() {

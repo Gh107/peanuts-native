@@ -21,6 +21,7 @@ static unsigned g_watch_dump_s;   // DM_STALL_DUMP=<s>: dump the threads (no exi
 static void (*g_dump_hook)(void);
 static int (*g_thread_line)(char *b, size_t n);   // the crash thread line (hle_thread.c svc_thread_crashed, set by main.c as the thread dump is)
 static void (*g_wait_dump)(void);
+static void (*g_compile_note)(int sig, uint64_t pc, uint64_t lr);   // the compile guard's word on which compile died (vka_pso.c)
 
 static uint64_t watch_now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -143,10 +144,10 @@ void crash_set_trap_hook(int (*fn)(ucontext_t *uc)) { g_trap_hook = fn; }
 void crash_set_dump_hook(void (*fn)(void)) { g_dump_hook = fn; }
 void crash_set_thread_line(int (*fn)(char *b, size_t n)) { g_thread_line = fn; }
 void crash_set_wait_dump(void (*fn)(void)) { g_wait_dump = fn; }
+void crash_set_compile_note(void (*fn)(int sig, uint64_t pc, uint64_t lr)) { g_compile_note = fn; }
 // Dump the current state on demand (without exiting): the iOS app has no no-progress watchdog, so when the smoke test fails it sends dump through DM_LOG_PORT to trigger this -- what each guest thread is waiting on + the graphics-side wait points, the same thing the watchdog prints
 void crash_dump_now(const char *why) { fprintf(stderr, "[dm] state dump (%s): tick %u / stage %s\n", why, atomic_load(&g_watch_tick), g_watch_stage[atomic_load(&g_watch_stage_idx)]); if (g_dump_hook) g_dump_hook(); if (g_wait_dump) g_wait_dump(); }
-// Only the first crashing thread prints its state: when several threads crash at once (Unity's job threads often do), the dumps used to interleave and the process hung in the dump without exiting.
-// Later threads stop in pause() until the process exits; the first thread re-entering (crashing again while printing, or the SIGALRM of the 15 s safety below) exits at once.
+// Only the first crashing thread prints (the dumps of Unity's job threads interleaved and hung): later ones pause() until the exit; the first one back here (a crash in the dump, the 15 s SIGALRM) exits at once
 static _Atomic uintptr_t g_crash_owner;
 static void crash_gate(int sig) {
     uintptr_t me = (uintptr_t)pthread_self(), none = 0;
@@ -238,6 +239,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         for (int i = 0; i < g_nfault_hook; i++) if (g_fault_hook[i](si->si_addr, is_write, uc)) return;
     }
     crash_gate(sig);
+    if (g_compile_note) g_compile_note(sig, PLAT_UC_PC(uc), PLAT_UC_LR(uc));   // first: the dump below may not come to its end
     // The stderr lock may be held by another thread (stuck or suspended): the fprintf below would hang with it, the time limit's SIGALRM could not end the run, and the log would get nothing.
     // If it still cannot be taken after 1 s, write a single line with write() (pc / lr as module offsets) and exit. When this thread itself holds the lock, ftrylockfile still succeeds (file locks are recursive), unaffected
     for (int i = 0; ftrylockfile(stderr); i++) {
@@ -302,8 +304,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     }
     _exit(128 + sig);
 }
-// The signal alternate stack is per thread: every guest thread must call this when it starts running (only then can the crash state be printed on the alternate stack on a stack overflow)
-// The alternate stack is released when the thread exits: the pthread key destructor is called at thread exit (disable the alternate stack first, then free). The game frequently starts short-lived threads, and without releasing each one leaks 64 KiB.
+// Per thread: every guest thread calls this when it starts, else a stack overflow prints no crash state. Freed by the key's destructor at thread exit: games start many short threads, 64 KiB each
 static pthread_key_t g_altstack_key;
 static pthread_once_t g_altstack_once = PTHREAD_ONCE_INIT;
 static void altstack_free(void *p) { stack_t off = {.ss_flags = SS_DISABLE}; sigaltstack(&off, 0); free(p); }
@@ -318,8 +319,7 @@ void crash_install(void) {
     crash_thread_init();
     struct sigaction sa = {.sa_sigaction = on_crash, .sa_flags = SA_SIGINFO | SA_ONSTACK};
     sigaction(SIGALRM, &sa, 0);
-    // Both watchdogs are turned on only when a test explicitly sets DM_WATCH / DM_WATCH_STALL: the product (the player launches from the desktop, no environment variables) turns on neither.
-    // Found by reading the code: iOS main.m did setenv DM_WATCH=30 by default → the player's launch was killed by SIGALRM at 30 s; the no-progress watchdog defaulted to 15 s → the pause menu (ticks stopped) was killed at 15 s
+    // Both watchdogs only when a test sets DM_WATCH / DM_WATCH_STALL. On by default (iOS once), they ended a player's run at 30 s and the pause menu (ticks stopped) at 15 s
     const char *watch = pn_env_get("DM_WATCH"), *stall = pn_env_get("DM_WATCH_STALL");
     if (watch) alarm(atoi(watch));
     // PEANUTS: DM_STALL_DUMP

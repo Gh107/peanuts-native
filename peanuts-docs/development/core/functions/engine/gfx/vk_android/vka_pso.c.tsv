@@ -11,3 +11,7 @@ branch	if (fs && variant == DMSH_VK_MOD_UINT_MIXED && k->samples <= 1 && s->key 
 function	shard_cmp			gone			replaced by shard_discover walking the fixed slots in index order
 function	mem_avail_mb			gone			replaced by vka_hal_mem_avail_mb (rt-gpu-hal pn_hal_memory_sample), the same reading
 function	total_ram_mb			gone			replaced by pn_mem_total_mb_cached (rt-memory), the same cached reading
+function	heavy_add			moved	crates/rt-gpu-hal/src/heavy.rs::pn_heavy_add	crates/rt-gpu-hal/src/heavy.rs::long_shaders_are_kept_in_the_file_once	
+function	heavy_has			moved	crates/rt-gpu-hal/src/heavy.rs::pn_heavy_has	crates/rt-gpu-hal/src/heavy.rs::long_shaders_are_kept_in_the_file_once	
+function	pso_heavy_ms			gone			replaced by the constant PN_PSO_GATE_HEAVY_MS it returned, read by pso_heavy_ns
+function	vkf_int_class			moved	crates/rt-pso/src/zonly.rs::pn_pso_vk_int_class	crates/rt-pso/src/zonly.rs::integer_formats_by_class	

@@ -13,8 +13,7 @@
 #include <stdatomic.h>
 #include <sys/uio.h>
 
-// Reserve one whole block of guest address space, partitioned the Horizon way (address values are the real addresses returned by the host's mmap).
-// It only takes address space, not memory.
+// Reserve one whole block of guest address space (no memory), partitioned the Horizon way (address values are the real addresses returned by the host's mmap).
 // Size 5 GB: the game needs the first 1 GB (alias region, stacks) + one whole heap block (application memory pool of 3285 MiB, see APP_POOL below),
 // about 4.2 GB in total; on iOS without the "extended virtual addressing" entitlement a single reservation can be at most 6 GB
 // (read on a real device: 6 GB succeeds, 7 GB fails), so it cannot be made any wider --
@@ -957,6 +956,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         LOG("Break#%d reason=%#llx Result=%#x svc at %s+%#llx", ++nb, regs[0], res, mm ? mm->name : "?", orig_addr);
         dm_backtrace(regs[29]);
         if (regs[0] & 0x80000000ull) return 0;   // notification only, can continue
+        { void pn_compile_ended(void); pn_compile_ended(); }   // an exit of its own: a background compile it cuts off is no crash of the driver's
         _exit(42);
     }
     // GetSystemTick: the tick in x0, as Horizon and libnx's svcGetSystemTick have it (no Result). x0 used to be 0 (the SDK reads cntpct_el0 instead, a gate):

@@ -4,7 +4,7 @@
 
 Field logs captured on a **Poco X7 Pro** (`2412DPC0AG`, MediaTek `MT6899`, **Mali-G720 MC7**, Android 17 / API 37, driver `v1.r49p1-03bet0`) running *Monster Hunter Rise* (`0100B04011742000`) and standard conformance exposed three generic reliability defects affecting high-shader-count titles across both proprietary Mali (`MaliStock`) and Mesa PanVK drivers:
 
-1. **Concurrent shader-compiler `SIGSEGV` on `MaliStock`:** Solved by enabling `pso_single_slot: turnip || mali_stock` in `crates/rt-gpu-hal/src/defaults.rs` while preserving `prewarm_threads > 0` and the `DM_VK_PSO_SLOTS` override.
+1. **Shader-compiler `SIGSEGV` on `MaliStock`:** open. `pso_single_slot` (2026-12-20) did not stop it: the crash came back on 2026-12-22, and the frame path had made pipelines beside the single slot, so neither a race nor one bad pipeline is ruled out. Both are answered since: one lock around every compile on Arm's r49 driver (`compile_lock.rs`), and a pipeline the driver crashed in is left out at the next start (`compile_guard.rs`). Not yet run on that phone.
 2. **Asymmetric `.parts` pipeline-cache cap (`1024 MiB`):** Solved by sharing one `PL_MAX_BYTES = 1024 MiB` constant across both `pl_slurp` (load) and `pcl_save` (save) in `engine/gfx/vk_android/vka_pso.c`, refusing saves at or above the cap before allocating (and after `vkGetPipelineCacheData` returns) and unlinking oversized `.parts` / `.parts.delta` files on load.
 3. **False-positive `[oom-line]` reports in `prep_guard`:** Solved by rewording `ended_line` in `crates/rt-gpu-hal/src/prep_guard.rs` from `out of memory?` to `low memory or driver crash?` so native driver crashes during shader preparation are no longer misclassified as low-memory kills.
 
@@ -170,7 +170,7 @@ MHR Zip 2 on Poco X7 Pro (`PanVK faux123 v2.0.0`) also reproduced the same stora
   - `vka_pso.c` passed Android NDK syntax checking at `3002/3002` lines in `984e7e226a` (`0` net line growth; `3018` lines at current HEAD).
   - `engine/include/pn_gpu_hal.h` remains byte-identical with `cbindgen`.
 - **Re-run on the Poco X7 Pro (`r49p1-03bet0`) with `core-0.1.6`, 2026-12-22:**
-  - `pso_single_slot = true` on `MaliStock` **does not stop the crash.** The game died five times in a row at the same address (`libGLES_mali.so+0x1f62680` below `cmpbe_v2_compile_multiple_shaders`), now on the background compile thread `vk-psoasync`, with `DM_VK_PSO_SLOTS=1` in effect. A race between compiles is therefore not the cause, or not the only one; one pipeline that crashes the compiler by itself is more likely. The preset stays on, because two compiles at once have not been shown to be safe either.
+  - `pso_single_slot = true` on `MaliStock` **does not stop the crash.** The game died five times in a row at the same address (`libGLES_mali.so+0x1f62680` below `cmpbe_v2_compile_multiple_shaders`), now on the background compile thread `vk-psoasync`, with `DM_VK_PSO_SLOTS=1` in effect. The slot covers only background compiles; the frame path made 22 pipelines in the frame around the crash, so a race stays possible beside one pipeline that crashes the compiler by itself. The preset stays on, because two compiles at once have not been shown to be safe either.
   - The preparing step now finishes with PanVK (Mesa 27.0.0-devel), so the shared `PL_MAX_BYTES` cap and the removal of oversized files work there.
 - **Unproven on `r49p1` hardware:**
   - Updated `prep_guard` wording **should** stop masking native driver `SIGSEGV` crashes as false-positive `[oom-line]` OOM reports.

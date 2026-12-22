@@ -393,6 +393,18 @@ bool pn_pso_cache_matches(const uint8_t *header,
                           const uint8_t *uuid);
 
 /**
+ * The bytes of the pipeline cache file `path`, 0 when there is none of this driver under `limit` bytes: only its
+ * header is read.
+ * # Safety
+ * `path` must be null or NUL-terminated and `uuid` null or 16 readable bytes.
+ */
+size_t pn_pso_cache_file_bytes(const char *path,
+                               size_t limit,
+                               uint32_t vendor,
+                               uint32_t device,
+                               const uint8_t *uuid);
+
+/**
  * Accept exactly the writer's .s%04u.bin suffix. Noncanonical aliases must
  * neither occupy a second slot nor change the order returned by discovery.
  * # Safety
@@ -1675,6 +1687,12 @@ int32_t pn_pso_vin_retype(const uint32_t *w,
  * Returns `true` when `vk_format` is a supported unsigned normalized or sRGB colour format.
  */
 bool pn_pso_zonly_fixed(uint32_t vk_format);
+
+/**
+ * A `VkFormat`'s class for colour outputs: 1 UINT, 2 SINT, 0 the rest (float, normalized, scaled). Each UINT format of
+ * the core list is followed by its SINT twin.
+ */
+int32_t pn_pso_vk_int_class(uint32_t vk_format);
 
 /**
  * Returns a bitmask of colour targets (bits `0..8`) whose pixel shader output is float-class.

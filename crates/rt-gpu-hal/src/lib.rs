@@ -8,12 +8,15 @@ pub mod budget;
 pub mod caps_off;
 pub mod clear_readback;
 pub mod compat;
+pub mod compile_guard;
+pub mod compile_lock;
 pub mod defaults;
 pub mod device_facts;
 pub mod floor_beat;
 pub mod glattr;
 pub mod guard;
 pub mod hal;
+pub mod heavy;
 pub mod live;
 pub mod pace;
 pub mod panel;
@@ -77,6 +80,13 @@ pub use tlsig::{
     pn_hal_tlsig_take, PnHalTlsigEnt, PnHalTlsigRing, PnHalTlsigSeen, PN_HAL_TLSIG_N,
     PN_HAL_TLSIG_SEMS,
 };
+pub use compile_guard::{
+    pn_compile_crashed, pn_compile_ended, pn_compile_enter, pn_compile_kind, pn_compile_leave, pn_compile_open,
+    PnCompileDriver, PN_COMPILE_BUSY, PN_COMPILE_COMPUTE, PN_COMPILE_LEFT_OUT, PN_COMPILE_NOWAIT, PN_COMPILE_OFF,
+    PN_COMPILE_OPTIMIZED, PN_COMPILE_PARTS, PN_COMPILE_PIPELINE,
+};
+pub use compile_lock::{pn_compile_busy, pn_compile_lock_install, pn_compile_lock_slots};
+pub use heavy::{pn_heavy_add, pn_heavy_has, pn_heavy_load};
 pub use prep_guard::{
     pn_prep_budget_step, pn_prep_gone, pn_prep_gone_any, pn_prep_open, pn_prep_skip, pn_prep_slot,
     pn_prep_threads, prep_budget_step, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram,

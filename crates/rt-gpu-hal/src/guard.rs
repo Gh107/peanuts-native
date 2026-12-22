@@ -361,6 +361,7 @@ pub extern "C" fn pn_guard_hold(on: bool) {
     if STOPPED.load(Ordering::Relaxed) || HELD.swap(on, Ordering::Relaxed) == on {
         return; // another thread got here first
     }
+    crate::compile_guard::hold(on);
     let Some(l) = g.as_mut() else { return };
     if on {
         if let Some(p) = l.state.open.take() {
@@ -378,6 +379,7 @@ pub extern "C" fn pn_guard_hold(on: bool) {
 /// lives on after it (a program switch whose next activity fails to start) runs without the guard until it ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_guard_stop() {
+    crate::compile_guard::pn_compile_ended();
     let Ok(mut g) = GUARD.lock() else { return };
     STOPPED.store(true, Ordering::Relaxed);
     HELD.store(true, Ordering::Relaxed);

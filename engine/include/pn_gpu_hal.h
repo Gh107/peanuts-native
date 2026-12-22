@@ -55,6 +55,60 @@
 #define PN_COMPAT_GRACE_DAYS 90
 
 /**
+ * What a slot holds. A linked pipeline and its optimized twin are told apart: the linked one stays when only the other
+ * cannot be made.
+ */
+#define PN_COMPILE_PIPELINE 0
+
+#define PN_COMPILE_OPTIMIZED 1
+
+#define PN_COMPILE_PARTS 2
+
+#define PN_COMPILE_COMPUTE 3
+
+/**
+ * [`pn_compile_enter`]: compile without a record (the guard is off or every slot is taken).
+ */
+#define PN_COMPILE_OFF -1
+
+/**
+ * [`pn_compile_enter`]: do not compile.
+ */
+#define PN_COMPILE_LEFT_OUT -2
+
+/**
+ * [`pn_compile_enter`] with [`PN_COMPILE_NOWAIT`]: another compile holds the driver (`compile_lock.rs`), so queue the
+ * pipeline; a cache-only try made all the same is answered as a miss.
+ */
+#define PN_COMPILE_BUSY -3
+
+/**
+ * Added to the kind: the caller can queue the pipeline instead of waiting for another thread's compile.
+ */
+#define PN_COMPILE_NOWAIT 256
+
+/**
+ * Compiles recorded at once; the engine has fewer threads that compile.
+ */
+#define PN_COMPILE_SLOTS 32
+
+/**
+ * Pipelines left out or suspected at most, the oldest out first.
+ */
+#define PN_COMPILE_LIST_MAX 64
+
+/**
+ * Hits at which a pipeline is left out: what a crash in the driver's code on its own thread gives at once.
+ */
+#define PN_COMPILE_HITS 2
+
+/**
+ * The page: magic, stamp, state, crash (signal and thread), the crash's place, whether compiles overlapped where they
+ * must not, 2 free; then the slots.
+ */
+#define PN_COMPILE_WORDS 512
+
+/**
  * Layout version of `PnBackendDefaults`; bump on any field change.
  */
 #define PN_BACKEND_DEFAULTS_VERSION 9
@@ -594,6 +648,35 @@ typedef const char *(*PnCompatGetFn)(const char*);
 typedef void (*PnCompatSetFn)(const char*, const char*);
 
 /**
+ * The driver and the shaders the lists belong to.
+ */
+typedef struct PnCompileDriver {
+    /**
+     * The device's name, for the log.
+     */
+    const char *name;
+    /**
+     * The shader translator's version (`DMSH_VK_CHAIN`).
+     */
+    const char *chain;
+    /**
+     * `pipelineCacheUUID`, 16 bytes: it changes with every build of a driver.
+     */
+    const uint8_t *uuid;
+    /**
+     * A function of the driver: a crash in the library that holds it is the driver's.
+     */
+    const void *entry;
+    /**
+     * The shader library (`vka_shader_lib_id`).
+     */
+    uint64_t library;
+    uint32_t vendor;
+    uint32_t device;
+    uint32_t version;
+} PnCompileDriver;
+
+/**
  * Typed per-backend defaults. `true` means the switch is on when nothing sets it.
  */
 typedef struct PnBackendDefaults {
@@ -709,6 +792,11 @@ typedef struct PnBackendDefaults {
      * The host-event timeline probe is skipped (the GPU signals timelines).
      */
     bool skip_timeline_probe;
+    /**
+     * Every call into the driver's shader compiler, on every thread, one at a time (`compile_lock.rs`). `DM_VK_PSO_SLOTS`
+     * of 2 or more turns it off.
+     */
+    bool compile_lock;
     /**
      * `DM_VK_PRESENT_GATE_WAIT` default in milliseconds.
      */
@@ -1424,6 +1512,90 @@ uintptr_t pn_compat_line(char *out,
                          uintptr_t n);
 
 /**
+ * Opens the guard beside the pipeline cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): judges what the last run left in
+ * flight and starts this run's page. Without a cache file there is no guard.
+ *
+ * # Safety
+ * `base` must be null or NUL-terminated; `driver` null or valid, its strings NUL-terminated or null, its `uuid` 16
+ * bytes or null.
+ */
+void pn_compile_open(const char *base,
+                     bool on,
+                     const struct PnCompileDriver *driver);
+
+/**
+ * This thread is about to compile the `n` shaders at `shaders` (each a pointer to the shader's library key, null for a
+ * stage the pipeline lacks) with the pipeline state of `len` bytes at `state`. Returns the token for
+ * [`pn_compile_leave`], [`PN_COMPILE_OFF`], or [`PN_COMPILE_LEFT_OUT`]: the caller goes on without the pipeline, as it
+ * does without one the driver refused. The first refusal of each is one `[RED]` line. `kind` may carry
+ * [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
+ *
+ * # Safety
+ * `shaders` must hold `n` pointers, each null or to a readable `uint64_t`, and `state` `len` readable bytes (either may
+ * be null with a count of 0).
+ */
+int pn_compile_enter(uint32_t kind,
+                     const uint64_t *const *shaders,
+                     uint32_t n,
+                     const void *state,
+                     uintptr_t len);
+
+/**
+ * How a pipeline is made whole ahead of its draws (the prewarm). With pipeline libraries (`libraries`) that is the same
+ * compile as the optimized twin a draw's linked pipeline gets later, so a crash in it leaves out the twin alone; a mesh
+ * pipeline is never linked.
+ */
+uint32_t pn_compile_kind(bool prewarm,
+                         bool libraries,
+                         bool mesh);
+
+/**
+ * The driver returned from the compile `token` stands for. `done`: it compiled (made or refused), so a suspect is one no
+ * more; not after a cache-only try that missed, whose compile is still to come.
+ */
+void pn_compile_leave(int token,
+                      bool done);
+
+/**
+ * The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Only
+ * atomics and `gettid`. A second crash changes nothing.
+ */
+void pn_compile_crashed(int sig,
+                        uint64_t pc,
+                        uint64_t lr);
+
+/**
+ * The run ends by itself or on the player's word (`pn_guard_stop`): what is in flight is no death.
+ */
+void pn_compile_ended(void);
+
+/**
+ * Replaces the entries of the replay's function table that make pipelines, for the crash guard's record, and where the
+ * driver needs it (`on`: `PnBackendDefaults.compile_lock`) those of its pipeline caches too, all behind the lock.
+ * Before any other wrapper goes over them, so that both are around the driver's function alone.
+ *
+ * # Safety
+ * The five point to the table's entries for `vkCreateGraphicsPipelines`, `vkCreateComputePipelines`,
+ * `vkCreatePipelineCache`, `vkGetPipelineCacheData` and `vkMergePipelineCaches`, null or the driver's.
+ */
+void pn_compile_lock_install(bool on,
+                             void **graphics,
+                             void **compute,
+                             void **new_,
+                             void **data,
+                             void **merge_);
+
+/**
+ * `DM_VK_PSO_SLOTS` as the player set it, below 0 unset (`vka_pso.c` `gate_cap`, live).
+ */
+void pn_compile_lock_slots(int set);
+
+/**
+ * Whether a compile would have to wait for another now.
+ */
+bool pn_compile_busy(void);
+
+/**
  * A live switch's value, or `default` while it is unset (negative).
  */
 int32_t pn_hal_set_or(int32_t set, uint32_t default_);
@@ -1643,6 +1815,27 @@ uint32_t pn_hal_tex_cache_cap_mb(PnDeviceTier device_tier,
                                  uint32_t tex_cache_budget_mb,
                                  uint32_t mem_avail_mb,
                                  bool pressed);
+
+/**
+ * Whether `key`'s build is known to be long.
+ */
+bool pn_heavy_has(uint64_t key);
+
+/**
+ * Remembers `key`, and in the file beside the pipeline cache `cache` when there is one.
+ *
+ * # Safety
+ * `cache` must be null or NUL-terminated.
+ */
+void pn_heavy_add(const char *cache, uint64_t key);
+
+/**
+ * Reads the file of earlier runs beside `cache`: the shaders known then, -1 without a file.
+ *
+ * # Safety
+ * `cache` must be null or NUL-terminated.
+ */
+int pn_heavy_load(const char *cache);
 
 struct PnMemorySample pn_hal_memory_sample(bool pressure);
 

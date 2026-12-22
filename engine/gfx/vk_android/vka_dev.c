@@ -144,8 +144,6 @@ static void fp_wrap_compiles(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     const struct PnEngineConfig *cfg = vka_rt_cfg();
     g_compile_trace = cfg && cfg->dev.compile_trace ? 1 : 0;
-#else
-    g_compile_trace = 0;
 #endif
     if (vka_fp_guest() && !g_compile_trace) return;
     if ((g_csm = vk.vkCreateShaderModule)) vk.vkCreateShaderModule = fp_csm;
@@ -570,6 +568,8 @@ static int init_once(void) {
     if (V.fb_loop && !vk.vkCmdSetAttachmentFeedbackLoopEnableEXT) V.fb_loop = 0;   // feedback loops
     VLOG("attachment feedback loops (VK_EXT_attachment_feedback_loop_layout + _dynamic_state): %s", V.fb_loop ? "on: a draw sampling its own attachment says so (DM_VK_FB_LOOP=0: off)" :
          x_fbl ? "extensions without the features" : !want_fbl ? "off (DM_VK_FB_LOOP=0 or DM_VK_NO_FB_LOOP=1)" : "not on this device");
+    pn_compile_lock_install(vka_hal_defaults()->compile_lock, (void **)&vk.vkCreateGraphicsPipelines, (void **)&vk.vkCreateComputePipelines,
+                            (void **)&vk.vkCreatePipelineCache, (void **)&vk.vkGetPipelineCacheData, (void **)&vk.vkMergePipelineCaches);   // innermost: around the driver's function alone
     fp_wrap_compiles();
     push_storage_install();
     wd_wrap();

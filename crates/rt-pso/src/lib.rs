@@ -140,7 +140,7 @@ pub use tbuf_atomic::{
 pub use tf::{PnTfLayout, xfb};
 pub use vin_format::{pn_pso_vin_format, vin_format};
 pub use vin_retype::{pn_pso_vin_retype, vin_retype};
-pub use zonly::{pn_pso_zonly_fixed, pn_pso_zonly_float_outs, pn_pso_zonly_targets};
+pub use zonly::{pn_pso_vk_int_class, pn_pso_zonly_fixed, pn_pso_zonly_float_outs, pn_pso_zonly_targets};
 
 /// Bit offset for integer-to-float vertex input conversion masks (replaces `VKA_VIN_CVT`).
 pub const PN_PSO_VIN_CVT: u32 = 16;

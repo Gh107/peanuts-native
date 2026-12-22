@@ -204,11 +204,14 @@ static void *test_crash_thread(void *p) {
 // ---- The host thread ----
 static struct { int argc; char **argv; } g_run;
 static _Atomic int g_started;
+#pragma weak pn_compile_ended
+void pn_compile_ended(void);
 static void *host_thread(void *p) {
     (void)p; prctl(PR_SET_NAME, "nxhost");
     fprintf(stderr, "[nxlaunch] nxhost_main starts on its own thread (%u MiB stack)\n", HOST_STACK >> 20);
     int rc = nxhost_main(g_run.argc, g_run.argv);
     fprintf(stderr, "[nxlaunch] nxhost_main returned %d: the game ended\n", rc);
+    if (pn_compile_ended) pn_compile_ended();   // a background compile the exit cuts off is no crash of the driver's (crates/rt-gpu-hal compile_guard.rs)
     { char b[48]; size_t n = rec_str(b, 0, "state=host_exit\nrc="); if (rc < 0) { b[n++] = '-'; n = rec_num(b, n, (unsigned long long)-(long long)rc, 0); } else n = rec_num(b, n, (unsigned)rc, 0); b[n++] = '\n'; exit_append(b, n); }
     struct timespec ts = {0, 300000000}; nanosleep(&ts, NULL);   // logcat_tail's last lines
     _exit(rc);   // the host cannot be started twice in one process: the game process ends with it

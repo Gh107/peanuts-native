@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// The guard of the pipelines made outside the preparing step: every way a run can end, and its files. A death is a new
+// open: the page is in the file at every moment, as the mapping's is on the phone.
+
+use std::ffi::{CString, c_int, c_void};
+use std::path::{Path, PathBuf};
+use std::ptr::null;
+use std::sync::{Mutex, MutexGuard};
+
+use rt_gpu_hal::compile_guard::{
+    Compile, Entry, PN_COMPILE_COMPUTE, PN_COMPILE_HITS, PN_COMPILE_LEFT_OUT, PN_COMPILE_LIST_MAX,
+    PN_COMPILE_OFF, PN_COMPILE_OPTIMIZED, PN_COMPILE_PIPELINE, PN_COMPILE_SLOTS, PN_COMPILE_WORDS,
+    PnCompileDriver, app_build, claim, clear, driver_code, judge, list_bytes, merge, module_at,
+    open, pn_compile_crashed, pn_compile_ended, pn_compile_enter, pn_compile_kind,
+    pn_compile_leave, pn_compile_open, read_list, set_driver,
+};
+use rt_gpu_hal::guard::pn_guard_hold;
+
+const SEGV: c_int = 11;
+const ALARM: c_int = 14;
+
+/// The guard is process-wide: the tests that open it run one at a time, each in a folder of its own.
+static LOCK: Mutex<()> = Mutex::new(());
+
+struct Run {
+    dir: PathBuf,
+    base: CString,
+    driver: u32,
+    library: u64,
+    _one: MutexGuard<'static, ()>,
+}
+
+impl Run {
+    fn new(name: &str) -> Self {
+        let one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("pn-compile-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = CString::new(dir.join("pc.bin").to_str().unwrap()).unwrap();
+        let r = Self {
+            dir,
+            base,
+            driver: 49,
+            library: 7,
+            _one: one,
+        };
+        r.start(true);
+        r
+    }
+
+    /// A new start: the run before ended here, however the test left it.
+    fn start(&self, on: bool) {
+        pn_compile_leave(0, false); // (a new process has no compile under way on this thread)
+        let uuid = [3u8; 16];
+        let d = PnCompileDriver {
+            name: c"GPU".as_ptr(),
+            chain: c"c05270ff846b".as_ptr(),
+            uuid: uuid.as_ptr(),
+            entry: null(),
+            library: self.library,
+            vendor: 1,
+            device: 2,
+            version: self.driver,
+        };
+        // SAFETY: valid pointers for the call.
+        unsafe { pn_compile_open(self.base.as_ptr(), on, &d) };
+        set_driver(&[(0x1000, 0x2000), (0x5000, 0x6000)]);
+    }
+
+    fn file(&self, ext: &str) -> PathBuf {
+        self.dir.join(format!("pc.bin.{ext}"))
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Asks the guard for a pipeline and, unless it is left out, goes into the driver with it (as the table's entry does):
+/// the slot, or the guard's answer.
+fn enter_kind(kind: u32, vs: u64, state: u32) -> c_int {
+    let fs = vs + 1;
+    let sh: [*const u64; 3] = [&vs, null(), &fs];
+    // SAFETY: three pointers, null or valid, and four bytes.
+    let t =
+        unsafe { pn_compile_enter(kind, sh.as_ptr(), 3, (&raw const state).cast::<c_void>(), 4) };
+    if t < 0 {
+        return t;
+    }
+    let what = Compile::of(kind, &[vs, 0, fs], &state.to_ne_bytes());
+    claim(&what).map_or(PN_COMPILE_OFF, |i| i as c_int)
+}
+
+/// Back from the driver.
+fn leave(slot: c_int, done: bool) {
+    if let Ok(i) = usize::try_from(slot) {
+        clear(i);
+    }
+    pn_compile_leave(0, done);
+}
+
+/// An address in the driver's code, and one in the engine's.
+const IN_DRIVER: u64 = 0x1800;
+const IN_ENGINE: u64 = 0x9000;
+
+fn enter(vs: u64) -> c_int {
+    enter_kind(PN_COMPILE_PIPELINE, vs, 0)
+}
+
+/// Whether the pipeline is left out; a compile that is not is made.
+fn out(vs: u64) -> bool {
+    let t = enter(vs);
+    leave(t, true);
+    t == PN_COMPILE_LEFT_OUT
+}
+
+fn words(p: &Path) -> Vec<u64> {
+    std::fs::read(p)
+        .unwrap()
+        .chunks_exact(8)
+        .map(|c| u64::from_ne_bytes(c.try_into().unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_clean_exit_leaves_nothing_out() {
+    let r = Run::new("clean");
+    for _ in 0..3 {
+        assert!(!out(1), "made");
+        r.start(true);
+    }
+    for _ in 0..3 {
+        assert!(enter(1) >= 0);
+        pn_compile_ended(); // Stop, or the host returned, with a background compile in flight
+        r.start(true);
+        pn_guard_hold(true); // (the page's state back to a run's, as a new process has it)
+        pn_guard_hold(false);
+    }
+    assert!(!out(1));
+    assert!(!r.file("skip").exists());
+}
+
+#[test]
+fn a_crash_on_a_compiling_thread_leaves_out_its_pipeline_alone() {
+    let r = Run::new("known");
+    assert!(enter(1) >= 0);
+    std::thread::spawn(|| {
+        assert!(enter(3) >= 0);
+        pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    })
+    .join()
+    .unwrap();
+    pn_compile_crashed(SEGV, IN_DRIVER, 0); // a later one on another compiling thread is not the cause
+    r.start(true);
+    assert!(out(3), "one crash is enough");
+    assert!(!out(1), "in flight at the crash, innocent");
+    assert_eq!(
+        enter_kind(PN_COMPILE_PIPELINE, 3, 1),
+        0,
+        "the same shaders with another state"
+    );
+    leave(0, true);
+    assert_eq!(
+        enter_kind(PN_COMPILE_OPTIMIZED, 3, 0),
+        0,
+        "its optimized twin is a compile of its own"
+    );
+    leave(0, true);
+    r.start(true);
+    assert!(out(3), "and at every later start");
+}
+
+#[test]
+fn a_crash_on_an_unknown_thread_takes_two_hits() {
+    let r = Run::new("unknown");
+    for hit in 1..=2 {
+        assert!(enter(1) >= 0 && enter(3) >= 0, "hit {hit}: still compiled");
+        // the driver's own compiler thread
+        std::thread::spawn(|| pn_compile_crashed(SEGV, IN_DRIVER, 0))
+            .join()
+            .unwrap();
+        r.start(true);
+    }
+    assert!(out(1) && out(3));
+}
+
+#[test]
+fn a_crash_elsewhere_blames_no_compile() {
+    let r = Run::new("elsewhere");
+    assert!(enter(1) >= 0);
+    let mut page = words(&r.file("inflight"));
+    let stamp = page[1];
+    assert_eq!(judge(&page, stamp).len(), 1, "killed: suspected");
+    page[3] = (SEGV as u64) << 32 | 0xffff;
+    assert_eq!(
+        judge(&page, stamp),
+        [],
+        "a crash on another thread outside the driver"
+    );
+    page[4] = 1;
+    assert_eq!(
+        judge(&page, stamp)[0].1,
+        1,
+        "in the driver, on a thread of its own: suspected"
+    );
+}
+
+#[test]
+fn a_kill_is_forgiven_once_and_a_made_pipeline_is_cleared() {
+    let r = Run::new("kill");
+    assert!(enter(1) >= 0);
+    r.start(true);
+    assert!(!out(1), "one kill leaves nothing out, and it was made now");
+    assert!(enter(1) >= 0);
+    r.start(true);
+    let t = enter(1);
+    assert!(t >= 0, "the second kill was not in a row");
+    leave(t, false); // a cache-only try that missed clears no suspect
+    assert!(enter(1) >= 0);
+    pn_compile_crashed(ALARM, 0, 0); // a watchdog ended a compile that hangs
+    r.start(true);
+    assert!(out(1), "two in a row");
+}
+
+#[test]
+fn a_kill_in_the_background_is_no_death() {
+    let r = Run::new("background");
+    pn_guard_hold(true);
+    for _ in 0..3 {
+        assert!(enter(1) >= 0);
+        r.start(true);
+    }
+    pn_guard_hold(false);
+    assert!(!out(1));
+    assert!(!r.file("skip").exists());
+}
+
+#[test]
+fn another_driver_library_or_switch_forgets_the_list() {
+    let mut r = Run::new("driver");
+    let crash = |r: &Run| {
+        assert!(enter(1) >= 0);
+        pn_compile_crashed(SEGV, IN_DRIVER, 0);
+        r.start(true);
+        assert!(out(1));
+    };
+    crash(&r);
+    r.start(false);
+    assert_eq!(
+        enter(1),
+        PN_COMPILE_OFF,
+        "DM_VK_PSO_PREP_GUARD=0 tries it again"
+    );
+    r.start(true);
+    assert!(out(1));
+    r.driver = 50;
+    r.start(true);
+    assert!(!out(1), "a new driver");
+    crash(&r);
+    r.library = 8;
+    r.start(true);
+    assert!(!out(1), "a new shader library");
+    // what a run on the old driver left in flight says nothing about the new one
+    assert!(enter(1) >= 0);
+    pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    r.driver = 51;
+    r.start(true);
+    assert!(!out(1));
+    crash(&r);
+    std::fs::remove_file(r.file("skip")).unwrap(); // the app's Storage page
+    let _ = std::fs::remove_file(r.file("inflight"));
+    r.start(true);
+    assert!(!out(1), "cleared by the player");
+}
+
+#[test]
+fn a_full_list_drops_its_oldest() {
+    let c = |k: u64| Compile::of(PN_COMPILE_COMPUTE, &[k], &[]);
+    let mut list = Vec::new();
+    for k in 0..PN_COMPILE_LIST_MAX as u64 {
+        merge(&mut list, &[(c(k), PN_COMPILE_HITS)]);
+    }
+    merge(&mut list, &[(c(0), 1)]); // hit again: the newest now
+    merge(&mut list, &[(c(1000), 1)]);
+    let has = |k| list.iter().any(|e: &Entry| e.what == c(k));
+    assert!(list.len() == PN_COMPILE_LIST_MAX && has(0) && !has(1) && has(2) && has(1000));
+    assert_eq!(
+        read_list(&list_bytes(&list, 5), 5),
+        list,
+        "the file holds a full list"
+    );
+    assert_eq!(
+        list[PN_COMPILE_LIST_MAX - 2].hits,
+        PN_COMPILE_HITS,
+        "no more hits than it takes"
+    );
+}
+
+#[test]
+fn damaged_and_short_files_hold_nothing_false() {
+    let r = Run::new("damaged");
+    assert!(enter(1) >= 0 && enter(3) >= 0);
+    let mut page = words(&r.file("inflight"));
+    let stamp = page[1];
+    assert_eq!(judge(&page, stamp).len(), 2);
+    assert_eq!(judge(&page[..PN_COMPILE_WORDS - 1], stamp), [], "short");
+    page[8 + 1] ^= 1;
+    assert_eq!(
+        judge(&page, stamp).len(),
+        1,
+        "a damaged slot is left out of it"
+    );
+    page[16] = u64::MAX;
+    assert_eq!(judge(&page, stamp), [], "a slot the run died while filling");
+    page[0] = 0;
+    assert_eq!(judge(&page, stamp), []);
+
+    let mut list = Vec::new();
+    merge(
+        &mut list,
+        &[
+            (Compile::of(0, &[1], &[]), PN_COMPILE_HITS),
+            (Compile::of(0, &[2], &[]), PN_COMPILE_HITS),
+        ],
+    );
+    let b = list_bytes(&list, 5);
+    assert_eq!(
+        read_list(&b[..b.len() - 9], 5),
+        list[..1],
+        "a cut entry goes, the whole one stays"
+    );
+    assert_eq!(read_list(&b, 6), [], "another driver's");
+    let mut bad = b.clone();
+    bad[16 + 9] ^= 1;
+    assert_eq!(read_list(&bad, 5), list[1..]);
+    assert_eq!(read_list(b"text", 5), []);
+
+    for junk in [&b"junk"[..], &[0xff; 9000]] {
+        std::fs::write(r.file("inflight"), junk).unwrap();
+        std::fs::write(r.file("skip"), junk).unwrap();
+        r.start(true);
+        assert!(!out(1) && !out(3));
+        assert!(enter(1) >= 0, "and the guard works on");
+        pn_compile_crashed(SEGV, IN_DRIVER, 0);
+        r.start(true);
+        assert!(out(1));
+    }
+}
+
+#[test]
+fn a_second_process_reads_the_list_and_leaves_the_page_alone() {
+    let r = Run::new("two");
+    let base = r.base.to_str().unwrap();
+    open(base, 9, String::new(), |_| true);
+    assert!(enter(1) >= 0);
+    pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    open(base, 9, String::new(), |_| true);
+    let t = enter(3);
+    let before = words(&r.file("inflight"));
+    open(base, 9, String::new(), |_| false); // the first run still has the file
+    assert!(out(1), "the list holds for both");
+    assert_eq!(enter(5), PN_COMPILE_OFF, "nothing recorded");
+    pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    leave(t, true);
+    assert_eq!(
+        words(&r.file("inflight")),
+        before,
+        "the other run's compile is still in flight there"
+    );
+}
+
+#[test]
+fn threads_have_slots_of_their_own_and_a_full_page_compiles_on() {
+    let r = Run::new("slots");
+    let t: Vec<c_int> = (0..PN_COMPILE_SLOTS as u64)
+        .map(|k| enter(10 * k))
+        .collect();
+    assert_eq!(t, (0..PN_COMPILE_SLOTS as c_int).collect::<Vec<_>>());
+    assert_eq!(enter(7), PN_COMPILE_OFF);
+    for t in t {
+        leave(t, true);
+    }
+    std::thread::scope(|s| {
+        for k in 0..8u64 {
+            s.spawn(move || (0..200).for_each(|i| assert!(!out(1000 * k + i))));
+        }
+    });
+    r.start(true);
+    assert!(!r.file("skip").exists(), "every slot was cleared");
+}
+
+#[test]
+fn a_librarys_addresses_come_from_all_its_mappings() {
+    let maps = "10000-20000 r--p 00000000 fe:01 5  /vendor/lib64/egl/libGPU.so\n\
+                20000-50000 r-xp 00010000 fe:01 5  /vendor/lib64/egl/libGPU.so\n\
+                50000-60000 rw-p 00000000 00:00 0 \n\
+                60000-70000 r-xp 00000000 fe:01 6  /system/lib64/libc.so\n";
+    assert_eq!(
+        module_at(maps, 0x21000),
+        Some(((0x10000, 0x50000), "/vendor/lib64/egl/libGPU.so".to_owned()))
+    );
+    assert_eq!(module_at(maps, 0x55000), None, "no library");
+    assert_eq!(module_at("", 0), None);
+}
+
+#[test]
+fn a_crash_outside_the_drivers_code_needs_two() {
+    let r = Run::new("outside");
+    for crash in [
+        || pn_compile_crashed(SEGV, IN_ENGINE, IN_ENGINE + 8), // the heap's, or ours
+        || pn_compile_crashed(6, IN_ENGINE, IN_ENGINE + 8),    // an abort: no memory left
+    ] {
+        assert!(enter(1) >= 0 && enter(3) >= 0);
+        crash();
+        r.start(true);
+        assert!(!out(1) && !out(3), "once blames nobody for good");
+    }
+    for _ in 0..2 {
+        assert!(enter(1) >= 0);
+        pn_compile_crashed(SEGV, IN_ENGINE, 0);
+        r.start(true);
+    }
+    assert!(
+        out(1),
+        "twice in a row, without the pipeline made in between"
+    );
+    assert!(!out(3));
+    assert!(enter(3) >= 0);
+    pn_compile_crashed(SEGV, IN_ENGINE, IN_DRIVER); // libc, called by the driver
+    r.start(true);
+    assert!(out(3));
+    assert!(enter(5) >= 0);
+    pn_compile_crashed(SEGV, 0x5010, 0); // the driver's compiler, a library of its own
+    r.start(true);
+    assert!(out(5));
+}
+
+#[test]
+fn another_build_of_the_app_is_another_stamp() {
+    let r = Run::new("app");
+    let lib = r.dir.join("base.apk");
+    std::fs::write(&lib, "one").unwrap();
+    let maps = format!(
+        "10000-20000 r-xp 00000000 fe:01 5 {}\n",
+        lib.to_str().unwrap()
+    );
+    let one = app_build(&maps, 0x10010);
+    assert!(
+        one != 0 && one == app_build(&maps, 0x1fff0),
+        "the same at every start"
+    );
+    std::fs::write(&lib, "three").unwrap();
+    assert_ne!(app_build(&maps, 0x10010), one, "an update");
+    assert_eq!(app_build("", 1), 0);
+}
+
+#[test]
+fn a_crash_of_the_prewarms_whole_build_keeps_the_linked_pipeline() {
+    let r = Run::new("prewarm");
+    let ahead = pn_compile_kind(true, true, false);
+    let draw = pn_compile_kind(false, true, false);
+    assert!(enter_kind(ahead, 1, 0) >= 0);
+    pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    r.start(true);
+    assert_eq!(
+        enter_kind(ahead, 1, 0),
+        PN_COMPILE_LEFT_OUT,
+        "not made whole again"
+    );
+    assert_eq!(enter_kind(PN_COMPILE_OPTIMIZED, 1, 0), PN_COMPILE_LEFT_OUT);
+    let t = enter_kind(draw, 1, 0);
+    assert!(t >= 0, "linked from its parts");
+    leave(t, true);
+    // without libraries, and for a mesh pipeline, the whole one is all there is
+    assert_eq!(pn_compile_kind(true, false, false), PN_COMPILE_PIPELINE);
+    assert_eq!(pn_compile_kind(true, true, true), PN_COMPILE_PIPELINE);
+}
+
+#[test]
+fn a_crash_beside_another_compile_only_raises_a_suspicion() {
+    let r = Run::new("beside");
+    assert!(enter(1) >= 0);
+    pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    let mut page = words(&r.file("inflight"));
+    let stamp = page[1];
+    assert_eq!(judge(&page, stamp)[0].1, PN_COMPILE_HITS);
+    page[5] = 1;
+    assert_eq!(judge(&page, stamp)[0].1, 1);
+}
+
+#[test]
+fn the_drivers_code_is_its_library_and_its_compilers() {
+    let maps = "\
+1000-2000 r-xp 00000000 fe:01 5                          /vendor/lib64/hw/vulkan.adreno.so
+2000-3000 rw-p 00000000 00:00 0                          [anon:scudo:primary]
+4000-5000 r--p 00000000 fe:01 6                          /vendor/lib64/libllvm-qgl.so
+5000-7000 r-xp 00001000 fe:01 6                          /vendor/lib64/libllvm-qgl.so
+8000-9000 r-xp 00000000 fe:01 7                          /vendor/lib64/libgsl.so
+9000-a000 r-xp 00000000 fe:01 8                          /system/lib64/libLLVM_android.so
+b000-c000 r-xp 00000000 fe:01 9                          /data/My drivers/Turnip v32/libvulkan_freedreno.so
+d000-e000 r-xp 00000000 fe:01 10                         /data/My drivers/Other one/libllvm.so
+";
+    assert_eq!(
+        driver_code(maps, 0x1010),
+        [(0x1000, 0x2000), (0x4000, 0x7000)]
+    );
+    assert_eq!(
+        driver_code(maps, 0xb010),
+        [(0xb000, 0xc000)],
+        "a folder with spaces"
+    );
+    assert_eq!(
+        module_at(maps, 0xb010).unwrap().1,
+        "/data/My drivers/Turnip v32/libvulkan_freedreno.so"
+    );
+    assert!(driver_code(maps, 0x2010).is_empty() && driver_code("", 1).is_empty());
+}

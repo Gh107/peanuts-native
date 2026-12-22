@@ -27,6 +27,39 @@ pub unsafe extern "C" fn pn_pso_cache_matches(
         && h[16..] == *id
 }
 
+/// The bytes of the pipeline cache file `path`, 0 when there is none of this driver under `limit` bytes: only its
+/// header is read.
+/// # Safety
+/// `path` must be null or NUL-terminated and `uuid` null or 16 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_pso_cache_file_bytes(
+    path: *const c_char,
+    limit: usize,
+    vendor: u32,
+    device: u32,
+    uuid: *const u8,
+) -> usize {
+    if path.is_null() {
+        return 0;
+    }
+    // SAFETY: NUL-terminated per contract.
+    let path = unsafe { CStr::from_ptr(path) }.to_string_lossy();
+    let mut header = [0u8; 32];
+    let Ok(mut f) = std::fs::File::open(&*path) else {
+        return 0;
+    };
+    let size = f.metadata().map_or(0, |m| m.len() as usize);
+    if size >= limit || std::io::Read::read_exact(&mut f, &mut header).is_err() {
+        return 0;
+    }
+    // SAFETY: 32 bytes here, 16 at `uuid` per contract.
+    if unsafe { pn_pso_cache_matches(header.as_ptr(), size, vendor, device, uuid) } {
+        size
+    } else {
+        0
+    }
+}
+
 /// Accept exactly the writer's .s%04u.bin suffix. Noncanonical aliases must
 /// neither occupy a second slot nor change the order returned by discovery.
 /// # Safety
@@ -152,6 +185,30 @@ mod tests {
             h[..4].copy_from_slice(&len.to_le_bytes());
             assert!(!matches(&h, 40));
         }
+    }
+
+    #[test]
+    fn a_cache_file_counts_only_whole_and_of_this_driver() {
+        let p = std::env::temp_dir().join(format!("pn-cache-file-{}", std::process::id()));
+        let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+        let uuid = [7u8; 16];
+        let bytes = |limit, device| {
+            // SAFETY: a NUL-terminated path and 16 bytes.
+            unsafe { pn_pso_cache_file_bytes(c.as_ptr(), limit, 17, device, uuid.as_ptr()) }
+        };
+        assert_eq!(bytes(1000, 42), 0, "no file");
+        let mut f: Vec<u8> = [32u32, 1, 17, 42].iter().flat_map(|x| x.to_le_bytes()).collect();
+        f.extend(uuid);
+        std::fs::write(&p, &f).unwrap();
+        assert_eq!(bytes(1000, 42), 0, "a header alone holds no pipeline");
+        f.extend([1; 8]);
+        std::fs::write(&p, &f).unwrap();
+        assert_eq!(bytes(1000, 42), 40);
+        assert_eq!(bytes(40, 42), 0, "at the limit");
+        assert_eq!(bytes(1000, 43), 0, "another device's");
+        std::fs::write(&p, &f[..20]).unwrap();
+        assert_eq!(bytes(1000, 42), 0, "short");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]
