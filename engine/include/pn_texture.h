@@ -89,6 +89,11 @@
 #define HOT_DEFAULT_MAX_BYTES ((8 * 1024) * 1024)
 
 /**
+ * Entries the table holds.
+ */
+#define PN_TEX_RELIST_N 16
+
+/**
  * Counters in [`PnTexMapEpochs`]: 1 KiB for the sequential texture serials.
  */
 #define PN_TEX_MAP_EPOCHS 256
@@ -122,7 +127,12 @@
 #define PN_TEX_VL_CAP 512
 
 /**
- * Learned formats one image format and size take at most (`vka_fmtlist.h` `VKFL_MAX`).
+ * Learned formats one image format and size take at most, and so an image's format list
+ * ([`crate::view_formats`]).
+ *
+ * Four were too few: EA SPORTS FC 27's 1440x816 RGBA8 target had R32_UINT, R32_SFLOAT, B10G11R11
+ * and R16G16_SFLOAT before A2B10G10R10, which its compute pass binds as a shader image, so the
+ * remade image never listed it and the stores went nowhere.
  */
 #define PN_TEX_VL_PER_IMAGE 8
 
@@ -241,6 +251,41 @@ typedef enum PnB2tSkipReason {
     PnB2tSkipReason_DstAlign = 18,
     PnB2tSkipReason_RangeOverflow = 19,
 } PnB2tSkipReason;
+
+/**
+ * What a view in another format gets.
+ */
+typedef enum PnTexViewPlan {
+    /**
+     * The list takes it: made as asked.
+     */
+    PnTexViewPlan_Listed,
+    /**
+     * The image is remade with the format in its list first.
+     */
+    PnTexViewPlan_Relist,
+    /**
+     * None: the binding reads as unbound.
+     */
+    PnTexViewPlan_Unbound,
+} PnTexViewPlan;
+
+enum PnTexRelistState
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    PnTexRelistState_Free,
+    PnTexRelistState_Pending,
+    PnTexRelistState_Done,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnTexRelistState PnTexRelistState;
+#else
+typedef uint8_t PnTexRelistState;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
 
 /**
  * GPU-write ledger with lock-free atomic mirrors and caller-locked mutable state.
@@ -801,6 +846,60 @@ typedef struct PnTexLive {
 } PnTexLive;
 
 /**
+ * An image's format list. All zero: views in the image's own format only.
+ */
+typedef struct PnTexFormats {
+    /**
+     * Not 0 (`DM_VK_UBWC=0`): `MUTABLE_FORMAT` without a list, views of any format.
+     */
+    int32_t any;
+    /**
+     * The one other format its views may take (its sRGB twin), or 0.
+     */
+    uint32_t alt;
+    /**
+     * Further formats: ones textures over the same memory were seen to view it in ([`crate::viewlearn`]).
+     */
+    uint32_t x[PN_TEX_VL_PER_IMAGE];
+    int32_t nx;
+} PnTexFormats;
+
+/**
+ * A remake by image and format. The image is only compared, never read: one freed and another made at the same address
+ * have different serials.
+ */
+typedef struct PnTexRelistEnt {
+    const void *im;
+    uint64_t serial;
+    /**
+     * The frame of the entry's note or last put-off try.
+     */
+    uint64_t frame;
+    uint32_t fmt;
+    PnTexRelistState state;
+    uint8_t tries;
+} PnTexRelistEnt;
+
+/**
+ * The remakes. All zero is the empty table.
+ */
+typedef struct PnTexRelist {
+    struct PnTexRelistEnt e[PN_TEX_RELIST_N];
+    /**
+     * Pending entries.
+     */
+    int32_t npend;
+    /**
+     * Where the search for a done entry to reuse starts.
+     */
+    uint32_t next;
+    /**
+     * The frame of the last [`pn_tex_relist_age`].
+     */
+    uint64_t aged;
+} PnTexRelist;
+
+/**
  * An entry. Serial 0: empty. A null image with a serial: a texture that has no image (its format was refused), or a set's
  * member.
  */
@@ -838,6 +937,46 @@ typedef struct PnTexMapStamp {
     uint32_t bucket;
     uint32_t value;
 } PnTexMapStamp;
+
+/**
+ * What decides whether a texture may be soft.
+ */
+typedef struct PnTexSoftIn {
+    uint32_t w;
+    uint32_t h;
+    uint32_t levels;
+    uint32_t samples;
+    /**
+     * The format's block width.
+     */
+    uint32_t block_w;
+    /**
+     * A packaged layout: content from the game's files.
+     */
+    bool has_layout;
+    bool has_mem;
+    /**
+     * Target 2D or 2D array.
+     */
+    bool is_2d;
+    /**
+     * In a sparse virtual pool: it follows the game's mappings.
+     */
+    bool sparse_pool;
+    bool linear;
+} PnTexSoftIn;
+
+/**
+ * The storage addresses of textures that go whole. All zero is the empty set; 0 is never a key.
+ */
+typedef struct PnTexWhole {
+    uint64_t *k;
+    /**
+     * A power of two or 0. At least half the slots are empty, so a probe ends.
+     */
+    size_t cap;
+    size_t n;
+} PnTexWhole;
 
 /**
  * Callback returning the GPU-write epoch of `owner`, or `0` if `owner` does not count.
@@ -1784,6 +1923,84 @@ struct vka_img *pn_tex_live_next(const struct PnTexLive *live,
                                  int32_t *k);
 
 /**
+ * What a view in format `v` of an image of format `own` with the list `l` gets. `pair_ok`: the pair is of one texel size
+ * and uncompressed colour. `remakable`: the image can be remade. `takes`: the list a remade image gets holds `v`.
+ *
+ * # Safety
+ * `l` must be valid.
+ */
+enum PnTexViewPlan pn_tex_relist_plan(const struct PnTexFormats *l,
+                                      uint32_t own,
+                                      uint32_t v,
+                                      bool pair_ok,
+                                      bool remakable,
+                                      bool takes);
+
+/**
+ * The state of the remake of `im` with `fmt` (0: its first entry of any format); free when there is none.
+ *
+ * # Safety
+ * `t` must point to a [`PnTexRelist`] no other thread uses meanwhile. `im` is only compared.
+ */
+PnTexRelistState pn_tex_relist_state(struct PnTexRelist *t,
+                                     const void *im,
+                                     uint64_t serial,
+                                     uint32_t fmt);
+
+/**
+ * Notes a remake of `im` with `fmt` to make outside a pass (frame `now`): true when it is pending now; false when it is
+ * already pending or done for that image and format, or no entry is free (a done one is reused first).
+ *
+ * # Safety
+ * As for [`pn_tex_relist_state`].
+ */
+bool pn_tex_relist_note(struct PnTexRelist *t,
+                        const void *im,
+                        uint64_t serial,
+                        uint32_t fmt,
+                        uint64_t now);
+
+/**
+ * A format `im` waits to be remade with, or 0.
+ *
+ * # Safety
+ * As for [`pn_tex_relist_state`].
+ */
+uint32_t pn_tex_relist_pending(const struct PnTexRelist *t, const void *im, uint64_t serial);
+
+/**
+ * After a try with `fmt`: done, whether it was remade or refused for good. `put_off`: not possible now (the image held, a
+ * pass open), so it stays pending until 8 such tries.
+ *
+ * # Safety
+ * As for [`pn_tex_relist_state`].
+ */
+void pn_tex_relist_tried(struct PnTexRelist *t,
+                         const void *im,
+                         uint64_t serial,
+                         uint32_t fmt,
+                         bool put_off,
+                         uint64_t now);
+
+/**
+ * `im` is freed: its entries go, of any serial.
+ *
+ * # Safety
+ * As for [`pn_tex_relist_state`].
+ */
+void pn_tex_relist_forget(struct PnTexRelist *t, const void *im);
+
+/**
+ * Once a frame (`now`): pending entries not noted or tried for 120 frames are let go, so the table does not fill with
+ * remakes no draw comes back for. A later view of the image notes it again.
+ *
+ * # Safety
+ * As for [`pn_tex_relist_state`].
+ */
+void pn_tex_relist_age(struct PnTexRelist *t,
+                       uint64_t now);
+
+/**
  * The entry of `serial`, or null. It holds until the map's next change.
  *
  * # Safety
@@ -1842,6 +2059,61 @@ int32_t pn_tex_map_del_im(struct PnTexMap *map,
  * `epochs` must be valid.
  */
 struct PnTexMapStamp pn_tex_map_stamp(const struct PnTexMapEpochs *epochs, uint64_t serial);
+
+/**
+ * Whether a texture may be soft: a packaged layout, 2D or 2D array, single-sampled, not linear, not in a sparse virtual
+ * pool, three levels or more, at least 512 texels on its long side and 256 on its short one, and a block-compressed format
+ * (block width 2 or more).
+ *
+ * # Safety
+ * `t` must be valid.
+ */
+bool pn_tex_soft_candidate(const struct PnTexSoftIn *t);
+
+/**
+ * Texture level `*lv` as a level of an image that starts at texture level `base` and has `n` levels. false: the image does
+ * not hold it (a soft texture's level 0, a sparse texture's unmapped levels).
+ *
+ * # Safety
+ * `lv` must be valid.
+ */
+bool pn_tex_image_level(uint32_t base,
+                        uint32_t n,
+                        uint32_t *lv);
+
+/**
+ * A view's texture levels `[l0, l0 + nl)` as the image's. A view that starts at a left-out level starts at the image's
+ * level 0 (the finest data there is), with the left-out levels cut off its count; at least one level is left.
+ *
+ * # Safety
+ * `l0` and `nl` must be valid and not the same.
+ */
+void pn_tex_image_levels(uint32_t base,
+                         uint32_t *l0,
+                         uint32_t *nl);
+
+/**
+ * The bytes a soft texture leaves out: its level 0 in every layer (NVN storage bytes, which the image's size is close to).
+ * `level1`: where level 1 starts in a layer.
+ */
+uint64_t pn_tex_soft_saved(uint64_t level1,
+                           uint32_t layers);
+
+/**
+ * Whether the texture whose storage starts at `key` goes whole.
+ *
+ * # Safety
+ * `s` must point to a [`PnTexWhole`] no other thread uses meanwhile.
+ */
+bool pn_tex_whole_has(const struct PnTexWhole *s, uint64_t key);
+
+/**
+ * Adds `key`. false: there already, 0, or no memory.
+ *
+ * # Safety
+ * As for [`pn_tex_whole_has`].
+ */
+bool pn_tex_whole_add(struct PnTexWhole *s, uint64_t key);
 
 /**
  * Clamps `DM_VK_TEX_FOLLOW` env value to `0` (off), `1` (on, keys in force), or `2` (keys ignored).
@@ -1988,6 +2260,39 @@ bool pn_tex_own_release(struct PnTexOwnMap *m, uint64_t serial, size_t obj, PnTe
  * that has begun recording (a parked queue can resume an older fence).
  */
 uint64_t pn_tex_retire_fence(uint64_t last_use, uint64_t recorded);
+
+/**
+ * Whether an image of format `own` with the list `l` takes views in `v`.
+ *
+ * # Safety
+ * `l` must be valid.
+ */
+bool pn_tex_formats_has(const struct PnTexFormats *l, uint32_t own, uint32_t v);
+
+/**
+ * The `VkImageFormatListCreateInfo` entries (`own` first, no 0 entry): how many of `out` were written. 0: the image needs
+ * no list (views in its own format only).
+ *
+ * # Safety
+ * `l` must be valid and `out` hold `2 + PN_TEX_VL_PER_IMAGE` entries.
+ */
+int32_t pn_tex_formats_entries(const struct PnTexFormats *l,
+                               uint32_t own,
+                               uint32_t *out);
+
+/**
+ * The usage a view of the image takes (`vka_view`: `VkImageViewUsageCreateInfo` when it is less than the image's): the
+ * image's without storage when the view's format has no storage feature (an sRGB twin; RGB9E5 or R11G11B10 itself on an
+ * image whose storage use comes through a listed R32_UINT, `EXTENDED_USAGE`), and with it otherwise, whatever the view's
+ * format.
+ *
+ * Storage was left out of every view in another format than the image's own (when the only other format was the sRGB
+ * twin), so the R32_UINT views Ocarina of Time binds as shader images over RGB9E5, R11G11B10 and RGBA8 targets had no
+ * storage use: the compute pass that packs the scene into RGB9E5 (a335c1db6270c355) wrote nothing on Adreno and the
+ * upscaler network sampled R11G11B10 bits as RGB9E5 (false colours).
+ */
+uint32_t pn_tex_view_usage(uint32_t img_usage,
+                           uint32_t view_feats);
 
 /**
  * Vulkan format feature required by the final view and NVN sampler.

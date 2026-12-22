@@ -111,8 +111,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_nvn_levelof
 	$(B)/t_android_pckeep
 	$(B)/t_android_pwlist
-	$(B)/t_android_fmtlist
-	$(B)/t_android_relist
 # cross-format compute storage aliasing
 	$(B)/t_android_csalias
 # cube views' layers, NVN cubes as Vulkan faces
@@ -131,7 +129,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_gmem
 	$(B)/t_android_fgbackend
 	$(B)/t_android_fpenv
-	$(B)/t_android_soft
 	$(B)/t_android_qsched
 	$(B)/t_android_poolslot
 	$(B)/t_android_prepass
@@ -249,8 +246,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_nvn_levelof
 	$(B)/t_android_pckeep
 	$(B)/t_android_pwlist
-	$(B)/t_android_fmtlist
-	$(B)/t_android_relist
 # PEANUTS: cross-format compute storage aliasing
 	$(B)/t_android_csalias
 # PEANUTS(upstream-candidate): cube views' layers, NVN cubes as Vulkan faces
@@ -266,7 +261,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_skipwarn
 	$(B)/t_android_gmem
 	$(B)/t_android_fpenv
-	$(B)/t_android_soft
 	$(B)/t_android_qsched
 	$(B)/t_android_poolslot
 	$(B)/t_android_prepass
@@ -605,7 +599,7 @@ coverage:
 	@$(call cov_export,$(B)/cov)
 # t_android_texcontent joins the list below
 # The Android host's pure parts (engine/host/android): resampler, channel map, SPS size, MediaCodec picture layouts; gamepad / touch / sensor mapping
-run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_spvpatch $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_psogate $(B)/t_android_psoguard $(B)/t_android_ppcover $(B)/t_android_wbfollow $(B)/t_android_pckeep $(B)/t_android_pwlist $(B)/t_android_fmtlist $(B)/t_android_ovl $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_soft $(B)/t_android_qsched $(B)/t_android_poolslot $(B)/t_android_prepass $(B)/t_android_tlsig $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr $(B)/t_android_imgdecl $(B)/t_android_dynsrc   # PEANUTS: t_android_glattr, t_android_imgdecl $(B)/t_android_compwake
+run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_spvpatch $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_psogate $(B)/t_android_psoguard $(B)/t_android_ppcover $(B)/t_android_wbfollow $(B)/t_android_pckeep $(B)/t_android_pwlist $(B)/t_android_ovl $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_poolslot $(B)/t_android_prepass $(B)/t_android_tlsig $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr $(B)/t_android_imgdecl $(B)/t_android_dynsrc   # PEANUTS: t_android_glattr, t_android_imgdecl $(B)/t_android_compwake
 $(B)/t_android_av: t_android_av.c ../android/av_android.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(WEAK_HOST) -o $@ t_android_av.c
 # plat/movie_avc_android.c on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
@@ -728,13 +722,6 @@ $(B)/t_android_pckeep: t_android_pckeep.c $(RT_LIB) ../../include/pn_pso.h | $(B
 # The prewarm list's records and the profiles' seed lists (vka_pwlist.h; vka_pso.c pw_*): a seed of another key layout fails here, not silently on the phone
 $(B)/t_android_pwlist: t_android_pwlist.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_pwlist.h $(VKA)/vka_gkey.h $(wildcard ../../games/*/vk_prewarm.bin) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -DGAMES_DIR='"$(abspath ../../../games)"' -o $@ t_android_pwlist.c $(call RT_LINK,pso)
-# An image's format list (vka_fmtlist.h; vka_tex.c img_create, vka_tex_int.h img_lists, vka_tex_desc.c img_storage_upgrade)
-$(B)/t_android_fmtlist: t_android_fmtlist.c $(VKA)/vka_fmtlist.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_fmtlist.c
-# A sampled view in a format the image's list lacks: the image remade with it, once per format; freed and untried entries let go (vka_relist.h; vka_tex_desc.c img_relist, relist_step, vka_tex.c unref_locked)
-run: $(B)/t_android_relist
-$(B)/t_android_relist: t_android_relist.c $(VKA)/vka_relist.h $(VKA)/vka_fmtlist.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_relist.c
 # cross-format compute storage aliasing (vka_csalias.h; vka_draw.c cs_img_alias_prep)
 run: $(B)/t_android_csalias
 $(B)/t_android_csalias: t_android_csalias.c $(VKA)/vka_csalias.h | $(B)
@@ -937,9 +924,6 @@ $(B)/t_android_tlsig: t_android_tlsig.c ../../include/pn_gpu_hal.h $(RT_LIB) | $
 $(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c -lpthread
 
-# Soft textures and images that start at a finer texture level (vka_soft.h; vka_tex.c "Soft textures", sparse_base): candidates, level and view mapping, the whole-storage set
-$(B)/t_android_soft: t_android_soft.c $(VKA)/vka_soft.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_soft.c
 # NVN2 task and mesh draws through compute (vka_memu_spv.c): the fixtures in memu/ converted and validated by spirv-val when it is on the PATH; DM_VK_MEMU_LIB=<dmsh_vk.lib> adds every task and mesh module of a real library
 $(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_memu_spv.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_shlib.h $(VKA)/vka_abi_compat.h $(VKA)/vka_bind.c memu/memu_fixtures.h $(B)/zstddeclib.o $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)

@@ -17,7 +17,7 @@ The design and implementation are authored by `davdxpx` specifically for Peanuts
   +----------+-------------+-------------+-------------+
 ```
 
-Switch engines commonly populate HDR lighting buffers, pre-filtered environment maps, and upscaler inputs by binding an RGB9E5 texture as a writable `r32ui` storage image in compute passes. On Vulkan, `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` lacks `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` on many mobile drivers. The replay handles that through `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, `VK_IMAGE_CREATE_EXTENDED_USAGE_BIT`, and a format list containing both `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` and `VK_FORMAT_R32_UINT` (see `engine/gfx/vk_android/vka_tex.c` and `engine/gfx/vk_android/vka_fmtlist.h`).
+Switch engines commonly populate HDR lighting buffers, pre-filtered environment maps, and upscaler inputs by binding an RGB9E5 texture as a writable `r32ui` storage image in compute passes. On Vulkan, `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` lacks `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` on many mobile drivers. The replay handles that through `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, `VK_IMAGE_CREATE_EXTENDED_USAGE_BIT`, and a format list containing both `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` and `VK_FORMAT_R32_UINT` (see `engine/gfx/vk_android/vka_tex.c` and `crates/rt-texture/src/view_formats.rs`).
 
 That layout satisfies Vulkan validation, yet creates a subtle hardware hazard on mobile tile GPUs:
 
@@ -88,7 +88,7 @@ In [vka_tex.c](../../../../engine/gfx/vk_android/vka_tex.c) inside `img_create_`
 - When `no_comp && !rawv && V.comp_ctl`, `fli.pNext` is set to `&icc` (`VK_IMAGE_COMPRESSION_DISABLED_EXT`), and power-of-two diagnostic logging emits `RGB9E5_NOCOMP: a <w>x<h> image of format <vk> made uncompressed (mixed R32_UINT/RGB9E5 storage); <n> so far`.
 - When `nfl == 0` and `!fcand`, `ci.pNext` chains `&icc` directly so standalone RGB9E5 storage images do not silently lose the flag.
 - If `fcand` (image-family aliasing) fails `vkCreateImage` and retries without `fcand`, the retry preserves `icc` whenever `no_comp && V.comp_ctl` is active.
-- Existing `rawv`, `fcand`, and `vka_fmtlist.h` ledger comments remain intact.
+- Existing `rawv`, `fcand`, and format list ledger comments remain intact.
 
 ## Multi-GPU behavior matrix
 
@@ -104,7 +104,7 @@ In [vka_tex.c](../../../../engine/gfx/vk_android/vka_tex.c) inside `img_create_`
 ## Interaction with other texture features
 
 - **Learned view formats (`viewlearn.rs`):** When a game binds an `RGB9E5` texture as `r32ui` for the first time, `rt-texture::viewlearn` records the `(RGB9E5, R32_UINT)` pair in `vk_view_formats.txt`. Subsequent image creations populate both formats in `fls[]`, enabling `EXTENDED_USAGE`, setting `rgb9e5_alias` for `R32_UINT` base images, and triggering `pn_tex_needs_no_compression`.
-- **Format-list view usage (`vka_fmtlist.h`):** `vkfl_view_usage` continues to strip `VK_IMAGE_USAGE_STORAGE_BIT` from views whose format lacks storage support (such as `RGB9E5` itself), while preserving storage usage on the `R32_UINT` view.
+- **Format-list view usage (`view_formats.rs`):** `pn_tex_view_usage` continues to strip `VK_IMAGE_USAGE_STORAGE_BIT` from views whose format lacks storage support (such as `RGB9E5` itself), while preserving storage usage on the `R32_UINT` view.
 - **Image families (`vka_imgfam.h`):** Family-aliased images already pass `ficc` (`VK_IMAGE_COMPRESSION_DISABLED_EXT`). Because `no_comp` is checked before `ficc`, the driver never receives duplicate `VkImageCompressionControlEXT` structs in the same `pNext` chain.
 - **Bandwidth impact:** Because `needs_no_compression` returns `false` for non-storage images and for every format outside `{E5B9G9R9_UFLOAT_PACK32, R32_UINT + alias}`, normal color targets, sRGB twins, depth buffers, and plain storage textures keep full UBWC/AFBC compression.
 - **Zero-shared memory aliasing (`vka_imgmem.c`):** Zero-shared images rely on `VK_IMAGE_CREATE_ALIAS_BIT` and are unaffected by `icc`; on `MaliStock` and `PowerVR`, `PN_QUIRK_NO_IMAGE_ALIASING` already suppresses both zero-shared and family aliasing independently.
@@ -139,10 +139,10 @@ When debugging color corruption, washed-out HDR lighting, or false-color upscale
 
 ## Related format-list invariants
 
-The RGB9E5 guard complements two invariants enforced in [vka_fmtlist.h](../../../../engine/gfx/vk_android/vka_fmtlist.h):
+The RGB9E5 guard complements two invariants enforced in [view_formats.rs](../../../../crates/rt-texture/src/view_formats.rs):
 
-1. **Per-image format list ceiling (`VKFL_MAX = 8`):** A single image carries its own format, an optional sRGB/raw twin (`alt`), and up to 8 learned view formats (`x[0..nx]`). Because `rgb9e5_alias` scans the entire populated `fls[0..nfl]` array (up to `2 + VKFL_MAX = 10` entries), an `RGB9E5` alias learned in slot 7 is detected identically to one in slot 0.
-2. **Storage usage scoping (`vkfl_view_usage`):** Static assertion in `vka_tex.c` locks `VKFL_USAGE_STORAGE == VK_IMAGE_USAGE_STORAGE_BIT` and `VKFL_FEAT_STORAGE_IMAGE == VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT`. Views created over an `RGB9E5` image in format `R32_UINT` retain storage usage; views created in `RGB9E5` itself drop storage usage when the driver does not advertise `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` for format 123.
+1. **Per-image format list ceiling (`PN_TEX_VL_PER_IMAGE = 8`):** A single image carries its own format, an optional sRGB/raw twin (`alt`), and up to 8 learned view formats (`x[0..nx]`). Because `rgb9e5_alias` scans the entire populated `fls[0..nfl]` array (up to `2 + PN_TEX_VL_PER_IMAGE = 10` entries), an `RGB9E5` alias learned in slot 7 is detected identically to one in slot 0.
+2. **Storage usage scoping (`pn_tex_view_usage`):** A static assertion in `vka_tex.c` checks the values of `VK_IMAGE_USAGE_STORAGE_BIT` and `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` that Rust uses. Views created over an `RGB9E5` image in format `R32_UINT` retain storage usage; views created in `RGB9E5` itself drop storage usage when the driver does not advertise `VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` for format 123.
 
 ## Unit test matrix (`crates/rt-texture/tests/format_tests.rs`)
 

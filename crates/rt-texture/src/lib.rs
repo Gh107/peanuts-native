@@ -17,6 +17,9 @@
 //! - [`texown`]: texture-serial ownership map and image-retirement fence helper.
 //! - [`live_images`]: the texture cache's live images: the list and its chains by storage address.
 //! - [`serial_map`]: the texture cache's map from a texture's serial to its image, and its serial sets.
+//! - [`view_formats`]: an image's format list: the formats its views may take besides its own.
+//! - [`relist`]: images remade with a view format their list lacks, once per format.
+//! - [`soft`]: images that start at a finer texture level than 0: soft textures and sparse ones.
 //! - [`writeback`]: mip write-back and storage-mirror queue, follow policy, and planners.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
@@ -33,10 +36,13 @@ pub mod hot_tbuf;
 pub mod live_images;
 pub mod pool;
 pub mod region_writes;
+pub mod relist;
 pub mod serial_map;
+pub mod soft;
 pub mod texfollow;
 pub mod texown;
 pub mod upload;
+pub mod view_formats;
 pub mod viewlearn;
 pub mod views;
 pub mod writeback;

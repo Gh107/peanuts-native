@@ -13,9 +13,7 @@
 #include "../nvn/nvn_obj.h"
 #include "../nvn/nvn_progsnap.h"   // vka_dstate.pown: the queue's own copies of the programs it binds
 #include "../../host/dm.h"
-#include "../../include/pn_texture.h"   // PnTexImgLink
-#include "vka_fmtlist.h"
-#include "vka_soft.h"
+#include "../../include/pn_texture.h"   // PnTexImgLink, PnTexFormats
 #include "vka_csalias.h"   // compute storage image alias copy
 #include "vka_ctlenv.h"   // the switches set live (VKA_ENV_STR's cache)
 
@@ -377,7 +375,7 @@ typedef struct vka_img {
     uint64_t serial; const uint8_t *mem; nvn_texdesc d; nvn_texlayout L;
     VkImage img; vka_imem m; vka_fmt f; VkImageUsageFlags usage; VkImageAspectFlags aspect;
     uint32_t w, h, depth, layers, levels, samples; uint64_t bytes;
-    VkImageCreateFlags cflags; uint32_t nvf; VkFormat vf[2 + VKFL_MAX];   // as created: flags and the view format list (none: nvf 0), for imageless framebuffers (DM_VK_CLASSIC_RP)
+    VkImageCreateFlags cflags; uint32_t nvf; VkFormat vf[2 + PN_TEX_VL_PER_IMAGE];   // as created: flags and the view format list (none: nvf 0), for imageless framebuffers (DM_VK_CLASSIC_RP)
     int refs, inited, gpu_owned, cpu_dirty;
     int is_video;
     uint8_t gl_ahb;          // the image of a GL texture's AHardwareBuffer, imported (vka_tex.c img_create_gl, vka_gl.c): GL draws its content
@@ -413,7 +411,7 @@ typedef struct vka_img {
     // may start at (levels left out to fit the address space, vka_tex.c img_create), a hint kept while vks_va_free() is less than bneed (the address space the next finer start asked for when it did not fit)
     struct vks_img *rs; uint32_t rs_tw, rs_th, bfloor; uint64_t va, bneed;
     void *views;             // the image views made of it (vka_view)
-    vkfl fl;                 // its format list (vka_fmtlist.h, vka_tex.c img_create): the formats its views may take besides its own; taken whole when the image is remade in place
+    PnTexFormats fl;         // its format list (vka_tex.c img_create): the formats its views may take besides its own; taken whole when the image is remade in place
     uint8_t mode;            // its content at first use (vka_tex_int.h ST_ZERO / ST_FILL / ST_TRACK)
     // Texture follow (vka_texfollow.h, DM_VK_TEX_FOLLOW): tf = it follows its storage through the follow rule (a flush mark or a first use the profile keys would have taken);
     // tf_in = its range is in the GPU-written set; tf_gpu = the GPU-write epoch of its newest GPU write; tf_up = the epoch counter at its last upload;
@@ -427,7 +425,7 @@ typedef struct vka_img {
     struct vka_img *zold;    // the zero-shared image it left while a holder had it (vka_tex.c img_own): destroyed once holds drop to 0
     // Large images (DM_VK_BIGIMG_MB, vka_tex.c "Large images"): draws that bound it for sampling, other textures found over its storage (the first serials)
     uint32_t nsamp, novl; uint64_t ovl[4];
-    // A soft texture's image (vka_soft.h, profile tex_soft): base 1, its finest level left out; soft_saved: the storage bytes that level takes (the stats' soft line)
+    // A soft texture's image (rt-texture soft.rs, profile tex_soft): base 1, its finest level left out; soft_saved: the storage bytes that level takes (the stats' soft line)
     uint8_t soft, astc_transcode, retiring; uint64_t soft_saved;
     uint64_t vep;            // the video pool registrations count (dm_codec_video_epoch) at which it was last checked for lying in a video pool
     // resolution scale (vka_resscale.inc): rsc: its VkImage is DM_RES_SCALE times the texture's size (w, h are the image's, d.width / d.height the texture's);
@@ -481,7 +479,7 @@ static inline int vka_rs_rect(const vka_img *im, int32_t *x, int32_t *y, int32_t
 }
 
 // Texture level lv as a level of im (a sparse or soft texture's image starts at level im->base): 0 when the image does not hold it
-static inline int vka_img_lv(const vka_img *im, uint32_t *lv) { if (!vksoft_lv(im->base, im->levels - im->lvk, lv)) return 0; *lv += im->lvk; return 1; }   // (a level child's: + lvk)
+static inline int vka_img_lv(const vka_img *im, uint32_t *lv) { if (!pn_tex_image_level(im->base, im->levels - im->lvk, lv)) return 0; *lv += im->lvk; return 1; }   // (a level child's: + lvk)
 // The layers a render target view of level lv can name: a 3D texture's slices at that level (drawn into through 2D / 2D-array views, VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT), else the array layers
 static inline uint32_t vka_img_slices(const vka_img *im, uint32_t lv) { return im->d.target == NVN_TEXTURE_TARGET_3D ? (im->depth >> lv ? im->depth >> lv : 1) : im->layers; }
 // A render target view's level (the image's, lv = im->levels when the image leaves it out) and its layers [l0, l0 + nl) clipped to the level's (vka_draw.c rt_range)
@@ -524,7 +522,7 @@ void vka_tex_bc_sync_queue_full(vka_img *im);
 // Call it before taking a view of im for the write. Any thread that records (takes the table lock); no render pass may be open in cb unless upload batches are on
 void vka_tex_own(vka_img *im, VkCommandBuffer cb);
 void vka_lrz_touch(VkCommandBuffer cb, vka_img *cur, int loads, int mode);   // Adreno LRZ across depth buffers (vka_tex.c, DM_VK_LRZ_TOUCH)
-// Before a copy out of im, or into its texture level dst_level (-1: a copy out of it): a soft texture (vka_soft.h) the game copies from, or into at its finest level, is made
+// Before a copy out of im, or into its texture level dst_level (-1: a copy out of it): a soft texture (rt-texture soft.rs) the game copies from, or into at its finest level, is made
 // whole again from its storage and stays whole (vka_tex.c soft_harden). Any thread that records; no render pass may be open in cb unless upload batches are on
 void vka_tex_soft_copy(vka_img *im, int dst_level, VkCommandBuffer cb);
 void vka_tex_soft_stats(char *b, size_t n);          // soft textures now: how many, the storage bytes their finest levels take, and how many went whole

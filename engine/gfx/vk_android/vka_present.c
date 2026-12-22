@@ -1016,7 +1016,7 @@ static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
     VkFormat own = raw_unorm_twin(im->f.vk); vka_fmt wf;
     if (it->src || !vka_fmt_of(it->t.d.format, &wf)) return own;
     VkFormat w = raw_unorm_twin(wf.vk);
-    if (w == own || !(vkfl_has(&im->fl, im->f.vk, w) || vkfl_has(&im->fl, im->f.vk, wf.vk))) return own;
+    if (w == own || !(pn_tex_formats_has(&im->fl, im->f.vk, w) || pn_tex_formats_has(&im->fl, im->f.vk, wf.vk))) return own;
     static int told; if (!told++) VLOG("present: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d: presented through a view in its own format",
                                       (unsigned long long)it->t.serial, it->t.d.format, wf.vk, im->f.vk);
     return w;

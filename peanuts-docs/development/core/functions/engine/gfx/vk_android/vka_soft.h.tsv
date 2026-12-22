@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	vksoft_add			moved	crates/rt-texture/src/soft.rs::pn_tex_whole_add	crates/rt-texture/src/soft.rs::whole_storage_is_kept_once	
+function	vksoft_candidate			moved	crates/rt-texture/src/soft.rs::pn_tex_soft_candidate	crates/rt-texture/src/soft.rs::candidates	
+function	vksoft_has			moved	crates/rt-texture/src/soft.rs::pn_tex_whole_has	crates/rt-texture/src/soft.rs::whole_storage_is_kept_once	
+function	vksoft_lv			moved	crates/rt-texture/src/soft.rs::pn_tex_image_level	crates/rt-texture/src/soft.rs::texture_levels_as_the_images	
+function	vksoft_saved			moved	crates/rt-texture/src/soft.rs::pn_tex_soft_saved	crates/rt-texture/src/soft.rs::bytes_left_out	
+function	vksoft_slot			moved	crates/rt-texture/src/soft.rs::slot	crates/rt-texture/src/soft.rs::whole_storage_is_kept_once	
+function	vksoft_view			moved	crates/rt-texture/src/soft.rs::pn_tex_image_levels	crates/rt-texture/src/soft.rs::view_levels_as_the_images	

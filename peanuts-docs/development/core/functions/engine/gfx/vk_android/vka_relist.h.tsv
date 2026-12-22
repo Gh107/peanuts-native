@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	vkrl_age			moved	crates/rt-texture/src/relist.rs::pn_tex_relist_age	crates/rt-texture/src/relist.rs::an_untried_entry_is_let_go_after_120_frames	
+function	vkrl_find			moved	crates/rt-texture/src/relist.rs::find	crates/rt-texture/src/relist.rs::the_state_of_a_remake	
+function	vkrl_forget			moved	crates/rt-texture/src/relist.rs::pn_tex_relist_forget	crates/rt-texture/src/relist.rs::a_freed_image_takes_its_entries_along	
+function	vkrl_note			moved	crates/rt-texture/src/relist.rs::pn_tex_relist_note	crates/rt-texture/src/relist.rs::a_full_table_reuses_done_entries_only	
+function	vkrl_pending			moved	crates/rt-texture/src/relist.rs::pn_tex_relist_pending	crates/rt-texture/src/relist.rs::an_image_is_tried_once_per_format	
+function	vkrl_tried			moved	crates/rt-texture/src/relist.rs::pn_tex_relist_tried	crates/rt-texture/src/relist.rs::a_remake_put_off_too_often_is_given_up	
+function	vkrl_view_plan			moved	crates/rt-texture/src/relist.rs::pn_tex_relist_plan	crates/rt-texture/src/relist.rs::a_view_format_the_list_lacks_is_a_remake	

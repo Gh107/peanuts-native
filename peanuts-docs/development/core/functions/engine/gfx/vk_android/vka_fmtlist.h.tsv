@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	vkfl_entries			moved	crates/rt-texture/src/view_formats.rs::pn_tex_formats_entries	crates/rt-texture/src/view_formats.rs::entries_are_own_twin_and_learned	
+function	vkfl_has			moved	crates/rt-texture/src/view_formats.rs::pn_tex_formats_has	crates/rt-texture/src/view_formats.rs::entries_are_own_twin_and_learned	
+function	vkfl_view_usage			moved	crates/rt-texture/src/view_formats.rs::pn_tex_view_usage	crates/rt-texture/src/view_formats.rs::a_view_keeps_storage_when_its_format_has_it	

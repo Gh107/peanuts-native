@@ -39,7 +39,7 @@ IMPACT_RULES = [
      lambda k, t: 'vulkan' in t or 'no nvn' in t),
     (re.compile(r'hle_cheats'), 'games with cheats', lambda k, t: 'cheats' in k),
     (re.compile(r'aspect_plan'), 'games with aspect_plan', lambda k, t: 'aspect_plan' in k),
-    (re.compile(r'vka_soft'), 'games with soft textures', lambda k, t: 'tex_soft' in k),
+    (re.compile(r'rt-texture/src/soft'), 'games with soft textures', lambda k, t: 'tex_soft' in k),
     (re.compile(r'vka_dlss'), 'games with DLSS stand-in', lambda k, t: 'dlss_standin' in k),
     (re.compile(r'engine/peanuts/import'), 'every game import (base + update)', lambda k, t: t.count('\nbuild\t') >= 2),
     (re.compile(r'(shader_split|dmsh_|vk_android_|third_party/)'), 'every NVN game shader split/translation',

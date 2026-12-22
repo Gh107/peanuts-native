@@ -293,7 +293,7 @@ static VkFormat own_fmt(const vka_img *im, int format) {
     VkFormat own = raw_unorm_twin(im->f.vk); vka_fmt wf;
     if (!format || !vka_fmt_of(format, &wf)) return VK_FORMAT_UNDEFINED;
     VkFormat w = raw_unorm_twin(wf.vk);
-    if (w == own || !(vkfl_has(&im->fl, im->f.vk, w) || vkfl_has(&im->fl, im->f.vk, wf.vk))) return VK_FORMAT_UNDEFINED;
+    if (w == own || !(pn_tex_formats_has(&im->fl, im->f.vk, w) || pn_tex_formats_has(&im->fl, im->f.vk, wf.vk))) return VK_FORMAT_UNDEFINED;
     return w;
 }
 

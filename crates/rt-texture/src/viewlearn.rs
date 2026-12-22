@@ -27,7 +27,12 @@ use crate::format::texel_bytes;
 
 /// Pairs the table holds.
 pub const PN_TEX_VL_CAP: u32 = 512;
-/// Learned formats one image format and size take at most (`vka_fmtlist.h` `VKFL_MAX`).
+/// Learned formats one image format and size take at most, and so an image's format list
+/// ([`crate::view_formats`]).
+///
+/// Four were too few: EA SPORTS FC 27's 1440x816 RGBA8 target had R32_UINT, R32_SFLOAT, B10G11R11
+/// and R16G16_SFLOAT before A2B10G10R10, which its compute pass binds as a shader image, so the
+/// remade image never listed it and the stores went nowhere.
 pub const PN_TEX_VL_PER_IMAGE: u32 = 8;
 
 /// `pn_tex_vl_learn`'s answers.

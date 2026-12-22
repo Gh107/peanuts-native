@@ -7,7 +7,7 @@ Textures for the Vulkan replay: one format plan per NVN format and device (the V
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_texture.h` (cbindgen) |
-| Takes the place of | the format table and choice, the parallel upload split, the serial map and the live images list in `engine/gfx/vk_android/vka_tex.c` |
+| Takes the place of | the format table and choice, the parallel upload split, the serial map and the live images list, an image's format list and its remakes, and the soft textures' rules in `engine/gfx/vk_android/vka_tex.c` |
 | Switches | `DM_VK_UPLOAD_MT_BCN` (on by default when full native BCn is unavailable) |
 
 ## Tests
