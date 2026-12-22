@@ -323,7 +323,7 @@ def build_nxyaz0():
     if not rustc: return None, 'the native Yaz0 decoder needs rustc'
     PYMOD_BUILD.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix('.tmp.so')
-    rc, _ = run([rustc, '--edition=2021', '--crate-type=cdylib', '-O', '-o', str(tmp), str(NXYAZ0_SRC)], False, 'the Yaz0 build')
+    rc, _ = run([rustc, '--edition=2021', '--crate-type=cdylib', '-O', f'--remap-path-prefix={REPO}{os.sep}=', '-o', str(tmp), str(NXYAZ0_SRC)], False, 'the Yaz0 build')
     if rc or not tmp.is_file():
         tmp.unlink(missing_ok=True)
         return None, f'the Yaz0 build failed (exit code {rc})'

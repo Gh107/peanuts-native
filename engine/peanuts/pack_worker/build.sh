@@ -22,8 +22,9 @@ DYN="$S/python/lib/python3.14/lib-dynload"
   -L"$S/lib" -lpython3.14 -Wl,-z,max-page-size=16384
 "$BIN/llvm-strip" --strip-debug "$DYN/_nxaes.cpython-314-aarch64-linux-android.so"
 ls -l "$DYN/_nxaes.cpython-314-aarch64-linux-android.so"
-# Same slice decoder as crates/archives. No Cargo dependencies or Python ABI.
-"${RUSTC:-rustc}" --edition=2021 --crate-type=cdylib -O --target aarch64-linux-android \
+# Same slice decoder as crates/archives. No Cargo dependencies or Python ABI. The remap keeps local paths out of its panic locations.
+ROOT=$(cd "$HERE/../../.." && pwd)
+"${RUSTC:-rustc}" --edition=2021 --crate-type=cdylib -O --target aarch64-linux-android --remap-path-prefix="$ROOT"/= \
   -C linker="$BIN/aarch64-linux-android33-clang" -C link-arg=-Wl,-z,max-page-size=16384 \
-  -C strip=symbols -o "$DYN/_nxyaz0_rs.so" "$HERE/../../../crates/archives/src/yaz0/worker.rs"
+  -C strip=symbols -o "$DYN/_nxyaz0_rs.so" "$ROOT/crates/archives/src/yaz0/worker.rs"
 rm -f "$DYN/_nxyaz0.cpython-314-aarch64-linux-android.so"
