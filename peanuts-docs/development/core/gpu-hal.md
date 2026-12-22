@@ -180,6 +180,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `present_gate_wait_ms` | `DM_VK_PRESENT_GATE_WAIT` | 30 on `TurnipAdreno`, 0 elsewhere |
 | `terrain_normal_centroid` | (PR #164 variant) | `TurnipAdreno` on an Adreno 740 |
 | `one_lane_profile`, `gs_fill`, `mesh_through_compute`, `mesh_prepass_skip`, `scaled_formats_missing` | `DM_VK_ONE_LANE`, `DM_VK_GS_FILL`, `DM_VK_MESH`, `DM_VK_MESH_PREPASS_SKIP`, the `DM_VK_VIN_SCALED_CVT` log rule | on `QualcommStock` only |
+| `guarded_log2` | `DM_VK_GUARDED_LOG2` | on with Arm's proprietary driver only |
 | `push_delta` | `DM_VK_PUSH_DELTA` | on `TurnipAdreno` and `QualcommStock` |
 | `prewarm_threads`, `prewarm_startup`, `dyn_filter` | `DM_VK_PREWARM`, `DM_VK_DYN_FILTER` | 4 threads / on; 0 / off on Qualcomm's driver before 512.800 |
 | `depth_only_blend`, `desc_lock`, `vin_dyn_off`, `push_desc_profile_off`, `vin_scaled_cvt` | `DM_VK_DEPTH_ONLY_BLEND`, `DM_VK_DESC_LOCK`, `DM_VK_VIN_DYN`, `DM_VK_PUSH_DESC`, `DM_VK_VIN_SCALED_CVT` | on Qualcomm's driver before 512.800 only |

@@ -437,6 +437,7 @@ DM_VK_GSR2_TUNE	developer	Diagnostics			text			both
 DM_VK_GS_CLAIM	developer	Graphics			text			both						
 DM_VK_GS_FILL	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both						
 DM_VK_GS_SPV	internal	Diagnostics			text			both						test harness
+DM_VK_GUARDED_LOG2	developer	Graphics			text		1 with Arm's driver, 0 with others	both						
 DM_VK_GUEST_FPCR	developer	Diagnostics			text			both						
 DM_VK_GW_ROWS	developer	Performance			text			both						
 DM_VK_GW_SORT_KEEP	developer	Graphics			text			both						

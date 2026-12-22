@@ -67,6 +67,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
                 || (((driver_version >> 22) & 0x3ff) == 26
                     && ((driver_version >> 12) & 0x3ff) < 99)),
         depth_eq_relax: false,
+        guarded_log2: m, // vka_shader.c prep_words
     }
 }
 
@@ -244,6 +245,7 @@ fn layout_is_stable() {
     );
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, fsr3_wave), 41);
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, ds_clear_pass), 42);
+    assert_eq!(core::mem::offset_of!(PnBackendDefaults, guarded_log2), 43);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaults, pso_miss_frame_budget_ms),
         44

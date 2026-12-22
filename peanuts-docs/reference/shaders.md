@@ -1685,6 +1685,14 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Check:** `t_android_spvpatch` (a pixel shader with both helpers: two swaps and a broadcast, the call across quads left alone, `spirv-val`); the game's 28 modules (118 calls) rewritten and valid under `spirv-val --target-env vulkan1.3`. On the AYN Thor (Turnip v26.2.0 R5), the reporter's save, the same frame a few seconds after it loads: `DM_VK_QUAD_SHFL=0` green and blue dashed lines over the wall and the floor and a pink Luigi, also with `DM_VK_UB_DEFER=0`; `DM_VK_QUAD_SHFL=1` (the log names the rewritten shaders) a clean picture.
 - **Found on:** [Luigi's Mansion 3](../../games/0100DCA0064A6000/README.md) (the AYN Thor, Adreno 740, Turnip).
 
+### A NaN the shader drops comes through on Arm's driver
+
+- **Symptom:** characters (whatever is in focus) draw as solid black shapes on a Mali GPU with Arm's driver, only in scenes with depth of field; Turnip draws them right.
+- **Cause:** a guest shader's `pow(x, p)` is `exp2(log2(x) * p)`, and its compiler moved the `log2` in front of the branch that decides whether the power is wanted. For a pixel in focus `x` is negative, the `log2` is NaN, and the shader drops it and takes 0; Arm's driver (Mali-G615, `r44p1`) gives the NaN instead. The blur then spreads it over the character. `SignedZeroInfNanPreserve` on the module, `NoContraction`, and the `log2` moved into the branch all leave it.
+- **Fix:** general, in the replay at pipeline time (`rt-pso` `guarded_log2`, `vka_shader.c` `prep_words`), on with Arm's driver (`DM_VK_GUARDED_LOG2`): in a pixel shader, a `log2(x)` whose value reaches, through multiplies, only conditional blocks and an `exp2` in one of them becomes `log2(max(x, 0))`. One the shader uses in any case keeps its NaN, which a guest may need (`min(NaN, 1)` is 1, `min(0, 1)` is 0).
+- **Check:** `crates/rt-pso/tests/guarded_log2_tests.rs`. The game's 16,200 modules: 16 `log2` in 7 modules (4 shaders) rewritten, valid under `spirv-val --target-env vulkan1.3`. The depth-of-field shader (`df4a5e5fa248c0bd`) alone on the phone's driver, 256 distances: all 51 in focus NaN before and 0 after, the other 205 right both times.
+- **Found on:** Trails in the Sky 1st Chapter (`01002C9022770000`), Motorola Razr 2025 (Mali-G615 MC2).
+
 ### Warp shuffles inside a quad read the pixel's own value where the fragment stage has no subgroups
 
 - **Symptom:** (Android, Adreno 650: the Retroid Pocket Flip 2) a faint dark square around some effects, on every driver (Qualcomm's and every Turnip build tried), and not on an Adreno 740: in BALL x PIT around the character when the Fusion Reactor fires and on the level-up screens. The log has `[vk] subgroups: ... (geometry NO, fragment NO, vertex NO)` and `shader <key>: subgroup operations rewritten as one-invocation subgroups (the device has none in this stage)` for pixel shaders.

@@ -587,6 +587,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.shader.one_lane_nkeys, 0);
     assert_eq!(cfg.shader.gs_fill, -1);
     assert_eq!(cfg.shader.quad_shfl, -1);
+    assert_eq!(cfg.shader.guarded_log2, -1);
     assert!(cfg.shader.quad_deriv);
     assert_eq!(cfg.shader.img_decl, -1);
     assert!(cfg.shader.one_lane_base);
@@ -746,6 +747,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_ADAPT".into(), "-3".into());
     env.insert("DM_VK_GS_FILL".into(), "1".into());
     env.insert("DM_VK_QUAD_SHFL".into(), "0".into());
+    env.insert("DM_VK_GUARDED_LOG2".into(), "1".into());
     env.insert("DM_VK_QUAD_DERIV".into(), "0".into());
     env.insert("DM_VK_IMG_DECL".into(), "1".into());
 
@@ -946,6 +948,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.pso.adapt, 0, "clamped to 0..=1: off");
     assert_eq!(cfg.shader.gs_fill, 1);
     assert_eq!(cfg.shader.quad_shfl, 0);
+    assert_eq!(cfg.shader.guarded_log2, 1);
     assert!(!cfg.shader.quad_deriv);
     assert_eq!(cfg.shader.img_decl, 1);
     assert_ne!(cfg.debug.flags & PN_DBG_SHLIB_CHECK, 0);

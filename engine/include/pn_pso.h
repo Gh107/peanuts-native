@@ -466,6 +466,17 @@ uint32_t *pn_pso_gs_link_alloc(const uint32_t *gw,
                                size_t errn);
 
 /**
+ * C ABI of [`guarded_log2()`]. Returns a `malloc`'d module (release with `free`), or null when nothing changed.
+ *
+ * # Safety
+ * `w` must be null or point to `nw` readable words. Non-null outputs must be writable.
+ */
+uint32_t *pn_pso_guarded_log2_alloc(const uint32_t *w,
+                                    size_t nw,
+                                    size_t *out_nw,
+                                    int32_t *out_sites);
+
+/**
  * C ABI of [`has_cap`]: 1 or 0 (also for a null `w` or a panic).
  *
  * # Safety

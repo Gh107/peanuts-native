@@ -2664,6 +2664,10 @@ typedef struct PnShaderConfig {
      */
     int32_t quad_shfl;
     /**
+     * `DM_VK_GUARDED_LOG2`: `-1` = HAL default (`guarded_log2`: Arm's driver), `0` = off, `1` = on.
+     */
+    int32_t guarded_log2;
+    /**
      * `DM_VK_QUAD_DERIV`: `-1` = epoch gate `VkQuadDeriv` (resolved here by `apply_epoch_gates`), `0` = off, `1` = on:
      * where the fragment stage has no subgroup operations, a pixel shader's quad shuffles and lane reads go through
      * fine derivatives.

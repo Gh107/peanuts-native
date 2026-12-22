@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 6;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 7;
 
 /// What the defaults depend on besides the backend.
 #[repr(C)]
@@ -103,6 +103,9 @@ pub struct PnBackendDefaults {
     /// `DM_VK_DS_CLEAR_PASS`: a whole depth / stencil clear outside a pass is made in a pass of
     /// its own (Turnip's image clear can leave another value than the one asked for).
     pub ds_clear_pass: bool,
+    /// `DM_VK_GUARDED_LOG2`: a pixel shader's `log2` that only a condition's `exp2` reads takes no negative
+    /// operand (Arm's driver lets the NaN the guest drops through).
+    pub guarded_log2: bool,
     // Pipelines not made yet (vka_draw.c)
     /// `DM_VK_PSO_MISS_BUDGET_MS`: frame time in ms a frame may spend making the pipelines that
     /// background threads were to make (`DM_VK_PSO_ASYNC`) instead of skipping their draws.
@@ -214,6 +217,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         zshare_big_color: turnip,
         fsr3_wave: turnip,
         ds_clear_pass: turnip,
+        guarded_log2: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
         pso_miss_frame_budget_ms,
         classic_rp: false,
         robust_buffer_access: false,

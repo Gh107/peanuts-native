@@ -135,10 +135,8 @@ VkShaderModule vka_shader_cs_module(vka_shader *s) {
     VkShaderModule m = cs_variant(s) == DMSH_VK_MOD_SHUFFLE_LDS ? vka_shader_module(s, DMSH_VK_MOD_SHUFFLE_LDS) : VK_NULL_HANDLE;
     return m ? m : vka_shader_module(s, DMSH_VK_MOD_BASE);   // (that module not made: logged by vka_shader_module; the base one) through vka_shader_module (vka_shader_drop_modules)
 }
-
 const char *vka_shader_lib_path(void) { return g_lib_path; }
 unsigned vka_shader_lib_differs(void) { return g_lib_state > 0 ? g_lib.differs : 0; }
-
 // the shaders files mods bring (peanuts-docs/development/android/SHADERS.md "Shaders a mod brings"). DM_VK_SHLIB_MODS names libraries of the shaders a mod's files hold that the
 // game's library lacks (engine/peanuts/mods/mod_shaders.py; the launcher passes those of the mods a start takes files from, first mod first, separated by ':'). They are
 // opened when the game's library is, checked as it is (versions or ABI, game), and taken only when the replay reads them as it reads the game's (the same translator
@@ -254,7 +252,6 @@ int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     pthread_mutex_unlock(&g_mu);
     return 1;
 }
-
 // ---------- Texture pool reads: every module made reports the pool IDs it reads (pn_pso_pool_fb_alloc; vka_tex.c "Texture pool reads") ----------
 // The hook sits over vkCreateShaderModule, so every module of the library and every variant made from it at pipeline time (vertex inputs, outputs, textures retyped,
 // instanced, geometry claim and link, folded constants) carries the code; the replay's own modules read no pool and pass unchanged. A pixel module given
@@ -585,7 +582,6 @@ size_t vka_shader_drop_modules(void) {
     free(list);
     return n;
 }
-
 static size_t hslot(uint64_t k, size_t cap) { return (size_t)((k * 0x9E3779B97F4A7C15ull) >> 17) & (cap - 1); }
 static shent *sh_find(uint64_t key, const vka_shlib *L) {
     if (!g_shcap) return NULL;
@@ -600,7 +596,6 @@ static void sh_put(uint64_t key, const vka_shlib *L, vka_shader *s) {
     size_t j = hslot(key, g_shcap); while (g_sh[j].sh) j = (j + 1) & (g_shcap - 1);
     g_sh[j] = (shent){key, s, L}; g_shn++;
 }
-
 static const char *stage_name(int s) { static const char *n[] = {"vertex", "tess control", "tess evaluation", "geometry", "fragment", "compute", "task", "mesh"}; return s >= 0 && s < 8 ? n[s] : "?"; }
 // The fallback arrays of dynamic texture handles (DMSH_VK_KIND_TEX_DYN / SAMP_DYN) run only when their handles come from c2's tables, where the replay puts slot
 // indices (vka_bind.c), decided per shader from its module (vka_dynsrc.h vkds_prove): a handle from the game's own buffers would pick the wrong slot, so such a
@@ -738,7 +733,6 @@ static void quad_shfl(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: %d warp shuffle%s inside a quad made quad operations (DM_VK_QUAD_SHFL)", (unsigned long long)key, sites, sites == 1 ? "" : "s");
     free(*w); *w = o; *nb = on * 4;
 }
-
 // The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), a geometry shader's empty runs filled (gs_fill)
 static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_t *nb) {
     if (e->stage == DMSH_VK_STAGE_FS) {   // apply depth precision to existing packs and every derived pixel module.
@@ -748,6 +742,12 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
     }
     if (e->flags & DMSH_VK_F_SUBGROUP) single_lane(key, e->stage, w, nb);
     if (e->flags & DMSH_VK_F_SUBGROUP) quad_shfl(key, e->stage, w, nb);   // quad shuffles keep their helper lanes
+    int gl = SHADER_CFG_GET(guarded_log2, -1), sites = 0;   // DM_VK_GUARDED_LOG2 (restart; crates/rt-pso guarded_log2.rs has the why): Arm's driver drew Trails in the Sky 1st Chapter's characters black
+    if (e->stage == DMSH_VK_STAGE_FS && (gl >= 0 ? gl : vka_hal_defaults()->guarded_log2)) {
+        size_t on = 0; uint32_t *o = pn_pso_guarded_log2_alloc(*w, *nb / 4, &on, &sites);
+        if (o) { free(*w); *w = o; *nb = on * 4; }
+        static _Atomic int n; if (o && atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: %d log2 that only a condition uses kept from a negative operand (DM_VK_GUARDED_LOG2)", (unsigned long long)key, sites);
+    }
     gs_fill(key, e->stage, w, nb);
     vka_tf_prep(key, w, nb);   // a transform feedback capture variant's words get their capture (vka_tf.c; a key of no variant, every library key among them: untouched)
 }
