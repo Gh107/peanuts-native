@@ -41,7 +41,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(d->mesh_through_compute && in->mesh_ext, "DM_VK_MESH", 0, "Qualcomm", "mesh draws through compute");   // vka_dev.c mesh_qcom
     VKA_AUTO_ADD(d->vin_dyn_off && in->vin_dyn_ext, "DM_VK_VIN_DYN", 0, "Qualcomm", "driver version before 512.800");   // vka_dev.c
     VKA_AUTO_ADD(d->prewarm_threads == 0, "DM_VK_PREWARM", 0, "Qualcomm", "driver version before 512.800");             // vka_pso.c prewarm
-    VKA_AUTO_ADD(!d->dyn_filter, "DM_VK_DYN_FILTER", 0, "Qualcomm", "driver version before 512.800");                   // vka_draw.c; PEANUTS(upstream-candidate)
+    VKA_AUTO_ADD(!d->dyn_filter, "DM_VK_DYN_FILTER", 0, "Qualcomm", in->driver_id == 8 ? "driver version before 512.800" : NULL);   // vka_draw.c; PEANUTS(upstream-candidate)
     VKA_AUTO_ADD(d->depth_only_blend, "DM_VK_DEPTH_ONLY_BLEND", 1, "Qualcomm", "driver version before 512.800");        // vka_pso.c pstate_fill, vka_zonly.h (PEANUTS)
     VKA_AUTO_ADD(d->desc_lock, "DM_VK_DESC_LOCK", 1, "Qualcomm", "driver version before 512.800");                      // vka_dev.c desc_lock_install (PEANUTS)
     VKA_AUTO_ADD(d->pso_single_slot, "DM_VK_PSO_SLOTS", vkpg_cap_default(1), "Turnip", NULL);                            // vka_pso.c gate_cap
