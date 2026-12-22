@@ -7,7 +7,7 @@
 //
 // The capture is VK_EXT_transform_feedback's, as in nx2android's Vulkan backend. The shader library's modules carry no capture, so a capturing draw draws with a
 // variant of its vertex shader (a shader of another key: neither the pipeline table nor the prewarm list takes it for the library's) whose
-// modules get the Xfb decorations when they are made (rt-pso pn_pso_xfb_alloc through vka_shader.c prep_words). No library is built again and no pipeline key changes.
+// modules get the Xfb decorations when they are made (rt-pso pn_pso_xfb_alloc through its module chain). No library is built again and no pipeline key changes.
 // The draw captures into staging memory of the replay's own, and when the pass ends (vka_rp_end; an End or Pause ends it) the bytes are copied into the game's
 // buffers: the game's memory pools need no transform feedback usage, so their buffers are made as before. The bytes written are counted here (vertices x stride, as
 // nvn_mtl.m's tf_prepare does on the GPU): only direct draws of point, line or triangle lists from the vertex stage are captured. At End / Pause the counts go into the
@@ -27,7 +27,7 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 // Capture layouts by library key, noted at nvnProgramSetShaders (the game's threads); st: 1 read, -1 a form not known
 typedef struct { uint64_t key; int st; vka_tf_layout L; } lay_ent;
 static lay_ent *g_lay; static int g_nlay, g_clay;
-// The variants made, by base shader (v NULL: refused, logged); the replay thread makes them, a module-making thread reads L by v's key (vka_tf_prep). Smoother next
+// The variants made, by base shader (v NULL: refused, logged); the replay thread makes them, a module-making thread reads L by v's key (vka_tf_words). Smoother next
 // start (learning on, vka_pso.c sw_tf_*) also makes one ahead on a prewarm thread with the layout an earlier run noted (learned: vka_tf_learned); its first use by a draw
 // checks that this run's program noted the same layout (checked), else it is dead and the draw makes its own as before. Appended under g_mu, g_nvar published last
 enum { NVAR = 256 };
@@ -127,19 +127,19 @@ static vka_shader *variant(vka_shader *s, const vka_tf_layout **L) {
     *L = &g_var[k].L;
     return v;
 }
-void vka_tf_prep(uint64_t key, uint32_t **w, size_t *nb) {
+uint32_t *vka_tf_words(uint64_t key, const uint32_t *w, size_t nw, size_t *on) {
     int nv = atomic_load(&g_nvar), i = 0;
-    if (!nv) return;   // (no capture variant was made: every game without transform feedback)
+    if (!nv) return NULL;   // (no capture variant was made: every game without transform feedback)
     vka_tf_layout L = {0};
     pthread_mutex_lock(&g_mu);   // (a variant's entry can turn dead: vka_tf_learned, learned_holds)
     while (i < nv && !(g_var[i].v && g_var[i].v->key == key && !g_var[i].dead)) i++;
     if (i < nv) L = g_var[i].L;
     pthread_mutex_unlock(&g_mu);
-    if (i == nv) return;
+    if (i == nv) return NULL;
     caps();
-    size_t on = 0; char err[256]; uint32_t *o = pn_pso_xfb_alloc(*w, *nb / 4, &L, g_max_loc, &on, err, sizeof err);
-    if (!o) { VRED("transform feedback: module of vertex shader %016llx not made to capture: %s", (unsigned long long)(key ^ VKA_TF_KEY_XOR), err); return; }   // (it was, when the variant was made)
-    free(*w); *w = o; *nb = on * 4;
+    char err[256]; uint32_t *o = pn_pso_xfb_alloc(w, nw, &L, g_max_loc, on, err, sizeof err);
+    if (!o) VRED("transform feedback: module of vertex shader %016llx not made to capture: %s", (unsigned long long)(key ^ VKA_TF_KEY_XOR), err);   // (it was, when the variant was made)
+    return o;
 }
 // Smoother next start (vka_pso.c sw_tf_*): whether v is a capture variant, the layout it was made with (pw_note: what the next start needs to make it ahead), and a
 // variant made ahead on a prewarm thread with the layout an earlier run noted, the same checks as a draw's (NULL: refused, the reason logged for the first few)

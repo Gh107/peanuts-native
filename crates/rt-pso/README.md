@@ -2,13 +2,15 @@
 
 Vulkan replay uses Rust directly for capability and subgroup queries, fragment output masks, specialization freezing and dual-source blending. Rust also handles vertex input conversion, precise depth and texture pool feedback. These runtime operations do not change the build-time shader chain.
 
+Every module of a game's shader has its words from one chain (`src/module`): the library's words, what the entry's binding records call for, what the device and driver need, then the variant a pipeline asks for, named by one recipe. The device, the switches and the profile are handed over once.
+
 | | |
 |---|---|
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_pso.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the rewrites of `engine/gfx/vk_android/vka_spvpatch.c`, one at a time; the pool feedback's early/late twin table of `vka_shader.c` |
-| Switches | `DM_VK_POOL_RELAY` (1: a vertex stage's pool reads relayed through the pixel stage on a device without vertex-pipeline stores); `DM_VK_ALPHA_FREEZE` (0: the alpha test's function stays a specialization constant; default 1: folded into the pixel module per pipeline, relay cache); `DM_VK_SPEC_FOLD` (1: every stage's specialization folded in; default 0); `DM_VK_POS_INVARIANT` (1: position outputs decorated `Invariant` in every module the hook makes; default 0) |
+| Takes the place of | the rewrites of `engine/gfx/vk_android/vka_spvpatch.c`, one at a time; how `vka_shader.c` put them together (`src/module`); the pool feedback's early/late twin table of `vka_shader.c` |
+| Switches | `DM_VK_POOL_RELAY` (1: a vertex stage's pool reads relayed through the pixel stage on a device without vertex-pipeline stores); `DM_VK_ALPHA_FREEZE` (0: the alpha test's function stays a specialization constant; default 1: folded into the pixel module per pipeline, relay cache); `DM_VK_SPEC_FOLD` (1: every stage's specialization folded in; default 0); `DM_VK_POS_INVARIANT` (1: position outputs decorated `Invariant` in every module the hook makes; default 0). In `src/module`: `DM_VK_SUBGROUP_PIN`, `DM_VK_SUBGROUP_GS`, `DM_VK_SHUFFLE_LDS` (`subgroups.rs`), `DM_VK_ONE_LANE`, `DM_VK_ONE_LANE_BASE`, `DM_VK_QUAD_DERIV`, `DM_VK_QUAD_SHFL`, `DM_VK_GUARDED_LOG2`, `DM_VK_GS_FILL`, `DM_VK_GMEM_BYPASS` (`chain.rs`), `DM_VK_TABLE_POOL` (`tables.rs`), `DM_VK_CS_IMG_UBO` (`images.rs`) |
 | More | [SHADERS.md](../../peanuts-docs/development/android/SHADERS.md) |
 
 ## Tests
@@ -16,6 +18,8 @@ Vulkan replay uses Rust directly for capability and subgroup queries, fragment o
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p rt-pso --locked
 ```
+
+`tests/c_shader/sums.txt` holds check sums of all that `vka_shader.c` did before its parts moved here, on 210 devices and sets of switches: the words of every module, every answer and every log line, in order. The shader libraries are made of the repository's own test modules (`library.py`). `python3 crates/rt-pso/tests/c_shader/generate.py --check` makes the sums again from the old C with the old crates, and `--new target/debug/librt_host.a` from today's `vka_shader.c` with the Rust it calls (`tests/test_pso_c_shader.py` runs that one on Linux). `--trace N` prints what happens in configuration N.
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

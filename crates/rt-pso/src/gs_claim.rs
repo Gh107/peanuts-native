@@ -574,7 +574,7 @@ fn claim_pass(
     Ok(found)
 }
 
-fn gs_claim_inner(
+pub(crate) fn gs_claim_inner(
     w: &[u32],
     binding: u32,
     want_module: bool,

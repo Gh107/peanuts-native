@@ -364,7 +364,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIn("PN_QUIRK_NO_MIDPASS_SPLIT", (ROOT / "crates/rt-gpu-hal/src/hal.rs").read_text(encoding="utf-8"))
         self.assertIn("pn_hal_evaluate(", hal_c)
         self.assertIn("vka_hal_no_midpass_split()", exec_c)
-        self.assertIn("pn_pso_dual_src_alloc", shader_c)
+        self.assertIn("PN_MODULE_DUAL_SOURCE", shader_c)
         self.assertIn("vka_shader_has_dual", shader_c)
         self.assertIn("return variant == PN_VKB_FS_DUAL && vka_shader_has_dual(fs);", draw_c)   # asked by crates/rt-vk-backend/src/key.rs
 

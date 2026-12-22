@@ -10,6 +10,8 @@ description = "Pipelines and shaders for the Vulkan replay: the SPIR-V rewrites 
 crate-type = ["rlib"]
 
 [dependencies]
+rt-config = { path = "../rt-config" }
+rt-gpu-hal = { path = "../rt-gpu-hal" }
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -14,6 +14,23 @@ pub use reader::{
 };
 use std::ffi::c_char;
 
+/// A checked library image (`vka_shlib`, vka_shlib.h). The pointers borrow it.
+/// cbindgen:ignore
+#[repr(C)]
+#[derive(Default)]
+pub struct View {
+    pub(crate) base: *const u8,
+    pub(crate) size: usize,
+    pub(crate) header: *const u8,
+    pub(crate) entries: *const u8,
+    pub(crate) bindings: *const u8,
+    pub(crate) modules: *const u8,
+    pub(crate) blob: *const u8,
+    pub(crate) mapped: i32,
+    pub(crate) by_abi: i32,
+    pub(crate) differs: u32,
+}
+
 fn u16_at(b: &[u8], i: usize) -> u16 {
     u16::from_le_bytes(b[i..i + 2].try_into().unwrap())
 }

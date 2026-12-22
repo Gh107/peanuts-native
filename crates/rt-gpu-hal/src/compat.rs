@@ -847,6 +847,16 @@ pub unsafe extern "C" fn pn_compat_overrides(spec: *const c_char) {
     }));
 }
 
+/// What [`pn_compat_spirv`] would put in the place of a module's `bytes`; `None` leaves the module.
+pub fn spirv_replacement(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !ANY_SPV.load(Ordering::Acquire) {
+        return None;
+    }
+    catch_unwind(AssertUnwindSafe(|| replacement(bytes)))
+        .ok()
+        .flatten()
+}
+
 /// The SPIR-V to use for a module the replay unpacked: `w` itself (`*nbytes` bytes, from `malloc`), or a new `malloc`
 /// buffer (`w` freed, `*nbytes` its size) with the patched file of a `DM_VK_SPV_OVERRIDE` pair whose original is these
 /// bytes, else with the file of an applied `spv_replace` row whose `spv_hash` is these bytes' SHA-256 (read from its kit

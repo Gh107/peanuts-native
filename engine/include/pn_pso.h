@@ -7,6 +7,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+typedef struct PnEngineConfig PnEngineConfig;   // pn_engine_config.h
+typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
+
 /**
  * Bit offset for integer-to-float vertex input conversion masks (replaces `VKA_VIN_CVT`).
  */
@@ -37,6 +40,61 @@
  * Bit of [`PnPsoFsFacts::unbounded_reads`]: images through an array of descriptors (the texture pool, bindless).
  */
 #define PN_PSO_UNBOUNDED_IMAGE 2
+
+/**
+ * The library's module `variant`, or `VKA_MOD_CENTROID_INPUT`.
+ */
+#define PN_MODULE_LIBRARY 0
+
+/**
+ * The dual-source module made from the base one, for a library without it.
+ */
+#define PN_MODULE_DUAL_SOURCE 1
+
+/**
+ * Specialization constants folded, the GL depth one as `gl`.
+ */
+#define PN_MODULE_FOLDED 2
+
+/**
+ * Float vertex inputs at `u` / `s` as uint / int.
+ */
+#define PN_MODULE_INPUTS 3
+
+/**
+ * Float colour outputs at `u` / `s` as uint / int.
+ */
+#define PN_MODULE_OUTPUTS 4
+
+/**
+ * A geometry shader's memory writes made by one run per primitive; without `claim` they are only counted.
+ */
+#define PN_MODULE_CLAIMED 5
+
+/**
+ * A geometry shader's outputs added for a pixel shader's inputs, over the claimed module with `claim`.
+ */
+#define PN_MODULE_LINKED 6
+
+/**
+ * Compute images retyped: `u`, `s`, `f`, `h4`, `h2`.
+ */
+#define PN_MODULE_IMAGES 7
+
+/**
+ * Textures retyped (`u`, `s`) over `variant`, the vertex inputs, the pixel outputs and `gl`.
+ */
+#define PN_MODULE_TEXTURES 8
+
+/**
+ * Pixel inputs moved or made constant by `map`.
+ */
+#define PN_MODULE_REMAPPED 9
+
+/**
+ * The words a task or mesh shader's compute form is made from.
+ */
+#define PN_MODULE_COMPUTE_FORM 10
 
 /**
  * The device has vertexPipelineStoresAndAtomics: vertex, tessellation and geometry modules may take the code
@@ -231,6 +289,143 @@ typedef struct PnPsoFsFacts {
      */
     uint8_t unbounded_reads;
 } PnPsoFsFacts;
+
+/**
+ * The device, the switches and the profile, read once, and the replay's functions. The words go out as `malloc` memory.
+ */
+typedef struct PnModuleHost {
+    /**
+     * Lanes of a subgroup, the range the device may vary them in, and `VkShaderStageFlags` with subgroup operations and
+     * of the stages a pipeline may pin the size in.
+     */
+    uint32_t subgroup_size;
+    uint32_t subgroup_min;
+    uint32_t subgroup_max;
+    uint32_t subgroup_stages;
+    uint32_t subgroup_req_stages;
+    /**
+     * `maxComputeSharedMemorySize`
+     */
+    uint32_t shared_memory;
+    /**
+     * Quad operations in subgroups.
+     */
+    bool subgroup_quad;
+    /**
+     * Mesh shaders, and whether mesh draws go through compute instead.
+     */
+    bool mesh;
+    bool mesh_compute;
+    /**
+     * `PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP`
+     */
+    bool texel_atomics;
+    /**
+     * The startup configuration (null: every switch at its default) and the driver's defaults.
+     */
+    const PnEngineConfig *cfg;
+    const PnBackendDefaults *defaults;
+    /**
+     * The profile's `subgroup_one_lane` keys.
+     */
+    const uint64_t *one_lane;
+    uint32_t one_lane_count;
+    /**
+     * The profile's `centroid_input` rows, key and location, and their words.
+     */
+    const uint64_t *centroid;
+    uint32_t centroid_count;
+    /**
+     * The zstd decompressor.
+     */
+    size_t (*decode)(void*, size_t, const void*, size_t);
+    /**
+     * The length of the texture pool's table, made first if it is not there yet (0: none), and in `reads` whether a
+     * module's pool reads are reported.
+     */
+    uint32_t (*pool)(bool *reads);
+    /**
+     * A handle table's record made its sampler's (`vka_tabpool_record`).
+     */
+    void (*table_record)(void *record);
+    /**
+     * Per-primitive inputs of a pixel shader made flat (`vka_memu_fs_flat`), null: as it is, or refused with `err`.
+     */
+    uint32_t *(*flat_inputs)(const uint32_t*, size_t, size_t*, char*, size_t);
+    /**
+     * The capture a transform feedback variant's words get (`vka_tf_words`), null for every other key.
+     */
+    uint32_t *(*capture)(uint64_t, const uint32_t*, size_t, size_t*);
+    /**
+     * One log line, and one about something the replay cannot do as the game asks.
+     */
+    void (*log)(const char *line);
+    void (*red)(const char *line);
+} PnModuleHost;
+
+/**
+ * A shader as the replay names it: its library, its entry there (or the one [`pn_module_records`] gave), its key, and
+ * the texel atomics its base module was given as storage buffers.
+ */
+typedef struct PnModuleShader {
+    const void *lib;
+    const void *entry;
+    uint64_t key;
+    uint64_t atomics;
+} PnModuleShader;
+
+/**
+ * Which module of a shader: the `PN_MODULE_*` kind and what that kind reads.
+ */
+typedef struct PnModuleRecipe {
+    uint32_t kind;
+    /**
+     * `DMSH_VK_MOD_*`
+     */
+    int32_t variant;
+    /**
+     * Locations or bindings retyped as uint and as int.
+     */
+    uint64_t u;
+    uint64_t s;
+    /**
+     * Integer images made float, and of them the raw RGBA16F and RG16F ones.
+     */
+    uint64_t f;
+    uint64_t h4;
+    uint64_t h2;
+    uint64_t map;
+    uint32_t vin_u;
+    uint32_t vin_s;
+    uint32_t fout_u;
+    uint32_t fout_s;
+    /**
+     * The GL depth constant, -1: not folded.
+     */
+    int32_t gl;
+    bool claim;
+} PnModuleRecipe;
+
+/**
+ * What [`pn_module_words`] tells beside the words.
+ */
+typedef struct PnModuleMade {
+    size_t bytes;
+    uint64_t atomics;
+    int32_t writes;
+    uint32_t moved;
+    uint32_t constant;
+    /**
+     * The colour components a new pixel shader writes, where they were read (`outputs_read`).
+     */
+    uint8_t outputs[8];
+    bool outputs_read;
+    /**
+     * The module was refused; `why` says it, or is empty.
+     */
+    bool refused;
+    char why[256];
+} PnModuleMade;
 
 typedef struct PnPwCursor {
     size_t offset;
@@ -696,6 +891,66 @@ uint32_t *pn_pso_input_remap_alloc(const uint32_t *w,
  * `list` and `own` are NUL-terminated strings; `hot` and `tf` each hold `cap` writable bytes.
  */
 bool pn_pso_learned_other(const char *list, const char *own, char *hot, char *tf, size_t cap);
+
+/**
+ * Hands over the device (once, before any module is made; later calls change nothing).
+ *
+ * # Safety
+ * `host` is readable, what it points to is as [`PnModuleHost`] says, and its functions may be called from any thread.
+ */
+void pn_module_open(const struct PnModuleHost *host);
+
+/**
+ * The library played was built for `lanes`: decides how each stage runs its subgroup operations.
+ */
+void pn_module_library(uint32_t lanes);
+
+/**
+ * The subgroup size pipelines of a stage (`DMSH_VK_STAGE_*`) pin for a shader with subgroup operations, 0: none.
+ */
+uint32_t pn_module_subgroup_pin(int stage);
+
+/**
+ * The profile's `centroid_input` location of a pixel shader, -1: none.
+ */
+int pn_module_centroid(uint64_t key);
+
+/**
+ * The library module (`DMSH_VK_MOD_*`) a compute pipeline of `shader` is made from. `one_lane` (may be null): whether
+ * it takes the base module because it runs as one lane.
+ *
+ * # Safety
+ * `shader` is readable and as [`PnModuleShader`] says; `one_lane` null or writable.
+ */
+int pn_module_compute_variant(const struct PnModuleShader *shader,
+                              bool *one_lane);
+
+/**
+ * The entry and binding records a shader of `lib`'s `entry` is drawn with, where they are not the library's: handle
+ * tables read through the texture pool, a compute shader's bindless images resolved. They stay for the process.
+ *
+ * # Safety
+ * `lib` is a checked `vka_shlib` that stays mapped, `entry` one of its entries; both pointers to pointers are writable.
+ */
+void pn_module_records(const void *lib,
+                       const void **entry,
+                       const void **records);
+
+/**
+ * The words of a shader's module by `recipe`, in `malloc` memory that is the caller's; null: `out` says why, or there is
+ * nothing to make. `vs` and `fs`: the pair of a `PN_MODULE_LINKED` one, else null. `raw`: a new shader's base words as
+ * the library has them (`raw_words` of them), else null.
+ *
+ * # Safety
+ * The shaders are readable and as [`PnModuleShader`] says, `recipe` readable, `out` writable, `raw` null or `raw_words` words.
+ */
+uint32_t *pn_module_words(const struct PnModuleShader *shader,
+                          const struct PnModuleRecipe *recipe,
+                          const struct PnModuleShader *vs,
+                          const struct PnModuleShader *fs,
+                          const uint32_t *raw,
+                          size_t raw_words,
+                          struct PnModuleMade *out);
 
 /**
  * Return VKA_PW_OK, SHORT, FORMAT or LAYOUT as defined in vka_pwlist.h.

@@ -8,3 +8,35 @@ branch	if (*best && vka_shlib_open(&g_lib, best, DMSH_CHAIN, DMSH_VK_CHAIN, DM_G
 branch	if (vka_shlib_open(&t, p, DMSH_CHAIN, DMSH_VK_CHAIN, DM_GAME_ID, DMSH_VK_ABI, e2, sizeof e2))	lib_load		moved	crates/rt-pso/src/shader_library.rs::pn_shlib_prefer	crates/rt-pso/src/shader_library.rs::library_priority	Rank by ABI before modification time.
 function	vka_shader_inst_module			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
 function	vka_shader_variant_key			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	base_words			moved	crates/rt-pso/src/module/chain.rs::base	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	centroid_input			moved	crates/rt-pso/src/module/centroid.rs::centroid_input	crates/rt-pso/src/module/centroid.rs::only_the_input_at_the_location	
+function	cs_variant			moved	crates/rt-pso/src/module/chain.rs::compute_variant	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+function	csimg_of			moved	crates/rt-pso/src/module/images.rs::images_of	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
+function	gs_fill			moved	crates/rt-pso/src/module/chain.rs::prepare	crates/rt-pso/src/module/tests.rs::each_rewrite_follows_its_switch_and_the_drivers_default	
+function	gs_words			moved	crates/rt-pso/src/module/chain.rs::claimed	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	lib_words			moved	crates/rt-pso/src/module/chain.rs::adapted	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
+function	load_words			moved	crates/rt-pso/src/module/chain.rs::load	crates/rt-pso/src/module/tests.rs::recipes_answer_with_words_a_reason_or_nothing	
+function	one_lane_base			moved	crates/rt-pso/src/module/chain.rs::one_lane_base	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+function	one_lane_env			moved	crates/rt-pso/src/module/chain.rs::one_lane_forced	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+function	one_lane_forced			moved	crates/rt-pso/src/module/chain.rs::one_lane_forced	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+function	one_lane_pick_base			moved	crates/rt-pso/src/module/chain.rs::one_lane_base	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+function	prep_words			moved	crates/rt-pso/src/module/chain.rs::prepare	crates/rt-pso/src/module/tests.rs::each_rewrite_follows_its_switch_and_the_drivers_default	
+function	quad_shfl			moved	crates/rt-pso/src/module/chain.rs::quad_shuffles	crates/rt-pso/src/module/tests.rs::each_rewrite_follows_its_switch_and_the_drivers_default	
+function	runs_one_lane			moved	crates/rt-pso/src/module/chain.rs::runs_one_lane	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+function	sg_plan			moved	crates/rt-pso/src/module/subgroups.rs::of	crates/rt-pso/src/module/tests.rs::stages_pin_what_the_library_is_right_for	
+function	shuffle_plan			moved	crates/rt-pso/src/module/subgroups.rs::shuffles	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+function	single_lane			moved	crates/rt-pso/src/module/chain.rs::single_lane	crates/rt-pso/src/module/tests.rs::each_rewrite_follows_its_switch_and_the_drivers_default	
+function	spv_module			moved	crates/rt-pso/src/module/chain.rs::stored	tests/test_pso_c_shader.py::CShader.test_todays_c_makes_the_old_sums	
+function	tabpool_of			moved	crates/rt-pso/src/module/tables.rs::tables_of	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
+function	tabpool_plan			moved	crates/rt-pso/src/module/tables.rs::wanted	crates/rt-pso/src/module/tests.rs::a_handle_table_needs_its_buffer_and_eight_byte_steps	
+branch	#ifdef DM_RUNTIME_PROFILE	one_lane_forced		gone			replaced by module_open (vka_shader.c), which hands the profile's list over from the runtime profile or the macro
+branch	if (!(gf >= 0 ? gf : vka_hal_defaults()->gs_fill))	gs_fill		moved	crates/rt-pso/src/module/chain.rs::prepare	crates/rt-pso/src/module/tests.rs::each_rewrite_follows_its_switch_and_the_drivers_default	
+branch	if (!(qs >= 0 ? qs : vka_hal_defaults()->quad_shfl))	quad_shfl		moved	crates/rt-pso/src/module/chain.rs::quad_shuffles	crates/rt-pso/src/module/tests.rs::each_rewrite_follows_its_switch_and_the_drivers_default	
+branch	if (!(sgs_cfg >= 0 ? sgs_cfg : vka_hal_defaults()->subgroup_gs))	sg_plan		moved	crates/rt-pso/src/module/subgroups.rs::of	crates/rt-pso/src/module/tests.rs::turnips_geometry_stage_runs_one_lane	
+branch	if (!SHADER_CFG_GET(cs_img_ubo, true) || !e || e->stage != DMSH_VK_STAGE_CS)	csimg_of		moved	crates/rt-pso/src/module/images.rs::images_of	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
+branch	if (!SHADER_CFG_GET(table_pool, true) || !e)	tabpool_of		moved	crates/rt-pso/src/module/tables.rs::tables_of	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
+branch	if (DM_GAME_NSUBGROUP_ONE_LANE)	one_lane_env		moved	crates/rt-pso/src/module/chain.rs::one_lane_forced	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+branch	if (e->stage == DMSH_VK_STAGE_FS && (gl >= 0 ? gl : vka_hal_defaults()->guarded_log2))	prep_words		moved	crates/rt-pso/src/module/chain.rs::prepare	crates/rt-pso/src/module/tests.rs::each_rewrite_follows_its_switch_and_the_drivers_default	
+branch	if (g_one_mode > 0 || (!g_one_mode && vka_hal_defaults()->one_lane_profile))	one_lane_forced		moved	crates/rt-pso/src/module/chain.rs::one_lane_forced	crates/rt-pso/src/module/tests.rs::a_one_lane_compute_shader_takes_the_base_module	
+branch	if (w && e && (vka_hal_quirks() & PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP))	lib_words		moved	crates/rt-pso/src/module/chain.rs::adapted	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	
+branch	if (w && e && SHADER_CFG_GET(gmem_bypass, true))	lib_words		moved	crates/rt-pso/src/module/chain.rs::adapted	crates/rt-pso/src/module/tests.rs::the_records_decide_what_is_read_otherwise	

@@ -31,10 +31,10 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
     PnBackendDefaults {
         version: PN_BACKEND_DEFAULTS_VERSION,
         qcom_old: old,
-        subgroup_pin: !old,                       // vka_shader.c sg_plan (Qualcomm < 512.800 only)
-        subgroup_gs: !t,                          // vka_shader.c sg_plan
-        shuffle_lds: t,                           // vka_shader.c shuffle_plan
-        one_lane_profile: q,                      // vka_shader.c one_lane_env / one_lane_forced
+        subgroup_pin: !old,                       // rt-pso module/subgroups.rs (Qualcomm < 512.800 only)
+        subgroup_gs: !t,                          // rt-pso module/subgroups.rs
+        shuffle_lds: t,                           // rt-pso module/subgroups.rs
+        one_lane_profile: q,                      // rt-pso module/chain.rs one_lane_forced
         gs_fill: q,                               // vka_shader.c gs_fill
         quad_shfl: t,                             // vka_shader.c quad_shfl
         img_decl: !old,                           // vka_shader.c idecl_views (enabled on Qualcomm >= 512.800)
@@ -74,7 +74,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         chunk_draws_default: 150,
         chunk_pass_default: if m || p || q || pv { 0 } else { 600 },
         chunk_first_default: if m { 24 } else { 0 },
-        guarded_log2: m, // vka_shader.c prep_words
+        guarded_log2: m, // rt-pso module/chain.rs prepare
     }
 }
 

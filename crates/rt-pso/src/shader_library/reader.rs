@@ -2,27 +2,12 @@
 // Copyright (C) 2026 davdxpx
 //! Replay ABI (vka_shlib.h). All table pointers borrow the checked image.
 //! Only open owns a mapping. The caller closes it after the last lookup.
-use super::{error, pn_shlib_check, pn_shlib_decode, pn_shlib_match, u32_at, u64_at};
+use super::{View, error, pn_shlib_check, pn_shlib_decode, pn_shlib_match, u32_at, u64_at};
 use std::ffi::{CStr, c_char, c_void};
 use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::ptr::{self, null};
-
-#[repr(C)]
-#[derive(Default)]
-pub struct View {
-    base: *const u8,
-    size: usize,
-    header: *const u8,
-    entries: *const u8,
-    bindings: *const u8,
-    modules: *const u8,
-    blob: *const u8,
-    mapped: i32,
-    by_abi: i32,
-    differs: u32,
-}
 
 pub type Compat = unsafe extern "C" fn(*const c_char) -> i32;
 pub type Decode = unsafe extern "C" fn(*mut c_void, usize, *const c_void, usize) -> usize;

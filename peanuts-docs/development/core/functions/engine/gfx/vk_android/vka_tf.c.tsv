@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_tf_prep			gone			replaced by vka_tf_words, which hands the words back instead of changing them in place

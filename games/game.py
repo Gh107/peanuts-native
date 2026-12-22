@@ -467,7 +467,7 @@ def header(g):
         option_words.setdefault(site, []).append((r[0], r[3]))   # PEANUTS
     if len(option_sites) > 128:
         sys.exit(f'{g.id}: option_patch: at most 128 code words')
-    # Shaders whose subgroup operations run as subgroups of one invocation on Qualcomm's own driver even where the device has them (vka_shader.c single_lane, one_lane_forced;
+    # Shaders whose subgroup operations run as subgroups of one invocation on Qualcomm's own driver even where the device has them (rt-pso module/chain.rs one_lane_forced;
     # a workaround, Android): one key per row
     sol = []
     for r in g.values('subgroup_one_lane'):

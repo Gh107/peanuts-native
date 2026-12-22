@@ -22,6 +22,7 @@ pub mod img_retype;
 pub mod input_remap;
 mod layouts;
 pub mod learned;
+pub mod module;
 mod operands;
 pub mod pipeline_keys;
 pub mod pool_fb;

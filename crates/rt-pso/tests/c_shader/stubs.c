@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// What vka_shader.c uses of the replay, small enough to run without a device (generate.py): a driver that takes every module and notes its
+// words, the configuration, the driver's defaults and the profile, and a check sum of all that happens in order.
+#include "vka.h"
+#include "vka_hal.h"
+#include "vka_memu_spv.h"
+#include "game_profile.h"
+#include "pn_engine_config.h"
+#include "pn_gpu_hal.h"
+#include <stdarg.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static uint64_t sum;
+static unsigned long events;
+static int trace;
+static void put(const void *p, size_t n) {
+    for (const uint8_t *b = p; n; n--) sum = (sum ^ *b++) * 0x100000001b3;
+}
+static void put64(uint64_t v) { put(&v, sizeof v); }
+static void said(const char *format, ...) {   // an event: its text
+    char text[2048];
+    va_list a;
+    va_start(a, format);
+    int n = vsnprintf(text, sizeof text, format, a);
+    va_end(a);
+    put(text, n < (int)sizeof text ? (size_t)n + 1 : sizeof text);
+    events++;
+    if (trace) puts(text);
+}
+#undef LOG
+#define LOG(...) said(__VA_ARGS__)
+
+// The driver
+vka_dev V;
+vka_fns vk;
+static uint64_t handles;
+static VkResult VKAPI_CALL make_module(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    (void)d; (void)a;
+    uint64_t was = sum;
+    sum = 0xcbf29ce484222325;
+    put(ci->pCode, ci->codeSize);
+    uint64_t words = sum;
+    sum = was;
+    int refused = words % 61 == 0;
+    *m = refused ? VK_NULL_HANDLE : (VkShaderModule)(uintptr_t)++handles;
+    said("module %llu: %zu bytes %016llx", (unsigned long long)(uintptr_t)*m, ci->codeSize, (unsigned long long)words);
+    return refused ? VK_ERROR_INVALID_SHADER_NV : VK_SUCCESS;
+}
+static void VKAPI_CALL drop_module(VkDevice d, VkShaderModule m, const VkAllocationCallbacks *a) {
+    (void)d; (void)a;
+    said("module %llu gone", (unsigned long long)(uintptr_t)m);
+}
+static VkResult VKAPI_CALL make_buffer(VkDevice d, const VkBufferCreateInfo *ci, const VkAllocationCallbacks *a, VkBuffer *b) {
+    (void)d; (void)a;
+    *b = (VkBuffer)(uintptr_t)++handles;
+    said("buffer of %llu bytes", (unsigned long long)ci->size);
+    return VK_SUCCESS;
+}
+static void VKAPI_CALL buffer_needs(VkDevice d, VkBuffer b, VkMemoryRequirements *mr) { (void)d; (void)b; *mr = (VkMemoryRequirements){8u << 20, 16, 1}; }
+static VkResult VKAPI_CALL allocate(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *a, VkDeviceMemory *m) { (void)d; (void)ai; (void)a; *m = (VkDeviceMemory)(uintptr_t)1; return VK_SUCCESS; }
+static VkResult VKAPI_CALL bind_memory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { (void)d; (void)b; (void)m; (void)o; return VK_SUCCESS; }
+static VkResult VKAPI_CALL map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize n, VkMemoryMapFlags f, void **p) { (void)d; (void)m; (void)o; (void)n; (void)f; *p = calloc(1, 8u << 20); return VK_SUCCESS; }
+uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) { (void)bits; (void)want; (void)avoid; return 0; }
+
+// The configuration, the defaults and the profile
+dm_game_profile_t g_profile;
+static struct PnEngineConfig cfg;
+static int has_cfg;
+static const char *str_lib, *str_mods;
+const struct PnEngineConfig *vka_rt_cfg(void) { return has_cfg ? &cfg : NULL; }
+const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : NULL; }
+int vka_rt_red_repeat(void) { return 2; }
+static PnBackendDefaults defaults;
+static uint32_t quirks;
+const PnBackendDefaults *vka_hal_defaults(void) { return &defaults; }
+uint32_t vka_hal_quirks(void) { return quirks; }
+
+// The rest of the replay
+static uint32_t pool_slots, pool_flags;
+static int pool_ready;
+void vka_tex_bindless_ready(void) { pool_ready = 1; }
+uint32_t vka_bindless_tex_slots(void) { return pool_ready ? pool_slots : 0; }
+unsigned vka_tex_pfb_flags(void) { return pool_flags; }
+uint32_t vka_rs_q = VKRS_ONE;
+_Atomic uint32_t vka_rs_sh[3];
+const char *dm_module_dir(void) { return "/nowhere"; }
+uint64_t now_ns(void) { static uint64_t t; return t += 1000; }
+vka_shader *vka_memu_by_key(uint64_t key) { (void)key; return NULL; }
+int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) { (void)sh; (void)compute; memset(out, 0, sizeof *out); return 1; }
+VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay) { (void)cs; (void)lay; return VK_NULL_HANDLE; }
+void vka_pso_save(int force) { (void)force; }
+void vka_pso_prefetch(const uint8_t md[6][8], unsigned n) { said("prefetch of %u stages, first %02x%02x", n, md[0][0], md[0][7]); }
+int vka_addr(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off, uint64_t *bda) { (void)addr; (void)size; (void)buf; (void)off; (void)bda; return 0; }
+int plat_mem_read(uint64_t addr, void *out, size_t n) { (void)addr; (void)out; (void)n; return -1; }
+int prog_key(const prog_t *p, unsigned stage, uint8_t key[8]) {
+    uint64_t k = p->sd[stage].data;
+    for (int i = 0; i < 8; i++) key[i] = (uint8_t)(k >> (56 - 8 * i));
+    return p->sd[stage].control != NULL;
+}
+int prog_key_ready(const prog_t *p, unsigned stage) { return p->sd[stage].control != NULL; }
+void nvn_ctl_lens(const void *control, uint32_t *control_len, uint32_t *code_len) { (void)control; *control_len = *code_len = 0; }
+size_t ZSTD_decompress(void *out, size_t n, const void *in, size_t stored) {   // "DONE" and the bytes
+    if (stored < 4 || memcmp(in, "DONE", 4)) return (size_t)-20;
+    memcpy(out, (const char *)in + 4, n);
+    return n;
+}

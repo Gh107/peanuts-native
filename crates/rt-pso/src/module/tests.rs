@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! What the chain decides, on a library of one shader. That every module's words are the ones the C made is
+//! `tests/c_shader`.
+
+use super::host::Host;
+use super::library::*;
+use super::subgroups::Stages;
+use super::*;
+use rt_gpu_hal::{PnBackendDefaults, PnBackendDefaultsInput, backend_defaults};
+use std::sync::Mutex;
+
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn note(line: *const c_char) {
+    // SAFETY: a terminated line.
+    let line = unsafe { std::ffi::CStr::from_ptr(line) };
+    SAID.lock().unwrap().push(line.to_str().unwrap().to_owned());
+}
+
+unsafe extern "C" fn pool(reads: *mut bool) -> u32 {
+    // SAFETY: a writable flag.
+    unsafe { *reads = true };
+    1 << 20
+}
+
+unsafe extern "C" fn to_sampler(record: *mut c_void) {
+    // SAFETY: one binding record.
+    unsafe { (*record.cast::<Bind>()).kind = SAMP };
+}
+
+/// Every switch at its default on a driver without rules of its own.
+fn host() -> Host {
+    let defaults: PnBackendDefaults = backend_defaults(&PnBackendDefaultsInput {
+        backend: u8::MAX,
+        driver_id: 0,
+        driver_version: 0,
+        adreno_740: false,
+    });
+    let c = PnModuleHost {
+        subgroup_size: 64,
+        subgroup_min: 64,
+        subgroup_max: 64,
+        subgroup_stages: 0xff,
+        subgroup_req_stages: 0,
+        shared_memory: 32768,
+        subgroup_quad: true,
+        mesh: false,
+        mesh_compute: false,
+        texel_atomics: false,
+        cfg: std::ptr::null(),
+        defaults: &defaults,
+        one_lane: std::ptr::null(),
+        one_lane_count: 0,
+        centroid: std::ptr::null(),
+        centroid_count: 0,
+        decode: None,
+        pool: Some(pool),
+        table_record: Some(to_sampler),
+        flat_inputs: None,
+        capture: None,
+        log: None,
+        red: None,
+    };
+    // SAFETY: `defaults` is alive, everything else null.
+    unsafe { Host::new(&c) }
+}
+
+const ONE: [bool; 8] = [true, true, true, true, false, false, false, false];
+
+#[test]
+fn stages_pin_what_the_library_is_right_for() {
+    // Qualcomm's fixed 64: as built in every stage that has the operations
+    let mut h = host();
+    assert_eq!(Stages::of(&h, 64), Stages::default());
+    h.c.subgroup_stages = 0x30;
+    assert_eq!(Stages::of(&h, 64).one, ONE);
+    // Turnip on the Adreno 840: 128 lanes, 64 to 128, pixel and compute stages pinnable
+    let mut h = host();
+    (h.c.subgroup_size, h.c.subgroup_max) = (128, 128);
+    (h.c.subgroup_stages, h.c.subgroup_req_stages) = (0x30, 0x30);
+    h.cfg.subgroup_pin = 1;
+    let plan = Stages::of(&h, 64);
+    assert_eq!(plan.pin, [0, 0, 0, 0, 64, 64, 0, 0]);
+    assert_eq!(plan.one, ONE);
+    // a mask of stages, no pinning at all
+    h.cfg.subgroup_pin = 0x20;
+    let plan = Stages::of(&h, 64);
+    assert_eq!((plan.pin[4], plan.pin[5], plan.one[4]), (0, 64, true));
+    h.cfg.subgroup_pin = 0;
+    let plan = Stages::of(&h, 64);
+    assert_eq!((plan.pin, plan.one[4], plan.one[5]), ([0; 8], true, true));
+    // a fixed 16: nothing the library is right for
+    let mut h = host();
+    (h.c.subgroup_size, h.c.subgroup_min, h.c.subgroup_max) = (16, 16, 16);
+    h.c.subgroup_stages = 0x3f;
+    assert_eq!(
+        Stages::of(&h, 64).one,
+        [true, true, true, true, true, true, false, false]
+    );
+}
+
+#[test]
+fn turnips_geometry_stage_runs_one_lane() {
+    let mut h = host();
+    h.defaults.subgroup_gs = false;
+    assert!(Stages::of(&h, 64).one[3]);
+    h.cfg.subgroup_gs = 1;
+    assert!(!Stages::of(&h, 64).one[3]);
+}
+
+/// A checked library image of one entry, `words` as each of its `variants`.
+struct Image {
+    view: View,
+    entry: Box<Entry>,
+    _tables: (Vec<Bind>, Vec<u32>, Vec<u32>),
+}
+
+fn image(stage: u8, flags: u16, records: Vec<Bind>, words: Vec<u32>, variants: &[i32]) -> Image {
+    let modules: Vec<u32> = variants
+        .iter()
+        .flat_map(|v| [0, words.len() as u32 * 4, words.len() as u32 * 4, *v as u32])
+        .collect();
+    let entry = Box::new(Entry {
+        key: 0xabc,
+        stage,
+        flags,
+        mod_count: variants.len() as u8,
+        bind_count: records.len() as u16,
+        ..Entry::default()
+    });
+    Image {
+        view: View {
+            bindings: records.as_ptr().cast(),
+            modules: modules.as_ptr().cast(),
+            blob: words.as_ptr().cast(),
+            ..View::default()
+        },
+        entry,
+        _tables: (records, modules, words),
+    }
+}
+
+impl Image {
+    fn shader(&self) -> Shader<'_> {
+        Shader {
+            lib: &self.view,
+            entry: &self.entry,
+            key: self.entry.key,
+            atomics: 0,
+        }
+    }
+}
+
+/// A compute module without anything to rewrite; `lane`: it has subgroup operations.
+fn compute(lane: bool) -> Vec<u32> {
+    let mut w = vec![0x0723_0203, 0x0001_0300, 0, 8, 0, 2 << 16 | 17, 1];
+    if lane {
+        w.extend([2 << 16 | 17, 61]);
+    }
+    w.extend([3 << 16 | 14, 0, 1, 5 << 16 | 15, 5, 1, 0x6e69_616d, 0]);
+    w.extend([
+        2 << 16 | 19,
+        2,
+        3 << 16 | 33,
+        3,
+        2,
+        5 << 16 | 54,
+        2,
+        1,
+        0,
+        3,
+    ]);
+    w.extend([2 << 16 | 248, 4, 1 << 16 | 253, 1 << 16 | 56]);
+    w
+}
+
+#[test]
+fn a_one_lane_compute_shader_takes_the_base_module() {
+    let lib = image(
+        CS,
+        F_SUBGROUP,
+        Vec::new(),
+        compute(true),
+        &[BASE, SHUFFLE_LDS],
+    );
+    let mut h = host();
+    h.defaults.shuffle_lds = true;
+    let m = Maker::new(h);
+    assert_eq!(m.compute_variant(&lib.shader()), SHUFFLE_LDS);
+    // the profile's key, on a driver the workaround is for
+    let mut h = host();
+    (h.defaults.shuffle_lds, h.defaults.one_lane_profile) = (true, true);
+    h.one_lane = vec![0xabc];
+    assert_eq!(Maker::new(h).compute_variant(&lib.shader()), BASE);
+    // DM_VK_ONE_LANE=0 turns the profile's keys off
+    let mut h = host();
+    (h.defaults.shuffle_lds, h.defaults.one_lane_profile) = (true, true);
+    h.one_lane = vec![0xabc];
+    h.cfg.one_lane_mode = -1;
+    assert_eq!(Maker::new(h).compute_variant(&lib.shader()), SHUFFLE_LDS);
+    // too little shared memory
+    let mut h = host();
+    h.defaults.shuffle_lds = true;
+    h.c.shared_memory = 16384;
+    assert_eq!(Maker::new(h).compute_variant(&lib.shader()), BASE);
+}
+
+#[test]
+fn a_handle_table_needs_its_buffer_and_eight_byte_steps() {
+    let table = Bind {
+        kind: TEX_UBO,
+        desc: COMBINED_IMAGE_SAMPLER,
+        binding: 2,
+        count: 32,
+        reg: 5,
+        off: 16,
+        skind: SAMP,
+        ..Bind::default()
+    };
+    let buffer = Bind {
+        kind: CBUF,
+        binding: 1,
+        reg: 5,
+        ..Bind::default()
+    };
+    let found = |records: &[Bind]| {
+        let found = super::tables::wanted(records);
+        found
+            .iter()
+            .map(|t| {
+                (
+                    t.0.binding,
+                    t.0.ubo_binding,
+                    t.0.off,
+                    t.0.sampler_binding,
+                    t.1,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(&[table, buffer]), [(2, 1, 16, 0, 0)]);
+    assert_eq!(
+        found(&[buffer, Bind { step: 8, ..table }]),
+        [(2, 1, 16, 0, 1)]
+    );
+    assert!(found(&[table]).is_empty());
+    assert!(found(&[Bind { step: 24, ..table }, buffer]).is_empty());
+    assert!(found(&[Bind { count: 1, ..table }, buffer]).is_empty());
+    // one handle for both halves, or a raw sampler ID
+    let both = Bind {
+        skind: SAMP_UBO,
+        sreg: 5,
+        soff: 16,
+        ..table
+    };
+    assert_eq!(found(&[both, buffer]), [(2, 1, 16, POOL_SAMP_BINDING, 0)]);
+    assert!(
+        found(&[
+            Bind {
+                flags: SAMP_RAW,
+                ..both
+            },
+            buffer
+        ])
+        .is_empty()
+    );
+}
+
+/// A module of the C unit test of the rewrites.
+fn module(name: &str) -> Vec<u32> {
+    let text = include_str!("../../../../engine/host/tests/t_android_spvpatch.c");
+    let body = text.split(&format!(" {name}[")).nth(1).unwrap();
+    let body = body.split_once('{').unwrap().1.split_once("};").unwrap().0;
+    body.lines()
+        .flat_map(|l| l.split("//").next().unwrap().split(','))
+        .filter_map(|x| u32::from_str_radix(x.trim().strip_prefix("0x")?, 16).ok())
+        .collect()
+}
+
+/// The base module's words on a device `change` was made to.
+fn base_words(lib: &Image, change: impl FnOnce(&mut Host)) -> Vec<u32> {
+    let mut h = host();
+    change(&mut h);
+    let m = Maker::new(h);
+    m.library(64);
+    let made = m.words(&lib.shader(), &PnModuleRecipe::default(), None, None);
+    made.words.unwrap().unwrap()
+}
+
+#[test]
+fn each_rewrite_follows_its_switch_and_the_drivers_default() {
+    let cull = module("GS_CULL");
+    let lib = image(GS, 0, Vec::new(), cull.clone(), &[BASE]);
+    assert_eq!(base_words(&lib, |_| ()), cull);
+    assert_ne!(base_words(&lib, |h| h.defaults.gs_fill = true), cull);
+    let off = |h: &mut Host| (h.defaults.gs_fill, h.cfg.gs_fill) = (true, 0);
+    assert_eq!(base_words(&lib, off), cull);
+
+    // quad shuffles as quad operations only where the stage runs the library's subgroups
+    let quad = module("QSHFL_FRAG");
+    let lib = image(FS, F_SUBGROUP, Vec::new(), quad.clone(), &[BASE]);
+    let built = base_words(&lib, |_| ());
+    assert_eq!(built, quad);
+    let turnip = base_words(&lib, |h| h.defaults.quad_shfl = true);
+    assert_ne!(turnip, quad);
+    let alone = |h: &mut Host| (h.defaults.quad_shfl, h.c.subgroup_stages) = (true, 0x20);
+    assert_ne!(base_words(&lib, alone), turnip);
+    let forced = |h: &mut Host| {
+        h.defaults.one_lane_profile = true;
+        h.one_lane = vec![0xabc];
+    };
+    assert_ne!(base_words(&lib, forced), quad);
+
+    // a capture variant's words are the replay's
+    unsafe extern "C" fn captured(key: u64, _: *const u32, _: usize, n: *mut usize) -> *mut u32 {
+        assert_eq!(key, 0xabc);
+        // SAFETY: a writable length.
+        unsafe { to_c(&[1, 2, 3], n) }
+    }
+    let lib = image(GS, 0, Vec::new(), cull, &[BASE]);
+    assert_eq!(
+        base_words(&lib, |h| h.c.capture = Some(captured)),
+        [1, 2, 3]
+    );
+}
+
+#[test]
+fn the_records_decide_what_is_read_otherwise() {
+    let bound = |kind, binding, reg| Bind {
+        kind,
+        binding,
+        reg,
+        count: 1,
+        ..Bind::default()
+    };
+    // a handle table through the pool, and not without a pool
+    let table = Bind {
+        desc: COMBINED_IMAGE_SAMPLER,
+        count: 32,
+        off: 16,
+        skind: SAMP,
+        ..bound(TEX_UBO, 2, 1)
+    };
+    let words = module("tab_frag");
+    let lib = image(
+        FS,
+        0,
+        vec![bound(CBUF, 1, 1), table],
+        words.clone(),
+        &[BASE],
+    );
+    assert_ne!(base_words(&lib, |_| ()), words);
+    assert_eq!(base_words(&lib, |h| h.cfg.table_pool = false), words);
+    assert_eq!(base_words(&lib, |h| h.c.pool = None), words);
+    let m = Maker::new(host());
+    assert_eq!(
+        m.tables_of(&lib.view, &lib.entry).unwrap().records[1].kind,
+        SAMP
+    );
+
+    // a compute shader's bindless images, one record each, also from the plan's own entry
+    let arrays = Bind {
+        desc: STORAGE_IMAGE,
+        flags: NOSLOT,
+        count: 32,
+        ..bound(IMG, 4, -1)
+    };
+    let words = module("CS_IMG_UBO_OK");
+    let records = vec![bound(DRVCB, 0, 0), bound(UBO_PTR, 1, 3), arrays];
+    let lib = image(CS, 0, records, words.clone(), &[BASE]);
+    let m = Maker::new(host());
+    let plan = m.images_of(&lib.view, &lib.entry).unwrap();
+    assert_eq!((plan.records.len(), plan.entry.bind_count), (4, 4));
+    assert!(
+        plan.records[2..]
+            .iter()
+            .all(|b| b.kind == IMG_UBO && b.reg == 3 && b.flags & NOSLOT == 0)
+    );
+    assert_eq!((plan.records[2].binding, plan.records[2].off), (4, 36));
+    let own = Shader {
+        entry: &plan.entry,
+        ..lib.shader()
+    };
+    let r = PnModuleRecipe::default();
+    let (a, b) = (
+        m.words(&lib.shader(), &r, None, None),
+        m.words(&own, &r, None, None),
+    );
+    assert_eq!(a.words, b.words);
+    assert_ne!(a.words, Ok(Some(words.clone())));
+    assert_eq!(base_words(&lib, |h| h.cfg.cs_img_ubo = false), words);
+
+    // the global memory helper's bogus size checks
+    let words = module("CS_GMEM_BYPASS");
+    let records = vec![bound(CBUF, 1, 1), bound(6, 2, 0), bound(20, 3, -1)];
+    let lib = image(CS, 0, records, words.clone(), &[BASE]);
+    assert_ne!(base_words(&lib, |_| ()), words);
+    assert_eq!(base_words(&lib, |h| h.cfg.gmem_bypass = false), words);
+}
+
+#[test]
+fn recipes_answer_with_words_a_reason_or_nothing() {
+    let lib = image(CS, 0, Vec::new(), compute(false), &[BASE]);
+    let mut h = host();
+    h.c.red = Some(note);
+    let m = Maker::new(h);
+    let made = |sh: &Shader, r: PnModuleRecipe| m.words(sh, &r, None, None);
+    let stored = made(&lib.shader(), PnModuleRecipe::default());
+    assert_eq!(stored.words, Ok(Some(compute(false))));
+    let variant = PnModuleRecipe {
+        variant: DUAL,
+        ..Default::default()
+    };
+    assert_eq!(made(&lib.shader(), variant).words, Ok(None));
+    // a base module whose atomics moved otherwise than this one's
+    let other = Shader {
+        atomics: 1,
+        ..lib.shader()
+    };
+    assert_eq!(made(&other, PnModuleRecipe::default()).words, Ok(None));
+    let textures = PnModuleRecipe {
+        kind: PN_MODULE_TEXTURES,
+        variant: 1,
+        gl: -1,
+        ..Default::default()
+    };
+    assert_eq!(
+        made(&lib.shader(), textures).words,
+        Err("no module of variant 1".into())
+    );
+    let centroid = PnModuleRecipe {
+        variant: CENTROID_INPUT,
+        ..Default::default()
+    };
+    assert_eq!(made(&lib.shader(), centroid).words, Ok(None));
+    let linked = PnModuleRecipe {
+        kind: PN_MODULE_LINKED,
+        ..Default::default()
+    };
+    assert!(made(&lib.shader(), linked).words.is_err());
+    assert!(SAID.lock().unwrap().is_empty());
+}
+
+#[test]
+fn before_the_device_every_call_answers() {
+    // SAFETY: null pointers but for the outputs.
+    unsafe {
+        let mut made = std::mem::zeroed::<PnModuleMade>();
+        let recipe = PnModuleRecipe::default();
+        let null = std::ptr::null();
+        assert!(
+            pn_module_words(null, &recipe, null, null, std::ptr::null(), 0, &mut made).is_null()
+        );
+        assert!(made.refused && made.why[0] != 0);
+        assert_eq!(pn_module_compute_variant(null, std::ptr::null_mut()), BASE);
+    }
+    assert_eq!(
+        (pn_module_subgroup_pin(4), pn_module_subgroup_pin(-1)),
+        (0, 0)
+    );
+    assert_eq!(pn_module_centroid(1), -1);
+}

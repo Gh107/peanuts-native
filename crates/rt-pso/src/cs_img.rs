@@ -138,12 +138,14 @@ impl Trace<'_> {
         None
     }
 }
-struct Bindings<'a> {
-    binds: &'a [u32],
-    regs: &'a [i16],
-    c0: u32,
-    arrays: &'a [u32],
-    used: u64,
+/// Where a compute module's image handles come from: its UBO_PTR buffers, c0, the bindless arrays, and the bindings taken.
+#[derive(Clone, Copy)]
+pub(crate) struct Bindings<'a> {
+    pub binds: &'a [u32],
+    pub regs: &'a [i16],
+    pub c0: u32,
+    pub arrays: &'a [u32],
+    pub used: u64,
 }
 struct Site {
     var: u32,
@@ -419,6 +421,25 @@ fn rewrite(w: &[u32], b: Bindings<'_>, limit: usize, emit: bool) -> Rewrite {
         }
     }
     Ok(Some((out, sites)))
+}
+
+/// The images `w` reads at constant offsets, `None` when it was refused or has none.
+pub(crate) fn image_sites(w: &[u32], b: Bindings<'_>, limit: usize) -> Option<Vec<PnCsImgSite>> {
+    let made = std::panic::catch_unwind(|| rewrite(w, b, limit, false));
+    let (_, sites) = made.ok()?.ok()??;
+    Some(sites.iter().map(|s| s.info).collect())
+}
+
+/// `w` with each of those images a variable of its own.
+pub(crate) fn scalar_images(
+    w: &[u32],
+    b: Bindings<'_>,
+    limit: usize,
+) -> Result<Option<Vec<u32>>, String> {
+    std::panic::catch_unwind(|| rewrite(w, b, limit, true))
+        .unwrap_or(Err("compute image rewrite failed"))
+        .map(|made| made.map(|m| m.0))
+        .map_err(String::from)
 }
 
 /// A null out_nw requests only site records and returns null.
