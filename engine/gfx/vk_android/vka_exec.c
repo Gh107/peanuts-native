@@ -1164,7 +1164,7 @@ static VkPipeline smc_pipeline(const vka_img *im) {
     if (g_nsmc == 8) return VK_NULL_HANDLE;
     VkResult r = 0;
     if (!g_smc_lay) {
-        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 7 * sizeof(float)};
+        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT, 0, 6 * sizeof(float)};
         VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
         VkShaderModuleCreateInfo mv = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_vert, .pCode = vka_rot_vert};
         if ((r = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_smc_lay)) || (r = vk.vkCreateShaderModule(V.dev, &mv, NULL, &g_smc_vs))) { VRED("masked stencil clear: layout / shader %d", r); return VK_NULL_HANDLE; }
@@ -1665,8 +1665,8 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
         vk.vkCmdEndRendering(g_cb);
     }
     vka_dyn_invalidate();   // its pipeline replaced the draws' state
-    // log first drawn depth resolve/copy once
-    static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("%s (format %d): serial %llu level %u → serial %llu level %u, %ux%u",
+    // log the first copy of each kind
+    static _Atomic int n[3]; if (!atomic_exchange(&n[mode], 1)) VLOG("%s (format %d): serial %llu level %u → serial %llu level %u, %ux%u",
                                                             st ? "scaled stencil copy drawn" : mode ? "depth resolve drawn" : "scaled depth copy drawn (format has no BLIT_DST)", d->f.vk,
                                                             (unsigned long long)s->serial, ss.mipLevel, (unsigned long long)d->serial, ds.mipLevel, dr.extent.width, dr.extent.height);
 

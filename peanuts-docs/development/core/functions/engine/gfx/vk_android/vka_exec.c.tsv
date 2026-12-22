@@ -14,3 +14,4 @@ function	mtl_stats		ba5eb6f58a	gone			replaced by gpb_stats in upstream #3446
 function	mtl_sub_index		ba5eb6f58a	gone			replaced by gpb_sub_index in upstream #3446
 function	mtl_wait		ba5eb6f58a	gone			replaced by gpb_wait in upstream #3446
 function	mtl_wait_acq		ba5eb6f58a	gone			replaced by gpb_wait_acq in upstream #3446
+function	srgb_enc		5893343325	moved	crates/rt-rendergraph/src/t2t_path.rs::pn_rg_color_clear_value	crates/rt-rendergraph/src/t2t_path.rs::color_clear_value_encodes_float_srgb_uint_and_sint	The sRGB encoding of a clear colour, only used there.
