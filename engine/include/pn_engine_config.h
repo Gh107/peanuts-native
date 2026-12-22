@@ -1518,6 +1518,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) present_grid;
     /**
+     * `DM_VK_ACQ_CPU_WAIT`: the present thread waits on the CPU until the acquired swapchain image is free, before its copy goes to the queue (default `false`).
+     */
+    PN_ATOMIC(bool) acq_cpu_wait;
+    /**
      * `DM_VK_PRESENT_TRACE`: log display timing feedback per present (default `false`).
      */
     PN_ATOMIC(bool) present_trace;

@@ -29,6 +29,10 @@ static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     memcpy(&f, &bits, sizeof f);
     return f;
 }
+#define PRES_LIVE_BOOL(field, def) \
+    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_acquire) ? 1 : 0) : (def); })
+#else
+#define PRES_LIVE_BOOL(field, def) (def)
 #endif
 #include <android/native_window.h>
 #include <dlfcn.h>
@@ -106,7 +110,7 @@ void vka_guest_end_wsi(void) {
 enum { NFRAME = 3, MAXIMG = 8, PQ = 8, PRING = 512 };
 static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkFormat g_swap_fmt; static int g_swap_mailbox; static VkExtent2D g_ext;
 static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
-static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted; } g_fr[NFRAME];
+static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted; VkFence acqf; bool acqf_taken; } g_fr[NFRAME];   // acqf: acq_fence
 static VkCommandPool g_ppool; static unsigned g_fi;
 static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns;
 static uint64_t g_fg_acq_ns, g_fg_gpu_ns;   // present-thread only: swapchain acquire and game GPU-fence waits over one game frame
@@ -155,38 +159,10 @@ static int rot_wanted(void) {
     return 1;
 #endif
 }   // live: a change makes a new swapchain (present_one)
-static int present_nearest(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->present_nearest, memory_order_acquire) ? 1 : 0;
-#else
-    return 0;
-#endif
-}
-static int present_trace_on(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live && atomic_load_explicit(&live->present_trace, memory_order_acquire) ? 1 : 0;
-#else
-    return 0;
-#endif
-}
-static int present_grid_on(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live ? (atomic_load_explicit(&live->present_grid, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    return 1;
-#endif
-}
-static int pace_panel_on(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return live ? (atomic_load_explicit(&live->pace_panel, memory_order_acquire) ? 1 : 0) : 1;
-#else
-    return 1;
-#endif
-}
+static int present_nearest(void) { return PRES_LIVE_BOOL(present_nearest, 0); }
+static int present_trace_on(void) { return PRES_LIVE_BOOL(present_trace, 0); }
+static int present_grid_on(void) { return PRES_LIVE_BOOL(present_grid, 1); }
+static int pace_panel_on(void) { return PRES_LIVE_BOOL(pace_panel, 1); }
 // rk's functions, loaded once for the rotated copy and the FSR passes: 1 = loaded
 static int rk_load(void) {
     static int ok = -1;
@@ -1045,6 +1021,14 @@ static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
                                       (unsigned long long)it->t.serial, it->t.d.format, wf.vk, im->f.vk);
     return w;
 }
+// DM_VK_ACQ_CPU_WAIT (live, default 0): the fence slot k's acquire signals next to its semaphore, for the CPU wait before the copy goes to the queue (present_one).
+// None while the switch is off, and none while the slot's last acquire still has it pending: a fence is reset only once it has signalled (pn_hal_acq_fence_use)
+static VkFence acq_fence(unsigned k) {
+    bool on = PRES_LIVE_BOOL(acq_cpu_wait, 0), taken = g_fr[k].acqf_taken;
+    int use = pn_hal_acq_fence_use(on, taken, on && taken ? vk.vkGetFenceStatus(V.dev, g_fr[k].acqf) : VK_NOT_READY);
+    if (use == PN_HAL_ACQ_FENCE_RESET && vk.vkResetFences(V.dev, 1, &g_fr[k].acqf)) return VK_NULL_HANDLE;
+    return use == PN_HAL_ACQ_FENCE_NONE ? VK_NULL_HANDLE : g_fr[k].acqf;
+}
 static int present_one(const pq_item *it) {
     if (!g_surf || vka_hung()) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
@@ -1058,6 +1042,8 @@ static int present_one(const pq_item *it) {
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_ppool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
         VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         vk.vkAllocateCommandBuffers(V.dev, &ai, &g_fr[k].cb); vk.vkCreateFence(V.dev, &fi, NULL, &g_fr[k].fence); vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_fr[k].acq);
+        fi.flags = 0;   // unsignalled: the first acquire takes it as it is
+        vk.vkCreateFence(V.dev, &fi, NULL, &g_fr[k].acqf);
     }
     // The frame's last copy done, bounded: after a GPU hang (vka_dev.c) nothing more is presented
     VkResult rb_fw = VK_SUCCESS;   // the wait's result is kept for the texture readback below (it was a variable of the loop)
@@ -1069,8 +1055,10 @@ static int present_one(const pq_item *it) {
     if (rb) vka_rb_poll(g_fr[k].fence, rb_fw);
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
+    VkFence af = acq_fence(k);
     uint32_t idx; uint64_t t0 = now_ns();
-    VkResult r = vk.vkAcquireNextImageKHR(V.dev, g_swap, 1000000000ull, g_fr[k].acq, VK_NULL_HANDLE, &idx);
+    VkResult r = vk.vkAcquireNextImageKHR(V.dev, g_swap, 1000000000ull, g_fr[k].acq, af, &idx);
+    if (af) g_fr[k].acqf_taken = pn_hal_acq_took(r);
     uint64_t acq_dt = now_ns() - t0;
     g_drawable_ns += acq_dt;
     g_fg_acq_ns += acq_dt;   // per-game-frame swapchain acquire wait
@@ -1100,11 +1088,7 @@ static int present_one(const pq_item *it) {
     int fw = cw;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
-    {
-        uint32_t pa = live ? atomic_load_explicit(&live->picture_aspect_packed, memory_order_acquire) : 0u;
-        uint32_t aw = (pa >> 16) & 0xFFFFu, ah = pa & 0xFFFFu;
-        if (aw > 0 && ah > 0) fw = (int)((long)ch * (long)aw / (long)ah);
-    }
+    fw = pn_hal_fit_width(live ? atomic_load_explicit(&live->picture_aspect_packed, memory_order_acquire) : 0u, cw, ch);
 #endif
     int fr[4]; pn_hal_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
     int dx = fr[0], dy = fr[1], dw = fr[2], dh = fr[3];
@@ -1189,26 +1173,31 @@ static int present_one(const pq_item *it) {
     // PR #164: with host-signalled timelines a game may be faster without the CPU wait: Android otherwise stalls in queueBuffer under the queue
     // lock. The submit below still waits for it->fence. DM_VK_PRESENT_TL_NO_PREWAIT=1 (a profile option, recommended for a measured driver: the game's game.tsv)
     // makes that the default; frame generation and an explicit DM_VK_PRESENT_PREWAIT still decide over it
-    static int prewait = -1;
-    if (prewait < 0) {
+    int pw_env = -1, no_pw = 0;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-        const struct PnEngineConfig *cfg = vka_rt_cfg();
-        int no_pw = cfg && cfg->present.tl_no_prewait ? 1 : 0;
-#else
-        int no_pw = 0;
+    const struct PnEngineConfig *pw_cfg = vka_rt_cfg();
+    no_pw = pw_cfg && pw_cfg->present.tl_no_prewait;
+    if (live) pw_env = atomic_load_explicit(&live->present_prewait, memory_order_acquire);
 #endif
-        prewait = !(V.tl_host && no_pw);
-    }
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    int pw_env = live ? atomic_load_explicit(&live->present_prewait, memory_order_acquire) : -1;
-#else
-    int pw_env = -1;
-#endif
-    int pw = pw_env >= 0 ? pw_env : (prewait || g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
+    int pw = pn_hal_present_prewait(pw_env, V.tl_host, no_pw, g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
     if (it->fence && !vka_hung() && pw && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
         uint64_t gt0 = now_ns();
         VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, it->fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
         g_fg_gpu_ns += now_ns() - gt0;   // game's GPU wait (excludes present's copy fence)
+    }
+    // The acquired image free before the queue lock is taken (DM_VK_ACQ_CPU_WAIT): with FIFO an acquire returns while the display still shows the image, and a copy submitted
+    // then holds the one queue, with everything the replay submits after it, until the image comes back. The copy cannot start before that anyway, so only this thread
+    // waits. The submission keeps the acquire's semaphore: after a wait that ran out it holds the queue as it does without the switch
+    if (af) {
+        VkResult ar = VK_TIMEOUT;
+        uint64_t at0 = now_ns(), aw = 0, step;
+        while ((step = pn_hal_acq_wait_step(ar, aw, vka_hung()))) {
+            ar = vk.vkWaitForFences(V.dev, 1, &af, VK_TRUE, step);
+            aw = now_ns() - at0;
+        }
+        if (ar == VK_ERROR_DEVICE_LOST) vka_device_lost("vkWaitForFences on the acquired image");
+        pn_hal_acq_wait_note(aw, ar != VK_SUCCESS);
+        g_fg_acq_ns += aw;   // the display holding the image back, as a wait inside the acquire is
     }
     // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain): on Turnip the driver would hold the copy back behind the gated work while Android
     // already shows the image. DM_VK_PRESENT_GATE_WAIT=<ms> (live; the HAL's present_gate_wait_ms: 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
@@ -1474,22 +1463,20 @@ int nxhost_peanuts_rt_state(void) __attribute__((weak)); unsigned peanuts_frame_
 void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, uint64_t nominal_ns, uint64_t tick_ns) {
     uint64_t p = atomic_load_explicit(&g_panel_ns, memory_order_relaxed), seed = atomic_load_explicit(&g_panel_seed, memory_order_relaxed);
     double ref = p ? p / 1e6 : seed ? seed / 1e6 : 1000.0 / 60;
-    unsigned h[5] = {0}, none = 0, gone = 0;
-    for (unsigned i = 0; i < n; i++) {
-        if (iv_ms[i] < 0) { gone++; continue; }
-        if (!(iv_ms[i] > 0)) { none++; continue; }
-        double k = floor(iv_ms[i] / ref + 0.5); h[k < 2 ? 1 : k > 3 ? 4 : (int)k]++;
-    }
+    uint32_t h[6];   // [0] no timing, [1..4] shown for 1 / 2 / 3 / 4+ refreshes, [5] discarded
+    pn_hal_panel_spread(iv_ms, n, ref, h);
+    char acq[160];
+    pn_hal_acq_wait_text(acq, sizeof acq);
     const char *src = !nominal_ns ? "no pacing" : !pace_panel_on() ? "fallback: DM_VK_PACE_PANEL=0" : !p ? "fallback: no measured refresh"
                     : local_play() ? "fallback: local play" : pn_hal_panel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
     int rs = &nxhost_peanuts_rt_state ? nxhost_peanuts_rt_state() : -1; char comp[64];
     if (rs == 1) snprintf(comp, sizeof comp, "loaded, its page asked for %u times", &peanuts_frame_polls ? peanuts_frame_polls() : 0);
     else snprintf(comp, sizeof comp, "%s", rs < 0 ? "not in this build" : rs == 0 ? "pending" : rs == 2 ? "none" : "refused");
     VLOG("panel up to frame %llu: refresh %.3f ms (%.2f Hz, %s); acquire pacer %.3f ms a frame (%s); on-screen for 1 / 2 / 3 / 4+ refreshes: %u / %u / %u / %u frames, no timing %u, discarded %u; "
-         "desired present times on the grid: %u of %u presents, %u started over late%s; companion %s",
-         frame, ref, 1000.0 / ref, p ? "measured" : seed ? "the driver's figure, not measured yet" : "not known, 60 Hz assumed", tick_ns / 1e6, src, h[1], h[2], h[3], h[4], none, gone,
+         "desired present times on the grid: %u of %u presents, %u started over late%s%s; companion %s",
+         frame, ref, 1000.0 / ref, p ? "measured" : seed ? "the driver's figure, not measured yet" : "not known, 60 Hz assumed", tick_ns / 1e6, src, h[1], h[2], h[3], h[4], h[0], h[5],
          atomic_exchange_explicit(&g_grid_timed, 0, memory_order_relaxed), atomic_exchange_explicit(&g_grid_presents, 0, memory_order_relaxed), atomic_exchange_explicit(&g_grid_late, 0, memory_order_relaxed),
-         present_grid_on() ? "" : " (DM_VK_PRESENT_GRID=0)", comp);
+         present_grid_on() ? "" : " (DM_VK_PRESENT_GRID=0)", acq, comp);
 }
 
 

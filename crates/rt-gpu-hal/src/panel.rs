@@ -295,6 +295,42 @@ pub extern "C" fn pn_hal_panel_up(anchor: u64, r: u64, t: u64) -> u64 {
     up_impl(anchor, r, t)
 }
 
+/// Count how many refreshes of `refresh_ms` each of the `n` on-screen intervals `iv_ms` lasted, into
+/// `out`: `[0]` no timing (`0` or NaN), `[1..=4]` shown for 1 / 2 / 3 / 4 or more refreshes, `[5]`
+/// discarded (negative). Clears `out` first; does nothing more if `iv_ms` is null.
+///
+/// # Safety
+/// `iv_ms` must be null or point to `n` readable `f64`s; `out` must be null or point to 6 writable
+/// `u32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_panel_spread(
+    iv_ms: *const f64,
+    n: u32,
+    refresh_ms: f64,
+    out: *mut u32,
+) {
+    if out.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees 6 writable `u32`s when non-null.
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 6) };
+    out.fill(0);
+    if iv_ms.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees `n` readable `f64`s when non-null.
+    for &iv in unsafe { std::slice::from_raw_parts(iv_ms, n as usize) } {
+        let slot = if iv < 0.0 {
+            5
+        } else if iv > 0.0 {
+            (iv / refresh_ms + 0.5).floor().clamp(1.0, 4.0) as usize
+        } else {
+            0
+        };
+        out[slot] += 1;
+    }
+}
+
 /// Return the frame-rate period to vote for a game capped at `lim` fps on a panel
 /// refreshing every `refresh_ns` ns (`0` = unknown).
 ///

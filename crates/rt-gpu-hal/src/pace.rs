@@ -116,7 +116,7 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-fn write_cstr_trunc(dst: &mut [u8], text: &str) {
+pub(crate) fn write_cstr_trunc(dst: &mut [u8], text: &str) {
     if dst.is_empty() {
         return;
     }

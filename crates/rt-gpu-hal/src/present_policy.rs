@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Swapchain acquire-timeout recovery and picture-fit rectangle policy for the
-//! Android Vulkan present path (`vka_present.c`).
+//! Swapchain acquire and pre-submission wait policy, acquire-timeout recovery and picture-fit
+//! rectangle policy for the Android Vulkan present path (`vka_present.c`).
+
+use crate::pace::write_cstr_trunc;
+use std::ffi::c_char;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Consecutive `VK_TIMEOUT` acquire results before recreating the swapchain.
 pub const PN_HAL_ACQ_TIMEOUTS: i32 = 3;
@@ -51,6 +55,154 @@ pub unsafe extern "C" fn pn_hal_acq_timeout(n: *mut i32, timed_out: bool) -> boo
     }
     *count = 0;
     true
+}
+
+const VK_SUCCESS: i32 = 0;
+const VK_TIMEOUT: i32 = 2;
+const VK_SUBOPTIMAL_KHR: i32 = 1_000_001_003;
+
+/// The acquire gets no fence, and nothing waits for the image on the CPU.
+pub const PN_HAL_ACQ_FENCE_NONE: i32 = 0;
+/// The acquire gets the slot's fence as it is (unsignalled, no acquire has it).
+pub const PN_HAL_ACQ_FENCE_TAKE: i32 = 1;
+/// The acquire gets the slot's fence once the caller has reset it.
+pub const PN_HAL_ACQ_FENCE_RESET: i32 = 2;
+
+/// The longest CPU wait for an acquired image. A game's present holds the image before it for a few
+/// refreshes at most (100 ms is a 10 fps game's period). Past it the presentation engine is not
+/// giving images back, and the copy goes to the queue behind its semaphore: a frame that waits there
+/// is no later than one that waits here, and whoever waits for this present's ticket goes on.
+const ACQ_WAIT_MAX_NS: u64 = 100_000_000;
+/// One step of that wait, after which the caller looks for a GPU hang.
+const ACQ_WAIT_STEP_NS: u64 = 20_000_000;
+
+/// What an acquire does with its slot's fence (`DM_VK_ACQ_CPU_WAIT`): one of `PN_HAL_ACQ_FENCE_*`.
+///
+/// `taken` says that an earlier acquire took the fence since its last reset ([`pn_hal_acq_took`]);
+/// `status` is then its `vkGetFenceStatus`, and only a signalled fence is reset. One still pending
+/// (a wait that ran out) or on a lost device stays untouched, and the acquire goes without.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_acq_fence_use(on: bool, taken: bool, status: i32) -> i32 {
+    match (on, taken, status) {
+        (true, false, _) => PN_HAL_ACQ_FENCE_TAKE,
+        (true, true, VK_SUCCESS) => PN_HAL_ACQ_FENCE_RESET,
+        _ => PN_HAL_ACQ_FENCE_NONE,
+    }
+}
+
+/// Whether an acquire that returned `result` took its semaphore and fence: only one that acquired an
+/// image did. A timeout, an out-of-date swapchain, a lost surface and every other error leave both
+/// as they were.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_acq_took(result: i32) -> bool {
+    matches!(result, VK_SUCCESS | VK_SUBOPTIMAL_KHR)
+}
+
+/// The next step in ns of the CPU wait for an acquired image, `0` = go on to the submission.
+///
+/// `result` is the last step's `vkWaitForFences` result (`VK_TIMEOUT` before the first). The wait
+/// ends with the image free, with an error, with a GPU hang, and after 100 ms in all.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_acq_wait_step(result: i32, waited_ns: u64, hung: bool) -> u64 {
+    if result != VK_TIMEOUT || hung {
+        return 0;
+    }
+    ACQ_WAIT_MAX_NS.saturating_sub(waited_ns).min(ACQ_WAIT_STEP_NS)
+}
+
+/// The CPU waits for acquired images since the last statistics line. The present thread adds, the
+/// game's thread takes: a wait noted while a line is written may count in either.
+struct AcqWaits {
+    n: AtomicU64,
+    sum_ns: AtomicU64,
+    max_ns: AtomicU64,
+    unfinished: AtomicU64,
+}
+
+impl AcqWaits {
+    const fn new() -> Self {
+        Self {
+            n: AtomicU64::new(0),
+            sum_ns: AtomicU64::new(0),
+            max_ns: AtomicU64::new(0),
+            unfinished: AtomicU64::new(0),
+        }
+    }
+
+    fn note(&self, waited_ns: u64, unfinished: bool) {
+        self.n.fetch_add(1, Ordering::Relaxed);
+        self.sum_ns.fetch_add(waited_ns, Ordering::Relaxed);
+        self.max_ns.fetch_max(waited_ns, Ordering::Relaxed);
+        self.unfinished.fetch_add(u64::from(unfinished), Ordering::Relaxed);
+    }
+
+    /// The part of the statistics line, empty when nothing waited (the switch is off); starts over.
+    fn take_text(&self) -> String {
+        let n = self.n.swap(0, Ordering::Relaxed);
+        let sum = self.sum_ns.swap(0, Ordering::Relaxed);
+        let max = self.max_ns.swap(0, Ordering::Relaxed);
+        let unfinished = self.unfinished.swap(0, Ordering::Relaxed);
+        if n == 0 {
+            return String::new();
+        }
+        format!(
+            "; CPU wait for the swapchain image {:.2} ms on average, {:.2} at most ({n} presents, {unfinished} went on without it)",
+            sum as f64 / 1e6 / n as f64,
+            max as f64 / 1e6
+        )
+    }
+}
+
+static ACQ_WAITS: AcqWaits = AcqWaits::new();
+
+/// Note one CPU wait for an acquired image, `unfinished` when the image was not free at its end.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_acq_wait_note(waited_ns: u64, unfinished: bool) {
+    ACQ_WAITS.note(waited_ns, unfinished);
+}
+
+/// Write the waits noted since the last call into `b[..n]` as a part of the `panel` line (empty when
+/// there were none) and start over. NUL-terminated when `b` is non-null and `n > 0`.
+///
+/// # Safety
+/// `b` must be null or point to `n` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hal_acq_wait_text(b: *mut c_char, n: usize) {
+    if b.is_null() || n == 0 {
+        return;
+    }
+    // SAFETY: caller guarantees `b` points to `n` writable bytes.
+    let dst = unsafe { std::slice::from_raw_parts_mut(b.cast::<u8>(), n) };
+    write_cstr_trunc(dst, &ACQ_WAITS.take_text());
+}
+
+/// Whether the present thread waits on the CPU for the frame's timeline value before it takes the
+/// queue lock: `env` (`DM_VK_PRESENT_PREWAIT`) decides when it is not negative; else always, except
+/// with host-signalled timelines, `DM_VK_PRESENT_TL_NO_PREWAIT` and no frame generation.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_present_prewait(
+    env: i32,
+    tl_host: bool,
+    tl_no_prewait: bool,
+    frame_generation: bool,
+) -> bool {
+    if env >= 0 {
+        env != 0
+    } else {
+        !(tl_host && tl_no_prewait) || frame_generation
+    }
+}
+
+/// The width a crop of `cw x ch` is fitted as: `ch` times `DM_VK_PICTURE_ASPECT`
+/// (`width << 16 | height`), or `cw` when either half of it is `0` (not set).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_fit_width(aspect_packed: u32, cw: i32, ch: i32) -> i32 {
+    let (aw, ah) = (i64::from(aspect_packed >> 16), i64::from(aspect_packed & 0xFFFF));
+    if aw == 0 || ah == 0 {
+        cw
+    } else {
+        (i64::from(ch) * aw / ah) as i32
+    }
 }
 
 /// Normalize a picture-size percentage into `[50, 100]`.
@@ -154,6 +306,160 @@ mod tests {
         assert_eq!(pn_hal_pick_present_mode(false, true), PN_VK_PRESENT_MODE_FIFO_KHR);
         assert_eq!(pn_hal_pick_present_mode(true, false), PN_VK_PRESENT_MODE_FIFO_KHR);
         assert_eq!(pn_hal_pick_present_mode(true, true), PN_VK_PRESENT_MODE_MAILBOX_KHR);
+    }
+
+    #[test]
+    fn acq_fence_goes_to_the_acquire_only_when_free() {
+        const VK_NOT_READY: i32 = 1;
+        const VK_ERROR_DEVICE_LOST: i32 = -4;
+        for status in [VK_SUCCESS, VK_NOT_READY, VK_ERROR_DEVICE_LOST] {
+            assert_eq!(pn_hal_acq_fence_use(false, false, status), PN_HAL_ACQ_FENCE_NONE);
+            assert_eq!(pn_hal_acq_fence_use(false, true, status), PN_HAL_ACQ_FENCE_NONE);
+            assert_eq!(pn_hal_acq_fence_use(true, false, status), PN_HAL_ACQ_FENCE_TAKE);
+        }
+        assert_eq!(pn_hal_acq_fence_use(true, true, VK_SUCCESS), PN_HAL_ACQ_FENCE_RESET);
+        assert_eq!(pn_hal_acq_fence_use(true, true, VK_NOT_READY), PN_HAL_ACQ_FENCE_NONE);
+        assert_eq!(pn_hal_acq_fence_use(true, true, VK_ERROR_DEVICE_LOST), PN_HAL_ACQ_FENCE_NONE);
+    }
+
+    #[test]
+    fn acq_took_only_with_an_image() {
+        assert!(pn_hal_acq_took(VK_SUCCESS));
+        assert!(pn_hal_acq_took(VK_SUBOPTIMAL_KHR));
+        // NOT_READY, TIMEOUT, OUT_OF_HOST_MEMORY, DEVICE_LOST, SURFACE_LOST, OUT_OF_DATE
+        for r in [1, VK_TIMEOUT, -1, -4, -1_000_000_000, -1_000_001_004] {
+            assert!(!pn_hal_acq_took(r), "{r}");
+        }
+    }
+
+    /// One slot's fence over a run of acquires, as `present_one` drives it; panics where Vulkan
+    /// would forbid the call (a reset or an acquire of a fence that is pending).
+    #[test]
+    fn acq_fence_life_over_every_acquire_result() {
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Fence {
+            Idle,
+            Pending,
+            Signalled,
+        }
+        let (mut fence, mut taken) = (Fence::Idle, false);
+        let mut waited = 0;
+        // (switch on, acquire result, the image comes back before the slot's next turn)
+        let turns = [
+            (true, VK_SUCCESS, true),
+            (true, VK_TIMEOUT, true),       // nothing acquired: the fence stays free
+            (true, -1_000_001_004, true),   // out of date, then a new swapchain
+            (true, VK_SUBOPTIMAL_KHR, true),
+            (true, VK_SUCCESS, false),      // the wait ran out
+            (true, VK_SUCCESS, true),       // so this acquire goes without the fence
+            (false, VK_SUCCESS, true),      // switched off with the fence signalled
+            (false, VK_SUCCESS, true),
+            (true, VK_SUCCESS, true),
+            (true, -4, true),
+        ];
+        for (on, result, comes_back) in turns {
+            let status = if fence == Fence::Signalled { VK_SUCCESS } else { 1 };
+            let used = pn_hal_acq_fence_use(on, taken, status);
+            if used == PN_HAL_ACQ_FENCE_RESET {
+                assert_ne!(fence, Fence::Pending, "reset under an acquire");
+                fence = Fence::Idle;
+            }
+            if used == PN_HAL_ACQ_FENCE_NONE {
+                if comes_back && fence == Fence::Pending {
+                    fence = Fence::Signalled;
+                }
+                continue;
+            }
+            assert_eq!(fence, Fence::Idle, "an acquire got a fence that is not free");
+            taken = pn_hal_acq_took(result);
+            if taken {
+                fence = if comes_back { Fence::Signalled } else { Fence::Pending };
+                waited += 1;
+            }
+        }
+        assert_eq!(waited, 4);
+        assert_eq!((fence, taken), (Fence::Idle, false));
+    }
+
+    #[test]
+    fn acq_wait_is_bounded_and_ends_on_every_result() {
+        // The image never comes back: steps of 20 ms, 100 ms in all
+        let (mut waited, mut steps) = (0, 0);
+        loop {
+            let step = pn_hal_acq_wait_step(VK_TIMEOUT, waited, false);
+            if step == 0 {
+                break;
+            }
+            assert!(step <= ACQ_WAIT_STEP_NS);
+            waited += step;
+            steps += 1;
+        }
+        assert_eq!((waited, steps), (ACQ_WAIT_MAX_NS, 5));
+        // A step that overslept shortens the last one, and never wraps past the bound
+        assert_eq!(pn_hal_acq_wait_step(VK_TIMEOUT, 95_000_000, false), 5_000_000);
+        assert_eq!(pn_hal_acq_wait_step(VK_TIMEOUT, 250_000_000, false), 0);
+        // The image free, a lost device, a GPU hang
+        assert_eq!(pn_hal_acq_wait_step(VK_SUCCESS, 0, false), 0);
+        assert_eq!(pn_hal_acq_wait_step(-4, 0, false), 0);
+        assert_eq!(pn_hal_acq_wait_step(VK_TIMEOUT, 0, true), 0);
+    }
+
+    #[test]
+    fn acq_wait_text_gives_mean_and_longest_once() {
+        let w = AcqWaits::new();
+        assert_eq!(w.take_text(), "");
+        w.note(2_000_000, false);
+        w.note(0, false);
+        w.note(100_000_000, true);
+        assert_eq!(
+            w.take_text(),
+            "; CPU wait for the swapchain image 34.00 ms on average, 100.00 at most (3 presents, 1 went on without it)"
+        );
+        assert_eq!(w.take_text(), "");
+    }
+
+    #[test]
+    fn acq_wait_text_fills_the_c_buffer() {
+        // The only test that touches the process-wide counters
+        let mut b = [0x7f; 160];
+        pn_hal_acq_wait_note(1_500_000, false);
+        // SAFETY: `b` has the length given; null and empty buffers are ignored.
+        let s = unsafe {
+            pn_hal_acq_wait_text(core::ptr::null_mut(), 8);
+            pn_hal_acq_wait_text(b.as_mut_ptr(), 0);
+            pn_hal_acq_wait_text(b.as_mut_ptr(), b.len());
+            std::ffi::CStr::from_ptr(b.as_ptr()).to_str().unwrap().to_owned()
+        };
+        assert!(s.starts_with("; CPU wait for the swapchain image 1.50 ms on average"), "{s}");
+        // SAFETY: as above.
+        unsafe { pn_hal_acq_wait_text(b.as_mut_ptr(), b.len()) };
+        assert_eq!(b[0], 0);
+    }
+
+    #[test]
+    fn present_prewait_matches_the_c_expression() {
+        for env in [-1, 0, 1, 2] {
+            for bits in 0..8 {
+                let (tl_host, no_pw, fg) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                // vka_present.c before the move: pw_env >= 0 ? pw_env : (prewait || g_fg_on)
+                let prewait = !(tl_host && no_pw);
+                let was = if env >= 0 { env != 0 } else { prewait || fg };
+                assert_eq!(pn_hal_present_prewait(env, tl_host, no_pw, fg), was);
+            }
+        }
+        assert!(!pn_hal_present_prewait(-1, true, true, false));
+        assert!(pn_hal_present_prewait(-1, true, true, true));
+    }
+
+    #[test]
+    fn fit_width_takes_the_aspect_when_set() {
+        assert_eq!(pn_hal_fit_width(0, 1920, 1080), 1920);
+        assert_eq!(pn_hal_fit_width(4 << 16, 1920, 1080), 1920);
+        assert_eq!(pn_hal_fit_width(3, 1920, 1080), 1920);
+        assert_eq!(pn_hal_fit_width(4 << 16 | 3, 1920, 1080), 1440);
+        assert_eq!(pn_hal_fit_width(16 << 16 | 9, 1440, 1080), 1920);
+        // Past 32 bits before the division, as with C's 64-bit long
+        assert_eq!(pn_hal_fit_width(0xFFFF_FFFF, 1920, 100_000), 100_000);
     }
 
     #[test]

@@ -54,11 +54,11 @@ def old_prewait(name, facts, title, tl_host):
 
 
 def new_prewait(option_on, tl_host):
-    return int(not (tl_host and option_on))   # vka_present.c: prewait = !(V.tl_host && VKA_ENV("DM_VK_PRESENT_TL_NO_PREWAIT", 0))
+    return int(not (tl_host and option_on))   # present_policy.rs pn_hal_present_prewait: !(tl_host && tl_no_prewait)
 
 
 def waits(prewait, fg, env):
-    return env if env is not None else int(bool(prewait or fg))   # pw = pw_env >= 0 ? pw_env : (prewait || g_fg_on)
+    return env if env is not None else int(bool(prewait or fg))   # present_policy.rs pn_hal_present_prewait
 
 
 class Host(unittest.TestCase):
@@ -66,8 +66,8 @@ class Host(unittest.TestCase):
         src = PRESENT.read_text(encoding='utf-8')
         self.assertNotIn(TRAILS, src)
         self.assertNotIn('Adreno (TM) 650', src)
-        self.assertIn('if (prewait < 0) prewait = !(V.tl_host && VKA_ENV("DM_VK_PRESENT_TL_NO_PREWAIT", 0));', src)
-        self.assertRegex(src, r'pw_env = VKA_ENV\("DM_VK_PRESENT_PREWAIT", -1\), pw = pw_env >= 0 \? pw_env : \(prewait \|\| g_fg_on\);')
+        self.assertIn('no_pw = pw_cfg && pw_cfg->present.tl_no_prewait;', src)
+        self.assertIn('int pw = pn_hal_present_prewait(pw_env, V.tl_host, no_pw, g_fg_on);', src)   # crates/rt-gpu-hal/src/present_policy.rs
 
     def test_the_profile_offers_and_recommends_it(self):
         g = game.load(str(REPO / 'games' / TRAILS))

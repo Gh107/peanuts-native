@@ -9,8 +9,8 @@ use rt_gpu_hal::{
     PN_HAL_PANEL_MAX_NS, PN_HAL_PANEL_MIN_NS, PnHalPanel, PnHalPanelGrid, pn_hal_panel_absdiff,
     pn_hal_panel_cap_vote, pn_hal_panel_fit, pn_hal_panel_grid_next,
     pn_hal_panel_grid_next_deadline, pn_hal_panel_hold, pn_hal_panel_near, pn_hal_panel_reset,
-    pn_hal_panel_same_mode, pn_hal_panel_sample, pn_hal_panel_seed, pn_hal_panel_tick,
-    pn_hal_panel_up,
+    pn_hal_panel_same_mode, pn_hal_panel_sample, pn_hal_panel_seed, pn_hal_panel_spread,
+    pn_hal_panel_tick, pn_hal_panel_up,
 };
 
 const THOR: u64 = 16_714_000;
@@ -579,5 +579,65 @@ fn grid_chains_deadlines_and_null_safety() {
             pn_hal_panel_grid_next(&mut g, a, THOR, SIXTY, a + 1000, ptr::null_mut()),
             pn_hal_panel_up(a, THOR, a + 1000 + THOR / 2)
         );
+    }
+}
+
+#[test]
+fn spread_counts_each_interval_once() {
+    // The loop of vka_present.c vka_panel_line before the move
+    let was = |iv_ms: &[f64], refresh: f64| {
+        let mut h = [0u32; 6];
+        for &iv in iv_ms {
+            if iv < 0.0 {
+                h[5] += 1;
+                continue;
+            }
+            if iv.is_nan() || iv <= 0.0 {
+                h[0] += 1;
+                continue;
+            }
+            let k = (iv / refresh + 0.5).floor();
+            h[if k < 2.0 {
+                1
+            } else if k > 3.0 {
+                4
+            } else {
+                k as usize
+            }] += 1;
+        }
+        h
+    };
+    let spread = |iv_ms: &[f64], refresh: f64| {
+        let mut h = [9u32; 6];
+        // SAFETY: `iv_ms` and `h` are valid for the lengths given.
+        unsafe { pn_hal_panel_spread(iv_ms.as_ptr(), iv_ms.len() as u32, refresh, h.as_mut_ptr()) };
+        h
+    };
+    let r = 1000.0 / 60.0;
+    let mut iv = vec![
+        -1.0,
+        0.0,
+        f64::NAN,
+        0.1,
+        r,
+        1.49 * r,
+        1.5 * r,
+        2.0 * r,
+        3.0 * r,
+        3.6 * r,
+    ];
+    iv.push(1e9);
+    assert_eq!(spread(&iv, r), [2, 3, 2, 1, 2, 1]);
+    iv.extend((0..2000).map(|i| f64::from(i) * 0.05));
+    for refresh in [r, 8.4375, 1000.0 / 144.0] {
+        assert_eq!(spread(&iv, refresh), was(&iv, refresh));
+    }
+    assert_eq!(spread(&[], r), [0; 6]);
+    // SAFETY: null pointers are ignored.
+    unsafe {
+        let mut h = [9u32; 6];
+        pn_hal_panel_spread(std::ptr::null(), 3, r, h.as_mut_ptr());
+        assert_eq!(h, [0; 6]);
+        pn_hal_panel_spread(iv.as_ptr(), 1, r, std::ptr::null_mut());
     }
 }
