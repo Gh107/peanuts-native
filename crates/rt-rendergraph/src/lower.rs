@@ -440,6 +440,9 @@ pub struct Lowered {
     pub ds: Vec<DsMark>,
     /// Rule L8: per draw/clear/discard metadata in op order.
     pub l8: Vec<L8Op>,
+    /// Rule L8: op indices that conservatively break dead-store liveness tracking
+    /// (`OP_WAIT_EVENT`, `OP_WAIT_SYNC`, and `OP_RENDER_COND` with `mode < 2`).
+    l8_breaks: Vec<u32>,
     /// Rule L6: overwrite candidate draws in op order.
     pub l6: Vec<L6Op>,
     /// Index of the queue's active `RtSet` in `targets` while lowering.
@@ -764,6 +767,7 @@ impl Lowered {
     /// Rule L8's dead-store marks (`SkeletonPlan::l8_dc_at`): backward intra-submission analysis
     /// finding attachments guaranteed to be full-area cleared or discarded after a single-draw pass
     /// ends and strictly before any image read, unknown program, work op, transform feedback end,
+    /// wait (`OP_WAIT_EVENT`/`OP_WAIT_SYNC`), memory render condition (`OP_RENDER_COND`, mode < 2),
     /// partial/masked/conditional clear, or re-bound draw touching the same attachment serial.
     /// Barriers and inline UB updates reset the active pass state (dropping pending `cur_clears`
     /// because they may stay inside the same pass) while preserving `later_dead` proven across a
@@ -836,6 +840,7 @@ impl Lowered {
 
         let mut out = Vec::new();
         let mut meta = self.l8.iter().rev().peekable();
+        let mut breaks = self.l8_breaks.iter().copied().rev().peekable();
         let mut later_dead: Vec<((u64, u64), u8)> = Vec::new();
         let mut cur_clears: Vec<((u64, u64), u8)> = Vec::new();
         let mut cur_rt: Option<u32> = None;
@@ -858,6 +863,18 @@ impl Lowered {
         };
 
         for (i, op) in self.ops.iter().enumerate().rev() {
+            while breaks.next_if(|&b| b as usize > i).is_some() {}
+            if breaks.next_if(|&b| b as usize == i).is_some() {
+                reset(
+                    &mut later_dead,
+                    &mut cur_clears,
+                    &mut cur_rt,
+                    &mut cur_dc,
+                    &mut cur_draws,
+                    &mut cur_saw_write,
+                );
+                continue;
+            }
             match *op {
                 PlanOp::State | PlanOp::TiledCache | PlanOp::SetRt(_) => {}
                 PlanOp::Work | PlanOp::TfEnd => {
@@ -951,11 +968,81 @@ impl Lowered {
                         continue;
                     };
                     let Some(rt_idx) = m.rt else {
+                        reset(
+                            &mut later_dead,
+                            &mut cur_clears,
+                            &mut cur_rt,
+                            &mut cur_dc,
+                            &mut cur_draws,
+                            &mut cur_saw_write,
+                        );
                         continue;
                     };
                     let Some(rt) = self.targets.get(rt_idx as usize) else {
+                        reset(
+                            &mut later_dead,
+                            &mut cur_clears,
+                            &mut cur_rt,
+                            &mut cur_dc,
+                            &mut cur_draws,
+                            &mut cur_saw_write,
+                        );
                         continue;
                     };
+                    let is_full_clear = match target {
+                        ClearTarget::Color(slot) => {
+                            let s = usize::from(slot);
+                            s < usize::from(rt.n_colors).min(8)
+                                && rt.colors[s].is_some_and(|a| {
+                                    a.serial != 0
+                                        && m.uncond
+                                        && !masked
+                                        && layers == a.layers
+                                        && rect.is_exactly(a.width, a.height)
+                                })
+                        }
+                        ClearTarget::DepthStencil { depth, stencil } => {
+                            let asp = (if depth { L8_ASP_DEPTH } else { 0 })
+                                | (if stencil { L8_ASP_STENCIL } else { 0 });
+                            asp != 0
+                                && rt.depth.is_some_and(|a| {
+                                    a.serial != 0
+                                        && m.uncond
+                                        && !masked
+                                        && layers == a.layers
+                                        && rect.is_exactly(a.width, a.height)
+                                })
+                        }
+                    };
+                    if !is_full_clear {
+                        // A masked, partial, conditional, or dropped clear does not overwrite the
+                        // whole attachment and may execute outside the render pass; invalidate its
+                        // serial/aspect in `later_dead` and reset active pass tracking without
+                        // flushing `cur_clears`.
+                        match target {
+                            ClearTarget::Color(slot) => {
+                                let s = usize::from(slot);
+                                if s < usize::from(rt.n_colors).min(8)
+                                    && let Some(a) = rt.colors[s]
+                                {
+                                    remove_serial(&mut later_dead, a.serial, L8_ASP_COLOR);
+                                }
+                            }
+                            ClearTarget::DepthStencil { depth, stencil } => {
+                                if let Some(a) = rt.depth {
+                                    let asp = (if depth { L8_ASP_DEPTH } else { 0 })
+                                        | (if stencil { L8_ASP_STENCIL } else { 0 });
+                                    remove_serial(&mut later_dead, a.serial, asp);
+                                }
+                            }
+                        }
+                        cur_clears.clear();
+                        cur_rt = None;
+                        cur_dc = (0, 0);
+                        cur_draws = 0;
+                        cur_saw_write = false;
+                        continue;
+                    }
                     if cur_rt != Some(rt_idx) {
                         flush_clears(&mut later_dead, &mut cur_clears);
                         cur_rt = Some(rt_idx);
@@ -965,52 +1052,15 @@ impl Lowered {
                     cur_saw_write = true;
                     match target {
                         ClearTarget::Color(slot) => {
-                            let s = usize::from(slot);
-                            if s < usize::from(rt.n_colors).min(8)
-                                && let Some(a) = rt.colors[s]
-                                && a.serial != 0
-                            {
-                                if m.uncond
-                                    && !masked
-                                    && layers == a.layers
-                                    && rect.is_exactly(a.width, a.height)
-                                {
-                                    add_dead(&mut cur_clears, (a.serial, a.view), L8_ASP_COLOR);
-                                } else {
-                                    remove_serial(&mut cur_clears, a.serial, L8_ASP_COLOR);
-                                    remove_serial(&mut later_dead, a.serial, L8_ASP_COLOR);
-                                    for j in 0..usize::from(rt.n_colors).min(8) {
-                                        if rt.colors[j].is_some_and(|x| x.serial == a.serial) {
-                                            cur_dc.0 &= !(1u32 << j);
-                                        }
-                                    }
-                                }
+                            if let Some(a) = rt.colors[usize::from(slot)] {
+                                add_dead(&mut cur_clears, (a.serial, a.view), L8_ASP_COLOR);
                             }
                         }
                         ClearTarget::DepthStencil { depth, stencil } => {
-                            if let Some(a) = rt.depth
-                                && a.serial != 0
-                            {
+                            if let Some(a) = rt.depth {
                                 let asp = (if depth { L8_ASP_DEPTH } else { 0 })
                                     | (if stencil { L8_ASP_STENCIL } else { 0 });
-                                if asp != 0 {
-                                    if m.uncond
-                                        && !masked
-                                        && layers == a.layers
-                                        && rect.is_exactly(a.width, a.height)
-                                    {
-                                        add_dead(&mut cur_clears, (a.serial, a.view), asp);
-                                    } else {
-                                        remove_serial(&mut cur_clears, a.serial, asp);
-                                        remove_serial(&mut later_dead, a.serial, asp);
-                                        if depth {
-                                            cur_dc.1 &= !PN_RG_DS_DEPTH;
-                                        }
-                                        if stencil {
-                                            cur_dc.1 &= !PN_RG_DS_STENCIL;
-                                        }
-                                    }
-                                }
+                                add_dead(&mut cur_clears, (a.serial, a.view), asp);
                             }
                         }
                     }
@@ -1532,6 +1582,9 @@ fn lower_one(
                 m if m >= 2 => RenderCond::Draw,
                 _ => RenderCond::Unknown,
             };
+            if q.render_cond == RenderCond::Unknown {
+                out.l8_breaks.push(out.ops.len() as u32);
+            }
             q.cond_outcome = None;
             out.cur_cond = (q.render_cond == RenderCond::Unknown).then(|| {
                 out.conds += 1;
@@ -1713,6 +1766,10 @@ fn lower_one(
             PlanOp::Discard(target)
         }
         OP_TILED_CACHE => PlanOp::TiledCache,
+        OP_WAIT_EVENT | OP_WAIT_SYNC => {
+            out.l8_breaks.push(out.ops.len() as u32);
+            PlanOp::State
+        }
         op if is_state(op) => PlanOp::State,
         // What `vka_state_op` refuses ends the pass: dispatch, DLSS, clear_tex, clear_buf, the
         // B2B/B2T/T2B/T2T copies, draw_tex, and any op it does not know.

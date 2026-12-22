@@ -9,8 +9,9 @@ use std::mem::{size_of, zeroed};
 
 use rt_ir::{
     DISCARD_DS, OP_BARRIER, OP_BIND_PROGRAM, OP_CLEAR_COLOR, OP_CLEAR_DS, OP_DISCARD, OP_DISPATCH,
-    OP_DRAW, OP_END, OP_RENDER_COND, OP_SCISSOR, OP_SET_RT, OP_UPDATE_UB, PBindProgram,
-    PClearColor, PClearDs, PDiscard, PDraw, PRenderCond, PScissor, PSetRt, PUpdateUb,
+    OP_DRAW, OP_END, OP_RENDER_COND, OP_SCISSOR, OP_SET_RT, OP_UPDATE_UB, OP_WAIT_EVENT,
+    OP_WAIT_SYNC, PBindProgram, PClearColor, PClearDs, PDiscard, PDraw, PRenderCond, PScissor,
+    PSetRt, PUpdateUb,
 };
 use rt_rendergraph::shadow::{
     PnRgAttachment, PnRgProgramFacts, PnRgShadowHooks, PnRgShadowSwitches, PnRgTargets,
@@ -132,9 +133,21 @@ fn discard_ds() -> Vec<u8> {
 }
 
 fn render_cond_mem() -> Vec<u8> {
+    render_cond(0)
+}
+
+fn render_cond(mode: i32) -> Vec<u8> {
     let mut p: PRenderCond = unsafe { zeroed() };
-    p.mode = 0;
+    p.mode = mode;
     rec(OP_RENDER_COND, bytes_of(&p))
+}
+
+fn wait_event() -> Vec<u8> {
+    rec(OP_WAIT_EVENT, &[0u8; 16])
+}
+
+fn wait_sync() -> Vec<u8> {
+    rec(OP_WAIT_SYNC, &[0u8; 8])
 }
 
 fn dispatch() -> Vec<u8> {
@@ -620,4 +633,255 @@ fn l8_negative_safety_same_pass_barrier_ub_partial_read_work_and_multidraw() {
     assert_eq!(dead_at(rg8, 2), (false, 0, 0));
     assert_eq!(dead_at(rg8, 3), (true, 0b1, 0));
     unsafe { pn_rg_destroy(rg8) };
+}
+
+#[test]
+fn l8_masked_or_partial_clear_resets_active_pass_tracking() {
+    let rules = PN_RG_RULE_L8_DEAD_STORE | PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY;
+
+    // 1. Masked color clear on slot 0 must NOT emit dead-store for slot 1 or leave cur_* active.
+    let ops_masked_c = [
+        bind_prog(PROG_CLEAN), // 0
+        set_rt(&[10, 11], 0),  // 1
+        draw(),                // 2
+        clear_c(0, 0x7),       // 3 <- masked clear of slot 0
+        set_rt(&[20], 0),      // 4
+        draw(),                // 5
+        set_rt(&[10, 11], 0),  // 6
+        clear_c(0, 0xf),       // 7
+        clear_c(1, 0xf),       // 8
+    ];
+    let w1 = world(&ops_masked_c);
+    let rg1 = create_rg(rules);
+    submit_world(rg1, &w1);
+    assert_eq!(dead_at(rg1, 3), (false, 0, 0));
+    unsafe { pn_rg_destroy(rg1) };
+
+    // 2. Partial scissor color clear on slot 0 must NOT emit dead-store for slot 1.
+    let ops_partial_c = [
+        bind_prog(PROG_CLEAN),    // 0
+        set_rt(&[10, 11], 0),     // 1
+        draw(),                   // 2
+        scissor(0, 0, 640, 720),  // 3
+        clear_c(0, 0xf),          // 4 <- partial rect clear of slot 0
+        scissor(0, 0, 1280, 720), // 5
+        set_rt(&[20], 0),         // 6
+        draw(),                   // 7
+        set_rt(&[10, 11], 0),     // 8
+        clear_c(0, 0xf),          // 9
+        clear_c(1, 0xf),          // 10
+    ];
+    let w2 = world(&ops_partial_c);
+    let rg2 = create_rg(rules);
+    submit_world(rg2, &w2);
+    assert_eq!(dead_at(rg2, 4), (false, 0, 0));
+    unsafe { pn_rg_destroy(rg2) };
+
+    // 3. Masked stencil clear must NOT emit dead-store for a dead color attachment.
+    let ops_masked_ds = [
+        bind_prog(PROG_CLEAN), // 0
+        set_rt(&[10], 99),     // 1
+        draw(),                // 2
+        clear_ds(1, 0x0f),     // 3 <- masked stencil clear
+        set_rt(&[20], 0),      // 4
+        draw(),                // 5
+        set_rt(&[10], 99),     // 6
+        clear_c(0, 0xf),       // 7
+        clear_ds(1, 0xff),     // 8
+    ];
+    let w3 = world(&ops_masked_ds);
+    let rg3 = create_rg(rules);
+    submit_world(rg3, &w3);
+    assert_eq!(dead_at(rg3, 3), (false, 0, 0));
+    unsafe { pn_rg_destroy(rg3) };
+
+    // 4. Masked clear must NOT flush pending cur_clears when switching RtSet backwards.
+    let ops_no_flush = [
+        bind_prog(PROG_CLEAN), // 0
+        set_rt(&[10, 11], 0),  // 1
+        draw(),                // 2
+        clear_c(0, 0x7),       // 3 <- masked clear on [10, 11]
+        set_rt(&[10], 0),      // 4 <- different RtSet
+        clear_c(0, 0xf),       // 5 <- full clear on [10]
+    ];
+    let w4 = world(&ops_no_flush);
+    let rg4 = create_rg(rules);
+    submit_world(rg4, &w4);
+    assert_eq!(dead_at(rg4, 2), (false, 0, 0));
+    assert_eq!(dead_at(rg4, 3), (false, 0, 0));
+    unsafe { pn_rg_destroy(rg4) };
+
+    // 5. Masked clear drops pending cur_clears of another slot on the same RtSet.
+    let ops_drop_cur = [
+        bind_prog(PROG_CLEAN), // 0
+        set_rt(&[10, 11], 0),  // 1
+        draw(),                // 2
+        clear_c(0, 0x7),       // 3 <- masked clear drops cur_clears
+        clear_c(1, 0xf),       // 4
+    ];
+    let w5 = world(&ops_drop_cur);
+    let rg5 = create_rg(rules);
+    submit_world(rg5, &w5);
+    assert_eq!(dead_at(rg5, 2), (false, 0, 0));
+    unsafe { pn_rg_destroy(rg5) };
+
+    // 6. Full clear before masked clear: masked clear emits nothing.
+    let ops_full_then_masked = [
+        bind_prog(PROG_CLEAN), // 0
+        set_rt(&[10, 11], 0),  // 1
+        draw(),                // 2
+        clear_c(1, 0xf),       // 3
+        clear_c(0, 0x7),       // 4 <- masked clear
+        set_rt(&[20], 0),      // 5
+        draw(),                // 6
+        set_rt(&[10, 11], 0),  // 7
+        clear_c(0, 0xf),       // 8
+        clear_c(1, 0xf),       // 9
+    ];
+    let w6 = world(&ops_full_then_masked);
+    let rg6 = create_rg(rules);
+    submit_world(rg6, &w6);
+    assert_eq!(dead_at(rg6, 4), (false, 0, 0));
+    unsafe { pn_rg_destroy(rg6) };
+
+    // 7. Full unmasked clear baseline stays DEAD.
+    let ops_full = [
+        bind_prog(PROG_CLEAN),    // 0
+        set_rt(&[10], 0),         // 1
+        draw(),                   // 2
+        set_rt(&[20], 0),         // 3
+        draw(),                   // 4
+        set_rt(&[10], 0),         // 5
+        scissor(0, 0, 1280, 720), // 6
+        clear_c(0, 0xf),          // 7
+    ];
+    let w7 = world(&ops_full);
+    let rg7 = create_rg(rules);
+    submit_world(rg7, &w7);
+    assert_eq!(dead_at(rg7, 2), (true, 0b1, 0));
+    unsafe { pn_rg_destroy(rg7) };
+}
+
+#[test]
+fn l8_waits_and_memory_render_cond_break_liveness_while_const_cond_preserves_it() {
+    let rules = PN_RG_RULE_L8_DEAD_STORE | PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY;
+
+    // 1. OP_WAIT_EVENT and OP_WAIT_SYNC break L8 both before and after the separating pass.
+    for wait_op in [wait_event(), wait_sync()] {
+        let ops_before = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt(&[10], 0),      // 1
+            draw(),                // 2
+            wait_op.clone(),       // 3
+            set_rt(&[20], 0),      // 4
+            draw(),                // 5
+            set_rt(&[10], 0),      // 6
+            clear_c(0, 0xf),       // 7
+        ];
+        let wb = world(&ops_before);
+        let rgb = create_rg(rules);
+        submit_world(rgb, &wb);
+        assert_eq!(dead_at(rgb, 2), (false, 0, 0));
+        unsafe { pn_rg_destroy(rgb) };
+
+        let ops_after = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt(&[10], 0),      // 1
+            draw(),                // 2
+            set_rt(&[20], 0),      // 3
+            draw(),                // 4
+            wait_op,               // 5
+            set_rt(&[10], 0),      // 6
+            clear_c(0, 0xf),       // 7
+        ];
+        let wa = world(&ops_after);
+        let rga = create_rg(rules);
+        submit_world(rga, &wa);
+        assert_eq!(dead_at(rga, 2), (false, 0, 0));
+        unsafe { pn_rg_destroy(rga) };
+    }
+
+    // 2. OP_RENDER_COND mode 0 and mode 1 break L8 even when followed by mode 2.
+    for mode in [0, 1] {
+        let ops_rc = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt(&[10], 0),      // 1
+            draw(),                // 2
+            render_cond(mode),     // 3
+            render_cond(2),        // 4
+            set_rt(&[20], 0),      // 5
+            draw(),                // 6
+            set_rt(&[10], 0),      // 7
+            clear_c(0, 0xf),       // 8
+        ];
+        let w = world(&ops_rc);
+        let rg = create_rg(rules);
+        submit_world(rg, &w);
+        assert_eq!(dead_at(rg, 2), (false, 0, 0), "mode={mode}");
+        unsafe { pn_rg_destroy(rg) };
+    }
+
+    // 3. OP_RENDER_COND mode 2 preserves valid unconditional L8 dead-store.
+    let ops_rc2 = [
+        bind_prog(PROG_CLEAN), // 0
+        set_rt(&[10], 0),      // 1
+        draw(),                // 2
+        render_cond(2),        // 3
+        set_rt(&[20], 0),      // 4
+        draw(),                // 5
+        set_rt(&[10], 0),      // 6
+        clear_c(0, 0xf),       // 7
+    ];
+    let w2 = world(&ops_rc2);
+    let rg2 = create_rg(rules);
+    submit_world(rg2, &w2);
+    assert_eq!(dead_at(rg2, 2), (true, 0b1, 0));
+    unsafe { pn_rg_destroy(rg2) };
+
+    // 4. OP_RENDER_COND mode 3 skips intervening clear and mode 2 resumes unconditional L8.
+    let ops_rc3 = [
+        bind_prog(PROG_CLEAN), // 0
+        set_rt(&[10], 0),      // 1
+        draw(),                // 2
+        render_cond(3),        // 3
+        clear_c(0, 0xf),       // 4 (skipped)
+        render_cond(2),        // 5
+        set_rt(&[20], 0),      // 6
+        draw(),                // 7
+        set_rt(&[10], 0),      // 8
+        clear_c(0, 0xf),       // 9
+    ];
+    let w3 = world(&ops_rc3);
+    let rg3 = create_rg(rules);
+    submit_world(rg3, &w3);
+    assert_eq!(dead_at(rg3, 2), (true, 0b1, 0));
+    unsafe { pn_rg_destroy(rg3) };
+
+    // 5. L2 folding remains intact across OP_RENDER_COND mode 2.
+    let ops_l2 = [
+        bind_prog(PROG_CLEAN),    // 0
+        set_rt(&[50], 99),        // 1
+        scissor(0, 0, 1280, 720), // 2
+        clear_c(0, 0xf),          // 3
+        render_cond(2),           // 4
+        draw(),                   // 5
+    ];
+    let wl2 = world(&ops_l2);
+    let rgl2 = create_rg(
+        PN_RG_RULES_DEFAULT | PN_RG_RULE_L2_CLEAR | PN_RG_RULE_NO_COMPARE | PN_RG_RULE_MARKS_ONLY,
+    );
+    submit_world(rgl2, &wl2);
+    let q = PnRgQueuedClear {
+        image: 50,
+        x: 0,
+        y: 0,
+        w: 1280,
+        h: 720,
+    };
+    assert_eq!(
+        unsafe { pn_rg_plan_fold(rgl2, SUB_ID, 5, &q, 1, 1280, 720) },
+        1
+    );
+    unsafe { pn_rg_shadow_done(rgl2, SUB_ID) };
+    unsafe { pn_rg_destroy(rgl2) };
 }
