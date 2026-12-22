@@ -233,7 +233,6 @@
     },
     "engine/gfx/vk_android/vka_hal.h": 259,
     "engine/gfx/vk_android/vka_imgdecl.h": 74,
-    "engine/gfx/vk_android/vka_imgfam.h": 126,
     "engine/gfx/vk_android/vka_imgmem.c": 303,
     "engine/gfx/vk_android/vka_livemap.h": 63,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
@@ -251,7 +250,6 @@
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_oqsys.h": 23,
     "engine/gfx/vk_android/vka_ovl.h": 31,
-    "engine/gfx/vk_android/vka_pace.h": 78,
     "engine/gfx/vk_android/vka_pend.h": 50,
     "engine/gfx/vk_android/vka_perf.c": {
       "ceiling": 475,
