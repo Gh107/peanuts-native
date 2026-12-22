@@ -64,8 +64,8 @@ class Wiring(unittest.TestCase):
                   'Java_dev_peanuts_app_Native_frameGenBackendSet('):
             self.assertIn(k, launch)
         fg = read(ROOT / 'engine/gfx/vk_android/vka_framegen.c')
-        self.assertIn('if (F.state && vka_fg_backend_switch(live, F.ask)) {', fg)
-        self.assertIn('if (F.state < 0) { F.state = vka_fg_state_when_off(F.state); F.be = NULL; atomic_store(&g_backend, -1); }', fg,
+        self.assertIn('if (F.state && pn_fg_backend_switch(live, F.ask)) {', fg)
+        self.assertIn('if (F.state < 0) { F.state = pn_fg_backend_state_when_off(F.state); F.be = NULL; atomic_store(&g_backend, -1); }', fg,
                       'Off after a failure says off, and the next on tries again')
         self.assertIn('if (L.loaded) return 1;', fg, 'switching back to LSFG reads the DLL once')
 

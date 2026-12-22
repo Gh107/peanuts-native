@@ -92,6 +92,8 @@ jobs:
           if ! command -v cbindgen >/dev/null 2>&1; then
             cargo install --locked cbindgen
           fi
+      - name: The large tables (kits/tables), which the Gradle build reads
+        run: python3 scripts/tables.py get
       - name: Configure JDK 17 and Android SDK / NDK
         run: |
           if [ -n "${JAVA_HOME_17_X64:-}" ]; then

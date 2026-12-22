@@ -57,6 +57,8 @@ jobs:
           if [ -z "${ANDROID_HOME:-}" ] && [ -d "/usr/local/lib/android/sdk" ]; then
             echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
           fi
+      - name: The large tables (kits/tables), which the golden shader split reads
+        run: python3 scripts/tables.py get
       - name: rustfmt, cargo test, clippy, vendor check, Rust core unit tests
         run: python3 scripts/rust_core_gate.py --ci rust
 

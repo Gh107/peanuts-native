@@ -36,6 +36,7 @@ class CompanionLanguage(unittest.TestCase):
 #include <stdlib.h>
 #include <string.h>
 #define LOG(...) ((void)0)
+#define pn_env_get getenv
 ''' + src[begin:end] + '''
 int main(void) { printf("%d\\n", dm_lang_index()); return 0; }
 ''', encoding='utf-8')

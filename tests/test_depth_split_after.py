@@ -22,7 +22,7 @@ def listed(gid):
 
 
 def pixel_keys(gid):
-    p = ROOT / 'games' / gid / 'shader_map.tsv'
+    p = game.table_path(ROOT / 'games' / gid, 'shader_map.tsv')   # in the tables' store since it left the tree
     if not p.exists(): return set()
     out = set()
     for line in p.read_text(encoding='utf-8', errors='replace').splitlines():

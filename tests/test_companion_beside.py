@@ -47,7 +47,7 @@ class Hooks(unittest.TestCase):
         self.assertRegex(game, r'if \(pads\.remove\(id\)\) \{[^\n]*\n\s+if \(pads\.isEmpty\(\)\) controls\.setGamepad\(false\);[^\n]*\n[^\n]*rumble\.reroute\(pads\);\n\s+\}\n\s+if \(pads\.isEmpty\(\)\) dev\.peanuts\.companion\.CompanionBeside\.gamepad\(this, false\);')   # #1246 reroutes rumble in the same block
 
     def test_companion_tells_beside(self):
-        src = read('dev/peanuts/CompanionDisplayController.java')
+        src = read('dev/peanuts/companion/CompanionDisplayController.java')
         for head in ('public void away() {', 'private void place() {'):
             self.assertIn('CompanionBeside.update();', body(src, head), head)
         self.assertIn('CompanionBeside.stop();', body(src, 'public void stop() {'))

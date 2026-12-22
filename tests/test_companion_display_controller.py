@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PEANUTS = ROOT / "app/src/main/java/dev/peanuts"
+PEANUTS = ROOT / "app/src/main/java/dev/peanuts/companion"
 
 
 def body(src: str, head: str) -> str:
