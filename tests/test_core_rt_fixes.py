@@ -415,11 +415,8 @@ class CoreRtStructuralTests(unittest.TestCase):
     def test_nvn_bind_program_host_arena_and_cb_enabled(self) -> None:
         rec_c = (ROOT / "engine/gfx/nvn/nvn_record.c").read_text(encoding="utf-8")
         cmd_c = (ROOT / "engine/gfx/nvn/nvn_cmdmem.c").read_text(encoding="utf-8")
-        progsnap_h = (ROOT / "engine/gfx/nvn/nvn_progsnap.h").read_text(encoding="utf-8")
         obj_h = (ROOT / "engine/gfx/nvn/nvn_obj.h").read_text(encoding="utf-8")
 
-        self.assertIn("nvn_snap_arena_t", progsnap_h)
-        self.assertIn("nvn_prog_snap_cached", progsnap_h)
         self.assertIn("uint8_t cb_disabled;", obj_h)
 
         bind_block = re.search(
@@ -428,7 +425,7 @@ class CoreRtStructuralTests(unittest.TestCase):
             re.DOTALL,
         )
         self.assertIsNotNone(bind_block, "nvnCommandBufferBindProgram missing in nvn_record.c")
-        self.assertIn("pk_bind_snap(g, key, &ok)", bind_block.group(0))
+        self.assertIn("pn_nvn_prog_bind(g)", bind_block.group(0))   # the host's copy: crates/rt-nvn/src/programs.rs
         self.assertIn("REC(c, OP_BIND_PROGRAM, p_bind_program)", bind_block.group(0))
         self.assertIn("o->cb_disabled", cmd_c)
         self.assertIn(

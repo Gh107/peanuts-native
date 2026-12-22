@@ -1602,7 +1602,7 @@ void gpb_prog_prefetch(const prog_t *p) {
     if (!p || !p->serial || !p->nstage) return;
     // Only a program whose stage keys were all made at nvnProgramSetShaders: prog_key would hash a missing one from the stage's code here, before the game has
     // placed or written it (and keep that key for the program's draws). Such a program is learned from its first draw's miss instead
-    for (unsigned i = 0; i < p->nstage && i < 6; i++) if (!prog_key_ready(p, i)) return;
+    for (unsigned i = 0; i < p->nstage && i < 6; i++) if (!pn_nvn_prog_key_ready(p, i)) return;
     uint8_t md[6][8]; memset(md, 0, sizeof md); unsigned n = 0;
     for (unsigned i = 0; i < p->nstage && i < 6; i++) if (prog_key(p, i, md[n])) n++;
     vka_pso_prefetch(md, n);
@@ -1666,7 +1666,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
             if (!shd_init) { shd = shader_str(SHADER_STR_NVN_SHDUMP); shd_init = 1; if (shd && *shd) mkdir(shd, 0777); }
             if (shd && p->sd[i].control) {
                 char path[1024]; FILE *f; uint32_t ncode = 0, nctl = 0;
-                nvn_ctl_lens(p->sd[i].control, &nctl, &ncode);
+                pn_nvn_ctl_lens(p->sd[i].control, &nctl, &ncode);
                 if (nctl == 0x48) nctl = 0xd8;
                 snprintf(path, sizeof path, "%s/%016llx.ctl", shd, (unsigned long long)key);
                 if ((f = fopen(path, "wb"))) { fwrite(p->sd[i].control, 1, nctl, f); fclose(f); }

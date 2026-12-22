@@ -127,21 +127,21 @@ NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, 
     *REC(c, OP_SCISSOR, p_scissor) = (p_scissor){x, y, w, h}; }
 NVN(nvnCommandBufferSetDepthRange, void, NVNcommandBuffer *c, float n, float f) {
     *REC(c, OP_DEPTH_RANGE, p_depth_range) = (p_depth_range){n, f}; }
-// The record binds its own copy of the program and its keys (nvn_progsnap.h): the game may finalize the program and reuse its memory before the replay reads the record
+// The record names a copy of the program and its keys (crates/rt-nvn/src/programs.rs): the game may finalize the program and reuse its memory before the replay reads the record
 NVN(nvnCommandBufferBindProgram, void, NVNcommandBuffer *c, const NVNprogram *p, int stages) {
     const prog_t *g = (const prog_t *)p;
-    const prog_t *sp = NULL;
     if (g && g->magic == PROG_MAGIC) {
-        uint8_t key[6][8] = {{0}}; uint8_t ok = 0;
-        const prog_snap_t *snap = pk_bind_snap(g, key, &ok);
+        const prog_snap_t *snap = pn_nvn_prog_bind(g);
         if (snap) {
-            sp = &snap->p;
             p_bind_program *r = REC(c, OP_BIND_PROGRAM, p_bind_program);
-            r->prog = sp; r->stages = stages;
+            r->prog = &snap->p; r->stages = stages;
             return;
         }
+        // the host keeps no more copies: the record carries its own
         p_bind_program *r = (p_bind_program *)rec(c, OP_BIND_PROGRAM, SNAP_OFF(p_bind_program) + sizeof(prog_snap_t));
-        r->prog = nvn_prog_snap((prog_snap_t *)((uint8_t *)r + SNAP_OFF(p_bind_program)), g, ok ? (const uint8_t (*)[8])key : NULL, ok);
+        prog_snap_t *own = (prog_snap_t *)((uint8_t *)r + SNAP_OFF(p_bind_program));
+        pn_nvn_prog_copy(g, own);
+        r->prog = &own->p;
         r->stages = stages;
         return;
     }

@@ -29,7 +29,7 @@ int main(void) {
     CHECK(pn_core_host_api_v1().api_version == PN_CORE_HOST_API_VERSION_1);
     CHECK(pn_pso_dual_src(NULL, 0, NULL, 0, NULL, NULL, 0) == -1);
     CHECK(pn_tex_srgb_twin(37) == 43);   // R8G8B8A8_UNORM's sRGB view
-    CHECK(pn_vkb_diag_begin() == 0 && (uintptr_t)pn_nvn_prog_id(1) == 3);
+    CHECK(pn_vkb_diag_begin() == 0 && pn_nvn_prog_owns(&(PnNvnProgram){.serial = 1}));
     if (fails) return 1;
     printf("t_rt_link: ok (librt_host.a: all eleven parts linked and answering)\n");
     return 0;

@@ -1,0 +1,11 @@
+kind	name	function	commit	fate	where	test	why
+function	nvn2_ctl			moved	crates/rt-nvn/src/programs.rs::pn_nvn_ctl_lens	crates/rt-nvn/src/programs.rs::a_control_section_says_how_much_of_it_is_the_key	
+function	nvn_ctl_lens			moved	crates/rt-nvn/src/programs.rs::pn_nvn_ctl_lens	crates/rt-nvn/src/programs.rs::a_control_section_says_how_much_of_it_is_the_key	
+function	nvn_prog_keys_set			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_set	crates/rt-nvn/src/programs.rs::anyone_may_drop_keys_without_an_owner	
+function	pk_bind_snap			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_bind	crates/rt-nvn/src/programs.rs::binds_of_an_unchanged_program_share_a_copy	
+function	pk_drop			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_drop	crates/rt-nvn/src/programs.rs::a_copy_finds_the_keys_and_leaves_them_to_the_owner	
+function	pk_get_locked			gone			replaced by the HashMap by serial in crates/rt-nvn/src/programs.rs
+function	pk_id			gone			replaced by the serial itself as the key in crates/rt-nvn/src/programs.rs
+function	pk_owned_by			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_owns	crates/rt-nvn/src/programs.rs::a_copy_finds_the_keys_and_leaves_them_to_the_owner	
+function	prog_key_ready			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_key_ready	tests/test_nvn_programs.py::NvnPrograms.test_todays_c_makes_the_old_sums	
+branch	else if (DM_GAME_SHADER_KEY_SKIP_LEN && DM_GAME_SHADER_KEY_SKIP_OFF + DM_GAME_SHADER_KEY_SKIP_LEN <= nctl)	keys_hash		moved	crates/rt-nvn/src/programs.rs::pn_nvn_stage_key	tests/test_nvn_programs.py::NvnPrograms.test_todays_c_makes_the_old_sums	

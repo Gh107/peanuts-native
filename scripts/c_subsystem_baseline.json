@@ -36,8 +36,8 @@
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
     "engine/gfx/nvn/nvn_hmap.h": 78,
-    "engine/gfx/nvn/nvn_internal.h": 125,
-    "engine/gfx/nvn/nvn_obj.h": 206,
+    "engine/gfx/nvn/nvn_internal.h": 124,
+    "engine/gfx/nvn/nvn_obj.h": 205,
     "engine/gfx/nvn/nvn_pool.c": {
       "ceiling": 346,
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
@@ -47,10 +47,10 @@
       "exception": "upstream/dev intake ba5eb6f58a; PR 45 unpacking and safety checks"
     },
     "engine/gfx/nvn/nvn_program.c": {
-      "ceiling": 188,
+      "ceiling": 85,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/nvn/nvn_progsnap.h": 112,
+    "engine/gfx/nvn/nvn_progsnap.h": 32,
     "engine/gfx/nvn/nvn_protos.h": 745,
     "engine/gfx/nvn/nvn_record.c": {
       "ceiling": 671,
@@ -140,7 +140,7 @@
     "engine/gfx/vk_android/vka_bind.h": 92,
     "engine/gfx/vk_android/vka_block_linear_spv.h": 108,
     "engine/gfx/vk_android/vka_capture.c": 741,
-    "engine/gfx/vk_android/vka_capture.h": 49,
+    "engine/gfx/vk_android/vka_capture.h": 48,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
     "engine/gfx/vk_android/vka_conformance.c": 2501,
@@ -610,7 +610,7 @@
     "engine/host/tests/t_nup_dump.c": 66,
     "engine/host/tests/t_nv.c": 34,
     "engine/host/tests/t_nvn_levelof.c": 42,
-    "engine/host/tests/t_nvn_progsnap.c": 246,
+    "engine/host/tests/t_nvn_progsnap.c": 162,
     "engine/host/tests/t_nvn_shpcache.c": 66,
     "engine/host/tests/t_oe.c": 288,
     "engine/host/tests/t_opus_hw.c": 143,

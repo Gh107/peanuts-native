@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 davdxpx
+"""Today's nvn_program.c and nvnCommandBufferBindProgram, linked with the Rust they call, make what the C made before the shader keys, their table and
+the copies of programs moved to Rust (crates/rt-nvn/tests/c_programs)."""
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_tools import ROOT, host_hal_lib  # noqa: E402
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'the harness is built with gcc or clang on Linux')
+class NvnPrograms(unittest.TestCase):
+    def test_todays_c_makes_the_old_sums(self):
+        generate = ROOT / 'crates/rt-nvn/tests/c_programs/generate.py'
+        r = subprocess.run([sys.executable, str(generate), '--new', str(host_hal_lib())], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
+
+
+if __name__ == '__main__':
+    unittest.main()

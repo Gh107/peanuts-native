@@ -16,7 +16,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 |---|---|---|
 | base | [rt-config](rt-config/README.md) | The configuration: values read once at start, switches that change while a game runs, default gates by epoch |
 | base | [rt-gpu-hal](rt-gpu-hal/README.md) | The GPU and its driver: backend, facts, quirks, every driver-dependent default, CPU BCn decoding, driver guards |
-| base | [rt-ir](rt-ir/README.md) | A read-only view over the NVN command records |
+| base | [rt-ir](rt-ir/README.md) | A read-only view over the NVN command records, and the layouts of the NVN objects |
 | runtime | [rt-memory](rt-memory/README.md) | Guest memory, image and view lifetime, the texture cache's limit and eviction, the memory strategy |
 | runtime | [rt-rendergraph](rt-rendergraph/README.md) | Pass planning and pass-end barriers for the Vulkan replay |
 | runtime | [rt-pso](rt-pso/README.md) | The SPIR-V rewrites the replay makes when it creates a shader module |
@@ -25,7 +25,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | runtime | [rt-framegen](rt-framegen/README.md) | Frame generation's readiness, image slab, pacer and the bounded `Lossless.dll` reader |
 | runtime | [rt-companion](rt-companion/README.md) | The host API an extension gets, the extension registry and the `anchors.toml` parser |
 | backend | [rt-vk-backend](rt-vk-backend/README.md) | The Vulkan output of the replay as it leaves C: today the NVN state, the pipeline key, the dynamic state, the draw path's diagnostics and the ring of host-signalled timeline values |
-| backend | [rt-nvn](rt-nvn/README.md) | The NVN front end as it leaves C: today the descriptor pools' ranges, the command memory rooms, the flush index and the program keys' rules |
+| backend | [rt-nvn](rt-nvn/README.md) | The NVN front end as it leaves C: today the programs' keys and copies, the descriptor pools' ranges, the command memory rooms and the flush index |
 | link | [rt-host](rt-host/README.md) | `librt_host.a`, the one static library a host binary links |
 | build | [archives](archives/README.md) | Streaming readers of the Switch's containers and compressions |
 | build | [shader-split](shader-split/README.md) | Finds, deduplicates and packages a game's shaders |

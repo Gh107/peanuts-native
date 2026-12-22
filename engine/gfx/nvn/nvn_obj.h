@@ -6,6 +6,7 @@
 #include <string.h>
 #include "nvn.h"
 #include "nvn_tex.h"
+#include "../../include/pn_nvn_objects.h"   // the objects described in Rust (crates/rt-ir/src/objects.rs)
 #include "dmsh_abi.h"   // the shader library ABI shared with the shader build (DMSH_SEPTEX_SLOT0)
 
 #define MAGIC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
@@ -55,8 +56,8 @@ typedef struct { uint8_t minf, magf, ws, wt, wr, cmp_mode, cmp_func, reduction; 
 typedef struct { NVNdevice *dev; samp_par p; } samp_builder_t;                                FITS(samp_builder_t, NVNsamplerBuilder);
 typedef struct { uint32_t magic, pad; samp_par p; } samp_t;                                   FITS(samp_t, NVNsampler);   // NVNsampler layout for agl, #521 (0.1.8)
 
-// The per-stage shader keys are not kept in prog_t: the game's real NVNprogram may be smaller than the header's 0xC0 (growing prog_t corrupted the adjacent object in Mario); see prog_keys in nvn_program.c
-typedef struct { uint32_t magic, nstage; NVNshaderData sd[6]; uint64_t serial; } prog_t;     FITS(prog_t, NVNprogram);   // serial: table key for the replay layer's resolved result
+typedef PnNvnProgram prog_t; FITS(prog_t, NVNprogram); FITS(PnNvnShaderData, NVNshaderData);
+typedef PnNvnProgramCopy prog_snap_t;   // what a BindProgram record names
 
 typedef struct { uint32_t magic, fenced; uint64_t fence; } sync_t;   /* fenced 2: by WindowAcquireTexture; 3 from a GL fence, fence = the GL layer's handle (nvn_sync.c GL interop) */                           FITS(sync_t, NVNsync);
 typedef struct { const pool_t *pool; int64_t off; } ev_builder_t;                             FITS(ev_builder_t, NVNeventBuilder);
@@ -192,10 +193,8 @@ void vka_swbcn_line(unsigned long long frame);   // software-decoded BCn copies 
 int nvn_tex_mirror_b2t(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img);
 int nvn_tex_mirror_t2t(const tex_t *s, unsigned sl, unsigned ss, const NVNcopyRegion *sr, const tex_t *d, unsigned dl, unsigned ds, const NVNcopyRegion *dr);
 // A program's per-stage shader key (nvn_program.c): the first 8 bytes of sha256(first 0x880 bytes of the control section (its own length when shorter) + code area). Computed at SetShaders (NVN lets the caller free the control section once it returns, and Unity does);
-// a stage whose code area was not yet in any memory pool then is computed the first time it is asked for. Returns 0 = no such stage
+// a stage whose code area was not yet in any memory pool then is computed the first time it is asked for. Returns 0 = no such stage. The keys: crates/rt-nvn/src/programs.rs
 int prog_key(const prog_t *p, unsigned stage, uint8_t key[8]);
-int prog_key_ready(const prog_t *p, unsigned stage);   // the key was made at nvnProgramSetShaders (nvn_program.c)
-void nvn_ctl_lens(const void *control, uint32_t *nctl, uint32_t *ncode);   // a control section's bytes in the shader key and its code area's length (NVN or NVN2), nvn_program.c
 void gpb_reg_samp(int id, const samp_par *p);
 void gpb_prog_release(prog_t *p);
 void gpb_prog_forget(const prog_t *p, uint64_t serial);   // program finalize, submit lock held: drop it from every queue's bindings (serial: the one it retires, or 0; nvn_progsnap.h nvn_prog_bound_gone)

@@ -8,3 +8,7 @@ description = "The NVN front end: what a game's NVN objects are to the host, and
 
 [lib]
 crate-type = ["rlib"]
+
+[dependencies]
+rt-ir = { path = "../rt-ir" }
+sha2.workspace = true

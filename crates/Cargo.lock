@@ -693,6 +693,10 @@ dependencies = [
 [[package]]
 name = "rt-nvn"
 version = "0.3.0-alpha.1"
+dependencies = [
+ "rt-ir",
+ "sha2",
+]
 
 [[package]]
 name = "rt-pso"

@@ -6,11 +6,14 @@
 //! - [`cmd_rooms`]: rooms for command memory grants from an empty pool (`nvn_cmdmem.c`).
 //! - [`desc_pools`]: the descriptor pools' ranges in the host's texture and sampler tables (`nvn_dpool.c`).
 //! - [`flush_index`]: the registered textures by address, for a flush of CPU-written memory (`nvn_texture.c`).
-//! - [`prog_keys`]: which record of the host's side table a program object finds, and who may drop it (`nvn_program.c`).
+//! - [`programs`]: a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names
+//!   (`nvn_program.c`).
+//!
+//! What an NVN object looks like in the game's memory is described once, in `rt_ir::objects`.
 //!
 //! The C side reaches this crate through `engine/include/pn_nvn.h`.
 
 pub mod cmd_rooms;
 pub mod desc_pools;
 pub mod flush_index;
-pub mod prog_keys;
+pub mod programs;

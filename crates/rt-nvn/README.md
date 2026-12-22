@@ -5,16 +5,16 @@ The NVN front end, part by part as it leaves `engine/gfx/nvn`: what a game's NVN
 - the rooms for command memory grants from an empty pool (`cmd_rooms`);
 - the descriptor pools' ranges in the host's texture and sampler tables (`desc_pools`);
 - the registered textures by address, for a flush of CPU-written memory (`flush_index`);
-- which record of the host's side table a program object finds, and who may drop it (`prog_keys`).
+- a stage's shader key, the keys kept by a program's serial, and the copy of a program a bind names (`programs`).
 
-The caller holds each table's lock: no function here locks, and none allocates on a draw.
+The programs' table has its own lock; the caller holds the others'. What an NVN object looks like in the game's memory is described once, in [rt-ir](../rt-ir/README.md) (`objects`).
 
 | | |
 |---|---|
 | Layer | `backend` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_nvn.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | `nvn_cmdarena.h`, `nvn_dpool.h` and `nvn_progkeys.h` of `engine/gfx/nvn`, and the linear search over the registered textures in `nvn_texture.c` |
+| Takes the place of | `nvn_cmdarena.h`, `nvn_dpool.h`, `nvn_progkeys.h` and the copies of `nvn_progsnap.h` of `engine/gfx/nvn`, the key table of `nvn_program.c` and the linear search over the registered textures in `nvn_texture.c` |
 | More | [nvn-objects.md](../../peanuts-docs/reference/nvn-objects.md), [command-ir.md](../../peanuts-docs/development/core/command-ir.md) |
 
 ## Tests
@@ -24,6 +24,8 @@ cargo test --manifest-path crates/Cargo.toml -p rt-nvn --locked
 ```
 
 `tests/test_nvn_alloc_compare.py` runs the same random operations on `desc_pools` and `cmd_rooms` and on the C they replaced (`tests/native/old_nvn_dpool.h`, `old_nvn_cmdarena.h`) and compares every result and table (Linux, gcc or clang).
+
+`tests/c_programs/sums.txt` holds check sums of what the C before the move made of 120,000 calls on programs (made, copied by value, bound, finalized, their memory and control sections reused) and of 400,000 binds, up to the last copy the host keeps. `python3 crates/rt-nvn/tests/c_programs/generate.py --check` makes them again from that C, and `--new target/debug/librt_host.a` from today's with the Rust it calls (`tests/test_nvn_programs.py` runs that one on Linux).
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

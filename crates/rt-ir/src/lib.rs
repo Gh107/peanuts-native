@@ -6,6 +6,8 @@
 pub mod r#gen;
 pub use r#gen::*;
 
+pub mod objects;
+
 /// A payload type of the schema: `#[repr(C)]`, plain data, every bit pattern valid. Implemented by the generated types only.
 ///
 /// # Safety

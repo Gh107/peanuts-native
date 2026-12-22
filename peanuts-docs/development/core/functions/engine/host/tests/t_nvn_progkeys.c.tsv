@@ -1,6 +1,6 @@
 kind	name	function	commit	fate	where	test	why
-function	draw_key			gone			replaced by the tests in crates/rt-nvn/src/prog_keys.rs, the same cases in Rust
-function	drop			gone			replaced by the tests in crates/rt-nvn/src/prog_keys.rs, the same cases in Rust
-function	find			gone			replaced by the tests in crates/rt-nvn/src/prog_keys.rs, the same cases in Rust
-function	main			gone			replaced by the tests in crates/rt-nvn/src/prog_keys.rs, the same cases in Rust
-function	set_shaders			gone			replaced by the tests in crates/rt-nvn/src/prog_keys.rs, the same cases in Rust
+function	draw_key			gone			replaced by the tests in crates/rt-nvn/src/programs.rs, the same cases in Rust
+function	drop			gone			replaced by the tests in crates/rt-nvn/src/programs.rs, the same cases in Rust
+function	find			gone			replaced by the tests in crates/rt-nvn/src/programs.rs, the same cases in Rust
+function	main			gone			replaced by the tests in crates/rt-nvn/src/programs.rs, the same cases in Rust
+function	set_shaders			gone			replaced by the tests in crates/rt-nvn/src/programs.rs, the same cases in Rust

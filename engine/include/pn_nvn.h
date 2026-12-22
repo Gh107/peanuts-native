@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "pn_nvn_objects.h"
 
 /**
  * A grant made while another room is still open takes its room in another lane, so both can give their tails back (Odyssey
@@ -28,6 +29,11 @@
  * The reserved IDs at every pool's start.
  */
 #define PN_NVN_DP_RESERVED 256
+
+/**
+ * NVN2's control section: the bytes in the key, through the shader's own hash at +0x20 and the code lengths.
+ */
+#define PN_NVN_CTL2_KEY 72
 
 /**
  * Why [`pn_nvn_dp_id`] gave the ID it gave.
@@ -289,16 +295,118 @@ const uint32_t *pn_nvn_fi_find(struct PnNvnFlushIndex *index,
                                size_t *n);
 
 /**
- * The side table's key for a serial: never 0 (the pointer map's empty slot) nor 1 (its tombstone); serials start at 1.
+ * The keys `nvnProgramSetShaders` made for the program at `p`, which has its new serial: bit i of `ok` for `key[i]`. With
+ * `owned` false (a frame capture's keys) the record's owner stays as it is.
+ *
+ * # Safety
+ * `p` must point to a program object, `key` to six keys.
  */
-const void *pn_nvn_prog_id(uint64_t serial);
+void pn_nvn_prog_set(const PnNvnProgram *p,
+                     bool owned,
+                     const uint8_t (*key)[8],
+                     uint8_t ok);
 
 /**
- * Whether the program object `p` may drop the record its serial finds: the owner may, and so may anyone when it has none
- * (keys a frame capture set). Only the addresses are compared.
+ * The key of a stage: from a record's copy of the program, else from the table. False: no such stage, or its key was not
+ * made ([`pn_nvn_prog_key_made`] takes one made later).
+ *
+ * # Safety
+ * `p` must point to a program object or to a copy's program; `key` must have room for 8 bytes.
  */
-bool pn_nvn_prog_may_drop(const void *owner,
-                          const void *p);
+bool pn_nvn_prog_key(const PnNvnProgram *p,
+                     uint32_t stage,
+                     uint8_t *key);
+
+/**
+ * Whether the table has the stage's key.
+ *
+ * # Safety
+ * As for [`pn_nvn_prog_key`].
+ */
+bool pn_nvn_prog_key_ready(const PnNvnProgram *p, uint32_t stage);
+
+/**
+ * A stage's key made after `SetShaders`: its code was not in a memory pool then.
+ *
+ * # Safety
+ * `p` as for [`pn_nvn_prog_key`]; `stage` below 6; `key` must point to 8 bytes.
+ */
+void pn_nvn_prog_key_made(const PnNvnProgram *p, uint32_t stage, const uint8_t *key);
+
+/**
+ * Whether the program object at `p` may drop its serial's keys: false for a copy of the object `SetShaders` ran on.
+ *
+ * # Safety
+ * `p` must point to a program object.
+ */
+bool pn_nvn_prog_owns(const PnNvnProgram *p);
+
+/**
+ * Drops the keys of the program's serial if the object at `p` may (a `Finalize`, or before a new `SetShaders`).
+ *
+ * # Safety
+ * `p` must point to a program object.
+ */
+void pn_nvn_prog_drop(const PnNvnProgram *p);
+
+/**
+ * The copy a `BindProgram` record of the initialized program at `p` names. Null when the host keeps no more: the record
+ * then carries one itself ([`pn_nvn_prog_copy`]).
+ *
+ * # Safety
+ * `p` must point to a program object.
+ */
+const PnNvnProgramCopy *pn_nvn_prog_bind(const PnNvnProgram *p);
+
+/**
+ * Writes the copy of the initialized program at `p`, with its keys, to `copy`.
+ *
+ * # Safety
+ * `p` must point to a program object; `copy` must be writable and aligned.
+ */
+void pn_nvn_prog_copy(const PnNvnProgram *p, PnNvnProgramCopy *copy);
+
+/**
+ * A control section's bytes in the shader key, and its code area's length.
+ *
+ * NVN: +0x704 is the code area's length; +0x20 holds the section's own length. Sections of at least 0x880 bytes (all of
+ * Mario's, Engage's, Dread's and 13 Sentinels') use the first 0x880; SDK 10's 3D World has 0x850-byte ones followed by
+ * other data, so only their own length is used (`shader_split.py` `ctl_len`). NVN2 (Switch 2, version 0xc9 at +4): the
+ * code area's length is at +0x44, and the key takes [`PN_NVN_CTL2_KEY`] bytes.
+ *
+ * # Safety
+ * `control` must point to a control section; `nctl` and `ncode` must be writable.
+ */
+void pn_nvn_ctl_lens(const void *control,
+                     uint32_t *nctl,
+                     uint32_t *ncode);
+
+/**
+ * The bytes of a stage's code area in its key; 0: the stage has none.
+ *
+ * # Safety
+ * `sd` must point to a stage whose control section is null or readable.
+ */
+uint32_t pn_nvn_stage_code(const PnNvnShaderData *sd);
+
+/**
+ * A stage's shader key: the first 8 bytes of the SHA-256 of its control section ([`pn_nvn_ctl_lens`]) and the `ncode` bytes
+ * of its code area ([`pn_nvn_stage_code`]).
+ *
+ * `skip_len` bytes of the section from `skip_off` are hashed as zeros (profile key `shader_key_skip`, `shader_split.py`
+ * `key_ctl`): Batman: Arkham Knight's engine hands a program the section of an earlier shader that differs only in GLSLC's
+ * compile information, so the bytes there name another shader. In an NVN2 section the word at +0x30 is, instead: Donkey
+ * Kong Bananza's BNSH files hold the section's length there (0xd8, 0xd0 in effects), agl's BAHS 0, also in memory.
+ *
+ * # Safety
+ * `sd` must point to a stage with a readable control section and `ncode` readable bytes of code; `key` must have room for
+ * 8 bytes.
+ */
+void pn_nvn_stage_key(const PnNvnShaderData *sd,
+                      uint32_t ncode,
+                      size_t skip_off,
+                      size_t skip_len,
+                      uint8_t *key);
 
 #ifdef __cplusplus
 }  // extern "C"

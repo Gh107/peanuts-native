@@ -101,7 +101,6 @@ void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush
 extern PnNvnDescPools g_tpt, g_spt;                         // nvn_dpool.c: the texture and sampler pool tables
 int dpool_base(PnNvnDescPools *t, const void *pool);        // nvn_dpool.c
 void ft_del_range(const void *base, size_t size);   // nvn_texture.c: drop tracked textures in a finalized pool
-const prog_snap_t *pk_bind_snap(const prog_t *g, uint8_t key_out[6][8], uint8_t *ok_out);   // nvn_program.c: immutable host program snapshot     // nvn_program.c: a program's keys for a BindProgram record
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame
 #define OP_RESERVE 16
 extern int g_cs_on;                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT (-1 until read)

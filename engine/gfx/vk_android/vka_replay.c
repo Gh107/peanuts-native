@@ -394,7 +394,7 @@ __attribute__((visibility("default"))) int nxhost_replay(int argc, char **argv) 
         if (rp_bad != b0) { printf("texture object #%u (ser=%llu, %ux%u format %#x): its storage is in no captured region: replayed without storage\n", i, (unsigned long long)rp_to[i].serial,
                                    rp_to[i].d.width, rp_to[i].d.height, rp_to[i].d.format); rp_to[i].mem = NULL; rp_to[i].pool = NULL; rp_bad = b0; }
     }
-    for (uint32_t i = 0; i < rp_npr; i++) nvn_prog_keys_set(&rp_pr[i], (const uint8_t (*)[8])rp_prc[i].key, rp_prc[i].ok);
+    for (uint32_t i = 0; i < rp_npr; i++) pn_nvn_prog_set(&rp_pr[i], false, (const uint8_t (*)[8])rp_prc[i].key, rp_prc[i].ok);
     for (size_t i = 0; i < rp_nch; i++) if (rp_ch[i].c.tag == CAP_DPOL) for (size_t o = 0; o + sizeof(cap_dpol) <= rp_ch[i].c.raw; o += sizeof(cap_dpol)) { cap_dpol p; memcpy(&p, rp_ch[i].d + o, sizeof p);
         nvn_dpool_base_set(&rp_dp[p.index], p.tex_base, p.samp_base); }
     uint64_t ncpu = 0, ntreg_bad = 0;
