@@ -3,11 +3,11 @@
 //! Bounded placed-segment linger cache (`refs == 0` grace period) with sliding-window churn
 //! detection and adaptive async give-back hysteresis.
 //!
-//! When a pool's reference count on a placed segment drops to zero (`AhbAlias`, `ExportedAlias`,
-//! or `PlacedMap`), keeping the segment briefly avoids expensive allocate / copy / `AHardwareBuffer`
-//! churn when the game re-maps the same guest range moments later. Urgent OS memory trims
-//! (`trim_level >= 10`), high map pressure (`map_pressure_pct >= 65`), and `ShadowBufferPool`
-//! bypass lingering completely.
+//! When a pool's reference count on a placed segment drops to zero (`PlacedMap`), keeping the
+//! segment briefly avoids expensive allocate / copy churn when the game re-maps the same guest
+//! range moments later. Urgent OS memory trims (`trim_level >= 10`), high map pressure
+//! (`map_pressure_pct >= 65`), `AhbAlias`, `ExportedAlias`, and `ShadowBufferPool` bypass
+//! lingering completely (and never route give-backs onto the async worker).
 
 use crate::pool_policy::PnRamTier;
 use crate::strategy::PnMemChoice;
@@ -82,8 +82,6 @@ struct TierLimits {
 
 fn strategy_allows_linger(strategy: u8) -> bool {
     strategy == PnMemChoice::PlacedMap as u8
-        || strategy == PnMemChoice::ExportedAlias as u8
-        || strategy == PnMemChoice::AhbAlias as u8
 }
 
 fn decode_tier(ram_tier: u8) -> PnRamTier {
@@ -249,7 +247,8 @@ impl SegLinger {
         self.churn.update_hysteresis(rate, now_ns, cfg.trim_level);
         self.last_tier = cfg.ram_tier;
 
-        let async_gb = self.churn.async_gb;
+        let allow = cfg.enabled && strategy_allows_linger(cfg.strategy);
+        let async_gb = allow && self.churn.async_gb;
         let size = hi.saturating_sub(lo);
 
         // Urgent trim, map pressure, or disabled: drop cap to 0 and evict as many as fit.
@@ -263,8 +262,8 @@ impl SegLinger {
             };
         }
 
-        // ShadowBufferPool (or invalid strategy) bypasses lingering entirely.
-        if !strategy_allows_linger(cfg.strategy) || size == 0 {
+        // Non-PlacedMap strategies (or invalid strategy) bypass lingering entirely.
+        if !allow || size == 0 {
             self.remove_exact(lo);
             return PnSegLingerDecision {
                 keep: false,
@@ -481,7 +480,7 @@ mod tests {
     fn admit_claim_and_stats() {
         let mut l = SegLinger::new();
         let mut ev = [0u64; 8];
-        let c = cfg(PnMemChoice::AhbAlias, PnRamTier::Mid);
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::Mid);
         let d = l.on_release(0x1000, 0x1000 + 4 * MIB, 1_000, &c, &mut ev);
         assert!(d.keep);
         assert_eq!(d.evict_count, 0);
@@ -493,31 +492,70 @@ mod tests {
     }
 
     #[test]
-    fn shadow_and_disabled_bypass_linger() {
+    fn non_placed_and_disabled_bypass_linger() {
         let mut l = SegLinger::new();
         let mut ev = [0u64; 8];
-        let shadow = cfg(PnMemChoice::ShadowBufferPool, PnRamTier::High);
-        let d = l.on_release(0x1000, 0x1000 + MIB, 1_000, &shadow, &mut ev);
-        assert!(!d.keep);
-        assert_eq!(d.evict_count, 0);
-        assert_eq!(l.stats().3, 0);
+        for strat in [
+            PnMemChoice::ShadowBufferPool,
+            PnMemChoice::AhbAlias,
+            PnMemChoice::ExportedAlias,
+        ] {
+            let sc = cfg(strat, PnRamTier::High);
+            let d = l.on_release(0x1000, 0x1000 + MIB, 1_000, &sc, &mut ev);
+            assert!(!d.keep);
+            assert!(!d.async_gb);
+            assert_eq!(d.evict_count, 0);
+            assert_eq!(l.stats().3, 0);
+        }
 
-        let ahb = cfg(PnMemChoice::AhbAlias, PnRamTier::Mid);
-        assert!(l.on_release(0x2000, 0x2000 + MIB, 1_000, &ahb, &mut ev).keep);
-        let mut off = ahb;
+        let placed = cfg(PnMemChoice::PlacedMap, PnRamTier::Mid);
+        assert!(l.on_release(0x2000, 0x2000 + MIB, 1_000, &placed, &mut ev).keep);
+        let mut off = placed;
         off.enabled = false;
         let d2 = l.on_release(0x3000, 0x3000 + MIB, 2_000, &off, &mut ev);
         assert!(!d2.keep);
+        assert!(!d2.async_gb);
         assert_eq!(d2.evict_count, 1);
         assert_eq!(ev[0], 0x2000);
         assert_eq!(l.stats().3, 0);
     }
 
     #[test]
+    fn alias_strategies_reject_linger_and_async_gb_under_churn() {
+        let mut l = SegLinger::new();
+        let mut ev = [0u64; 16];
+        let placed = cfg(PnMemChoice::PlacedMap, PnRamTier::High);
+        // Warm up churn hysteresis so async_gb is active for PlacedMap.
+        let mut last = PnSegLingerDecision::default();
+        for i in 0..20u64 {
+            let lo = (i + 1) * 0x0100_0000;
+            last = l.on_release(lo, lo + MIB, 1_000_000_000 + i * 10_000_000, &placed, &mut ev);
+        }
+        assert!(last.async_gb);
+
+        // AhbAlias and ExportedAlias must always return keep == false and async_gb == false.
+        for strat in [PnMemChoice::AhbAlias, PnMemChoice::ExportedAlias] {
+            let c = cfg(strat, PnRamTier::High);
+            for i in 0..24u64 {
+                let lo = 0x4000_0000 + (i + 1) * 0x0100_0000;
+                let d = l.on_release(
+                    lo,
+                    lo + MIB,
+                    1_200_000_000 + i * 10_000_000,
+                    &c,
+                    &mut ev,
+                );
+                assert!(!d.keep);
+                assert!(!d.async_gb);
+            }
+        }
+    }
+
+    #[test]
     fn low_mem_caps_and_lru_eviction() {
         let mut l = SegLinger::new();
         let mut ev = [0u64; 8];
-        let c = cfg(PnMemChoice::AhbAlias, PnRamTier::LowMem);
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::LowMem);
         // Single segment > 8 MiB is rejected.
         let big = l.on_release(0x1000_0000, 0x1000_0000 + 12 * MIB, 0, &c, &mut ev);
         assert!(!big.keep);
@@ -558,7 +596,7 @@ mod tests {
     fn mid_and_high_tier_caps_and_ttl() {
         let mut ev = [0u64; 16];
         let mut mid = SegLinger::new();
-        let cm = cfg(PnMemChoice::ExportedAlias, PnRamTier::Mid);
+        let cm = cfg(PnMemChoice::PlacedMap, PnRamTier::Mid);
         for i in 0..4u64 {
             let lo = (i + 1) * 0x0200_0000;
             assert!(mid.on_release(lo, lo + 16 * MIB, 1_000, &cm, &mut ev).keep);
@@ -586,7 +624,7 @@ mod tests {
     fn urgent_trim_and_map_pressure_evict_all() {
         let mut l = SegLinger::new();
         let mut ev = [0u64; 8];
-        let c = cfg(PnMemChoice::AhbAlias, PnRamTier::High);
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::High);
         assert!(l.on_release(0x1000, 0x1000 + MIB, 0, &c, &mut ev).keep);
         assert!(l.on_release(0x2000, 0x2000 + MIB, 0, &c, &mut ev).keep);
 
@@ -610,7 +648,7 @@ mod tests {
     fn churn_triggers_async_gb_and_high_boost_with_hysteresis() {
         let mut l = SegLinger::new();
         let mut ev = [0u64; 16];
-        let c = cfg(PnMemChoice::AhbAlias, PnRamTier::High);
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::High);
         // 16 releases within 1 second enable async_gb.
         let mut last = PnSegLingerDecision::default();
         for i in 0..16u64 {
@@ -650,7 +688,7 @@ mod tests {
     fn remove_range_and_small_evict_buf_preserve_invariant() {
         let mut l = SegLinger::new();
         let mut ev = [0u64; 2];
-        let c = cfg(PnMemChoice::AhbAlias, PnRamTier::LowMem);
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::LowMem);
         assert!(l.on_release(0x1000_0000, 0x1000_0000 + 8 * MIB, 0, &c, &mut ev).keep);
         assert!(l.on_release(0x2000_0000, 0x2000_0000 + 8 * MIB, 1, &c, &mut ev).keep);
         assert!(l.on_release(0x3000_0000, 0x3000_0000 + 8 * MIB, 2, &c, &mut ev).keep);
