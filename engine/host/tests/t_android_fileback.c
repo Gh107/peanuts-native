@@ -2,7 +2,7 @@
 // File-backed guest ranges (engine/gfx/vk_android/vka_fileback.h; vka_mem.c "File-backed pools", DM_MEM_FILEBACK) on a real file in TMPDIR: an anonymous range moves to a
 // MAP_SHARED mapping of an unlinked sparse file with its bytes (untouched and all-zero pages stay holes), a writer that faults on the read-only range during the move
 // waits in the fault handler and its write lands in the new mapping, a write-protected page of the shared mapping (the dirty tracker's mprotect) faults and is written
-// after the handler opens it, a part taken by a placement is cut out and its file blocks punched, and the rest goes back to anonymous memory with its bytes
+// after the handler opens it, the file blocks of a part taken by a placement are punched, and the rest goes back to anonymous memory with its bytes
 #define _GNU_SOURCE 1
 #include "../../gfx/vk_android/vka_fileback.h"
 #include <pthread.h>
@@ -78,25 +78,21 @@ int main(void) {
     CHECK(atomic_load(&g_track_faults) == 1 && g_lo[21 * PG + 7] == 0x77, "write-protected page of the shared mapping: faulted %d", atomic_load(&g_track_faults));
     CHECK(pread(fd, &b, 1, off + 21 * PG + 7) == 1 && b == 0x77, "and the write is in the file");
 
-    // a placement over pages 20-29: new memory over the range (here anonymous) with the bytes, then the piece cut out and its file range punched
-    vkfb_tab tab = {0}; CHECK(vkfb_tab_add(&tab, (uintptr_t)g_lo, (uintptr_t)g_lo + NP * PG, (uint64_t)off), "table");
+    // a placement over pages 20-29: new memory over the range (here anonymous) with the bytes, then its file range punched (the table of pieces: rt-memory file_pieces.rs)
     uint8_t *keep = malloc(10 * PG); memcpy(keep, g_lo + 20 * PG, 10 * PG);
     CHECK(mmap(g_lo + 20 * PG, 10 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == g_lo + 20 * PG, "placed stand-in");
     memcpy(g_lo + 20 * PG, keep, 10 * PG); free(keep);
-    vkfb_piece cut[4]; int nc = vkfb_cut(&tab, (uintptr_t)g_lo + 20 * PG, (uintptr_t)g_lo + 30 * PG, cut, 4);
-    CHECK(nc == 1 && cut[0].off == (uint64_t)off + 20 * PG && cut[0].hi - cut[0].lo == 10 * PG, "cut: %d", nc);
-    for (int i = 0; i < nc; i++) CHECK(vkfb_punch(fd, cut[i].off, cut[i].hi - cut[i].lo) == 0, "punch");
-    CHECK(tab.n == 2 && tab.p[0].hi == (uintptr_t)g_lo + 20 * PG && tab.p[1].lo == (uintptr_t)g_lo + 30 * PG && tab.p[1].off == (uint64_t)off + 30 * PG, "two pieces left");
-    CHECK(vkfb_tab_bytes(&tab) == (NP - 10) * PG, "pieces' bytes");
+    CHECK(vkfb_punch(fd, (uint64_t)off + 20 * PG, 10 * PG) == 0, "punch");
+    PnFilePiece left[2] = {{(uintptr_t)g_lo, (uintptr_t)g_lo + 20 * PG, (uint64_t)off}, {(uintptr_t)g_lo + 30 * PG, (uintptr_t)g_lo + NP * PG, (uint64_t)off + 30 * PG}};
     disk = vkfb_disk(fd); CHECK(disk >= 21 * PG && disk <= disk1, "file blocks %lld after the punch (20 data pages + page 60; %lld before)", (long long)disk, (long long)disk1);
 
     // back to anonymous memory, piece by piece (Finalize)
     uint64_t back = 0;
-    for (int i = 0; i < tab.n; i++) {
-        vkfb_run rr = {tab.p[i].lo, tab.p[i].hi}; uint64_t c = 0; int l = 0;
-        int rb = vkfb_to_anon(fd, tab.p[i].off, tab.p[i].lo, tab.p[i].hi - tab.p[i].lo, &rr, 1, &c, &l);
+    for (int i = 0; i < 2; i++) {
+        vkfb_run rr = {left[i].lo, left[i].hi}; uint64_t c = 0; int l = 0;
+        int rb = vkfb_to_anon(fd, left[i].off, left[i].lo, left[i].hi - left[i].lo, &rr, 1, &c, &l);
         CHECK(rb == 0 && !l, "to anonymous: %d", rb); back += c;
-        CHECK(vkfb_punch(fd, tab.p[i].off, tab.p[i].hi - tab.p[i].lo) == 0, "punch after");
+        CHECK(vkfb_punch(fd, left[i].off, left[i].hi - left[i].lo) == 0, "punch after");
     }
     CHECK(back == 21 * PG, "read back %llu bytes, want 21 pages (the file's data, page 60 among them)", (unsigned long long)back);
     same = 1; for (int p = 0; p < NP; p++) for (int i = 0; i < PG; i++) {
@@ -111,14 +107,6 @@ int main(void) {
     uint8_t *t = vkfb_mmap(NULL, PG, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); int l2 = 0;
     CHECK(vkfb_move(t, (uintptr_t)g_lo + 1, PG, &l2) < 0 && !l2 && g_lo[0] == pat(0, 0), "failed move leaves the range");
 
-    // the table's cut: an edge, the middle, a cut over two pieces, the whole
-    vkfb_tab u = {0}; vkfb_tab_add(&u, 0x10000, 0x20000, 0); vkfb_tab_add(&u, 0x30000, 0x40000, 0x100000);
-    vkfb_piece o[4];
-    CHECK(vkfb_cut(&u, 0x18000, 0x34000, o, 4) == 2 && o[0].lo == 0x18000 && o[0].off == 0x8000 && o[1].lo == 0x30000 && o[1].hi == 0x34000 && o[1].off == 0x100000, "cut over two pieces");
-    CHECK(u.n == 2 && u.p[0].hi == 0x18000 && u.p[1].lo == 0x34000 && u.p[1].off == 0x104000, "their rests");
-    CHECK(vkfb_cut(&u, 0x12000, 0x13000, o, 4) == 1 && u.n == 3 && u.p[1].lo == 0x13000 && u.p[1].off == 0x3000, "a middle cut splits: n %d", u.n);
-    CHECK(vkfb_cut(&u, 0, 0x100000, o, 4) == 3 && u.n == 0, "everything");
-    free(u.p); free(tab.p);
     close(fd); if (pm >= 0) close(pm);
     printf("t_android_fileback: %s (%d failures)\n", fails ? "FAIL" : "ok", fails);
     return fails != 0;

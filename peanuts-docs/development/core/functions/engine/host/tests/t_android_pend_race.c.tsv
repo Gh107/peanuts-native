@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	finalize			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads
+function	main			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads
+function	on_alarm			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads
+function	on_fault			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads
+function	on_probe			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads
+function	prot_none			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads
+function	release			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads
+function	run			gone			replaced by crates/rt-memory/src/pending_givebacks.rs release_during_a_give_back, the same race on two threads

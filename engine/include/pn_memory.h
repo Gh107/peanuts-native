@@ -1227,6 +1227,15 @@ typedef struct PnSegLingerCfg {
 } PnSegLingerCfg;
 
 /**
+ * `[lo, hi)`, mapped from the file at `off`.
+ */
+typedef struct PnFilePiece {
+    size_t lo;
+    size_t hi;
+    uint64_t off;
+} PnFilePiece;
+
+/**
  * One live texture description matching the image-family shape.
  */
 typedef struct PnMemIfDesc {
@@ -2766,6 +2775,57 @@ size_t pn_mem_linger_sweep(uint64_t now_ns,
 void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
 
 /**
+ * Whether some byte of `[lo, hi)` is, or may be, mapped from the file.
+ */
+bool pn_mem_pieces_overlap(size_t lo, size_t hi);
+
+/**
+ * Keeps a slot for a move's piece until [`pn_mem_pieces_unreserve`]. False: no memory for it.
+ */
+bool pn_mem_pieces_reserve(void);
+
+/**
+ * The move ended: its slot is free, for its own [`pn_mem_pieces_insert`] when that follows under the same hold of `g_fbmu`.
+ */
+void pn_mem_pieces_unreserve(void);
+
+/**
+ * `[lo, hi)` is mapped from the file at `off`. The caller has just given up a reserved slot, so this does not allocate.
+ */
+void pn_mem_pieces_insert(size_t lo,
+                          size_t hi,
+                          uint64_t off);
+
+/**
+ * Takes the first intersection of a piece with `[lo, hi)` out of the list, into `*out`: 1, or 0 when there is none.
+ *
+ * `back`: for a move back to anonymous memory. A slot stays reserved for its rollback until the move ends
+ * ([`pn_mem_pieces_unreserve`]); without memory for it the answer is -1 and the piece stays in the list.
+ *
+ * Releases and placements (not `back`) own the range and must detach it even if there is no memory to split the piece. Its
+ * tail past `hi` then stays mapped with its bytes but leaves the list, and is kept out of later moves to the file.
+ * `*untrack_hi` is that tail's end, else the end of the piece taken.
+ *
+ * # Safety
+ * `out` and `untrack_hi` must be writable; they are written only when the answer is 1.
+ */
+int32_t pn_mem_pieces_take(size_t lo,
+                           size_t hi,
+                           bool back,
+                           struct PnFilePiece *out,
+                           size_t *untrack_hi);
+
+/**
+ * The number of pieces.
+ */
+int32_t pn_mem_pieces_count(void);
+
+/**
+ * Their bytes.
+ */
+uint64_t pn_mem_pieces_bytes(void);
+
+/**
  * The CPU flushed the `size` bytes at `at`, in `pool`.
  */
 void pn_mem_flushed_add(const PnNvnMemoryPool *pool, uint64_t at, uint64_t size);
@@ -3108,6 +3168,62 @@ void pn_mem_mb_hist_add(struct PnMemMbHist *h, const char *ln, size_t len);
  * writable for `k` `i32`s.
  */
 int32_t pn_mem_mb_hist_top(const struct PnMemMbHist *h, int32_t *idx, int32_t k);
+
+/**
+ * Whether a give-back over some byte of `[lo, hi)` has not ended.
+ */
+bool pn_mem_pend_busy(uint64_t lo, uint64_t hi);
+
+/**
+ * `[lo, hi)` is being given back (the segment left the table). The caller holds `g_pl`: a range becomes pending only under
+ * it. False: no memory for the entry, nobody will wait for this give-back.
+ */
+bool pn_mem_pend_add(uint64_t lo,
+                     uint64_t hi);
+
+/**
+ * The give-back of `[lo, hi)` ended: its waiters go on.
+ */
+void pn_mem_pend_done(uint64_t lo, uint64_t hi);
+
+/**
+ * Returns once no give-back over `[lo, hi)` is left. The caller holds no lock a give-back takes (`vka_mem.c`: not `g_pl`,
+ * not `g_rw`).
+ */
+void pn_mem_pend_wait(uint64_t lo,
+                      uint64_t hi);
+
+/**
+ * An ask for `why` (null: no reason given) placed `bytes`. 0: nothing placed, not counted.
+ *
+ * # Safety
+ * `why` must be null or a constant string.
+ */
+void pn_mem_place_asked(const char *why, uint64_t bytes);
+
+/**
+ * The segment `[lo, hi)` left the table to be given back (`now`, ns).
+ */
+void pn_mem_place_gone(uint64_t lo, uint64_t hi, uint64_t now);
+
+/**
+ * `[lo, hi)` is placed (`now`, ns): counted when it was given back at most 2 s before, once per give-back.
+ */
+void pn_mem_place_placed(uint64_t lo,
+                         uint64_t hi,
+                         uint64_t now);
+
+/**
+ * The tail of the "N placements" line: the `waits` for give-backs and their time, the asks that placed most bytes, the
+ * placements again. Cut to `cap` bytes with its NUL.
+ *
+ * # Safety
+ * `out` must hold `cap` bytes.
+ */
+void pn_mem_place_diag_line(uint64_t waits,
+                            uint64_t waited_ns,
+                            char *out,
+                            size_t cap);
 
 /**
  * Entry `i` of the caller's table is a new pool.

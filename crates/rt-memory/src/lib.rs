@@ -22,6 +22,9 @@
 //! - [`pool_heir`]: which pool takes a placed segment that would leave the GPU, and the pools by address (`vka_mem.c`).
 //! - [`pool_late`]: asks for placed memory that could not be answered at once (`vka_mem.c`).
 //! - [`join_cap`]: how much memory a join of placed parts may make one segment of (`vka_mem.c`).
+//! - [`file_pieces`]: the guest ranges still mapped from the pools' backing file (`vka_mem.c` "File-backed pools").
+//! - [`pending_givebacks`]: segments detached and not yet given back, and the wait for them (`vka_mem.c`).
+//! - [`place_diag`]: what placed memory was asked for, and ranges placed again after a give-back (`vka_mem.c`, logging).
 //! - [`pool_parts`]: large memory pools placed by parts, and joining the parts (`vka_mem.c`).
 //! - [`gmem_radix`]: 3-level (`9+9+9`) radix page table for 39-bit `gmem_map` guest-to-BDA
 //!   translation with sink fallback.
@@ -57,6 +60,7 @@ pub mod fb_set;
 #[cfg(unix)]
 pub mod fd_log;
 pub mod ffi;
+pub mod file_pieces;
 pub mod flushed;
 pub mod gmem_radix;
 pub mod gml_coalesce;
@@ -66,6 +70,8 @@ pub mod join_cap;
 pub mod lifetime;
 pub mod live_pools;
 pub mod mapbudget;
+pub mod pending_givebacks;
+pub mod place_diag;
 pub mod pool_heir;
 pub mod pool_late;
 pub mod pool_parts;

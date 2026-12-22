@@ -11,16 +11,15 @@ When a pool is being placed by `pool_need()`, the placement path may temporarily
 - `vka_mem_join_due()` no longer snapshots or overwrites `g_pool[i].segs`. It also peeks at the next queued join request without consuming it; when two adjacent private requests share the middle segment and match in `fd_alias` mode and `shadow` backing across all four strategies (`PlacedMap`, `ExportedAlias`, `AhbAlias`, and `ShadowBufferPool`), it combines them into a single join allocation and copy. If the combined join fails, both original requests remain runnable.
 - The lock order remains `g_pl -> g_pmu -> g_rw`.
 
-## Safe `vkfb_take`, Rollback Reserve, and `unknown_lo/hi`
+## Safe `pn_mem_pieces_take`, Rollback Reserve, and the Unknown Span
 
-Previously, `vkfb_cut(..., 16)` could silently truncate placements spanning more than 16 file-backed pieces, leaving stale table entries over reused guest addresses.
+The table of file-backed pieces is `crates/rt-memory/src/file_pieces.rs`. Previously, `vkfb_cut(..., 16)` could silently truncate placements spanning more than 16 file-backed pieces, leaving stale table entries over reused guest addresses.
 
-- `vkfb_take(t, lo, hi, back, &out, &untrack_hi)` detaches one intersecting piece at a time.
-- Before allocating or moving data into the backing file (`dm_gfx_pool_fileback()`), the caller checks `vkfb_overlaps()` and reserves a slot with `vkfb_tab_room(&g_fb, 1)` (incrementing `g_fb.reserved`).
-- When moving a piece back to anonymous memory (`back = 1`), `vkfb_take()` reserves the rollback slot before returning. On allocation failure, it returns `-1` while leaving the piece tracked.
-- When detaching for a placement or release (`back = 0`), the table cannot refuse removal. If splitting a piece fails to grow the table, the right tail stays mapped with its bytes, and `[unknown_lo, unknown_hi)` expands to cover it so `vkfb_overlaps()` blocks future file moves over that span.
+- `pn_mem_pieces_take(lo, hi, back, &out, &untrack_hi)` detaches one intersecting piece at a time.
+- Before allocating or moving data into the backing file (`dm_gfx_pool_fileback()`), the caller checks `pn_mem_pieces_overlap()` and reserves a slot with `pn_mem_pieces_reserve()`.
+- When moving a piece back to anonymous memory (`back = 1`), `pn_mem_pieces_take()` reserves the rollback slot before returning. On allocation failure, it returns `-1` while leaving the piece tracked.
+- When detaching for a placement or release (`back = 0`), the table cannot refuse removal. If splitting a piece fails to grow the table, the right tail stays mapped with its bytes, and the unknown span expands to cover it so `pn_mem_pieces_overlap()` blocks future file moves over that span.
 - `vkfb_move()` reports `*lost_map = -1` when an unrecoverable recovery `mmap` fails after a failed `mremap`, so callers retain the file extent rather than punching the only copy.
-- `vkfb_cut()` remains as a thin compatibility wrapper over `vkfb_take()`.
 
 ## Piecewise `fb_fresh`
 

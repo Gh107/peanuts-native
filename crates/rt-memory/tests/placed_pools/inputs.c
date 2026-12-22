@@ -39,7 +39,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, int can_retry) 
     (void)grow; if (can_retry && below(60) == 0) return -1;   // no memory: what lingers goes, then once more
     if (no_memory && below(30) == 0) { event("no memory for %#lx-%#lx", (unsigned long)lo, (unsigned long)hi); return 0; }
     int k = sg_find(hi - 1); if (k >= 0 && g_sg[k].hi > lo) die("%#lx-%#lx is placed twice", (unsigned long)lo, (unsigned long)hi);
-    if (vkpd_over_locked(&g_pend, lo, hi)) die("%#lx-%#lx is placed while it is given back", (unsigned long)lo, (unsigned long)hi);
+    if (pending_over(lo, hi)) die("%#lx-%#lx is placed while it is given back", (unsigned long)lo, (unsigned long)hi);
     static uint64_t id; seg_t s = {lo, hi, .mem = ++id, .buf = id, .refs = 1};
     turn();
     pthread_rwlock_wrlock(&g_rw); sg_insert(&s); g_placed_bytes += hi - lo; t_place_bytes += hi - lo; pthread_rwlock_unlock(&g_rw);

@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	vkfb_cut			gone			dead: only the unit test called it; the Rust tests loop over take
+function	vkfb_overlaps			moved	crates/rt-memory/src/file_pieces.rs::pn_mem_pieces_overlap	crates/rt-memory/src/file_pieces.rs::overlaps_end_at_the_pieces_ends	
+function	vkfb_tab_add			gone			dead: only the unit test called it
+function	vkfb_tab_bytes			moved	crates/rt-memory/src/file_pieces.rs::pn_mem_pieces_bytes	crates/rt-memory/src/file_pieces.rs::taking_a_range_cuts_the_pieces_at_its_ends	
+function	vkfb_tab_insert			moved	crates/rt-memory/src/file_pieces.rs::pn_mem_pieces_insert	crates/rt-memory/src/file_pieces.rs::the_c_calls_share_one_table	
+function	vkfb_tab_room			moved	crates/rt-memory/src/file_pieces.rs::room	crates/rt-memory/src/file_pieces.rs::a_move_back_without_a_slot_leaves_the_piece	
+function	vkfb_take			moved	crates/rt-memory/src/file_pieces.rs::pn_mem_pieces_take	crates/rt-memory/src/file_pieces.rs::a_placement_without_a_slot_detaches_and_keeps_the_tail_out_of_moves	

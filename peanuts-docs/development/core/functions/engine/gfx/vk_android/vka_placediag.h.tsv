@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	vkpg_ask			moved	crates/rt-memory/src/place_diag.rs::pn_mem_place_asked	crates/rt-memory/src/place_diag.rs::asks_count_by_their_text	
+function	vkpg_gone			moved	crates/rt-memory/src/place_diag.rs::pn_mem_place_gone	crates/rt-memory/src/place_diag.rs::the_last_64_give_backs_are_remembered	
+function	vkpg_line			moved	crates/rt-memory/src/place_diag.rs::pn_mem_place_diag_line	crates/rt-memory/src/place_diag.rs::the_line_names_the_top_asks_and_the_rest	merge 11c096d13 had dropped its call from the "N placements" line; restored with the move
+function	vkpg_pend			gone			replaced by two atomic adds in vka_mem.c pend_wait_as
+function	vkpg_place			moved	crates/rt-memory/src/place_diag.rs::pn_mem_place_placed	crates/rt-memory/src/place_diag.rs::a_range_placed_within_2_s_of_its_give_back_counts_once	

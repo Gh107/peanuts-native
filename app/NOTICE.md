@@ -60,7 +60,7 @@ local changes are in the module's [README](../engine/peanuts/coop/README.md). Th
 
 File-backed memory pools (the launcher's per-game **RAM saver (uses storage)**, `DM_MEM_FILEBACK`) come from [Anka Native](https://github.com/EddizEge/AnkaNative)
 v0.2.2 by EddizEge (MIT, "Copyright (c) 2026 EddizEge" with the MIT permission notice in [LICENSE](../LICENSE)): `engine/gfx/vk_android/vka_fileback.h` and its test
-`engine/host/tests/t_android_fileback.c` as they were there, the "File-backed pools" part of `engine/gfx/vk_android/vka_mem.c` with its hook in `engine/gfx/nvn/nvn_pool.c`, and the
+`engine/host/tests/t_android_fileback.c`, `crates/rt-memory/src/file_pieces.rs` (the table of pieces, once in that header), the "File-backed pools" part of `engine/gfx/vk_android/vka_mem.c` with its hook in `engine/gfx/nvn/nvn_pool.c`, and the
 "Shader-code pools" part of `engine/gfx/nvn/nvn_shpool.c` (`DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG`, `nvn_shader_code_readable`) with its hooks in the same file, fitted to
 this host (here the default for every game on Android). Thanks to them.
 

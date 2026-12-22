@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	giveback			gone			replaced by the tests of crates/rt-memory/src/place_diag.rs and pending_givebacks.rs
+function	main			gone			replaced by the tests of crates/rt-memory/src/place_diag.rs and pending_givebacks.rs
+function	mono_ns			gone			replaced by the tests of crates/rt-memory/src/place_diag.rs and pending_givebacks.rs
+function	pend_wait			gone			replaced by vka_mem.c pend_wait_as, whose count and time of one wait are two atomic adds without a test; the wait itself: crates/rt-memory/src/pending_givebacks.rs a_release_waits_for_the_give_back_over_its_range

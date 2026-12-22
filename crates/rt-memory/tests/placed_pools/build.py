@@ -43,26 +43,30 @@ def between(text: str, first: str, end: str) -> str:
     return text[at:text.index('\n' + end, at) + 1]
 
 
-def harness(source: str) -> str:
-    """The program's text, with the parts of this vka_mem.c"""
+def harness(source: str, headers: str) -> str:
+    """The program's text, with the parts of this vka_mem.c and the headers of its time"""
     parts = [BEFORE.get(first, '') + between(source, first, end) for first, end in PARTS]
     sized = re.search(r'\nvoid gpb_pool_del\(const void \*mem, uint64_t size\)', source)
     call = '#define POOL_DEL(at, n) gpb_pool_del(at' + (', n)' if sized else ')') + '\n'
-    engine = ROOT / 'engine/gfx/vk_android'
-    return ''.join([(HERE / 'stubs.c').read_text(encoding='utf-8'), f'#include "{engine}/vka_pend.h"\n#include "{engine}/vka_placediag.h"\nstatic vkpg_tab g_pg;\n',
-                    *parts, call, (HERE / 'inputs.c').read_text(encoding='utf-8')])
+    return ''.join([(HERE / 'stubs.c').read_text(encoding='utf-8'), headers, *parts, call, (HERE / 'inputs.c').read_text(encoding='utf-8')])
 
 
-def build(lib: str, exe: str, source: str) -> None:
+def build(lib: str, exe: str, source: str, headers: str = '') -> None:
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / 'placed_pools.c'
-        c.write_text(harness(source), encoding='utf-8')
+        c.write_text(harness(source, headers), encoding='utf-8')
         subprocess.run(['cc', '-std=gnu11', '-w', '-O1', '-g', f'-I{ROOT}/engine/include', str(c), lib, '-o', exe, '-lm', '-lpthread', '-ldl'], check=True)
+
+
+def at(path: str) -> str:
+    return subprocess.run(['git', 'show', f'{sys.argv[3]}:{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
 
 
 if __name__ == '__main__':
     if len(sys.argv) > 3:
-        text = subprocess.run(['git', 'show', f'{sys.argv[3]}:{SOURCE}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
+        text, headers = at(SOURCE), ''
+        if '#include "vka_pend.h"' in text:   # before crates/rt-memory pending_givebacks.rs and place_diag.rs
+            headers = at('engine/gfx/vk_android/vka_pend.h') + at('engine/gfx/vk_android/vka_placediag.h') + 'static vkpg_tab g_pg;\n'
     else:
-        text = (ROOT / SOURCE).read_text(encoding='utf-8')
-    build(sys.argv[1], sys.argv[2], text)
+        text, headers = (ROOT / SOURCE).read_text(encoding='utf-8'), ''
+    build(sys.argv[1], sys.argv[2], text, headers)

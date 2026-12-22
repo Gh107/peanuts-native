@@ -143,3 +143,27 @@ static struct PnPoolPolicyCfg mem_pool_policy_cfg(void) {
     return (struct PnPoolPolicyCfg){.strategy = PnMemChoice_PlacedMap, .ram_tier = PnRamTier_Mid, .defer_ordinary = true, .gate_tex_on_gmem = true, .part_min_bytes = part_min(), .part_gran_bytes = part_gran()};
 }
 static uint64_t join_cap(void) { return 0; }
+static _Atomic uint64_t g_pend_n, g_pend_ns, g_gb_pl_ns;
+
+// ---------- The give-backs under way ----------
+// crates/rt-memory pending_givebacks.rs with these threads' locks: a wait in Rust would stop them all, as only one runs at a time
+static struct { uint64_t lo, hi; } pending[256]; static int npending;
+static pthread_mutex_t pending_lock = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t pending_ended = PTHREAD_COND_INITIALIZER;
+static bool pending_over(uint64_t lo, uint64_t hi) { for (int i = 0; i < npending; i++) if (pending[i].lo < hi && lo < pending[i].hi) return true; return false; }
+static bool sim_pend_busy(uint64_t lo, uint64_t hi) { pthread_mutex_lock(&pending_lock); bool b = pending_over(lo, hi); pthread_mutex_unlock(&pending_lock); return b; }
+static bool sim_pend_add(uint64_t lo, uint64_t hi) {
+    pthread_mutex_lock(&pending_lock); if (npending == 256) die("more give-backs under way than expected");
+    pending[npending].lo = lo; pending[npending++].hi = hi; pthread_mutex_unlock(&pending_lock); return true;
+}
+static void sim_pend_done(uint64_t lo, uint64_t hi) {
+    pthread_mutex_lock(&pending_lock);
+    for (int i = 0; i < npending; i++) if (pending[i].lo == lo && pending[i].hi == hi) { pending[i] = pending[--npending]; break; }
+    pthread_cond_broadcast(&pending_ended); pthread_mutex_unlock(&pending_lock);
+}
+static void sim_pend_wait(uint64_t lo, uint64_t hi) {
+    pthread_mutex_lock(&pending_lock); while (pending_over(lo, hi)) pthread_cond_wait(&pending_ended, &pending_lock); pthread_mutex_unlock(&pending_lock);
+}
+#define pn_mem_pend_busy sim_pend_busy
+#define pn_mem_pend_add sim_pend_add
+#define pn_mem_pend_done sim_pend_done
+#define pn_mem_pend_wait sim_pend_wait

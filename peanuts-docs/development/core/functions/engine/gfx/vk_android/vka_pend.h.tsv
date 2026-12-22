@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	vkpd_add			moved	crates/rt-memory/src/pending_givebacks.rs::pn_mem_pend_add	crates/rt-memory/src/pending_givebacks.rs::a_range_is_busy_until_every_give_back_over_it_ended	
+function	vkpd_busy			moved	crates/rt-memory/src/pending_givebacks.rs::pn_mem_pend_busy	crates/rt-memory/src/pending_givebacks.rs::a_range_is_busy_until_every_give_back_over_it_ended	
+function	vkpd_done			moved	crates/rt-memory/src/pending_givebacks.rs::pn_mem_pend_done	crates/rt-memory/src/pending_givebacks.rs::a_range_is_busy_until_every_give_back_over_it_ended	
+function	vkpd_over_locked			moved	crates/rt-memory/src/pending_givebacks.rs::over	crates/rt-memory/src/pending_givebacks.rs::a_range_is_busy_until_every_give_back_over_it_ended	
+function	vkpd_wait			moved	crates/rt-memory/src/pending_givebacks.rs::pn_mem_pend_wait	crates/rt-memory/src/pending_givebacks.rs::a_release_waits_for_the_give_back_over_its_range	

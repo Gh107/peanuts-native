@@ -24,7 +24,7 @@ WITHOUT = {
     'an heir of what lingered': ('return heir_takes(k, true) ? 2 : detach(k, v);', 'return detach(k, v);', BETWEEN),
     'the segments of a pool being placed': ('g_pool[i].held ? g_pool[i].held : &g_pool[i].segs', '&g_pool[i].segs', BETWEEN),
     'the replay thread passing a give-back by': ('if (!on_replay_thread()) return pend_wait_as(', 'return pend_wait_as(', RECORDING),
-    'the replay thread passing a placement by': ('busy && on_replay_thread() && vkpd_busy(&g_pend, 0, UINT64_MAX)', '0', RECORDING),
+    'the replay thread passing a placement by': ('busy && on_replay_thread() && pn_mem_pend_busy(0, UINT64_MAX)', '0', RECORDING),
     'the news of a give-back to who waits for a placement': ('    pthread_cond_broadcast(&g_lzcv);   // (the replay thread does not', '    // (the replay thread does not', RECORDING),
     'the asks put off': ('        if (!placed) pn_mem_late_push(', '        if (0) pn_mem_late_push(', RECORDING),
     'a pool that found no memory staying open': ('if (whole && placed) {', 'if (whole && (placed || !pe.part)) {', NO_MEMORY),

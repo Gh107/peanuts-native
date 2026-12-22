@@ -154,7 +154,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka_fileback.h": {
-      "ceiling": 298,
+      "ceiling": 198,
       "exception": "statvfs free-bytes helper; vkfb_take rollback reserve, unknown_lo/hi guard, and overflow-safe vkfb_fresh"
     },
     "engine/gfx/vk_android/vka_fpenv.h": 52,
@@ -200,12 +200,7 @@
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_oqsys.h": 23,
     "engine/gfx/vk_android/vka_ovl.h": 31,
-    "engine/gfx/vk_android/vka_pend.h": 50,
     "engine/gfx/vk_android/vka_perf.c": 473,
-    "engine/gfx/vk_android/vka_placediag.h": {
-      "ceiling": 67,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
     "engine/gfx/vk_android/vka_present.c": 1481,
     "engine/gfx/vk_android/vka_present_crt.h": 399,
     "engine/gfx/vk_android/vka_present_fsr.h": 1238,
@@ -455,11 +450,6 @@
     "engine/host/tests/t_android_pace.c": 56,
     "engine/host/tests/t_android_panel.c": 258,
     "engine/host/tests/t_android_pckeep.c": 120,
-    "engine/host/tests/t_android_pend_race.c": 97,
-    "engine/host/tests/t_android_placediag.c": {
-      "ceiling": 88,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
     "engine/host/tests/t_android_ppcover.c": 42,
     "engine/host/tests/t_android_presentpin.c": 33,
     "engine/host/tests/t_android_psoguard.c": 17,
