@@ -245,6 +245,16 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_VW_MIRROR_CAP_MID (256 << 20)
 
 /**
+ * Maximum bytes a single RW mirror window may hold on low-RAM devices (`< 6 GiB`).
+ */
+#define PN_MEM_VW_RW_WIN_CAP_LOW (64 << 20)
+
+/**
+ * Maximum bytes a single RW mirror window may hold on mid/high-RAM devices (`>= 6 GiB`).
+ */
+#define PN_MEM_VW_RW_WIN_CAP (128 << 20)
+
+/**
  * A window's kind (`pn_mem_vw_admit`, `pn_mem_vw_add`).
  */
 #define PN_MEM_VW_SPARSE 0
@@ -294,9 +304,19 @@ typedef enum PnVwMirrorReason {
      */
     PnVwMirrorReason_SkippedNonReplay = 4,
     /**
-     * Skipped under auto mode because the storage buffer is read-write.
+     * Kept for ABI stability (auto RW mirror now uses `AutoRwNoSparse` / `AutoRwSparseRefused`).
      */
     PnVwMirrorReason_SkippedRw = 5,
+    /**
+     * Automatically enabled for an RW storage buffer because sparse binding is unavailable
+     * (or the active memory strategy does not use `PlacedMap`).
+     */
+    PnVwMirrorReason_AutoRwNoSparse = 6,
+    /**
+     * Automatically enabled for an RW storage buffer because sparse creation or granule alignment
+     * was refused.
+     */
+    PnVwMirrorReason_AutoRwSparseRefused = 7,
 } PnVwMirrorReason;
 
 /**
@@ -662,6 +682,10 @@ typedef struct PnVwMirrorPlan {
      */
     bool auto_triggered;
     /**
+     * Whether the mirror requires in-CB gather + dirty scatter write-back.
+     */
+    bool rw_scatter;
+    /**
      * Aggregate byte cap for all mirror windows at the active RAM tier.
      */
     uint64_t mirror_cap_bytes;
@@ -706,13 +730,16 @@ typedef struct PnVwAutoIn {
 } PnVwAutoIn;
 
 /**
- * A window: guest `[lo, hi)`, its buffer, whether it is a mirror, and its pieces now.
+ * A window: guest `[lo, hi)`, its buffer, whether it is a mirror, its piece count, and RW state.
  */
 typedef struct PnVwInfo {
     uint64_t lo;
     uint64_t hi;
     uint64_t buf;
     bool mirror;
+    bool rw_active;
+    bool gathered;
+    bool dirty;
     uint32_t pieces;
 } PnVwInfo;
 
@@ -738,6 +765,17 @@ typedef struct PnVwCopy {
     uint64_t dst_off;
     uint64_t size;
 } PnVwCopy;
+
+/**
+ * A scatter copy back from a dirty RW mirror into one backing physical piece.
+ */
+typedef struct PnVwScatter {
+    uint64_t dst_buf;
+    uint64_t dst_off;
+    uint64_t src_off;
+    uint64_t size;
+    uint64_t phys_addr;
+} PnVwScatter;
 
 /**
  * Decision returned by [`decide_init`] and [`decide_lookup`].
@@ -1652,6 +1690,18 @@ void pn_mem_vw_piece(uint64_t v,
                      uint64_t buf);
 
 /**
+ * Same as `pn_mem_vw_piece`, plus the piece's guest physical start address `phys_addr` for
+ * shadow write-back notifications during RW mirror scatter.
+ */
+void pn_mem_vw_piece_phys(uint64_t v,
+                          uint64_t n,
+                          uint64_t mem,
+                          uint64_t moff,
+                          uint64_t msize,
+                          uint64_t buf,
+                          uint64_t phys_addr);
+
+/**
  * The pieces given since `pn_mem_vw_stale` become window `w`'s: the number of sparse binds to
  * queue (`pn_mem_vw_bind`; 0 for a mirror), `-2` on a sparse granule alignment refusal, or `-1`
  * on any other refusal (why into `why`; the window keeps what it had).
@@ -1681,12 +1731,68 @@ uint32_t pn_mem_vw_copies(int32_t w, uint64_t batch);
 void pn_mem_vw_copied(int32_t w, uint64_t batch);
 
 /**
- * The `k`th copy of the last `pn_mem_vw_copies` into `*out`; false past the last.
+ * The `k`th copy of the last `pn_mem_vw_copies` or `pn_mem_vw_plan_gather` into `*out`;
+ * false past the last.
  *
  * # Safety
  * `out` is null or valid.
  */
 bool pn_mem_vw_copy(uint32_t k, struct PnVwCopy *out);
+
+/**
+ * Per-window byte cap for RW mirror windows at `tier`.
+ */
+uint64_t pn_mem_vw_rw_win_cap(enum PnRamTier tier);
+
+/**
+ * Lock-free check for whether any RW mirror window currently has pending dirty writes.
+ */
+bool pn_mem_vw_any_dirty(void);
+
+/**
+ * Whether mirror window `w` needs an in-command-buffer gather before its next GPU use.
+ */
+bool pn_mem_vw_need_gather(int32_t w, bool is_rw);
+
+/**
+ * Plans an in-command-buffer gather for mirror window `w` into the shared copy list
+ * (`pn_mem_vw_copy`); returns the number of copy/zero-fill operations.
+ */
+uint32_t pn_mem_vw_plan_gather(int32_t w);
+
+/**
+ * Marks mirror window `w` as gathered in the current command buffer.
+ */
+void pn_mem_vw_mark_gathered(int32_t w);
+
+/**
+ * Marks mirror window `w` as RW-active and unions `[addr, addr + len)` into its dirty range.
+ */
+void pn_mem_vw_mark_dirty(int32_t w, uint64_t addr, uint64_t len);
+
+/**
+ * Plans scatter copies for all dirty mirror windows, clearing their dirty flags.
+ */
+uint32_t pn_mem_vw_plan_scatter_all(void);
+
+/**
+ * Writes the `k`th scatter copy from the last `pn_mem_vw_plan_scatter_all` into `*out`.
+ *
+ * # Safety
+ * `out` is null or valid.
+ */
+bool pn_mem_vw_scatter(uint32_t k, struct PnVwScatter *out);
+
+/**
+ * Returns the source mirror buffer handle for the `k`th scatter copy from the last
+ * `pn_mem_vw_plan_scatter_all`, or `0` past the last.
+ */
+uint64_t pn_mem_vw_scatter_src(uint32_t k);
+
+/**
+ * Invalidates the gathered state on all mirror windows (lock-free no-op when none are gathered).
+ */
+void pn_mem_vw_invalidate_gathered(void);
 
 /**
  * Classifies total device RAM in MiB into a [`PnRamTier`]. Unknown (`0`) returns `Mid`.
@@ -2082,6 +2188,303 @@ size_t pn_mem_linger_sweep(uint64_t now_ns,
  * Each pointer is null or valid writable storage.
  */
 void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
+
+/**
+ * Updates cumulative give-back stats and formats a log line into `out` when due
+ * (`n <= 4 || n % 32 == 0`). Returns `true` when `out` was written.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+bool pn_mem_format_giveback_stats(uint64_t npages,
+                                  uint64_t nz_cnt,
+                                  uint64_t dt_ns,
+                                  uint64_t gb_fence_ns,
+                                  uint64_t gb_pl_ns,
+                                  char *out,
+                                  size_t cap);
+
+/**
+ * Updates release-hole counters and formats a log line into `out` when due.
+ * Returns `true` when `out` was written.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+bool pn_mem_format_release_hole(bool live,
+                                bool whole,
+                                uint64_t rel_lo,
+                                uint64_t rel_len,
+                                uint64_t pm,
+                                uint64_t psz,
+                                uint64_t part_lo,
+                                uint64_t part_len,
+                                uint64_t seg_lo,
+                                uint64_t seg_len,
+                                int32_t nholes,
+                                uint64_t hbytes,
+                                char *out,
+                                size_t cap);
+
+/**
+ * Returns a static NUL-terminated reason string explaining a pool join cap limit.
+ */
+const char *pn_mem_join_cap_why(bool measured, bool pressed, uint64_t cap);
+
+/**
+ * Returns a static NUL-terminated reason string for a cross-pool join plan failure.
+ */
+const char *pn_mem_rjoin_reason(int32_t plan, bool measured, bool pressed, uint64_t cap);
+
+/**
+ * Formats the file-backed pool summary string into `out` (NUL-terminated).
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_mem_format_fileback_line(int32_t pieces,
+                                 uint64_t fb_bytes,
+                                 uint64_t moved,
+                                 uint64_t pools,
+                                 uint64_t back,
+                                 uint64_t cut,
+                                 int64_t disk_bytes,
+                                 int64_t write_bytes,
+                                 int64_t wb0,
+                                 uint64_t failures,
+                                 char *out,
+                                 size_t cap);
+
+/**
+ * Formats the `/proc/self/maps` budget summary line into `out` (NUL-terminated).
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_mem_format_maps_summary(int64_t total,
+                                int32_t max_maps,
+                                int32_t pct,
+                                int64_t placed,
+                                int32_t nseg,
+                                int32_t npieced,
+                                int64_t inseg,
+                                int64_t guest_anon,
+                                int64_t outside,
+                                int64_t out_kgsl,
+                                size_t dirty_block,
+                                size_t page_size,
+                                double scan_ms,
+                                uint64_t um_kept,
+                                uint64_t um_total,
+                                char *out,
+                                size_t cap);
+
+/**
+ * Resolves `DM_MEM_FILEBACK` kind bits (bit 0 = shader, bit 1 = texture) and writes any
+ * startup log line into `out` (`log_level_out`: 0 = none, 1 = info, 2 = red/error).
+ *
+ * # Safety
+ * `kinds_str` and `tmpdir` are null or NUL-terminated strings; `out` is null or holds `cap`
+ * bytes; `log_level_out` is null or valid.
+ */
+int32_t pn_mem_fb_kinds(int32_t cfg_fb,
+                        const char *kinds_str,
+                        bool game_default,
+                        uint64_t mem_total_mb,
+                        int64_t ram_gb_limit,
+                        bool shader_deferred,
+                        const char *tmpdir,
+                        char *out,
+                        size_t cap,
+                        int32_t *log_level_out);
+
+/**
+ * Formats a pool-placement event from `pool_need` into `out`.
+ * Returns `0` (skip), `1` (`VLOG`), or `2` (`VRED`).
+ *
+ * # Safety
+ * `why` is null or a NUL-terminated string; `out` is null or holds `cap` bytes.
+ */
+int32_t pn_mem_format_pool_need(bool placed,
+                                bool whole,
+                                bool first,
+                                uint64_t mem,
+                                uint64_t size,
+                                uint64_t pbytes,
+                                uint32_t nparts,
+                                uint64_t plo,
+                                uint64_t phi,
+                                uint64_t mine,
+                                uint64_t ask_a,
+                                uint64_t ask_len,
+                                const char *why,
+                                double ms,
+                                char *out,
+                                size_t cap);
+
+/**
+ * Formats a `pool_need` span-join notification or refusal into `out`.
+ * Returns `0` (skip), `1` (`VLOG`), or `2` (`VRED`).
+ *
+ * # Safety
+ * `why` is null or a NUL-terminated string; `out` is null or holds `cap` bytes.
+ */
+int32_t pn_mem_format_pool_span(bool joinq,
+                                uint64_t mem,
+                                uint64_t size,
+                                uint64_t ask_a,
+                                uint64_t ask_len,
+                                const char *why,
+                                uint32_t nspan,
+                                bool join_cap_nonzero,
+                                char *out,
+                                size_t cap);
+
+/**
+ * Formats a pool join completion or refusal line into `out`.
+ * Returns `0` (skip), `1` (`VLOG`), or `2` (`VRED`).
+ *
+ * # Safety
+ * `why` and `reason` are null or NUL-terminated strings; `out` is null or holds `cap` bytes.
+ */
+int32_t pn_mem_format_join_result(bool done,
+                                  bool across,
+                                  int32_t parts,
+                                  uint64_t mem,
+                                  uint64_t size,
+                                  uint64_t jlo,
+                                  uint64_t jlen,
+                                  uint64_t qa,
+                                  uint64_t qlen,
+                                  const char *why,
+                                  double idle_ms,
+                                  double join_ms,
+                                  const char *reason,
+                                  char *out,
+                                  size_t cap);
+
+/**
+ * Formats a cross-pool virtual range join completion or refusal into `out`.
+ * Returns `0` (skip), `1` (`VLOG`), or `2` (`VRED`).
+ *
+ * # Safety
+ * `why` and `reason` are null or NUL-terminated strings; `out` is null or holds `cap` bytes.
+ */
+int32_t pn_mem_format_rjoin_result(bool done,
+                                   int32_t cnt,
+                                   uint64_t clo,
+                                   uint64_t clen,
+                                   uint64_t ra,
+                                   uint64_t rlen,
+                                   const char *why,
+                                   const char *reason,
+                                   char *out,
+                                   size_t cap);
+
+/**
+ * Formats the `join_cap_init` startup log line into `out`.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_mem_format_join_cap_init(int64_t fixed_bytes,
+                                 uint64_t floor_mb,
+                                 uint64_t cap_bytes,
+                                 uint64_t avail_bytes,
+                                 uint64_t reserve_bytes,
+                                 bool pressed,
+                                 char *out,
+                                 size_t cap);
+
+/**
+ * Checks cadence for logging the `/proc/self/maps` outside-guest histogram.
+ */
+bool pn_mem_maps_hist_due(int32_t pct, int32_t step, int32_t hist_pct, uint64_t now_ns);
+
+/**
+ * Formats the header line for the outside-guest maps histogram into `out`.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_mem_format_maps_hist_hdr(int64_t outside,
+                                 int64_t total,
+                                 int32_t pct,
+                                 uint64_t bytes,
+                                 int32_t groups,
+                                 int64_t dropped,
+                                 char *out,
+                                 size_t cap);
+
+/**
+ * Formats one row of the outside-guest maps histogram into `out`.
+ *
+ * # Safety
+ * `perms`, `bucket`, and `name` are null or NUL-terminated; `out` is null or holds `cap` bytes.
+ */
+void pn_mem_format_maps_hist_row(int32_t rank,
+                                 int64_t count,
+                                 int64_t total_lines,
+                                 uint64_t bytes,
+                                 const char *perms,
+                                 const char *bucket,
+                                 const char *name,
+                                 char *out,
+                                 size_t cap);
+
+/**
+ * Formats the placed-memory totals line (`placed_line`) into `out`.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_mem_format_placed_line(uint64_t tot_bytes,
+                               int32_t whole,
+                               int32_t parts,
+                               int32_t not_placed,
+                               uint64_t not_placed_bytes,
+                               char *out,
+                               size_t cap);
+
+/**
+ * Formats the cumulative placement-phase timing summary line into `out` when due
+ * (`count % 256 == 0`). Returns `true` when `out` was written.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+bool pn_mem_format_place_phases(uint64_t count,
+                                uint64_t p0,
+                                uint64_t p1,
+                                uint64_t maps_lines,
+                                uint64_t p2,
+                                uint64_t p3,
+                                uint64_t p4,
+                                uint64_t p5,
+                                int32_t maps_n,
+                                int32_t maps_max,
+                                char *out,
+                                size_t cap);
+
+/**
+ * Reads and caches `MemTotal` in MiB from `/proc/meminfo` (0 if unavailable).
+ */
+uint64_t pn_mem_total_mb_cached(void);
+
+/**
+ * Reads `write_bytes:` from `/proc/self/io` (-1 if unavailable).
+ */
+int64_t pn_mem_proc_write_bytes(void);
+
+/**
+ * Writes the `/proc/self/maps` line covering `addr` into `out` (NUL-terminated, empty if not found).
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_mem_maps_line_of(uint64_t addr,
+                         char *out,
+                         size_t cap);
 
 /**
  * Whether proactive cold-texture pruning should run while below the reactive limit.

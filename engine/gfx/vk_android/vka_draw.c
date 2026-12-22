@@ -382,6 +382,11 @@ static struct {
 } UB;
 static int ub_overlaps(uint64_t addr, uint64_t size) { return pn_rg_ub_overlaps(&UB.q, addr, size); }   // PEANUTS
 static void ub_apply(uint64_t addr, void *out, size_t size) { pn_rg_ub_apply(&UB.q, addr, (uint8_t *)out, size); }   // PEANUTS
+int nvn_sparse_has(void);
+int vka_vwin_any_dirty(void);
+int vka_vwin_prep(VkCommandBuffer cb, uint64_t addr, uint64_t len, int is_rw, int *need_gather);
+void vka_vwin_flush_dirty(VkCommandBuffer cb);
+void pn_mem_vw_invalidate_gathered(void);
 static void ub_flush(void) {
     if (!UB.q.n) return;
     // PEANUTS: deferred uniform updates keep several shadows (rt-rendergraph ub_defer.rs)
@@ -427,8 +432,15 @@ static void ub_flush(void) {
                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     // PEANUTS end
     if (last_n) vka_rw_point(g_cb, 'u', 0, last_n, last_d);
+    pn_mem_vw_invalidate_gathered();
 }
-void vka_ub_flush(void) { if (!R.on && UB.q.n) { vka_disp_settle(g_cb); ub_flush(); } }   // PEANUTS: flush outside-pass deferred UBs
+void vka_ub_flush(void) {
+    if (!R.on && UB.q.n) {
+        vka_disp_settle(g_cb);
+        if (vka_vwin_any_dirty()) vka_vwin_flush_dirty(g_cb);
+        ub_flush();
+    }
+}   // PEANUTS: flush outside-pass deferred UBs
 // Before GPU work outside a pass (vka_exec.c): rule B2 keeps the deferred updates for a draw, which tests ub_hazard itself, unless mesh shaders or their
 // compute path run (their look-ahead reads memory before the draw's own test)
 void vka_ub_flush_before(uint32_t op, const void *a) {
@@ -662,41 +674,8 @@ static void att_count(const VkRenderingAttachmentInfo *ca, int n, const VkRender
         if (st) __atomic_fetch_add(&g_att_b[k][1], b, __ATOMIC_RELAXED);
     }
 }
-// The pass ends since the last call, by cause, as "targets 12, barrier 3, ..." (non-zero ones, the spec's names; "none" when no pass ended), then "; flags ..." and
-// "; attachments color load=L/MB clear=C dont_care=D store=S/MB store_dont_care=X, depth ...", for vka_perf.c's line a frame window. *ends: their sum. One caller.
-static uint64_t since(uint64_t *x, uint64_t *last) {
-    uint64_t v = __atomic_load_n(x, __ATOMIC_RELAXED), d = v - *last;
-    *last = v;
-    return d;
-}
 void vka_rp_end_stats(char *b, size_t n, uint64_t *ends) {
-    static const char *const names[32] = {"unknown", "targets", "barrier", "work", "clear", "ub", "split_between", "split_in_pass", "submission", 0, 0, 0, 0, 0, 0, 0,
-                                           "bar_hazard", "ub_hazard", "depth", "image_prep", "color_store", "area", "res_scale", "bc_alias", "mesh", "tf", "query",
-                                           "gpu_profile", "debug", "dispatch", "title_quirk", "gate"};
-    static const char *const fbn[2] = {"classic_miss", "area_crop"}, *const kn[3] = {"color", "depth", "stencil"};
-    static uint64_t last[32], last_fb[2], last_att[3][5], last_b[3][2];
-    size_t k = 0;
-    uint64_t sum = 0;
-    int nfb = 0, na = 0;
-    b[0] = 0;
-    for (int i = 0; i < 32; i++) {
-        uint64_t d = since(&g_end_n[i], &last[i]);
-        sum += d;
-        if (d && k < n) k += (size_t)snprintf(b + k, n - k, "%s%s %llu", k ? ", " : "", names[i] ? names[i] : "?", (unsigned long long)d);
-    }
-    for (int i = 0; i < 2; i++) {
-        uint64_t d = since(&g_end_fb[i], &last_fb[i]);
-        if (d && k < n) k += (size_t)snprintf(b + k, n - k, "%s%s %llu", nfb++ ? ", " : "; flags ", fbn[i], (unsigned long long)d);
-    }
-    if (!k) k = (size_t)snprintf(b, n, "none");
-    for (int c = 0; c < 3; c++) {
-        uint64_t d[5], db[2];
-        for (int j = 0; j < 5; j++) d[j] = since(&g_att[c][j], &last_att[c][j]);
-        for (int j = 0; j < 2; j++) db[j] = since(&g_att_b[c][j], &last_b[c][j]);
-        if (d[3] + d[4] && k < n) k += (size_t)snprintf(b + k, n - k, "%s%s load=%llu/%.1fMB clear=%llu dont_care=%llu store=%llu/%.1fMB store_dont_care=%llu", na++ ? ", " : "; attachments ", kn[c],
-                                                        (unsigned long long)d[0], (double)db[0] / 1e6, (unsigned long long)d[1], (unsigned long long)d[2], (unsigned long long)d[3], (double)db[1] / 1e6, (unsigned long long)d[4]);
-    }
-    *ends = sum;
+    pn_rg_format_end_stats(g_end_n, g_end_fb, &g_att[0][0], &g_att_b[0][0], b, n, ends);
 }
 _Static_assert(PN_RG_STAGE_COMPUTE_SHADER == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT && PN_RG_STAGE_ALL_COMMANDS == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT && PN_RG_ACC_SHADER_WRITE == VK_ACCESS_SHADER_WRITE_BIT && PN_RG_ACC_MEM_READ == VK_ACCESS_MEMORY_READ_BIT && PN_RG_ACC_MEM_WRITE == VK_ACCESS_MEMORY_WRITE_BIT, "the render graph's barrier bits are Vulkan's (rp_end, vka_gbar.c)");
 static int g_ub_draw_end;   // B2: the pass end at hand is a draw's own (rp_begin: other targets, area or colour stores), which leaves deferred updates deferred
@@ -733,9 +712,11 @@ static void rp_end(void) {
     }
     // PEANUTS end
     if (g_cb) {
+        if (vka_vwin_any_dirty()) vka_vwin_flush_dirty(g_cb);
         if (!ub_keep)
             ub_flush();          // inline uniform updates deferred during the pass: copied into placed guest RAM
         vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
+        pn_mem_vw_invalidate_gathered();
     }
     R.on = 0; R.dloop = 0; vka_tex_feedback(NULL, NULL, 0);   // PEANUTS: R.dloop
     if (g_cb && vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
@@ -1228,7 +1209,7 @@ void vka_rp_set_rt(const p_set_rt *rt) { if (R.on && rt && rt_same(rt, 1, &R.rt,
 // default 0 until phone-checked); the counts are in the replay statistics line either way
 int vka_rp_game_barrier(uint32_t bits) {
     (void)bits;
-    if (!R.on) return 0;
+    if (!R.on || vka_vwin_any_dirty()) return 0;
     g_bar_in++;
     if (R.swrite || !DRAW_LIVE_BOOL(bar_keep, 1)) return 0;
     R.bar_pending = 1; g_bar_kept++;
@@ -1246,18 +1227,11 @@ static void dfeed_note(const vka_shader *fs) {
                                                   (unsigned long long)key, R.area.extent.width, R.area.extent.height, ns); }
 }
 void vka_rp_dfeed_stats(char *b, size_t n, double frames) {
-    static uint64_t s0;
-    if (n) b[0] = 0;
-    if (frames > 0 && g_dfeed_split != s0) snprintf(b, n, "depth feedback splits per frame: %.1f (a pass ended before a draw sampling the depth / stencil it wrote)", (g_dfeed_split - s0) / frames);
-    s0 = g_dfeed_split;
+    pn_rg_format_dfeed_stats(g_dfeed_split, frames, b, n);
 }
 // PEANUTS end
 void vka_rp_bar_stats(char *b, size_t n, double frames) {
-    static uint64_t i0, k0, l0;
-    if (frames <= 0 || g_bar_in == i0) { if (n) b[0] = 0; i0 = g_bar_in; k0 = g_bar_kept; l0 = g_bar_late; return; }
-    snprintf(b, n, "game barriers inside a draw pass per frame: %.1f, %.1f taken inside it (DM_VK_BAR_KEEP), %.1f of those ended it later at a draw sampling its targets or writing memory",
-             (g_bar_in - i0) / frames, (g_bar_kept - k0) / frames, (g_bar_late - l0) / frames);
-    i0 = g_bar_in; k0 = g_bar_kept; l0 = g_bar_late;
+    pn_rg_format_bar_stats(g_bar_in, g_bar_kept, g_bar_late, frames, b, n);
 }
 int vka_rp_is_open(void) { return R.on; }
 int vka_rp_open_for(const p_set_rt *rt, int has_rt) { return R.on && rt_same(rt, has_rt, &R.rt, R.has_rt); }
@@ -1820,6 +1794,28 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
+static int vwin_prep_all(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, VkCommandBuffer cb, int *has_gm) {
+    int need = 0; if (has_gm) *has_gm = 0;
+    for (int st = 0; st < VKA_NSTAGE; st++) {
+        if (!sh[st] || (st == 1 && d && d->rast_discard)) continue;
+        for (int i = 0; i < g_wk.n[st]; i++) {
+            const vka_res *r = &g_wk.r[st][i];
+            if (r->what == VKA_R_GMEM_MAP) { if (has_gm) *has_gm = 1; if (vka_vwin_any_dirty()) { if (!cb) return 1; vka_vwin_flush_dirty(cb); } }
+            uint8_t desc = pn_pso_tbuf_atomic_desc(r->desc, r->binding, sh[st]->tbuf_stage ? sh[st]->tbuf_stage : sh[st]->e->stage, sh[st]->tbuf_ssbo_mask);
+            if (desc != VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) continue;
+            uint64_t addr = r->addr, sz = r->size; int rw = (r->flags & DMSH_VK_BF_RW) != 0;
+            if (r->what == VKA_R_TBUF || r->what == VKA_R_IMG) {
+                int tm = DRAW_LIVE_I32(tbuf_mode, 1); VkFormat f; uint32_t tx;
+                int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
+                if (!tm || tm == 2 || !r->tid || !vka_tex_id_tbuf_rec(r->tid, want, 1, &addr, &sz, &f, &tx)) continue;
+                rw = 1;
+            } else if (r->what != VKA_R_BUF) continue;
+            if (!addr || !sz) continue;
+            int ng = 0; vka_vwin_prep(cb, addr, sz, rw, &ng); need |= ng;
+        }
+    }
+    return need;
+}
 static uint64_t sb_sparse_run(uint64_t addr, uint64_t want, int is_rw, uint64_t run, VkBuffer *b, VkDeviceSize *o) {
     uint64_t ph;
     if (!want || run >= want || nvn_sparse_run(addr, 1, &ph) <= 0) return run;
@@ -3810,6 +3806,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (images_pending) {
         vka_rp_end_why(PN_RG_END_IMAGE_PREP);
         if (!g_cb) { g_skipped++; return; }
+        if (vka_vwin_any_dirty()) vka_vwin_flush_dirty(g_cb);
         vka_ub_flush();   // (B2: updates deferred outside a pass go before the images' copies of guest memory)
         make_images(d, sh, 0);
     }
@@ -3825,6 +3822,11 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         same_targets = 0;
         if (!g_cb) { g_skipped++; return; }
         vka_ub_flush();   // (B2: rp_end left them deferred)
+    }
+    int vw_gm = 0;
+    if (nvn_sparse_has()) {
+        if (R.on && vwin_prep_all(sh, d, VK_NULL_HANDLE, &vw_gm)) { vka_rp_end_why(PN_RG_END_BAR_HAZARD); same_targets = 0; if (!g_cb) { g_skipped++; return; } }
+        if (!R.on) vwin_prep_all(sh, d, g_cb, &vw_gm);
     }
     uint64_t depth_checked_pass = UINT64_MAX;
     if (same_targets && (R.df || R.sf)) {
@@ -4307,6 +4309,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         } else { if (tfc) vka_tf_begin(g_cb); vk.vkCmdDrawIndexed(g_cb, (uint32_t)di->count, inst, 0, di->base_vertex, binst); if (tfc) vka_tf_end(g_cb); }   // PEANUTS: tfc: the transform feedback capture around it (vka_tf.c)
     }
     g_draws++;
+    if (vw_gm && nvn_sparse_has()) pn_mem_vw_invalidate_gathered();
     if (icand && !istart && !RUN.open) { if (inst_snap(&g_ia, p, i_ib, i_io, i_it, di, d)) g_ia.mark = vka_enc_total(); } else g_ia.valid = 0;   // a run may start from this draw
     PT(8);
     if (vka_nan_on() >= 2 && vka_nan_split(R.cim, R.nci)) vka_rp_end_why(PN_RG_END_DEBUG);   // DM_VK_NANSCAN=2: a scan inside the game's pass
@@ -4748,6 +4751,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         make_sampled_images(sh, 0);
         bc_sync_reads(sh, 0, "dispatch sampled texture");   // (no pass is open: vka_rp_end above)
     }
+    int vw_gm = 0;
+    if (nvn_sparse_has()) vwin_prep_all(sh, d, g_cb, &vw_gm);
     if (vka_rs_on()) { rs_fetch_fix(sh, d); if (!g_cb) { g_skipped++; return; } }   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (DRAW_DBG(PN_DBG_DISP_OBJ)) dobj_note(sh[5]->key, g_wk.r[5], g_wk.n[5]);   // DM_VK_DISP_OBJ
     p = img_retype(sh[5], &lay, p);
@@ -4886,6 +4891,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         vka_nan_dispatch(g_cb, sh[5]->key, ims, m);
     }
     g_dispatches++;
+    if (vw_gm && nvn_sparse_has()) pn_mem_vw_invalidate_gathered();
 }
 void vka_draw_stats(uint64_t *draws, uint64_t *skipped, uint64_t *dispatches, uint64_t *pipelines) {
     if (draws) *draws = g_draws; if (skipped) *skipped = g_skipped; if (dispatches) *dispatches = g_dispatches; if (pipelines) *pipelines = 0;
@@ -4899,15 +4905,7 @@ void vka_rp_stats(uint64_t *rp, uint64_t *bar_full, uint64_t *bar_scoped, uint64
 }
 // PEANUTS begin: the uses of memory that is not placed since the last line and in all, for the replay statistics (vka_exec.c gpb_set_frame); "" while none is new
 void vka_draw_unplaced(char *b, size_t n) {
-    static uint64_t last[UNP_N]; uint64_t d[UNP_N], dt = 0;
-    for (int i = 0; i < UNP_N; i++) { d[i] = g_unp[i] - last[i]; dt += d[i]; }
-    b[0] = 0; if (!dt) return;
-    snprintf(b, n, "guest memory that is not placed, since the last line (in all): %llu (%llu) draws skipped for their index buffer, %llu (%llu) draws or dispatches skipped for their indirect arguments, "
-             "%llu (%llu) vertex streams read zeros, %llu (%llu) storage buffers not bound, %llu (%llu) uniform buffers bound as copies, %llu (%llu) inline buffer updates cut; the last: %s at %#llx",
-             (unsigned long long)d[UNP_INDEX], (unsigned long long)g_unp[UNP_INDEX], (unsigned long long)d[UNP_INDIRECT], (unsigned long long)g_unp[UNP_INDIRECT], (unsigned long long)d[UNP_VERTEX], (unsigned long long)g_unp[UNP_VERTEX],
-             (unsigned long long)d[UNP_STORAGE], (unsigned long long)g_unp[UNP_STORAGE], (unsigned long long)d[UNP_UNIFORM], (unsigned long long)g_unp[UNP_UNIFORM], (unsigned long long)d[UNP_UPDATE], (unsigned long long)g_unp[UNP_UPDATE],
-             g_unp_name[g_unp_kind], (unsigned long long)g_unp_addr);
-    memcpy(last, g_unp, sizeof last);
+    pn_rg_format_unplaced(g_unp, g_unp_name[g_unp_kind], g_unp_addr, b, n);
 }
 // PEANUTS end
 // The device-caused skips by cause, the draws and dispatches that ran and every other skip (vka_skipwarn.h), for the skipped-work warning (vka_exec.c gpb_set_frame)

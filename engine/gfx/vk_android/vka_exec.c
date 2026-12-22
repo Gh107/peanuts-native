@@ -19,6 +19,8 @@
 #include "vka_rcgpu.h"   // PEANUTS: DM_VK_RC_GPU
 #include "vka_hal.h"
 #include "../../include/pn_texture.h"
+void vka_vwin_flush_dirty(VkCommandBuffer cb);
+void pn_mem_vw_invalidate_gathered(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define EXEC_DBG(mask) (__builtin_expect((vka_rt_debug_flags() & (uint64_t)(mask)) != 0, 0))
@@ -742,6 +744,7 @@ static void chunk(void) {
     if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_gbar_settle(g_cb);   // a game barrier left pending (vka_gbar.c), in this part: it covers the parts after it
+    vka_vwin_flush_dirty(g_cb);
     vka_ub_flush();          // flush outside-pass deferred inline uniform updates before part submit
     vka_shadow_sync_pre();
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
@@ -758,6 +761,7 @@ static void chunk(void) {
 // Flush the current submission command buffer mid-pass-end so host CPU code (such as SW BCn decode) can read back GPU results safely.
 int vka_rp_flush_wait(void) {
     if (!g_cb || vka_hung()) return 0;
+    vka_vwin_flush_dirty(g_cb);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
     vka_rg_flush_wait(g_cb); vka_gbar_settle(g_cb);
@@ -885,6 +889,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     int n = g_npost; g_npost = 0;
     ops = carry_take(fence, signal, ops, &n);
     if (!g_cb) { vka_shadow_discard(); if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops); return fence; }
+    vka_vwin_flush_dirty(g_cb);
     vka_ub_flush();   // PEANUTS: flush outside-pass deferred inline uniform updates before submission end
     if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)g_frame, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
@@ -892,6 +897,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_rw_point(g_cb, 'e', 0, 0, 0); vka_rw_commit(fence);   // DM_VK_RANGE_WATCH: the bytes at the submission's end, logged once it is done
     vka_tex_writeback(g_cb);   // GPU texture writes made visible in guest storage before the host barrier
     vka_tex_pfb_commit(g_cb, fence);   // the texture IDs its shaders read through the pool: copied out for the host (the barrier below) and cleared
+    pn_mem_vw_invalidate_gathered();
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
     vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
     uint64_t tc0 = now_ns();
@@ -1329,28 +1335,12 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
 _Atomic uint64_t vka_swbcn_n[VKA_SWBCN_N];
 // How often a refusal of this kind and format pair was seen (1 = the first), for logging the first and then every 2^k-th case: a copy refused every frame stays
 // visible without flooding the log. Pairs past the table's 32 share one last count, logged the same way
-static uint64_t refusal_count(uint32_t key) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static struct { uint32_t key; uint64_t n; } t[32]; static int nt; static uint64_t more;
-    uint64_t n = 0;
-    pthread_mutex_lock(&mu);
-    for (int i = 0; i < nt && !n; i++) if (t[i].key == key) n = ++t[i].n;
-    if (!n && nt < 32) { t[nt].key = key; t[nt++].n = n = 1; }
-    if (!n) n = ++more;
-    pthread_mutex_unlock(&mu);
-    return n;
-}
+static uint64_t refusal_count(uint32_t key) { return pn_rg_refusal_count(key); }
 #define LOG_FIRST_POW2(n) ((n) && !((n) & ((n) - 1)))
-void vka_swbcn_line(unsigned long long frame) {   // hle_nvn.c's summary window: what changed since the last one (nothing printed when nothing did)
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;   // (one caller today, tsummary: the lock keeps prev right if that changes)
-    static uint64_t prev[VKA_SWBCN_N]; uint64_t c[VKA_SWBCN_N], d[VKA_SWBCN_N], any = 0;
-    pthread_mutex_lock(&mu);
-    for (int i = 0; i < VKA_SWBCN_N; i++) { c[i] = atomic_load(&vka_swbcn_n[i]); d[i] = c[i] - prev[i]; any |= d[i]; }
-    memcpy(prev, c, sizeof prev);
-    pthread_mutex_unlock(&mu);
-    if (!any) return;
-    VLOG("software BCn copies up to frame %llu: %llu decoded (%llu waited for a GPU-written source, %llu not mirrored into storage: source not in placed guest RAM), refused %llu texture → buffer and %llu texture copies; block-linear levels not written back %llu", frame,
-         (unsigned long long)d[VKA_SWBCN_COPIES], (unsigned long long)d[VKA_SWBCN_WAITS], (unsigned long long)d[VKA_SWBCN_MIRROR_SKIPPED], (unsigned long long)d[VKA_SWBCN_T2B_REFUSED],
-         (unsigned long long)d[VKA_SWBCN_T2T_REFUSED], (unsigned long long)d[VKA_WB_LEVELS_LOST]);
+void vka_swbcn_line(unsigned long long frame) {
+    uint64_t c[VKA_SWBCN_N]; char buf[320];
+    for (int i = 0; i < VKA_SWBCN_N; i++) c[i] = atomic_load(&vka_swbcn_n[i]);
+    if (pn_rg_format_swbcn_line(frame, c, buf, sizeof buf)) VLOG("%s", buf);
 }
 static void copy_bt_swbcn(const p_copy_b2t *c, int to_tex, vka_img *im, VkImageAspectFlags asp, unsigned lv, unsigned lv_game, unsigned l0) {
     int nf = im->d.format, sbw = 0, sbh = 0, sbpb = nvn_fmt_bpb(nf, &sbw, &sbh);
@@ -2403,6 +2393,11 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_DISCARD: case OP_TILED_CACHE: hint_count(h.op, a); break;   // counted only: the pass and the targets' contents stay as they are
         default: if (g_cb && !vka_state_op(&S.d, h.op, a)) vka_rp_end_why(PN_RG_END_WORK); else if (!g_cb) vka_state_op(&S.d, h.op, a); break;
         }
+        if (g_cb) {
+            if (h.op == OP_CLEAR_BUF || h.op == OP_COPY_B2B || h.op == OP_COPY_B2T || h.op == OP_COPY_T2B || (h.op == OP_BARRIER && !bar_kept)
+                || ((h.op == OP_UPDATE_UB || h.op == OP_TF_STATE) && !vka_rp_is_open()))
+                vka_vwin_flush_dirty(g_cb);
+        }
         switch (h.op) {
         case OP_END: return 0;
         case OP_BEGIN: break;
@@ -2478,6 +2473,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             break;
         default: break;   // state: taken by vka_state_op above
         }
+        if (g_cb && (h.op == OP_CLEAR_BUF || h.op == OP_COPY_B2B || h.op == OP_COPY_T2B || (h.op == OP_UPDATE_UB && !vka_rp_is_open())))
+            pn_mem_vw_invalidate_gathered();
         if (g_rcl) rcl_op(h.op, a);
         if (h.size < 8) { VRED("command record of size %u at %p (op %u): the list is cut here", h.size, (const void *)p, h.op); return 0; }
         p += h.size;

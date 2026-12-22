@@ -23,7 +23,8 @@ use crate::tex_defer::{PnTexDeferRange, TexDefer};
 use crate::texlimit::{self, PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn, PsiState};
 use crate::trim::{self, Trim};
 use crate::vwin::{
-    self, PnVwAutoIn, PnVwBind, PnVwCopy, PnVwMirrorPlan, PnVwPiece, Refusal, Window, Windows,
+    self, PnVwAutoIn, PnVwBind, PnVwCopy, PnVwMirrorPlan, PnVwPiece, PnVwScatter, Refusal, Window,
+    Windows,
 };
 
 pub const PN_MEM_ABI_VERSION: u32 = 1;
@@ -1114,12 +1115,18 @@ pub unsafe extern "C" fn pn_mem_gs_lookup(
 // ---------- windows over a virtual pool (vwin.rs; vka_mem.c vka_vwin_run) ----------
 
 static VW: Mutex<Option<Windows>> = Mutex::new(None);
+static VW_DIRTY_COUNT: AtomicU32 = AtomicU32::new(0);
+static VW_GATHERED_COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// Runs `f` on the window table, made on first use; `fallback` when it refuses after a panic.
 fn vw<R>(fallback: R, f: impl FnOnce(&mut Windows) -> R) -> R {
     catch_unwind(AssertUnwindSafe(|| {
         let mut g = VW.lock().ok()?;
-        Some(f(g.get_or_insert_with(Windows::default)))
+        let t = g.get_or_insert_with(Windows::default);
+        let r = f(t);
+        VW_DIRTY_COUNT.store(t.dirty_count(), Ordering::Release);
+        VW_GATHERED_COUNT.store(t.gathered_count(), Ordering::Release);
+        Some(r)
     }))
     .ok()
     .flatten()
@@ -1132,7 +1139,10 @@ fn vw<R>(fallback: R, f: impl FnOnce(&mut Windows) -> R) -> R {
 /// `buf` is null or holds `cap` bytes.
 unsafe fn put_text(text: &str, buf: *mut c_char, cap: usize) {
     if !buf.is_null() && cap > 0 {
-        let n = text.len().min(cap - 1);
+        let mut n = text.len().min(cap - 1);
+        while n > 0 && !text.is_char_boundary(n) {
+            n -= 1;
+        }
         // SAFETY: `buf` holds `cap` > n bytes.
         unsafe {
             core::ptr::copy_nonoverlapping(text.as_ptr(), buf.cast::<u8>(), n);
@@ -1141,7 +1151,7 @@ unsafe fn put_text(text: &str, buf: *mut c_char, cap: usize) {
     }
 }
 
-/// A window: guest `[lo, hi)`, its buffer, whether it is a mirror, and its pieces now.
+/// A window: guest `[lo, hi)`, its buffer, whether it is a mirror, its piece count, and RW state.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnVwInfo {
@@ -1149,6 +1159,9 @@ pub struct PnVwInfo {
     pub hi: u64,
     pub buf: u64,
     pub mirror: bool,
+    pub rw_active: bool,
+    pub gathered: bool,
+    pub dirty: bool,
     pub pieces: u32,
 }
 
@@ -1277,6 +1290,9 @@ pub unsafe extern "C" fn pn_mem_vw_window(w: i32, out: *mut PnVwInfo) -> bool {
             hi: x.hi,
             buf: x.buf,
             mirror: x.mirror,
+            rw_active: x.rw_active,
+            gathered: x.gathered,
+            dirty: x.dirty,
             pieces: x.pieces.len() as u32,
         })
     });
@@ -1317,6 +1333,33 @@ pub extern "C" fn pn_mem_vw_piece(v: u64, n: u64, mem: u64, moff: u64, msize: u6
             msize,
             buf,
         })
+    })
+}
+
+/// Same as `pn_mem_vw_piece`, plus the piece's guest physical start address `phys_addr` for
+/// shadow write-back notifications during RW mirror scatter.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_piece_phys(
+    v: u64,
+    n: u64,
+    mem: u64,
+    moff: u64,
+    msize: u64,
+    buf: u64,
+    phys_addr: u64,
+) {
+    vw((), |t| {
+        t.piece_phys(
+            PnVwPiece {
+                v,
+                n,
+                mem,
+                moff,
+                msize,
+                buf,
+            },
+            phys_addr,
+        )
     })
 }
 
@@ -1397,7 +1440,8 @@ pub extern "C" fn pn_mem_vw_copied(w: i32, batch: u64) {
     })
 }
 
-/// The `k`th copy of the last `pn_mem_vw_copies` into `*out`; false past the last.
+/// The `k`th copy of the last `pn_mem_vw_copies` or `pn_mem_vw_plan_gather` into `*out`;
+/// false past the last.
 ///
 /// # Safety
 /// `out` is null or valid.
@@ -1409,6 +1453,96 @@ pub unsafe extern "C" fn pn_mem_vw_copy(k: u32, out: *mut PnVwCopy) -> bool {
         *o = c;
     }
     c.is_some()
+}
+
+/// Per-window byte cap for RW mirror windows at `tier`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_rw_win_cap(tier: PnRamTier) -> u64 {
+    vwin::rw_window_cap_for_tier(tier)
+}
+
+/// Lock-free check for whether any RW mirror window currently has pending dirty writes.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_any_dirty() -> bool {
+    VW_DIRTY_COUNT.load(Ordering::Acquire) > 0
+}
+
+/// Whether mirror window `w` needs an in-command-buffer gather before its next GPU use.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_need_gather(w: i32, is_rw: bool) -> bool {
+    vw(false, |t| {
+        usize::try_from(w)
+            .ok()
+            .is_some_and(|i| t.need_gather(i, is_rw))
+    })
+}
+
+/// Plans an in-command-buffer gather for mirror window `w` into the shared copy list
+/// (`pn_mem_vw_copy`); returns the number of copy/zero-fill operations.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_plan_gather(w: i32) -> u32 {
+    vw(0, |t| {
+        usize::try_from(w)
+            .ok()
+            .filter(|&i| i < t.wins.len())
+            .map_or(0, |i| t.plan_gather(i) as u32)
+    })
+}
+
+/// Marks mirror window `w` as gathered in the current command buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_mark_gathered(w: i32) {
+    vw((), |t| {
+        if let Some(i) = usize::try_from(w).ok().filter(|&i| i < t.wins.len()) {
+            t.mark_gathered(i);
+        }
+    })
+}
+
+/// Marks mirror window `w` as RW-active and unions `[addr, addr + len)` into its dirty range.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_mark_dirty(w: i32, addr: u64, len: u64) {
+    vw((), |t| {
+        if let Some(i) = usize::try_from(w).ok().filter(|&i| i < t.wins.len()) {
+            t.mark_dirty(i, addr, len);
+        }
+    })
+}
+
+/// Plans scatter copies for all dirty mirror windows, clearing their dirty flags.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_plan_scatter_all() -> u32 {
+    vw(0, |t| t.plan_scatter_all() as u32)
+}
+
+/// Writes the `k`th scatter copy from the last `pn_mem_vw_plan_scatter_all` into `*out`.
+///
+/// # Safety
+/// `out` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_vw_scatter(k: u32, out: *mut PnVwScatter) -> bool {
+    let s = vw(None, |t| t.scatters.get(k as usize).copied());
+    // SAFETY: as documented.
+    if let (Some(s), Some(o)) = (s, unsafe { out.as_mut() }) {
+        *o = s;
+    }
+    s.is_some()
+}
+
+/// Returns the source mirror buffer handle for the `k`th scatter copy from the last
+/// `pn_mem_vw_plan_scatter_all`, or `0` past the last.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_scatter_src(k: u32) -> u64 {
+    vw(0, |t| t.scatter_srcs.get(k as usize).copied().unwrap_or(0))
+}
+
+/// Invalidates the gathered state on all mirror windows (lock-free no-op when none are gathered).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_vw_invalidate_gathered() {
+    if VW_GATHERED_COUNT.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    vw((), Windows::invalidate_gathered);
 }
 
 // ---------- deferred pool materialization and gmem_active policy (pool_policy.rs) ----------

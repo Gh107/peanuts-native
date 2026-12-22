@@ -676,5 +676,40 @@ fn the_window_table_through_the_abi() {
         );
         assert_eq!(pn_mem_join_floor_mb(PnRamTier::LowMem), 128);
         assert_eq!(pn_mem_join_floor_mb(PnRamTier::Mid), 256);
+
+        // RW mirror gather/dirty/scatter/invalidate cycle through C ABI
+        assert_eq!(pn_mem_vw_rw_win_cap(PnRamTier::LowMem), 64 << 20);
+        assert_eq!(pn_mem_vw_rw_win_cap(PnRamTier::Mid), 128 << 20);
+        assert_eq!(pn_mem_vw_rw_win_cap(PnRamTier::High), 128 << 20);
+        assert!(!pn_mem_vw_any_dirty());
+        let rlo = 0x7200_0000_0000u64;
+        let rw = pn_mem_vw_add(rlo, rlo + (4 << 20), PN_MEM_VW_MIRROR, 0xdd);
+        assert!(rw >= 0 && pn_mem_vw_stale(rw, 11, 12));
+        pn_mem_vw_piece_phys(rlo, 1 << 20, 10, 0x1000, 4 << 20, 20, 0x3_0000_1000);
+        assert_eq!(pn_mem_vw_commit(rw, 11, 12, why.as_mut_ptr(), why.len()), 0);
+        assert!(pn_mem_vw_need_gather(rw, true));
+        assert_eq!(pn_mem_vw_plan_gather(rw), 2);
+        pn_mem_vw_mark_gathered(rw);
+        assert!(!pn_mem_vw_need_gather(rw, true));
+        pn_mem_vw_mark_dirty(rw, rlo + 0x2000, 0x4000);
+        assert!(pn_mem_vw_any_dirty());
+        assert_eq!(pn_mem_vw_plan_scatter_all(), 1);
+        assert!(!pn_mem_vw_any_dirty());
+        let mut sc = PnVwScatter::default();
+        assert!(pn_mem_vw_scatter(0, &mut sc));
+        assert_eq!(pn_mem_vw_scatter_src(0), 0xdd);
+        assert_eq!(
+            sc,
+            PnVwScatter {
+                dst_buf: 20,
+                dst_off: 0x3000,
+                src_off: 0x2000,
+                size: 0x4000,
+                phys_addr: 0x3_0000_3000,
+            }
+        );
+        assert!(!pn_mem_vw_scatter(1, &mut sc));
+        pn_mem_vw_invalidate_gathered();
+        assert!(pn_mem_vw_need_gather(rw, true));
     }
 }

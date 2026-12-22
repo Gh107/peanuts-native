@@ -42,6 +42,7 @@ pub mod lifetime;
 pub mod pool_policy;
 pub mod seg_linger;
 pub mod shadow;
+pub mod stats;
 pub mod strategy;
 pub mod tex_defer;
 pub mod texlimit;
@@ -85,12 +86,14 @@ pub use shadow::{
     MemShadow, PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE, PN_MEM_SH_SHAPE_1D,
     PN_MEM_SH_SHAPE_3D, PN_MEM_SH_SHAPE_CUBE, PN_MEM_SH_SHAPE_RANGE, PnMemShadowStats,
 };
+pub use stats::*;
 pub use strategy::{PnMemChoice, PnMemProbe, ahb_fd_pick, ahb_probe_due, choose, fd_look};
 pub use tex_defer::{PN_MEM_TEX_DEFER_CAP, PnTexDeferRange, TexDefer};
 pub use texlimit::{PnEvictCand, PnPruneKept, PnTexLimitCfg, PnTexLimitIn};
 pub use vwin::{
     PN_MEM_VW_GRAN, PN_MEM_VW_MAX, PN_MEM_VW_MIRROR, PN_MEM_VW_MIRROR_CAP,
-    PN_MEM_VW_MIRROR_CAP_LOW, PN_MEM_VW_MIRROR_CAP_MID, PN_MEM_VW_PIECES, PN_MEM_VW_SPARSE,
-    PnVwAutoIn, PnVwBind, PnVwCopy, PnVwMirrorPlan, PnVwMirrorReason, PnVwPiece, Windows,
-    decide_mirror, mirror_cap_for_tier,
+    PN_MEM_VW_MIRROR_CAP_LOW, PN_MEM_VW_MIRROR_CAP_MID, PN_MEM_VW_PIECES, PN_MEM_VW_RW_WIN_CAP,
+    PN_MEM_VW_RW_WIN_CAP_LOW, PN_MEM_VW_SPARSE, PnVwAutoIn, PnVwBind, PnVwCopy, PnVwMirrorPlan,
+    PnVwMirrorReason, PnVwPiece, PnVwScatter, Windows, decide_mirror, mirror_cap_for_tier,
+    rw_window_cap_for_tier,
 };

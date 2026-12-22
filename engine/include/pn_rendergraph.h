@@ -1692,6 +1692,72 @@ void pn_rg_shadow_stats(struct PnRenderGraph *rg, struct PnRgShadowStats *out);
 size_t pn_rg_shadow_summary(struct PnRenderGraph *rg, char *buf, size_t len);
 
 /**
+ * Formats render-pass end statistics since the previous call into `out` (NUL-terminated)
+ * and writes the total number of pass ends in the window to `*ends_out` when non-null.
+ *
+ * # Safety
+ * `end_n` holds 32 values, `end_fb` holds 2, `att` holds 15 (`[3][5]`), `att_b` holds 6 (`[3][2]`),
+ * `out` is null or holds `cap` bytes, and `ends_out` is null or valid.
+ */
+void pn_rg_format_end_stats(const uint64_t *end_n,
+                            const uint64_t *end_fb,
+                            const uint64_t *att,
+                            const uint64_t *att_b,
+                            char *out,
+                            size_t cap,
+                            uint64_t *ends_out);
+
+/**
+ * Counts occurrences of refusal `key` (1 on first sight; keys past 32 share an overflow counter).
+ */
+uint64_t pn_rg_refusal_count(uint32_t key);
+
+/**
+ * Formats the software-BCn summary line since the previous call into `out` (NUL-terminated).
+ * Returns `true` when at least one counter advanced, `false` when nothing changed.
+ *
+ * # Safety
+ * `counts` holds 6 `u64` entries in `VKA_SWBCN_*` order; `out` is null or holds `cap` bytes.
+ */
+bool pn_rg_format_swbcn_line(uint64_t frame, const uint64_t *counts, char *out, size_t cap);
+
+/**
+ * Formats uses of unplaced guest memory since the previous call into `out` (NUL-terminated).
+ * Writes an empty string when no counter changed.
+ *
+ * # Safety
+ * `counts` holds 6 `u64` entries in `UNP_*` order (`index`, `indirect`, `vertex`, `storage`,
+ * `uniform`, `update`); `last_name` is null or a NUL-terminated UTF-8 C string; `out` is null
+ * or holds `cap` bytes.
+ */
+void pn_rg_format_unplaced(const uint64_t *counts,
+                           const char *last_name,
+                           uint64_t last_addr,
+                           char *out,
+                           size_t cap);
+
+/**
+ * Formats depth feedback split count per frame since the previous call into `out`.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_dfeed_stats(uint64_t splits, double frames, char *out, size_t cap);
+
+/**
+ * Formats in-pass game barrier counts per frame since the previous call into `out`.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_bar_stats(uint64_t bar_in,
+                            uint64_t bar_kept,
+                            uint64_t bar_late,
+                            double frames,
+                            char *out,
+                            size_t cap);
+
+/**
  * Invalidate all shadow memo slots by advancing the epoch.
  *
  * # Safety
