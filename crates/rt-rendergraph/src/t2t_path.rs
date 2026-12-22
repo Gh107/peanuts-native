@@ -3,6 +3,8 @@
 // How a texture-to-texture copy is done on Vulkan (`vka_exec.c` `copy_t2t`),
 // retired from `engine/gfx/vk_android/vka_t2tpath.h`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// `vkCmdCopyImage`: same size, no mirror, same block size and sample count.
 pub const PN_RG_T2T_COPY: i32 = 1;
 
@@ -14,6 +16,11 @@ pub const PN_RG_T2T_DEPTH_DRAW: i32 = 3;
 
 /// Needs a draw the replay does not have: not done.
 pub const PN_RG_T2T_NONE: i32 = 4;
+
+/// Full-viewport depth draw for a depth-stencil copy without `BLIT_DST` (stencil plane untouched).
+pub const PN_RG_T2T_DS_DEPTH_DRAW: i32 = 5;
+
+static DS_DEPTH_DRAW_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Select the Vulkan execution path for a texture-to-texture copy.
 ///
@@ -44,13 +51,45 @@ pub extern "C" fn pn_rg_t2t_path(
         return PN_RG_T2T_NONE;
     }
     if !blit_dst {
-        return if dkind == 3 {
-            PN_RG_T2T_DEPTH_DRAW
-        } else {
-            PN_RG_T2T_NONE
+        return match (skind, dkind) {
+            (_, 3) => PN_RG_T2T_DEPTH_DRAW,
+            (5, 5) => PN_RG_T2T_DS_DEPTH_DRAW,
+            _ => PN_RG_T2T_NONE,
         };
     }
     PN_RG_T2T_BLIT
+}
+
+/// Validate whether a depth-draw texture copy can execute.
+///
+/// Returns `0` when `path` is not a depth-draw path, `-1` when a depth-stencil copy lacks the
+/// depth aspect (stencil-only copies cannot use a depth draw), `-2` when the destination rect is
+/// negative or empty, and `1` when the draw is ready to run.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_t2t_ds_draw_guard(
+    path: i32,
+    has_depth_aspect: bool,
+    dx: i32,
+    dy: i32,
+    dw: i32,
+    dh: i32,
+) -> i32 {
+    if path != PN_RG_T2T_DEPTH_DRAW && path != PN_RG_T2T_DS_DEPTH_DRAW {
+        return 0;
+    }
+    if path == PN_RG_T2T_DS_DEPTH_DRAW && !has_depth_aspect {
+        return -1;
+    }
+    if dx < 0 || dy < 0 || dw <= 0 || dh <= 0 {
+        return -2;
+    }
+    1
+}
+
+/// Return `true` on the first call to log the depth-stencil depth-draw fallback once.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_t2t_ds_log_once() -> bool {
+    !DS_DEPTH_DRAW_LOGGED.swap(true, Ordering::Relaxed)
 }
 
 /// Clamp plain `vkCmdCopyImage` extents to both source and destination mip dimensions.
@@ -185,7 +224,7 @@ mod tests {
         );
         assert_eq!(
             pn_rg_t2t_path(false, DS, DS, false, false, false),
-            PN_RG_T2T_NONE
+            PN_RG_T2T_DS_DEPTH_DRAW
         );
     }
 
@@ -223,6 +262,95 @@ mod tests {
             pn_rg_t2t_path(false, COLOR, COLOR, false, true, true),
             PN_RG_T2T_NONE
         );
+        assert_eq!(
+            pn_rg_t2t_path(false, DS, DS, true, false, false),
+            PN_RG_T2T_NONE
+        );
+        assert_eq!(
+            pn_rg_t2t_path(false, DS, DS, false, true, false),
+            PN_RG_T2T_NONE
+        );
+        assert_eq!(
+            pn_rg_t2t_path(false, DS, DS, false, true, true),
+            PN_RG_T2T_NONE
+        );
+        assert_eq!(
+            pn_rg_t2t_path(false, DEPTH, DS, false, false, false),
+            PN_RG_T2T_NONE
+        );
+        assert_eq!(
+            pn_rg_t2t_path(false, DEPTH, DS, false, false, true),
+            PN_RG_T2T_NONE
+        );
+        assert_eq!(
+            pn_rg_t2t_path(false, DS, DEPTH, false, false, false),
+            PN_RG_T2T_DEPTH_DRAW
+        );
+        assert_eq!(
+            pn_rg_t2t_path(false, STENCIL, STENCIL, false, false, false),
+            PN_RG_T2T_NONE
+        );
+        assert_eq!(
+            pn_rg_t2t_path(false, COLOR, COLOR, false, false, false),
+            PN_RG_T2T_NONE
+        );
+    }
+
+    #[test]
+    fn ds_draw_guard_checks_path_aspect_and_rect() {
+        for other in [PN_RG_T2T_COPY, PN_RG_T2T_BLIT, PN_RG_T2T_NONE, 0, -1, 99] {
+            assert_eq!(pn_rg_t2t_ds_draw_guard(other, false, -1, -1, 0, 0), 0);
+            assert_eq!(pn_rg_t2t_ds_draw_guard(other, true, 0, 0, 64, 64), 0);
+        }
+
+        // Depth-stencil path rejects missing depth aspect before checking rect.
+        assert_eq!(
+            pn_rg_t2t_ds_draw_guard(PN_RG_T2T_DS_DEPTH_DRAW, false, 0, 0, 64, 64),
+            -1
+        );
+        assert_eq!(
+            pn_rg_t2t_ds_draw_guard(PN_RG_T2T_DS_DEPTH_DRAW, false, -1, 0, 0, 0),
+            -1
+        );
+
+        // Plain depth draw ignores has_depth_aspect and checks rect.
+        assert_eq!(
+            pn_rg_t2t_ds_draw_guard(PN_RG_T2T_DEPTH_DRAW, false, 0, 0, 64, 64),
+            1
+        );
+        assert_eq!(
+            pn_rg_t2t_ds_draw_guard(PN_RG_T2T_DEPTH_DRAW, true, 16, 8, 128, 96),
+            1
+        );
+        assert_eq!(
+            pn_rg_t2t_ds_draw_guard(PN_RG_T2T_DS_DEPTH_DRAW, true, 0, 0, 64, 64),
+            1
+        );
+
+        for (dx, dy, dw, dh) in [
+            (-1, 0, 10, 10),
+            (0, -1, 10, 10),
+            (0, 0, 0, 10),
+            (0, 0, 10, 0),
+            (0, 0, -4, 10),
+            (0, 0, 10, -4),
+        ] {
+            assert_eq!(
+                pn_rg_t2t_ds_draw_guard(PN_RG_T2T_DEPTH_DRAW, true, dx, dy, dw, dh),
+                -2
+            );
+            assert_eq!(
+                pn_rg_t2t_ds_draw_guard(PN_RG_T2T_DS_DEPTH_DRAW, true, dx, dy, dw, dh),
+                -2
+            );
+        }
+    }
+
+    #[test]
+    fn ds_log_once_fires_only_first_time() {
+        assert!(pn_rg_t2t_ds_log_once());
+        assert!(!pn_rg_t2t_ds_log_once());
+        assert!(!pn_rg_t2t_ds_log_once());
     }
 
     #[test]

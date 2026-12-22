@@ -1636,7 +1636,7 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
     vka_barrier(g_cb);
     for (uint32_t i = 0; i < ds.layerCount; i++) {
         VkImageView sv = vka_view(s, s->f.view ? s->f.view : s->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer + i, 1, NULL);
-        VkImageView dv = vka_view(d, d->f.vk, VK_IMAGE_VIEW_TYPE_2D, d->aspect, ds.mipLevel, 1, ds.baseArrayLayer + i, 1, NULL);
+        VkImageView dv = vka_view(d, d->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, ds.mipLevel, 1, ds.baseArrayLayer + i, 1, NULL);
         if (!sv || !dv) { if (i > 0) vka_dyn_invalidate(); return 0; }
         VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = dr, .layerCount = 1, .pDepthAttachment = &a};
@@ -1876,17 +1876,13 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (ss.baseArrayLayer + ss.layerCount > s->layers || ds.baseArrayLayer + ds.layerCount > d->layers) { VRED_ONCE("texture copy layers out of range"); return; }
     if (c->flags & DM_COPY_RESOLVE && s->samples > 1 && d->samples == 1) {
         // Downsample resolves the part both textures have: the extent is the smaller of the two rectangles, kept inside both images' levels. The recording names each whole texture (rec_downsample), and a game may resolve a larger multisample target into a smaller texture: Digimon Story Time Stranger keeps its 4x 1920x1080 scene target in handheld mode, draws a 1280x720 viewport into it and downsamples into 1280x720 textures. Resolved with the source's 1920x1080 extent, the region ran past the destination (invalid in Vulkan), and Adreno wrote the overflow into the image's own tiles: the left half of the picture in 16-pixel tiles (issue #552)
-        uint32_t sw, sh, dw, dh; level_size(s, sl, &sw, &sh); level_size(d, dl, &dw, &dh);
-        int64_t rw = c->sr.width < c->dr.width ? c->sr.width : c->dr.width, rh = c->sr.height < c->dr.height ? c->sr.height : c->dr.height;
-        if (rw > (int64_t)sw - c->sr.xoffset) rw = (int64_t)sw - c->sr.xoffset;
-        if (rw > (int64_t)dw - c->dr.xoffset) rw = (int64_t)dw - c->dr.xoffset;
-        if (rh > (int64_t)sh - c->sr.yoffset) rh = (int64_t)sh - c->sr.yoffset;
-        if (rh > (int64_t)dh - c->dr.yoffset) rh = (int64_t)dh - c->dr.yoffset;
-        if (rw <= 0 || rh <= 0 || c->sr.xoffset < 0 || c->sr.yoffset < 0 || c->dr.xoffset < 0 || c->dr.yoffset < 0) { VRED_ONCE("multisample resolve with no region inside both textures: not done"); return; }
-        if ((rw != c->sr.width || rh != c->sr.height)) { static _Atomic int n; if (!atomic_exchange(&n, 1))
-            VLOG("multisample resolve of %dx%d (serial %llu, %u samples) into %dx%d (serial %llu): the %lldx%lld both have", c->sr.width, c->sr.height, (unsigned long long)s->serial, s->samples,
-                 c->dr.width, c->dr.height, (unsigned long long)d->serial, (long long)rw, (long long)rh); }
-        VkImageResolve r = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {(uint32_t)rw, (uint32_t)rh, 1}};
+        uint32_t sw, sh, dw, dh, rw, rh; level_size(s, sl, &sw, &sh); level_size(d, dl, &dw, &dh);
+        int mw = c->sr.width < c->dr.width ? c->sr.width : c->dr.width, mh = c->sr.height < c->dr.height ? c->sr.height : c->dr.height;
+        if (!pn_rg_t2t_clamp_extent(c->sr.xoffset, c->sr.yoffset, c->dr.xoffset, c->dr.yoffset, mw, mh, sw, sh, dw, dh, &rw, &rh)) { VRED_ONCE("multisample resolve with no region inside both textures: not done"); return; }
+        if (((int)rw != c->sr.width || (int)rh != c->sr.height)) { static _Atomic int n; if (!atomic_exchange(&n, 1))
+            VLOG("multisample resolve of %dx%d (serial %llu, %u samples) into %dx%d (serial %llu): the %ux%u both have", c->sr.width, c->sr.height, (unsigned long long)s->serial, s->samples,
+                 c->dr.width, c->dr.height, (unsigned long long)d->serial, rw, rh); }
+        VkImageResolve r = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {rw, rh, 1}};
         if (sa == VK_IMAGE_ASPECT_COLOR_BIT) vk.vkCmdResolveImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
         // depth resolve via sampler2DMS draw (works on drivers that skip empty-pass dynamic rendering resolves, e.g. Adreno 512.676)
         else if (sa & VK_IMAGE_ASPECT_DEPTH_BIT) {
@@ -1939,7 +1935,11 @@ static void copy_t2t(const p_copy_t2t *c) {
         int x0 = c->sr.xoffset, x1 = x0 + c->sr.width, y0 = c->sr.yoffset, y1 = y0 + c->sr.height, t;
         if (c->flags & NVN_COPY_FLAGS_MIRROR_X_BIT) { t = x0; x0 = x1; x1 = t; }
         if (c->flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) { t = y0; y0 = y1; y1 = t; }
-        if (path == PN_RG_T2T_DEPTH_DRAW) {
+        int dg = pn_rg_t2t_ds_draw_guard(path, (sa & VK_IMAGE_ASPECT_DEPTH_BIT) != 0, c->dr.xoffset, c->dr.yoffset, c->dr.width, c->dr.height);
+        if (dg < 0) { VRED_ONCE("texture copy %#x → %#x %s: not done", c->src->d.format, c->dst->d.format, dg == -1 ? "stencil-only depth-stencil draw" : "invalid depth draw rect"); return; }
+        if (dg == 1) {
+            if (path == PN_RG_T2T_DS_DEPTH_DRAW && pn_rg_t2t_ds_log_once())
+                VLOG("scaled depth-stencil copy via depth draw (VkFormat %d): %#x → %#x, %dx%d", bdf, c->src->d.format, c->dst->d.format, c->dr.width, c->dr.height);
             if (!t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}})) return;
             vka_img_written(d); g_stat_ops++; vka_barrier(g_cb); return;
         }

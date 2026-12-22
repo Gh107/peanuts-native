@@ -14,7 +14,7 @@ int main(void) {
     CHECK(pn_rg_t2t_path(false, COLOR, COLOR, false, false, true) == PN_RG_T2T_BLIT, "a scaled colour copy into a blit destination was not a blit");
     CHECK(pn_rg_t2t_path(false, DEPTH, DEPTH, false, false, true) == PN_RG_T2T_BLIT, "a scaled depth copy into a format that is a blit destination was not a blit");
     CHECK(pn_rg_t2t_path(false, DEPTH, DEPTH, false, false, false) == PN_RG_T2T_DEPTH_DRAW, "a scaled depth copy into a format that is no blit destination was not drawn (the shadow map's level 1 stays unwritten)");
-    CHECK(pn_rg_t2t_path(false, DS, DS, false, false, false) == PN_RG_T2T_NONE, "a scaled depth-stencil copy into no blit destination was blitted (invalid; a draw cannot write stencil)");
+    CHECK(pn_rg_t2t_path(false, DS, DS, false, false, false) == PN_RG_T2T_DS_DEPTH_DRAW, "a scaled depth-stencil copy into no blit destination was not depth-drawn");
     CHECK(pn_rg_t2t_path(false, STENCIL, STENCIL, false, false, false) == PN_RG_T2T_NONE, "a scaled stencil copy into no blit destination was blitted (invalid)");
     CHECK(pn_rg_t2t_path(false, COLOR, COLOR, false, false, false) == PN_RG_T2T_NONE, "a scaled colour copy into a format that is no blit destination was blitted (invalid)");
     CHECK(pn_rg_t2t_path(false, UINT, UINT, false, false, true) == PN_RG_T2T_NONE, "a scaled integer copy was blitted");

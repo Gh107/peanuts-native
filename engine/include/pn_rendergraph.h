@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 13
+#define PN_RG_ABI_MINOR 14
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -410,6 +410,11 @@
  * Needs a draw the replay does not have: not done.
  */
 #define PN_RG_T2T_NONE 4
+
+/**
+ * Full-viewport depth draw for a depth-stencil copy without `BLIT_DST` (stencil plane untouched).
+ */
+#define PN_RG_T2T_DS_DEPTH_DRAW 5
 
 #define PN_RG_UB_MAX 256
 
@@ -1804,6 +1809,25 @@ int32_t pn_rg_t2t_path(bool exact,
                        bool compressed,
                        bool ms,
                        bool blit_dst);
+
+/**
+ * Validate whether a depth-draw texture copy can execute.
+ *
+ * Returns `0` when `path` is not a depth-draw path, `-1` when a depth-stencil copy lacks the
+ * depth aspect (stencil-only copies cannot use a depth draw), `-2` when the destination rect is
+ * negative or empty, and `1` when the draw is ready to run.
+ */
+int32_t pn_rg_t2t_ds_draw_guard(int32_t path,
+                                bool has_depth_aspect,
+                                int32_t dx,
+                                int32_t dy,
+                                int32_t dw,
+                                int32_t dh);
+
+/**
+ * Return `true` on the first call to log the depth-stencil depth-draw fallback once.
+ */
+bool pn_rg_t2t_ds_log_once(void);
 
 /**
  * Clamp plain `vkCmdCopyImage` extents to both source and destination mip dimensions.
