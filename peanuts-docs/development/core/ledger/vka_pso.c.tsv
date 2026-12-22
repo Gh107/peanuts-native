@@ -72,9 +72,9 @@ line	ref	note	disposition	proof	phase	function
 861	note	the in-game parts cache. Once the game runs (pcl_ingame, after the preparing step) the main parts cache is only read: a part it holds is made from it (FAIL_ON_PIPELINE_COMPILE_REQUIRED, no compile, nothing added), any other part compiles into g_pcl_dt, a small cache saved alone (<parts>.delta). A save copied and wrote the whole main cache while the game ran: Tears of the Kingdom's 418 MB seven times in seven minutes, and a frame-path fetch waited 78-129 ms behind the copy (vkGetPipelineCacheData holds the driver's cache). The next start merges the delta into the main cache before the game (pcl_open, pcl_fold)	open		intake	
 1056	PEANUTS	PEANUTS begin	obsolete	upstream #3464 removed bare marker comment		lib_make
 1061	PEANUTS	PEANUTS: parts_create (the in-game cache)	open			lib_make
-1082	PEANUTS	PEANUTS: (a fetch compiles nothing)	open			lib_make
+1082	PEANUTS	PEANUTS: (a fetch compiles nothing)	obsolete	81adc933c5 moved build_begin/build_end into create_timed		lib_make
 1083	PEANUTS	PEANUTS: parts_create (the in-game cache)	open			lib_make
-1084	PEANUTS	PEANUTS	open			lib_make
+1084	PEANUTS	PEANUTS	obsolete	81adc933c5 moved build_begin/build_end into create_timed		lib_make
 1087	note	not in the driver's cache (VK_PIPELINE_COMPILE_REQUIRED): the entry is left free	open		intake	lib_make
 1090	note	(the fetches are counted apart, below)	open		intake	lib_make
 1092	note	nofetch	open		intake	lib_make

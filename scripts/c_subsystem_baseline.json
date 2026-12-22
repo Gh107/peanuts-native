@@ -180,7 +180,7 @@
     "engine/gfx/vk_android/vka_dlss.c": 258,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
     "engine/gfx/vk_android/vka_draw.c": {
-      "ceiling": 4907,
+      "ceiling": 4905,
       "exception": "PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, 4-way LRU drv_seg memo, and R.dim + R.sread/draw_reads_img + vka_gbar_pass_end_imgs target pass-through",
       "platform_lines": 12,
       "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"
@@ -193,10 +193,7 @@
       "platform_lines": 11,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": {
-      "ceiling": 2533,
-      "exception": "PR #65 closing #endif for __ANDROID__; clear_rect return-checked vka_gbar_try_clear_only and vka_clear_outside vka_gbar_clear_end hookup"
-    },
+    "engine/gfx/vk_android/vka_exec.c": 2530,
     "engine/gfx/vk_android/vka_extents.h": 60,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
     "engine/gfx/vk_android/vka_fg_backend.h": {
@@ -291,7 +288,7 @@
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
-    "engine/gfx/vk_android/vka_pso.c": 3853,
+    "engine/gfx/vk_android/vka_pso.c": 3851,
     "engine/gfx/vk_android/vka_psogate.h": 73,
     "engine/gfx/vk_android/vka_psoguard.h": 13,
     "engine/gfx/vk_android/vka_psosync.h": 53,
@@ -342,7 +339,7 @@
     "engine/gfx/vk_android/vka_t2tpath.h": 39,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
-    "engine/gfx/vk_android/vka_tex.c": 6194,
+    "engine/gfx/vk_android/vka_tex.c": 6193,
     "engine/gfx/vk_android/vka_texcontent.h": 30,
     "engine/gfx/vk_android/vka_texfollow.h": 109,
     "engine/gfx/vk_android/vka_texown.h": 30,
