@@ -14,7 +14,7 @@
 #include "vka_gkey.h"
 
 enum { VKA_PW_GFX = 0, VKA_PW_CS = 1, VKA_PW_MESH = 2 };
-typedef struct { uint8_t kind, bad, inst[2]; uint32_t klen; uint64_t key[5]; } pwrec;   // then klen bytes of vka_gkey, padded to 8; bad: in memory only (written 0)
+typedef struct { uint8_t kind, bad, inst[2]; uint32_t klen; uint64_t key[5]; } pwrec;   // then klen bytes of vka_gkey, padded to 8; bad: in memory only (written 0); inst: 0 (the instanced draws, removed 2026-12-22, named their uniform blocks here)
 typedef struct { char magic[8]; uint32_t gkey_size, n; } pwhdr;      // NXVKPW1 (read only)
 typedef struct { char magic[8]; uint32_t gkey_size, n, layout, pad; } pwhdr2;   // NXVKPW2: layout = vka_pw_layout(), the key's field offsets (a size that stays the same hides a reordering)
 static const char VKA_PW_MAGIC[8] = "NXVKPW1", VKA_PW_MAGIC2[8] = "NXVKPW2";
@@ -42,9 +42,9 @@ enum { VKA_PW_TOPO_MAX = 10 /* PATCH_LIST */, VKA_PW_POLY_MAX = 2 /* POINT */, V
        VKA_PW_FS_VARIANT_MAX = 4 /* VKA_FS_RETYPE */ };
 // A record of a file before it is used: a file from another build, a truncated or damaged one must not reach pstate_fill (an ncolor of 200 indexes past cf[8]). 0 = skipped
 static inline int vka_pw_rec_ok(const pwrec *r, const uint8_t *kb) {
-    if (r->kind > VKA_PW_MESH || !r->key[0] || r->klen > sizeof(vka_gkey)) return 0;
+    if (r->kind > VKA_PW_MESH || !r->key[0] || r->klen > sizeof(vka_gkey) || r->inst[0] || r->inst[1]) return 0;   // (inst: an older build's instanced pipeline, whose shaders are not made any more)
     if (r->kind == VKA_PW_CS) return r->klen == 0 || r->klen == 16 || r->klen == 40;   // 16 = the retyped images' masks {umask, smask} (vka_pso.c cs_build); 40 = with {fmask, h4mask, h2mask} (float images); an older host skips the record
-    if (r->kind == VKA_PW_MESH && (!r->key[1] || r->key[3] || r->key[4] || r->inst[0] || r->inst[1])) return 0;   // a mesh pipeline: mesh, fragment, task; never instanced
+    if (r->kind == VKA_PW_MESH && (!r->key[1] || r->key[3] || r->key[4])) return 0;   // a mesh pipeline: mesh, fragment, task
     if (r->klen < offsetof(vka_gkey, va)) return 0;
     vka_gkey k; memset(&k, 0, sizeof k); memcpy(&k, kb, r->klen);
     if (k.ncolor > 8 || k.fs_variant > VKA_PW_FS_VARIANT_MAX || (k.samples != 1 && k.samples != 2 && k.samples != 4 && k.samples != 8)) return 0;

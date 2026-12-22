@@ -73,7 +73,6 @@ public final class GameHelp {
         m.put("Share build log", "Sends the logs of this game's build in one .zip, for a bug report.");
         // Advanced
         m.put("GPU timing", "What the game's GPU timestamps measure. Per segment lets its dynamic resolution see the real GPU time.");
-        m.put("Instanced draws", "Draws repeated meshes as one: less work for the GPU. For testing.");
         m.put("Classic render passes", "Render passes as before dynamic rendering: less work on the CPU with Qualcomm's driver. For testing.");
         m.put("Background pipelines", "Makes the game's pipelines in the background: a short pop-in instead of a stutter.");
         m.put("RAM saver", "Keeps texture data in a file instead of compressed memory. Needs gigabytes free.");

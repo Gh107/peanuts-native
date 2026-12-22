@@ -39,7 +39,7 @@ function	texstats_table			moved	crates/rt-vk-backend/src/diag/textures.rs::tex_s
 function	ub_peek_note			moved	crates/rt-vk-backend/src/diag/peek.rs::uniform	crates/rt-vk-backend/src/diag/reference.rs::uniform_peeks	
 branch	if (!DRAW_DBG(PN_DBG_SB_WATCH) || !DRAW_LIVE_BOOL(sb_watch, 0) || !(r->flags & DMSH_VK_BF_RW))	sb_watch_add		moved	crates/rt-vk-backend/src/diag/peek.rs::watch_add	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
 branch	if (!mesh && DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0))	draw_body		moved	crates/rt-vk-backend/src/diag/draws.rs::draw	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
-branch	if (DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0) && g_ss_last >= 0)	draw_body		moved	crates/rt-vk-backend/src/diag/draws.rs::joined	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
+branch	if (DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0) && g_ss_last >= 0)	draw_body		gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
 function	adv_blend			moved	crates/rt-vk-backend/src/key.rs::of	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
 function	bfac			moved	crates/rt-vk-backend/src/key.rs::blend_factor	crates/rt-vk-backend/src/key.rs::every_blend_function_has_its_factor	
 function	bop			moved	crates/rt-vk-backend/src/key.rs::blend_op	crates/rt-vk-backend/src/key.rs::every_blend_function_has_its_factor	
@@ -48,3 +48,16 @@ function	vka_stamp			moved	crates/rt-vk-backend/src/state.rs::stamp	crates/rt-vk
 function	vstate_put			moved	crates/rt-vk-backend/src/state.rs::replace_counted	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
 function	zero_src1			moved	crates/rt-vk-backend/src/key.rs::without_second_source	crates/rt-vk-backend/tests/c_state.rs::as_the_c_made_it	
 branch	if (DRAW_LIVE_BOOL(blend_copy, 1) && k.att[i].src == VK_BLEND_FACTOR_ONE && k.att[i].dst == VK_BLEND_FACTOR_ZERO && k.att[i].op == VK_BLEND_OP_ADD && k.att[i].srca == VK_BLEND_FACTOR_ONE && k.att[i].dsta == VK_BLEND_FACTOR_ZERO && k.att[i].opa == VK_BLEND_OP_ADD)	draw_body		moved	crates/rt-vk-backend/src/key.rs::is_copy	crates/rt-vk-backend/src/key.rs::a_target_blended_one_zero_is_a_copy_and_drawn_without_blending	
+function	inst_close			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_cmp			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_fast			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_fast_arm			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_ib			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_reset			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_reset_on_ub			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_same_draw			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_snap			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_variant			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	inst_variant_make			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	vka_draw_run_break			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found
+function	vka_inst_variant			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found

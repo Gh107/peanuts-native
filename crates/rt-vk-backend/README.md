@@ -24,7 +24,7 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/c_lines/lines.txt` holds the lines the C functions printed for the inputs of `src/diag/reference.rs`; the Rust code has to print the same. `python3 crates/rt-vk-backend/tests/c_lines/generate.py --check` makes them again from the C of the commit before the move (Linux, gcc or clang).
 
-`tests/c_state/sums.txt` holds check sums of what the C made of 200,000 state records and 300,000 draws: every field of the state, the bytes of each key, each dynamic state call with its values and in its order, and each log line. `tests/c_state.rs` repeats the inputs and has to make the same sums. `python3 crates/rt-vk-backend/tests/c_state/generate.py --check` makes them again from the C before the move, and `--new target/debug/librt_host.a` from today's `vka_draw.c` with the Rust it calls.
+`tests/c_state/sums.txt` holds check sums of what the C made of 200,000 state records and 300,000 draws: every field of the state, the bytes of each key, each dynamic state call with its values and in its order, and each log line. `tests/c_state.rs` repeats the inputs and has to make the same sums. `python3 crates/rt-vk-backend/tests/c_state/generate.py --check` makes them again from the C before the move, and `--new target/debug/librt_host.a` from today's `vka_draw.c` with the Rust it calls (`tests/test_vk_backend_c_state.py` runs that one on Linux).
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

@@ -132,7 +132,7 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka.h": 958,
+    "engine/gfx/vk_android/vka.h": 947,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_auto.h": 70,
     "engine/gfx/vk_android/vka_bcn_fallback.c": 364,
@@ -155,7 +155,7 @@
     "engine/gfx/vk_android/vka_dlss.c": 258,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
     "engine/gfx/vk_android/vka_draw.c": {
-      "ceiling": 4207,
+      "ceiling": 3989,
       "exception": "PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, 4-way LRU drv_seg memo, and R.dim + R.sread/draw_reads_img + vka_gbar_pass_end_imgs target pass-through",
       "platform_lines": 12,
       "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"
@@ -163,12 +163,12 @@
     "engine/gfx/vk_android/vka_driver.c": 120,
     "engine/gfx/vk_android/vka_dynsrc.h": 346,
     "engine/gfx/vk_android/vka_enc.c": {
-      "ceiling": 583,
+      "ceiling": 581,
       "exception": "upstream/dev intake ba5eb6f58a",
       "platform_lines": 11,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": 2527,
+    "engine/gfx/vk_android/vka_exec.c": 2526,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
     "engine/gfx/vk_android/vka_fg_backend.h": 27,
     "engine/gfx/vk_android/vka_fg_zerofg.c": {
@@ -238,7 +238,7 @@
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
-    "engine/gfx/vk_android/vka_pso.c": 3845,
+    "engine/gfx/vk_android/vka_pso.c": 3835,
     "engine/gfx/vk_android/vka_pwlist.h": 75,
     "engine/gfx/vk_android/vka_pwquiesce.h": 92,
     "engine/gfx/vk_android/vka_qsched.h": 331,
@@ -264,7 +264,7 @@
       "exception": "PR #65 DrawTexture and UBO rounding via Rust; closing #endif for __ANDROID__"
     },
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
-    "engine/gfx/vk_android/vka_shader.c": 1723,
+    "engine/gfx/vk_android/vka_shader.c": 1703,
     "engine/gfx/vk_android/vka_shadow.c": 990,
     "engine/gfx/vk_android/vka_shlib.h": 41,
     "engine/gfx/vk_android/vka_skipwarn.h": 46,

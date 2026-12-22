@@ -101,12 +101,6 @@ static void stats(void) {
         if (i % 5) e->verts += 300.0 * 2;
         else e->ind++;
         tick();
-        if (i % 2 == 0 || ticks == 4096) continue;
-        e->draws++;
-        e->joined++;
-        e->inst++;
-        e->verts += 7;
-        tick();
     }
 }
 

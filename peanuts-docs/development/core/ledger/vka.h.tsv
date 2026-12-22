@@ -21,7 +21,7 @@ line	ref	note	disposition	proof	phase	function
 222	note	the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)	open		intake	
 332	note	GPU-only lookups also resolve NVN virtual pools; their virtual addresses are still inaccessible to the CPU.	open		intake	
 335	note	CPU read through placed guest RAM or NVN virtual-pool mappings	open		intake	
-336	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map, vertex rebind cache, and instanced runs	open		intake	
+-	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map, vertex rebind cache, and instanced runs	obsolete	Reworded on 2026-12-22, when the instanced runs were removed: "pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and v...".	intake	
 383	note	the image of a GL texture's AHardwareBuffer, imported (vka_tex.c img_create_gl, vka_gl.c): GL draws its content	open		intake	
 385	note	the newest frame of a GPU write (0 = none) and its run of close written frames (vktl_gpu_wrote): whether the game draws it again (vktl_gpu_redrawn)	open		intake	
 386	note	the frame a GPU-drawn image's last texture object was finalized in, kept for one of the same storage and shape (vka_tex.c linger_*); 0 = not lingering	open		intake	
@@ -204,3 +204,4 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS(upstream-candidate): acq_s, game_wait_s	obsolete	upstream #3464 reworded or removed comment during intake ba5eb6f58a		
 -	driver	The driver (VkPhysicalDeviceDriverProperties.driverID: VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP, ...). A per-driver default keys on this and on feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")	obsolete	Reworded at vka.h driver_id without a driver name: per-driver defaults are the HAL's (vka_hal_defaults); the note row with the new text carries it.		
 -	driver	Qualcomm's own driver before 512.800 (512.676 on the Adreno 740): per-driver defaults key on it (vka_dev.c DM_VK_VIN_DYN, vka_pso.c DM_VK_PREWARM)	quirk	crates/rt-gpu-hal/src/defaults.rs qcom_driver_before_512_800 (PnBackendDefaults.qcom_old); crates/rt-gpu-hal/tests/defaults_tests.rs qcom_driver_age_boundaries		
+335	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and vertex rebind cache	open		intake	

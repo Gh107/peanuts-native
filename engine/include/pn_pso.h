@@ -675,21 +675,6 @@ uint32_t *pn_pso_input_remap_alloc(const uint32_t *w,
                                    size_t errn);
 
 /**
- * C ABI of [`instance`]. Returns a `malloc`'d module (release with `free`), or null.
- *
- * # Safety
- * `w` must be null or point to `nw` readable words. Non-null outputs must be writable for their
- * stated sizes.
- */
-uint32_t *pn_pso_instance_alloc(const uint32_t *w,
-                                size_t nw,
-                                uint32_t binding,
-                                uint32_t loc,
-                                size_t *out_nw,
-                                char *err,
-                                size_t errn);
-
-/**
  * A driver this game has not run on yet has no `.hot` file, and its pipeline cache is empty too:
  * the newest one of another driver beside the list says what the game uses. Writes its path to
  * `hot` and the path of its transform feedback file to `tf`; false when there is none or a path

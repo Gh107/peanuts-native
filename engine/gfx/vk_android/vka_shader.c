@@ -254,7 +254,7 @@ int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
 }
 // ---------- Texture pool reads: every module made reports the pool IDs it reads (pn_pso_pool_fb_alloc; vka_tex.c "Texture pool reads") ----------
 // The hook sits over vkCreateShaderModule, so every module of the library and every variant made from it at pipeline time (vertex inputs, outputs, textures retyped,
-// instanced, geometry claim and link, folded constants) carries the code; the replay's own modules read no pool and pass unchanged. A pixel module given
+// geometry claim and link, folded constants) carries the code; the replay's own modules read no pool and pass unchanged. A pixel module given
 // EarlyFragmentTests (its stores would otherwise move its depth test after shading) gets a twin without them for the pipelines whose tests must stay late: alpha to
 // coverage, or the alpha test on when its discard is the module's only one (vka_shader_pfb_pick, vka_pso.c). A module the rewrite refuses is used as it is: its pool
 // reads report nothing (counted, logged)
@@ -1015,22 +1015,6 @@ static VkShaderModule spv_module(uint32_t *w, size_t nb, const dmsh_vk_entry *e,
     return mod;
 }
 // PR #164: spv_module takes the variant itself now (above), so the one-line wrapper over spv_module_ is gone
-// An instanced variant (vka_draw.c's instanced runs): the base module with the uniform block at `binding` read at data[i + d] (vka_spv_instance), made from the
-// library's SPIR-V; the caller caches it. VK_NULL_HANDLE (the reason logged a few times) when the shader cannot take it
-VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc) {
-    char err[256]; const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-    size_t nb = 0; uint32_t *w = m ? load_words(s->lib, s->e, m, &nb, err, sizeof err, NULL) : NULL;
-    if (!w) return VK_NULL_HANDLE;
-    prep_words(s->e, s->key, &w, &nb);
-    size_t on = 0; uint32_t *o = pn_pso_instance_alloc(w, nb / 4, binding, loc, &on, err, sizeof err);
-    free(w);
-    if (!o) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VLOG("instanced runs: shader %016llx (binding %u) takes no variant: %s", (unsigned long long)s->key, binding, err); return VK_NULL_HANDLE; }
-    VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
-    VkShaderModule mod = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
-    free(o);
-    if (r) { VRED("instanced runs: variant of %016llx (binding %u): vkCreateShaderModule %d", (unsigned long long)s->key, binding, r); return VK_NULL_HANDLE; }
-    return mod;
-}
 // A pixel shader drawn behind another mesh module than its own (vka_draw.c mesh_cut's depth draw): its base module with the inputs moved or made constant by map
 // (vka_spv_input_remap), as a shader of its own (another key, so neither the pipeline table nor the prewarm list takes it for the library's shader). Made once per
 // (shader, map); NULL when the rewrite refuses it (logged)
@@ -1050,7 +1034,7 @@ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) {
     free(o);
     if (mod && (v = calloc(1, sizeof *v))) {
         *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = mod;
-        v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->inst_bind = 0;
+        v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE;
         v->key = s->key ^ 0x52454d41505f5053ull ^ map * 0x9E3779B97F4A7C15ull;   // ("REMAP_PS"): no library key
         VLOG("pixel shader %016llx for another mesh module: inputs at locations %#x moved, at %#x made (0, 0, 0, 1) (map %016llx)", (unsigned long long)s->key, mv, cs, (unsigned long long)map);
     } else {
@@ -1519,10 +1503,6 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
 }
 
 // A shader of the game's library by key, the library loaded if it is not yet (the prewarm threads, vka_pso.c); NULL = no library, not in it, or refused
-int vka_shader_variant_key(uint64_t key) {
-    pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu);
-    return ok && !vka_shlib_find(&g_lib, key) && vka_shlib_find(&g_lib, key ^ VKA_INST_KEY_XOR);
-}
 vka_shader *vka_shader_by_key(uint64_t key) {
     pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu);
     if (ok && V.memu && !vka_shlib_find(&g_lib, key)) { vka_shader *d = vka_memu_by_key(key); if (d) return d; }   // a task / mesh shader's compute or vertex form (the prewarm list's)
@@ -1554,7 +1534,7 @@ uint64_t vka_shader_content(uint64_t key) {
     const dmsh_vk_entry *e = ok ? vka_shlib_find(&g_lib, key) : NULL;
     return e ? vka_shlib_entry_hash(&g_lib, e) : 0;
 }
-// The game library's shaders this run made (refused ones and instanced variants left out), with their entry hashes: malloc'd, *n of them (NULL, 0 = none)
+// The game library's shaders this run made (refused ones and derived shaders left out), with their entry hashes: malloc'd, *n of them (NULL, 0 = none)
 PnStampEntry *vka_shader_made(size_t *n) {
     *n = 0;
     pthread_mutex_lock(&g_mu);

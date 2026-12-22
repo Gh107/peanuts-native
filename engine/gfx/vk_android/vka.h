@@ -333,7 +333,7 @@ uint64_t vka_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *
 uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
 int vka_gpu_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
 int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out);   // CPU read through placed guest RAM or NVN virtual-pool mappings
-// pair generation (placed segments + NVN virtual-pool mappings) for gmem_map, vertex rebind cache, and instanced runs
+// pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and vertex rebind cache
 typedef struct { uint64_t seg, sparse; } vka_gmem_gen_t;
 static inline int vka_gmem_gen_eq(vka_gmem_gen_t a, vka_gmem_gen_t b) { return a.seg == b.seg && a.sparse == b.sparse; }
 vka_gmem_gen_t vka_gmem_gen(void);
@@ -661,7 +661,6 @@ typedef struct vka_shader {
     VkShaderModule frz[2]; int frz_none;   // a task / mesh module with its specialization constants folded, by GL depth (vka_shader_spec_module); frz_none: it needs none
     struct vka_imgmod *img;             // compute modules with float storage images retyped for integer textures, by masks (vka_shader_img_module)
     struct vka_texmod *tex;             // stage modules with float textures and images retyped for integer textures (vka_shader_tex_module)
-    uint32_t inst_bind;                 // an instanced variant: the uniform binding it was made for + 1 (the prewarm list records it with the base key)
     struct vka_gslink *gslink;          // a geometry shader's modules with outputs added for a pixel shader's inputs, by vertex / pixel pair (vka_shader_gs_link_module)
     uint8_t fcomp[8];                   // a pixel shader: the components of each colour output its module can write (pn_pso_fout_comps), for the write mask; all 0xf when not read
     struct vka_memu_sh *memu_d;         // a task / mesh shader drawn through compute: its layout and compute / vertex forms (vka_memu.c), made at its first draw
@@ -675,12 +674,7 @@ typedef struct vka_shader {
     uint64_t tbuf_ssbo_mask;            // rewritten set-0 storage texel buffer bindings (relative to stage base)
     uint8_t tbuf_stage;                 // original stage for tbuf_ssbo_mask when derived (0 = use e->stage)
 } vka_shader;
-// An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
-// binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)
-#define VKA_INST_KEY_XOR 0x494e5354494e5354ull
 static inline int vka_shader_is_variant(const vka_shader *s) { return s && s->e && s->key != s->e->key; }
-vka_shader *vka_inst_variant(vka_shader *s, uint32_t binding);   // the instanced variant of s for that binding (vka_draw.c), for the prewarm threads; NULL with DM_VK_INSTANCE off
-int vka_shader_variant_key(uint64_t key);   // 1 when a key is no library key but an instanced variant's (an older prewarm list's record), without a red line
 typedef struct { vka_shader *sh[VKA_NSTAGE]; unsigned bad; } vka_progsh;   // by NVN stage; bad: stages whose shader is refused (bit = NVN stage) or VKA_BAD_MISSING (their draws are skipped)
 #define VKA_BAD_MISSING (1u << VKA_NSTAGE)   // vka_progsh.bad: a stage's shader is not in the library (its NVN stage unknown)
 int vka_prog_shaders(const prog_t *p, vka_progsh *out);      // 1 = resolved (stages the program lacks are NULL); 0 = no library or no program
@@ -720,7 +714,6 @@ uint32_t vka_shader_sg_pin(int stage);              // DMSH_VK_STAGE_*: the subg
 VkShaderModule vka_shader_cs_module(vka_shader *s);  // a compute shader's module: its DMSH_VK_MOD_SHUFFLE_LDS one where the device takes it (vka_shader.c shuffle_plan) and the shader does not run as one-invocation subgroups, else the base
 VkShaderModule vka_shader_spec_module(vka_shader *s, int gl);   // a task / mesh module with its specialization constants folded (GL depth = gl), VK_NULL_HANDLE = not needed
 VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask);   // a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot   // fmask / h4mask / h2mask (vka_spv_img_floatize)
-VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc);   // an instanced variant of the base module (vka_spv_instance), made each call
 VkShaderModule vka_shader_gs_module(vka_shader *s);   // a geometry shader's module with its memory writes made once per primitive (vka_spv_gs_claim)
 VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim);   // with the pixel inputs it does not write added (VK_NULL_HANDLE: none to add)
 #define VKA_GS_CLAIM_BINDING (DMSH_VK_STAGE_GS * DMSH_VK_STAGE_BINDINGS + DMSH_VK_STAGE_BINDINGS - 1)   // set 0: the claim words of such a shader (the stage's last binding)
@@ -766,8 +759,6 @@ typedef struct {
     int patch;                         // nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3
     p_tf_bind tf[4];                   // the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures
     int inited;
-    uint32_t bind_gen;                 // raised by every state record but a uniform buffer bind (vka_draw.c's instanced runs: a draw that joins without its walk)
-    uint32_t ubo_dirty[VKA_NSTAGE];    // uniform buffer slots bound since the open run's last draw, a bit per slot
     // Stamps (unique across every queue's state) of what a state record last changed, so a draw can tell an input it derived from is unchanged without comparing
     // it: the vertex attribute formats and streams, the vertex buffers, each stage's storage buffers, its texture / sampler / image handles, the pushed constants
     uint64_t s_vfmt, s_vbuf, s_ssbo[VKA_NSTAGE], s_tex[VKA_NSTAGE], s_push;
@@ -910,7 +901,6 @@ int vka_tex_csa_probe(const int *tids, const uint8_t *dims, const uint8_t *rws, 
 VkImageView vka_tex_alias_copy(int id, VkCommandBuffer cb, uint8_t dim, uint32_t *used_slots, VkFormat *actual);   // compute storage image alias copy
 void vka_draw_stats(uint64_t *draws, uint64_t *skipped, uint64_t *dispatches, uint64_t *pipelines);
 void vka_rp_stats(uint64_t *rp, uint64_t *bar_full, uint64_t *bar_scoped, uint64_t *bar_kept);
-void vka_draw_run_break(void);   // an instanced run (DM_VK_INSTANCE) is not extended past this point (an occlusion query boundary)
 int vka_oq_on(void);             // Selects the query mode on first use: 1 for GPU counts, 0 for constant reports
 void vka_oq_draw(void);          // vka_exec.c Occlusion queries: a draw about to be recorded in the open pass (begins a query while counting)
 void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded inside it: its query ends

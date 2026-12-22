@@ -9,6 +9,7 @@ stubs.c. Needs git with BASE in its history, and gcc or clang on Linux (CC names
   generate.py           write lines.txt
   generate.py --check   exit 1 if lines.txt is not what the C prints"""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,8 @@ def generate() -> str:
         subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-fsanitize=address,undefined', *(f'-I{ROOT / i}' for i in INCLUDES),
                         str(src), '-o', str(exe), '-lm'], check=True)
         out = subprocess.run([str(exe)], capture_output=True, check=True).stdout.decode('utf-8')
+    # the share of draws joined into instanced runs, which were removed on 2026-12-22, is left out of the shader stats
+    out = re.sub(r'(?m)^(shader stats: vs (?:[^,\n]+, ){3})0%, ', r'\1', out.replace('joined runs %, ', ''))
     return out.replace('(nil)', '0x0')   # glibc's null pointer as bionic writes it on the phone
 
 

@@ -207,8 +207,6 @@ fn put_state(d: &PnVkbState) {
     put_plain(&[d.rast_discard, d.tf_on, d.patch]);
     put_plain(&d.tf);
     put_plain(&d.inited);
-    put(d.bind_gen);
-    put_plain(&d.ubo_dirty);
 }
 
 fn put_stamps(d: &PnVkbState) {

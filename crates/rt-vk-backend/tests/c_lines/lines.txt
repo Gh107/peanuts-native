@@ -35,9 +35,9 @@ rt peek: frame 7 colour 2: serial 41 target 1 format 0x25 1280x720x1 levels 3 me
 rt peek: frame 7 depth 0: serial 41 target 1 format 0x25 1280x720x1 levels 3 mem 0x7000; drawn level 0 layers 0+1; image serial 40 mem 0x6000 1280x720 layers 6 levels 1
 rt peek: frame 7 refused colour 0: serial 42 target 1 format 0x25 1280x720x1 levels 3 mem 0x0; drawn level 0 layers 0+1; image serial 0 mem 0x0 0x0 layers 0 levels 0
 ## stats
-shader stats: 2 shader sets, 1638 draws/s, 0.5 M vertices/s; top by vertices (draws/s, M vertices/s, vertices a draw, joined runs %, indirect %, instances a draw):
-shader stats: vs 0000000000000011 fs 0000000000000033: 1092, 0.35, 322, 33%, 13%, 1.7
-shader stats: vs 0000000000000022 fs 0000000000000033 +gs: 546, 0.18, 322, 33%, 13%, 1.7
+shader stats: 2 shader sets, 1638 draws/s, 0.8 M vertices/s; top by vertices (draws/s, M vertices/s, vertices a draw, indirect %, instances a draw):
+shader stats: vs 0000000000000011 fs 0000000000000033: 1092, 0.52, 480, 20%, 2.0
+shader stats: vs 0000000000000022 fs 0000000000000033 +gs: 546, 0.26, 480, 20%, 2.0
 shader stats:   (geometry shader 0000000000000044)
 ## bisect
 bisect: dropping stage 1 shaders with key & f == 3

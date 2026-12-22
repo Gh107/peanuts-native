@@ -1598,10 +1598,6 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) vb_filter;
     /**
-     * `DM_VK_INSTANCE`: batch repeated indexed draws into instanced draws (default `false`).
-     */
-    PN_ATOMIC(bool) instance_draws;
-    /**
      * `DM_VK_VIN_SKIP`: memoize vertex input state across draws (default `true`).
      */
     PN_ATOMIC(bool) vin_skip;

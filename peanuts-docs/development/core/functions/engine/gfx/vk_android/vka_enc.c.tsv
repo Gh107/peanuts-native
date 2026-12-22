@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_enc_total			gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found

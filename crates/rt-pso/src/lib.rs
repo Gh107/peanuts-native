@@ -20,7 +20,6 @@ pub mod has_cap;
 pub mod img_floatize;
 pub mod img_retype;
 pub mod input_remap;
-pub mod instance;
 mod layouts;
 pub mod learned;
 mod operands;
@@ -73,7 +72,6 @@ pub use has_cap::{has_cap, pn_pso_has_cap};
 pub use img_floatize::{img_floatize, pn_pso_img_floatize_alloc};
 pub use img_retype::{img_retype, pn_pso_img_retype_alloc};
 pub use input_remap::{input_remap, pn_pso_input_remap_alloc};
-pub use instance::{instance, pn_pso_instance_alloc};
 pub use pool_fb::{
     PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES, PoolFbArgs, PoolFbOut, RelayPlan, pn_pso_pool_fb,
     pn_pso_relay_pixel, pn_pso_relay_plan, pn_pso_relay_vertex, pool_fb, relay_pixel, relay_plan,

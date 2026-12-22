@@ -84,8 +84,6 @@ pub struct PnVkbState {
     /// The transform feedback buffers: index, address, size.
     pub tf: [[u64; 3]; 4],
     pub inited: i32,
-    pub bind_gen: u32,
-    pub ubo_dirty: [u32; 8],
     pub s_vfmt: u64,
     pub s_vbuf: u64,
     pub s_ssbo: [u64; 8],
@@ -285,7 +283,6 @@ impl PnVkbState {
 
     fn uniform_buffer(&mut self, stage: i32, index: i32, range: PnVkbRange) {
         if let Some((stage, index)) = slot(stage, index, 16) {
-            self.ubo_dirty[stage] |= 1 << index;
             self.b.ubo[stage][index] = range;
         }
     }
@@ -530,9 +527,6 @@ pub unsafe extern "C" fn pn_vkb_state_op(
 ) -> c_int {
     // SAFETY: as documented.
     let d = unsafe { &mut *d };
-    if op != OP_BIND_UBO && op != OP_BIND_UBO_SMALL {
-        d.bind_gen = d.bind_gen.wrapping_add(1);
-    }
     // SAFETY: as documented.
     c_int::from(unsafe { d.take(op, a, whole_attributes) })
 }
@@ -599,7 +593,6 @@ mod tests {
         assert!(bound > first);
         op(&mut d, OP_BIND_VBUF, &a);
         assert_eq!(d.s_vbuf, bound);
-        assert_eq!(d.bind_gen, 2, "every record counts but a uniform buffer's");
         let uniform = PBindBuf {
             stage: 1,
             index: 3,
@@ -607,7 +600,8 @@ mod tests {
             size: 16,
         };
         op(&mut d, OP_BIND_UBO, &uniform);
-        assert_eq!((d.bind_gen, d.ubo_dirty[1]), (2, 8));
+        let range = d.b.ubo[1][3];
+        assert_eq!((range.addr, range.size), (0x2000, 16));
         assert_eq!(op(&mut d, OP_DRAW, &0u64), 0, "no state record");
     }
 

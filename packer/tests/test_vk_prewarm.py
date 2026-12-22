@@ -53,6 +53,9 @@ class Formats(unittest.TestCase):
         self.assertEqual(len(recs), 1)
         _, _, recs = vk_prewarm.parse(lst([bytes(bad)]))
         self.assertEqual(recs, [], 'a record marked bad is left out')
+        for i in (2, 3):   # inst[0], inst[1]
+            inst = bytearray(a); inst[i] = 1
+            self.assertEqual([r for r, _ in vk_prewarm.parse(lst([bytes(inst), a]))[2]], [a], 'an older build\'s instanced pipeline is left out')
 
     def test_record_count_includes_bad_records(self):
         # stop at the declared count and require every declared record header.

@@ -46,7 +46,7 @@ int main(void) {
 
     // what may not reach the prewarm
     pn_swtf_ent x = a; x.h ^= 2; CHECK(!pn_swtf_ok(&x));                                  // a hash that is not its own
-    x = a; x.r.inst[0] = 1; x.h = pn_swtf_hash(&x.r, &x.k); CHECK(!pn_swtf_ok(&x));      // instanced (a capture is drawn alone)
+    x = a; x.r.inst[0] = 1; x.h = pn_swtf_hash(&x.r, &x.k); CHECK(!pn_swtf_ok(&x));      // an instanced pipeline of an older build
     x = a; x.r.kind = VKA_PW_CS; x.r.klen = 0; memset(&x.k, 0, sizeof x.k); x.h = pn_swtf_hash(&x.r, &x.k); CHECK(!pn_swtf_ok(&x));   // not a vertex pipeline
     x = a; x.k.ncolor = 200; x.h = pn_swtf_hash(&x.r, &x.k); CHECK(!pn_swtf_ok(&x));     // a key vka_pw_rec_ok refuses
     x = a; ((uint8_t *)&x.k)[sizeof x.k - 1] = 1; CHECK(!pn_swtf_ok(&x));                // bytes past klen

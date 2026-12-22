@@ -13,7 +13,7 @@ ALWAYS = {   # once a run, a submission, a dispatch or a census, and what only r
     'pn_vkb_diag_draw',      # (in diag_draw, whose callers are checked)
     'pn_vkb_diag_rt_room',   # (in rtl_room, likewise)
 }
-SAME_LINE = {'pn_vkb_diag_binding', 'pn_vkb_diag_draw_joined', 'pn_vkb_diag_commit', 'pn_vkb_diag_watch_commit', 'pn_vkb_diag_watch_step', 'pn_vkb_diag_objects', 'pn_vkb_diag_skip_fs', 'diag_draw'}
+SAME_LINE = {'pn_vkb_diag_binding', 'pn_vkb_diag_commit', 'pn_vkb_diag_watch_commit', 'pn_vkb_diag_watch_step', 'pn_vkb_diag_objects', 'pn_vkb_diag_skip_fs', 'diag_draw'}
 BEFORE = {   # the line that guards the call, at most this many lines above it
     'pn_vkb_diag_target': (r'^    if \(!\(g_diag & PN_VKB_DIAG_TEX_PEEK\)\) return;$', 8),
     'pn_vkb_diag_objects_census': (r'^    if \(!\(g_diag & PN_VKB_DIAG_DISP_OBJ\)\) return;$', 4),

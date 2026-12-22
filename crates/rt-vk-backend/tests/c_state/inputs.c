@@ -31,7 +31,7 @@ static void put_state(void) {
     PUT(b.ubo), PUT(b.ssbo), PUT(b.tex), PUT(b.samp), PUT(b.img), PUT(b.push), PUT(b.tex_base), PUT(b.samp_base), PUT(b.tex_first), PUT(b.samp_first), PUT(b.base_instance);
     PUT(b.dispatch), PUT(b.nvn2), PUT(b.samples), PUT(blend), PUT(color), PUT(chmask), PUT(ms), PUT(poly), PUT(ds), PUT(attr), PUT(nattr), PUT(stream), PUT(nstream), PUT(vbuf);
     PUT(st_vmask), PUT(st_wmask), PUT(st_ref), PUT(po), PUT(vp), PUT(dr), PUT(has_vp), PUT(depth_clamp), PUT(vp_sw), PUT(blend_color), PUT(alpha_ref), PUT(restart);
-    PUT(rast_discard), PUT(tf_on), PUT(patch), PUT(tf), PUT(inited), PUT(bind_gen), PUT(ubo_dirty);
+    PUT(rast_discard), PUT(tf_on), PUT(patch), PUT(tf), PUT(inited);
 }
 static void put_stamps(void) { PUT(s_vfmt), PUT(s_vbuf), PUT(s_ssbo), PUT(s_tex), PUT(s_push), PUT(nattr), PUT(nstream); }
 
@@ -225,6 +225,8 @@ static void draws(const char *what, int n, int hooks) {
     for (int i = 0; i < n; i++) {
         for (uint32_t k = below(5); k; k--) change();
         if (hooks) {
+            // the C compares the hook's viewport with the draw's by its bits, and the sign of a NaN an operation gives is the compiler's: none here
+            for (int j = 0; j < 4; j++) if (!isfinite(d.vp[0][j])) d.vp[0][j] = 1;
             vka_vertex_hook = below(2) ? hook : NULL;
             d.nattr = (int)below(2);
             vka_vp_adjust.on = (int)below(2);

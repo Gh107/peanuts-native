@@ -1381,9 +1381,6 @@ void vka_gpl_line(char *out, size_t n) {
 // frame path. A key names shaders by their library key and the state bytes (vka_gkey), not driver code, so one list serves every driver and survives a shader library
 // change (a shader that is no longer in the library drops its records). Records whose shaders are missing are dropped at the next save; the list keeps at most
 // DM_VK_PREWARM_KEEP records (default 16384), and a run makes at most DM_VK_PREWARM_MAX of them (default 8192): about 1 KB of host memory each, plus the driver's pipeline
-// inst[0] / inst[1]: an instanced run's pipeline (vka_draw.c): its vertex / pixel shader is the variant of key[0] / key[1] for the uniform block in slot inst - 1 of the shader's
-// own binding range (binding stage * DMSH_VK_STAGE_BINDINGS + slot; 0: the shader itself).
-// Older lists have zeros there; an older build reading a newer list makes the plain pipeline of such a record, which is harmless
 // The records' format, their check and the layout fingerprint: vka_pwlist.h
 static pthread_mutex_t g_pw_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t *g_pw_buf; static size_t g_pw_len, g_pw_cap; static uint32_t g_pw_n; static int g_pw_dirty;   // every record (loaded, then new), under g_pw_mu
@@ -1413,12 +1410,10 @@ static void pw_slots(vka_shader *const sh[VKA_NSTAGE], vka_shader *s5[5], int *k
 static void pw_note(int kind, vka_shader *const sh[5], const void *kb, uint32_t klen) {
     if (!g_pw_path[0]) return;
     pwrec r; memset(&r, 0, sizeof r); r.kind = (uint8_t)kind; r.klen = klen;
-    for (int i = 0; i < 5; i++) {   // an instanced variant: its base key and its binding, so the next run makes it ahead too (its pipeline was a frame-path hitch every run)
+    for (int i = 0; i < 5; i++) {
         if (!vka_shader_is_variant(sh[i])) { r.key[i] = sh[i] ? sh[i]->key : 0; continue; }
         if (!i && kind == VKA_PW_GFX && vka_tf_is_variant(sh[0])) { sw_tf_note(sh, kb, klen); return; }   // a capture variant's pipeline: never in the list, Smoother next start keeps it (sw_tf_note)
-        uint32_t lo = sh[i]->e->stage * DMSH_VK_STAGE_BINDINGS, b = sh[i]->inst_bind - 1;
-        if (kind != VKA_PW_GFX || i > 1 || !sh[i]->inst_bind || b < lo || b - lo >= DMSH_VK_STAGE_BINDINGS) return;
-        r.key[i] = sh[i]->e->key; r.inst[i] = (uint8_t)(b - lo + 1);
+        return;   // another derived shader's key names no library shader
     }
     uint64_t h = vka_pw_hash(&r, kb);
     pthread_mutex_lock(&g_pw_mu);
@@ -1426,7 +1421,7 @@ static void pw_note(int kind, vka_shader *const sh[5], const void *kb, uint32_t 
     pthread_mutex_unlock(&g_pw_mu);
     if (sw_on()) sw_run_add(h, 1);   // Smoother next start: made while the game ran
 }
-// The records of one list into the run's (caller holds g_pw_mu), those already there skipped: the count taken, *skipped those with impossible values. -1 = not read (*why)
+// The records of one list into the run's (caller holds g_pw_mu), those already there skipped: the count taken, *skipped those vka_pw_rec_ok refuses. -1 = not read (*why)
 static int pw_take(const uint8_t *d, size_t len, uint32_t *skipped, const char **why) {
     PnPwCursor cursor; uint32_t took = 0; int e = vka_pw_header(d, len, &cursor);
     if (e) { *why = e == VKA_PW_LAYOUT ? "another key layout (an older or newer host)" : e == VKA_PW_FORMAT ? "another format" : "too short"; return -1; }
@@ -1450,7 +1445,7 @@ static void pw_load(void) {
     pthread_mutex_lock(&g_pw_mu);
     if (!f) VLOG("prewarm list %s: none yet (written as this run makes pipelines)", g_pw_path);
     else if ((own = d ? pw_take(d, (size_t)sz, &skipped, &why) : -1) < 0) { VLOG("prewarm list %s: %s, not used (rewritten as this run makes pipelines)", g_pw_path, d ? why : "unreadable"); g_pw_dirty = 1; }
-    if (skipped) { VLOG("prewarm list %s: %u records with impossible values skipped (dropped at the next save)", g_pw_path, skipped); g_pw_dirty = 1; }
+    if (skipped) { VLOG("prewarm list %s: %u records with impossible values or of the removed instanced draws skipped (dropped at the next save)", g_pw_path, skipped); g_pw_dirty = 1; }
     free(d);
     if (dm_vk_prewarm_seed_len && PSO_CFG_GET(prewarm_seed, true)) {
         uint32_t sk = 0; const char *sw = NULL;
@@ -1854,7 +1849,6 @@ static void *pw_main(void *a) {
             if (!(sh[7] = vka_shader_by_key(r.key[0])) || !(sh[1] = vka_shader_by_key(r.key[1])) || (r.key[2] && !(sh[6] = vka_shader_by_key(r.key[2])))) bad = 1;
         }
         else {
-            for (int s = 0; s < 5; s++) if (r.key[s] && vka_shader_variant_key(r.key[s])) bad = 2;   // an older list's instanced variant: dropped quietly
             for (int s = 0; s < 5 && !bad; s++) if (r.key[s] && !(sh[s] = vka_shader_by_key(r.key[s]))) bad = 1;
             // A mesh shader's generated vertex shader with a pixel shader whose inputs it does not write: no draw pairs them, so a record of an older host (before
             // 73ed0b5c a draw met twice in a look-ahead took its first meeting's vertex shader: peanuts-docs/reference/rendering.md "Mesh draws through compute matched to the
@@ -1866,9 +1860,6 @@ static void *pw_main(void *a) {
         }
         vka_layout lay;
         if (!bad && !vka_layout_of(sh, r.kind == VKA_PW_CS, &lay)) bad = 1;
-        int skip = 0;   // an instanced run's pipeline with instancing off: not made, kept in the list
-        for (int s = 0; s < 2 && !bad && !skip && r.kind == VKA_PW_GFX; s++) if (r.inst[s] && !(sh[s] = vka_inst_variant(sh[s], sh[s]->e->stage * DMSH_VK_STAGE_BINDINGS + r.inst[s] - 1u))) skip = 1;
-        if (skip) continue;
         int tok = -1;
         if (!bad) {   // through the gate after the frame's compiles (gate_enter), then held while another build of this shader runs (gate_hold)
             const vka_shader *pre = r.kind == VKA_PW_CS ? sh[5] : r.kind == VKA_PW_MESH ? sh[7] : sh[0];

@@ -5,7 +5,6 @@
 
 use core::ffi::{c_char, c_int};
 
-use crate::instance::no_result;
 use crate::replay::{c_words, put_text, to_c};
 
 const OP_EXTENSION: u32 = 10;
@@ -68,6 +67,36 @@ const EXT_DESC_INDEXING: [u32; 7] = [
     u32::from_le_bytes(*b"ndex"),
     u32::from_le_bytes(*b"ing\0"),
 ];
+
+/// Function-body instructions without a result type word (the rest carry `[type, result]` in words 1..=2).
+fn no_result(op: u32) -> bool {
+    matches!(
+        op,
+        8 | 56
+            | 62
+            | 63
+            | 64
+            | 99
+            | 218
+            | 219
+            | 224
+            | 225
+            | 228
+            | 246
+            | 247
+            | 248
+            | 249
+            | 250
+            | 251
+            | 252
+            | 253
+            | 254
+            | 255
+            | 317
+            | 4416
+            | 5380
+    )
+}
 
 /// Descriptor mapping for one handle-table sampled-image array.
 #[repr(C)]

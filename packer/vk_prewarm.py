@@ -20,7 +20,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 MAGIC1, MAGIC2 = b'NXVKPW1\0', b'NXVKPW2\0'
 HDR1, HDR2 = struct.Struct('<8sII'), struct.Struct('<8sIIII')   # pwhdr, pwhdr2
-REC = struct.Struct('<BBBBI5Q')                                  # pwrec: kind, bad, inst[2], klen, key[5]
+REC = struct.Struct('<BBBBI5Q')                                  # pwrec: kind, bad, inst[2] (0), klen, key[5]
 KINDS = {0: 'vertex', 1: 'compute', 2: 'mesh'}
 
 
@@ -44,7 +44,7 @@ def parse(data, name='list'):
         size = REC.size + ((klen + 7) & ~7)
         if klen > gsz or o + size > len(data):
             raise Error(f'{name}: record {index} runs past the file')
-        if not bad:   # retained records already have a zero bad flag.
+        if not (bad or i0 or i1):   # retained records already have a zero bad flag; i0, i1: a pipeline of the instanced draws, removed on 2026-12-22.
             recs.append((bytes(data[o:o + size]), kind))
         o += size
     return gsz, layout, recs

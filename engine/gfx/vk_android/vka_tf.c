@@ -6,7 +6,7 @@
 // shader's control section declares it, and that section is only valid inside nvnProgramSetShaders, so its layout is noted there by shader key (nvn_tf_ctl_note).
 //
 // The capture is VK_EXT_transform_feedback's, as in nx2android's Vulkan backend. The shader library's modules carry no capture, so a capturing draw draws with a
-// variant of its vertex shader (a shader of another key, like the instanced variants: neither the pipeline table nor the prewarm list takes it for the library's) whose
+// variant of its vertex shader (a shader of another key: neither the pipeline table nor the prewarm list takes it for the library's) whose
 // modules get the Xfb decorations when they are made (rt-pso pn_pso_xfb_alloc through vka_shader.c prep_words). No library is built again and no pipeline key changes.
 // The draw captures into staging memory of the replay's own, and when the pass ends (vka_rp_end; an End or Pause ends it) the bytes are copied into the game's
 // buffers: the game's memory pools need no transform feedback usage, so their buffers are made as before. The bytes written are counted here (vertices x stride, as
@@ -143,7 +143,7 @@ void vka_tf_prep(uint64_t key, uint32_t **w, size_t *nb) {
 }
 // Smoother next start (vka_pso.c sw_tf_*): whether v is a capture variant, the layout it was made with (pw_note: what the next start needs to make it ahead), and a
 // variant made ahead on a prewarm thread with the layout an earlier run noted, the same checks as a draw's (NULL: refused, the reason logged for the first few)
-int vka_tf_is_variant(const vka_shader *v) { return v && v->e && !v->inst_bind && v->key == (v->e->key ^ VKA_TF_KEY_XOR); }
+int vka_tf_is_variant(const vka_shader *v) { return v && v->e && v->key == (v->e->key ^ VKA_TF_KEY_XOR); }
 int vka_tf_layout_of(const vka_shader *v, vka_tf_layout *L) {
     int nv = atomic_load(&g_nvar), ok = 0;
     pthread_mutex_lock(&g_mu);

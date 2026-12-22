@@ -726,8 +726,6 @@ typedef struct PnVkbState {
      */
     uint64_t tf[4][3];
     int32_t inited;
-    uint32_t bind_gen;
-    uint32_t ubo_dirty[8];
     uint64_t s_vfmt;
     uint64_t s_vbuf;
     uint64_t s_ssbo[8];
@@ -978,11 +976,6 @@ bool pn_vkb_diag_skip_fs(uint64_t key);
  */
 bool pn_vkb_diag_draw(uint32_t mask,
                       const struct PnVkbDraw *d);
-
-/**
- * A draw of `count` vertices joined the instanced run before it ([`PN_VKB_DIAG_SHADER_STATS`]).
- */
-void pn_vkb_diag_draw_joined(int32_t count);
 
 /**
  * Takes one line of the `rt log` budget (`DM_VK_RT_LOG_LINES`, default 400); false = none left.

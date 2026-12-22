@@ -3,7 +3,7 @@
 //
 // The prewarm list never holds them: a capture pipeline draws with its vertex shader's capture variant (engine/gfx/vk_android/vka_tf.c), whose modules carry the layout
 // the game's program declares at nvnProgramSetShaders, and a start that makes pipelines ahead of the game has no layout noted yet. So an entry is the list record of the
-// pipeline (vka_pwlist.h: key[0] the variant's base vertex shader, its key bytes, never instanced) with the capture layout it was made with, and its hash: the record's
+// pipeline (vka_pwlist.h: key[0] the variant's base vertex shader, its key bytes) with the capture layout it was made with, and its hash: the record's
 // vka_pw_hash XOR PN_SWTF_SALT, which is also its entry in the .hot file (peanuts_swhot.h). A save keeps the entries whose hash the .hot file keeps, so they age out with
 // it; at most PN_SWTF_MAX (about 84 KB).
 //   file: pn_swtf_hdr (magic PNSWTF01, n, the list's layout fingerprint vka_pw_layout, the entry's size), then n pn_swtf_ent
@@ -25,11 +25,11 @@ _Static_assert(sizeof(pn_swtf_hdr) == 24 && sizeof(pn_swtf_ent) % 8 == 0, "file 
 
 static inline uint64_t pn_swtf_hash(const pwrec *r, const void *kb) { return (vka_pw_hash(r, kb) ^ PN_SWTF_SALT) | 1; }
 
-// An entry that may reach the prewarm: a vertex pipeline's record that passes vka_pw_rec_ok, not instanced, whose hash is its own, and a layout of the form
+// An entry that may reach the prewarm: a vertex pipeline's record that passes vka_pw_rec_ok, whose hash is its own, and a layout of the form
 // pn_pso_tf_layout_read gives (rt-pso): a buffer with no stride has no outputs, one with a stride 1 to 32 outputs of 1-4 components at a Location
 // below 32 whose bytes make the stride, the slots past its outputs 0, and at least one buffer (vka_tf.c checks it against the device too)
 static inline int pn_swtf_ok(const pn_swtf_ent *e) {
-    if (e->r.kind != VKA_PW_GFX || e->r.bad || e->r.inst[0] || e->r.inst[1] || e->r.klen > sizeof e->k) return 0;
+    if (e->r.kind != VKA_PW_GFX || e->r.bad || e->r.klen > sizeof e->k) return 0;
     if (!vka_pw_rec_ok(&e->r, (const uint8_t *)&e->k) || e->h != pn_swtf_hash(&e->r, &e->k)) return 0;
     const uint8_t *k = (const uint8_t *)&e->k;
     for (size_t i = e->r.klen; i < sizeof e->k; i++) if (k[i]) return 0;

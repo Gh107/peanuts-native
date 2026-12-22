@@ -63,7 +63,7 @@ vka_memu_sh *vka_memu_of(vka_shader *s) {
 static vka_shader *derive(vka_shader *s, const dmsh_vk_entry *e, VkShaderModule mod, uint8_t kind) {
     vka_shader *v = calloc(1, sizeof *v);
     *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = mod;
-    v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->inst_bind = 0; v->frz[0] = v->frz[1] = VK_NULL_HANDLE; v->frz_none = 1;
+    v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->frz[0] = v->frz[1] = VK_NULL_HANDLE; v->frz_none = 1;
     v->memu_d = NULL; v->memu = kind; v->e = e; v->key = e->key; v->chash = 0;
     v->tbuf_stage = s->e ? s->e->stage : 0;
     if (kind == 2) { v->b = NULL; v->c1_len = 0; }

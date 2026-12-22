@@ -218,7 +218,6 @@ static int prog_unbind(vka_dstate *d, const prog_t *p, uint64_t serial) {
     int n = 0;
     if (nvn_prog_bound_gone(d->cprog, p, serial)) d->cprog = NULL, n++;
     for (int st = 0; st < VKA_NSTAGE; st++) if (nvn_prog_bound_gone(d->bst[st], p, serial)) d->bst[st] = NULL, n++;
-    if (n) d->bind_gen++;
     return n;
 }
 void vka_rp_prog_forget(const prog_t *p, uint64_t serial) {
@@ -277,7 +276,7 @@ static void oq_rec(uint32_t q, uint32_t end) {   // in order with the encoder's 
     if (end) vk.vkCmdEndQuery(g_cb, OQ.pool, q);
     else vk.vkCmdBeginQuery(g_cb, OQ.pool, q, OQ.precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
 }
-static void oq_close(void) { if (g_oq_open) { g_oq_open = 0; oq_rec((uint32_t)((g_oq_head - 1) % OQ_N), 1); vka_draw_run_break(); } }   // (an instanced run is not extended past the query)
+static void oq_close(void) { if (g_oq_open) { g_oq_open = 0; oq_rec((uint32_t)((g_oq_head - 1) % OQ_N), 1); } }
 void vka_oq_pass_end(void) { oq_close(); }   // vka_draw.c: the pass ends, or a clear is recorded inside it
 int vka_oq_will_begin(void) { return g_oq == 1 && g_oq_count && !g_oq_open && g_cb && g_oq_head < atomic_load_explicit(&g_oq_ready, memory_order_acquire); }
 void vka_oq_sysmem_note(void) { if (!g_oqs_sys++) VLOG("occlusion queries: the first pass announced as a feedback loop for its query (DM_VK_OQ_SYSMEM)"); }
@@ -302,7 +301,7 @@ void vka_oq_draw(void) {   // vka_draw.c: a draw about to be recorded in the ope
 static void oq_reset(void) {   // OP_RESET_COUNTER(SAMPLES_PASSED)
     g_oqs_reset++;
     if (!oq_on()) return;
-    oq_close(); vka_draw_run_break();
+    oq_close();
     if (g_oq_head > g_oq_seg0 && g_cb) post((pop){6, 0, 0, 0, 0, g_oq_seg0, g_oq_head});   // the queries since the last report: no report reads them (after a hang they are not given back)
     g_oq_seg0 = g_oq_head; g_oq_count = 1; g_oq_fresh = 1; g_oq_lost = 0;
 }
@@ -320,7 +319,7 @@ static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_P
     // Store and reload the attachments through vka_rp_end. The reported count and its completion fence still use the regular query path.
     int split = g_oq_open && vka_rp_depth(NULL, NULL) &&
                 EXEC_LIVE_BOOL(oq_split_pass, 0);   // off unless DM_VK_OQ_SPLIT_PASS=1
-    oq_close(); vka_draw_run_break();   // (draws after it begin a new query; an instanced run is not extended across the report, even with no query open)
+    oq_close();   // (draws after it begin a new query)
     post((pop){5, (uint32_t)g_oq_fresh, g_oq_lost, t, ad, g_oq_seg0, g_oq_head});
     g_oq_seg0 = g_oq_head; g_oq_fresh = 0; g_oq_lost = 0;
     if (split) vka_rp_end_why(PN_RG_END_QUERY);
@@ -2140,7 +2139,7 @@ static void rcg_cond(const p_render_cond *rc) {   // OP_RENDER_COND (mode 0 / 1)
     uint64_t da, db; vka_rcs x = rc_side(rc->addr, &da), y = rc_side(rc->addr + 16, &db);
     int gpu = g_cb && !(x.kind == VKA_RCS_MEM && !da) && !(y.kind == VKA_RCS_MEM && !db);
     uint32_t fl; int sk;
-    if (vka_rc_plan(rc->mode, x, y, gpu, &sk, &fl)) { S.rcg = (rcg_q){1, fl, 0, da, db, x.v, y.v, 0}; vka_draw_run_break(); }
+    if (vka_rc_plan(rc->mode, x, y, gpu, &sk, &fl)) S.rcg = (rcg_q){1, fl, 0, da, db, x.v, y.v, 0};
     S.rc_skip = sk;
 }
 static void rcg_settle(void) {   // the block's predicate made, if the GPU decides it and it is not made in this submission yet
@@ -2429,7 +2428,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             break; }
         case OP_FENCE_SYNC: { sync_t *s; memcpy(&s, a, 8); s->fence = vka_retire_fence(); s->fenced = 1; break; }   // the fence this submission commits with
         case OP_RENDER_COND: { const p_render_cond *rc = a;
-            if (S.rcg.on) { S.rcg.on = 0; vka_draw_run_break(); }   // DM_VK_RC_GPU: the block the GPU decided ends (no instanced run across it)
+            S.rcg.on = 0;   // DM_VK_RC_GPU: the block the GPU decided ends
             if (rc->mode >= 2) S.rc_skip = rc->mode == 3;
             else if (rcg_on()) rcg_cond(rc);   // DM_VK_RC_GPU
             else { uint64_t x, y; int known = rc_known(rc->addr, &x) && rc_known(rc->addr + 16, &y); S.rc_skip = known && (rc->mode ? x == y : x != y); }

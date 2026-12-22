@@ -131,8 +131,7 @@ static void *rec_alloc(uint32_t id, size_t n) {
 // Handed over in DM_VK_ENC_BATCH-byte batches (default 4096; 0 = per call) and on every wait/sync/switch/stop, avoiding waking vk-enc from WFE on every call (~45k/frame).
 static uint64_t g_pub;        // the head published last
 static uint32_t g_batch = 4096;
-static uint64_t g_n_total;   // every call recorded, never reset (vka_enc_total: the instanced runs' "nothing recorded in between")
-static inline void rec_done(size_t n) { g_ph += n; g_n_calls++; g_n_total++; if (g_ph - g_pub >= g_batch) { g_pub = g_ph; publish(); } }
+static inline void rec_done(size_t n) { g_ph += n; g_n_calls++; if (g_ph - g_pub >= g_batch) { g_pub = g_ph; publish(); } }
 static inline void flush_pub(void) { if (g_pub != g_ph) { g_pub = g_ph; publish(); } }
 
 // ---------- The records: each holds the call's arguments, pointers aimed at copies inside the record ----------
@@ -169,7 +168,7 @@ static inline uint8_t *cpy(uint8_t **at, const void *src, size_t n) { uint8_t *d
 #define BEGIN(T, id, extra) T *r = rec_alloc(id, A8(sizeof(T)) + (extra)); uint8_t *at = (uint8_t *)r + A8(sizeof(T)); (void)at; r->cb = cb;
 #define END() rec_done(r->h.size)
 #define DIRECT(f, ...) do { if (!mine(cb)) { R.f(__VA_ARGS__); return; } } while (0)
-#define FALLBACK(f, ...) do { g_n_direct++; g_n_total++; vka_enc_sync(); R.f(__VA_ARGS__); return; } while (0)
+#define FALLBACK(f, ...) do { g_n_direct++; vka_enc_sync(); R.f(__VA_ARGS__); return; } while (0)
 
 static void VKAPI_CALL e_vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
     DIRECT(vkCmdPipelineBarrier, cb, s, d, f, nm, m, nb, b, ni, i);
@@ -361,7 +360,7 @@ static void VKAPI_CALL e_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelin
 void vka_enc_update_bind_set(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, VkDescriptorSet set, uint32_t n, const VkWriteDescriptorSet *w) {
     size_t extra; int m = mine(cb);
     if (!m || !enc_writes_ok(n, w, &extra)) {
-        if (m) { g_n_direct++; g_n_total++; vka_enc_sync(); }
+        if (m) { g_n_direct++; vka_enc_sync(); }
         if (n) vk.vkUpdateDescriptorSets(V.dev, n, w, 0, NULL);
         R.vkCmdBindDescriptorSets(cb, bp, l, 0, 1, &set, 0, NULL); return;
     }
@@ -548,7 +547,6 @@ void vka_enc_stop(void) {
     vka_enc_sync();
     atomic_store(&g_ecb, VK_NULL_HANDLE);
 }
-uint64_t vka_enc_total(void) { return g_n_total; }
 int vka_enc_on(void) { return atomic_load_explicit(&g_ecb, memory_order_relaxed) != VK_NULL_HANDLE; }
 // fn(arg copy) on the encoder thread, in order with the deferred calls (1); 0 = the encoder is off: the caller makes the call itself
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {

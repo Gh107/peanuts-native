@@ -430,8 +430,6 @@ pub struct PnLiveControls {
     pub pass_keep: AtomicBool,
     /// `DM_VK_VB_FILTER`: filter redundant vertex/index buffer binds (default `true`).
     pub vb_filter: AtomicBool,
-    /// `DM_VK_INSTANCE`: batch repeated indexed draws into instanced draws (default `false`).
-    pub instance_draws: AtomicBool,
     /// `DM_VK_VIN_SKIP`: memoize vertex input state across draws (default `true`).
     pub vin_skip: AtomicBool,
     /// `DM_VK_VATTR_CLEAR`: clear trailing vertex attributes on bind (default `true`).
@@ -795,7 +793,6 @@ impl PnLiveControls {
             prof: AtomicBool::new(false),
             pass_keep: AtomicBool::new(true),
             vb_filter: AtomicBool::new(true),
-            instance_draws: AtomicBool::new(false),
             vin_skip: AtomicBool::new(true),
             vattr_clear: AtomicBool::new(true),
             ub_defer: AtomicBool::new(true),
@@ -1274,9 +1271,6 @@ impl PnLiveControls {
             }
             "DM_VK_VB_FILTER" => {
                 self.vb_filter.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
-            }
-            "DM_VK_INSTANCE" => {
-                self.instance_draws.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_VIN_SKIP" => {
                 self.vin_skip.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
@@ -2008,7 +2002,6 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_DYN_FILTER",
     "DM_VK_PASS_KEEP",
     "DM_VK_VB_FILTER",
-    "DM_VK_INSTANCE",
     "DM_VK_VIN_SKIP",
     "DM_VK_VATTR_CLEAR",
     "DM_VK_UB_DEFER",

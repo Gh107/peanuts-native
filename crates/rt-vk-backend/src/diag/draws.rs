@@ -3,8 +3,7 @@
 //! What the draws are: counted by shader, dropped by shader, or logged with their state.
 //!
 //! `DM_VK_SHADER_STATS=1` (live): draws and vertices per vertex / pixel / geometry shader triple, the top ones logged every
-//! 2 s as per-second rates (`shader stats`), to find which shaders a slow scene spends its GPU time on. Joined draws of an
-//! instanced run count under the run's shaders.
+//! 2 s as per-second rates (`shader stats`), to find which shaders a slow scene spends its GPU time on.
 //!
 //! `DM_VK_SKIP_FS=<key>[,…]` (live, up to 8): drops all draws of those pixel shaders. Players use it: Hidden layers off (the
 //! Speedhack) sets it to the profile's `skip_layers`, layers the picture covers anyway. So it has a path of its own
@@ -57,7 +56,6 @@ struct ShaderSet {
     keys: [u64; 3],
     draws: f64,
     verts: f64,
-    joined: f64,
     indirect: f64,
     instances: f64,
 }
@@ -66,7 +64,6 @@ struct ShaderSet {
 pub(super) struct ShaderStats {
     sets: Vec<ShaderSet>,
     used: usize,
-    last: Option<usize>,
     since: Option<u64>,
     ticks: u64,
 }
@@ -100,8 +97,7 @@ impl ShaderStats {
             d.stage(1).unwrap_or(1),
             d.stage(2).unwrap_or_default(),
         ];
-        self.last = self.slot(keys);
-        if let Some(i) = self.last {
+        if let Some(i) = self.slot(keys) {
             let s = &mut self.sets[i];
             let instances = f64::from(d.instances.max(1));
             s.draws += 1.0;
@@ -112,19 +108,6 @@ impl ShaderStats {
                 s.verts += f64::from(d.count.max(0)) * instances;
             }
         }
-        self.tick(h, now);
-    }
-
-    /// A draw joined to the instanced run before it.
-    pub fn joined(&mut self, h: &PnVkbDiagHost, count: i32, now: u64) {
-        let Some(i) = self.last else {
-            return;
-        };
-        let s = &mut self.sets[i];
-        s.draws += 1.0;
-        s.joined += 1.0;
-        s.instances += 1.0;
-        s.verts += f64::from(count.max(0));
         self.tick(h, now);
     }
 
@@ -147,7 +130,7 @@ impl ShaderStats {
         let verts: f64 = top.iter().map(|s| s.verts).sum();
         top.sort_by(|a, b| b.verts.total_cmp(&a.verts));
         h.log(format!(
-            "shader stats: {} shader sets, {:.0} draws/s, {:.1} M vertices/s; top by vertices (draws/s, M vertices/s, vertices a draw, joined runs %, indirect %, instances a draw):",
+            "shader stats: {} shader sets, {:.0} draws/s, {:.1} M vertices/s; top by vertices (draws/s, M vertices/s, vertices a draw, indirect %, instances a draw):",
             top.len(),
             draws / sec,
             verts / sec / 1e6
@@ -156,12 +139,11 @@ impl ShaderStats {
             let [vs, fs, gs] = s.keys;
             let a_draw = |v: f64| if s.draws == 0.0 { 0.0 } else { v / s.draws };
             h.log(format!(
-                "shader stats: vs {vs:016x} fs {fs:016x}{}: {:.0}, {:.2}, {:.0}, {:.0}%, {:.0}%, {:.1}",
+                "shader stats: vs {vs:016x} fs {fs:016x}{}: {:.0}, {:.2}, {:.0}, {:.0}%, {:.1}",
                 if gs != 0 { " +gs" } else { "" },
                 s.draws / sec,
                 s.verts / sec / 1e6,
                 a_draw(s.verts),
-                a_draw(100.0 * s.joined),
                 a_draw(100.0 * s.indirect),
                 a_draw(s.instances)
             ));
@@ -625,16 +607,6 @@ pub unsafe extern "C" fn pn_vkb_diag_draw(mask: u32, d: *const PnVkbDraw) -> boo
         0
     };
     with(|h, d| d.draws.draw(h, mask, draw, now))
-}
-
-/// A draw of `count` vertices joined the instanced run before it ([`PN_VKB_DIAG_SHADER_STATS`]).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_diag_draw_joined(count: i32) {
-    with(|h, d| {
-        if stats_on(h) {
-            d.draws.stats.joined(h, count, now_ns());
-        }
-    });
 }
 
 /// Takes one line of the `rt log` budget (`DM_VK_RT_LOG_LINES`, default 400); false = none left.

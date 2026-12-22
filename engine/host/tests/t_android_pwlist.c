@@ -40,7 +40,7 @@ static void test_records(void) {
     CHECK(vka_pw_rec_ok(&m, (const uint8_t *)&k) && vka_pw_rec_ok(&mt, (const uint8_t *)&k), "mesh records");
     pwrec bad = m; bad.key[1] = 0; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a mesh record needs its fragment shader");
     bad = m; bad.key[3] = 7; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a mesh record has three slots");
-    bad = m; bad.inst[0] = 1; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a mesh record is never instanced");
+    bad = g; bad.inst[1] = 1; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "an instanced pipeline (removed 2026-12-22) of an older list is skipped");
     bad = g; bad.kind = 3; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "an unknown kind is skipped (a newer host's)");
     bad = c; bad.klen = 8; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a compute record has no key bytes");
     bad = g; bad.klen = 8; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a key cut short");

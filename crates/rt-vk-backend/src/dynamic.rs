@@ -462,7 +462,7 @@ mod tests {
         let (mut held, mut d) = (nothing_held(), Draw::new());
         d.state.ds |= 1; // LESS
         draw(&mut held, &mut d);
-        assert_eq!((held.dt, held.dc), (1, 1));
+        assert_eq!((held.dt, held.dw, held.dc), (1, 1, 1));
         d.pass.df = 0;
         draw(&mut held, &mut d);
         assert_eq!((held.dt, held.dc), (0, VK_ALWAYS), "no depth target");
@@ -470,6 +470,7 @@ mod tests {
         d.state.ds &= !1;
         draw(&mut held, &mut d);
         assert_eq!((held.dt, held.dc), (0, VK_ALWAYS), "the test off");
+        assert_eq!(held.dw, 0, "without a test nothing is written");
         d.live.depth_off_op.store(0, Relaxed);
         draw(&mut held, &mut d);
         assert_eq!((held.dt, held.dc), (0, 1), "DM_VK_DEPTH_OFF_OP=0");

@@ -418,14 +418,6 @@ fn shader_stats() {
             same_as_c("stats", &log);
             break;
         }
-        if i % 2 != 0 {
-            d.draws.stats.joined(&h, 7, now());
-            let log = w.log();
-            if !log.is_empty() {
-                same_as_c("stats", &log);
-                break;
-            }
-        }
     }
 }
 

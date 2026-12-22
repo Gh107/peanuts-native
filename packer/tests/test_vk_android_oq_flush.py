@@ -66,7 +66,6 @@ static int oq_on(void) { return g_oq; }
 
 static pop g_post[64]; static int g_npost;
 static void post(pop o) { assert(g_npost < 64); g_post[g_npost++] = o; }
-static void vka_draw_run_break(void) {}
 static int vka_rp_depth(uint32_t *w, uint32_t *h) { (void)w; (void)h; return 0; }
 static void vka_rp_end(void) {}
 static void vka_rp_end_why(unsigned why) { (void)why; }
