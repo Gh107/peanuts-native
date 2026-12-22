@@ -1497,6 +1497,41 @@ fn rejudge_fixture_matrix() {
 }
 
 #[test]
+fn committed_baselines_cover_registry_scenarios() {
+    let repo = repo_root();
+    let scenarios = load_scenarios_default(&repo);
+    // A scenario marked `new = true` may be absent from a baseline (a baseline that has it makes it
+    // required), so only the other scenarios must be there, in registry order.
+    let required: Vec<&str> = scenarios
+        .iter()
+        .filter(|(_, scenario)| !scenario.new)
+        .map(|(id, _)| id)
+        .collect();
+    let registry: Vec<&str> = scenarios.ids().collect();
+    for key in ["qualcommstock", "qualcommstock-sim"] {
+        let report =
+            Report::load(&common::live_baseline_path(&repo, key)).expect("live baseline loads");
+        let actual: Vec<&str> = report
+            .results()
+            .iter()
+            .map(|row| row["id"].as_str().expect("id"))
+            .collect();
+        let in_registry_order: Vec<&str> = registry
+            .iter()
+            .copied()
+            .filter(|id| actual.contains(id))
+            .collect();
+        assert_eq!(
+            actual, in_registry_order,
+            "{key}: unknown id or out of order"
+        );
+        for id in &required {
+            assert!(actual.contains(id), "{key}: missing scenario {id}");
+        }
+    }
+}
+
+#[test]
 fn rejudge_proof_commands() {
     let repo = repo_root();
     let temp = TempDir::new("proof");

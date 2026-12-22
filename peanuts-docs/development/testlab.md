@@ -153,9 +153,9 @@ recaptured. Reports are written under `build/testlab/reports/` and logs under `b
 The device runner compares a report with `tests/conformance/baselines/<device_key>.json` when that file exists. A
 run whose scenario or device matches a known failure in `tests/conformance/known/` is reported as `KNOWN`; charging
 differences only warn, while a `performance_mode` mismatch or thermal throttling turns a tracked regression into
-`REGRESSION?`. A crash of `nxconformance` without a report is a `NEW-FAIL` for the device run. The committed RP6
-baselines are report fixtures without a build `commit` field; live device reports record the commit they were built
-from.
+`REGRESSION?`. A crash of `nxconformance` without a report is a `NEW-FAIL` for the device run. A committed baseline
+records the app version and the commit it was built from, and its `.state.json` sidecar the device state it was
+captured in.
 
 ## Matrix and certified devices
 

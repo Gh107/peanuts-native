@@ -1078,5 +1078,19 @@ class BaselineVariantTests(unittest.TestCase):
             self.assertIn("WARN legacy report", out)
 
 
+class CommittedBaselineTests(unittest.TestCase):
+    def test_committed_rp6_baselines_cover_registry_scenarios(self):
+        registry = tomllib.loads((CONFORMANCE / "scenarios.toml").read_text(encoding="utf-8"))["scenario"]
+        ids = testlab.scenario_ids(CONFORMANCE / "scenarios.toml")
+        self.assertTrue(ids)
+        # A scenario marked `new = true` may be absent from a baseline; the others must be there.
+        required = [sid for sid in ids if not registry[sid].get("new", False)]
+        for key in ("qualcommstock", "qualcommstock-sim"):
+            report = json.loads((BASELINES / f"{key}.json").read_text(encoding="utf-8"))
+            actual = [entry["id"] for entry in report["results"]]
+            self.assertEqual(actual, [sid for sid in ids if sid in actual], key)
+            self.assertLessEqual(set(required), set(actual), key)
+
+
 if __name__ == "__main__":
     unittest.main()
