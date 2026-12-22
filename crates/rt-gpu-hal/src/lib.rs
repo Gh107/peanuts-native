@@ -44,7 +44,8 @@ pub use caps_off::{
 };
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
 pub use present_policy::{
-    pn_hal_acq_timeout, pn_hal_fit_rect, pn_hal_fit_size, PN_HAL_ACQ_TIMEOUTS,
+    pn_hal_acq_timeout, pn_hal_fit_rect, pn_hal_fit_size, pn_hal_pick_present_mode,
+    PN_HAL_ACQ_TIMEOUTS, PN_VK_PRESENT_MODE_FIFO_KHR, PN_VK_PRESENT_MODE_MAILBOX_KHR,
 };
 pub use prep_guard::{
     pn_prep_budget_step, pn_prep_gone, pn_prep_gone_any, pn_prep_open, pn_prep_skip, pn_prep_slot,

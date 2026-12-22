@@ -6,6 +6,25 @@
 /// Consecutive `VK_TIMEOUT` acquire results before recreating the swapchain.
 pub const PN_HAL_ACQ_TIMEOUTS: i32 = 3;
 
+/// `VkPresentModeKHR` value for `VK_PRESENT_MODE_MAILBOX_KHR`.
+pub const PN_VK_PRESENT_MODE_MAILBOX_KHR: u32 = 1;
+
+/// `VkPresentModeKHR` value for `VK_PRESENT_MODE_FIFO_KHR`.
+pub const PN_VK_PRESENT_MODE_FIFO_KHR: u32 = 2;
+
+/// Select the swapchain present mode (`VkPresentModeKHR`).
+///
+/// Returns [`PN_VK_PRESENT_MODE_MAILBOX_KHR`] (`1`) only when both requested
+/// and supported by the surface; otherwise returns [`PN_VK_PRESENT_MODE_FIFO_KHR`] (`2`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_pick_present_mode(want_mailbox: bool, has_mailbox: bool) -> u32 {
+    if want_mailbox && has_mailbox {
+        PN_VK_PRESENT_MODE_MAILBOX_KHR
+    } else {
+        PN_VK_PRESENT_MODE_FIFO_KHR
+    }
+}
+
 /// Track consecutive `VK_TIMEOUT` results from `vkAcquireNextImageKHR`.
 ///
 /// Resets `*n` to `0` when `timed_out` is `false`. Otherwise increments `*n`
@@ -125,6 +144,14 @@ mod tests {
             pn_hal_fit_rect(ew, eh, cw, ch, stretch, size_pct, place_x, place_y, r.as_mut_ptr());
         }
         r
+    }
+
+    #[test]
+    fn pick_present_mode_truth_table() {
+        assert_eq!(pn_hal_pick_present_mode(false, false), PN_VK_PRESENT_MODE_FIFO_KHR);
+        assert_eq!(pn_hal_pick_present_mode(false, true), PN_VK_PRESENT_MODE_FIFO_KHR);
+        assert_eq!(pn_hal_pick_present_mode(true, false), PN_VK_PRESENT_MODE_FIFO_KHR);
+        assert_eq!(pn_hal_pick_present_mode(true, true), PN_VK_PRESENT_MODE_MAILBOX_KHR);
     }
 
     #[test]

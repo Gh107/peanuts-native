@@ -2229,6 +2229,10 @@ typedef struct PnPresentConfig {
      * `DM_VK_PRESENT_TL_NO_PREWAIT`: skip CPU prewait under host-signalled timelines (default `false`).
      */
     bool tl_no_prewait;
+    /**
+     * `DM_VK_MAILBOX`: opt-in `VK_PRESENT_MODE_MAILBOX_KHR` swapchain mode when supported (default `false`).
+     */
+    bool mailbox;
 } PnPresentConfig;
 
 /**

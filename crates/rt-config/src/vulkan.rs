@@ -317,6 +317,8 @@ pub struct PnPresentConfig {
     pub dm_fps: i32,
     /// `DM_VK_PRESENT_TL_NO_PREWAIT`: skip CPU prewait under host-signalled timelines (default `false`).
     pub tl_no_prewait: bool,
+    /// `DM_VK_MAILBOX`: opt-in `VK_PRESENT_MODE_MAILBOX_KHR` swapchain mode when supported (default `false`).
+    pub mailbox: bool,
 }
 
 impl Default for PnPresentConfig {
@@ -328,6 +330,7 @@ impl Default for PnPresentConfig {
             test_hang_at: 600,
             dm_fps: 0,
             tl_no_prewait: false,
+            mailbox: false,
         }
     }
 }

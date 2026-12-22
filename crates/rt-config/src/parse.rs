@@ -587,6 +587,9 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_PRESENT_TL_NO_PREWAIT") {
             self.present.tl_no_prewait = parse_c_bool(&v).unwrap_or(false);
         }
+        if let Some(v) = get_nonempty("DM_VK_MAILBOX") {
+            self.present.mailbox = parse_c_bool(&v).unwrap_or(false);
+        }
         if let Some(v) = get_nonempty("DM_VK_TEST_HANG") {
             let mut it = v.split(',');
             if let Some(m) = it.next().and_then(parse_c_i32) {

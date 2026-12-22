@@ -467,6 +467,7 @@ DM_VK_LC_GLOBAL	developer	Graphics			text			both
 DM_VK_LOG_FROM	developer	Diagnostics			text			both						
 DM_VK_LOG_LINES	developer	Diagnostics			text			both						
 DM_VK_LRZ_TOUCH	developer	Graphics			text			both						
+DM_VK_MAILBOX	developer	Graphics			text			both						
 DM_VK_MAPS	developer	Graphics			text			both						
 DM_VK_MAPS_BUDGET	developer	Graphics			text			both						
 DM_VK_MAPS_HIST	developer	Diagnostics			text			both						

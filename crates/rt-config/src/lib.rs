@@ -478,6 +478,8 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<PnGpuFloorPolicy>(), size_of::<u8>());
         assert_eq!(size_of::<PnConfigStrId>(), size_of::<u32>());
         assert_eq!(size_of::<PnVulkanDevConfig>() % align_of::<PnVulkanDevConfig>(), 0);
+        assert_eq!(size_of::<PnPresentConfig>(), 24);
+        assert_eq!(align_of::<PnPresentConfig>(), 4);
         assert_eq!(size_of::<PnPresentConfig>() % align_of::<PnPresentConfig>(), 0);
         assert_eq!(size_of::<PnPsoConfig>() % align_of::<PnPsoConfig>(), 0);
         assert_eq!(size_of::<PnDrawConfig>() % align_of::<PnDrawConfig>(), 0);
@@ -710,5 +712,25 @@ thermal_cap_30fps = true
         assert_eq!(pso.effective_prefetch_mode(1, 6144, false), 1);
         assert_eq!(pso.effective_prefetch_mode(1, 8192, false), 1);
         assert_eq!(pso.effective_prefetch_mode(1, 4096, true), 1);
+    }
+
+    #[test]
+    fn present_mailbox_config_parsing_and_layout() {
+        let def = PnPresentConfig::default();
+        assert!(!def.mailbox);
+        assert_eq!(size_of::<PnPresentConfig>(), 24);
+        assert_eq!(align_of::<PnPresentConfig>(), 4);
+
+        let parse_mailbox = |val: Option<&str>| {
+            let mut cfg = PnEngineConfig::default();
+            cfg.apply_env_with(|k| (k == "DM_VK_MAILBOX").then(|| val.unwrap_or_default().to_owned()));
+            cfg.present.mailbox
+        };
+
+        assert!(!parse_mailbox(None));
+        assert!(parse_mailbox(Some("1")));
+        assert!(parse_mailbox(Some("true")));
+        assert!(!parse_mailbox(Some("0")));
+        assert!(!parse_mailbox(Some("invalid")));
     }
 }

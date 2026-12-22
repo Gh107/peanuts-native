@@ -234,6 +234,16 @@
  */
 #define PN_HAL_ACQ_TIMEOUTS 3
 
+/**
+ * `VkPresentModeKHR` value for `VK_PRESENT_MODE_MAILBOX_KHR`.
+ */
+#define PN_VK_PRESENT_MODE_MAILBOX_KHR 1
+
+/**
+ * `VkPresentModeKHR` value for `VK_PRESENT_MODE_FIFO_KHR`.
+ */
+#define PN_VK_PRESENT_MODE_FIFO_KHR 2
+
 enum PnThermalLevel
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -1305,6 +1315,14 @@ bool pn_prep_skip(uint64_t h);
  * `in_ptr` must be null or point to a valid, aligned `PnPrepBudgetInput`.
  */
 struct PnPrepBudgetDecision pn_prep_budget_step(const struct PnPrepBudgetInput *in_ptr);
+
+/**
+ * Select the swapchain present mode (`VkPresentModeKHR`).
+ *
+ * Returns [`PN_VK_PRESENT_MODE_MAILBOX_KHR`] (`1`) only when both requested
+ * and supported by the surface; otherwise returns [`PN_VK_PRESENT_MODE_FIFO_KHR`] (`2`).
+ */
+uint32_t pn_hal_pick_present_mode(bool want_mailbox, bool has_mailbox);
 
 /**
  * Track consecutive `VK_TIMEOUT` results from `vkAcquireNextImageKHR`.
