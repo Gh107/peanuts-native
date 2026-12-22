@@ -34,6 +34,7 @@ pub mod quad_shfl;
 pub mod relay_cache;
 pub mod replay;
 mod shader_library;
+pub mod shard_idx;
 pub mod spec_freeze;
 mod stamp;
 pub mod subgroup_rows;
@@ -98,6 +99,12 @@ pub use relay_cache::{
 pub use replay::{
     pn_pso_dual_src_alloc, pn_pso_fs_scan, pn_pso_pool_fb_alloc, pn_pso_precise_depth_alloc,
     pn_pso_spec_freeze_alloc, pn_pso_vin_retype_alloc,
+};
+pub use shard_idx::{
+    PN_PSO_SHARD_IDX_MAX_ENTRIES, PN_PSO_SHARD_IDX_VERSION, pick_victim, plan_cold_scan,
+    pn_pso_shard_idx_count, pn_pso_shard_idx_load, pn_pso_shard_idx_lookup, pn_pso_shard_idx_op,
+    pn_pso_shard_idx_plan, pn_pso_shard_idx_record, pn_pso_shard_idx_reset, pn_pso_shard_idx_save,
+    pn_pso_shard_idx_shift_pending, pn_pso_shard_pick_victim,
 };
 pub use spec_freeze::{pn_pso_spec_freeze, spec_fold, spec_freeze, spec_set};
 pub use subgroup_rows::{pn_pso_subgroup_rows, subgroup_rows};

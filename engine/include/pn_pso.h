@@ -90,6 +90,16 @@
  */
 #define PN_PSO_INIT_DEMOTE_KILL 16
 
+/**
+ * Binary format version for `<parts>.sidx` sidecar files.
+ */
+#define PN_PSO_SHARD_IDX_VERSION 1
+
+/**
+ * Maximum number of `(kind, key) -> shard_idx` entries kept in memory or loaded from disk.
+ */
+#define PN_PSO_SHARD_IDX_MAX_ENTRIES 262144
+
 typedef enum PnStampDecision {
     VKA_PCK_SAME,
     VKA_PCK_CARRIED,
@@ -1103,6 +1113,93 @@ bool pn_shlib_decode(const uint8_t *m,
                      size_t (*decompress)(void*, size_t, const void*, size_t),
                      char *err,
                      size_t cap);
+
+/**
+ * Clears all entries from the process-wide shader-key-to-shard index.
+ */
+void pn_pso_shard_idx_reset(void);
+
+/**
+ * Loads a `<parts>.sidx` sidecar file into the process-wide index.
+ *
+ * Returns `false` if `path` is null, invalid, corrupt, truncated, or oversized; on failure the
+ * existing in-memory index is left unchanged.
+ *
+ * # Safety
+ * `path` must be null or a valid NUL-terminated string.
+ */
+bool pn_pso_shard_idx_load(const char *path);
+
+/**
+ * Atomically saves the committed entries of the process-wide index to `<parts>.sidx` at `path`.
+ *
+ * Encodes under the read lock and performs all file I/O and `sync_all` after releasing the lock.
+ *
+ * # Safety
+ * `path` must be null or a valid NUL-terminated string.
+ */
+bool pn_pso_shard_idx_save(const char *path);
+
+/**
+ * Records `(kind, key) -> shard_idx` as pending for an active in-flight shard (bounded to
+ * [`PN_PSO_SHARD_IDX_MAX_ENTRIES`]). Pending entries are not persisted until their shard is
+ * committed via [`pn_pso_shard_idx_op`].
+ */
+void pn_pso_shard_idx_record(uint8_t kind, uint64_t key, uint16_t shard_idx);
+
+/**
+ * Drops pending entries for an empty shard `dropped_idx` and shifts higher pending shard indices
+ * down by 1 so they match `g_shards[]` after skipping the empty flush.
+ */
+void pn_pso_shard_idx_shift_pending(uint16_t dropped_idx);
+
+/**
+ * Looks up `(kind, key)` in the process-wide index, returning `shard_idx` or `-1` if missing.
+ */
+int32_t pn_pso_shard_idx_lookup(uint8_t kind, uint64_t key);
+
+/**
+ * Returns the number of unique entries currently stored in the process-wide index.
+ */
+uint32_t pn_pso_shard_idx_count(void);
+
+/**
+ * C ABI of [`pick_victim`]: returns the open shard index to evict when `open_count >= cap`,
+ * or `-1` when no eviction is needed or pointers are null.
+ *
+ * # Safety
+ * When `n > 0`, `last_used` must point to `n` readable `u64` values and `is_open` must point
+ * to `n` readable `u8` flags.
+ */
+int32_t pn_pso_shard_pick_victim(const uint64_t *last_used,
+                                 const uint8_t *is_open,
+                                 uint32_t n,
+                                 uint32_t cap);
+
+/**
+ * C ABI of [`plan_cold_scan`]: writes the inclusive `[lo, hi]` shard range and returns the max
+ * cold-shard probe budget (`0` = skip cold scan completely).
+ *
+ * # Safety
+ * `out_lo` and `out_hi` must be valid writable pointers (or null, in which case `0` is returned).
+ */
+int32_t pn_pso_shard_idx_plan(int32_t n_shards,
+                              int32_t cap,
+                              bool is_sync_frame,
+                              uint8_t kind,
+                              uint64_t key,
+                              int32_t *out_lo,
+                              int32_t *out_hi);
+
+/**
+ * Performs a sidecar operation on `<parts_path>.sidx`: `op < 0` removes the file and resets the
+ * index, `op == 0` loads the file outside the lock, and `op >= 1` commits pending entries up to
+ * shard `op - 1`, encodes under the lock, and atomically writes outside the lock when non-empty.
+ *
+ * # Safety
+ * `parts_path` must be null or a valid NUL-terminated string.
+ */
+void pn_pso_shard_idx_op(const char *parts_path, int32_t op);
 
 /**
  * C ABI of [`spec_freeze`]. Writes the rewritten module into `out` (room for `out_cap` words; the result is never

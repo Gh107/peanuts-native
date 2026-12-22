@@ -837,7 +837,7 @@ static pthread_cond_t g_lib_cv = PTHREAD_COND_INITIALIZER;
 // compile and never a wait for another thread's: VK_NULL_HANDLE then, the entry left free; LM_DISCARD (the preparing step and the prefetch, prog_parts): compiled
 // into the driver's cache and destroyed, the maps untouched (a game has tens of thousands of shader parts and draws with a few hundred). The shader parts go into
 // their own cache (g_pcl, pcl_open), saved apart from the pipelines' cache (pcl_save: every 30 s of the preparing step and at its end, then when the background thread has caught up)
-enum { LM_MAKE, LM_FETCH, LM_DISCARD };
+enum { LM_MAKE, LM_FETCH, LM_DISCARD, LM_MAKE_SYNC };
 static VkPipelineCache g_pcl; static _Atomic uint64_t g_pcl_made, g_ft_n, g_ft_miss, g_ft_ns, g_ft_max_ns;
 static pthread_rwlock_t g_pcl_rw = PTHREAD_RWLOCK_INITIALIZER;
 static size_t g_pcl_bytes;
@@ -859,7 +859,7 @@ typedef struct {
 } pp_shard_ent;
 static pp_shard_ent g_shards[PP_MAX_SHARDS];
 static int g_nshards;
-static uint32_t g_pcl_shard_next;
+static uint32_t g_pcl_shard_next, g_pcl_active_idx;
 static _Atomic uint64_t g_shard_lru_clock;
 static int g_shard_lru_cap = PP_SHARD_LRU_LOW;
 static VkPipelineCache g_pcl_active;
@@ -905,13 +905,20 @@ static int shards_probe_open_locked(const VkGraphicsPipelineCreateInfo *ci, VkPi
     return 0;
 }
 
-static int shards_probe_cold(const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p, VkResult *out_r) {
+static VkResult create_timed(VkPipelineCache c, const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p, const char *what, uint64_t vs, uint64_t fs) {
+    int bs = (what && !(ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)) ? build_begin(what, vs, fs) : -1;
+    VkResult r = vk.vkCreateGraphicsPipelines(V.dev, c, 1, ci, NULL, p);
+    if (bs >= 0) build_end(bs);
+    return r;
+}
+static int shards_probe_cold(int kind, uint64_t sh_key, int is_sync_frame, const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p, VkResult *out_r) {
     int cap = g_shard_lru_cap > 0 ? g_shard_lru_cap : PP_SHARD_LRU_LOW;
-    int n = 0;
     pthread_rwlock_rdlock(&g_pcl_rw);
-    n = g_nshards;
+    int n = g_nshards;
     pthread_rwlock_unlock(&g_pcl_rw);
-    for (int i = n - 1; i >= 0; i--) {
+    int lo = 0, hi = -1;
+    int budget = pn_pso_shard_idx_plan(n, cap, is_sync_frame != 0, (uint8_t)kind, sh_key, &lo, &hi);
+    for (int i = hi; i >= lo && budget > 0; i--) {
         char path[1200];
         pthread_rwlock_rdlock(&g_pcl_rw);
         if (i >= g_nshards || g_shards[i].merged || g_shards[i].cache) {
@@ -920,6 +927,7 @@ static int shards_probe_cold(const VkGraphicsPipelineCreateInfo *ci, VkPipeline 
         }
         memcpy(path, g_shards[i].path, sizeof path);
         pthread_rwlock_unlock(&g_pcl_rw);
+        budget--;
         size_t sz = 0;
         VkPipelineCache nc = VK_NULL_HANDLE;
         if (!shard_open_file(path, &sz, &nc)) continue;
@@ -927,19 +935,24 @@ static int shards_probe_cold(const VkGraphicsPipelineCreateInfo *ci, VkPipeline 
             vk.vkDestroyPipelineCache(V.dev, nc, NULL);
             return 0;
         }
+        VkResult r = shard_try_one(nc, ci, 1, p);
+        if (r != VK_SUCCESS) {
+            vk.vkDestroyPipelineCache(V.dev, nc, NULL);
+            if (r == VK_PIPELINE_COMPILE_REQUIRED) continue;
+            *out_r = r;
+            return 1;
+        }
         VkPipelineCache evict = VK_NULL_HANDLE;
         int installed = 0;
         pthread_rwlock_wrlock(&g_pcl_rw);
         if (i < g_nshards && !g_shards[i].merged && !g_shards[i].cache) {
-            int open_n = 0, victim = -1;
-            uint64_t oldest = UINT64_MAX;
+            uint64_t lu[PP_MAX_SHARDS]; uint8_t op[PP_MAX_SHARDS];
             for (int j = 0; j < g_nshards; j++) {
-                if (!g_shards[j].cache) continue;
-                open_n++;
-                uint64_t lu = atomic_load_explicit(&g_shards[j].last_used, memory_order_relaxed);
-                if (lu < oldest) { oldest = lu; victim = j; }
+                op[j] = g_shards[j].cache != VK_NULL_HANDLE;
+                lu[j] = atomic_load_explicit(&g_shards[j].last_used, memory_order_relaxed);
             }
-            if (open_n >= cap && victim >= 0) {
+            int victim = pn_pso_shard_pick_victim(lu, op, (uint32_t)g_nshards, (uint32_t)cap);
+            if (victim >= 0) {
                 evict = g_shards[victim].cache;
                 g_shards[victim].cache = VK_NULL_HANDLE;
             }
@@ -949,56 +962,23 @@ static int shards_probe_cold(const VkGraphicsPipelineCreateInfo *ci, VkPipeline 
             installed = 1;
         }
         pthread_rwlock_unlock(&g_pcl_rw);
-        if (evict) {
-            vk.vkDestroyPipelineCache(V.dev, evict, NULL);
-        }
-        if (!installed) {
-            vk.vkDestroyPipelineCache(V.dev, nc, NULL);
-            continue;
-        }
-        pthread_rwlock_rdlock(&g_pcl_rw);
-        VkPipelineCache sc = i < g_nshards ? g_shards[i].cache : VK_NULL_HANDLE;
-        VkResult r = sc ? shard_try_one(sc, ci, 1, p) : VK_PIPELINE_COMPILE_REQUIRED;
-        pthread_rwlock_unlock(&g_pcl_rw);
-        if (r != VK_PIPELINE_COMPILE_REQUIRED) {
-            *out_r = r;
-            return 1;
-        }
+        if (evict) vk.vkDestroyPipelineCache(V.dev, evict, NULL);
+        if (!installed) vk.vkDestroyPipelineCache(V.dev, nc, NULL);
+        *out_r = r;
+        return 1;
     }
     return 0;
 }
-
-static VkResult parts_create(int cache_mode, const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p) {
-    if (cache_mode < 0) return vk.vkCreateGraphicsPipelines(V.dev, VK_NULL_HANDLE, 1, ci, NULL, p);
-    if (cache_mode == 0) return vk.vkCreateGraphicsPipelines(V.dev, g_pc, 1, ci, NULL, p);
+static VkResult parts_create(int cache_mode, int kind, uint64_t vs, uint64_t fs, int is_sync,
+                             const char *what, const VkGraphicsPipelineCreateInfo *ci, VkPipeline *p) {
+    if (cache_mode <= 0) return create_timed(cache_mode < 0 ? VK_NULL_HANDLE : g_pc, ci, p, what, vs, fs);
+    uint64_t sh_key = kind == L_PRE ? vs : kind == L_FS ? fs : (vs ^ (fs * 0x9e3779b97f4a7c15ull));
     int ig = atomic_load_explicit(&g_pcl_ig, memory_order_acquire);
     int is_fetch = (ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
     pthread_rwlock_rdlock(&g_pcl_rw);
-    VkPipelineCache pcl = g_pcl;
-    VkPipelineCache act = g_pcl_active;
-    if (!ig) {
-        if (act) {
-            VkResult r;
-            if (pcl) {
-                r = shard_try_one(pcl, ci, 1, p);
-                if (r != VK_PIPELINE_COMPILE_REQUIRED) {
-                    pthread_rwlock_unlock(&g_pcl_rw);
-                    return r;
-                }
-            }
-            if (shards_probe_open_locked(ci, p, &r)) {
-                pthread_rwlock_unlock(&g_pcl_rw);
-                return r;
-            }
-            r = vk.vkCreateGraphicsPipelines(V.dev, act, 1, ci, NULL, p);
-            pthread_rwlock_unlock(&g_pcl_rw);
-            return r;
-        }
-        if (!pcl) {
-            pthread_rwlock_unlock(&g_pcl_rw);
-            return vk.vkCreateGraphicsPipelines(V.dev, g_pc, 1, ci, NULL, p);
-        }
-        VkResult r = vk.vkCreateGraphicsPipelines(V.dev, pcl, 1, ci, NULL, p);
+    VkPipelineCache pcl = g_pcl, act = g_pcl_active;
+    if (!ig && !act) {
+        VkResult r = create_timed(pcl ? pcl : g_pc, ci, p, what, vs, fs);
         pthread_rwlock_unlock(&g_pcl_rw);
         return r;
     }
@@ -1014,14 +994,21 @@ static VkResult parts_create(int cache_mode, const VkGraphicsPipelineCreateInfo 
         pthread_rwlock_unlock(&g_pcl_rw);
         return r;
     }
+    if (!ig) {
+        r = create_timed(act, ci, p, what, vs, fs);
+        if (r == VK_SUCCESS && *p && sh_key && g_pcl_active_idx < PP_MAX_SHARDS && !is_fetch)
+            pn_pso_shard_idx_record((uint8_t)kind, sh_key, (uint16_t)g_pcl_active_idx);
+        pthread_rwlock_unlock(&g_pcl_rw);
+        return r;
+    }
     pthread_rwlock_unlock(&g_pcl_rw);
     if (!is_fetch && g_pcl_dt) {
         VkResult dr = shard_try_one(g_pcl_dt, ci, 1, p);
         if (dr != VK_PIPELINE_COMPILE_REQUIRED) return dr;
     }
-    if (!is_fetch && shards_probe_cold(ci, p, &r)) return r;
+    if (!is_fetch && shards_probe_cold(kind, sh_key, is_sync, ci, p, &r)) return r;
     *p = VK_NULL_HANDLE;
-    return vk.vkCreateGraphicsPipelines(V.dev, g_pcl_dt ? g_pcl_dt : g_pc, 1, ci, NULL, p);   // (a fetch keeps its FAIL flag: from the delta or not at all)
+    return create_timed(g_pcl_dt ? g_pcl_dt : g_pc, ci, p, what, vs, fs);
 }
 static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPipelineCreateInfo *ci, VkGraphicsPipelineLibraryFlagsEXT part, int *refused, uint64_t vs, uint64_t fs, int how) {   // how
     uint64_t h = fnv(key, klen, 1469598103934665603ull);
@@ -1031,7 +1018,7 @@ static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPip
     if (how == LM_DISCARD) {
         VkGraphicsPipelineLibraryCreateInfoEXT li = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT, .pNext = shp && (g_pre_adapt & A_NORI) ? NULL : ci->pNext, .flags = part};
         ci->pNext = &li; ci->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | (g_pre_adapt & A_RETAIN ? VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT : 0);
-        VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(pmode, ci, &p);   // PEANUTS: parts_create (the in-game cache)
+        VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(pmode, kind, vs, fs, 0, NULL, ci, &p);   // PEANUTS: parts_create (the in-game cache)
         ci->pNext = li.pNext;
         if (!r && p) {
             if (kind == L_PRE) atomic_store_explicit(&g_pre_discard_ok, 1, memory_order_relaxed);
@@ -1058,9 +1045,7 @@ static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPip
     ci->pNext = &li; ci->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | (g_pre_adapt & A_RETAIN ? VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT : 0)
                                   | (how == LM_FETCH ? VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT : 0);   // LM_FETCH
     uint64_t t0 = now_ns();
-    int bs = how == LM_FETCH ? -1 : build_begin(g_lib_name[kind], vs, fs);   // PEANUTS: (a fetch compiles nothing)
-    VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(shp && (g_pre_adapt & A_NOCACHE) ? -1 : pmode, ci, &p);   // PEANUTS: parts_create (the in-game cache)
-    if (bs >= 0) build_end(bs);   // PEANUTS
+    VkPipeline p = VK_NULL_HANDLE; VkResult r = parts_create(shp && (g_pre_adapt & A_NOCACHE) ? -1 : pmode, kind, vs, fs, how == LM_MAKE_SYNC, how == LM_FETCH ? NULL : g_lib_name[kind], ci, &p);   // PEANUTS: parts_create (the in-game cache)
     ci->pNext = li.pNext;
     double ms_ = (now_ns() - t0) / 1e6;
     int nofetch = how == LM_FETCH && (r || !p);   // not in the driver's cache (VK_PIPELINE_COMPILE_REQUIRED): the entry is left free
@@ -1162,10 +1147,10 @@ static unsigned pre_probe(const VkGraphicsPipelineCreateInfo *ci0, const pstate 
 // The parts of P, each made once; then the link. VK_NULL_HANDLE = a part failed (the caller makes the whole pipeline)
 // mode GPL_FETCH (the frame path): the shader parts from the maps or the driver's cache only (lib_make LM_FETCH), then the link; VK_NULL_HANDLE when
 // one of them would have to be compiled. GPL_SHADERS (prog_parts): only the shader parts, compiled into the driver's cache and destroyed; non-null when made
-enum { GPL_LINK, GPL_FETCH, GPL_SHADERS };
+enum { GPL_LINK, GPL_FETCH, GPL_SHADERS, GPL_LINK_SYNC };
 
 static VkPipeline gpl_link(pstate *P, const vka_gkey *k, int mode) {   // mode
-    int how = mode == GPL_FETCH ? LM_FETCH : mode == GPL_SHADERS ? LM_DISCARD : LM_MAKE;   // the shader parts' (the other parts are always made)
+    int how = mode == GPL_FETCH ? LM_FETCH : mode == GPL_SHADERS ? LM_DISCARD : mode == GPL_LINK_SYNC ? LM_MAKE_SYNC : LM_MAKE;   // the shader parts' (the other parts are always made)
     const vka_shader *pre0 = P->mesh ? P->sh[7] : P->sh[0];
     uint64_t vs_key = pre0 ? pre0->key : 0;
     uint64_t fs_key = P->sh[1] ? P->sh[1]->key : 0;
@@ -2454,6 +2439,7 @@ static void pcl_open(void) {
         else { have_any = 0; }   // started empty
     } else if (have_any && orig_total <= keep_max) kept = 1; else have_any = 0;   // kept (above)
     if (!have_any) {
+        pn_pso_shard_idx_op(g_pcl_path, -1);
         for (int i = 0; i < g_nshards; i++) unlink(g_shards[i].path);
         g_nshards = 0;
         g_pcl_shard_next = 0;
@@ -2535,6 +2521,7 @@ static void pcl_open(void) {
             }
             VLOG("shader parts cache: %d shard(s) (%.1f MiB) in bounded LRU (cap %d, %d open, %s)", g_nshards, (double)shard_bytes / 1048576.0, g_shard_lru_cap, opened, is_panvk ? "PanVK" : "RAM policy");
         }
+        pn_pso_shard_idx_op(g_pcl_path, 0);
     }
     g_pcl_bytes = g_pcl ? (n + merged_bytes) : 0;
     // the parts the last runs compiled while the game ran (<parts>.delta, pcl_save): merged into the main cache, which pcl_fold saves before the game. A delta that
@@ -2643,18 +2630,20 @@ static void pcl_save(int force) {
                 g_pcl_fold = 0;
                 g_pcl_bytes = n;
                 if (!pn_prep_gone_any()) {
-                    int left = 0;
+                    int left = 0, dropped = 0;
                     pthread_rwlock_wrlock(&g_pcl_rw);
                     for (int i = 0; i < g_nshards; i++) {
                         if (g_shards[i].merged) {
                             unlink(g_shards[i].path);
                             g_shards[i].merged = 0;
                             g_shards[i].bytes = 0;
+                            dropped = 1;
                         } else if (g_shards[i].bytes) {
                             g_shards[left++] = g_shards[i];
                         }
                     }
                     g_nshards = left;
+                    if (dropped || !left) pn_pso_shard_idx_op(g_pcl_path, -1);
                     if (!left) g_pcl_shard_next = 0;
                     pthread_rwlock_unlock(&g_pcl_rw);
                 }
@@ -2919,8 +2908,7 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
     VkPipelineCache next = VK_NULL_HANDLE;
     if (create_next) {
         VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &next)) next = VK_NULL_HANDLE;
-        if (!next) return 0;
+        if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &next) || !next) return 0;
     }
     if (pn_prep_gone_any()) {
         if (next) vk.vkDestroyPipelineCache(V.dev, next, NULL);
@@ -2928,14 +2916,14 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
     }
     pthread_rwlock_wrlock(&g_pcl_rw);
     uint32_t flush_low = pp_compute_low_locked(up);
+    uint32_t old_idx = g_pcl_active_idx;
     VkPipelineCache old = g_pcl_active;
     g_pcl_active = next;
+    if (next) g_pcl_active_idx++;
     pthread_rwlock_unlock(&g_pcl_rw);
     atomic_store(&g_pp_done_in_shard, 0);
     atomic_store(&g_pp_shard_bytes, 0);
-    int wrote_stamp = 0;
-    int shard_empty = 1;
-    int shard_cap_hit = 0;
+    int wrote_stamp = 0, shard_empty = 1, shard_cap_hit = 0;
     if (old) {
         size_t q = 0;
         VkResult gr = vk.vkGetPipelineCacheData(V.dev, old, &q, NULL);
@@ -2971,20 +2959,23 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                     if (n1 >= 0 && n1 < (int)sizeof spath && n2 >= 0 && n2 < (int)sizeof stmp &&
                         pc_write_atomic(spath, stmp, d, n)) {
                         if (!pn_prep_gone_any() && !atomic_load(&g_pp_shard_failed)) {
+                            int slot_idx = -1;
                             pthread_rwlock_wrlock(&g_pcl_rw);
                             if (g_nshards < PP_MAX_SHARDS) {
-                                pp_shard_ent *e = &g_shards[g_nshards++];
+                                slot_idx = g_nshards++;
+                                pp_shard_ent *e = &g_shards[slot_idx];
                                 memset(e, 0, sizeof *e);
                                 snprintf(e->path, sizeof e->path, "%s", spath);
                                 e->bytes = n;
                             }
-                            pthread_rwlock_unlock(&g_pcl_rw);
                             g_pcl_shard_next = idx + 1;
+                            pthread_rwlock_unlock(&g_pcl_rw);
                             atomic_fetch_add(&g_pp_shards_flushed, 1);
                             uint32_t persisted = mark_stamp && fallback_low < flush_low ? fallback_low : flush_low;
                             pp_mark(persisted);
                             wrote_stamp = pcl_write_stamp();
                             if (wrote_stamp) {
+                                if (slot_idx >= 0) pn_pso_shard_idx_op(g_pcl_path, 1 + slot_idx);
                                 g_learn_main = atomic_load(&g_learn_done);
                                 if (out_persisted && persisted > *out_persisted) *out_persisted = persisted;
                             }
@@ -3013,6 +3004,12 @@ static int pp_shard_flush(int up, int create_next, int mark_stamp, uint32_t fall
                     VRED_ONCE("preparing shaders: shard count cap (%d) reached; stopping at last persisted watermark", PP_MAX_SHARDS);
                 }
             }
+        }
+        if (shard_empty) {
+            pthread_rwlock_wrlock(&g_pcl_rw);
+            g_pcl_active_idx = (uint32_t)g_nshards;
+            pn_pso_shard_idx_shift_pending((uint16_t)old_idx);
+            pthread_rwlock_unlock(&g_pcl_rw);
         }
         vk.vkDestroyPipelineCache(V.dev, old, NULL);
     }
@@ -3083,6 +3080,7 @@ static void pp_prepare(void) {
     if (!vk.vkCreatePipelineCache(V.dev, &aci, NULL, &act)) {
         pthread_rwlock_wrlock(&g_pcl_rw);
         g_pcl_active = act;
+        g_pcl_active_idx = (uint32_t)g_nshards;
         pthread_rwlock_unlock(&g_pcl_rw);
         atomic_store(&g_pp_shard_mode, 1);
     } else if (!g_pcl) {
@@ -3565,7 +3563,7 @@ static void gfx_build(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], con
                 pthread_mutex_lock(&g_mu); g_probe_miss++; g_probe_miss_ns += dns; g_create_ns += dns; pthread_mutex_unlock(&g_mu);
                 p = VK_NULL_HANDLE;
                 uint64_t t1 = now_ns();
-                p = gpl_link(P, k, GPL_LINK);   /* GPL_LINK */
+                p = gpl_link(P, k, GPL_LINK_SYNC);   /* GPL_LINK */
                 if (p) { uint64_t d2 = now_ns() - t1; linked = 1; pthread_mutex_lock(&g_mu); g_ngfx++; g_frame_made++; g_create_ms += d2 / 1e6; g_create_ns += d2; pthread_mutex_unlock(&g_mu); }
                 else { uint64_t d2 = now_ns() - t1; pthread_mutex_lock(&g_mu); g_create_ns += d2; pthread_mutex_unlock(&g_mu); }   // the refused parts' time is the frame's too
             }
