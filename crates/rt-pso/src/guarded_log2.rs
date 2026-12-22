@@ -85,7 +85,7 @@ fn scan(w: &[u32]) -> Option<Scan> {
                 }
             }
             OP_EXT_INST if len >= 6 && a[2] == s.glsl && a[0] == s.f32_type => match a[3] {
-                GLSL_LOG2 => s.logs.push((i, a[1], a[4], block)),
+                GLSL_LOG2 if len == 6 => s.logs.push((i, a[1], a[4], block)),
                 GLSL_NMAX if len == 7 && s.zero.is_some_and(|z| a[4] == z || a[5] == z) => {
                     s.clamped.insert(a[1]);
                 }
@@ -194,7 +194,7 @@ pub fn guarded_log2(w: &[u32]) -> Option<(Vec<u32>, usize)> {
         .filter(|l| !s.clamped.contains(&l.2) && guarded(l.1, l.3, &s, &reads))
         .collect();
     let mut bound = w[3];
-    if sites.is_empty() || bound > MAX_BOUND - 1 - sites.len() as u32 {
+    if sites.is_empty() || bound > MAX_BOUND.saturating_sub(1).saturating_sub(sites.len() as u32) {
         return None;
     }
     let mut id = || {

@@ -136,13 +136,15 @@ pub unsafe extern "C" fn nxhost_fps(out: *mut f32, n: i32) -> i32 {
 mod tests {
     use super::*;
     static TIME: AtomicU64 = AtomicU64::new(1);
+    static FRAME: AtomicU64 = AtomicU64::new(50);
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     #[unsafe(no_mangle)]
     extern "C" fn now_ns() -> u64 {
         TIME.load(Relaxed)
     }
     #[unsafe(no_mangle)]
     extern "C" fn vka_frame() -> u64 {
-        50
+        FRAME.load(Relaxed)
     }
     #[unsafe(no_mangle)]
     extern "C" fn gpb_gpu_ms(i: u64) -> f64 {
@@ -151,6 +153,8 @@ mod tests {
 
     #[test]
     fn overlay_window() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        FRAME.store(50, Relaxed);
         let mut v = [0.0; 6];
         vka_fps_fg(1, 2);
         vka_fps_note(0, 0);
@@ -197,7 +201,10 @@ mod tests {
 
     #[test]
     fn gpu_ms_handles_early_and_empty_windows() {
-        let _ = gpu_ms();
-        assert_eq!(5u64.saturating_sub(41)..5u64.saturating_sub(8), 0..0);
+        let _guard = TEST_LOCK.lock().unwrap();
+        FRAME.store(5, Relaxed);
+        assert_eq!(gpu_ms(), -1.0);
+        FRAME.store(50, Relaxed);
+        assert_eq!(gpu_ms(), 25.5);
     }
 }
