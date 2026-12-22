@@ -248,7 +248,8 @@ pub struct PnChunksExport {
     pub truncated: bool,
 }
 
-/// Linear merge of two sorted, disjoint `[lo, hi) -> bda` tables into `out` (matching `vkp_merge_chunks`).
+/// Linear merge of two sorted, disjoint `[lo, hi) -> bda` tables into `out` (at most `max` entries, sorted and
+/// disjoint).
 fn merge_chunks(
     a: &[(u64, u64, u64)],
     b: &[(u64, u64, u64)],
@@ -527,5 +528,31 @@ impl GuestMap {
             lo: i.checked_sub(1).map_or(0, |k| self.segs[k].hi),
             hi: self.segs.get(i).map_or(u64::MAX, |n| n.lo),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_chunks;
+
+    #[test]
+    fn merged_chunks_are_sorted_and_disjoint() {
+        let a = [
+            (0x1000, 0x2000, 0x10_1000),
+            (0x4000, 0x6000, 0x10_4000),
+            (0x9000, 0xb000, 0x10_9000),
+        ];
+        let b = [
+            (0x2000, 0x3000, 0x20_2000),
+            (0x5000, 0x7000, 0x20_5000),
+            (0xc000, 0xe000, 0x20_c000),
+        ];
+        let (mut lo, mut hi, mut bda) = ([0; 16], [0; 16], [0; 16]);
+        assert_eq!(merge_chunks(&a, &b, &mut lo, &mut hi, &mut bda, 16), 6);
+        assert_eq!(lo[..6], [0x1000, 0x2000, 0x4000, 0x6000, 0x9000, 0xc000]);
+        assert_eq!(hi[..6], [0x2000, 0x3000, 0x6000, 0x7000, 0xb000, 0xe000]);
+        // What of the second table's chunk is past the first's keeps its own address.
+        assert_eq!(bda[3], 0x20_6000);
+        assert_eq!(merge_chunks(&a, &b, &mut lo, &mut hi, &mut bda, 2), 2);
     }
 }

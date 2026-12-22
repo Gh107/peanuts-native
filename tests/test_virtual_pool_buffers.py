@@ -1,7 +1,6 @@
 """Unit tests for NVN virtual-pool buffer helpers:
 - nvn_sparse_runs coalescing, holes, physical gaps, 2 MiB leaf boundaries, min(len, size) clipping, max cap, lock-free empty check
-- vkp_merge_chunks linear merge sorted-and-disjoint invariant
-- vkp_rjoin_plan & vkp_rjoin_neg refused cross-pool join caching keyed by segment generation
+(The joins across pools and the merge of the chunk tables: crates/rt-memory/src/pool_parts.rs and guest.rs.)
 """
 import re
 import shutil
@@ -12,7 +11,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HLE_NVN = ROOT / 'engine/gfx/nvn/nvn_vpool.c'
-VKA_PLACE = ROOT / 'engine/gfx/vk_android/vka_place.h'
 
 SPARSE_HARNESS_HEAD = r'''
 #include <assert.h>
@@ -127,64 +125,6 @@ int main(void) {
 }
 '''
 
-PLACE_HARNESS = r'''
-#include <assert.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include "vka_place.h"
-
-typedef struct { uintptr_t lo, hi; int refs, fd_alias; } fake_seg_t;
-
-int main(void) {
-    // --- 1. vkp_merge_chunks: sorted & disjoint invariant ---
-    uint64_t dlo[3] = {0x1000, 0x4000, 0x9000};
-    uint64_t dhi[3] = {0x2000, 0x6000, 0xb000};
-    uint64_t dbda[3] = {0x101000, 0x104000, 0x109000};
-    uint64_t mlo[3] = {0x2000, 0x5000, 0xc000};
-    uint64_t mhi[3] = {0x3000, 0x7000, 0xe000};
-    uint64_t mbda[3] = {0x202000, 0x205000, 0x20c000};
-    uint64_t olo[16], ohi[16], obda[16];
-    int n = vkp_merge_chunks(dlo, dhi, dbda, 3, mlo, mhi, mbda, 3, olo, ohi, obda, 16);
-    assert(n == 6);
-    for (int i = 0; i < n; i++) {
-        assert(olo[i] < ohi[i]);
-        if (i > 0) assert(ohi[i - 1] <= olo[i]);
-    }
-    assert(olo[3] == 0x6000 && ohi[3] == 0x7000 && obda[3] == 0x206000);
-    assert(vkp_merge_chunks(dlo, dhi, dbda, 3, mlo, mhi, mbda, 3, olo, ohi, obda, 2) == 2);
-
-    // --- 2. vkp_rjoin_plan & vkp_rjoin_neg refusal cache ---
-    fake_seg_t segs[5] = {
-        {0x1000000, 0x1400000, 1, 0},
-        {0x1400000, 0x1800000, 1, 0},
-        {0x1800000, 0x1c00000, 1, 1},
-        {0x1c00000, 0x2000000, 1, 1},
-        {0x3000000, 0x3400000, 1, 0},
-    };
-    int k0 = 0, k1 = 0;
-    uint64_t cap = 16ull << 20;
-
-    assert(vkp_rjoin_plan(segs, sizeof *segs, offsetof(fake_seg_t, fd_alias), 5, 0x1000000, 0x1200000, cap, 0, &k0, &k1) == 0);
-    assert(vkp_rjoin_plan(segs, sizeof *segs, offsetof(fake_seg_t, fd_alias), 5, 0x1200000, 0x1600000, cap, 0, &k0, &k1) == 1 && k0 == 0 && k1 == 1);
-    assert(vkp_rjoin_plan(segs, sizeof *segs, offsetof(fake_seg_t, fd_alias), 5, 0x1900000, 0x1e00000, cap, 0, &k0, &k1) == 2 && k0 == 2 && k1 == 3);
-    assert(vkp_rjoin_plan(segs, sizeof *segs, offsetof(fake_seg_t, fd_alias), 5, 0x1600000, 0x1a00000, cap, 0, &k0, &k1) == -1);
-    assert(vkp_rjoin_plan(segs, sizeof *segs, offsetof(fake_seg_t, fd_alias), 5, 0x13ff000, 0x1401000, 6ull << 20, 0, &k0, &k1) == -2);
-    assert(vkp_rjoin_plan(segs, sizeof *segs, offsetof(fake_seg_t, fd_alias), 5, 0x13ff000, 0x1401000, cap, 6ull << 20, &k0, &k1) == -3);
-    assert(vkp_rjoin_plan(segs, sizeof *segs, offsetof(fake_seg_t, fd_alias), 5, 0x1e00000, 0x3100000, 64ull << 20, 0, &k0, &k1) == -4);
-
-    vkp_rjoin_neg_t tab[8] = {0}; int w = 0;
-    uint64_t gen = 42;
-    assert(!vkp_rjoin_neg_hit(tab, 8, gen, 0x1600000, 0x1a00000));
-    vkp_rjoin_neg_put(tab, 8, &w, gen, 0x1600000, 0x1a00000);
-    assert(vkp_rjoin_neg_hit(tab, 8, gen, 0x1600000, 0x1a00000));
-    assert(vkp_rjoin_neg_hit(tab, 8, gen, 0x1400000, 0x1c00000));
-    assert(!vkp_rjoin_neg_hit(tab, 8, gen, 0x1600000, 0x1800000));
-    assert(!vkp_rjoin_neg_hit(tab, 8, gen + 1, 0x1600000, 0x1a00000));
-    return 0;
-}
-'''
-
 # nvn_host_readable against what the kernel can read: a virtual pool's reserved range is PROT_NONE (vpool_reserve) and no page is aliased into it, so
 # frame capture, which hashes and copies a record's memory in place, must not take any range that touches it, mapped in the page table or not
 READABLE_HARNESS = r'''
@@ -260,20 +200,6 @@ class VirtualPoolBuffers(unittest.TestCase):
             self.assertEqual(r.returncode, 0, f'compile failed:\n{r.stderr}')
             r2 = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(r2.returncode, 0, f'nvn_host_readable disagrees with the kernel:\n{r2.stderr}')
-
-    def test_vkp_merge_chunks_and_rjoin_refusal_cache(self):
-        with tempfile.TemporaryDirectory() as d:
-            c = Path(d, 't_place.c')
-            c.write_text(PLACE_HARNESS)
-            exe = Path(d, 't_place')
-            r = subprocess.run(
-                ['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(VKA_PLACE.parent), '-o', str(exe), str(c)],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(r.returncode, 0, f'compile failed:\n{r.stderr}')
-            r2 = subprocess.run([str(exe)], capture_output=True, text=True)
-            self.assertEqual(r2.returncode, 0, f'run failed:\n{r2.stderr}\n{r2.stdout}')
 
 
 if __name__ == '__main__':

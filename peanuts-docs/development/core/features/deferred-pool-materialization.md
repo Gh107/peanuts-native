@@ -229,7 +229,7 @@ if (can_place(size)) {
     struct PnPoolPolicyCfg pc = mem_pool_policy_cfg();
     struct PnPoolPlan pp = pn_mem_pool_decide_init(PnPoolKind_Ordinary, size, &pc);
     lazy = !pp.should_materialize;
-    part = pp.use_parts && vkp_by_parts(size, part_min(), part_gran());
+    part = pp.use_parts && pn_mem_pool_by_parts(size, part_min(), part_gran());
 }
 ```
 

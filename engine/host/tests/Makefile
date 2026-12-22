@@ -95,8 +95,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_imgdecl   # the declared-format scan (vka_imgdecl.h)
 	$(B)/t_android_dynsrc
 	$(B)/t_android_tbstatic   # static texel buffers (vka_tbuf.h vktb_static_step)
-	$(B)/t_android_spanix   # the address index over the pending GPU writes (vka_spanix.h)
-	$(B)/t_nvn_ftix   # the registered textures' address index (nvn_texture.c ft_flush)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
 	$(B)/t_nvn_shpcache
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
@@ -127,7 +125,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_sampfilter
 # the viewport range of SetViewports and SetViewportSwizzles records
 	$(B)/t_android_vprange
-	$(B)/t_android_place
 	$(B)/t_android_ovl
 	$(B)/t_android_pace
 	$(B)/t_android_skipwarn
@@ -237,8 +234,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_imgdecl   # PEANUTS: the declared-format scan (vka_imgdecl.h)
 	$(B)/t_android_dynsrc
 	$(B)/t_android_tbstatic   # static texel buffers (vka_tbuf.h vktb_static_step)
-	$(B)/t_android_spanix   # PEANUTS: the address index over the pending GPU writes (vka_spanix.h)
-	$(B)/t_nvn_ftix   # the registered textures' address index (hle_nvn.c ft_flush)
 	$(B)/t_android_imgfam   # image families (vka_imgfam.h)
 	$(B)/t_nvn_shpcache
 # A BindProgram record's own copy of the program and its keys (nvn_progsnap.h)
@@ -266,7 +261,6 @@ no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD)) fs-directory audio-device res
 	$(B)/t_android_rcgpu
 # PEANUTS: sampler chosen by the view format
 	$(B)/t_android_sampfilter
-	$(B)/t_android_place
 	$(B)/t_android_ovl
 	$(B)/t_android_pace
 	$(B)/t_android_skipwarn
@@ -611,7 +605,7 @@ coverage:
 	@$(call cov_export,$(B)/cov)
 # t_android_texcontent joins the list below
 # The Android host's pure parts (engine/host/android): resampler, channel map, SPS size, MediaCodec picture layouts; gamepad / touch / sensor mapping
-run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_spvpatch $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_psogate $(B)/t_android_psoguard $(B)/t_android_ppcover $(B)/t_android_wbfollow $(B)/t_android_pckeep $(B)/t_android_pwlist $(B)/t_android_fmtlist $(B)/t_android_place $(B)/t_android_ovl $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_soft $(B)/t_android_qsched $(B)/t_android_poolslot $(B)/t_android_prepass $(B)/t_android_tlsig $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr $(B)/t_android_imgdecl $(B)/t_android_dynsrc   # PEANUTS: t_android_glattr, t_android_imgdecl $(B)/t_android_compwake
+run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_spvpatch $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_psogate $(B)/t_android_psoguard $(B)/t_android_ppcover $(B)/t_android_wbfollow $(B)/t_android_pckeep $(B)/t_android_pwlist $(B)/t_android_fmtlist $(B)/t_android_ovl $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_soft $(B)/t_android_qsched $(B)/t_android_poolslot $(B)/t_android_prepass $(B)/t_android_tlsig $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr $(B)/t_android_imgdecl $(B)/t_android_dynsrc   # PEANUTS: t_android_glattr, t_android_imgdecl $(B)/t_android_compwake
 $(B)/t_android_av: t_android_av.c ../android/av_android.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(WEAK_HOST) -o $@ t_android_av.c
 # plat/movie_avc_android.c on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
@@ -770,9 +764,6 @@ $(B)/t_android_sampfilter: t_android_sampfilter.c ../../include/pn_texture.h $(R
 run: $(B)/t_android_vprange
 $(B)/t_android_vprange: t_android_vprange.c ../../gfx/nvn/nvn_vprange.h ../../gfx/nvn/nvn_obj.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all -I../../gfx/nvn/include -o $@ $<
-# Large memory pools placed by parts: the range arithmetic (vka_place.h; vka_mem.c gpb_pool_need)
-$(B)/t_android_place: t_android_place.c $(VKA)/vka_place.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_place.c
 # A pool's give-back and the host giving the same range back on two threads (#1334; vka_pend.h, vka_mem.c vka_mem_release): the release waits for the give-back.
 # Built with run; android-pend-race builds and runs it
 run: $(B)/t_android_pend_race
@@ -853,22 +844,6 @@ $(B)/t_android_tbstatic: t_android_tbstatic.c $(VKA)/vka_tbuf.h | $(B)
 .PHONY: android-tbstatic
 android-tbstatic: $(B)/t_android_tbstatic
 	$(B)/t_android_tbstatic
-# the address index over the pending GPU writes (vka_spanix.h; vka_tex_gw.c g_gw): its lookups against the linear scans they replace, over random runs of
-# the list's changes. Built with run; android-spanix builds and runs it
-run: $(B)/t_android_spanix
-$(B)/t_android_spanix: t_android_spanix.c $(VKA)/vka_spanix.h $(VKA)/vka_tbuf.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_spanix.c
-.PHONY: android-spanix
-android-spanix: $(B)/t_android_spanix
-	$(B)/t_android_spanix
-# The registered textures' address index (nvn_texture.c g_ft, g_ftix through vka_spanix.h): its flushes against the linear one they replace, over random adds,
-# deletes and removals. Built with run; nvn-ftix builds and runs it
-run: $(B)/t_nvn_ftix
-$(B)/t_nvn_ftix: t_nvn_ftix.c $(VKA)/vka_spanix.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_nvn_ftix.c
-.PHONY: nvn-ftix
-nvn-ftix: $(B)/t_nvn_ftix
-	$(B)/t_nvn_ftix
 # Image families (vka_imgfam.h; vka_tex.c img_create_, DM_VK_IMG_FAMILY): live resolution variants share one allocation, sized by the largest live description.
 # Built with run; android-imgfam builds and runs it
 run: $(B)/t_android_imgfam

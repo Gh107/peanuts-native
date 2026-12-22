@@ -19,7 +19,6 @@
 #include "vka.h"
 #include "../nvn/nvn_gpu.h"
 #include "../nvn/nvn_dirty.h"
-#include "vka_place.h"
 #include "vka_gmem.h"
 #include "vka_hal.h"
 #include "../../host/dm.h"
@@ -1696,7 +1695,7 @@ void gpb_pool_add(const void *mem, uint64_t size) {
         struct PnPoolPolicyCfg pc = mem_pool_policy_cfg();
         struct PnPoolPlan pp = pn_mem_pool_decide_init(PnPoolKind_Ordinary, size, &pc);
         lazy = !pp.should_materialize;
-        part = pp.use_parts && vkp_by_parts(size, part_min(), part_gran());
+        part = pp.use_parts && pn_mem_pool_by_parts(size, part_min(), part_gran());
     }
     else placed = vka_addr((uintptr_t)mem, size, NULL, NULL, NULL);   // the selftest's mapped allocation
     pthread_mutex_lock(&g_pmu);
@@ -1753,7 +1752,7 @@ static join_mem_t join_mem(void) {   // the measured cap and its inputs, at most
     if (!g_join_mem.ns || now - g_join_mem.ns >= 500000000ull) {
         join_mem_t m = {.ns = now};
         vka_tex_join_mem(&m.avail, &m.reserve, &m.pressed);
-        m.cap = m.pressed ? pn_mem_join_floor_mb(mem_ram_tier()) << 20 : vkp_join_cap_auto(m.avail, m.reserve, 0);
+        m.cap = m.pressed ? pn_mem_join_floor_mb(mem_ram_tier()) << 20 : pn_mem_join_cap(m.avail, m.reserve);
         g_join_mem = m;
     }
     join_mem_t r = g_join_mem;
@@ -1766,7 +1765,7 @@ static void join_cap_init(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     set = vka_rt_live_str(PnConfigStrId_PlaceJoinMb, e, sizeof e) > 0 && e[0];
 #endif
-    int64_t m = vkp_join_mode(set, set ? strtod(e, NULL) : 0);
+    int64_t m = pn_mem_join_mode(set, set ? strtod(e, NULL) : 0);
     g_join_fixed = m < 0 ? -1 : m << 20;
     join_mem_t j = g_join_fixed < 0 ? join_mem() : (join_mem_t){0};
     pn_mem_format_join_cap_init(g_join_fixed, pn_mem_join_floor_mb(mem_ram_tier()), j.cap, j.avail, j.reserve, j.pressed != 0, t_msg, sizeof t_msg);
@@ -1790,10 +1789,11 @@ static int join_queue(uint64_t id, uintptr_t a, uintptr_t e, const char *why) { 
     return 1;
 }
 // targeted cross-pool segment joins for virtual-pool buffers spanning contiguous physical pools (with gen-keyed refusal cache)
-enum { NRJOIN_NEG = 64 };
+_Static_assert(sizeof(uintptr_t) == 8 && offsetof(seg_t, lo) == 0 && offsetof(seg_t, hi) == 8, "PnSegTable: a segment's bounds are two uint64_t");
+static PnSegTable sg_table(void) { return (PnSegTable){g_sg, sizeof *g_sg, offsetof(seg_t, fd_alias), g_nsg}; }
 static struct { uintptr_t a, e; const char *why; } g_rjoin[NJOIN];
 static int g_nrjoin; static _Atomic int g_rjoin_n;
-static vkp_rjoin_neg_t g_rjoin_neg[NRJOIN_NEG]; static int g_rjoin_neg_w;
+static PnJoinRefusals g_rjoin_neg;
 static const char *rjoin_reason(int plan, const join_mem_t *m) {
     return pn_mem_rjoin_reason(plan, join_measured() != 0, m->pressed != 0, m->cap);
 }
@@ -1803,18 +1803,18 @@ static void rjoin_queue(uintptr_t a, uintptr_t e, const char *why) {
     uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
     pthread_mutex_lock(&g_pmu);
     for (int j = 0; j < g_nrjoin; j++) if (g_rjoin[j].a <= a && g_rjoin[j].e >= e) { pthread_mutex_unlock(&g_pmu); return; }
-    if (vkp_rjoin_neg_hit(g_rjoin_neg, NRJOIN_NEG, gen, a, e)) { pthread_mutex_unlock(&g_pmu); return; }
+    if (pn_mem_join_refused(&g_rjoin_neg, gen, a, e)) { pthread_mutex_unlock(&g_pmu); return; }
     pthread_mutex_unlock(&g_pmu);
     pthread_rwlock_rdlock(&g_rw);
     gen = atomic_load_explicit(&g_sg_gen, memory_order_relaxed);
     int k0 = 0, k1 = 0;
-    int plan = vkp_rjoin_plan(g_sg, sizeof *g_sg, offsetof(seg_t, fd_alias), g_nsg, a, e, cap, V.max_alloc, &k0, &k1);
+    int plan = pn_mem_seg_join_plan(sg_table(), a, e, cap, V.max_alloc, &k0, &k1);
     for (int k = k0; plan > 0 && k <= k1; k++) if (!g_sg[k].refs) { plan = 0; break; }
     pthread_rwlock_unlock(&g_rw);
     if (plan == 0) return;   // already in one segment
     if (plan < 0) {
         pthread_mutex_lock(&g_pmu);
-        vkp_rjoin_neg_put(g_rjoin_neg, NRJOIN_NEG, &g_rjoin_neg_w, gen, a, e);
+        pn_mem_join_refuse(&g_rjoin_neg, gen, a, e);
         pthread_mutex_unlock(&g_pmu);
         static _Atomic int nref;
         if (atomic_fetch_add(&nref, 1) < 8)
@@ -1826,8 +1826,7 @@ static void rjoin_queue(uintptr_t a, uintptr_t e, const char *why) {
     if (g_nrjoin < NJOIN) { g_rjoin[g_nrjoin++] = (typeof(g_rjoin[0])){a, e, why}; atomic_store(&g_rjoin_n, g_nrjoin); }
     pthread_mutex_unlock(&g_pmu);
 }
-typedef struct { uint64_t gen; uintptr_t a, e; int join; } negent;   // join, 1 = the recorded ask was a joining one (vka_place.h vkp_neg_hit)
-static __thread negent t_neg[NNEG];
+static __thread PnPoolAsk t_neg[NNEG];
 // [a, e) lies in parts of pool *p placed earlier (may span two segments): queue join without locks.
 static void join_placed(const pool_ent *p, uintptr_t a, uintptr_t e, const char *why) {
     uintptr_t sa = a > p->mem ? a : p->mem, se = e < p->mem + p->size ? e : p->mem + p->size;
@@ -1853,9 +1852,10 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
             e = (uintptr_t)bh.hi;   // strict leaf lock: narrow unknown or oversized ranges without widening
     }
     if (vka_addr(a, e - a, NULL, NULL, NULL)) return;   // placed already (the common case: one lookup, cached per thread)
-    negent *ng = &t_neg[(uint64_t)(a >> 12) * 0x9E3779B97F4A7C15ull >> 54];   // (54: the top 10 bits, NNEG slots)
+    PnPoolAsk *ng = &t_neg[(uint64_t)(a >> 12) * 0x9E3779B97F4A7C15ull >> 54];   // (54: the top 10 bits, NNEG slots)
     uint64_t gen = atomic_load_explicit(&g_lzgen, memory_order_acquire);
-    if (vkp_neg_hit(ng->gen, ng->a, ng->e, ng->join, gen, a, e, join)) return;   // a record left by gpb_pool_place does not answer a joining ask
+    PnPoolAsk ask = {gen, a, e, join};
+    if (pn_mem_ask_answers(ng, &ask)) return;   // a record left by gpb_pool_place does not answer a joining ask
     uint64_t done[NDONE]; int ndone = 0;   // pools placed by parts this call has placed its part of (each is still not wholly placed: the scan skips it)
     for (;;) {
         pthread_mutex_lock(&g_pmu);
@@ -1867,7 +1867,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
             if (g_pool[i].lazy == 2) busy = 1; else { k = i; break; }
         }
         if (k < 0 && busy) { pthread_cond_wait(&g_lzcv, &g_pmu); pthread_mutex_unlock(&g_pmu); continue; }
-        if (k < 0) { *ng = (negent){gen, a, e, join}; pthread_mutex_unlock(&g_pmu); if (cp.id && join) join_placed(&cp, a, e, why); return; }   // join   // (gen read before the scan: a pool added since bumped it)
+        if (k < 0) { *ng = ask; pthread_mutex_unlock(&g_pmu); if (cp.id && join) join_placed(&cp, a, e, why); return; }   // join   // (gen read before the scan: a pool added since bumped it)
         if (ndone == NDONE) { pthread_mutex_unlock(&g_pmu); static _Atomic int nr; if (!atomic_fetch_add(&nr, 1)) VRED("the GPU is given %#lx+%#lx across more than %d memory pools placed by parts: the rest is not placed", (unsigned long)a, (unsigned long)(e - a), NDONE); return; }
         pool_ent pe = g_pool[k]; g_pool[k].lazy = 2;
         sl_work work;
@@ -1876,7 +1876,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         sl_begin(&work, &l);
         pthread_mutex_unlock(&g_pmu);
         uint64_t plo = pe.mem, phi = pe.mem + pe.size;
-        int whole = !(pe.part && vkp_part(pe.mem, pe.size, a, e, part_gran(), &plo, &phi));
+        int whole = !(pe.part && pn_mem_pool_part(pe.mem, pe.size, a, e, part_gran(), &plo, &phi));
         int lg = 0, span = 0, joinq = 0; uint64_t tot = 0, t0 = mono_ns(), mine = 0;   // (l: the parts it holds already)
         uintptr_t sa = a > pe.mem ? a : pe.mem, se = e < pe.mem + pe.size ? e : pe.mem + pe.size;   // the ask in the pool
         pthread_mutex_lock(&g_pl);
@@ -2220,8 +2220,7 @@ void vka_mem_join_due(void) {
         uintptr_t jlo = 0, jhi = 0; int k0 = 0, k1 = 0, c, done = 0, shared = 0, across = 0, alias = 0; uint64_t tj = mono_ns();
         join_mem_t jm; uint64_t cap = join_cap_m(&jm);   // read once: the decision and the [RED] reason below are the same reading
         pthread_mutex_lock(&g_pl);
-        _Static_assert(sizeof(uintptr_t) == 8 && offsetof(seg_t, lo) == 0 && offsetof(seg_t, hi) == 8, "vkp_join reads a segment's bounds as two uint64_t");
-        c = vkp_join(g_sg, sizeof *g_sg, g_nsg, q.a, q.e, &k0, &k1);
+        c = pn_mem_seg_run(sg_table(), q.a, q.e, &k0, &k1);
         for (int k = k0; c > 1 && k <= k1; k++) if (!g_sg[k].refs) { c = 0; break; }
         // Combine adjacent private requests that share the middle segment so we allocate and copy once.
         int can_comb = c > 1
@@ -2231,7 +2230,7 @@ void vka_mem_join_due(void) {
             && next.a < g_sg[k1].hi;
         if (can_comb) {
             int a = 0, b = 0;
-            if (vkp_join(g_sg, sizeof *g_sg, g_nsg, next.a, next.e, &a, &b) > 1 && a == k1) {
+            if (pn_mem_seg_run(sg_table(), next.a, next.e, &a, &b) > 1 && a == k1) {
                 uintptr_t lo = g_sg[k0].lo, hi = g_sg[b].hi;
                 int own = hi - lo <= cap && (!V.max_alloc || hi - lo <= V.max_alloc);
                 int sh0 = g_sg[k0].shadow != NULL;
@@ -2260,7 +2259,7 @@ void vka_mem_join_due(void) {
             }
             alias = fa_mix || (nalias && nalias != c) || (nshadow && nshadow != c) || (nalias && nshadow);
             int fits = jhi - jlo <= cap && (!V.max_alloc || jhi - jlo <= V.max_alloc);
-            if (fits && join_measured() && jhi - jlo > ((uint64_t)VKP_JOIN_MIN_MB << 20)) {   // a join the old fixed 256 MiB refused ([RED] … which are not joined)
+            if (fits && join_measured() && jhi - jlo > (PN_MEM_JOIN_MIN_MB << 20)) {   // a join the old fixed 256 MiB refused ([RED] … which are not joined)
                 static _Atomic int nbig; if (atomic_fetch_add(&nbig, 1) < 8) VLOG("memory pool %#lx+%#llx: a join of %llu MiB, past the old 256 MiB cap, taken: %llu MiB available, the texture cache's reserve %llu MiB",
                                                                                   (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long long)((jhi - jlo) >> 20),
                                                                                   (unsigned long long)(jm.avail >> 20), (unsigned long long)(jm.reserve >> 20)); }
@@ -2286,7 +2285,7 @@ void vka_mem_join_due(void) {
             int k0 = 0, k1 = 0, done = 0, cnt = 0, neg = 0;
             uintptr_t clo = 0, chi = 0;
             join_mem_t jm; uint64_t cap = join_cap_m(&jm);
-            int plan = vkp_rjoin_plan(g_sg, sizeof *g_sg, offsetof(seg_t, fd_alias), g_nsg, rq.a, rq.e, cap, V.max_alloc, &k0, &k1);
+            int plan = pn_mem_seg_join_plan(sg_table(), rq.a, rq.e, cap, V.max_alloc, &k0, &k1);
             for (int k = k0; plan > 0 && k <= k1; k++) {
                 if (!g_sg[k].refs) { neg = 1; plan = 0; break; }
             }
@@ -2299,12 +2298,12 @@ void vka_mem_join_due(void) {
             uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
             pthread_mutex_unlock(&g_pl);
             if (neg) {
-                pthread_mutex_lock(&g_pmu); vkp_rjoin_neg_put(g_rjoin_neg, NRJOIN_NEG, &g_rjoin_neg_w, gen, rq.a, rq.e); pthread_mutex_unlock(&g_pmu);
+                pthread_mutex_lock(&g_pmu); pn_mem_join_refuse(&g_rjoin_neg, gen, rq.a, rq.e); pthread_mutex_unlock(&g_pmu);
             }
             if (done || plan != 0) {
                 if (!done) {
                     pthread_mutex_lock(&g_pmu);
-                    vkp_rjoin_neg_put(g_rjoin_neg, NRJOIN_NEG, &g_rjoin_neg_w, gen, rq.a, rq.e);
+                    pn_mem_join_refuse(&g_rjoin_neg, gen, rq.a, rq.e);
                     pthread_mutex_unlock(&g_pmu);
                 }
                 mem_log(pn_mem_format_rjoin_result(done != 0, cnt, clo, chi - clo, rq.a, rq.e - rq.a, rq.why, rjoin_reason(plan, &jm), t_msg, sizeof t_msg), t_msg);

@@ -271,6 +271,21 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_DP_RESERVED 256
 
 /**
+ * The cap every join had before it was measured, in MiB: the measured cap is never less.
+ */
+#define PN_MEM_JOIN_MIN_MB 256
+
+/**
+ * The most a join takes, in MiB: the range of `DM_VK_PLACE_JOIN_MB`.
+ */
+#define PN_MEM_JOIN_MAX_MB 2048
+
+/**
+ * The refused ranges remembered.
+ */
+#define PN_MEM_JOIN_REFUSALS 64
+
+/**
  * Devices below 6 GiB of total RAM use the low-memory zero-slack tier.
  */
 #define LOW_MEM_CEIL_MB (6 * 1024)
@@ -668,6 +683,11 @@ typedef enum PnSaResult PnSaResult;
 typedef uint8_t PnSaResult;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
+
+/**
+ * The index over the registered textures.
+ */
+typedef struct PnFlushIndex PnFlushIndex;
 
 /**
  * Opaque handle behind `PnGmemRadix *`.
@@ -1460,6 +1480,53 @@ typedef struct PnDescId {
      */
     bool small;
 } PnDescId;
+
+/**
+ * The caller's segment table (`vka_mem.c` `g_sg`): `n` segments sorted by start and disjoint, `stride` bytes apart. Each
+ * starts with its bounds `[lo, hi)` as two `uint64_t` and has an `int` at `alias_off`, not 0 for an exported-alias segment.
+ */
+typedef struct PnSegTable {
+    const void *segs;
+    size_t stride;
+    size_t alias_off;
+    int32_t n;
+} PnSegTable;
+
+/**
+ * An ask of the GPU for `[a, e)` (`vka_mem.c` `pool_need`).
+ */
+typedef struct PnPoolAsk {
+    /**
+     * The generation of the pools not wholly placed.
+     */
+    uint64_t generation;
+    uint64_t a;
+    uint64_t e;
+    /**
+     * Whether it needs the range in one piece.
+     */
+    bool join;
+} PnPoolAsk;
+
+/**
+ * A range that cannot be joined while the segment table is at `generation`.
+ */
+typedef struct PnJoinRefusal {
+    uint64_t generation;
+    uint64_t a;
+    uint64_t e;
+} PnJoinRefusal;
+
+/**
+ * The last refused joins across pools. All zero is the empty list. The caller holds its lock.
+ */
+typedef struct PnJoinRefusals {
+    struct PnJoinRefusal e[PN_MEM_JOIN_REFUSALS];
+    /**
+     * The entry the next refusal takes.
+     */
+    uint32_t next;
+} PnJoinRefusals;
 
 /**
  * The aligned requests of the run (64 KB and more while on).
@@ -3149,6 +3216,155 @@ void pn_mem_dp_release(struct PnDescPools *pools,
 void pn_mem_dp_put(struct PnDescPools *pools,
                    const void *pool,
                    int32_t base);
+
+/**
+ * An empty index. It lives as long as the process.
+ */
+struct PnFlushIndex *pn_mem_fi_new(void);
+
+/**
+ * The texture appended to the caller's list lies in `size` bytes at `mem`.
+ *
+ * # Safety
+ * `index` must come from [`pn_mem_fi_new`], with no other thread using it meanwhile.
+ */
+void pn_mem_fi_add(struct PnFlushIndex *index, uint64_t mem, uint64_t size);
+
+/**
+ * The texture at position `i` leaves: the last one takes its place, in the caller's list too.
+ *
+ * # Safety
+ * As for [`pn_mem_fi_add`].
+ */
+void pn_mem_fi_remove(struct PnFlushIndex *index, size_t i);
+
+/**
+ * The positions of the textures that overlap `[a, b)` and their number, highest first: a caller that removes them in this
+ * order moves only entries it has looked at. They stay valid until the next lookup.
+ *
+ * # Safety
+ * As for [`pn_mem_fi_add`]; `index` may be null (nothing registered yet). `n` must be writable.
+ */
+const uint32_t *pn_mem_fi_find(struct PnFlushIndex *index,
+                               uint64_t a,
+                               uint64_t b,
+                               size_t *n);
+
+/**
+ * Whether a pool of `size` bytes is placed by parts. `part_min` 0: never. A pool of less than two granules is placed
+ * whole: a part would be most of it.
+ */
+bool pn_mem_pool_by_parts(uint64_t size,
+                          uint64_t part_min,
+                          uint64_t granule);
+
+/**
+ * The part of the pool `[mem, mem + size)` to place for the ask `[a, e)`: the granules it touches, clipped to the pool,
+ * into `[*lo, *hi)`. False when the ask covers the whole pool or lies outside it: the caller places the whole pool.
+ *
+ * # Safety
+ * `lo` and `hi` must be writable; they are written only when the answer is true.
+ */
+bool pn_mem_pool_part(uint64_t mem,
+                      uint64_t size,
+                      uint64_t a,
+                      uint64_t e,
+                      uint64_t granule,
+                      uint64_t *lo,
+                      uint64_t *hi);
+
+/**
+ * The run of placed segments that holds `[a, e)`: their number, from `*k0` to `*k1`. 1: one segment holds it, nothing to
+ * join. 0: some byte of it lies in no segment (`*k0` and `*k1` are not written).
+ *
+ * # Safety
+ * `table` must be as [`PnSegTable`] says and not change meanwhile; `k0` and `k1` must be writable.
+ */
+int32_t pn_mem_seg_run(struct PnSegTable table,
+                       uint64_t a,
+                       uint64_t e,
+                       int32_t *k0,
+                       int32_t *k1);
+
+/**
+ * Whether the segments that hold `[a, e)` can be joined into one, and the run (`*k0` to `*k1`, written unless the answer is
+ * -4):
+ *
+ * - 0: one segment holds it already
+ * - 1: placed segments, to join
+ * - 2: exported-alias segments, to join
+ * - -1: refused, placed and exported-alias segments mixed
+ * - -2: refused, the whole run is larger than `cap`
+ * - -3: refused, the whole run is larger than `max_alloc` (0: no such limit)
+ * - -4: refused, some byte of `[a, e)` lies in no segment
+ *
+ * # Safety
+ * As for [`pn_mem_seg_run`].
+ */
+int32_t pn_mem_seg_join_plan(struct PnSegTable table,
+                             uint64_t a,
+                             uint64_t e,
+                             uint64_t cap,
+                             uint64_t max_alloc,
+                             int32_t *k0,
+                             int32_t *k1);
+
+/**
+ * The largest run of segments one join takes, in bytes, when memory is not under pressure (`vka_mem.c` `join_mem`; under
+ * pressure `pn_mem_join_floor_mb`: lmkd kills by stall time, and a second copy of a large run is exactly what would stall).
+ *
+ * A join holds the joined bytes twice for a moment (the new allocation before the old ones are freed), so its size is what
+ * the phone has free for it when the join is decided: half of what MemAvailable (`avail`, 0 when not known) holds past the
+ * texture cache's own `reserve` (`texlimit.rs`: the RAM kept free for the game and the system, which a join must not take
+ * either), from [`PN_MEM_JOIN_MIN_MB`] to [`PN_MEM_JOIN_MAX_MB`]. A run that is refused stays in parts, and the draws that
+ * need it in one piece are skipped for good, so a cap fixed for the smallest phone cost every phone those draws
+ * (NieR:Automata's 288 to 368 MiB runs past the old 256). `DM_VK_PLACE_JOIN_MB` fixes the cap instead
+ * ([`pn_mem_join_mode`]).
+ */
+uint64_t pn_mem_join_cap(uint64_t avail,
+                         uint64_t reserve);
+
+/**
+ * Where the cap comes from: the fixed cap in MiB (0: joins off) when `DM_VK_PLACE_JOIN_MB` is set, held to
+ * [`PN_MEM_JOIN_MAX_MB`] (the bytes it becomes stay in range), or -1 for the measured cap ([`pn_mem_join_cap`]): not set,
+ * -1, or not a number.
+ */
+int64_t pn_mem_join_mode(bool env_set,
+                         double env);
+
+/**
+ * Whether the record of an ask with nothing left to do (`vka_mem.c` `t_neg`) answers a later one: only when the recorded
+ * ask did all the later one needs. An ask that only placed (`gpb_pool_place`: a texture's storage) leaves a range across
+ * two parts not joined, so a joining ask of the same range (the same texture as a linear or buffer texture, its address, a
+ * command naming it) must not be answered from it.
+ *
+ * # Safety
+ * Both must point to a [`PnPoolAsk`].
+ */
+bool pn_mem_ask_answers(const struct PnPoolAsk *rec,
+                        const struct PnPoolAsk *ask);
+
+/**
+ * Whether `[a, e)`, or a part of it, was refused while the segment table is at `generation`.
+ *
+ * # Safety
+ * `refusals` must point to a zeroed or used [`PnJoinRefusals`] no other thread changes meanwhile.
+ */
+bool pn_mem_join_refused(const struct PnJoinRefusals *refusals,
+                         uint64_t generation,
+                         uint64_t a,
+                         uint64_t e);
+
+/**
+ * Remembers that `[a, e)` was refused while the segment table is at `generation`, in place of the oldest refusal.
+ *
+ * # Safety
+ * `refusals` must point to a zeroed or used [`PnJoinRefusals`] no other thread uses meanwhile.
+ */
+void pn_mem_join_refuse(struct PnJoinRefusals *refusals,
+                        uint64_t generation,
+                        uint64_t a,
+                        uint64_t e);
 
 /**
  * Whether large blocks are aligned. `env` (`DM_ALLOC_BIG_ALIGN`, 0 / 1) wins for one run, else on for every game. The

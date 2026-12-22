@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	ask			gone			replaced by the tests in crates/rt-memory/src/pool_parts.rs, the same cases in Rust
+function	cover			gone			replaced by the tests in crates/rt-memory/src/pool_parts.rs, the same cases in Rust
+function	ins			gone			replaced by the tests in crates/rt-memory/src/pool_parts.rs, the same cases in Rust
+function	joinrun			gone			replaced by the tests in crates/rt-memory/src/pool_parts.rs, the same cases in Rust
+function	main			gone			replaced by the tests in crates/rt-memory/src/pool_parts.rs, the same cases in Rust
+function	rnd			gone			replaced by the tests in crates/rt-memory/src/pool_parts.rs, the same cases in Rust

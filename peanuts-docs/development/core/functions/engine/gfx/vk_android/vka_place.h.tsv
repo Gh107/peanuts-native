@@ -1,0 +1,11 @@
+kind	name	function	commit	fate	where	test	why
+function	vkp_by_parts			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_pool_by_parts	crates/rt-memory/src/pool_parts.rs::only_a_large_pool_is_placed_by_parts	
+function	vkp_join			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_seg_run	crates/rt-memory/src/pool_parts.rs::a_run_holds_the_ask_end_to_end	
+function	vkp_join_cap_auto			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_join_cap	crates/rt-memory/src/pool_parts.rs::the_cap_is_half_of_the_free_memory_past_the_reserve	without the pressed argument: vka_mem.c asks pn_mem_join_floor_mb under pressure
+function	vkp_join_mode			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_join_mode	crates/rt-memory/src/pool_parts.rs::the_players_line_fixes_the_cap	
+function	vkp_merge_chunks			moved	crates/rt-memory/src/guest.rs::merge_chunks	crates/rt-memory/src/guest.rs::merged_chunks_are_sorted_and_disjoint	
+function	vkp_neg_hit			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_ask_answers	crates/rt-memory/src/pool_parts.rs::a_placing_asks_record_does_not_answer_a_joining_ask	
+function	vkp_part			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_pool_part	crates/rt-memory/src/pool_parts.rs::a_part_is_the_granules_the_ask_touches	
+function	vkp_rjoin_neg_hit			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_join_refused	crates/rt-memory/src/pool_parts.rs::a_refused_range_refuses_what_holds_it_until_the_segments_change	
+function	vkp_rjoin_neg_put			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_join_refuse	crates/rt-memory/src/pool_parts.rs::a_refused_range_refuses_what_holds_it_until_the_segments_change	
+function	vkp_rjoin_plan			moved	crates/rt-memory/src/pool_parts.rs::pn_mem_seg_join_plan	crates/rt-memory/src/pool_parts.rs::a_plan_says_why_a_range_is_not_joined	

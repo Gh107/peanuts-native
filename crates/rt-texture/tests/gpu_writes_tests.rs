@@ -520,7 +520,7 @@ fn randomized_fuzz_against_linear_model() {
                     };
                     gw.add_locked(kind, dst, n, src, val, data.as_deref());
 
-                    // Mirror add logic in brute-force model (without spanix/bloom).
+                    // Mirror add logic in brute-force model (without the address index and the bloom filter).
                     let end = dst + n;
                     let mut coalesced = false;
                     if kind == GwKind::Opaque {

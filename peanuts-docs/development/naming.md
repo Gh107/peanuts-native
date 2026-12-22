@@ -27,7 +27,7 @@ A function other files call, and a file, take the prefix of the folder's subsyst
 
 - A file's own helper is `static` and needs no prefix.
 - A helper in a header (`static inline`) takes the header's prefix: a new helper in `vka_panel.h` is `vka_panel_<what>`.
-  The short `vk.._` prefixes of the older headers (`vktl_`, `vkds_`, `vksx_`, `vkps_` and about 40 more) stay where they
+  The short `vk.._` prefixes of the older headers (`vktl_`, `vkds_`, `vkps_` and about 40 more) stay where they
   are, and get no new members.
 - A new subsystem with a prefix of its own is said in the pull request and gets its row in this table.
 

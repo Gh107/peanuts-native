@@ -214,7 +214,9 @@ struct SpanCell {
     pos: Vec<u32>,
 }
 
-/// 4-KiB cell address index over `[lo, hi)` spans, matching `vka_spanix.h`.
+/// Address index over an array of `[lo, hi)` spans. Each cell of `1 << shift` bytes (4 KiB here) holds the positions of the
+/// spans that touch it; a span over `max_cells` cells or more, or an empty one, is in `wide`, which every lookup marks. A
+/// position is removed before its entry moves or changes its range, and inserted again after.
 struct SpanIndex {
     shift: u32,
     max_cells: u64,
@@ -1312,5 +1314,43 @@ impl PnTexGw {
     /// Caller must hold exclusive access to mutable ledger state (`g_tmu`).
     pub unsafe fn done_snap_locked(&self) -> u64 {
         unsafe { (*self.inner.get()).done_snap }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Growth with cells in the table, and lookups over more cells than the table has.
+    #[test]
+    fn the_index_finds_every_overlap_as_it_grows() {
+        let mut ix = SpanIndex::new(GWIX_SHIFT, GWIX_MAX_CELLS);
+        let mut spans: Vec<(u64, u64)> = Vec::new();
+        let mut bits = Vec::new();
+        for i in 0..600u64 {
+            let lo = i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 31; // spread over 8 GiB
+            let hi = lo + 1 + lo % 0x3000;
+            ix.insert(i as u32, lo, hi);
+            spans.push((lo, hi));
+            if i % 3 == 2 {
+                let last = spans.len() as u32 - 1;
+                let (lo, hi) = spans.pop().unwrap();
+                ix.remove(last, lo, hi);
+                ix.insert(last, lo + 0x5000, hi + 0x5000);
+                spans.push((lo + 0x5000, hi + 0x5000));
+            }
+            for (a, b) in [(lo, lo + 1), (lo, lo + (1 << 30)), (0, 1 << 40)] {
+                ix.query(a, b, spans.len(), &mut bits);
+                for (j, s) in spans.iter().enumerate() {
+                    if s.0 < b && a < s.1 {
+                        assert_eq!(bits_next(&bits, spans.len(), j), Some(j), "{a:#x}..{b:#x}");
+                    }
+                }
+            }
+        }
+        assert!(ix.table.len() >= 1024 && !ix.all);
+        // A lookup of one byte is not simply every span
+        ix.query(spans[0].0, spans[0].0 + 1, spans.len(), &mut bits);
+        assert!(bits.iter().map(|w| w.count_ones()).sum::<u32>() < 10);
     }
 }

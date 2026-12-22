@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	vksx_cells			moved	crates/rt-memory/src/nvn_flush_index.rs::cells	crates/rt-memory/src/nvn_flush_index.rs::a_flush_finds_what_a_test_of_every_texture_finds	
+function	vksx_clear			gone			dead: only the C test called it
+function	vksx_cover_add			gone			replaced by crates/rt-texture/src/gpu_writes.rs::add (its last C caller went with vka_tex_gw.c)
+function	vksx_covers			gone			replaced by crates/rt-texture/src/gpu_writes.rs::covers (its last C caller went with vka_tex_gw.c)
+function	vksx_drop			moved	crates/rt-memory/src/nvn_flush_index.rs::drop_position	crates/rt-memory/src/nvn_flush_index.rs::a_flush_finds_what_a_test_of_every_texture_finds	
+function	vksx_find			gone			replaced by the HashMap of cells in crates/rt-memory/src/nvn_flush_index.rs
+function	vksx_free			gone			dead: only the C tests called it
+function	vksx_grow			gone			replaced by the HashMap of cells in crates/rt-memory/src/nvn_flush_index.rs
+function	vksx_hash			moved	crates/rt-memory/src/nvn_flush_index.rs::write_u64	crates/rt-memory/src/nvn_flush_index.rs::a_flush_finds_what_a_test_of_every_texture_finds	the hasher of the cell map
+function	vksx_insert			moved	crates/rt-memory/src/nvn_flush_index.rs::insert	crates/rt-memory/src/nvn_flush_index.rs::a_flush_finds_what_a_test_of_every_texture_finds	
+function	vksx_next			gone			replaced by the list of positions pn_mem_fi_find gives (crates/rt-memory/src/nvn_flush_index.rs)
+function	vksx_prev			gone			replaced by the list of positions pn_mem_fi_find gives (crates/rt-memory/src/nvn_flush_index.rs)
+function	vksx_push			gone			replaced by the HashMap of cells in crates/rt-memory/src/nvn_flush_index.rs
+function	vksx_query			moved	crates/rt-memory/src/nvn_flush_index.rs::pn_mem_fi_find	crates/rt-memory/src/nvn_flush_index.rs::a_flush_of_all_memory_or_a_wrapped_one_finds_the_same	gives the overlapping positions, not candidates in a bitset
+function	vksx_remove			moved	crates/rt-memory/src/nvn_flush_index.rs::pn_mem_fi_remove	crates/rt-memory/src/nvn_flush_index.rs::a_flush_finds_what_a_test_of_every_texture_finds	
+function	vksx_slot			gone			replaced by the HashMap of cells in crates/rt-memory/src/nvn_flush_index.rs
+function	vksx_uncovered			gone			replaced by crates/rt-texture/src/gpu_writes.rs::next_uncovered (its last C caller went with vka_tex_gw.c)
