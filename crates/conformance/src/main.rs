@@ -14,6 +14,7 @@ use std::process;
 use serde_json::{Value, json};
 
 use conformance::judge::{ACTIONABLE, VERDICTS, VerdictRow, format_counts, format_row};
+use conformance::validate_report::OutputFormat;
 use conformance::value::quote_str;
 use conformance::{
     InputError, JudgeOptions, Report, WarningSink, baseline_spread_warnings, combine_reports,
@@ -23,7 +24,7 @@ use conformance::{
     row_is_legacy, spread_lines_for, state_thermal_throttled,
 };
 
-const USAGE: &str = "usage: conformance-judge <corpus|corpus-times|compare|rejudge|combine|judge-run|report-info|matrix|scenario-list|host-run|write-state|device-crash|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
+const USAGE: &str = "usage: conformance-judge <corpus|corpus-times|compare|rejudge|combine|judge-run|report-info|matrix|scenario-list|validate-report|host-run|write-state|device-crash|validate> ...\nSee crates/conformance/README.md for the commands, verdicts and exit codes.";
 
 enum Command {
     Corpus,
@@ -67,6 +68,15 @@ enum Command {
     ScenarioList {
         scenarios: Option<String>,
     },
+    ValidateReport {
+        reports: Vec<String>,
+        labels: Vec<String>,
+        invalid_labels: Vec<String>,
+        invalid_reasons: Vec<String>,
+        format: OutputFormat,
+        scenarios: Option<String>,
+        known_dir: Option<String>,
+    },
     HostRun,
     WriteState(String),
     DeviceCrash(String),
@@ -94,6 +104,20 @@ fn default_scenarios() -> PathBuf {
 
 fn default_known_dir() -> PathBuf {
     repo_root().join("tests").join("conformance").join("known")
+}
+
+fn default_certified() -> PathBuf {
+    repo_root()
+        .join("tests")
+        .join("testlab")
+        .join("certified.tsv")
+}
+
+fn default_baselines_dir() -> PathBuf {
+    repo_root()
+        .join("tests")
+        .join("conformance")
+        .join("baselines")
 }
 
 fn take_value(args: &[String], index: &mut usize, option: &str) -> Result<String, String> {
@@ -390,6 +414,103 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 index += 1;
             }
             Ok(Command::ScenarioList { scenarios })
+        }
+        "validate-report" => {
+            let mut reports: Vec<String> = Vec::new();
+            let mut labels: Vec<String> = Vec::new();
+            let mut invalid_labels: Vec<String> = Vec::new();
+            let mut invalid_reasons: Vec<String> = Vec::new();
+            let mut format_raw: Option<String> = None;
+            let mut scenarios = None;
+            let mut known_dir = None;
+            let mut index = 0usize;
+            while index < rest.len() {
+                let (name, inline) = split_long_option(&rest[index]);
+                match name.as_str() {
+                    "--" => {
+                        index += 1;
+                        reports.extend(rest[index..].iter().cloned());
+                        break;
+                    }
+                    "--label" => {
+                        labels.push(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--label")?,
+                        });
+                    }
+                    "--invalid-label" => {
+                        invalid_labels.push(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--invalid-label")?,
+                        });
+                    }
+                    "--invalid-reason" => {
+                        invalid_reasons.push(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--invalid-reason")?,
+                        });
+                    }
+                    "--format" => {
+                        format_raw = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--format")?,
+                        });
+                    }
+                    "--scenarios" => {
+                        scenarios = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--scenarios")?,
+                        });
+                    }
+                    "--known-dir" => {
+                        known_dir = Some(match inline {
+                            Some(value) => value,
+                            None => take_value(rest, &mut index, "--known-dir")?,
+                        });
+                    }
+                    "-h" | "--help" => return Ok(Command::Help),
+                    _ if rest[index].starts_with('-') => {
+                        return Err(format!("unexpected argument {}", quote_str(&rest[index])));
+                    }
+                    _ => reports.push(rest[index].clone()),
+                }
+                index += 1;
+            }
+            if reports.is_empty() && invalid_labels.is_empty() {
+                return Err("missing required argument: report".to_string());
+            }
+            if !labels.is_empty() && labels.len() != reports.len() {
+                return Err(format!(
+                    "expected {} --label value(s), got {}",
+                    reports.len(),
+                    labels.len()
+                ));
+            }
+            if invalid_labels.len() != invalid_reasons.len() {
+                return Err(format!(
+                    "expected {} --invalid-reason value(s), got {}",
+                    invalid_labels.len(),
+                    invalid_reasons.len()
+                ));
+            }
+            let format = match format_raw.as_deref() {
+                None => OutputFormat::Text,
+                Some(raw) => OutputFormat::parse(raw).ok_or_else(|| {
+                    format!(
+                        "invalid --format {} (expected text, tsv or md)",
+                        quote_str(raw)
+                    )
+                })?,
+            };
+            Ok(Command::ValidateReport {
+                reports,
+                labels,
+                invalid_labels,
+                invalid_reasons,
+                format,
+                scenarios,
+                known_dir,
+            })
         }
         "host-run" if rest.is_empty() => Ok(Command::HostRun),
         "write-state" if rest.len() == 1 => Ok(Command::WriteState(rest[0].clone())),
@@ -1150,6 +1271,35 @@ fn run_command(command: Command) -> Result<i32, InputError> {
             let result = run_scenario_list(&scenarios_path)?;
             write_json_stdout(&result)?;
             Ok(0)
+        }
+        Command::ValidateReport {
+            reports,
+            labels,
+            invalid_labels,
+            invalid_reasons,
+            format,
+            scenarios,
+            known_dir,
+        } => {
+            let scenarios_path = scenarios
+                .map(PathBuf::from)
+                .unwrap_or_else(default_scenarios);
+            let known_path = known_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(default_known_dir);
+            let (output, code) = conformance::validate_report::validate_inputs_with_failures(
+                &scenarios_path,
+                &known_path,
+                &default_certified(),
+                &default_baselines_dir(),
+                &reports,
+                &labels,
+                &invalid_labels,
+                &invalid_reasons,
+                format,
+            )?;
+            write_stdout(&output)?;
+            Ok(code)
         }
         Command::DeviceCrash(reason) => {
             let row = VerdictRow {

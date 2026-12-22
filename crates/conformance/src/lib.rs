@@ -13,6 +13,7 @@ pub mod paths;
 pub mod report;
 pub mod scenarios;
 pub mod state;
+pub mod validate_report;
 pub mod value;
 pub mod warnings;
 

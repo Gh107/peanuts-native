@@ -38,17 +38,19 @@ fn state_path_with_suffix(report_path: &Path) -> PathBuf {
     }
 }
 
-pub fn load_state_sidecar(report_path: &Path) -> Result<Option<Value>, InputError> {
+/// The sidecar `load_state_sidecar` would read for this report, if there is one.
+pub fn state_sidecar_path(report_path: &Path) -> Option<PathBuf> {
     let primary = state_path_for(report_path);
-    let path = if primary.is_file() {
-        primary
-    } else {
-        let fallback = state_path_with_suffix(report_path);
-        if fallback != primary && fallback.is_file() {
-            fallback
-        } else {
-            return Ok(None);
-        }
+    if primary.is_file() {
+        return Some(primary);
+    }
+    let fallback = state_path_with_suffix(report_path);
+    (fallback != primary && fallback.is_file()).then_some(fallback)
+}
+
+pub fn load_state_sidecar(report_path: &Path) -> Result<Option<Value>, InputError> {
+    let Some(path) = state_sidecar_path(report_path) else {
+        return Ok(None);
     };
     let text = fs::read_to_string(&path).map_err(|err| {
         InputError::new(format!(
