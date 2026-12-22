@@ -6,6 +6,7 @@ DMSH_VK_BATCH	developer	Packing			text			both
 DMSH_VK_DELTA_FROM	developer	Diagnostics			text			both						
 DMSH_VK_KEEP	developer	Packing			text			both						
 DMSH_VK_LOOSE	developer	Diagnostics			text			both						
+DMSH_VK_NO_VAL	developer	Packing			text			both						
 DMSH_VK_PROCS	developer	Packing			text			both						
 DMSH_VK_PROGRESS	developer	Diagnostics			text			both						
 DMSH_VK_RAW	developer	Diagnostics			text			both						
