@@ -38,7 +38,7 @@ static pthread_once_t g_caps_once = PTHREAD_ONCE_INIT;   // (caps: the replay th
 void nvn_tf_ctl_note(const uint8_t key[8], const void *control) {   // nvn_program.c, for each stage of a program whose key was made (the section is readable for 0x760 bytes there)
     lay_ent e; e.st = pn_pso_tf_layout_read(control, 0x760, &e.L);
     if (!e.st) return;
-    e.key = vka_shlib_key(key);
+    e.key = pn_shlib_key(key);
     pthread_mutex_lock(&g_mu);
     int i = 0; while (i < g_nlay && g_lay[i].key != e.key) i++;
     if (i == g_nlay && g_nlay < 16384) {

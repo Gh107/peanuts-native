@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Little-endian dmsh_vk.lib v1 records (engine/gfx/nvn/dmsh_abi_vk.h).
-//! The host maps the file and owns the ABI compatibility table.
+//! The replay supplies its ABI compatibility table.
+
+#[cfg(unix)]
+/// cbindgen:ignore
+mod reader;
 use std::ffi::c_char;
 
 fn u16_at(b: &[u8], i: usize) -> u16 {

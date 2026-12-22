@@ -1632,7 +1632,7 @@ int vka_shaders_by_keys(const uint8_t md[6][8], unsigned n, vka_shader *sh[VKA_N
     pthread_mutex_lock(&g_mu); int ok = lib_load(); pthread_mutex_unlock(&g_mu);
     if (!ok) return 0;
     for (unsigned i = 0; i < n && i < 6; i++) {
-        uint64_t key = vka_shlib_key(md[i]);
+        uint64_t key = pn_shlib_key(md[i]);
         const vka_shlib *L; const dmsh_vk_entry *en = lib_find(key, &L);   // or a mod's library
         if (!en) return 0;
         int st = vka_nvn_stage(en->stage);
@@ -1675,7 +1675,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
             if (atomic_fetch_add(&n, 1) < 8) VRED("program serial %llu stage %u has no shader data (no control section): its draws are skipped", (unsigned long long)p->serial, i);
             continue;
         }
-        uint64_t key = vka_shlib_key(md);
+        uint64_t key = pn_shlib_key(md);
         const vka_shlib *L; const dmsh_vk_entry *en = lib_find(key, &L);   // or a mod's library (lib_find)
         if (!en) {
             out->bad |= VKA_BAD_MISSING;

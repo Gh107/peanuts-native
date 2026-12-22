@@ -1,4 +1,4 @@
-// The Android Vulkan replay's shader library reader and binding walker (engine/gfx/vk_android/vka_shlib.c, vka_bind.c), on the Mac: a library built here by hand (header checks,
+// The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c), on the Mac: a library built here by hand (header checks,
 // lookups, a raw and a zstd module, refusals), the walker against hand-made NVN state, and, when it is on this machine, the real Donkey Kong Bananza library: every entry's
 // records walked, modules decompressed. The real library is game-derived and private: DM_VK_SHLIB=<path to dmsh_vk.lib> names it (the work folder's
 // android-shaders/lib/v-<DMSH_VK_CHAIN>/dmsh_vk.lib); without it that part is skipped. DM_VK_SHLIB_ALL=1 decompresses every module (about 1.7 GB of SPIR-V) instead of a sample
@@ -71,7 +71,7 @@ static void test_made(void) {
     memset(H->abi, 0, sizeof H->abi);
     vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, NULL, err, sizeof err);
     uint8_t md[8] = {0xa0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
-    const dmsh_vk_entry *fs = vka_shlib_find(&L, vka_shlib_key(md)), *vs = vka_shlib_find(&L, 0x0011223344556677ull);
+    const dmsh_vk_entry *fs = vka_shlib_find(&L, pn_shlib_key(md)), *vs = vka_shlib_find(&L, 0x0011223344556677ull);
     CHECK(fs && fs->stage == DMSH_VK_STAGE_FS && vs && vs->stage == DMSH_VK_STAGE_VS, "lookup");
     CHECK(!vka_shlib_find(&L, 0x0011223344556676ull) && !vka_shlib_find(&L, 0xffffffffffffffffull) && !vka_shlib_find(&L, 0), "lookup of absent keys");
     size_t nb = 0; uint32_t *w = vka_shlib_spirv(&L, vka_shlib_module(&L, vs, DMSH_VK_MOD_BASE), &nb, err, sizeof err);

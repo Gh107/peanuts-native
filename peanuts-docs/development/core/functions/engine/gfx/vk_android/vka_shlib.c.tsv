@@ -3,3 +3,15 @@ function	ov_read			moved	crates/rt-gpu-hal/src/compat.rs::pn_compat_overrides	cr
 function	spv_override			moved	crates/rt-gpu-hal/src/compat.rs::pn_compat_spirv	crates/rt-gpu-hal/tests/compat_spirv_tests.rs::modules_and_switches_through_the_c_abi	
 function	eh_mix			moved	crates/rt-pso/src/shader_library.rs::mix	crates/rt-pso/src/shader_library.rs::entry_hash_words_and_tail	Preserve the pipeline cache entry hash.
 function	str_is			moved	crates/rt-pso/src/shader_library.rs::pn_shlib_match	crates/rt-pso/src/shader_library.rs::library_matching	Compare fixed-width header fields in Rust.
+function	fail			moved	crates/rt-pso/src/shader_library.rs::error	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_advise_drop			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_advise_drop	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_candidate			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_candidate_abi	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_check			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_check_abi	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_close			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_close	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_key			moved	crates/rt-pso/src/shader_library.rs::pn_shlib_key	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_open			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_open_abi	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_spirv			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_decode	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_str			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_str	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_entry_hash			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_entry_hash	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_find			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_find	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
+function	vka_shlib_module			moved	crates/rt-pso/src/shader_library/reader.rs::vka_shlib_module	crates/rt-pso/src/shader_library/reader.rs::mapped_candidates	The replay uses the checked Rust library view.
