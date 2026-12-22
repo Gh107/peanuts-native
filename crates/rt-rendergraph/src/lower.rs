@@ -802,8 +802,8 @@ impl Lowered {
         fn dc_mask_for(rt: &RtSet, dead: &[((u64, u64), u8)]) -> (u32, u32) {
             let mut color_dc = 0u32;
             let n = usize::from(rt.n_colors).min(8);
-            for i in 0..n {
-                if let Some(a) = rt.colors[i]
+            for (i, c) in rt.colors.iter().enumerate().take(n) {
+                if let Some(a) = c
                     && a.serial != 0
                     && dead
                         .iter()
@@ -828,10 +828,8 @@ impl Lowered {
         }
         fn invalidate_rt(later: &mut Vec<((u64, u64), u8)>, rt: &RtSet) {
             let n = usize::from(rt.n_colors).min(8);
-            for i in 0..n {
-                if let Some(a) = rt.colors[i] {
-                    remove_serial(later, a.serial, 0xff);
-                }
+            for a in rt.colors.iter().take(n).flatten() {
+                remove_serial(later, a.serial, 0xff);
             }
             if let Some(d) = rt.depth {
                 remove_serial(later, d.serial, 0xff);
@@ -1098,8 +1096,9 @@ impl Lowered {
                             {
                                 add_dead(&mut cur_clears, (a.serial, a.view), L8_ASP_COLOR);
                                 if !cur_saw_write {
-                                    for j in 0..usize::from(rt.n_colors).min(8) {
-                                        if rt.colors[j].is_some_and(|x| {
+                                    let n = usize::from(rt.n_colors).min(8);
+                                    for (j, c) in rt.colors.iter().enumerate().take(n) {
+                                        if c.is_some_and(|x| {
                                             x.serial == a.serial && x.view == a.view
                                         }) {
                                             cur_dc.0 |= 1u32 << j;
@@ -1147,11 +1146,8 @@ impl Lowered {
             for i in 0..n {
                 let Some(a) = rt.colors[i] else { continue };
                 let mut grp = 1u8 << i;
-                for j in 0..n {
-                    if j != i
-                        && rt.colors[j]
-                            .is_some_and(|b| b.serial == a.serial && b.view == a.view)
-                    {
+                for (j, c) in rt.colors.iter().enumerate().take(n) {
+                    if j != i && c.is_some_and(|b| b.serial == a.serial && b.view == a.view) {
                         grp |= 1u8 << j;
                     }
                 }

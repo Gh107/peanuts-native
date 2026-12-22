@@ -243,12 +243,11 @@ impl PnMemIfHeaps {
     /// Returns the index of allocation handle `h`, or `-1` if absent.
     pub fn at(&self, h: u64) -> i32 {
         let len = self.active_len();
-        for i in 0..len {
-            if self.e[i].h == h {
-                return i as i32;
-            }
-        }
-        -1
+        self.e
+            .iter()
+            .take(len)
+            .position(|x| x.h == h)
+            .map_or(-1, |i| i as i32)
     }
 
     /// Releases one reference to allocation `h`.

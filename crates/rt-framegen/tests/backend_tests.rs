@@ -75,7 +75,7 @@ fn backend_ask_parses_known_unknown_and_null_inputs() {
         PN_FG_ASK_UNKNOWN
     );
     assert_eq!(
-        unsafe { pn_fg_backend_ask(b"\xff\x00".as_ptr().cast()) },
+        unsafe { pn_fg_backend_ask(c"\xff".as_ptr()) },
         PN_FG_ASK_UNKNOWN
     );
 }
@@ -189,8 +189,8 @@ fn names_switch_and_state_when_off_match_contract() {
 
 #[test]
 fn zerofg_contexts_phases_ring_sequence_and_api_version() {
-    assert!(PN_FG_ZFG_CONTEXTS <= PN_FG_ZFG_MAX_CONTEXTS);
-    assert!(PN_FG_ZFG_CONTEXTS >= PN_FG_ZFG_SLOTS * PN_FG_ZFG_GENS);
+    const { assert!(PN_FG_ZFG_CONTEXTS <= PN_FG_ZFG_MAX_CONTEXTS) };
+    const { assert!(PN_FG_ZFG_CONTEXTS >= PN_FG_ZFG_SLOTS * PN_FG_ZFG_GENS) };
 
     for ng in 1..=3usize {
         let mut seen = [false; PN_FG_ZFG_MAX_CONTEXTS];

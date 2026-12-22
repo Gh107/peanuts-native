@@ -72,7 +72,7 @@ pub struct PnHalPaceThr {
 }
 
 fn interval_impl(period_s: f64) -> i32 {
-    if !(period_s > 0.004) || !(period_s < (PN_HAL_PACE_MAX_ITV as f64 + 0.5) / 60.0) {
+    if !(period_s > 0.004 && period_s < (PN_HAL_PACE_MAX_ITV as f64 + 0.5) / 60.0) {
         return 0;
     }
     let k = (period_s * 60.0).round() as i64;

@@ -252,7 +252,7 @@ pub unsafe extern "C" fn pn_hal_panel_sample(p: *mut PnHalPanel, t: u64) -> i32 
         return 1;
     }
     if p.blocks != 0 {
-        p.period = (p.period + est + 1) / 2;
+        p.period = (p.period + est).div_ceil(2);
     }
     p.blocks = p.blocks.saturating_add(1);
     p.t0 = t;

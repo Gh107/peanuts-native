@@ -411,13 +411,13 @@ mod tests {
             assert_eq!(pn_tex_gwr_len(core::ptr::null()), 0);
             assert!(!pn_tex_gwr_drop(
                 core::ptr::null_mut(),
-                1usize as *const c_void
+                core::ptr::dangling::<c_void>()
             ));
             assert!(!pn_tex_gwr_add(
                 core::ptr::null_mut(),
                 10,
                 20,
-                1usize as *const c_void
+                core::ptr::dangling::<c_void>()
             ));
             assert_eq!(
                 pn_tex_gwr_max(

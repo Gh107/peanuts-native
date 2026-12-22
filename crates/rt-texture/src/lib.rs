@@ -61,9 +61,8 @@ pub use texfollow::{
     PN_TF_FIRST, PN_TF_FIRST_EMPTY, PN_TF_FIRST_GPU, PN_TF_FIRST_KEY, PN_TF_FLUSH_GPU,
     PN_TF_FLUSH_NEW, PN_TF_FLUSH_REDO, PN_TF_N, PN_TF_REUP, PN_TF_SKIP_GPU, PnTexGwr,
     PnTexGwrEpochFn, pn_tex_gwr_add, pn_tex_gwr_drop, pn_tex_gwr_free, pn_tex_gwr_len,
-    pn_tex_gwr_max, pn_tex_gwr_new, pn_tex_tf_first_shape, pn_tex_tf_flush_takes,
-    pn_tex_tf_follow, pn_tex_tf_key, pn_tex_tf_mode, pn_tex_tf_reupload_ok, pn_tex_tf_takes,
-    pn_tex_tf_wb_tracked,
+    pn_tex_gwr_max, pn_tex_gwr_new, pn_tex_tf_first_shape, pn_tex_tf_flush_takes, pn_tex_tf_follow,
+    pn_tex_tf_key, pn_tex_tf_mode, pn_tex_tf_reupload_ok, pn_tex_tf_takes, pn_tex_tf_wb_tracked,
 };
 pub use texown::{
     PnTexHoldsFn, PnTexOwnMap, pn_tex_own_free, pn_tex_own_get, pn_tex_own_new, pn_tex_own_release,

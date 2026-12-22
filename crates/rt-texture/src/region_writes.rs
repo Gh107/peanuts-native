@@ -350,12 +350,11 @@ impl RwInner {
             }
             false
         } else {
-            for j in self.since_barrier..idx {
-                if rect_overlap(&self.queue[j], w) {
-                    return true;
-                }
-            }
-            false
+            self.queue
+                .iter()
+                .take(idx)
+                .skip(self.since_barrier)
+                .any(|q| rect_overlap(q, w))
         }
     }
 }

@@ -215,13 +215,19 @@ impl L6State {
             return;
         }
         self.pending.remove(&slot);
-        let was_refused = matches!(self.proofs.states.get(&(p.pass, p.draw)), Some(State::Refused));
+        let was_refused = matches!(
+            self.proofs.states.get(&(p.pass, p.draw)),
+            Some(State::Refused)
+        );
         if samples.is_none() {
             self.stats.unavailable += 1;
         }
         self.proofs.record(p.pass, p.draw, samples, p.expected);
         self.stats.completed += 1;
-        let is_refused = matches!(self.proofs.states.get(&(p.pass, p.draw)), Some(State::Refused));
+        let is_refused = matches!(
+            self.proofs.states.get(&(p.pass, p.draw)),
+            Some(State::Refused)
+        );
         if !was_refused && is_refused {
             self.stats.refused += 1;
         }
@@ -230,8 +236,7 @@ impl L6State {
     pub fn refuse_last(&mut self) {
         self.staged = None;
         if let Some((pass, draw)) = self.last.take() {
-            let was_refused =
-                matches!(self.proofs.states.get(&(pass, draw)), Some(State::Refused));
+            let was_refused = matches!(self.proofs.states.get(&(pass, draw)), Some(State::Refused));
             self.proofs.refuse(pass, draw);
             if !was_refused {
                 self.stats.refused += 1;

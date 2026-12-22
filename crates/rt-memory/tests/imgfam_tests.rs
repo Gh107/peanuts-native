@@ -19,6 +19,7 @@ fn make_key(pool: u64, off: i64, format: u32) -> [u8; 20] {
     k
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn bind_k(
     t: *mut PnMemIfHeaps,
     c: *const PnMemIfCensus,

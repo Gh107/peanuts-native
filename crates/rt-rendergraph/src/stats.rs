@@ -677,7 +677,10 @@ pub unsafe extern "C" fn pn_rg_format_draw_pace(
                 "vertex buffers+dynamic",
                 "draw",
             ];
-            let _ = write!(s, "draw path {draw_us:.2} us a draw (1 in {timed_every} timed:");
+            let _ = write!(
+                s,
+                "draw path {draw_us:.2} us a draw (1 in {timed_every} timed:"
+            );
             for i in 0..8 {
                 let sep = if i < 7 { "," } else { "" };
                 let _ = write!(s, " {} {:.2}{sep}", PT_NM[i], pt[i]);
@@ -1144,7 +1147,9 @@ mod tests {
         let sh2 = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
             .to_str()
             .unwrap();
-        assert!(sh2.ends_with("its latest commit is the submit that failed (not handed to the queue)"));
+        assert!(
+            sh2.ends_with("its latest commit is the submit that failed (not handed to the queue)")
+        );
 
         let cl = c" c0(ser 7 16x16x1 fmt 0x25)";
         unsafe {
