@@ -56,7 +56,6 @@ static void logq_flush(void) {
 #include <unistd.h>
 #include <time.h>
 #include <fcntl.h>
-#include "vka_mapbudget.h"
 #include "vka_fd_alias.h"
 #include "vka_fileback.h"
 #include "../../include/pn_memory.h"   // PEANUTS: ranges given back inside a placed segment
@@ -2405,13 +2404,13 @@ void vka_mem_unmap_stats(uint64_t *total, uint64_t *kept) {
 }
 
 // ---------- The process's memory maps ----------
-// Monitors vm.max_map_count pressure every 5s, coarsening dirty-tracker blocks and compacting fragmented placed segments (vka_mapbudget.h; see peanuts-docs/reference/memory.md).
+// Monitors vm.max_map_count pressure every 5s, coarsening dirty-tracker blocks and compacting fragmented placed segments (crates/rt-memory/src/mapbudget.rs; see peanuts-docs/reference/memory.md).
 typedef struct { long total, guest, placed, out_kgsl; } mscan;
 static uint64_t *g_ms_lo, *g_ms_hi; static int *g_ms_pc, *g_ms_fa, g_ms_cap;   // the segments as the scan saw them, their pieces, exported alias or not (the maps thread's own)
-static vkmb_hist g_ms_hist;   // the maps outside the guest block by (name, permissions, size), when DM_VK_MAPS_HIST is on (the maps thread's own)
-static int maps_scan(mscan *o, int nseg, uintptr_t glo, uintptr_t ghi, vkmb_hist *hist) {
+static PnMemMbHist g_ms_hist;   // the maps outside the guest block by (name, permissions, size), when DM_VK_MAPS_HIST is on (the maps thread's own)
+static int maps_scan(mscan *o, int nseg, uintptr_t glo, uintptr_t ghi, PnMemMbHist *hist) {
     memset(o, 0, sizeof *o); if (nseg) memset(g_ms_pc, 0, (size_t)nseg * sizeof *g_ms_pc);
-    if (hist) vkmb_hist_reset(hist);
+    if (hist) pn_mem_mb_hist_reset(hist);
     int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;
     static char b[131072]; size_t have = 0; ssize_t k = 0;
     for (;;) {
@@ -2420,10 +2419,10 @@ static int maps_scan(mscan *o, int nseg, uintptr_t glo, uintptr_t ghi, vkmb_hist
         have += (size_t)k; size_t s = 0;
         for (size_t i = 0; i < have; i++) if (b[i] == '\n') {
             uint64_t a; int kg;
-            if (vkmb_line(b + s, i - s, &a, &kg)) {
+            if (pn_mem_mb_line(b + s, i - s, &a, &kg)) {
                 o->total++;
-                if (a >= glo && a < ghi) { o->guest++; int g = vkmb_seg(g_ms_lo, g_ms_hi, nseg, a); if (g >= 0) { o->placed++; g_ms_pc[g]++; } }
-                else { o->out_kgsl += kg; if (hist) vkmb_hist_add(hist, b + s, i - s); }
+                if (a >= glo && a < ghi) { o->guest++; int g = pn_mem_mb_seg(g_ms_lo, g_ms_hi, nseg, a); if (g >= 0) { o->placed++; g_ms_pc[g]++; } }
+                else { o->out_kgsl += kg; if (hist) pn_mem_mb_hist_add(hist, b + s, i - s); }
             }
             s = i + 1;
         }
@@ -2492,24 +2491,25 @@ static int compact(uintptr_t lo, uintptr_t hi) {
 
     return 1;
 }
-// The largest groups of maps outside the guest block (vka_mapbudget.h vkmb_hist), from DM_VK_MAPS_HIST percent of vm.max_map_count (40, the share where the dirty
+// The largest groups of maps outside the guest block (PnMemMbHist), from DM_VK_MAPS_HIST percent of vm.max_map_count (40, the share where the dirty
 // tracker starts coarsening; 0 off): when the count climbs past it, at each further 10 % step, and every 30 s while it stays over. The count falls and climbs again
 // in cycles, so each climb past the share gets its own lines
 static void maps_hist_log(const mscan *m, int pct, int step, int hist_pct, uint64_t now) {
     if (!pn_mem_maps_hist_due(pct, step, hist_pct, now)) return;
-    const vkmb_hist *h = &g_ms_hist;
-    int idx[10], n = vkmb_hist_top(h, idx, 10), groups = 0;
-    for (int i = 0; i < VKMB_HCAP; i++) groups += h->e[i].used;
+    const PnMemMbHist *h = &g_ms_hist;
+    int idx[10], n = pn_mem_mb_hist_top(h, idx, 10), groups = 0;
+    for (int i = 0; i < (int)PN_MEM_MB_HCAP; i++) groups += h->e[i].used;
     pn_mem_format_maps_hist_hdr(
         m->total - m->guest, m->total, pct, h->bytes, groups, h->dropped, t_msg, sizeof t_msg);
     VLOG("%s", t_msg);
     for (int j = 0; j < n; j++) {
-        const vkmb_hent *e = &h->e[idx[j]];
+        const PnMemMbHent *e = &h->e[idx[j]];
+        const char *bname = pn_mem_mb_bucket_name(e->bucket);
         pn_mem_format_maps_hist_row(
-            j + 1, e->n, h->lines, e->bytes, e->perms, vkmb_bucket_name[e->bucket], e->name, t_msg, sizeof t_msg);
+            j + 1, e->n, h->lines, e->bytes, e->perms, bname, e->name, t_msg, sizeof t_msg);
         VLOG("%s", t_msg);
     }
-    if (h->dropped) VLOG("  maps outside: %ld maps not sorted (more than %d groups)", h->dropped, VKMB_HCAP);
+    if (h->dropped) VLOG("  maps outside: %lld maps not sorted (more than %d groups)", (long long)h->dropped, (int)PN_MEM_MB_HCAP);
     void vka_pso_builds_log(void); vka_pso_builds_log();
 }
 static void fb_sweep_aged_holes(void);
@@ -2536,13 +2536,13 @@ static void maps_tick(int *line_due) {
     double scan_ms = (mono_ns() - t0) / 1e6;
     atomic_store(&g_maps_n, (int)m.total); atomic_store(&g_maps_max, mx);
     int pct = (int)(m.total * 100 / mx), step = pct / 10, act = 0;
-    size_t want = vkmb_block(m.total, mx, 64 << 10), had = nvn_dirty_block_bytes();
+    size_t want = pn_mem_mb_block(m.total, mx, 64 << 10), had = nvn_dirty_block_bytes();
     if (want > had) { nvn_dirty_block_at_least(want); act = 1; }
-    long shed = vkmb_shed(m.total, mx, MEM_LIVE_I32(maps_budget_pct, VKMB_BUDGET_PCT), VKMB_TARGET_PCT);
+    long shed = pn_mem_mb_shed(m.total, mx, MEM_LIVE_I32(maps_budget_pct, PN_MEM_MB_BUDGET_PCT), PN_MEM_MB_TARGET_PCT);
     int npieced = 0; long inseg = 0; for (int i = 0; i < nseg; i++) if (g_ms_pc[i] > 1) { npieced++; inseg += g_ms_pc[i] - 1; }
     if (shed > 0 && MEM_LIVE_I32(maps_mode, 1) < 2 && mono_ns() - last_compact_ns >= 20000000000ull) {
         enum { maxn = 8 };
-        int idx[maxn]; long covered = 0, shed_done = 0; int k = vkmb_pick(g_ms_pc, g_ms_fa, nseg, shed, idx, maxn, &covered), done = 0;
+        int idx[maxn]; int64_t covered = 0, shed_done = 0; int k = pn_mem_mb_pick(g_ms_pc, g_ms_fa, nseg, shed, idx, maxn, &covered), done = 0;
         uint64_t c0 = mono_ns(), bytes = 0;
         for (int j = 0; j < k; j++) {
             pthread_mutex_lock(&g_pl);
@@ -2550,11 +2550,12 @@ static void maps_tick(int *line_due) {
             pthread_mutex_unlock(&g_pl);
         }
         last_compact_ns = mono_ns(); act = 1;
-        VLOG("memory maps: %ld of %d (%d %%), over the budget: %d placed segments (%.0f MiB) made one piece each again, about %ld maps fewer, %.1f ms (their textures upload again)",
-             m.total, mx, pct, done, bytes / 1048576.0, shed_done, (mono_ns() - c0) / 1e6);
+        VLOG("memory maps: %ld of %d (%d %%), over the budget: %d placed segments (%.0f MiB) made one piece each again, about %lld maps fewer, %.1f ms (their textures upload again)",
+             m.total, mx, pct, done, bytes / 1048576.0, (long long)shed_done, (mono_ns() - c0) / 1e6);
+        long cov = covered;
         if (covered < shed && nred_cover < 4) { nred_cover++;
             VRED("memory maps: %ld of %d, %ld over the target: placed memory's pieces cover only %ld of them (%ld maps in placed memory, %ld more in the guest block, %ld outside it)",
-                 m.total, mx, shed, covered, m.placed, m.guest - m.placed, m.total - m.guest); }
+                 m.total, mx, shed, cov, m.placed, m.guest - m.placed, m.total - m.guest); }
         if (covered < shed && (m.guest - m.placed) > 2000) {
             nvn_dirty_release_all();
             act = 1;

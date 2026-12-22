@@ -143,6 +143,51 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_GML_DEFAULT_MAX_MERGED (16 << 20)
 
 /**
+ * Share of `vm.max_map_count` (%) where the tracker switches to base-sized blocks.
+ */
+#define PN_MEM_MB_FIRST_PCT 40
+
+/**
+ * Percentage step between consecutive 4x block-size increases.
+ */
+#define PN_MEM_MB_STEP_PCT 10
+
+/**
+ * Maximum number of 4x block-size steps above the base size.
+ */
+#define PN_MEM_MB_STEPS 3
+
+/**
+ * Default share of `vm.max_map_count` (%) where compaction begins.
+ */
+#define PN_MEM_MB_BUDGET_PCT 75
+
+/**
+ * Share of `vm.max_map_count` (%) that compaction aims to bring the count down to.
+ */
+#define PN_MEM_MB_TARGET_PCT 55
+
+/**
+ * Minimum pieces a segment must have before compaction is worthwhile.
+ */
+#define PN_MEM_MB_MIN_PIECES 16
+
+/**
+ * Buffer length (including trailing NUL) for a normalized mapping name.
+ */
+#define PN_MEM_MB_NAME 64
+
+/**
+ * Fixed slot capacity of [`PnMemMbHist`] (no heap allocation near the map limit).
+ */
+#define PN_MEM_MB_HCAP 1024
+
+/**
+ * Number of mapping size buckets.
+ */
+#define PN_MEM_MB_NBUCKET 6
+
+/**
  * Devices below 6 GiB of total RAM use the low-memory zero-slack tier.
  */
 #define LOW_MEM_CEIL_MB (6 * 1024)
@@ -1052,6 +1097,31 @@ typedef struct PnSegLingerCfg {
      */
     bool enabled;
 } PnSegLingerCfg;
+
+/**
+ * One fixed-size group entry in [`PnMemMbHist`].
+ */
+typedef struct PnMemMbHent {
+    char name[PN_MEM_MB_NAME];
+    char perms[5];
+    uint8_t bucket;
+    uint8_t used;
+    int64_t n;
+    uint64_t bytes;
+} PnMemMbHent;
+
+/**
+ * Fixed-size, zero-allocation histogram of `/proc/self/maps` lines outside the guest block.
+ *
+ * Kept entirely inline so diagnostics never allocate when the process is close to
+ * `vm.max_map_count`.
+ */
+typedef struct PnMemMbHist {
+    struct PnMemMbHent e[PN_MEM_MB_HCAP];
+    int64_t lines;
+    int64_t dropped;
+    uint64_t bytes;
+} PnMemMbHist;
 
 #ifdef __cplusplus
 extern "C" {
@@ -2296,6 +2366,123 @@ size_t pn_mem_linger_sweep(uint64_t now_ns,
  * Each pointer is null or valid writable storage.
  */
 void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
+
+/**
+ * Tracker block size at `count` maps of `max` (`base`: first block size, 64 KiB on Android).
+ *
+ * Returns `0` when below [`PN_MEM_MB_FIRST_PCT`] or when inputs are unknown/invalid.
+ */
+size_t pn_mem_mb_block(int64_t count, int64_t max, size_t base);
+
+/**
+ * Maps to shed by compaction down to `target_pct` of `max` once at `budget_pct` or over.
+ *
+ * Returns `0` when under the budget or when `max <= 0`.
+ */
+int64_t pn_mem_mb_shed(int64_t count, int64_t max, int32_t budget_pct, int32_t target_pct);
+
+/**
+ * Picks segments to compact, most pieces first, until `shed` maps are covered or `maxpick` taken.
+ *
+ * Segments below [`PN_MEM_MB_MIN_PIECES`] or marked non-zero in `skip` (may be null) are ignored.
+ * Returns the number of segment indexes written to `idx`, and stores the total shed count in
+ * `*covered` if non-null.
+ *
+ * # Safety
+ * When `n > 0` and `maxpick > 0`, `pieces` must point to `n` readable `i32`s, `skip` must be
+ * null or point to `n` readable `i32`s, and `idx` must point to `maxpick` writable `i32`s.
+ * `covered` must be null or writable.
+ */
+int32_t pn_mem_mb_pick(const int32_t *pieces,
+                       const int32_t *skip,
+                       int32_t n,
+                       int64_t shed,
+                       int32_t *idx,
+                       int32_t maxpick,
+                       int64_t *covered);
+
+/**
+ * Parses one `/proc/self/maps` line (without newline) for its start address and `kgsl` marker.
+ *
+ * Returns `1` on a valid line, `0` otherwise.
+ *
+ * # Safety
+ * `ln` must be null or readable for `len` bytes. `start` and `kgsl` must be null or writable.
+ */
+int32_t pn_mem_mb_line(const char *ln, size_t len, uint64_t *start, int32_t *kgsl);
+
+/**
+ * Returns the index of the sorted disjoint segment `[lo[i], hi[i])` holding `a`, or `-1`.
+ *
+ * # Safety
+ * When `n > 0`, `lo` and `hi` must each point to `n` readable `u64`s sorted by ascending `lo`.
+ */
+int32_t pn_mem_mb_seg(const uint64_t *lo, const uint64_t *hi, int32_t n, uint64_t a);
+
+/**
+ * Maps a byte size to its histogram bucket index (`0..PN_MEM_MB_NBUCKET`).
+ */
+int32_t pn_mem_mb_bucket(uint64_t n);
+
+/**
+ * Returns the static display label for a size bucket index (`0..PN_MEM_MB_NBUCKET`).
+ */
+const char *pn_mem_mb_bucket_name(int32_t bucket);
+
+/**
+ * Parses one `/proc/self/maps` line into `lo`, `hi`, NUL-terminated `perms[5]`, and name slice.
+ *
+ * Returns `1` on a valid line, `0` otherwise.
+ *
+ * # Safety
+ * `ln` must be null or readable for `len` bytes. Non-null output pointers must be writable
+ * (`perms` must have room for 5 bytes).
+ */
+int32_t pn_mem_mb_fields(const char *ln,
+                         size_t len,
+                         uint64_t *lo,
+                         uint64_t *hi,
+                         char *perms,
+                         const char **name,
+                         size_t *nlen);
+
+/**
+ * Clears a [`PnMemMbHist`] table in place with zero heap or stack-copy overhead.
+ *
+ * # Safety
+ * `h` must be null or point to a valid writable [`PnMemMbHist`].
+ */
+void pn_mem_mb_hist_reset(struct PnMemMbHist *h);
+
+/**
+ * Folds ASCII digit runs in `s[..n]` into a single `'#'`, truncates to `PN_MEM_MB_NAME - 1`,
+ * and writes a NUL-terminated string (or `"(anonymous)"` if empty) into `out`.
+ *
+ * # Safety
+ * `s` must be null or readable for `n` bytes. `out` must be null or writable for
+ * [`PN_MEM_MB_NAME`] bytes.
+ */
+void pn_mem_mb_norm(const char *s, size_t n, char *out);
+
+/**
+ * Inserts one `/proc/self/maps` line into the fixed-size histogram (zero allocation).
+ *
+ * # Safety
+ * `h` must be null or point to a valid writable [`PnMemMbHist`]. `ln` must be null or readable
+ * for `len` bytes.
+ */
+void pn_mem_mb_hist_add(struct PnMemMbHist *h, const char *ln, size_t len);
+
+/**
+ * Writes the indexes of up to `k` largest histogram groups by mapping count, largest first.
+ *
+ * Zero allocation. Returns how many indexes were written (`0..=k`).
+ *
+ * # Safety
+ * `h` must be null or point to a valid [`PnMemMbHist`]. When `k > 0`, `idx` must be null or
+ * writable for `k` `i32`s.
+ */
+int32_t pn_mem_mb_hist_top(const struct PnMemMbHist *h, int32_t *idx, int32_t k);
 
 /**
  * Updates cumulative give-back stats and formats a log line into `out` when due

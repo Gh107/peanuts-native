@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	vkmb_block			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_block	crates/rt-memory/tests/mapbudget_tests.rs::block_size_thresholds_and_monotonicity	
+function	vkmb_bucket			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_bucket	crates/rt-memory/tests/mapbudget_tests.rs::fields_norm_and_buckets	
+function	vkmb_fields			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_fields	crates/rt-memory/tests/mapbudget_tests.rs::fields_norm_and_buckets	
+function	vkmb_hist_add			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_hist_add	crates/rt-memory/tests/mapbudget_tests.rs::hist_grouping_top_and_full_overflow	
+function	vkmb_hist_reset			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_hist_reset	crates/rt-memory/tests/mapbudget_tests.rs::hist_grouping_top_and_full_overflow	
+function	vkmb_hist_top			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_hist_top	crates/rt-memory/tests/mapbudget_tests.rs::hist_grouping_top_and_full_overflow	
+function	vkmb_line			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_line	crates/rt-memory/tests/mapbudget_tests.rs::parse_line_and_seg_lookup	
+function	vkmb_norm			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_norm	crates/rt-memory/tests/mapbudget_tests.rs::fields_norm_and_buckets	
+function	vkmb_pick			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_pick	crates/rt-memory/tests/mapbudget_tests.rs::pick_order_skip_and_null_safety	
+function	vkmb_seg			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_seg	crates/rt-memory/tests/mapbudget_tests.rs::parse_line_and_seg_lookup	
+function	vkmb_shed			moved	crates/rt-memory/src/mapbudget.rs::pn_mem_mb_shed	crates/rt-memory/tests/mapbudget_tests.rs::shed_boundaries_and_invalid_max	

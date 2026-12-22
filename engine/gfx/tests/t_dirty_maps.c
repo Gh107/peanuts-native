@@ -6,7 +6,7 @@
 // reads go through it). The rest of the process is a fixed number of maps, and the limit is scaled down (MODEL_MAX) so the page-by-page and 64 KiB-block cuts of
 // this pool alone go past it, as Mario Kart World's do past vm.max_map_count after minutes of racing.
 //   unbounded: the tracker as before the budget (blocks of 64 KiB after DM_DIRTY_BLOCK_AT regions): the count climbs past the limit.
-//   budget:    the maps thread's policy (vka_mapbudget.h; vka_mem.c maps_tick) applied every frame: coarser blocks as the count climbs, compaction past the budget.
+//   budget:    the maps thread's policy (crates/rt-memory/src/mapbudget.rs; vka_mem.c maps_tick) applied every frame: coarser blocks as the count climbs, compaction past the budget.
 //              The count must stay under the limit for the whole run, and every write must still be seen.
 //   late:      the policy only from the first tick at 80 % of the limit on (splits made before it, as the pages split before blocks started on the phone):
 //              compaction must bring the count back under the budget, and coarse blocks keep it there.
@@ -15,7 +15,7 @@
 #include "../nvn/nvn_dirty.c"
 #undef mprotect
 int mprotect(void *, size_t, int);
-#include "../vk_android/vka_mapbudget.h"
+#include "../../include/pn_memory.h"
 #include <stdio.h>
 #include <sys/wait.h>
 
@@ -52,11 +52,11 @@ static result play(int budget) {   // 0 unbounded, 1 budget, 2 late
         }
         if (budget == 2 && maps() * 100 >= MODEL_MAX * 80) budget = 1;
         if (budget == 1 && !(f % TICK)) {   // the maps thread's tick
-            size_t want = vkmb_block(maps(), MODEL_MAX, 64 << 10);
+            size_t want = pn_mem_mb_block(maps(), MODEL_MAX, 64 << 10);
             if (want > nvn_dirty_block_bytes()) nvn_dirty_block_at_least(want);
-            long shed = vkmb_shed(maps(), MODEL_MAX, VKMB_BUDGET_PCT, VKMB_TARGET_PCT);
-            int pieces = (int)(g_ncut + 1), idx; long covered = 0;
-            if (shed > 0 && vkmb_pick(&pieces, NULL, 1, shed, &idx, 1, &covered)) {   // compaction: the tracker held (its pages released and stamped), the map made again in one piece
+            int64_t shed = pn_mem_mb_shed(maps(), MODEL_MAX, PN_MEM_MB_BUDGET_PCT, PN_MEM_MB_TARGET_PCT);
+            int pieces = (int)(g_ncut + 1), idx; int64_t covered = 0;
+            if (shed > 0 && pn_mem_mb_pick(&pieces, NULL, 1, shed, &idx, 1, &covered)) {   // compaction: the tracker held (its pages released and stamped), the map made again in one piece
                 nvn_dirty_hold(g_pool, POOL); memset(g_cut, 0, g_np); g_ncut = 0; nvn_dirty_unhold(); r.compactions++;
             }
         }
@@ -89,9 +89,9 @@ int main(void) {
     printf("late:      peak %ld maps, %ld at the end, blocks of %zu KiB, %ld compactions, %ld writes missed\n", c.peak, c.end, c.block >> 10, c.compactions, c.missed);
     CHECK(a.peak > MODEL_MAX, "without the budget the pool's splits go past the limit (the failure this models)");
     CHECK(b.peak < MODEL_MAX, "with the budget the count stays under the limit for the whole run");
-    CHECK(b.peak < MODEL_MAX * (VKMB_BUDGET_PCT + 5) / 100, "and close to the budget (it is acted on within a tick)");
+    CHECK(b.peak < MODEL_MAX * (PN_MEM_MB_BUDGET_PCT + 5) / 100, "and close to the budget (it is acted on within a tick)");
     CHECK(b.block >= (1u << 20) && !b.compactions, "coarser blocks alone hold it there when the policy runs from the start");
-    CHECK(c.peak < MODEL_MAX && c.end < MODEL_MAX * VKMB_BUDGET_PCT / 100, "started late: under the limit, and under the budget at the end");
+    CHECK(c.peak < MODEL_MAX && c.end < MODEL_MAX * PN_MEM_MB_BUDGET_PCT / 100, "started late: under the limit, and under the budget at the end");
     CHECK(c.compactions >= 1 && c.compactions <= 2, "started late: compaction runs, once or twice (coarse blocks keep the regrowth small)");
     CHECK(!a.missed && !b.missed && !c.missed, "no write after an upload is missed, in any run");
     // nvn_dirty_unprotect_unused releases interior pages of a destroyed texture without disturbing live neighbors
