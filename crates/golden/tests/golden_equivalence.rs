@@ -255,7 +255,7 @@ fn profile_outputs(nso: &[u8], name: &str, game: &str) -> (BTreeMap<String, Vec<
         .output()
         .expect("run patch_nso.py");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let rules = std::process::Command::new(&python).arg(repo.join("packer/match_rules_json.py")).output().expect("run match_rules_json.py");
+    let rules = std::process::Command::new(&python).arg(repo.join("packer/match_rules_json.py")).env("PYTHONUTF8", "1").output().expect("run match_rules_json.py");
     assert!(rules.status.success(), "{}", String::from_utf8_lossy(&rules.stderr));
     let rules = rewriter::nso_match::parse_rules_json(&String::from_utf8_lossy(&rules.stdout)).unwrap();
     let mut table = std::fs::read_to_string(repo.join("packer/sdk_patches.tsv")).unwrap();
