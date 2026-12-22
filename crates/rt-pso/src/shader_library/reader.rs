@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Replay ABI (vka_shlib.h). All table pointers borrow the checked image.
 //! Only open owns a mapping. The caller closes it after the last lookup.
 use super::{error, pn_shlib_check, pn_shlib_decode, pn_shlib_match, u32_at, u64_at};
@@ -10,7 +11,7 @@ use std::ptr::{self, null};
 
 #[repr(C)]
 #[derive(Default)]
-struct View {
+pub struct View {
     base: *const u8,
     size: usize,
     header: *const u8,
@@ -23,14 +24,17 @@ struct View {
     differs: u32,
 }
 
-type Compat = unsafe extern "C" fn(*const c_char) -> i32;
-type Decode = unsafe extern "C" fn(*mut c_void, usize, *const c_void, usize) -> usize;
-type Override = unsafe extern "C" fn(*mut u32, *mut usize) -> *mut u32;
+pub type Compat = unsafe extern "C" fn(*const c_char) -> i32;
+pub type Decode = unsafe extern "C" fn(*mut c_void, usize, *const c_void, usize) -> usize;
+pub type Override = unsafe extern "C" fn(*mut u32, *mut usize) -> *mut u32;
 
 // The replay supplies writable output storage (possibly uninitialized), optional
 // C strings and an optional error buffer. ABI policy stays in vka_abi_compat.h.
+/// # Safety
+/// Non-null `out` must be writable; `base` must cover `size` bytes; optional string
+/// pointers must be NUL-terminated; non-null `err` must cover `cap` writable bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_check_abi(
+pub unsafe extern "C" fn vka_shlib_check_abi(
     out: *mut View,
     base: *const u8,
     size: usize,
@@ -41,7 +45,7 @@ unsafe extern "C" fn vka_shlib_check_abi(
     err: *mut c_char,
     cap: usize,
     host: *const c_char,
-    compat: Compat,
+    compat: Option<Compat>,
 ) -> i32 {
     if out.is_null() {
         return 0;
@@ -50,11 +54,15 @@ unsafe extern "C" fn vka_shlib_check_abi(
     if size > isize::MAX as usize || !unsafe { pn_shlib_check(base, size, err, cap) } {
         return 0;
     }
+    if host.is_null() {
+        unsafe { error(err, cap, "missing host ABI") };
+        return 0;
+    }
     // SAFETY: check validated the header and each table extent before pointer arithmetic.
     unsafe {
         let h = std::slice::from_raw_parts(base, 128);
         let flags = if !abi.is_null() && CStr::from_ptr(abi) == CStr::from_ptr(host) {
-            compat(base.add(116).cast())
+            compat.map_or(-1, |f| f(base.add(116).cast()))
         } else {
             -1
         };
@@ -78,8 +86,11 @@ unsafe extern "C" fn vka_shlib_check_abi(
     1
 }
 
+/// # Safety
+/// Non-null `out` must be writable; `path` and optional string pointers must be
+/// NUL-terminated; non-null `err` must cover `cap` writable bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_open_abi(
+pub unsafe extern "C" fn vka_shlib_open_abi(
     out: *mut View,
     path: *const c_char,
     chain: *const c_char,
@@ -89,7 +100,7 @@ unsafe extern "C" fn vka_shlib_open_abi(
     err: *mut c_char,
     cap: usize,
     host: *const c_char,
-    compat: Compat,
+    compat: Option<Compat>,
 ) -> i32 {
     if out.is_null() {
         return 0;
@@ -150,8 +161,11 @@ unsafe extern "C" fn vka_shlib_open_abi(
     1
 }
 
+/// # Safety
+/// `path` and optional string pointers must be NUL-terminated; non-null `err`
+/// must cover `cap` writable bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_candidate_abi(
+pub unsafe extern "C" fn vka_shlib_candidate_abi(
     path: *const c_char,
     chain: *const c_char,
     vk: *const c_char,
@@ -159,7 +173,7 @@ unsafe extern "C" fn vka_shlib_candidate_abi(
     err: *mut c_char,
     cap: usize,
     host: *const c_char,
-    compat: Compat,
+    compat: Option<Compat>,
 ) -> i32 {
     let mut view = View::default();
     // Check the game first. Only a matching game's pre-ABI file is a last resort.
@@ -186,7 +200,7 @@ unsafe extern "C" fn vka_shlib_candidate_abi(
             vk,
             null(),
             host,
-            compat(abi.cast()),
+            compat.map_or(-1, |f| f(abi.cast())),
             err,
             cap,
         );
@@ -196,10 +210,14 @@ unsafe extern "C" fn vka_shlib_candidate_abi(
     }
 }
 
+/// # Safety
+/// Non-null `view` must point to a valid initialized `View`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_advise_drop(view: *const View) {
+pub unsafe extern "C" fn vka_shlib_advise_drop(view: *const View) {
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    if let Some(v) = unsafe { view.as_ref() }.filter(|v| v.mapped != 0) {
+    if let Some(v) = unsafe { view.as_ref() }.filter(|v| {
+        v.mapped != 0 && !v.base.is_null() && v.size != 0 && (v.base as usize & 4095) == 0
+    }) {
         // SAFETY: only mmap-backed views set mapped. The mapping remains valid.
         unsafe { libc::madvise(v.base.cast_mut().cast(), v.size, libc::MADV_DONTNEED) };
     }
@@ -207,31 +225,40 @@ unsafe extern "C" fn vka_shlib_advise_drop(view: *const View) {
     let _ = view;
 }
 
+/// # Safety
+/// Non-null `view` must point to a valid initialized `View` not aliased elsewhere.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_close(view: *mut View) {
+pub unsafe extern "C" fn vka_shlib_close(view: *mut View) {
     let Some(v) = (unsafe { view.as_mut() }) else {
         return;
     };
-    if v.mapped != 0 {
+    if v.mapped != 0 && !v.base.is_null() {
         // SAFETY: open transferred this exact mapping to the caller.
         unsafe { libc::munmap(v.base.cast_mut().cast(), v.size) };
     }
     *v = View::default();
 }
 
+/// # Safety
+/// `view` and `module` must belong to the same validated image; non-null `nbytes`
+/// must be writable; non-null `err` must cover `cap` writable bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_decode(
+pub unsafe extern "C" fn vka_shlib_decode(
     view: *const View,
     module: *const u8,
     nbytes: *mut usize,
     err: *mut c_char,
     cap: usize,
-    decode: Decode,
+    decode: Option<Decode>,
     patch: Option<Override>,
 ) -> *mut u32 {
-    if view.is_null() || module.is_null() {
+    if view.is_null() || module.is_null() || unsafe { (*view).blob }.is_null() {
         return ptr::null_mut();
     }
+    let Some(decode) = decode else {
+        unsafe { error(err, cap, "missing decoder") };
+        return ptr::null_mut();
+    };
     // SAFETY: module belongs to this checked view. Both the optional HAL override
     // and the caller take ownership of malloc storage, never a Rust allocation.
     unsafe {
@@ -255,8 +282,13 @@ unsafe extern "C" fn vka_shlib_decode(
     }
 }
 
+/// # Safety
+/// Non-null `field` must cover 16 readable bytes and non-null `out` 17 writable bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_str(field: *const c_char, out: *mut c_char) {
+pub unsafe extern "C" fn vka_shlib_str(field: *const c_char, out: *mut c_char) {
+    if field.is_null() || out.is_null() {
+        return;
+    }
     // SAFETY: the replay passes a fixed header field and a 17-byte destination.
     unsafe {
         ptr::copy_nonoverlapping(field, out, 16);
@@ -265,9 +297,14 @@ unsafe extern "C" fn vka_shlib_str(field: *const c_char, out: *mut c_char) {
 }
 
 // The C replay may query an empty view before it finds a library.
+/// # Safety
+/// Non-null `view` must point to a valid initialized `View`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_find(view: &View, key: u64) -> *const u8 {
-    if view.header.is_null() {
+pub unsafe extern "C" fn vka_shlib_find(view: *const View, key: u64) -> *const u8 {
+    let Some(view) = (unsafe { view.as_ref() }) else {
+        return null();
+    };
+    if view.header.is_null() || view.entries.is_null() {
         return null();
     }
     // SAFETY: header and entry table were checked together at open.
@@ -277,8 +314,20 @@ unsafe extern "C" fn vka_shlib_find(view: &View, key: u64) -> *const u8 {
     }
 }
 
+/// # Safety
+/// Non-null `view` and `entry` must belong to the same validated image.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_module(view: &View, entry: *const u8, variant: i32) -> *const u8 {
+pub unsafe extern "C" fn vka_shlib_module(
+    view: *const View,
+    entry: *const u8,
+    variant: i32,
+) -> *const u8 {
+    let Some(view) = (unsafe { view.as_ref() }) else {
+        return null();
+    };
+    if entry.is_null() || view.modules.is_null() {
+        return null();
+    }
     // SAFETY: entry belongs to the view, including its validated module range.
     unsafe {
         let e = std::slice::from_raw_parts(entry, 64);
@@ -287,8 +336,21 @@ unsafe extern "C" fn vka_shlib_module(view: &View, entry: *const u8, variant: i3
     }
 }
 
+/// # Safety
+/// Non-null `view` and `entry` must belong to the same validated image.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_shlib_entry_hash(view: &View, entry: *const u8) -> u64 {
+pub unsafe extern "C" fn vka_shlib_entry_hash(view: *const View, entry: *const u8) -> u64 {
+    let Some(view) = (unsafe { view.as_ref() }) else {
+        return 0;
+    };
+    if entry.is_null()
+        || view.header.is_null()
+        || view.bindings.is_null()
+        || view.modules.is_null()
+        || view.blob.is_null()
+    {
+        return 0;
+    }
     // SAFETY: entry and all three tables belong to the same checked image.
     unsafe { super::pn_shlib_hash(entry, view.bindings, view.modules, view.blob) }
 }
@@ -322,7 +384,7 @@ fn mapped_candidates() {
                 ptr::null_mut(),
                 0,
                 host,
-                incompatible
+                Some(incompatible),
             ),
             1
         );
@@ -341,7 +403,7 @@ fn mapped_candidates() {
                     ptr::null_mut(),
                     0,
                     host,
-                    incompatible
+                    Some(incompatible),
                 ),
                 expected
             );

@@ -1,4 +1,4 @@
-// Whether the replay looks ahead for mesh draws (engine/gfx/vk_android/rt-rendergraph)
+// Whether the replay looks ahead for mesh draws (crates/rt-rendergraph/src/replay.rs)
 #include <stdio.h>
 #include "../../include/pn_rendergraph.h"
 

@@ -6,6 +6,12 @@
 #[cfg(unix)]
 /// cbindgen:ignore
 mod reader;
+#[cfg(unix)]
+pub use reader::{
+    vka_shlib_advise_drop, vka_shlib_candidate_abi, vka_shlib_check_abi, vka_shlib_close,
+    vka_shlib_decode, vka_shlib_entry_hash, vka_shlib_find, vka_shlib_module,
+    vka_shlib_open_abi, vka_shlib_str,
+};
 use std::ffi::c_char;
 
 fn u16_at(b: &[u8], i: usize) -> u16 {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 use core::{ffi::c_long, mem::MaybeUninit, slice};
 
 #[path = "../../archives/src/lz4_raw.rs"]

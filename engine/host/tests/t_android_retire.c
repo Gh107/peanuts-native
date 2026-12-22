@@ -1,4 +1,4 @@
-// The fence an object retired during recording is destroyed after (engine/gfx/vk_android/rt-rendergraph; vka_exec.c vka_retire_fence): the recording submission's
+// The fence an object retired during recording is destroyed after (crates/rt-rendergraph/src/replay.rs; vka_exec.c vka_retire_fence): the recording submission's
 // reserved fence when it has one, else the next one, never the last one reserved
 #include <stdio.h>
 #include "../../include/pn_rendergraph.h"

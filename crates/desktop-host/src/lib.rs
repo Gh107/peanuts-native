@@ -188,6 +188,22 @@ mod platform {
             rt_framegen::vka_fps_note as *const () as usize,
             rt_framegen::nxhost_fps as *const () as usize,
         ];
+        #[cfg(unix)]
+        let keep_unix = [
+            rt_pso::vka_shlib_check_abi as *const () as usize,
+            rt_pso::vka_shlib_open_abi as *const () as usize,
+            rt_pso::vka_shlib_candidate_abi as *const () as usize,
+            rt_pso::vka_shlib_advise_drop as *const () as usize,
+            rt_pso::vka_shlib_close as *const () as usize,
+            rt_pso::vka_shlib_decode as *const () as usize,
+            rt_pso::vka_shlib_str as *const () as usize,
+            rt_pso::vka_shlib_find as *const () as usize,
+            rt_pso::vka_shlib_module as *const () as usize,
+            rt_pso::vka_shlib_entry_hash as *const () as usize,
+        ];
+        #[cfg(unix)]
+        std::hint::black_box((keep, keep_unix, &rt_keep::KEEP));
+        #[cfg(not(unix))]
         std::hint::black_box((keep, &rt_keep::KEEP));
     }
 

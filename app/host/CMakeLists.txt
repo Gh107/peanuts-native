@@ -118,7 +118,7 @@ list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed fr
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_shaderwatch.c)   # Smoother next start: the prewarm list's counts for the Peanuts tab (Bridge.shaderWatch)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_local.c)   # Peanuts Local, the room up to the app and the host's kick (Bridge.localRoom / localKick; peanuts_local.h)
 # the RomFS read straight from the player's dumps (DM_ROMFS=nsp:..., engine/peanuts/peanuts_nsp.h, DM_NSP_DIRECT below): the image over the dumps and
-# the three files of the importer that read them (keys, containers, NCA sections, AES, LZ4; engine/peanuts/import). Their AES and SHA paths for arm64 are picked at
+# the two files of the importer that read them (keys, containers, NCA sections, AES; engine/peanuts/import). Their AES and SHA paths for arm64 are picked at
 # run time and carry their own target attributes, so no file needs a flag for them; -O2 as the importer's own build (the cipher and the decoder are the cost of a read)
 set(NSP_C ${ROOT}/engine/peanuts/peanuts_nsp.c ${ROOT}/engine/peanuts/import/nx_nca.c ${ROOT}/engine/peanuts/import/nx_crypto.c)
 set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)

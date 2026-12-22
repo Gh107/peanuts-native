@@ -100,6 +100,12 @@ pub use replay::{
     pn_pso_dual_src_alloc, pn_pso_fs_scan, pn_pso_pool_fb_alloc, pn_pso_precise_depth_alloc,
     pn_pso_spec_freeze_alloc, pn_pso_vin_retype_alloc,
 };
+#[cfg(unix)]
+pub use shader_library::{
+    vka_shlib_advise_drop, vka_shlib_candidate_abi, vka_shlib_check_abi, vka_shlib_close,
+    vka_shlib_decode, vka_shlib_entry_hash, vka_shlib_find, vka_shlib_module,
+    vka_shlib_open_abi, vka_shlib_str,
+};
 pub use shard_idx::{
     PN_PSO_SHARD_IDX_MAX_ENTRIES, PN_PSO_SHARD_IDX_VERSION, pick_victim, plan_cold_scan,
     pn_pso_shard_idx_count, pn_pso_shard_idx_load, pn_pso_shard_idx_lookup, pn_pso_shard_idx_op,

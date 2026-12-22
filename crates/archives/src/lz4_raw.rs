@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
 //! Raw blocks for the archive reader and the standalone importer.
 use core::mem::MaybeUninit;
 

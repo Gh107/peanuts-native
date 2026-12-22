@@ -150,7 +150,7 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka.h": 959,
+    "engine/gfx/vk_android/vka.h": 958,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_acqwait.h": 18,
     "engine/gfx/vk_android/vka_auto.h": 71,
@@ -169,7 +169,6 @@
       "ceiling": 68,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka_cubeview.h": 21,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
     "engine/gfx/vk_android/vka_dev.c": 2113,
     "engine/gfx/vk_android/vka_dgate.h": 28,
@@ -193,7 +192,7 @@
       "platform_lines": 11,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": 2530,
+    "engine/gfx/vk_android/vka_exec.c": 2529,
     "engine/gfx/vk_android/vka_extents.h": 60,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
     "engine/gfx/vk_android/vka_fg_backend.h": {
@@ -247,7 +246,6 @@
       "ceiling": 303,
       "exception": "zero-slack image allocation hook and vka_imem_trim for urgent OS trim"
     },
-    "engine/gfx/vk_android/vka_linger.h": 13,
     "engine/gfx/vk_android/vka_livemap.h": 63,
     "engine/gfx/vk_android/vka_mapbudget.h": 153,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
@@ -255,7 +253,6 @@
     "engine/gfx/vk_android/vka_memu.c": 220,
     "engine/gfx/vk_android/vka_memu.h": 34,
     "engine/gfx/vk_android/vka_memu_abi.h": 57,
-    "engine/gfx/vk_android/vka_memu_ahead.h": 7,
     "engine/gfx/vk_android/vka_memu_draw.inc": 159,
     "engine/gfx/vk_android/vka_memu_helpers_spv.h": 429,
     "engine/gfx/vk_android/vka_memu_order.h": 32,
@@ -295,7 +292,6 @@
     "engine/gfx/vk_android/vka_pwlist.h": 75,
     "engine/gfx/vk_android/vka_pwquiesce.h": 92,
     "engine/gfx/vk_android/vka_qsched.h": 331,
-    "engine/gfx/vk_android/vka_raw32.h": 15,
     "engine/gfx/vk_android/vka_rcgpu.c": 84,
     "engine/gfx/vk_android/vka_rcgpu.h": 57,
     "engine/gfx/vk_android/vka_readback.h": 114,
@@ -308,10 +304,6 @@
     "engine/gfx/vk_android/vka_replay.c": 575,
     "engine/gfx/vk_android/vka_resscale.h": 124,
     "engine/gfx/vk_android/vka_resscale.inc": 202,
-    "engine/gfx/vk_android/vka_retire.h": {
-      "ceiling": 10,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
     "engine/gfx/vk_android/vka_rg_facts.c": {
       "ceiling": 181,
       "exception": "L8 dead-store pass-query wrapper (pn_rg_plan_dead_store) forwarding rt-rendergraph decisions to vka_draw.c"
@@ -325,11 +317,7 @@
     "engine/gfx/vk_android/vka_selftest_spv.h": 444,
     "engine/gfx/vk_android/vka_shader.c": 1723,
     "engine/gfx/vk_android/vka_shadow.c": 990,
-    "engine/gfx/vk_android/vka_shlib.c": 96,
-    "engine/gfx/vk_android/vka_shlib.h": {
-      "ceiling": 42,
-      "exception": "vka_shlib_advise_drop declaration"
-    },
+    "engine/gfx/vk_android/vka_shlib.h": 41,
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
     "engine/gfx/vk_android/vka_smap.h": 76,
     "engine/gfx/vk_android/vka_soft.h": 56,
@@ -339,7 +327,7 @@
     "engine/gfx/vk_android/vka_t2tpath.h": 39,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
-    "engine/gfx/vk_android/vka_tex.c": 6193,
+    "engine/gfx/vk_android/vka_tex.c": 6190,
     "engine/gfx/vk_android/vka_texcontent.h": 30,
     "engine/gfx/vk_android/vka_texfollow.h": 109,
     "engine/gfx/vk_android/vka_texown.h": 30,
@@ -817,7 +805,6 @@
     "engine/peanuts/import/nx_direct.c": 784,
     "engine/peanuts/import/nx_icon.c": 21,
     "engine/peanuts/import/nx_internal.h": 186,
-    "engine/peanuts/import/nx_lz4.c": 53,
     "engine/peanuts/import/nx_nca.c": 1006,
     "engine/peanuts/import/nx_ncz.c": 485,
     "engine/peanuts/import/nx_verify.c": 180,
