@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-27	note	last_use (the texture's explicit use stamp) need not include a recorded transfer or memoized binding. When retiring its image also cover every submission that has begun recording. A parked queue can resume an older fence.	open		intake	vto_retire_fence
+-	note	last_use (the texture's explicit use stamp) need not include a recorded transfer or memoized binding. When retiring its image also cover every submission that has begun recording. A parked queue can resume an older fence.	test	crates/rt-texture/src/texown.rs::many_owners_and_retire_fence	intake	vto_retire_fence
 -	PEANUTS	PEANUTS: last_use (the texture's explicit use stamp) need not include a recorded transfer or memoized binding. When retiring its image also cover every submission that has begun recording. A parked queue can resume an older fence.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		vto_retire_fence

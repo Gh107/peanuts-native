@@ -13,7 +13,8 @@
 //!   span index, newest-first overlay, content reconstruction, and done-write draining.
 //! - [`region_writes`]: pending `WriteTexels` region-write queue, alignment validator, coalescer,
 //!   and prepare-time texel-overlap tracker.
-//! - [`writeback`]: mip write-back and storage-mirror queue and planners.
+//! - [`texown`]: texture-serial ownership map and image-retirement fence helper.
+//! - [`writeback`]: mip write-back and storage-mirror queue, follow policy, and planners.
 //! - [`ffi`]: the C ABI (`engine/include/pn_texture.h`), asked once per NVN format and once per
 //!   big texture upload.
 
@@ -27,6 +28,7 @@ pub mod gpu_writes;
 pub mod hot_tbuf;
 pub mod pool;
 pub mod region_writes;
+pub mod texown;
 pub mod upload;
 pub mod viewlearn;
 pub mod views;
@@ -53,10 +55,15 @@ pub use region_writes::{
     PnRwDrainItem, PnRwPushResult, PnRwValidateIn, PnTexRwQueue, RW_COALESCE_MAX, RW_COALESCE_MIN,
     RW_SMALL, coalesce_limit,
 };
+pub use texown::{
+    PnTexHoldsFn, PnTexOwnMap, pn_tex_own_free, pn_tex_own_get, pn_tex_own_new, pn_tex_own_release,
+    pn_tex_own_set, pn_tex_retire_fence,
+};
 pub use upload::{PnUploadIn, PnUploadPart, PnUploadPiece, PnUploadPlan};
 pub use writeback::{
-    PnB2tMirrorIn, PnB2tMirrorPlan, PnB2tSkipReason, PnLinearWbRun, PnMirrorMipIn, PnTexWbQueue,
-    PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn,
-    PnTiledWbPlanOut, img_wb_kind, linear_wb_split, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb,
-    tiled_wb_kind,
+    PN_TEX_VIEW_RO, PN_TEX_VIEW_STORAGE, PnB2tMirrorIn, PnB2tMirrorPlan, PnB2tSkipReason,
+    PnLinearWbRun, PnMirrorMipIn, PnTexWbQueue, PnTiledWbGroupPlan, PnTiledWbKindIn,
+    PnTiledWbLevelIn, PnTiledWbLevelPlan, PnTiledWbPlanIn, PnTiledWbPlanOut, img_wb_kind,
+    linear_wb_split, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb, pn_tex_wbf_follows,
+    pn_tex_wbf_view_of_binding, pn_tex_wbf_view_writes, pn_tex_wbf_visit, tiled_wb_kind,
 };

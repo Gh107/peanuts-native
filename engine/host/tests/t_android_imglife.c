@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
-#include "../../gfx/vk_android/vka_texown.h"   // image retirement covers the recording submission
+#include "../../include/pn_texture.h"   // image retirement covers the recording submission
 
 typedef struct node { struct node *next; } node;   // an image view (vka_view's list)
 typedef struct img { int refs, holds, rw_pend, cpu_dirty; struct img *zold; node *views; uint64_t linger, last_frame, last_fence; int gpu, pool, key, scaled, nkids; struct img *par; } img;
@@ -53,7 +53,7 @@ static void unref(img *im) {
     map_del_im(im);
     if (im->cpu_dirty) redo_forget(im);
     live_del(im);
-    after(fixed ? vto_retire_fence(im->last_fence, g_recorded) : (im->last_fence ? im->last_fence : g_last + 1), im);   // image retirement covers the recording submission
+    after(fixed ? pn_tex_retire_fence(im->last_fence, g_recorded) : (im->last_fence ? im->last_fence : g_last + 1), im);   // image retirement covers the recording submission
 }
 static void unhold(img *im) { if (im->holds > 0) im->holds--; if (!im->holds && im->zold) { after(g_last + 1, im->zold); im->zold = NULL; } }
 static void linger_drop_at(int i) { img *im = g_linger[i]; g_linger[i] = g_linger[--g_nlinger]; im->linger = 0; unref(im); }
@@ -114,7 +114,7 @@ static void upload_then_release(int worker) {
     img *im = get(0); im->refs++; im->rw_pend++;
     release(0);
     if (worker) g_last = upload;   // the worker's job already reserved its fence
-    g_recorded = vto_retire_fence(g_recorded, upload);
+    g_recorded = pn_tex_retire_fence(g_recorded, upload);
     im->rw_pend--; unref(im);
     if (nA != 1 || A[0].im != im || A[0].f != upload) { fputs("FAIL: image retired before its region copy\n", stderr); exit(1); }
     if (!worker) g_last = upload;   // an inline submit reserves only at commit

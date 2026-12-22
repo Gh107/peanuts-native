@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	wbf_follows			moved	crates/rt-texture/src/writeback.rs::pn_tex_wbf_follows	crates/rt-texture/src/writeback.rs::wbf_follow_visit_and_view_rules	The replay calls the Rust rule directly.
+function	wbf_visit			moved	crates/rt-texture/src/writeback.rs::pn_tex_wbf_visit	crates/rt-texture/src/writeback.rs::wbf_follow_visit_and_view_rules	The replay calls the Rust rule directly.
+function	wbf_view_of_binding			moved	crates/rt-texture/src/writeback.rs::pn_tex_wbf_view_of_binding	crates/rt-texture/src/writeback.rs::wbf_follow_visit_and_view_rules	The replay calls the Rust rule directly.
+function	wbf_view_writes			moved	crates/rt-texture/src/writeback.rs::pn_tex_wbf_view_writes	crates/rt-texture/src/writeback.rs::wbf_follow_visit_and_view_rules	The replay calls the Rust rule directly.

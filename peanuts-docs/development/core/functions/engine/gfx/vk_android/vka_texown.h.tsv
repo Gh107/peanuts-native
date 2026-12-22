@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	vto_init			moved	crates/rt-texture/src/texown.rs::pn_tex_own_new	crates/rt-texture/src/texown.rs::copy_vs_owner_and_callback_outcomes	The replay calls the Rust map directly.
+function	vto_own			moved	crates/rt-texture/src/texown.rs::pn_tex_own_set	crates/rt-texture/src/texown.rs::copy_vs_owner_and_callback_outcomes	The replay calls the Rust map directly.
+function	vto_release			moved	crates/rt-texture/src/texown.rs::pn_tex_own_release	crates/rt-texture/src/texown.rs::copy_vs_owner_and_callback_outcomes	The replay calls the Rust map directly.
+function	vto_retire_fence			moved	crates/rt-texture/src/texown.rs::pn_tex_retire_fence	crates/rt-texture/src/texown.rs::many_owners_and_retire_fence	The replay calls the Rust rule directly.
