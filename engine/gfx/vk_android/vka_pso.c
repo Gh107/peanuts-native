@@ -478,12 +478,6 @@ void vka_pso_cache_note_made(uint64_t build_ns) {
     atomic_fetch_add_explicit(&g_made, 1, memory_order_relaxed);
     if (build_ns > 1000000000ull) vka_pso_save(2);
 }
-int vka_pso_compile_enter(int frame, const _Atomic int *abort) {
-    return gate_enter_ex(frame, 0, abort);
-}
-void vka_pso_compile_leave(int tok) {
-    gate_leave(tok);
-}
 // the launcher's Play anyway on the Preparing shaders screen: what is prepared so far is kept, the rest is prepared at the next start
 void nxhost_prewarm_skip(void) {
     atomic_store(&g_pp_skip, 1);
@@ -1309,6 +1303,12 @@ static void gate_leave(int tok) {
     g_gate.busy--; if (tok) g_gate.heavy_busy--;
     pthread_cond_broadcast(&g_gate_cv);
     pthread_mutex_unlock(&g_gate_mu);
+}
+int vka_pso_compile_enter(int frame, const _Atomic int *abort) {
+    return gate_enter_ex(frame, 0, abort);
+}
+void vka_pso_compile_leave(int tok) {
+    gate_leave(tok);
 }
 // A job's shaders against the .heavy list: its pre-rasterization (or compute) shader or its fragment shader
 static int gate_heavy(const vka_shader *pre, const vka_shader *fs) { return (pre && heavy_has(pre->key)) || (fs && heavy_has(fs->key)); }
