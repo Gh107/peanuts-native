@@ -277,56 +277,20 @@ static int bcn_astc_on(void) {
     }
     return v >= 0 ? v : vka_hal_bcn_astc();
 }
-enum { ASTC_BL_CAP = 4096 };
-static const void *g_astc_bl[ASTC_BL_CAP];
-static uint32_t g_astc_bl_pos;
-static int g_astc_bl_full;
 static _Thread_local int g_astc_no_img;
-static void astc_bl_add_locked(const void *addr) {
-    if (!addr || g_astc_bl_full) return;
-    for (int i = 0; i < ASTC_BL_CAP; i++) if (g_astc_bl[i] == addr) return;
-    g_astc_bl[g_astc_bl_pos] = addr;
-    g_astc_bl_pos = (g_astc_bl_pos + 1u) % ASTC_BL_CAP;
-    if (!g_astc_bl_pos) {
-        g_astc_bl_full = 1;
-        VRED_ONCE("astc transcode: blacklist table full (%d entries); stopping new ASTC transcodes", ASTC_BL_CAP);
-    }
-}
-static int astc_bl_has_locked(const void *addr) {
-    if (g_astc_bl_full) return 1;
-    if (!addr) return 0;
-    for (int i = 0; i < ASTC_BL_CAP; i++) if (g_astc_bl[i] == addr) return 1;
-    return 0;
-}
 static void astc_view_destroy(void *arg) {
     VkImageView v = (VkImageView)(uintptr_t)arg;
     if (v) vk.vkDestroyImageView(V.dev, v, NULL);
 }
-static _Atomic uint64_t g_astc_ok, g_astc_vpool_ok, g_astc_saved_bytes, g_astc_skip[8], g_astc_skip_bl, g_astc_skip_init, g_astc_decisions;
-static _Atomic int g_astc_summary_logged;
-static void astc_log_summary(const char *pfx) {
-    VLOG("%sBCn->ASTC summary: ok=%llu (vpool=%llu, saved %.1f MiB), skip(cap=%llu samples=%llu vpool=%llu alias=%llu fmt=%llu target=%llu flags=%llu bl=%llu init=%llu)",
-         pfx,
-         (unsigned long long)atomic_load_explicit(&g_astc_ok, memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_vpool_ok, memory_order_relaxed),
-         (double)atomic_load_explicit(&g_astc_saved_bytes, memory_order_relaxed) / 1048576.0,
-         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_NO_ASTC_CAP], memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_SAMPLES], memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_SPARSE_POOL], memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_UNCOMP_ALIAS], memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_FORMAT], memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_TARGET], memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip[PN_TEX_ASTC_FLAGS], memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip_bl, memory_order_relaxed),
-         (unsigned long long)atomic_load_explicit(&g_astc_skip_init, memory_order_relaxed));
+static void astc_log_summary_buf(const char *pfx, const char *sbuf) {
     char hbuf[512];
+    VLOG("%s%s", pfx, sbuf);
     if (pn_tex_bcn_astc_hist_fmt(hbuf, sizeof hbuf))
         VLOG("%sBCn->ASTC skip detail: %s", pfx, hbuf);
 }
 static void astc_decision_tick(void) {
-    if (atomic_fetch_add_explicit(&g_astc_decisions, 1, memory_order_relaxed) + 1 >= 64 &&
-        atomic_exchange_explicit(&g_astc_summary_logged, 1, memory_order_relaxed) == 0)
-        astc_log_summary("");
+    char sbuf[384];
+    if (pn_tex_astc_summary_due(sbuf, sizeof sbuf)) astc_log_summary_buf("", sbuf);
 }
 // Since start, for the diagnostics (`ctl stats`, the `image cache pressure` line): what the cache made and what it took back. An eviction a scene undoes by asking for the same
 // texture again is the cost the whole limit exists to weigh, so both sides are counted
@@ -392,7 +356,7 @@ static inline void im_unhold_locked(vka_img *im) {
     if (!im) return;
     if (im->holds > 0) im->holds--;
     if (!im->holds && im->zold) {
-        vka_after(vka_fence_last() + 1, img_destroy, im->zold);
+        vka_after(vka_retire_fence(), img_destroy, im->zold);
         im->zold = NULL;
     }
 }
@@ -709,19 +673,13 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
                                                   im->samples, im->vpool != NULL, has_uncomp_alias != 0,
                                                   V.astc_4x4 != 0);
         astc_decided = 1;
-        if (areason != PN_TEX_ASTC_OK) {
-            if (areason < 8u) {
-                atomic_fetch_add_explicit(&g_astc_skip[areason], 1, memory_order_relaxed);
-            }
-        }
+        if (areason != PN_TEX_ASTC_OK) pn_tex_astc_note_skip(areason);
         if (areason == PN_TEX_ASTC_OK) {
-            int bl_hit = astc_bl_has_locked(bl_addr) || (t->mem && astc_bl_has_locked(t->mem));
+            int bl_hit = pn_tex_astc_bl_has((uint64_t)(uintptr_t)bl_addr) || (t->mem && pn_tex_astc_bl_has((uint64_t)(uintptr_t)t->mem));
             if (bl_hit) {
-                atomic_fetch_add_explicit(&g_astc_skip_bl, 1, memory_order_relaxed);
-            } else if (!vka_bcn_astc_init) {
-                atomic_fetch_add_explicit(&g_astc_skip_init, 1, memory_order_relaxed);
-            } else if (vka_bcn_astc_init() != 0) {
-                atomic_fetch_add_explicit(&g_astc_skip_init, 1, memory_order_relaxed);
+                pn_tex_astc_note_skip(PN_TEX_ASTC_SKIP_BL);
+            } else if (!vka_bcn_astc_init || vka_bcn_astc_init() != 0) {
+                pn_tex_astc_note_skip(PN_TEX_ASTC_SKIP_INIT);
             } else {
                 int is_srgb = (d->format == 0x49 || d->format == 0x4B) ? 0
                               : (f->srgb || pn_tex_raw_unorm_twin(f->view) != f->view);
@@ -928,20 +886,16 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     } else { uint64_t own = fgrew ? fgrew : mr.size; im->bytes = own; g_img_bytes += own; vka_mem_grew(own); }   // (fgrew: a family allocation the table had no room for, this image's own)
     g_img_made_n++; g_img_made_b += im->bytes ? im->bytes : fresh ? mr.size : 0;   // (a zero-shared image's bytes are the shared allocation's: counted once, when it is made)
     if (astc_decided && im->astc_transcode) {
-        atomic_fetch_add_explicit(&g_astc_ok, 1, memory_order_relaxed);
-        if (im->vpool) {
-            atomic_fetch_add_explicit(&g_astc_vpool_ok, 1, memory_order_relaxed);
-        }
+        uint64_t saved = 0;
         if (im->bytes > 0) {
             uint64_t rgba_est = 0;
             for (uint32_t lv = 0; lv < im->levels; lv++) {
-                uint32_t lw = im->w >> lv ? im->w >> lv : 1;
-                uint32_t lh = im->h >> lv ? im->h >> lv : 1;
+                uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
                 rgba_est += (uint64_t)lw * (uint64_t)lh * 4ull * (uint64_t)im->layers;
             }
-            if (rgba_est > im->bytes)
-                atomic_fetch_add_explicit(&g_astc_saved_bytes, rgba_est - im->bytes, memory_order_relaxed);
+            if (rgba_est > im->bytes) saved = rgba_est - im->bytes;
         }
+        pn_tex_astc_note_ok(im->vpool != NULL, saved);
         astc_decision_tick();
     }
     if (mr.size >= (VkDeviceSize)((double)TEX_LIVE_F32(bigimg_mb_bits, 64.0f) * 1048576.0)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // large images, for memory walls
@@ -1720,7 +1674,8 @@ out:
              (unsigned long long)im->serial, im->d.width, im->d.height, im->layers, im->base, im->levels, im->base + im->levels, d->format, nsub, nzero, up / 1048576.0, zeroed / 1048576.0, mapped / 1048576.0, all ? "" : " (changed since the last upload)");
 }
 static int upload_bcn_astc(vka_img *im, const tex_t *t, VkCommandBuffer *cbp, uint64_t *nbytes);
-static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool);
+static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool,
+                              VkImage *old_img_out, VkFormat *old_vk_out, VkImageUsageFlags *old_usage_out, int *old_inited_out);
 static void upload_sparse(vka_img *im, VkCommandBuffer cb, int all) {   // generation and stamp, protect the physical pages behind it, then read (nvn_mtl.m pkg_upload)
     uint64_t gen = im->vgen, stamp = im->stamp;
     im->vgen = nvn_sparse_gen(); im->stamp = nvn_dirty_now(); nvn_sparse_protect(im->vpool, (uint64_t)(uintptr_t)im->mem, im->L.size);
@@ -1732,7 +1687,7 @@ static void upload_sparse(vka_img *im, VkCommandBuffer cb, int all) {   // gener
             atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
             return;
         }
-        if (!astc_demote_locked(im, cb, "sparse dispatch failed", cb != VK_NULL_HANDLE, 0, 1)) return;
+        if (!astc_demote_locked(im, cb, "sparse dispatch failed", cb != VK_NULL_HANDLE, 0, 1, NULL, NULL, NULL, NULL)) return;
         if (!cb) return;
         all = 1;
     }
@@ -2092,7 +2047,8 @@ void vka_tex_kind_log(void) {
              ik_name[img_kind(im)], ir_name[img_keep_reason(im, cur, done, ws_kept(cur, im->last_frame))], im->last_frame ? (long long)(cur - im->last_frame) : -1LL, im->holds, im->nsamp,
              im->soft ? ", soft" : "", im->is_video ? ", video" : "");
     }
-    if (atomic_load_explicit(&g_astc_decisions, memory_order_relaxed) > 0) astc_log_summary("ctl: ");
+    char sbuf[384];
+    if (pn_tex_astc_summary_fmt(sbuf, sizeof sbuf)) astc_log_summary_buf("ctl: ", sbuf);
     pthread_mutex_unlock(&g_tmu);
 }
 // The image of a soft texture made again from level 0 and uploaded whole from its storage, swapped in place (every serial and view that shares it follows; the texture IDs
@@ -2154,7 +2110,7 @@ static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     uint32_t bw = (dst->w + dst->f.bw - 1) / dst->f.bw, bh = (dst->h + dst->f.bh - 1) / dst->f.bh;
     return src->w == bw && src->h == bh;
 }
-static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool);
+static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char *why, VkImage oi, VkFormat ovk, VkImageUsageFlags ou, int oin);
 static int bc_alias_astc_check_locked(const vka_img *src, vka_img *dst, VkCommandBuffer cb) {
     if (!src || !dst || !dst->astc_transcode || src == dst || !src->mem || src->mem != dst->mem) return 0;
     if (compressed(&src->f) || src->levels != dst->levels || src->layers != dst->layers) return 0;
@@ -2162,7 +2118,11 @@ static int bc_alias_astc_check_locked(const vka_img *src, vka_img *dst, VkComman
     int sbpb = nvn_fmt_bpb(dst->d.format, &sbw, &sbh);
     uint32_t bw = (dst->w + (uint32_t)sbw - 1u) / (uint32_t)sbw, bh = (dst->h + (uint32_t)sbh - 1u) / (uint32_t)sbh;
     if ((int)src->f.bpb != sbpb || src->w != bw || src->h != bh) return 0;
-    return astc_demote_locked(dst, cb, "bc_alias", 0, 0, 0);
+    int will_re = (cb != VK_NULL_HANDLE && dst->gpu_owned) ? 1 : 0;
+    VkImage oi = VK_NULL_HANDLE; VkFormat ovk = VK_FORMAT_UNDEFINED; VkImageUsageFlags ou = 0; int oin = 0;
+    int ok = astc_demote_locked(dst, cb, "bc_alias", will_re, 0, 0, &oi, &ovk, &ou, &oin);
+    if (ok && will_re) astc_demote_fill_locked(dst, cb, "bc_alias", oi, ovk, ou, oin);
+    return ok;
 }
 // PEANUTS begin: which queued BC alias writes a draw or dispatch reads (PR #824)
 static int bc_sync_src_matches_read_locked(vka_img *src, int id) {
@@ -3060,15 +3020,16 @@ static void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (call
     uint64_t t0 = now_ns(), nb = 0; upload_(im, t, cb, &nb);
     atomic_fetch_add_explicit(&g_up_ns, now_ns() - t0, memory_order_relaxed); atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
 }
-static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool) {
+static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, int will_reupload, uint32_t extra_flags, int bl_pool,
+                              VkImage *old_img_out, VkFormat *old_vk_out, VkImageUsageFlags *old_usage_out, int *old_inited_out) {
     if (!im) return 0;
     const void *bl_addr = (bl_pool && im->pool) ? (const void *)im->pool : (im->mem ? (const void *)im->mem : (const void *)im->pool);
-    astc_bl_add_locked(bl_addr);
+    if (pn_tex_astc_bl_add((uint64_t)(uintptr_t)bl_addr))
+        VRED_ONCE("astc transcode: blacklist table full (%d entries); stopping new ASTC transcodes", (int)ASTC_BL_CAP);
     if (!im->astc_transcode) return 0;
     vka_fmt uf;
     if (!vka_fmt_of(im->d.format, &uf) || compressed(&uf)) {
-        VRED("astc transcode: serial %llu format %#x cannot demote (%s)",
-             (unsigned long long)im->serial, im->d.format, why ? why : "unknown");
+        VRED("astc transcode: serial %llu format %#x cannot demote (%s)", (unsigned long long)im->serial, im->d.format, why ? why : "unknown");
         return 0;
     }
     tex_t t = {0};
@@ -3084,11 +3045,13 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
     t.L = im->L;
     vka_img *n = img_create(&t, &uf, im->base);
     if (!n) {
-        VRED("astc transcode: serial %llu demote image create failed (%s)",
-             (unsigned long long)im->serial, why ? why : "unknown");
+        VRED("astc transcode: serial %llu demote image create failed (%s)", (unsigned long long)im->serial, why ? why : "unknown");
         return 0;
     }
     VkImage oi = im->img;
+    VkFormat ovk = im->f.vk;
+    VkImageUsageFlags ou = im->usage;
+    int oin = im->inited;
     vka_imem om = im->m;
     void *ov = im->views;
     struct vks_img *ors = im->rs;
@@ -3133,19 +3096,21 @@ static int astc_demote_locked(vka_img *im, VkCommandBuffer cb, const char *why, 
         n->zold = im->zold;
         im->zold = n;
     } else {
-        vka_after(vka_fence_last() + 1, img_destroy, n);
+        vka_after(vka_retire_fence(), img_destroy, n);
     }
+    if (old_img_out) *old_img_out = oi;
+    if (old_vk_out) *old_vk_out = ovk;
+    if (old_usage_out) *old_usage_out = ou;
+    if (old_inited_out) *old_inited_out = oin;
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
     redirty_ids(im);
     if (cb) vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     static _Atomic int n_dem;
-    if (atomic_fetch_add(&n_dem, 1) < 16) {
-        VLOG("astc transcode: demoted serial %llu %ux%u format %#x to uncompressed (%s)",
-             (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
-    }
+    if (atomic_fetch_add(&n_dem, 1) < 16)
+        VLOG("astc transcode: demoted serial %llu %ux%u format %#x to uncompressed (%s)", (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
     return 1;
 }
-static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char *why) {
+static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char *why, VkImage oi, VkFormat ovk, VkImageUsageFlags ou, int oin) {
     if (!cb) return;
     if (!im->gpu_owned && im->mem && !img_pool_dead(im)) {
         tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
@@ -3154,13 +3119,29 @@ static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char 
         else upload_fill(im, &t, cb);
         im->cap_gen++;
     } else {
-        if (im->gpu_owned)
-            VRED_ONCE("astc transcode: demoted gpu-owned serial %llu %ux%u format %#x (%s); previous GPU content cleared",
-                      (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
-        if (!compressed(&im->f) && im->f.kind < 3 && (im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-            VkImageSubresourceRange rg = {im->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-            VkClearColorValue z = {{0}};
-            vk.vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg);
+        int cb_ok = cb != VK_NULL_HANDLE && oi != VK_NULL_HANDLE && im->levels > 0 && im->d.format != 0x4B && !(cb == vka_rp_cb() && vka_rp_is_open());
+        PnAstcDemotePlanIn pin = {im->gpu_owned != 0, oin != 0, cb_ok != 0, cb_ok ? feats(ovk) : 0, cb_ok ? feats(im->f.vk) : 0, ou, im->usage, im->f.kind, false};
+        if (pn_tex_astc_demote_plan(&pin) == PnAstcDemotePreserve_BlitImage) {
+            uint32_t nbl = im->levels < 16u ? im->levels : 16u;
+            VkImageBlit bl[16];
+            for (uint32_t lv = 0; lv < nbl; lv++) {
+                int32_t lw = (int32_t)((im->w >> lv) ? (im->w >> lv) : 1u), lh = (int32_t)((im->h >> lv) ? (im->h >> lv) : 1u);
+                bl[lv] = (VkImageBlit){{VK_IMAGE_ASPECT_COLOR_BIT, lv, 0, im->layers}, {{0, 0, 0}, {lw, lh, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, lv, 0, im->layers}, {{0, 0, 0}, {lw, lh, 1}}};
+            }
+            vka_barrier(cb);
+            vk.vkCmdBlitImage(cb, oi, VK_IMAGE_LAYOUT_GENERAL, im->img, VK_IMAGE_LAYOUT_GENERAL, nbl, bl, VK_FILTER_NEAREST);
+            static _Atomic int n_blit;
+            if (!atomic_exchange(&n_blit, 1))
+                VLOG("astc transcode: preserved gpu-owned serial %llu %ux%u format %#x (%s) via blit", (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
+        } else {
+            if (im->gpu_owned)
+                VRED_ONCE("astc transcode: demoted gpu-owned serial %llu %ux%u format %#x (%s); previous GPU content cleared",
+                          (unsigned long long)im->serial, im->w, im->h, im->d.format, why ? why : "fallback");
+            if (!compressed(&im->f) && im->f.kind < 3 && (im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+                VkImageSubresourceRange rg = {im->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+                VkClearColorValue z = {{0}};
+                vk.vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg);
+            }
         }
     }
     im->inited = 1;
@@ -3175,8 +3156,9 @@ int vka_tex_demote_astc(vka_img *im, VkCommandBuffer cb, const char *why) {
         nvn_pool_use(0);
         return 0;
     }
-    int ok = astc_demote_locked(im, cb, why, cb != VK_NULL_HANDLE, 0, 0);
-    if (ok && cb) astc_demote_fill_locked(im, cb, why);
+    VkImage oi = VK_NULL_HANDLE; VkFormat ovk = VK_FORMAT_UNDEFINED; VkImageUsageFlags ou = 0; int oin = 0;
+    int ok = astc_demote_locked(im, cb, why, cb != VK_NULL_HANDLE, 0, 0, &oi, &ovk, &ou, &oin);
+    if (ok && cb) astc_demote_fill_locked(im, cb, why, oi, ovk, ou, oin);
     if (ok) im->holds++;
     pthread_mutex_unlock(&g_tmu);
     nvn_pool_use(0);
@@ -3361,7 +3343,7 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
     if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) { uint64_t nb = 0; tbuf_rows_copy(im, t, cb, 0, im->h, &nb); *nbytes = nb; return; }   // PEANUTS: a buffer texture: its rows (img_create_)
     if (im->astc_transcode) {
         if (upload_bcn_astc(im, t, &cb, nbytes)) return;
-        if (!astc_demote_locked(im, cb, "dispatch failed", cb != VK_NULL_HANDLE, 0, 1)) return;
+        if (!astc_demote_locked(im, cb, "dispatch failed", cb != VK_NULL_HANDLE, 0, 1, NULL, NULL, NULL, NULL)) return;
         if (!cb) return;
     }
     if (!im->vpool && upload_mt(im, t, cb, nbytes)) return;   // (a sparse pool's storage is read through its page table below, never at its address)
@@ -3672,7 +3654,8 @@ static int wb_bind_descs(VkCommandBuffer cb, VkBuffer sb, VkDeviceSize sbase, Vk
     }
     return 1;
 }
-static uint32_t tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
+static uint32_t tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels, uint32_t *miss_out) {
+    if (miss_out) *miss_out = 0;
     if (!tiled_wb_kind(im) || !tiled_wb_pipeline()) return 0;
     PnTiledWbLevelIn lin[32];
     size_t n_in = 0;
@@ -3688,7 +3671,8 @@ static uint32_t tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels
     PnTiledWbGroupPlan gp_p[32];
     PnTiledWbPlanOut out;
     int valid = pn_tex_tiled_wb_plan(&cfg, lin, n_in, lv_p, 32, gp_p, 32, &out);
-    if (out.miss_mask) {
+    if (miss_out) *miss_out = out.miss_mask;
+    if (out.miss_mask && !(miss_out && im->mem && im->L.size && !vka_addr((uintptr_t)im->mem, im->L.size, NULL, NULL, NULL))) {
         static _Atomic unsigned misses;
         if (atomic_fetch_add(&misses, 1) < 8) {
             char segs[160];
@@ -3845,15 +3829,30 @@ static uint64_t wb_linear_run_cb(void *ctx, uint64_t addr, uint64_t need, uint64
 void vka_tex_writeback(VkCommandBuffer cb) {
     pthread_mutex_lock(&g_tmu);
     int any = 0;
-    uint64_t keys[128];
+    uint64_t keys[1];
     size_t n;
-    while ((n = pn_tex_wb_queue_drain(wb_get(), keys, 128)) > 0) {
+    while ((n = pn_tex_wb_queue_drain(wb_get(), keys, 1)) > 0) {
         for (size_t i = 0; i < n; i++) {
             vka_img *im = (vka_img *)(uintptr_t)keys[i];
             im->wb_pending = 0;
             if (im->tiled_wb_levels) {
-                uint32_t done = tiled_wb_record(cb, im, im->tiled_wb_levels);
-                uint32_t lost = im->tiled_wb_levels & ~done;
+                uint32_t lvls = im->tiled_wb_levels, miss = 0;
+                im->tiled_wb_levels = 0;
+                uint32_t done = tiled_wb_record(cb, im, lvls, &miss);
+                if (miss && im->mem && im->L.size && !vka_addr((uintptr_t)im->mem, im->L.size, NULL, NULL, NULL)) {
+                    uint64_t mem = (uint64_t)(uintptr_t)im->mem, sz = im->L.size, ser = im->serial;
+                    im->holds++;
+                    pthread_mutex_unlock(&g_tmu);
+                    gpb_pool_need((const void *)(uintptr_t)mem, sz, "block-linear texture writeback");
+                    pthread_mutex_lock(&g_tmu);
+                    im_unhold_locked(im);
+                    int lk;
+                    vka_img *found = NULL;
+                    for (vka_img *o = live_first((const uint8_t *)(uintptr_t)mem, &lk); o; o = live_next(o, (const uint8_t *)(uintptr_t)mem, &lk))
+                        if (o == im && o->serial == ser && o->L.size == sz && !img_pool_dead(o)) { found = o; break; }
+                    if (found) done |= tiled_wb_record(cb, found, lvls & ~done, NULL);
+                }
+                uint32_t lost = lvls & ~done;
                 if (done) any = 0;
                 if (lost) {
                     uint64_t was = atomic_fetch_add(&vka_swbcn_n[VKA_WB_LEVELS_LOST], (uint64_t)__builtin_popcount(lost));
@@ -3862,7 +3861,6 @@ void vka_tex_writeback(VkCommandBuffer cb) {
                         VRED("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage (%llu levels so far): the CPU reads what it held",
                              (unsigned long long)im->serial, im->w, im->h, im->d.format, lost, (unsigned long long)k);
                 }
-                im->tiled_wb_levels = 0;
                 unref_locked(im);
                 continue;
             }
@@ -4573,8 +4571,9 @@ static int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) {
             im->no_storage = 1;
             return 0;
         }
-        if (!astc_demote_locked(im, cb, "storage_upgrade", 1, NVN_TEXTURE_FLAGS_IMAGE, 0)) return 0;
-        astc_demote_fill_locked(im, cb, "storage_upgrade");
+        VkImage oi = VK_NULL_HANDLE; VkFormat ovk = VK_FORMAT_UNDEFINED; VkImageUsageFlags ou = 0; int oin = 0;
+        if (!astc_demote_locked(im, cb, "storage_upgrade", 1, NVN_TEXTURE_FLAGS_IMAGE, 0, &oi, &ovk, &ou, &oin)) return 0;
+        astc_demote_fill_locked(im, cb, "storage_upgrade", oi, ovk, ou, oin);
         if (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) {
             im->no_storage = 1;
             return 0;

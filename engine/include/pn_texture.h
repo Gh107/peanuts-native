@@ -8,6 +8,34 @@
 #include <stdbool.h>
 
 /**
+ * `VkImageUsageFlagBits` values matching the Vulkan 1.0+ specification.
+ */
+#define USAGE_TRANSFER_SRC 1
+
+#define USAGE_TRANSFER_DST 2
+
+#define USAGE_STORAGE 8
+
+/**
+ * Maximum unique addresses held by the fail-closed ASTC demotion blacklist.
+ */
+#define ASTC_BL_CAP 4096
+
+/**
+ * Skip reason codes for ASTC blacklist hits and runtime init failures
+ * (continuing `PN_TEX_ASTC_*` `0..=7` from [`crate::format`]).
+ */
+#define PN_TEX_ASTC_SKIP_BL 8
+
+#define PN_TEX_ASTC_SKIP_INIT 9
+
+#define FEAT_STORAGE_IMAGE 2
+
+#define FEAT_BLIT_SRC 1024
+
+#define FEAT_BLIT_DST 2048
+
+/**
  * `pn_tex_bcn_astc_reason` answers (matching [`PnBcnAstcReason`]).
  */
 #define PN_TEX_ASTC_OK 0
@@ -110,6 +138,35 @@ enum PnTexDecode
 typedef enum PnTexDecode PnTexDecode;
 #else
 typedef uint8_t PnTexDecode;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
+ * How a GPU-owned ASTC-transcoded image preserves its contents when demoted.
+ */
+enum PnAstcDemotePreserve
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+    /**
+     * Cannot preserve with blit or compute decode; clear destination to zero.
+     */
+    PnAstcDemotePreserve_ClearZero = 0,
+    /**
+     * Preserve via `vkCmdBlitImage` from the old ASTC image into the demoted image.
+     */
+    PnAstcDemotePreserve_BlitImage = 1,
+    /**
+     * Preserve via compute decode fallback when explicitly enabled and supported.
+     */
+    PnAstcDemotePreserve_ComputeDecode = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum PnAstcDemotePreserve PnAstcDemotePreserve;
+#else
+typedef uint32_t PnAstcDemotePreserve;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -227,6 +284,21 @@ typedef struct PnAstcDispatchPlan {
     uint32_t groups_y;
     uint8_t variant;
 } PnAstcDispatchPlan;
+
+/**
+ * Inputs describing a demoting ASTC image and its replacement image.
+ */
+typedef struct PnAstcDemotePlanIn {
+    bool gpu_owned;
+    bool old_inited;
+    bool has_cb;
+    uint32_t src_feats;
+    uint32_t dst_feats;
+    uint32_t src_usage;
+    uint32_t dst_usage;
+    uint8_t dst_kind;
+    bool compute_fallback_ok;
+} PnAstcDemotePlanIn;
 
 /**
  * A texture upload as the texture cache sees it. Sizes are the image's (a CPU-decoded BCn texture
@@ -763,6 +835,57 @@ bool pn_tex_astc_swizzle(int32_t nvn_fmt, const uint8_t *guest_swz, uint8_t *out
  * Returns `true` when viewing an ASTC-transcoded BC4/BC5 image crosses UNORM/SNORM signedness.
  */
 bool pn_tex_astc_view_sign_mismatch(int32_t img_nvn_fmt, int32_t view_nvn_fmt);
+
+/**
+ * Inserts `addr` into the fail-closed ASTC demotion blacklist (`ASTC_BL_CAP`).
+ * Returns `true` once when the table transitions to full.
+ */
+bool pn_tex_astc_bl_add(uint64_t addr);
+
+/**
+ * Returns `true` when `addr` is blacklisted or the table is full (fail-closed).
+ */
+bool pn_tex_astc_bl_has(uint64_t addr);
+
+/**
+ * Clears the global ASTC demotion blacklist (for unit tests).
+ */
+void pn_tex_astc_bl_reset(void);
+
+/**
+ * Records a skipped BCn->ASTC transcode decision for `reason`.
+ */
+void pn_tex_astc_note_skip(uint32_t reason);
+
+/**
+ * Records an accepted BCn->ASTC transcode decision.
+ */
+void pn_tex_astc_note_ok(bool is_vpool, uint64_t saved_bytes);
+
+/**
+ * Formats the BCn->ASTC summary string into `out` once `decisions >= 64` (one-shot latch).
+ *
+ * # Safety
+ * `out` is null or valid for writes of `cap` bytes.
+ */
+bool pn_tex_astc_summary_due(char *out, size_t cap);
+
+/**
+ * Formats the current BCn->ASTC summary string into `out` when any decision occurred.
+ * Returns bytes written excluding the NUL terminator.
+ *
+ * # Safety
+ * `out` is null or valid for writes of `cap` bytes.
+ */
+size_t pn_tex_astc_summary_fmt(char *out, size_t cap);
+
+/**
+ * Plans how a demoted GPU-owned ASTC image preserves its previous content.
+ *
+ * # Safety
+ * `inp` is null or a valid, aligned pointer for the duration of the call.
+ */
+PnAstcDemotePreserve pn_tex_astc_demote_plan(const struct PnAstcDemotePlanIn *inp);
 
 /**
  * The parallel upload's plan for `*input` (`upload::plan`), or null when the serial path takes the

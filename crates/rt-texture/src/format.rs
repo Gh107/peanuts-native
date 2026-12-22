@@ -95,7 +95,10 @@ pub mod vk {
 
 /// `VkFormatFeatureFlagBits` the plan asks about.
 pub const FEAT_SAMPLED_IMAGE: u32 = 0x0000_0001;
+pub const FEAT_STORAGE_IMAGE: u32 = 0x0000_0002;
 pub const FEAT_DEPTH_STENCIL_ATTACHMENT: u32 = 0x0000_0200;
+pub const FEAT_BLIT_SRC: u32 = 0x0000_0400;
+pub const FEAT_BLIT_DST: u32 = 0x0000_0800;
 pub const FEAT_TRANSFER_DST: u32 = 0x0000_8000;
 
 /// How the texels reach the image.

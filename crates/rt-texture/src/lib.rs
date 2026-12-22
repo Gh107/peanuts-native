@@ -19,6 +19,7 @@
 
 /// cbindgen:ignore
 pub mod astc_spv;
+pub mod astc_state;
 pub mod edge_hash;
 pub mod ffi;
 pub mod format;
@@ -31,6 +32,10 @@ pub mod viewlearn;
 pub mod views;
 pub mod writeback;
 
+pub use astc_state::{
+    ASTC_BL_CAP, PN_TEX_ASTC_SKIP_BL, PN_TEX_ASTC_SKIP_INIT, PnAstcDemotePlanIn,
+    PnAstcDemotePreserve, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC, astc_demote_plan,
+};
 pub use edge_hash::{edge_hash, pn_tex_edge_hash};
 pub use ffi::*;
 pub use format::{

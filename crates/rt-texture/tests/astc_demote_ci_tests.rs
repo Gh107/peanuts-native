@@ -9,9 +9,15 @@ use rt_texture::format::{
     astc_view_sign_mismatch, bcn_astc_eligible, bcn_astc_format_bpb, bcn_astc_reason,
     bcn_astc_skip_hist_reset, bcn_astc_skip_hist_summary,
 };
+use rt_texture::astc_state::{
+    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_SAMPLED_IMAGE, FEAT_STORAGE_IMAGE,
+};
 use rt_texture::{
-    PnB2tMirrorIn, PnB2tSkipReason, PnMirrorMipIn, PnTiledWbGroupPlan, PnTiledWbKindIn,
-    PnTiledWbLevelPlan, PnTiledWbPlanIn, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb,
+    ASTC_BL_CAP, PN_TEX_ASTC_SKIP_BL, PnAstcDemotePlanIn, PnAstcDemotePreserve, PnB2tMirrorIn,
+    PnB2tSkipReason, PnMirrorMipIn, PnTiledWbGroupPlan, PnTiledWbKindIn, PnTiledWbLevelPlan,
+    PnTiledWbPlanIn, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC, mirror_mip_ok,
+    plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add, pn_tex_astc_bl_has, pn_tex_astc_bl_reset,
+    pn_tex_astc_demote_plan, pn_tex_astc_note_ok, pn_tex_astc_note_skip, pn_tex_astc_summary_due,
     pn_tex_bcn_astc_reason, pn_tex_wb_free, pn_tex_wb_new, pn_tex_wb_queue_cancel,
     pn_tex_wb_queue_drain, pn_tex_wb_queue_push, tiled_wb_kind,
 };
@@ -364,105 +370,89 @@ fn writeback_planning_rejects_astc_and_image_demote_cases() {
     }
 }
 
-/// Models the exact per-address demote blacklist ring table in `vka_tex.c`
-/// (`g_astc_bl`, `g_astc_bl_pos`, `g_astc_bl_full`, `ASTC_BL_CAP = 4096`).
-struct AstcBlacklist {
-    entries: Vec<u64>,
-    pos: usize,
-    full: bool,
-}
-
-impl AstcBlacklist {
-    fn new(cap: usize) -> Self {
-        Self {
-            entries: vec![0; cap],
-            pos: 0,
-            full: false,
-        }
-    }
-
-    fn add(&mut self, addr: u64) {
-        if addr == 0 || self.full {
-            return;
-        }
-        if self.entries.contains(&addr) {
-            return;
-        }
-        self.entries[self.pos] = addr;
-        self.pos = (self.pos + 1) % self.entries.len();
-        if self.pos == 0 {
-            self.full = true;
-        }
-    }
-
-    fn has(&self, addr: u64) -> bool {
-        if self.full {
-            return true;
-        }
-        if addr == 0 {
-            return false;
-        }
-        self.entries.contains(&addr)
-    }
-}
-
 #[test]
-fn demote_blacklist_transitions_and_vka_tex_contract() {
-    // Verify the exact C implementation contract stays aligned.
+fn demote_blacklist_ffi_transitions_and_vka_tex_contract() {
+    // Verify the img_create_no_astc helper remains present in vka_tex.c.
     let vka_tex = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../engine/gfx/vk_android/vka_tex.c"),
     )
     .expect("read vka_tex.c");
     assert!(
-        vka_tex.contains("enum { ASTC_BL_CAP = 4096 };"),
-        "ASTC_BL_CAP changed in vka_tex.c"
-    );
-    assert!(
-        vka_tex.contains("if (g_astc_bl_full) return 1;"),
-        "astc_bl_has_locked must fail closed when full"
-    );
-    assert!(
-        vka_tex.contains("if (!addr || g_astc_bl_full) return;"),
-        "astc_bl_add_locked must ignore NULL and stop inserting when full"
-    );
-    assert!(
         vka_tex.contains("static vka_img *img_create_no_astc("),
         "img_create_no_astc helper missing in vka_tex.c"
     );
 
-    // Exercise every state transition of the ring table at full capacity (4096).
-    let mut bl = AstcBlacklist::new(4096);
-    assert!(!bl.has(0));
-    assert!(!bl.has(0x1000));
+    // Exercise every state transition of the real Rust FFI blacklist at ASTC_BL_CAP.
+    pn_tex_astc_bl_reset();
+    assert!(!pn_tex_astc_bl_has(0));
+    assert!(!pn_tex_astc_bl_has(0x1000));
 
     // NULL address is a no-op.
-    bl.add(0);
-    assert_eq!(bl.pos, 0);
-    assert!(!bl.full);
-    assert!(!bl.has(0));
+    assert!(!pn_tex_astc_bl_add(0));
+    assert!(!pn_tex_astc_bl_has(0));
 
-    // Duplicate addresses are idempotent and do not advance the cursor.
-    bl.add(0x1000);
-    assert_eq!(bl.pos, 1);
-    assert!(bl.has(0x1000));
-    assert!(!bl.has(0x2000));
-    bl.add(0x1000);
-    assert_eq!(bl.pos, 1);
-    assert!(!bl.full);
+    // Duplicate addresses are idempotent and do not consume capacity.
+    assert!(!pn_tex_astc_bl_add(0x1000));
+    assert!(pn_tex_astc_bl_has(0x1000));
+    assert!(!pn_tex_astc_bl_has(0x2000));
+    assert!(!pn_tex_astc_bl_add(0x1000));
 
-    // Fill remaining 4095 slots -> transitions to fail-closed full state.
-    for i in 1..4096u64 {
-        assert!(!bl.full);
-        bl.add(0x1000 + i * 0x100);
+    // Fill remaining slots -> transitions to fail-closed full state exactly once.
+    for i in 1..(ASTC_BL_CAP - 1) as u64 {
+        assert!(!pn_tex_astc_bl_add(0x1000 + i * 0x100));
     }
-    assert!(bl.full);
-    assert_eq!(bl.pos, 0);
+    assert!(pn_tex_astc_bl_add(0x1000 + (ASTC_BL_CAP - 1) as u64 * 0x100));
 
-    // Once full, every address (even unseen or 0) reports blacklisted, and add() is a no-op.
-    assert!(bl.has(0));
-    assert!(bl.has(0xDEAD_BEEF));
-    bl.add(0xDEAD_BEEF);
-    assert_eq!(bl.pos, 0);
-    assert!(bl.full);
+    // Once full, every address (even unseen or 0) reports blacklisted, and add() returns false.
+    assert!(pn_tex_astc_bl_has(0));
+    assert!(pn_tex_astc_bl_has(0xDEAD_BEEF));
+    assert!(!pn_tex_astc_bl_add(0xDEAD_BEEF));
+    pn_tex_astc_bl_reset();
+}
+
+#[test]
+fn demote_plan_and_telemetry_ffi_contract() {
+    unsafe {
+        assert_eq!(
+            pn_tex_astc_demote_plan(core::ptr::null()),
+            PnAstcDemotePreserve::ClearZero
+        );
+        let blit = PnAstcDemotePlanIn {
+            gpu_owned: true,
+            old_inited: true,
+            has_cb: true,
+            src_feats: FEAT_BLIT_SRC,
+            dst_feats: FEAT_BLIT_DST,
+            src_usage: USAGE_TRANSFER_SRC,
+            dst_usage: USAGE_TRANSFER_DST,
+            dst_kind: 0,
+            compute_fallback_ok: false,
+        };
+        assert_eq!(pn_tex_astc_demote_plan(&blit), PnAstcDemotePreserve::BlitImage);
+        let compute = PnAstcDemotePlanIn {
+            src_feats: FEAT_SAMPLED_IMAGE,
+            dst_feats: FEAT_STORAGE_IMAGE,
+            dst_usage: USAGE_STORAGE,
+            compute_fallback_ok: true,
+            ..blit
+        };
+        assert_eq!(
+            pn_tex_astc_demote_plan(&compute),
+            PnAstcDemotePreserve::ComputeDecode
+        );
+
+        let mut buf = [0i8; 256];
+        for _ in 0..63 {
+            pn_tex_astc_note_skip(PN_TEX_ASTC_SKIP_BL);
+        }
+        pn_tex_astc_note_ok(true, 1_048_576);
+        assert!(pn_tex_astc_summary_due(buf.as_mut_ptr(), buf.len()));
+        let s = core::ffi::CStr::from_ptr(buf.as_ptr())
+            .to_str()
+            .expect("utf8 summary");
+        assert!(s.contains("ok=1 (vpool=1, saved 1.0 MiB)"), "{s}");
+        assert!(s.contains("bl=63"), "{s}");
+        assert!(!pn_tex_astc_summary_due(buf.as_mut_ptr(), buf.len()));
+    }
 }

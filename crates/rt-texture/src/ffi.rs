@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::astc_spv;
+use crate::astc_state::{self, PnAstcDemotePlanIn, PnAstcDemotePreserve};
 use crate::format::{self, PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan};
 use crate::gpu_writes::{GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};
 use crate::hot_tbuf::{self, HotScanOutcome, HotTbufTracker};
@@ -263,6 +264,109 @@ pub unsafe extern "C" fn pn_tex_astc_swizzle(
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_astc_view_sign_mismatch(img_nvn_fmt: i32, view_nvn_fmt: i32) -> bool {
     format::astc_view_sign_mismatch(img_nvn_fmt, view_nvn_fmt)
+}
+
+fn write_c_buf(text: &str, out: *mut c_char, cap: usize) -> usize {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    let bytes = text.as_bytes();
+    let n = bytes.len().min(cap - 1);
+    // SAFETY: caller guarantees `out` is writable for `cap` bytes and `n < cap`.
+    unsafe {
+        if n > 0 {
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), out.cast::<u8>(), n);
+        }
+        *out.add(n) = 0;
+    }
+    n
+}
+
+/// Inserts `addr` into the fail-closed ASTC demotion blacklist (`ASTC_BL_CAP`).
+/// Returns `true` once when the table transitions to full.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_astc_bl_add(addr: u64) -> bool {
+    catch_unwind(AssertUnwindSafe(|| astc_state::bl_add(addr))).unwrap_or(false)
+}
+
+/// Returns `true` when `addr` is blacklisted or the table is full (fail-closed).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_astc_bl_has(addr: u64) -> bool {
+    catch_unwind(AssertUnwindSafe(|| astc_state::bl_has(addr))).unwrap_or(true)
+}
+
+/// Clears the global ASTC demotion blacklist (for unit tests).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_astc_bl_reset() {
+    let _ = catch_unwind(AssertUnwindSafe(astc_state::bl_reset));
+}
+
+/// Records a skipped BCn->ASTC transcode decision for `reason`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_astc_note_skip(reason: u32) {
+    let _ = catch_unwind(AssertUnwindSafe(|| astc_state::note_skip(reason)));
+}
+
+/// Records an accepted BCn->ASTC transcode decision.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_astc_note_ok(is_vpool: bool, saved_bytes: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        astc_state::note_ok(is_vpool, saved_bytes)
+    }));
+}
+
+/// Formats the BCn->ASTC summary string into `out` once `decisions >= 64` (one-shot latch).
+///
+/// # Safety
+/// `out` is null or valid for writes of `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_astc_summary_due(out: *mut c_char, cap: usize) -> bool {
+    if out.is_null() || cap == 0 {
+        return false;
+    }
+    let Some(msg) = catch_unwind(AssertUnwindSafe(astc_state::summary_due))
+        .ok()
+        .flatten()
+    else {
+        return false;
+    };
+    write_c_buf(&msg, out, cap);
+    true
+}
+
+/// Formats the current BCn->ASTC summary string into `out` when any decision occurred.
+/// Returns bytes written excluding the NUL terminator.
+///
+/// # Safety
+/// `out` is null or valid for writes of `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_astc_summary_fmt(out: *mut c_char, cap: usize) -> usize {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    let Some(msg) = catch_unwind(AssertUnwindSafe(astc_state::summary_fmt))
+        .ok()
+        .flatten()
+    else {
+        return 0;
+    };
+    write_c_buf(&msg, out, cap)
+}
+
+/// Plans how a demoted GPU-owned ASTC image preserves its previous content.
+///
+/// # Safety
+/// `inp` is null or a valid, aligned pointer for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_astc_demote_plan(
+    inp: *const PnAstcDemotePlanIn,
+) -> PnAstcDemotePreserve {
+    // SAFETY: caller passes null or a valid readable pointer.
+    let Some(inp) = (unsafe { inp.as_ref() }) else {
+        return PnAstcDemotePreserve::ClearZero;
+    };
+    catch_unwind(AssertUnwindSafe(|| astc_state::astc_demote_plan(inp)))
+        .unwrap_or(PnAstcDemotePreserve::ClearZero)
 }
 
 /// The block rows the deswizzler gives a texture level (`nvn_deswizzle_block_rows`), < 0 for none.
