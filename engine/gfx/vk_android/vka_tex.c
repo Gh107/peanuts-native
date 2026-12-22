@@ -777,7 +777,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // view read compressed blocks (Xenoblade Chronicles: Definitive Edition's Colony 9 roads, AYN Thor, Turnip v27; TU_DEBUG=noubwc drew them right). The learned
     // reinterpretations were meant to go without UBWC (DM_VK_VIEW_LEARN). On for every game; DM_VK_UBWC_RAWVIEW=0: compressed as the driver decides, as before
     int rawv = 0;
-    if (nfl > 1 && f->kind <= 2 && rawview_on())
+    if (!im->astc_transcode && nfl > 1 && f->kind <= 2 && rawview_on())
         for (int k = 0; k < nfl; k++) { VkFormat x = (VkFormat)fls[k]; if (x != f->vk && x != pn_tex_srgb_twin(f->vk) && x != pn_tex_raw_unorm_twin(f->vk) && pn_tex_srgb_twin(x) != f->vk) rawv = 1; }
     if (rawv && V.comp_ctl) {   // (the GPU cost to compare with DM_VK_UBWC_RAWVIEW=0: how many images go without UBWC, the first ones and then at each power of two)
         static _Atomic unsigned n_unc; unsigned c = atomic_fetch_add(&n_unc, 1) + 1;
