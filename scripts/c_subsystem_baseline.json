@@ -41,14 +41,9 @@
       "ceiling": 46,
       "exception": "upstream/dev intake ba5eb6f58a; deferred texture pool declarations"
     },
-    "engine/gfx/nvn/nvn_gpu_ts.h": 29,
     "engine/gfx/nvn/nvn_hmap.h": 78,
-    "engine/gfx/nvn/nvn_internal.h": {
-      "ceiling": 131,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/gfx/nvn/nvn_internal.h": 129,
     "engine/gfx/nvn/nvn_obj.h": 206,
-    "engine/gfx/nvn/nvn_pace.h": 16,
     "engine/gfx/nvn/nvn_pool.c": {
       "ceiling": 346,
       "exception": "upstream/dev intake ba5eb6f58a; weak stubs and bounded non-virtual buffer bounds hooks"
@@ -90,7 +85,6 @@
       "ceiling": 585,
       "exception": "upstream/dev intake ba5eb6f58a; defer addressed non-linear texture pools while gmem_map inactive"
     },
-    "engine/gfx/nvn/nvn_timestamp.h": 7,
     "engine/gfx/nvn/nvn_vpool.c": {
       "ceiling": 251,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -110,19 +104,16 @@
       "ceiling": 128,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/tests/t_gpu_ts.c": 29,
     "engine/gfx/tests/t_hmap.c": 30,
     "engine/gfx/tests/t_host_stubs.c": 6,
     "engine/gfx/tests/t_nvn.c": {
       "ceiling": 1291,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/tests/t_pace.c": 28,
     "engine/gfx/tests/t_present_rescue_focus.c": 8,
     "engine/gfx/tests/t_sparse_layout.c": 29,
     "engine/gfx/tests/t_tex_layout.c": 229,
     "engine/gfx/tests/t_thermal.c": 100,
-    "engine/gfx/tests/t_timestamp.c": 49,
     "engine/gfx/tex/nvn_deswizzle.c": 141,
     "engine/gfx/tex/nvn_deswizzle.h": 35,
     "engine/gfx/tex/tests/t_tex.c": {
@@ -363,7 +354,6 @@
     "engine/host/hle_coop.h": 77,
     "engine/host/hle_count.c": 64,
     "engine/host/hle_eos.c": 40,
-    "engine/host/hle_fdstat.c": 39,
     "engine/host/hle_fontll.c": 167,
     "engine/host/hle_fpslock.c": 887,
     "engine/host/hle_friends.c": 103,
@@ -430,15 +420,12 @@
     "engine/host/plat/front_android.c": 33,
     "engine/host/plat/movie_avc_android.c": 316,
     "engine/host/plat/plat.h": {
-      "ceiling": 187,
+      "ceiling": 186,
       "platform_lines": 33,
       "platform_exception": "desktop replay (testlab level 2): no Bionic TLS slot, ARM64 signal context, and macOS compat guards",
       "exception": "upstream/dev intake ba5eb6f58a; macOS desktop replay guards"
     },
-    "engine/host/plat/plat_android.c": {
-      "ceiling": 1059,
-      "exception": "unlinked flash O_TMPFILE sparse .bss backing with TMPFS skip and checked recovery mmap"
-    },
+    "engine/host/plat/plat_android.c": 1055,
     "engine/host/plat/plat_guestmap.h": 8,
     "engine/host/plat/plat_thread_name.h": 14,
     "engine/host/probe.c": {
