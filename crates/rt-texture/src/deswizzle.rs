@@ -177,7 +177,13 @@ pub unsafe extern "C" fn pn_tex_move_tiled(
                         for q in 0..bytes.div_ceil(16) {
                             let n = (bytes - q * 16).min(16);
                             for k in lo..hi {
-                                copy(gob + o.y[k] + o.x[q], dst + k * pitch + q * 16, n);
+                                let (a, b) = (gob + o.y[k] + o.x[q], dst + k * pitch + q * 16);
+                                // A constant size keeps the copy inline.
+                                if n == 16 {
+                                    copy(a, b, 16);
+                                } else {
+                                    copy(a, b, n);
+                                }
                             }
                         }
                     }

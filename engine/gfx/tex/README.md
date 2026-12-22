@@ -17,7 +17,7 @@ The offsets of each level and layer within the storage, and the block height and
 
 `nvn_tiled_level` returns zero bytes per block for unsupported levels. A linear slice occupies the row pitch times the block row count. For partial uploads, each worker copies only its half-open range of rows in every slice. Sparse bands can map just that range, so a virtual base address need not point inside the mapped range. Only the accessed segments must be mapped and the two buffers must be disjoint.
 
-The Switch 2 exchanges offset bits 5 and 6 within a GOB. This was verified on BC4 and BC7 textures in Donkey Kong Bananza. Below 512 KiB, the row walk favors cache locality. From 512 KiB the band walk won by 1.26 to 1.97 times on the AYN Thor big core. The threshold can be varied by the benchmark.
+The Switch 2 exchanges offset bits 5 and 6 within a GOB. This was verified on BC4 and BC7 textures in Donkey Kong Bananza. Below 512 KiB, the row walk favors cache locality. From 512 KiB the band walk won by 1.15 to 1.62 times on the AYANEO Pocket FIT big core. The threshold can be varied by the benchmark.
 
 ## Tests
 

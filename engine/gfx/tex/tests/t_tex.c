@@ -297,9 +297,9 @@ static void bench(void) {
     bench_one("1024x1024 RGBA8", 0x25, 1024, 1024, 0);
     bench_one("1024x1024 RGBA16F", 0x29, 1024, 1024, 0);
     bench_one("2048x2048 BC1 (8B/blk)", 0x42, 2048, 2048, 0);
-    bench_one("2048x2048 BC7 (16B/blk)", 0x85, 2048, 2048, 0);
+    bench_one("2048x2048 BC7 (16B/blk)", 0x4D, 2048, 2048, 0);
     bench_one("1024x1024 RGBA8 pitch+24", 0x25, 1024, 1024, 24);
-    bench_one("2048x2048 BC7 pitch+24", 0x85, 2048, 2048, 24);
+    bench_one("2048x2048 BC7 pitch+24", 0x4D, 2048, 2048, 24);
 }
 
 int main(void) {
