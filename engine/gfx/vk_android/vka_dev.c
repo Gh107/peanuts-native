@@ -9,7 +9,6 @@
 #include <time.h>
 #include "vka_fd_alias.h"
 #include "../../peanuts/peanuts_memory_probe.h"   // guest-buffer remap probe (#47)
-#include "vka_tlsig.h"
 #include "vka_compwake.h"
 #include "vk_android.h"   // vka_guest_enabled
 #include "vka_auto.h"
@@ -823,8 +822,8 @@ int vka_ok(void) { return __atomic_load_n(&g_state, __ATOMIC_ACQUIRE) > 0; }
 // generation's copies may be. Chosen at device creation from what the driver does, not its name: one submission waits for an event the host sets 20 ms later, and a
 // vkGetFenceStatus that returns only after it marks the driver. DM_VK_TL_HOST (restart only): 1 on, 0 off; unset: as the probe says. The sparse timeline (vka_sparse.c)
 // is still signalled by the GPU
-static tls_ring g_tls; static pthread_mutex_t g_tlsmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_tlscv = PTHREAD_COND_INITIALIZER, g_tlsfcv = PTHREAD_COND_INITIALIZER;
-static VkFence g_tlsfree[TLS_N + 8]; static int g_ntlsfree;   // reset fences ready for use (every fence handed out is in the ring or about to be)
+static PnHalTlsigRing g_tls; static pthread_mutex_t g_tlsmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_tlscv = PTHREAD_COND_INITIALIZER, g_tlsfcv = PTHREAD_COND_INITIALIZER;
+static VkFence g_tlsfree[PN_HAL_TLSIG_N + 8]; static int g_ntlsfree;   // reset fences ready for use (every fence handed out is in the ring or about to be)
 static VkEvent g_tlpe;
 static void *tl_probe_set(void *a) { (void)a; struct timespec t = {0, 20000000}; nanosleep(&t, NULL); vk.vkSetEvent(V.dev, g_tlpe); return NULL; }
 // 1 = a zero-timeout vkGetFenceStatus waited for the GPU (ms: how long it took)
@@ -861,12 +860,12 @@ out:
 static void *tls_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-tlsig"); vka_fp_host("vk-tlsig"); void vka_perf_thread(int nice); vka_perf_thread(-8);
     for (;;) {
-        tls_ent e;
-        pthread_mutex_lock(&g_tlsmu); while (!tls_pop(&g_tls, &e)) pthread_cond_wait(&g_tlscv, &g_tlsmu); pthread_mutex_unlock(&g_tlsmu);
+        PnHalTlsigEnt e;
+        pthread_mutex_lock(&g_tlsmu); while (!pn_hal_tlsig_pop(&g_tls, &e)) pthread_cond_wait(&g_tlscv, &g_tlsmu); pthread_mutex_unlock(&g_tlsmu);
         VkFence f = (VkFence)e.fence; VkResult r;
         while ((r = vk.vkWaitForFences(V.dev, 1, &f, VK_TRUE, 500000000ull)) == VK_TIMEOUT && !vka_hung()) {}   // (a GPU that stops is found by the completion thread)
         if (r) { if (r != VK_TIMEOUT) VRED_ONCE("timeline signal thread: vkWaitForFences %d: the value is not signalled", r); continue; }   // (the fence is not reused)
-        pthread_mutex_lock(&g_tlsmu); int go = tls_take(&g_tls, e.sem, e.v); pthread_mutex_unlock(&g_tlsmu);
+        pthread_mutex_lock(&g_tlsmu); int go = pn_hal_tlsig_take(&g_tls, e.sem, e.v); pthread_mutex_unlock(&g_tlsmu);
         if (go) { VkSemaphoreSignalInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, .semaphore = (VkSemaphore)e.sem, .value = e.v};
                   VkResult sr = vk.vkSignalSemaphore(V.dev, &si); if (sr) VRED_ONCE("timeline signal thread: vkSignalSemaphore of %llu: %d", (unsigned long long)e.v, sr); }
         vk.vkResetFences(V.dev, 1, &f);
@@ -901,7 +900,7 @@ static void tl_host_init(void) {
 // the ring is full
 static VkFence tls_fence(void) {
     pthread_mutex_lock(&g_tlsmu);
-    while (tls_full(&g_tls)) pthread_cond_wait(&g_tlsfcv, &g_tlsmu);
+    while (pn_hal_tlsig_full(&g_tls)) pthread_cond_wait(&g_tlsfcv, &g_tlsmu);
     VkFence f = g_ntlsfree ? g_tlsfree[--g_ntlsfree] : VK_NULL_HANDLE;
     pthread_mutex_unlock(&g_tlsmu);
     if (!f) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (vk.vkCreateFence(V.dev, &fi, NULL, &f)) { VRED_ONCE("timeline signal fence not made: the GPU signals that value"); f = VK_NULL_HANDLE; } }
@@ -910,7 +909,7 @@ static VkFence tls_fence(void) {
 // After the submission with fence f (under V.qmu, so the ring is in queue order): r its result
 static void tls_queued(VkSemaphore s, uint64_t v, VkFence f, VkResult r) {
     pthread_mutex_lock(&g_tlsmu);
-    if (!r && tls_push(&g_tls, (void *)s, v, (void *)f)) pthread_cond_signal(&g_tlscv);
+    if (!r && pn_hal_tlsig_push(&g_tls, (void *)s, v, (void *)f)) pthread_cond_signal(&g_tlscv);
     else if (g_ntlsfree < (int)(sizeof g_tlsfree / sizeof *g_tlsfree)) g_tlsfree[g_ntlsfree++] = f;   // (not submitted: still unsignalled. The ring has room: tls_fence waited for it)
     pthread_mutex_unlock(&g_tlsmu);
 }
@@ -918,7 +917,7 @@ static void tls_queued(VkSemaphore s, uint64_t v, VkFence f, VkResult r) {
 // higher value was signalled already (a timeline's values must increase)
 VkResult vka_host_signal(VkSemaphore s, uint64_t v) {
     if (vka_hung()) return VK_ERROR_DEVICE_LOST;   // (Turnip's vkSignalSemaphore on a lost device faults: vka_device_lost)
-    if (V.tl_host) { pthread_mutex_lock(&g_tlsmu); int go = tls_take(&g_tls, (void *)s, v); pthread_mutex_unlock(&g_tlsmu); if (!go) return VK_SUCCESS; }
+    if (V.tl_host) { pthread_mutex_lock(&g_tlsmu); int go = pn_hal_tlsig_take(&g_tls, (void *)s, v); pthread_mutex_unlock(&g_tlsmu); if (!go) return VK_SUCCESS; }
     VkSemaphoreSignalInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, .semaphore = s, .value = v};
     return vk.vkSignalSemaphore(V.dev, &si);
 }

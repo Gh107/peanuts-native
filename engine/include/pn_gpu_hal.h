@@ -344,6 +344,16 @@
  */
 #define PN_VK_PRESENT_MODE_FIFO_KHR 2
 
+/**
+ * Maximum number of queued `(semaphore, value, fence)` entries in the ring.
+ */
+#define PN_HAL_TLSIG_N 256
+
+/**
+ * Maximum number of distinct timeline semaphores tracked for monotonicity.
+ */
+#define PN_HAL_TLSIG_SEMS 4
+
 enum PnThermalLevel
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -1057,6 +1067,65 @@ typedef struct PnPrepBudgetInput {
     uint8_t skipped;
     uint8_t pad;
 } PnPrepBudgetInput;
+
+/**
+ * One queued host-signalled timeline submission awaiting its fence.
+ */
+typedef struct PnHalTlsigEnt {
+    /**
+     * Opaque timeline semaphore handle.
+     */
+    void *sem;
+    /**
+     * Timeline value to signal once `fence` completes.
+     */
+    uint64_t v;
+    /**
+     * Opaque fence handle signalled by the submission.
+     */
+    void *fence;
+} PnHalTlsigEnt;
+
+/**
+ * Last value already signalled (or claimed) on a single timeline semaphore.
+ */
+typedef struct PnHalTlsigSeen {
+    /**
+     * Opaque timeline semaphore handle.
+     */
+    void *sem;
+    /**
+     * Highest value recorded as signalled on `sem`.
+     */
+    uint64_t last;
+} PnHalTlsigSeen;
+
+/**
+ * Fixed-size FIFO ring buffer and per-timeline monotonicity guard shared
+ * between submitting threads (under the queue lock) and the signal thread.
+ */
+typedef struct PnHalTlsigRing {
+    /**
+     * Ring storage; `e[head % PN_HAL_TLSIG_N]` is oldest, `tail - head` entries live.
+     */
+    struct PnHalTlsigEnt e[PN_HAL_TLSIG_N];
+    /**
+     * Consumer index (wrapping modulo `2^32`).
+     */
+    uint32_t head;
+    /**
+     * Producer index (wrapping modulo `2^32`).
+     */
+    uint32_t tail;
+    /**
+     * Per-timeline last signalled value slots.
+     */
+    struct PnHalTlsigSeen seen[PN_HAL_TLSIG_SEMS];
+    /**
+     * Number of populated entries in `seen`.
+     */
+    int32_t nseen;
+} PnHalTlsigRing;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1934,6 +2003,65 @@ void pn_hal_fit_rect(int32_t ew,
                      int32_t place_x,
                      int32_t place_y,
                      int32_t *out_r);
+
+/**
+ * Returns `1` if `r` holds [`PN_HAL_TLSIG_N`] or more entries, else `0`.
+ * Returns `0` when `r` is null.
+ *
+ * # Safety
+ * `r` must be null or point to a readable [`PnHalTlsigRing`].
+ */
+int32_t pn_hal_tlsig_full(const struct PnHalTlsigRing *r);
+
+/**
+ * Returns `1` if `r` holds no entries (or is null), else `0`.
+ *
+ * # Safety
+ * `r` must be null or point to a readable [`PnHalTlsigRing`].
+ */
+int32_t pn_hal_tlsig_empty(const struct PnHalTlsigRing *r);
+
+/**
+ * Enqueues `(sem, v, fence)` in queue order. Returns `1` on success, `0` if
+ * `r` is null or full.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
+ */
+int32_t pn_hal_tlsig_push(struct PnHalTlsigRing *r, void *sem, uint64_t v, void *fence);
+
+/**
+ * Dequeues the oldest entry into `out`. Returns `1` on success, `0` if `r` or
+ * `out` is null or the ring is empty.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
+ * `out` must be null or point to a writable [`PnHalTlsigEnt`].
+ */
+int32_t pn_hal_tlsig_pop(struct PnHalTlsigRing *r, struct PnHalTlsigEnt *out);
+
+/**
+ * Records `v` as the last value signalled on `sem` when strictly greater than
+ * any value recorded previously for `sem`. Returns `1` if `v` should be
+ * signalled now, `0` if `r` is null or an equal or higher value was already
+ * recorded for `sem`.
+ *
+ * When more than [`PN_HAL_TLSIG_SEMS`] distinct semaphores are seen, extra
+ * semaphores are not stored and always return `1`.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
+ */
+int32_t pn_hal_tlsig_take(struct PnHalTlsigRing *r, void *sem, uint64_t v);
+
+/**
+ * Notes that the host signalled `v` on `sem` directly (outside the ring, e.g.
+ * for a failed submission) so later ring entries at or below `v` are skipped.
+ *
+ * # Safety
+ * `r` must be null or point to a uniquely writable [`PnHalTlsigRing`].
+ */
+void pn_hal_tlsig_note(struct PnHalTlsigRing *r, void *sem, uint64_t v);
 
 #ifdef __cplusplus
 }  // extern "C"
