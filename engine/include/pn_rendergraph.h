@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 15
+#define PN_RG_ABI_MINOR 16
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -418,7 +418,8 @@
 #define PN_RG_T2T_NONE 4
 
 /**
- * Full-viewport depth draw for a depth-stencil copy without `BLIT_DST` (stencil plane untouched).
+ * Full-viewport depth draw for a depth-stencil copy without `BLIT_DST` (stencil plane copied
+ * via bit-plane pass when present).
  */
 #define PN_RG_T2T_DS_DEPTH_DRAW 5
 
@@ -1083,6 +1084,45 @@ typedef struct PnRgShadowStats {
      */
     uint64_t extra[PN_RG_CAUSES];
 } PnRgShadowStats;
+
+/**
+ * Inputs for `pn_rg_t2t_astc_demote_reason`.
+ */
+typedef struct PnRgT2tAstcCheck {
+    int32_t sx;
+    int32_t sy;
+    int32_t sw;
+    int32_t sh;
+    int32_t dx;
+    int32_t dy;
+    int32_t dw;
+    int32_t dh;
+    uint32_t flags;
+    uint32_t non_plain_mask;
+    uint32_t s_samples;
+    uint32_t d_samples;
+    uint8_t s_astc;
+    uint8_t d_astc;
+    uint8_t s_srgb;
+    uint8_t d_srgb;
+    uint32_t s_vk;
+    uint32_t d_vk;
+    bool view_mismatch;
+} PnRgT2tAstcCheck;
+
+/**
+ * Source and destination rectangles clamped by `pn_rg_clamp_rect_pair`.
+ */
+typedef struct PnRgRectPair {
+    int32_t sx;
+    int32_t sy;
+    int32_t iw;
+    int32_t ih;
+    int32_t dx;
+    int32_t dy;
+    int32_t ow;
+    int32_t oh;
+} PnRgRectPair;
 
 /**
  * A range `lo..hi` of guest memory.
@@ -1986,6 +2026,86 @@ void pn_rg_format_tbuf_stats(const uint64_t *counts,
                              double frames,
                              char *out,
                              size_t cap);
+
+/**
+ * Append a render-condition clear note to `buf[cur_len..cap]` (`vka_exec.c` `rcl_clear_note`).
+ *
+ * Returns the updated length (unchanged when `buf` is null or lacks 48 bytes of headroom).
+ *
+ * # Safety
+ * `buf` must be null or writable for `cap` bytes; `what` must be null or a NUL-terminated C string.
+ */
+size_t pn_rg_append_rcl_clear_note(char *buf,
+                                   size_t cap,
+                                   size_t cur_len,
+                                   const char *what,
+                                   bool has_tex,
+                                   uint64_t serial,
+                                   uint32_t w,
+                                   uint32_t h,
+                                   uint32_t d,
+                                   uint32_t fmt);
+
+/**
+ * Return the Vulkan 1.1 SPIR-V fragment shader words for the stencil bit-plane copy pass.
+ *
+ * Writes the byte length of the SPIR-V binary into `*out_len` when non-null.
+ *
+ * # Safety
+ * Each non-null output pointer (`out_len`) must be valid for a `usize` write.
+ */
+const uint32_t *pn_rg_t2t_stencil_spv(size_t *out_len);
+
+/**
+ * Convert four float clear color components into Vulkan clear-color words (4 x `u32`).
+ *
+ * `kind`: 1 = unsigned int, 2 = signed int, otherwise float (with sRGB encoding on RGB when
+ * `srgb` is true).
+ *
+ * # Safety
+ * `rgba` must point to 4 readable `f32` values and `out_u32` must point to 4 writable `u32`
+ * values when non-null.
+ */
+void pn_rg_color_clear_value(uint8_t kind, bool srgb, const float *rgba, uint32_t *out_u32);
+
+/**
+ * Decide whether a `copy_t2t` involving ASTC-transcoded textures must demote first.
+ *
+ * Returns `null` (keep transcoded) or a static NUL-terminated reason string.
+ *
+ * # Safety
+ * `c` must be null or point to a valid readable `PnRgT2tAstcCheck`.
+ */
+const char *pn_rg_t2t_astc_demote_why(const struct PnRgT2tAstcCheck *c);
+
+/**
+ * Clamp plain `vkCmdCopyImage` 3D depth extent to source and destination mip depths.
+ *
+ * Returns the clamped depth (`> 0`), or `0` when no depth region remains.
+ */
+uint32_t pn_rg_t2t_clamp_depth(bool s3,
+                               bool d3,
+                               uint32_t s_depth,
+                               uint32_t sl,
+                               uint32_t d_depth,
+                               uint32_t dl,
+                               int32_t sz,
+                               int32_t dz,
+                               int32_t nz);
+
+/**
+ * Clamp a source/destination rectangle pair to `(sw, sh)` and `(dw, dh)`.
+ *
+ * Returns `0` when unchanged, `1` when clamped and non-empty, or `-1` when empty after clamping.
+ *
+ * # Safety
+ * `rp` must be null or point to a valid writable `PnRgRectPair`.
+ */
+int32_t pn_rg_clamp_rect_pair(struct PnRgRectPair *rp,
+                              uint32_t sw,
+                              uint32_t sh,
+                              uint32_t dw,
+                              uint32_t dh);
 
 /**
  * Select the Vulkan execution path for a texture-to-texture copy.

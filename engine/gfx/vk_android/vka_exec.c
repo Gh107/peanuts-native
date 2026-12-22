@@ -1015,15 +1015,10 @@ static void buf_update(const void *data, uint64_t dst, uint64_t n) {   // inline
 }
 
 // ---------- Clears ----------
-static float srgb_enc(float c) { c = c < 0 ? 0 : c > 1 ? 1 : c; return c <= 0.0031308f ? 12.92f * c : 1.055f * powf(c, 1 / 2.4f) - 0.055f; }
 uint32_t vka_fmt_chan_mask(VkFormat v) { return pn_tex_channel_mask(v); }
 static VkClearColorValue color_value(const vka_fmt *f, const float rgba[4]) {
     VkClearColorValue v;
-    for (int i = 0; i < 4; i++) {
-        if (f->kind == 1) v.uint32[i] = (uint32_t)rgba[i];
-        else if (f->kind == 2) v.int32[i] = (int32_t)rgba[i];
-        else v.float32[i] = f->srgb && i < 3 ? srgb_enc(rgba[i]) : rgba[i];
-    }
+    pn_rg_color_clear_value(f->kind, f->srgb != 0, rgba, v.uint32);
     return v;
 }
 static void level_size(const vka_img *im, uint32_t lv, uint32_t *w, uint32_t *h) { *w = im->w >> lv ? im->w >> lv : 1; *h = im->h >> lv ? im->h >> lv : 1; }
@@ -1169,7 +1164,7 @@ static VkPipeline smc_pipeline(const vka_img *im) {
     if (g_nsmc == 8) return VK_NULL_HANDLE;
     VkResult r = 0;
     if (!g_smc_lay) {
-        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT, 0, 6 * sizeof(float)};
+        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 7 * sizeof(float)};
         VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
         VkShaderModuleCreateInfo mv = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_vert, .pCode = vka_rot_vert};
         if ((r = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_smc_lay)) || (r = vk.vkCreateShaderModule(V.dev, &mv, NULL, &g_smc_vs))) { VRED("masked stencil clear: layout / shader %d", r); return VK_NULL_HANDLE; }
@@ -1524,7 +1519,7 @@ static VkImage sconv_image(VkFormat f, uint32_t w, uint32_t h) { return sconv_im
 
 // A scaled or mirrored depth copy into a format the driver has no blit destination for (vka_t2tpath.h T2T_DEPTH_DRAW): per layer, a full-viewport triangle over the destination rectangle (the present's rot.vert, its texture coordinates an affine map onto the source rectangle, so a mirror is a negative scale) whose fragment shader samples the source level (nearest, as the blit) and writes gl_FragDepth, the depth test ALWAYS. One pipeline per depth format. Mario Tennis Fever fills its 7168x7168 static shadow map's level 1 with a scaled copy of level 0 (into a 3584x3584 texture over level 1); blitted on a driver without BLIT_DST for D32, that level stayed unwritten and shadows beyond about 50 units were lost key dcp_pipeline by (format, ms) and select sampler2DMS shader for multisample depth resolve
 static struct { VkFormat f; int ms; VkPipeline p; } g_dcp[16]; static int g_ndcp;
-static VkPipelineLayout g_dcp_lay; static VkDescriptorSetLayout g_dcp_dsl; static VkShaderModule g_dcp_vs, g_dcp_fs, g_dcpm_fs; static VkSampler g_dcp_smp;
+static VkPipelineLayout g_dcp_lay; static VkDescriptorSetLayout g_dcp_dsl; static VkShaderModule g_dcp_vs, g_dcp_fs, g_dcpm_fs, g_scp_fs; static VkSampler g_dcp_smp;
 enum { AUX_MAXPOOLS = 10 };
 static VkDescriptorPool g_aux_pool[NSLOT][AUX_MAXPOOLS]; static int g_aux_npool[NSLOT], g_aux_cur_pool[NSLOT];
 static void aux_sub_reset(unsigned k) {
@@ -1568,7 +1563,7 @@ static VkResult sample_rect_init(void) {
     if (!g_dcp_vs) {
         VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
         VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0, .bindingCount = 1, .pBindings = &b};
-        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT, 0, 6 * sizeof(float)};
+        VkPushConstantRange pc = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 7 * sizeof(float)};
         VkShaderModuleCreateInfo mv = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_rot_vert, .pCode = vka_rot_vert};
         if (!(r = vk.vkCreateDescriptorSetLayout(V.dev, &dl, NULL, &g_dcp_dsl))) {
             VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &g_dcp_dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
@@ -1599,7 +1594,7 @@ static int begin_sample_rect(const VkRenderingInfo *ri, VkPipeline p, VkSampler 
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     if (V.push_desc) vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dcp_lay, 0, 1, &wr);
     else vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dcp_lay, 0, 1, &dcp_set, 0, NULL);
-    vk.vkCmdPushConstants(g_cb, g_dcp_lay, VK_SHADER_STAGE_VERTEX_BIT, 0, 6 * sizeof(float), pc);
+    vk.vkCmdPushConstants(g_cb, g_dcp_lay, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 6 * sizeof(float), pc);
     vk.vkCmdSetViewport(g_cb, 0, 1, viewport); vk.vkCmdSetScissor(g_cb, 0, 1, rect);
     return 1;
 }
@@ -1617,42 +1612,62 @@ static VkPipeline dcp_pipeline(VkFormat f, int ms) {
         if (!r && !g_dcpm_fs) r = vk.vkCreateShaderModule(V.dev, &mm, NULL, &g_dcpm_fs);
         if (!r) r = vk.vkCreateSampler(V.dev, &si, NULL, &g_dcp_smp);
     }
+    if (!r && ms == 2 && !g_scp_fs) {
+        size_t len = 0;
+        const uint32_t *code = pn_rg_t2t_stencil_spv(&len);
+        VkShaderModuleCreateInfo ms_ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = len, .pCode = code};
+        r = code && len ? vk.vkCreateShaderModule(V.dev, &ms_ci, NULL, &g_scp_fs) : VK_ERROR_INITIALIZATION_FAILED;
+    }
     VkPipeline p = VK_NULL_HANDLE;
-    if (!r) r = rect_pipeline(g_dcp_lay, g_dcp_vs, ms ? g_dcpm_fs : g_dcp_fs, VK_SAMPLE_COUNT_1_BIT, f, VK_FORMAT_UNDEFINED, NULL, &p);
-    if (r) { VRED_ONCE("scaled depth copy pipeline: %d", r); return VK_NULL_HANDLE; }
+    VkShaderModule fs = ms == 2 ? g_scp_fs : ms ? g_dcpm_fs : g_dcp_fs;
+    if (!r) r = rect_pipeline(g_dcp_lay, g_dcp_vs, fs, VK_SAMPLE_COUNT_1_BIT, f, ms == 2 ? f : VK_FORMAT_UNDEFINED, NULL, &p);
+    if (r) { VRED_ONCE("scaled depth/stencil copy pipeline: %d", r); return VK_NULL_HANDLE; }
     g_dcp[g_ndcp++] = (typeof(g_dcp[0])){f, ms, p};
     return p;
 }
 
-// ss, ds: the copy's subresources (image levels); x0..y1: the source rectangle (swapped for a mirror); dr: the destination rectangle. 0 = not done
-static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, int x0, int y0, int x1, int y1, VkRect2D dr) {
+// ss, ds: the copy's subresources (image levels); x0..y1: the source rectangle (swapped for a mirror); dr: the destination rectangle; st: 1 = stencil bit-plane pass. 0 = not done
+static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, int x0, int y0, int x1, int y1, VkRect2D dr, int st) {
     if (!(s->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || !(d->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) || s->depth > 1 || d->depth > 1) {
         VRED_ONCE("scaled depth copy (serial %llu → %llu): the source cannot be sampled or the destination cannot be a depth attachment: not done", (unsigned long long)s->serial, (unsigned long long)d->serial); return 0; }
     if (s->img == d->img && ss.mipLevel == ds.mipLevel) { VRED_ONCE("scaled depth copy within one level of one image: not done"); return 0; }
-    int is_ms = s->samples > 1;   // multisample depth resolve via sampler2DMS draw
-    VkPipeline p = dcp_pipeline(d->f.vk, is_ms);
-    if (!p) { VRED_ONCE("scaled depth copy (format %d): no pipeline (push descriptors: %d): not done", d->f.vk, V.push_desc); return 0; }
+    int mode = st ? 2 : s->samples > 1;
+    VkPipeline p = dcp_pipeline(d->f.vk, mode);
+    if (!p) { VRED_ONCE("scaled depth/stencil copy (format %d): no pipeline (push descriptors: %d): not done", d->f.vk, V.push_desc); return 0; }
     uint32_t sw, sh; level_size(s, ss.mipLevel, &sw, &sh);
     float pc[6] = {(float)(x1 - x0) / sw, 0, 0, (float)(y1 - y0) / sh, (float)x0 / sw, (float)y0 / sh};   // uv = m * p + t, p = 0..1 over the viewport
     VkViewport v = {(float)dr.offset.x, (float)dr.offset.y, (float)dr.extent.width, (float)dr.extent.height, 0, 1};
     vka_barrier(g_cb);
     for (uint32_t i = 0; i < ds.layerCount; i++) {
-        VkImageView sv = vka_view(s, s->f.view ? s->f.view : s->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer + i, 1, NULL);
-        VkImageView dv = vka_view(d, d->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, ds.mipLevel, 1, ds.baseArrayLayer + i, 1, NULL);
+        VkImageView sv = vka_view(s, st ? s->f.vk : (s->f.view ? s->f.view : s->f.vk), VK_IMAGE_VIEW_TYPE_2D,
+                                  st ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer + i, 1, NULL);
+        VkImageView dv = vka_view(d, d->f.vk, VK_IMAGE_VIEW_TYPE_2D, st ? d->aspect : VK_IMAGE_ASPECT_DEPTH_BIT, ds.mipLevel, 1, ds.baseArrayLayer + i, 1, NULL);
         if (!sv || !dv) { if (i > 0) vka_dyn_invalidate(); return 0; }
         VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = dr, .layerCount = 1, .pDepthAttachment = &a};
+        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = dr, .layerCount = 1, .pDepthAttachment = &a, .pStencilAttachment = st ? &a : NULL};
         if (!begin_sample_rect(&ri, p, g_dcp_smp, sv, pc, &v, &dr)) {
             if (i > 0) vka_dyn_invalidate();
             return 0;
         }
-        vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
+        if (st) {
+            VkClearAttachment ca = {.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT};
+            VkClearRect cr = {dr, 0, 1};
+            vk.vkCmdClearAttachments(g_cb, 1, &ca, 1, &cr);
+            for (uint32_t bit = 1; bit < 256; bit <<= 1) {
+                vk.vkCmdPushConstants(g_cb, g_dcp_lay, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 24, sizeof bit, &bit);
+                vk.vkCmdSetStencilWriteMask(g_cb, VK_STENCIL_FACE_FRONT_AND_BACK, bit);
+                vk.vkCmdSetStencilReference(g_cb, VK_STENCIL_FACE_FRONT_AND_BACK, bit);
+                vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
+            }
+        } else {
+            vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
+        }
         vk.vkCmdEndRendering(g_cb);
     }
     vka_dyn_invalidate();   // its pipeline replaced the draws' state
     // log first drawn depth resolve/copy once
     static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("%s (format %d): serial %llu level %u → serial %llu level %u, %ux%u",
-                                                            is_ms ? "depth resolve drawn" : "scaled depth copy drawn (format has no BLIT_DST)", d->f.vk,
+                                                            st ? "scaled stencil copy drawn" : mode ? "depth resolve drawn" : "scaled depth copy drawn (format has no BLIT_DST)", d->f.vk,
                                                             (unsigned long long)s->serial, ss.mipLevel, (unsigned long long)d->serial, ds.mipLevel, dr.extent.width, dr.extent.height);
 
     return 1;
@@ -1798,17 +1813,12 @@ static void copy_t2t(const p_copy_t2t *c) {
     vka_img *s = vka_tex_get_src(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);   // the source is read (vka_tex_get_src)
     if (!s || !d) return;
     if (s->astc_transcode || d->astc_transcode) {
-        int bad_align = ((c->sr.xoffset | c->sr.yoffset | c->sr.width | c->sr.height |
-                          c->dr.xoffset | c->dr.yoffset | c->dr.width | c->dr.height) & 3) != 0;
-        int not_plain = c->sr.width != c->dr.width || c->sr.height != c->dr.height ||
-                        (c->flags & (DM_COPY_RESOLVE | NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT)) != 0 ||
-                        s->samples != d->samples;
-        int view_mm = c->src->d.format != s->d.format || c->dst->d.format != d->d.format;
-        int mismatch = s->astc_transcode != d->astc_transcode || s->f.vk != d->f.vk || s->f.srgb != d->f.srgb || view_mm;
-        if (bad_align || not_plain || mismatch) {
-            const char *why = mismatch ? "astc copy_t2t format mismatch" :
-                              not_plain ? "astc copy_t2t non-plain copy" :
-                                          "non-4x4 copy_t2t";
+        PnRgT2tAstcCheck ac = {c->sr.xoffset, c->sr.yoffset, c->sr.width, c->sr.height, c->dr.xoffset, c->dr.yoffset, c->dr.width, c->dr.height,
+                               c->flags, DM_COPY_RESOLVE | NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT,
+                               s->samples, d->samples, s->astc_transcode, d->astc_transcode, s->f.srgb, d->f.srgb, s->f.vk, d->f.vk,
+                               c->src->d.format != s->d.format || c->dst->d.format != d->d.format};
+        const char *why = pn_rg_t2t_astc_demote_why(&ac);
+        if (why) {
             int need_s = s->astc_transcode != 0;
             int need_d = d->astc_transcode != 0 && d != s;
             if ((need_s && !vka_tex_demote_astc(s, g_cb, why)) ||
@@ -1889,7 +1899,7 @@ static void copy_t2t(const p_copy_t2t *c) {
         // depth resolve via sampler2DMS draw (works on drivers that skip empty-pass dynamic rendering resolves, e.g. Adreno 512.676)
         else if (sa & VK_IMAGE_ASPECT_DEPTH_BIT) {
             if (!t2t_depth_draw(s, d, ss, ds, c->sr.xoffset, c->sr.yoffset, c->sr.xoffset + (int)rw, c->sr.yoffset + (int)rh,
-                                (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)rw, (uint32_t)rh}})) return;
+                                (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)rw, (uint32_t)rh}}, 0)) return;
         } else {
             VRED_ONCE("stencil-only resolve is not on Vulkan yet"); return;
         }
@@ -1910,11 +1920,8 @@ static void copy_t2t(const p_copy_t2t *c) {
         if (!pn_rg_t2t_clamp_extent(c->sr.xoffset, c->sr.yoffset, c->dr.xoffset, c->dr.yoffset, c->sr.width, c->sr.height, sw, sh, dw, dh, &rw, &rh)) {
             VRED_ONCE("texture copy with no region inside both textures: not done"); return;
         }
-        uint32_t sd = s3 ? (s->depth >> sl ? s->depth >> sl : 1) : 1, dd = d3 ? (d->depth >> dl ? d->depth >> dl : 1) : 1;
-        int64_t rz = s3 || d3 ? (int64_t)nz : 1;
-        if (s3 && rz > (int64_t)sd - c->sr.zoffset) rz = (int64_t)sd - c->sr.zoffset;
-        if (d3 && rz > (int64_t)dd - c->dr.zoffset) rz = (int64_t)dd - c->dr.zoffset;
-        if (rz <= 0) { VRED_ONCE("texture copy with no depth region inside both textures: not done"); return; }
+        uint32_t rz = pn_rg_t2t_clamp_depth(s3, d3, s->depth, sl, d->depth, dl, c->sr.zoffset, c->dr.zoffset, nz);
+        if (!rz) { VRED_ONCE("texture copy with no depth region inside both textures: not done"); return; }
         if ((int)rw != c->sr.width || (int)rh != c->sr.height) {
             static _Atomic int clamped_; if (!atomic_exchange(&clamped_, 1))
                 VLOG("texture copy %dx%d clamped to %ux%u (src serial %llu %ux%u, dst serial %llu %ux%u)",
@@ -1942,7 +1949,10 @@ static void copy_t2t(const p_copy_t2t *c) {
         if (dg == 1) {
             if (path == PN_RG_T2T_DS_DEPTH_DRAW && pn_rg_t2t_ds_log_once())
                 VLOG("scaled depth-stencil copy via depth draw (VkFormat %d): %#x → %#x, %dx%d", bdf, c->src->d.format, c->dst->d.format, c->dr.width, c->dr.height);
-            if (!t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}})) return;
+            VkRect2D dr = {{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}};
+            if (!t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, dr, 0)) return;
+            if (path == PN_RG_T2T_DS_DEPTH_DRAW && (sa & VK_IMAGE_ASPECT_STENCIL_BIT))
+                t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, dr, 1);
             vka_img_written(d); g_stat_ops++; vka_barrier(g_cb); return;
         }
         VkImageBlit r = {ss, {{x0, y0, 0}, {x1, y1, 1}}, ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + c->dr.height, 1}}};
@@ -2051,20 +2061,12 @@ static void dlss_eval(const p_dlss *o) {
         VRED_ONCE("DLSS stand-in: formats %#x → %#x: no colour input or an output a blit cannot write (compressed, depth or multisampled): the output stays unwritten", ct->d.format, ot->d.format); return; }
     vka_tex_own(d, g_cb);
     uint32_t sl = 0, dl = 0; if (!vka_img_lv(s, &sl) || !vka_img_lv(d, &dl)) return;
-    int iw = o->iw > 0 ? o->iw : (int)s->w, ih = o->ih > 0 ? o->ih : (int)s->h, ow = o->ow > 0 ? o->ow : (int)d->w, oh = o->oh > 0 ? o->oh : (int)d->h;
-    int sx = o->base[DLSS_COLOR][0], sy = o->base[DLSS_COLOR][1], dx = o->base[DLSS_OUTPUT][0], dy = o->base[DLSS_OUTPUT][1];
-    if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sx + iw > (int)s->w || sy + ih > (int)s->h || dx + ow > (int)d->w || dy + oh > (int)d->h) {
-        VRED_ONCE("DLSS stand-in: rectangles past the textures (input %d,%d %dx%d of %ux%u, output %d,%d %dx%d of %ux%u): clamped", sx, sy, iw, ih, s->w, s->h, dx, dy, ow, oh, d->w, d->h);
-        if (sx < 0) sx = 0;
-        if (sy < 0) sy = 0;
-        if (dx < 0) dx = 0;
-        if (dy < 0) dy = 0;
-        if (sx + iw > (int)s->w) iw = (int)s->w - sx;
-        if (sy + ih > (int)s->h) ih = (int)s->h - sy;
-        if (dx + ow > (int)d->w) ow = (int)d->w - dx;
-        if (dy + oh > (int)d->h) oh = (int)d->h - dy;
-        if (iw <= 0 || ih <= 0 || ow <= 0 || oh <= 0) return;
-    }
+    PnRgRectPair rp = {o->base[DLSS_COLOR][0], o->base[DLSS_COLOR][1], o->iw > 0 ? o->iw : (int)s->w, o->ih > 0 ? o->ih : (int)s->h,
+                       o->base[DLSS_OUTPUT][0], o->base[DLSS_OUTPUT][1], o->ow > 0 ? o->ow : (int)d->w, o->oh > 0 ? o->oh : (int)d->h};
+    PnRgRectPair orig = rp;
+    int cl = pn_rg_clamp_rect_pair(&rp, s->w, s->h, d->w, d->h);
+    if (cl) VRED_ONCE("DLSS stand-in: rectangles past the textures (input %d,%d %dx%d of %ux%u, output %d,%d %dx%d of %ux%u): clamped", orig.sx, orig.sy, orig.iw, orig.ih, s->w, s->h, orig.dx, orig.dy, orig.ow, orig.oh, d->w, d->h);
+    if (cl < 0) return;
     vka_fmt cf, of;
     if (!vka_fmt_of(ct->d.format, &cf)) cf = s->f;
     if (!vka_fmt_of(ot->d.format, &of)) of = d->f;
@@ -2079,23 +2081,23 @@ static void dlss_eval(const p_dlss *o) {
     }
     if (mode == 4) {   // FSR 3.1 (vka_fsr3.c): its inputs as a copy record's rectangles; FSR 1 / bilinear when it cannot run
         p_dlss_t2t f = {0};
-        f.c.src = ct; f.c.dst = ot; f.c.sr = (NVNcopyRegion){sx, sy, 0, iw, ih, 1}; f.c.dr = (NVNcopyRegion){dx, dy, 0, ow, oh, 1};
+        f.c.src = ct; f.c.dst = ot; f.c.sr = (NVNcopyRegion){rp.sx, rp.sy, 0, rp.iw, rp.ih, 1}; f.c.dr = (NVNcopyRegion){rp.dx, rp.dy, 0, rp.ow, rp.oh, 1};
         f.depth = o->tex[DLSS_DEPTH]; f.motion = o->tex[DLSS_MOTION]; memcpy(f.jitter, o->jitter, sizeof f.jitter); memcpy(f.mv, o->mv, sizeof f.mv); f.reset = o->reset;
         vka_img *z = f.depth ? vka_tex_get(f.depth, g_cb) : NULL, *m = f.motion ? vka_tex_get(f.motion, g_cb) : NULL;
         if (vka_rs_on()) { if (z && z->rsc && !vka_tex_rs_down(z, g_cb, RS_WHY_STANDIN)) z = NULL; if (m && m->rsc && !vka_tex_rs_down(m, g_cb, RS_WHY_STANDIN)) m = NULL; }   // DM_RES_SCALE: its depth and motion at 1x too, or left out
         if (!o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1] && vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f)) { vka_img_written(d); g_stat_ops++; return; }
         mode = 2;
     }
-    if (mode >= 2 && vka_dlss_run(g_cb, o, mode, s, sl, sfmt, sx, sy, iw, ih, d, dl, enc, dx, dy, ow, oh)) { vka_img_written(d); g_stat_ops++; return; }
+    if (mode >= 2 && vka_dlss_run(g_cb, o, mode, s, sl, sfmt, rp.sx, rp.sy, rp.iw, rp.ih, d, dl, enc, rp.dx, rp.dy, rp.ow, rp.oh)) { vka_img_written(d); g_stat_ops++; return; }
     if (in_srgb != enc) {   // the bilinear scale through the decoding view, encoded for an sRGB output: a blit would carry one texture's encoding into the other
         VkImageView v = (s->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && s->samples == 1 && !s->f.kind ? vka_view(s, sfmt ? sfmt : s->f.view, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, sl, 1, 0, 1, NULL) : VK_NULL_HANDLE;
         uint32_t tw = s->w >> sl ? s->w >> sl : 1, th = s->h >> sl ? s->h >> sl : 1;
-        if (vka_dlss_scale(g_cb, v, sx, sy, iw, ih, tw, th, d, dl, dx, dy, ow, oh, enc)) { vka_img_written(d); g_stat_ops++; return; }
+        if (vka_dlss_scale(g_cb, v, rp.sx, rp.sy, rp.iw, rp.ih, tw, th, d, dl, rp.dx, rp.dy, rp.ow, rp.oh, enc)) { vka_img_written(d); g_stat_ops++; return; }
         VRED_ONCE("DLSS stand-in: input and output differ in sRGB (NVN formats %#x → %#x) and the encoding copy cannot run: a blit, whose picture is off in brightness", ct->d.format, ot->d.format);
     }
     if ((s->f.kind && s->f.kind < 3) || s->f.kind != d->f.kind || s->f.bw > 1 || s->samples > 1) {
         VRED_ONCE("DLSS stand-in: formats %#x → %#x cannot be blitted (integer, compressed or multisampled): the output stays unwritten", ct->d.format, ot->d.format); return; }
-    VkImageBlit r = {{VK_IMAGE_ASPECT_COLOR_BIT, sl, 0, 1}, {{sx, sy, 0}, {sx + iw, sy + ih, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, dl, 0, 1}, {{dx, dy, 0}, {dx + ow, dy + oh, 1}}};
+    VkImageBlit r = {{VK_IMAGE_ASPECT_COLOR_BIT, sl, 0, 1}, {{rp.sx, rp.sy, 0}, {rp.sx + rp.iw, rp.sy + rp.ih, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, dl, 0, 1}, {{rp.dx, rp.dy, 0}, {rp.dx + rp.ow, rp.dy + rp.oh, 1}}};
     VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, s->f.vk, &fp);
     VkFilter fl = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     vk.vkCmdBlitImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
@@ -2104,7 +2106,7 @@ static void dlss_eval(const p_dlss *o) {
     n++;
     if (n == 1 || (!(n & (n - 1)) && n <= 4096))
         VLOG("DLSS stand-in (%s): %dx%d at %d,%d of %#x %ux%u → %dx%d at %d,%d of %#x %ux%u, reset %u, jitter %.3f %.3f (%llu evaluations)", fl == VK_FILTER_LINEAR ? "bilinear" : "nearest",
-             iw, ih, sx, sy, ct->d.format, s->w, s->h, ow, oh, dx, dy, ot->d.format, d->w, d->h, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)n);
+             rp.iw, rp.ih, rp.sx, rp.sy, ct->d.format, s->w, s->h, rp.ow, rp.oh, rp.dx, rp.dy, ot->d.format, d->w, d->h, o->reset, o->jitter[0], o->jitter[1], (unsigned long long)n);
 }
 
 static int rc_known(uint64_t a, uint64_t *v) {   // a counter at a: 1 = known (*v), 0 = unknown (the condition draws; Render conditions, above)
@@ -2181,9 +2183,7 @@ static void rcl_flush(void) {
     memset(&g_rcb, 0, sizeof g_rcb);
 }
 static void rcl_clear_note(const char *what, const tex_t *t) {
-    if (g_rcb.cl >= sizeof g_rcb.clr - 48) return;
-    g_rcb.cl += (size_t)snprintf(g_rcb.clr + g_rcb.cl, sizeof g_rcb.clr - g_rcb.cl, " %s", what);
-    if (t) g_rcb.cl += (size_t)snprintf(g_rcb.clr + g_rcb.cl, sizeof g_rcb.clr - g_rcb.cl, "(ser %llu %ux%ux%u fmt %#x)", (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.format);
+    g_rcb.cl = pn_rg_append_rcl_clear_note(g_rcb.clr, sizeof g_rcb.clr, g_rcb.cl, what, t != NULL, t ? t->serial : 0, t ? t->d.width : 0, t ? t->d.height : 0, t ? t->d.depth : 0, t ? t->d.format : 0);
 }
 static void rcl_op(uint32_t op, const void *a) {   // after the op ran
     static int init; if (!init) { init = 1; g_rcl = EXEC_CFG_I32(exec.rc_log_lines, 0); }

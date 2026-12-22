@@ -845,6 +845,53 @@ pub unsafe extern "C" fn pn_rg_format_tbuf_stats(
     }));
 }
 
+/// Append a render-condition clear note to `buf[cur_len..cap]` (`vka_exec.c` `rcl_clear_note`).
+///
+/// Returns the updated length (unchanged when `buf` is null or lacks 48 bytes of headroom).
+///
+/// # Safety
+/// `buf` must be null or writable for `cap` bytes; `what` must be null or a NUL-terminated C string.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_append_rcl_clear_note(
+    buf: *mut c_char,
+    cap: usize,
+    cur_len: usize,
+    what: *const c_char,
+    has_tex: bool,
+    serial: u64,
+    w: u32,
+    h: u32,
+    d: u32,
+    fmt: u32,
+) -> usize {
+    if buf.is_null() || cap < 48 || cur_len >= cap - 48 {
+        return cur_len;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let what_s = if what.is_null() {
+            ""
+        } else {
+            // SAFETY: caller guarantees NUL-terminated C string when non-null.
+            unsafe { core::ffi::CStr::from_ptr(what) }
+                .to_str()
+                .unwrap_or("")
+        };
+        let mut s = String::new();
+        let _ = write!(s, " {what_s}");
+        if has_tex {
+            let _ = write!(s, "(ser {serial} {w}x{h}x{d} fmt {fmt:#x})");
+        }
+        // SAFETY: `cur_len < cap - 48` and `buf` is writable for `cap` bytes.
+        let dst = unsafe { buf.add(cur_len) };
+        let avail = cap - cur_len;
+        unsafe { write_cstr(&s, dst, avail) };
+        let wrote = s.len().min(avail - 1);
+        cur_len + wrote
+    }))
+    .unwrap_or(cur_len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1206,5 +1253,43 @@ mod tests {
         );
         unsafe { pn_rg_format_tbuf_stats(tb.as_ptr(), 0.0, buf.as_mut_ptr(), buf.len()) };
         assert_eq!(buf[0], 0);
+    }
+
+    #[test]
+    fn append_rcl_clear_note_formats_with_and_without_tex() {
+        let mut buf = [0 as c_char; 128];
+        let n1 = unsafe {
+            pn_rg_append_rcl_clear_note(
+                buf.as_mut_ptr(),
+                buf.len(),
+                0,
+                c"color".as_ptr(),
+                true,
+                7,
+                16,
+                32,
+                1,
+                0x25,
+            )
+        };
+        let n2 = unsafe {
+            pn_rg_append_rcl_clear_note(
+                buf.as_mut_ptr(),
+                buf.len(),
+                n1,
+                c"depth".as_ptr(),
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+        };
+        let s = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert_eq!(s, " color(ser 7 16x32x1 fmt 0x25) depth");
+        assert_eq!(n2, s.len());
     }
 }
