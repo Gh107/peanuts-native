@@ -284,6 +284,12 @@ static int init_once(void) {
       if (qn) VLOG("device extensions of the vendor:%s", q); }
     int swap = has_ext(de, nde, VK_KHR_SWAPCHAIN_EXTENSION_NAME), map2 = has_ext(de, nde, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME), placed = map2 && has_ext(de, nde, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
     V.display_timing = swap && has_ext(de, nde, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+    int latency = 0, latency_clock = 0;   // DM_VK_LATENCY: the setting, and calibrated timestamps for it (2 = KHR, 1 = EXT)
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    latency = cfg ? cfg->present.latency_mode : 0;
+#endif
+    if (latency && V.display_timing) latency_clock = has_ext(de, nde, "VK_KHR_calibrated_timestamps") ? 2 : has_ext(de, nde, "VK_EXT_calibrated_timestamps");
+    if (latency_clock) dext[ndext++] = latency_clock == 2 ? "VK_KHR_calibrated_timestamps" : "VK_EXT_calibrated_timestamps";
     if (swap) dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (map2) dext[ndext++] = VK_KHR_MAP_MEMORY_2_EXTENSION_NAME;
     if (placed) dext[ndext++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
@@ -792,6 +798,13 @@ static int init_once(void) {
     if (vka_hal_mem_strategy() != VKA_MEM_SHADOW && !V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
     vka_rs_init();   // DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)
+    if (latency) {
+        int hal = vka_hal_backend(), may = hal == VKA_BACKEND_TURNIP || hal == VKA_BACKEND_QUALCOMM_STOCK || cfg->present.latency_unsupported;   // an untested driver only measures
+        PnLatencyDevice d = {V.inst, V.pd, V.dev, (void *)vk.vkGetInstanceProcAddr, (void *)vk.vkGetDeviceProcAddr, V.qf, latency_clock, V.props.limits.timestampPeriod};
+        int mode = PN_SCHED(pn_sched_latency_setup(latency, may, V.driver_id, d), ((void)may, (void)d, 0));
+        VLOG("latency: requested=%d effective=%d driver=%d version=%#x device=%#x timing=%d calibrated=%d",
+             latency, mode, V.driver_id, V.props.driverVersion, V.props.deviceID, V.display_timing, latency_clock);
+    }
     vka_present_init();
     return 1;
 }

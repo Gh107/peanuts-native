@@ -18,6 +18,7 @@
 #include "vka_rcgpu.h"   // PEANUTS: DM_VK_RC_GPU
 #include "vka_hal.h"
 #include "../../include/pn_texture.h"
+#include "../../include/pn_scheduler.h"
 void vka_vwin_flush_dirty(VkCommandBuffer cb);
 void pn_mem_vw_invalidate_gathered(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -524,6 +525,10 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
     }
     atomic_fetch_sub(&g_gpu[k].pending, 1);
 }
+uint64_t vka_replay_end(uint64_t f) {   // the GPU counter in ns at frame f's last part's end, 0 = not in yet
+    unsigned k = f % GRING;
+    return atomic_load(&g_gpu[k].frame) == f && !atomic_load(&g_gpu[k].pending) ? atomic_load(&g_gpu[k].t1) : 0;
+}
 double gpb_gpu_ms(uint64_t f) {
     unsigned k = f % GRING;
     if (atomic_load(&g_gpu[k].frame) != f || atomic_load(&g_gpu[k].pending)) return -1;
@@ -691,16 +696,19 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
 // 150, was 600; 0 = one part) of the part in progress, the part is ended and submitted without a signal, and the submission goes on in the slot's next command buffer. The parts run
 // in order on the one queue, and the barriers recorded in a part cover what later parts do (submission order); only the last part signals the submission's fence.
 // On the Adreno 840 phone, Donkey Kong Bananza's level recorded ~45 ms a frame before its GPU work (~30 ms) began, and the game waited for that frame's fence (@sync_ms ~64)
-typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next
+typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate, draws_of; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next
 // A gate (vka_qsched.h "Waits for the CPU", vka_dev.c "Gates"): the replay's next submission to the queue waits for this value of the gate semaphore (0: none)
 static uint64_t g_gate_next;
 static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; return g; }
+// DM_VK_LATENCY: the game frame whose draws the part in progress holds, UINT64_MAX = none (draws_of: the encoder thread submits the part later)
+static uint64_t part_frame(void) { return PN_SCHED(pn_sched_latency_part(g_job_frame_set ? g_job_frame : UINT64_MAX, g_stat_draws), UINT64_MAX); }
 static void part_submit(const void *a) {   // the part ends and goes to the queue (on the encoder thread when it is on)
     part_arg pa; memcpy(&pa, a, sizeof pa); VkCommandBuffer cb = pa.cb;
     if (pa.q != UINT32_MAX) qf.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, pa.q);
     VkResult r = vk.vkEndCommandBuffer(cb);
     VkSemaphore gs = vka_gate_sem(); VkPipelineStageFlags gst = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     if (!r) r = vka_submit(cb, 0, pa.gate && gs ? 1 : 0, &gs, &pa.gate, &gst, VK_NULL_HANDLE);
+    if (!r) PN_SCHED(pn_sched_latency_drawn(pa.draws_of), (void)0);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("part of a submission: %d", r); vka_qtrace(QT_SUBMIT_ERR, 0, 0, 0, (uint32_t)r, 0, 0, 0, NULL); }
 }
 static void part_begin(const void *a) {
@@ -738,7 +746,7 @@ static void chunk(void) {
     VkCommandBuffer next = g_slot[k].x[g_nx++];
     // The part's bottom and the next part's top timestamps (the slot's queries were reset at the submission's start, in its first part)
     uint32_t part = g_slot_parts[k]; int ts = g_slot_ts[k] && part < NCHUNK + 1;
-    part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, gate_take()}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0};
+    part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, gate_take(), part_frame()}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0};
     if (ts) g_slot_parts[k] = part + 1;
     if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
@@ -778,6 +786,7 @@ int vka_rp_flush_wait(void) {
     int submitted = 0;
     if (!r && g_sync_fence) {
         r = vka_submit_fence(g_cb, 0, g_sync_fence, gate_take());
+        if (!r) PN_SCHED(pn_sched_latency_drawn(part_frame()), (void)0);
         submitted = 1;
         if (!r) r = vk.vkWaitForFences(V.dev, 1, &g_sync_fence, VK_TRUE, vka_hang_ns());
         if (!r) vk.vkResetFences(V.dev, 1, &g_sync_fence);
@@ -928,6 +937,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (!r && !signal && g_slot[ks].vf) g_slot[ks].vf_on = 1;   // (no fence made: the slot waits for the timeline, as a signalled one)
     g_t_cm_sub += now_ns() - tc1;
     g_hrec[fence % NHREC].sub_ns = now_ns();
+    if (!r) PN_SCHED(pn_sched_latency_drawn(part_frame()), (void)0);
     g_slot[(g_slot_i - 1) % NSLOT].fence = fence;
     if (vka_nan_on() || vka_texstats_on()) vka_nan_commit(fence);
     vka_scratch_retire(fence);

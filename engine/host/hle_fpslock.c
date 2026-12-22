@@ -10,6 +10,7 @@
 #if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
 #include "../include/pn_memory.h"
 #endif
+#include "../include/pn_scheduler.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
@@ -652,6 +653,7 @@ static void fps_limit_wait(void) {
     // DM_VK_PACE_PANEL: a limit that is the panel's rate or a whole division of it ticks in the panel's measured refreshes (60 on a 59.83 Hz panel: 16.71 ms)
     { uint64_t vka_panel_tick(uint64_t) __attribute__((weak)); if (!fixed && &vka_panel_tick) period = vka_panel_tick(period); }
     uint64_t wake = fps_pace_next(&next, now, period);   // fps_pace.h
+    wake = PN_SCHED(pn_sched_latency_cap(now, next, period, wake, fixed), wake);   // DM_VK_LATENCY: part of the wait may follow the present (nvn_present.c)
     if (wake) plat_wait_until(wake);   // fps_pace.h (#887)
 }
 

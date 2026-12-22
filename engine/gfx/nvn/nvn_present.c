@@ -1,5 +1,6 @@
 // NVN submit and present: the suspend gate, the window, acquire, present pacing, the frame step and thermal cap, per-frame timing and long-frame logs
 #include "nvn_internal.h"
+#include "../../include/pn_scheduler.h"
 pthread_mutex_t g_sub_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static _Atomic uint64_t g_sub_wall_ns, g_sub_cpu_ns;   // Wall clock / this thread's CPU time for submit (excluding present) (taken away per frame)
@@ -114,6 +115,7 @@ static uint64_t g_acq_wait_ns, g_pq_wait_ns;   // Accumulated display-link wait 
 static uint64_t g_fs_start, g_fs_wait;   // frame step (fstep_tick): when the first acquire after a present returned (the frame's start, 0 = none yet), and its pacing wait
 uint64_t dm_nvn_frame_count(void) { return g_frame; }
 extern uint64_t g_t0_ns;   // Host process start point (main.c; same base as the UIMSG timestamps)
+__attribute__((weak)) uint64_t vka_latency_begin(uint64_t frame, uint64_t period, const uint64_t *tickets);   // vka_present.c: DM_VK_LATENCY
 NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsync *s, int *idx) {
     win_t *o = (win_t *)w;
     *idx = o->ntex ? o->next++ % o->ntex : 0;
@@ -136,6 +138,7 @@ NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsyn
     // The previous present of this texture has not yet been processed by the present thread (display cannot keep up, a whole swapchain round behind): wait for it to be returned, then hand it to the game to draw
     uint64_t tk = *idx < 4 ? o->ticket[*idx] : 0;
     if (tk) { uint64_t w0 = now_ns(); gpb_present_wait(tk); g_pq_wait_ns += now_ns() - w0; }
+    if (vka_latency_begin && !dm_detclock_enabled()) pace_ns += vka_latency_begin(g_frame, present_period(o), o->ticket);
     if (dm_thread_native_wait) dm_thread_native_wait(0);
     if (s) { ((sync_t *)s)->fenced = 2; ((sync_t *)s)->fence = gpb_acquire_fence(*idx < 4 ? o->pfence[*idx] : 0); }   // The swapchain texture becomes available once the graphics layer says (gpb_acquire_fence) (fenced 2: an acquire sync, for the wait ledger)
     if (!g_fs_start) { g_fs_start = now_ns(); g_fs_wait = pace_ns; }   // the frame starts when the first acquire after a present returns: on a display-link tick when on time
@@ -512,6 +515,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     (void)q; win_t *o = (win_t *)w; o->presents++;
     if (o->presents == 1 || o->presents == 60 || o->presents == 300) pc_log(o->presents);
     shp_report(o->presents);   // (DM_MEM_FILEBACK; the per-pool lines stop at 8, then every 64th)
+    PN_SCHED(pn_sched_latency_defer(idx >= 0 && idx < o->ntex && idx < 4 && !dm_detclock_enabled()), (void)0);   // the limiter may leave the end of its wait to after the handoff
     dm_fps_lock_tick(); dm_ue_cvar_tick();
     if (dm_fps_state) __atomic_store_n((uint32_t *)(dm_fps_state + 4), (uint32_t)dm_movie_playing(), __ATOMIC_RELAXED);   // the stubs' copy of the movie state (hle.h)
     int c = fps_step_cap();
@@ -548,6 +552,8 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     } else g_pres_tk[o->presents % 16] = 0;
     gfx_leave();
     atomic_fetch_add(&g_nvn_ns, now_ns() - t0);
+    uint64_t cap_end = PN_SCHED(pn_sched_latency_deferred(), 0);
+    if (cap_end) sleep_until_ns(cap_end);
     uint64_t f = g_frame, ps, dr; gpb_stats(&ps, &dr);
     {   // DM_MARK_DRAWS=<n> (test timing): logs once the first frame with n draws or more, in seconds from process start and on the wall clock, so the time from launch to a scene
         // (a level's first 3D frame: Donkey Kong Bananza's title has 63 draws, its loading screen 6-9, the first level 5,500 and more) reads off the log. The count is the replay's,

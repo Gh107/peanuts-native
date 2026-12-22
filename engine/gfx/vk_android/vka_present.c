@@ -9,6 +9,7 @@
 // nvn_present.c's frame statistics read (gpb_presented_time)
 #include "vka.h"
 #include "vka_hal.h"
+#include "../../include/pn_scheduler.h"
 #include <stdio.h>
 #include "vk_android.h"
 #include "../nvn/nvn_gpu.h"
@@ -948,6 +949,7 @@ static void window_take(void) {   // g_pmu held
         else swap_create();
     }
     pthread_mutex_lock(&g_pmu);
+    PN_SCHED(pn_sched_latency_window(), (void)0);
     g_win_ack = gen; pthread_cond_broadcast(&g_pcv);
 }
 
@@ -967,6 +969,7 @@ static void timing_poll(void) {
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
     if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
     for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+    PN_SCHED(pn_sched_latency_past(pt, n), (void)0);
     // PEANUTS: raw driver feedback, correlated by present ID with the request below and SurfaceFlinger frame history. Disabled outside diagnosis.
     if (present_trace_on()) for (uint32_t i = 0; i < n; i++)
         VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
@@ -1072,6 +1075,7 @@ static int present_one(const pq_item *it) {
     // texture readback for the companion runtime (vka_readback.inc): rb is 0 unless a companion's request is queued or its copy in flight, and then this
     // present hands over the copies that rode on frame k's fence (just waited for: rb_fw says how that ended), records the queued ones below and notes their fence
     int rb = atomic_load_explicit(&vka_rb_on, memory_order_relaxed);
+    if (rb_fw == VK_SUCCESS) PN_SCHED(pn_sched_latency_retire(k), (void)0);
     if (rb) vka_rb_poll(g_fr[k].fence, rb_fw);
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
@@ -1092,6 +1096,7 @@ static int present_one(const pq_item *it) {
     VkCommandBuffer cb = g_fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vk.vkBeginCommandBuffer(cb, &bi);
+    PN_SCHED(pn_sched_latency_copy_begin(cb, k, it->ticket, g_fg_on), (void)0);
     // DM_RES_SCALE (vka_tex.c vka_resscale.inc): from here to the command buffer's end the window texture's size, scale and handle are read under vka_rs_mu,
     // which a change of its scale on the recording thread only tries to take (the present holds the texture across frames, so its holds cannot stand for "in use now")
     int rs_lock = vka_rs_on(); if (rs_lock) pthread_mutex_lock(&vka_rs_mu);
@@ -1172,6 +1177,7 @@ static int present_one(const pq_item *it) {
     ovl_draw(cb, k, idx);   // the launcher's overlay over the picture (generated frames too)
     if (!it->src) vka_ctl_shot_record(cb, im, g_pfmt, cx, cy, cw, ch);   // the game's own frames only
     if (rb) vka_rb_record(cb);   // texture readback: a companion's queued copies ride in this command buffer (above)
+    PN_SCHED(pn_sched_latency_copy_end(cb), (void)0);
     vk.vkEndCommandBuffer(cb);
     if (rs_lock) pthread_mutex_unlock(&vka_rs_mu);   // (above)
     VkSemaphore ws[2] = {g_fr[k].acq, V.tl}; uint64_t wv[2] = {0, it->fence}; VkPipelineStageFlags st[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};   // the image's first barrier is ALL_COMMANDS
@@ -1211,6 +1217,8 @@ static int present_one(const pq_item *it) {
     int pw_env = -1;
 #endif
     int pw = pw_env >= 0 ? pw_env : (prewait || g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
+    // DM_VK_LATENCY may leave out this CPU wait only: the submit below still waits for it->fence
+    if (PN_SCHED(pn_sched_latency_gpu_wait(it->ticket, pw_env, V.tl_host, g_fg_on, it->fence, __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)), 0)) pw = 0;
     if (it->fence && !vka_hung() && pw && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
         uint64_t gt0 = now_ns();
         VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, it->fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
@@ -1296,6 +1304,7 @@ static int present_one(const pq_item *it) {
             if (want < now) want = now;
             g_last_desired = want; want -= g_refresh_ns / 2;
         } else g_last_desired = 0;
+        PN_SCHED(pn_sched_latency_timed(V.display_timing && want), (void)0);
         VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, want};
         VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = V.display_timing ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
@@ -1312,6 +1321,7 @@ static int present_one(const pq_item *it) {
     pthread_mutex_unlock(&V.qmu);
     g_fr[k].held = im;
     g_fr[k].submitted = !r;   // a failed submission leaves the fence reset: nothing would ever signal it, and the wait for slot k would not end
+    if (!r) PN_SCHED(pn_sched_latency_presented(!pr || pr == VK_SUBOPTIMAL_KHR, th0 - gw_t0, th0, th1), (void)0);
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
@@ -1335,6 +1345,7 @@ static void *present_main(void *arg) {
         uint64_t pq_wait_ns = now_ns() - pq_t0;
         if (g_win_ack != g_win_gen) { window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
         pq_item it = g_pq[g_pq_read % PQ]; g_pq_read++;
+        PN_SCHED(pn_sched_latency_taken(it.ticket), (void)0);
         pthread_mutex_unlock(&g_pmu);
         vka_img *gen[VKA_FG_MAX];
         double hold = 0, out_period = 0;
@@ -1345,6 +1356,7 @@ static void *present_main(void *arg) {
         if (vka_rs_on()) pthread_mutex_unlock(&vka_rs_mu);
         double game_period = it.period;
         g_fg_on = out_period > 0;
+        PN_SCHED(pn_sched_latency_generating(g_fg_on), (void)0);
         if (out_period > 0) it.period = out_period;
         g_fg_acq_ns = 0; g_fg_gpu_ns = fg_wait_ns;   // frame generation's wait for this frame's fence is game wait too
         // DM_LSFG_GEN_PREWAIT (live, default 1): a generated frame's copy carries the game frame's fence, so present_one gives it the CPU pre-wait (DM_VK_PRESENT_PREWAIT)
@@ -1359,6 +1371,9 @@ static void *present_main(void *arg) {
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_pw ? it.fence : 0; gi.hold = hold; vka_fps_note(present_one(&gi), 1); }   // PEANUTS: gi.fence (DM_LSFG_GEN_PREWAIT)
         it.hold = ng ? hold : game_period;
         int shown = present_one(&it);
+        uint64_t vka_replay_end(uint64_t f);   // vka_exec.c
+        const char *latency = PN_SCHED(pn_sched_latency_finish(it.ticket, g_fg_on, g_fg_acq_ns, g_fg_gpu_ns, gpb_gpu_ms, vka_replay_end), NULL);
+        if (latency) VLOG("latency: %s", latency);
         vka_tex_drop(it.pin);   // the game's present's hold (vka_present_fill)
         prev_acq_ns = g_fg_acq_ns; prev_gpu_ns = g_fg_gpu_ns;
         // The game's present already counted this frame (nvn_present.c dump_frame calls dm_guest_frame_tick, the `[nvn] frame` count): a second tick here ran the
@@ -1392,6 +1407,7 @@ uint64_t vka_present_reserve(void) {
         vka_wd_leave(wd);
     }
     uint64_t tk = ++g_pq_in;
+    PN_SCHED(pn_sched_latency_reserved(tk), (void)0);
     pthread_mutex_unlock(&g_pmu);
     return tk;
 }
@@ -1472,6 +1488,13 @@ static int local_play(void) {
 }
 uint64_t vka_panel_tick(uint64_t period_ns) {
     return vkpanel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
+}
+// DM_VK_LATENCY: a game frame's start (nvn_present.c's acquire; tickets NULL: vka_selftest.c). rt-scheduler (latency_host.rs) waits here as the settings ask
+uint64_t vka_latency_begin(uint64_t frame, uint64_t period, const uint64_t *tickets) {
+    if (!PN_SCHED(pn_sched_latency_on(), 0)) return 0;
+    int nxhost_fps_limit_get(void) __attribute__((weak));
+    period = vka_panel_tick(PN_SCHED(pn_sched_latency_period(period, &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0), period));
+    return PN_SCHED(pn_sched_latency_frame(frame, period, atomic_load(&g_panel_ns), local_play(), tickets), 0);
 }
 // One line per statistics window of the game's thread (nvn_present.c tsummary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
 // many refreshes each game frame stayed on screen. iv_ms: the window's on-screen intervals (-1 discarded, 0 no reading); nominal_ns / tick_ns: the pacer's period on
