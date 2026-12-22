@@ -16,6 +16,10 @@ pub const PN_PSO_SHARD_IDX_MAGIC: [u8; 8] = *b"PNSHIDX1";
 pub const PN_PSO_SHARD_IDX_VERSION: u32 = 1;
 /// Maximum number of `(kind, key) -> shard_idx` entries kept in memory or loaded from disk.
 pub const PN_PSO_SHARD_IDX_MAX_ENTRIES: usize = 262_144;
+/// Minimum total device RAM (MiB) required for eager shard merging.
+pub const PN_PSO_SHARD_MERGE_MIN_RAM_MB: u64 = 12_288;
+/// Maximum combined main + shard cache bytes eligible for eager merge into runtime cache (256 MiB).
+pub const PN_PSO_SHARD_MERGE_MAX_BYTES: u64 = 256u64 << 20;
 
 const HEADER_BYTES: usize = 16;
 const ENTRY_BYTES: usize = 24;
@@ -24,6 +28,7 @@ const ENTRY_BYTES: usize = 24;
 struct ShardIdxState {
     committed: HashMap<(u8, u64), u16>,
     pending: BTreeMap<u16, HashSet<(u8, u64)>>,
+    hits: HashMap<(u8, u64), u16>,
 }
 
 fn global_idx() -> &'static RwLock<ShardIdxState> {
@@ -53,12 +58,40 @@ fn record_pending(state: &mut ShardIdxState, kind: u8, key: u64, shard_idx: u16)
         return;
     }
     if !state.committed.contains_key(&entry_key)
-        && state.committed.len().saturating_add(pending_len(&state.pending))
+        && state
+            .committed
+            .len()
+            .saturating_add(pending_len(&state.pending))
+            .saturating_add(state.hits.len())
             >= PN_PSO_SHARD_IDX_MAX_ENTRIES
     {
         return;
     }
+    state.hits.remove(&entry_key);
     state.pending.entry(shard_idx).or_default().insert(entry_key);
+}
+
+fn record_hit_in(state: &mut ShardIdxState, kind: u8, key: u64, shard_idx: u16) {
+    let entry_key = (kind, key);
+    if state.committed.contains_key(&entry_key)
+        || state.pending.values().any(|s| s.contains(&entry_key))
+    {
+        return;
+    }
+    if let Some(slot) = state.hits.get_mut(&entry_key) {
+        *slot = shard_idx;
+        return;
+    }
+    if state
+        .committed
+        .len()
+        .saturating_add(pending_len(&state.pending))
+        .saturating_add(state.hits.len())
+        >= PN_PSO_SHARD_IDX_MAX_ENTRIES
+    {
+        return;
+    }
+    state.hits.insert(entry_key, shard_idx);
 }
 
 fn lookup_in(state: &ShardIdxState, kind: u8, key: u64) -> Option<u16> {
@@ -68,11 +101,15 @@ fn lookup_in(state: &ShardIdxState, kind: u8, key: u64) -> Option<u16> {
             return Some(sidx);
         }
     }
-    state.committed.get(&entry_key).copied()
+    state
+        .committed
+        .get(&entry_key)
+        .or_else(|| state.hits.get(&entry_key))
+        .copied()
 }
 
 fn count_in(state: &ShardIdxState) -> usize {
-    if state.pending.is_empty() {
+    if state.pending.is_empty() && state.hits.is_empty() {
         return state.committed.len();
     }
     let mut extra = HashSet::new();
@@ -81,6 +118,11 @@ fn count_in(state: &ShardIdxState) -> usize {
             if !state.committed.contains_key(&k) {
                 extra.insert(k);
             }
+        }
+    }
+    for &k in state.hits.keys() {
+        if !state.committed.contains_key(&k) {
+            extra.insert(k);
         }
     }
     state.committed.len().saturating_add(extra.len())
@@ -95,6 +137,7 @@ fn commit_up_to(state: &mut ShardIdxState, flushed_idx: u16) {
     for sidx in ready {
         if let Some(keys) = state.pending.remove(&sidx) {
             for (kind, key) in keys {
+                state.hits.remove(&(kind, key));
                 record_in(&mut state.committed, kind, key, sidx);
             }
         }
@@ -110,6 +153,54 @@ fn shift_pending(state: &mut ShardIdxState, dropped_idx: u16) {
         }
         state.pending.entry(sidx - 1).or_default().extend(keys);
     }
+    state.hits.retain(|_, sidx| {
+        if *sidx == dropped_idx {
+            return false;
+        }
+        if *sidx > dropped_idx {
+            *sidx -= 1;
+        }
+        true
+    });
+}
+
+fn map_shard(remap: &[i32], old_idx: u16) -> Option<u16> {
+    let &new_idx = remap.get(usize::from(old_idx))?;
+    if new_idx < 0 {
+        return None;
+    }
+    u16::try_from(new_idx).ok()
+}
+
+fn remap_state(state: &mut ShardIdxState, remap: &[i32]) {
+    if remap.is_empty() {
+        state.committed.clear();
+        state.pending.clear();
+        state.hits.clear();
+        return;
+    }
+    let mut next_committed = HashMap::with_capacity(state.committed.len());
+    for (&key, &old_idx) in &state.committed {
+        if let Some(new_idx) = map_shard(remap, old_idx) {
+            next_committed.insert(key, new_idx);
+        }
+    }
+    state.committed = next_committed;
+
+    let old_pending = std::mem::take(&mut state.pending);
+    for (old_idx, keys) in old_pending {
+        if let Some(new_idx) = map_shard(remap, old_idx) {
+            state.pending.entry(new_idx).or_default().extend(keys);
+        }
+    }
+
+    let mut next_hits = HashMap::with_capacity(state.hits.len());
+    for (&key, &old_idx) in &state.hits {
+        if let Some(new_idx) = map_shard(remap, old_idx) {
+            next_hits.insert(key, new_idx);
+        }
+    }
+    state.hits = next_hits;
 }
 
 fn decode_entries(body: &[u8], count: usize) -> Option<HashMap<(u8, u64), u16>> {
@@ -221,6 +312,65 @@ pub fn save_to_path(path: &Path, map: &HashMap<(u8, u64), u16>) -> bool {
     write_bytes_atomic(path, &bytes)
 }
 
+/// Returns the bounded open-shard LRU cap for the given total RAM (MiB) and backend.
+///
+/// PanVK stays at `2` due to shader/cache RAM pressure. Other backends scale conservatively:
+/// `< 8192` -> `2`, `8192..12287` -> `4`, `12288..16383` -> `6`, `>= 16384` -> `8`.
+pub fn shard_lru_cap(total_ram_mb: u64, is_panvk: bool) -> u32 {
+    if is_panvk {
+        return 2;
+    }
+    if total_ram_mb < 8_192 {
+        2
+    } else if total_ram_mb < 12_288 {
+        4
+    } else if total_ram_mb < 16_384 {
+        6
+    } else {
+        8
+    }
+}
+
+/// Returns whether shards should be eagerly merged into the runtime pipeline cache.
+///
+/// Disabled on PanVK and devices under `12288` MiB RAM. Uses checked addition against
+/// [`PN_PSO_SHARD_MERGE_MAX_BYTES`] (`256 MiB`) to prevent overflow.
+pub fn shard_can_merge(
+    total_ram_mb: u64,
+    is_panvk: bool,
+    cur_bytes: u64,
+    shard_bytes: u64,
+) -> bool {
+    if is_panvk || total_ram_mb < PN_PSO_SHARD_MERGE_MIN_RAM_MB {
+        return false;
+    }
+    cur_bytes
+        .checked_add(shard_bytes)
+        .is_some_and(|total| total <= PN_PSO_SHARD_MERGE_MAX_BYTES)
+}
+
+/// C ABI of [`shard_lru_cap`].
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_shard_lru_cap(total_ram_mb: u64, is_panvk: u8) -> u32 {
+    shard_lru_cap(total_ram_mb, is_panvk != 0)
+}
+
+/// C ABI of [`shard_can_merge`]: returns `1` when merge is allowed, else `0`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_shard_can_merge(
+    total_ram_mb: u64,
+    is_panvk: u8,
+    cur_bytes: u64,
+    shard_bytes: u64,
+) -> u8 {
+    u8::from(shard_can_merge(
+        total_ram_mb,
+        is_panvk != 0,
+        cur_bytes,
+        shard_bytes,
+    ))
+}
+
 /// Selects the least-recently-used open shard index to evict when `open_count >= cap`.
 ///
 /// Returns `-1` when no eviction is required or no shard is open.
@@ -282,6 +432,7 @@ pub extern "C" fn pn_pso_shard_idx_reset() {
         if let Ok(mut guard) = global_idx().write() {
             guard.committed.clear();
             guard.pending.clear();
+            guard.hits.clear();
         }
     });
 }
@@ -314,6 +465,7 @@ pub unsafe extern "C" fn pn_pso_shard_idx_load(path: *const c_char) -> bool {
         };
         guard.committed = loaded;
         guard.pending.clear();
+        guard.hits.clear();
         true
     })
     .unwrap_or(false)
@@ -359,6 +511,17 @@ pub extern "C" fn pn_pso_shard_idx_record(kind: u8, key: u64, shard_idx: u16) {
     let _ = std::panic::catch_unwind(|| {
         if let Ok(mut guard) = global_idx().write() {
             record_pending(&mut guard, kind, key, shard_idx);
+        }
+    });
+}
+
+/// Records an in-memory lazy cold-probe hit `(kind, key) -> shard_idx` without marking the index
+/// authoritative, so other unindexed keys in pre-index caches continue cold scanning.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_shard_idx_record_hit(kind: u8, key: u64, shard_idx: u16) {
+    let _ = std::panic::catch_unwind(|| {
+        if let Ok(mut guard) = global_idx().write() {
+            record_hit_in(&mut guard, kind, key, shard_idx);
         }
     });
 }
@@ -450,10 +613,12 @@ pub unsafe extern "C" fn pn_pso_shard_idx_plan(
         if n_shards <= 0 {
             return None;
         }
-        if !guard.committed.is_empty() || !guard.pending.is_empty() {
-            let idx = lookup_in(&guard, kind, key)?;
+        if let Some(idx) = lookup_in(&guard, kind, key) {
             let i = i32::from(idx);
             return (i < n_shards).then_some((i, i, 1));
+        }
+        if !guard.committed.is_empty() || !guard.pending.is_empty() {
+            return None;
         }
         plan_cold_scan(n_shards, cap, is_sync_frame, kind, key, &guard.committed)
     })
@@ -494,6 +659,7 @@ pub unsafe extern "C" fn pn_pso_shard_idx_op(parts_path: *const c_char, op: i32)
             if let Ok(mut guard) = global_idx().write() {
                 guard.committed.clear();
                 guard.pending.clear();
+                guard.hits.clear();
             }
         } else if op == 0 {
             if let Some(loaded) = load_from_path(&path)
@@ -501,6 +667,7 @@ pub unsafe extern "C" fn pn_pso_shard_idx_op(parts_path: *const c_char, op: i32)
             {
                 guard.committed = loaded;
                 guard.pending.clear();
+                guard.hits.clear();
             }
         } else {
             let flushed_idx = u16::try_from(op - 1).unwrap_or(u16::MAX);
@@ -517,6 +684,58 @@ pub unsafe extern "C" fn pn_pso_shard_idx_op(parts_path: *const c_char, op: i32)
             if let Some(buf) = bytes {
                 let _ = write_bytes_atomic(&path, &buf);
             }
+        }
+    });
+}
+
+/// Remaps shard indices in memory after merged or empty shards are removed and updates
+/// `<parts_path>.sidx` outside the lock.
+///
+/// Entries whose old shard maps to `< 0` (or `>= len`) are dropped. If no committed entries
+/// remain, `<parts_path>.sidx` is removed; otherwise the compacted index is written atomically.
+///
+/// # Safety
+/// `parts_path` must be null or a valid NUL-terminated string. When `len > 0`, `remap` must
+/// point to `len` readable `i32` entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_pso_shard_idx_remap(
+    parts_path: *const c_char,
+    remap: *const i32,
+    len: i32,
+) {
+    if parts_path.is_null() || (len > 0 && remap.is_null()) || len < 0 {
+        return;
+    }
+    // SAFETY: non-null NUL-terminated string per contract.
+    let Ok(base) = (unsafe { CStr::from_ptr(parts_path) }).to_str() else {
+        return;
+    };
+    if base.is_empty() {
+        return;
+    }
+    let slice = if len == 0 {
+        &[]
+    } else {
+        // SAFETY: caller guarantees `len` readable `i32` entries for non-null `remap`.
+        unsafe { core::slice::from_raw_parts(remap, len as usize) }
+    };
+    let _ = std::panic::catch_unwind(|| {
+        let path = PathBuf::from(format!("{base}.sidx"));
+        let bytes = {
+            let Ok(mut guard) = global_idx().write() else {
+                return;
+            };
+            remap_state(&mut guard, slice);
+            if guard.committed.is_empty() {
+                None
+            } else {
+                encode_index(&guard.committed)
+            }
+        };
+        if let Some(buf) = bytes {
+            let _ = write_bytes_atomic(&path, &buf);
+        } else {
+            let _ = fs::remove_file(&path);
         }
     });
 }
@@ -715,8 +934,16 @@ mod tests {
         assert_eq!(st2.committed.get(&(1, 30)), Some(&1));
     }
 
+    fn ffi_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static MU: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+        MU.get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn ffi_roundtrip_and_null_safety() {
+        let _guard = ffi_test_lock();
         pn_pso_shard_idx_reset();
         assert_eq!(pn_pso_shard_idx_count(), 0);
         assert_eq!(pn_pso_shard_idx_lookup(1, 100), -1);
@@ -779,5 +1006,136 @@ mod tests {
         );
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn shard_lru_cap_scales_by_ram_and_pins_panvk() {
+        // PanVK stays strictly capped at 2 regardless of device RAM.
+        assert_eq!(shard_lru_cap(0, true), 2);
+        assert_eq!(shard_lru_cap(8_192, true), 2);
+        assert_eq!(shard_lru_cap(12_288, true), 2);
+        assert_eq!(shard_lru_cap(16_384, true), 2);
+        assert_eq!(shard_lru_cap(24_576, true), 2);
+        assert_eq!(pn_pso_shard_lru_cap(16_384, 1), 2);
+
+        // Non-PanVK tiers and exact boundaries.
+        assert_eq!(shard_lru_cap(0, false), 2);
+        assert_eq!(shard_lru_cap(8_191, false), 2);
+        assert_eq!(shard_lru_cap(8_192, false), 4);
+        assert_eq!(shard_lru_cap(12_287, false), 4);
+        assert_eq!(shard_lru_cap(12_288, false), 6);
+        assert_eq!(shard_lru_cap(16_383, false), 6);
+        assert_eq!(shard_lru_cap(16_384, false), 8);
+        assert_eq!(shard_lru_cap(32_768, false), 8);
+        assert_eq!(pn_pso_shard_lru_cap(12_288, 0), 6);
+        assert_eq!(pn_pso_shard_lru_cap(16_384, 0), 8);
+    }
+
+    #[test]
+    fn shard_can_merge_enforces_ram_panvk_cap_and_overflow_safety() {
+        let mib = 1u64 << 20;
+        // Disabled on PanVK and below 12288 MiB RAM.
+        assert!(!shard_can_merge(16_384, true, 0, 10 * mib));
+        assert!(!shard_can_merge(12_287, false, 0, 10 * mib));
+        assert_eq!(pn_pso_shard_can_merge(16_384, 1, 0, mib), 0);
+        assert_eq!(pn_pso_shard_can_merge(8_192, 0, 0, mib), 0);
+
+        // Exact 256 MiB boundary allowed (including > 192 MiB medium shards).
+        assert!(shard_can_merge(12_288, false, 100 * mib, 156 * mib));
+        assert!(shard_can_merge(12_288, false, 200 * mib, 16 * mib));
+        assert_eq!(pn_pso_shard_can_merge(12_288, 0, 128 * mib, 128 * mib), 1);
+
+        // Above 256 MiB refused.
+        assert!(!shard_can_merge(12_288, false, 256 * mib, 1));
+        assert_eq!(pn_pso_shard_can_merge(16_384, 0, 200 * mib, 60 * mib), 0);
+
+        // Checked-add overflow refused cleanly.
+        assert!(!shard_can_merge(16_384, false, u64::MAX, 1));
+        assert!(!shard_can_merge(16_384, false, u64::MAX - 10, 20));
+        assert_eq!(pn_pso_shard_can_merge(16_384, 0, u64::MAX, u64::MAX), 0);
+    }
+
+    #[test]
+    fn lazy_hits_stay_non_authoritative_and_survive_eviction() {
+        let _guard = ffi_test_lock();
+        pn_pso_shard_idx_reset();
+        pn_pso_shard_idx_record_hit(1, 0x111, 5);
+        assert_eq!(pn_pso_shard_idx_count(), 1);
+        assert_eq!(pn_pso_shard_idx_lookup(1, 0x111), 5);
+
+        let (mut lo, mut hi) = (-1i32, -1i32);
+        // Hit key resolves directly to shard 5 even on a sync frame.
+        // SAFETY: valid writable pointers.
+        let b_hit = unsafe { pn_pso_shard_idx_plan(8, 2, true, 1, 0x111, &mut lo, &mut hi) };
+        assert_eq!((b_hit, lo, hi), (1, 5, 5));
+
+        // Unseen key still falls back to cold scan (async gets 2, sync skips).
+        // SAFETY: valid writable pointers.
+        let b_async = unsafe { pn_pso_shard_idx_plan(8, 2, false, 1, 0x222, &mut lo, &mut hi) };
+        assert_eq!((b_async, lo, hi), (2, 0, 7));
+        // SAFETY: valid writable pointers.
+        let b_sync = unsafe { pn_pso_shard_idx_plan(8, 2, true, 1, 0x222, &mut lo, &mut hi) };
+        assert_eq!(b_sync, 0);
+
+        // Direct save must NOT persist lazy hits as an authoritative complete index.
+        let path = unique_temp_path("lazy_hits");
+        let cpath = CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: valid NUL-terminated C string.
+        assert!(unsafe { pn_pso_shard_idx_save(cpath.as_ptr()) });
+        let saved = load_from_path(&path).expect("empty authoritative sidecar");
+        assert!(saved.is_empty());
+        let _ = fs::remove_file(&path);
+        pn_pso_shard_idx_reset();
+    }
+
+    #[test]
+    fn remap_drops_merged_shards_and_preserves_unmerged() {
+        let mut st = ShardIdxState::default();
+        record_in(&mut st.committed, 1, 10, 0); // merged -> drop
+        record_in(&mut st.committed, 1, 20, 1); // unmerged -> 0
+        record_in(&mut st.committed, 1, 30, 2); // merged -> drop
+        record_in(&mut st.committed, 1, 40, 3); // unmerged -> 1
+        record_pending(&mut st, 2, 50, 0); // drop
+        record_pending(&mut st, 2, 60, 3); // -> 1
+        record_hit_in(&mut st, 3, 70, 1); // -> 0
+        record_hit_in(&mut st, 3, 80, 2); // drop
+
+        remap_state(&mut st, &[-1, 0, -1, 1]);
+        assert_eq!(st.committed.get(&(1, 10)), None);
+        assert_eq!(st.committed.get(&(1, 20)), Some(&0));
+        assert_eq!(st.committed.get(&(1, 30)), None);
+        assert_eq!(st.committed.get(&(1, 40)), Some(&1));
+        assert_eq!(lookup_in(&st, 2, 50), None);
+        assert_eq!(lookup_in(&st, 2, 60), Some(1));
+        assert_eq!(lookup_in(&st, 3, 70), Some(0));
+        assert_eq!(lookup_in(&st, 3, 80), None);
+
+        // FFI roundtrip writes compacted sidecar and removes file when all shards dropped.
+        let _guard = ffi_test_lock();
+        pn_pso_shard_idx_reset();
+        pn_pso_shard_idx_record(1, 0xa, 0);
+        pn_pso_shard_idx_record(1, 0xb, 1);
+        pn_pso_shard_idx_record(1, 0xc, 2);
+        let base = std::env::temp_dir().join(format!("rt_pso_shard_idx_remap_{}", std::process::id()));
+        let path = PathBuf::from(format!("{}.sidx", base.to_str().unwrap()));
+        let cbase = CString::new(base.to_str().unwrap()).unwrap();
+        // SAFETY: valid NUL-terminated C string.
+        unsafe { pn_pso_shard_idx_op(cbase.as_ptr(), 1 + 2) };
+        let remap = [-1i32, 0, -1];
+        // SAFETY: valid C string and slice length matching `len`.
+        unsafe { pn_pso_shard_idx_remap(cbase.as_ptr(), remap.as_ptr(), 3) };
+        let loaded = load_from_path(&path).expect("compacted sidecar should exist");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded.get(&(1, 0xb)), Some(&0));
+        assert_eq!(pn_pso_shard_idx_lookup(1, 0xa), -1);
+        assert_eq!(pn_pso_shard_idx_lookup(1, 0xb), 0);
+        assert_eq!(pn_pso_shard_idx_lookup(1, 0xc), -1);
+
+        // Dropping the last shard deletes the sidecar and resets memory.
+        let drop_all = [-1i32];
+        // SAFETY: valid C string and slice length matching `len`.
+        unsafe { pn_pso_shard_idx_remap(cbase.as_ptr(), drop_all.as_ptr(), 1) };
+        assert!(!path.exists());
+        assert_eq!(pn_pso_shard_idx_count(), 0);
     }
 }

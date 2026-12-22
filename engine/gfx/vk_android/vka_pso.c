@@ -951,6 +951,7 @@ static int shards_probe_cold(int kind, uint64_t sh_key, int is_sync_frame, const
             g_shards[i].cache = nc;
             g_shards[i].bytes = sz;
             atomic_store_explicit(&g_shards[i].last_used, atomic_fetch_add_explicit(&g_shard_lru_clock, 1, memory_order_relaxed) + 1, memory_order_relaxed);
+            if (sh_key && i < PP_MAX_SHARDS) pn_pso_shard_idx_record_hit((uint8_t)kind, sh_key, (uint16_t)i);
             installed = 1;
         }
         pthread_rwlock_unlock(&g_pcl_rw);
@@ -2476,7 +2477,7 @@ static void pcl_open(void) {
     free(data);
     int is_panvk = vka_hal_backend() == VKA_BACKEND_MALI_PANVK;
     uint64_t tram = total_ram_mb();
-    g_shard_lru_cap = (tram >= 8192 && !is_panvk) ? PP_SHARD_LRU_HIGH : PP_SHARD_LRU_LOW;
+    g_shard_lru_cap = (int)pn_pso_shard_lru_cap(tram, (uint8_t)is_panvk);
     if (!g_pcl && !g_nshards) {
         VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         if (vk.vkCreatePipelineCache(V.dev, &ci, NULL, &g_pcl)) g_pcl = VK_NULL_HANDLE;
@@ -2485,7 +2486,7 @@ static void pcl_open(void) {
     size_t merged_bytes = 0;
     int merged_cnt = 0;
     if (g_nshards > 0) {
-        int can_merge = tram >= 12288 && !is_panvk && (n + shard_bytes) <= (192u << 20) && vk.vkMergePipelineCaches && vk.vkDestroyPipelineCache;
+        int can_merge = pn_pso_shard_can_merge(tram, (uint8_t)is_panvk, (uint64_t)n, (uint64_t)shard_bytes) && vk.vkMergePipelineCaches && vk.vkDestroyPipelineCache;
         if (can_merge) {
             if (!g_pcl) {
                 VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -2630,20 +2631,20 @@ static void pcl_save(int force) {
                 g_pcl_fold = 0;
                 g_pcl_bytes = n;
                 if (!pn_prep_gone_any()) {
-                    int left = 0, dropped = 0;
+                    int left = 0;
+                    int32_t remap[PP_MAX_SHARDS];
                     pthread_rwlock_wrlock(&g_pcl_rw);
                     for (int i = 0; i < g_nshards; i++) {
+                        remap[i] = -1;
                         if (g_shards[i].merged) {
                             unlink(g_shards[i].path);
-                            g_shards[i].merged = 0;
-                            g_shards[i].bytes = 0;
-                            dropped = 1;
                         } else if (g_shards[i].bytes) {
+                            remap[i] = left;
                             g_shards[left++] = g_shards[i];
                         }
                     }
+                    if (left != g_nshards || !left) pn_pso_shard_idx_remap(g_pcl_path, remap, g_nshards);
                     g_nshards = left;
-                    if (dropped || !left) pn_pso_shard_idx_op(g_pcl_path, -1);
                     if (!left) g_pcl_shard_next = 0;
                     pthread_rwlock_unlock(&g_pcl_rw);
                 }

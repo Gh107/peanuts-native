@@ -170,6 +170,16 @@
  */
 #define PN_PSO_SHARD_IDX_MAX_ENTRIES 262144
 
+/**
+ * Minimum total device RAM (MiB) required for eager shard merging.
+ */
+#define PN_PSO_SHARD_MERGE_MIN_RAM_MB 12288
+
+/**
+ * Maximum combined main + shard cache bytes eligible for eager merge into runtime cache (256 MiB).
+ */
+#define PN_PSO_SHARD_MERGE_MAX_BYTES (256ull << 20)
+
 typedef enum PnStampDecision {
     VKA_PCK_SAME,
     VKA_PCK_CARRIED,
@@ -1293,6 +1303,19 @@ bool pn_shlib_decode(const uint8_t *m,
                      size_t cap);
 
 /**
+ * C ABI of [`shard_lru_cap`].
+ */
+uint32_t pn_pso_shard_lru_cap(uint64_t total_ram_mb, uint8_t is_panvk);
+
+/**
+ * C ABI of [`shard_can_merge`]: returns `1` when merge is allowed, else `0`.
+ */
+uint8_t pn_pso_shard_can_merge(uint64_t total_ram_mb,
+                               uint8_t is_panvk,
+                               uint64_t cur_bytes,
+                               uint64_t shard_bytes);
+
+/**
  * Clears all entries from the process-wide shader-key-to-shard index.
  */
 void pn_pso_shard_idx_reset(void);
@@ -1324,6 +1347,12 @@ bool pn_pso_shard_idx_save(const char *path);
  * committed via [`pn_pso_shard_idx_op`].
  */
 void pn_pso_shard_idx_record(uint8_t kind, uint64_t key, uint16_t shard_idx);
+
+/**
+ * Records an in-memory lazy cold-probe hit `(kind, key) -> shard_idx` without marking the index
+ * authoritative, so other unindexed keys in pre-index caches continue cold scanning.
+ */
+void pn_pso_shard_idx_record_hit(uint8_t kind, uint64_t key, uint16_t shard_idx);
 
 /**
  * Drops pending entries for an empty shard `dropped_idx` and shifts higher pending shard indices
@@ -1378,6 +1407,19 @@ int32_t pn_pso_shard_idx_plan(int32_t n_shards,
  * `parts_path` must be null or a valid NUL-terminated string.
  */
 void pn_pso_shard_idx_op(const char *parts_path, int32_t op);
+
+/**
+ * Remaps shard indices in memory after merged or empty shards are removed and updates
+ * `<parts_path>.sidx` outside the lock.
+ *
+ * Entries whose old shard maps to `< 0` (or `>= len`) are dropped. If no committed entries
+ * remain, `<parts_path>.sidx` is removed; otherwise the compacted index is written atomically.
+ *
+ * # Safety
+ * `parts_path` must be null or a valid NUL-terminated string. When `len > 0`, `remap` must
+ * point to `len` readable `i32` entries.
+ */
+void pn_pso_shard_idx_remap(const char *parts_path, const int32_t *remap, int32_t len);
 
 /**
  * C ABI of [`spec_freeze`]. Writes the rewritten module into `out` (room for `out_cap` words; the result is never
