@@ -18,10 +18,8 @@ HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "vka_pwquiesce.h"
 
 #define VKA_NSTAGE 8
-#define PP_MAXT 8
 
 typedef struct { uint64_t key; } vka_shader;
 typedef struct {
@@ -46,9 +44,6 @@ static int vka_env_val = 1;
 #define PSO_CFG_GET(field, def) cfg_##field(def)
 static int cfg_pso_prep(int def) { (void)def; return vka_env_val; }
 static int cfg_glslc_capture(int def) { return def; }
-static int cfg_pso_prep_threads(int def) { return def; }
-static const char *pn_env_get(const char *name) { (void)name; return NULL; }
-static uint32_t vka_hal_mem_avail_mb(void) { return 0; }
 static void pc_open(void) { g_pc_open_calls++; }
 static void pg_open(void) { g_pg_open_calls++; }
 static void VLOG(const char *fmt, ...) {
@@ -58,8 +53,6 @@ static void VLOG(const char *fmt, ...) {
     va_end(ap);
     g_vlog_count++;
 }
-static void VRED_ONCE(const char *fmt, ...) { (void)fmt; }
-static uint64_t now_ns(void) { return 0; }
 static uint64_t fnv(const void *p, size_t n, uint64_t h) {
     const uint8_t *b = (const uint8_t *)p;
     for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
@@ -77,24 +70,9 @@ static uint64_t *g_pl_set = NULL;
 static size_t g_pl_cap = 0, g_pl_n = 0;
 static pthread_mutex_t g_pl_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint32_t g_pairs_done = 0, g_learn_done = 0;
-static void *g_pcl = (void *)(uintptr_t)1;
 static char g_pcl_path[64] = "parts.cache";
-static _Atomic uint64_t g_pp_next = 0, g_pp_made = 0, g_pp_quick = 0, g_pp_none = 0, g_pp_ns = 0;
-static _Atomic uint32_t g_pp_cur[PP_MAXT];
-static _Atomic uint32_t g_pp_left = UINT32_MAX, g_pg_skipped = 0;
-static _Atomic int g_pp_skip = 0;
-static vka_pwq g_pw_quiesce = VKA_PWQ_INIT;
-static _Atomic int g_pw_processed = 0, g_pw_start_total = 0;
 static uint32_t g_pp_total = 999, g_pp_base_pairs = 0, g_pp_base_learn = 0;
 static _Atomic uint64_t g_ln_unready = 0, g_mr_unlisted = 0, g_mr_state = 0, g_mr_listed = 0;
-static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER, g_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct { int n; } g_lib[4];
-enum { L_PRE = 1, L_FS = 2, L_PREFS = 3 };
-static void *pp_main(void *a) { (void)a; return NULL; }
-static void pp_mark(uint32_t upto) { (void)upto; }
-static void pcl_save(int force) { (void)force; }
-static size_t vka_shader_drop_modules(void) { return 0; }
-static void usleep(unsigned usec) { (void)usec; }
 
 PREC_HASH
 PL_ADD
@@ -161,6 +139,15 @@ int main(void) {
     assert(g_pp_total == 999);
     assert(g_vlog_count == 1);
     assert(strstr(g_last_vlog, "skipped under classic render passes") != NULL);
+
+    /* and with dynamic rendering it goes on, once there is a program to prepare */
+    reset_state();
+    pp_prepare();
+    assert(g_pc_open_calls == 1 && g_pg_open_calls == 0 && g_pp_total == 0 && g_vlog_count == 0);
+    reset_state();
+    g_npairs = 3;
+    pp_prepare();
+    assert(g_pg_open_calls == 1 && g_pp_total == 3 && g_vlog_count == 0);
 
     /* 2. ln_miss_note under DM_VK_CLASSIC_RP=1: counts g_ln_unready & g_mr_*, suppresses VLOG */
     reset_state();
@@ -252,7 +239,9 @@ class ClassicRpPrepTests(unittest.TestCase):
         prec_hash = source[p_prec:p_pl]
         pl_add = source[p_pl:p_slurp]
         p_pp = source.index('static void pp_prepare(void) {')
-        pp_prepare = source[p_pp:source.index('// The programs the game sets', p_pp)]
+        guard = '\n    pg_open();\n'   # the step up to the first thing it does for a program: what follows makes threads and driver caches
+        pp_prepare = source[p_pp:source.index(guard, p_pp) + len(guard)] + '}\n'
+        self.assertNotIn('\n}\n', pp_prepare[:-2])
         p_ln = source.index('static void ln_miss_note(')
         ln_miss_note = source[p_ln:source.index('static gval *gfx_obtain(', p_ln)]
 
@@ -270,7 +259,7 @@ class ClassicRpPrepTests(unittest.TestCase):
             src, exe = path / 'test.c', path / 'test'
             src.write_text(c_src)
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                            '-Wno-parentheses', '-Wno-unused-function', '-I' + str(ROOT / 'engine/gfx/vk_android'),
+                            '-Wno-parentheses', '-Wno-unused-function',
                             '-pthread', '-fsanitize=address,undefined', str(src), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], cwd=td, check=True)
 

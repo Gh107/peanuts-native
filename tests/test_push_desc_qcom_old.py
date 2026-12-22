@@ -174,7 +174,8 @@ class DescLock(unittest.TestCase):   # the driver rule that replaces the key: de
         self.assertIn('vka_desc_lock_on = set ? (dl != 0) : vka_hal_defaults()->desc_lock;', src)
         self.assertIn('VKA_AUTO_ADD(d->desc_lock, "DM_VK_DESC_LOCK", 1,', AUTO.read_text())
         hal = (ROOT / 'crates/rt-gpu-hal/src/defaults.rs').read_text(encoding='utf-8')
-        self.assertIn('desc_lock: old,', hal)   # the HAL's rule: Qualcomm's driver before 512.800 (qcom_driver_before_512_800)
+        self.assertIn('let old = qcom_driver_before_512_800(input.driver_id, input.driver_version);', hal)
+        self.assertIn('desc_lock: old || mali_r49,', hal)   # the HAL's rule: Qualcomm's driver before 512.800, and Arm's Mali r49 and newer (defaults_tests.rs checks both)
 
     def test_installed_before_the_encoder(self):   # the encoder copies the vk table's push entry (vka_enc_install): it must copy the locked one
         src = DEV.read_text()

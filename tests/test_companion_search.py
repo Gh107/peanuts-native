@@ -29,6 +29,7 @@ class CompanionSearch(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pn_rt_env.h"
 #define __android_log_print(...) ((void)0)
 static const char *pack;
 static const char *dm_module_dir(void) { return pack; }
@@ -41,10 +42,11 @@ int main(int argc, char **argv) {
     puts(dir); return 0;
 }
 ''')
+        cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-I' + str(ROOT / 'engine/include')]
         cls.exe = cls.root / 'search'
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-DDM_GAME_PROGRAM_ID=0x' + TITLE + 'ull', str(harness), '-o', str(cls.exe)], check=True)
+        subprocess.run([*cc, '-DDM_GAME_PROGRAM_ID=0x' + TITLE + 'ull', str(harness), '-o', str(cls.exe)], check=True)
         cls.exe_folder = cls.root / 'search-folder'
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-DDM_GAME_PROGRAM_ID=0', str(harness), '-o', str(cls.exe_folder)], check=True)
+        subprocess.run([*cc, '-DDM_GAME_PROGRAM_ID=0', str(harness), '-o', str(cls.exe_folder)], check=True)
 
     @classmethod
     def tearDownClass(cls):

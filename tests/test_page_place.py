@@ -41,14 +41,14 @@ class Hooks(unittest.TestCase):
     def test_advanced_back(self):
         open_ = method(self.src, 'void openAdvanced(')
         self.assertLess(open_.index('PagePlace.cover(pageScroll())'), open_.index('build();'), 'the place is taken before Advanced replaces the page')
-        close = method(self.src, 'private void closeAdvanced(')
+        close = method(self.src, 'void closeAdvanced(')
         self.assertLess(close.index('build();'), close.index('PagePlace.uncover(pageScroll())'), 'and put back once the page is built again')
 
     def test_back_from_game_returns_to_library_place(self):
         game = method(self.src, 'void gameSettings(Game g)')
         self.assertLess(game.index('if (gameBox.isInTouchMode()) libraryPlace ='), game.index('build();'))
         self.assertLess(game.index('\n            libraryCover = g.titleId;'), game.index('build();'))
-        page = method(self.src, 'private void page(boolean settings)')
+        page = method(self.src, 'void page(boolean settings)')
         self.assertLess(page.index('!settings && settingsGame != null'), page.index('settingsGame = null;'))
         self.assertLess(page.index('Library.restoreCover(this, libraryCover)'), page.index('build();'))
         self.assertLess(page.index('build();'), page.index('isInTouchMode()) libraryPlace.restore(pageScroll())'))

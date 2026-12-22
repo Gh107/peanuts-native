@@ -8,7 +8,7 @@
 #   (name, git blob id, bytes) and its bytes are in the store (tables_store; python3 scripts/tables.py get fills it, peanuts-docs/development/tables.md).
 #   g.table(name) is the one lookup: the folder's own file wins; a table the manifest names must be in the store with its bytes, or the tool stops; without a manifest
 #   (the phone, a build kit, any older tree) the path is the folder's, as before. DM_TABLES_STORE names another store folder
-# DM_GAMES_DIR (folders separated by ':') adds profile folders outside the repository, searched after games: the NSP script writes a provisional profile for a game without one into
+# DM_GAMES_DIR (folders separated by os.pathsep) adds profile folders outside the repository, searched after games: the NSP script writes a provisional profile for a game without one into
 #   <NSP folder>/<id>_build/profile/<id>/ and points DM_GAMES_DIR at <id>_build/profile, so the shader tools, the host build and build_ipa.sh all find it.
 #   DM_GAMES_FIRST=1 searches DM_GAMES_DIR before games (the NSP script's --provisional: a provisional profile for a game that has one in games, to test the guesses)
 import hashlib, os, re, sys
@@ -147,7 +147,7 @@ def table_path(d, name):
 
 
 def extra_dirs():   # profile folders outside the repository (DM_GAMES_DIR), searched after games
-    return [Path(p) for p in os.environ.get('DM_GAMES_DIR', '').split(':') if p]
+    return [Path(p) for p in os.environ.get('DM_GAMES_DIR', '').split(os.pathsep) if p]
 
 
 def search_dirs():   # games, then DM_GAMES_DIR; DM_GAMES_FIRST=1 the other way round

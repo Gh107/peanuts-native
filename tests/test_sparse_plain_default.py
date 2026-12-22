@@ -4,7 +4,7 @@ sparse_plain_all on (OCTOPATH TRAVELER's stretched terrain walls, #1047). game.p
 profile.bin built before the change (0 for every game without the key) takes the new default, and `sparse_plain_all off` still turns it off for one game.
 The decision helpers are unit-tested in engine/host/tests/t_android_sparse_plain.c.
 
-Checked here: game.py's values, that both replay reads go through sparse_plain_all_default, the docs row, and that the C enum matches game.py."""
+Checked here: game.py's values, that the replay reads the switch in one place, through sparse_plain_all_default, the docs row, and that the C enum matches game.py."""
 from pathlib import Path
 import os
 import re
@@ -47,9 +47,15 @@ class Keys(unittest.TestCase):
 
 class Replay(unittest.TestCase):
     def test_reads_take_the_default(self):   # both reads (storage_mode, vka_tex_mirror_mip) fall back to the profile through sparse_plain_all_default, no default gate
-        src = ''.join((ROOT / 'engine/gfx/vk_android' / f).read_text(encoding='utf-8') for f in ('vka_tex.c',))   # storage_mode, vka_tex_mirror_mip
-        reads = re.findall(r'VKA_ENV\("DM_VK_SPARSE_PLAIN_ALL", ([^)]*\)?)\)', src)
-        self.assertEqual(reads, ['sparse_plain_all_default(DM_GAME_SPARSE_PLAIN_ALL)'] * 2)
+        src = (ROOT / 'engine/gfx/vk_android/vka_tex.c').read_text(encoding='utf-8')
+        # one reader of rt-config's value, -1 (not set; battle1_contract_tests.rs checks that default) falls back to the profile
+        self.assertEqual(re.findall(r'tex\.sparse_plain_all\b[^)]*\)', src), ['tex.sparse_plain_all, -1)'])
+        on = src[src.index('static inline int tex_sparse_plain_all_on(void) {'):]
+        self.assertIn('return v >= 0 ? (v != 0) : sparse_plain_all_default(DM_GAME_SPARSE_PLAIN_ALL);', on[:on.index('\n}\n')])
+        self.assertEqual(src.count('tex_sparse_plain_all_on()'), 2)
+        self.assertIn('sparse_plain_track_format(comp, TEX_CFG_BOOL(tex.sparse_plain_track, 1), tex_sparse_plain_all_on())', src)
+        mirror = src[re.search(r'(?m)^\w.*\bvka_tex_mirror_mip\(.*\{', src).start():]
+        self.assertIn('int sp_all = tex_sparse_plain_all_on();', mirror[:mirror.index('\n}\n')])
 
     def test_enum_matches_game_py(self):
         h = (ROOT / 'engine/gfx/vk_android/vka_sparse_plain.h').read_text(encoding='utf-8')

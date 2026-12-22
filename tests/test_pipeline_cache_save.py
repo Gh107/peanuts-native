@@ -113,7 +113,7 @@ class PipelineCacheSave(unittest.TestCase):
         subprocess.run(['make', '-C', host, f'RT_TARGET={target}', 'rt-cargo'], check=True)
         source = (ROOT / 'engine/gfx/vk_android/vka_pso.c').read_text()
         start = source.index('static int pc_write_atomic(')
-        helper = source[start:source.index('// The cache and the prewarm list', start)]
+        helper = source[start:source.index('// The cache and prewarm list to disk', start)]
         start = source.index('static int pw_save(void) {')
         prewarm = source[start:source.index('static void pw_mark_bad(', start)]
         with tempfile.TemporaryDirectory(prefix='peanuts-cache-save-') as td:

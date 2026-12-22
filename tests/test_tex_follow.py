@@ -34,7 +34,10 @@ def header(rows):
 class Default(unittest.TestCase):
     def test_replay_default_is_on(self):   # one reader, default 1 (no default gate: a proven core fix, peanuts-docs/development/development.md "Default gates")
         src = (ROOT / 'engine/gfx/vk_android/vka_tex.c').read_text(encoding='utf-8')
-        self.assertEqual(re.findall(r'VKA_ENV\("DM_VK_TEX_FOLLOW", (\d+)\)', src), ['1'])
+        self.assertEqual(re.findall(r'TEX_LIVE_\w+\(tex_follow_mode, (\w+)\)', src), ['1u'])   # the replay's fallback (a build without rt-config)
+        live = (ROOT / 'crates/rt-config/src/live.rs').read_text(encoding='utf-8')   # rt-config reads the switch and holds the default
+        self.assertEqual(re.findall(r'\btex_follow_mode: AtomicU32::new\((\w+)\)', live), ['1'])
+        self.assertRegex(live, r'"DM_VK_TEX_FOLLOW" => \{\s*self\.tex_follow_mode\.store\(v\.and_then\(parse_c_u32\)\.unwrap_or\(1\),')
 
     def test_docs_row(self):
         rows = [ln for ln in (ROOT / 'peanuts-docs/reference/env_switches.tsv').read_text(encoding='utf-8').splitlines() if ln.startswith('DM_VK_TEX_FOLLOW\t')]

@@ -1,6 +1,6 @@
 """One search over every setting (dev.peanuts.ui.SettingsSearch, SettingsPage's search sheet, AdvancedPort): the matching and order on the JVM
-(app/src/jvmtest's SettingsSearchJvmTest; skipped without a JDK), and the wiring: Advanced's own search is reached by the names upstream's
-source has, a search sheet opens from each section's page, a row found jumps to its place."""
+(app/src/jvmtest's SettingsSearchJvmTest; skipped without a JDK), and the wiring: Advanced's own search finds its rows, on its own
+page, a search sheet opens from each section's page, a row found jumps to its place."""
 import re
 import shutil
 import subprocess
@@ -26,23 +26,13 @@ class Jvm(unittest.TestCase):
 
 
 class Advanced(unittest.TestCase):
-    """AdvancedPort reaches these by reflection: they must be in upstream's source as it names them"""
+    """AdvancedPort finds with Advanced's own search and opens Advanced's own page (direct calls: a renamed one does not compile)"""
 
-    def test_names_exist(self):
+    def test_uses_advanceds_own(self):
         port = (UI / 'AdvancedPort.java').read_text(encoding='utf-8')
-        settings = (UP / 'AdvancedSettings.java').read_text(encoding='utf-8')
-        table = (UP / 'AdvancedTable.java').read_text(encoding='utf-8')
-        main = (UP / 'MainActivity.java').read_text(encoding='utf-8')
-        self.assertIn('getDeclaredMethod("table", Context.class)', port)
-        self.assertRegex(settings, r'static synchronized List<AdvancedTable\.Row> table\(Context c\)')
-        self.assertIn('getDeclaredMethod("visible", List.class, String.class, boolean.class, String.class)', port)
-        self.assertRegex(table, r'static List<Row> visible\(List<Row> rows, String titleId, boolean dev, String query\)')
-        self.assertIn('"AdvancedTable$Row"', port)
-        self.assertRegex(table, r'static final class Row \{')
-        self.assertRegex(table, r'String name = "", [^;]*\btryIf = ""')
-        self.assertRegex(table, r'String title\(\) \{')
-        self.assertIn('getDeclaredMethod("openAdvanced", String.class, String.class)', port)
-        self.assertRegex(main, r'void openAdvanced\(String titleId, String name\)')
+        self.assertIn('AdvancedTable.visible(AdvancedSettings.table(c), null, false, query)', port)
+        self.assertIn('new Hit(String.valueOf(r.title()), String.valueOf(r.tryIf))', port)
+        self.assertIn('((MainActivity) a).openAdvanced(null, null);', port)
         self.assertIn('EditText q = new EditText(a);', (UP / 'AdvancedPage.java').read_text(encoding='utf-8'), 'the Advanced page has its search field')
 
 

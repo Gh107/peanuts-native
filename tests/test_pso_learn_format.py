@@ -72,6 +72,9 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
     g_pstate_calls++;
     return 1;
 }
+static int g_pins = 0, g_unpins = 0;   // the launch step's hold on a program's shaders while it compiles them
+static void vka_shader_pp_pin(vka_shader *s) { assert(s && g_pins == g_unpins); g_pins++; }
+static void vka_shader_pp_unpin(vka_shader *s) { assert(s); g_unpins++; }
 static void *gpl_link(pstate *P, const vka_gkey *k, int mode) { (void)P; (void)k; (void)mode; return (void *)(uintptr_t)1; }
 
 PREC_HASH
@@ -184,10 +187,13 @@ int main(void) {
     assert(g_pushed_count == 1);
     assert(g_last_pushed.p.pad == 4);
     assert(g_last_pushed.tex_u[1] == 0xaa && g_last_pushed.tex_s[3] == 0xbb);
-    assert(prog_parts(&g_last_pushed) == 1);
-    assert(g_pstate_calls == 1);
+    assert(prog_parts(&g_last_pushed, 0) == 1);
+    assert(g_pstate_calls == 1 && g_pins == 0 && g_unpins == 0);
     assert(g_last_gkey.patch_cp == 4);
     assert(g_last_gkey.tex_u[1] == 0xaa && g_last_gkey.tex_s[3] == 0xbb);
+    /* the launch step compiles the same program, with its shader (one in this stand-in) held and let go again */
+    assert(prog_parts(&g_last_pushed, 1) == 1);
+    assert(g_pstate_calls == 2 && g_pins == 1 && g_unpins == 1);
 
     return 0;
 }

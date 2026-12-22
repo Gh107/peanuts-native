@@ -71,7 +71,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_launcher_renews_the_token(self):
         m = src(MAIN)
-        launch = m[m.index('    void launch(Game card) {'):]
+        launch = m[m.index('    public void launch(Game card) {'):]
         self.assertLess(launch.index('dev.peanuts.play.PlayMode.launching(this, card.titleId);'), launch.index('if (needAccess('))
         resume = m[m.index('    @Override protected void onResume() {'):]
         self.assertIn('dev.peanuts.play.PlayMode.renew(this);', resume[:resume.index('\n    }\n')])

@@ -75,8 +75,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('private volatile BuildPercent percent = BuildPercent.prepareOnly();', p)
         self.assertNotRegex(p, r'p\.on\(\d+,', 'no fixed percent left in Prepare')
         u = read(BUILD / 'Upstream.java')
-        self.assertIn('call(k("Profile"), null, "of", new Class<?>[] {String.class}, titleId);', u)
-        self.assertIn('get(p, "shaderTotal")', u)
+        self.assertIn('Profile p = dev.peanuts.app.Profile.of(titleId);', u)
+        self.assertIn('return p == null ? 0 : p.shaderTotal;', u)
 
 
 if __name__ == '__main__':

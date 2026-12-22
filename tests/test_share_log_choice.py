@@ -75,7 +75,10 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('"Share build log"', self.ond + self.lib + self.ui)
 
     def test_hook_lines(self):   # the hooks in upstream's files, and no other line
-        for f, text, n in (('MainActivity', self.main, 2), ('ExitWatch', self.exit, 1), ('Ondevice', self.ond, 2)):
+        # MainActivity's own shareLog(title ID) and shareLog(log, digest), which the choice runs for the game run, send the complete runtime bundle
+        self.assertIn('BuildLogUi.shareRuntime(this, titleId, null, null, null);', body(self.main, 'private void shareLog(String titleId) {'))
+        self.assertIn('titleIdFromLogName(log.getName()), null, log, digest);', body(self.main, 'void shareLog(File log, File digest) {'))
+        for f, text, n in (('MainActivity', self.main, 4), ('ExitWatch', self.exit, 1), ('Ondevice', self.ond, 2)):
             self.assertEqual(sum('BuildLogUi' in l for l in text.splitlines()), n, f + ': a hook added or gone; change the count with the hook')
 
     def test_ask_only_with_both(self):

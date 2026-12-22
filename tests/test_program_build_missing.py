@@ -36,11 +36,8 @@ class ProgramBuildMissing(unittest.TestCase):
         self.assertIn('if (jf == null) return;', start, 'nothing when every program has a build, or the game is not a .nup')
         self.assertIn('catch (ReflectiveOperationException | RuntimeException e)', start, 'a start that fails is logged: the game itself is built')
         up = read(BUILD / 'Upstream.java')
-        self.assertIn('call(k("Ondevice$Panel"), null, "programDue", new Class<?>[] {k("DumpCheck$Result"), Context.class}, dumpResult, c)', up)
-        od = read(ONDEVICE / 'Ondevice.java')
-        self.assertRegex(od, r'\n    private static final class Panel implements ServiceConnection \{')
-        self.assertRegex(od, r'\n        static Job programDue\(DumpCheck\.Result r, Context c\) \{', 'the names Upstream reaches by reflection')
-        self.assertRegex(read(ONDEVICE / 'Job.java'), r'\bfinal File file\b|\bFile file\b', 'Upstream.jobFile reads the job\'s "file"')
+        self.assertIn('Ondevice.Panel.programDue((dev.peanuts.app.DumpCheck.Result) dumpResult, c);', up, "the panel's own rule")
+        self.assertIn('return j == null ? null : j.file;', up)
         self.assertIn('Job next = nextProgram(j);', read(ONDEVICE / 'PackService.java'), 'the packer still builds the next program after a run of the game\'s own')
 
 

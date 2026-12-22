@@ -165,7 +165,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('Library.kitsChanged()', imp, 'a yes draws Home again')
         self.assertIn('dev.peanuts.build.Kits.mark(c, f.titleId', read(ui / 'GamePage.java'))
         self.assertIn('Kits.mark(a, titleId, pack)', k, 'the game sheet\'s Build kit row')
-        self.assertIn('Kits.shareLine(c, t, pack(c, t))', read(BUILD / 'BuildLogShare.java'))
+        self.assertIn('Kits.shareLine(c, titleId, pack(c, titleId))', read(BUILD / 'BuildLogShare.java'))
         self.assertIn('Kits.UNSIGNED_LOG', read(BUILD / 'BuildService.java'), 'the build log\'s start lines')
         self.assertIn('dev.peanuts.build.Kits.runNote(this, id, packDir)', read(APP / 'src/main/java/dev/peanuts/app/GameActivity.java'), 'the run log\'s start lines')
         prof = read(APP / 'src/main/java/dev/peanuts/app/Profile.java')

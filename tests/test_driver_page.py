@@ -39,7 +39,11 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('ZipFile', page)
         self.assertIn('DriverPort.install(', page)
         port = (UI / 'DriverPort.java').read_text(encoding='utf-8')
-        self.assertIn('method("GpuDriver", "install"', port)
+        self.assertNotRegex(port, r'ZipInputStream|ZipFile')
+        installs = re.findall(r'static Driver install\([^)]*\) throws IOException \{\s*(.*)', port)
+        self.assertEqual(len(installs), 3, 'a stream, a picked document, a file')
+        for line in installs:
+            self.assertRegex(line, r'^return installed\(\(\) -> GpuDriver\.install\(c, ')
 
     def test_game_uses_shared_page_and_scopes_both_install_paths(self):
         settings = MAIN.with_name('GameSettings.java').read_text(encoding='utf-8')

@@ -53,7 +53,7 @@ class SwapScreens(unittest.TestCase):
         self.assertIn('e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) page(true)', dispatch)
 
     def test_companion_takes_the_display_the_game_is_not_on(self):
-        src = (JAVA / 'dev/peanuts/CompanionDisplayController.java').read_text(encoding='utf-8')
+        src = (JAVA / 'dev/peanuts/companion/CompanionDisplayController.java').read_text(encoding='utf-8')
         second = src[src.index('static Display secondDisplay('):src.index('private static Display companionDisplay(')]
         self.assertIn('Screens.deviceScreen(game, dm, own)', second)   # never a TV (#358, test_tv_screens.py)
         self.assertIn('if (own == Display.DEFAULT_DISPLAY || second != null) return second;', second)

@@ -23,7 +23,7 @@ public final class BuildConfig {
 }
 '''
 
-# A stand-in for the importer's JNI class (NspDirect reaches it by reflection): unarmed, a read fails as in an app without the importer; armed, every read
+# A stand-in for the importer's JNI class (NspDirect reads through the reader NxApp gives it, NspDirectWiring.test_native_reader): unarmed, a read fails as in an app without the importer; armed, every read
 # finds nothing and lastError gives err (#1552: a file the game lacks against a read that fails)
 NATIVE_STUB = r'''package dev.peanuts.importer;
 
@@ -302,6 +302,7 @@ public final class NspDirectJvmTest {
 
         // 4c. Through the importer (a stand-in, dev.peanuts.importer.Native below): null only for this read's own "not found", else the importer's reason
         dev.peanuts.importer.Native.armed = true;
+        NspDirect.setNativeReader(dev.peanuts.importer.Native::readRomfsFile);
         try {
             dev.peanuts.importer.Native.err = wantSpec + ": UI/None/message.sarc not found";
             check(GameFilesBridge.romfsFile(direct, packDir, "UI/None/message.sarc", keysOk) == null, "importer: a file the game lacks is null");
@@ -319,6 +320,7 @@ public final class NspDirectJvmTest {
             check(longer, "importer: a longer path's not found is not this read's");
         } finally {
             dev.peanuts.importer.Native.armed = false;
+            NspDirect.setNativeReader(null);
         }
 
         // 5. Missing source file behavior (DLC missing -> skipped; update missing -> DumpLayout.find & Pack.romfsPath fail clearly)
@@ -441,6 +443,15 @@ class NspDirectWiring(unittest.TestCase):
 
     def read(self, p):
         return Path(p).read_text(encoding='utf-8')
+
+    def test_native_reader(self):
+        # every process of the app starts with NxApp: the direct reads go to the importer there, with the player's keys when it needs them
+        app = self.read(UP / 'NxApp.java')
+        self.assertRegex(app, r'NspDirect\.setNativeReader\(\(spec, clean, maxBytes\) ->\s*dev\.peanuts\.build\.Importer\.readRomfsFileWithKeys\(spec, clean, maxBytes, dev\.peanuts\.build\.NspDirect\.getKeysPath\(\)\)\);')
+        self.assertIn('android:name=".NxApp"', self.read(MAIN.parent / 'AndroidManifest.xml'))
+        imp = self.read(BUILD / 'Importer.java')
+        body = imp[imp.index('public static byte[] readRomfsFileWithKeys('):]
+        self.assertIn('dev.peanuts.importer.Native.readRomfsFile(spec, clean, maxBytes)', body[:body.index('\n    }\n')])
 
     def test_the_choice(self):
         svc = self.read(BUILD / 'BuildService.java')

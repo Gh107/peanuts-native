@@ -116,7 +116,7 @@ class ProgressCard(unittest.TestCase):
         # The setup page hides upstream's progress card (SetupPage.chrome). Read from the view, show() took it for a newly shown card on every tick
         # and rebuilt Home once a second, and the setup's buttons lost their taps after an update that left a build job behind
         ondevice = (APP / 'ondevice/java/dev/peanuts/app/Ondevice.java').read_text(encoding='utf-8')
-        show = between(ondevice, '        void show() {', '\n        }\n')
+        show = between(ondevice, '        public void show() {', '\n        }\n')
         self.assertIn('boolean was = shown;', show)
         self.assertNotIn('getVisibility()', show)
         self.assertIn('if (!was) view.setVisibility(View.VISIBLE);', show, 'a card the setup page hid stays hidden until the setup ends')

@@ -27,9 +27,8 @@ class StaleCheck(unittest.TestCase):
 
     def test_list_reads_no_pack(self):
         lst = method(self.up, 'static List<Entry> list(Context c) {')
-        self.assertIn('getDeclaredMethod("load", Context.class)', lst)
-        self.assertNotIn('"ready"', lst, 'no Game.ready: it opens every built game\'s .nup')
-        self.assertNotIn('invoke(null, g)', lst)
+        self.assertIn('Game.load(c)', lst)
+        self.assertNotIn('ready(', lst, 'no Game.ready: it opens every built game\'s .nup')
 
     def test_tick_uses_the_light_list(self):
         chk = method(self.lib, 'private void staleCheck() {')

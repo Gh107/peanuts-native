@@ -31,7 +31,7 @@ PRELUDE = r'''
 
 #define VLOG(fmt, ...) ((void)sizeof(printf(fmt, __VA_ARGS__)))
 typedef struct { uint64_t serial; nvn_texdesc d; nvn_texlayout L; uint8_t *mem; void *pool; } tex_t;
-typedef struct { int gpu_owned; } vka_img;
+struct vka_img { int gpu_owned; };   // the texture cache's image: pn_texture.h names the type, vka.h defines it
 static vka_img g_img; static int g_have_img, g_gpu_calls; static NVNcopyRegion g_gpu_r;
 static int vka_ok(void) { return 1; }
 static vka_img *vka_tex_acquire(uint64_t serial) { (void)serial; return g_have_img ? &g_img : NULL; }

@@ -83,12 +83,12 @@ class PlayOnTheTv(unittest.TestCase):
         self.assertIn('getBoolean("tv_play", false)', read('dev/peanuts/PeanutsPrefs.java'))
 
     def test_no_black_screen_over_one_the_system_turned_off(self):
-        comp = read('dev/peanuts/CompanionDisplayController.java')
+        comp = read('dev/peanuts/companion/CompanionDisplayController.java')
         cover = comp[comp.index('private void cover()'):comp.index('private void toTv(')]
         self.assertLess(cover.index('builtIn.getState() == Display.STATE_OFF'), cover.index('startScreen(game, gameName)'))
 
     def test_built_in_screen_black_while_on_the_tv(self):
-        comp = read('dev/peanuts/CompanionDisplayController.java')
+        comp = read('dev/peanuts/companion/CompanionDisplayController.java')
         cover = comp[comp.index('private void cover()'):comp.index('private void toTv(')]
         self.assertIn('tvRun && Screens.onTv(game)', cover)
         self.assertIn('screenPage = false;', cover)
@@ -108,13 +108,13 @@ class PlayOnTheTv(unittest.TestCase):
         self.assertIn('Color.BLACK', content)
 
     def test_only_a_game_with_its_own_task_moves_to_a_tv_that_came(self):
-        comp = read('dev/peanuts/CompanionDisplayController.java')
+        comp = read('dev/peanuts/companion/CompanionDisplayController.java')
         move = comp[comp.index('private void toTv('):comp.index('/** CompanionScreen is up:')]
         self.assertLess(move.index('PeanutsPrefs.tvPlay(game)'), move.index('moveHome(game, id)'))
         self.assertLess(move.index('game.isTaskRoot()'), move.index('moveHome(game, id)'))
 
     def test_a_tv_already_there_takes_the_game_at_its_start(self):
-        comp = read('dev/peanuts/CompanionDisplayController.java')
+        comp = read('dev/peanuts/companion/CompanionDisplayController.java')
         start = comp[comp.index('public void start()'):comp.index('public void stop()')]
         self.assertIn('PeanutsPrefs.tvPlay(game) && !Screens.onTv(game) ? Screens.tv(game, home) : null', start)
         self.assertLess(start.index('cover();'), start.index('toTv(tv.getDisplayId())'))
@@ -171,8 +171,8 @@ class CompanionsWithoutASecondScreen(unittest.TestCase):
         self.assertIn('getBoolean("tv_companion", false)', read('dev/peanuts/PeanutsPrefs.java'))
 
     def test_companion_goes_to_the_tv_only_while_the_game_is_on_the_device(self):
-        ctrl = read('dev/peanuts/CompanionDisplayController.java')
-        facade = read('dev/peanuts/Companion.java')
+        ctrl = read('dev/peanuts/companion/CompanionDisplayController.java')
+        facade = read('dev/peanuts/companion/Companion.java')
         self.assertIn('return PeanutsPrefs.tvCompanion(game) && !PeanutsPrefs.tvPlay(game);', ctrl, 'Play on the TV comes first: the game takes the TV')
         self.assertIn('Display tv = companionOnTv(game) && !Screens.onTv(game) ? Screens.tv(game, displayOf(game)) : null;', ctrl)
         show = ctrl[ctrl.index('private void show()'):]
@@ -191,11 +191,11 @@ class CompanionsWithoutASecondScreen(unittest.TestCase):
         self.assertNotRegex(dlg, r'pause\(|lifecycle\(')
         self.assertIn('clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)', dlg)
         self.assertIn('KeyEvent.KEYCODE_BUTTON_B', dlg)
-        ctrl = read('dev/peanuts/CompanionDisplayController.java')
+        ctrl = read('dev/peanuts/companion/CompanionDisplayController.java')
         for where in ('public void away() {', 'public void stop() {'):
             body = ctrl[ctrl.index(where):]
             self.assertIn('closeHere();', body[:body.index('\n    }')], where)
-        facade = read('dev/peanuts/Companion.java')
+        facade = read('dev/peanuts/companion/Companion.java')
         in_menu = facade[facade.index('public static boolean inMenu(Activity game)'):facade.index('public static String notHere')]
         self.assertIn('!hasSecondDisplay(game)', in_menu)
         self.assertIn('!CompanionSection.secondScreen(game, id).equals(CompanionSection.OFF)', in_menu)

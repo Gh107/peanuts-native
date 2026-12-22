@@ -25,7 +25,7 @@ class PageByDefault(unittest.TestCase):
 
 class Toggle(unittest.TestCase):
     def setUp(self):
-        self.c = (PEANUTS / 'CompanionDisplayController.java').read_text(encoding='utf-8')
+        self.c = (PEANUTS / 'companion/CompanionDisplayController.java').read_text(encoding='utf-8')
 
     def test_every_way_back_onto_the_screen_respects_hidden(self):
         self.assertIn('if (hidden || wanted < 0 || listenerDm == null) return;', body(self.c, 'private void openPage()', '\n    }\n'))
@@ -39,7 +39,7 @@ class Toggle(unittest.TestCase):
     def test_toggle_hides_like_away_and_brings_the_page_when_nothing_was_there(self):
         t = body(self.c, 'public Boolean toggleScreen()', '/** Starts the game hold')
         h = body(self.c, 'private boolean hidePresentation()', '\n    }\n')
-        page = (PEANUTS / 'CompanionPage.java').read_text(encoding='utf-8')
+        page = (PEANUTS / 'companion/CompanionPage.java').read_text(encoding='utf-8')
         self.assertIn('hidePresentation();', t)
         self.assertIn('shown.hide()', h)            # hidden, not dismissed: the companion comes back with its page
         self.assertIn('shown.pausePage()', h)

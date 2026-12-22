@@ -3,6 +3,7 @@
 - enc_thread, vconv_range: the Metal host's defaults, gone with it; the profile keys stay and game.py writes both as 0 without the key, 1 on, 2 off (Keys below).
 - DM_VK_TBUF_STATIC: static texel buffers viewed in place (engine/gfx/vk_android/vka_draw.c tbuf_static); 0 copies them every submission.
 - DM_VK_IMG_FAMILY: live resolution variants share one allocation (engine/gfx/vk_android/vka_tex.c ifam_on); 0 gives each image its own memory.
+rt-config reads both switches and holds their defaults; the replay's own fallback (a build without rt-config) says the same.
 The logic of the last two is unit-tested in engine/host/tests/t_android_tbstatic.c and t_android_imgfam.c."""
 from pathlib import Path
 import os
@@ -14,6 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = ROOT / 'games/game.py'
+CONFIG = ROOT / 'crates/rt-config/src'
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')
@@ -36,15 +38,21 @@ def env_row(name):
     return rows[0]
 
 
-class Replay(unittest.TestCase):   # the Vulkan replay's two switches: one reader each, default 1
+class Replay(unittest.TestCase):   # the Vulkan replay's two switches: one reader each, default 1 in rt-config and in the replay's fallback
     def test_tbuf_static_default_is_on(self):
         src = (ROOT / 'engine/gfx/vk_android/vka_draw.c').read_text(encoding='utf-8')
-        self.assertEqual(re.findall(r'VKA_ENV\("DM_VK_TBUF_STATIC", (\d+)\)', src), ['1'])
+        self.assertEqual(re.findall(r'DRAW_LIVE_\w+\(tbuf_static, (\w+)\)', src), ['1'])
+        live = (CONFIG / 'live.rs').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'\btbuf_static: AtomicBool::new\((\w+)\)', live), ['true'])
+        self.assertRegex(live, r'"DM_VK_TBUF_STATIC" => \{\s*self\.tbuf_static\.store\(v\.and_then\(parse_c_bool\)\.unwrap_or\(true\),')
         self.assertIn('default 1', env_row('DM_VK_TBUF_STATIC'))
 
     def test_img_family_default_is_on(self):
         src = (ROOT / 'engine/gfx/vk_android/vka_tex.c').read_text(encoding='utf-8')
-        self.assertEqual(re.findall(r'VKA_ENV\("DM_VK_IMG_FAMILY", (\d+)\)', src), ['1'])
+        self.assertEqual(re.findall(r'TEX_CFG_\w+\(tex\.img_family, (\w+)\)', src), ['1'])
+        self.assertEqual(re.findall(r'\bimg_family: (\w+),', (CONFIG / 'vulkan.rs').read_text(encoding='utf-8').split('impl Default for PnTexConfig')[1]), ['true'])
+        self.assertRegex((CONFIG / 'parse.rs').read_text(encoding='utf-8'),
+                         r'get_nonempty\("DM_VK_IMG_FAMILY"\) \{\s*self\.tex\.img_family = parse_c_bool\(&v\)\.unwrap_or\(true\);')
         self.assertIn('default 1', env_row('DM_VK_IMG_FAMILY'))
 
     def test_no_default_gate_columns(self):   # the new defaults reach every game at once, as DM_VK_TEX_FOLLOW's did

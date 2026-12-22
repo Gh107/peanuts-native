@@ -47,7 +47,11 @@ static int vka_classic_rp(void) { return 0; }
 static int pso_live_pso_prefetch_mode(void) { return atomic_load(&g_prefetch_mode); }
 #define PSO_LIVE_GET(field, def) ((void)(def), pso_live_##field())
 static void vka_fp_host(const char *n) { (void)n; }
-static void pause_point(void) {}
+static void pause_point(int spec) { assert(spec == 1); }   // work done ahead
+static const char *pn_env_get(const char *k) { (void)k; return NULL; }
+static uint64_t pn_mem_total_mb_cached(void) { return 12288; }
+// (crates/rt-pso pso_cache.rs turns it off on a device with little memory, and tests that)
+static int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t mode, _Bool set, uint64_t mb) { assert(!set && mb == 12288); return mode; }
 static void pc_open(void) {}
 static int vka_depth_zero(void) { return 1; }
 static int gate_enter(int frame, uint64_t key) { (void)frame; (void)key; return 0; }
@@ -76,8 +80,8 @@ static uint64_t *g_pl_set = NULL;
 static size_t g_pl_cap = 0, g_pl_n = 0;
 static pthread_mutex_t g_pl_mu = PTHREAD_MUTEX_INITIALIZER;
 
-static int prog_parts(const lrec *r) {
-    (void)r;
+static int prog_parts(const lrec *r, int is_prep) {
+    (void)r; assert(!is_prep);
     atomic_fetch_add(&g_prog_parts_calls, 1);
     return 1;
 }

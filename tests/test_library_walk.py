@@ -195,8 +195,8 @@ class Source(unittest.TestCase):
         self.assertNotIn('listFiles();', s.split('LibraryWalk.walk(')[0].split('// ---- The walk ----')[-1], 'no walk of its own')
         # a dump folder with no updates/<version> takes its main's build's version (GitHub issue #370)
         self.assertIn('if (v == 0) v = Math.max(0, LibraryWalk.versionOf(LibraryWalk.mainBuildId(d), profileBuilds(id)));', s)
-        self.assertIn('Method buildMap = profileClass.getDeclaredMethod("buildMap");', s)
-        self.assertIn('Map<Long, Map<String, String>> buildMap() {', (REPO / 'app/src/main/java/dev/peanuts/app/Profile.java').read_text(encoding='utf-8'))
+        builds = s[s.index('private static Map<Long, Map<String, String>> profileBuilds('):]
+        self.assertIn('return p == null ? null : p.buildMap();', builds[:builds.index('\n    }\n')])
 
     def test_probe_cache_versioned(self):
         """Probe cache keys carry a version suffix so stale pre-v2 (64-title truncated) caches re-probe once after an update"""

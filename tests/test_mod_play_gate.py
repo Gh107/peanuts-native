@@ -86,7 +86,7 @@ class WaitTextTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_home_play_does_not_start_the_normal_pack_while_code_mods_wait(self):
-        launch = method(MAIN.read_text(), '    void launch(Game card) {')
+        launch = method(MAIN.read_text(), '    public void launch(Game card) {')
         self.assertNotIn('the game starts without them', launch)
         self.assertNotIn('it starts without its code mods', launch)
         gate = launch.index('if (notBuilt[0] || stale) { modsNotReady(asked, gm, stale); return; }')

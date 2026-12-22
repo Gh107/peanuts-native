@@ -29,11 +29,14 @@ class Wiring(unittest.TestCase):
     def test_control_lines_refuse_them(self):
         t = HID.read_text(encoding='utf-8')
         refuse = t.index('if (!strncmp(k, "PN_ONLINE", 9) || !strncmp(k, "PN_NEXTENDO_", 12))')
-        handlers = [i for i in range(len(t)) if t.startswith('if (!strncmp(line, "env ", 4)) { char *eq', i)]
-        self.assertEqual(len(handlers), 1)
-        self.assertLess(refuse, handlers[0], 'the refusal comes before the env handler')
-        line = t[refuse:t.index('\n', t.index('\n', refuse) + 1)]
-        self.assertIn('(int)strcspn(k, "= "), k', line)   # the key is logged, never the value
+        self.assertEqual(t.count('!strncmp(line, "env ", 4)'), 1, 'one env handler')
+        handler = t.index('if (!strncmp(line, "env ", 4)) {')
+        self.assertLess(handler, refuse, 'the refusal is in the handler')
+        refusal = t[refuse:t.index('}', refuse)]
+        self.assertIn('(int)strcspn(k, "= "), k', refusal)   # the key is logged, never the value
+        self.assertRegex(refusal, r'\n\s*continue;\s*$', 'and the line is left')
+        for sets in ('dm_gfx_ctl_env(', 'setenv(', 'pn_env_set_override('):   # Android's way in, and the host's
+            self.assertLess(refuse, t.index(sets, handler), 'the refusal comes before ' + sets)
 
     def test_fastboot_refuses_them(self):
         t = MAIN.read_text(encoding='utf-8')

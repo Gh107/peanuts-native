@@ -286,8 +286,9 @@ class Host(unittest.TestCase):
     def test_virtual_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            (t / 'peanuts').mkdir(); (t / 'host').mkdir()
+            for d in ('peanuts', 'host', 'include'): (t / d).mkdir()
             shutil.copy(SRC, t / 'peanuts' / SRC.name)
+            shutil.copy(ROOT / 'engine/include/pn_rt_env.h', t / 'include')   # without PN_HAS_RT_CONFIG: the process's environment
             (t / 'host' / 'hle.h').write_text(STAND_IN, encoding='utf-8')
             (t / 'harness.c').write_text(HARNESS, encoding='utf-8')
             out = t / 'data'; out.mkdir()
