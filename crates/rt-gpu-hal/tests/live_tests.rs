@@ -343,13 +343,19 @@ fn os_trim_updates_lock_free_atomics_and_combines_with_live_advice() {
     assert_eq!(pn_hal_live_cache_trim(), 2);
     assert_eq!(pn_hal_live_staging_burst_pct(), 25);
 
-    // UI_HIDDEN (20): advice 1, urgent.
+    // UI_HIDDEN (20) must not overwrite active RUNNING_CRITICAL (15), and clears to advice 0 when idle.
+    pn_hal_os_trim(20);
+    assert_eq!(pn_hal_os_trim_level(), 15);
+    assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(3));
+    assert_eq!(pn_hal_live_cache_trim(), 2);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 25);
+    pn_hal_os_trim(0);
     pn_hal_os_trim(20);
     assert_eq!(pn_hal_os_trim_level(), 20);
     assert_eq!(pn_hal_os_trim_gen(), g0.wrapping_add(4));
-    assert!(pn_hal_os_trim_take_urgent());
-    assert_eq!(pn_hal_live_cache_trim(), 1);
-    assert_eq!(pn_hal_live_staging_burst_pct(), 75);
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 0);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 100);
 
     // BACKGROUND (40) and higher levels (60): advice 2, urgent, clamps burst <= 25.
     for bg in [40, 60] {
@@ -670,10 +676,23 @@ fn os_trim_decays_after_three_normal_ticks_and_respects_gen_and_pressure() {
     assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
     assert_eq!(pn_hal_os_trim_level(), 15);
 
-    // Two normal ticks stay latched, third clears level and urgent bit while keeping gen.
+    // Two normal ticks stay latched, third steps down 2 -> 1 (15 -> 10) and clears urgent bit
+    // while keeping gen.
     for _ in 0..2 {
         assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
         assert_eq!(pn_hal_os_trim_level(), 15);
+    }
+    assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+    assert_eq!(pn_hal_os_trim_level(), 10);
+    assert_eq!(pn_hal_os_trim_gen(), g2);
+    assert!(!pn_hal_os_trim_take_urgent());
+    assert_eq!(pn_hal_live_cache_trim(), 1);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 75);
+
+    // Next two normal ticks hold level 10, third steps down 1 -> 0 (10 -> 0).
+    for _ in 0..2 {
+        assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+        assert_eq!(pn_hal_os_trim_level(), 10);
     }
     assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
     assert_eq!(pn_hal_os_trim_level(), 0);
@@ -681,6 +700,28 @@ fn os_trim_decays_after_three_normal_ticks_and_respects_gen_and_pressure() {
     assert!(!pn_hal_os_trim_take_urgent());
     assert_eq!(pn_hal_live_cache_trim(), 0);
     assert_eq!(pn_hal_live_staging_burst_pct(), 100);
+
+    // Hysteresis band keeps onTrimMemory latched even above tight_enter until tight_enter + margin.
+    // For 12000 MiB: tight_enter = 960, margin = 480, exit band = 1440.
+    pn_hal_live_reset();
+    pn_hal_os_trim(15);
+    let g_band = pn_hal_os_trim_gen();
+    for _ in 0..5 {
+        let _ = step(1200, 12000);
+        assert_eq!(pn_hal_os_trim_level(), 15);
+        assert_eq!(pn_hal_os_trim_gen(), g_band);
+    }
+    // 7391 MiB (8 GB phone): tight_enter = 1280, margin = 295, exit band = 1575.
+    for _ in 0..5 {
+        let _ = step(1400, 7391);
+        assert_eq!(pn_hal_os_trim_level(), 15);
+        assert_eq!(pn_hal_os_trim_gen(), g_band);
+    }
+    // Reaching tight_enter + margin (1575) arms and decays cleanly.
+    for _ in 0..3 {
+        let _ = step(1575, 7391);
+    }
+    assert_eq!(pn_hal_os_trim_level(), 10);
 
     // Low available RAM keeps onTrimMemory latched even if it does not enter Critical.
     pn_hal_live_reset();
@@ -692,6 +733,17 @@ fn os_trim_decays_after_three_normal_ticks_and_respects_gen_and_pressure() {
         assert_eq!(pn_hal_os_trim_level(), 15);
         assert_eq!(pn_hal_os_trim_gen(), g_low);
     }
+
+    // RUNNING_MODERATE (5) decays 1 -> 0 in a single step-down cycle.
+    pn_hal_live_reset();
+    pn_hal_os_trim(5);
+    for _ in 0..3 {
+        assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+        assert_eq!(pn_hal_os_trim_level(), 5);
+    }
+    assert_eq!(step(8000, 12000).mem_pressure, PnMemPressure::Normal);
+    assert_eq!(pn_hal_os_trim_level(), 0);
+    assert_eq!(pn_hal_live_cache_trim(), 0);
 
     pn_hal_os_trim(0);
     pn_hal_live_reset();
@@ -707,6 +759,7 @@ fn soc_thermal_zone_filter_and_temp_parsing() {
         "soc-therm",
         "tsens_tz_sensor0",
         "mtktscpu",
+        "gpu-0-usr",
         "gpuss-0-usr",
         "apss-0",
         "big-core-0",
@@ -719,6 +772,14 @@ fn soc_thermal_zone_filter_and_temp_parsing() {
         "battery",
         "bms",
         "cpu-chg-therm",
+        "cpu0-trip",
+        "gpu-trip-0",
+        "gpu-battery",
+        "gpu-skin-therm",
+        "gpu-pmic",
+        "gpu-modem",
+        "gpu-wifi",
+        "gpu-ddr",
         "skin-therm",
         "pmic-die",
         "xo-therm",
@@ -748,5 +809,135 @@ fn soc_thermal_zone_filter_and_temp_parsing() {
     assert_eq!(parse_thermal_temp_tenths("126"), None);
     assert_eq!(parse_thermal_temp_tenths("0"), None);
     assert_eq!(parse_thermal_temp_tenths("-20000"), None);
+    assert_eq!(parse_thermal_temp_tenths("-274000"), None);
     assert_eq!(parse_thermal_temp_tenths("invalid"), None);
+}
+
+#[test]
+fn discover_soc_thermal_zones_filters_trip_disabled_invalid_and_scans_to_200() {
+    use rt_gpu_hal::live::discover_soc_thermal_zones_in;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rt_gpu_hal_thermal_test_{}_{}",
+        std::process::id(),
+        stamp
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let make_zone = |idx: usize, kind: &str, mode: Option<&str>, temp: &str| {
+        let z = root.join(format!("thermal_zone{idx}"));
+        std::fs::create_dir_all(&z).unwrap();
+        std::fs::write(z.join("type"), kind).unwrap();
+        if let Some(m) = mode {
+            std::fs::write(z.join("mode"), m).unwrap();
+        }
+        std::fs::write(z.join("temp"), temp).unwrap();
+    };
+
+    make_zone(0, "cpu0-trip\n", Some("enabled\n"), "55000\n");
+    make_zone(1, "cpu-0-0\n", Some("disabled\n"), "55000\n");
+    make_zone(2, "cpu-0-1\n", Some("enabled\n"), "0\n");
+    make_zone(3, "cpu-0-2\n", Some("enabled\n"), "-274000\n");
+    make_zone(4, "gpu-skin\n", Some("enabled\n"), "42000\n");
+    make_zone(5, "gpu-0-usr\n", None, "48000\n");
+    make_zone(72, "cpu-big-0\n", Some("enabled\n"), "61000\n");
+    make_zone(199, "gpu-1-usr\n", Some("enabled\n"), "63000\n");
+    make_zone(200, "cpu-oob\n", Some("enabled\n"), "64000\n");
+
+    let found = discover_soc_thermal_zones_in(&root);
+    let names: Vec<String> = found
+        .iter()
+        .map(|p| p.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["thermal_zone5", "thermal_zone72", "thermal_zone199"]);
+
+    // Verify MAX_THERMAL_ZONES = 64 cap using clean zones.
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    for idx in 0..70 {
+        make_zone(idx, "cpu-0\n", Some("enabled\n"), "50000\n");
+    }
+    let capped = discover_soc_thermal_zones_in(&root);
+    assert_eq!(capped.len(), 64);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn ui_hidden_does_not_overwrite_active_pressure_latch() {
+    let _g = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    pn_hal_live_reset();
+    pn_hal_os_trim(0);
+
+    pn_hal_os_trim(15);
+    let g_crit = pn_hal_os_trim_gen();
+    pn_hal_os_trim(20);
+    assert_eq!(pn_hal_os_trim_level(), 15);
+    assert_eq!(pn_hal_os_trim_gen(), g_crit);
+    assert_eq!(pn_hal_live_cache_trim(), 2);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 25);
+    assert!(pn_hal_os_trim_take_urgent());
+
+    // Explicit clear with 0 still resets the latch.
+    pn_hal_os_trim(0);
+    assert_eq!(pn_hal_os_trim_level(), 0);
+    assert_eq!(pn_hal_live_cache_trim(), 0);
+    assert_eq!(pn_hal_live_staging_burst_pct(), 100);
+}
+
+#[test]
+fn hal_adapt_log_reports_sensor_health_and_effective_trim() {
+    use rt_gpu_hal::live::format_hal_adapt_line;
+
+    let mut st = adapt_init(80);
+    let adv_normal = adapt_step(&mut st, &sample(6000, 12000, 0, 0, 0));
+
+    let line_blind_bg = format_hal_adapt_line(
+        &adv_normal,
+        0,
+        0,
+        6000,
+        12000,
+        20,
+        PN_PSI_UNKNOWN,
+        PN_PSI_UNKNOWN,
+        Some(12),
+    );
+    assert!(line_blind_bg.contains("temp_c=0.0 zones=0 "), "{line_blind_bg}");
+    assert!(line_blind_bg.contains("trim=0 os_trim=20 "), "{line_blind_bg}");
+
+    let line_crit_os = format_hal_adapt_line(
+        &adv_normal,
+        645,
+        12,
+        6000,
+        12000,
+        15,
+        125,
+        0,
+        None,
+    );
+    assert!(line_crit_os.contains("temp_c=64.5 zones=12 "), "{line_crit_os}");
+    assert!(line_crit_os.contains("trim=2 os_trim=15 "), "{line_crit_os}");
+    assert!(line_crit_os.contains("psi_some=1.25% psi_full=0.00% major_faults=-"), "{line_crit_os}");
+
+    let adv_tight = adapt_step(&mut st, &sample(900, 12000, 0, 0, 0));
+    let line_tight_ui_hidden = format_hal_adapt_line(
+        &adv_tight,
+        510,
+        8,
+        900,
+        12000,
+        20,
+        PN_PSI_UNKNOWN,
+        PN_PSI_UNKNOWN,
+        Some(40),
+    );
+    assert!(line_tight_ui_hidden.contains("temp_c=51.0 zones=8 "), "{line_tight_ui_hidden}");
+    assert!(line_tight_ui_hidden.contains("trim=1 os_trim=20 "), "{line_tight_ui_hidden}");
 }
