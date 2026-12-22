@@ -84,7 +84,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `hle_fs.c`, `save_sync.c` | `clonefile` | a full copy of the tree with xattrs and times: no copy-on-write on ext4 / f2fs (`plat_clone_tree`) | done (slower) |
 | `hle_fs.c`, `save_sync.c` | `renamex_np(RENAME_SWAP)` | file renames into the save folder under a roll-forward journal (`plat_rename_swap`; no `RENAME_EXCHANGE`, which would replace the folder a sync tool watches) | done |
 | `hle_fs.c`, `save_sync.c` | `getxattr` / `setxattr` / `removexattr` with `XATTR_NOFOLLOW`, `ENOATTR` | `lgetxattr` / `lsetxattr` / `lremovexattr` in the `user.` namespace, `ENODATA` | done |
-| `hle_fdstat.c` | `fcntl(F_GETPATH)`, `getdtablesize` | `readlink(/proc/self/fd/N)`, `sysconf(_SC_OPEN_MAX)` | done |
+| `hle_fdstat.c` (now `crates/rt-memory/src/fd_log.rs`) | `fcntl(F_GETPATH)`, `getdtablesize` | `/proc/self/fd/N`, `getrlimit(RLIMIT_NOFILE)` | done |
 | `save_sync.c` | `sysctlbyname("hw.model")`, `st_mtimespec` | `ro.product.manufacturer` + `ro.product.model`, `st_mtime` | done |
 | `hle_hid.c` | `mergesort` (BSD) | a stable merge sort (`plat_sort_stable`) | done |
 | `hle_audio.c` | AudioToolbox `AudioUnit` (DefaultOutput / RemoteIO) | AAudio (`AAudioStreamBuilder`, a data callback that calls the existing `pull_device`) | done (not run on a phone) |

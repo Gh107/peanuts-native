@@ -29,6 +29,7 @@
 //! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
 //!   detection and adaptive async give-back hysteresis.
 //! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
+//! - `fd_log`: the file descriptors the process has open, for the log (`DM_FD_LOG`).
 //! - [`mapbudget`]: process memory-maps budget policy and zero-allocation `/proc/self/maps` histogram (`vka_mem.c`).
 //! - [`imgfam`]: live resolution-variant image families and shared allocation planning
 //!   (`vka_tex.c`, `vka_imgmem.c`).
@@ -43,6 +44,8 @@ pub mod bounds;
 pub mod bss_fileback;
 pub mod extents;
 pub mod fb_set;
+#[cfg(unix)]
+pub mod fd_log;
 pub mod ffi;
 pub mod gmem_radix;
 pub mod gml_coalesce;

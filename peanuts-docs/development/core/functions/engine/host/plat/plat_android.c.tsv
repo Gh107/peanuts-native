@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
 function	plat_thread_self_system_ns		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
+function	plat_fd_path			moved	crates/rt-memory/src/fd_log.rs::scan	crates/rt-memory/src/fd_log.rs::a_round_sees_what_the_process_has_open	

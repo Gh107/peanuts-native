@@ -190,7 +190,6 @@ static const __uint128_t pn_uc_x86_v[32] __attribute__((unused));
 #endif
 
 // ---- Files ----
-PLAT_FN int plat_fd_path(int fd, char *out, size_t n);   // the path an open descriptor names; 0 = found
 PLAT_FN int plat_clone_tree(const char *from, const char *to);   // copy-on-write copy of a tree (clonefile); -1 with errno
 // Apple swaps a and b atomically (RENAME_SWAP; b's old content ends in a). Android brings b to a's content in place under a roll-forward journal and leaves a
 // empty, not holding b's old content. -1 with errno: b unchanged. -2 (Android): failed after the journal marker; keep a, plat_swap_recover finishes it

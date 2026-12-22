@@ -7,8 +7,8 @@ Guest memory and resource lifetime for the Vulkan replay: the placed guest segme
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_memory.h` (cbindgen) |
-| Takes the place of | the lifetime and eviction rules of the texture cache in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and the guest range lookup of `vka_mem.c` (`lookup` asks the guest map, `pn_mem_gs_lookup`; the segment table and its edits stay in C), and the table of windows over a virtual pool of `vka_mem.c` (`vwin.rs`: which window, sparse binds or mirror copies; the buffers, binds and copies stay in C) |
-| Switches | `DM_VK_MEM_SHADOW` (follow the C cache and count differences), `DM_VK_MEM_LIFETIME` (decide; on by default on Mali's system driver), `DM_VK_VMIRROR` (mirror windows where no sparse window can be made; tri-state `-1`/`0`/`1`, auto resolves to off by default) |
+| Takes the place of | the lifetime and eviction rules of the texture cache in `engine/gfx/vk_android/vka_tex.c` and its former `vka_texlimit.h`, and the guest range lookup of `vka_mem.c` (`lookup` asks the guest map, `pn_mem_gs_lookup`; the segment table and its edits stay in C), and the table of windows over a virtual pool of `vka_mem.c` (`vwin.rs`: which window, sparse binds or mirror copies; the buffers, binds and copies stay in C), and `engine/host/hle_fdstat.c` |
+| Switches | `DM_VK_MEM_SHADOW` (follow the C cache and count differences), `DM_VK_MEM_LIFETIME` (decide; on by default on Mali's system driver), `DM_VK_VMIRROR` (mirror windows where no sparse window can be made; tri-state `-1`/`0`/`1`, auto resolves to off by default), `DM_FD_LOG` (`fd_log.rs`) |
 | More | [validation/runtime-parts.md](../../peanuts-docs/development/core/validation/runtime-parts.md) |
 
 ## Tests

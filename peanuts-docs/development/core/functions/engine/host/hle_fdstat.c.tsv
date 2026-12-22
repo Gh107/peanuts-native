@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	fdstat_init			moved	crates/rt-memory/src/fd_log.rs::pn_mem_fd_log	crates/rt-memory/src/fd_log.rs::files_are_told_apart_by_where_they_point	plat_android.c reads the switch and calls it; no test covers the start of the thread.
+function	fdstat_main			moved	crates/rt-memory/src/fd_log.rs::count	crates/rt-memory/src/fd_log.rs::files_are_told_apart_by_where_they_point	Epoll, eventfd and dma-buf descriptors count as kernel objects: they counted as other files on Android.

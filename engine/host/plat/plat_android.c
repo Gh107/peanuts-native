@@ -23,6 +23,7 @@
 #include <sys/syscall.h>
 #if defined(PN_HAS_RT_MEMORY) && PN_HAS_RT_MEMORY
 #include "../../include/pn_memory.h"
+__attribute__((constructor)) static void fd_log_init(void) { const char *e = pn_env_get("DM_FD_LOG"); if (e) pn_mem_fd_log(atoi(e)); }
 #endif
 #include <sys/system_properties.h>
 #include <sys/uio.h>
@@ -510,11 +511,6 @@ struct fpsimd_context *plat_uc_fpsimd(ucontext_t *uc) {
 uint64_t plat_uc_esr(ucontext_t *uc) { struct esr_context *e = (struct esr_context *)uc_record(uc, ESR_MAGIC); return e ? e->esr : 0; }
 
 // ---- Files ----
-int plat_fd_path(int fd, char *out, size_t n) {
-    char p[64]; snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
-    ssize_t k = readlink(p, out, n - 1); if (k <= 0) return -1;
-    out[k] = 0; return 0;
-}
 // No copy-on-write clone on ext4 / f2fs: a full copy of the tree, with the guest names (xattrs) and times. The target must not exist, as for clonefile
 static int copy_file(const char *from, const char *to, const struct stat *st, int times) {   // times (a delta commit's copy keeps none)
     int in = open(from, O_RDONLY | O_CLOEXEC); if (in < 0) return -1;

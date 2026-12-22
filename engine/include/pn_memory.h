@@ -1470,6 +1470,11 @@ void pn_mem_fb_set_tick(const struct PnFbMainImage *main_img,
                         PnFbMemReadFn mem_read,
                         PnFbWritePrepFn write_prep);
 
+/**
+ * Starts the log, one line every `seconds`; 0 and less start nothing.
+ */
+void pn_mem_fd_log(int32_t seconds);
+
 uint32_t pn_mem_abi_version(void);
 
 /**

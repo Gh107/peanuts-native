@@ -682,6 +682,9 @@ version = "0.3.0-alpha.1"
 [[package]]
 name = "rt-memory"
 version = "0.3.0-alpha.1"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "rt-pso"
