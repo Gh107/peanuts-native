@@ -13,6 +13,7 @@ pub mod device_facts;
 pub mod guard;
 pub mod hal;
 pub mod live;
+pub mod pace;
 pub mod panel;
 pub mod prep_guard;
 pub mod present_policy;
@@ -47,6 +48,12 @@ pub use caps_off::{
     PN_CAP_OFF_LOGIC_OP, PN_CAP_OFF_NULL_DESC,
 };
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
+pub use pace::{
+    pn_hal_pace_frame, pn_hal_pace_gpu_sample, pn_hal_pace_interval, pn_hal_pace_intervals,
+    pn_hal_pace_pct, pn_hal_pace_reset, pn_hal_pace_schedstat, pn_hal_pace_status,
+    pn_hal_pace_thr_delta, pn_hal_pace_us, PnHalPace, PnHalPaceThr, PN_HAL_PACE_MAX_ITV,
+    PN_HAL_PACE_N,
+};
 pub use panel::{
     pn_hal_panel_absdiff, pn_hal_panel_cap_vote, pn_hal_panel_fit, pn_hal_panel_grid_next,
     pn_hal_panel_grid_next_deadline, pn_hal_panel_hold, pn_hal_panel_near, pn_hal_panel_reset,

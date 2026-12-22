@@ -203,6 +203,16 @@
 #define PN_BCN_MASK_NONE 0
 
 /**
+ * Maximum tracked present interval in 60 Hz vsync units (`1..=6`; `0` = other).
+ */
+#define PN_HAL_PACE_MAX_ITV 6
+
+/**
+ * Maximum number of GPU and span samples buffered per pace window.
+ */
+#define PN_HAL_PACE_N 1024
+
+/**
  * Minimum believable refresh period in nanoseconds (5 ms, 200 Hz).
  */
 #define PN_HAL_PANEL_MIN_NS 5000000
@@ -841,6 +851,74 @@ typedef struct PnAdpfPlan {
 } PnAdpfPlan;
 
 /**
+ * Per-window accumulator for frame present intervals and GPU timing samples.
+ */
+typedef struct PnHalPace {
+    /**
+     * Window start timestamp in nanoseconds (`0` = not started).
+     */
+    uint64_t t0;
+    /**
+     * Frame counts at each present interval in 60 Hz vsyncs (`[0]` = other).
+     */
+    uint32_t itv[7];
+    /**
+     * Recorded GPU busy times in microseconds.
+     */
+    uint32_t gpu_us[PN_HAL_PACE_N];
+    /**
+     * Recorded frame span times (recording start to GPU end) in microseconds.
+     */
+    uint32_t span_us[PN_HAL_PACE_N];
+    /**
+     * Number of valid entries in `gpu_us`.
+     */
+    int32_t ng;
+    /**
+     * Number of valid entries in `span_us`.
+     */
+    int32_t ns;
+    /**
+     * Frame count at window start.
+     */
+    uint64_t f0;
+    /**
+     * Draw count at window start.
+     */
+    uint64_t draws0;
+    /**
+     * Replay recording time (ns) at window start.
+     */
+    uint64_t rec0;
+    /**
+     * Replay CPU time (ns) at window start.
+     */
+    uint64_t cpu0;
+} PnHalPace;
+
+/**
+ * Thread scheduling counters parsed from `/proc/<pid>/task/<tid>/{schedstat,status}`.
+ */
+typedef struct PnHalPaceThr {
+    /**
+     * Time spent running on a CPU core (ns).
+     */
+    uint64_t run_ns;
+    /**
+     * Time spent runnable, waiting for a core (ns).
+     */
+    uint64_t wait_ns;
+    /**
+     * Voluntary context switches (blocked on a lock, futex, or fence).
+     */
+    uint64_t vol;
+    /**
+     * Nonvoluntary context switches (preempted).
+     */
+    uint64_t invol;
+} PnHalPaceThr;
+
+/**
  * State for estimating the display panel's actual refresh period and phase from
  * `VK_GOOGLE_display_timing` present timestamps.
  */
@@ -1422,6 +1500,99 @@ struct PnAdpfPlan pn_hal_adpf_plan(int64_t shortest_period_ns,
                                    bool adpf_transport,
                                    int32_t explicit_span_pct,
                                    bool has_gpu_report);
+
+/**
+ * Convert a present period (seconds) to a 60 Hz vsync interval (`1..=PN_HAL_PACE_MAX_ITV`),
+ * or `0` when out of range or NaN.
+ */
+int32_t pn_hal_pace_interval(double period_s);
+
+/**
+ * Record one presented frame's period into `p->itv`.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnHalPace`].
+ */
+void pn_hal_pace_frame(struct PnHalPace *p, double period_s);
+
+/**
+ * Convert a duration in milliseconds to whole microseconds, clamped to `0..=1_000_000_000`.
+ */
+uint32_t pn_hal_pace_us(double ms);
+
+/**
+ * Record a frame's GPU busy time and span time (ms). Values `<= 0` or NaN are ignored,
+ * and each buffer stops recording once it reaches [`PN_HAL_PACE_N`].
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnHalPace`].
+ */
+void pn_hal_pace_gpu_sample(struct PnHalPace *p, double gpu_ms, double span_ms);
+
+/**
+ * Compute the `pct`-th percentile (0..=100) of `v[0..n)` in milliseconds, sorting `v` in place.
+ * Returns `-1.0` when `v` is null or `n <= 0`.
+ *
+ * # Safety
+ * When `v` is non-null and `n > 0`, `v` must point to at least `n` initialized, writable `u32` values.
+ */
+double pn_hal_pace_pct(uint32_t *v,
+                       int32_t n,
+                       int32_t pct);
+
+/**
+ * Format interval shares as `"1 40 %, 2 60 %"` (or `"none"` when empty) into `b[..n]`.
+ * Output is always NUL-terminated when `b` is non-null and `n > 0`.
+ *
+ * # Safety
+ * `p` must be null or point to a valid [`PnHalPace`].
+ * When `b` is non-null and `n > 0`, `b` must point to `n` writable bytes.
+ */
+void pn_hal_pace_intervals(const struct PnHalPace *p, char *b, uintptr_t n);
+
+/**
+ * Parse `<run_ns> <wait_ns>` from `/proc/<pid>/task/<tid>/schedstat`.
+ * Returns `1` on success (leaving `vol`/`invol` untouched) or `0` on failure.
+ *
+ * # Safety
+ * `t` must be null or a valid NUL-terminated C string.
+ * `o` must be null or point to a valid, writable [`PnHalPaceThr`].
+ */
+int32_t pn_hal_pace_schedstat(const char *t, struct PnHalPaceThr *o);
+
+/**
+ * Parse `voluntary_ctxt_switches:` and `nonvoluntary_ctxt_switches:` from
+ * `/proc/<pid>/task/<tid>/status`. Returns `1` on success (leaving `run_ns`/`wait_ns`
+ * untouched) or `0` on failure.
+ *
+ * # Safety
+ * `t` must be null or a valid NUL-terminated C string.
+ * `o` must be null or point to a valid, writable [`PnHalPaceThr`].
+ */
+int32_t pn_hal_pace_status(const char *t, struct PnHalPaceThr *o);
+
+/**
+ * Compute per-field counter delta from `a` to `b`; counters that went backwards clamp to `0`.
+ * Returns zeros if either pointer is null.
+ *
+ * # Safety
+ * `a` and `b` must each be null or point to a valid [`PnHalPaceThr`].
+ */
+struct PnHalPaceThr pn_hal_pace_thr_delta(const struct PnHalPaceThr *a,
+                                          const struct PnHalPaceThr *b);
+
+/**
+ * Reset `p` to start the next pace window with the given baseline counters.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnHalPace`].
+ */
+void pn_hal_pace_reset(struct PnHalPace *p,
+                       uint64_t now,
+                       uint64_t f,
+                       uint64_t draws,
+                       uint64_t rec,
+                       uint64_t cpu);
 
 /**
  * Return the absolute difference `|a - b|`.

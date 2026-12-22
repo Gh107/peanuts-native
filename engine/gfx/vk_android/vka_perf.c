@@ -201,7 +201,7 @@ void vka_perf_frame(double period_s) {
     } else if (g_s && !plan.suppress_report && work > 0) H.report(g_s, work);
     pthread_mutex_unlock(&g_mu);
 }
-// ---------- The pace line (vka_pace.h) ----------
+// ---------- The pace line (crates/rt-gpu-hal/src/pace.rs) ----------
 // DM_VK_PACE_LOG=<ms> (live; default 5000, 0 off): every that many ms, on the replay thread at a present, one line with what decides a dynamic interval's frame rate:
 //   [vk] pace up to frame F (5.0 s): interval 2 60 %, 3 40 %; 24.1 fps; GPU busy p50/p90 31.2/40.3 ms, recording start to GPU end p50/p90 48.0/60.1 ms; replay recording
 //   32.0 ms a frame (its CPU 21.0), 21000 draws; GPU clock floor KGSL 100 % (0); ADPF span against 16.7 ms; window 30 fps, panel 30.00 Hz; thermal 3, headroom nan; CPU MHz 2745/3628 3129/4608; GPU MHz 680/680
@@ -209,7 +209,6 @@ void vka_perf_frame(double period_s) {
 // a frame that cannot fit (the span, the recording or the GPU time over the period of the next faster interval) from one held by the clocks: the floor, ADPF, the thermal
 // status (AThermal_getCurrentThermalStatus: 0 none, 1 light, 2 moderate, 3 severe, 4 critical) and the CPU and GPU clocks (cpufreq policies, KGSL: now / cap). The window's rate and the
 // panel's refresh show whether the panel runs below the game's rate (vka_present.c frame_rate, DM_VK_FRAME_RATE_HOLD)
-#include "vka_pace.h"
 void vka_worker_waits(uint64_t *room_ns, uint64_t *sub_ns); uint64_t vka_worker_sub_cpu(void); void gpb_stats(uint64_t *passes, uint64_t *draws);
 const char *vka_floor_state(int *pct, int *res); void vka_present_rates(int *fps, double *hz);
 static void *th_mgr; static int (*th_st)(void *); static float (*th_hr)(void *, int);   // the thermal manager, looked up once (th_status)
@@ -255,23 +254,23 @@ static void pace_gpu(char *b, size_t n) {
 // on a lock, a futex or a fence; involuntary: preempted); then the encoder's time by kind of call and the draw path by phase
 void vka_draw_pace(char *b, size_t n, double *draw_us); void vka_enc_pace(char *b, size_t n, double frames); void vka_exec_phases(uint64_t *begin, uint64_t *prep, uint64_t *commit); void vka_exec_commit_parts(uint64_t *enc, uint64_t *up, uint64_t *sub); void vka_exec_begin_parts(uint64_t *slot, uint64_t *join); void vka_mem_join_stats(uint64_t *idle_ns); void vka_submit_stats(uint64_t *lock_ns, uint64_t *call_ns, uint64_t *n); void vka_qhold_stats(uint64_t *v);
 int vka_rec_tid(void); int vka_enc_tid(void);
-static int pace_thr(int tid, vkpace_thr *o) {
+static int pace_thr(int tid, PnHalPaceThr *o) {
     if (tid <= 0) return 0;
     char p[64], b[2048]; FILE *f; int ok = 0;
     snprintf(p, sizeof p, "/proc/self/task/%d/schedstat", tid);
-    if ((f = fopen(p, "re"))) { size_t k = fread(b, 1, sizeof b - 1, f); b[k] = 0; fclose(f); ok = vkpace_schedstat(b, o); }
+    if ((f = fopen(p, "re"))) { size_t k = fread(b, 1, sizeof b - 1, f); b[k] = 0; fclose(f); ok = pn_hal_pace_schedstat(b, o); }
     snprintf(p, sizeof p, "/proc/self/task/%d/status", tid);
-    if (ok && (f = fopen(p, "re"))) { size_t k = fread(b, 1, sizeof b - 1, f); b[k] = 0; fclose(f); if (!vkpace_status(b, o)) o->vol = o->invol = 0; }
+    if (ok && (f = fopen(p, "re"))) { size_t k = fread(b, 1, sizeof b - 1, f); b[k] = 0; fclose(f); if (!pn_hal_pace_status(b, o)) o->vol = o->invol = 0; }
     return ok;
 }
 static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
-    static int rtid, etid; static vkpace_thr r0, e0; static uint64_t b0, p0, c0, ce0, cu0, cs0, ql0, qc0, qn0, qh0[4], sl0, jn0, ji0;
+    static int rtid, etid; static PnHalPaceThr r0, e0; static uint64_t b0, p0, c0, ce0, cu0, cs0, ql0, qc0, qn0, qh0[4], sl0, jn0, ji0;
     uint64_t bg, pr, cm, ce, cu, cs, ql, qc, qn, qh[4], sl, jn, ji; vka_qhold_stats(qh); vka_exec_phases(&bg, &pr, &cm); vka_exec_commit_parts(&ce, &cu, &cs); vka_submit_stats(&ql, &qc, &qn);
     vka_exec_begin_parts(&sl, &jn); vka_mem_join_stats(&ji);
-    int rt = vka_rec_tid(), et = vka_enc_tid(); vkpace_thr r1 = {0}, e1 = {0};
+    int rt = vka_rec_tid(), et = vka_enc_tid(); PnHalPaceThr r1 = {0}, e1 = {0};
     int rok = pace_thr(rt, &r1), eok = pace_thr(et, &e1);
     int rfirst = rt != rtid, efirst = et != etid;   // (a new thread: its counters from the next window)
-    vkpace_thr rd = vkpace_thr_delta(&r0, &r1), ed = vkpace_thr_delta(&e0, &e1);
+    PnHalPaceThr rd = pn_hal_pace_thr_delta(&r0, &r1), ed = pn_hal_pace_thr_delta(&e0, &e1);
     char dp[700], ep[400]; double dus = 0; vka_draw_pace(dp, sizeof dp, &dus); vka_enc_pace(ep, sizeof ep, nf);
     double dms = nf ? dus * (double)draws / nf / 1e3 : 0, pms = nf ? (pr - p0) / 1e6 / nf : 0, bms = nf ? (bg - b0) / 1e6 / nf - pms : 0, cms = nf ? (cm - c0) / 1e6 / nf : 0;
     double sms = nf ? (sl - sl0) / 1e6 / nf : 0, jms = nf ? (jn - jn0) / 1e6 / nf : 0, ims = nf ? (ji - ji0) / 1e6 / nf : 0;
@@ -288,17 +287,17 @@ static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
 }
 static void pace_tick(double period_s) {
     if (pn_hal_live_due()) vka_hal_live_adapt_tick(th_status(), 0u, 0u);   // the adaptive HAL's own tick, every 5 s whether or not the pace log is on (the status only: a second headroom read soon after one reads NaN)
-    static vkpace P; static uint64_t sampled;
+    static PnHalPace P; static uint64_t sampled;
     int ms = PERF_LIVE_I32(pace_log_ms, 5000); if (ms <= 0) return;
     uint64_t now = now_ns(), f = vka_frame(), draws = 0, rec = 0, cpu = vka_worker_sub_cpu(); gpb_stats(NULL, &draws); vka_worker_waits(NULL, &rec);
-    if (!P.t0) { char e0[8]; uint64_t n0; vka_rp_end_stats(e0, sizeof e0, &n0); vkpace_reset(&P, now, f, draws, rec, cpu); sampled = f > 10 ? f - 10 : 0; return; }   // (the pass-end totals start with the first window)   // (sampled <= f - 10 from here on: the catch-up below cannot wrap)
-    vkpace_frame(&P, period_s);
+    if (!P.t0) { char e0[8]; uint64_t n0; vka_rp_end_stats(e0, sizeof e0, &n0); pn_hal_pace_reset(&P, now, f, draws, rec, cpu); sampled = f > 10 ? f - 10 : 0; return; }   // (the pass-end totals start with the first window)   // (sampled <= f - 10 from here on: the catch-up below cannot wrap)
+    pn_hal_pace_frame(&P, period_s);
     if (f > 10 + 64 && f - 10 - sampled > 64) sampled = f - 10 - 64;   // (the rings keep 64 frames)
-    for (uint64_t g = sampled + 1; f > 10 && g <= f - 10; g++) { double sp = vka_floor_span_of(g) / 1e6; vkpace_gpu(&P, gpb_gpu_ms(g), sp); }   // GPU times come in a few frames late
+    for (uint64_t g = sampled + 1; f > 10 && g <= f - 10; g++) { double sp = vka_floor_span_of(g) / 1e6; pn_hal_pace_gpu_sample(&P, gpb_gpu_ms(g), sp); }   // GPU times come in a few frames late
     if (f > 10 && f - 10 > sampled) sampled = f - 10;
     if (now - P.t0 < (uint64_t)ms * 1000000ull) return;
     double s = (now - P.t0) / 1e9, nf = f > P.f0 ? (double)(f - P.f0) : 0;
-    char itv[96], cpus[160], gpus[48]; vkpace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
+    char itv[96], cpus[160], gpus[48]; pn_hal_pace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
     float head; int th = pace_thermal(&head);
     int pct = adpf_plan_now(0, adpf_gpu_ok()).span_pct;
@@ -307,7 +306,7 @@ static void pace_tick(double period_s) {
     char flb[48]; if (fl < 0) snprintf(flb, sizeof flb, "%s", fk); else snprintf(flb, sizeof flb, "%s %d %% (%d)", fk, fl, flr);
     VLOG("pace up to frame %llu (%.1f s): interval %s; %.1f fps; GPU busy p50/p90 %.1f/%.1f ms, recording start to GPU end p50/p90 %.1f/%.1f ms; replay recording %.1f ms a frame (its CPU %.1f), %.0f draws; "
          "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s",
-         (unsigned long long)f, s, itv, nf / s, vkpace_pct(P.gpu_us, P.ng, 50), vkpace_pct(P.gpu_us, P.ng, 90), vkpace_pct(P.span_us, P.ns, 50), vkpace_pct(P.span_us, P.ns, 90),
+         (unsigned long long)f, s, itv, nf / s, pn_hal_pace_pct(P.gpu_us, P.ng, 50), pn_hal_pace_pct(P.gpu_us, P.ng, 90), pn_hal_pace_pct(P.span_us, P.ns, 50), pn_hal_pace_pct(P.span_us, P.ns, 90),
          nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz, th, (double)head, cpus, gpus);
     if (vka_shadow_on()) {
         static uint64_t sh_sync0, sh_skip0, sh_pg0;
@@ -328,7 +327,7 @@ static void pace_tick(double period_s) {
     { char eb[1024]; uint64_t ends = 0; vka_rp_end_stats(eb, sizeof eb, &ends);   // the window's pass ends by cause (render-graph spec "Pass end causes")
       VLOG("pass ends up to frame %llu (%.0f frames, %llu ends): %s", (unsigned long long)f, nf, (unsigned long long)ends, eb); }
     pace_cost(f, nf, draws - P.draws0, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
-    vkpace_reset(&P, now, f, draws, rec, cpu);
+    pn_hal_pace_reset(&P, now, f, draws, rec, cpu);
 }
 // nvn_present.c's time-constraint request for its acquire / present thread (Apple's THREAD_TIME_CONSTRAINT_POLICY): that thread joins the session, at display priority
 void dm_perf_time_constraint(uint64_t period_ns) {
