@@ -106,7 +106,6 @@ The tests in `engine/gfx/tests` compile the production code in directly; on Linu
 | Test | What it checks |
 |---|---|
 | `t_hmap` | Hash table |
-| `t_fstep` | The frame step controller (`nvn/nvn_fstep.h`) |
 | `t_sparse_layout`, `t_tex_layout` | Texture storage sizes and layouts (`nvn_tex.c`) against what the original driver and the games' packaged data give |
 | `t_nvn`, `t_capture`, `t_dirty_*`, `t_gfx_suspend`, `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
 

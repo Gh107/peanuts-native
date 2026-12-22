@@ -67,6 +67,22 @@
 #define PN_AUDIO_CONCEAL_MAX_CHANNELS 8
 
 /**
+ * The largest step: both games' own interval logic uses 1 to 3 (BotW clamps to [2, 3], TOTK picks 2 or 3), so their integer
+ * readers never see 4.
+ */
+#define PN_FRAME_STEP_MAX 3
+
+/**
+ * The longest hold-off, and how long a run at kmin lasts to prove its cost (vsyncs: 8 s).
+ */
+#define PN_FRAME_STEP_HOLD_MAX 480.0
+
+/**
+ * Values kept by kmin: 1 to the largest step (0 is unused).
+ */
+#define PN_FRAME_STEP_KMINS 4
+
+/**
  * The profile's `gpu_timestamps` (`DM_GAME_GPU_TS_SEGMENT`; any other value: not set).
  */
 #define PN_GPU_TS_PROFILE_SEGMENT 1
@@ -113,6 +129,34 @@ typedef enum PnAudioUpdateStep {
      */
     PnAudioUpdateStep_CatchUpDropped,
 } PnAudioUpdateStep;
+
+/**
+ * Where a probe back to kmin stands.
+ */
+typedef enum PnFrameProbe {
+    PnFrameProbe_None,
+    /**
+     * The trial in progress is a probe.
+     */
+    PnFrameProbe_Running,
+    /**
+     * A probe held, and its run at kmin has not ended yet.
+     */
+    PnFrameProbe_Held,
+} PnFrameProbe;
+
+/**
+ * What the caller's screen showed, for a game that runs ahead of it (present snapshots): a frame that runs long is absorbed
+ * there, so only what the screen shows counts.
+ */
+typedef enum PnFrameShown {
+    /**
+     * Judge lateness by the frame's time and cost.
+     */
+    PnFrameShown_Unknown,
+    PnFrameShown_OnTime,
+    PnFrameShown_Late,
+} PnFrameShown;
 
 /**
  * Driver-agnostic classification of the active GPU clock floor transport.
@@ -253,6 +297,120 @@ typedef struct PnAudioConceal {
      */
     uint32_t out_pos;
 } PnAudioConceal;
+
+/**
+ * The frame step of one game. All zero at the start; times are in vsyncs.
+ */
+typedef struct PnFrameStep {
+    /**
+     * Vsyncs each frame stays on screen. 0: no frame yet.
+     */
+    int32_t k;
+    /**
+     * The step handed to the game for the next frame: k, or k + 1 while paying back.
+     */
+    int32_t step;
+    /**
+     * The last call's kmin (a lower one takes effect at once); above the largest step while the game sets its own.
+     */
+    int32_t kmin;
+    /**
+     * Real time the game is behind.
+     */
+    double debt;
+    /**
+     * Late frames in a row.
+     */
+    int32_t late_run;
+    /**
+     * Frames in a row whose cost fits k - 1.
+     */
+    int32_t fit_run;
+    /**
+     * Frames left of a trial. 0: none.
+     */
+    int32_t trial;
+    enum PnFrameProbe probe;
+    /**
+     * Frames left of the probe's grace.
+     */
+    int32_t grace;
+    /**
+     * What a trial waits for after a step up.
+     */
+    double hold;
+    /**
+     * Time since the last step up.
+     */
+    double since;
+    /**
+     * Set by the caller (none on Android does): what a frame on time may show longer than k. One refresh on screens whose rate is not a multiple of
+     * 60; the cost keeps the plain limit.
+     */
+    double shown_slack;
+    /**
+     * Set by the caller before a call, which clears it (none on Android does).
+     */
+    enum PnFrameShown screen;
+    /**
+     * Time at kmin in a row.
+     */
+    double run;
+    /**
+     * The cost of that run's frames on time (running mean), without a probe's trial: its frames run while the clock rises.
+     */
+    double crun;
+    /**
+     * `crun` when the last run of `PN_FRAME_STEP_HOLD_MAX` or more ended in a step up or a cap change. 0: none yet.
+     */
+    double cref;
+    /**
+     * The cost of the frames on time at the longer hold `ck` (running mean), and their count.
+     */
+    double ccur;
+    int32_t ck;
+    int32_t cn;
+    /**
+     * The kmin `run`, `crun` and `cref` belong to.
+     */
+    int32_t ckmin;
+    /**
+     * `cref` of each kmin, kept while another one is in force.
+     */
+    double cref_at[PN_FRAME_STEP_KMINS];
+    /**
+     * Statistics for the log.
+     */
+    uint64_t late;
+    uint64_t paid;
+    uint64_t ups;
+    uint64_t downs;
+    uint64_t failed;
+    uint64_t probes;
+    double dropped;
+} PnFrameStep;
+
+/**
+ * The GPU's time at kmin and at the current hold. All zero at the start; times are in vsyncs.
+ *
+ * The GPU clock follows the hold too: Breath of the Wild on an iPhone went from 14.4 to about 25 ms of GPU time a frame at hold
+ * 2 with the same 4,900 draws, the CPU still on its performance cores, so its cost never fitted hold 1 again. The GPU counts
+ * as slowed when its time at a hold above kmin is at least `GPU_SLOW` times its time at kmin and it alone does not fit k - 1
+ * (a GPU at 3 ms of 17, 6 times its time on a loading screen, is not what holds a frame back).
+ */
+typedef struct PnFrameStepGpu {
+    /**
+     * At hold `k` (running mean), and its frame count.
+     */
+    double cur;
+    int32_t n;
+    int32_t k;
+    /**
+     * At each kmin (running mean). A 30 fps cap's is the time at the clock that cap left: taken as hold 1's after the cap rose,
+     * it made the same work at hold 2 look not slowed.
+     */
+    double ref_at[PN_FRAME_STEP_KMINS];
+} PnFrameStepGpu;
 
 /**
  * Stateful hysteresis controller for automatic GPU clock floor scaling.
@@ -477,6 +635,40 @@ void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
                                  uint64_t data,
                                  uint64_t gap,
                                  uint32_t ch);
+
+/**
+ * [`PnFrameStep::next`] for the C side.
+ *
+ * # Safety
+ * `s` must point to a zeroed or used [`PnFrameStep`] no other thread uses meanwhile.
+ */
+int32_t pn_sched_frame_step(struct PnFrameStep *s,
+                            double shown,
+                            double cost,
+                            int32_t kmin,
+                            int32_t kmax,
+                            int32_t fixed,
+                            bool slow);
+
+/**
+ * Whether the cost at the longer hold is the cost that held kmin (a probe without a slowed report), for the log.
+ *
+ * # Safety
+ * As for [`pn_sched_frame_step`].
+ */
+bool pn_sched_frame_step_same_cost(const struct PnFrameStep *s);
+
+/**
+ * [`PnFrameStepGpu::slowed`] for the C side.
+ *
+ * # Safety
+ * `g` must point to a zeroed or used [`PnFrameStepGpu`] no other thread uses meanwhile.
+ */
+bool pn_sched_frame_step_gpu_slowed(struct PnFrameStepGpu *g,
+                                    double gpu,
+                                    int32_t k,
+                                    int32_t kmin,
+                                    enum PnFrameProbe probe);
 
 /**
  * Initializes a [`PnGpuFloorController`] in place.

@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	nvn_fgpu_slow			moved	crates/rt-scheduler/src/frame_step.rs::slowed	crates/rt-scheduler/src/frame_step.rs::a_gpu_whose_clock_follows_the_hold_is_probed	
+function	nvn_fstep_gpu_slowed			moved	crates/rt-scheduler/src/frame_step.rs::pn_sched_frame_step_gpu_slowed	crates/rt-scheduler/src/frame_step.rs::failed_probes_leave_the_gpu_reference	
+function	nvn_fstep_next			moved	crates/rt-scheduler/src/frame_step.rs::pn_sched_frame_step	crates/rt-scheduler/src/frame_step.rs::failed_trials_spread_out	
+function	nvn_fstep_same			moved	crates/rt-scheduler/src/frame_step.rs::pn_sched_frame_step_same_cost	crates/rt-scheduler/src/frame_step.rs::the_cost_that_held_brings_60_back_after_a_hitch	

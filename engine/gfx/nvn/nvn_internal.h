@@ -19,8 +19,7 @@
 #include "../../include/pn_memory.h"   // pn_mem_dp_* (descriptor pools), pn_mem_cmd_* (rooms for empty-pool command memory grants, #807)
 #include "../tex/nvn_deswizzle.h"
 #include "nvn_gpu.h"
-#include "nvn_fstep.h"
-#include "../../include/pn_scheduler.h"   // the present pace, GPU timestamps
+#include "../../include/pn_scheduler.h"   // the present pace, the frame step, GPU timestamps
 #include "../../host/front.h"
 #include "nvn_dirty.h"
 #include "nvn_progkeys.h"   // program keys by serial

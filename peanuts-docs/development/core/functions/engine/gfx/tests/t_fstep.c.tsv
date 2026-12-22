@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	check			gone			replaced by the tests in crates/rt-scheduler/src/frame_step.rs, the same cases in Rust
+function	main			gone			replaced by the tests in crates/rt-scheduler/src/frame_step.rs, the same cases in Rust
+function	run			gone			replaced by the tests in crates/rt-scheduler/src/frame_step.rs, the same cases in Rust

@@ -5,14 +5,15 @@
 //
 // The decisions behind the runtime's threads and clocks. Mirrored from inline C: the audio
 // renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
-// watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot
-// and what GPU timestamps hold. New, with no C counterpart
+// watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
+// the frame step in whole vsyncs and what GPU timestamps hold. New, with no C counterpart
 // yet: the output's block queue depth (engine/host/hle_audio.c keeps a fixed one) and underrun
 // concealment (hle_audio.c zero-fills). The C side keeps the threads, locks, waits and calls, and
 // asks here: first as a shadow next to its own decisions, compared, then in their place.
 
 pub mod audio;
 pub mod conceal;
+pub mod frame_step;
 pub mod gpu_floor;
 pub mod gpu_timestamps;
 pub mod present;
@@ -32,6 +33,11 @@ pub use audio::{
 pub use conceal::{
     PN_AUDIO_CONCEAL_FRAMES, PN_AUDIO_CONCEAL_MAX_CHANNELS, PnAudioConceal,
     pn_sched_audio_conceal_fill,
+};
+pub use frame_step::{
+    PN_FRAME_STEP_HOLD_MAX, PN_FRAME_STEP_KMINS, PN_FRAME_STEP_MAX, PnFrameProbe, PnFrameShown,
+    PnFrameStep, PnFrameStepGpu, pn_sched_frame_step, pn_sched_frame_step_gpu_slowed,
+    pn_sched_frame_step_same_cost,
 };
 pub use gpu_floor::{
     PnGpuFloorBackend, PnGpuFloorConfig, PnGpuFloorController, PnGpuFloorDecision,

@@ -34,8 +34,6 @@ t_tex_layout: t_tex_layout.c ../nvn/nvn_tex.c ../nvn/nvn_tex.h
 	$(CC) -O1 -Wall -o $@ t_tex_layout.c ../nvn/nvn_tex.c
 t_hmap: t_hmap.c ../nvn/nvn_hmap.h
 	$(CC) -O1 -Wall -o $@ t_hmap.c
-t_fstep: t_fstep.c ../nvn/nvn_fstep.h
-	$(CC) -O1 -Wall -o $@ t_fstep.c -lm
 .PHONY: clean
 clean:
 	rm -f $(RUN_TESTS)
