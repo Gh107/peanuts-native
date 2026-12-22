@@ -4,6 +4,7 @@ DMSH_VK_BATCH	switch	`=<n>` shaders per translator call in `vk_android_build.py`
 DMSH_VK_DELTA_FROM	path	older Android shader libraries a delta update of `vk_android_build.py` may keep entries of (paths separated by `:`; each a `dmsh_vk.lib`, a `v-<V>` folder or a folder of them; default the output's other `v-<V>` folders; the app passes the pack's `shaders/`)
 DMSH_VK_KEEP	switch	`0` makes `vk_android_build.py` delete its result folder once the library is written
 DMSH_VK_LOOSE	diagnostic	`1` makes `vk_android_build.py` also write each module as `spv/<key>[_<variant>].spv` beside the library (for spirv-dis)
+DMSH_VK_NO_VAL	switch	`1` skips `spirv-val` on native post-pass modules in `vk_android_build.py` and avoids loading `libSPIRV-Tools-shared.so` at startup (Python fallback shaders are still validated lazily; `--check`, `modShaders`, and `tryAnyway` keep it `0`) [PEANUTS]
 DMSH_VK_PROCS	switch	`=<n>` worker interpreters for `vk_android_build.py` (default 1; `concurrent.interpreters` sub-interpreters of the build's own process, each with its own GIL and J / n threads; only with the library forms of the translator and the validator; the library is byte-identical for any n); the Android app sets min(big + mid cores, 4), peanuts-docs/development/android/SHADERS.md#build
 DMSH_VK_PROGRESS	path	a file `vk_android_build.py` also writes its progress to (JSON `done`, `total`, `stage`, replaced by rename)
 DMSH_VK_RAW	diagnostic	`1` stores the Android shader library's modules without zstd (`vk_android_build.py`; no delta update then)

@@ -46,6 +46,7 @@ import os
 import re
 import runpy
 import shutil
+import struct
 import sys
 import time
 from pathlib import Path
@@ -566,16 +567,69 @@ MARK = '.pn-reuse-unchecked'   # in the results folder: the keys a run kept befo
 def results_dir(out_dir): return os.environ.get('DMSH_VK_RESULTS') or os.path.join(out_dir, 'results')
 
 
+SHARD_MAGIC = b'DMVKBAT1'
+
+
+def shard_keys(path):
+    """Keys stored in a DMVKBAT1 .rb shard, or None if the shard is corrupt or truncated."""
+    try:
+        with open(path, 'rb') as f:
+            size = os.fstat(f.fileno()).st_size
+            if size < 32: return None
+            hdr = f.read(16)
+            if len(hdr) != 16 or hdr[:8] != SHARD_MAGIC: return None
+            ver, count = struct.unpack_from('<II', hdr, 8)
+            if ver != 1: return None
+            f.seek(size - 16)
+            ftr = f.read(16)
+            if len(ftr) != 16 or ftr[8:] != SHARD_MAGIC or struct.unpack_from('<Q', ftr, 0)[0] != size: return None
+            data_end = size - 16
+            if count > (data_end - 16) // 4: return None
+            off = 16
+            f.seek(off)
+            out = []
+            for _ in range(count):
+                if off + 4 > data_end: return None
+                n = struct.unpack('<I', f.read(4))[0]
+                off += 4
+                if off + n > data_end: return None
+                h = json.loads(f.read(n))
+                if not isinstance(h, dict): return None
+                k = h.get('key')
+                mods = h.get('modules')
+                if not isinstance(k, str) or not isinstance(mods, list): return None
+                mod_bytes = 0
+                for m in mods:
+                    if not isinstance(m, (list, tuple)) or len(m) != 4 or not isinstance(m[2], int) or isinstance(m[2], bool) or m[2] < 0: return None
+                    mod_bytes += m[2]
+                off += n + mod_bytes
+                if off > data_end: return None
+                f.seek(off)
+                out.append(k)
+            return out if off == data_end else None
+    except (OSError, ValueError, KeyError, TypeError, struct.error):
+        return None
+
+
 def drop_unchecked(res):
     """The kept results of a run that stopped before its check (MARK) are deleted: they are written again (seconds) if this run keeps them, and never used unchecked"""
     p = os.path.join(res, MARK)
     try: keys = json.loads(Path(p).read_text())
     except (OSError, ValueError): keys = None
     if keys is None and not os.path.exists(p): return
-    for k in keys or []:
-        if isinstance(k, str) and KEY.fullmatch(k):
-            try: os.unlink(os.path.join(res, k + '.r'))
-            except OSError: pass
+    drop = {k for k in (keys or []) if isinstance(k, str) and KEY.fullmatch(k)}
+    for k in drop:
+        try: os.unlink(os.path.join(res, k + '.r'))
+        except OSError: pass
+    try: names = os.listdir(res)
+    except OSError: names = []
+    for f in names:
+        if f.endswith('.rb'):
+            sp = os.path.join(res, f)
+            sk = shard_keys(sp)
+            if sk is None or any(k in drop for k in sk):
+                try: os.unlink(sp)
+                except OSError: pass
     try: os.unlink(p)
     except OSError: pass
     say(f'reuse: {len(keys or [])} shaders kept, or padded with kept ones, by a run that did not pass its check: deleted (kept again or translated now)')
@@ -622,6 +676,16 @@ def drop_stale(res, deps, wanted, out, kept):
         if f.endswith('.r') and KEY.fullmatch(k) and (fresh or k not in deps.stage or old['tags'].get(k) != result_tag(deps, wanted, k) or k in drop):
             try: os.unlink(os.path.join(res, f)); gone += 1
             except OSError: pass
+        elif f.endswith('.rb'):
+            sp = os.path.join(res, f)
+            if fresh:
+                try: os.unlink(sp); gone += 1
+                except OSError: pass
+            else:
+                sk = shard_keys(sp)
+                if sk is None or any(x not in deps.stage or old['tags'].get(x) != result_tag(deps, wanted, x) or x in drop for x in sk):
+                    try: os.unlink(sp); gone += len(sk) if sk else 1
+                    except OSError: pass
     if gone: say(f'reuse: {gone} results of an earlier run that this one cannot take ({"another job, or another translator" if fresh else "another part of the profile, or entries that run kept"}): deleted')
     os.makedirs(res, exist_ok=True)
     tmp = os.path.join(res, TAGS + '.tmp')
@@ -634,10 +698,19 @@ def forget_tags(res):
     """A run that does not go by these rules (PN_REUSE=0, the profile's own manifest): the entries an earlier run kept go (no translation of this one), and
     the tags too, so the next run takes none of this run's results by tags it did not write (found in review)"""
     old = read_tags(res)
-    for k in old['kept']:
-        if KEY.fullmatch(k):
-            try: os.unlink(os.path.join(res, k + '.r'))
-            except OSError: pass
+    drop = {k for k in old['kept'] if KEY.fullmatch(k)}
+    for k in drop:
+        try: os.unlink(os.path.join(res, k + '.r'))
+        except OSError: pass
+    try: names = os.listdir(res)
+    except OSError: names = []
+    for f in names:
+        if f.endswith('.rb'):
+            sp = os.path.join(res, f)
+            sk = shard_keys(sp)
+            if sk is None or any(k in drop for k in sk):
+                try: os.unlink(sp)
+                except OSError: pass
     try: os.unlink(os.path.join(res, TAGS))
     except OSError: pass
 

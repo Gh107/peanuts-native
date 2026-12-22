@@ -47,6 +47,27 @@ public final class BuildMemory {
         return new Plan(w, x, "memory " + totalMb + " MB, free " + availMb + " MB, " + k + " earlier kills: " + w + " workers, " + x + " translator calls");
     }
 
+    /**
+     * Worker and translator counts for the shaders step, where slim worker processes skip in-step validation
+     * (DMSH_VK_NO_VAL=1) and the parent loads XLATE lazily.
+     */
+    public static Plan planShaders(long totalMb, long availMb, int kills, int cpuWorkers) {
+        int w = Math.max(1, cpuWorkers), x = Math.min(w, 4);
+        if (totalMb > 0) {
+            if (totalMb >= 10000) { }
+            else if (totalMb >= 6500) { w = Math.min(w, 4); x = w; }
+            else { w = Math.min(w, 2); x = w; }
+        }
+        if (availMb > 0) {
+            if (availMb < 1200 || (totalMb > 0 && totalMb < 6500 && availMb < 1500)) { w = 1; x = 1; }
+            else if (availMb < 1800) { w = Math.min(w, 2); x = Math.min(x, 2); }
+            else if (availMb < 2500) { w = Math.min(w, 3); x = Math.min(x, 3); }
+        }
+        int k = Math.min(Math.max(kills, 0), 3);
+        for (int i = 0; i < k; i++) { w = Math.max(1, w / 2); x = Math.max(1, x / 2); }
+        return new Plan(w, x, "shader memory " + totalMb + " MB, free " + availMb + " MB, " + k + " earlier kills: " + w + " workers, " + x + " translator calls");
+    }
+
     /** A kB figure of a /proc/meminfo line ("MemTotal:  7654321 kB") in MB, 0 when it is not there */
     public static long meminfoMb(String meminfo, String key) {
         for (String l : meminfo.split("\n")) {

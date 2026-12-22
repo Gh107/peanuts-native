@@ -41,6 +41,9 @@ FIXTURE = textwrap.dedent('''
     packs = {}
     # PEANUTS begin: what pool_for and close_pool read since the worker processes (DMSH_VK_WORKER / DMSH_VK_WORKERS): none here, so the pool is the interpreters'
     VK_WORKER, VK_WORKERS = '', 1
+    _XLATE_DEFERRED, _XLATE_CHECKED = False, [True]
+    def _ensure_xlate_lib(): pass
+    def worker_check_translator(): return []
     sys.path.insert(0, os.path.dirname(TOOL)); import split_pool
     # PEANUTS end
 

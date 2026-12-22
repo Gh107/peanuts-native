@@ -1116,7 +1116,7 @@ public final class PackService extends Service {
                 String workers = String.valueOf(pyLib == null ? 1 : mem.workers);
                 String[][] env = {{"DM_GAME", title}, {"J", workers}, {"DM_SPLIT_WORKER", w}, {"LD_LIBRARY_PATH", pyLib == null ? "" : new File(pyLib).getParent()},
                         {"DM_NUP_FD", ""}, {"DM_SPLIT_RESUME", ""}, {"PN_HOLD_FILE", ""}, {"TMPDIR", getCacheDir().getPath()}, {"PN_MOD_SHADERS_WORK", new File(getCacheDir(), "mod_shaders").getPath()},
-                        {"XLATE", "libdmsh_xlate.so"}, {"SPIRV_VAL", "libSPIRV-Tools-shared.so"}, {"DMSH_VK_ZSTD_LEVEL", "3"}, {"DMSH_VK_XLATE_J", String.valueOf(Math.min(mem.xlate, 4))},
+                        {"XLATE", "libdmsh_xlate.so"}, {"SPIRV_VAL", "libSPIRV-Tools-shared.so"}, {"DMSH_VK_NO_VAL", "0"}, {"DMSH_VK_ZSTD_LEVEL", "3"}, {"DMSH_VK_XLATE_J", String.valueOf(Math.min(mem.xlate, 4))},
                         {"DMSH_VK_PROCS", String.valueOf(mem.workers)}, {"DMSH_VK_WORKER", w}, {"DMSH_VK_WORKERS", workers}};
                 for (String[] kv : env) PackEngine.setenv(kv[0], kv[1]);
                 int ok = 0;
@@ -1357,12 +1357,17 @@ public final class PackService extends Service {
             for (ShaderResults.Failed f : again) b.append("[retry] translating again, it failed before: ").append(f).append('\n');
             if (b.length() > 0) Files.write(log.toPath(), b.toString().getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
-        // PEANUTS: worker counts for this phone's memory (BuildMemory): 16 GB keeps CpuCores' count and 4 translator calls, an 8 GB phone 2 and 2, each earlier kill of this
+        // PEANUTS: worker counts for this phone's memory (BuildMemory): 16 GB keeps CpuCores' count and 4 translator calls, an 8 GB phone 2 and 2
+        // (planShaders() allows up to 4 on 8 GB for non-checking, non-tryAnyway shaders with DMSH_VK_NO_VAL=1), each earlier kill of this
         // job's process in this step halves them (Job.memLevel(step)). ondevice/env.txt BUILD_RAM_MB=<mb> stands in for the phone's total memory (a test of the 8 GB plan on a larger phone)
         String meminfo = BuildMemory.readMeminfo();
         long ramMb = PackJobPlanner.readBuildRamOverrideMb(new File(od, "env.txt"), BuildMemory.meminfoMb(meminfo, "MemTotal"));
         long availMb = BuildMemory.meminfoMb(meminfo, "MemAvailable");
-        final BuildMemory.Plan mem = BuildMemory.plan(ramMb, availMb, j.memLevel(s), engine.simulated() ? 4 : CpuCores.shaderWorkers());
+        final int cpuWorkers = engine.simulated() ? 4 : CpuCores.shaderWorkers();
+        final boolean noVal = s.equals("shaders") && !checking && !j.tryAnyway();
+        final BuildMemory.Plan mem = noVal
+                ? BuildMemory.planShaders(ramMb, availMb, j.memLevel(s), cpuWorkers)
+                : BuildMemory.plan(ramMb, availMb, j.memLevel(s), cpuWorkers);
         final boolean besideCap = beside != null && besideWorkers > 0 && beside.process.isAlive() && !s.equals("rewrite");   // PEANUTS: PN_REWRITE_BESIDE_MEASURED: the workers that fit beside the rewrite
         final int shaderWorkers = besideCap ? Math.min(mem.workers, besideWorkers) : mem.workers;
         int workers = PackJobPlanner.computeGeneralWorkers(Runtime.getRuntime().availableProcessors(), mem.workers);
@@ -1445,6 +1450,7 @@ public final class PackService extends Service {
         PackEngine.setenv("PN_REUSE_DIR", new File(getNoBackupFilesDir(), "reuse/" + j.titleId()).getPath());   // the records of shader_reuse.py and rewrite_reuse.py (and the profile copy), kept across jobs (issue #120)
         PackEngine.setenv("XLATE", "libdmsh_xlate.so");
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
+        PackEngine.setenv("DMSH_VK_NO_VAL", noVal ? "1" : "0");
         // a library without every shader is a failed step, never a finished one; with Try anyway (the player's choice, warned that parts may not show) it is written
         PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");
         PackEngine.setenv("DMSH_VK_ZSTD_LEVEL", "3");   // PEANUTS: the library's modules at zstd 3 (level 19 was half of the shaders step; level 6 was still 24 % of the shader workers' CPU on an AYN Thor, 2026-11-28 profile: the phone's _zstd is far slower than a PC's); about 3x faster than 6 for a library about 5 % larger, the same SPIR-V (vk_android_build.py ZSTD_LEVEL)
@@ -1476,6 +1482,7 @@ public final class PackService extends Service {
             PackEngine.setenv(ea.key, capped(ea.key, ea.value, shaderWorkers, besideCap ? Math.min(mem.xlate, besideWorkers) : mem.xlate));   /* PEANUTS: an env.txt count never goes over the memory plan */
             Files.write(log.toPath(), ("[env.txt] " + ea.trimmedLine + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
+        if (checking) PackEngine.setenv("DMSH_VK_NO_VAL", "0");   // keep checking validated even if env.txt sets DMSH_VK_NO_VAL=1
         if (s.equals("shaders") && !checking) { j.shadersMissing(0, 0); j.shadersFailed(0, 0); }   // the step's own count (Tail), not an earlier run's // shadersFailed; !checking
         Tail tail = new Tail(j, checking ? "check" : s, log);   // the check's progress goes to a step of its own, not the done shaders step's
         tail.start();

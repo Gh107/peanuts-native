@@ -1215,5 +1215,94 @@ class ReplacedCheck(unittest.TestCase):
         self.assertTrue(a.exists())
 
 
+class Shards(Base):
+    """DMVKBAT1 .rb batch shard cleanup in shader_reuse.py (drop_unchecked, drop_stale fresh & partial, forget_tags)."""
+
+    def write_rb(self, path, entries):
+        """entries: [(key, bytes_payload)]"""
+        total = 16
+        chunks = []
+        for k, payload in entries:
+            h = {'key': k, 'st': 'ok', 'modules': [[0, len(payload), len(payload), 0]]}
+            j = json.dumps(h, separators=(',', ':')).encode('utf-8')
+            chunks.append(struct.pack('<I', len(j)) + j + payload)
+            total += 4 + len(j) + len(payload)
+        total += 16
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(sr.SHARD_MAGIC + struct.pack('<II', 1, len(entries)) + b''.join(chunks) + struct.pack('<Q', total) + sr.SHARD_MAGIC)
+
+    def test_shard_keys_and_corrupt(self):
+        k1, k2 = '00000000000000a1', '00000000000000a2'
+        sp = self.res / 'b_test.rb'
+        self.write_rb(sp, [(k1, b'1234'), (k2, b'567890')])
+        self.assertEqual(sr.shard_keys(str(sp)), [k1, k2])
+        good = sp.read_bytes()
+        for bad in (good[:10], b'BADMAGIC' + good[8:], good[:-4], good + b'\0'):
+            sp.write_bytes(bad)
+            self.assertIsNone(sr.shard_keys(str(sp)))
+
+    def test_drop_unchecked_removes_matching_and_corrupt_shards(self):
+        k_bad, k_ok, k_other = '00000000000000b1', '00000000000000b2', '00000000000000b3'
+        self.res.mkdir(parents=True, exist_ok=True)
+        s_hit = self.res / 'b_hit.rb'
+        s_keep = self.res / 'b_keep.rb'
+        s_corrupt = self.res / 'b_corrupt.rb'
+        self.write_rb(s_hit, [(k_bad, b'1234'), (k_other, b'5678')])
+        self.write_rb(s_keep, [(k_ok, b'abcd')])
+        s_corrupt.write_bytes(b'not a shard')
+        (self.res / sr.MARK).write_text(json.dumps([k_bad]), encoding='utf-8')
+        sr.drop_unchecked(str(self.res))
+        self.assertFalse(s_hit.exists())
+        self.assertFalse(s_corrupt.exists())
+        self.assertTrue(s_keep.exists())
+        self.assertFalse((self.res / sr.MARK).exists())
+
+    def test_drop_stale_fresh_and_partial(self):
+        self.profile(vs=2, ps=2)
+        game = sr.load_modules()[0]
+        g = game.load()
+        deps = sr.Deps(g, str(self.pkg), VERSION, b'')
+        self.res.mkdir(parents=True, exist_ok=True)
+        s_kept = self.res / 'b_kept.rb'
+        s_clean = self.res / 'b_clean.rb'
+        s_corrupt = self.res / 'b_corrupt.rb'
+        self.write_rb(s_kept, [(self.ps[0], b'1234'), (self.ps[1], b'5678')])
+        self.write_rb(s_clean, [(self.vs[0], b'aaaa')])
+        s_corrupt.write_bytes(b'bad')
+        out = os.path.realpath(str(self.out))
+        # Seed tags as a previous run from the same out with ps[0] kept under hash '1'*16
+        tags = {k: sr.result_tag(deps, None, k) for k in deps.stage}
+        saved_tree = sr.translator_tree
+        sr.translator_tree = lambda: 'a' * 16
+        try:
+            (self.res / sr.TAGS).write_text(json.dumps({'out': out, 'tree': 'a' * 16, 'kept': {self.ps[0]: '1' * 16}, 'tags': tags}), encoding='utf-8')
+            # partial: ps[0] no longer kept -> s_kept & s_corrupt deleted, s_clean kept
+            sr.drop_stale(str(self.res), deps, None, out, {})
+            self.assertFalse(s_kept.exists())
+            self.assertFalse(s_corrupt.exists())
+            self.assertTrue(s_clean.exists())
+            # fresh: different out folder -> s_clean deleted too
+            sr.drop_stale(str(self.res), deps, None, out + '_other', {})
+            self.assertFalse(s_clean.exists())
+        finally:
+            sr.translator_tree = saved_tree
+
+    def test_forget_tags_removes_kept_and_corrupt_shards(self):
+        k_kept, k_other = '00000000000000c1', '00000000000000c2'
+        self.res.mkdir(parents=True, exist_ok=True)
+        s_kept = self.res / 'k_0.rb'
+        s_other = self.res / 'b_other.rb'
+        s_corrupt = self.res / 'b_bad.rb'
+        self.write_rb(s_kept, [(k_kept, b'1234')])
+        self.write_rb(s_other, [(k_other, b'5678')])
+        s_corrupt.write_bytes(b'corrupt')
+        (self.res / sr.TAGS).write_text(json.dumps({'out': 'x', 'kept': {k_kept: '1' * 16}, 'tags': {}}), encoding='utf-8')
+        sr.forget_tags(str(self.res))
+        self.assertFalse(s_kept.exists())
+        self.assertFalse(s_corrupt.exists())
+        self.assertTrue(s_other.exists())
+        self.assertFalse((self.res / sr.TAGS).exists())
+
+
 if __name__ == '__main__':
     unittest.main()
