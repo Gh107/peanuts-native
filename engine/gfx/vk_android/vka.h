@@ -77,9 +77,7 @@ static inline int vka_red_repeat(void) { return 1; }
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
 extern vka_fns vk;   // a missing optional entry point is NULL
 
-// VKA_ENV caches a numeric switch per site (unset or empty uses the gated default).
-// Live controls bump vka_env_gen at a frame boundary. vka_env_slow serializes refreshes
-// so a stale reader cannot overwrite a newer generation. Register fixed sizes in vka_ctl.c's restart-only table.
+// VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in vka_ctl.c.
 typedef struct { _Atomic uint32_t gen; _Atomic double v; } vka_envc;
 extern _Atomic uint32_t vka_env_gen;
 double vka_env_slow(vka_envc *c, const char *key, double def);
@@ -99,8 +97,7 @@ static inline const char *vka_env_str_c(vka_ctlenv_strc *c, const char *key) {
     return c->gen == g ? (c->set ? c->v : NULL) : vka_env_str_slow(c, g, key);
 }
 #define VKA_ENV_STR(key) ({ static _Thread_local vka_ctlenv_strc c_; vka_env_str_c(&c_, key); })
-// The window the log diagnostics share (DM_VK_SB_PEEK, DM_VK_UB_PEEK, DM_VK_TEX_PEEK, DM_VK_RANGE_WATCH, DM_VK_ZLOG, the report counter log): lines are logged from frame
-// DM_VK_LOG_FROM (default 0) and at most DM_VK_LOG_LINES of them (each diagnostic's own default, def, when unset)
+// Log window shared by DM_VK_SB_PEEK/UB_PEEK/TEX_PEEK/RANGE_WATCH/ZLOG and report counters (from DM_VK_LOG_FROM, at most DM_VK_LOG_LINES).
 #define VKA_LOG_FROM() ((uint64_t)VKA_ENV("DM_VK_LOG_FROM", 0))
 #define VKA_LOG_LINES(def) VKA_ENV("DM_VK_LOG_LINES", def)
 // One option of a switch whose value is "<first>[,name=<number>...]" (the first token is what VKA_ENV reads): VKA_ENV_OPT(<switch>, "name", def) is the number after name= (def when the
@@ -191,11 +188,9 @@ struct AHardwareBuffer *vka_gl_ahb(uint64_t serial);   // the AHardwareBuffer of
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 VkResult vka_submit(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal);
 VkResult vka_submit_fence(VkCommandBuffer cb, uint64_t signal, VkFence fence, uint64_t gate);   // (vka_exec.c: an unsignalled commit's own fence; gate: the gate value it waits for, 0 = none)
-// Gates (vka_dev.c): the GPU waits for an event word the CPU sets (vka_qsched.h "Waits for the CPU"). vka_gate_add: a gate on word w (the NVN predicate mode / value) for the
-// submission of fence, returns the gate semaphore value the replay's next submission waits for (0: none made, park instead); park_ns: its time (0: none).
-// vka_gate_poll: open the gates that hold now (in order; any thread: nvnEventSignal calls it). vka_gate_cpu_wait: a CPU thread is about to wait for fence: the gates
-// before it open (the GPU would wait for that thread). vka_gate_banned: w's gate ran out of time (park it instead). *ev: the gate's host event (VK_NULL_HANDLE: none), set
-// when the gate opens; the gated work waits for it with the host's writes in its scope (vka_exec.c vka_rp_gate), destroyed once fence is done
+// Gates (vka_dev.c, vka_qsched.h): event wait gate for fence; returns semaphore value (0: park instead).
+// vka_gate_poll opens ready gates; vka_gate_cpu_wait opens gates before fence; vka_gate_banned marks timed-out words.
+// *ev (optional host event) is signalled on open and destroyed once fence completes.
 VkSemaphore vka_gate_sem(void);
 uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint64_t fence, uint64_t park_ns, VkEvent *ev);
 void vka_gate_poll(void);
@@ -246,6 +241,7 @@ void vka_after_drain(void);                                      // drain ready 
 int vka_hal_bcn_astc(void);                                      // HAL decision for GPU BCn -> ASTC 4x4 transcoding (vka_hal.c)
 int vka_bcn_astc_init(void);                                     // GPU BCn -> ASTC 4x4 transcoder (vka_bcn_fallback.c)
 void vka_bcn_astc_destroy(void);
+void vka_bcn_astc_prewarm_async(void);
 int vka_bcn_astc_dispatch(
     VkCommandBuffer cb,
     int nvn_format,
@@ -752,6 +748,10 @@ VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay);   // a 
 VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask);   // with vka_shader_img_module's module; VK_NULL_HANDLE = none (then the base one)   // fmask / h4mask / h2mask (vka_spv_img_floatize)
 void vka_pso_save(int force);         // the VkPipelineCache and the prewarm list to the app's files (DM_TEMP): due DM_VK_PCACHE_SAVE_S after the last save, on the saver thread; force 1 = now, on the caller's; 2 = after a slow pipeline (due 3 s after the last save)
 void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns);   // cumulative: time saving the cache (saver thread), the frame path's waits for a prewarm thread making the same pipeline
+VkPipelineCache vka_pso_cache(void);
+void vka_pso_cache_note_made(uint64_t build_ns);
+int vka_pso_compile_enter(int frame, const _Atomic int *abort);
+void vka_pso_compile_leave(int tok);
 double vka_gpu_span_ms(uint64_t f);   // frame f's submissions from first part's start to last part's end (vka_exec.c); -1 = not in yet
 
 // ---------- Draws and dispatches (vka_draw.c) ----------
