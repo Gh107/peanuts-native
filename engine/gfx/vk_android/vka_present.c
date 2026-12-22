@@ -1,7 +1,7 @@
 // The present: the launcher's ANativeWindow (nxhost_set_window) → VkSurfaceKHR → a FIFO swapchain, and a present thread that blits the game's window texture into it.
 // The game's QueuePresentTexture only enqueues (gpb_present returns a ticket); AcquireTexture waits for the ticket of the image it hands out (gpb_present_wait).
 // The blit keeps the texture's bytes as they are (8-bit sRGB textures are stored as UNORM, vka_tex.c) into an R8G8B8A8_UNORM swapchain,
-// letterboxed to the window (or stretched over it: DM_VK_STRETCH, vka_present_fit.h), flipped when the window origin is lower left. Pre-rotation: when the surface's currentTransform is a rotation (a phone held in landscape whose panel
+// letterboxed to the window (or stretched over it: DM_VK_STRETCH, pn_gpu_hal.h), flipped when the window origin is lower left. Pre-rotation: when the surface's currentTransform is a rotation (a phone held in landscape whose panel
 // is portrait), the swapchain takes it as its preTransform and the panel's own orientation, and a small draw (vka_present_rot.h) copies the picture rotated, so the compositor
 // shows the image as it is instead of rotating every frame; a change of rotation (the phone turned over) recreates the swapchain. DM_VK_PRETRANSFORM=0 leaves the rotation to
 // the compositor. Pacing: FIFO, and with VK_GOOGLE_display_timing each image is shown for at least its present period (a 30 fps game on a 60 Hz panel, a 60 fps game on a
@@ -19,8 +19,6 @@
 #if __has_include("game_profile.h")
 #include "game_profile.h"
 #endif
-#include "vka_present_fit.h"
-#include "vka_acqwait.h"
 #include "vka_ovl.h"
 #include "vka_panel.h"   // PEANUTS: the panel's measured refresh grid (DM_VK_PACE_PANEL, DM_VK_PRESENT_GRID)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -114,7 +112,7 @@ static VkCommandPool g_ppool; static unsigned g_fi;
 static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns;
 static uint64_t g_fg_acq_ns, g_fg_gpu_ns;   // present-thread only: swapchain acquire and game GPU-fence waits over one game frame
 static int g_recreate;
-static int g_acq_to;   // acquires that timed out in a row (vka_acqwait.h)
+static int g_acq_to;   // acquires that timed out in a row (pn_gpu_hal.h)
 static struct { uint64_t n; double t; } g_pres[PRING];
 static VkSurfaceTransformFlagBitsKHR g_pre = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;   // the swapchain's preTransform
 static VkImageView g_sview[MAXIMG];   // the swapchain images as colour attachments (pre-rotation, FSR, the overlay)
@@ -145,9 +143,9 @@ static int picture_size(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *live = vka_rt_live();
     int pct = live ? (int)atomic_load_explicit(&live->picture_size_pct, memory_order_acquire) : 100;
-    return vka_fit_size(pct);
+    return pn_hal_fit_size(pct);
 #else
-    return vka_fit_size(100);
+    return pn_hal_fit_size(100);
 #endif
 }   // the in-game panel's Picture size, % of the fitted (or stretched) size
 static int rot_wanted(void) {
@@ -1082,8 +1080,8 @@ static int present_one(const pq_item *it) {
     g_fg_acq_ns += acq_dt;   // per-game-frame swapchain acquire wait
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { g_recreate = 1; vka_tex_drop(im); return 0; }
     if (r == VK_SUBOPTIMAL_KHR) suboptimal();   // presented this once; the next present recreates when the size or the rotation changed
-    if (vka_acq_timeout(&g_acq_to, r == VK_TIMEOUT)) {   // the presentation engine gives no image back: a new swapchain at the next present (vka_acqwait.h)
-        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR timed out %d times in a row: a new swapchain", VKA_ACQ_TIMEOUTS);
+    if (pn_hal_acq_timeout(&g_acq_to, r == VK_TIMEOUT)) {   // the presentation engine gives no image back: a new swapchain at the next present (pn_gpu_hal.h)
+        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR timed out %d times in a row: a new swapchain", PN_HAL_ACQ_TIMEOUTS);
         g_recreate = 1;
     }
     if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("vkAcquireNextImageKHR");
@@ -1112,7 +1110,7 @@ static int present_one(const pq_item *it) {
         if (aw > 0 && ah > 0) fw = (int)((long)ch * (long)aw / (long)ah);
     }
 #endif
-    int fr[4]; vka_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
+    int fr[4]; pn_hal_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
     int dx = fr[0], dy = fr[1], dw = fr[2], dh = fr[3];
     static VkFormat s_last_fmt; static VkFormatProperties s_last_fp;
     VkFormatProperties fp = {0};

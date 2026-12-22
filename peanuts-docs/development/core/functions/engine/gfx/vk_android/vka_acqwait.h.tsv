@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_acq_timeout			moved	crates/rt-gpu-hal/src/present_policy.rs::pn_hal_acq_timeout	crates/rt-gpu-hal/src/present_policy.rs::acq_timeout_triggers_at_threshold_and_resets	The replay calls the Rust rule directly.

@@ -14,6 +14,7 @@ pub mod guard;
 pub mod hal;
 pub mod live;
 pub mod prep_guard;
+pub mod present_policy;
 
 pub use adaptive::{
     adapt_init, adapt_step, pn_hal_adapt_init, pn_hal_adapt_step, PN_PSI_UNKNOWN, PnAdaptiveAdvice,
@@ -42,6 +43,9 @@ pub use caps_off::{
     PN_CAP_OFF_LOGIC_OP, PN_CAP_OFF_NULL_DESC,
 };
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
+pub use present_policy::{
+    pn_hal_acq_timeout, pn_hal_fit_rect, pn_hal_fit_size, PN_HAL_ACQ_TIMEOUTS,
+};
 pub use prep_guard::{
     pn_prep_budget_step, pn_prep_gone, pn_prep_gone_any, pn_prep_open, pn_prep_skip, pn_prep_slot,
     pn_prep_threads, prep_budget_step, prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram,

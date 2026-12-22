@@ -1,6 +1,6 @@
 // The Android host's pure input part (android/input_map.c), on the Mac: gamepad key and axis mapping, the on-screen controls and touchscreen routing, the sensor frame, shakes
 #include "android/input_map.c"
-#include "../../gfx/vk_android/vka_present_fit.h"
+#include "../../include/pn_gpu_hal.h"
 #include <stdio.h>
 
 static int fails;
@@ -373,17 +373,17 @@ static void t_map(void) {
 }
 static void t_fit(void) {
     int r[4];
-    vka_fit_rect(2400, 1080, 1920, 1080, 0, 100, 5000, 5000, r); CHECK(r[0] == 240 && r[1] == 0 && r[2] == 1920 && r[3] == 1080, "fit, centred: %d %d %d %d", r[0], r[1], r[2], r[3]);
-    vka_fit_rect(2400, 1080, 1920, 1080, 0, 100, 0, 5000, r); CHECK(r[0] == 0, "placed left");
-    vka_fit_rect(1200, 900, 1920, 1080, 0, 100, 5000, 5000, r); CHECK(r[0] == 0 && r[1] == 112 && r[2] == 1200 && r[3] == 675, "4:3, bars top and bottom: %d %d %d %d", r[0], r[1], r[2], r[3]);
-    vka_fit_rect(1200, 900, 1920, 1080, 1, 100, 5000, 5000, r); CHECK(r[0] == 0 && r[1] == 0 && r[2] == 1200 && r[3] == 900, "stretch fills");
-    vka_fit_rect(1920, 1080, 0, 0, 0, 100, 5000, 5000, r); CHECK(r[2] <= 1920 && r[3] <= 1080, "no crop: inside the display");
+    pn_hal_fit_rect(2400, 1080, 1920, 1080, 0, 100, 5000, 5000, r); CHECK(r[0] == 240 && r[1] == 0 && r[2] == 1920 && r[3] == 1080, "fit, centred: %d %d %d %d", r[0], r[1], r[2], r[3]);
+    pn_hal_fit_rect(2400, 1080, 1920, 1080, 0, 100, 0, 5000, r); CHECK(r[0] == 0, "placed left");
+    pn_hal_fit_rect(1200, 900, 1920, 1080, 0, 100, 5000, 5000, r); CHECK(r[0] == 0 && r[1] == 112 && r[2] == 1200 && r[3] == 675, "4:3, bars top and bottom: %d %d %d %d", r[0], r[1], r[2], r[3]);
+    pn_hal_fit_rect(1200, 900, 1920, 1080, 1, 100, 5000, 5000, r); CHECK(r[0] == 0 && r[1] == 0 && r[2] == 1200 && r[3] == 900, "stretch fills");
+    pn_hal_fit_rect(1920, 1080, 0, 0, 0, 100, 5000, 5000, r); CHECK(r[2] <= 1920 && r[3] <= 1080, "no crop: inside the display");
     // Picture size: a share of the fitted (or stretched) rectangle, its aspect kept, placed in the larger free space (PictureFit.rect is the launcher's twin)
-    vka_fit_rect(2400, 1080, 1920, 1080, 0, 80, 5000, 5000, r); CHECK(r[0] == 432 && r[1] == 108 && r[2] == 1536 && r[3] == 864, "80 %%, centred: %d %d %d %d", r[0], r[1], r[2], r[3]);
-    vka_fit_rect(2400, 1080, 1920, 1080, 0, 80, 5000, 0, r); CHECK(r[1] == 0 && r[0] == 432, "80 %%, top: %d %d", r[0], r[1]);
-    vka_fit_rect(1200, 900, 1920, 1080, 1, 50, 5000, 5000, r); CHECK(r[0] == 300 && r[1] == 225 && r[2] == 600 && r[3] == 450, "stretch at 50 %%: %d %d %d %d", r[0], r[1], r[2], r[3]);
-    vka_fit_rect(2400, 1080, 1920, 1080, 0, 10, 5000, 5000, r); CHECK(r[2] == 960 && r[3] == 540, "below 50 %% reads as 50: %d %d", r[2], r[3]);
-    vka_fit_rect(2400, 1080, 1920, 1080, 0, 0, 5000, 5000, r); CHECK(r[2] == 1920 && r[3] == 1080, "0 (unset) reads as 100");
+    pn_hal_fit_rect(2400, 1080, 1920, 1080, 0, 80, 5000, 5000, r); CHECK(r[0] == 432 && r[1] == 108 && r[2] == 1536 && r[3] == 864, "80 %%, centred: %d %d %d %d", r[0], r[1], r[2], r[3]);
+    pn_hal_fit_rect(2400, 1080, 1920, 1080, 0, 80, 5000, 0, r); CHECK(r[1] == 0 && r[0] == 432, "80 %%, top: %d %d", r[0], r[1]);
+    pn_hal_fit_rect(1200, 900, 1920, 1080, 1, 50, 5000, 5000, r); CHECK(r[0] == 300 && r[1] == 225 && r[2] == 600 && r[3] == 450, "stretch at 50 %%: %d %d %d %d", r[0], r[1], r[2], r[3]);
+    pn_hal_fit_rect(2400, 1080, 1920, 1080, 0, 10, 5000, 5000, r); CHECK(r[2] == 960 && r[3] == 540, "below 50 %% reads as 50: %d %d", r[2], r[3]);
+    pn_hal_fit_rect(2400, 1080, 1920, 1080, 0, 0, 5000, 5000, r); CHECK(r[2] == 1920 && r[3] == 1080, "0 (unset) reads as 100");
 }
 int main(void) {
     t_map(); t_map_over(); t_fit();

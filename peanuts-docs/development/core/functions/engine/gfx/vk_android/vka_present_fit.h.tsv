@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_fit_size			moved	crates/rt-gpu-hal/src/present_policy.rs::pn_hal_fit_size	crates/rt-gpu-hal/src/present_policy.rs::fit_size_clamps_and_normalizes	The replay calls the Rust rule directly.
+function	vka_fit_rect			moved	crates/rt-gpu-hal/src/present_policy.rs::pn_hal_fit_rect	crates/rt-gpu-hal/src/present_policy.rs::fit_rect_picture_fit_parity	The replay calls the Rust rule directly.

@@ -229,6 +229,11 @@
 
 #define PN_PREP_ACT_STOP (1 << 5)
 
+/**
+ * Consecutive `VK_TIMEOUT` acquire results before recreating the swapchain.
+ */
+#define PN_HAL_ACQ_TIMEOUTS 3
+
 enum PnThermalLevel
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -1292,6 +1297,50 @@ bool pn_prep_skip(uint64_t h);
  * `in_ptr` must be null or point to a valid, aligned `PnPrepBudgetInput`.
  */
 struct PnPrepBudgetDecision pn_prep_budget_step(const struct PnPrepBudgetInput *in_ptr);
+
+/**
+ * Track consecutive `VK_TIMEOUT` results from `vkAcquireNextImageKHR`.
+ *
+ * Resets `*n` to `0` when `timed_out` is `false`. Otherwise increments `*n`
+ * (saturating on overflow); once `*n` reaches [`PN_HAL_ACQ_TIMEOUTS`], resets
+ * `*n` to `0` and returns `true` so the caller recreates the swapchain.
+ * Returns `false` if `n` is null.
+ *
+ * # Safety
+ * `n` must be null or point to a valid, writable `i32`.
+ */
+bool pn_hal_acq_timeout(int32_t *n, bool timed_out);
+
+/**
+ * Normalize a picture-size percentage into `[50, 100]`.
+ *
+ * Values `<= 0` or `> 100` mean unset and resolve to `100`; values in
+ * `1..50` clamp up to `50`.
+ */
+int32_t pn_hal_fit_size(int32_t pct);
+
+/**
+ * Compute the destination rectangle `[x, y, w, h]` for the presented picture
+ * within a display of size `ew x eh` from a source crop of size `cw x ch`.
+ *
+ * Fit (the default) preserves the crop's aspect ratio at the largest size that
+ * fits inside `ew x eh`; `stretch` fills the whole display; `size_pct` (normalized
+ * by [`pn_hal_fit_size`]) then scales the rectangle; and `(place_x, place_y)`
+ * place it in the free space in `1/10000` units (`5000` = centred).
+ * Does nothing if `out_r` is null.
+ *
+ * # Safety
+ * `out_r` must be null or point to at least 4 writable `i32` elements.
+ */
+void pn_hal_fit_rect(int32_t ew,
+                     int32_t eh,
+                     int32_t cw,
+                     int32_t ch,
+                     bool stretch,
+                     int32_t size_pct,
+                     int32_t place_x,
+                     int32_t place_y,
+                     int32_t *out_r);
 
 #ifdef __cplusplus
 }  // extern "C"
