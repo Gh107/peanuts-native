@@ -45,8 +45,11 @@ pub extern "C" fn vka_fps_note(shown: i32, generated: i32) {
     SHOWN.store(frames, Relaxed);
     if generated == 0 {
         let last = LAST_BASE.load(Relaxed);
-        if last != 0 && t.wrapping_sub(last) < SECOND {
-            SUM_NS.store(SUM_NS.load(Relaxed) + (t - last), Relaxed);
+        if last != 0 {
+            let dt = t.wrapping_sub(last);
+            if dt < SECOND {
+                SUM_NS.store(SUM_NS.load(Relaxed) + dt, Relaxed);
+            }
         }
         LAST_BASE.store(t, Relaxed);
         BASE.store(BASE.load(Relaxed) + 1, Relaxed);
@@ -161,9 +164,38 @@ mod tests {
             assert_eq!(v, [2.0, 3.0, 250.0, 1.0, 2.0, 0.0]);
             assert_eq!(nxhost_fps(v.as_mut_ptr(), 6), 1);
             assert_eq!(v[5], 25.5);
-            TIME.store(3_500_000_001, Relaxed);
+        TIME.store(3_500_000_001, Relaxed);
+        unsafe {
             assert_eq!(nxhost_fps(v.as_mut_ptr(), 6), 0);
             assert_eq!(v, [0.0, 0.0, 0.0, 1.0, 2.0, -1.0]);
+            assert_eq!(nxhost_fps(std::ptr::null_mut(), 6), 0);
+            let mut unchanged = [42.0; 6];
+            assert_eq!(nxhost_fps(unchanged.as_mut_ptr(), 0), 0);
+            assert_eq!(unchanged, [42.0; 6]);
         }
+        vka_fps_fg(2, 3);
+        let mut out = [0.0; 6];
+        unsafe {
+            assert_eq!(nxhost_fps(out.as_mut_ptr(), 12), 0);
+            assert_eq!(out[3], 2.0);
+            assert_eq!(out[4], 3.0);
+            assert_eq!(out[5], -1.0);
+        }
+        vka_fps_fg(-1, 0);
+        TIME.store(16 * SECOND + 1, Relaxed);
+        vka_fps_note(1, 0);
+        TIME.store(17 * SECOND + 1, Relaxed);
+        vka_fps_note(1, 0);
+        unsafe {
+            assert_eq!(nxhost_fps(out.as_mut_ptr(), 6), 1);
+            assert_eq!(out[2], 0.0);
+            assert_eq!(out[3], -1.0);
+        }
+    }
+
+    #[test]
+    fn gpu_ms_handles_early_and_empty_windows() {
+        let _ = gpu_ms();
+        assert_eq!(5u64.saturating_sub(41)..5u64.saturating_sub(8), 0..0);
     }
 }

@@ -181,6 +181,9 @@ mod platform {
         let keep = [
             plat_slots_own as *const () as usize,
             crash_install as *const () as usize,
+            rt_framegen::vka_fps_fg as *const () as usize,
+            rt_framegen::vka_fps_note as *const () as usize,
+            rt_framegen::nxhost_fps as *const () as usize,
         ];
         std::hint::black_box((keep, &rt_keep::KEEP));
     }
