@@ -192,7 +192,7 @@
       "platform_lines": 11,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": 2529,
+    "engine/gfx/vk_android/vka_exec.c": 2528,
     "engine/gfx/vk_android/vka_extents.h": 60,
     "engine/gfx/vk_android/vka_fd_alias.h": 149,
     "engine/gfx/vk_android/vka_fg_backend.h": {
@@ -285,7 +285,7 @@
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_present_sgsr.h": 844,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
-    "engine/gfx/vk_android/vka_pso.c": 3851,
+    "engine/gfx/vk_android/vka_pso.c": 3849,
     "engine/gfx/vk_android/vka_psogate.h": 73,
     "engine/gfx/vk_android/vka_psoguard.h": 13,
     "engine/gfx/vk_android/vka_psosync.h": 53,
@@ -309,7 +309,6 @@
       "exception": "L8 dead-store pass-query wrapper (pn_rg_plan_dead_store) forwarding rt-rendergraph decisions to vka_draw.c"
     },
     "engine/gfx/vk_android/vka_rt_config.c": 163,
-    "engine/gfx/vk_android/vka_sampfilter.h": 20,
     "engine/gfx/vk_android/vka_selftest.c": {
       "ceiling": 250,
       "exception": "PR #65 DrawTexture and UBO rounding via Rust; closing #endif for __ANDROID__"
@@ -327,8 +326,7 @@
     "engine/gfx/vk_android/vka_t2tpath.h": 39,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
-    "engine/gfx/vk_android/vka_tex.c": 6190,
-    "engine/gfx/vk_android/vka_texcontent.h": 30,
+    "engine/gfx/vk_android/vka_tex.c": 6188,
     "engine/gfx/vk_android/vka_texfollow.h": 109,
     "engine/gfx/vk_android/vka_texown.h": 30,
     "engine/gfx/vk_android/vka_tf.c": 314,
