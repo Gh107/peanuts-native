@@ -13,7 +13,11 @@
 pub mod audio;
 pub mod conceal;
 pub mod gpu_floor;
+pub mod latency;
+mod latency_gpu;
+pub mod latency_host;
 pub mod watchdog;
+pub use latency::*;
 
 pub use audio::{
     PN_AUDIO_DEPTH_DEFAULT_MAX, PN_AUDIO_DEPTH_DEFAULT_MIN, PN_AUDIO_DEPTH_RAISE_AT,

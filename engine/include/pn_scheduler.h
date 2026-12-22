@@ -67,6 +67,27 @@
 #define PN_AUDIO_CONCEAL_MAX_CHANNELS 8
 
 /**
+ * Capacity of the standalone benchmark's draw command buffer.
+ */
+#define PN_LATENCY_MAX_DRAWS 64
+
+/**
+ * Pad sources past the eight players: both are player one's.
+ */
+#define PN_LATENCY_KEYBOARD 8
+
+#define PN_LATENCY_COMPANION 9
+
+/**
+ * Input kinds: press, stick and release; motion; touch.
+ */
+#define PN_LATENCY_PAD 19
+
+#define PN_LATENCY_MOTION 4
+
+#define PN_LATENCY_TOUCH 8
+
+/**
  * Sleep between looks while the watchdog is on (a new test period takes effect at once).
  */
 #define PN_WATCHDOG_FAST_SLICE_MS 50
@@ -330,6 +351,31 @@ typedef struct PnGpuFloorStats {
 } PnGpuFloorStats;
 
 /**
+ * Same workload for both drivers and both scheduling modes. The first draw
+ * must stay unchanged for the ordinary graphics self-test readback checks.
+ */
+typedef struct PnLatencyScene {
+    uint32_t draws;
+    uint32_t instances;
+    bool green;
+} PnLatencyScene;
+
+/**
+ * The host's Vulkan device. `clock`: calibrated timestamps are enabled as the KHR (2) or the EXT
+ * (1) extension, 0 = not at all.
+ */
+typedef struct PnLatencyDevice {
+    void *instance;
+    void *physical;
+    void *device;
+    const void *instance_proc;
+    const void *device_proc;
+    uint32_t family;
+    int32_t clock;
+    double tick_ns;
+} PnLatencyDevice;
+
+/**
  * The watchdog's state between looks.
  */
 typedef struct PnWatchdog {
@@ -504,6 +550,166 @@ bool pn_sched_gpu_floor_trimmed_present_avg_ms(uint64_t *samples,
  * Applies an active FPS cap to a target frame period (ns), returning the longer period.
  */
 int64_t pn_sched_gpu_floor_clamp_period(int64_t period_ns, int32_t cap_fps);
+
+void pn_sched_latency_window(void);
+
+struct PnLatencyScene pn_sched_latency_benchmark(uint32_t frame);
+
+uint64_t pn_sched_latency_period(uint64_t period, int32_t limit);
+
+bool pn_sched_latency_on(void);
+
+/**
+ * Once, before the present thread starts. Returns the mode in effect: an unsupported driver only
+ * measures.
+ *
+ * # Safety
+ * The handles and functions in `device` stay valid as long as the present thread runs.
+ */
+uint8_t pn_sched_latency_setup(uint8_t request,
+                               bool supported,
+                               uint32_t driver,
+                               struct PnLatencyDevice device);
+
+/**
+ * A pad's new state. Its source's previous one tells what changed.
+ */
+void pn_sched_latency_pad(uint32_t source, uint64_t buttons, uint64_t sticks);
+
+/**
+ * Motion or touch arrived for these players.
+ */
+void pn_sched_latency_arrived(uint32_t sources, uint32_t kinds);
+
+/**
+ * The game reads these players' input.
+ */
+void pn_sched_latency_read(uint32_t sources, uint32_t kinds);
+
+/**
+ * Before the limiter: whether the caller waits for `pn_sched_latency_deferred` after its handoff.
+ */
+void pn_sched_latency_defer(bool allowed);
+
+/**
+ * The limiter's wake time (0 = no wait), earlier when part of its wait can follow the handoff.
+ */
+uint64_t pn_sched_latency_cap(uint64_t arrived,
+                              uint64_t next,
+                              uint64_t period,
+                              uint64_t wake,
+                              bool fixed);
+
+/**
+ * The deadline the limiter left for after the handoff, 0 = none.
+ */
+uint64_t pn_sched_latency_deferred(void);
+
+/**
+ * A frame's start on the game's thread, after its texture came back: the queue wait and the sleep
+ * the settings ask for. `tickets` are the window's four last handoffs; NULL is the synthetic
+ * benchmark, which has none and reads its input here. Returns the time waited.
+ *
+ * # Safety
+ * `tickets` is NULL or points to four tickets.
+ */
+uint64_t pn_sched_latency_frame(uint64_t frame,
+                                uint64_t period,
+                                uint64_t panel,
+                                bool local,
+                                const uint64_t *tickets);
+
+/**
+ * A ticket of the present thread's queue, on the game's thread.
+ */
+void pn_sched_latency_reserved(uint64_t ticket);
+
+/**
+ * The frame whose draws the submission part in progress holds, `UINT64_MAX` when it has none.
+ * Asked while recording: another thread may submit the part later.
+ */
+uint64_t pn_sched_latency_part(uint64_t frame, uint64_t draws);
+
+/**
+ * That part reached the queue.
+ */
+void pn_sched_latency_drawn(uint64_t frame);
+
+/**
+ * The presenter took a ticket from its queue.
+ */
+void pn_sched_latency_taken(uint64_t ticket);
+
+/**
+ * Whether generated frames share the queue from here on. They end a wait for the handoff.
+ */
+void pn_sched_latency_generating(bool on);
+
+/**
+ * Slot `slot`'s fence signalled: its last copy's timestamps are there.
+ */
+void pn_sched_latency_retire(uint32_t slot);
+
+/**
+ * The display copy's commands begin. Generated images (ticket 0) are not measured.
+ *
+ * # Safety
+ * `commands` is the slot's command buffer, in the recording state.
+ */
+void pn_sched_latency_copy_begin(void *commands, uint32_t slot, uint64_t ticket, bool generating);
+
+/**
+ * The display copy's commands end.
+ *
+ * # Safety
+ * As `pn_sched_latency_copy_begin`, with the same command buffer.
+ */
+void pn_sched_latency_copy_end(void *commands);
+
+/**
+ * Whether this copy leaves out the CPU wait for the game's fence. The submission still waits for
+ * it. By the copy's own ticket, so a change of setting stays in order.
+ */
+bool pn_sched_latency_gpu_wait(uint64_t ticket,
+                               int32_t override_value,
+                               bool host,
+                               bool generated,
+                               uint64_t fence,
+                               uint64_t queued);
+
+/**
+ * Whether this present carries a desired time.
+ */
+void pn_sched_latency_timed(bool timed);
+
+/**
+ * The copy went to the queue between `submit` and `submitted`, after `waited` for the gate and
+ * the queue's lock. `accepted`: the presentation engine took the image.
+ */
+void pn_sched_latency_presented(bool accepted,
+                                uint64_t waited,
+                                uint64_t submit,
+                                uint64_t submitted);
+
+/**
+ * The driver's presentation feedback.
+ *
+ * # Safety
+ * `timings` points to `n` filled `VkPastPresentationTimingGOOGLE`.
+ */
+void pn_sched_latency_past(const void *timings, uint32_t n);
+
+/**
+ * A real ticket is through. `gpu_ms` and `replay_end` read a replay frame's GPU time and the end
+ * of its last part (the GPU counter in ns), without waiting. Returns the window's report when one
+ * is due; it lasts until the next call.
+ */
+const char *pn_sched_latency_finish(uint64_t ticket,
+                                    bool generating,
+                                    uint64_t acquire,
+                                    uint64_t fence,
+                                    double (*gpu_ms)(uint64_t),
+                                    uint64_t (*replay_end)(uint64_t));
 
 /**
  * # Safety
