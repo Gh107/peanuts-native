@@ -16,7 +16,7 @@ HEAD = """# third_party/rust-vendor: the Rust crates' dependencies
 
 `cargo vendor` writes this folder from `crates/Cargo.lock`, and `scripts/rust_vendor.py` writes this list. Each crate is its crates.io release,
 unmodified, with its licence files in its own folder, but its binary test data and documentation images (a file with a NUL byte under its
-`tests/`, `benches/` or `docs/`), which no build reads, are left out, and out of its `.cargo-checksum.json`. Never edited by hand: [rust.md](../../peanuts-docs/development/rust.md#dependencies) says how
+`tests/`, `test-inputs/`, `benches/` or `docs/`), which no build reads, are left out, and out of its `.cargo-checksum.json`. Never edited by hand: [rust.md](../../peanuts-docs/development/rust.md#dependencies) says how
 to change it.
 
 | Crate | Version | Licence |
@@ -67,14 +67,14 @@ def faults():
 
 
 def drop_binary_test_data():
-    """The repository holds no binaries: a crate's binary test data or documentation images (a file with a NUL byte under tests/, benches/ or docs/) is left out, and out of the
+    """The repository holds no binaries: a crate's binary test data or documentation images (a file with a NUL byte under tests/, test-inputs/, benches/ or docs/) is left out, and out of the
     crate's .cargo-checksum.json, so cargo still checks every file that is kept. No build reads these files"""
     dropped = []
     for c in crates():
         sums = json.loads((c / '.cargo-checksum.json').read_text(encoding='utf-8'))
         for rel in sorted(sums['files']):
             f = c / rel
-            if rel.split('/', 1)[0] in ('tests', 'benches', 'docs') and b'\0' in f.read_bytes()[:8192]:
+            if rel.split('/', 1)[0] in ('tests', 'test-inputs', 'benches', 'docs') and b'\0' in f.read_bytes()[:8192]:
                 f.unlink()
                 del sums['files'][rel]
                 dropped.append(f'{c.name}/{rel}')

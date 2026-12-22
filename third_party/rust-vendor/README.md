@@ -2,7 +2,7 @@
 
 `cargo vendor` writes this folder from `crates/Cargo.lock`, and `scripts/rust_vendor.py` writes this list. Each crate is its crates.io release,
 unmodified, with its licence files in its own folder, but its binary test data and documentation images (a file with a NUL byte under its
-`tests/`, `benches/` or `docs/`), which no build reads, are left out, and out of its `.cargo-checksum.json`. Never edited by hand: [rust.md](../../peanuts-docs/development/rust.md#dependencies) says how
+`tests/`, `test-inputs/`, `benches/` or `docs/`), which no build reads, are left out, and out of its `.cargo-checksum.json`. Never edited by hand: [rust.md](../../peanuts-docs/development/rust.md#dependencies) says how
 to change it.
 
 | Crate | Version | Licence |
