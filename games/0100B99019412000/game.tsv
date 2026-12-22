@@ -37,6 +37,12 @@ app_pool	0xCD500000
 # the NPDM declares no system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon
 sys_resource	0x0
 
+# ---- Frame rate ----
+# The game counts frames: one step of its logic per presented frame (its countdown falls by one every 60 presents). Its own frame rate controller asks for present
+# interval 2 after a few frames over 16.7 ms, which halves the game's speed instead of costing the few milliseconds that were missing. Display pacing presents every
+# frame as soon as it is done, whatever interval the game asks for. README.md, Frame rate
+present_interval	display
+
 # ---- Graphics ----
 
 # ---- Shader split (shader_split.py; BNSH / BAHS) ----
