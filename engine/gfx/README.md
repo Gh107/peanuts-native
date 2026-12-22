@@ -75,7 +75,7 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_tex.c`, `nvn/nvn_tex.h` | Storage size, alignment and per-level offsets of block-linear textures (ported from deko3d) |
 | `nvn/nvn_dirty.c`, `nvn/nvn_dirty.h` | Tracks dirty pages of game memory with write protection, to decide whether texture contents have changed and need re-uploading |
 | `nvn/nvn_capture.c`, `nvn/nvn_capture.h` | The frame capture file format and record relocation, shared by the capture (`vk_android/vka_capture.c`) and the replayer on the phone (`vk_android/vka_replay.c`) |
-| `nvn/nvn_hmap.h`, `nvn/nvn_progkeys.h`, `nvn/nvn_shpcache.h` | Hash table, a program's stage keys, the shader-code pool lookup's remembered answers |
+| `nvn/nvn_hmap.h`, `nvn/nvn_shpcache.h` | Hash table, the shader-code pool lookup's remembered answers |
 | `nvn/dmsh_abi.h`, `nvn/dmsh_abi_vk.h`, `nvn/dmsh_chain.h`, `nvn/dmsh_chain_vk.h` | The shader library ABI and the chain versions (see above) |
 | `nvn/include/nvn.h` | NVN interface declarations (third party; for the license see the file header) |
 | `nvn/names.txt` | The NVN API name list. The per-game tables described above belong to the game profile `games/<id>/`, the three large ones in the store (see above). The profile is named after the base game's title ID; tools pick it with `DM_GAME`, make with `GAME`; there is no default game |

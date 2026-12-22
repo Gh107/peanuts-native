@@ -28,6 +28,7 @@ pub mod pool_fb;
 pub mod pos_invariant;
 pub mod ppcover;
 pub mod precise_depth;
+pub mod prog_keys;
 pub mod pso_atlas;
 pub mod pso_cache;
 pub mod pso_gate;
@@ -83,6 +84,7 @@ pub use ppcover::{
     ppcover_drop_cover, ppcover_key, ppcover_slot,
 };
 pub use precise_depth::{pn_pso_precise_depth, precise_depth};
+pub use prog_keys::{pn_pso_prog_id, pn_pso_prog_may_drop};
 pub use pso_atlas::{
     PN_PSO_SYNC_BUDGET, PN_PSO_SYNC_LAYERED_PX, PN_PSO_SYNC_SMALL, PN_PSO_SYNC_SMALL_PX,
     PN_PSO_SYNC_WRITES, is_first_cubemap_draw, is_first_square_draw, pn_pso_is_first_square_draw,

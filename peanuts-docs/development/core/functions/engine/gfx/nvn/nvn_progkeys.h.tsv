@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	nvn_pk_id			moved	crates/rt-pso/src/prog_keys.rs::pn_pso_prog_id	crates/rt-pso/src/prog_keys.rs::an_id_is_never_a_reserved_key_of_the_pointer_map	
+function	nvn_pk_may_drop			moved	crates/rt-pso/src/prog_keys.rs::pn_pso_prog_may_drop	crates/rt-pso/src/prog_keys.rs::a_copy_finds_the_keys_and_leaves_them_to_the_owner	

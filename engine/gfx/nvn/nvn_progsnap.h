@@ -106,7 +106,7 @@ static inline const prog_t *nvn_prog_moved(const prog_t *b, const prog_snap_t *f
     return a >= lo && a < hi ? &to[(a - lo) / sizeof *from].p : b;
 }
 // Whether a queue's binding b goes when the program object fin is finalized (vka_exec.c prog_unbind): a binding of that object, or a record's copy of the serial the
-// finalize retires (serial: fin's serial when fin owns its keys, nvn_pk_may_drop; 0 for a copy of the object, whose owner may still draw with the binding)
+// finalize retires (serial: fin's serial when fin owns its keys, pn_pso_prog_may_drop; 0 for a copy of the object, whose owner may still draw with the binding)
 static inline int nvn_prog_bound_gone(const prog_t *b, const prog_t *fin, uint64_t serial) {
     return b && (b == fin || (serial && b->magic == PROG_SNAP_MAGIC && b->serial == serial));
 }

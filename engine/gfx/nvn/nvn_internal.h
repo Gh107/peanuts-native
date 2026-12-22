@@ -22,7 +22,7 @@
 #include "../../include/pn_scheduler.h"   // the present pace, the frame step, GPU timestamps
 #include "../../host/front.h"
 #include "nvn_dirty.h"
-#include "nvn_progkeys.h"   // program keys by serial
+#include "../../include/pn_pso.h"   // pn_pso_prog_*: program keys by serial
 #include "../vk_android/vka_spanix.h"   // the registered textures by address (ft_flush; engine/host/tests/t_android_spanix.c)
 #include <unistd.h>
 #include <sys/mman.h>
