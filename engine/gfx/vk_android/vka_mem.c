@@ -1374,7 +1374,7 @@ static void vw_flush_dirty_locked(VkCommandBuffer cb) {
     PnVwScatter sc;
     for (uint32_t i = 0; i < n && pn_mem_vw_scatter(i, &sc); i++) {
         vk.vkCmdCopyBuffer(cb, (VkBuffer)(uintptr_t)pn_mem_vw_scatter_src(i), (VkBuffer)(uintptr_t)sc.dst_buf, 1, &(VkBufferCopy){sc.src_off, sc.dst_off, sc.size});
-        if (vka_shadow_on() && sc.phys_addr) vka_shadow_note_write(sc.phys_addr, sc.size);
+        if (sc.phys_addr) vka_shadow_note_write(sc.phys_addr, sc.size);
     }
     VkMemoryBarrier post = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &post, 0, NULL, 0, NULL);

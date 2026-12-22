@@ -154,6 +154,29 @@ pub unsafe extern "C" fn pn_mem_pool_live(
     serial
 }
 
+/// The live pool whose storage, or a virtual pool's own address range, holds `addr`: its size, start and flags; 0 when there is
+/// none, and the others are left. It asks every pool, for the diagnostics only.
+///
+/// # Safety
+/// `start` and `flags` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_pool_at(addr: u64, start: *mut u64, flags: *mut u32) -> u64 {
+    let live = live();
+    for &pool in live.pools.keys() {
+        // SAFETY: the game keeps a pool object until its Finalize returns, which waits for this lock.
+        let (mem, size, f) = unsafe {
+            let pool = &*(pool as *const PnNvnMemoryPool);
+            (pool.mem.addr() as u64, pool.size, pool.flags)
+        };
+        if addr.checked_sub(mem).is_some_and(|off| off < size) {
+            // SAFETY: the caller's contract.
+            unsafe { (*start, *flags) = (mem, f) };
+            return size;
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +206,19 @@ mod tests {
         );
         b.vp = ptr::dangling_mut();
         assert_eq!((ask(a), ask(b)), ((first, 0x22, 0), (second, 0x200, 1)));
+
+        a.mem = ptr::without_provenance_mut(0x10_0000);
+        let at = |addr| {
+            let (mut start, mut flags) = (7, 7);
+            // SAFETY: both are writable.
+            let size = unsafe { pn_mem_pool_at(addr, &mut start, &mut flags) };
+            (size, start, flags)
+        };
+        assert_eq!(
+            (at(0x10_0000), at(0x10_003F)),
+            ((64, 0x10_0000, 0x22), (64, 0x10_0000, 0x22))
+        );
+        assert_eq!((at(0x10_0040), at(0xF_FFFF)), ((0, 7, 7), (0, 7, 7)));
 
         // Initialized again at a live pool's address: another pool.
         let again = init(a, 0x4);

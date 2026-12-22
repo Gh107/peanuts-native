@@ -881,6 +881,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
     vka_gbar_settle(g_cb);   // a pass end left pending or owed (vka_gbar.c, rule B3): recorded before the submission ends, for the next one's commands
     vka_rw_point(g_cb, 'e', 0, 0, 0); vka_rw_commit(fence);   // DM_VK_RANGE_WATCH: the bytes at the submission's end, logged once it is done
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_op(PN_VKB_OP_WRITEBACK);
     vka_tex_writeback(g_cb);   // GPU texture writes made visible in guest storage before the host barrier
     vka_tex_pfb_commit(g_cb, fence);   // the texture IDs its shaders read through the pool: copied out for the host (the barrier below) and cleared
     pn_mem_vw_invalidate_gathered();
@@ -954,10 +955,8 @@ uint64_t gpb_last_fence(void) { return vka_fence_last(); }
 static int synclog(void) { static int last; int v = EXEC_DBG(PN_DBG_SYNCLOG) ? EXEC_LIVE_I32(synclog, 0) : 0; if (v != last) { last = v; atomic_store(&g_synclog, v); } return atomic_load(&g_synclog) > 0; }
 static int sync_wait(uint64_t fence, uint64_t timeout_ns) {   // a wait of the game's, on its thread
     if (!(__atomic_load_n(&g_diag, __ATOMIC_RELAXED) & PN_VKB_DIAG_OVERLAP)) return vka_wait_done(fence, timeout_ns);
-    uint64_t t0 = now_ns();
-    int ok = vka_wait_done(fence, timeout_ns);
-    pn_vkb_overlap_wait(fence, now_ns() - t0, ok != 0);
-    return ok;
+    uint64_t t0 = pn_vkb_overlap_now();
+    return pn_vkb_overlap_wait(fence, t0, vka_wait_done(fence, timeout_ns));
 }
 int gpb_wait(uint64_t fence, uint64_t timeout_ns) {
     if (timeout_ns && vka_done() < fence && synclog()) {
@@ -1398,6 +1397,7 @@ static void copy_bt_swbcn(const p_copy_b2t *c, int to_tex, vka_img *im, VkImageA
     // The same blocks into the block-linear storage, in queue order (vka_tex_b2t_mirror: whole levels of placed 2D storage; it reads the copy's source buffer)
     VkBuffer mb = VK_NULL_HANDLE; VkDeviceSize mo = 0;
     int placed = !is3d && vka_gpu_addr(c->src, span, &mb, &mo);
+    if (placed && (g_diag & PN_VKB_DIAG_OVERLAP)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
     if (placed)
         for (int z = 0; z < nz; z++)
             if (!vka_tex_b2t_mirror(g_cb, im, c->tex, lv_game, l0 + (unsigned)(c->r.zoffset + z), &c->r, mb, mo + (VkDeviceSize)z * simg, (size_t)srow, (size_t)(span - simg * (uint64_t)(nz - 1)))) break;
@@ -2158,14 +2158,12 @@ void vka_rcg_close(void) { if (g_rcg_open) { vka_rcg_cmd(g_cb, 0, 1); g_rcg_open
 // DM_VK_RC_LOG=<lines>: render-conditional diagnostics, `rc` lines from the replay thread: each counter reset and report (type, address, submission), each condition (mode, the
 // two counters as memory holds them at record time, the last report posted to each address, its submission and whether post_run has written it yet: "pending" = the value read
 // is older than that report), and what the block it opened did (draws, clears and dispatches run or skipped, the first keys and clear targets)
-static struct { uint64_t addr, sub; uint32_t type; } g_rcr[16384];   // the last report posted per address (open addressing)
 static struct { int on, skip; uint32_t nd, nc, nx; uint64_t k[3]; char clr[200]; size_t cl; } g_rcb;
-static int rcr_find(uint64_t a) { for (uint32_t i = (uint32_t)(a >> 4) & 16383, k = 0; k < 16384; k++, i = (i + 1) & 16383) if (g_rcr[i].addr == a || !g_rcr[i].addr) return (int)i; return -1; }
 static void rcl_side(char *b, size_t n, uint64_t a) {
     uint64_t v = 0; int mem = vka_addr(a, 8, NULL, NULL, NULL) != 0; if (mem) memcpy(&v, (const void *)(uintptr_t)a, 8);
-    const rc_ent *e = rcm_find(a); int i = rcr_find(a);
-    bool seen = i >= 0 && g_rcr[i].addr;
-    pn_rg_format_rcl_side(a, v, mem, seen, seen ? g_rcr[i].type : 0, seen ? g_rcr[i].sub : 0, g_n_sub, atomic_load(&g_rc_done), e ? e->kind : 0, e && !rc_sub_done(e->sub), b, n);
+    const rc_ent *e = rcm_find(a); PnVkbRcReport last;
+    bool seen = pn_vkb_rc_last(a, &last);
+    pn_rg_format_rcl_side(a, v, mem, seen, last.type, last.sub, g_n_sub, atomic_load(&g_rc_done), e ? e->kind : 0, e && !rc_sub_done(e->sub), b, n);
 }
 static void rcl_key(const prog_t *pr, uint64_t *k) {
     vka_progsh ps; if (!pr || !vka_prog_shaders(pr, &ps)) return;
@@ -2185,11 +2183,11 @@ static void rcl_clear_note(const char *what, const tex_t *t) {
 static void rcl_op(uint32_t op, const void *a) {   // after the op ran
     static int init; if (!init) { init = 1; g_rcl = EXEC_CFG_I32(exec.rc_log_lines, 0); }
     if (g_rcl <= 0) { g_rcl = 0; return; }
-    if (g_frame < exec_log_from()) { if (op == OP_REPORT_COUNTER) { uint64_t t, ad; memcpy(&t, a, 8); memcpy(&ad, (const uint8_t *)a + 8, 8); int i = rcr_find(ad); if (i >= 0) { g_rcr[i].addr = ad; g_rcr[i].sub = g_n_sub; g_rcr[i].type = (uint32_t)t; } post((pop){4, 0, 0, 0, g_n_sub}); } return; }
+    if (g_frame < exec_log_from()) { if (op == OP_REPORT_COUNTER) { uint64_t t, ad; memcpy(&t, a, 8); memcpy(&ad, (const uint8_t *)a + 8, 8); pn_vkb_rc_report(ad, g_n_sub, (uint32_t)t); post((pop){4, 0, 0, 0, g_n_sub}); } return; }
     switch (op) {
     case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8); g_rcl--; VLOG("rc reset: frame %llu sub %llu type %llu", (unsigned long long)g_frame, (unsigned long long)g_n_sub, (unsigned long long)t); break; }
     case OP_REPORT_COUNTER: { uint64_t t, ad; memcpy(&t, a, 8); memcpy(&ad, (const uint8_t *)a + 8, 8);
-        int i = rcr_find(ad); if (i >= 0) { g_rcr[i].addr = ad; g_rcr[i].sub = g_n_sub; g_rcr[i].type = (uint32_t)t; }
+        pn_vkb_rc_report(ad, g_n_sub, (uint32_t)t);
         post((pop){4, 0, 0, 0, g_n_sub});
         if (t != NVN_COUNTER_TYPE_TIMESTAMP && t != NVN_COUNTER_TYPE_TIMESTAMP_TOP) { g_rcl--; VLOG("rc report: frame %llu sub %llu type %llu at %#llx (draw %llu of the submission)", (unsigned long long)g_frame,
                                                                                                     (unsigned long long)g_n_sub, (unsigned long long)t, (unsigned long long)ad, (unsigned long long)(g_stat_draws - g_sub_draws0)); }
@@ -2392,6 +2390,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 || ((h.op == OP_UPDATE_UB || h.op == OP_TF_STATE) && !vka_rp_is_open()))
                 vka_vwin_flush_dirty(g_cb);
         }
+        if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_record(h.op);
         switch (h.op) {
         case OP_END: return 0;
         case OP_BEGIN: break;

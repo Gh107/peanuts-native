@@ -77,6 +77,10 @@ fn nulls() {
         pn_vkb_ub_shadow(null_mut(), 1);
         pn_vkb_ub_stats(null_mut(), null_mut(), null_mut());
         pn_vkb_ts_log(null());
+        pn_vkb_overlap_times(null(), 4, 1.0);
+        pn_vkb_draw_profile(null(), null_mut(), 9);
+        pn_vkb_gp_step(null(), null_mut(), 9);
+        assert!(!pn_vkb_rc_last(1, null_mut()));
     }
 }
 
@@ -193,24 +197,40 @@ fn a_run_of_the_replay() {
     pn_vkb_overlap_read(PN_VKB_READ_UNIFORM_COPY, 0x1000, 2_000_000);
     pn_vkb_overlap_read(PN_VKB_READ_TEXEL_RW, 0x2000, 16);
     pn_vkb_overlap_args(0x3000, 0x4000, 2, 20);
-    pn_vkb_overlap_write(0x5000);
+    assert_eq!(pn_vkb_overlap_span(0), 0, "the frame has begun");
+    pn_vkb_overlap_op(PN_VKB_OP_PASS);
+    pn_vkb_overlap_write(0x5000, 64);
+    pn_vkb_overlap_record(rt_ir::OP_COPY_B2B);
+    assert_eq!(pn_vkb_overlap_span(1), 2);
+    pn_vkb_overlap_stamp(0, 1);
     pn_vkb_overlap_mark(PN_VKB_BARRIER_GMEM);
     assert!(pn_vkb_diag_commit(11), "its completion is timed");
     pn_vkb_overlap_queued(11);
     pn_vkb_diag_done(11);
-    pn_vkb_overlap_wait(11, 0, true);
+    let start = pn_vkb_overlap_now();
+    assert_eq!(pn_vkb_overlap_wait(11, start, 1), 1);
     FRAME.store(1, Relaxed);
     pn_vkb_diag_begin();
     let lines = logged();
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].contains(": 1.0 submissions, 1.0 with a barrier; 1.00 fences waited for"));
     assert!(lines[0].ends_with(
         ": events 1.00 (0.00), GPU writes 1.00 (0.00), storage reads, bounded 1.00 (0.00), global memory 1.00 (0.00), indirect 1.00 (0.00), texel buffers 1.00 (0.00)"
     ));
-    assert!(lines[1].contains(" uniforms copied 2.00 MB; 0 pages not counted"));
+    assert!(
+        lines[1].contains(
+            "uniforms copied 2.00 MB; written: storage 1.0 (0.1 KB), copies 1.0 (0.0 KB)"
+        )
+    );
     LIVE.nvn_overlap_stats.store(0, Relaxed);
     assert_eq!(pn_vkb_diag_begin(), 0);
     assert!(!pn_vkb_diag_commit(12), "off again");
+
+    // the last counter report to an address
+    let mut last = PnVkbRcReport::default();
+    pn_vkb_rc_report(0x100, 7, 1);
+    // SAFETY: a valid pointer.
+    assert!(unsafe { pn_vkb_rc_last(0x100, &mut last) } && last.sub == 7);
 
     // the census is always on
     pn_vkb_diag_dispatch(0x10, 0x20, 4);

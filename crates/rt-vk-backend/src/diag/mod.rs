@@ -20,6 +20,7 @@ mod peek;
 #[cfg(test)]
 mod reference;
 mod replay;
+mod tail;
 #[cfg(test)]
 mod testhost;
 mod textures;
@@ -29,6 +30,7 @@ pub use dispatch::*;
 pub use draws::*;
 pub use overlap::*;
 pub use replay::*;
+pub use tail::*;
 pub use textures::*;
 pub use watch::*;
 
@@ -184,6 +186,8 @@ pub struct PnVkbDiagHost {
     pub shadow_on: Option<unsafe extern "C" fn() -> c_int>,
     /// The bytes from an address on that a virtual pool maps in one run, and where; 0 = in no virtual pool.
     pub sparse_run: Option<unsafe extern "C" fn(addr: u64, len: u64, physical: *mut u64) -> u64>,
+    /// The memory pool that holds an address: its size (0 = none), its start and its `NVN_MEMORY_POOL_FLAGS_*`.
+    pub pool_at: Option<unsafe extern "C" fn(addr: u64, lo: *mut u64, flags: *mut u32) -> u64>,
 }
 
 impl PnVkbDiagHost {
@@ -303,6 +307,7 @@ struct Diag {
     overlap: overlap::Overlap,
     uniforms: replay::UniformStats,
     timestamps: replay::TimestampLog,
+    counters: replay::CounterReports,
 }
 
 static HOST: OnceLock<PnVkbDiagHost> = OnceLock::new();

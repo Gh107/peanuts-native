@@ -183,6 +183,36 @@ extern uint32_t g_diag;
 #define PN_VKB_GMEM_HINT_SHIFT 21
 
 /**
+ * Shader pairs a step of `DM_VK_GPUPROF` is told apart by.
+ */
+#define PN_VKB_GP_KEYS 4
+
+/**
+ * Operations of [`super::pn_vkb_overlap_op`]: a render pass begins.
+ */
+#define PN_VKB_OP_PASS 0
+
+/**
+ * A dispatch of the game.
+ */
+#define PN_VKB_OP_DISPATCH 1
+
+/**
+ * Inline updates of buffers, copied to where they belong.
+ */
+#define PN_VKB_OP_UPDATE 3
+
+/**
+ * What transform feedback captured, copied out. Counts only if something is written.
+ */
+#define PN_VKB_OP_CAPTURE 4
+
+/**
+ * Texture contents copied back into their storage. Counts only if something is written.
+ */
+#define PN_VKB_OP_WRITEBACK 5
+
+/**
  * Steps of one submission that are followed.
  */
 #define PN_VKB_WATCH_SLOTS 192
@@ -579,6 +609,10 @@ typedef struct PnVkbDiagHost {
      * The bytes from an address on that a virtual pool maps in one run, and where; 0 = in no virtual pool.
      */
     uint64_t (*sparse_run)(uint64_t addr, uint64_t len, uint64_t *physical);
+    /**
+     * The memory pool that holds an address: its size (0 = none), its start and its `NVN_MEMORY_POOL_FLAGS_*`.
+     */
+    uint64_t (*pool_at)(uint64_t addr, uint64_t *lo, uint32_t *flags);
 } PnVkbDiagHost;
 
 /**
@@ -776,6 +810,59 @@ typedef struct PnVkbTsLog {
      */
     bool segments;
 } PnVkbTsLog;
+
+/**
+ * The time of the timed draws, in ticks: by phase, by step of writing their bindings, and how many draws.
+ */
+typedef struct PnVkbDrawTimes {
+    uint64_t pt[9];
+    uint64_t ps[6];
+    uint64_t n;
+    uint64_t tot;
+} PnVkbDrawTimes;
+
+/**
+ * What `DM_VK_PROF` says of the draws since its last line.
+ */
+typedef struct PnVkbDrawProfile {
+    struct PnVkbDrawTimes times;
+    double tick_us;
+    uint64_t pushes_skipped;
+    uint64_t pushes;
+} PnVkbDrawProfile;
+
+/**
+ * A shader pair of a step: `k` is 'v' for vertex draws, 'm' for mesh draws, 'c' for dispatches.
+ */
+typedef struct PnVkbGpKey {
+    char k;
+    uint64_t key;
+    uint64_t pkey;
+    /**
+     * Draws or dispatches, and their vertices or workgroups.
+     */
+    uint32_t n;
+    uint64_t work;
+} PnVkbGpKey;
+
+/**
+ * What was recorded between two timestamps of `DM_VK_GPUPROF`.
+ */
+typedef struct PnVkbGpStep {
+    uint32_t nv;
+    uint32_t nm;
+    uint32_t nc;
+    uint32_t nk;
+    struct PnVkbGpKey key[PN_VKB_GP_KEYS];
+} PnVkbGpStep;
+
+/**
+ * The last report to an address: the submission that made it and its counter.
+ */
+typedef struct PnVkbRcReport {
+    uint64_t sub;
+    uint32_t type;
+} PnVkbRcReport;
 
 /**
  * A render target a pass opens with, for the `rt peek` line.
@@ -2245,9 +2332,40 @@ void pn_vkb_overlap_args(uint64_t args,
                          uint32_t stride);
 
 /**
- * The GPU will write guest memory at `addr`.
+ * The GPU will write `len` bytes of guest memory at `addr`, or up to as many.
  */
-void pn_vkb_overlap_write(uint64_t addr);
+void pn_vkb_overlap_write(uint64_t addr, uint64_t len);
+
+/**
+ * The replay begins an operation (`PN_VKB_OP_*`): what it reads and writes from here on belongs to it.
+ */
+void pn_vkb_overlap_op(uint32_t kind);
+
+/**
+ * The replay runs a record with op `op` of a command list; a pass that has to end before it has ended.
+ */
+void pn_vkb_overlap_record(uint32_t op);
+
+/**
+ * The frames to time from `frame` on, a submission of which begins; 0 = none. Not while `DM_VK_GPUPROF` times its own.
+ */
+uint32_t pn_vkb_overlap_span(uint64_t frame);
+
+/**
+ * Timestamp `index` of the timed frames is written: 0 after a barrier, 1 where a submission begins, 2 where a part of one
+ * does, 3 at its end.
+ */
+void pn_vkb_overlap_stamp(uint32_t index,
+                          uint32_t kind);
+
+/**
+ * The timed frames are done: their `count` timestamps, in ticks of `ns_per_tick`.
+ *
+ * # Safety
+ *
+ * `times` is null or holds `count` values.
+ */
+void pn_vkb_overlap_times(const uint64_t *times, size_t count, double ns_per_tick);
 
 /**
  * The submission being recorded is a barrier for `reasons` (`PN_VKB_BARRIER_*`).
@@ -2269,11 +2387,17 @@ void pn_vkb_overlap_effect(const struct PnVkbEffect *e);
 void pn_vkb_overlap_queued(uint64_t fence);
 
 /**
- * A thread of the game has just waited `blocked_ns` for `fence`; `done`: the fence is done, else the wait's time ran out.
+ * The clock [`pn_vkb_overlap_wait`] takes a wait's start from.
  */
-void pn_vkb_overlap_wait(uint64_t fence,
-                         uint64_t blocked_ns,
-                         bool done);
+uint64_t pn_vkb_overlap_now(void);
+
+/**
+ * A thread of the game has waited for `fence` since `start`; `done`: 1 = the fence is done, 0 = the wait's time ran out.
+ * Returns `done`.
+ */
+int pn_vkb_overlap_wait(uint64_t fence,
+                        uint64_t start,
+                        int done);
 
 /**
  * Counts a shadow of `bytes`.
@@ -2305,6 +2429,38 @@ void pn_vkb_ub_stats(struct PnVkbUbStats *s,
  * `t` is null or valid with its two lists.
  */
 void pn_vkb_ts_log(const struct PnVkbTsLog *t);
+
+/**
+ * `DM_VK_PROF`: a draw's time by phase, in us.
+ *
+ * # Safety
+ *
+ * `p` is null or valid, `out` null or `size` bytes.
+ */
+void pn_vkb_draw_profile(const struct PnVkbDrawProfile *p, char *out, size_t size);
+
+/**
+ * A step's draws and its two most used shader pairs.
+ *
+ * # Safety
+ *
+ * `s` is null or valid, `out` null or `size` bytes.
+ */
+void pn_vkb_gp_step(const struct PnVkbGpStep *s, char *out, size_t size);
+
+/**
+ * `DM_VK_RC_LOG`: submission `sub` reports counter `type` to `addr`.
+ */
+void pn_vkb_rc_report(uint64_t addr, uint64_t sub, uint32_t type);
+
+/**
+ * The last report to `addr`; false, and zeros, when there was none.
+ *
+ * # Safety
+ *
+ * `out` is null or writable.
+ */
+bool pn_vkb_rc_last(uint64_t addr, struct PnVkbRcReport *out);
 
 /**
  * A pass opens with this render target ([`super::PN_VKB_DIAG_TEX_PEEK`]).

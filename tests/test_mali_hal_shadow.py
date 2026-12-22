@@ -287,7 +287,7 @@ class TestMaliHalShadow(unittest.TestCase):
 #include "../nvn/nvn_dirty.h"
 
 uint32_t g_diag;   /* the diagnostics' mask (vka_draw.c) */
-void pn_vkb_overlap_write(uint64_t addr) { (void)addr; }
+void pn_vkb_overlap_write(uint64_t addr, uint64_t len) { (void)addr; (void)len; }
 
 typedef struct {
     PFN_vkCreateBuffer vkCreateBuffer;

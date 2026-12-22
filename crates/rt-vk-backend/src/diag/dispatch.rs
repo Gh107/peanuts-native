@@ -397,6 +397,7 @@ impl ShaderObjects {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_diag_dispatch(key: u64, caller: u64, groups: u64) {
     CENSUS_NOW.count(key, caller, groups);
+    super::overlap::dispatched();
 }
 
 /// Logs the dispatches since the last call by shader and call site, and starts over. `settled` barriers after a dispatch

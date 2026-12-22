@@ -20,6 +20,8 @@ struct State {
     /// The first address of a virtual pool; 0 = there is none.
     virtual_from: u64,
     shadow: bool,
+    /// Memory pools: start, size, flags.
+    pools: Vec<(u64, u64, u32)>,
 }
 
 thread_local! {
@@ -66,6 +68,7 @@ impl World {
             sub_frame: Some(frame),
             shadow_on: Some(shadow_on),
             sparse_run: Some(sparse_run),
+            pool_at: Some(pool_at),
         }
     }
 
@@ -115,6 +118,10 @@ impl World {
 
     pub fn virtual_from(&self, addr: u64) {
         STATE.with(|s| s.borrow_mut().virtual_from = addr);
+    }
+
+    pub fn pools(&self, pools: &[(u64, u64, u32)]) {
+        STATE.with(|s| s.borrow_mut().pools = pools.to_vec());
     }
 
     pub fn shadow(&self, on: bool) {
@@ -260,6 +267,18 @@ unsafe extern "C" fn sparse_run(addr: u64, len: u64, _physical: *mut u64) -> u64
         0 => 0,
         from if addr < from => 0,
         _ => len,
+    })
+}
+
+unsafe extern "C" fn pool_at(addr: u64, lo: *mut u64, flags: *mut u32) -> u64 {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let hit = s.pools.iter().find(|p| (p.0..p.0 + p.1).contains(&addr));
+        hit.map_or(0, |p| {
+            // SAFETY: the caller's two results.
+            unsafe { (*lo, *flags) = (p.0, p.2) };
+            p.1
+        })
     })
 }
 

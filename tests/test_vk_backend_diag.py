@@ -53,11 +53,13 @@ class DiagnosticsOff(unittest.TestCase):
                 code = line.split('//')[0]
                 for m in re.finditer(r'\bpn_vkb_overlap_\w+\(', code):
                     calls.setdefault(m[0][:-1], set()).add(f.name)
-                    before = lines[i - 3] if m[0] == 'pn_vkb_overlap_wait(' else code[:m.start()]   # (a wait is timed, then told)
-                    self.assertRegex(before, r'\bg_diag\b[^&]*& PN_VKB_DIAG_OVERLAP\)', f'{f.name}:{i + 1}: {m[0]}')
+                    before = next(x for x in lines[i - 2:i] if 'g_diag' in x) if m[0] in ('pn_vkb_overlap_now(', 'pn_vkb_overlap_wait(') else code[:m.start()]
+                    self.assertRegex(before, r'\bg_diag\b[^&]*& PN_VKB_DIAG_OVERLAP(\)| \? )', f'{f.name}:{i + 1}: {m[0]}')
         self.assertEqual({k: sorted(v) for k, v in calls.items()}, {
             'pn_vkb_overlap_read': ['vka_draw.c', 'vka_exec.c', 'vka_tbuf.c'], 'pn_vkb_overlap_args': ['vka_draw.c'], 'pn_vkb_overlap_write': ['vka_shadow.c'],
-            'pn_vkb_overlap_mark': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_effect': ['vka_exec.c'], 'pn_vkb_overlap_queued': ['vka_exec.c'], 'pn_vkb_overlap_wait': ['vka_exec.c']})
+            'pn_vkb_overlap_mark': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_effect': ['vka_exec.c'], 'pn_vkb_overlap_queued': ['vka_exec.c'], 'pn_vkb_overlap_now': ['vka_exec.c'], 'pn_vkb_overlap_wait': ['vka_exec.c'],
+            'pn_vkb_overlap_op': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_record': ['vka_exec.c'], 'pn_vkb_overlap_span': ['vka_gprof.c'],
+            'pn_vkb_overlap_stamp': ['vka_gprof.c'], 'pn_vkb_overlap_times': ['vka_gprof.c']})
 
     def test_the_line_budget_of_the_render_target_log_is_asked_only_in_a_followed_pass(self):
         calls = [x.split('//')[0] for x in self.lines if re.search(r'\brtl_room\(\)', x.split('//')[0])]

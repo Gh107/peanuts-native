@@ -12,6 +12,7 @@
 // report takes the cheapest step of each pass shape as that overhead (the floor) and gives each draw key its time above it ("gpu prof split:" lines, by vertex / pixel
 // key pair and by pixel key). The profiled frame then costs far more than the others (thousands of passes); its relative split is what counts
 #include "vka.h"
+#include "../../include/pn_vk_backend.h"
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #define GPROF_DBG(mask) (__builtin_expect((vka_rt_debug_flags() & (uint64_t)(mask)) != 0, 0))
@@ -28,9 +29,9 @@
 #include <string.h>
 
 enum { NQ = 8192, DESC = 96 };   // NQ: room for DM_VK_GPUPROF_SPLIT=1 over a frame of ~4,000 draws
-enum { NK = 4 };
-typedef struct { char k; uint64_t key, pkey; uint32_t n; uint64_t work; } gp_key;   // k: 'v' vertex draw, 'm' mesh draw, 'c' dispatch
-typedef struct { uint32_t nv, nm, nc, nk; gp_key key[NK]; } gp_what;
+enum { NK = PN_VKB_GP_KEYS };
+typedef PnVkbGpKey gp_key;
+typedef PnVkbGpStep gp_what;
 typedef struct { const char *file; int line; int kind; uint64_t draws, passes, ops; char desc[DESC]; gp_what w; } gp_mark;   // kind: 0 barrier, 1 submission start, 2 part start, 3 commit
 static gp_mark g_m[NQ]; static int g_n;
 static VkQueryPool g_qp; static int g_ok = -1; static double g_tick_ns;
@@ -41,6 +42,8 @@ static char g_pass[DESC]; static int g_pass_new;   // the last pass opened (vka_
 static uint64_t g_sub_frame; static int g_sub_frame_set;
 int vka_gp_active;                      // marks are taken (read by vka_barrier)
 static int g_split;                     // DM_VK_GPUPROF_SPLIT of the profiled frame
+static uint32_t g_span;                 // frames timed in one go: 1, or as many as DM_NVN_OVERLAP_STATS asks for
+static int g_quiet;                     // ... for which nothing is logged here
 int vka_gp_split(void) { return vka_gp_active ? g_split : 0; }
 static gp_what g_w;                     // what the open step recorded so far
 void vka_gp_note(char k, uint64_t key, uint64_t pkey, uint64_t work) {
@@ -50,16 +53,6 @@ void vka_gp_note(char k, uint64_t key, uint64_t pkey, uint64_t work) {
     if (i == g_w.nk) { if (g_w.nk == NK) return; g_w.key[g_w.nk++] = (gp_key){k, key, pkey, 0, 0}; }
     g_w.key[i].n++; g_w.key[i].work += work;
 }
-static void what_str(const gp_what *w, char *o, size_t on) {
-    size_t n = (size_t)snprintf(o, on, "; %uv %um %uc", w->nv, w->nm, w->nc);
-    gp_key k[NK]; memcpy(k, w->key, sizeof k);
-    for (uint32_t a = 0; a < w->nk; a++) for (uint32_t b = a + 1; b < w->nk; b++) if (k[b].n > k[a].n) { gp_key t = k[a]; k[a] = k[b]; k[b] = t; }
-    for (uint32_t a = 0; a < w->nk && a < 2 && n < on; a++)
-        n += (size_t)snprintf(o + n, on - n, " %c %016llx/%016llx x%u (%llu %s)", k[a].k, (unsigned long long)k[a].key, (unsigned long long)k[a].pkey, k[a].n,
-                              (unsigned long long)k[a].work, k[a].k == 'v' ? "vertices" : "workgroups");
-    if (w->nk == NK && n < on) snprintf(o + n, on - n, " +more");
-}
-
 void vka_gp_sub_frame(uint64_t f) { g_sub_frame = f; g_sub_frame_set = 1; }   // the replay worker: the game frame of the submission it replays next
 static int init(void) {
     if (g_ok >= 0) return g_ok;
@@ -81,6 +74,7 @@ static void mark(VkCommandBuffer cb, int kind, const char *file, int line) {
     m->w = g_w; memset(&g_w, 0, sizeof g_w);
     vka_enc_sync();
     g_write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, (uint32_t)g_n);
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_stamp((uint32_t)g_n, (uint32_t)kind);
     g_n++;
 }
 void vka_gp_mark(VkCommandBuffer cb, const char *file, int line) { if (cb == g_cb) mark(cb, 0, file, line); }
@@ -96,6 +90,8 @@ static int by_ms(const void *a, const void *b) { double d = ((const step *)b)->m
 static void report(void) {
     static uint64_t t[NQ];
     if (g_get(V.dev, g_qp, 0, (uint32_t)g_n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) { VLOG("gpu prof: frame %llu: results not ready", (unsigned long long)g_frame); return; }
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_times(t, (size_t)g_n, g_tick_ns);
+    if (g_quiet) return;
     static step s[NQ]; int ns = 0; double tot = 0, pass = 0, xfer = 0, disp = 0, bare = 0, first = 0; int npass = 0, ndisp = 0;
     for (int i = 1; i < g_n; i++) {
         if (g_m[i].kind == 1 || g_m[i].kind == 2) continue;   // the gap before a submission or part: the GPU waited for recording
@@ -110,14 +106,14 @@ static void report(void) {
          (unsigned long long)g_frame, g_n, tot, pass, npass, disp, ndisp, xfer, bare);
     if (GPROF_DBG(PN_DBG_GPUPROF_LIST) && GPROF_LIVE_BOOL(gpuprof_list, 0))   // every step in order
         for (int k = 0; k < ns; k++) { const gp_mark *a = &g_m[s[k].i - 1], *b = &g_m[s[k].i];
-            char ws[200]; what_str(&b->w, ws, sizeof ws);
+            char ws[200]; pn_vkb_gp_step(&b->w, ws, sizeof ws);
             VLOG("gpu prof: step #%d %.3f ms: %s:%d, %llu draws, %llu ops%s%s%s", s[k].i, s[k].ms, b->file, b->line, (unsigned long long)(b->draws - a->draws),
                  (unsigned long long)(b->ops - a->ops), b->desc[0] ? "; pass " : "", b->desc, ws); }
     if (g_split) split_report(s, ns);   // the steps still in GPU order
     qsort(s, (size_t)ns, sizeof *s, by_ms);
     for (int k = 0; k < ns && k < 16; k++) {
         const gp_mark *a = &g_m[s[k].i - 1], *b = &g_m[s[k].i];
-        char ws[200]; what_str(&b->w, ws, sizeof ws);
+        char ws[200]; pn_vkb_gp_step(&b->w, ws, sizeof ws);
         VLOG("gpu prof:  #%d %.3f ms: %s:%d, %llu draws, %llu passes, %llu ops%s%s%s", s[k].i, s[k].ms, b->file, b->line, (unsigned long long)(b->draws - a->draws),
              (unsigned long long)(b->passes - a->passes), (unsigned long long)(b->ops - a->ops), b->desc[0] ? "; pass " : "", b->desc, ws);
     }
@@ -147,13 +143,16 @@ static void report(void) {
 void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame) {
     if (g_sub_frame_set) frame = g_sub_frame;
     if (g_state == 2 && vka_done() >= g_fence) { report(); g_state = 0; }
-    if (g_state == 1 && frame != g_frame) { g_state = 2; vka_gp_active = 0; g_cb = VK_NULL_HANDLE; }
+    if (g_state == 1 && frame - g_frame >= g_span) { g_state = 2; vka_gp_active = 0; g_cb = VK_NULL_HANDLE; }
     if (g_state == 2 && vka_done() >= g_fence) { report(); g_state = 0; }
     if (g_state == 0) {
         int every = GPROF_DBG(PN_DBG_GPUPROF) ? GPROF_LIVE_I32(gpuprof_every, 0) : 0;
-        if (every <= 0 || frame == g_frame || (g_last_frame && frame < g_last_frame + (uint64_t)every) || !init()) return;
+        g_span = g_diag & PN_VKB_DIAG_OVERLAP ? pn_vkb_overlap_span(frame) : 0;
+        g_quiet = g_span != 0;
+        if (!g_quiet) g_span = 1;
+        if ((!g_quiet && (every <= 0 || frame == g_frame || (g_last_frame && frame < g_last_frame + (uint64_t)every))) || !init()) return;
         g_state = 1; g_frame = g_last_frame = frame; g_n = 0; vka_gp_active = 1; g_pass_new = 0; memset(&g_w, 0, sizeof g_w);
-        g_split = GPROF_LIVE_I32(gpuprof_split, 0); if (g_split < 0) g_split = 0;
+        g_split = g_quiet ? 0 : GPROF_LIVE_I32(gpuprof_split, 0); if (g_split < 0) g_split = 0;
         g_reset(cb, g_qp, 0, NQ);
     }
     if (g_state == 1) { g_cb = cb; mark(cb, 1, "submission", 0); }

@@ -2918,6 +2918,17 @@ uint64_t pn_mem_pool_live(const PnNvnMemoryPool *pool,
                           int *sparse);
 
 /**
+ * The live pool whose storage, or a virtual pool's own address range, holds `addr`: its size, start and flags; 0 when there is
+ * none, and the others are left. It asks every pool, for the diagnostics only.
+ *
+ * # Safety
+ * `start` and `flags` must be writable.
+ */
+uint64_t pn_mem_pool_at(uint64_t addr,
+                        uint64_t *start,
+                        uint32_t *flags);
+
+/**
  * Tracker block size at `count` maps of `max` (`base`: first block size, 64 KiB on Android).
  *
  * Returns `0` when below [`PN_MEM_MB_FIRST_PCT`] or when inputs are unknown/invalid.

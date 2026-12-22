@@ -8,10 +8,15 @@
 //! often that happens and why, what a frame's submissions read in place, and how much of the game's waiting is left after
 //! the last barrier. It changes no wait and nothing that is recorded.
 //!
+//! What a frame ends with that could run on after the game went on is worked out by [`super::tail`].
+//!
 //! The replay thread notes what it records; the completion thread notes when a fence is done, the game's threads when
 //! they waited.
 
+use super::tail::Tail;
 use super::{PN_VKB_DIAG_OVERLAP, PN_VKB_RES_WRITE, PnVkbDiagHost, PnVkbRes, with};
+use rt_config::PN_DBG_GPUPROF;
+use std::ffi::c_int;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
@@ -34,7 +39,7 @@ pub const PN_VKB_READ_COPY: u32 = 6;
 pub const PN_VKB_READ_TEXEL_RW: u32 = 7;
 /// No read in place: the bytes of a uniform buffer bound as a copy.
 pub const PN_VKB_READ_UNIFORM_COPY: u32 = 8;
-const CLASSES: [&str; 7] = [
+pub(super) const CLASSES: [&str; 7] = [
     "uniform",
     "storage (bounded)",
     "vertex",
@@ -60,6 +65,8 @@ const VIRTUAL: u32 = 1 << 10;
 /// [`pn_vkb_overlap_mark`]: the GPU, or the replay, waits for an event or another queue.
 pub const PN_VKB_BARRIER_GATE: u32 = 1 << 11;
 const SHADOW: u32 = 1 << 12;
+/// Reads of memory whose place or size is not known when they are recorded: no copy can take its place.
+const NOT_COPIED: u32 = STORAGE_UNBOUNDED | PN_VKB_BARRIER_GMEM | PN_VKB_BARRIER_MESH;
 /// Why a submission is a barrier, by bit.
 const REASONS: [&str; 13] = [
     "events",
@@ -111,7 +118,7 @@ impl PnVkbEffect {
     }
 }
 
-const PAGE: u64 = 4096;
+pub(super) const PAGE: u64 = 4096;
 /// Pages of one [`Pages`] slot: a word of bits.
 const SPAN: u64 = 64;
 /// Slots, a power of two: 2 GiB of whole spans.
@@ -126,17 +133,17 @@ struct Slot {
     pages: [u64; CLASSES.len()],
 }
 
-/// The guest pages one frame reads in place, by class. Its size is fixed: what does not fit is counted, not kept.
-struct Pages {
+/// Guest pages of one frame by class: those it reads in place, or by pool those it writes. Its size is fixed: what does not fit is counted, not kept.
+pub(super) struct Pages {
     slots: Box<[Slot]>,
-    count: [u64; CLASSES.len()],
+    pub count: [u64; CLASSES.len()],
     /// Pages of any class, each once.
     all: u64,
     missed: u64,
 }
 
 impl Pages {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Pages {
             slots: vec![Slot::default(); SLOTS].into(),
             count: [0; CLASSES.len()],
@@ -145,7 +152,7 @@ impl Pages {
         }
     }
 
-    fn add(&mut self, class: u32, addr: u64, len: u64) {
+    pub fn add(&mut self, class: u32, addr: u64, len: u64) {
         let class = class as usize;
         if len == 0 || class >= CLASSES.len() {
             return;
@@ -183,7 +190,7 @@ impl Pages {
         Some(&mut self.slots[i])
     }
 
-    fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.slots.fill(Slot::default());
         self.count = [0; CLASSES.len()];
         (self.all, self.missed) = (0, 0);
@@ -243,6 +250,7 @@ struct State {
     /// The newest fence the game has waited for.
     waited: u64,
     sums: Sums,
+    tail: Tail,
 }
 
 #[derive(Default)]
@@ -262,12 +270,15 @@ impl Overlap {
                 committing: None,
                 waited: 0,
                 sums: Sums::default(),
+                tail: Tail::new(frame),
             })
         });
         (s.open, s.committing) = (0, None);
+        s.tail.begin();
         // a parked submission of an earlier frame goes on in the frame that is replayed by now
         if frame > s.frame {
             s.end_frame();
+            s.tail.end_frame(frame);
             s.frame = frame;
         }
         if frame.saturating_sub(s.first) >= u64::try_from(frames).unwrap_or(0).max(1) {
@@ -387,10 +398,23 @@ impl State {
             Some(sub) => sub.reasons |= reasons,
             None => self.open |= reasons,
         }
+        if reasons & NOT_COPIED != 0 {
+            self.tail.fixed();
+        }
     }
 
     fn read(&mut self, h: &PnVkbDiagHost, class: u32, addr: u64, len: u64) {
         self.pages.add(class, addr, len);
+        self.tail.read(addr, len);
+        self.place(h, addr);
+    }
+
+    fn write(&mut self, h: &PnVkbDiagHost, addr: u64, len: u64) {
+        if len == 0 {
+            return;
+        }
+        self.note(WRITE);
+        self.tail.write(h, addr, len);
         self.place(h, addr);
     }
 
@@ -461,12 +485,16 @@ impl State {
             reasons.push("none".into());
         }
         h.log(format!(
-            "overlap up to frame {}, a frame over {frames}: {:.1} submissions, {:.1} with a barrier; {:.2} fences waited for ({:.2} waits for an older one), {:.0}% with no barrier since the one before, {:.0}% if bounded storage reads were none; fences with a barrier (with only that one): {}",
+            "overlap up to frame {}, a frame over {frames}: {:.1} submissions, {:.1} with a barrier; {:.2} fences waited for ({:.2} waits for an older one), done {:.2} ms after they are queued; the game waits {:.2} ms, {:.2} ms of it after the last barrier ({:.2} ms if bounded storage reads were none); {:.0}% of the fences with no barrier since the one before ({:.0}%); with a barrier (with only that one): {}",
             self.frame,
             a_frame(s.subs),
             a_frame(s.barriers),
             a_frame(s.waited),
             a_frame(s.again),
+            s.gpu as f64 / s.timed.max(1) as f64 / 1e6,
+            ms(s.blocked),
+            ms(s.late),
+            ms(s.late_bounded),
             share(s.free),
             share(s.free_bounded),
             reasons.join(", ")
@@ -476,18 +504,16 @@ impl State {
             .zip(s.pages)
             .map(|(name, pages)| format!("{name} {:.2}", mb(pages)))
             .collect();
-        h.log(format!(
-            "overlap up to frame {}, what it could save: a waited fence is done {:.2} ms after it is queued; the game waits {:.2} ms a frame, {:.2} ms of it after the last barrier ({:.2} ms if bounded storage reads were none); read in place a frame {:.2} MB: {}; uniforms copied {:.2} MB; {:.0} pages not counted",
-            self.frame,
-            s.gpu as f64 / s.timed.max(1) as f64 / 1e6,
-            ms(s.blocked),
-            ms(s.late),
-            ms(s.late_bounded),
+        let reads = format!(
+            "read in place {:.2} MB of pages ({}; {:.0} pages not counted), uniforms copied {:.2} MB",
             mb(s.all),
             classes.join(", "),
-            a_frame(s.copied) / 1e6,
-            a_frame(s.missed)
-        ));
+            a_frame(s.missed),
+            a_frame(s.copied) / 1e6
+        );
+        for line in self.tail.lines(self.frame, frames, &reads) {
+            h.log(line);
+        }
     }
 }
 
@@ -498,9 +524,10 @@ pub(super) fn now() -> u64 {
     u64::try_from(ns).unwrap_or(u64::MAX).max(1)
 }
 
+static ON: AtomicBool = AtomicBool::new(false);
+
 /// A submission begins with these diagnostics on.
 pub(super) fn begin(mask: u32) {
-    static ON: AtomicBool = AtomicBool::new(false);
     if mask & PN_VKB_DIAG_OVERLAP != 0 {
         ON.store(true, Relaxed);
         with(|h, d| d.overlap.begin(h));
@@ -523,7 +550,7 @@ pub extern "C" fn pn_vkb_overlap_read(class: u32, addr: u64, len: u64) {
                 return;
             }
             PN_VKB_READ_TEXEL_RW => {
-                s.note(WRITE);
+                s.write(h, addr, len);
                 PN_VKB_READ_TEXEL
             }
             c => c,
@@ -551,15 +578,99 @@ fn args_len(draws: u32, stride: u32) -> u64 {
     u64::from(draws.saturating_sub(1)) * u64::from(stride) + 20
 }
 
-/// The GPU will write guest memory at `addr`.
+/// The GPU will write `len` bytes of guest memory at `addr`, or up to as many.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_overlap_write(addr: u64) {
+pub extern "C" fn pn_vkb_overlap_write(addr: u64, len: u64) {
     with(|h, d| {
         if let Some(s) = &mut d.overlap.0 {
-            s.note(WRITE);
-            s.place(h, addr);
+            s.write(h, addr, len);
         }
     });
+}
+
+/// The replay begins an operation (`PN_VKB_OP_*`): what it reads and writes from here on belongs to it.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_overlap_op(kind: u32) {
+    with(|_, d| {
+        if let Some(s) = &mut d.overlap.0 {
+            s.tail.op(kind);
+        }
+    });
+}
+
+/// The replay runs a record with op `op` of a command list; a pass that has to end before it has ended.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_overlap_record(op: u32) {
+    with(|h, d| {
+        if let Some(s) = &mut d.overlap.0 {
+            s.tail.record(op, h);
+        }
+    });
+}
+
+/// The frames to time from `frame` on, a submission of which begins; 0 = none. Not while `DM_VK_GPUPROF` times its own.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_overlap_span(frame: u64) -> u32 {
+    with(|h, d| {
+        let live = h.live()?;
+        let own = live.debug_flags.load(Relaxed) & PN_DBG_GPUPROF != 0;
+        let every = u64::try_from(live.nvn_overlap_stats.load(Relaxed)).ok()?;
+        let s = d.overlap.0.as_mut()?;
+        (!own).then(|| s.tail.span(frame, every))
+    })
+    .unwrap_or(0)
+}
+
+/// Timestamp `index` of the timed frames is written: 0 after a barrier, 1 where a submission begins, 2 where a part of one
+/// does, 3 at its end.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_overlap_stamp(index: u32, kind: u32) {
+    with(|h, d| {
+        if let Some(s) = &mut d.overlap.0 {
+            s.tail.stamp(index as usize, kind, h.sub_frame());
+        }
+    });
+}
+
+/// The timed frames are done: their `count` timestamps, in ticks of `ns_per_tick`.
+///
+/// # Safety
+///
+/// `times` is null or holds `count` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_overlap_times(times: *const u64, count: usize, ns_per_tick: f64) {
+    if times.is_null() {
+        return;
+    }
+    // SAFETY: as documented.
+    let times = unsafe { std::slice::from_raw_parts(times, count) };
+    with(|_, d| {
+        if let Some(s) = &mut d.overlap.0 {
+            s.tail.times(times, ns_per_tick);
+        }
+    });
+}
+
+/// The dispatch named last is recorded. Asked for every dispatch, so it costs one load while the statistics are off.
+pub(super) fn dispatched() {
+    if ON.load(Relaxed) {
+        with(|_, d| {
+            if let Some(s) = &mut d.overlap.0 {
+                s.tail.dispatched();
+            }
+        });
+    }
+}
+
+/// The GPU times of a finished submission's reports.
+pub(super) fn report_times(effects: &[PnVkbEffect], times: &[u64]) {
+    if ON.load(Relaxed) {
+        with(|_, d| {
+            if let Some(s) = &mut d.overlap.0 {
+                s.tail.report_times(effects, times);
+            }
+        });
+    }
 }
 
 /// The submission being recorded is a barrier for `reasons` (`PN_VKB_BARRIER_*`).
@@ -580,9 +691,18 @@ pub extern "C" fn pn_vkb_overlap_mark(reasons: u32) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_overlap_effect(e: *const PnVkbEffect) {
     // SAFETY: as documented.
-    if let Some(e) = unsafe { e.as_ref() } {
-        pn_vkb_overlap_mark(e.reason());
-    }
+    let Some(e) = (unsafe { e.as_ref() }) else {
+        return;
+    };
+    let reason = e.reason();
+    with(|h, d| {
+        if let Some(s) = &mut d.overlap.0 {
+            s.note(reason);
+            if reason & (TIMESTAMP | REPORT) != 0 {
+                s.tail.report(h, e);
+            }
+        }
+    });
 }
 
 /// The submission with `fence` has been handed to the queue.
@@ -592,11 +712,20 @@ pub extern "C" fn pn_vkb_overlap_queued(fence: u64) {
     with(|_, d| d.overlap.queued(fence, now));
 }
 
-/// A thread of the game has just waited `blocked_ns` for `fence`; `done`: the fence is done, else the wait's time ran out.
+/// The clock [`pn_vkb_overlap_wait`] takes a wait's start from.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_overlap_wait(fence: u64, blocked_ns: u64, done: bool) {
+pub extern "C" fn pn_vkb_overlap_now() -> u64 {
+    now()
+}
+
+/// A thread of the game has waited for `fence` since `start`; `done`: 1 = the fence is done, 0 = the wait's time ran out.
+/// Returns `done`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_overlap_wait(fence: u64, start: u64, done: c_int) -> c_int {
     let now = now();
-    with(|_, d| d.overlap.wait(fence, blocked_ns, done, now));
+    let blocked = now.saturating_sub(start);
+    with(|_, d| d.overlap.wait(fence, blocked, done != 0, now));
+    done
 }
 
 #[cfg(test)]
@@ -859,13 +988,16 @@ mod tests {
         assert!(w.log().is_empty());
         w.frame(12);
         o.begin(&h);
+        let lines = w.log();
+        assert_eq!(lines.len(), 3);
         assert_eq!(
-            w.log(),
-            [
-                "overlap up to frame 12, a frame over 2: 1.0 submissions, 0.5 with a barrier; 1.00 fences waited for (0.00 waits for an older one), 50% with no barrier since the one before, 50% if bounded storage reads were none; fences with a barrier (with only that one): events 0.50 (0.00), GPU writes 0.50 (0.00)",
-                "overlap up to frame 12, what it could save: a waited fence is done 6.00 ms after it is queued; the game waits 4.00 ms a frame, 1.50 ms of it after the last barrier (1.50 ms if bounded storage reads were none); read in place a frame 0.01 MB: uniform 0.01, storage (bounded) 0.00, vertex 0.00, index 0.00, indirect 0.00, texel 0.00, copy source 0.00; uniforms copied 0.25 MB; 0 pages not counted",
-            ]
+            lines[0],
+            "overlap up to frame 12, a frame over 2: 1.0 submissions, 0.5 with a barrier; 1.00 fences waited for (0.00 waits for an older one), done 6.00 ms after they are queued; the game waits 4.00 ms, 1.50 ms of it after the last barrier (1.50 ms if bounded storage reads were none); 50% of the fences with no barrier since the one before (50%); with a barrier (with only that one): events 0.50 (0.00), GPU writes 0.50 (0.00)"
         );
+        assert!(lines[1].starts_with(
+            "overlap memory up to frame 12, a frame over 2: read in place 0.01 MB of pages (uniform 0.01, storage (bounded) 0.00, vertex 0.00, index 0.00, indirect 0.00, texel 0.00, copy source 0.00; 0 pages not counted), uniforms copied 0.25 MB; written: "
+        ));
+        assert!(lines[2].starts_with("overlap tail up to frame 12: "));
         w.frame(14);
         o.begin(&h);
         let lines = w.log();

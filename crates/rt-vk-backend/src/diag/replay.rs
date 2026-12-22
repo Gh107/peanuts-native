@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Two reports over numbers the replay keeps: `DM_VK_UB_STATS` (the uniform buffers it bound as copies) and
-//! `DM_VK_TS_LOG` (what the game reads from its timestamp reports).
+//! Reports over numbers the replay keeps: `DM_VK_UB_STATS` (the uniform buffers it bound as copies), `DM_VK_TS_LOG` (what
+//! the game reads from its timestamp reports), `DM_VK_PROF` (a draw's time by phase), a step of `DM_VK_GPUPROF`, and the
+//! last counter reports for `DM_VK_RC_LOG`.
 
-use super::cfmt::Hex;
+use super::cfmt::{Hex, cut};
 use super::overlap::{PN_VKB_TIMESTAMP_TOP, PnVkbEffect};
 use super::{HOST, PnVkbDiagHost, with};
 use rt_scheduler::{pn_sched_gpu_ticks_from_ns, pn_sched_gpu_ticks_to_ns};
+use std::collections::HashMap;
+use std::ffi::c_char;
 use std::sync::atomic::Ordering::Relaxed;
 
 /// How the replay bound uniform buffers since the last `DM_VK_UB_STATS` line.
@@ -223,7 +226,7 @@ pub unsafe extern "C" fn pn_vkb_ts_log(t: *const PnVkbTsLog) {
         .and_then(PnVkbDiagHost::cfg)
         .map_or(0, |c| c.exec.ts_log);
     // SAFETY: as documented.
-    let Some(t) = (unsafe { t.as_ref() }).filter(|t| limit > 0 && !t.effects.is_null()) else {
+    let Some(t) = (unsafe { t.as_ref() }).filter(|t| !t.effects.is_null()) else {
         return;
     };
     // SAFETY: as documented; an empty list may be null.
@@ -237,13 +240,309 @@ pub unsafe extern "C" fn pn_vkb_ts_log(t: *const PnVkbTsLog) {
             },
         )
     };
-    with(|h, d| d.timestamps.log(h, t, effects, times, limit));
+    super::overlap::report_times(effects, times);
+    if limit > 0 {
+        with(|h, d| d.timestamps.log(h, t, effects, times, limit));
+    }
+}
+
+/// The time of the timed draws, in ticks: by phase, by step of writing their bindings, and how many draws.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnVkbDrawTimes {
+    pub pt: [u64; 9],
+    pub ps: [u64; 6],
+    pub n: u64,
+    pub tot: u64,
+}
+
+/// What `DM_VK_PROF` says of the draws since its last line.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnVkbDrawProfile {
+    pub times: PnVkbDrawTimes,
+    pub tick_us: f64,
+    pub pushes_skipped: u64,
+    pub pushes: u64,
+}
+
+const PHASES: [&str; 8] = [
+    "resolve",
+    "layout",
+    "images+pass+key",
+    "vertex input",
+    "pipeline",
+    "sets",
+    "vertex buffers+dynamic",
+    "draw",
+];
+
+fn ratio(a: u64, b: u64) -> f64 {
+    if b == 0 { 0.0 } else { a as f64 / b as f64 }
+}
+
+impl PnVkbDrawProfile {
+    fn text(&self) -> String {
+        let t = &self.times;
+        let us = |ticks: u64| ticks as f64 * (self.tick_us / t.n.max(1) as f64);
+        let phases = PHASES.iter().zip(t.pt);
+        let phases: Vec<String> = phases
+            .map(|(name, ticks)| format!("{name} {:.2}", us(ticks)))
+            .collect();
+        format!(
+            "{}; pushes {:.0}% skipped as the last one; sets: walk {:.2}, writes {:.2} (driver segments {:.2}, {:.1} images {:.2}), push {:.2}",
+            phases.join(", "),
+            100.0 * ratio(self.pushes_skipped, self.pushes_skipped + self.pushes),
+            us(t.ps[0]),
+            us(t.ps[1]),
+            us(t.ps[3]),
+            ratio(t.ps[5], t.n),
+            us(t.ps[4]),
+            us(t.ps[2])
+        )
+    }
+}
+
+/// Writes a text and its NUL into a C buffer of `size` bytes, cut to fit.
+///
+/// # Safety
+///
+/// `out` is null or has room for `size` bytes.
+unsafe fn put(mut text: String, out: *mut c_char, size: usize) {
+    if out.is_null() || size == 0 {
+        return;
+    }
+    cut(&mut text, size);
+    // SAFETY: as documented; the text is shorter than `size`.
+    unsafe {
+        out.copy_from(text.as_ptr().cast(), text.len());
+        *out.add(text.len()) = 0;
+    }
+}
+
+/// `DM_VK_PROF`: a draw's time by phase, in us.
+///
+/// # Safety
+///
+/// `p` is null or valid, `out` null or `size` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_draw_profile(
+    p: *const PnVkbDrawProfile,
+    out: *mut c_char,
+    size: usize,
+) {
+    // SAFETY: as documented.
+    unsafe {
+        put(
+            p.as_ref().map_or(String::new(), PnVkbDrawProfile::text),
+            out,
+            size,
+        )
+    }
+}
+
+/// Shader pairs a step of `DM_VK_GPUPROF` is told apart by.
+pub const PN_VKB_GP_KEYS: usize = 4;
+
+/// A shader pair of a step: `k` is 'v' for vertex draws, 'm' for mesh draws, 'c' for dispatches.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnVkbGpKey {
+    pub k: c_char,
+    pub key: u64,
+    pub pkey: u64,
+    /// Draws or dispatches, and their vertices or workgroups.
+    pub n: u32,
+    pub work: u64,
+}
+
+/// What was recorded between two timestamps of `DM_VK_GPUPROF`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PnVkbGpStep {
+    pub nv: u32,
+    pub nm: u32,
+    pub nc: u32,
+    pub nk: u32,
+    pub key: [PnVkbGpKey; PN_VKB_GP_KEYS],
+}
+
+impl PnVkbGpStep {
+    fn text(&self) -> String {
+        let mut line = format!("; {}v {}m {}c", self.nv, self.nm, self.nc);
+        let n = (self.nk as usize).min(PN_VKB_GP_KEYS);
+        let mut keys = self.key;
+        // swaps, not a sort: keys used equally often keep the order the logs always had
+        for a in 0..n {
+            for b in a + 1..n {
+                if keys[b].n > keys[a].n {
+                    keys.swap(a, b);
+                }
+            }
+        }
+        for k in &keys[..n.min(2)] {
+            let kind = char::from(k.k as u8);
+            let what = if kind == 'v' {
+                "vertices"
+            } else {
+                "workgroups"
+            };
+            line += &format!(
+                " {kind} {:016x}/{:016x} x{} ({} {what})",
+                k.key, k.pkey, k.n, k.work
+            );
+        }
+        if n == PN_VKB_GP_KEYS {
+            line += " +more";
+        }
+        line
+    }
+}
+
+/// A step's draws and its two most used shader pairs.
+///
+/// # Safety
+///
+/// `s` is null or valid, `out` null or `size` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_gp_step(s: *const PnVkbGpStep, out: *mut c_char, size: usize) {
+    // SAFETY: as documented.
+    unsafe {
+        put(
+            s.as_ref().map_or(String::new(), PnVkbGpStep::text),
+            out,
+            size,
+        )
+    }
+}
+
+/// The last report to an address: the submission that made it and its counter.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PnVkbRcReport {
+    pub sub: u64,
+    pub r#type: u32,
+}
+
+/// Addresses remembered.
+const REPORTS: usize = 16384;
+
+#[derive(Default)]
+pub(super) struct CounterReports(HashMap<u64, PnVkbRcReport>);
+
+impl CounterReports {
+    fn note(&mut self, addr: u64, r: PnVkbRcReport) {
+        if self.0.len() < REPORTS || self.0.contains_key(&addr) {
+            self.0.insert(addr, r);
+        }
+    }
+}
+
+/// `DM_VK_RC_LOG`: submission `sub` reports counter `type` to `addr`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_rc_report(addr: u64, sub: u64, r#type: u32) {
+    with(|_, d| d.counters.note(addr, PnVkbRcReport { sub, r#type }));
+}
+
+/// The last report to `addr`; false, and zeros, when there was none.
+///
+/// # Safety
+///
+/// `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_rc_last(addr: u64, out: *mut PnVkbRcReport) -> bool {
+    let last = with(|_, d| d.counters.0.get(&addr).copied());
+    // SAFETY: as documented.
+    if let Some(out) = unsafe { out.as_mut() } {
+        *out = last.unwrap_or_default();
+    }
+    last.is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::testhost::World;
     use super::*;
+
+    #[test]
+    fn a_draws_time_by_phase() {
+        let mut p = PnVkbDrawProfile {
+            times: PnVkbDrawTimes {
+                pt: [100, 200, 300, 400, 500, 600, 700, 800, 9],
+                ps: [10, 20, 30, 40, 50, 5],
+                n: 10,
+                tot: 0,
+            },
+            tick_us: 0.5,
+            pushes_skipped: 1,
+            pushes: 3,
+        };
+        let line = "resolve 5.00, layout 10.00, images+pass+key 15.00, vertex input 20.00, pipeline 25.00, sets 30.00, vertex buffers+dynamic 35.00, draw 40.00; pushes 25% skipped as the last one; sets: walk 0.50, writes 1.00 (driver segments 2.00, 0.5 images 2.50), push 1.50";
+        assert_eq!(p.text(), line);
+        (p.pushes_skipped, p.pushes) = (0, 0);
+        assert!(p.text().contains("pushes 0% "));
+        let mut b = [1 as c_char; 8];
+        // SAFETY: a buffer of that size, then null pointers.
+        unsafe {
+            pn_vkb_draw_profile(&p, b.as_mut_ptr(), b.len());
+            assert_eq!(
+                b,
+                c"resolve"
+                    .to_bytes_with_nul()
+                    .iter()
+                    .map(|c| *c as c_char)
+                    .collect::<Vec<_>>()[..]
+            );
+            pn_vkb_draw_profile(std::ptr::null(), b.as_mut_ptr(), b.len());
+            assert_eq!(b[0], 0);
+            pn_vkb_draw_profile(&p, std::ptr::null_mut(), 8);
+        }
+    }
+
+    #[test]
+    fn a_timed_step_names_its_most_used_shaders() {
+        let key = |k: u8, key, n| PnVkbGpKey {
+            k: k as c_char,
+            key,
+            pkey: 0xf,
+            n,
+            work: 30,
+        };
+        let mut s = PnVkbGpStep {
+            nv: 3,
+            nm: 0,
+            nc: 2,
+            nk: 3,
+            key: [
+                key(b'v', 1, 1),
+                key(b'c', 2, 2),
+                key(b'v', 3, 2),
+                key(b'm', 4, 9),
+            ],
+        };
+        assert_eq!(
+            s.text(),
+            "; 3v 0m 2c c 0000000000000002/000000000000000f x2 (30 workgroups) v 0000000000000003/000000000000000f x2 (30 vertices)"
+        );
+        s.nk = 4;
+        assert!(s.text().contains("2c m 0000000000000004") && s.text().ends_with(" +more"));
+        assert_eq!(PnVkbGpStep::default().text(), "; 0v 0m 0c");
+    }
+
+    #[test]
+    fn the_last_report_to_an_address_is_kept() {
+        let mut c = CounterReports::default();
+        let r = |sub| PnVkbRcReport { sub, r#type: 1 };
+        for addr in 0..=REPORTS as u64 {
+            c.note(addr, r(1));
+        }
+        c.note(5, r(2));
+        assert_eq!(c.0.len(), REPORTS);
+        assert_eq!(
+            (c.0.get(&5), c.0.get(&(REPORTS as u64))),
+            (Some(&r(2)), None)
+        );
+    }
 
     #[test]
     fn a_shadow_counts_by_its_size() {
