@@ -81,7 +81,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('public static native boolean shaderWatchLearn(boolean on);', b)
         self.assertIn('Java_dev_peanuts_Bridge_shaderWatch(JNIEnv *env, jclass cls, jintArray out)', j)
         self.assertIn('Java_dev_peanuts_Bridge_shaderWatchLearn(JNIEnv *env, jclass cls, jboolean on)', j)
-        self.assertIn('void vka_pso_watch(int out[4]) __attribute__((weak));', j)
+        self.assertIn('void vka_pso_watch(int out[5]) __attribute__((weak));', j)
         self.assertIn('void vka_pso_watch_learn(int on) __attribute__((weak));', j)
         self.assertIn('${ROOT}/engine/peanuts/peanuts_shaderwatch.c', read(CMAKE))
 
@@ -123,6 +123,15 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('nt <= 0 && !prewarm_set && sw_on()', start)   # prewarm_set: DM_VK_PREWARM set explicitly (pso_prewarm_raw)
         self.assertIn('(!prewarm_set || prewarm_raw > 0)', body(self.s, 'void vka_pso_prepare_launch(void)'))
 
+    def test_a_new_driver_starts_from_the_last_ones_file(self):
+        load = body(self.s, 'static void sw_load_now(void)')
+        self.assertIn('if (!d && pn_pso_learned_other(g_pw_path, g_sw_path, ', load)   # only when this driver has none of its own (crates/rt-pso learned.rs tests which)
+        self.assertIn('pl_slurp(tf_path, ', load)   # and the capture pipelines of the same driver
+
+    def test_old_pipelines_leave_the_game_its_memory(self):
+        main = body(self.s, 'static void *pw_main(')
+        self.assertIn('if (g_sw_only && pn_pso_prewarm_spares(g_sw_order, i, avail, mem_mb)) {', main)   # crates/rt-pso pso_cache.rs tests when
+
     def test_no_cost_on_the_frame_path(self):
         # the lookups test one field of an entry they hold already; the record's hash is made by the prewarm thread, never by a draw
         g = body(self.s, 'static gval *gfx_obtain(const gkey_full *fk')
@@ -157,7 +166,7 @@ class OffMeansOff(unittest.TestCase):
     def test_bounded(self):
         h = read(HOT)
         self.assertIn('#define PN_SW_MAX 4096', h)
-        self.assertIn('#define PN_SW_AGE_MAX 8', h)
+        self.assertIn('#define PN_SW_AGE_MAX 24', h)
         self.assertIn('if (cap > PN_SW_MAX) cap = PN_SW_MAX;', body(self.s, 'static void sw_save(void)'))
         self.assertIn('if (h.n > PN_SW_MAX) return', h)
         tf = read(SWTF)
@@ -178,7 +187,7 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('if (!pn_swtf_ok(&e)) return;', note)
         start = body(self.s, 'static void pw_start(int wait)')
         self.assertIn('g_sw_tf_n = sw_on() && V.xfb ? (uint32_t)g_sw_tfln : 0;', start)
-        self.assertIn('g_sw_hot_n += g_sw_tf_n;', start)   # made first and waited for, as the runs' other pipelines
+        self.assertIn('g_sw_hot_n = g_sw_order.hot_mesh + g_sw_order.hot_other + g_sw_tf_n;', start)   # made first and waited for, as the runs' other pipelines
         self.assertIn('if (g_sw_tf_n && !atomic_load(&g_pp_skip))', body(self.s, 'static void *pw_main(void *a)'))
         self.assertIn('else sw_tf_save(', body(self.s, 'static void sw_save(void)'))   # written only after the .hot file, with the entries it keeps
         self.assertIn('"%s.%s.tf", g_pw_path, tag ? tag : "system"', body(self.s, 'static void sw_path(void)'))
@@ -205,7 +214,7 @@ class OffMeansOff(unittest.TestCase):
         last = first + block.count('\n')
         uses = [l for n, l in enumerate(self.s.splitlines()) if not (first <= n <= last or l.lstrip().startswith('//'))
                 and re.search(r'\bsw_(on|load|save|path|order|step|used|run_add|wait_hot|tf_\w+)\(|g_sw_wait|g_sw_hot|g_sw_dirty|g_sw_tf|t_sw_h', l)]
-        self.assertEqual(len(uses), 44, 'a use of the sw_ functions added or gone outside their block; change the count with the hook')
+        self.assertEqual(len(uses), 45, 'a use of the sw_ functions added or gone outside their block; change the count with the hook')
 
 
 class Voice(unittest.TestCase):

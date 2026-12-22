@@ -17,8 +17,10 @@ import dev.peanuts.ctl.Json;
  * exported file, the overall size and opacity) and one list of controls per screen shape. The shape key is TouchControls' (the view's size in steps of 40
  * units, "20x9"). Each control has its id, its kind, the Switch buttons it presses (buttons only), its centre as a fraction of the view, its size (0.5 to
  * 4.0 times its base radius), whether it is shown, for a stick which one and its mode, and for the D-pad its style (round, or cross: a "+"; written only
- * for a cross, and a style this version does not know is round), and its own look over the layout's when it has one: its colour ("color", #RRGGBB) and
- * opacity ("opacity", 0.1 to 1; written only when set). A newer version is refused. Fields this version does not know (a newer Peanuts' additions) are
+ * for a cross, and a style this version does not know is round; a cross's shape: "arm", "wide", "tall" and "centre", written only when changed), and its own look over the layout's when it has one: its colour ("color", #RRGGBB) and
+ * opacity ("opacity", 0.1 to 1; written only when set). A button can press on its own clock (TimedButtons): "turbo", its presses this many times a second while
+ * it is held ("turboSeconds", written only when not 1: this many times in that many seconds), "toggle" (a tap starts it, the next one stops it; without turbo its presses are held meanwhile), or "macro", a list of steps, each with its "presses", how long it holds them ("hold", ms) and the pause after it ("pause", ms); a version without
+ * them keeps the fields and presses "presses" while the button is held. A newer version is refused. Fields this version does not know (a newer Peanuts' additions) are
  * kept where they were, on the document, its look, each screen and each control, and written back there, so they survive this version's editor and
  * Export (extra). A screen shape the layout lacks can take its nearest screen (nearest).
  * Pure Java (no Android): checked on the JVM (ControlsDocJvmTest). Stored in the touch_controls pref "layout".
@@ -36,6 +38,8 @@ public final class ControlsDoc {
     public static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     /** The D-pad's styles: a disc (the default) or a cross, a "+" of four arms */
     public static final String ROUND = "round", CROSS = "cross";
+    /** A cross's arm width and how far it reaches across and up and down, each a fraction of the default (0.72 of its radius wide, 1 radius long) */
+    public static final float SHAPE_MIN = 0.5f, SHAPE_MAX = 1.5f;
     /** Every control a layout has, in the order the host gets them (today's order, so ties in the host's hit test fall the same way) */
     public static final String[] IDS = {"zl", "l", "zr", "r", "minus", "plus", "stick_l", "dpad", "l3", "a", "b", "x", "y", "stick_r", "r3", "home", "capture"};
     /** The Switch buttons a control can press, at their bit (DM_BTN_*, engine/host/dm_input.h) */
@@ -45,32 +49,81 @@ public final class ControlsDoc {
 
     /** The fields this version knows on the document, its look, a screen and a control; any other is kept in extra */
     private static final Set<String> DOC_FIELDS = Set.of("format", "version", "name", "look", "screens"), LOOK_FIELDS = Set.of("preset", "base", "colors", "opacity", "size"),
-            SCREEN_FIELDS = Set.of("controls"), CONTROL_FIELDS = Set.of("id", "kind", "presses", "stick", "mode", "x", "y", "size", "shown", "style", "color", "opacity");
+            SCREEN_FIELDS = Set.of("controls"), CONTROL_FIELDS = Set.of("id", "kind", "presses", "stick", "mode", "x", "y", "size", "shown", "style", "arm", "wide", "tall", "centre", "color", "opacity", "turbo", "turboSeconds", "toggle", "macro"),
+            STEP_FIELDS = Set.of("presses", "hold", "pause");
+
+    /** Turbo: at most this many presses a second, counted over at most this many seconds. A macro: at most this many steps, and the longest and shortest press and the longest pause (ms) */
+    public static final int TURBO_MAX = 30, TURBO_SECONDS_MAX = 60, STEPS_MAX = 32, HOLD_MIN = 10, STEP_MAX_MS = 10000;
+    /** A new step's press and pause (ms): long enough for a game at 30 frames a second to read both */
+    public static final int HOLD = 80, PAUSE = 50;
+
+    /** One step of a macro: the Switch buttons it presses, for how long, and the pause after it (0: the next step follows at once) */
+    public static final class Step {
+        public List<String> presses;
+        public int hold = HOLD, pause = PAUSE;
+        /** Its fields this version does not know, kept as read */
+        public final Map<String, Object> extra = new LinkedHashMap<>();
+
+        public Step(List<String> presses) { this.presses = new ArrayList<>(presses); }
+
+        public Step copy() {
+            Step s = new Step(presses);
+            s.hold = hold; s.pause = pause; s.extra.putAll(extra);
+            return s;
+        }
+
+        @Override public boolean equals(Object o) {
+            if (!(o instanceof Step)) return false;
+            Step s = (Step) o;
+            return presses.equals(s.presses) && hold == s.hold && pause == s.pause && extra.equals(s.extra);
+        }
+
+        @Override public int hashCode() { return presses.hashCode() * 31 + hold; }
+    }
 
     public static final class Control {
         public String id, kind, stick, mode;
         public String style;   // the D-pad only: ROUND or CROSS
+        /** The D-pad drawn as a cross only: its arm width, its reach across and up and down (SHAPE_MIN to SHAPE_MAX, 1 the default), and whether its centre presses
+         *  the direction a touch lies in (no dead spot in the middle) */
+        public float arm = 1, wide = 1, tall = 1;
+        public boolean centre;
         /** Its own look: its fill (#RRGGBB) over the layout look's, its opacity (0.1 to 1) over the overall one; null and NaN: as the others */
         public String color;
         public float opacity = Float.NaN;
         /** Its fields this version does not know, as read (JSON values), written back after the known ones */
         public final Map<String, Object> extra = new LinkedHashMap<>();
         public List<String> presses;   // buttons only
+        /** Buttons only, at most one of them: turbo presses in turboSeconds seconds while held (0: none), or the steps a press plays (null: none) */
+        public int turbo, turboSeconds = 1;
+        /** Buttons without a macro: a tap starts it (the turbo, or its presses held) and the next one stops it, no finger needed between */
+        public boolean toggle;
+        public List<Step> macro;
         public float x, y, size = 1;
         public boolean shown = true;
 
         public Control copy() {
             Control c = new Control();
             c.id = id; c.kind = kind; c.stick = stick; c.mode = mode; c.style = style; c.presses = presses == null ? null : new ArrayList<>(presses);
-            c.x = x; c.y = y; c.size = size; c.shown = shown; c.color = color; c.opacity = opacity; c.extra.putAll(extra);
+            c.x = x; c.y = y; c.size = size; c.shown = shown; c.arm = arm; c.wide = wide; c.tall = tall; c.centre = centre; c.color = color; c.opacity = opacity; c.extra.putAll(extra);
+            c.turbo = turbo; c.turboSeconds = turboSeconds; c.toggle = toggle; c.macro = steps(macro);
             return c;
         }
 
         /** The control's host bits: its presses for a button, the four directions for the D-pad */
         public long bits() {
             if (DPAD.equals(kind)) return bit("up") | bit("down") | bit("left") | bit("right");
+            return ControlsDoc.bits(presses);
+        }
+
+        /** Whether it presses on its own clock (TimedButtons): the launcher runs it, the host only gets what it presses */
+        public boolean timed() { return turbo > 0 || toggle || macro != null; }
+
+        /** Every Switch button it presses at some time: a macro's steps together, else bits() */
+        public long allBits() {
+            if (macro == null) return bits();
             long b = 0;
-            if (presses != null) for (String p : presses) b |= bit(p);
+            for (Step s : macro) b |= ControlsDoc.bits(s.presses);
             return b;
         }
 
@@ -82,7 +135,8 @@ public final class ControlsDoc {
             Control c = (Control) o;
             return id.equals(c.id) && kind.equals(c.kind) && java.util.Objects.equals(stick, c.stick) && java.util.Objects.equals(mode, c.mode)
                     && java.util.Objects.equals(style, c.style) && java.util.Objects.equals(presses, c.presses) && x == c.x && y == c.y && size == c.size
-                    && shown == c.shown && java.util.Objects.equals(color, c.color) && Float.compare(opacity, c.opacity) == 0 && extra.equals(c.extra);
+                    && shown == c.shown && arm == c.arm && wide == c.wide && tall == c.tall && centre == c.centre && java.util.Objects.equals(color, c.color) && Float.compare(opacity, c.opacity) == 0
+                    && turbo == c.turbo && turboSeconds == c.turboSeconds && toggle == c.toggle && java.util.Objects.equals(macro, c.macro) && extra.equals(c.extra);
         }
 
         @Override public int hashCode() { return id.hashCode(); }
@@ -107,6 +161,21 @@ public final class ControlsDoc {
 
     /** Whether text is a colour of the format: #RRGGBB, or #RRGGBBAA whose alpha is not used */
     public static boolean isColor(String text) { return text != null && COLOR.matcher(text).matches(); }
+
+    /** The host bits of some Switch buttons together */
+    static long bits(List<String> presses) {
+        long b = 0;
+        if (presses != null) for (String p : presses) b |= bit(p);
+        return b;
+    }
+
+    /** A macro's deep copy, null for none */
+    public static List<Step> steps(List<Step> macro) {
+        if (macro == null) return null;
+        List<Step> out = new ArrayList<>();
+        for (Step s : macro) out.add(s.copy());
+        return out;
+    }
 
     private static long bit(String press) { int i = Arrays.asList(PRESS).indexOf(press); return i < 0 ? 0 : 1L << i; }
 
@@ -146,13 +215,22 @@ public final class ControlsDoc {
         }
     }
 
-    /** What a button shows: its own name while it presses just that, else what it presses ("A+B"); empty for a stick, the D-pad, Home and Capture (drawn) */
+    /** Some Switch buttons as a button shows them: "A+B" */
+    public static String pressNames(List<String> presses) {
+        StringBuilder b = new StringBuilder();
+        if (presses != null) for (String p : presses) b.append(b.length() > 0 ? "+" : "").append(pressName(p));
+        return b.toString();
+    }
+
+    /** What a button shows: its own name while it presses just that, else what it presses ("A+B"), with "»" after it for turbo and a dot for a toggle, or a macro's first steps
+     *  ("A›B", "A›B…" when there are more); empty for a stick, the D-pad, Home and Capture (drawn) */
     public static String label(Control c) {
         if (!BUTTON.equals(c.kind)) return "";
-        if (c.presses != null && c.presses.size() == 1 && c.presses.get(0).equals(c.id)) return pressName(c.id);
-        StringBuilder b = new StringBuilder();
-        if (c.presses != null) for (String p : c.presses) b.append(b.length() > 0 ? "+" : "").append(pressName(p));
-        return b.toString();
+        if (c.macro != null) {
+            String first = pressNames(c.macro.get(0).presses);
+            return c.macro.size() == 1 ? first + "›" : first + "›" + pressNames(c.macro.get(1).presses) + (c.macro.size() > 2 ? "…" : "");
+        }
+        return pressNames(c.presses) + (c.turbo > 0 ? "»" : "") + (c.toggle ? "\u2022" : "");
     }
 
     /** A control as it is when nothing is set: shown, size 1, a button pressing its own name, a stick fixed, the D-pad round */
@@ -233,6 +311,39 @@ public final class ControlsDoc {
         return Math.max(lo, Math.min(hi, f));
     }
 
+    private static int whole(Object v, int lo, int hi, String what) {
+        if (!(v instanceof Number) || ((Number) v).doubleValue() != Math.rint(((Number) v).doubleValue())) throw damaged(what);
+        double d = ((Number) v).doubleValue();
+        if (!(d >= lo && d <= hi)) throw damaged(what);
+        return (int) d;
+    }
+
+    /** The Switch buttons of a "presses" list, each once */
+    private static List<String> presses(String id, List<?> list) {
+        List<String> p = new ArrayList<>();
+        for (Object b : list) {
+            if (!Arrays.asList(PRESS).contains(b)) throw damaged("button " + id + " presses a button the Switch does not have (" + b + ")");
+            if (!p.contains(b)) p.add((String) b);
+        }
+        return p;
+    }
+
+    private static List<Step> macro(String id, Object v) {
+        if (!(v instanceof List) || ((List<?>) v).isEmpty() || ((List<?>) v).size() > STEPS_MAX) throw damaged("button " + id + "'s macro does not have 1 to " + STEPS_MAX + " steps");
+        List<Step> out = new ArrayList<>();
+        for (Object o : (List<?>) v) {
+            Object p = o instanceof Map ? ((Map<?, ?>) o).get("presses") : null;
+            if (!(p instanceof List) || ((List<?>) p).isEmpty()) throw damaged("button " + id + "'s macro has a step that presses nothing");
+            Map<?, ?> m = (Map<?, ?>) o;
+            Step s = new Step(presses(id, (List<?>) p));
+            if (m.containsKey("hold")) s.hold = whole(m.get("hold"), HOLD_MIN, STEP_MAX_MS, "button " + id + "'s macro holds a step outside " + HOLD_MIN + " to " + STEP_MAX_MS + " ms");
+            if (m.containsKey("pause")) s.pause = whole(m.get("pause"), 0, STEP_MAX_MS, "button " + id + "'s macro has a pause outside 0 to " + STEP_MAX_MS + " ms");
+            unknown(m, STEP_FIELDS, s.extra);
+            out.add(s);
+        }
+        return out;
+    }
+
     private static List<Control> controls(String screen, List<?> list) {
         List<Control> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -254,19 +365,34 @@ public final class ControlsDoc {
             }
             if (BUTTON.equals(kind) && m.containsKey("presses")) {
                 if (!(m.get("presses") instanceof List) || ((List<?>) m.get("presses")).isEmpty()) throw damaged("button " + id + " presses nothing");
-                List<String> p = new ArrayList<>();
-                for (Object b : (List<?>) m.get("presses")) {
-                    if (!Arrays.asList(PRESS).contains(b)) throw damaged("button " + id + " presses a button the Switch does not have (" + b + ")");
-                    if (!p.contains(b)) p.add((String) b);
-                }
-                c.presses = p;
+                c.presses = presses(id, (List<?>) m.get("presses"));
             } else if (BUTTON.equals(kind) && !Arrays.asList(PRESS).contains(id)) throw damaged("button " + id + " presses nothing");
+            if (BUTTON.equals(kind) && m.containsKey("turbo")) {
+                int sec = m.containsKey("turboSeconds") ? whole(m.get("turboSeconds"), 1, TURBO_SECONDS_MAX, "button " + id + " counts its turbo over a time outside 1 to " + TURBO_SECONDS_MAX + " seconds") : 1;
+                c.turbo = whole(m.get("turbo"), 0, TURBO_MAX * sec, "button " + id + " has a turbo outside 0 to " + TURBO_MAX + " presses a second");
+                if (c.turbo > 0) c.turboSeconds = sec;
+            }
+            if (BUTTON.equals(kind) && m.containsKey("toggle")) {
+                if (!(m.get("toggle") instanceof Boolean)) throw damaged("button " + id + " neither stays on after a tap nor does not");
+                c.toggle = (Boolean) m.get("toggle");
+            }
+            if (BUTTON.equals(kind) && m.containsKey("macro")) { c.macro = macro(id, m.get("macro")); c.turbo = 0; c.turboSeconds = 1; c.toggle = false; }
             if (STICK.equals(kind) && m.containsKey("mode")) {
                 Object md = m.get("mode");
                 if (!Arrays.asList(MODES).contains(md) || "swipe".equals(md) && !"stick_r".equals(id)) throw damaged("stick " + id + " has a mode it cannot have (" + md + ")");
                 c.mode = (String) md;
             }
             if (DPAD.equals(kind) && CROSS.equals(m.get("style"))) c.style = CROSS;
+            if (DPAD.equals(kind)) {
+                String beyond = "D-pad " + id + " has a shape outside 50 to 150 %";
+                if (m.containsKey("arm")) c.arm = range(m.get("arm"), SHAPE_MIN, SHAPE_MAX, beyond);
+                if (m.containsKey("wide")) c.wide = range(m.get("wide"), SHAPE_MIN, SHAPE_MAX, beyond);
+                if (m.containsKey("tall")) c.tall = range(m.get("tall"), SHAPE_MIN, SHAPE_MAX, beyond);
+                if (m.containsKey("centre")) {
+                    if (!(m.get("centre") instanceof Boolean)) throw damaged("D-pad " + id + " has a centre that is neither on nor off");
+                    c.centre = (Boolean) m.get("centre");
+                }
+            }
             if (m.containsKey("color")) {
                 if (!(m.get("color") instanceof String) || !isColor((String) m.get("color"))) throw damaged("control " + id + " has a colour that is not a colour (" + m.get("color") + ")");
                 c.color = (String) m.get("color");
@@ -294,8 +420,29 @@ public final class ControlsDoc {
                 o.put("id", c.id);
                 o.put("kind", c.kind);
                 if (BUTTON.equals(c.kind)) o.put("presses", c.presses == null ? List.of() : new ArrayList<>(c.presses));
+                if (c.turbo > 0) o.put("turbo", c.turbo);
+                if (c.turbo > 0 && c.turboSeconds != 1) o.put("turboSeconds", c.turboSeconds);
+                if (c.toggle) o.put("toggle", true);
+                if (c.macro != null) {
+                    List<Object> ss = new ArrayList<>();
+                    for (Step s : c.macro) {
+                        Map<String, Object> so = new LinkedHashMap<>();
+                        so.put("presses", new ArrayList<>(s.presses));
+                        so.put("hold", s.hold);
+                        so.put("pause", s.pause);
+                        unknown(s.extra, so);
+                        ss.add(so);
+                    }
+                    o.put("macro", ss);
+                }
                 if (STICK.equals(c.kind)) { o.put("stick", c.stick); o.put("mode", c.mode); }
                 if (CROSS.equals(c.style)) o.put("style", CROSS);   // round, the default, is not written: a file without it reads the same in any version
+                if (DPAD.equals(c.kind)) {   // the shape as changed: a D-pad without it reads the same in any version
+                    if (c.arm != 1) o.put("arm", num(c.arm));
+                    if (c.wide != 1) o.put("wide", num(c.wide));
+                    if (c.tall != 1) o.put("tall", num(c.tall));
+                    if (c.centre) o.put("centre", true);
+                }
                 o.put("x", num(c.x));
                 o.put("y", num(c.y));
                 o.put("size", num(c.size));

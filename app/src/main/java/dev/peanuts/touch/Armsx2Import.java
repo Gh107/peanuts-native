@@ -16,7 +16,7 @@ import dev.peanuts.ctl.Json;
  * "turbo"}}: its centre as a fraction of the screen (as ours), its outer size in dp, whether it is shown, tap to hold and rapid fire. The PlayStation
  * buttons map to the Switch button in the same place (circle → A, cross → B, triangle → X, square → Y; L1 / R1 → L / R, L2 / R2 → ZL / ZR, Start → +,
  * Select → −, L3, R3, the D-pad and both sticks; Screenshot → Capture). What has no Switch control (pause, fast forward, states, macros, pressure, the
- * gun) and tap to hold or rapid fire, which we have no switch for, are left out and listed. A control the profile does not have is hidden at its default
+ * gun), and rapid fire, whose rate is not in presses a second as our turbo, are left out and listed; tap to hold is our toggle on a button, and listed on the rest. A control the profile does not have is hidden at its default
  * place, as the RetroArch import does. Pure Java: checked on the JVM (Armsx2ImportJvmTest).
  */
 public final class Armsx2Import {
@@ -74,7 +74,8 @@ public final class Armsx2Import {
             float dp = number(b.get("size"), 64f);
             c.size = Math.max(ControlsDoc.SIZE_MIN, Math.min(ControlsDoc.SIZE_MAX, dp / 2 * UNITS_PER_DP / ControlsDoc.baseRadius(id)));
             c.shown = !Boolean.FALSE.equals(b.get("on"));
-            if (Boolean.TRUE.equals(b.get("hold"))) r.skipped.add("tap to hold on " + name(theirs));
+            if (Boolean.TRUE.equals(b.get("hold")) && ControlsDoc.BUTTON.equals(c.kind)) c.toggle = true;
+            else if (Boolean.TRUE.equals(b.get("hold"))) r.skipped.add("tap to hold on " + name(theirs));
             if (number(b.get("turbo"), 0) > 0) r.skipped.add("rapid fire on " + name(theirs));
             placed.put(id, c);
         }

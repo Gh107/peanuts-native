@@ -46,17 +46,21 @@ pub unsafe fn new_string(env: *mut JNIEnv, s: &str) -> jstring {
     }
 }
 
-/// The byte array's bytes, `None` for null; an error when the JVM cannot copy them (it has then thrown).
+/// The byte array's bytes, `None` for null; an error when it holds more than `max` or the JVM cannot copy them (it has
+/// then thrown).
 ///
 /// # Safety
 /// `env` is the calling thread's `JNIEnv` and `arr` a local reference of this call, or null.
-pub unsafe fn bytes(env: *mut JNIEnv, arr: jbyteArray) -> Result<Option<Vec<u8>>, String> {
+pub unsafe fn bytes(env: *mut JNIEnv, arr: jbyteArray, max: usize) -> Result<Option<Vec<u8>>, String> {
     if arr.is_null() {
         return Ok(None);
     }
     unsafe {
         let f = &(**env).v1_1;
         let len = (f.GetArrayLength)(env, arr).max(0);
+        if len as usize > max {
+            return Err(format!("{len} bytes, at most {max}"));
+        }
         let mut out = vec![0u8; len as usize];
         (f.GetByteArrayRegion)(env, arr, 0, len, out.as_mut_ptr().cast());
         if ((**env).v1_2.ExceptionCheck)(env) {

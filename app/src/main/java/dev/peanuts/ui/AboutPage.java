@@ -595,6 +595,16 @@ final class AboutPage {
         LinearLayout third = section(a, "In this app");
         for (String[] l : AboutData.THIRD_PARTY) third.addView(linkRow(a, l[0], l[1], l[2], l[3], null));
         pair(a, body, wide, built, third);
+        LinearLayout verify = section(a, "Signed build kits");
+        LinearLayout pad = new LinearLayout(a);
+        pad.setOrientation(LinearLayout.VERTICAL);
+        int p = PUi.dp(a, 10);
+        pad.setPadding(p, PUi.dp(a, 4), p, p);
+        TextView note = PUi.body(a, "Every .pnk build kit is verified against bundled root keys and signed delegation and revocation lists before installation. Outdated or revoked signatures are refused.");
+        note.setLineSpacing(0, 1.3f);
+        pad.addView(note, PUi.fill());
+        verify.addView(pad);
+        PUi.add(body, verify, 12);
     }
 
     // ---- Pieces ----

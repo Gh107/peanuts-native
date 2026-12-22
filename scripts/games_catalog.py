@@ -172,6 +172,9 @@ def table(catalog):
     lines = [head + '. The Companion column shows whether a game appears in the '
              'Eden Duo Companions catalog, and Brought by the community members who brought a game to Peanuts Native. '
              'Updates are shown as version numbers or numeric update IDs.', '',
+             '> [!NOTE]',
+             '> Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits#supported-games). '
+             'See that repository for the full searchable list, kit versions, updates, and kit-in-progress tracking.', '',
              '| Game | Title ID | Game update | Companion | Brought by |', '|---|---|---|---|---|']
     for t in sorted(catalog['readme_order'], key=lambda t: unicodedata.normalize('NFKD', by_id[t]['name']).encode('ascii', 'ignore').decode().casefold()):
         g = by_id[t]

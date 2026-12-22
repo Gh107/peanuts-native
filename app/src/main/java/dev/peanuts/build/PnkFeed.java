@@ -25,20 +25,12 @@ public final class PnkFeed {
     /** Transport interface delegating feed verification and overlay planning to native Rust or a test double. */
     public interface Backend {
         String verifyAndFilterFeed(String feedJson, String sigHex, String pubkeyHex, String installedJson);
-        String planStreamingOverlay(String pnkPath, String inputPath, String specJson);
-    }
-
-    public static final Backend NATIVE_BACKEND = new Backend() {
-        @Override
-        public String verifyAndFilterFeed(String feedJson, String sigHex, String pubkeyHex, String installedJson) {
-            return PnkNative.verifyAndFilterFeed(feedJson, sigHex, pubkeyHex, installedJson);
-        }
-
-        @Override
-        public String planStreamingOverlay(String pnkPath, String inputPath, String specJson) {
+        default String planStreamingOverlay(String pnkPath, String inputPath, String specJson) {
             return PnkNative.planStreamingOverlay(pnkPath, inputPath, specJson);
         }
-    };
+    }
+
+    public static final Backend NATIVE_BACKEND = PnkNative::verifyAndFilterFeed;
 
     /** Local installed kit summary passed into feed diffing. */
     public static final class InstalledKitEntry {
@@ -120,29 +112,7 @@ public final class PnkFeed {
         if (bytes.length > MAX_CACHED_FEED_BYTES) {
             throw new IOException("Feed JSON exceeds " + (MAX_CACHED_FEED_BYTES >> 20) + " MiB limit.");
         }
-        File parent = cacheFile.getAbsoluteFile().getParentFile();
-        if (parent != null) {
-            Files.createDirectories(parent.toPath());
-        }
-        File tmp = File.createTempFile("pnk-feed-", ".tmp", parent);
-        boolean moved = false;
-        try {
-            Files.write(tmp.toPath(), bytes);
-            try {
-                Files.move(
-                        tmp.toPath(),
-                        cacheFile.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(tmp.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            }
-            moved = true;
-        } finally {
-            if (!moved) {
-                Files.deleteIfExists(tmp.toPath());
-            }
-        }
+        writeAtomic(cacheFile, bytes, "pnk-feed-");
     }
 
     /** Reads cached feed JSON text from `cacheFile`, or returns `null` if missing/oversized. */
@@ -156,6 +126,33 @@ public final class PnkFeed {
         }
         byte[] bytes = Files.readAllBytes(cacheFile.toPath());
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** Writes `bytes` to a new file beside `dest` and renames it into place. */
+    static void writeAtomic(File dest, byte[] bytes, String tmpPrefix) throws IOException {
+        File parent = dest.getAbsoluteFile().getParentFile();
+        if (parent != null) {
+            Files.createDirectories(parent.toPath());
+        }
+        File tmp = File.createTempFile(tmpPrefix, ".tmp", parent);
+        boolean moved = false;
+        try {
+            Files.write(tmp.toPath(), bytes);
+            try {
+                Files.move(
+                        tmp.toPath(),
+                        dest.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            moved = true;
+        } finally {
+            if (!moved) {
+                Files.deleteIfExists(tmp.toPath());
+            }
+        }
     }
 
     /** Serializes a list of {@link InstalledKitEntry} records to canonical JSON array text. */

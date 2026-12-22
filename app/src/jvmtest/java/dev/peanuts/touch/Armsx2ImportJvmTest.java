@@ -58,7 +58,7 @@ public final class Armsx2ImportJvmTest {
 
         check(r.skipped.contains("Pause") && r.skipped.contains("Macro 1") && r.skipped.contains("Fast forward") && r.skipped.contains("Something new"),
                 "what has no Switch control is named: " + r.skipped);
-        check(r.skipped.contains("tap to hold on Square") && r.skipped.contains("rapid fire on R1"), "hold and rapid fire are named: " + r.skipped);
+        check(land.get("y").toggle && !land.get("a").toggle && r.skipped.contains("rapid fire on R1"), "tap to hold is our toggle, rapid fire is named: " + r.skipped);
         check(!r.skipped.contains("Circle"), "a second circle is not a skipped control");
 
         check(r.portrait != null, "its portrait layout is read");

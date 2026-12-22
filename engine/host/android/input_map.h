@@ -57,7 +57,9 @@ void nxin_stick_ex(float x, float y, float deadzone, float anti_deadzone, int32_
 
 // Each stick its own dead zone, anti-dead zone and range (the launcher's Controllers page, per controller): range < 1 reaches full tilt before the edge
 // (a worn stick), > 1 needs more than the edge's travel; 0.5..1.5, 1 is Android's own. [0] the left stick, [1] the right
-typedef struct { float dz[2], anti[2], range[2]; } nxin_sticks;
+// invert: the right stick's axes turned over, NXIN_INVERT_* bits
+enum { NXIN_INVERT_RX = 1, NXIN_INVERT_RY = 2 };
+typedef struct { float dz[2], anti[2], range[2]; int invert; } nxin_sticks;
 void nxin_pad_out_sticks(nxin_pad *p, const nxin_sticks *k, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry);
 void nxin_stick_range(float x, float y, float deadzone, float anti_deadzone, float range, int32_t *ox, int32_t *oy);
 
@@ -81,12 +83,17 @@ typedef struct {
     uint64_t pressed[NXT_MAX];      // what each control holds now (buttons), for the launcher's drawing
     float sx[2], sy[2];             // stick deflection, -1..1, y up
     int pair, diagonal, dpad_slide, method, contact;   // the feel, nxin_touch_tune
+    int invert;                     // the right stick's axes turned over for the game (NXIN_INVERT_* bits); sx / sy stay as the thumb is, for the drawing
+    float wide[NXT_MAX], tall[NXT_MAX]; int centre[NXT_MAX];   // each D-pad's shape, nxin_touch_dpad_shape (0: as round)
 } nxin_touch;
 void nxin_touch_init(nxin_touch *t);              // the default layout, enabled, 16:9 screen, picture full screen
 void nxin_touch_default_layout(nxin_touch *t);
 // A layout of the launcher's own (it draws the controls): n controls (at most NXT_MAX), or the default layout when n <= 0. Pointers on the old layout are let go
 // (bit 1 / 2 of the return say whether the pad / touchscreen changed, as nxin_touch_event); *kept is the number of controls now
 int nxin_touch_set_layout(nxin_touch *t, const nxhost_touch_control *c, int n, int *kept);
+// A D-pad's shape (control i of the layout): how far it reaches across and up and down, in its radii (0.5 to 1.5; 1, 1 is round), and whether its centre
+// presses too (the direction a touch lies in; 0: a dead spot of 0.2 radii in the middle). A new layout is round again. Returns 0 when control i is not a D-pad
+int nxin_touch_dpad_shape(nxin_touch *t, int i, float wide, float tall, int centre);
 // One pointer event: action is MotionEvent's (masked), id its pointer id, x / y normalized screen coordinates. Returns bit 1 when the pad state changed, bit 2 when the touchscreen did
 int nxin_touch_event(nxin_touch *t, int action, int id, float x, float y);
 int nxin_touch_event2(nxin_touch *t, int action, int id, float x, float y, float size);   // with the contact's size (nxin_pointer)

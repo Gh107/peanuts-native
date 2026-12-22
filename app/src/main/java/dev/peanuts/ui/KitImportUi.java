@@ -74,6 +74,28 @@ public final class KitImportUi {
         }
     }
 
+    /** Probes an already-staged `.pnk` archive off the UI thread and shows {@link PnkCapabilitySheet} before installing. */
+    public static void presentStagedPnk(
+            Activity a,
+            File staged,
+            String expectedTitleId,
+            Runnable afterInstalled,
+            Runnable onDone) {
+        if (a == null || staged == null) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        Context app = a.getApplicationContext();
+        new Thread(() -> probeAndShowStagedPnk(
+                a,
+                app,
+                staged,
+                staged.getName(),
+                expectedTitleId,
+                afterInstalled,
+                onDone), "pnk-staged-probe").start();
+    }
+
     private static void end() { Runnable r = ended; ended = null; if (r != null) r.run(); }
 
     /** LibrarySettings.result: true when the request was this picker's */
@@ -350,6 +372,7 @@ public final class KitImportUi {
                                     return;
                                 }
                                 Library.kitsChanged();
+                                KitsUi.invalidateFeedCache();
                                 Toasts.makeText(a, "Kit installed for " + probe.name + (controls != null ? ": " + controls : ""), Toast.LENGTH_LONG).show();
                                 Library.rescan(a, () -> {
                                     if (!a.isFinishing() && !a.isDestroyed() && afterInstalled != null) {

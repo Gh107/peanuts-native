@@ -1,4 +1,5 @@
-"""Unit and live Rust->Java contract tests for PnkNative, PnkImporter, PnkStore, and PnkCapabilitySheet."""
+"""PnkNative, PnkImporter, PnkStore and the kit's capability sheet: .pnk build kits on the phone. The JVM part reads the JSON the Rust library answers for made-up kits
+(crates/android-pack-jni/examples/pnk_ops_json.rs); it is skipped without a JDK and cargo."""
 
 from __future__ import annotations
 
@@ -608,7 +609,7 @@ public final class PnkImporterJvmTest {
         List<PnkStore.InstalledKit> list = PnkStore.listInstalled(ctx);
         check(list.size() == 2 && idA.equals(list.get(0).titleId) && idB.equals(list.get(1).titleId), "listInstalled");
 
-        // 11. PnkStore.overlayIndex matches column width, skips existing APK rows, sanitizes names, sets status & empty CODE_COLUMN.
+        // 11. PnkStore.overlayIndex matches column width, supersedes matching APK rows while preserving shader total, sanitizes names, sets status & empty CODE_COLUMN.
         String[] apkCols = new String[57];
         Arrays.fill(apkCols, "");
         apkCols[0] = "0100000000010000";
@@ -625,10 +626,13 @@ public final class PnkImporterJvmTest {
         dupCols[6] = "playable";
         String apkTable = String.join("\t", apkCols) + "\n" + String.join("\t", dupCols);
 
-        String merged = PnkStore.overlayIndex(pnkRoot, apkTable);
+        String merged = PnkStore.overlayIndex(pnkRoot, apkTable, row -> true);
         String[] rows = merged.split("\n", -1);
         check(rows.length == 3, "expected 3 rows (2 APK + 1 added Beta), got " + rows.length);
-        check(rows[0].equals(String.join("\t", apkCols)) && rows[1].equals(String.join("\t", dupCols)), "APK rows unchanged");
+        check(rows[0].equals(String.join("\t", apkCols)), "unmatched APK row unchanged");
+        String[] supA = rows[1].split("\t", -1);
+        check(idA.equals(supA[0]) && "Alpha Game  Test".equals(supA[1]) && "5".equals(supA[2]), "superseded row keeps positive shader count and updates name: " + rows[1]);
+        check(supA[48].isEmpty(), "superseded CODE_COLUMN 48 empty");
         String[] betaCols = rows[2].split("\t", -1);
         check(betaCols.length == 57, "expected 57 columns, got " + betaCols.length);
         check(idB.equals(betaCols[0]) && "Beta Game".equals(betaCols[1]) && "0".equals(betaCols[2]), "Beta cols 0..2");
@@ -636,7 +640,7 @@ public final class PnkImporterJvmTest {
         check(betaCols[48].isEmpty(), "CODE_COLUMN 48 empty");
 
         // Overlay when idA is NOT in apkTable checks name sanitization and playable status.
-        String mergedAlpha = PnkStore.overlayIndex(pnkRoot, String.join("\t", apkCols));
+        String mergedAlpha = PnkStore.overlayIndex(pnkRoot, String.join("\t", apkCols), row -> true);
         String[] alphaRows = mergedAlpha.split("\n", -1);
         check(alphaRows.length == 3, "expected 3 rows when idA not in APK table");
         String[] alphaCols = alphaRows[1].split("\t", -1);
@@ -645,6 +649,8 @@ public final class PnkImporterJvmTest {
         check("playable".equals(alphaCols[6]), "Alpha status playable");
         check(alphaCols[48].isEmpty(), "Alpha CODE_COLUMN 48 empty");
 
+        check(PnkStore.overlayIndex(pnkRoot, String.join("\t", apkCols), row -> !row.startsWith(idB)).split("\n", -1).length == 2,
+                "a row the launcher's reader refuses is left out, the others stay");
         // Remove kit cleanly.
         check(PnkStore.remove(ctx, idA) && !kdA.exists(), "remove kit A");
         check(PnkStore.installedMeta(ctx, idA) == null, "removed kit meta is null");
@@ -678,10 +684,10 @@ public final class PnkImporterJvmTest {
         // 13. PnkStore.buildsColumnOf and overlayIndex col 4 population + placeForPack materialization & .py gates.
         File kdC = PnkStore.kitDir(pnkRoot, idA);
         File profDirC = new File(kdC, "profile");
-        File tablesDirC = new File(kdC, "shaders/main");
+        File shadersDirC = new File(kdC, "shaders/base");
         File seedsDirC = new File(kdC, "seeds");
         Files.createDirectories(profDirC.toPath());
-        Files.createDirectories(tablesDirC.toPath());
+        Files.createDirectories(shadersDirC.toPath());
         Files.createDirectories(seedsDirC.toPath());
         Files.writeString(new File(profDirC, "game.tsv").toPath(),
                 "title_id\t0x" + idA + "\nprogram_id\t0x" + idA + "\nname\tAlpha Game\nstatus\tplayable\n"
@@ -689,7 +695,7 @@ public final class PnkImporterJvmTest {
                 + "build\t0\t1.0.0\tmain=1111222233334444\n"
                 + "build\tv458752\t-\tmain=aaaabbbbccccdddd\n",
                 StandardCharsets.UTF_8);
-        Files.writeString(new File(tablesDirC, "shader_map.tsv").toPath(), "s0\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(shadersDirC, "shader_map.tsv").toPath(), "s0\n", StandardCharsets.UTF_8);
         Files.write(new File(seedsDirC, "vk_prewarm.bin").toPath(), new byte[] {9, 8, 7});
         Files.write(new File(profDirC, "profile.bin").toPath(), new byte[] {'R', 'P', 'N', 'P', 1});
         PnkStore.recordInstall(pnkRoot, probeA, instA);
@@ -697,37 +703,101 @@ public final class PnkImporterJvmTest {
         String buildsCol = PnkStore.buildsColumnOf(kdC);
         check("0 @1.0.0 main=1111222233334444;458752 main=aaaabbbbccccdddd".equals(buildsCol),
                 "buildsColumnOf format mismatch: " + buildsCol);
-        String overlayWithBuilds = PnkStore.overlayIndex(pnkRoot, String.join("\t", apkCols));
+        String overlayWithBuilds = PnkStore.overlayIndex(pnkRoot, String.join("\t", apkCols), row -> true);
         String[] overlayRows = overlayWithBuilds.split("\n", -1);
         check(overlayRows.length == 3, "overlayWithBuilds rows");
         String[] alphaWithBuilds = overlayRows[1].split("\t", -1);
         check(buildsCol.equals(alphaWithBuilds[4]), "row[4] carries buildsColumnOf: " + alphaWithBuilds[4]);
 
-        // Pre-seed APK patches.py and base tables inside repo/games/<idA>/ and confirm placeForPack preserves base files and overlays tables/seeds/game.tsv.
+        // The APK's folder of game A (its patches.py and patches.tsv, an older shader table), and kit A (signed, tier 0) placed over it. The format's
+        // shader module is shaders/<set>/ (pnk-format KNOWN_MODULES): its tables reach the game's folder; the kit's compiled profile.bin and .toml files do not
         File packRepo = workDir.resolve("pack_repo").toFile();
         File apkGameDir = new File(packRepo, "games/" + idA);
         Files.createDirectories(apkGameDir.toPath());
         Files.writeString(new File(apkGameDir, "patches.py").toPath(), "# apk patches\n", StandardCharsets.UTF_8);
         Files.writeString(new File(apkGameDir, "patches.tsv").toPath(), "apk_patch\n", StandardCharsets.UTF_8);
         Files.writeString(new File(apkGameDir, "shader_map.tsv").toPath(), "old_s0\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(shadersDirC, "shader_pairs.tsv").toPath(), "p0\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(profDirC, "runtime.toml").toPath(), "format = 1\n", StandardCharsets.UTF_8);
 
-        PnkStore.placeForPack(pnkRoot, packRepo, idA);
+        PnkStore.placeForPack(pnkRoot, packRepo, idA, false);
         check(new File(apkGameDir, "patches.py").isFile(), "APK patches.py must be preserved");
-        check(new File(apkGameDir, "patches.tsv").isFile(), "existing patches.tsv preserved when .pnk does not replace it");
+        check("apk_patch\n".equals(Files.readString(new File(apkGameDir, "patches.tsv").toPath(), StandardCharsets.UTF_8)), "the APK's patches.tsv stays when the kit has none");
         check("s0\n".equals(Files.readString(new File(apkGameDir, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)),
-                "shaders/<set>/*.tsv overlays matching table in game root");
+                "the kit's shaders/<set>/ tables replace the game's");
+        check(new File(apkGameDir, "shader_pairs.tsv").isFile(), "every table of the shader set is placed");
         check(new File(apkGameDir, "vk_prewarm.bin").isFile(), "seeds/*.bin copied to game root");
-        check(!new File(apkGameDir, "profile.bin").exists(), "profile/*.bin is not copied directly to game root (generated from game.tsv)");
+        check(!new File(apkGameDir, "profile.bin").exists() && !new File(apkGameDir, "runtime.toml").exists(), "the kit's compiled profile.bin and .toml files are not placed");
         check(!new File(apkGameDir, ".installed.json").exists(), ".installed.json must not be copied to pack repo");
+        File baseA = new File(packRepo, "games/" + idA + ".pnk-base");
+        check("old_s0\n".equals(Files.readString(new File(baseA, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)), "the folder before the kit is kept as its base");
         String placedGameTsv = Files.readString(new File(apkGameDir, "game.tsv").toPath(), StandardCharsets.UTF_8);
         check(placedGameTsv.contains("modules\t"), "game.tsv without modules gets default modules row");
 
-        // Runtime-only .pnk overlay for an already-supported game (idB with pre-existing APK tables & no game.tsv in .pnk) must keep base tables.
+        // Every placing starts from the base: a table the kit no longer has is gone from the game's folder too
+        Files.delete(new File(shadersDirC, "shader_pairs.tsv").toPath());
+        PnkStore.placeForPack(pnkRoot, packRepo, idA, false);
+        check(!new File(apkGameDir, "shader_pairs.tsv").exists(), "a table the kit dropped is dropped");
+        check("s0\n".equals(Files.readString(new File(apkGameDir, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)), "placed again from the base");
+
+        // Two shader sets: refused, the folder as it was
+        File secondSet = new File(kdC, "shaders/other");
+        Files.createDirectories(secondSet.toPath());
+        Files.writeString(new File(secondSet, "shader_map.tsv").toPath(), "s1\n", StandardCharsets.UTF_8);
+        boolean twoSets = false;
+        try { PnkStore.placeForPack(pnkRoot, packRepo, idA, false); } catch (IOException expected) { twoSets = true; }
+        check(twoSets && "s0\n".equals(Files.readString(new File(apkGameDir, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)), "a kit with two shader sets is refused");
+        PnkStore.deleteQuietly(secondSet);
+
+        // The kit removed: the next build's unplace puts the APK's folder back and drops the base
+        PnkStore.unplace(packRepo, idA, false);
+        check("old_s0\n".equals(Files.readString(new File(apkGameDir, "shader_map.tsv").toPath(), StandardCharsets.UTF_8))
+                && !new File(apkGameDir, "game.tsv").exists() && !new File(apkGameDir, "vk_prewarm.bin").exists() && !baseA.exists(),
+                "unplace: the game's folder as the APK has it");
+        PnkStore.unplace(packRepo, idA, false);   // nothing placed: nothing happens
+        check(new File(apkGameDir, "patches.py").isFile(), "unplace without a base changes nothing");
+
+        // #2063: a kit that is not signed may bring the app's own patches.tsv only. Kit B is tier 2
+        check(PnkStore.patchesProblem(2, "x\n".getBytes(StandardCharsets.UTF_8), "") != null, "tier 2: patch tables where the app has none are refused");
+        check(PnkStore.patchesProblem(0, "x\n".getBytes(StandardCharsets.UTF_8), "") == null, "a signed kit may bring patch tables");
+        check(PnkStore.patchesProblem(2, null, "") == null, "a kit without patch tables is data only");
         File existingB = new File(packRepo, "games/" + idB);
+        Files.createDirectories(existingB.toPath());
+        Files.writeString(new File(existingB, "patches.tsv").toPath(), "apk_b\n", StandardCharsets.UTF_8);
+        File kitPatchesB = new File(kdB, "profile/patches.tsv");
+        Files.createDirectories(kitPatchesB.getParentFile().toPath());
+        Files.writeString(kitPatchesB.toPath(), "evil\n", StandardCharsets.UTF_8);
+        boolean refused = false;
+        try { PnkStore.placeForPack(pnkRoot, packRepo, idB, true); } catch (IOException expected) { refused = expected.getMessage().contains("patches.tsv"); }
+        check(refused && "apk_b\n".equals(Files.readString(new File(existingB, "patches.tsv").toPath(), StandardCharsets.UTF_8)),
+                "an unsigned kit's own patches.tsv is refused and the app's stays");
+        Files.writeString(kitPatchesB.toPath(), "apk_b\n", StandardCharsets.UTF_8);
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
+        check("apk_b\n".equals(Files.readString(new File(existingB, "patches.tsv").toPath(), StandardCharsets.UTF_8)), "the app's own patches.tsv byte for byte passes");
+        Files.delete(kitPatchesB.toPath());
+        File stray = new File(kdB, "shaders/base/patches.tsv");
+        Files.createDirectories(stray.getParentFile().toPath());
+        Files.writeString(stray.toPath(), "evil\n", StandardCharsets.UTF_8);
+        boolean strayRefused = false;
+        try { PnkStore.placeForPack(pnkRoot, packRepo, idB, true); } catch (IOException expected) { strayRefused = true; }
+        check(strayRefused, "patch tables outside the profile are refused");
+        PnkStore.deleteQuietly(new File(kdB, "shaders"));
+        File strayPnk = workDir.resolve("stray.pnk").toFile();
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(strayPnk.toPath()))) {
+            zos.putNextEntry(new ZipEntry("shaders/base/patches.tsv"));
+            zos.write("evil\n".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        boolean strayZip = false;
+        try { PnkStore.kitPatchesOf(strayPnk); } catch (IOException expected) { strayZip = true; }
+        check(strayZip, "kitPatchesOf refuses patch tables outside the profile of a .pnk file");
+
+        // Runtime-only .pnk overlay for an already-supported game (idB with pre-existing APK tables & no game.tsv in .pnk) must keep base tables.
+        PnkStore.deleteQuietly(existingB);
         Files.createDirectories(existingB.toPath());
         Files.writeString(new File(existingB, "shader_map.tsv").toPath(), "base_b\n", StandardCharsets.UTF_8);
         Files.writeString(new File(existingB, "game.tsv").toPath(), "title_id\t0x" + idB + "\nname\tBase B\n", StandardCharsets.UTF_8);
-        PnkStore.placeForPack(ctx, packRepo, idB);
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
         check("base_b\n".equals(Files.readString(new File(existingB, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)),
                 "runtime-only .pnk must keep existing shader_map.tsv");
         check(Files.readString(new File(existingB, "game.tsv").toPath(), StandardCharsets.UTF_8).contains("name\tBase B"),
@@ -735,22 +805,175 @@ public final class PnkImporterJvmTest {
 
         // Synthesized game.tsv for a brand-new unsupported game (idB without pre-existing directory).
         PnkStore.deleteQuietly(existingB);
-        PnkStore.placeForPack(PnkStore.dir(ctx), packRepo, idB, true);
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
         String synthTsv = Files.readString(new File(existingB, "game.tsv").toPath(), StandardCharsets.UTF_8);
         check(synthTsv.contains("title_id\t0x" + idB) && synthTsv.contains("modules\tmain"),
                 "synthesized game.tsv: " + synthTsv);
 
+        // A run that stopped between its two moves left only <id>.pnk.bak: the next one takes it back, empty files included.
+        File bakDir = new File(packRepo, "games/" + idB + ".pnk.bak");
+        PnkStore.deleteQuietly(existingB);
+        Files.createDirectories(bakDir.toPath());
+        Files.writeString(new File(bakDir, "patches.py").toPath(), "# kept\n", StandardCharsets.UTF_8);
+        Files.write(new File(bakDir, "empty.tsv").toPath(), new byte[0]);
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
+        check(new File(existingB, "patches.py").isFile() && new File(existingB, "empty.tsv").isFile() && !bakDir.exists(),
+                "an interrupted run's backup is the game's folder again, its empty files kept");
+
+        PnkStore.placeForPack(pnkRoot, packRepo, idA, false);   // kit A placed again, for the checks of its game.tsv after this program
         // Strict .py refusal inside kitDir must throw and leave apkGameDir untouched.
-        Files.writeString(new File(tablesDirC, "evil.py").toPath(), "print('pwn')\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(shadersDirC, "evil.py").toPath(), "print('pwn')\n", StandardCharsets.UTF_8);
         boolean pyRejected = false;
         try {
-            PnkStore.placeForPack(pnkRoot, packRepo, idA);
+            PnkStore.placeForPack(pnkRoot, packRepo, idA, false);
         } catch (IOException expected) {
             pyRejected = true;
         }
         check(pyRejected, "placeForPack must reject any .py inside kitDir");
         check(new File(apkGameDir, "patches.py").isFile(), "existing pack repo preserved when .py rejected");
         check(!new File(packRepo, "games/" + idA + ".pnk.tmp").exists(), "no .pnk.tmp left behind");
+
+        // #2063 for game.tsv: a kit that is not signed changes no row that changes the game's code or writes into its memory (PnkStore.CODE_KEYS)
+        String baseTsv = "title_id\t" + idB + "\nname\tBeta\nstatus\tbring-up\nfps_steps\t0 0x10 1 2 0x20\n";
+        byte[] baseBytes = baseTsv.getBytes(StandardCharsets.UTF_8);
+        check(PnkStore.gameTsvProblem(2, (baseTsv + "window_fn\t0 0x100 0x200 1280 720\n").getBytes(StandardCharsets.UTF_8), baseBytes, idB) != null,
+                "tier 2: a window_fn row the base lacks is refused");
+        check(PnkStore.gameTsvProblem(2, ("title_id\t0x" + idB + "\nname\tBeta, the kit's\nfps_steps\t 0 0x10 1 2 0x20 \ngpu_timestamps\tsegment\n").getBytes(StandardCharsets.UTF_8), baseBytes, idB) == null,
+                "tier 2: an fps_steps row equal to the base's passes, and other keys change freely");
+        check(PnkStore.gameTsvProblem(2, "name\tBeta\n".getBytes(StandardCharsets.UTF_8), baseBytes, idB) != null, "tier 2: dropping the base's fps_steps row is a change too");
+        check(PnkStore.gameTsvProblem(0, (baseTsv + "window_fn\t0 0x100 0x200 1280 720\n").getBytes(StandardCharsets.UTF_8), baseBytes, idB) == null, "a signed kit may change them");
+        check(PnkStore.gameTsvProblem(0, "title_id\t0100000000010000\n".getBytes(StandardCharsets.UTF_8), null, idB) != null, "a game.tsv of another game is refused");
+        check(PnkStore.gameTsvProblem(0, new byte[] {(byte) 0xff, 'a'}, null, idB) != null, "a game.tsv that is not UTF-8 is refused");
+        check(PnkStore.gameTsvProblem(0, "Bad Key\tx\n".getBytes(StandardCharsets.UTF_8), null, idB) != null, "a row that is not a key is refused");
+        check(PnkStore.gameTsvProblem(2, ("title_id\t" + idB + "\nwindow_fn\t0 1 2 3 4\n").getBytes(StandardCharsets.UTF_8), null, idB) != null,
+                "tier 2, a game the app lacks: no code rows at all");
+        File folderB = new File(packRepo, "games/" + idB);
+        PnkStore.deleteQuietly(folderB);
+        PnkStore.deleteQuietly(new File(packRepo, "games/" + idB + ".pnk-base"));
+        Files.createDirectories(folderB.toPath());
+        Files.write(new File(folderB, "game.tsv").toPath(), baseBytes);
+        File kitGameB = new File(kdB, "profile/game.tsv");
+        Files.createDirectories(kitGameB.getParentFile().toPath());
+        Files.writeString(kitGameB.toPath(), baseTsv + "window_fn\t0 0x100 0x200 1280 720\n", StandardCharsets.UTF_8);
+        boolean codeRefused = false;
+        try { PnkStore.placeForPack(pnkRoot, packRepo, idB, true); } catch (IOException expected) { codeRefused = expected.getMessage().contains("window_fn"); }
+        check(codeRefused && Files.readString(new File(folderB, "game.tsv").toPath(), StandardCharsets.UTF_8).equals(baseTsv)
+                && !new File(packRepo, "games/" + idB + ".pnk-base").exists(), "placeForPack refuses an unsigned kit's window_fn row before writing anything");
+        Files.writeString(kitGameB.toPath(), baseTsv + "present_interval\tgame\n", StandardCharsets.UTF_8);
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
+        check(Files.readString(new File(folderB, "game.tsv").toPath(), StandardCharsets.UTF_8).contains("present_interval"), "the same kit without the code row is placed");
+
+        // A remote APK's folder without patches.tsv: the app's own SHA-256 is the one compared (appPatchesSha256), and none at all says so
+        File patchesB = new File(kdB, "profile/patches.tsv");
+        Files.writeString(patchesB.toPath(), "own\n", StandardCharsets.UTF_8);
+        String ownSha;
+        {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest("own\n".getBytes(StandardCharsets.UTF_8));
+            StringBuilder b = new StringBuilder();
+            for (byte x : d) b.append(String.format("%02x", x));
+            ownSha = b.toString();
+        }
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true, ownSha);
+        check(new File(folderB, "patches.tsv").isFile(), "the app's own patches.tsv by its SHA-256 passes where the folder has none");
+        String noneWhy = PnkStore.patchesProblem(2, "own\n".getBytes(StandardCharsets.UTF_8), "");
+        check(noneWhy != null && noneWhy.contains("has none"), "patch tables for a game the app has none for: said so, " + noneWhy);
+        Files.delete(patchesB.toPath());
+
+        // A kit installed, updated or removed makes the pack need a build: the pack records the kit it was built with (recordBuilt, identity)
+        File packB = workDir.resolve("pack_b").toFile();
+        Files.createDirectories(packB.toPath());
+        String idNow = PnkStore.identity(pnkRoot, idB);
+        check(!"none".equals(idNow) && PnkStore.changedSince(pnkRoot, idB, packB), "a pack built before the kit was installed needs a build");
+        PnkStore.recordBuilt(packB, idNow);
+        check(!PnkStore.changedSince(pnkRoot, idB, packB) && PnkStore.builtWith(packB).equals(idNow), "built with the kit installed: current");
+        Files.createDirectories(new File(kdB, "seeds").toPath());
+        Files.writeString(new File(kdB, "seeds/new.bin").toPath(), "x", StandardCharsets.UTF_8);
+        PnkStore.recordInstall(pnkRoot, probeB, instB);   // an update: other content, same id and version
+        check(PnkStore.changedSince(pnkRoot, idB, packB), "a kit update needs a build");
+        PnkStore.recordBuilt(packB, PnkStore.identity(pnkRoot, idB));
+        PnkStore.remove(pnkRoot, idB);
+        check("none".equals(PnkStore.identity(pnkRoot, idB)) && PnkStore.changedSince(pnkRoot, idB, packB), "a removed kit needs a build");
+        PnkStore.recordBuilt(packB, "none");
+        check(!new File(packB, PnkStore.BUILT_WITH).exists() && !PnkStore.changedSince(pnkRoot, idB, packB), "built without a kit: no record, current");
+
+        // install: a run that stopped between its two renames left only <id>.old: it is the installed kit again, and an install that fails keeps it
+        File oldB = new File(pnkRoot, idB + ".old");
+        Files.createDirectories(oldB.toPath());
+        Files.writeString(new File(oldB, "kept.tsv").toPath(), "k\n", StandardCharsets.UTF_8);
+        PnkImporter failing = new PnkImporter(new PnkImporter.Backend() {
+            @Override public String probeKit(String p) { return "{}"; }
+            @Override public String installKit(String p, String d, boolean t) { return "{\"ok\":false,\"code\":\"zip\",\"error\":\"broken\"}"; }
+            @Override public String compileProfile(String a, String b) { return "{}"; }
+            @Override public String diffKitImpact(String a, String b) { return "{}"; }
+        });
+        boolean failed = false;
+        try { PnkStore.install(failing, probeB, workDir.resolve("x.pnk").toFile(), pnkRoot, true); } catch (PnkImporter.PnkException expected) { failed = true; }
+        check(failed && new File(PnkStore.kitDir(pnkRoot, idB), "kept.tsv").isFile() && !oldB.exists(), "the stopped run's kit is back and a failed install keeps it");
+
+        // A game.tsv or patches.tsv outside the profile's top never reaches the game's folder: shaders/<set>/ and seeds/ place only their known names
+        PnkStore.deleteQuietly(PnkStore.kitDir(pnkRoot, idB));
+        Files.createDirectories(kitGameB.getParentFile().toPath());
+        PnkStore.recordInstall(pnkRoot, probeB, instB);
+        Files.writeString(kitGameB.toPath(), baseTsv, StandardCharsets.UTF_8);
+        for (String stray2 : new String[] {"shaders/s/game.tsv", "seeds/game.tsv", "profile/sub/game.tsv", "shaders/s/patches.tsv"}) {
+            File f = new File(kdB, stray2);
+            Files.createDirectories(f.getParentFile().toPath());
+            Files.writeString(f.toPath(), "title_id\t" + idB + "\nwindow_fn\t0 1 2 3 4\n", StandardCharsets.UTF_8);
+            boolean refusedStray = false;
+            try { PnkStore.placeForPack(pnkRoot, packRepo, idB, true); } catch (IOException expected) { refusedStray = true; }
+            check(refusedStray && !Files.readString(new File(folderB, "game.tsv").toPath(), StandardCharsets.UTF_8).contains("window_fn"), stray2 + " is refused");
+            Files.delete(f.toPath());
+        }
+        PnkStore.deleteQuietly(new File(kdB, "shaders"));
+        PnkStore.deleteQuietly(new File(kdB, "seeds"));
+        PnkStore.deleteQuietly(new File(kdB, "profile/sub"));
+        File setB = new File(kdB, "shaders/s");
+        Files.createDirectories(setB.toPath());
+        Files.writeString(new File(setB, "shader_map.tsv").toPath(), "m\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(setB, "fpslocker.tsv").toPath(), "x\n", StandardCharsets.UTF_8);
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
+        check(new File(folderB, "shader_map.tsv").isFile() && !new File(folderB, "fpslocker.tsv").exists(), "a shader set places its known tables only");
+        PnkStore.deleteQuietly(new File(kdB, "shaders"));
+        File strayGamePnk = workDir.resolve("stray-game.pnk").toFile();
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(strayGamePnk.toPath()))) {
+            zos.putNextEntry(new ZipEntry("shaders/s/game.tsv"));
+            zos.write("x\n".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        boolean strayGameZip = false;
+        try { PnkStore.kitGameTsvOf(strayGamePnk); } catch (IOException expected) { strayGameZip = true; }
+        check(strayGameZip, "kitGameTsvOf refuses a game.tsv outside the profile of a .pnk file");
+
+        // Lines as the packer's Python reads them (splitlines): a lone CR or another line end hides no row from the check
+        for (String sep : new String[] {"\r", "\u000b", "\u000c", "\u001c", "\u0085", "\u2028", "\u2029"}) {
+            byte[] sneaky = ("title_id\t" + idB + "\nname\tBeta" + sep + "window_fn\t0 1 2 3 4\n").getBytes(StandardCharsets.UTF_8);
+            check(PnkStore.gameTsvProblem(2, sneaky, baseBytes, idB) != null, "a line ended by U+" + Integer.toHexString(sep.charAt(0)) + " is refused");
+        }
+        check(PnkStore.gameTsvProblem(2, ("title_id\t" + idB + "\r\nname\tBeta\r\nstatus\tbring-up\r\nfps_steps\t0 0x10 1 2 0x20\r\n").getBytes(StandardCharsets.UTF_8), baseBytes, idB) == null,
+                "CR LF line ends pass");
+
+        // The record says pending until the build is done: a build that stopped part way is not one made with the kit
+        String kitIdB = PnkStore.identity(pnkRoot, idB);
+        PnkStore.recordBuilt(packB, PnkStore.pending(kitIdB));
+        check(PnkStore.changedSince(pnkRoot, idB, packB), "a pending record needs a build");
+        PnkStore.recordBuilt(packB, kitIdB);
+        check(!PnkStore.changedSince(pnkRoot, idB, packB), "the record of the finished build is current");
+        PnkStore.recordBuilt(packB, PnkStore.pending("none"));
+        check(PnkStore.changedSince(pnkRoot, idB, packB), "a pending build without a kit needs a build too");
+        // The sheet's version line: an older file says it replaces the installed kit with the older version
+        check(PnkStore.versionLine("1.0.3", "1.0.1").equals("Installed version 1.0.3, replacing it with the older 1.0.1."), PnkStore.versionLine("1.0.3", "1.0.1"));
+        check(PnkStore.versionLine("1.0.9", "1.0.10").contains("updating to 1.0.10") && PnkStore.versionLine("1.0.1", "1.0.1").contains("replaces it"), "update and same version");
+        check(PnkStore.KIT_CHANGED.equals("The build kit changed: build the game again."), "the words every place says");
+
+        // Retry after the kit changed: a pending record of another kit makes the finished steps run again; the same kit resumes as it was
+        PnkStore.recordBuilt(packB, PnkStore.pending("peanuts/b 0.9.0 aaaa"));
+        check(PnkStore.resumedWithOtherKit(PnkStore.builtWith(packB), kitIdB), "resumed with an updated kit: its steps are made again");
+        PnkStore.recordBuilt(packB, PnkStore.pending(kitIdB));
+        check(!PnkStore.resumedWithOtherKit(PnkStore.builtWith(packB), kitIdB), "resumed with the same kit: the done steps stay");
+        check(PnkStore.resumedWithOtherKit(PnkStore.pending("none"), kitIdB) && PnkStore.resumedWithOtherKit(PnkStore.pending(kitIdB), "none"),
+                "a kit installed or removed during a failed build counts as another kit");
+        PnkStore.recordBuilt(packB, kitIdB);
+        check(!PnkStore.resumedWithOtherKit(PnkStore.builtWith(packB), "none"), "a finished build's record is no resume");
 
         // 14. Fix tables (PnkStore.compat): only a signed kit's compat/compat.tsv reaches the game, the game's kit before the official fixes kit.
         File signedRoot = workDir.resolve("compat_signed").toFile(), unsignedRoot = workDir.resolve("compat_unsigned").toFile();
@@ -766,10 +989,10 @@ public final class PnkImporterJvmTest {
         check(other.load.equals(List.of("fixes@1.0.0=" + fixesDir)), "a game without a kit gets the fixes kit only: " + other.load);
         installFrom(opsDir, unsignedRoot, "compat_tier2", "0100000000010000");
         installFrom(opsDir, unsignedRoot, "fixes_tier1", "0100000000020000");
-        PnkStore.Compat refused = PnkStore.compat(unsignedRoot, "0100000000010000");
-        check(refused.load.isEmpty() && refused.env().isEmpty(), "an unsigned kit's table and a creator's fixes kit are not loaded: " + refused.load);
-        check(refused.notes.size() == 2 && refused.notes.get(0).startsWith("[nxlaunch] compat peanuts/0100000000010000@1.0.0: not loaded")
-                && refused.notes.get(1).contains("the fixes kit must be official"), "each says why: " + refused.notes);
+        PnkStore.Compat left = PnkStore.compat(unsignedRoot, "0100000000010000");
+        check(left.load.isEmpty() && left.env().isEmpty(), "an unsigned kit's table and a creator's fixes kit are not loaded: " + left.load);
+        check(left.notes.size() == 2 && left.notes.get(0).startsWith("[nxlaunch] compat peanuts/0100000000010000@1.0.0: not loaded")
+                && left.notes.get(1).contains("the fixes kit must be official"), "each says why: " + left.notes);
 
         // 15. .pnk v1 shader layouts (kit.toml + shaders/base + base+<dir> + standalone:<dir> + traversal guards).
         runPnkV1ShaderLayoutTests(workDir.resolve("pnk_v1_shaders"));
@@ -1084,15 +1307,28 @@ class PnkImporterTests(unittest.TestCase):
         self.assertIn("own_profile = a.own_profile or ", pack)
         service = (ROOT / "app/src/ondevice/java/dev/peanuts/app/PackService.java").read_text(encoding="utf-8")
         self.assertRegex(service, r'PnkStore\.installedMeta\(this, j\.titleId\(\)\) != null\) \{\s*argv = java\.util\.Arrays\.copyOf\(argv, argv\.length \+ 1\);\s*argv\[argv\.length - 1\] = "--own-profile";')
+
+
+    def test_the_host_never_gets_the_kits_profile_bin(self):
         self.assertNotIn("PnkStore.profileBinOf", (ROOT / "app/src/main/java/dev/peanuts/build/GenericProfile.java").read_text(encoding="utf-8"),
                          "the kit's compiled profile.bin never goes to the host, whose profile_rt_load refuses its magic")
+
+    def test_store_matches_the_launcher(self):
+        store_src = PNK_STORE_JAVA.read_text(encoding="utf-8")
+        self.assertIn("static final int CODE_COLUMN = 48;", KITS_JAVA.read_text(encoding="utf-8"))
+        self.assertIn("CODE_COLUMN = 48;", store_src)
+        self.assertIn("isRejectedRawProfileName", store_src)
+        self.assertIn("PnkStore.overlayIndex(PnkStore.dir(app), t, Kits::rowParses)", KITS_JAVA.read_text(encoding="utf-8"))
+        for quoted in re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', store_src):
+            for forbidden in ("\u2014", "\u2013", "\u00b7", "\u2022", "!"):
+                self.assertNotIn(forbidden, quoted, f"forbidden glyph {forbidden!r} in PnkStore.java: {quoted}")
 
     def test_capability_sheet_uses_sheet_and_ui_rules(self):
         src = PNK_SHEET_JAVA.read_text(encoding="utf-8")
         self.assertIn("new Sheet(", src)
         self.assertNotIn("AlertDialog.Builder", src)
         self.assertIn("allowTier2", src)
-        self.assertIn("PnkStore.install(", src)
+        self.assertIn("PnkStore.install(importer, probe, pnkFile", src)   # installed into a new folder, recorded, then put in place: a failure is said
         self.assertNotIn("importer.installKit(", src)
         self.assertIn("PnkStore.versionLine(", src)
         self.assertNotIn("with no rebuild", src)
@@ -1100,27 +1336,52 @@ class PnkImporterTests(unittest.TestCase):
         self.assertIn("R.color.pn_on_leaf", src)
         self.assertIn("setOnDismissListener", src)
         self.assertIn("tier2Switch.setFocusable(false)", src)
-
         kit_import_src = KIT_IMPORT_UI_JAVA.read_text(encoding="utf-8")
         self.assertNotIn("AlertDialog.Builder", kit_import_src)
         self.assertIn("isRejectedRawProfileName", kit_import_src)
+        self.assertIn("Upstream.reloadProfiles()", kit_import_src)
         self.assertIn("Kits.pnkCodeProblem(", kit_import_src)
         self.assertNotIn("PnkStore.recordInstall(", kit_import_src)
         self.assertIn("Details: ", kit_import_src)
-
-        store_src = PNK_STORE_JAVA.read_text(encoding="utf-8")
-        self.assertIn("isRejectedRawProfileName", store_src)
-        self.assertIn("static final int CODE_COLUMN = 48;", KITS_JAVA.read_text(encoding="utf-8"))
-        self.assertIn("CODE_COLUMN = 48", store_src)
-
-        game_sheet_src = GAME_SHEET_JAVA.read_text(encoding="utf-8")
-        self.assertIn('"Import .pnk kit"', game_sheet_src)
-
-        for path in (PNK_SHEET_JAVA, KIT_IMPORT_UI_JAVA, GAME_SHEET_JAVA, PNK_STORE_JAVA):
+        self.assertIn('"Import .pnk kit"', GAME_SHEET_JAVA.read_text(encoding="utf-8"))
+        for path in (PNK_SHEET_JAVA, KIT_IMPORT_UI_JAVA, GAME_SHEET_JAVA):
             text = path.read_text(encoding="utf-8")
             for quoted in re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', text):
-                for forbidden in ("—", "–", "·", "•", "!"):
+                for forbidden in ("\u2014", "\u2013", "\u00b7", "\u2022", "!"):
                     self.assertNotIn(forbidden, quoted, f"forbidden UI glyph {forbidden!r} in {path.name}: {quoted}")
+
+    def test_code_keys_are_one_list(self):
+        """PnkStore.CODE_KEYS, the game.tsv keys an unsigned .pnk kit may not change, holds every key Kits keeps for code: WRITES_KEYS (index columns the host
+        writes into the code) and KEYED_ROWS but build (the rows the rewriter reads), and each is a key the profiles' reference names"""
+        store = PNK_STORE_JAVA.read_text(encoding="utf-8")
+        code = set(re.findall(r'"([a-z_0-9]+)"', re.search(r'CODE_KEYS = Collections\.unmodifiableList\(Arrays\.asList\(([^;]*)\)\);', store, re.S).group(1)))
+        kits = KITS_JAVA.read_text(encoding="utf-8")
+        writes = set(re.findall(r'"([a-z_0-9]+)"', re.search(r'WRITES_KEYS = \{([^}]*)\}', kits).group(1)))
+        keyed = set(re.findall(r'"([a-z_0-9]+)"', re.search(r'KEYED_ROWS = Arrays\.asList\(([^)]*)\)', kits).group(1))) - {"build"}
+        self.assertEqual(set(), (writes | keyed) - code)
+        readers = "".join((ROOT / f).read_text(encoding="utf-8") for f in ("games/README.md", "games/game.py", "app/build.gradle"))
+        for key in code:
+            self.assertTrue(f"`{key}`" in readers or f"'{key}'" in readers or f'"{key}"' in readers, key + ": no game.tsv key of that name in games/README.md, game.py or build.gradle")
+
+    def test_a_changed_kit_is_said_everywhere_a_build_is(self):
+        """A pack built with another .pnk kit (PnkStore.changedSince) needs a build, and every place that says a game is built says so instead"""
+        gs = GAME_SHEET_JAVA.read_text(encoding="utf-8")
+        self.assertIn('PnkStore.changedSince(a, titleId, title.packDir) ? "Build needed" : "Built"', gs)   # the Build tile
+        self.assertIn("if (kitChanged) warning = dev.peanuts.build.PnkStore.KIT_CHANGED;", gs)    # the Rebuild card
+        lib = (ROOT / "app/src/main/java/dev/peanuts/ui/Library.java").read_text(encoding="utf-8")
+        self.assertIn('return kitChanged(r) ? "Build needed" : "Ready";', lib)   # the Home tile's state
+        self.assertIn('"Build needed, the build kit changed"', lib)              # the cover
+        self.assertIn("if (PnkStore.changedSince(c, titleId, pack)) return FIX_BUILD;", KITS_JAVA.read_text(encoding="utf-8"))   # Prepare, Rebuild
+        od = (ROOT / "app/src/ondevice/java/dev/peanuts/app/Ondevice.java").read_text(encoding="utf-8")
+        self.assertIn("kitChanged ? dev.peanuts.build.PnkStore.KIT_CHANGED", od)   # the Update the build? question
+
+    def test_baseline_window_is_the_apps(self):
+        """The library's [F .. E] (crates/rt-config, which crates/android-pack-jni reads) is packer/env_switches.py's window(): a kit's baseline is judged against the default gates this app has"""
+        sys.path.insert(0, str(ROOT / "packer"))
+        import env_switches
+        rust = (ROOT / "crates/rt-config/src/epochs.rs").read_text(encoding="utf-8")
+        have = tuple(int(re.search(rf"pub const {n}: u32 = (\d+);", rust).group(1)) for n in ("PN_EPOCH_FLOOR", "PN_EPOCH_CURRENT"))
+        self.assertEqual(have, env_switches.window(), "move PN_EPOCH_FLOOR / PN_EPOCH_CURRENT with the default gates")
 
     @unittest.skipUnless(
         shutil.which("javac") and shutil.which("java") and shutil.which("cargo"),
@@ -1201,6 +1462,7 @@ class PnkImporterTests(unittest.TestCase):
             self.assertEqual(gb.title_id, 0x0100BBBB00002000)
             self.assertIn("main", gb.words("modules"))
             self.assertEqual(gb.get("status"), "bring-up")
+
 
     @unittest.skipUnless(
         shutil.which("javac") and shutil.which("java"),

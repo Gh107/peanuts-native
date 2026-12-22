@@ -55,7 +55,7 @@ Dropping during `pp_prepare()` is enabled only when detached prewarm workers are
 
 `vka_pso.c` includes `../../include/pn_gpu_hal.h` and queries `pn_prep_budget_step()` before spawning workers and every 16 completed programs or >= 1 s in the supervisor loop. Inputs come from:
 
-- `mem_avail_mb()` and `total_ram_mb()` from `/proc/meminfo`
+- `vka_hal_mem_avail_mb()` and `pn_mem_total_mb_cached()` from `/proc/meminfo`
 - `rss_anon_mb()` from `/proc/self/status` (`RssAnon:`, converted from KiB to MiB)
 - `baseline_rss_mb` sampled before worker creation
 - `pp_sample_shard_bytes()` queried from `g_pcl_active` via `vkGetPipelineCacheData(..., &sz, NULL)`
@@ -91,7 +91,7 @@ At `pcl_open()`:
 - Legacy monolithic `<parts>` headers are validated with a 32-byte header read (`shard_header_ok()`) before reading the full file.
 - Discovered `<parts>.s<NNNN>.bin` shards are validated by header and sorted ascending; `g_pcl_shard_next` resumes at `max_idx + 1`.
 - If the stamp mismatches and `legacy + shard_bytes > keep_max`, both legacy and shard files are removed for a clean rebuild.
-- When `total_ram_mb() >= 12288 && !is_panvk && (legacy + shard_bytes) <= 192 MiB`, shards are merged into the in-memory `g_pcl` handle and each temporary shard handle is destroyed immediately; merged shard files are unlinked once `pcl_save(1)` persists the merged main cache (when `!pn_prep_gone_any()`).
+- When `pn_mem_total_mb_cached() >= 12288 && !is_panvk && (legacy + shard_bytes) <= 192 MiB`, shards are merged into the in-memory `g_pcl` handle and each temporary shard handle is destroyed immediately; merged shard files are unlinked once `pcl_save(1)` persists the merged main cache (when `!pn_prep_gone_any()`).
 - Otherwise (low RAM, PanVK, or total above `192 MiB`), shards stay on disk behind a bounded LRU of open `VkPipelineCache` handles (`2` on low RAM or PanVK, `4` on `>= 8 GiB` non-PanVK).
 - In gameplay `parts_create()`, frame-path fetches (`LM_FETCH`, `FAIL_ON_PIPELINE_COMPILE_REQUIRED`) probe only already-open caches and `g_pcl_dt` with zero disk I/O. Non-fetch callers probe `g_pcl_dt` and then cold shards through the bounded LRU (bailing out before the write lock if `pn_prep_gone_any()`) before compiling into `g_pcl_dt`. Cold-shard LRU evictions do not call `heap_purge()` per eviction.
 - When `g_pcl == NULL` (pure shard mode), `pcl_fold()` loads any existing `<parts>.delta` directly into `g_pcl_dt` so previously compiled gameplay parts are preserved.

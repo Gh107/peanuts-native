@@ -2,8 +2,8 @@
 // Copyright (C) 2026 davdxpx
 
 //! The app's `.pnk` trust: the bundled root keys and the root-signed `delegations.toml` / `revocations.toml`
-//! (pnk-format `delegation.rs`), turned into a [`TrustPolicy`] for each kit. Loaded once per process through
-//! `nativeSetTrust`; without root keys every call keeps `TrustPolicy::default()` (signed kits stay tier 2).
+//! (pnk-format `delegation.rs`), turned into a [`TrustPolicy`] for each kit and active feed signing keys.
+//! Loaded through `nativeSetTrust`; without root keys every call keeps `TrustPolicy::default()` (signed kits stay tier 2).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -11,11 +11,11 @@ use std::path::Path;
 use std::sync::{PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pnk::ops::{probe_kit_bytes as pnk_probe_kit_bytes, to_json_string, ProbeKitResult};
+use pnk::ops::{ProbeKitResult, probe_kit_bytes as pnk_probe_kit_bytes, to_json_string};
 use pnk_format::{
-    check_date_window, check_serial_not_rolled_back, open_container, parse_and_verify_delegations,
-    parse_and_verify_revocations, parse_kit_manifest, parse_root_keys_bytes, DelegationEntry, DelegationRole, PnkError,
-    TrustPolicy, MAX_ARCHIVE_BYTES,
+    DelegationEntry, DelegationRole, MAX_ARCHIVE_BYTES, PnkError, TrustPolicy, check_date_window,
+    check_serial_not_rolled_back, open_container, parse_and_verify_delegations,
+    parse_and_verify_revocations, parse_kit_manifest, parse_root_keys_bytes,
 };
 
 /// Verified trust documents; a kit's policy is cut from them per title and per day ([`TrustStore::policy_for`]).
@@ -44,25 +44,58 @@ impl TrustStore {
             .map(|b| parse_and_verify_revocations(b, &root_keys, &HashSet::new()))
             .transpose()?;
         let revocations_serial = revocations.as_ref().map_or(0, |d| d.serial);
-        check_serial_not_rolled_back(revocations_serial, min_revocations_serial, "revocations.toml")?;
-        let revoked = revocations.as_ref().map(|d| d.key_id_set()).unwrap_or_default();
+        check_serial_not_rolled_back(
+            revocations_serial,
+            min_revocations_serial,
+            "revocations.toml",
+        )?;
+        let revoked = revocations
+            .as_ref()
+            .map(|d| d.key_id_set())
+            .unwrap_or_default();
         // The list was checked against no revocations; a list whose only signers it revokes cannot vouch for itself.
+        // Note: with a single bundled root key this blocks self-revocation; if a second root key is added later,
+        // tighten this check to require at least one unrevoked root signer.
         if let Some(d) = &revocations
-            && d.signed_by_root_key_ids.iter().all(|id| revoked.contains(id))
+            && d.signed_by_root_key_ids
+                .iter()
+                .all(|id| revoked.contains(id))
         {
-            return Err(PnkError::new("revoked", "revocations.toml is signed only by root keys it revokes"));
+            return Err(PnkError::new(
+                "revoked",
+                "revocations.toml is signed only by root keys it revokes",
+            ));
         }
 
         let delegations = delegations
             .map(|b| parse_and_verify_delegations(b, &root_keys, &revoked))
             .transpose()?;
         let delegations_serial = delegations.as_ref().map_or(0, |d| d.serial);
-        check_serial_not_rolled_back(delegations_serial, min_delegations_serial, "delegations.toml")?;
+        check_serial_not_rolled_back(
+            delegations_serial,
+            min_delegations_serial,
+            "delegations.toml",
+        )?;
         let (delegations, delegations_root) = delegations
-            .map(|d| (d.entries, d.signed_by_root_key_ids.into_iter().next().unwrap_or_default()))
+            .map(|d| {
+                (
+                    d.entries,
+                    d.signed_by_root_key_ids
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default(),
+                )
+            })
             .unwrap_or_default();
 
-        Ok(Self { root_keys, delegations, delegations_root, revoked, delegations_serial, revocations_serial })
+        Ok(Self {
+            root_keys,
+            delegations,
+            delegations_root,
+            revoked,
+            delegations_serial,
+            revocations_serial,
+        })
     }
 
     /// Root key IDs, sorted.
@@ -72,13 +105,69 @@ impl TrustStore {
         ids
     }
 
+    /// Hex-encoded Ed25519 public keys authorized to sign the global kit feed on `today`:
+    /// unrevoked root keys plus unrevoked, unexpired `official_catalog` / `trusted_ci` delegated keys
+    /// (unscoped or global scope).
+    pub fn feed_pubkeys_hex(&self, today: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        let mut root_ids: Vec<&String> = self.root_keys.keys().collect();
+        root_ids.sort();
+        for id in root_ids {
+            if !self.revoked.contains(id) {
+                keys.push(bytes_to_hex(&self.root_keys[id]));
+            }
+        }
+        for e in &self.delegations {
+            if !matches!(
+                e.role,
+                DelegationRole::OfficialCatalog | DelegationRole::TrustedCi
+            ) {
+                continue;
+            }
+            if !e.scope_title_ids.is_empty() {
+                continue;
+            }
+            if self.revoked.contains(&e.key_id) {
+                continue;
+            }
+            if check_date_window(
+                e.valid_from.as_deref(),
+                e.expires_at.as_deref(),
+                Some(today),
+                "delegation",
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let hex = bytes_to_hex(&e.pubkey);
+            if !keys.contains(&hex) {
+                keys.push(hex);
+            }
+        }
+        keys
+    }
+
     /// The delegated keys that may sign `title_id` on `today` (unrevoked, in their date window, in their scope).
     /// TrustPolicy has no per-key scope, so a key outside its scope is left out and its kit stays tier 2.
-    fn delegations_for<'a>(&'a self, title_id: &'a str, today: &'a str) -> impl Iterator<Item = &'a DelegationEntry> {
+    fn delegations_for<'a>(
+        &'a self,
+        title_id: &'a str,
+        today: &'a str,
+    ) -> impl Iterator<Item = &'a DelegationEntry> {
         self.delegations.iter().filter(move |e| {
             !self.revoked.contains(&e.key_id)
-                && check_date_window(e.valid_from.as_deref(), e.expires_at.as_deref(), Some(today), "delegation").is_ok()
-                && (e.scope_title_ids.is_empty() || e.scope_title_ids.iter().any(|t| t.eq_ignore_ascii_case(title_id)))
+                && check_date_window(
+                    e.valid_from.as_deref(),
+                    e.expires_at.as_deref(),
+                    Some(today),
+                    "delegation",
+                )
+                .is_ok()
+                && (e.scope_title_ids.is_empty()
+                    || e.scope_title_ids
+                        .iter()
+                        .any(|t| t.eq_ignore_ascii_case(title_id)))
         })
     }
 
@@ -92,7 +181,9 @@ impl TrustStore {
         };
         for e in self.delegations_for(title_id, today) {
             let keys = match e.role {
-                DelegationRole::OfficialCatalog | DelegationRole::TrustedCi => &mut policy.official_keys,
+                DelegationRole::OfficialCatalog | DelegationRole::TrustedCi => {
+                    &mut policy.official_keys
+                }
                 DelegationRole::Maintainer => &mut policy.trusted_creator_keys,
             };
             keys.insert(e.key_id.clone(), e.pubkey);
@@ -115,10 +206,20 @@ impl TrustStore {
     }
 }
 
+fn bytes_to_hex(bytes: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
 static ACTIVE: RwLock<Option<TrustStore>> = RwLock::new(None);
 
-/// Installs the process-wide trust (`nativeSetTrust`). Without root keys the old behaviour stays; any refused
-/// document leaves no trust at all (every kit tier 2), never a partial set. Returns the accepted serials for the app to keep.
+/// Installs the process-wide trust (`nativeSetTrust`). Without root keys trust is cleared (every kit tier 2).
+/// A refused update leaves the previously accepted store untouched so a bad remote refresh cannot downgrade trust;
+/// if no store was loaded yet, trust remains empty.
 pub fn set_trust(
     root_keys_toml: Option<&[u8]>,
     delegations: Option<&[u8]>,
@@ -127,7 +228,15 @@ pub fn set_trust(
     min_revocations_serial: u64,
 ) -> Result<String, PnkError> {
     let loaded = root_keys_toml
-        .map(|r| TrustStore::load(r, delegations, revocations, min_delegations_serial, min_revocations_serial))
+        .map(|r| {
+            TrustStore::load(
+                r,
+                delegations,
+                revocations,
+                min_delegations_serial,
+                min_revocations_serial,
+            )
+        })
         .transpose();
     let mut slot = ACTIVE.write().unwrap_or_else(PoisonError::into_inner);
     match loaded {
@@ -141,20 +250,29 @@ pub fn set_trust(
             *slot = store;
             Ok(json.to_string())
         }
-        Err(e) => {
-            *slot = None;
-            Err(e)
-        }
+        Err(e) => Err(e),
     }
+}
+
+/// Active hex-encoded Ed25519 public keys authorized to verify the global kit feed right now.
+pub fn active_feed_pubkeys_hex() -> Vec<String> {
+    let guard = ACTIVE.read().unwrap_or_else(PoisonError::into_inner);
+    let today = today_utc();
+    guard
+        .as_ref()
+        .map(|s| s.feed_pubkeys_hex(&today))
+        .unwrap_or_default()
 }
 
 /// Today's UTC date as `YYYY-MM-DD` from the device clock.
 pub fn today_utc() -> String {
-    let days = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400);
     civil_date(days as i64)
 }
 
-/// Days since 1970-01-01 to `YYYY-MM-DD` (proleptic Gregorian, H. Hinnant's civil_from_days).
+/// Days since 1970-01-01 to `YYYY-MM-DD` (proleptic Gregorian, civil_from_days).
 fn civil_date(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -171,7 +289,10 @@ fn civil_date(days: i64) -> String {
 fn read_kit(path: &Path) -> Result<Vec<u8>, PnkError> {
     let io = |e: std::io::Error| PnkError::new("io", format!("read kit ({}): {e}", path.display()));
     if fs::metadata(path).map_err(io)?.len() > MAX_ARCHIVE_BYTES as u64 {
-        return Err(PnkError::new("size", format!("kit ({}) exceeds {MAX_ARCHIVE_BYTES} bytes", path.display())));
+        return Err(PnkError::new(
+            "size",
+            format!("kit ({}) exceeds {MAX_ARCHIVE_BYTES} bytes", path.display()),
+        ));
     }
     fs::read(path).map_err(io)
 }
@@ -187,9 +308,9 @@ fn kit_title_id(bytes: &[u8]) -> String {
 /// manifest does not parse gets the unscoped keys only; loading it fails right after anyway.
 pub fn policy_for_kit_bytes(bytes: &[u8]) -> TrustPolicy {
     let guard = ACTIVE.read().unwrap_or_else(PoisonError::into_inner);
-    guard
-        .as_ref()
-        .map_or_else(TrustPolicy::default, |s| s.policy_for(&kit_title_id(bytes), &today_utc()))
+    guard.as_ref().map_or_else(TrustPolicy::default, |s| {
+        s.policy_for(&kit_title_id(bytes), &today_utc())
+    })
 }
 
 /// [`policy_for_kit_bytes`] for a kit file.
@@ -208,9 +329,9 @@ pub fn probe_kit_file_trusted(path: &Path) -> Result<String, PnkError> {
     let bytes = read_kit(path)?;
     let guard = ACTIVE.read().unwrap_or_else(PoisonError::into_inner);
     let today = today_utc();
-    let policy = guard
-        .as_ref()
-        .map_or_else(TrustPolicy::default, |s| s.policy_for(&kit_title_id(&bytes), &today));
+    let policy = guard.as_ref().map_or_else(TrustPolicy::default, |s| {
+        s.policy_for(&kit_title_id(&bytes), &today)
+    });
     let mut res = pnk_probe_kit_bytes(&bytes, &policy, Some(crate::app_baseline_window()))?;
     if let Some(s) = guard.as_ref() {
         s.annotate(&mut res, &today);
@@ -224,11 +345,12 @@ mod tests {
     use base64::Engine;
     use ed25519_dalek::SigningKey;
     use pnk_format::{
-        build_pnk_zip_with_cert, canonical_module_digest, format_delegations_toml, format_revocations_toml, key_id_hex,
-        sign_kit_cert, sign_kit_toml, sign_signed_toml, RevocationEntry, TrustTier,
+        RevocationEntry, TrustTier, build_pnk_zip_with_cert, canonical_module_digest,
+        format_delegations_toml, format_revocations_toml, key_id_hex, sign_kit_cert, sign_kit_toml,
+        sign_signed_toml,
     };
 
-    const TITLE: &str = "01000000000abc10";   // system-range IDs with letters: no game is named, case still tested
+    const TITLE: &str = "01000000000abc10"; // system-range IDs with letters: no game is named, case still tested
     const OTHER: &str = "01000000000abc20";
     const TODAY: &str = "2026-12-17";
     const ROOT: [u8; 32] = [0x11; 32];
@@ -243,14 +365,24 @@ mod tests {
 
     fn root_keys_toml() -> Vec<u8> {
         let pk = pk(&ROOT);
-        format!("[root_keys]\n{} = \"{}\"\n", key_id_hex(&pk), base64_std(&pk)).into_bytes()
+        format!(
+            "[root_keys]\n{} = \"{}\"\n",
+            key_id_hex(&pk),
+            base64_std(&pk)
+        )
+        .into_bytes()
     }
 
     fn base64_std(b: &[u8]) -> String {
         base64::engine::general_purpose::STANDARD.encode(b)
     }
 
-    fn entry(seed: &[u8; 32], role: DelegationRole, scope: &[&str], expires_at: Option<&str>) -> DelegationEntry {
+    fn entry(
+        seed: &[u8; 32],
+        role: DelegationRole,
+        scope: &[&str],
+        expires_at: Option<&str>,
+    ) -> DelegationEntry {
         let pubkey = pk(seed);
         DelegationEntry {
             key_id: key_id_hex(&pubkey),
@@ -268,7 +400,12 @@ mod tests {
             entry(&OFFICIAL, DelegationRole::OfficialCatalog, &[], None),
             entry(&MAINTAINER, DelegationRole::Maintainer, &[], None),
             entry(&SCOPED, DelegationRole::TrustedCi, &[TITLE], None),
-            entry(&EXPIRED, DelegationRole::OfficialCatalog, &[], Some("2026-01-01")),
+            entry(
+                &EXPIRED,
+                DelegationRole::OfficialCatalog,
+                &[],
+                Some("2026-01-01"),
+            ),
         ];
         sign_signed_toml(&ROOT, format_delegations_toml(serial, &entries).as_bytes()).unwrap()
     }
@@ -276,7 +413,11 @@ mod tests {
     fn revocations(serial: u64, seeds: &[&[u8; 32]]) -> Vec<u8> {
         let entries: Vec<RevocationEntry> = seeds
             .iter()
-            .map(|s| RevocationEntry { key_id: key_id_hex(&pk(s)), revoked_on: None, reason: None })
+            .map(|s| RevocationEntry {
+                key_id: key_id_hex(&pk(s)),
+                revoked_on: None,
+                reason: None,
+            })
             .collect();
         sign_signed_toml(&ROOT, format_revocations_toml(serial, &entries).as_bytes()).unwrap()
     }
@@ -293,59 +434,151 @@ mod tests {
             base64_std(&pk(signer))
         );
         let sig = sign_kit_toml(signer, kit_toml.as_bytes());
-        build_pnk_zip_with_cert(kit_toml.as_bytes(), Some(&sig), cert, &[("profile/runtime.toml", rt, false)]).unwrap()
+        build_pnk_zip_with_cert(
+            kit_toml.as_bytes(),
+            Some(&sig),
+            cert,
+            &[("profile/runtime.toml", rt, false)],
+        )
+        .unwrap()
     }
 
     fn tier(store: &TrustStore, kit: &[u8]) -> Result<TrustTier, PnkError> {
-        let title = parse_kit_manifest(open_container(kit).unwrap().kit_toml()).unwrap().title_id;
+        let title = parse_kit_manifest(open_container(kit).unwrap().kit_toml())
+            .unwrap()
+            .title_id;
         pnk::load(kit, &store.policy_for(&title, TODAY)).map(|k| k.verification.tier)
     }
 
     fn store(revoked: &[&[u8; 32]]) -> TrustStore {
-        TrustStore::load(&root_keys_toml(), Some(&delegations(2)), Some(&revocations(1, revoked)), 0, 0).unwrap()
+        TrustStore::load(
+            &root_keys_toml(),
+            Some(&delegations(2)),
+            Some(&revocations(1, revoked)),
+            0,
+            0,
+        )
+        .unwrap()
     }
 
     #[test]
     fn delegated_keys_give_official_and_trusted_creator_tiers() {
         let s = store(&[]);
         assert_eq!(s.root_key_ids(), vec![key_id_hex(&pk(&ROOT))]);
-        assert_eq!(tier(&s, &kit(TITLE, &OFFICIAL, None)).unwrap(), TrustTier::Official);
-        assert_eq!(tier(&s, &kit(TITLE, &MAINTAINER, None)).unwrap(), TrustTier::TrustedCreator);
-        assert_eq!(tier(&s, &kit(TITLE, &[0x66; 32], None)).unwrap(), TrustTier::LocalUnsigned);
+        assert_eq!(
+            tier(&s, &kit(TITLE, &OFFICIAL, None)).unwrap(),
+            TrustTier::Official
+        );
+        assert_eq!(
+            tier(&s, &kit(TITLE, &MAINTAINER, None)).unwrap(),
+            TrustTier::TrustedCreator
+        );
+        assert_eq!(
+            tier(&s, &kit(TITLE, &[0x66; 32], None)).unwrap(),
+            TrustTier::LocalUnsigned
+        );
 
-        let mut res = pnk_probe_kit_bytes(&kit(TITLE, &OFFICIAL, None), &s.policy_for(TITLE, TODAY), None).unwrap();
+        let mut res = pnk_probe_kit_bytes(
+            &kit(TITLE, &OFFICIAL, None),
+            &s.policy_for(TITLE, TODAY),
+            None,
+        )
+        .unwrap();
         s.annotate(&mut res, TODAY);
-        assert_eq!(res.delegated_by_root.as_deref(), Some(key_id_hex(&pk(&ROOT)).as_str()));
+        assert_eq!(
+            res.delegated_by_root.as_deref(),
+            Some(key_id_hex(&pk(&ROOT)).as_str())
+        );
         assert_eq!(res.delegation_role.as_deref(), Some("official_catalog"));
+    }
+
+    #[test]
+    fn feed_pubkeys_include_root_and_unscoped_official_only() {
+        let s = store(&[]);
+        let keys = s.feed_pubkeys_hex(TODAY);
+        assert!(keys.contains(&bytes_to_hex(&pk(&ROOT))));
+        assert!(keys.contains(&bytes_to_hex(&pk(&OFFICIAL))));
+        assert!(!keys.contains(&bytes_to_hex(&pk(&MAINTAINER))));
+        assert!(!keys.contains(&bytes_to_hex(&pk(&SCOPED))));
+        assert!(!keys.contains(&bytes_to_hex(&pk(&EXPIRED))));
+
+        let revoked_store = store(&[&OFFICIAL]);
+        let rkeys = revoked_store.feed_pubkeys_hex(TODAY);
+        assert!(rkeys.contains(&bytes_to_hex(&pk(&ROOT))));
+        assert!(!rkeys.contains(&bytes_to_hex(&pk(&OFFICIAL))));
     }
 
     #[test]
     fn a_delegation_scope_holds_and_an_expired_delegation_lapses() {
         let s = store(&[]);
-        assert_eq!(tier(&s, &kit(TITLE, &SCOPED, None)).unwrap(), TrustTier::Official);
-        assert_eq!(tier(&s, &kit(&TITLE.to_ascii_uppercase(), &SCOPED, None)).unwrap(), TrustTier::Official);
-        assert_eq!(tier(&s, &kit(OTHER, &SCOPED, None)).unwrap(), TrustTier::LocalUnsigned);
-        assert_eq!(tier(&s, &kit(TITLE, &EXPIRED, None)).unwrap(), TrustTier::LocalUnsigned);
-        assert!(s.policy_for(TITLE, "2025-12-31").official_keys.contains_key(&key_id_hex(&pk(&EXPIRED))));
+        assert_eq!(
+            tier(&s, &kit(TITLE, &SCOPED, None)).unwrap(),
+            TrustTier::Official
+        );
+        assert_eq!(
+            tier(&s, &kit(&TITLE.to_ascii_uppercase(), &SCOPED, None)).unwrap(),
+            TrustTier::Official
+        );
+        assert_eq!(
+            tier(&s, &kit(OTHER, &SCOPED, None)).unwrap(),
+            TrustTier::LocalUnsigned
+        );
+        assert_eq!(
+            tier(&s, &kit(TITLE, &EXPIRED, None)).unwrap(),
+            TrustTier::LocalUnsigned
+        );
+        assert!(
+            s.policy_for(TITLE, "2025-12-31")
+                .official_keys
+                .contains_key(&key_id_hex(&pk(&EXPIRED)))
+        );
     }
 
     #[test]
     fn a_revoked_delegated_key_is_refused() {
         let s = store(&[&OFFICIAL]);
-        assert_eq!(tier(&s, &kit(TITLE, &OFFICIAL, None)).unwrap_err().code, "revoked");
-        assert_eq!(tier(&s, &kit(TITLE, &MAINTAINER, None)).unwrap(), TrustTier::TrustedCreator);
+        assert_eq!(
+            tier(&s, &kit(TITLE, &OFFICIAL, None)).unwrap_err().code,
+            "revoked"
+        );
+        assert_eq!(
+            tier(&s, &kit(TITLE, &MAINTAINER, None)).unwrap(),
+            TrustTier::TrustedCreator
+        );
     }
 
     #[test]
     fn kit_cert_scope_and_root_come_from_the_bundled_root() {
         let s = TrustStore::load(&root_keys_toml(), None, None, 0, 0).unwrap();
         let signer = [0x77; 32];
-        let cert = sign_kit_cert(&ROOT, &pk(&signer), DelegationRole::Maintainer, &[TITLE], None, Some("2027-01-01")).unwrap();
-        assert_eq!(tier(&s, &kit(TITLE, &signer, Some(&cert))).unwrap(), TrustTier::Official);
-        assert_eq!(tier(&s, &kit(OTHER, &signer, Some(&cert))).unwrap_err().code, "scope");
+        let cert = sign_kit_cert(
+            &ROOT,
+            &pk(&signer),
+            DelegationRole::Maintainer,
+            &[TITLE],
+            None,
+            Some("2027-01-01"),
+        )
+        .unwrap();
+        assert_eq!(
+            tier(&s, &kit(TITLE, &signer, Some(&cert))).unwrap(),
+            TrustTier::Official
+        );
+        assert_eq!(
+            tier(&s, &kit(OTHER, &signer, Some(&cert)))
+                .unwrap_err()
+                .code,
+            "scope"
+        );
         // Without the trust files the same kit stays tier 2, as before.
         let kit = kit(TITLE, &signer, Some(&cert));
-        assert_eq!(pnk::load(&kit, &TrustPolicy::default()).unwrap().verification.tier, TrustTier::LocalUnsigned);
+        assert_eq!(
+            pnk::load(&kit, &TrustPolicy::default())
+                .unwrap()
+                .verification
+                .tier,
+            TrustTier::LocalUnsigned
+        );
     }
 
     #[test]
@@ -355,29 +588,67 @@ mod tests {
         let r = revocations(1, &[]);
         let s = TrustStore::load(&root, Some(&d), Some(&r), 2, 1).unwrap();
         assert_eq!((s.delegations_serial, s.revocations_serial), (2, 1));
-        assert_eq!(TrustStore::load(&root, Some(&d), Some(&r), 3, 0).unwrap_err().code, "rollback");
-        assert_eq!(TrustStore::load(&root, Some(&d), Some(&r), 0, 2).unwrap_err().code, "rollback");
-        assert_eq!(TrustStore::load(&root, None, Some(&r), 1, 0).unwrap_err().code, "rollback");
+        assert_eq!(
+            TrustStore::load(&root, Some(&d), Some(&r), 3, 0)
+                .unwrap_err()
+                .code,
+            "rollback"
+        );
+        assert_eq!(
+            TrustStore::load(&root, Some(&d), Some(&r), 0, 2)
+                .unwrap_err()
+                .code,
+            "rollback"
+        );
+        assert_eq!(
+            TrustStore::load(&root, None, Some(&r), 1, 0)
+                .unwrap_err()
+                .code,
+            "rollback"
+        );
 
         let self_revoking = revocations(3, &[&ROOT]);
-        assert_eq!(TrustStore::load(&root, None, Some(&self_revoking), 0, 0).unwrap_err().code, "revoked");
+        assert_eq!(
+            TrustStore::load(&root, None, Some(&self_revoking), 0, 0)
+                .unwrap_err()
+                .code,
+            "revoked"
+        );
 
-        let foreign = sign_signed_toml(&[0x99; 32], format_delegations_toml(5, &[]).as_bytes()).unwrap();
-        assert_eq!(TrustStore::load(&root, Some(&foreign), None, 0, 0).unwrap_err().code, "signature");
+        let foreign =
+            sign_signed_toml(&[0x99; 32], format_delegations_toml(5, &[]).as_bytes()).unwrap();
+        assert_eq!(
+            TrustStore::load(&root, Some(&foreign), None, 0, 0)
+                .unwrap_err()
+                .code,
+            "signature"
+        );
         let mut tampered = d.clone();
         tampered[30] ^= 1;
         assert!(TrustStore::load(&root, Some(&tampered), None, 0, 0).is_err());
     }
 
     #[test]
-    fn set_trust_without_root_keys_keeps_the_default_and_a_refusal_clears_it() {
+    fn set_trust_preserves_valid_store_on_refusal_and_clears_when_none() {
         let json = set_trust(Some(&root_keys_toml()), Some(&delegations(2)), None, 0, 0).unwrap();
         assert!(json.contains("\"delegations_serial\":2"), "{json}");
-        assert!(!policy_for_kit_bytes(&kit(TITLE, &OFFICIAL, None)).official_keys.is_empty());
+        assert!(
+            !policy_for_kit_bytes(&kit(TITLE, &OFFICIAL, None))
+                .official_keys
+                .is_empty()
+        );
         assert!(set_trust(Some(&root_keys_toml()), Some(&delegations(2)), None, 3, 0).is_err());
-        assert!(policy_for_kit_bytes(&kit(TITLE, &OFFICIAL, None)).official_keys.is_empty());
+        assert!(
+            !policy_for_kit_bytes(&kit(TITLE, &OFFICIAL, None))
+                .official_keys
+                .is_empty()
+        );
         set_trust(None, None, None, 0, 0).unwrap();
-        assert!(policy_for_kit_bytes(&kit(TITLE, &OFFICIAL, None)).root_keys.is_empty());
+        assert!(
+            policy_for_kit_bytes(&kit(TITLE, &OFFICIAL, None))
+                .root_keys
+                .is_empty()
+        );
     }
 
     #[test]

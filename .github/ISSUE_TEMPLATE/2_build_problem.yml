@@ -6,10 +6,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Requests for new games are not accepted.** Issues are for problems with the games and versions the app already supports (the [Supported games](https://github.com/igawa6/peanuts-native/blob/main/peanuts-docs/players/supported-games.md) list). An issue asking for a game, another version or DLC is closed.
+        **Requests for new games are not accepted.** See the full [Supported games](https://github.com/davdxpx/peanuts-kits#supported-games) table in `peanuts-kits`. Making a kit yourself? Open **Kit in progress** in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose).
+
+        **Per-game kit problems and kit updates are tracked in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose).** Use this form here for bugs in the app's import, rewrite, shader translation, or build pipeline itself.
 
         Thanks for the report. A build is traced with its **build log**, so that field matters most. Most other fields are a pick from a list.
-        **The game was built and then misbehaves** when you play? Use **Game problem**. **The game is not listed, has no Build button, or says Wrong version, File gone or Not Supported Yet**? Use **Setup or app problem**.
+        **The game was built and then misbehaves** when you play? Open a game problem in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose) (or **Game problem** here for shared engine bugs). **The game is not listed, has no Build button, or says Wrong version, File gone or Not Supported Yet**? Use **Setup or app problem**.
         Never attach game files, keys, firmware or anything extracted from a game. Logs, saves and screenshots are fine. The build log holds none of them. Write in English if you can; another language is fine too.
   - type: textarea
     id: what
@@ -79,6 +81,7 @@ body:
       label: "Game and version"
       description: "Every game with every update this app version plays: pick the one you built (another update means Build anyway), as its card shows it. Not listed? Pick one of the last two lines and write it below."
       options:
+        - "Not chosen yet: pick your game"
         - "13 Sentinels: Aegis Rim 1.10 (01003FC01670C000)"
         - "Advance Wars 1+2: Re-Boot Camp 1.0.0 (0100300012F2A000)"
         - "AI: THE SOMNIUM FILES - nirvanA Initiative 1.0.2 (0100713016CCC000)"

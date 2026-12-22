@@ -86,6 +86,13 @@ public final class FrameStats {
         return tempC > 45f ? 2 : tempC > 42f ? 1 : 0;
     }
 
+    public static String batteryText(boolean selected, float tempC, int percent) {
+        if (!selected && batteryLevel(tempC) == 0) return "";
+        String temp = Float.isNaN(tempC) ? "" : String.format(java.util.Locale.ROOT, "%.0f°", tempC);
+        if (!selected || percent < 0) return temp;
+        return (temp.isEmpty() ? "" : temp + " ") + percent + "%";
+    }
+
     /** RAM's status: 2 when the system reports low memory, 1 (yellow) when more than 85 % of the total is in use, else 0 */
     public static int ramLevel(long used, long total, boolean low) {
         if (low) return 2;

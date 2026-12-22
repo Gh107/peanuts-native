@@ -9,12 +9,13 @@
 #include <stdint.h>
 
 // engine/gfx/vk_android/vka_pso.c: weak, so a host without the Vulkan replay (the Mac's unit tests) links and answers "not known"
-void vka_pso_watch(int out[4]) __attribute__((weak));
+void vka_pso_watch(int out[5]) __attribute__((weak));
 void vka_pso_watch_learn(int on) __attribute__((weak));
 
-// out[0] the list (1 kept, 0 none, -1 not read yet), out[1] pipelines learned this run, out[2] made ahead at the next start on this driver, out[3] its records
-int pn_shaderwatch(int out[4]) {
-    if (!vka_pso_watch) { out[0] = -1; out[1] = out[2] = out[3] = 0; return 0; }
+// out[0] the list (1 kept, 0 none, -1 not read yet), out[1] pipelines learned this run, out[2] made ahead at the next start on this driver, out[3] its records,
+// out[4] made ahead at this start of those the runs before used
+int pn_shaderwatch(int out[5]) {
+    if (!vka_pso_watch) { out[0] = -1; out[1] = out[2] = out[3] = out[4] = 0; return 0; }
     vka_pso_watch(out);
     return 1;
 }
@@ -31,11 +32,11 @@ int pn_shaderwatch_learn(int on) {
 // dev.peanuts.Bridge.shaderWatch(int[] out): false when this host has no prewarm list to report (out untouched)
 JNIEXPORT jboolean JNICALL Java_dev_peanuts_Bridge_shaderWatch(JNIEnv *env, jclass cls, jintArray out) {
     (void)cls;
-    if (!out || (*env)->GetArrayLength(env, out) < 4) return JNI_FALSE;
-    int v[4];
+    if (!out || (*env)->GetArrayLength(env, out) < 5) return JNI_FALSE;
+    int v[5];
     if (!pn_shaderwatch(v)) return JNI_FALSE;
-    jint j[4] = {v[0], v[1], v[2], v[3]};
-    (*env)->SetIntArrayRegion(env, out, 0, 4, j);
+    jint j[5] = {v[0], v[1], v[2], v[3], v[4]};
+    (*env)->SetIntArrayRegion(env, out, 0, 5, j);
     return JNI_TRUE;
 }
 // dev.peanuts.Bridge.shaderWatchLearn(boolean on): false when this host cannot

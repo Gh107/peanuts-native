@@ -18,11 +18,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FORMS = ROOT / '.github/ISSUE_TEMPLATE'
 REPO = 'https://github.com/igawa6/peanuts-native'
+NO_GAME = 'Not chosen yet: pick your game'   # GitHub preselects the first option of a required list
 OTHER_VERSION = 'One of these games, but another update or the base game (say which below)'
 ANOTHER_GAME = 'Another game the app supports (say which below; not for requests)'
+KITS_REPO = 'https://github.com/davdxpx/peanuts-kits'
+KITS_ISSUES = f'{KITS_REPO}/issues/new/choose'
+KITS_GAMES = f'{KITS_REPO}#supported-games'
 # game requests are not taken as issues (owner, 2026-11-26): every form says so first, and the Game request form is gone
-NO_REQUESTS = ('**Requests for new games are not accepted.** Issues are for problems with the games and versions the app already supports '
-               f'(the [Supported games]({REPO}/blob/main/peanuts-docs/players/supported-games.md) list). An issue asking for a game, another version or DLC is closed.\n')
+NO_REQUESTS = (f'**Requests for new games are not accepted.** See the full [Supported games]({KITS_GAMES}) table in `peanuts-kits`. '
+               f'Making a kit yourself? Open **Kit in progress** in [peanuts-kits]({KITS_ISSUES}).\n')
 
 _spec = importlib.util.spec_from_file_location('games_catalog', Path(__file__).with_name('games_catalog.py'))
 catalog = importlib.util.module_from_spec(_spec)
@@ -150,7 +154,7 @@ def game_fields(which):
     """The game and its version as one pick (a form cannot make one list depend on another), and a line for one that is not listed"""
     name, title, shown, number = example_game()
     return [
-        pick('game', 'Game and version', game_versions() + [OTHER_VERSION, ANOTHER_GAME],
+        pick('game', 'Game and version', [NO_GAME] + game_versions() + [OTHER_VERSION, ANOTHER_GAME],
              f'Every game with every update this app version plays: pick {which}, as its card shows it. Not listed? Pick one of the last '
              'two lines and write it below.'),
         line('game_other', 'Game and version, if not in the list', 'The name, the title ID (16 characters, on the game\'s sheet) and the '
@@ -242,7 +246,9 @@ def game_problem():
         'description': 'A game crashes, freezes, shows a black screen, draws wrong, runs slowly, sounds wrong, or its controls or saves misbehave',
         'labels': ['bug'],
         'body': [
-            md('Thanks for the report. Your device is probably not the one this was tested on, so these details are what a problem is traced '
+            md(f'**Game-specific problems and kit updates are tracked in [peanuts-kits]({KITS_ISSUES}).** Use this form here only if you believe '
+               'the bug is in the shared Peanuts Native app, host, renderer, or GPU driver path across games.\n\n'
+               'Thanks for the report. Your device is probably not the one this was tested on, so these details are what a problem is traced '
                'with. Most fields are a pick from a list.\n'
                '**Adding a game went wrong** (the import, Prepare or the companion)? Use **Build problem**. **Keys, firmware, the library, '
                'storage, a driver or companion install, saves import** or the app itself? Use **Setup or app problem**.\n'
@@ -340,9 +346,12 @@ def build_problem():
         'description': 'Adding a game went wrong: the import, Prepare or the companion failed, stopped or never finished, or the app closed during it',
         'labels': ['bug'],
         'body': [
-            md('Thanks for the report. A build is traced with its **build log**, so that field matters most. Most other fields are a pick '
+            md(f'**Per-game kit problems and kit updates are tracked in [peanuts-kits]({KITS_ISSUES}).** Use this form here for bugs in the '
+               "app's import, rewrite, shader translation, or build pipeline itself.\n\n"
+               'Thanks for the report. A build is traced with its **build log**, so that field matters most. Most other fields are a pick '
                'from a list.\n'
-               '**The game was built and then misbehaves** when you play? Use **Game problem**. **The game is not listed, has no Build '
+               f'**The game was built and then misbehaves** when you play? Open a game problem in [peanuts-kits]({KITS_ISSUES}) (or **Game problem** '
+               'here for shared engine bugs). **The game is not listed, has no Build '
                'button, or says Wrong version, File gone or Not Supported Yet**? Use **Setup or app problem**.\n'
                f'{NO_FILES} The build log holds none of them. {LANGUAGE}\n'),
             what('What you did and what you saw.'),
@@ -407,8 +416,8 @@ def setup_problem():
                        'or the app itself',
         'labels': ['bug', 'app'],
         'body': [
-            md('Thanks for the report. For a game that misbehaves while you play, use **Game problem**; for a build that fails, '
-               '**Build problem**.\n'
+            md(f'Thanks for the report. For a game-specific issue or kit update, use [peanuts-kits]({KITS_ISSUES}); for an app build pipeline '
+               'failure, use **Build problem**.\n'
                f'{NO_FILES} {LANGUAGE}\n'),
             pick('area', 'What it is about', [
                 'Keys (prod.keys)',
@@ -530,7 +539,8 @@ def host_gap():
         'body': [
             md('A game profile makes a game better than on the console; it should never be what makes the game work. When a game needs a key '
                'or a DM_ switch to draw or run correctly, the cause is in the shared core, and this form asks for that fix so every game gets it '
-               '(peanuts-docs/project/ARCHITECTURE.md). You can keep the key in your profile pull request meanwhile: link this issue in it. The '
+               f'(peanuts-docs/project/ARCHITECTURE.md). Game profiles and build kits are maintained in [peanuts-kits]({KITS_REPO}): you can keep '
+               'the key in your kit pull request meanwhile and link this issue in it. The '
                'maintainer reads these in the triage pass. '
                f'{LANGUAGE}\n'),
             line('game', 'Game', 'Its name, title ID and version, as its card or sheet shows them.', 'Super Mario Odyssey, 0100000000010000, 1.4.1',
@@ -552,8 +562,9 @@ def question():
         'name': 'Question, device report or development topic',
         'description': 'Ask how something works, tell how a game runs on your device, or discuss how to build or contribute something',
         'body': [
-            md('For a problem, use **Game problem**, **Build problem**, **Setup or app problem** or **Desktop builder problem**: their logs '
-               'and details are what a problem is traced with. For a wish, **Feature request**; requests for new games are not accepted.\n'
+            md('For an app or engine problem, use **Build problem**, **Setup or app problem**, **Desktop builder problem**, or **Game problem** '
+               '(shared engine bugs only): their logs and details are what a problem is traced with. For an app idea, use **Feature request**. '
+               f'Game-specific issues and kit-in-progress claims live in [peanuts-kits]({KITS_ISSUES}).\n'
                '**No game files, keys, firmware or links to them**: don\'t share them, offer them or ask where to get them. Peanuts Native '
                f'works with your own dump of a game you own. Posts that break this are edited or removed. {LANGUAGE}\n'),
             pick('kind', 'What is this?', [

@@ -6,7 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Requests for new games are not accepted.** Issues are for problems with the games and versions the app already supports (the [Supported games](https://github.com/igawa6/peanuts-native/blob/main/peanuts-docs/players/supported-games.md) list). An issue asking for a game, another version or DLC is closed.
+        **Requests for new games are not accepted.** See the full [Supported games](https://github.com/davdxpx/peanuts-kits#supported-games) table in `peanuts-kits`. Making a kit yourself? Open **Kit in progress** in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose).
+
+        **Game-specific problems and kit updates are tracked in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose).** Use this form here only if you believe the bug is in the shared Peanuts Native app, host, renderer, or GPU driver path across games.
 
         Thanks for the report. Your device is probably not the one this was tested on, so these details are what a problem is traced with. Most fields are a pick from a list.
         **Adding a game went wrong** (the import, Prepare or the companion)? Use **Build problem**. **Keys, firmware, the library, storage, a driver or companion install, saves import** or the app itself? Use **Setup or app problem**.
@@ -82,6 +84,7 @@ body:
       label: "Game and version"
       description: "Every game with every update this app version plays: pick the one the game runs with, as its card shows it. Not listed? Pick one of the last two lines and write it below."
       options:
+        - "Not chosen yet: pick your game"
         - "13 Sentinels: Aegis Rim 1.10 (01003FC01670C000)"
         - "Advance Wars 1+2: Re-Boot Camp 1.0.0 (0100300012F2A000)"
         - "AI: THE SOMNIUM FILES - nirvanA Initiative 1.0.2 (0100713016CCC000)"

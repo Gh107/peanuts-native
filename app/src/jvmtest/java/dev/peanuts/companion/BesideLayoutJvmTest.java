@@ -70,6 +70,9 @@ public final class BesideLayoutJvmTest {
         // The shape a layout is saved for: 40 dp steps, as TouchControls' layouts
         yes(BesideLayout.shape(2400, 1080, 3f).equals("20x9"), "shape: " + BesideLayout.shape(2400, 1080, 3f));
         yes(!BesideLayout.shape(2400, 1080, 3f).equals(BesideLayout.shape(1080, 2400, 3f)), "turned is another shape");
+
+        // The picture alone, let go near an edge or the middle
+        yes(BesideLayout.snap(0.03f) == 0 && BesideLayout.snap(0.97f) == 1 && BesideLayout.snap(0.45f) == 0.5f && BesideLayout.snap(0.3f) == 0.3f, "snap");
         System.out.println("ok");
     }
 }

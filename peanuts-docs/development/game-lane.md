@@ -1,5 +1,8 @@
 # The game lane
 
+> [!NOTE]
+> Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits). Open new game kit pull requests and **Kit in progress** claims there. The in-repository game lane below remains for existing profiles tracked here.
+
 A pull request that changes one game's files and nothing else (its folder, its kit notes, and the patches index
 `docs_patches.py` writes) is in the game lane, `scripts/game_lane.py`:
 

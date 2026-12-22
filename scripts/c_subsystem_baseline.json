@@ -306,10 +306,22 @@
     "engine/host/android/aac_android.c": 93,
     "engine/host/android/aac_android.h": 13,
     "engine/host/android/av_android.h": 482,
-    "engine/host/android/input_android.c": 775,
-    "engine/host/android/input_android.h": 123,
-    "engine/host/android/input_map.c": 338,
-    "engine/host/android/input_map.h": 113,
+    "engine/host/android/input_android.c": {
+      "ceiling": 791,
+      "exception": "upstream/dev intake 98faea8224"
+    },
+    "engine/host/android/input_android.h": {
+      "ceiling": 128,
+      "exception": "upstream/dev intake 98faea8224"
+    },
+    "engine/host/android/input_map.c": {
+      "ceiling": 356,
+      "exception": "upstream/dev intake 98faea8224"
+    },
+    "engine/host/android/input_map.h": {
+      "ceiling": 120,
+      "exception": "upstream/dev intake 98faea8224"
+    },
     "engine/host/android/pad_motion.h": 42,
     "engine/host/android/wide_shape.h": 86,
     "engine/host/aspect_plan.h": 182,
@@ -479,7 +491,10 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_android_imgmem.c": 51,
-    "engine/host/tests/t_android_input.c": 395,
+    "engine/host/tests/t_android_input.c": {
+      "ceiling": 436,
+      "exception": "upstream/dev intake 98faea8224"
+    },
     "engine/host/tests/t_android_linger.c": 20,
     "engine/host/tests/t_android_livemap.c": 65,
     "engine/host/tests/t_android_mapbudget.c": 97,
@@ -524,7 +539,10 @@
     "engine/host/tests/t_android_skipwarn.c": 67,
     "engine/host/tests/t_android_smap.c": 92,
     "engine/host/tests/t_android_soft.c": 62,
-    "engine/host/tests/t_android_spanix.c": 346,
+    "engine/host/tests/t_android_spanix.c": {
+      "ceiling": 356,
+      "exception": "upstream/dev intake 98faea8224"
+    },
     "engine/host/tests/t_android_sparse_plain.c": 48,
     "engine/host/tests/t_android_spvpatch.c": 1297,
     "engine/host/tests/t_android_t2tpath.c": 40,
@@ -814,7 +832,10 @@
     "engine/peanuts/peanuts_nup.h": 42,
     "engine/peanuts/peanuts_services.c": 155,
     "engine/peanuts/peanuts_services.h": 59,
-    "engine/peanuts/peanuts_shaderwatch.c": 46,
+    "engine/peanuts/peanuts_shaderwatch.c": {
+      "ceiling": 47,
+      "exception": "upstream/dev intake 98faea8224"
+    },
     "engine/peanuts/peanuts_swhot.h": 77,
     "engine/peanuts/peanuts_swtf.h": 89,
     "engine/peanuts/profile/game_profile_generic.h": {

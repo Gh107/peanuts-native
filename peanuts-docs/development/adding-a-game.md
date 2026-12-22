@@ -1,5 +1,8 @@
 # Adding a supported game
 
+> [!NOTE]
+> Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits). Open new game kit pull requests and **Kit in progress** claims there.
+
 For a game that has no profile yet, [NEW-GAME.md](NEW-GAME.md) has the steps, commands and pitfalls end to end.
 
 A "supported game" here means: this title boots and plays acceptably through Peanuts Native, and (usually) has a

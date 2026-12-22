@@ -55,6 +55,8 @@ public final class PnkStore {
         public final String compatStatus;
         public final String profileBinPath;
         public final long installedAtMs;
+        public final String archiveSha256;
+        public final String contentSha256;
 
         public InstalledKit(
                 String titleId,
@@ -68,6 +70,24 @@ public final class PnkStore {
                 String compatStatus,
                 String profileBinPath,
                 long installedAtMs) {
+            this(titleId, id, name, version, tier, tierLevel, signatureState, engineBaseline,
+                    compatStatus, profileBinPath, installedAtMs, null, null);
+        }
+
+        public InstalledKit(
+                String titleId,
+                String id,
+                String name,
+                String version,
+                String tier,
+                int tierLevel,
+                String signatureState,
+                int engineBaseline,
+                String compatStatus,
+                String profileBinPath,
+                long installedAtMs,
+                String archiveSha256,
+                String contentSha256) {
             this.titleId = titleId;
             this.id = id;
             this.name = name;
@@ -79,7 +99,21 @@ public final class PnkStore {
             this.compatStatus = compatStatus;
             this.profileBinPath = profileBinPath;
             this.installedAtMs = installedAtMs;
+            this.archiveSha256 = archiveSha256;
+            this.contentSha256 = contentSha256;
         }
+    }
+
+    /** Optional hook invoked after {@link #remove(Context, String)} removes an installed kit. */
+    public interface RemoveListener {
+        void onRemoved(Context c, String titleId);
+    }
+
+    private static volatile RemoveListener removeListener;
+
+    /** Registers (or clears with {@code null}) the listener invoked after {@link #remove(Context, String)}. */
+    public static void setRemoveListener(RemoveListener listener) {
+        removeListener = listener;
     }
 
     /** Returns `true` when `titleId` is 16 hexadecimal characters. */
@@ -194,7 +228,8 @@ public final class PnkStore {
         try {
             PnkImporter.InstallResult result = importer.installKit(probe, pnk, fresh, allowTier2);
             if (!id.equalsIgnoreCase(result.titleId)) throw new IOException("the kit installed is of another game (" + result.titleId + ")");
-            InstalledKit kit = writeMeta(fresh, id, probe, result);
+            String archiveSha = (pnk != null && pnk.isFile()) ? sha256File(pnk) : null;
+            InstalledKit kit = writeMeta(fresh, id, probe, result, archiveSha);
             if (dest.exists()) moveReplacing(dest, old);
             moveReplacing(fresh, dest);
             done = true;
@@ -217,7 +252,7 @@ public final class PnkStore {
         String id = requireTitleId(result.titleId != null ? result.titleId : probe.titleId);
         File dir = kitDir(pnkRoot, id);
         Files.createDirectories(dir.toPath());
-        return writeMeta(dir, id, probe, result);
+        return writeMeta(dir, id, probe, result, null);
     }
 
     /** SHA-256 (hex) over the kit folder's files, each as its path, NUL, its bytes, in path order; `.installed.json` left out */
@@ -262,11 +297,7 @@ public final class PnkStore {
     public static String identity(File pnkRoot, String titleId) {
         InstalledKit meta = installedMeta(pnkRoot, titleId);
         if (meta == null) return "none";
-        String digest = null;
-        try {
-            JSONObject obj = new JSONObject(new String(Files.readAllBytes(new File(kitDir(pnkRoot, meta.titleId), INSTALLED_META).toPath()), StandardCharsets.UTF_8));
-            digest = optNullable(obj, "content_sha256");
-        } catch (Exception e) { /* an unreadable record (org.json's JSONException is checked on Android): read below as unknown */ }
+        String digest = meta.contentSha256;
         return meta.id + " " + meta.version + " " + (digest == null ? "unknown" : digest);
     }
 
@@ -329,9 +360,15 @@ public final class PnkStore {
         return pack != null && isValidTitleId(titleId) && !builtWith(pack).equals(identity(pnkRoot, titleId));
     }
 
-    private static InstalledKit writeMeta(File dir, String id, PnkImporter.ProbeResult probe, PnkImporter.InstallResult result) throws IOException {
+    private static InstalledKit writeMeta(
+            File dir,
+            String id,
+            PnkImporter.ProbeResult probe,
+            PnkImporter.InstallResult result,
+            String archiveSha256) throws IOException {
         String profileBin = result.profileBinPath == null ? null : "profile/profile.bin";   // relative: the library named the folder it unpacked into
         long now = System.currentTimeMillis();
+        String contentSha256 = contentDigest(dir);
 
         JSONObject obj = new JSONObject();
         try {
@@ -346,7 +383,8 @@ public final class PnkStore {
             obj.put("compat_status", probe.compatStatus != null ? probe.compatStatus : JSONObject.NULL);
             obj.put("profile_bin_path", profileBin != null ? profileBin : JSONObject.NULL);
             obj.put("installed_at_ms", now);
-            obj.put("content_sha256", contentDigest(dir));
+            obj.put("content_sha256", contentSha256);
+            obj.put("archive_sha256", archiveSha256 != null ? archiveSha256 : JSONObject.NULL);
         } catch (JSONException e) {
             throw new IOException("Failed to serialize kit metadata", e);
         }
@@ -375,7 +413,9 @@ public final class PnkStore {
                 result.engineBaseline,
                 probe.compatStatus,
                 profileBin,
-                now);
+                now,
+                archiveSha256,
+                contentSha256);
     }
 
     /** Reads `.installed.json` for `titleId`, returning `null` if absent, invalid, or corrupt. */
@@ -411,7 +451,9 @@ public final class PnkStore {
                     obj.optInt("engine_baseline", 0),
                     optNullable(obj, "compat_status"),
                     optNullable(obj, "profile_bin_path"),
-                    obj.optLong("installed_at_ms", 0L));
+                    obj.optLong("installed_at_ms", 0L),
+                    optNullable(obj, "archive_sha256"),
+                    optNullable(obj, "content_sha256"));
         } catch (Exception e) {
             return null;
         }
@@ -692,6 +734,22 @@ public final class PnkStore {
         placeForPack(pnkRoot, repo, titleId, destFresh, appPatchesSha256, null);
     }
 
+    public static void placeForPack(File pnkRoot, File repo, String titleId) throws IOException {
+        placeForPack(pnkRoot, repo, titleId, false, null, null);
+    }
+
+    public static void placeForPack(File pnkRoot, File repo, String titleId, String buildSelector) throws IOException {
+        placeForPack(pnkRoot, repo, titleId, false, null, buildSelector);
+    }
+
+    public static void placeForPack(Context c, File repo, String titleId) throws IOException {
+        placeForPack(dir(c), repo, titleId, false, null, null);
+    }
+
+    public static void placeForPack(Context c, File repo, String titleId, String buildSelector) throws IOException {
+        placeForPack(dir(c), repo, titleId, false, null, buildSelector);
+    }
+
     /**
      * Materializes an installed `.pnk` kit into `<repo>/games/<TITLE_ID>/` for the requested `buildSelector`
      * (display version, numeric dump version mapped via `game.tsv`, or `main` build ID / >=16-hex prefix).
@@ -835,11 +893,6 @@ public final class PnkStore {
         file.delete();
     }
 
-    /**
-     * Appends synthetic `Profile.parse()` rows for installed `.pnk` kits not already present in `apkTable`,
-     * matching the exact column width of `apkTable` (or at least 57 columns) with empty `CODE_COLUMN` (48); a row `parses` refuses is left out.
-     */
-
     public static final String FIXES_ID = "fixes";
 
     public static final class Compat {
@@ -892,22 +945,12 @@ public final class PnkStore {
         return compat(dir(c), titleId);
     }
 
-    public static void placeForPack(File pnkRoot, File repo, String titleId) throws IOException {
-        placeForPack(pnkRoot, repo, titleId, false, null, null);
-    }
-
-    public static void placeForPack(File pnkRoot, File repo, String titleId, String buildSelector) throws IOException {
-        placeForPack(pnkRoot, repo, titleId, false, null, buildSelector);
-    }
-
-    public static void placeForPack(Context c, File repo, String titleId) throws IOException {
-        placeForPack(dir(c), repo, titleId, false, null, null);
-    }
-
-    public static void placeForPack(Context c, File repo, String titleId, String buildSelector) throws IOException {
-        placeForPack(dir(c), repo, titleId, false, null, buildSelector);
-    }
-
+    /**
+     * Overlays installed `.pnk` kits onto `apkTable`: installed kits supersede matching built-in rows
+     * while preserving columns the kit does not define (including positive shader totals and `CODE_COLUMN`),
+     * and populate safe metadata columns from `profile/game.tsv`. Code-writing columns are strictly gated
+     * to verified Tier 0/1 kits. Rows rejected by `parses` keep the original APK row (or are skipped if new).
+     */
     public static String overlayIndex(File pnkRoot, String apkTable) {
         return overlayIndex(pnkRoot, apkTable, row -> true);
     }
@@ -918,38 +961,384 @@ public final class PnkStore {
         if (installed.isEmpty()) return apkTable;
 
         String base = apkTable == null ? "" : apkTable;
-        Set<String> existing = new HashSet<>();
+        Map<String, InstalledKit> byId = new LinkedHashMap<>();
+        for (InstalledKit kit : installed) {
+            byId.put(kit.titleId.toUpperCase(Locale.ROOT), kit);
+        }
+
         int width = MIN_INDEX_COLUMNS;
+        List<String> lines = new ArrayList<>();
         if (!base.isEmpty()) {
             for (String line : base.split("\n", -1)) {
                 if (line.isEmpty()) continue;
+                lines.add(line);
                 String[] cols = line.split("\t", -1);
                 if (cols.length >= 5 && isValidTitleId(cols[0])) {
-                    existing.add(cols[0].toUpperCase(Locale.ROOT));
                     width = Math.max(width, cols.length);
                 }
             }
         }
 
-        StringBuilder out = new StringBuilder(base);
+        Set<String> superseded = new HashSet<>();
+        StringBuilder out = new StringBuilder();
+        for (String line : lines) {
+            String[] cols = line.split("\t", -1);
+            String finalLine = line;
+            if (cols.length >= 5 && isValidTitleId(cols[0])) {
+                String id = cols[0].toUpperCase(Locale.ROOT);
+                InstalledKit kit = byId.get(id);
+                if (kit != null) {
+                    superseded.add(id);
+                    String[] row = Arrays.copyOf(cols, width);
+                    for (int i = cols.length; i < width; i++) row[i] = "";
+                    applyKitToRow(row, kitDir(pnkRoot, kit.titleId), kit, true);
+                    String candidate = String.join("\t", row);
+                    if (parses.test(candidate)) {
+                        finalLine = candidate;
+                    }
+                }
+            }
+            if (out.length() > 0) out.append('\n');
+            out.append(finalLine);
+        }
+
         for (InstalledKit kit : installed) {
-            if (!existing.add(kit.titleId)) continue;
+            if (superseded.contains(kit.titleId.toUpperCase(Locale.ROOT))) continue;
             String[] row = new String[width];
             Arrays.fill(row, "");
             row[0] = kit.titleId;
-            row[1] = sanitizeField(kit.name, kit.titleId);
             row[2] = "0";
-            row[4] = buildsColumnOf(kitDir(pnkRoot, kit.titleId));
-            row[6] = "playable".equalsIgnoreCase(kit.compatStatus) ? "playable" : "bring-up";
+            applyKitToRow(row, kitDir(pnkRoot, kit.titleId), kit, false);
             row[CODE_COLUMN] = "";   // a kit carries no code (no patches.py): Kits.overlay's rule for the games a build kit adds
             String line = String.join("\t", row);
             if (!parses.test(line)) continue;   // a row the launcher's reader refuses (Kits.rowParses) would cost the whole table
-            if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') {
-                out.append('\n');
-            }
+            if (out.length() > 0) out.append('\n');
             out.append(line);
         }
         return out.toString();
+    }
+
+    private static void applyKitToRow(String[] row, File kitRoot, InstalledKit kit, boolean superseding) {
+        String name = sanitizeField(kit.name, kit.titleId);
+        row[1] = name;
+        String builds = buildsColumnOf(kitRoot);
+        if (!builds.isEmpty() || !superseding) {
+            row[4] = builds;
+        }
+        Map<String, List<String[]>> rows = parseGameTsvTableRows(firstReadableInside(kitRoot, new File(kitRoot, "profile/game.tsv")));
+        String status = firstColVal(rows, "status");
+        if (status != null && !status.isEmpty()) {
+            row[6] = sanitizeField(status, "bring-up");
+        } else if (!superseding || row[6].isEmpty()) {
+            row[6] = "playable".equalsIgnoreCase(kit.compatStatus) ? "playable" : "bring-up";
+        }
+        // Safe metadata columns matching app/build.gradle nxProfiles wire formats verbatim.
+        // Complex derived columns (scenes, presets, recommend, preset_from, aspect_untested, fps_rates, options)
+        // preserve the existing APK column value on supersede rather than risking corruption.
+        String gpuTs = firstColVal(rows, "gpu_timestamps");
+        if ("segment".equals(gpuTs) || "submission".equals(gpuTs)) row[11] = gpuTs;
+        String fpsLimit = firstColVal(rows, "fps_limit");
+        if (fpsLimit != null && fpsLimit.matches("[0-9]+")) row[15] = "0".equals(fpsLimit) ? "" : fpsLimit;
+        if (rows.containsKey("dlss_standin")) row[16] = "1";
+        if (rows.containsKey("fps_limit_present")) row[17] = "1";
+        if (rows.containsKey("mesh_vegetation_cut")) row[19] = "1";
+        if (anyCol1Equals(rows, "link_play", "1")) row[27] = "1";
+        String fpsLimitMax = firstColVal(rows, "fps_limit_max");
+        if ("60".equals(fpsLimitMax) || "90".equals(fpsLimitMax) || "120".equals(fpsLimitMax)) row[31] = fpsLimitMax;
+        String fpsLimitMin = firstColVal(rows, "fps_limit_min");
+        if ("20".equals(fpsLimitMin) || "30".equals(fpsLimitMin)) row[34] = fpsLimitMin;
+        String fpsModes = formatFpsModes(rows.get("fps_modes"));
+        if (fpsModes != null) row[35] = fpsModes;
+        if (rows.containsKey("fps_owned_default")) row[38] = "1";
+        String fpsTarget = firstColVal(rows, "fps_target");
+        if (fpsTarget != null && fpsTarget.matches("[1-9][0-9]*")) row[41] = fpsTarget;
+        if (rows.containsKey("thermal_cap")) row[43] = "1";
+        String localPlay = joinTailSpace(rows.get("local_play"));
+        if (localPlay != null) row[45] = localPlay;
+        String threadTuning = formatThreadTuning(rows.get("android_thread_tuning"));
+        if (threadTuning != null) row[46] = threadTuning;
+        if (anyCol1Equals(rows, "op_mode", "handheld")) row[47] = "handheld";
+        applyScreenMode(row, rows);
+        if (anyCol1Equals(rows, "needs_firmware_fonts", "1")) row[53] = "1";
+        String onlinePlay = joinTailSpace(rows.get("online_play"));
+        if (onlinePlay != null) row[56] = onlinePlay;
+
+        // Strictly gate code-writing and address-bearing columns (and derived flags from CODE_KEYS) to verified Tier 0/1 kits.
+        boolean trusted = "verified".equals(kit.signatureState) && kit.tierLevel <= 1;
+        if (trusted) {
+            if (rows.containsKey("window_fn")) {
+                row[9] = "window";
+            } else {
+                String scale = formatGraphicsScale(rows.get("graphics_scale"));
+                if (scale != null) row[9] = scale;
+            }
+            if (rows.containsKey("fps_decouple")) row[13] = "1";
+            if (rows.containsKey("drs_ctl")) row[14] = "1";
+            String skipLayers = formatSkipLayers(rows.get("skip_layers"));
+            if (skipLayers != null) row[23] = skipLayers;
+            String variants = formatVariants(rows.get("variant"));
+            if (variants != null) row[25] = variants;
+            String aspects = formatAspects(rows.get("aspect"));
+            if (aspects != null) row[28] = aspects;
+            if (rows.containsKey("cheats")) row[30] = "1";
+            String fpsLocker = formatFpsLocker(rows.get("fpslocker"), rows.get("fps_memory"));
+            if (fpsLocker != null) row[32] = fpsLocker;
+            String fpsLockerPlan = formatFourColPlan(rows.get("fpslocker_plan"), rows.get("fps_plan"));
+            if (fpsLockerPlan != null) row[33] = fpsLockerPlan;
+            String fpsPlan120 = formatFourColPlan(rows.get("fps_plan_120"), null);
+            if (fpsPlan120 != null) row[36] = fpsPlan120;
+            if (rows.containsKey("fps_step_elapsed")) row[37] = "1";
+            String aspectPlan = formatAspectPlan(rows.get("aspect_plan"));
+            if (aspectPlan != null) row[39] = aspectPlan;
+            String ueMalloc = formatUeMalloc(rows.get("ue_malloc"));
+            if (ueMalloc != null) row[49] = ueMalloc;
+            String fpsLock = formatFpsLock(rows.get("fps_lock"));
+            if (fpsLock != null) row[54] = fpsLock;
+            String drsFloor = formatDrsFloor(rows.get("drs_floor"));
+            if (drsFloor != null) row[55] = drsFloor;
+        }
+    }
+
+    private static Map<String, List<String[]>> parseGameTsvTableRows(File gameTsv) {
+        Map<String, List<String[]>> map = new LinkedHashMap<>();
+        if (gameTsv == null) return map;
+        try {
+            String text = new String(Files.readAllBytes(gameTsv.toPath()), StandardCharsets.UTF_8);
+            for (String rawLine : text.split("\n", -1)) {
+                String line = rawLine.endsWith("\r") ? rawLine.substring(0, rawLine.length() - 1) : rawLine;
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+                String[] cols = line.split("\t", -1);
+                String key = cols[0].trim();
+                if (key.isEmpty()) continue;
+                for (int i = 0; i < cols.length; i++) cols[i] = cols[i].trim();
+                map.computeIfAbsent(key, k -> new ArrayList<>()).add(cols);
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+        return map;
+    }
+
+    private static String firstColVal(Map<String, List<String[]>> rows, String key) {
+        List<String[]> list = rows.get(key);
+        if (list == null || list.isEmpty()) return null;
+        String[] c = list.get(0);
+        return c.length >= 2 && !c[1].isEmpty() ? c[1] : null;
+    }
+
+    private static boolean anyCol1Equals(Map<String, List<String[]>> rows, String key, String expected) {
+        List<String[]> list = rows.get(key);
+        if (list == null) return false;
+        for (String[] c : list) {
+            if (c.length >= 2 && expected.equals(c[1])) return true;
+        }
+        return false;
+    }
+
+    private static String joinTailSpace(List<String[]> list) {
+        if (list == null || list.isEmpty() || list.get(0).length < 2) return null;
+        String[] c = list.get(0);
+        List<String> parts = new ArrayList<>();
+        for (int i = 1; i < c.length; i++) {
+            String s = c[i].replaceAll("[\\t\\n\\\\\"]", " ").trim();
+            if (!s.isEmpty()) parts.add(s);
+        }
+        return parts.isEmpty() ? null : String.join(" ", parts);
+    }
+
+    private static void applyScreenMode(String[] row, Map<String, List<String[]>> rows) {
+        List<String[]> unified = rows.get("screen_mode");
+        if (unified != null && unified.size() == 1 && unified.get(0).length >= 2) {
+            String[] c = unified.get(0);
+            String mode = c[1];
+            if ("free".equals(mode)) {
+                row[50] = "1";
+                row[51] = "";
+            } else if ("always".equals(mode) || "low_ram".equals(mode)) {
+                row[50] = "";
+                row[51] = mode;
+            } else if ("default".equals(mode)) {
+                row[50] = "";
+                row[51] = "";
+            } else {
+                return;
+            }
+            if (c.length >= 3) {
+                List<String> note = new ArrayList<>();
+                for (int i = 2; i < c.length; i++) {
+                    String s = c[i].replaceAll("[\\t\\n\\\\\"]", " ").trim();
+                    if (!s.isEmpty()) note.add(s);
+                }
+                if (!note.isEmpty()) row[52] = String.join(" ", note);
+            }
+            return;
+        }
+        if (anyCol1Equals(rows, "screen_mode_free", "1")) row[50] = "1";
+        String hh = firstColVal(rows, "screen_mode_handheld");
+        if ("always".equals(hh) || "low_ram".equals(hh)) row[51] = hh;
+        String note = joinTailSpace(rows.get("screen_mode_note"));
+        if (note != null) row[52] = note;
+    }
+
+    private static String formatGraphicsScale(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length < 4 || c[1].isEmpty() || c[2].isEmpty() || c[3].isEmpty()) return null;
+            out.add(c[1] + "=" + c[2] + "/" + c[3]);
+        }
+        return out.isEmpty() ? null : "scale:" + String.join(",", out);
+    }
+
+    private static String formatSkipLayers(List<String[]> list) {
+        if (list == null || list.isEmpty() || list.get(0).length < 2) return null;
+        List<String> out = new ArrayList<>();
+        for (int i = 1; i < list.get(0).length; i++) {
+            String t = list.get(0)[i].trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out.isEmpty() ? null : String.join(",", out);
+    }
+
+    private static String formatVariants(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length < 2 || c[1].isEmpty()) continue;
+            String label = (c.length > 3 && !c[3].isEmpty()) ? c[3] : c[1];
+            out.add(c[1] + "=" + label.replaceAll("[\\t\\n\\\\\",;]", " ").trim());
+        }
+        return out.isEmpty() ? null : String.join(",", out);
+    }
+
+    private static String formatAspects(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length >= 2 && !c[1].isEmpty()) out.add(c[1]);
+        }
+        return out.isEmpty() ? null : String.join(",", out);
+    }
+
+    private static String formatThreadTuning(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length != 3) return null;
+            if (!c[1].matches("[A-Za-z0-9][A-Za-z0-9._ -]*") || !c[2].matches("[0-9a-f]{32}")) return null;
+            out.add(c[1] + "|" + c[2]);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static String formatFpsModes(List<String[]> list) {
+        if (list == null || list.size() != 1 || list.get(0).length != 2) return null;
+        String val = list.get(0)[1];
+        String[] parts = val.split(",");
+        Set<String> allowed = new HashSet<>(Arrays.asList("20", "30", "40", "45", "60", "90", "120"));
+        Set<String> seen = new HashSet<>();
+        int prev = -1;
+        for (String p : parts) {
+            if (!allowed.contains(p) || !seen.add(p)) return null;
+            int n = Integer.parseInt(p);
+            if (n <= prev) return null;
+            prev = n;
+        }
+        return seen.contains("60") ? val : null;
+    }
+
+    private static String formatUeMalloc(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        Set<String> layouts = new HashSet<>(Arrays.asList("UE5", "UE4_27", "UE5_6", "UE3", "UE4_20"));
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length != 7) return null;
+            if (!c[1].matches("[0-9a-f]{32}") || !layouts.contains(c[2])) return null;
+            if (!c[3].matches("0x[0-9a-f]{1,16}") || !c[4].matches("0x[0-9a-f]{1,16}")
+                    || !c[5].matches("0x[0-9a-f]{1,16}") || !c[6].matches("0x[0-9a-f]{1,8}")) return null;
+            out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4] + "," + c[5] + "," + c[6]);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static String formatFpsLocker(List<String[]> primary, List<String[]> legacy) {
+        List<String[]> combined = new ArrayList<>();
+        if (primary != null) combined.addAll(primary);
+        if (legacy != null) combined.addAll(legacy);
+        if (combined.isEmpty()) return null;
+        Set<String> kinds = new HashSet<>(Arrays.asList(
+                "zero_i32", "target_f32", "frame_ms_f32", "frame_ms2_f32", "vsync_u32",
+                "inverse_f32", "frame_scaled_f32", "target_scaled_f32", "time_ratio_f32",
+                "flag_cap_u8", "target_i32", "zero_u16", "time_step_pair_f32", "constant_i32",
+                "elapsed_fps_f32", "flag_cap_u32_gt", "step_ticks_u32", "target_offset_f32",
+                "frame_offset_ms_f32", "vsync_index_u32", "vsync_floor_u32", "zero_u8"));
+        List<String> out = new ArrayList<>();
+        for (String[] c : combined) {
+            if (c.length != 6 || !c[1].matches("[0-9a-f]{32}") || !kinds.contains(c[2])
+                    || !c[3].matches("[@%]?0x[0-9a-f]+(/0x[0-9a-f]+){0,4}")
+                    || !("1".equals(c[4]) || "2".equals(c[4]))) return null;
+            out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4] + "," + c[5]);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static String formatFourColPlan(List<String[]> primary, List<String[]> legacy) {
+        List<String[]> combined = new ArrayList<>();
+        if (primary != null) combined.addAll(primary);
+        if (legacy != null) combined.addAll(legacy);
+        if (combined.isEmpty()) return null;
+        List<String> out = new ArrayList<>();
+        for (String[] c : combined) {
+            if (c.length != 5 || !c[1].matches("[0-9a-f]{32}")) return null;
+            out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4]);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static String formatAspectPlan(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        Set<String> kinds = new HashSet<>(Arrays.asList(
+                "ratio_f32", "width_movz", "width_u32", "area_width_u32", "area_height_u32",
+                "nop", "ratio_fmov", "ratio_movz", "ratio_movk"));
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length != 5 || !c[1].matches("[0-9a-f]{32}") || !kinds.contains(c[2])
+                    || !c[3].matches("m0x[0-9a-f]+") || !c[4].matches("[0-9a-f]{8}")) return null;
+            out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4]);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static String formatFpsLock(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        Set<String> kinds = new HashSet<>(Arrays.asList(
+                "fps_f32", "vsyncs_i32", "ms_f32", "fps_i32", "ticks_u32", "secs_f32",
+                "mode_u32", "fps_f64", "min_vsyncs_i32", "extra_vsyncs_u8", "interval_i32",
+                "interval_mode_u32"));
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length != 7 || !c[1].matches("[0-9a-f]{32}") || !kinds.contains(c[2])
+                    || !c[3].matches("@0x[0-9a-f]+|0x[0-9a-f]+(/0x[0-9a-f]+){1,4}")
+                    || !("1".equals(c[4]) || "2".equals(c[4]))
+                    || !c[5].matches("[0-9]{1,10}")
+                    || !c[6].matches("[A-Za-z0-9 ._/()'+:-]{1,47}")) return null;
+            out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4] + "," + c[5] + "," + c[6]);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
+    }
+
+    private static String formatDrsFloor(List<String[]> list) {
+        if (list == null || list.isEmpty()) return null;
+        Set<String> builds = new HashSet<>();
+        List<String> out = new ArrayList<>();
+        for (String[] c : list) {
+            if (c.length != 6 || !c[1].matches("[0-9a-f]{32}") || !builds.add(c[1])
+                    || !c[2].matches("@0x[0-9a-f]+") || !c[3].matches("0x[0-9a-f]{8}")
+                    || !c[4].matches("@0x[0-9a-f]+=0x([0-9a-f]{8}|[0-9a-f]{16})(/@0x[0-9a-f]+=0x([0-9a-f]{8}|[0-9a-f]{16})){0,7}")
+                    || !c[5].matches("[A-Za-z0-9 ._()'+:-]{1,47}")) return null;
+            out.add(c[1] + "," + c[2] + "," + c[3] + "," + c[4] + "," + c[5]);
+        }
+        return out.isEmpty() ? null : String.join(";", out);
     }
 
     // ---- Context helper overloads ----
@@ -991,7 +1380,12 @@ public final class PnkStore {
     }
 
     public static boolean remove(Context c, String titleId) {
-        return remove(dir(c), titleId);
+        boolean removed = remove(dir(c), titleId);
+        if (removed && isValidTitleId(titleId)) {
+            RemoveListener l = removeListener;
+            if (l != null) l.onRemoved(c, requireTitleId(titleId));
+        }
+        return removed;
     }
 
     public static boolean changedSince(Context c, String titleId, File pack) {
@@ -1072,6 +1466,9 @@ public final class PnkStore {
         Arrays.sort(children);
         for (File child : children) {
             String rel = top.toPath().relativize(child.toPath()).toString().replace(File.separatorChar, '/');
+            if (rel.indexOf(':') >= 0) {
+                throw new IOException("The .pnk kit holds a path with ':' (" + rel + ")");
+            }
             if (child.isDirectory()) {
                 copyModule(kitRoot, top, child, tmpDest, profile);
                 continue;
@@ -1107,6 +1504,21 @@ public final class PnkStore {
             reserved(r, false);
             if (r.contains("/") || !names.contains(r) || !isReadableInside(kitRoot, f)) continue;
             Files.copy(f.toPath(), confinedChild(tmpDest, r).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** Computes the lowercase hex SHA-256 digest of a file using streaming reads. */
+    public static String sha256File(File file) throws IOException {
+        Objects.requireNonNull(file, "file");
+        try (InputStream in = new FileInputStream(file)) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) md.update(buf, 0, n);
+            StringBuilder out = new StringBuilder(64);
+            for (byte x : md.digest()) out.append(String.format(Locale.ROOT, "%02x", x));
+            return out.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 

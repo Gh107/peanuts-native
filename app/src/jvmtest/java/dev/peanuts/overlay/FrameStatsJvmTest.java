@@ -54,6 +54,10 @@ public final class FrameStatsJvmTest {
         check(FrameStats.batteryLevel(30f) == 0 && FrameStats.batteryLevel(42f) == 0 && FrameStats.batteryLevel(Float.NaN) == 0, "bat: normal up to 42");
         check(FrameStats.batteryLevel(42.5f) == 1 && FrameStats.batteryLevel(45f) == 1, "bat: yellow above 42 up to 45");
         check(FrameStats.batteryLevel(45.5f) == 2, "bat: red above 45");
+        check(FrameStats.batteryText(true, 36f, 85).equals("36° 85%"), "bat: show a normal temperature when selected");
+        check(FrameStats.batteryText(true, Float.NaN, 85).equals("85%"), "bat: missing temperature");
+        check(FrameStats.batteryText(false, 36f, 85).isEmpty(), "bat: hidden when off and cool");
+        check(FrameStats.batteryText(false, 44f, 85).equals("44°"), "bat: only the warning when off and hot");
         check(FrameStats.ramLevel(50, 100, false) == 0 && FrameStats.ramLevel(85, 100, false) == 0, "ram: normal up to 85 %");
         check(FrameStats.ramLevel(86, 100, false) == 1, "ram: yellow above 85 %");
         check(FrameStats.ramLevel(10, 100, true) == 2 && FrameStats.ramLevel(10, 100, false) == 0, "ram: red when low memory");

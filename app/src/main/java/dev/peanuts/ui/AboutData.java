@@ -36,6 +36,7 @@ final class AboutData {
             {"Frame generation", "From Eden and lsfg-vk", "GPL-3.0-or-later", REPO + "/blob/main/app/NOTICE.md"},
             {"ZeroFG", "Frame generation without Lossless.dll", "Apache-2.0", REPO + "/blob/main/third_party/README.md"},
             {"pnk crates", "Reads and checks .pnk build kits", "GPL-3.0-only", "https://github.com/davdxpx/pnk-crates"},
+            {"Build Kits", "peanuts-kits signed kit feed", "GPL-3.0-only", "https://github.com/davdxpx/peanuts-kits"},
             {"FidelityFX FSR 1", "The FSR upscaler", "MIT", REPO + "/blob/main/third_party/README.md"},
             {"libadrenotools", "Loads a custom GPU driver", "BSD-2", REPO + "/blob/main/third_party/README.md"},
             {"Zstandard", "Unpacks the shader library", "BSD", REPO + "/blob/main/third_party/README.md"},

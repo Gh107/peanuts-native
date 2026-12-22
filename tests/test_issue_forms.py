@@ -233,7 +233,7 @@ class IssueForms(unittest.TestCase):
         for g in games:
             want += [f'{g["name"]} {b["display"] or "update v" + str(b["number"])} ({g["title_id"]})' for b in g['builds']]
         want = list(dict.fromkeys(want))   # builds that show one version are one option (#1380)
-        want += [forms_mod.OTHER_VERSION, forms_mod.ANOTHER_GAME]
+        want = [forms_mod.NO_GAME] + want + [forms_mod.OTHER_VERSION, forms_mod.ANOTHER_GAME]   # no game first: the first option is preselected
         for name in ('1_game_problem.yml', '2_build_problem.yml'):
             self.assertEqual(element(self.forms[name], 'game')['attributes']['options'], want, name)
             self.assertFalse(required(element(self.forms[name], 'game_other')), name)

@@ -1,5 +1,8 @@
 # Finishing a game pull request
 
+> [!NOTE]
+> Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits). Open new game kit pull requests and **Kit in progress** claims there. This checklist remains for reference and for existing profiles in this repository.
+
 Bringing a game up and opening its pull request are two jobs. Do this pass in a fresh agent session on the finished branch, with no memory of the bring-up: read only the branch, its diff against `dev` and the game's note, as a reviewer will. What a bring-up session carries over (its dead ends, the build it last ran, values it meant to measure later) is what reviews send back. The rules are in [CONTRIBUTING.md, A new-game pull request](../../CONTRIBUTING.md#a-new-game-pull-request); this page is the order to meet them in.
 
 1. **Rebase on the current `dev`** (`git fetch upstream dev`, `git rebase upstream/dev`; never merge it in).

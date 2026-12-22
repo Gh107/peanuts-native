@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The wired controllers Peanuts reads itself (UsbPad): an Xbox 360 interface (class 255, subclass 93, protocol 1) of a vendor whose controllers the phone's
+     kernel does not drive. GameSir (13623 = 0x3537) only, so a controller Android drives itself (Microsoft's own) brings up no question of Peanuts' at a plug-in -->
+<resources>
+    <usb-device vendor-id="13623" class="255" subclass="93" protocol="1" />
+</resources>

@@ -274,7 +274,7 @@ public final class BuildService extends Service {
         else if (q.held() && q.next() != null) nm.notify(NOTE + 1, pausedNote(q));
         else if (last != null && !timedOut) {
             int total = q.total();
-            if (total <= 1) nm.notify(NOTE + 1, done(lastOk, lastMessage, !lastOk && cancelled));   // one game: its own end, as before the queue
+            if (total <= 1) nm.notify(NOTE + 1, done(lastOk, lastMessage, !lastOk && cancelled, last.titleId()));   // one game: its own end, as before the queue
             else nm.notify(NOTE + 1, queueDone(q.readyCount() == total, q.summary(), cancelAll));
         }
         BuildPipeline.changed();
@@ -1393,11 +1393,17 @@ public final class BuildService extends Service {
     }
 
     /** One game's end (a queue of one, as before the queue) */
-    private Notification done(boolean ok, String message, boolean stoppedByUser) {
+    private Notification done(boolean ok, String message, boolean stoppedByUser, String titleId) {
         Notification.Builder b = new Notification.Builder(this, BuildPipeline.endChannel(nm, CHANNEL, stoppedByUser)).setSmallIcon(ok ? android.R.drawable.stat_sys_download_done : android.R.drawable.stat_notify_error)
                 .setContentTitle(ok ? name + " is ready to play" : "Building " + name + " stopped").setContentText(firstLine(message))
                 .setStyle(new Notification.BigTextStyle().bigText(firstLine(message) + (ok && !lastTimes.isEmpty() ? "\nStep times: " + lastTimes : ""))).setAutoCancel(true);
         b.setContentIntent(openBuilds("history"));
+        // peanuts-native.dev (BuildConfig.NX_SITE_LINK): a failed build of a linked user offers Send report, which opens the Send sheet in the app
+        if (!ok && !stoppedByUser && dev.peanuts.app.SiteSend.can(this, dev.peanuts.app.SiteSend.uidFor(this, titleId))) {
+            Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (open != null) b.addAction(new Notification.Action.Builder(null, "Send report", PendingIntent.getActivity(this, SITE_SEND,
+                    open.putExtra(dev.peanuts.app.MainActivity.SITE_SEND_BUILD, titleId).putExtra(dev.peanuts.app.MainActivity.SITE_SEND_NONCE, dev.peanuts.app.SiteSend.buildNonce(this, titleId)), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        }
         return b.build();
     }
 
@@ -1413,6 +1419,7 @@ public final class BuildService extends Service {
     }
 
     static final int OPEN_NOW = 10, OPEN_HISTORY = 11;   // the request codes of openBuilds
+    static final int SITE_SEND = 12;   // the request code of a failed build's Send report
 
     /** A message's main text: its first line (the lines after it are the card's Details: paths, the tools' own words) */
     private static String firstLine(String m) { return m == null ? "" : m.split("\n")[0].trim(); }

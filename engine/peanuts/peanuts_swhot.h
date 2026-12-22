@@ -13,7 +13,7 @@
 #include <string.h>
 
 #define PN_SW_MAX 4096
-#define PN_SW_AGE_MAX 8
+#define PN_SW_AGE_MAX 24
 static const char PN_SW_MAGIC[8] = {'P', 'N', 'S', 'W', 'H', 'O', 'T', '1'};
 typedef struct { char magic[8]; uint32_t n, layout; uint64_t lib; } pn_sw_hdr;
 typedef struct { uint64_t h; uint8_t age, pad[7]; } pn_sw_ent;

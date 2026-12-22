@@ -142,7 +142,12 @@ public final class GameSheet {
     /** The Build tile's line: what happens now, else what was found or how it is built */
     CharSequence tileLine() {
         if (title == null) return "Rebuild, import again";
-        if (unknown()) return a.getString(R.string.not_supported_yet);
+        if (unknown()) {
+            dev.peanuts.build.PnkFeedClient.FeedEntry fe = KitsUi.cachedEntry(titleId);
+            if (KitsUi.pnkCanDownload(fe)) return "Kit available";
+            if (fe != null && !fe.compatible) return KitsUi.pnkImpactBadge(fe);
+            return a.getString(R.string.not_supported_yet);
+        }
         Library lib = Library.now();
         if (lib != null && lib.building(titleId)) {
             BuildSteps.Now n = BuildSteps.now(a);
@@ -196,7 +201,15 @@ public final class GameSheet {
     Primary primary() {
         if (title == null) return null;
         if (unknown()) {
+            dev.peanuts.build.PnkFeedClient.FeedEntry fe = KitsUi.cachedEntry(titleId);
             Primary p = new Primary();
+            if (KitsUi.pnkCanDownload(fe)) {
+                p.label = "Get kit";
+                p.line = KitsUi.pnkImpactDetail(fe);
+                p.icon = R.drawable.ic_build;
+                p.run = () -> KitsUi.downloadPnkUpdate(a, fe, this::afterPnkImported);
+                return p;
+            }
             p.label = "Import .pnk kit";
             p.line = "Add support for this game from a .pnk kit file";
             p.icon = R.drawable.ic_build;
@@ -441,6 +454,14 @@ public final class GameSheet {
             explain(c, () -> show(start("pnk", "build", "Import a .pnk kit",
                     "Add support for this game from a .pnk kit file without updating or restarting the app.", null),
                     keys(new String[] {"A", "Import .pnk kit"}, new String[] {"B", "Back"})));
+            dev.peanuts.build.PnkFeedClient.FeedEntry before = KitsUi.cachedEntry(titleId);
+            KitsUi.refreshFeedEntryAsync(a, titleId, entry -> {
+                if (box != null && box.isAttachedToWindow() && current == this && feedEntryChanged(before, entry)) {
+                    box.post(() -> {
+                        if (box != null && box.isAttachedToWindow() && current == this) afterPnkImported();
+                    });
+                }
+            });
             return;
         }
         Library lib = Library.now();
@@ -1061,6 +1082,7 @@ public final class GameSheet {
                 + "folder; Add folder there adds another.", dest), keys(building ? null : new String[] {"A", "Change"}, yKey(), new String[] {"B", "Back"})));
         View kitRow = KitsUi.sheetRow(a, titleId, title.name, title.packDir);   // the game's build kit and What's new (dev.peanuts.build.Kits)
         if (kitRow != null) list.addView(kitRow);
+        list.addView(pnkFeedRow(building));
         // Space
         PUi.Setting space = new PUi.Setting(a, "💾", "Space", null);
         tile(space, "storage");
@@ -1296,6 +1318,58 @@ public final class GameSheet {
         } else {
             refresh();
         }
+    }
+
+    /** Feed status row in the Build area: distinguishes Play-only, rebuild-required, and newer-app updates; never blocks the UI thread. */
+    private View pnkFeedRow(boolean building) {
+        PUi.Setting r = new PUi.Setting(a, "", "Kit update", null);
+        r.view.setMinimumHeight(PUi.dp(a, 48));
+        tile(r, "kit");
+        r.chevron(a);
+        View chevron = r.view.getChildAt(r.view.getChildCount() - 1);
+        chevron.setVisibility(View.GONE);
+        r.view.setVisibility(View.GONE);
+        dev.peanuts.build.PnkFeedClient.FeedEntry before = KitsUi.cachedEntry(titleId);
+        applyPnkFeedRow(r, chevron, before, building);
+        KitsUi.refreshFeedEntryAsync(a, titleId, entry -> {
+            if (!r.view.isAttachedToWindow()) return;
+            applyPnkFeedRow(r, chevron, entry, building);
+        });
+        return r.view;
+    }
+
+    private static boolean feedEntryChanged(dev.peanuts.build.PnkFeedClient.FeedEntry oldEntry,
+            dev.peanuts.build.PnkFeedClient.FeedEntry newEntry) {
+        if (oldEntry == null && newEntry == null) return false;
+        if (oldEntry == null || newEntry == null) return true;
+        return !java.util.Objects.equals(oldEntry.version, newEntry.version)
+                || oldEntry.impact != newEntry.impact
+                || oldEntry.compatible != newEntry.compatible;
+    }
+
+    private void applyPnkFeedRow(PUi.Setting r, View chevron, dev.peanuts.build.PnkFeedClient.FeedEntry entry, boolean building) {
+        boolean showFresh = entry != null && entry.impact == dev.peanuts.build.PnkFeedClient.UpdateImpact.FRESH_INSTALL
+                && (title == null || title.status != LibraryScanner.Status.READY);
+        if (!KitsUi.pnkHasUpdateNotice(entry) && !showFresh) {
+            r.view.setVisibility(View.GONE);
+            r.view.setOnClickListener(null);
+            return;
+        }
+        String detail = KitsUi.pnkImpactDetail(entry);
+        r.value(detail);
+        boolean canDownload = !building && KitsUi.pnkCanDownload(entry);
+        if (canDownload) {
+            r.view.setEnabled(true);
+            r.view.setAlpha(1f);
+            chevron.setVisibility(View.VISIBLE);
+            r.view.setOnClickListener(Haptics.on(Haptics.Word.TICK, v -> KitsUi.downloadPnkUpdate(a, entry, this::afterPnkImported)));
+        } else {
+            r.view.setEnabled(false);
+            r.view.setAlpha(0.5f);
+            chevron.setVisibility(View.GONE);
+            r.view.setOnClickListener(null);
+        }
+        r.view.setVisibility(View.VISIBLE);
     }
 
     private void explainLive() {

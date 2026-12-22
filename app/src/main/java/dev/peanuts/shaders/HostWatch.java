@@ -24,7 +24,7 @@ public final class HostWatch implements ShaderWatch.Backend {
     /** The host is asked at most this often (the tab reads status about once a second, and the walk holds the list's lock) */
     static final long READ_MS = 500;
 
-    private final int[] v = new int[4];
+    private final int[] v = new int[5];
     private boolean ok;
     private long readAt = Long.MIN_VALUE / 2;
 
@@ -48,9 +48,9 @@ public final class HostWatch implements ShaderWatch.Backend {
     private synchronized int[] read() {
         long now = SystemClock.elapsedRealtime();
         if (now - readAt >= READ_MS) {
-            int[] o = new int[4];
+            int[] o = new int[5];
             ok = dev.peanuts.Bridge.shaderWatchSafe(o);
-            if (ok) System.arraycopy(o, 0, v, 0, 4);
+            if (ok) System.arraycopy(o, 0, v, 0, 5);
             readAt = now;
         }
         return ok ? v.clone() : null;
@@ -59,6 +59,7 @@ public final class HostWatch implements ShaderWatch.Backend {
     @Override public boolean available(android.content.Context c, String titleId) { return HostCounts.available(read()); }
     @Override public int learned() { return HostCounts.learned(read()); }
     @Override public int ready(android.content.Context c, String titleId) { return HostCounts.ready(read()); }
+    @Override public int ahead() { return HostCounts.ahead(read()); }
     /** The switch turned while the game runs: the host keeps (or stops keeping) this run's pipelines at once; the next start follows the switch as it is then */
     @Override public void learning(android.content.Context c, String titleId, boolean on) { dev.peanuts.Bridge.shaderWatchLearnSafe(on); }
 }

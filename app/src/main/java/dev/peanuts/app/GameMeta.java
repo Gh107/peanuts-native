@@ -48,6 +48,13 @@ final class GameMeta {
         }, "nx-game-meta").start();
     }
 
+    /** The game's display version, read now (off the main thread; Send report's game_version); null when not known */
+    static String version(File dump) {
+        boolean nup = Nup.isNup(dump) || Nup.picked(dump);
+        GameMeta m = nup ? read(dump) : dump.isDirectory() ? readFolder(DumpLayout.controlDir(dump)) : null;
+        return m == null ? null : m.version;
+    }
+
     private static GameMeta readFolder(File control) {
         if (control == null) return null;
         File nacp = new File(control, "control.nacp");

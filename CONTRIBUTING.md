@@ -13,7 +13,10 @@ landed are not in the working tree; `python3 scripts/tables.py get` fetches them
 
 ## Reporting a problem
 
-Open an issue with the form that fits the problem: include what you tried to run, how to reproduce it, and the run log.
+Game-specific problems, game kit updates, and kit-in-progress claims are tracked in
+[peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose). Open an issue here in `peanuts-native` for
+app, UI, setup, build-pipeline, desktop-builder-script, and shared engine/core problems: include what you tried to run,
+how to reproduce it, and the run log.
 
 - **The log.** Share it from the app ([Where is the game log?](peanuts-docs/players/troubleshooting/README.md#where-the-logs-are)). With `adb`, logs live under `/sdcard/Android/data/<app>/files/logs/`; for a native crash, include `adb logcat -d -b crash` ([peanuts-docs/development/android/TESTING.md](peanuts-docs/development/android/TESTING.md#7-send-the-log-back)).
 - **A summary.** `python3 scripts/log_digest.py <log, folder of logs or zip>` prints about 50-80 lines with the device, GPU driver, stage reached, crash info, `[RED]` lines, HAL backend selection, and frame rate, stripping key-like lines.
@@ -47,6 +50,11 @@ change to the translator or to a shader chain tool needs a **shader impact repor
 how to make it.
 
 ## A new-game pull request
+
+> [!NOTE]
+> Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits). Submit new
+> game kits, game kit updates, and kit-in-progress claims there. The in-repository profile rules below remain for
+> reference and for existing profiles already tracked in this repository.
 
 A new-game pull request adds one game's profile and nothing else. Read [NEW-GAME.md](peanuts-docs/development/NEW-GAME.md) for the end-to-end steps and [ARCHITECTURE.md](peanuts-docs/project/ARCHITECTURE.md) for what a profile may contain: if a game only works with a key that hides a core problem (such as `core_preempt`), keep it for now, open a "Core fix request" issue if none exists, and link it in the pull request.
 
@@ -115,7 +123,7 @@ the game's kit notes and the Game rules check ([the profile rules](#the-profile-
 
 ## Adding a supported game
 
-For a game that has no profile yet, [NEW-GAME.md](peanuts-docs/development/NEW-GAME.md) has the steps, commands and pitfalls end to end.
+Game profiles and build kits are now managed in [peanuts-kits](https://github.com/davdxpx/peanuts-kits). For a game that has no profile yet, [NEW-GAME.md](peanuts-docs/development/NEW-GAME.md) has the steps, commands and pitfalls end to end.
 What a supported game means here, and the jobs it takes (getting the game running, its profile, its companion, and shaders that come
 from no game file): [adding-a-game.md](peanuts-docs/development/adding-a-game.md).
 
@@ -244,7 +252,9 @@ the launcher and `Profile.reload`.
 `scripts/kits.py`'s commands: [BUILD-KITS.md, Making and checking kits](peanuts-docs/development/BUILD-KITS.md#making-and-checking-kits). The commands of a
 release, in order, and a fix of a game's tables: [release-and-kits.md, Build kits](peanuts-docs/development/release-and-kits.md#build-kits).
 
-A `.pnk` build kit is one file a player imports for one game, checked by the app's Rust library: [pnk-kits.md](peanuts-docs/development/pnk-kits.md).
+A `.pnk` build kit is one file a player imports for one game, checked by the app's Rust library against
+[pnk-crates](https://github.com/davdxpx/pnk-crates): [pnk-kits.md](peanuts-docs/development/pnk-kits.md).
+Game kits and the searchable supported games list are maintained in [peanuts-kits](https://github.com/davdxpx/peanuts-kits).
 A pull request never brings a `.pnk` file; a change to the kit code runs `tests/test_pnk_importer.py` with a JDK and cargo.
 
 ### The catalogue

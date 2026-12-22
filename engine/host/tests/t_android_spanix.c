@@ -19,6 +19,7 @@ typedef struct { uint64_t lo, hi, src, seq, fence; uint32_t kind, value; uint8_t
 #define MEM (4u << 20)
 static uint8_t mem[MEM];   // guest memory: what a copy reads at its source
 static gw_t *g_gw; static int g_ngw, g_gwcap; static uint64_t g_gwseq = 1, done;
+static int g_gw_tb;   // the count of entries that are a storage texel buffer's stores (rt-texture gpu_writes.rs tb_count)
 
 // The indexes as vka_tex_gw.c keeps them
 enum { GWIX_ALL, GWIX_TB, GWIX_N };
@@ -40,6 +41,7 @@ static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t va
     gw_grow();
     if (kind == GW_OPAQUE)
         for (int i = g_ngw - 1; i >= 0 && i >= g_ngw - 16 && !g_gw[i].fence; i--) if (g_gw[i].kind == GW_OPAQUE && g_gw[i].lo == dst && g_gw[i].hi == dst + n) {
+            if (value && !g_gw[i].value) g_gw_tb++;
             gwix_unindex_from(i);
             gw_t w = g_gw[i]; memmove(&g_gw[i], &g_gw[i + 1], (size_t)(g_ngw - 1 - i) * sizeof *g_gw); w.seq = g_gwseq++; w.value |= value; g_gw[g_ngw - 1] = w;
             gwix_index_from(i); return; }
@@ -57,11 +59,14 @@ static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t va
     uint8_t *cp = NULL; if (kind == GW_UPDATE) { cp = malloc(n); memcpy(cp, data, n); }
     g_gw[g_ngw++] = (gw_t){dst, dst + n, src, g_gwseq++, 0, (uint32_t)kind, value, cp};
     gwix_index_from(g_ngw - 1);
+    if (kind == GW_OPAQUE && value) g_gw_tb++;
 }
 static void commit(uint64_t fence) { for (int i = g_ngw - 1; i >= 0 && !g_gw[i].fence; i--) g_gw[i].fence = fence; }
 static void part(void) { for (int i = g_ngw - 1; i >= 0 && !g_gw[i].fence && !g_gw[i].queued; i--) g_gw[i].queued = 1; }
 static void retire(void) {   // vka_tex_prepare: the done writes leave
     int k = 0;
+    for (int i = 0; i < g_ngw; i++)
+        if (g_gw[i].fence && g_gw[i].fence <= done && g_gw[i].kind == GW_OPAQUE && g_gw[i].value) g_gw_tb--;
     for (int i = 0; i < g_ngw; i++) { gw_t *w = &g_gw[i]; if (!w->fence || w->fence > done) { g_gw[k++] = *w; continue; } free(w->data); }
     if (k != g_ngw) { g_ngw = k; for (int x = 0; x < GWIX_N; x++) vksx_clear(&g_gwix[x]); gwix_index_from(0); }
 }
@@ -217,6 +222,9 @@ static int since_new(uint64_t a, uint64_t n, uint64_t seq) {
     return r;
 }
 static int tbuf_new(uint64_t a, uint64_t n) {
+    // all of memory: the count alone, no index walk (vka_tex_gw_tbuf_has)
+    if (!g_gw_tb) return 0;
+    if (a == 0 && n == UINT64_MAX) return 1;
     int r = 0;
     const uint64_t *cand = gwix_query(GWIX_TB, 0, a, a + n);
     for (int i = vksx_prev(cand, g_ngw - 1); i >= 0 && !r; i = vksx_prev(cand, i - 1)) r = vka_tbuf_gw_pending(g_gw[i].lo, g_gw[i].hi, g_gw[i].fence, g_gw[i].kind == GW_OPAQUE && g_gw[i].value, a, a + n, done);
@@ -285,10 +293,12 @@ static void gw_runs(void) {
                 CHECK(since_old(a, n, seq) == since_new(a, n, seq), "gw_since differs");
                 CHECK(tbuf_old(a, n) == tbuf_new(a, n), "tbuf_pending differs");
                 CHECK(tbuf_old(0, UINT64_MAX) == tbuf_new(0, UINT64_MAX), "tbuf_pending (all of memory) differs");
+                CHECK(tbuf_new(0, UINT64_MAX) == (g_gw_tb != 0), "the all-of-memory count differs from the scan");
                 checks++;
             }
         }
         for (int i = 0; i < g_ngw; i++) free(g_gw[i].data);
+        g_gw_tb = 0;
         g_ngw = 0; for (int x = 0; x < GWIX_N; x++) vksx_clear(&g_gwix[x]);
     }
     CHECK(checks > 60000 && refused > 1000 && covered_early > 1000 && accepted_now > 100, "too few cases: %ld checks, %ld refused, %ld covered early, %ld known only newest first", checks, refused, covered_early, accepted_now);

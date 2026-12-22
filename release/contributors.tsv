@@ -92,6 +92,10 @@ davdxpx	Graphics	Multi-GPU HAL and Mali groundwork	Five-backend Vulkan hardware 
 davdxpx	Graphics	Lossless Scaling frame generation	Safe Rust PE32/PE32+ Lossless.dll loader, 1x1 dummy descriptor fallback when nullDescriptor is missing, lslab memory pooling, VkPipelineCache, AFBC-friendly shader-read layout, closed-loop pacer, and redesigned Frame Generation sheet.	
 davdxpx	Speed	Central engine config and epoch gates	Atomic PnEngineConfig and PnLiveControls snapshot, universal epoch gates, GPU clock floor beat control, zero-idle companion extension ABI, and static Java dispatch without internal reflection.	
 davdxpx	Tools	Standalone Conformance Suite	Standalone nxconformance binary and conformance APK running synthetic Vulkan, BCn decode, shadow-pool, and frame-generation probes without game files, with JSON report export and CI artifact builds.	
+davdxpx	Builds	.pnk build kits and pnk-crates	Single-file .pnk build kit format with manifest, digests, Ed25519 trust, delegation, and revocation verification, and feed verification in the shared GPL-3.0 pnk-crates library, integrated into every APK with the import screen.	#3458 to #3461, #3595
+davdxpx	Builds	peanuts-kits	Signed kit catalog repository with CI validation, rolling release pipeline, game profiles, kit updates, kit-in-progress tracking, and the searchable supported games list.	
+davdxpx	Tools	Peanuts Native Builder	Official desktop builder app for Windows and Linux that builds games on a computer and copies them over USB.	
+davdxpx	Mods	Mistel (.mncf)	The .mncf cheat format library with the Mistel contributors (MIT).	
 tapionallanaire	Role		Core team & backend developer	
 tapionallanaire	Import	Load NSP and XCI directly	Uncompressed files build and play in place, without a second copy.	#1183
 tapionallanaire	Graphics	Guest Vulkan	The presentation path for games that bring their own Vulkan renderer.	#996

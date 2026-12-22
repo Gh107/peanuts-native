@@ -98,6 +98,11 @@ public final class ControllersJvmTest {
         PadSetup back = PadSetup.decode(ps.encode());
         eq(back.encode(), ps.encode(), "round trip");
         eq(back.map, "BUTTON_A=B,BUTTON_B=A", "map kept");
+        eq(back.invert(), 0, "a setup of an earlier version inverts nothing");
+        ps.invertRightY = true; back = PadSetup.decode(ps.encode());
+        eq(back.invertRightY && !back.invertRightX, true, "right stick up / down inverted"); eq(back.map, ps.map, "map kept beside it");
+        ps.invertRightX = true; ps.map = ""; back = PadSetup.decode(ps.encode());
+        eq(back.invert(), 3, "both inverted"); eq(back.map, "", "an empty map stays empty");
         eq(PadSetup.decode("garbage").rumble, 2, "defaults for a broken entry");
         eq(PadSetup.decode("v1;2;1;5;-3;9;0.1;7;1;").dzLeft, 0.9f, "dead zone at most 0.9");
         eq(PadSetup.decode("v1;2;1;5;-3;9;0.1;7;1;").rangeRight, 0.5f, "range at least 0.5");

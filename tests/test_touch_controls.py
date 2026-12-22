@@ -113,6 +113,23 @@ class Wiring(unittest.TestCase):
         # there, Try (the first button without a game) lights the controls instead of moving them; a game keeps This game / All games there
         self.assertIn('String label = k != T_SCOPE ? TOOL[k] : !host ? "Try" : forGame ? "This game" : "All games";', t)
         self.assertIn('if (trying) {   // Try:', t)
+        # Try and the preview take the game's own path (play) to the host's touch code (input_map.c in libpntouch.so), not a hit test of their own
+        self.assertIn('return play(e);', t.split('if (trying) {   // Try:')[1][:400])
+        self.assertIn('else if (tried != null) tried.touch(action, id, x, y, size);', t)
+        self.assertNotIn('void light(', t)
+        self.assertIn('else if (tried != null) tried.dpadShape(i, padWide[i], padTall[i], padCentre[i]);', t)   # Try presses a D-pad's own shape too
+        cmake = (ROOT / 'app/src/main/cpp/CMakeLists.txt').read_text(encoding='utf-8')
+        self.assertIn('add_library(pntouch SHARED touch_try.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/host/android/input_map.c)', cmake)
+        self.assertEqual((ROOT / 'app/build.gradle').read_text(encoding='utf-8').count("['nximport', 'pntouch']"), 2)   # both ways the app links its hosts
+
+    def test_the_default_grows_on_a_large_screen_only_untouched(self):
+        t = VIEW.read_text(encoding='utf-8')
+        # only the default takes the screen's size; a placed layout is drawn at the sizes in it, and a player who set Size before keeps it
+        self.assertEqual(t.count('Defaults.controls('), 1)
+        self.assertIn('if (!p.contains("large_size")) p.edit().putBoolean("large_size", !ControllerSettings.sized(p.getAll().keySet())).commit();', t)
+        self.assertIn('return roomy ? Defaults.size(w / unit(), h / unit()) : 1f;', t)
+        self.assertIn('.putBoolean("large_size", true);', (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8'))   # Reset the controls
+
     def test_pnc_keeps_and_nearest_screen(self):
         t = VIEW.read_text(encoding='utf-8')
         page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
@@ -189,7 +206,15 @@ class Wiring(unittest.TestCase):
         self.assertIn('case 7: lookDialog(s); break;', t)
         # the Look sheet leaves the game clear (no blur or dim behind it), so the slider's opacity is seen on the control while it moves
         self.assertIn('lp.setBlurBehindRadius(0);', t)
-        self.assertIn('"Buttons", "Colors", "Top"', t)
+        self.assertIn('"Buttons", "Colors", "Reset", "Done"', t)
+        # a control under the editor's top bar can be dragged out from under it; a tap there stays the bar's button (#3320)
+        self.assertIn('else if (toolHeld >= 0 && !moved) { if (up) toolTap(toolHeld); }', t)
+        # the picture's place is no part of this view: Arrange screens moves it, from the in-game Picture rows and Settings › Screens, and a layout's Reset leaves it
+        self.assertNotIn('"Left", "Centre", "Right"', t)
+        self.assertEqual(t.count('savePicture();'), 2)   # Arrange screens' Done, the Picture rows' Top / Centre / Bottom
+        self.assertIn('dev.peanuts.companion.ArrangeScreens.open((Activity) getContext());', t)
+        self.assertNotIn('savePicture()', t.split('private void resetLayout()')[1].split('\n    }')[0])
+        self.assertIn('TouchEditor.arrange(this)', (VIEW.parent / 'MainActivity.java').read_text(encoding='utf-8'))
         self.assertIn('else if (k == T_COLORS) colorsDialog();', t)
         self.assertNotIn('Color.argb(alpha(0.35f), 0, 0, 0)', t)   # the fill before is gone
         colors = (VIEW.parent / 'TouchColors.java').read_text(encoding='utf-8')
@@ -236,6 +261,7 @@ class Wiring(unittest.TestCase):
         # the painter draws a control's own picture, else the shared one with the label on it, else as without a skin
         self.assertIn('Bitmap own = pic(id), shared = own == null ? pic(shoulder ? "shoulder" : "button") : null;', painter)
         self.assertIn('if (own != null) { if (!own) label(c, x, y,', painter)
+        self.assertIn('if (wide > room) ink.setTextSize(th * room / wide);', painter)   # a long label stays inside its button
         # the zip: flat (no entry leaves the skin), names in skin.json plain, limits while it is read
         self.assertIn("String n = new File(e.getName().replace('\\\\', '/')).getName()", zipsrc)
         self.assertIn('if (!plain(file)) throw new Refused(', zipsrc)
@@ -272,9 +298,9 @@ class Wiring(unittest.TestCase):
     def test_home_capture_and_buttons_of_your_own(self):
         t = VIEW.read_text(encoding='utf-8')
         game = (VIEW.parent / 'GameActivity.java').read_text(encoding='utf-8')
-        # the host gets its own controls only: Home and Capture are drawn after them and handled in the launcher
-        self.assertIn('float[] f = new float[nHost * 6];', t)
-        self.assertIn('available = kept == nHost;', t)
+        # the host gets its own controls (and the timed buttons' parked ones): Home and Capture are drawn after them and handled in the launcher
+        self.assertIn('float[] f = new float[(nHost + Long.bitCount(timedBits)) * 6];', t)
+        self.assertIn('available = kept == f.length / 6;', t)
         self.assertIn('controls.onHome = () -> InGamePanel.toggle(this, false);', game)
         self.assertIn('controls.onCapture = () -> GameCapture.take(this, surface, controls.pictureRect(),', game)
         cap = (VIEW.parent / 'GameCapture.java').read_text(encoding='utf-8')
@@ -282,8 +308,56 @@ class Wiring(unittest.TestCase):
         self.assertIn('PixelCopy.request(surface, src, bmp,', cap)   # src: the picture in the surface buffer's pixels
         self.assertIn('float sx = frame.width() / (float) surface.getWidth()', cap)
         # Presses and Add a button go through the editor model (its limit of 24 for the host)
-        self.assertIn('editor.setPresses(s, got);', t)
+        self.assertIn('editor.setPresses(s, got)', t)
         self.assertIn('if (editor.add(got, 0.5f, 0.5f) < 0)', t)
+
+    def test_press_vibration(self):
+        t = VIEW.read_text(encoding='utf-8')
+        page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
+        hap = (VIEW.parent / 'PressHaptics.java').read_text(encoding='utf-8')
+        feel = (TOUCH / 'PressFeel.java').read_text(encoding='utf-8')
+        # a press of a control plays the chosen vibration; the editor's own taps keep the key tap
+        self.assertEqual(t.count('pressFeel.play()'), 2)   # a control's press, Home and Capture
+        self.assertIn('if (tick && haptics) pressFeel.play();', t)
+        self.assertIn('pressFeel.set(PressFeel.steps(p.getString(own(p, PressFeel.FEEL), PressFeel.SYSTEM)', t)
+        # Android's primitives, a fallback where the motor has not got them, and the system's touch setting obeyed
+        for name in ('CLICK = 1', 'THUD = 2', 'SPIN = 3', 'QUICK_RISE = 4', 'SLOW_RISE = 5', 'QUICK_FALL = 6', 'TICK = 7', 'LOW_TICK = 8'):
+            self.assertIn(name, feel)
+        # primitives where the motor has them, else the phone's predefined effects one after the other, else pulses
+        self.assertIn('if (v.areAllPrimitivesSupported(prims)) return PRIMITIVES;', hap)
+        self.assertIn('if (v.areAllEffectsSupported(effects) != Vibrator.VIBRATION_EFFECT_SUPPORT_NO) return PREDEFINED;', hap)
+        self.assertIn('parts[k] = predefined(effect(vibrator, steps.get(k).kind));', hap)
+        self.assertIn('== Vibrator.VIBRATION_EFFECT_SUPPORT_NO ? PressFeel.publicEffect(e) : e;', hap)   # a motor without thud: the heavy click
+        self.assertIn('catch (IllegalArgumentException e) { return VibrationEffect.createPredefined(PressFeel.publicEffect(effect)); }', hap)
+        self.assertIn('VibrationEffect.createWaveform(PressFeel.timings(steps), PressFeel.amplitudes(steps, strength), -1)', hap)
+        self.assertIn('if (Build.VERSION.SDK_INT >= 33) vibrator.vibrate(e, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH));', hap)
+        self.assertIn('view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)', hap)
+        # the page: the choice, its strength, your own; a game may have its own, a .pnc carries them
+        self.assertIn('feelRow = row("haptics", "Vibration", feelLabel(), v -> pressFeel()).chevron(this);', page)
+        self.assertIn('slider("haptics", "Vibration strength", PressFeel.STRENGTH, PressFeel.STRENGTH_DEFAULT, 10, 100)', page)
+        self.assertIn('new dev.peanuts.ui.Sheet(this).setTitle("Your own vibration")', page)
+        cs = (TOUCH / 'ControllerSettings.java').read_text(encoding='utf-8')
+        pnc = (TOUCH / 'Pnc.java').read_text(encoding='utf-8')
+        self.assertIn('PressFeel.FEEL, PressFeel.OWN, PressFeel.STRENGTH', cs)
+        self.assertIn('PressFeel.FEEL, "s", PressFeel.OWN, "s", PressFeel.STRENGTH, "f"', pnc)
+
+    def test_timed_buttons_never_stay_held(self):
+        t = VIEW.read_text(encoding='utf-8')
+        # whatever makes the host let go of the fingers stops them too: a new layout, hiding or the editor (apply), a cancelled gesture, the view gone
+        for before in ('private void apply() {\n        stopTimed();', 'stopTimed();\n        n = 0; timedBits = 0;', 'Arrays.fill(held, false); stopTimed();',
+                       'protected void onDetachedFromWindow() { stopTimed();'):
+            self.assertIn(before, t)
+        # a toggle runs without a finger: the menus, a dialog and the game leaving the screen stop it, and Hide after no touch waits for it
+        g = (VIEW.parent / 'GameActivity.java').read_text(encoding='utf-8')
+        self.assertEqual(g.count('controls.releaseTimed();'), 3)
+        self.assertIn('if (editing || !wouldShow() || timed.toggled()) return;', t)
+        # parked off the view, with pointer ids Android (to 31) and the stick taps (32, 33) do not use, and never drawn or ticked
+        # Try in the layout editor: a toggle stays lit between its two taps, as in a game, and stops when the editor leaves the screen
+        self.assertIn('(ct.toggle ? timed.on(i) : held[i])', t)
+        self.assertIn('onPause() { controls.releaseTimed();', (VIEW.parent / 'TouchEditor.java').read_text(encoding='utf-8'))
+        self.assertIn('TIMED_X = -8;', t)
+        self.assertIn('TIMED_ID = 40;', t)
+        self.assertIn('Arrays.fill(pressed, nHost, ALL, 0);', t)
 
     def test_snapshots_from_the_code_before(self):
         head = SNAPSHOTS.read_text(encoding='utf-8').splitlines()[0]
@@ -301,7 +375,7 @@ class TouchJvm(unittest.TestCase):
             src = [str(p) for p in sorted(TOUCH.glob('*.java'))] + [str(JSON)] + [str(p) for p in sorted(TESTS.glob('*.java'))]
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *src], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', []), ('ColorsJvmTest', []), ('AutoHideJvmTest', []), ('OverlayImportJvmTest', []), ('Armsx2ImportJvmTest', []), ('PncJvmTest', []), ('PncRoundTripJvmTest', []), ('PresetsJvmTest', []), ('KitLayoutsJvmTest', []), ('SkinZipJvmTest', [])):
+            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', []), ('ColorsJvmTest', []), ('AutoHideJvmTest', []), ('OverlayImportJvmTest', []), ('Armsx2ImportJvmTest', []), ('PncJvmTest', []), ('PncRoundTripJvmTest', []), ('PresetsJvmTest', []), ('KitLayoutsJvmTest', []), ('SkinZipJvmTest', []), ('PressFeelJvmTest', []), ('TimedButtonsJvmTest', [])):
                 with self.subTest(name):
                     r = subprocess.run(['java', '-cp', d, 'dev.peanuts.touch.' + name, *args], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)

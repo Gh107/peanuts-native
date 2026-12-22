@@ -5,6 +5,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::learned::{PnLearnedPipeline, runs_since};
+
 /// Standard 64-bit FNV-1a offset basis.
 pub const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 /// Standard 64-bit FNV-1a prime.
@@ -18,6 +20,9 @@ pub const PN_PSO_PREWARM_CAP_LOW_MEM: u32 = 4096;
 pub const PN_PSO_PREWARM_TIGHT_RAM_MB: u64 = 6144;
 /// Minimum `MemAvailable` percentage of total RAM required to continue startup prewarm.
 pub const PN_PSO_PREWARM_MIN_AVAIL_PCT: u64 = 25;
+/// What only runs before the last one used is made ahead only while this much more (MiB) than the
+/// memory floor is available, on a driver that holds about 6 MB for each pipeline.
+pub const PN_PSO_PREWARM_OLDER_SPARE_MB: u64 = 3072;
 
 static POST_PREWARM_SAVE_DUE: AtomicBool = AtomicBool::new(false);
 
@@ -208,127 +213,203 @@ pub extern "C" fn pn_pso_cs_lane_wait_us(
     cs_lane_wait_us(mem_mb, avail_mb, active_workers, waited_ms)
 }
 
-/// Each worker range starts with the pipelines used in previous runs.
+/// Each worker range starts with the pipelines used in previous runs, the last run's first.
 #[repr(C)]
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PnPrewarmOrder {
     pub count: u32,
     pub mesh: u32,
+    /// The learned records at the start of the mesh range and of the other one.
     pub hot_mesh: u32,
     pub hot_other: u32,
+    /// Those of them the last run used, at the start of each.
+    pub last_mesh: u32,
+    pub last_other: u32,
 }
 
-/// Order offsets within the mesh and non-mesh ranges, preserving first use
-/// within each group. Only the capped prefix is read by prewarm workers.
+impl PnPrewarmOrder {
+    /// Whether position `i` is among the first `mesh` or `other` records of its range.
+    fn leads(&self, i: u32, mesh: u32, other: u32) -> bool {
+        if i < self.mesh {
+            i < mesh
+        } else {
+            i - self.mesh < other
+        }
+    }
+}
+
+/// Order offsets within the mesh and non-mesh ranges: the records earlier runs used by their
+/// `runs` (1 + the runs since the last use, 0 never), the youngest first, then the others, each
+/// group in first-use order. With `only`, the others are left out.
+fn order_prewarm(
+    offsets: &mut [usize],
+    runs: &[u8],
+    mesh: u32,
+    limit: u32,
+    only: bool,
+) -> Option<PnPrewarmOrder> {
+    let split = (mesh as usize).min(offsets.len());
+    let mut at = Vec::new();
+    at.try_reserve_exact(offsets.len()).ok()?;
+    at.extend((0..offsets.len()).filter(|&i| !only || runs[i] != 0));
+    at.sort_unstable_by_key(|&i| (i >= split, runs[i].wrapping_sub(1), i));
+    at.truncate(limit as usize);
+    let mut plan = PnPrewarmOrder {
+        count: at.len() as u32,
+        ..Default::default()
+    };
+    for i in &mut at {
+        let (mesh, learned, last) = (*i < split, runs[*i] != 0, runs[*i] == 1);
+        plan.mesh += u32::from(mesh);
+        plan.hot_mesh += u32::from(mesh && learned);
+        plan.hot_other += u32::from(!mesh && learned);
+        plan.last_mesh += u32::from(mesh && last);
+        plan.last_other += u32::from(!mesh && last);
+        *i = offsets[*i];
+    }
+    offsets[..at.len()].copy_from_slice(&at);
+    Some(plan)
+}
+
+/// Order the prewarm list's offsets by what earlier runs used, the last run's records first.
+/// Only the capped prefix is read by prewarm workers.
 /// # Safety
-/// For nonzero n, offsets and hot are disjoint arrays of n initialized
-/// elements. offsets is writable. A null hot means no history is available.
+/// For nonzero n, offsets and hashes (the records' hashes) are disjoint arrays of n initialized
+/// elements, and offsets is writable. learned holds learned_n entries. A null hashes or learned
+/// means no history is available.
+#[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_pso_prewarm_order(
     offsets: *mut usize,
-    hot: *const u8,
+    hashes: *const u64,
     n: u32,
     mesh: u32,
     limit: u32,
     only: bool,
+    learned: *const PnLearnedPipeline,
+    learned_n: usize,
 ) -> PnPrewarmOrder {
     let count = n.min(limit);
-    let mesh = mesh.min(n);
-    let mut ordered = Vec::new();
-    if count == 0 || hot.is_null() || ordered.try_reserve_exact(count as usize).is_err() {
-        // Never start cold pipelines on a driver that only allows learned ones.
-        return if only {
-            PnPrewarmOrder::default()
-        } else {
-            PnPrewarmOrder {
-                count,
-                mesh: mesh.min(count),
-                ..Default::default()
-            }
+    if count != 0 && !hashes.is_null() && !learned.is_null() && learned_n != 0 {
+        // SAFETY: the arrays have n and learned_n elements, both nonzero, and do not overlap.
+        let (offsets, hashes, learned) = unsafe {
+            (
+                std::slice::from_raw_parts_mut(offsets, n as usize),
+                std::slice::from_raw_parts(hashes, n as usize),
+                std::slice::from_raw_parts(learned, learned_n),
+            )
         };
-    }
-    // SAFETY: both arrays have n elements, with n > 0, and do not overlap.
-    let offsets = unsafe { std::slice::from_raw_parts_mut(offsets, n as usize) };
-    let hot = unsafe { std::slice::from_raw_parts(hot, n as usize) };
-    let mut append = |range: std::ops::Range<usize>, want_hot: bool| {
-        for i in range {
-            if ordered.len() == count as usize {
-                break;
-            }
-            if (hot[i] != 0) == want_hot {
-                ordered.push(offsets[i]);
-            }
+        if let Some(order) = runs_since(hashes, learned)
+            .and_then(|runs| order_prewarm(offsets, &runs, mesh, limit, only))
+        {
+            return order;
         }
-        ordered.len() as u32
-    };
-    let split = mesh as usize;
-    let hot_mesh = append(0..split, true);
-    let mesh = if only {
-        hot_mesh
-    } else {
-        append(0..split, false)
-    };
-    let hot_end = append(split..n as usize, true);
-    if !only {
-        append(split..n as usize, false);
     }
-    offsets[..ordered.len()].copy_from_slice(&ordered);
+    // Never start cold pipelines on a driver that only allows learned ones.
+    if only {
+        return PnPrewarmOrder::default();
+    }
     PnPrewarmOrder {
-        count: ordered.len() as u32,
-        mesh,
-        hot_mesh,
-        hot_other: hot_end - mesh,
+        count,
+        mesh: mesh.min(count),
+        ..Default::default()
     }
+}
+
+/// Whether the record at position `i` of `order` is one an earlier run used.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_prewarm_learned(order: PnPrewarmOrder, i: u32) -> bool {
+    order.leads(i, order.hot_mesh, order.hot_other)
+}
+
+/// Whether the learned record at position `i` is left out to spare memory: the last run did not
+/// use it, so the game may never ask for it, and less than [`PN_PSO_PREWARM_OLDER_SPARE_MB`] over
+/// the floor is available. What the last run used is made again by the game anyway, only later.
+/// An `avail_mb` or `min_avail_mb` of 0 (not known, no floor) spares nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_pso_prewarm_spares(
+    order: PnPrewarmOrder,
+    i: u32,
+    avail_mb: u64,
+    min_avail_mb: u64,
+) -> bool {
+    pn_pso_prewarm_learned(order, i)
+        && !order.leads(i, order.last_mesh, order.last_other)
+        && avail_mb != 0
+        && min_avail_mb != 0
+        && avail_mb < min_avail_mb.saturating_add(PN_PSO_PREWARM_OLDER_SPARE_MB)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The order as positions in the list, through the C entry point.
+    fn order(runs: &[u8], mesh: u32, limit: u32, only: bool) -> (Vec<usize>, PnPrewarmOrder) {
+        let hashes: Vec<u64> = (0..runs.len() as u64).map(|i| (i + 1) << 8).collect();
+        // Every hash is stored with bit 0 set; the last entry names no record of the list.
+        let mut learned: Vec<_> = hashes
+            .iter()
+            .zip(runs)
+            .filter(|(_, r)| **r != 0)
+            .map(|(h, r)| PnLearnedPipeline {
+                hash: h | 1,
+                age: r - 1,
+                ..Default::default()
+            })
+            .collect();
+        learned.push(PnLearnedPipeline {
+            hash: 1 << 40 | 1,
+            ..Default::default()
+        });
+        let mut offsets: Vec<usize> = (0..runs.len()).map(|i| 17 * i + 5).collect();
+        // SAFETY: distinct arrays, each initialized for the length passed.
+        let plan = unsafe {
+            pn_pso_prewarm_order(
+                offsets.as_mut_ptr(),
+                hashes.as_ptr(),
+                runs.len() as u32,
+                mesh,
+                limit,
+                only,
+                learned.as_ptr(),
+                learned.len(),
+            )
+        };
+        offsets.truncate(plan.count as usize);
+        (offsets.iter().map(|o| (o - 5) / 17).collect(), plan)
+    }
+
     #[test]
     fn prewarm_preserves_first_use_and_counts_only_retained_hot_records() {
-        // Reference order is a stable sort by worker range and priority, then the cap.
-        for n in 0..=8usize {
-            for mask in 0..1usize << n {
-                let hot: Vec<u8> = (0..n).map(|i| ((mask >> i) & 1) as u8).collect();
+        // Reference order is a stable sort by worker range, then the runs since the last use with
+        // the never used ones last, then the cap.
+        for n in 0..=6usize {
+            for case in 0..3usize.pow(n as u32) {
+                let runs: Vec<u8> = (0..n)
+                    .map(|i| [0, 1, 4][case / 3usize.pow(i as u32) % 3])
+                    .collect();
                 for mesh in 0..=n + 1 {
                     for only in [false, true] {
                         let mut expected: Vec<_> =
-                            (0..n).filter(|&i| !only || hot[i] != 0).collect();
-                        expected.sort_by_key(|&i| (i >= mesh, hot[i] == 0));
+                            (0..n).filter(|&i| !only || runs[i] != 0).collect();
+                        expected.sort_by_key(|&i| (i >= mesh, runs[i] == 0, runs[i]));
                         for limit in 0..=n + 1 {
-                            let mut offsets: Vec<_> = (0..n).map(|i| 17 * i + 5).collect();
-                            // SAFETY: distinct arrays, both initialized for n elements.
-                            let plan = unsafe {
-                                pn_pso_prewarm_order(
-                                    offsets.as_mut_ptr(),
-                                    hot.as_ptr(),
-                                    n as u32,
-                                    mesh as u32,
-                                    limit as u32,
-                                    only,
-                                )
-                            };
+                            let (got, plan) = order(&runs, mesh as u32, limit as u32, only);
                             let kept = &expected[..limit.min(expected.len())];
-                            assert_eq!(plan.count as usize, kept.len());
+                            assert_eq!(got, kept);
                             assert_eq!(
                                 plan.mesh as usize,
                                 kept.iter().filter(|&&i| i < mesh).count()
                             );
                             for (j, &i) in kept.iter().enumerate() {
-                                assert_eq!(offsets[j], 17 * i + 5);
                                 let j = j as u32;
-                                let marked = if j < plan.mesh {
-                                    j < plan.hot_mesh
-                                } else {
-                                    j - plan.mesh < plan.hot_other
-                                };
-                                assert_eq!(marked, hot[i] != 0);
+                                assert_eq!(pn_pso_prewarm_learned(plan, j), runs[i] != 0);
+                                assert_eq!(pn_pso_prewarm_spares(plan, j, 1, 1), runs[i] > 1);
                             }
-                            assert!(
-                                plan.hot_mesh <= plan.mesh
-                                    && plan.hot_other <= plan.count - plan.mesh
-                            );
+                            let hot = kept.iter().filter(|&&i| runs[i] != 0).count();
+                            assert_eq!((plan.hot_mesh + plan.hot_other) as usize, hot);
+                            assert!(!pn_pso_prewarm_learned(plan, u32::MAX));
                         }
                     }
                 }
@@ -337,12 +418,59 @@ mod tests {
     }
 
     #[test]
+    fn prewarm_order_by_hand() {
+        // 3 mesh records, then 5 others: learned ones first in each part, the list's order kept.
+        let hot = [0, 1, 0, 1, 0, 0, 1, 1];
+        let (at, plan) = order(&hot, 3, 8, false);
+        assert_eq!(at, [1, 0, 2, 3, 6, 7, 4, 5]);
+        assert_eq!((plan.mesh, plan.hot_mesh, plan.hot_other), (3, 1, 3));
+        let marks: Vec<_> = (0..8).map(|i| pn_pso_prewarm_learned(plan, i)).collect();
+        assert_eq!(marks, [true, false, false, true, true, true, false, false]);
+        let (at, plan) = order(&hot, 3, 8, true);
+        assert_eq!(at, [1, 3, 6, 7]);
+        assert_eq!((plan.mesh, plan.hot_mesh, plan.hot_other), (1, 1, 3));
+        // Nothing earlier runs used: a driver that does not prewarm makes nothing.
+        let (at, plan) = order(&[0; 4], 0, 4, true);
+        assert_eq!((at.len(), plan), (0, PnPrewarmOrder::default()));
+        // The youngest first in each part, so memory that runs short goes to what the last run used.
+        let (at, plan) = order(&[3, 1, 25, 0, 1], 0, 5, true);
+        assert_eq!(at, [1, 4, 0, 2]);
+        assert_eq!((plan.hot_other, plan.last_other), (4, 2));
+        // A mesh count past the list: every record is a mesh one.
+        let (at, plan) = order(&hot, 9, 8, false);
+        assert_eq!((at.len(), plan.mesh, plan.hot_mesh), (8, 8, 4));
+    }
+
+    #[test]
+    fn older_pipelines_only_with_memory_to_spare() {
+        let (_, plan) = order(&[3, 1, 0, 2], 0, 4, false);
+        let spares = |i, avail| pn_pso_prewarm_spares(plan, i, avail, 2048);
+        // In order: the last run's, then those of 2 and 3 runs ago, then one no run used.
+        assert_eq!(
+            [0, 1, 2, 3].map(|i| spares(i, 5119)),
+            [false, true, true, false]
+        );
+        assert_eq!([0, 1, 2, 3].map(|i| spares(i, 5120)), [false; 4]);
+        assert!(!spares(1, 0));
+        assert!(!pn_pso_prewarm_spares(plan, 1, 100, 0));
+    }
+
+    #[test]
     fn prewarm_without_history_respects_driver_and_cap() {
         let mut offsets = [4, 9, 12];
         for only in [true, false] {
             // SAFETY: offsets has three entries and null is the no-history sentinel.
             let plan = unsafe {
-                pn_pso_prewarm_order(offsets.as_mut_ptr(), std::ptr::null(), 3, 2, 1, only)
+                pn_pso_prewarm_order(
+                    offsets.as_mut_ptr(),
+                    std::ptr::null(),
+                    3,
+                    2,
+                    1,
+                    only,
+                    std::ptr::null(),
+                    0,
+                )
             };
             let n = u32::from(!only);
             assert_eq!(

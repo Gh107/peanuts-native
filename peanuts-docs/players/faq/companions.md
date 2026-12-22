@@ -172,17 +172,18 @@ turn it on, or install the companion later). Then, while the game runs:
 - Without a controller: open the in-game menu ([how](../Side-Panel-In-Game.md#open-and-close-them)) and tap
   **Companion**. The page opens over the game until Back or B.
 - With a controller connected: the game and its companion share the screen, the game at the left or on top and
-  the companion beside it. This is Settings › Screens › **Companion beside the game**, on by default. Without a
-  controller the touch controls need the whole screen, so the game keeps it.
+  the companion beside it. This is Settings › Screens › **Companion beside the game**: on by default on a
+  handheld with controls of its own, off elsewhere. Without a controller the touch controls need the whole screen, so the game keeps it.
 
 In the in-game menu, **Arrange screens** places the two while they share the screen: drag a box to move it, drag its
 lower right corner to resize it (the game keeps its 16:9 shape). **Swap** trades their places, **Reset** goes back to
 the automatic layout, and **Done** keeps it for this game and this screen shape. Back or B leaves it as it was.
+While the companion is not beside the game, there is only the game's box: drag its picture into the black bars. That
+place is for all games on this screen shape, and Settings › Screens › **Arrange screens** sets it without a game.
 
 The two rows are in the in-game menu when the device has no second screen of its own, a companion is installed and the
-game's **Second screen** is **On**. When a row cannot open, it says why: **Still loading**, **Did not load**, **Not
-now**, **On the TV**, **Beside the game**, **On the device's screen**; for **Arrange screens**, **Off in Settings**,
-**Needs a controller** or **Not beside the game**.
+game's **Second screen** is **On**. When **Companion** cannot open, its row says why: **Still loading**, **Did not
+load**, **Not now**, **On the TV**, **Beside the game** or **On the device's screen**.
 
 ### Can a TV or another screen show the companion?
 

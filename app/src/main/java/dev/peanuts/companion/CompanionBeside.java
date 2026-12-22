@@ -54,14 +54,11 @@ public final class CompanionBeside {
     /** Whether the game shares its screen with the companion now */
     public static boolean on() { return shown != null; }
 
-    /** Why Arrange screens cannot open now, for the in-game menu's row; null: it can */
-    public static String notArrangeable(Activity a) {
-        if (a != game) return "Not now";
-        if (!PeanutsPrefs.beside(a)) return "Off in Settings";
-        if (!pad) return "Needs a controller";
-        if (!on()) return Companion.besideFree(a) ? "Not now" : "Not beside the game";
-        return null;
-    }
+    /** Why Arrange screens cannot open now, for the in-game menu's row; null: it can (the game's picture alone while no companion is beside it) */
+    public static String notArrangeable(Activity a) { return a != game || !on() && picture() == null ? "Not now" : null; }
+
+    /** The game's picture in its touch layer, for Arrange screens */
+    static ArrangeScreens.Picture picture() { return controls instanceof ArrangeScreens.Picture ? (ArrangeScreens.Picture) controls : null; }
 
     private static boolean wanted() { return game != null && pad && PeanutsPrefs.beside(game) && Companion.besideFree(game); }
 

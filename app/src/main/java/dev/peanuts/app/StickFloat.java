@@ -9,8 +9,7 @@ package dev.peanuts.app;
  * the stick's centre and tilts the stick from there: no host change, every host build takes it.
  * A floated touch waits for its first move (settle()): once it moves it is the stick, and a tap, lifted before it moves, goes to the game's touchscreen where it came
  * down (no stick there for the host), also on a stick's own spot. So Floating and Hidden take no tap from the game.
- * Swipe (the right stick, a camera): the stick follows the finger's movement since its last event, not its place (swipe()), and goes back to the centre once the
- * finger rests SWIPE_REST_MS.
+ * Swipe (the right stick, a camera): the stick follows the finger's speed, not its place (swipe()), and goes back to the centre once the finger rests SWIPE_REST_MS.
  * Plain Java, no Android: packer/tests/test_android_sticks.py runs StickFloatJvmTest on it.
  */
 final class StickFloat {
@@ -28,6 +27,10 @@ final class StickFloat {
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
     static final float SWIPE_SCALE = 0.15f;
+    /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
+    static final float SWIPE_FRAME_MS = 1000 / 60f;
+    /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
+    static final long SWIPE_MIN_MS = 4;
     /** Swipe: no movement for this long and the stick is back at its centre */
     static final long SWIPE_REST_MS = 60;
     private StickFloat() {}
@@ -67,10 +70,11 @@ final class StickFloat {
 
     /** A waiting touch (see above), now (dx, dy) from where it came down, ms after: FLOAT once it has moved past slop (the stick, tilted from where it came down);
      *  lifted (up) before that, TAP within tapMs (the game's touchscreen gets the tap) or NONE later (a thumb that rested and lifted: nothing); else WAIT */
-    /** Swipe: the finger's movement (dx, dy, pixels) since its last event as the stick's tilt (x right, y up, each -1..1, at most 1 long): sens × movement /
-     *  (SWIPE_SCALE × r), r the stick's radius */
-    static float[] swipe(float dx, float dy, float r, float sens) {
-        float k = sens / (SWIPE_SCALE * r), sx = dx * k, sy = -dy * k, m = (float) Math.hypot(sx, sy);
+    /** Swipe: the finger's movement (dx, dy, pixels) in the ms since it last moved as the stick's tilt (x right, y up, each -1..1, at most 1 long): sens × its movement
+     *  in a 60 Hz frame at that speed / (SWIPE_SCALE × r), r the stick's radius. By speed, not by event: a 120 Hz screen gives events half as long, and one that comes
+     *  late (a busy UI thread) holds more movement, and the tilt is the same. After a rest the time counts from when the stick went back to its centre */
+    static float[] swipe(float dx, float dy, long ms, float r, float sens) {
+        float k = sens * SWIPE_FRAME_MS / (Math.max(SWIPE_MIN_MS, Math.min(ms, SWIPE_REST_MS)) * SWIPE_SCALE * r), sx = dx * k, sy = -dy * k, m = (float) Math.hypot(sx, sy);
         return m > 1 ? new float[] {sx / m, sy / m} : new float[] {sx, sy};
     }
 

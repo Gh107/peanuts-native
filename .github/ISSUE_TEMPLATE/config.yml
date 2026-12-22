@@ -1,19 +1,23 @@
 blank_issues_enabled: false
 contact_links:
-  - name: "Game requests: not accepted"   # PEANUTS: owner 2026-11-26, game requests are not taken as issues
-    url: https://github.com/igawa6/peanuts-native/blob/main/peanuts-docs/players/supported-games.md
-    about: "Requests for new games, other versions or DLC are not accepted as issues and are closed. This link shows the games and versions the app supports."
-  # Hosted on git.eden-emu.dev while GitHub is unavailable. The GitHub links below go back in when the project returns there
-  # (Forgejo has no Discussions; Questions and ideas have their own form there).
-  - name: Install and use
-    url: https://github.com/igawa6/peanuts-native
-    about: What you need, the games and versions that run, and how to add a game. Questions and ideas have their own form above.
-  - name: A companion shows something wrong   # PEANUTS: companion pages are made in their own repository
+  - name: "Game problems, kit updates, and kit-in-progress tracking"
+    url: https://github.com/davdxpx/peanuts-kits/issues/new/choose
+    about: "Game-specific bugs, game build kit updates, kit-in-progress claims, and per-game shader or profile fixes are tracked in peanuts-kits."
+  - name: "Supported games (game requests are not accepted)"
+    url: https://github.com/davdxpx/peanuts-kits#supported-games
+    about: "Full searchable list of supported games and kit versions. Requests for new games, other versions, or DLC are not accepted as issues. Building a kit yourself? Open Kit in progress in peanuts-kits."
+  - name: "Peanuts Native Builder (Windows and Linux app)"
+    url: https://github.com/davdxpx/peanuts-native-builder/issues
+    about: "Problems with the official desktop builder app."
+  - name: "Mistel (.mncf cheats and kit tooling)"
+    url: https://github.com/davdxpx/mistel/issues
+    about: "Problems with Mistel or .mncf cheat files."
+  - name: "A companion shows something wrong"
     url: https://github.com/igawa6/eden-duo-companions/issues
-    about: Wrong or missing information on a companion's pages. A companion that does not start or install goes in Setup or app problem above.
-  # - name: Questions, ideas and phone reports that work
-  #   url: https://github.com/igawa6/peanuts-native/discussions
-  #   about: Ask, suggest a game or a feature, or tell which phone and driver it runs on. Issues are for problems, with the form.
-  # - name: Install and use
-  #   url: https://github.com/igawa6/peanuts-native#readme
-  #   about: What you need, the games and versions that run, and how to add a game.
+    about: "Wrong or missing information on a companion's pages. A companion that does not start or install goes in Setup or app problem above."
+  - name: "Install and use"
+    url: https://github.com/igawa6/peanuts-native#readme
+    about: "What you need, getting started, and links to the player and troubleshooting docs."
+  - name: "Discord (questions, ideas, and device reports)"
+    url: https://discord.gg/r6vBWKAqCK
+    about: "Ask, suggest, or share how a game runs on your device on the Peanuts Native Discord."

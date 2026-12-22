@@ -68,6 +68,11 @@ class Wiring(unittest.TestCase):
 
     def test_smoother_next_start_has_its_switch(self):
         self.assertIn('ShaderWatch.on(a, tid, on)', read(TAB))
+        self.assertIn('"Learn shaders while playing", null).toggle(this, dev.peanuts.PeanutsPrefs.learnShaders(this)', read(LAUNCHER / 'MainActivity.java'))
+        prefs = read(REPO / 'app/src/main/java/dev/peanuts/PeanutsPrefs.java')
+        self.assertIn('getBoolean("learn_shaders", true)', prefs, 'on for every game')
+        watch = read(REPO / 'app/src/main/java/dev/peanuts/shaders/ShaderWatch.java')
+        self.assertIn('getBoolean("learn_" + titleId, dev.peanuts.PeanutsPrefs.learnShaders(c))', watch, "the game's own choice first")
         self.assertNotIn('until that tab is open', read(REPO / 'peanuts-docs/reference/env_switches.tsv'))
 
     def test_texts(self):

@@ -35,11 +35,13 @@ public final class KitsAhead extends JobService {
     private static final String TAG = "PeanutsKits";
     static final int DAILY = 0x6b697401, NOW = 0x6b697402;
 
+    private static boolean wantFeed(Context c) { return PnkFeedClient.feedAllowed(c); }
+
     /** The daily check as the setting says (an app start, a scan, a change of the setting); a pending daily check keeps its time */
     public static void schedule(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js == null) return;
-        if (!Kits.allowed(c) || PeanutsPrefs.kitsAhead(c).equals("build")) { js.cancel(DAILY); js.cancel(NOW); return; }   // nothing before the player allows downloads
+        if (!wantFeed(c) && (!Kits.allowed(c) || PeanutsPrefs.kitsAhead(c).equals("build"))) { js.cancel(DAILY); js.cancel(NOW); return; }   // nothing before the player allows downloads
         JobInfo pending = js.getPendingJob(DAILY);
         int net = network(c);
         if (pending != null && pending.getNetworkType() == net) return;
@@ -49,7 +51,7 @@ public final class KitsAhead extends JobService {
     /** One check as soon as the network allows (a new game in the library, Check now) */
     public static void now(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js == null || !Kits.allowed(c) || PeanutsPrefs.kitsAhead(c).equals("build")) return;
+        if (js == null || (!wantFeed(c) && (!Kits.allowed(c) || PeanutsPrefs.kitsAhead(c).equals("build")))) return;
         js.schedule(job(c, NOW).build());
     }
 
@@ -157,6 +159,7 @@ public final class KitsAhead extends JobService {
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArrayList<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
     private static final AtomicBoolean posted = new AtomicBoolean();
+    private static final AtomicBoolean feedSyncedOnce = new AtomicBoolean();
     private static volatile Kits.Tally run;   // the run going on, or the last one of this process; null: none yet
     private static Thread worker;             // while it runs (KitsAhead.class)
     private static int by;                    // the job that started it; 0: the player
@@ -173,6 +176,23 @@ public final class KitsAhead extends JobService {
 
     private static void changed() {
         if (posted.compareAndSet(false, true)) UI.post(() -> { posted.set(false); for (Runnable r : LISTENERS) r.run(); });
+    }
+
+    /** Syncs the remote `.pnk` feed once per process when allowed and on an allowed network. */
+    public static void syncFeedOnce(Context c, Runnable onUpdated) {
+        if (!wantFeed(c) || !mayDownload(c)) return;
+        if (!feedSyncedOnce.compareAndSet(false, true)) return;
+        Context app = c.getApplicationContext();
+        new Thread(() -> {
+            try {
+                PnkFeedClient.FeedSnapshot snap = PnkFeedClient.syncFeed(app, null);
+                if (snap.signatureVerified && !snap.entries.isEmpty() && onUpdated != null) {
+                    UI.post(onUpdated);
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "pnk feed: boot sync: " + e);
+            }
+        }, "pnk-feed-boot").start();
     }
 
     /** The player's download (Settings › App › Build kits): now, in this process, or the run going on. mobile: Use mobile data this time */
@@ -200,7 +220,34 @@ public final class KitsAhead extends JobService {
             Kits.Log log = s -> Log.i(TAG, s);
             try {
                 if (!t.network()) t.end(Kits.Tally.End.METERED);
-                else { ModKits.refresh(app, log); Kits.ahead(app, wanted(app), log, t); }
+                else {
+                    ModKits.refresh(app, log);
+                    boolean feedTried = false;
+                    boolean feedOk = false;
+                    if (PnkFeedClient.feedAllowed(app)) {
+                        feedTried = true;
+                        PnkFeedClient.FeedSnapshot snap = PnkFeedClient.syncFeed(app, new PnkFeedClient.Progress() {
+                            @Override public void at(long done, long total) {}
+                            @Override public boolean stopped() { return t.stop; }
+                        });
+                        if (snap.error != null && !snap.error.isEmpty()) {
+                            log.line("pnk feed: " + snap.error);
+                        }
+                        feedOk = snap.signatureVerified;
+                    }
+                    if (Kits.remote() && Kits.allowed(app) && !PeanutsPrefs.kitsAhead(app).equals("build")) {
+                        Kits.ahead(app, wanted(app), log, t);
+                    } else if (!feedTried) {
+                        t.end(Kits.Tally.End.OFF);
+                    } else if (t.stop) {
+                        t.end(Kits.Tally.End.STOPPED);
+                    } else if (feedOk) {
+                        t.end(Kits.Tally.End.ALL);
+                    } else {
+                        t.failed = Math.max(1, t.failed);
+                        t.end(Kits.Tally.End.FAILED);
+                    }
+                }
             } catch (RuntimeException e) { Log.w(TAG, "build kits ahead: " + e); }   // background work never ends the app
             if (t.end == null) t.end(Kits.Tally.End.FAILED);
             List<Runnable> l;

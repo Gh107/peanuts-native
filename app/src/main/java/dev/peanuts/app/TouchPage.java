@@ -26,6 +26,7 @@ import java.util.Map;
 
 import dev.peanuts.touch.Colors;
 import dev.peanuts.touch.ControllerSettings;
+import dev.peanuts.touch.PressFeel;
 import dev.peanuts.touch.ControlsDoc;
 import dev.peanuts.touch.GameLayouts;
 import dev.peanuts.touch.KitLayouts;
@@ -51,7 +52,7 @@ public final class TouchPage extends Activity {
             {"Offset across", "Left", "Right"}, {"Offset up and down", "Up", "Down"}};
 
     private TouchControls preview;
-    private PUi.Setting shownRow, gamesRow, colorsRow, skinRow;
+    private PUi.Setting shownRow, gamesRow, colorsRow, skinRow, feelRow;
     private String titleId;   // one game's page (its game page's Controls): its own settings, else null for every game
     private final java.util.List<Runnable> sliders = new java.util.ArrayList<>();   // each slider reads its pref again (back on the page, after Import)
 
@@ -151,7 +152,7 @@ public final class TouchPage extends Activity {
         show.addView(button.view);
 
         LinearLayout look = card(content, "Look");
-        look.addView(slider("scale", "Size", "scale", ControllerSettings.SIZE, 60, 150));
+        look.addView(slider("scale", "Size", "scale", ControllerSettings.SIZE, ControllerSettings.SIZE_LO, ControllerSettings.SIZE_HI));
         look.addView(slider("layers", "Opacity", "opacity", ControllerSettings.OPACITY, 10, 100));
         look.addView(toggle("aspect", "Fit to screen", "Shrinks the controls on a short screen", "fit", ControllerSettings.FIT).view);
         if (titleId == null) {   // the spacing and the colours are for every game
@@ -164,9 +165,14 @@ public final class TouchPage extends Activity {
 
         LinearLayout feel = card(content, "Feel");
         feel.addView(toggle("haptics", "Vibrate on press", null, "haptics", ControllerSettings.HAPTICS).view);
+        feelRow = row("haptics", "Vibration", feelLabel(), v -> pressFeel()).chevron(this);
+        feel.addView(feelRow.view);
+        feel.addView(slider("haptics", "Vibration strength", PressFeel.STRENGTH, PressFeel.STRENGTH_DEFAULT, 10, 100));
         feel.addView(toggle("beside", "Touch beside the buttons", "Goes to the game's touch screen", "beside", ControllerSettings.BESIDE).view);
         feel.addView(stickRow(false));
         feel.addView(stickRow(true));
+        feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
+        feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
 
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
@@ -208,6 +214,7 @@ public final class TouchPage extends Activity {
         if (gamesRow != null) gamesRow.value(gamesLabel(GameLayouts.games(prefs().getAll()).size()));   // a game may have made its own since
         if (colorsRow != null) colorsRow.value(Colors.name(TouchColors.look(this)));
         skinRow.value(TouchSkins.label(this, titleId));
+        feelRow.value(feelLabel());
         for (Runnable s : sliders) s.run();
     }
 
@@ -263,7 +270,7 @@ public final class TouchPage extends Activity {
 
     /** Reset the controls: the Look and Feel rows back to ControllerSettings' defaults (their prefs removed), the layout untouched; the page is built again to show them */
     private void resetSettings() {
-        SharedPreferences.Editor e = prefs().edit().remove("scale").remove("opacity").remove("fit").remove("haptics");
+        SharedPreferences.Editor e = prefs().edit().remove("scale").remove("opacity").remove("fit").remove("haptics").remove(PressFeel.FEEL).remove(PressFeel.STRENGTH).putBoolean("large_size", true);   // your own vibration stays
         for (String shift : ControllerSettings.SHIFTS) e.remove(ControllerSettings.shiftKey(shift, true)).remove(ControllerSettings.shiftKey(shift, false));
         e.commit();
         recreate();
@@ -366,6 +373,79 @@ public final class TouchPage extends Activity {
         sb.setPadding(sb.getPaddingLeft() + p, sb.getPaddingTop(), sb.getPaddingRight() + p, sb.getPaddingBottom() + p);
         box.addView(sb);
         return box;
+    }
+
+    // ---- Vibration (PressFeel): the phone's key tap, a preset or your own; each choice plays at once ----
+    private String feelLabel() {
+        String f = PressFeel.preset(prefs().getString(r(PressFeel.FEEL), PressFeel.SYSTEM));
+        java.util.List<PressFeel.Step> steps = PressFeel.steps(f, ownSteps());
+        String s = PressFeel.CUSTOM.equals(f) ? "Your own: " + PressFeel.describe(steps) : PressFeel.name(f);
+        int way = PressHaptics.way(PressHaptics.vibrator(this), steps);
+        return way == PressHaptics.PREDEFINED ? s + ". This phone plays each step as its own tick, click, heavy click, thud or pop; Vibration strength does not change them"
+                : way == PressHaptics.PULSES ? s + ". This phone plays each step as a short pulse" : s;
+    }
+
+    private String ownSteps() { return prefs().getString(r(PressFeel.OWN), null); }
+
+    /** One press as it would feel now, with the Vibration strength set */
+    private void tryFeel(java.util.List<PressFeel.Step> steps) {
+        PressHaptics h = new PressHaptics(getWindow().getDecorView());
+        h.set(steps, prefs().getFloat(r(PressFeel.STRENGTH), PressFeel.STRENGTH_DEFAULT));
+        h.play();
+    }
+
+    private void pressFeel() {
+        new dev.peanuts.ui.Sheet(this).setTitle("Vibration")   // no message: a message hides the list
+                .setSingleChoiceItems(PressFeel.PRESET_NAMES, PressFeel.index(prefs().getString(r(PressFeel.FEEL), PressFeel.SYSTEM)), (d, k) -> {
+                    if (PressFeel.CUSTOM.equals(PressFeel.PRESETS[k])) { d.dismiss(); ownFeel(); return; }
+                    prefs().edit().putString(k(PressFeel.FEEL), PressFeel.PRESETS[k]).commit();
+                    tryFeel(PressFeel.steps(PressFeel.PRESETS[k], null));
+                    feelRow.value(feelLabel());
+                    preview.reload();
+                }).setPositiveButton("Done", null).show();
+    }
+
+    /** Your own: up to PressFeel.MAX_STEPS steps, each a kind, its strength and (after the first) the wait before it; Try it plays them, Save keeps them */
+    private void ownFeel() {
+        java.util.List<int[]> steps = new java.util.ArrayList<>();   // {kind, strength, wait}
+        for (PressFeel.Step s : PressFeel.steps(PressFeel.CUSTOM, ownSteps())) steps.add(new int[] {s.kind, s.strength, s.wait});
+        dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(this);
+        java.util.function.Supplier<java.util.List<PressFeel.Step>> made = () -> {
+            java.util.List<PressFeel.Step> out = new java.util.ArrayList<>();
+            for (int[] s : steps) out.add(new PressFeel.Step(s[0], s[1], out.isEmpty() ? 0 : s[2]));
+            return out;
+        };
+        String[] strengths = new String[10], waits = new String[PressFeel.MAX_WAIT / 20 + 1];
+        for (int i = 0; i < strengths.length; i++) strengths[i] = (i + 1) * 10 + " %";
+        for (int i = 0; i < waits.length; i++) waits[i] = i * 20 + " ms";
+        Runnable[] build = new Runnable[1];
+        build[0] = () -> {
+            box.removeAllViews();
+            box.text("Up to " + PressFeel.MAX_STEPS + " steps, played one after the other on each press. Your phone's motor decides how each kind feels.");
+            for (int i = 0; i < steps.size(); i++) {
+                int[] s = steps.get(i);
+                int at = i;
+                box.group(dev.peanuts.ui.Sheet.heading(this, "Step " + (i + 1)));
+                PUi.Setting kind = row("haptics", "Kind", PressFeel.KIND_NAMES[s[0]], null);
+                kind.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle("Step " + (at + 1)).setSingleChoiceItems(PressFeel.KIND_NAMES, s[0], (d, w) -> {
+                    s[0] = w; kind.value(PressFeel.KIND_NAMES[w]); d.dismiss(); tryFeel(made.get());
+                }).setNegativeButton("Cancel", null).show());
+                box.row(kind.view);
+                box.under(dev.peanuts.ui.Sheet.slider(this, "Strength", strengths, Math.max(0, Math.min(9, Math.round(s[1] / 10f) - 1)), null, null, w -> s[1] = (w + 1) * 10));
+                if (i > 0) box.under(dev.peanuts.ui.Sheet.slider(this, "Wait before it", waits, Math.min(waits.length - 1, s[2] / 20), null, null, w -> s[2] = w * 20));
+                if (steps.size() > 1) box.row(row("trash", "Remove step " + (i + 1), null, v -> { steps.remove(at); build[0].run(); }).view);
+            }
+            if (steps.size() < PressFeel.MAX_STEPS) box.row(row("add", "Add a step", null, v -> { steps.add(new int[] {0, 100, 40}); build[0].run(); }).view);
+            box.row(row("haptics", "Try it", null, v -> tryFeel(made.get())).view);
+        };
+        build[0].run();
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(box);
+        new dev.peanuts.ui.Sheet(this).setTitle("Your own vibration").setView(scroll).setPositiveButton("Save", (d, w) -> {
+            prefs().edit().putString(k(PressFeel.OWN), PressFeel.write(made.get())).putString(k(PressFeel.FEEL), PressFeel.CUSTOM).commit();
+            feelRow.value(feelLabel());
+            preview.reload();
+        }).setNegativeButton("Cancel", null).show();
     }
 
     // ---- Editor background (EditorBackdrop): the last game played, a picture of your own, or none ----

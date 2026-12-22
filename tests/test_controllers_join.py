@@ -68,7 +68,7 @@ class Source(unittest.TestCase):
         game = (APP / 'main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8')
         self.assertIn('padSetup(p.id); int pl = Native.deviceAdded(', game, 'the setup reaches the host before the controller takes a player')
         self.assertIn('for (int id : pads) padSetup(id);', game, 'a change on the page reaches a running game when it is back')
-        self.assertIn('Native.deviceSetup(id, s.map, s.dzLeft, s.dzRight, s.rangeLeft, s.rangeRight)', game)
+        self.assertIn('Native.deviceSetup(id, s.map, s.dzLeft, s.dzRight, s.rangeLeft, s.rangeRight, s.invert())', game)
         self.assertIn('PadSetup.RUMBLE[', (APP / 'main/java/dev/peanuts/app/Rumble.java').read_text(encoding='utf-8'))
         self.assertIn('"Controllers", true, () -> {', (APP / 'main/java/dev/peanuts/app/InGamePanel.java').read_text(encoding='utf-8'))
         self.assertIn('dev.peanuts.controllers.ControllersActivity.open(a, ', (APP / 'main/java/dev/peanuts/app/InGamePanel.java').read_text(encoding='utf-8'))

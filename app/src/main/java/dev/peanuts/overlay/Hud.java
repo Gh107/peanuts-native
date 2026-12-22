@@ -167,10 +167,8 @@ public final class Hud {
             float w = power(c, charging);
             if (!Float.isNaN(w)) rows.add(row(1, "Power", (charging ? "+" : "") + fmt("%.1f W", w), IconSpan.POWER, 0));
         }
-        if (has.test("battery") && batLevel >= 0) {
-            int lv = FrameStats.batteryLevel(batTemp);   // the battery's own temperature shows only when it is the problem, as in the pill
-            rows.add(row(1, "Battery", (lv > 0 && !Float.isNaN(batTemp) ? fmt("%.0f° ", batTemp) : "") + batLevel + "%", IconSpan.BATTERY, lv));
-        }
+        String battery = FrameStats.batteryText(has.test("battery"), batTemp, batLevel);
+        if (!battery.isEmpty()) rows.add(row(1, "Battery", battery, IconSpan.BATTERY, FrameStats.batteryLevel(batTemp)));
         if (has.test("memory")) {
             // Game: the app's own resident memory; RAM: the phone's used / total (" low" when it runs short)
             if (rss >= 0) rows.add(row(1, "Game", fmt("%.1f GB", rss / GIB), IconSpan.GAME, 0));
@@ -443,13 +441,12 @@ public final class Hud {
             int lv = t >= SocTemp.HOT ? 2 : t >= 70 ? 1 : 0;
             if (has.test("soc") || lv > 0) { icon(d, IconSpan.TEMP, lv); put(d, t + "°", secondary(lv), SECONDARY_SIZE, false); }
         }
-        if (batLevel >= 0) {
+        String battery = FrameStats.batteryText(has.test("battery"), batTemp, batLevel);
+        if (!battery.isEmpty()) {
             int lv = FrameStats.batteryLevel(batTemp);
-            if (has.test("battery") || lv > 0) {
-                icon(d, IconSpan.BATTERY, lv);
-                float w = has.test("power") ? power(c, charging) : Float.NaN;
-                put(d, (lv > 0 && !Float.isNaN(batTemp) ? String.format(Locale.ROOT, "%.0f° ", batTemp) : "") + batLevel + "%" + FrameStats.powerText(w, charging), secondary(lv), SECONDARY_SIZE, false);
-            }
+            icon(d, IconSpan.BATTERY, lv);
+            float w = has.test("power") ? power(c, charging) : Float.NaN;
+            put(d, battery + FrameStats.powerText(w, charging), secondary(lv), SECONDARY_SIZE, false);
         }
         if (memTotal > 0) {
             int lv = FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow);

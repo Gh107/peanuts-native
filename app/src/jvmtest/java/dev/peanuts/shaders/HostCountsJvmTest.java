@@ -35,6 +35,10 @@ public final class HostCountsJvmTest {
         int[] off = {1, 5, 0, 868};
         check(HostCounts.ready(off) == 0 && HostCounts.learned(off) == 5, "prewarm off: 0 ready, learned counted");
 
+        // what the start made ahead of the runs before's; an older host without the number: unknown
+        check(HostCounts.ahead(new int[]{1, 7, 239, 868, 232}) == 232, "made ahead at this start");
+        check(HostCounts.ahead(list) == HostCounts.UNKNOWN && HostCounts.ahead(null) == HostCounts.UNKNOWN, "no fifth number: unknown");
+
         // never a negative count from a host that misbehaves
         check(HostCounts.learned(new int[]{1, -3, -1, 0}) == 0 && HostCounts.ready(new int[]{1, -3, -1, 0}) == 0, "no negative counts");
 

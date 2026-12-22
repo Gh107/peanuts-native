@@ -6,9 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Requests for new games are not accepted.** Issues are for problems with the games and versions the app already supports (the [Supported games](https://github.com/igawa6/peanuts-native/blob/main/peanuts-docs/players/supported-games.md) list). An issue asking for a game, another version or DLC is closed.
+        **Requests for new games are not accepted.** See the full [Supported games](https://github.com/davdxpx/peanuts-kits#supported-games) table in `peanuts-kits`. Making a kit yourself? Open **Kit in progress** in [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose).
 
-        Thanks for the report. For a game that misbehaves while you play, use **Game problem**; for a build that fails, **Build problem**.
+        Thanks for the report. For a game-specific issue or kit update, use [peanuts-kits](https://github.com/davdxpx/peanuts-kits/issues/new/choose); for an app build pipeline failure, use **Build problem**.
         Never attach game files, keys, firmware or anything extracted from a game. Logs, saves and screenshots are fine. Write in English if you can; another language is fine too.
   - type: dropdown
     id: area

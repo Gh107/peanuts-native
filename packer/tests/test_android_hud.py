@@ -37,6 +37,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('{"graph", "Frame time graph and 1% low"},', o)
         self.assertIn('{"driver", "GPU driver"},', o)
         self.assertIn('&& !dev.peanuts.overlay.Hud.extra(ctx)) return null;', o)
+        self.assertIn("boolean classic = dev.peanuts.overlay.Hud.classic(ctx);", o)
+        self.assertIn("if (bat || !classic) readBattery();", o)
         self.assertIn('return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, charging, rss, memTotal, memAvail, memLow);', o)
         for f, ctx in (('MainActivity.java', 'this'), ('SidePanel.java', 'act')):
             t = (NX / f).read_text()
@@ -155,7 +157,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('noDot = !"classic".equals(Hud.style(p))', s)
         self.assertNotIn('noPower', s)
         self.assertIn('float w = has.test("power") ? power(c, charging) : Float.NaN;', h)
-        self.assertIn('Prefs.overlayItem(ctx, "power") && dev.peanuts.overlay.Hud.classic(ctx)', (NX / 'Overlay.java').read_text())
+        self.assertIn('Prefs.overlayItem(ctx, "power") && classic', (NX / 'Overlay.java').read_text())
         self.assertIn('{"power", "Power draw (W)"}', s.split('LABELS = {')[1].split('};')[0].splitlines()[11])   # LABELS[10]
         labels = set(re.findall(r'\{"(\w+)", "[^"]*"\}', s[s.index('LABELS = {'):s.index('};', s.index('LABELS = {'))]))
         for name in ('TABLE_MINIMAL', 'TABLE_NORMAL', 'TABLE_FULL', 'NORMAL'):
