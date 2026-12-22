@@ -2229,6 +2229,14 @@ typedef struct PnPresentConfig {
      * `DM_VK_PRESENT_TL_NO_PREWAIT`: skip CPU prewait under host-signalled timelines (default `false`).
      */
     bool tl_no_prewait;
+    /**
+     * `DM_VK_LATENCY_UNSUPPORTED`: `1` lets latency settings act on GPU drivers other than Turnip and Qualcomm's (default `false`: measure only).
+     */
+    bool latency_unsupported;
+    /**
+     * `DM_VK_LATENCY`: a latency setting or comparison run, 1 to 196 (default `0`: off).
+     */
+    uint8_t latency_mode;
 } PnPresentConfig;
 
 /**
