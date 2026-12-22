@@ -46,7 +46,6 @@
       "ceiling": 685,
       "exception": "upstream/dev intake ba5eb6f58a; PR 45 unpacking and safety checks"
     },
-    "engine/gfx/nvn/nvn_progkeys.h": 15,
     "engine/gfx/nvn/nvn_program.c": {
       "ceiling": 188,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -210,7 +209,6 @@
     "engine/gfx/vk_android/vka_hal.h": 259,
     "engine/gfx/vk_android/vka_imgdecl.h": 74,
     "engine/gfx/vk_android/vka_imgmem.c": 302,
-    "engine/gfx/vk_android/vka_livemap.h": 63,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
     "engine/gfx/vk_android/vka_mem.c": 2841,
     "engine/gfx/vk_android/vka_memu.c": 220,
@@ -228,7 +226,6 @@
     "engine/gfx/vk_android/vka_ovl.h": 31,
     "engine/gfx/vk_android/vka_pend.h": 50,
     "engine/gfx/vk_android/vka_perf.c": 473,
-    "engine/gfx/vk_android/vka_place.h": 132,
     "engine/gfx/vk_android/vka_placediag.h": {
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -271,9 +268,7 @@
     "engine/gfx/vk_android/vka_shadow.c": 990,
     "engine/gfx/vk_android/vka_shlib.h": 41,
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
-    "engine/gfx/vk_android/vka_smap.h": 76,
     "engine/gfx/vk_android/vka_soft.h": 56,
-    "engine/gfx/vk_android/vka_spanix.h": 155,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 32,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
@@ -473,7 +468,6 @@
     "engine/host/tests/t_android_imgmem.c": 51,
     "engine/host/tests/t_android_input.c": 395,
     "engine/host/tests/t_android_linger.c": 20,
-    "engine/host/tests/t_android_livemap.c": 65,
     "engine/host/tests/t_android_mapbudget.c": 97,
     "engine/host/tests/t_android_mavc.c": 197,
     "engine/host/tests/t_android_memu.c": 187,
@@ -484,7 +478,6 @@
     "engine/host/tests/t_android_panel.c": 258,
     "engine/host/tests/t_android_pckeep.c": 120,
     "engine/host/tests/t_android_pend_race.c": 97,
-    "engine/host/tests/t_android_place.c": 186,
     "engine/host/tests/t_android_placediag.c": {
       "ceiling": 88,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -514,9 +507,7 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_android_skipwarn.c": 67,
-    "engine/host/tests/t_android_smap.c": 92,
     "engine/host/tests/t_android_soft.c": 62,
-    "engine/host/tests/t_android_spanix.c": 346,
     "engine/host/tests/t_android_sparse_plain.c": 48,
     "engine/host/tests/t_android_spvpatch.c": 1297,
     "engine/host/tests/t_android_t2tpath.c": 40,
@@ -609,9 +600,7 @@
     "engine/host/tests/t_nro.c": 132,
     "engine/host/tests/t_nup_dump.c": 66,
     "engine/host/tests/t_nv.c": 34,
-    "engine/host/tests/t_nvn_ftix.c": 80,
     "engine/host/tests/t_nvn_levelof.c": 42,
-    "engine/host/tests/t_nvn_progkeys.c": 70,
     "engine/host/tests/t_nvn_progsnap.c": 246,
     "engine/host/tests/t_nvn_shpcache.c": 66,
     "engine/host/tests/t_oe.c": 288,

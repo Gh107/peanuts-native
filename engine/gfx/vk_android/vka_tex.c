@@ -219,8 +219,8 @@ static PnTexLive g_lv; static uint64_t g_live_gen;   // g_live_gen: raised when 
 // shape (vka_tex_get, same_shape) and for a GPU-written image over its storage (gpu_image_over) by walking every live image, and an image that went was looked for in the list
 // the same way: Mario Kart World's race starts make 750-1,100 textures in one frame beside 2,600 live images, 2-6 million image reads, in frames where the replay thread
 // spent 160-217 ms of its own CPU time (phone, Adreno 840 at a heat-capped 2.2 GHz; the walks' share was not measured: the [longframe] line's "new images" says it now)
-#define g_live (g_lv.v)      // (under g_tmu)
-#define g_nlive (g_lv.n)
+#define g_live g_lv.v      // (under g_tmu)
+#define g_nlive g_lv.n
 static void live_add(vka_img *im) { if (pn_tex_live_add(&g_lv, im, im->mem)) g_live_gen++; }   // caller holds g_tmu
 static void live_del(vka_img *im) { if (pn_tex_live_del(&g_lv, im)) g_live_gen++; }                // caller holds g_tmu; nothing when im is not live
 static vka_img *live_first(const uint8_t *mem, int *k) { return pn_tex_live_first(&g_lv, mem, k); }   // the live images whose storage starts at mem: the first, then live_next
