@@ -82,6 +82,17 @@ class CheckCDensityTest(unittest.TestCase):
         self.assertEqual(list(ccd.hunks(d)), [("engine/a.c", ["--n;"], [(3, "--n; m++;")]), ("engine/new.c", [], [(1, "int y;"), (2, "int z; int w;")])])
         self.assertEqual(ccd.problems(d), ["engine/a.c:3: 1 more statement(s) or condition(s) than the line it was (1 -> 2)"])   # a new file's lines are new
 
+    def test_generated_abi_header_is_skipped(self) -> None:
+        old = [
+            "int32_t pn_rg_ub_memo_find(const struct PnRgUbQueue *q,",
+            "                             uint64_t addr,",
+            "                             uint64_t size,",
+            "                             uint32_t seq);",
+        ]
+        new = ["int32_t pn_rg_ub_memo_find(struct PnRgUbQueue *q, uint64_t addr, uint64_t size, uint32_t seq);"]
+        self.assertEqual(ccd.problems(diff(old, new, path="engine/include/pn_rendergraph.h")), [])
+        self.assertTrue(ccd.problems(diff(old, new, path="engine/include/pn_rt_env.h")))
+
     def test_code(self) -> None:
         self.assertEqual(ccd.statements("for (;;) { x(); }"), 2)   # the loop and its call; the header's ';' are not statements
         self.assertEqual(ccd.statements("a = '\\'' ; /* ; */ b++;"), 2)

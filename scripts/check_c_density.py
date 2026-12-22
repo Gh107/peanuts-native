@@ -11,7 +11,8 @@ BASELINE lists the packed lines that reached the integration branch before this 
 was, until its owner splits the decision out; then its row goes (the list only shrinks).
   check_c_density.py [--base REF]           the working tree against its merge base with REF (else PN_BASE_REF, else the branch's upstream;
                                             with none of them nothing is compared); exit 1 listing each line
-  check_c_density.py --baseline-from REV    write BASELINE from each commit of REV..HEAD against its parent (the lines still in the tree)"""
+  check_c_density.py --baseline-from REV    write BASELINE from each commit of REV..HEAD against its parent (the lines still in the tree)
+Only engine/include/pn_*.h headers carrying the cbindgen marker are exempt, matching check_no_new_c_subsystems.py."""
 from __future__ import annotations
 
 import argparse
@@ -23,6 +24,11 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    from check_no_new_c_subsystems import is_generated_abi_header
+except ImportError:
+    from scripts.check_no_new_c_subsystems import is_generated_abi_header
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTS = {".c", ".cc", ".cxx", ".cpp", ".h", ".hh", ".hpp", ".hxx", ".inc"}   # as check_no_new_c_subsystems.py SOURCE_EXTS
@@ -129,10 +135,16 @@ def problems(diff: str) -> list[str]:
     return [f"{path}:{no}: {why}" for path, no, why, _ in findings(diff)]
 
 
+def is_generated_header(path: str) -> bool:
+    p = ROOT / path
+    return p.is_file() and is_generated_abi_header(path, p)
+
+
 def findings(diff: str) -> list[tuple[str, int, str, str]]:
     """(path, line number, why, the line) for each packed line of the diff"""
     out = []
     for path, old, new in hunks(diff):
+        if is_generated_header(path): continue
         so, sn = sum(map(statements, old)), sum(statements(t) for _, t in new)
         if so and sn * 2 <= so: continue   # code folded into fewer statements (a C body into one call): what the rule asks for
         free = set(range(len(old)))
