@@ -2,7 +2,7 @@
 
 Author: `davdxpx` (clean-room implementation in `rt-rendergraph` and `vka_gbar.c`).
 
-Status: Rust state machine with target-disjointness guard, opt-in `DM_VK_RG_RULES` gate (`PN_RG_RULE_B3_CLEAR_ONLY = 1 << 18`, `262144`, default OFF in `-1`), C ABI 1.13 header, thin `vka_gbar.c` wrappers, and caller wiring in `vka.h`, `vka_draw.c`, and `vka_exec.c` are implemented and unit-tested. On-device frame-time impact has not yet been measured on hardware.
+Status: Rust state machine with target-disjointness guard, opt-in `DM_VK_RG_RULES` gate (`PN_RG_RULE_B3_CLEAR_ONLY = 1 << 18`, `262144`, default OFF in `-1`), C ABI 1.13 header, thin `vka_gbar.c` wrappers, and caller wiring in `vka.h`, `vka_draw.c`, and `vka_exec.c` are implemented and unit-tested. On-device `core-0.1.6` (`24ce8a91a1`) SMO ABBA verification completed on AYN Odin 3 (Turnip and Qualcomm Stock) and Google Pixel 10 (PowerVR); Mali hardware ABBA and titles with heavy interstitial partial clears remain pending.
 
 ## Problem and Motivation
 
@@ -206,10 +206,17 @@ cargo clippy --manifest-path crates/Cargo.toml -p rt-rendergraph --all-targets -
 cargo fmt --manifest-path crates/Cargo.toml -p rt-rendergraph -- --check
 ```
 
-### Not Yet Verified on Device
+### Device Verification (`core-0.1.6`, `24ce8a91a1`)
 
-- No real-device ABBA frame-time or power measurements have been collected yet.
-- On-device validation across Qualcomm stock, Turnip, and Mali should confirm zero visual regressions and measure rule B3 overlap gains on titles with interstitial partial clears.
+Measured on 2026-12-21 with `DM_VK_RG_RULES=225152` (`0x36f80`, default) vs `487296` (`0x76f80`, default plus `PN_RG_RULE_B3_CLEAR_ONLY`) on *Super Mario Odyssey* (`0100000000010000`):
+
+- **AYN Odin 3 (`Turnip_Gen8_V39-patched`, ABBA, 110 s):** `PASS` (`0/0/0` faults), `60.74 -> 60.755 fps`, `p95 16.705 -> 16.66 ms`, `p99 16.91 -> 16.815 ms`, replay `4.375 -> 4.35 ms`, GPU p50 `6.375 -> 5.575 ms` (`-12.5%`), passes/barriers/quiet begins flat (`120 / 87 / 38.7` per frame), `0` new `[RED]`, spotless visuals.
+- **AYN Odin 3 (Qualcomm Stock `system`, ABBA, 110 s):** `PASS` (`0` device/game faults), `60.25 -> 59.8 fps` (`59.8` on runs 3 to 5, `60.7` on run 2), `p95 16.79 -> 16.885 ms`, `p99 16.935 -> 17.01 ms`, replay `9.5 -> 9.5 ms`, GPU p50 `6.0 -> 6.025 ms`, passes/barriers flat (`120 / 87`), `0` new `[RED]`.
+- **Google Pixel 10 (PowerVR `DXT-48-1536 MC1`, ABBA, 125 s):** runs 2 to 4 completed cleanly (`35.98 -> 36.26 to 36.54 fps`, `p95 33.49 -> 32.48 to 33.42 ms`, `p99 39.1 -> 36.85 to 37.46 ms`, replay `14.75 -> 14.675 ms`, GPU p50 `17.95 -> 17.95 ms`, passes/barriers `114/85.5 -> 114.25/85.25`, quiet begins `40.3 to 40.6` vs `40.3 to 40.7/f`, `0` new `[RED]`). Run 5 (baseline `225152`) hit an intermittent `SIGBUS (BUS_ADRALN)` at `pc=0x1 lr=main+0x749060` in guest thread `0x1018 'InitSystem'` right after prewarm completed (unrelated to the candidate rule).
+
+### Still Pending Before Default Promotion
+
+- On-device validation on real ARM Mali hardware and on titles with frequent interstitial partial clears should confirm rule B3 overlap gains before considering `PN_RG_RULE_B3_CLEAR_ONLY` for default `-1`.
 
 ## Author
 
