@@ -81,19 +81,8 @@ uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropert
 }
 static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name) { for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1; return 0; }
 static uint32_t read_ram_total_mb(void) {
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (!f) return 8192u;
-    char line[256];
-    uint32_t mb = 8192u;
-    while (fgets(line, sizeof line, f)) {
-        unsigned long kb = 0;
-        if (sscanf(line, "MemTotal: %lu kB", &kb) == 1 && kb > 0ul) {
-            mb = (uint32_t)((kb + 512ul) / 1024ul);
-            break;
-        }
-    }
-    fclose(f);
-    return mb ? mb : 8192u;
+    uint64_t kb = pn_hal_memory_sample(false).total >> 10;
+    return kb ? (uint32_t)((kb + 512) >> 10) : 8192u;
 }
 
 static void *completion_main(void *arg);
@@ -216,6 +205,16 @@ static void desc_lock_install(const char *driver_name) {
         VLOG("descriptor writes: %s (%s; driver %s, driver ID %d, version %s%s)", vka_desc_lock_on ? "one thread at a time" : "not serialized",
              set ? (vka_desc_lock_on ? "DM_VK_DESC_LOCK=1" : "DM_VK_DESC_LOCK=0") : vka_hal_defaults()->qcom_old ? "Qualcomm's driver before 512.800" : "driver default", driver_name && *driver_name ? driver_name : "?", V.driver_id,
              V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ? ver : "n/a", vka_hal_defaults()->qcom_old ? ", before 512.800" : "");
+}
+// DM_VK_PUSH_STORAGE, on with the same driver, which seems to write to a push set's storage it has freed (crates/rt-gpu-hal push_storage.rs). Before the first command pool
+static void push_storage_install(void) {
+#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
+    const struct PnEngineConfig *cfg = vka_rt_cfg();
+    int sw = cfg ? cfg->dev.push_storage : -1;
+#else
+    int sw = -1;
+#endif
+    pn_hal_push_storage_install((void **)&vk.vkCreateCommandPool, (void **)&vk.vkDestroyCommandPool, sw, vka_hal_defaults()->qcom_old);
 }
 
 static int init_once(void) {
@@ -572,6 +571,7 @@ static int init_once(void) {
     VLOG("attachment feedback loops (VK_EXT_attachment_feedback_loop_layout + _dynamic_state): %s", V.fb_loop ? "on: a draw sampling its own attachment says so (DM_VK_FB_LOOP=0: off)" :
          x_fbl ? "extensions without the features" : !want_fbl ? "off (DM_VK_FB_LOOP=0 or DM_VK_NO_FB_LOOP=1)" : "not on this device");
     fp_wrap_compiles();
+    push_storage_install();
     wd_wrap();
     vka_shader_addr64_hook(f2.features.shaderInt64);   // PEANUTS: under the pool-reads hook (vka_shader.c csm_addr64)
     vka_shader_pfb_hook();   // (over the FPCR wrapper: the module it makes is the rewritten one)

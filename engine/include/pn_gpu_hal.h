@@ -2014,6 +2014,30 @@ void pn_hal_fit_rect(int32_t ew,
                      int32_t *out_r);
 
 /**
+ * Gives every command pool made from here on `push_storage.rs`'s callbacks, by replacing `vkCreateCommandPool` and
+ * `vkDestroyCommandPool` in the replay's function table, and logs the choice. Call it before the first pool is made.
+ * `sw` is `DM_VK_PUSH_STORAGE`: 0 off, 1 on with any driver, 2 check mode, -1 unset (on where `qcom_old`). Unset with
+ * another driver it does nothing and logs nothing.
+ *
+ * # Safety
+ * `create` and `destroy` point to the table's entries for those two functions, which are null or the driver's.
+ */
+void pn_hal_push_storage_install(void **create,
+                                 void **destroy,
+                                 int32_t sw,
+                                 bool qcom_old);
+
+/**
+ * Appends the counters since the start to the text in `out` (the log's `descriptors:` line); nothing while the
+ * callbacks are not in use. In check mode it compares the blocks held back first.
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes with a NUL-terminated text.
+ */
+void pn_hal_push_storage_stats(char *out,
+                               uintptr_t cap);
+
+/**
  * Returns `1` if `r` holds [`PN_HAL_TLSIG_N`] or more entries, else `0`.
  * Returns `0` when `r` is null.
  *

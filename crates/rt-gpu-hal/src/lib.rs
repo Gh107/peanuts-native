@@ -19,6 +19,7 @@ pub mod pace;
 pub mod panel;
 pub mod prep_guard;
 pub mod present_policy;
+pub mod push_storage;
 pub mod tlsig;
 
 pub use adaptive::{
@@ -68,6 +69,7 @@ pub use present_policy::{
     pn_hal_acq_timeout, pn_hal_fit_rect, pn_hal_fit_size, pn_hal_pick_present_mode,
     PN_HAL_ACQ_TIMEOUTS, PN_VK_PRESENT_MODE_FIFO_KHR, PN_VK_PRESENT_MODE_MAILBOX_KHR,
 };
+pub use push_storage::{pn_hal_push_storage_install, pn_hal_push_storage_stats};
 pub use tlsig::{
     pn_hal_tlsig_empty, pn_hal_tlsig_full, pn_hal_tlsig_note, pn_hal_tlsig_pop, pn_hal_tlsig_push,
     pn_hal_tlsig_take, PnHalTlsigEnt, PnHalTlsigRing, PnHalTlsigSeen, PN_HAL_TLSIG_N,

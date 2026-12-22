@@ -62,9 +62,13 @@ exclude = [
     "VK_DRIVER_ID_MESA_TURNIP",
     "VK_DRIVER_ID_MESA_PANVK",
     "VK_DRIVER_ID_SAMSUNG_PROPRIETARY",
-    # libc's, declared in compat.rs for pn_compat_spirv's buffers
+    # libc's, declared in compat.rs for pn_compat_spirv's buffers and in push_storage.rs
     "malloc",
     "free",
+    "calloc",
+    "c_free",
+    "posix_memalign",
+    "malloc_usable_size",
 ]
 
 [enum]

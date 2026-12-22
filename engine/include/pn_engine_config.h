@@ -2059,6 +2059,10 @@ typedef struct PnVulkanDevConfig {
      */
     int32_t desc_lock;
     /**
+     * `DM_VK_PUSH_STORAGE`: `-1` = auto (Qualcomm's driver before 512.800), `0` = off, `1` = on, `2` = check mode.
+     */
+    int32_t push_storage;
+    /**
      * `DM_VK_MESH`: `-1` = auto (`!(mesh_ext && driver_id == QCOM)`), `0` = off, `1` = on.
      */
     int32_t mesh;

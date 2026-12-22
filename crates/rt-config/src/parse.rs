@@ -450,6 +450,11 @@ impl PnEngineConfig {
         {
             self.dev.desc_lock = i32::from(i != 0);
         }
+        if let Some(v) = get_nonempty("DM_VK_PUSH_STORAGE")
+            && let Some(i) = parse_c_i32(&v)
+        {
+            self.dev.push_storage = if i == 2 { 2 } else { i32::from(i != 0) };
+        }
         if let Some(v) = get_nonempty("DM_VK_MESH")
             && let Some(i) = parse_c_i32(&v)
         {

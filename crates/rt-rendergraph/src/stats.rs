@@ -93,7 +93,7 @@ static UNP_PREV: Mutex<[u64; 6]> = Mutex::new([0; 6]);
 static DFEED_PREV: Mutex<u64> = Mutex::new(0);
 static BAR_PREV: Mutex<[u64; 3]> = Mutex::new([0; 3]);
 static OQ_PREV: Mutex<[u64; 9]> = Mutex::new([0; 9]);
-static DRV_MEMO_PREV: Mutex<[u64; 6]> = Mutex::new([0; 6]);
+static DRV_MEMO_PREV: Mutex<[u64; 8]> = Mutex::new([0; 8]);
 static TBUF_PREV: Mutex<[u64; 6]> = Mutex::new([0; 6]);
 
 unsafe fn write_cstr(text: &str, out: *mut c_char, cap: usize) {
@@ -536,6 +536,8 @@ pub unsafe extern "C" fn pn_rg_format_drv_memo_stats(
         let m = delta(c[1], &mut prev[1]);
         let sk = delta(c[2], &mut prev[2]);
         let pu = delta(c[3], &mut prev[3]);
+        let dw = delta(c[4], &mut prev[6]);
+        let da = delta(c[5], &mut prev[7]);
         if h == 0 && m == 0 && sk == 0 && pu == 0 {
             return;
         }
@@ -551,8 +553,8 @@ pub unsafe extern "C" fn pn_rg_format_drv_memo_stats(
             } else {
                 0.0
             },
-            if c[5] != 0 {
-                100.0 * c[4] as f64 / c[5] as f64
+            if da != 0 {
+                100.0 * dw as f64 / da as f64
             } else {
                 0.0
             }
@@ -1056,7 +1058,7 @@ mod tests {
             "; depth draws 10: test 8 write 5 ops 1:2 3:6, direction flips 1, writes with ALWAYS/NOT_EQUAL 2, stencil 3, bias 4, discard 5, clears in a pass 6, passes begun 7 (8 with a depth clear), game barriers kept 9, timestamps in a pass 10"
         );
 
-        let _ = DRV_MEMO_PREV.lock().map(|mut p| *p = [0; 6]);
+        let _ = DRV_MEMO_PREV.lock().map(|mut p| *p = [0; 8]);
         let dm = [3u64, 1, 1, 1, 1, 2, 10, 4];
         unsafe { pn_rg_format_drv_memo_stats(dm.as_ptr(), true, buf.as_mut_ptr(), buf.len()) };
         let sdm = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
@@ -1068,6 +1070,13 @@ mod tests {
         );
         unsafe { pn_rg_format_drv_memo_stats(dm.as_ptr(), true, buf.as_mut_ptr(), buf.len()) };
         assert_eq!(buf[0], 0);
+        // 1 of 4 descriptors since the last line, whatever the totals say
+        let dm = [3u64, 1, 1, 2, 2, 6, 10, 4];
+        unsafe { pn_rg_format_drv_memo_stats(dm.as_ptr(), false, buf.as_mut_ptr(), buf.len()) };
+        let sdm = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert!(sdm.ends_with("wrote 25 % of their descriptors"), "{sdm}");
 
         unsafe {
             pn_rg_format_rcl_side(

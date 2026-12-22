@@ -43,6 +43,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_GUEST_FPCR",
     "DM_VK_COMPILE_TRACE",
     "DM_VK_DESC_LOCK",
+    "DM_VK_PUSH_STORAGE",
     "DM_VK_VALIDATE",
     "DM_VK_MESH",
     "DM_VK_DEVICE_FAULT",
@@ -445,6 +446,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
 
     // PnVulkanDevConfig
     assert_eq!(cfg.dev.desc_lock, -1);
+    assert_eq!(cfg.dev.push_storage, -1);
     assert_eq!(cfg.dev.mesh, -1);
     assert_eq!(cfg.dev.mesh_emu, -1);
     assert_eq!(cfg.dev.vin_dyn, -1);
@@ -609,6 +611,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     let mut env = HashMap::<String, String>::new();
     // Dev overrides
     env.insert("DM_VK_DESC_LOCK".into(), "0".into());
+    env.insert("DM_VK_PUSH_STORAGE".into(), "2".into());
     env.insert("DM_VK_MESH".into(), "1".into());
     env.insert("DM_VK_MESH_EMU".into(), "0".into());
     env.insert("DM_VK_VIN_DYN".into(), "false".into());
@@ -756,6 +759,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
 
     // Dev assertions
     assert_eq!(cfg.dev.desc_lock, 0);
+    assert_eq!(cfg.dev.push_storage, 2);
     assert_eq!(cfg.dev.mesh, 1);
     assert_eq!(cfg.dev.mesh_emu, 0);
     assert_eq!(cfg.dev.vin_dyn, 0);

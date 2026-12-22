@@ -63,7 +63,7 @@ struct lsfg_chain {
 };
 
 // Entry points the replay's table (vka.h) does not carry
-#define LSFG_FNS(X) X(vkDestroyPipeline) X(vkDestroyPipelineLayout) X(vkDestroyDescriptorSetLayout) X(vkDestroyDescriptorPool) X(vkDestroyCommandPool)
+#define LSFG_FNS(X) X(vkDestroyPipeline) X(vkDestroyPipelineLayout) X(vkDestroyDescriptorSetLayout) X(vkDestroyDescriptorPool)
 static struct { LSFG_FNS(VKA_DECL) } lk;
 static int lk_load(void) {
     static int state;
@@ -581,7 +581,7 @@ void lsfg_chain_free(lsfg_chain *c) {
     for (int i = 0; i < GAMMA_STAGES; i++) pass_free(&c->gamma_pass[i]);
     for (int i = 0; i < DELTA_STAGES; i++) pass_free(&c->delta_pass[i]);
     if (c->pool) lk.vkDestroyDescriptorPool(V.dev, c->pool, NULL);
-    if (c->cpool) lk.vkDestroyCommandPool(V.dev, c->cpool, NULL);
+    if (c->cpool) vk.vkDestroyCommandPool(V.dev, c->cpool, NULL);
     if (c->samp) vk.vkDestroySampler(V.dev, c->samp, NULL);
     if (c->samp_border) vk.vkDestroySampler(V.dev, c->samp_border, NULL);
     if (c->samp_edge) vk.vkDestroySampler(V.dev, c->samp_edge, NULL);

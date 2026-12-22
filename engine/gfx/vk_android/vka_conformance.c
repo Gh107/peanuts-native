@@ -1834,7 +1834,7 @@ static conf_status_t run_fg_chain_smoke(ANativeWindow *w, conf_res_t *out) {
         }
     }
 
-    PFN_vkDestroyCommandPool pfn_destroy_cp = (PFN_vkDestroyCommandPool)vk.vkGetDeviceProcAddr(V.dev, "vkDestroyCommandPool");
+    PFN_vkDestroyCommandPool pfn_destroy_cp = vk.vkDestroyCommandPool;   // the table's: it passes what the pool was made with
     PFN_vkResetCommandPool pfn_reset_cp = (PFN_vkResetCommandPool)vk.vkGetDeviceProcAddr(V.dev, "vkResetCommandPool");
     lsfg_modules mods = {0};
     mods.n = LSFG_NMODULES;

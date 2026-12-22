@@ -2267,7 +2267,7 @@ static uint64_t g_pd_skip, g_pd_push, g_pd_skip_all, g_pd_push_all, g_pd_delta_w
 void vka_drv_memo_stats(char *b, size_t n) {
     uint64_t c[8] = {g_dm_hit, g_dm_miss, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all, atomic_load_explicit(&vka_desc_lock_calls, memory_order_relaxed), atomic_load_explicit(&vka_desc_lock_waits, memory_order_relaxed)};
     pn_rg_format_drv_memo_stats(c, vka_desc_lock_on != 0, b, n);
-    g_pd_delta_w = g_pd_delta_all = 0;
+    pn_hal_push_storage_stats(b, n);
 }
 static VkWriteDescriptorSet g_dw[VKA_DESC_MAX] /* PEANUTS */; static uint32_t g_dwn;   // the writes that changed (push_same returns 2)
 static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {
