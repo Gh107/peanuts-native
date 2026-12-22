@@ -12,6 +12,7 @@ HARNESS = r'''
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@ HARNESS = r'''
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#include "pn_rt_env.h"
 
 #define pthread_setname_np(t, n) ((void)0)
 #define VKA_NSTAGE 8
@@ -47,11 +49,15 @@ static int vka_classic_rp(void) { return 0; }
 static int pso_live_pso_prefetch_mode(void) { return atomic_load(&g_prefetch_mode); }
 #define PSO_LIVE_GET(field, def) ((void)(def), pso_live_##field())
 static void vka_fp_host(const char *n) { (void)n; }
-static void pause_point(int spec) { assert(spec == 1); }   // work done ahead
-static const char *pn_env_get(const char *k) { (void)k; return NULL; }
-static uint64_t pn_mem_total_mb_cached(void) { return 12288; }
-// (crates/rt-pso pso_cache.rs turns it off on a device with little memory, and tests that)
-static int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t mode, _Bool set, uint64_t mb) { assert(!set && mb == 12288); return mode; }
+static void pause_point(int spec) { assert(spec == 1); }   // the prefetch is work done ahead
+static _Atomic uint64_t g_ram_mb = 12288;
+static uint64_t pn_mem_total_mb_cached(void) { return atomic_load(&g_ram_mb); }
+// crates/rt-pso's rule (tested there): nothing ahead by default on a phone with less than 6 GB. Counts its calls: one per pass of pf_main
+static _Atomic uint32_t g_mode_calls = 0;
+static int32_t pn_pso_prewarm_prefetch_mode_for_ram(int32_t mode, bool set, uint64_t ram_mb) {
+    atomic_fetch_add(&g_mode_calls, 1);
+    return !set && ram_mb && ram_mb < 6144 ? 0 : mode;
+}
 static void pc_open(void) {}
 static int vka_depth_zero(void) { return 1; }
 static int gate_enter(int frame, uint64_t key) { (void)frame; (void)key; return 0; }
@@ -81,7 +87,8 @@ static size_t g_pl_cap = 0, g_pl_n = 0;
 static pthread_mutex_t g_pl_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static int prog_parts(const lrec *r, int is_prep) {
-    (void)r; assert(!is_prep);
+    (void)r;
+    assert(!is_prep);
     atomic_fetch_add(&g_prog_parts_calls, 1);
     return 1;
 }
@@ -186,6 +193,17 @@ int main(void) {
     assert(atomic_load(&g_prog_parts_calls) == 14);
     assert(atomic_load(&g_usleep_total_us) == 0);
 
+    /* 5. A phone with little memory records without compiling, and the thread sleeps while the record stays pending */
+    atomic_store(&g_ram_mb, 4096);
+    atomic_store(&g_prefetch_mode, 1);
+    { lrec r = make_rec(15); pf_push(&r, 1); }
+    assert(wait_eq_size(NULL, 15, 1000));
+    nanosleep(&ts, NULL);
+    uint32_t calls = atomic_load(&g_mode_calls);
+    nanosleep(&ts, NULL);
+    assert(atomic_load(&g_mode_calls) - calls < 5);
+    assert(atomic_load(&g_prog_parts_calls) == 14);
+
     return 0;
 }
 '''
@@ -211,7 +229,7 @@ class PsoPfPacingTests(unittest.TestCase):
             src, exe = path / 'test.c', path / 'test'
             src.write_text(c_src)
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                            '-Wno-parentheses', '-Wno-unused-function', '-pthread', '-fsanitize=address,undefined',
+                            '-Wno-parentheses', '-Wno-unused-function', '-I' + str(ROOT / 'engine/include'), '-pthread', '-fsanitize=address,undefined',
                             str(src), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], cwd=td, check=True)
 

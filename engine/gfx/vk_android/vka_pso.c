@@ -3328,6 +3328,7 @@ static void pf_pace_sleep(uint64_t sl_us) {
         usleep((useconds_t)(rem_us > 10000 ? 10000 : rem_us ? rem_us : 1));
     }
 }
+static int pf_mode_now(void) { return pn_pso_prewarm_prefetch_mode_for_ram(PSO_LIVE_GET(pso_prefetch_mode, 1), pn_env_get("DM_VK_PSO_PREFETCH") != NULL, pn_mem_total_mb_cached()); }   // one rule for the wait and the work below, or pf_main spins on a phone with little memory
 static void *pf_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-psopre"); vka_fp_host("vk-psopre");
     setpriority(PRIO_PROCESS, 0, 10);
@@ -3336,14 +3337,13 @@ static void *pf_main(void *a) {
         pthread_mutex_lock(&g_pf_mu);
         while (!g_pf_head) {
             pthread_mutex_lock(&g_pl_mu); size_t nl = g_nlearn; pthread_mutex_unlock(&g_pl_mu);
-            int do_prep = V.dev && gpl_on() && (g_pcl || (atomic_load(&g_pcl_ig) && g_pcl_dt)) && !vka_classic_rp() && PSO_LIVE_GET(pso_prefetch_mode, 1);   // PEANUTS: no parts under classic render passes (#3127)
+            int do_prep = V.dev && gpl_on() && (g_pcl || (atomic_load(&g_pcl_ig) && g_pcl_dt)) && !vka_classic_rp() && pf_mode_now();   // PEANUTS: no parts under classic render passes (#3127)
             if (do_prep && atomic_load(&g_learn_done) < nl) break;
             pthread_cond_wait(&g_pf_cv, &g_pf_mu);
         }
         pthread_mutex_unlock(&g_pf_mu);
         pf_drain();
-        int pf_mode = PSO_LIVE_GET(pso_prefetch_mode, 1);
-        pf_mode = pn_pso_prewarm_prefetch_mode_for_ram(pf_mode, pn_env_get("DM_VK_PSO_PREFETCH") != NULL, pn_mem_total_mb_cached());
+        int pf_mode = pf_mode_now();
         if (!V.dev || !gpl_on() || !(g_pcl || (atomic_load(&g_pcl_ig) && g_pcl_dt)) || vka_classic_rp() || !pf_mode) continue;   // PEANUTS: drained into the learned list above, compiled only with dynamic rendering (#3127)
         pthread_mutex_lock(&g_pl_mu); size_t nl = g_nlearn; pthread_mutex_unlock(&g_pl_mu);
         if (atomic_load(&g_learn_done) >= nl) continue;
