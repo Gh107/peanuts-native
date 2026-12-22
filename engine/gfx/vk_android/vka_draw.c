@@ -964,6 +964,7 @@ static int rp_keeps_color_store(uint8_t rmask, uint8_t img_mask) {
 // PEANUTS(upstream-candidate) end
 // Opens the pass over the bound targets: 0 = it cannot (no target can be an attachment), logged
 static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d);
+static vka_shader *g_fs_sub;   // set while prepass_draw draws: the pixel shader in place of the bound one, and no mesh_cut
 static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int same_targets, int *l6_out) {   // PEANUTS(upstream-candidate): share the draw's target comparison
     if (!g_cb) return 0;
     uint8_t rmask = 0; int rw_img = walk_has_rw_img();   // PEANUTS(upstream-candidate)
@@ -3431,7 +3432,6 @@ typedef struct {
     ds_st ds; uint32_t st_vmask[2], st_wmask[2], st_ref[2]; poly_st poly; p_poly_offset po; int depth_clamp; color_st color; float alpha_ref; ms_st ms;
 } prepass_snap;
 static prepass_snap g_pps[32]; static uint64_t g_pps_seq;   // the prepass draws last seen, by pair and indirect record
-static vka_shader *g_fs_sub;   // set while prepass_draw draws: the pixel shader in place of the bound one, and no mesh_cut
 static int g_sub_drawn;        // prepass_draw's draw got as far as its draw command
 static int g_pp_side;          // set while prepass_side draws: no mesh_cut
 static void prepass_note(const vka_dstate *d, int i, uint64_t ind, vka_shader *fs) {
