@@ -85,7 +85,7 @@ pub use pool_policy::{
 };
 pub use seg_linger::{
     PN_MEM_LINGER_MAP_PRESSURE_CUTOFF, PN_MEM_LINGER_TRIM_CUTOFF, PnSegLingerCfg,
-    PnSegLingerDecision, SegLinger,
+    PnSegLingerDecision, SegLinger, should_evict_for_cover,
 };
 pub use shadow::{
     MemShadow, PN_MEM_SH_DROP_DEAD, PN_MEM_SH_DROP_PRESSURE, PN_MEM_SH_SHAPE_1D,

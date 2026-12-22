@@ -32,6 +32,19 @@ pub const PN_MEM_LINGER_TRIM_CUTOFF: i32 = 10;
 /// Map-count percentage at or above which lingering is disabled and all entries are evicted.
 pub const PN_MEM_LINGER_MAP_PRESSURE_CUTOFF: u32 = 65;
 
+/// Returns `true` when a lingering (`refs == 0`) segment `[seg_lo, seg_hi)` overlaps
+/// `[req_lo, req_hi)` and does not match it exactly.
+///
+/// Evicting any non-exact overlapping linger segment (including segments strictly inside
+/// `[req_lo, req_hi)`) prevents `cover()` from fragmenting the requested range into multiple
+/// page-split segments, while exact matches remain eligible for reuse.
+pub fn should_evict_for_cover(seg_lo: u64, seg_hi: u64, req_lo: u64, req_hi: u64) -> bool {
+    if seg_hi <= seg_lo || req_hi <= req_lo {
+        return false;
+    }
+    seg_lo < req_hi && seg_hi > req_lo && (seg_lo != req_lo || seg_hi != req_hi)
+}
+
 /// Policy inputs supplied on segment release.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -706,5 +719,29 @@ mod tests {
         assert_eq!(removed, 2);
         assert_eq!(l.stats().2, 16 * MIB);
         assert_eq!(l.stats().3, 2);
+    }
+
+    #[test]
+    fn should_evict_for_cover_cases() {
+        // Exact match is reused (not evicted).
+        assert!(!should_evict_for_cover(0x1000, 0x3000, 0x1000, 0x3000));
+        // Disjoint and merely touching segments are not evicted.
+        assert!(!should_evict_for_cover(0x0000, 0x1000, 0x2000, 0x3000));
+        assert!(!should_evict_for_cover(0x0000, 0x1000, 0x1000, 0x3000));
+        assert!(!should_evict_for_cover(0x3000, 0x4000, 0x1000, 0x3000));
+        assert!(!should_evict_for_cover(0x4000, 0x5000, 0x1000, 0x3000));
+        // Extending left, right, or both sides is evicted.
+        assert!(should_evict_for_cover(0x0000, 0x2000, 0x1000, 0x3000));
+        assert!(should_evict_for_cover(0x2000, 0x4000, 0x1000, 0x3000));
+        assert!(should_evict_for_cover(0x0000, 0x4000, 0x1000, 0x3000));
+        // Strictly inside (aligned left, aligned right, or middle) is evicted to avoid splits.
+        assert!(should_evict_for_cover(0x1000, 0x2000, 0x1000, 0x3000));
+        assert!(should_evict_for_cover(0x2000, 0x3000, 0x1000, 0x3000));
+        assert!(should_evict_for_cover(0x2000, 0x3000, 0x1000, 0x4000));
+        // Empty or inverted intervals never trigger eviction.
+        assert!(!should_evict_for_cover(0x2000, 0x2000, 0x1000, 0x3000));
+        assert!(!should_evict_for_cover(0x3000, 0x1000, 0x1000, 0x3000));
+        assert!(!should_evict_for_cover(0x1000, 0x2000, 0x2000, 0x2000));
+        assert!(!should_evict_for_cover(0x1000, 0x2000, 0x3000, 0x1000));
     }
 }

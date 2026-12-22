@@ -1793,6 +1793,7 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
+void vka_mem_buf_join(uint64_t addr, uint64_t len);
 static int vwin_prep_all(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, VkCommandBuffer cb, int *has_gm);
 static uint64_t sb_sparse_run(uint64_t addr, uint64_t want, int is_rw, uint64_t run, VkBuffer *b, VkDeviceSize *o) {
     uint64_t ph;
@@ -1808,22 +1809,21 @@ static uint64_t sb_sparse_run(uint64_t addr, uint64_t want, int is_rw, uint64_t 
 // 64 floats there: the average came out 64 times too small, the eye adaptation settled near zero and every 3D scene washed out to white. The declared size still picks
 // a virtual pool's sparse window below (want), so a buffer across several runs of physical memory binds as before
 static int ssbo_desc(uint64_t addr, uint64_t size, int is_rw, VkDescriptorBufferInfo *bi) {
-    VkBuffer b; VkDeviceSize o;
+    VkBuffer b; VkDeviceSize o; uint64_t ph;
     uint64_t want = size;   // the declared size: the sparse window below
     if (DRAW_CFG_GET(sb_unbounded, 1)) size = 0;
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     // PEANUTS: a range of a virtual pool across several runs of physical memory, as one sparse buffer. Only an address that is in a virtual pool: any other buffer keeps the
     // first run (or, not placed, is counted below), so games without virtual pools bind as before (nvn_sparse_run is 0 at once while no virtual pool exists)
     run = sb_sparse_run(addr, want, is_rw, run, &b, &o);
+    if (want && run && run < want && nvn_sparse_run(addr, 1, &ph) <= 0) vka_mem_buf_join(addr, want);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
     ub_trk_add(addr, run);
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
-// Per-submission memo for graphics driver segments (c0, c2, push bank) and gmem table (DM_VK_DRV_MEMO, default 1).
-// Reset at submission start (vka_draw_sub_begin); indirect dispatches bypass this because the GPU writes c0 counts.
 typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
-enum { DM_WAYS = 4 };
+enum { DM_WAYS = 4 };   // per-submission memo for c0/c2/push/gmem (DM_VK_DRV_MEMO, default 1; indirect bypasses)
 static struct { int valid; uint64_t use; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3][DM_WAYS];   // k: what the bytes were filled from (drv_key)
 static struct { int valid; vka_gmem_gen_t gen; vka_span s; } g_gm;   // PEANUTS: segment + sparse pair gen
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)

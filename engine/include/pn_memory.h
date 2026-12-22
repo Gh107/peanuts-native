@@ -2263,6 +2263,15 @@ struct PnSegLingerDecision pn_mem_linger_on_release(uint64_t lo,
 bool pn_mem_linger_claim(uint64_t lo);
 
 /**
+ * Returns `true` when a lingering (`refs == 0`) segment `[seg_lo, seg_hi)` overlaps
+ * `[req_lo, req_hi)` and does not match it exactly.
+ */
+bool pn_mem_linger_evict_for_cover(uint64_t seg_lo,
+                                   uint64_t seg_hi,
+                                   uint64_t req_lo,
+                                   uint64_t req_hi);
+
+/**
  * Removes all lingering entries overlapping `[lo, hi)`. Returns how many were removed.
  */
 size_t pn_mem_linger_remove_range(uint64_t lo, uint64_t hi);
