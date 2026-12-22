@@ -16,6 +16,7 @@
 #include "vka_rcgpu.h"   // PEANUTS: DM_VK_RC_GPU
 #include "vka_hal.h"
 #include "../../include/pn_texture.h"
+#include "../../include/pn_vk_backend.h"
 void vka_vwin_flush_dirty(VkCommandBuffer cb);
 void pn_mem_vw_invalidate_gathered(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -65,7 +66,7 @@ static int g_chunk_draws = -1, g_chunk_first, g_nx; static uint64_t g_chunk_d0; 
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
-typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; } pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers)
+typedef PnVkbEffect pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers)
 static pop *g_post; static int g_npost, g_postcap;
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
 static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
@@ -193,6 +194,7 @@ void gpb_set_frame(uint64_t f) {
     }
 }
 uint64_t vka_frame(void) { return g_frame; }
+uint64_t vka_sub_frame(void) { return g_job_frame_set ? g_job_frame : g_frame; }
 void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns) { *ops = g_stat_ops; *subs = g_n_sub; *rec_ns = g_rec_ns; }
 void gpb_stats(uint64_t *passes, uint64_t *draws) { if (passes) *passes = g_stat_ops; if (draws) *draws = g_stat_draws; }
 void gpb_prepare(void) { vka_init(); }
@@ -229,6 +231,7 @@ void vka_rp_prog_forget(const prog_t *p, uint64_t serial) {
 static void post(pop o) {
     if (g_npost == g_postcap) { g_postcap = g_postcap ? g_postcap * 2 : 64; g_post = realloc(g_post, (size_t)g_postcap * sizeof *g_post); }
     g_post[g_npost++] = o;
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_effect(&o);
 }
 
 // Samples-passed queries cannot span passes. Close before clears, reports, resets and pass ends.
@@ -427,23 +430,8 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
     }
     if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0) for (int i = 0; i < n; i++) if (ops[i].kind == 2 && ops[i].type == NVN_COUNTER_TYPE_TIMESTAMP) {
         VLOG("sync done: %d reports written at %.2f ms (the submission's GPU work done)", n, ms_now()); break; }
-    // DM_VK_TS_LOG=<submissions>: what the game reads from its timestamp reports: per submission with reports, its completion time (ms on the guest clock, mod 100 s) and each
-    // report's type, address and time relative to the completion (negative: earlier), as written into memory below
-    static _Atomic int tslog = -1, tslog_init = 0;
-    if (!atomic_load_explicit(&tslog_init, memory_order_acquire)) {
-        int init_val = EXEC_CFG_I32(exec.ts_log, 0);
-        int expected = -1;
-        atomic_compare_exchange_strong(&tslog, &expected, init_val);
-        atomic_store_explicit(&tslog_init, 1, memory_order_release);
-    }
-    int tsl = atomic_load(&tslog);
-    if (tsl > 0) { char b[700], lb[160]; int k = 0, nt = 0, shown = 0; uint64_t first = 0, last = 0; lb[0] = 0;
-        for (int i = 0, q = 0; i < n; i++) if (ops[i].kind == 2) { uint64_t tk = ticks; double gms = -1; if (ops[i].v && g_sqp && q < nq) { gms = (double)(tmax - gq[q]) * g_sq_ns / 1e6; uint64_t back = (uint64_t)((double)(tmax - gq[q]) * g_sq_ns); tk = pn_sched_gpu_ticks_from_ns(g > back ? g - back : 0); } q += ops[i].v ? 1 : 0;
-            if (ops[i].type != NVN_COUNTER_TYPE_TIMESTAMP && ops[i].type != NVN_COUNTER_TYPE_TIMESTAMP_TOP) continue;
-            uint64_t ns = pn_sched_gpu_ticks_to_ns(tk); if (!nt) first = ns; last = ns; nt++;
-            char one[160]; snprintf(one, sizeof one, " [%s %#llx %+.2f%s%s slot %d gpu-%.2f]", ops[i].type == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? "top" : "bot", (unsigned long long)ops[i].addr, ((double)ns - (double)pn_sched_gpu_ticks_to_ns(ticks)) / 1e6, ops[i].v ? "" : " completion", "", ops[i].v ? (int)((ops[i].v - 1) / SEGQ) : -1, gms);
-            if (shown < 4) { shown++; k += snprintf(b + k, sizeof b - (size_t)k, "%s", one); } snprintf(lb, sizeof lb, "%s", one); }
-        if (nt && atomic_fetch_sub(&tslog, 1) > 0) VLOG("ts log: submission completes at %.2f ms, %d timestamp reports spanning %.2f ms (%s):%s ... last%s", fmod((double)g / 1e6, 100000.0), nt, (double)(last - first) / 1e6, g_sqp ? "segment" : "submission", b, lb); }
+    PnVkbTsLog tl = {.effects = ops, .count = (size_t)n, .times = gq, .time_count = (size_t)nq, .latest = tmax, .ns_per_tick = g_sq_ns, .done_ns = g, .per_slot = SEGQ, .segments = g_sqp != VK_NULL_HANDLE};
+    pn_vkb_ts_log(&tl);   // DM_VK_TS_LOG
     for (int i = 0, q = 0; i < n; i++) {
         if (ops[i].kind == 4) { atomic_store(&g_rc_done, ops[i].addr); continue; }   // DM_VK_RC_LOG: this submission's reports up to here are written
         if (ops[i].kind == 7) { vka_shadow_sync_post(ops[i].addr); continue; }
@@ -928,6 +916,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (!r && !signal && g_slot[ks].vf) g_slot[ks].vf_on = 1;   // (no fence made: the slot waits for the timeline, as a signalled one)
     g_t_cm_sub += now_ns() - tc1;
     g_hrec[fence % NHREC].sub_ns = now_ns();
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_queued(fence);
     g_slot[(g_slot_i - 1) % NSLOT].fence = fence;
     if (vka_nan_on() || vka_texstats_on()) vka_nan_commit(fence);
     vka_scratch_retire(fence);
@@ -963,16 +952,23 @@ uint64_t gpb_last_fence(void) { return vka_fence_last(); }
 // DM_VK_SYNCLOG=n (live): the next n of the game's blocking waits (the fence against the last reserved and the last queued, when the wait began and ended), and each
 // submission's recording and queueing times (vka_rp_sub_commit), on one clock (ms): where a frame's wait goes. The count starts again when the value changes
 static int synclog(void) { static int last; int v = EXEC_DBG(PN_DBG_SYNCLOG) ? EXEC_LIVE_I32(synclog, 0) : 0; if (v != last) { last = v; atomic_store(&g_synclog, v); } return atomic_load(&g_synclog) > 0; }
+static int sync_wait(uint64_t fence, uint64_t timeout_ns) {   // a wait of the game's, on its thread
+    if (!(__atomic_load_n(&g_diag, __ATOMIC_RELAXED) & PN_VKB_DIAG_OVERLAP)) return vka_wait_done(fence, timeout_ns);
+    uint64_t t0 = now_ns();
+    int ok = vka_wait_done(fence, timeout_ns);
+    pn_vkb_overlap_wait(fence, now_ns() - t0, ok != 0);
+    return ok;
+}
 int gpb_wait(uint64_t fence, uint64_t timeout_ns) {
     if (timeout_ns && vka_done() < fence && synclog()) {
-        double t0 = ms_now(); int r = vka_wait_done(fence, timeout_ns);
+        double t0 = ms_now(); int r = sync_wait(fence, timeout_ns);
         if (atomic_fetch_sub(&g_synclog, 1) > 0) VLOG("sync wait: frame %llu fence %llu (last reserved %llu, queued %llu, done %s): %.2f-%.2f ms, %.2f ms", (unsigned long long)g_frame, (unsigned long long)fence,
                                                 (unsigned long long)vka_fence_last(), (unsigned long long)vka_fence_queued(), r ? "yes" : "timeout", t0, ms_now(), ms_now() - t0);
         return r;
     }
-    return vka_wait_done(fence, timeout_ns);
+    return sync_wait(fence, timeout_ns);
 }
-int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return vka_wait_done(fence, timeout_ns); }
+int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return sync_wait(fence, timeout_ns); }
 void gpb_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
 void gpb_present_flush(void);
 void vka_pso_pause(int on);
@@ -982,6 +978,7 @@ void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); g
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
     vka_tex_gw_copy(src, dst, n);
     vka_shadow_note_read(src, n);
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_read(PN_VKB_READ_COPY, src, n);
     vka_shadow_note_write(dst, n);
     while (n) {
         VkBuffer sb, db; VkDeviceSize so, dof;
@@ -1475,6 +1472,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++)
         rg[n++] = (VkBufferImageCopy){(bounce ? s.off : o) + (is3d ? 0 : z * img), (uint32_t)(row / f->bpb * f->bw), (uint32_t)(img / row * f->bh),
             {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1}, {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0}, {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}};
+    if (to_tex && !stg.ptr && (g_diag & PN_VKB_DIAG_OVERLAP)) pn_vkb_overlap_read(PN_VKB_READ_COPY, c->src, span);
     if (to_tex) { vk.vkCmdCopyBufferToImage(g_cb, bounce ? s.buf : b, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg); vka_img_written(im);
         // LEGO CITY UNDERCOVER moves texture storage with GPU buffer copies and the copy's result was only in the VkImage: the same bytes into the block-linear storage, in queue order
         if (!is3d) for (int z = 0; z < nz; z++) if (!vka_tex_b2t_mirror(g_cb, im, c->tex, lv_game, l0 + (unsigned)(c->r.zoffset + z), &c->r, bounce ? s.buf : b, (bounce ? s.off : o) + (VkDeviceSize)z * img, row, row * rows)) break;
@@ -2408,6 +2406,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (g_pk && !vka_wait_pass(h.op, a, p)) {
                 if (g_nxret > QS_NRET) { VRED_ONCE("a wait inside command lists nested deeper than %d: passed", QS_NRET); break; }
                 g_pk->p = p + h.size; g_pk->nret = g_nxret; memcpy(g_pk->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret);
+                if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_mark(PN_VKB_BARRIER_GATE);
                 return 1;
             }
             break;
@@ -2486,6 +2485,7 @@ static void gate_ev_wait(const void *a) {   // (on the encoder thread when it is
     vk.vkCmdWaitEvents(ga.cb, 1, &ga.ev, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 1, &mb, 0, NULL, 0, NULL);
 }
 void vka_rp_gate(uint64_t g, VkEvent ev) {
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_mark(PN_VKB_BARRIER_GATE);
     if (g_cb && g_nx < NCHUNK && g_stat_ops > g_sub_ops0) {
         vka_disp_settle(g_cb);
         vka_rp_end_why(PN_RG_END_GATE);

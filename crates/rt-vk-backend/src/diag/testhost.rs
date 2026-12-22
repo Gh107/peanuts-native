@@ -17,6 +17,9 @@ struct State {
     slots: Vec<u32>,
     texstats_lines: i32,
     texstats_seen: Vec<i32>,
+    /// The first address of a virtual pool; 0 = there is none.
+    virtual_from: u64,
+    shadow: bool,
 }
 
 thread_local! {
@@ -60,6 +63,9 @@ impl World {
             texstats_new: Some(texstats_new),
             texstats_desc_new: Some(texstats_desc_new),
             segment_word: Some(segment_word),
+            sub_frame: Some(frame),
+            shadow_on: Some(shadow_on),
+            sparse_run: Some(sparse_run),
         }
     }
 
@@ -105,6 +111,14 @@ impl World {
     /// The memory of every watch set (the tests use one at a time).
     pub fn slots(&self, words: Vec<u32>) {
         STATE.with(|s| s.borrow_mut().slots = words);
+    }
+
+    pub fn virtual_from(&self, addr: u64) {
+        STATE.with(|s| s.borrow_mut().virtual_from = addr);
+    }
+
+    pub fn shadow(&self, on: bool) {
+        STATE.with(|s| s.borrow_mut().shadow = on);
     }
 
     /// The lines logged since the last call.
@@ -235,6 +249,18 @@ unsafe extern "C" fn texstats_new(id: c_int) -> c_int {
 
 unsafe extern "C" fn texstats_desc_new(_frag: u64, _binding: c_int, _id: c_int) -> c_int {
     1
+}
+
+unsafe extern "C" fn shadow_on() -> c_int {
+    STATE.with(|s| c_int::from(s.borrow().shadow))
+}
+
+unsafe extern "C" fn sparse_run(addr: u64, len: u64, _physical: *mut u64) -> u64 {
+    STATE.with(|s| match s.borrow().virtual_from {
+        0 => 0,
+        from if addr < from => 0,
+        _ => len,
+    })
 }
 
 /// Bank 0 holds 100 + word in its first 16 words.

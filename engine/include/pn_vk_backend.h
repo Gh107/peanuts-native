@@ -12,6 +12,9 @@
 #include "pn_pso.h"
 #include "pn_texture.h"
 
+/* The diagnostics that are on (PN_VKB_DIAG_*), from each submission's begin (vka_draw.c); 0 = none, and nothing here is called. */
+extern uint32_t g_diag;
+
 /**
  * `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
  */
@@ -68,9 +71,14 @@
 #define PN_VKB_DIAG_DISP_OBJ 1024
 
 /**
+ * `DM_NVN_OVERLAP_STATS`: what an early `nvnSyncWait` could save ([`overlap`]).
+ */
+#define PN_VKB_DIAG_OVERLAP 2048
+
+/**
  * What [`pn_vkb_diag_binding`] has to see of a buffer descriptor. `DM_VK_SB_WATCH` follows buffers `DM_VK_SB_PEEK` names.
  */
-#define PN_VKB_DIAG_BUFFERS (PN_VKB_DIAG_SB_PEEK | PN_VKB_DIAG_UB_PEEK)
+#define PN_VKB_DIAG_BUFFERS ((PN_VKB_DIAG_SB_PEEK | PN_VKB_DIAG_UB_PEEK) | PN_VKB_DIAG_OVERLAP)
 
 /**
  * What [`pn_vkb_diag_draw`] has to see of a draw.
@@ -101,6 +109,68 @@
  * `VKA_NSTAGE`: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh.
  */
 #define PN_VKB_STAGES 8
+
+/**
+ * Classes of [`pn_vkb_overlap_read`], in the order of [`CLASSES`]: a uniform buffer.
+ */
+#define PN_VKB_READ_UNIFORM 0
+
+/**
+ * A vertex stream.
+ */
+#define PN_VKB_READ_VERTEX 2
+
+/**
+ * An index buffer.
+ */
+#define PN_VKB_READ_INDEX 3
+
+/**
+ * The arguments of an indirect draw or dispatch.
+ */
+#define PN_VKB_READ_INDIRECT 4
+
+/**
+ * A texel buffer over guest memory.
+ */
+#define PN_VKB_READ_TEXEL 5
+
+/**
+ * The source of a copy.
+ */
+#define PN_VKB_READ_COPY 6
+
+/**
+ * A texel buffer over guest memory that the shader may store into.
+ */
+#define PN_VKB_READ_TEXEL_RW 7
+
+/**
+ * No read in place: the bytes of a uniform buffer bound as a copy.
+ */
+#define PN_VKB_READ_UNIFORM_COPY 8
+
+/**
+ * [`pn_vkb_overlap_mark`]: a shader reads guest memory through addresses it computes.
+ */
+#define PN_VKB_BARRIER_GMEM (1 << 6)
+
+/**
+ * [`pn_vkb_overlap_mark`]: a mesh draw made with compute passes.
+ */
+#define PN_VKB_BARRIER_MESH (1 << 8)
+
+/**
+ * [`pn_vkb_overlap_mark`]: the GPU, or the replay, waits for an event or another queue.
+ */
+#define PN_VKB_BARRIER_GATE (1 << 11)
+
+/**
+ * [`PnVkbEffect::type`]: `NVN_COUNTER_TYPE_TIMESTAMP` and `NVN_COUNTER_TYPE_TIMESTAMP_TOP`.
+ */
+#define PN_VKB_TIMESTAMP 0
+
+#define PN_VKB_TIMESTAMP_TOP 16
 
 /**
  * Entries of the global memory table (`DMSH_GMEM_MAP_ENTRIES`).
@@ -497,6 +567,18 @@ typedef struct PnVkbDiagHost {
      * A word of a driver segment of the fragment stage, from the binding state `state`; 0 = past its end.
      */
     int (*segment_word)(const void *state, int bank, int word, uint32_t *out);
+    /**
+     * The frame the game made the submission being replayed in.
+     */
+    uint64_t (*sub_frame)(void);
+    /**
+     * 1 = the GPU works on a copy of guest memory (the shadow buffer pool).
+     */
+    int (*shadow_on)(void);
+    /**
+     * The bytes from an address on that a virtual pool maps in one run, and where; 0 = in no virtual pool.
+     */
+    uint64_t (*sparse_run)(uint64_t addr, uint64_t len, uint64_t *physical);
 } PnVkbDiagHost;
 
 /**
@@ -630,6 +712,70 @@ typedef struct PnVkbDrawState {
     struct PnVkbAttr attr[16];
     struct PnVkbStream streams[16];
 } PnVkbDrawState;
+
+/**
+ * What the CPU does for a submission once the GPU has done it (`pop` in `vka_exec.c`, which lists the kinds).
+ */
+typedef struct PnVkbEffect {
+    int32_t kind;
+    uint32_t mode;
+    uint32_t v;
+    uint32_t type;
+    uint64_t addr;
+    uint64_t q0;
+    uint64_t q1;
+} PnVkbEffect;
+
+/**
+ * How the replay bound uniform buffers since the last `DM_VK_UB_STATS` line.
+ */
+typedef struct PnVkbUbStats {
+    /**
+     * Shadows made because an inline update is deferred over the buffer: how many, their bytes, and how many of up to
+     * 256 B, 1, 4, 16 and 64 KiB and more.
+     */
+    uint64_t shadows;
+    uint64_t bytes;
+    uint64_t sizes[6];
+    /**
+     * Shadows bound again, and those built from the one before.
+     */
+    uint64_t memo;
+    uint64_t from_previous;
+    /**
+     * Hazard checks a clean shadow made needless.
+     */
+    uint64_t checks_skipped;
+    uint64_t in_place;
+    uint64_t copies;
+} PnVkbUbStats;
+
+/**
+ * A submission's effects as `DM_VK_TS_LOG` needs them.
+ */
+typedef struct PnVkbTsLog {
+    const struct PnVkbEffect *effects;
+    size_t count;
+    /**
+     * The GPU times of the reports that have a query (`PnVkbEffect::v`), in order, and the latest of them.
+     */
+    const uint64_t *times;
+    size_t time_count;
+    uint64_t latest;
+    double ns_per_tick;
+    /**
+     * When the submission was done, on the guest's clock.
+     */
+    uint64_t done_ns;
+    /**
+     * Queries of one submission slot.
+     */
+    uint32_t per_slot;
+    /**
+     * Whether reports take their own GPU time instead of the submission's.
+     */
+    bool segments;
+} PnVkbTsLog;
 
 /**
  * A render target a pass opens with, for the `rt peek` line.
@@ -2003,7 +2149,7 @@ void pn_vkb_diag_binding(uint32_t mask,
 bool pn_vkb_diag_commit(uint64_t fence);
 
 /**
- * The submission with `fence` has completed: its peeked buffers are read again.
+ * The submission with `fence` has completed: its peeked buffers are read again, and its time is taken.
  */
 void pn_vkb_diag_done(uint64_t fence);
 
@@ -2084,6 +2230,81 @@ void pn_vkb_diag_rt_draw(const struct PnVkbDrawState *s);
 void pn_vkb_diag_zlog_draw(const struct PnVkbDrawState *s,
                            uint64_t pass,
                            bool flip);
+
+/**
+ * The GPU will read `len` bytes at `addr` in place (`PN_VKB_READ_*`).
+ */
+void pn_vkb_overlap_read(uint32_t class_, uint64_t addr, uint64_t len);
+
+/**
+ * An indirect draw: its arguments are at `args`, or `draws` of them `stride` bytes apart with their number at `count`.
+ */
+void pn_vkb_overlap_args(uint64_t args,
+                         uint64_t count,
+                         uint32_t draws,
+                         uint32_t stride);
+
+/**
+ * The GPU will write guest memory at `addr`.
+ */
+void pn_vkb_overlap_write(uint64_t addr);
+
+/**
+ * The submission being recorded is a barrier for `reasons` (`PN_VKB_BARRIER_*`).
+ */
+void pn_vkb_overlap_mark(uint32_t reasons);
+
+/**
+ * The CPU will do `e` once the GPU has done the submission being recorded.
+ *
+ * # Safety
+ *
+ * `e` is null or points to the effect.
+ */
+void pn_vkb_overlap_effect(const struct PnVkbEffect *e);
+
+/**
+ * The submission with `fence` has been handed to the queue.
+ */
+void pn_vkb_overlap_queued(uint64_t fence);
+
+/**
+ * A thread of the game has just waited `blocked_ns` for `fence`; `done`: the fence is done, else the wait's time ran out.
+ */
+void pn_vkb_overlap_wait(uint64_t fence,
+                         uint64_t blocked_ns,
+                         bool done);
+
+/**
+ * Counts a shadow of `bytes`.
+ *
+ * # Safety
+ *
+ * `s` is null or valid, and no other thread uses it meanwhile.
+ */
+void pn_vkb_ub_shadow(struct PnVkbUbStats *s, uint64_t bytes);
+
+/**
+ * `DM_VK_UB_STATS=<ms>`: logs and clears the counts once that much time has passed. `overlays` and `scanned`: calls of the
+ * pending write list's overlay and the entries it looked at.
+ *
+ * # Safety
+ *
+ * Each pointer is null or valid, and no other thread uses the counts meanwhile.
+ */
+void pn_vkb_ub_stats(struct PnVkbUbStats *s,
+                     uint64_t *overlays,
+                     uint64_t *scanned);
+
+/**
+ * `DM_VK_TS_LOG=<submissions>`: per submission with timestamp reports its completion time (ms on the guest's clock, mod
+ * 100 s) and each report's type, address and time relative to the completion (negative: earlier), as the game reads it.
+ *
+ * # Safety
+ *
+ * `t` is null or valid with its two lists.
+ */
+void pn_vkb_ts_log(const struct PnVkbTsLog *t);
 
 /**
  * A pass opens with this render target ([`super::PN_VKB_DIAG_TEX_PEEK`]).

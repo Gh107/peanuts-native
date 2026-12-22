@@ -16,4 +16,5 @@ rt-ir = { path = "../rt-ir" }
 rt-memory = { path = "../rt-memory" }
 rt-pso = { path = "../rt-pso" }
 rt-rendergraph = { path = "../rt-rendergraph" }
+rt-scheduler = { path = "../rt-scheduler" }
 rt-texture = { path = "../rt-texture" }

@@ -183,6 +183,7 @@ DM_NVN_CMDSTAT	developer	Diagnostics			text			both
 DM_NVN_FRAMES	developer	Diagnostics			text			both						
 DM_NVN_GPU_TS	advanced	Performance	GPU timing		toggle			game		Game settings > GPU timing				
 DM_NVN_LOG	developer	Diagnostics			text			both						
+DM_NVN_OVERLAP_STATS	developer	Diagnostics			text			both						
 DM_NVN_POOLS	developer	Diagnostics			text			both						
 DM_NVN_PROF	developer	Diagnostics			text			both						
 DM_NVN_PROGTRACE	developer	Diagnostics			text			both						

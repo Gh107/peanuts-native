@@ -57,6 +57,27 @@ pub extern "C" fn pn_tex_dimension_view(dim: u8) -> i32 {
     }
 }
 
+/// The image a buffer texture is read as through an image binding: 1 with `is2d` = 1 for rows of a 2D image, 0 for a 1D
+/// one. 0: the binding is no shape a buffer can be copied into (an array, multisampled, a depth compare, 3D, a cube).
+///
+/// # Safety
+///
+/// `is2d` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_tex_buffer_image_shape(dim: u8, is2d: *mut i32) -> i32 {
+    // the shader library's dimension bits: 0 1D, 1 2D; 8 array, 16 multisampled, 32 depth compare
+    let two = match dim & (7 | 8 | 16 | 32) {
+        0 => 0,
+        1 => 1,
+        _ => return 0,
+    };
+    // SAFETY: as documented.
+    if let Some(out) = unsafe { is2d.as_mut() } {
+        *out = two;
+    }
+    1
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_tex_sampler_pin(mip: bool, min: f32, max: f32, draw: bool) -> i32 {
     if mip {
@@ -316,4 +337,24 @@ fn sampler_features() {
     assert_eq!(pn_tex_filter_feature(0, 0, 2.0, 1, 0, 1), 0x10000);
     assert_eq!(pn_tex_filter_feature(0, 0, 2.0, 1, 0, 0), 0x1000);
     assert_eq!(pn_tex_filter_feature(0, 0, f32::NAN, 0, 0, 0), 0);
+}
+
+#[test]
+fn a_buffer_texture_is_read_as_a_1d_or_2d_image() {
+    let shape = |dim| {
+        let mut two = -1;
+        // SAFETY: a local.
+        let ok = unsafe { pn_tex_buffer_image_shape(dim, &mut two) };
+        (ok, two)
+    };
+    // the numeric class (64 signed, 128 unsigned) does not matter
+    for class in [0, 64, 128] {
+        assert_eq!((shape(class), shape(class | 1)), ((1, 0), (1, 1)));
+        for other in [2, 3, 5, 7, 8, 9, 16, 17, 32, 33] {
+            assert_eq!(shape(class | other), (0, -1), "{other}: left as it is");
+        }
+    }
+    // SAFETY: null is allowed.
+    let ok = unsafe { pn_tex_buffer_image_shape(1, std::ptr::null_mut()) };
+    assert_eq!(ok, 1);
 }

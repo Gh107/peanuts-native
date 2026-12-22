@@ -3220,6 +3220,17 @@ int32_t pn_tex_target_view(int32_t target, uint32_t layers);
 
 int32_t pn_tex_dimension_view(uint8_t dim);
 
+/**
+ * The image a buffer texture is read as through an image binding: 1 with `is2d` = 1 for rows of a 2D image, 0 for a 1D
+ * one. 0: the binding is no shape a buffer can be copied into (an array, multisampled, a depth compare, 3D, a cube).
+ *
+ * # Safety
+ *
+ * `is2d` is null or writable.
+ */
+int32_t pn_tex_buffer_image_shape(uint8_t dim,
+                                  int32_t *is2d);
+
 int32_t pn_tex_sampler_pin(bool mip, float min, float max, bool draw);
 
 int32_t pn_tex_class_twin(int32_t format, int32_t class_, bool raw);

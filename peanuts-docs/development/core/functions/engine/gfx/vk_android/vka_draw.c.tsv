@@ -37,6 +37,8 @@ function	tex_peek_on			moved	crates/rt-vk-backend/src/diag/textures.rs::on	crate
 function	tex_peek_room			moved	crates/rt-vk-backend/src/diag/textures.rs::wants	crates/rt-vk-backend/src/diag/reference.rs::texture_and_target_peeks	
 function	texstats_table			moved	crates/rt-vk-backend/src/diag/textures.rs::tex_scan	crates/rt-vk-backend/src/diag/reference.rs::the_record_table_of_the_texture_scan	
 function	ub_peek_note			moved	crates/rt-vk-backend/src/diag/peek.rs::uniform	crates/rt-vk-backend/src/diag/reference.rs::uniform_peeks	
+function	ubs_note			moved	crates/rt-vk-backend/src/diag/replay.rs::shadow	crates/rt-vk-backend/src/diag/replay.rs::a_shadow_counts_by_its_size	
+function	ubs_tick			moved	crates/rt-vk-backend/src/diag/replay.rs::tick	crates/rt-vk-backend/src/diag/replay.rs::uniform_counts_are_logged_a_frame_and_start_again	
 branch	if (!DRAW_DBG(PN_DBG_SB_WATCH) || !DRAW_LIVE_BOOL(sb_watch, 0) || !(r->flags & DMSH_VK_BF_RW))	sb_watch_add		moved	crates/rt-vk-backend/src/diag/peek.rs::watch_add	crates/rt-vk-backend/src/diag/reference.rs::storage_peeks_the_watch_and_the_reach	
 branch	if (!mesh && DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0))	draw_body		moved	crates/rt-vk-backend/src/diag/draws.rs::draw	crates/rt-vk-backend/src/diag/reference.rs::shader_stats	
 branch	if (DRAW_DBG(PN_DBG_SHADER_STATS) && DRAW_LIVE_BOOL(shader_stats, 0) && g_ss_last >= 0)	draw_body		gone			dead: the instanced runs (DM_VK_INSTANCE) were removed on 2026-12-22, by decision: off by default, a tester lost the GPU with them on an Adreno 830, the cause was never found

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	shape			moved	crates/rt-texture/src/views.rs::pn_tex_buffer_image_shape	crates/rt-texture/src/views.rs::a_buffer_texture_is_read_as_a_1d_or_2d_image	

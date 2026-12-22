@@ -46,7 +46,7 @@ pub struct PnLiveControls {
     /// `DM_VK_TEX_STATS`: up to 8 fragment shader keys to inspect sampled textures.
     pub tex_stats_keys: [AtomicU64; 8],
 
-    // ---- 32-bit atomic controls (143 fields: generation + 24 quick-menu + 118 Vulkan live controls) ----
+    // ---- 32-bit atomic controls (144 fields: generation + 24 quick-menu + 119 Vulkan live controls) ----
     /// Monotonic generation bumped when any control updates, replacing `vka_env_gen`.
     pub generation: AtomicU32,
 
@@ -347,6 +347,8 @@ pub struct PnLiveControls {
     pub pso_miss_budget_ms: AtomicI32,
     /// `DM_VK_READBACK_LOG`: non-zero = log the images a companion texture readback looked at, at most every 5 s (default `0`).
     pub readback_log: AtomicI32,
+    /// `DM_NVN_OVERLAP_STATS`: frames between two reports of what an early `nvnSyncWait` could save (`<= 0` = off, default `0`).
+    pub nvn_overlap_stats: AtomicI32,
 
     // ---- Boolean atomic controls (104 fields: 17 quick-menu + 87 Vulkan live controls) ----
     /// `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
@@ -771,6 +773,7 @@ impl PnLiveControls {
             reup_log_ms: AtomicI32::new(0),
             pso_miss_budget_ms: AtomicI32::new(-1),
             readback_log: AtomicI32::new(0),
+            nvn_overlap_stats: AtomicI32::new(0),
 
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
@@ -1554,6 +1557,9 @@ impl PnLiveControls {
             "DM_VK_READBACK_LOG" => {
                 self.readback_log.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
+            "DM_NVN_OVERLAP_STATS" => {
+                self.nvn_overlap_stats.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+            }
             "DM_VK_GAR_MEMO" => {
                 self.gar_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
@@ -2155,6 +2161,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_UPLOAD_MT_BCN",
     "DM_VK_RG_RULES",
     "DM_VK_READBACK_LOG",
+    "DM_NVN_OVERLAP_STATS",
     "DM_VK_DEPTH_OFF_OP",
     "DM_VK_DEPTH_EQ_RELAX",
 ];

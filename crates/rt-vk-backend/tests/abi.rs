@@ -10,14 +10,19 @@ use rt_config::{
 use rt_vk_backend::diag::*;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{LazyLock, Mutex};
 
 static CFG: Mutex<Option<&'static PnEngineConfig>> = Mutex::new(None);
 static LIVE: LazyLock<PnLiveControls> = LazyLock::new(PnLiveControls::default);
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static READS: AtomicUsize = AtomicUsize::new(0);
+static FRAME: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "C" fn frame() -> u64 {
+    FRAME.load(Relaxed)
+}
 
 unsafe extern "C" fn cfg() -> *const PnEngineConfig {
     CFG.lock().unwrap().map_or(null(), std::ptr::from_ref)
@@ -68,6 +73,10 @@ fn nulls() {
         pn_vkb_diag_objects(1, null(), 4);
         pn_vkb_diag_objects_census(600, null());
         assert!(!pn_vkb_diag_watch_step(b's', 0, 0, 0, null_mut()));
+        pn_vkb_overlap_effect(null());
+        pn_vkb_ub_shadow(null_mut(), 1);
+        pn_vkb_ub_stats(null_mut(), null_mut(), null_mut());
+        pn_vkb_ts_log(null());
     }
 }
 
@@ -100,6 +109,7 @@ fn a_run_of_the_replay() {
         live: Some(live),
         read: Some(read),
         log: Some(log),
+        sub_frame: Some(frame),
         ..Default::default()
     };
     // SAFETY: callbacks of this file.
@@ -161,6 +171,46 @@ fn a_run_of_the_replay() {
     LIVE.skip_fs_keys[0].store(0x13, Relaxed);
     LIVE.skip_fs_count.store(1, Relaxed);
     assert!(pn_vkb_diag_skip_fs(0x13) && !pn_vkb_diag_skip_fs(0x14));
+
+    // the overlap statistics: a submission with one of each fact, its wait, and the next frame's begin reports them
+    set(|_| {});
+    LIVE.debug_flags.store(0, Relaxed);
+    pn_vkb_overlap_mark(PN_VKB_BARRIER_MESH);
+    assert_eq!(pn_vkb_diag_begin(), 0, "off");
+    LIVE.nvn_overlap_stats.store(1, Relaxed);
+    let mask = pn_vkb_diag_begin();
+    assert_eq!(mask, PN_VKB_DIAG_OVERLAP);
+    let event = PnVkbEffect {
+        kind: 1,
+        ..Default::default()
+    };
+    // SAFETY: valid pointers.
+    unsafe {
+        pn_vkb_diag_binding(mask, 0xabc, 0, &binding, true, 1);
+        pn_vkb_overlap_effect(&event);
+    }
+    pn_vkb_overlap_read(PN_VKB_READ_UNIFORM, 0x1000, 256);
+    pn_vkb_overlap_read(PN_VKB_READ_UNIFORM_COPY, 0x1000, 2_000_000);
+    pn_vkb_overlap_read(PN_VKB_READ_TEXEL_RW, 0x2000, 16);
+    pn_vkb_overlap_args(0x3000, 0x4000, 2, 20);
+    pn_vkb_overlap_write(0x5000);
+    pn_vkb_overlap_mark(PN_VKB_BARRIER_GMEM);
+    assert!(pn_vkb_diag_commit(11), "its completion is timed");
+    pn_vkb_overlap_queued(11);
+    pn_vkb_diag_done(11);
+    pn_vkb_overlap_wait(11, 0, true);
+    FRAME.store(1, Relaxed);
+    pn_vkb_diag_begin();
+    let lines = logged();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains(": 1.0 submissions, 1.0 with a barrier; 1.00 fences waited for"));
+    assert!(lines[0].ends_with(
+        ": events 1.00 (0.00), GPU writes 1.00 (0.00), storage reads, bounded 1.00 (0.00), global memory 1.00 (0.00), indirect 1.00 (0.00), texel buffers 1.00 (0.00)"
+    ));
+    assert!(lines[1].contains(" uniforms copied 2.00 MB; 0 pages not counted"));
+    LIVE.nvn_overlap_stats.store(0, Relaxed);
+    assert_eq!(pn_vkb_diag_begin(), 0);
+    assert!(!pn_vkb_diag_commit(12), "off again");
 
     // the census is always on
     pn_vkb_diag_dispatch(0x10, 0x20, 4);

@@ -744,6 +744,7 @@ dependencies = [
  "rt-memory",
  "rt-pso",
  "rt-rendergraph",
+ "rt-scheduler",
  "rt-texture",
 ]
 

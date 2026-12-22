@@ -15,9 +15,11 @@
 pub(crate) mod cfmt;
 mod dispatch;
 mod draws;
+mod overlap;
 mod peek;
 #[cfg(test)]
 mod reference;
+mod replay;
 #[cfg(test)]
 mod testhost;
 mod textures;
@@ -25,6 +27,8 @@ mod watch;
 
 pub use dispatch::*;
 pub use draws::*;
+pub use overlap::*;
+pub use replay::*;
 pub use textures::*;
 pub use watch::*;
 
@@ -60,8 +64,11 @@ pub const PN_VKB_DIAG_SKIP_FS: u32 = 256;
 pub const PN_VKB_DIAG_SHADER_STATS: u32 = 512;
 /// `DM_VK_DISP_OBJ`: the buffers each compute shader runs on.
 pub const PN_VKB_DIAG_DISP_OBJ: u32 = 1024;
+/// `DM_NVN_OVERLAP_STATS`: what an early `nvnSyncWait` could save ([`overlap`]).
+pub const PN_VKB_DIAG_OVERLAP: u32 = 2048;
 /// What [`pn_vkb_diag_binding`] has to see of a buffer descriptor. `DM_VK_SB_WATCH` follows buffers `DM_VK_SB_PEEK` names.
-pub const PN_VKB_DIAG_BUFFERS: u32 = PN_VKB_DIAG_SB_PEEK | PN_VKB_DIAG_UB_PEEK;
+pub const PN_VKB_DIAG_BUFFERS: u32 =
+    PN_VKB_DIAG_SB_PEEK | PN_VKB_DIAG_UB_PEEK | PN_VKB_DIAG_OVERLAP;
 /// What [`pn_vkb_diag_draw`] has to see of a draw.
 pub const PN_VKB_DIAG_DRAWS: u32 = PN_VKB_DIAG_BISECT | PN_VKB_DIAG_SHADER_STATS;
 
@@ -171,6 +178,12 @@ pub struct PnVkbDiagHost {
             out: *mut u32,
         ) -> c_int,
     >,
+    /// The frame the game made the submission being replayed in.
+    pub sub_frame: Option<unsafe extern "C" fn() -> u64>,
+    /// 1 = the GPU works on a copy of guest memory (the shadow buffer pool).
+    pub shadow_on: Option<unsafe extern "C" fn() -> c_int>,
+    /// The bytes from an address on that a virtual pool maps in one run, and where; 0 = in no virtual pool.
+    pub sparse_run: Option<unsafe extern "C" fn(addr: u64, len: u64, physical: *mut u64) -> u64>,
 }
 
 impl PnVkbDiagHost {
@@ -187,6 +200,11 @@ impl PnVkbDiagHost {
     fn frame(&self) -> u64 {
         // SAFETY: a plain query.
         self.frame.map_or(0, |f| unsafe { f() })
+    }
+
+    fn sub_frame(&self) -> u64 {
+        // SAFETY: a plain query.
+        self.sub_frame.map_or(0, |f| unsafe { f() })
     }
 
     fn read(&self, addr: u64, out: &mut [u32]) -> bool {
@@ -241,10 +259,14 @@ impl PnVkbDiagHost {
         let flags = self
             .cfg()
             .map_or(0, |c| c.debug.flags & !PN_DBG_LIVE_MASK | live);
-        FLAGS
+        let mask = FLAGS
             .iter()
             .filter(|(flag, _)| flags & flag != 0)
-            .fold(0, |mask, (_, bit)| mask | bit)
+            .fold(0, |mask, (_, bit)| mask | bit);
+        let overlap = self
+            .live()
+            .is_some_and(|l| l.nvn_overlap_stats.load(Relaxed) > 0);
+        mask | if overlap { PN_VKB_DIAG_OVERLAP } else { 0 }
     }
 }
 
@@ -278,6 +300,9 @@ struct Diag {
     watch: watch::RangeWatch,
     draws: draws::Draws,
     objects: dispatch::Objects,
+    overlap: overlap::Overlap,
+    uniforms: replay::UniformStats,
+    timestamps: replay::TimestampLog,
 }
 
 static HOST: OnceLock<PnVkbDiagHost> = OnceLock::new();
@@ -348,7 +373,9 @@ pub unsafe extern "C" fn pn_vkb_diag_init(h: *const PnVkbDiagHost) {
 /// The diagnostics that are on for the submission that begins, as `PN_VKB_DIAG_*` bits; 0 = none.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_diag_begin() -> u32 {
-    HOST.get().map_or(0, PnVkbDiagHost::mask)
+    let mask = HOST.get().map_or(0, PnVkbDiagHost::mask);
+    overlap::begin(mask);
+    mask
 }
 
 /// A descriptor is made for a buffer in guest memory or for a texture. `bound` is the `VkBuffer`, or the view (0 = none).
@@ -377,7 +404,12 @@ pub unsafe extern "C" fn pn_vkb_diag_binding(
         bound,
     };
     if r.what == PN_VKB_RES_BUF {
-        with(|h, d| d.peeks.buffer(h, &mut d.seen, mask, &b));
+        with(|h, d| {
+            if mask & (PN_VKB_DIAG_SB_PEEK | PN_VKB_DIAG_UB_PEEK) != 0 {
+                d.peeks.buffer(h, &mut d.seen, mask, &b);
+            }
+            d.overlap.binding(h, r, storage);
+        });
     } else if mask & PN_VKB_DIAG_TEX_PEEK != 0
         && with(|h, d| d.textures.wants_binding(h, &mut d.seen, &b))
     {
@@ -401,13 +433,17 @@ struct Binding<'a> {
 /// The submission is committed with `fence`: true = call [`pn_vkb_diag_done`] once it has completed.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_diag_commit(fence: u64) -> bool {
-    with(|_, d| d.peeks.commit(fence))
+    with(|h, d| d.peeks.commit(fence) | d.overlap.commit(h, fence))
 }
 
-/// The submission with `fence` has completed: its peeked buffers are read again.
+/// The submission with `fence` has completed: its peeked buffers are read again, and its time is taken.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_diag_done(fence: u64) {
-    with(|h, d| d.peeks.done(h, fence));
+    let now = overlap::now();
+    with(|h, d| {
+        d.overlap.done(fence, now);
+        d.peeks.done(h, fence);
+    });
 }
 
 #[cfg(test)]

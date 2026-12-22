@@ -1438,6 +1438,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(int32_t) readback_log;
     /**
+     * `DM_NVN_OVERLAP_STATS`: frames between two reports of what an early `nvnSyncWait` could save (`<= 0` = off, default `0`).
+     */
+    PN_ATOMIC(int32_t) nvn_overlap_stats;
+    /**
      * `DM_FPS_HOLD`: allow late frames to raise hold above vsync target.
      */
     PN_ATOMIC(bool) fps_hold;

@@ -2,17 +2,16 @@
 // for GPUs without VK_EXT_map_memory_placed or fd_alias. Slabs are coherent, or host-cached
 // without coherence (DM_VK_SHADOW_CACHED): then CPU writes are flushed and CPU reads invalidated.
 #if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
-#if defined(__ANDROID__) && !defined(VKA_SHADOW_HOST_TEST)
-#include "vka.h"
 #include "vka_hal.h"
 #include "../nvn/nvn_dirty.h"
+#include "../../include/pn_vk_backend.h"
+#if defined(__ANDROID__) && !defined(VKA_SHADOW_HOST_TEST)
+#include "vka.h"
 uint64_t now_ns(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 #endif
 #else
-#include "vka_hal.h"
-#include "../nvn/nvn_dirty.h"
 typedef struct {
     PFN_vkCreateBuffer vkCreateBuffer;
     PFN_vkDestroyBuffer vkDestroyBuffer;
@@ -489,7 +488,8 @@ void vka_shadow_note_read_all(void) {
     pthread_mutex_unlock(&g_shmu);
 }
 
-void vka_shadow_note_write(uint64_t addr, uint64_t len) {
+void vka_shadow_note_write(uint64_t addr, uint64_t len) {   // (called whether the pool is on or not)
+    if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_write(addr);
     if (!vka_shadow_on() || !len) return;
     uint64_t end = addr + len < addr ? UINT64_MAX : addr + len;
 

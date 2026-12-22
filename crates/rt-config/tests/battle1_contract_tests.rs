@@ -1354,6 +1354,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_UPLOAD_MT_BCN", "1"),
         ("DM_VK_RG_RULES", "2"),
         ("DM_VK_READBACK_LOG", "1"),
+        ("DM_NVN_OVERLAP_STATS", "120"),
         ("DM_VK_DEPTH_OFF_OP", "0"),
         ("DM_VK_DEPTH_EQ_RELAX", "1"),
     ];
@@ -1509,6 +1510,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.depth_eq_relax.load(Ordering::Acquire), 1);
     assert_eq!(live.rg_rules.load(Ordering::Acquire), 2);
     assert_eq!(live.readback_log.load(Ordering::Acquire), 1);
+    assert_eq!(live.nvn_overlap_stats.load(Ordering::Acquire), 120);
 
     // Unknown keys return false
     assert!(!live.apply_kv("DM_UNKNOWN_KEY_1234", Some("1")));
@@ -1556,6 +1558,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert_eq!(live.depth_eq_relax.load(Ordering::Acquire), -1);
     assert_eq!(live.rg_rules.load(Ordering::Acquire), -1);
     assert_eq!(live.readback_log.load(Ordering::Acquire), 0);
+    assert_eq!(live.nvn_overlap_stats.load(Ordering::Acquire), 0);
 
     // Verify FFI live control helpers and generation increments
     let mut ffi_live = PnLiveControls::new();
