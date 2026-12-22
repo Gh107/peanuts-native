@@ -29,6 +29,10 @@ conformance-judge report-info <report.json>
 conformance-judge report-info --batch <report.json>...
 conformance-judge matrix [--scenarios <file>] <report.json>...
 conformance-judge scenario-list [--scenarios <scenarios.toml>]
+conformance-judge validate-report [--format text|tsv|md]
+                          [--scenarios <scenarios.toml>] [--known-dir <known-dir>]
+                          [--label <label>]... [--invalid-label <label>
+                          --invalid-reason <reason>]... [--] <report.json>...
 conformance-judge host-run < run.json
 conformance-judge write-state <report.json> < state.json
 conformance-judge device-crash <reason>
@@ -80,7 +84,14 @@ where `doctor` reports it). `compare`/`rejudge` forward the binary's output
 unchanged, `combine` writes the combined report for `run --device --repeat N`,
 `judge-run` returns the verdict rows, warnings, state diff and spread lines
 for a device run, and `report-info`, `scenario-list` and `validate` serve the
-runner's metadata and input checks.
+runner's metadata and input checks. `validate-report` checks tester reports for
+a pasteable verdict block or a validation-page row (see
+`peanuts-docs/development/testlab.md`); it exits 0 for `OK` or `ATTENTION`-only
+reports, 1 for any `NEW-FAIL`, `NEW-SKIP` or `REGRESSION`, and 2 for invalid input.
+`--invalid-label`/`--invalid-reason` add an `INVALID` block for an input that
+could not be read before judging (for example a corrupt zip found by the Python
+front end); the text block is fenced, printed field values are capped at 200
+characters, and `--format md` prints the nine validation-page columns.
 
 For large directories, `matrix` and `report-info --batch` accept `--paths-stdin`
 in place of positional paths, reading a JSON array of filenames.

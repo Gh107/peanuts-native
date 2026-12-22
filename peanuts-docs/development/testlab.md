@@ -80,6 +80,56 @@ Every run prints one `VERDICT  name  reason` line per step or scenario, a `logs:
 Exit codes are 0 for a clean run, 1 for a new failure or regression and 2 for an environment or input problem. A fix
 comes with a test that failed before it and passes after it.
 
+### Validate tester reports
+
+`python3 scripts/testlab.py validate-report <path>` checks a tester's `peanuts-conformance/2` report. `<path>` may be a
+`conformance-report.json`, a `conformance-report.zip`, or a folder of report JSON and zip files. Zips are untrusted
+input: entries with absolute paths, `..`, drive paths, control characters, symlinks or non-regular files, and entries
+over the entry-count or format caps are rejected before any report is judged; entries that are extracted (`.json`) are
+also capped on per-file bytes, total bytes and compression ratio, while other entries such as logs are ignored.
+Extracted files are written under generated names (`report-0001.json`, ...) in a temporary folder that is removed
+afterwards; the entry name is only the display label. Folder walks skip symlinks and are capped at 64 files. A
+malformed report, a zip that fails a check (including a corrupt deflate stream, an entry name that is not valid UTF-8,
+an encrypted or unsupported-compression entry, or a truncated archive), an unreadable input or an invalid format prints
+`overall: INVALID (<reason>)` and never a traceback. Any exception while reading an untrusted archive or input file is
+reported as `INVALID` with exit code 2. One bad zip in a folder does not hide the other reports: each bad input gets
+its own `INVALID` block and the good reports are still judged; the overall exit code is 2 if any input is invalid.
+
+Each report gets a short verdict block: device (model, SoC, GPU, backend, driver, RAM, memory class), build
+(`app_version` and `commit`; a missing commit prints `no commit`), suite count against `tests/conformance/scenarios.toml`
+(unknown ids or stale versions are flagged as `stale suite`), the baseline used, verdict counts from the same budget and
+tracked-metric rules as `rejudge`/`compare`, non-PASS scenarios with their metrics, labels (device or desktop,
+`simulated`, `injected=<name>`, `headless`) and an `overall:` line of `OK`, `ATTENTION (<reasons>)` or `INVALID`.
+`memory_class_mb: -1` prints and labels `headless`; it is not a failure. Fingerprint fields (`ram_total_mb`,
+`memory_class_mb`, `thermal_status_start`, `charging`), app version and commit being absent are attention reasons, as
+are simulated-only reports, injected reports, desktop/software reports and stale suites. A report is compared with
+`tests/conformance/baselines/<device_key>.json` only when its model and backend match a row in
+`tests/testlab/certified.tsv`; otherwise the block says `no baseline for this device class` and does not fail.
+Desktop reports accept `vulkan_impl` tags `software:*` and `translation:moltenvk`; any other tag is shown verbatim and
+flagged. Display strings flatten control characters and strip Unicode format (including bidi) characters, and each
+printed field value is capped at 200 characters with `...`. Labels are file names only (a zip entry is
+`archive.zip:report.json`), never local paths, and are capped at 120 characters with `...`. The text block is wrapped
+in a fenced `text` code block (`` ```text ``), using a longer fence when a value contains backticks, so a pasted block
+stays intact. The output is written as UTF-8 (stdout and stderr are reconfigured, and the Rust binary gets a UTF-8
+environment) so
+non-ASCII device names work on Windows consoles.
+`--format tsv` prints a header and one row per report for the validation pages; `--format md` prints a markdown table
+with the nine columns used in
+[`validation/mali.md`](core/validation/mali.md): `Device`, `SoC / API / Hz`, `GPU & Driver`, `Wave`, `Result`,
+`` `bcn_mask` / Mem Strategy ``, `` `perf.soak` FPS (CPU / GPU ms) ``, `` `mem.leak_10k` RSS Delta `` and
+`` `fg.chain_smoke` Delta ``. Markdown cells escape Markdown punctuation and HTML (`&`, `<`, `>`). GitHub links
+mentions and issue references after the Markdown escapes are resolved, so `@`, `#` and the dash of `GH-<n>` are written
+inside `<span>`, and the `:` of `://` and the `.` of `www.` are backslash escaped: a report value renders as plain text,
+with no mention, issue link or autolink. `--scenarios` and `--known-dir` override the default rule and known-failure
+files.
+
+Exit codes are 0 when every report is `OK` or `ATTENTION` only, 1 when any report has a `NEW-FAIL`, `NEW-SKIP` or
+`REGRESSION` (a budget or status failure counts with or without a baseline; a scenario missing from an unfiltered
+report is a `NEW-FAIL`; `NEW-SKIP` matches `compare`), and 2 when any input is invalid (bad JSON, bad zip, unsafe path,
+wrong format or an oversized report). A failing run still prints `overall: ATTENTION`, with the failing counts in its
+reason (for example `ATTENTION (new failures: NEW-FAIL=1)`); exit code 1 is the failure signal. Tests and small
+synthetic fixtures live in `tests/test_testlab_ingest.py` and `tests/testlab/fixtures/validate_report/`.
+
 ## Device runs
 
 `python3 scripts/testlab.py run --device [<serial>]` builds `nxconformance` and `libnxhost.so` with the Android NDK
