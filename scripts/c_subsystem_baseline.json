@@ -163,17 +163,17 @@
     "engine/gfx/vk_android/vka_compwake.h": 16,
     "engine/gfx/vk_android/vka_conformance.c": 2501,
     "engine/gfx/vk_android/vka_csalias.h": 63,
-    "engine/gfx/vk_android/vka_ctl.c": 599,
+    "engine/gfx/vk_android/vka_ctl.c": 598,
     "engine/gfx/vk_android/vka_ctlenv.h": {
       "ceiling": 68,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
-    "engine/gfx/vk_android/vka_dev.c": 2113,
+    "engine/gfx/vk_android/vka_dev.c": 2112,
     "engine/gfx/vk_android/vka_dlss.c": 258,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
     "engine/gfx/vk_android/vka_draw.c": {
-      "ceiling": 4904,
+      "ceiling": 4903,
       "exception": "PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, 4-way LRU drv_seg memo, and R.dim + R.sread/draw_reads_img + vka_gbar_pass_end_imgs target pass-through",
       "platform_lines": 12,
       "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"
@@ -199,10 +199,7 @@
     },
     "engine/gfx/vk_android/vka_fmtlist.h": 42,
     "engine/gfx/vk_android/vka_fpenv.h": 52,
-    "engine/gfx/vk_android/vka_framegen.c": {
-      "ceiling": 548,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/gfx/vk_android/vka_framegen.c": 546,
     "engine/gfx/vk_android/vka_fsr3.c": 428,
     "engine/gfx/vk_android/vka_gbar.c": {
       "ceiling": 151,
@@ -229,7 +226,7 @@
     },
     "engine/gfx/vk_android/vka_hal.h": 259,
     "engine/gfx/vk_android/vka_imgdecl.h": 74,
-    "engine/gfx/vk_android/vka_imgmem.c": 303,
+    "engine/gfx/vk_android/vka_imgmem.c": 302,
     "engine/gfx/vk_android/vka_livemap.h": 63,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
     "engine/gfx/vk_android/vka_mem.c": 2886,
@@ -247,10 +244,7 @@
     "engine/gfx/vk_android/vka_oqsys.h": 23,
     "engine/gfx/vk_android/vka_ovl.h": 31,
     "engine/gfx/vk_android/vka_pend.h": 50,
-    "engine/gfx/vk_android/vka_perf.c": {
-      "ceiling": 475,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
+    "engine/gfx/vk_android/vka_perf.c": 473,
     "engine/gfx/vk_android/vka_place.h": 132,
     "engine/gfx/vk_android/vka_placediag.h": {
       "ceiling": 67,
@@ -258,7 +252,7 @@
     },
     "engine/gfx/vk_android/vka_poolslot.h": 29,
     "engine/gfx/vk_android/vka_prepass.h": 50,
-    "engine/gfx/vk_android/vka_present.c": 1500,
+    "engine/gfx/vk_android/vka_present.c": 1496,
     "engine/gfx/vk_android/vka_present_crt.h": 399,
     "engine/gfx/vk_android/vka_present_fsr.h": 1238,
     "engine/gfx/vk_android/vka_present_rot.h": 132,
@@ -301,7 +295,7 @@
     "engine/gfx/vk_android/vka_sparse_plain.h": 32,
     "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
-    "engine/gfx/vk_android/vka_tex.c": 6187,
+    "engine/gfx/vk_android/vka_tex.c": 6186,
     "engine/gfx/vk_android/vka_tf.c": 314,
     "engine/gfx/vk_android/vka_tf.h": 23,
     "engine/gfx/vk_android/vka_treg.h": {
@@ -404,7 +398,7 @@
     },
     "engine/host/hle_offline.c": 265,
     "engine/host/hle_oodle.c": 214,
-    "engine/host/hle_os.c": 207,
+    "engine/host/hle_os.c": 206,
     "engine/host/hle_ro.c": 159,
     "engine/host/hle_sdk16.c": 552,
     "engine/host/hle_sdkinit.c": 15,
@@ -425,7 +419,6 @@
       "exception": "weak plat_bss_fileback hook for pure .bss ranges"
     },
     "engine/host/main.c": 182,
-    "engine/host/map_limit.h": 44,
     "engine/host/motion_fusion.h": 142,
     "engine/host/movie_vui.h": 54,
     "engine/host/nsp_toc.h": 215,
@@ -453,7 +446,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/romfs_image.h": 78,
-    "engine/host/sa_align.h": 56,
     "engine/host/save_sync.c": 563,
     "engine/host/save_sync.h": 47,
     "engine/host/tests/memory_profile/game_profile.h": 16,
@@ -623,7 +615,6 @@
     },
     "engine/host/tests/t_language.c": 69,
     "engine/host/tests/t_lockspin.c": 285,
-    "engine/host/tests/t_map_limit.c": 39,
     "engine/host/tests/t_mod.c": {
       "ceiling": 124,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -668,7 +659,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_peanuts_frametime.c": 64,
-    "engine/host/tests/t_peanuts_gpufloor.c": 24,
     "engine/host/tests/t_peanuts_graph.c": 150,
     "engine/host/tests/t_peanuts_hid_stubs.c": 5,
     "engine/host/tests/t_peanuts_host.c": {
@@ -713,7 +703,7 @@
       "ceiling": 36,
       "exception": "host test infrastructure: the Rust core libraries linked into a C host test (Makefile RT_LINK), no engine logic"
     },
-    "engine/host/tests/t_sa_align.c": 42,
+    "engine/host/tests/t_sa_align.c": 35,
     "engine/host/tests/t_save_sync.c": 223,
     "engine/host/tests/t_save_sync_metadata.c": 103,
     "engine/host/tests/t_sf.c": 47,
@@ -825,7 +815,6 @@
     "engine/peanuts/peanuts_cheats.h": 20,
     "engine/peanuts/peanuts_cheats.inc": 442,
     "engine/peanuts/peanuts_frametime.h": 18,
-    "engine/peanuts/peanuts_gpufloor.c": 98,
     "engine/peanuts/peanuts_graph.c": 179,
     "engine/peanuts/peanuts_graph.h": 32,
     "engine/peanuts/peanuts_jni.c": 123,

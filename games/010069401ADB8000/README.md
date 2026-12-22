@@ -11,7 +11,7 @@ Update 1.05 (v262144) over the base game, SDK 16.2.4. Vanillaware's engine, as i
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | 256 MB in front + 256 MB alias region + 256 MB stack region + 3.25 GB heap region, which holds the 3.12 GB heap |
 | Node area cut 1 GB → 62 MB | `packer/sdk_patches.py`, `sdk` build `12f16103…` (`sdk+0x134778` / `+0x13480c`) | registered for Brain Memory Training Academy, which has virtual address memory. This game has none and never allocates an address region, so it never needed the cut; it runs the same with it |
 
-The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`engine/host/sa_align.h`), so the profile no longer sets `alloc_big_align`.
+The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`crates/rt-memory/src/sa_align.rs`), so the profile no longer sets `alloc_big_align`.
 
 No `patches.py`, no `pad_layout` (the iPhone pad starts in the 2D layout).
 

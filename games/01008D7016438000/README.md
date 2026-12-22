@@ -11,7 +11,7 @@ Base game 1.00 (v0), SDK 11.4.3: the Japanese / Korean / Chinese cartridge and e
 | `sys_resource 0x0` | `game.tsv` | the NPDM declares no system resource (the NSP script writes it from the NPDM) |
 | `depth_mode zero` | `game.tsv` | the game sets the near = 0 depth mode, so the pipeline bases made before it runs (the NSP script's Mac prebuild, and a [pipeline archive made offline](../../peanuts-docs/development/development.md#the-pipeline-archive-made-offline) for the iPhone when one is built with `DM_PSO_GPUS`) take its vertex shaders' `main0_z` entries (the host itself follows the mode the game sets) |
 
-The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`engine/host/sa_align.h`), so the profile no longer sets `alloc_big_align`.
+The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`crates/rt-memory/src/sa_align.rs`), so the profile no longer sets `alloc_big_align`.
 
 No `patches.py`, no `sdk_patches.py` cut for its `sdk` build (`2d369d99…`), no `pad_layout` (the iPhone pad starts in the 2D layout). The rest of the profile is the NSP script's provisional one.
 
