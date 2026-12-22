@@ -16,6 +16,8 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
 CONFORMANCE = REPO / "tests" / "conformance"
 BASELINES = CONFORMANCE / "baselines"
+FIXTURES = REPO / "tests" / "testlab" / "fixtures"
+RP6_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1.json"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
 
@@ -384,7 +386,7 @@ class InputPolicyTests(unittest.TestCase):
                 encoding="utf-8",
             )
             rc, stderr = self._run_main(
-                ["compare", str(BASELINES / "qualcommstock.json"), "--scenarios", str(bad)]
+                ["compare", str(RP6_FIXTURE), "--scenarios", str(bad)]
             )
         self.assertEqual(rc, 2)
         self.assertRegex(stderr, rf"{re.escape(str(bad))}:\d+:")
@@ -401,7 +403,7 @@ class InputPolicyTests(unittest.TestCase):
                 encoding="utf-8",
             )
             rc, stderr = self._run_main(
-                ["compare", str(BASELINES / "qualcommstock.json"), "--scenarios", str(bad)]
+                ["compare", str(RP6_FIXTURE), "--scenarios", str(bad)]
             )
         self.assertEqual(rc, 2)
         self.assertIn(f"{bad}:4:", stderr)
@@ -418,7 +420,7 @@ class InputPolicyTests(unittest.TestCase):
             rc, stderr = self._run_main(
                 [
                     "compare",
-                    str(BASELINES / "qualcommstock.json"),
+                    str(RP6_FIXTURE),
                     "--known-dir",
                     str(known),
                 ]
@@ -537,7 +539,7 @@ class JudgeClientTimeoutTests(unittest.TestCase):
             ),
             contextlib.redirect_stderr(stderr),
         ):
-            rc = testlab.main(["compare", str(BASELINES / "qualcommstock.json")])
+            rc = testlab.main(["compare", str(RP6_FIXTURE)])
         self.assertEqual(rc, 2)
         self.assertTrue(stderr.getvalue().startswith("testlab: "))
         self.assertIn("timed out", stderr.getvalue())

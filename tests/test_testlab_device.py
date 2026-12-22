@@ -18,6 +18,9 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
 CONFORMANCE = REPO / "tests" / "conformance"
 BASELINES = CONFORMANCE / "baselines"
+FIXTURES = REPO / "tests" / "testlab" / "fixtures"
+RP6_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1.json"
+RP6_SIM_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1-sim.json"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
 
@@ -32,11 +35,11 @@ def completed(cmd, rc=0, out="", err=""):
 
 
 def rp6() -> dict:
-    return json.loads((BASELINES / "qualcommstock.json").read_text(encoding="utf-8"))
+    return json.loads(RP6_FIXTURE.read_text(encoding="utf-8"))
 
 
 def rp6_sim() -> dict:
-    return json.loads((BASELINES / "qualcommstock-sim.json").read_text(encoding="utf-8"))
+    return json.loads(RP6_SIM_FIXTURE.read_text(encoding="utf-8"))
 
 
 def row(report: dict, sid: str) -> dict:
@@ -531,7 +534,7 @@ class MatrixTests(unittest.TestCase):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
             rc = testlab.main(
-                ["matrix", str(BASELINES / "qualcommstock.json")]
+                ["matrix", str(RP6_FIXTURE)]
             )
         self.assertEqual(rc, 0)
         self.assertIn("| qualcommstock | 12 |", stdout.getvalue())
@@ -589,7 +592,7 @@ class LegacyReportTests(unittest.TestCase):
                     "compare",
                     str(path),
                     "--baseline",
-                    str(BASELINES / "qualcommstock.json"),
+                    str(RP6_FIXTURE),
                 ]
             )
             self.assertEqual(rc, 0, err)

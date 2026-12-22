@@ -447,9 +447,9 @@ class FormatHostRunTests(unittest.TestCase):
 class MatrixDesktopSeparationTests(unittest.TestCase):
     def test_matrix_keeps_desktop_reports_out_of_real_and_simulated_tables(self):
         device = json.loads(
-            (REPO / "tests/conformance/baselines/qualcommstock.json").read_text(
-                encoding="utf-8"
-            )
+            (
+                REPO / "tests/testlab/fixtures/rp6-legacy-baseline-0.2.1.json"
+            ).read_text(encoding="utf-8")
         )
         reports = {
             "qualcommstock.json": device,

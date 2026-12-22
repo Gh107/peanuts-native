@@ -19,6 +19,8 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
 CONFORMANCE = REPO / "tests" / "conformance"
 BASELINES = CONFORMANCE / "baselines"
+FIXTURES = REPO / "tests" / "testlab" / "fixtures"
+RP6_FIXTURE = FIXTURES / "rp6-legacy-baseline-0.2.1.json"
 sys.path.insert(0, str(SCRIPTS))
 import testlab  # noqa: E402
 
@@ -28,7 +30,7 @@ def completed(cmd, rc=0, out="", err=""):
 
 
 def rp6() -> dict:
-    return json.loads((BASELINES / "qualcommstock.json").read_text(encoding="utf-8"))
+    return json.loads(RP6_FIXTURE.read_text(encoding="utf-8"))
 
 
 def row(report: dict, sid: str) -> dict:

@@ -417,7 +417,7 @@ fn known_failures_and_legacy_reports_are_handled() {
     let known_fixture = conformance_dir(&repo)
         .join("fixtures")
         .join("known-failure");
-    let mut value = common::base_value(&repo);
+    let mut value = common::live_baseline_value(&repo, "qualcommstock");
     let row_count = value["results"].as_array().unwrap().len();
     let row = result_row_mut(&mut value, "rg.coalesce");
     row["status"] = json!("FAIL");

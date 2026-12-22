@@ -48,8 +48,28 @@ pub fn scenario_count(repo: &Path) -> usize {
         .count()
 }
 
-pub fn baseline_path(repo: &Path, key: &str) -> PathBuf {
+pub fn live_baseline_path(repo: &Path, key: &str) -> PathBuf {
     baselines_dir(repo).join(format!("{}.json", key))
+}
+
+/// Frozen 0.2.1 RP6 baseline fixtures: the golden expectations and tests that
+/// pin legacy values stay on these instead of the live committed baselines.
+pub fn baseline_path(repo: &Path, key: &str) -> PathBuf {
+    let name = match key {
+        "qualcommstock" => "rp6-legacy-baseline-0.2.1.json",
+        "qualcommstock-sim" => "rp6-legacy-baseline-0.2.1-sim.json",
+        other => return live_baseline_path(repo, other),
+    };
+    repo.join("crates")
+        .join("conformance")
+        .join("tests")
+        .join("fixtures")
+        .join(name)
+}
+
+pub fn live_baseline_value(repo: &Path, key: &str) -> Value {
+    let text = fs::read_to_string(live_baseline_path(repo, key)).expect("live baseline text");
+    serde_json::from_str(&text).expect("live baseline json")
 }
 
 pub fn load_baseline(repo: &Path, key: &str) -> Report {

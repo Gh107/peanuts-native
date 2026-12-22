@@ -1403,7 +1403,7 @@ fn combine_refuses_symlinked_output_paths_into_device_baselines() {
     assert!(!baseline_dir.join("llvmpipe.json").exists());
 
     // A symlinked output file resolves to the existing baseline file.
-    let existing = common::baseline_path(&repo, "qualcommstock");
+    let existing = common::live_baseline_path(&repo, "qualcommstock");
     let symlink_file = temp.path().join("link.json");
     std::os::unix::fs::symlink(&existing, &symlink_file).expect("symlink baseline file");
     let via_file_symlink = run_cli(&[
