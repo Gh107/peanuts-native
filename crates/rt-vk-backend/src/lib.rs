@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! `rt-vk-backend`: the Vulkan output of the replay, part by part as it leaves `engine/gfx/vk_android/vka_draw.c`.
+//! `rt-vk-backend`: the Vulkan output of the replay, part by part as it leaves C (`engine/gfx/vk_android`).
 //!
 //! [`state`] is the NVN state a queue keeps and the records that change it; [`key`], [`vertex`], [`dynamic`] and [`index`]
 //! turn it into a draw's pipeline key, vertex input, dynamic state and index buffer, from the [`facts`] the replay hands
@@ -16,6 +16,7 @@ pub mod index;
 pub mod key;
 pub mod pipeline;
 pub mod state;
+pub mod texture;
 pub mod tlsig;
 pub mod vertex;
 mod vin_format;

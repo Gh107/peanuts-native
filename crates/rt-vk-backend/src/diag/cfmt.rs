@@ -6,7 +6,7 @@
 use std::fmt;
 
 /// `%g`: six significant digits, trailing zeros dropped, an exponent below 1e-4 and from 1e6.
-pub(super) struct G(pub f64);
+pub(crate) struct G(pub f64);
 
 impl From<f32> for G {
     fn from(v: f32) -> Self {
@@ -43,7 +43,7 @@ fn trim(s: &str) -> &str {
 }
 
 /// `%#x` and `%#llx`: zero has no prefix.
-pub(super) struct Hex(pub u64);
+pub(crate) struct Hex(pub u64);
 
 impl fmt::Display for Hex {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

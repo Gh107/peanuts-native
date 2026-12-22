@@ -43,9 +43,9 @@ static const char *const g_rs_why[RS_WHY_N] = {"its pass has a target that canno
 static const char *const g_rs_short[RS_WHY_N] = {"pass mix", "B2T", "T2B", "storage", "copy kind", "resolve", "fetch mix", "stand-in", "upload"};
 
 static int rs_blit_ok(VkFormat f) { VkFormatFeatureFlags ff = feats(f); return (ff & VK_FORMAT_FEATURE_BLIT_SRC_BIT) && (ff & VK_FORMAT_FEATURE_BLIT_DST_BIT); }
-// The device's start (vka_dev.c vka_init_once, once V.pd is there): the factor, and which depth formats can be blitted, said in every run so the first log of a device
+// The device's start (vka_tex_init): the factor, and which depth formats can be blitted, said in every run so the first log of a device
 // tells whether a depth target keeps its content when it changes scale
-void vka_rs_init(void) {
+static void vka_rs_init(void) {
     static const struct { VkFormat f; const char *n; } df[] = {{VK_FORMAT_D16_UNORM, "D16"}, {VK_FORMAT_X8_D24_UNORM_PACK32, "X8D24"}, {VK_FORMAT_D32_SFLOAT, "D32F"}, {VK_FORMAT_S8_UINT, "S8"},
                                                                {VK_FORMAT_D24_UNORM_S8_UINT, "D24S8"}, {VK_FORMAT_D32_SFLOAT_S8_UINT, "D32FS8"}};
     char b[256]; size_t k = 0; b[0] = 0;

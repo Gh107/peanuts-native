@@ -2,7 +2,8 @@
 # Copyright (C) 2026 davdxpx
 """Today's state, key and dynamic state code of vka_draw.c, linked with the Rust it calls, makes what the C made before that part moved to Rust
 (crates/rt-vk-backend/tests/c_state). cargo test holds the Rust to the records and the draws; this also covers what stayed in C: programs, pools,
-handles read from guest memory and a mod library's viewport."""
+handles read from guest memory and a mod library's viewport. The samplers and buffer textures of vka_tex.c and vka_tbuf.c are held to the same
+in tests/c_texture."""
 import subprocess
 import sys
 import unittest
@@ -14,10 +15,16 @@ from native_tools import ROOT, host_hal_lib  # noqa: E402
 
 @unittest.skipUnless(sys.platform == 'linux', 'the harness is built with gcc or clang on Linux')
 class CState(unittest.TestCase):
-    def test_todays_c_makes_the_old_sums(self):
-        generate = ROOT / 'crates/rt-vk-backend/tests/c_state/generate.py'
+    def makes_the_old_sums(self, part: str):
+        generate = ROOT / 'crates/rt-vk-backend/tests' / part / 'generate.py'
         r = subprocess.run([sys.executable, str(generate), '--new', str(host_hal_lib())], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
+
+    def test_state_key_and_dynamic_state(self):
+        self.makes_the_old_sums('c_state')
+
+    def test_samplers_and_buffer_textures(self):
+        self.makes_the_old_sums('c_texture')
 
 
 if __name__ == '__main__':

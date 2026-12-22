@@ -18,6 +18,8 @@
 //! - [`texfollow`]: texture-follow policy (`DM_VK_TEX_FOLLOW`) and GPU-written guest range set.
 //! - [`texown`]: texture-serial ownership map and image-retirement fence helper.
 //! - [`live_images`]: the texture cache's live images: the list and its chains by storage address.
+//! - [`sampler`]: what an NVN sampler is in Vulkan's terms, and the sampler IDs the game registered.
+//! - [`tbuf`]: buffer textures: how their elements lie in an image, and which views and images of them are kept.
 //! - [`serial_map`]: the texture cache's map from a texture's serial to its image, and its serial sets.
 //! - [`view_formats`]: an image's format list: the formats its views may take besides its own.
 //! - [`relist`]: images remade with a view format their list lacks, once per format.
@@ -41,8 +43,10 @@ pub mod live_images;
 pub mod pool;
 pub mod region_writes;
 pub mod relist;
+pub mod sampler;
 pub mod serial_map;
 pub mod soft;
+pub mod tbuf;
 pub mod texfollow;
 pub mod texown;
 pub mod upload;
@@ -72,6 +76,7 @@ pub use region_writes::{
     PnRwDrainItem, PnRwPushResult, PnRwValidateIn, PnTexRwQueue, RW_COALESCE_MAX, RW_COALESCE_MIN,
     RW_SMALL, coalesce_limit,
 };
+pub use sampler::PnTexSampler;
 pub use texfollow::{
     PN_TF_FIRST, PN_TF_FIRST_EMPTY, PN_TF_FIRST_GPU, PN_TF_FIRST_KEY, PN_TF_FLUSH_GPU,
     PN_TF_FLUSH_NEW, PN_TF_FLUSH_REDO, PN_TF_N, PN_TF_REUP, PN_TF_SKIP_GPU, PnTexGwr,

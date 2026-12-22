@@ -151,7 +151,7 @@
     "engine/gfx/vk_android/vka_dlss.c": 258,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
     "engine/gfx/vk_android/vka_draw.c": {
-      "ceiling": 3931,
+      "ceiling": 3942,
       "exception": "PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, 4-way LRU drv_seg memo, and R.dim + R.sread/draw_reads_img + vka_gbar_pass_end_imgs target pass-through",
       "platform_lines": 12,
       "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"
@@ -262,7 +262,6 @@
     "engine/gfx/vk_android/vka_skipwarn.h": 46,
     "engine/gfx/vk_android/vka_sparse.c": 337,
     "engine/gfx/vk_android/vka_sparse_plain.h": 32,
-    "engine/gfx/vk_android/vka_tbuf.c": 214,
     "engine/gfx/vk_android/vka_tbuf.h": 156,
     "engine/gfx/vk_android/vka_tex.c": 6186,
     "engine/gfx/vk_android/vka_tf.c": 313,

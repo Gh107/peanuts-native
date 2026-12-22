@@ -744,6 +744,7 @@ dependencies = [
  "rt-ir",
  "rt-pso",
  "rt-rendergraph",
+ "rt-texture",
 ]
 
 [[package]]

@@ -12,7 +12,7 @@
 //! The replay thread records; the completion callbacks may run on another thread. All state is behind one lock, except the
 //! dispatch counts, which only the replay thread touches and which must stay as cheap as a table lookup.
 
-mod cfmt;
+pub(crate) mod cfmt;
 mod dispatch;
 mod draws;
 mod peek;

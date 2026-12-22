@@ -9,6 +9,7 @@
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
 #include "pn_pso.h"
+#include "pn_texture.h"
 
 /**
  * `DM_VK_SB_PEEK`: storage buffers of the listed shaders.
@@ -1304,6 +1305,156 @@ typedef struct PnVkbLayoutDevice {
 } PnVkbLayoutDevice;
 
 /**
+ * An NVN format on this device: `vka.h`'s `vka_fmt`.
+ */
+typedef struct PnVkbTexFormat {
+    /**
+     * `VkFormat` an image is made in (an sRGB format's raw twin).
+     */
+    int32_t format;
+    /**
+     * `VkFormat` it is viewed in.
+     */
+    int32_t view;
+    /**
+     * `PnFormatPlan::kind`.
+     */
+    uint8_t kind;
+    uint8_t srgb;
+    /**
+     * Bytes, width and height of a texel block.
+     */
+    uint8_t bytes;
+    uint8_t block_w;
+    uint8_t block_h;
+} PnVkbTexFormat;
+
+/**
+ * What the textures ask the replay for. No callback may be null; each is callable from any thread.
+ */
+typedef struct PnVkbTexHost {
+    /**
+     * One log line.
+     */
+    void (*log)(const char *line);
+    /**
+     * One line about something the replay cannot do as the game asks.
+     */
+    void (*red)(const char *line);
+    /**
+     * How often each such line is repeated (`DM_VK_RED_REPEAT`).
+     */
+    int (*red_repeat)(void);
+    /**
+     * The frame being replayed.
+     */
+    uint64_t (*frame)(void);
+    /**
+     * `done(arg)` once the GPU is past `fence`.
+     */
+    void (*after)(uint64_t fence, void (*done)(void*), void *arg);
+    /**
+     * The fence an object still in use by what is being recorded goes after.
+     */
+    uint64_t (*retire_fence)(void);
+    /**
+     * A full memory barrier into `cmd`; the site names it in `DM_VK_GPUPROF`'s report.
+     */
+    void (*barrier)(void *cmd, const char *file, int line);
+    /**
+     * The memory type among `types` with the properties `want` and none of `avoid`, `UINT32_MAX` = none.
+     */
+    uint32_t (*memory_type)(uint32_t types, uint32_t want, uint32_t avoid);
+    /**
+     * The `VkBuffer` over guest memory from `addr` on, `addr`'s offset in it and how many of the `len` bytes it holds.
+     */
+    uint64_t (*gpu_run)(uint64_t addr, uint64_t len, uint64_t *buffer, uint64_t *offset);
+    /**
+     * Raised when a `VkBuffer` over guest memory was destroyed: an atomic, read where it is.
+     */
+    const uint32_t *segments;
+    /**
+     * How guest memory around `addr` is placed, in words.
+     */
+    void (*describe_memory)(uint64_t addr, char *out, size_t size);
+    /**
+     * Shaders may write these bytes of guest memory in what is being recorded.
+     */
+    void (*gpu_writes)(uint64_t addr, uint64_t len);
+    /**
+     * `VkFormatFeatureFlags` of an image in `format`.
+     */
+    uint32_t (*image_features)(int32_t format);
+    /**
+     * The buffer texture registered as `id`: where its elements are, how many and their `NVNformat`; 0 = there is none.
+     */
+    int (*buffer_texture)(int id, uint64_t *addr, uint32_t *elems, int *nvn_format);
+    /**
+     * What an `NVNformat` is on this device; 0 = nothing (logged once per format).
+     */
+    int (*format)(int nvn_format, struct PnVkbTexFormat *out);
+} PnVkbTexHost;
+
+/**
+ * A Vulkan function without its type (`PFN_vkVoidFunction`).
+ */
+typedef void (*PnVkbFn)(void);
+
+/**
+ * The Vulkan functions the textures call, from the replay's table once everything that wraps one is in it (the encoder, the
+ * pass-end barriers, the descriptor lock). `vkQueueSubmit`, the waits, the present and the pipelines' functions are not
+ * among them: the watchdog swaps those while a game runs (`vka_dev.c` `wd_install`).
+ */
+typedef struct PnVkbTexFns {
+    PnVkbFn format_properties;
+    PnVkbFn create_sampler;
+    PnVkbFn create_buffer_view;
+    PnVkbFn destroy_buffer_view;
+    PnVkbFn create_image;
+    PnVkbFn destroy_image;
+    PnVkbFn image_requirements;
+    PnVkbFn allocate_memory;
+    PnVkbFn free_memory;
+    PnVkbFn bind_image_memory;
+    PnVkbFn create_image_view;
+    PnVkbFn destroy_image_view;
+    PnVkbFn cmd_pipeline_barrier;
+    PnVkbFn cmd_copy_buffer_to_image;
+} PnVkbTexFns;
+
+/**
+ * The device, once it is set up.
+ */
+typedef struct PnVkbTexDevice {
+    void *device;
+    void *physical;
+    /**
+     * The switches that change while a game runs; they live as long as the process.
+     */
+    const PnLiveControls *live;
+    uint32_t max_samplers;
+    float max_aniso;
+    float max_lod_bias;
+    uint32_t max_image_1d;
+    uint32_t max_image_2d;
+    uint32_t max_texel_elements;
+    uint64_t texel_buffer_align;
+    /**
+     * `samplerFilterMinmax`.
+     */
+    bool minmax;
+    struct PnVkbTexFns fns;
+} PnVkbTexDevice;
+
+/**
+ * A slot of the pool's sampler table and the `VkSampler` it is to hold.
+ */
+typedef struct PnVkbSamplerSlot {
+    uint32_t id;
+    uint64_t sampler;
+} PnVkbSamplerSlot;
+
+/**
  * One queued host-signalled timeline submission awaiting its fence.
  */
 typedef struct PnVkbTlsigEnt {
@@ -1797,6 +1948,143 @@ int pn_vkb_state_op(struct PnVkbState *d,
                     uint32_t op,
                     const void *a,
                     bool whole_attributes);
+
+/**
+ * Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function
+ * is missing.
+ *
+ * # Safety
+ *
+ * Both point to what their types say; the device's functions are the Vulkan ones they are named after.
+ */
+bool pn_vkb_tex_init(const struct PnVkbTexHost *host,
+                     const struct PnVkbTexDevice *dev);
+
+/**
+ * The `VkBufferView` of buffer texture `id` over its guest memory; 0 = none (logged). `writes`: a storage texel buffer, whose
+ * memory the shader may store into.
+ */
+uint64_t pn_vkb_tbuf_view(int id,
+                          bool writes);
+
+/**
+ * GPU work that writes guest memory `[addr, addr + len)` was recorded: images of buffer textures over it are copied again at
+ * their next use.
+ */
+void pn_vkb_tbuf_wrote(uint64_t addr,
+                       uint64_t len);
+
+/**
+ * Buffer texture `id`, read as an image of shape `dim` (`DMSH_VK_DIM_*`), needs its copy refreshed
+ * ([`pn_vkb_tbuf_refresh`], outside a render pass). `id` is a buffer texture's.
+ */
+bool pn_vkb_tbuf_pending(int id, uint8_t dim);
+
+/**
+ * Copies buffer texture `id`'s guest memory into its image of shape `dim`, in command buffer `cmd` outside a render pass.
+ *
+ * # Safety
+ *
+ * `cmd` is null or a command buffer being recorded.
+ */
+void pn_vkb_tbuf_refresh(int id,
+                         uint8_t dim,
+                         void *cmd);
+
+/**
+ * The `VkImageView` of the image buffer texture `id` was copied into for shape `dim`, 0 = none was. `format`, when not null,
+ * gets the `VkFormat` it is viewed in.
+ *
+ * # Safety
+ *
+ * `format` is null or writable.
+ */
+uint64_t pn_vkb_tbuf_image_view(int id,
+                                uint8_t dim,
+                                int32_t *format);
+
+/**
+ * The game registered sampler `id` (with its pool's base) with these parameters. Any thread.
+ *
+ * # Safety
+ *
+ * `s` points to the parameters.
+ */
+void pn_vkb_samp_register(int id, const PnTexSampler *s);
+
+/**
+ * How often each of the `PN_TEX_SAMPLER_IDS` sampler IDs was registered, as atomics: what was found for an ID holds while
+ * its number stays the same.
+ */
+const uint32_t *pn_vkb_samp_versions(void);
+
+/**
+ * The `VkSampler` of ID `id` for a view in `format` (`VK_FORMAT_UNDEFINED`: a separate sampler, as registered), 0 = not
+ * registered. `pin`, when not null, gets the level it lets a DrawTexture read, -1 = no single one.
+ *
+ * # Safety
+ *
+ * The recording thread's (one thread at a time: the replay worker, or the submitting thread inline). `pin` is null or
+ * writable.
+ */
+uint64_t pn_vkb_samp_for_view(int id,
+                              int32_t format,
+                              int *pin);
+
+/**
+ * The level a view of a pass's own target read through sampler `id` is pinned to, counted from the view's base; -1 = it is
+ * not, or the sampler is not known.
+ */
+int pn_vkb_samp_pin(int id);
+
+/**
+ * The sampler an unbound sampler slot reads with (nearest, clamp to edge), 0 = it could not be made.
+ */
+uint64_t pn_vkb_samp_default(void);
+
+/**
+ * The slots of the pool's table to be written since the last call: at most `cap` of them into `out`, 0 = all are. `slots`
+ * is the table's length; an ID past it, or whose sampler cannot be made, is left out.
+ *
+ * # Safety
+ *
+ * `out` has room for `cap`.
+ */
+uint32_t pn_vkb_samp_take(uint32_t slots,
+                          struct PnVkbSamplerSlot *out,
+                          uint32_t cap);
+
+/**
+ * There is no table: no slot is to be written.
+ */
+void pn_vkb_samp_forget(void);
+
+/**
+ * The number of IDs to look at for registered samplers.
+ */
+int pn_vkb_samp_count(void);
+
+/**
+ * The parameters `id` was registered with; false = it was not.
+ *
+ * # Safety
+ *
+ * `out` is writable.
+ */
+bool pn_vkb_samp_get(int id, PnTexSampler *out);
+
+/**
+ * Sampler `id` in words (`DM_VK_TEX_PEEK`): its NVN wrap modes (0 clamp, 1 repeat, 2 mirror clamp, 3 mirror clamp to edge,
+ * 4 mirror clamp to border, 5 clamp to border, 6 mirrored repeat, 7 clamp to edge), filters, lod range and border, how
+ * often it was registered and whether a sampler was found for it since.
+ *
+ * # Safety
+ *
+ * `out` has room for `size` bytes.
+ */
+void pn_vkb_samp_describe(int id,
+                          char *out,
+                          size_t size);
 
 /**
  * Returns `1` if `r` holds [`PN_VKB_TLSIG_N`] or more entries, else `0`.

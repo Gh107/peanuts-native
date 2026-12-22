@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 davdxpx
+"""Makes sums.txt: check sums of what the C of vka_tex.c and vka_tbuf.c made of the inputs of inputs.c (sampler IDs, buffer textures): every
+Vulkan call with its values and in its order, every answer and every log line.
+
+The C is cut out as it was in BASE, before this part moved to this crate, and built with the stand-ins of stubs.c. With --new the same inputs go
+through what is left of it today and the Rust it calls. Needs gcc or clang on x86_64 Linux (CC names another one), and git with BASE in its
+history but for --new.
+
+  generate.py             write sums.txt
+  generate.py --check     exit 1 if sums.txt is not what the C of BASE makes
+  generate.py --new LIB   exit 1 if today's C with LIB (librt_host.a) makes something else
+  --time                  instead: nanoseconds a call of what every draw asks for"""
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+C_STATE = runpy.run_path(str(HERE.parent / 'c_state/generate.py'))
+INCLUDES, VKA, between = C_STATE['INCLUDES'], C_STATE['VKA'], C_STATE['between']
+BASE = '3164e624df'
+
+
+def program(new: bool) -> str:
+    """The file to compile"""
+    def read(path: str) -> str:
+        if new:
+            return (ROOT / VKA / path).read_text(encoding='utf-8')
+        return subprocess.run(['git', 'show', f'{BASE}:{VKA}/{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
+    tex, end = read('vka_tex.c'), '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n    pthread_mutex_unlock(&g_tmu);'
+    if new:
+        header = read('vka.h')
+        parts = [
+            between(header, 'static inline VkBufferView vka_tbuf_view(', 'int vka_tex_id_pending(int id);'),
+            between(header, 'static inline VkSampler vka_samp_id_rec(', 'int vka_tex_img_samp_rec('),
+            'static const _Atomic uint32_t *g_sver;\nstatic void vka_rs_init(void) {}\n',
+            between(tex, '// ---------- Samplers and buffer textures', '// ---------- Descriptor tables'),
+            between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
+            '#define samp_id pn_vkb_samp_for_view\n#define fb_pin_of pn_vkb_samp_pin\n#define vka_samp_peek pn_vkb_samp_describe\n#define vka_tbuf_wrote pn_vkb_tbuf_wrote\n',
+        ]
+        slots = between(tex, '    PnVkbSamplerSlot ss[BATCH];', end)
+    else:
+        tbuf = read('vka_tbuf.c')
+        parts = [
+            'static _Atomic uint32_t *g_sver;\nstatic void vka_tex_init(void) {}\n',
+            between(tex, 'static samp_par *g_sreg;', 'static VkDescriptorSetLayout g_dsl;'),
+            between(tex, 'typedef struct { samp_par p; VkSampler s; } samp_ent;', 'static VkImageView g_null_view;'),
+            between(tex, 'static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id) {', 'static void treg('),
+            between(tex, 'void gpb_reg_samp(', 'void gpb_set_tex_pool_n('),
+            between(tex, 'static VkSamplerAddressMode wrap(', 'static VkComponentSwizzle swz1('),
+            between(tex, 'static int sampler_pin(', '// The sampler a sampled view is read through'),
+            between(tex, 'static int fb_pin_of(', '// PEANUTS(upstream-candidate) end'),
+            between(tex, 'static VkSampler samp_id(int id, VkFormat fmt, int *pin) {', '// PEANUTS: combined image+sampler'),
+            between(tex, 'void vka_samp_peek(', '// PEANUTS: DM_VK_IMG_DUMP='),
+            between(tex, 'VkSampler vka_samp_default(void) {', '// PEANUTS: DM_VK_REUP_SAME'),
+            tbuf[tbuf.index('enum { ROW = 16384'):],
+        ]
+        slots = between(tex, '    for (int k = 0; k < g_nsd; k++) {', end)
+    return ''.join([
+        '#define NEW 1\n' if new else '',
+        (HERE / 'stubs.c').read_text(encoding='utf-8'),
+        *parts,
+        between(tex, 'int vka_cap_sreg(', 'int vka_cap_cpuw('),
+        'static void write_slots(uint32_t g_nsamp_slots) {\n'
+        '    enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;\n', slots,
+        '    if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);\n}\n',
+        (HERE / 'inputs.c').read_text(encoding='utf-8'),
+    ])
+
+
+def generate(lib: str | None, time: bool) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        src, exe = Path(tmp) / 'texture.c', Path(tmp) / 'texture'
+        src.write_text(program(lib is not None), encoding='utf-8')
+        if keep := os.environ.get('KEEP'):
+            Path(keep).write_text(program(lib is not None), encoding='utf-8')
+        flags = ['-O2'] if time else ['-O1', '-fsanitize=address,undefined']
+        subprocess.run([os.environ.get('CC', 'cc'), '-w', *flags, '-fno-strict-aliasing', '-ffunction-sections', '-Wl,--gc-sections', *(f'-I{ROOT / i}' for i in INCLUDES),
+                        str(src), *([lib] if lib else []), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+        # what is kept by the process on purpose is no leak
+        env = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0'}
+        return subprocess.run([str(exe), *(['time'] if time else [])], stdout=subprocess.PIPE, check=True, env=env).stdout.decode('utf-8')
+
+
+def main() -> int:
+    args, path = sys.argv[1:], HERE / 'sums.txt'
+    out = generate(args[args.index('--new') + 1] if '--new' in args else None, '--time' in args)
+    if '--time' in args:
+        print(out, end='')
+        return 0
+    if not args:
+        path.write_text(out, encoding='utf-8', newline='\n')
+        return 0
+    was, now = path.read_text(encoding='utf-8').split('\n'), out.split('\n')
+    first = next((f'{w} | {n}' for w, n in zip(was, now) if w != n), None)
+    print('sums.txt: ' + ('ok' if was == now else f'not what is made, first: {first}'))
+    return 0 if was == now else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

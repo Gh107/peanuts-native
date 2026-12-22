@@ -1286,11 +1286,10 @@ static int diag_segment_word(const void *state, int bank, int word, uint32_t *ou
     return 1;
 }
 int vka_mod_off(uint64_t addr, const char **name, uint64_t *off);   // vka_mem.c
-void vka_samp_peek(int id, char *out, size_t n);
 static void diag_begin(void) {
     static const PnVkbDiagHost host = {
         .cfg = vka_rt_cfg, .live = vka_rt_live, .frame = vka_frame, .read = vka_cpu_read, .log = diag_log, .red = diag_red, .red_repeat = diag_red_repeat, .chunks = vka_mem_chunks, .buffer_at = diag_buffer_at,
-        .watch_memory = diag_watch_memory, .module_at = vka_mod_off, .texture_peek = vka_tex_id_peek, .texture_desc = vka_tex_id_desc, .sampler_peek = vka_samp_peek,
+        .watch_memory = diag_watch_memory, .module_at = vka_mod_off, .texture_peek = vka_tex_id_peek, .texture_desc = vka_tex_id_desc, .sampler_peek = pn_vkb_samp_describe,
         .texture_image = diag_texture_image, .texstats_room = vka_texstats_room, .texstats_new = vka_texstats_table_new, .texstats_desc_new = vka_texstats_desc_new,
         .segment_word = diag_segment_word,
     };
@@ -2010,7 +2009,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 if (tid && v) class_note(sh, st, &r[i], tid, storage);
                 if (tid && (g_diag & PN_VKB_DIAG_TEX_PEEK)) pn_vkb_diag_binding(g_diag, sh->key, (uint32_t)st, (const PnVkbRes *)&r[i], storage, (uint64_t)(uintptr_t)v);
                 if (tid && g_rtl_pass && rtl_room()) {   // PEANUTS: DM_VK_RT_LOG: each draw's textures, in order with its draw lines (the tex peek line is logged once per texture)
-                    char why[400], sw[300]; void vka_samp_peek(int id, char *out, size_t n); vka_tex_id_peek(r[i].tid, why, sizeof why); vka_samp_peek(r[i].sid, sw, sizeof sw);
+                    char why[400], sw[300]; vka_tex_id_peek(r[i].tid, why, sizeof why); pn_vkb_samp_describe(r[i].sid, sw, sizeof sw);
                     VLOG("rt log draw %u texture (logged at descriptor update; the draw line that follows is this draw unless it was cut): shader %016llx stage %d binding %u texture ID %d sampler ID %d (%s) view %s: %s",
                          g_rtl_d, (unsigned long long)sh->key, st, r[i].binding, r[i].tid, r[i].sid, sw, v ? "made" : "none", why);
                 }

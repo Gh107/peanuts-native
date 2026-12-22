@@ -113,9 +113,20 @@
 #define PN_TEX_RELIST_N 16
 
 /**
+ * Sampler IDs: every pool's span (Three Houses binds two pools, Dark Souls Remastered 12 of 2,304 samplers).
+ */
+#define PN_TEX_SAMPLER_IDS (4096 * 8)
+
+/**
  * Counters in [`PnTexMapEpochs`]: 1 KiB for the sequential texture serials.
  */
 #define PN_TEX_MAP_EPOCHS 256
+
+/**
+ * Elements in a row of the 2D image a buffer texture is read as: the translator reads a 1D fetch it cannot tell from a
+ * buffer read at (x & 0x3FFF, x >> 14).
+ */
+#define PN_TEX_TBUF_ROW 16384
 
 /**
  * Cumulative decision counter indices matching `engine/gfx/nvn/nvn_obj.h` `NVN_TF_N`.
@@ -1070,6 +1081,23 @@ typedef struct PnTexImgLink {
      */
     uint32_t map_n;
 } PnTexImgLink;
+
+/**
+ * The parameters of an NVN sampler (`nvn_obj.h` `samp_par`, read in place); the enums are NVN's.
+ */
+typedef struct PnTexSampler {
+    uint8_t min;
+    uint8_t mag;
+    uint8_t wrap[3];
+    uint8_t compare_mode;
+    uint8_t compare_func;
+    uint8_t reduction;
+    float lod_min;
+    float lod_max;
+    float lod_bias;
+    float aniso;
+    float border[4];
+} PnTexSampler;
 
 #ifdef __cplusplus
 extern "C" {

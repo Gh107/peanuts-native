@@ -1,8 +1,8 @@
 line	ref	note	disposition	proof	phase	function
-60	note	resolve virtual pool texel buffers	open		intake	vka_tbuf_view
-129	#503	#503	open		intake	img_make
-179	note	resolve virtual pool texel buffers	open		intake	vka_tbuf_refresh
-211	note	img_make's VkImageViewCreateInfo::format	open		intake	vka_tbuf_image_view
+-	note	resolve virtual pool texel buffers	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines): pn_vkb_tbuf_view asks the host for the run of placed memory		vka_tbuf_view
+-	#503	#503	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines): an sRGB buffer texture is made in its raw format with both in its list		img_make
+-	note	resolve virtual pool texel buffers	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines): pn_vkb_tbuf_refresh asks the host for the run of placed memory		vka_tbuf_refresh
+-	note	img_make's VkImageViewCreateInfo::format	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines): the format of the view is answered		vka_tbuf_image_view
 -	PEANUTS	PEANUTS: resolve virtual pool texel buffers	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		vka_tbuf_view
 -	#503	PEANUTS: #503	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		img_make
 -	PEANUTS	PEANUTS: resolve virtual pool texel buffers	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		vka_tbuf_refresh

@@ -43,7 +43,6 @@ TRACK_B_C_FILES = (
     "vka_mem.c",
     "vka_imgmem.c",
     "vka_sparse.c",
-    "vka_tbuf.c",
     "vka_shader.c",
     "vka_selftest.c",
     "vka_capture.c",

@@ -53,7 +53,6 @@ line	ref	note	disposition	proof	phase	function
 563	#505	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
 563	#562	DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562	open		intake	
 611	note	the attachment aspects (VkImageAspectFlags: colour, depth) the views made since the last call sample at an attached level of the open pass, then cleared (recording thread)	open		intake	
-622	note	on success, optionally returns the copied image's actual view format	open		intake	
 625	note	recording-thread memo; GENERAL layout, actual optionally receives the resolved view format on success	open		intake	
 626	note	the same through sampler ID sid (0: not known), whose pinned level a view of the pass's own target follows (vka_tex_desc.c fb_view_levels); actual as above	open		intake	
 629	note	a shader image declared in format decl, viewed in it (vka_tex_desc.c)	open		intake	
@@ -97,8 +96,8 @@ line	ref	note	disposition	proof	phase	function
 875	note	1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes	open		intake	
 876	note	apply pending gw_t writes over guest bytes already read into out (vka_tex_gw.c)	open		intake	
 880	note	a part of the submission goes to the queue: the GPU writes recorded so far are on it (vka_tex_gw.c gw_src_overwritten)	open		intake	
-890	note	compute storage image alias copy	open		intake	
-891	note	compute storage image alias copy	open		intake	
+19	note	compute storage image alias copy	open		intake	
+19	note	compute storage image alias copy	open		intake	
 897	note	the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)	open		intake	
 898	note	a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)	open		intake	
 902	note	the presented window's origin (vka_exec.c)	open		intake	
@@ -203,5 +202,6 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS(upstream-candidate): acq_s, game_wait_s	obsolete	upstream #3464 reworded or removed comment during intake ba5eb6f58a		
 -	driver	The driver (VkPhysicalDeviceDriverProperties.driverID: VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP, ...). A per-driver default keys on this and on feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (app/README.md "Custom GPU drivers")	obsolete	Reworded at vka.h driver_id without a driver name: per-driver defaults are the HAL's (vka_hal_defaults); the note row with the new text carries it.		
 -	driver	Qualcomm's own driver before 512.800 (512.676 on the Adreno 740): per-driver defaults key on it (vka_dev.c DM_VK_VIN_DYN, vka_pso.c DM_VK_PREWARM)	quirk	crates/rt-gpu-hal/src/defaults.rs qcom_driver_before_512_800 (PnBackendDefaults.qcom_old); crates/rt-gpu-hal/tests/defaults_tests.rs qcom_driver_age_boundaries		
+-	note	on success, optionally returns the copied image's actual view format	test	crates/rt-vk-backend/tests/c_texture (the C before the move and the Rust make the same calls and lines): pn_vkb_tbuf_image_view		
 -	note	library and runtime variants; the base is made when the shader is made	obsolete	comment reworded; tracked open by the current row	intake	
 -	PEANUTS	PEANUTS: vka_dev.c, before vka_shader_pfb_hook: modules with address-only 64-bit integers made without them (DM_VK_I64_ADDR_LOWER)	test	crates/rt-pso/tests/c_shader/generate.py (tests/test_pso_c_shader.py runs it)		

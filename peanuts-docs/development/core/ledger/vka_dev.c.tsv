@@ -17,18 +17,18 @@ line	ref	note	disposition	proof	phase	function
 411	note	feedback loops	open		intake	init_once
 413	note	raw views without UBWC	open		intake	init_once
 414	note	DM_VK_RC_GPU (vka_exec.c)	open		intake	init_once
-419	PEANUTS	PEANUTS: bounded draw ranges	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		init_once
+244	PEANUTS	PEANUTS: bounded draw ranges	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		init_once
 420	PEANUTS	PEANUTS: transform feedback (vka_tf.c)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		init_once
 421	PEANUTS	PEANUTS: feedback loops (vka_draw.c)	open			init_once
 422	PEANUTS	PEANUTS: raw views without UBWC (vka_tex.c)	open			init_once
 423	PEANUTS	PEANUTS: DM_VK_RC_GPU (vka_exec.c)	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		init_once
 468	driver	Probe each BC1-BC7 format directly: drivers like Exynos 2400 Xclipse 940 SPAL report textureCompressionBC=false because BC4-BC7 are unsupported even though BC1-BC3 are native.	open			init_once
 530	PEANUTS	PEANUTS: transform feedback (vka_tf.c): captures of stream 0 only	open			init_once
-531	PEANUTS	PEANUTS: feedback loops (vka_draw.c)	open			init_once
-532	PEANUTS	PEANUTS: raw views without UBWC (vka_tex.c)	open			init_once
+421	PEANUTS	PEANUTS: feedback loops (vka_draw.c)	open			init_once
+422	PEANUTS	PEANUTS: raw views without UBWC (vka_tex.c)	open			init_once
 533	PEANUTS	PEANUTS: DM_VK_RC_GPU (vka_exec.c; no secondary command buffers)	open			init_once
-564	PEANUTS	PEANUTS: bounded draw ranges	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		init_once
-568	note	feedback loops	open		intake	init_once
+244	PEANUTS	PEANUTS: bounded draw ranges	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		init_once
+411	note	feedback loops	open		intake	init_once
 579	driver	A driver that has the placed map but does not advertise it (Qualcomm 512.863 on the Adreno 740: the strings and vkMapMemory2 are in the driver, the extension is not reported and cannot be enabled): try one placed map of a small allocation at a reserved address; when it lands there, use placed maps without enabling the extension (whole allocations only, no unmap-reserve).	open			init_once
 618	PEANUTS	PEANUTS: DM_VK_TU_FLUSHALL=1 (a game option) has the launcher put TU_DEBUG=flushall in the environment (GameActivity.settingsEnv): say what Turnip got	open			init_once
 625	PEANUTS	PEANUTS: DM_VK_IR3_NOPREAMBLE=1 (a game option) has the launcher put IR3_SHADER_DEBUG=nopreamble in the environment (GameActivity.settingsEnv): say what Turnip got	open			init_once
@@ -41,7 +41,7 @@ line	ref	note	disposition	proof	phase	function
 726	PEANUTS	PEANUTS: Qualcomm Stock (Adreno 840) can retain internal maps across vkUnmapMemory on PlacedMap; prefer ExportedAlias when available.	open			init_once
 739	#47	PEANUTS begin: an advertised placed-map feature can still reject guest pool remaps (#47, PanVK).	open			init_once
 766	driver	what driver_open did before the log was open (the Turnip UBWC hint)	open			init_once
-791	note	DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)	open		intake	init_once
+-	note	DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)	obsolete	the call went into vka_tex_init (vka_tex.c); what it does stands at vka_rs_init (vka_resscale.inc)	intake	init_once
 799	PEANUTS	PEANUTS: a guest Vulkan game makes its own device. A host one would start the NVN present thread (vka_present_init), which keeps the window from the guest's surface: the game then finds no queue family that can present and gives vkCreateDevice VK_QUEUE_FAMILY_IGNORED. Startup's pipeline prewarm asks first.	open			vka_init
 809	driver	---------- Host-signalled timelines ---------- Some drivers turn a zero-timeout status query into a wait for the GPU: Turnip on KGSL before Mesa e984ef29 (2026-10-08, "tu/kgsl: Prevent indefinite wait times for 0 timeout waits": KGSL's timestamp wait takes a 0 ms timeout as forever). Its timelines are Mesa's emulated ones (vk_sync_timeline), and each operation on one first collects the finished points with such queries while it holds the timeline's lock: a vkQueueSubmit that signals the timeline waits there for the oldest point still on the GPU that no CPU wait holds, a vkWaitSemaphores for the point before it takes it, a vkGetSemaphoreCounterValue for every point still on the GPU; and each of them holds every other operation on that timeline back meanwhile. Turnip v32 (Mesa 26.3.0-devel) on the Adreno 840 phone: the replay's queue submits took 31-55 ms a frame, about one GPU frame (Ocarina of Time's note). Probe (a GPU frame of 25 ms, a CPU frame of 15): 10.3 ms a vkQueueSubmit that signals a timeline, 0.06 ms with a fence per submission and the value signalled by the host; on Mesa 27 Turnip and Qualcomm's driver 0.06 ms both ways, and the completion seen 0.3 ms after the GPU either way. On such a driver the GPU signals no timeline: a submission that would signal value v (the replay's V.tl, the upload batches' timeline) gets a VkFence, and the signal thread waits for those fences in queue order and signals v on the host (no point is then ever pending on the GPU; a wait for a value is a condition variable). A submission that waits for a value not yet signalled is held by the driver until the host signals it (Vulkan's wait-before-signal), as the present's and frame generation's copies may be. Chosen at device creation from what the driver does, not its name: one submission waits for an event the host sets 20 ms later, and a vkGetFenceStatus that returns only after it marks the driver. DM_VK_TL_HOST (restart only): 1 on, 0 off; unset: as the probe says. The sparse timeline (vka_sparse.c) is still signalled by the GPU	open			
 917	driver	(Turnip's vkSignalSemaphore on a lost device faults: vka_device_lost)	open			vka_host_signal
