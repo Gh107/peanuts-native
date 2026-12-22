@@ -186,7 +186,6 @@
       "exception": "pass ASTC 4x4 probe fields to rt-gpu-hal and expose vka_hal_bcn_astc"
     },
     "engine/gfx/vk_android/vka_hal.h": 259,
-    "engine/gfx/vk_android/vka_imgdecl.h": 74,
     "engine/gfx/vk_android/vka_imgmem.c": 302,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
     "engine/gfx/vk_android/vka_mem.c": 2839,
@@ -209,7 +208,6 @@
       "ceiling": 67,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/vka_prepass.h": 50,
     "engine/gfx/vk_android/vka_present.c": 1494,
     "engine/gfx/vk_android/vka_present_crt.h": 399,
     "engine/gfx/vk_android/vka_present_fsr.h": 1238,
@@ -442,7 +440,6 @@
     "engine/host/tests/t_android_glattr.c": 43,
     "engine/host/tests/t_android_gmem.c": 73,
     "engine/host/tests/t_android_guestmap.c": 62,
-    "engine/host/tests/t_android_imgdecl.c": 81,
     "engine/host/tests/t_android_imgfam.c": 148,
     "engine/host/tests/t_android_imglife.c": {
       "ceiling": 203,
@@ -469,7 +466,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_android_ppcover.c": 42,
-    "engine/host/tests/t_android_prepass.c": 50,
     "engine/host/tests/t_android_presentpin.c": 33,
     "engine/host/tests/t_android_psoguard.c": 17,
     "engine/host/tests/t_android_psosync.c": 61,

@@ -22,7 +22,6 @@ line	ref	note	disposition	proof	phase	function
 314	note	GPU-only lookups also resolve NVN virtual pools; their virtual addresses are still inaccessible to the CPU.	open		intake	
 317	note	CPU read through placed guest RAM or NVN virtual-pool mappings	open		intake	
 318	note	pair generation (placed segments + NVN virtual-pool mappings) for gmem_map and vertex rebind cache	open		intake	
-351	note	the formats its shader images declare (vka_shader.c, vka_draw.c)	open		intake	
 395	PEANUTS	PEANUTS: as vka_tex_get for a copy source (copy_t2t / texture → buffer): tracks CPU writes on first use under tex_dirty_upload	open			
 397	PEANUTS	PEANUTS: a render target's level extent and layers from its image, made nothing (1; 0 no image yet; -1 none)	open			
 398	PEANUTS	PEANUTS(upstream-candidate): a whole mip copied into both the image and its CPU backing	open			
@@ -49,7 +48,7 @@ line	ref	note	disposition	proof	phase	function
 537	note	direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered	open		intake	
 539	note	combined image+sampler descriptor memo for recording thread	open		intake	
 559	#703	the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale	open		intake	
-560	note	its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)	open		intake	
+550	note	its set 0 shader images that declare a format (rt-pso/src/img_decl.rs): viewed in that format (vka_draw.c)	open		intake	
 562	PEANUTS	PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on	open			
 570	PEANUTS	PEANUTS: as vka_prog_shaders for a program resolved before, made nothing; 0 = not resolved yet	open			
 571	PEANUTS	PEANUTS: a program's shader parts made from now (vka_pso.c pf_main), from nvnProgramSetShaders	open			
@@ -203,3 +202,5 @@ line	ref	note	disposition	proof	phase	function
 -	note	texture readback for the companion runtime (vka_readback.inc), under the texture cache's lock; all 0 until a companion first asks for a texture: rb_gen: raised at each GPU write, rb_fence: the fence of the batch that holds the last one; rb_pgen, rb_pfence: the same of the batch before (rb_pok: there is one); rb_rt: drawn into or cleared as a colour target, first in frame rb_frame; rb_redrawn: and again in a later frame; rb_srgb: the view it was last drawn through (1 linear, 2 sRGB); rb_holds: how many of its holds are a readback's (they read no field of it unlocked: img_storage_upgrade does not count them)	obsolete	moved to crates/rt-texture/src/image.rs with the struct		
 -	note	The image family and texel buffer switches (DM_VK_IMG_FAMILY, DM_VK_TBUF_STATIC) leave these as they were: the sizes and the offset below are the ones before them on 64-bit Android (arm64-v8a). A change of either struct for another reason updates the numbers (848 with wr_last, wr_run and the re-upload fields)	obsolete	moved to crates/rt-texture/src/image.rs with the struct		
 -	note	resolution scale (DM_RES_SCALE, restart only): vka_resscale.h the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for	obsolete	reworded; tracked open in this ledger		
+-	note	the formats its shader images declare (vka_shader.c, vka_draw.c)	obsolete	comment on the deleted header's #include; the table is crates/rt-pso/src/img_decl.rs	intake	
+-	note	its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)	obsolete	comment reworded; tracked open by the current row	intake	

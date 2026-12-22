@@ -338,7 +338,7 @@ uint64_t vka_imem_allocations(void);   // VkDeviceMemory objects the images hold
 // A texture's image, vka_img: crates/rt-texture src/image.rs has it and what each field is
 // resolution scale (DM_RES_SCALE, restart only): vka_resscale.h the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for
 #include "vka_resscale.h"
-#include "vka_imgdecl.h"   // the formats its shader images declare (vka_shader.c, vka_draw.c)
+#include "../../include/pn_pso.h"
 extern uint32_t vka_rs_q;   // the factor in quarters (VKRS_ONE = 1x: off), set once by vka_rs_init before anything is replayed
 static inline int vka_rs_on(void) { return vka_rs_q != VKRS_ONE; }
 // Why a scaled image went back to 1x (counted; the first 16 of each logged)
@@ -548,7 +548,7 @@ typedef struct vka_shader {
     uint8_t memu;                       // such a form itself: 1 a task / mesh shader as compute (the arena, records and push constant in its layout), 2 a generated vertex shader (the arena)
     uint64_t chash;                     // its library entry's hash (vka_shlib_entry_hash), for the pipeline cache's stamp (rt-vk-backend pipeline/cache.rs); 0 = not in the library
     vkrs_fb rs_fb;                      // the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale
-    vkid_tab idecl;                     // its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)
+    PnPsoImgDecl idecl;                 // its set 0 shader images that declare a format (rt-pso/src/img_decl.rs): viewed in that format (vka_draw.c)
     uint8_t idecl_views;                // its idecl formats are also the views of those images (DM_VK_IMG_DECL); without, idecl only tells img_retype what each access is
     uint8_t rs_fetch;                   // PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
     uint8_t tbuf_stage;                 // original stage for tbuf_ssbo_mask when derived (0 = use e->stage)
@@ -567,7 +567,6 @@ void vka_prog_put(uint64_t serial, const vka_progsh *ps);   // a program made by
 vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key);
 const char *vka_shader_lib_path(void);   // the library file loaded ("" before or without one): this version's, or an older one of the same ABI or of a compatible older one (vka_abi_compat.h)
 uint64_t vka_shader_lib_id(void);        // the library played, as a hash of its header (loaded first if needed); 0 = none (the pipeline cache file's stamp, rt-vk-backend pipeline/cache.rs)
-#include "../../include/pn_pso.h"
 PnStampEntry *vka_shader_made(size_t *n);             // the game library's shaders this run made, with their entry hashes (malloc'd; the cache stamp)
 unsigned vka_shader_lib_differs(void);   // what the loaded library's modules do otherwise than this host's ABI (vka_abi_compat.h VKA_ABI_*; 0 = nothing, or none loaded yet)
 int vka_shader_lib_has(uint64_t key);       // key is an entry of the game's library

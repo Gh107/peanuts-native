@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	vkpp_binds_write			moved	crates/rt-rendergraph/src/abi.rs::pn_rg_shader_use	crates/rt-rendergraph/src/abi.rs::a_slot_not_told_changes_no_rule	a null array now counts as writing; no caller passes one
+function	vkpp_colour			moved	crates/rt-rendergraph/src/prepass.rs::pn_rg_prepass_colour	crates/rt-rendergraph/src/prepass.rs::a_pair_keeps_four_depth_images	
+function	vkpp_depth_shape			moved	crates/rt-rendergraph/src/prepass.rs::pn_rg_depth_shape	crates/rt-rendergraph/src/prepass.rs::a_depth_target_is_told_by_its_shape	
+function	vkpp_prepass			moved	crates/rt-rendergraph/src/prepass.rs::pn_rg_prepass_cut	crates/rt-rendergraph/src/prepass.rs::a_prepass_is_cut_only_into_its_colour_draws_depth	

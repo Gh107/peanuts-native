@@ -12,6 +12,7 @@ pub mod helpers;
 pub mod lower;
 pub mod overwrite;
 pub mod plan;
+pub mod prepass;
 pub mod replay;
 pub mod shadow;
 pub mod stats;
@@ -27,6 +28,7 @@ pub use graph::{
     PnRgWatch,
 };
 pub use helpers::*;
+pub use prepass::*;
 pub use stats::*;
 pub use t2t_path::*;
 pub use tf_carry::*;

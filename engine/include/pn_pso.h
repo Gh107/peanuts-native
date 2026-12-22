@@ -82,6 +82,31 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_UNBOUNDED_IMAGE 2
 
 /**
+ * The most images one shader's [`PnPsoImgDecl`] holds.
+ */
+#define PN_PSO_IMG_DECL_MAX 16
+
+/**
+ * The integer image is kept: its declared-format view, or the class twin.
+ */
+#define PN_PSO_IMG_FLOAT_NONE 0
+
+/**
+ * The floats bit-cast: exact for a formatted read, and for a raw read of 32-bit float channels.
+ */
+#define PN_PSO_IMG_FLOAT_CAST 1
+
+/**
+ * A raw read of an RGBA16F texel, its halves packed into the words.
+ */
+#define PN_PSO_IMG_FLOAT_H4 2
+
+/**
+ * A raw read of an RG16F texel, its halves packed into the word.
+ */
+#define PN_PSO_IMG_FLOAT_H2 3
+
+/**
  * The library's module `variant`, or `VKA_MOD_CENTROID_INPUT`.
  */
 #define PN_MODULE_LIBRARY 0
@@ -395,6 +420,18 @@ typedef struct PnPsoFsFacts {
      */
     uint8_t unbounded_reads;
 } PnPsoFsFacts;
+
+/**
+ * Set 0 binding to the VkFormat its declaration names. All zero is the empty table.
+ */
+typedef struct PnPsoImgDecl {
+    uint16_t binding[PN_PSO_IMG_DECL_MAX];
+    uint32_t format[PN_PSO_IMG_DECL_MAX];
+    /**
+     * Entries used.
+     */
+    uint8_t n;
+} PnPsoImgDecl;
 
 /**
  * The device, the switches and the profile, read once, and the replay's functions. The words go out as `malloc` memory.
@@ -1060,6 +1097,50 @@ int32_t pn_pso_has_cap(const uint32_t *w, size_t nw, uint32_t cap);
  * Whether `key`'s build is known to be long.
  */
 bool pn_heavy_has(uint64_t key);
+
+/**
+ * Fills `out` with the storage images of descriptor set 0 that declare a format; returns how many (0 for words that are
+ * no module).
+ *
+ * # Safety
+ * `w` must point to `nw` readable words (or be null), `out` to an initialized table apart from them.
+ */
+int32_t pn_pso_img_decl_scan(const uint32_t *w,
+                             size_t nw,
+                             struct PnPsoImgDecl *out);
+
+/**
+ * The VkFormat the shader image at set 0 `binding` declares; 0: none.
+ *
+ * # Safety
+ * `t` must point to a readable table.
+ */
+uint32_t pn_pso_img_decl_find(const struct PnPsoImgDecl *t, uint32_t binding);
+
+/**
+ * Bytes of a 32-bit integer VkFormat the translator declares; 0 for any other.
+ */
+int32_t pn_pso_img_int_bytes(uint32_t decl);
+
+/**
+ * How an integer storage image bound to a float texture is read (`PN_PSO_IMG_FLOAT_*`; `vka_draw.c` `img_retype`,
+ * [`crate::img_floatize`]; igawa6/peanuts-native#489).
+ *
+ * Without a format in the shader facts the translator declares a surface access an integer image: a raw one (SULD.B /
+ * SUST.B) R32 / R32G32 / R32G32B32A32 by its size, a formatted one (SULD.D) R32G32B32A32. On the Switch a raw access
+ * moves the texel's bits and a formatted one hands the shader the texel converted to 32-bit floats. This tells which
+ * binding is read as a float image in the texture's own format, by the declared format `decl` (VkFormat, 0 = none
+ * known), the texture's format `tex`, its texel size `tex_bytes` (0 = not a plain colour texel) and whether the declared
+ * format's views are on (`decl_views`, `DM_VK_IMG_DECL`).
+ *
+ * A raw read of any other texel (RGBA8, R11G11B10, RGB10A2, a 16-bit UNORM...) needs its bits, which only a view in the
+ * declared format gives (Kirby Star Allies, Ocarina of Time, FIFA 18's image_raw32): never floatized. For a raw read the
+ * size of the texel with declared-format views on, that view already gives the bits, and no shader variant is made.
+ */
+int32_t pn_pso_img_float_rule(uint32_t decl,
+                              uint32_t tex,
+                              int32_t tex_bytes,
+                              int32_t decl_views);
 
 /**
  * C ABI of [`img_floatize`]. Returns a `malloc`'d module (release with `free`), or null.

@@ -3467,7 +3467,7 @@ VkFormat vka_tex_id_vkfmt(int id) {
     return fmt;
 }
 // The bytes of texture ID id's texel in the format it is viewed in (vka_tex_id_vkfmt, into *vk), 0 for a block-compressed format or none: img_retype (vka_draw.c) takes them to
-// tell a raw access the size of the texel from another (vka_imgdecl.h vkid_float_rule)
+// tell a raw access the size of the texel from another (pn_pso_img_float_rule)
 int vka_tex_id_texel(int id, VkFormat *vk) {
     pthread_mutex_lock(&g_tmu);
     int n = 0; *vk = VK_FORMAT_UNDEFINED;
@@ -3547,7 +3547,7 @@ VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layo
     if (layout) *layout = VK_IMAGE_LAYOUT_GENERAL;
     VkImageView v = id_view(id, cb, 1, 1, NULL, VK_FORMAT_R32_UINT, NULL, NULL, NULL); return checked_view(v);   // (dim 1: 2D)   // PEANUTS
 }
-// PEANUTS: a shader image declared in format decl (vka_imgdecl.h), viewed in decl when it has the texel size of the format the texture is viewed in (the shader reads the texel's bits as decl, as the console's raw loads do); unbound otherwise, as Vulkan leaves a view in another format undefined there
+// PEANUTS: a shader image declared in format decl (rt-pso/src/img_decl.rs), viewed in decl when it has the texel size of the format the texture is viewed in (the shader reads the texel's bits as decl, as the console's raw loads do); unbound otherwise, as Vulkan leaves a view in another format undefined there
 VkImageView vka_tex_id_view_decl(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat decl, VkFormat *actual) { t_vl_run = 1; VkImageView v = id_view(id, cb, dim, storage, NULL, decl, actual, NULL, NULL); t_vl_run = 0; return checked_view(v); }
 VkImageView vka_tex_id_view_decl_remake(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat decl, VkFormat *actual) { t_decl_remake = 1; VkImageView v = vka_tex_id_view_decl(id, cb, dim, storage, decl, actual); t_decl_remake = 0; return v; }   // PEANUTS: make_images' remake for a declared format (vka_tex_id_decl_pending), outside the pass
 // PEANUTS begin: cross-format compute storage image alias copy

@@ -179,7 +179,7 @@ line	ref	note	disposition	proof	phase	function
 3537	PEANUTS	PEANUTS(upstream-candidate)	open			vka_tex_id_class_rec
 3543	driver	The replay's own storage view of texture ID id's image as R32_UINT, its texels' 32-bit words (a 4-byte colour format without storage use of its own: B10G11R11 on Qualcomm's driver), for a host pass that packs the texels itself (vka_draw.c ndsr_fsr). The image's format list learns R32_UINT (remade once, as for a game's own R32_UINT view); the bindless table is not written. VK_NULL_HANDLE when the format is not of 4-byte texels or the view cannot be made	open			vka_tex_id_view_bits
 3546	PEANUTS	(dim 1: 2D) // PEANUTS	open			vka_tex_id_view_bits
-3548	PEANUTS	PEANUTS: a shader image declared in format decl (vka_imgdecl.h), viewed in decl when it has the texel size of the format the texture is viewed in (the shader reads the texel's bits as decl, as the console's raw loads do); unbound otherwise, as Vulkan leaves a view in another format undefined there	open			vka_tex_id_view_decl
+3550	PEANUTS	PEANUTS: a shader image declared in format decl (rt-pso/src/img_decl.rs), viewed in decl when it has the texel size of the format the texture is viewed in (the shader reads the texel's bits as decl, as the console's raw loads do); unbound otherwise, as Vulkan leaves a view in another format undefined there	open			vka_tex_id_view_decl
 3550	PEANUTS	PEANUTS: make_images' remake for a declared format (vka_tex_id_decl_pending), outside the pass	open			
 3551	PEANUTS	PEANUTS begin: cross-format compute storage image alias copy Resolves the view format override (class_twin) when a shader binding's numeric class differs from vf. Returns 1 on success (*ovr = override format, or VK_FORMAT_UNDEFINED to use vf->vk directly), 0 if incompatible.	open			dim_view_fmt_ovr
 3583	PEANUTS	PEANUTS(upstream-candidate): as view_of	open			storage_subres
@@ -394,3 +394,4 @@ line	ref	note	disposition	proof	phase	function
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	label without a text		
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	label without a text		
 -	PEANUTS	PEANUTS	obsolete	label without a text		
+-	PEANUTS	PEANUTS: a shader image declared in format decl (vka_imgdecl.h), viewed in decl when it has the texel size of the format the texture is viewed in (the shader reads the texel's bits as decl, as the console's raw loads do); unbound otherwise, as Vulkan leaves a view in another format undefined there	obsolete	comment reworded; tracked open by the current row	intake	vka_tex_id_view_decl

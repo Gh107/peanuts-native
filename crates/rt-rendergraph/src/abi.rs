@@ -131,6 +131,9 @@ pub const PN_RG_USE_READS: u32 = 1 << 1;
 /// ABI 1.8: ... it reads buffer memory without writing it (storage and texel buffers, raw global
 /// memory).
 pub const PN_RG_USE_BUF_READS: u32 = 1 << 2;
+/// ... the library could not tell a binding's slot (`DMSH_VK_BF_NOSLOT`), so it may write. For
+/// `mesh_prepass_cut` alone (`mesh_writes`, vka_draw.c); no rule of the graph looks at it.
+pub const PN_RG_USE_NOSLOT: u32 = 1 << 3;
 
 /// Flags for `PnRgConfig::flags`.
 pub const PN_RG_FLAG_POISON: u32 = 1 << 0;
@@ -1592,6 +1595,8 @@ const KINDS_BUFFER: [u8; 6] = [5, 6, 7, 9, 20, 23];
 /// `DMSH_VK_KIND_UNKNOWN`); flags that write: `DMSH_VK_BF_RW`, `DMSH_VK_BF_ATOMIC`.
 const KINDS_WRITE: [u8; 2] = [21, 255];
 const FLAGS_WRITE: u8 = 1 | 2;
+/// `DMSH_VK_BF_NOSLOT`.
+const FLAG_NOSLOT: u8 = 8;
 
 /// ABI 1.4: what a shader's `n` binding records use (`PN_RG_USE_*`): the replay's
 /// `dmsh_vk_bind` records, `stride` bytes apart, each with its kind at byte `kind_at` and its
@@ -1623,6 +1628,11 @@ pub unsafe extern "C" fn pn_rg_shader_use(
         };
         let w = flags & FLAGS_WRITE != 0 || KINDS_WRITE.contains(&kind);
         u | if w { PN_RG_USE_WRITES } else { 0 }
+            | if flags & FLAG_NOSLOT != 0 {
+                PN_RG_USE_NOSLOT
+            } else {
+                0
+            }
             | if KINDS_QUIET.contains(&kind) {
                 0
             } else if !w && KINDS_BUFFER.contains(&kind) {
@@ -2556,6 +2566,23 @@ mod tests {
             rw
         );
         assert_eq!(call(&[]), 0);
+    }
+
+    #[test]
+    fn a_slot_not_told_changes_no_rule() {
+        let call =
+            |r: &[[u8; 2]]| unsafe { pn_rg_shader_use(r.as_ptr().cast(), 0, 1, 2, r.len() as u32) };
+        for kind in 0..=255 {
+            for flags in 0..=255 {
+                let with = call(&[[1, 0], [kind, flags | FLAG_NOSLOT]]);
+                let without = call(&[[1, 0], [kind, flags & !FLAG_NOSLOT]]);
+                assert_eq!(with, without | PN_RG_USE_NOSLOT, "{kind} {flags}");
+                assert_eq!(without & PN_RG_USE_NOSLOT, 0);
+                for rules in [0, PN_RG_RULE_B3_BUFFERS, u32::MAX] {
+                    assert_eq!(pn_rg_use_loud(with, rules), pn_rg_use_loud(without, rules));
+                }
+            }
+        }
     }
 
     #[test]

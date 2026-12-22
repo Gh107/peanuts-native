@@ -82,7 +82,6 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "vka_gml.h"
 #include "game_profile.h"
 #include "vka_memu_abi.h"
-#include "vka_prepass.h"
 #include "vka_tbuf.h"   // PEANUTS: how a texel buffer is read: in place, through the CPU's copy or through a copy the GPU makes (tbuf_view)
 #include "../nvn/nvn_dirty.h"
 #include "../nvn/nvn_vprange.h"   // PEANUTS: static texel buffers (tbuf_static): the CPU's writes as the dirty tracker sees them
@@ -1894,7 +1893,7 @@ static uint64_t g_bs_frame, g_bs_fence;   // PEANUTS: fetched once per bind_sets
 static _Atomic uint64_t g_idecl_fb;
 unsigned vka_draw_imgdecl_fallbacks(void) { return (unsigned)atomic_load(&g_idecl_fb); }
 // An integer image img_retype read as a float image in the texture's own format (its record's class cleared, vka_spv_img_floatize): not viewed in its declared format
-static int idecl_floatized(const vka_res *r, uint32_t decl) { return vkid_int_bytes(decl) && !(r->dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT)); }
+static int idecl_floatized(const vka_res *r, uint32_t decl) { return !(r->dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT)) && pn_pso_img_int_bytes(decl); }
 static void idecl_fallback(const vka_shader *sh, uint32_t binding, int tid, VkFormat decl) {
     if (atomic_fetch_add(&g_idecl_fb, 1) < 8) VRED("shader %016llx binding %u: texture ID %d has no view in the declared VkFormat %d: bound in its own format instead (DM_VK_IMG_DECL)", (unsigned long long)sh->key, binding, tid, (int)decl);
 }
@@ -2003,7 +2002,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 break;
             }
             // PEANUTS end
-            VkFormat fmt = VK_FORMAT_UNDEFINED; int sid = r[i].sid;   // PEANUTS: choose the sampler for the final view (including class retypes), not the texture ID's format
+            VkFormat fmt = VK_FORMAT_UNDEFINED, dcl; int sid = r[i].sid;   // PEANUTS: choose the sampler for the final view (including class retypes), not the texture ID's format
             if (r[i].desc != VK_DESCRIPTOR_TYPE_SAMPLER) {
                 int tid = r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG ? r[i].tid : 0;
                 // PEANUTS begin: a buffer texture read as an image is this fork's row image, by the texture's ID as any other texture's (below), and upstream's copy on the
@@ -2018,8 +2017,8 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 // declared-format view (#1094), which would read the aliased original
                 else if (tid && storage && st == 5 && g_csa_n && csa_find(r[i].binding, r[i].elem, &v, &fmt)) tid = 0;
                 // PEANUTS end
-                else if (tid && storage && sh->idecl_views && vkid_find(&sh->idecl, r[i].binding) && !idecl_floatized(&r[i], vkid_find(&sh->idecl, r[i].binding)) && ((v = vka_tex_id_view_decl(tid, g_cb, r[i].dim, pn_tex_wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), (VkFormat)vkid_find(&sh->idecl, r[i].binding), &fmt))
-                         || (idecl_fallback(sh, r[i].binding, tid, (VkFormat)vkid_find(&sh->idecl, r[i].binding)), 0))) {}   // PEANUTS: in the format the shader declares (vka_imgdecl.h); no such view: the texture's own view below
+                else if (tid && storage && sh->idecl_views && (dcl = (VkFormat)pn_pso_img_decl_find(&sh->idecl, r[i].binding)) && !idecl_floatized(&r[i], dcl) && ((v = vka_tex_id_view_decl(tid, g_cb, r[i].dim, pn_tex_wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), dcl, &fmt))
+                         || (idecl_fallback(sh, r[i].binding, tid, dcl), 0))) {}   // PEANUTS: in the format the shader declares (rt-pso/src/img_decl.rs); no such view: the texture's own view below
                 else if (tid) v = vka_tex_id_view_samp_rec(tid, storage ? 0 : r[i].sid, g_cb, r[i].dim, pn_tex_wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), &fmt);   // (a shader image only read: not a GPU write)   // PEANUTS(upstream-candidate): with the binding's sampler (vka_tex.c fb_view_levels); PEANUTS: report the final view format
                 if (tid && v) class_note(sh, st, &r[i], tid, storage);
                 if (tid && (g_diag & PN_VKB_DIAG_TEX_PEEK)) pn_vkb_diag_binding(g_diag, sh->key, (uint32_t)st, (const PnVkbRes *)&r[i], storage, (uint64_t)(uintptr_t)v);
@@ -2355,7 +2354,7 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
                 any = 1; if (dry) return 1;
                 vka_tex_id_view(r[i].tid, g_cb, r[i].dim, pn_tex_wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
             } else if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && sh[st]->idecl_views) {   // a storage image whose list lacks the format the shader declares: remade with it here, outside the pass (vka_tex_id_decl_pending)
-                VkFormat dcl = (VkFormat)vkid_find(&sh[st]->idecl, r[i].binding), got;
+                VkFormat dcl = (VkFormat)pn_pso_img_decl_find(&sh[st]->idecl, r[i].binding), got;
                 if (dcl && !idecl_floatized(&r[i], dcl) && vka_tex_id_decl_pending(r[i].tid, dcl, !dry)) {
                     any = 1; if (dry) return 1;
                     VkImageView dv = vka_tex_id_view_decl_remake(r[i].tid, g_cb, r[i].dim, pn_tex_wbf_view_of_binding(1, r[i].flags, DMSH_VK_BF_RW), dcl, &got);
@@ -2820,7 +2819,7 @@ static int vegetation_cut(const vka_dstate *d, vka_shader *const *sh) {
 // (vka_shader_remap), the prepass's pixel bindings and depth / stencil / rasterizer state, no colour written; then the colour draw as the game asked. The depth then has
 // the cut-out foliage and the colour pass draws only there, as with a working prepass, but into the colour pass's depth target, after the objects drawn between the two
 // passes. Without a map, or with no prepass draw kept from this frame or the one before, the colour draw tests LEQUAL instead (the old cut: whole cards, no foliage depth).
-// A prepass draw is cut only into a depth image of the shape the pair's colour draws tested EQUAL against within the last few frames (g_pp_dep, vka_prepass.h: by
+// A prepass draw is cut only into a depth image of the shape the pair's colour draws tested EQUAL against within the last few frames (g_pp_dep, rt-rendergraph/src/prepass.rs: by
 // shape, since the game initializes its scene depth texture anew each frame): a depth-only draw of the same mesh
 // module elsewhere (a shadow map: Ocarina of Time's task-shaded foliage programs serve both) is drawn as the game asks, and so is the first one, before any colour draw
 // was seen (its colour draw then keeps EQUAL). The rows come from packer/mesh_prepass_pairs.py; a depth-only mesh draw followed by an EQUAL colour draw from the
@@ -2857,11 +2856,11 @@ static const prepass_snap *prepass_find(int i, uint64_t ind) {
     }
     return own ? own : any;
 }
-// The depth target's identity: its shape (vka_prepass.h; not its texture's Initialize serial, which Ocarina of Time renews every frame); 0: none
+// The depth target's identity: its shape (rt-rendergraph/src/prepass.rs; not its texture's Initialize serial, which Ocarina of Time renews every frame); 0: none
 static uint64_t depth_id(const p_set_rt *rt, int has_rt) {
     if (!has_rt || !rt || !rt->depth) return 0;
     const tex_t *t = rt->depth; const view_t *v = rt->has_dview ? &rt->dview : NULL;
-    return vkpp_depth_shape(v && v->set_format ? v->format : (uint32_t)t->d.format, t->d.width, t->d.height, t->d.depth, (uint32_t)t->d.samples, v && v->set_layers ? v->min_layer : 0);
+    return pn_rg_depth_shape(v && v->set_format ? v->format : (uint32_t)t->d.format, t->d.width, t->d.height, t->d.depth, (uint32_t)t->d.samples, v && v->set_layers ? v->min_layer : 0);
 }
 // A depth-only draw: depth test and write on, no colour channel of a bound target written
 static int depth_only(const vka_dstate *d, const p_set_rt *rt, int has_rt) {
@@ -2869,8 +2868,8 @@ static int depth_only(const vka_dstate *d, const p_set_rt *rt, int has_rt) {
     for (int c = 0; has_rt && rt && c < rt->n && c < 8; c++) if (rt->color[c] && (d->chmask.mask >> 4 * c & 0xf)) return 0;
     return 1;
 }
-// Pair i's colour draws: the depth images they tested EQUAL against and when; the frame its prepass draw was last cut (vka_prepass.h)
-static vkpp_pair g_pp_dep[64];
+// Pair i's colour draws: the depth images they tested EQUAL against and when; the frame its prepass draw was last cut (rt-rendergraph/src/prepass.rs)
+static PnRgPrepassPair g_pp_dep[64];
 // Diagnostic (prepass_unlisted): the depth-only mesh draws of the last frames, and the pairs already reported
 static struct { uint64_t key, ind, dep, frame, fs; } g_dom[16]; static int g_dom_next;
 static uint64_t g_unlisted[64][2]; static int g_unlisted_n;
@@ -2922,13 +2921,13 @@ static int mesh_cut(const vka_dstate *d, const p_set_rt *rt, int has_rt, uint64_
     for (int i = 0; i < DM_GAME_NMESH_PREPASS_CUT && i < 64; i++) {
         if (key == cut[i][1]) {
             if (d->ds.df != NVN_DEPTH_FUNC_EQUAL) return 0;
-            if (!vkpp_colour(&g_pp_dep[i], dep, f)) return 0;   // no prepass draw of the pair cut lately: it was drawn as asked (or not at all), EQUAL as asked
+            if (!pn_rg_prepass_colour(&g_pp_dep[i], dep, f)) return 0;   // no prepass draw of the pair cut lately: it was drawn as asked (or not at all), EQUAL as asked
             return cut[i][3] && DRAW_LIVE_BOOL(mesh_prepass_depth, 1) && prepass_find(i, ind) ? 2 + i : 1;
         }
         if (key != cut[i][0]) continue;
         if (!depth_only(d, rt, has_rt)) return 0;
         // only into a depth image of the shape the pair's colour draws tested EQUAL against in the last 4 frames: a depth-only draw into another (a shadow map) is drawn as asked
-        if (!vkpp_prepass(&g_pp_dep[i], dep, f)) return 0;
+        if (!pn_rg_prepass_cut(&g_pp_dep[i], dep, f)) return 0;
         if (cut[i][3] && fs) prepass_note(d, i, ind, fs);
         return -1;
     }
@@ -2958,9 +2957,10 @@ static int prepass_draw(const vka_dstate *d, const p_set_rt *rt, int has_rt, con
     g_fs_sub = fs; g_sub_drawn = 0; draw_body(&d2, rt, has_rt, sc, has_sc, dw, NULL); g_fs_sub = NULL;
     return g_sub_drawn;
 }
-// A task or mesh shader of the draw writes guest memory (vka_prepass.h)
+static uint32_t sh_use(const vka_shader *s) { return pn_rg_shader_use((const uint8_t *)s->b, offsetof(dmsh_vk_bind, kind), offsetof(dmsh_vk_bind, flags), sizeof *s->b, s->e->bind_count); }
+// A task or mesh shader of the draw writes guest memory, or has a binding whose slot the library could not tell
 static int mesh_writes(vka_shader *const *sh) {
-    for (int st = 6; st <= 7; st++) if (sh[st] && vkpp_binds_write(sh[st]->b, sh[st]->e->bind_count)) return 1;
+    for (int st = 6; st <= 7; st++) if (sh[st] && (sh_use(sh[st]) & (PN_RG_USE_WRITES | PN_RG_USE_NOSLOT))) return 1;
     return 0;
 }
 // A cut prepass draw (mesh_cut -1) whose task or mesh shader writes guest memory is still run, with rasterizer discard: its writes happen, nothing is rasterized. Ocarina of
@@ -3505,7 +3505,7 @@ static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p
     uint64_t mixed = (um & sm) | ((um | sm) & fm); um &= ~mixed; sm &= ~mixed;   // (an array binding with elements of more than one class keeps its float type)
     // The other direction (vka_spvpatch.c vka_spv_img_floatize): integer storage images the translator declared for a raw or unformatted surface access, bound to float
     // textures, read and write as float images in the texture's own format, the bits handed over as the Switch does (FINAL FANTASY RESONANCE's translucency lighting volume,
-    // #489). DM_VK_IMG_FLOAT: 2 (the default, every game) by the per-access rule of vka_imgdecl.h vkid_float_rule, on the declared format and the texel: a formatted read; a
+    // #489). DM_VK_IMG_FLOAT: 2 (the default, every game) by the per-access rule of pn_pso_img_float_rule (rt-pso), on the declared format and the texel: a formatted read; a
     // raw read of an RGBA16F / RG16F / 32-bit float texel without its declared-format view; never a raw read of a texel of 8-bit, packed or 16-bit UNORM channels, whose bits
     // only the declared format's view gives. 1 over every float texture (a texel of 8-bit or packed channels then hands the shader float bits, not its raw word); 0 never
     uint64_t flm = 0, h4 = 0, h2 = 0; int imf = (int)DRAW_LIVE_U32(img_float, 2u);
@@ -3514,10 +3514,10 @@ static VkPipeline img_retype(vka_shader *cs, const vka_layout *lay, VkPipeline p
             if (r[i].what != VKA_R_IMG || r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || r[i].binding >= 64 || r[i].elem || !r[i].tid || !(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) continue;
             if (vka_tex_id_class_rec(r[i].tid) != 0) continue;   // (an integer texture: the declared class is its own)
             VkFormat tf; int tb = vka_tex_id_texel(r[i].tid, &tf); uint64_t bit = 1ull << r[i].binding;
-            int k = imf == 1 ? (tf == VK_FORMAT_R16G16B16A16_SFLOAT ? VKID_F_H4 : tf == VK_FORMAT_R16G16_SFLOAT ? VKID_F_H2 : VKID_F_CAST)
-                             : vkid_float_rule(vkid_find(&cs->idecl, r[i].binding), (uint32_t)tf, tb, cs->idecl_views);
-            if (k == VKID_F_NONE) continue;
-            flm |= bit; if (k == VKID_F_H4) h4 |= bit; else if (k == VKID_F_H2) h2 |= bit;
+            int k = imf == 1 ? (tf == VK_FORMAT_R16G16B16A16_SFLOAT ? PN_PSO_IMG_FLOAT_H4 : tf == VK_FORMAT_R16G16_SFLOAT ? PN_PSO_IMG_FLOAT_H2 : PN_PSO_IMG_FLOAT_CAST)
+                             : pn_pso_img_float_rule(pn_pso_img_decl_find(&cs->idecl, r[i].binding), (uint32_t)tf, tb, cs->idecl_views);
+            if (k == PN_PSO_IMG_FLOAT_NONE) continue;
+            flm |= bit; if (k == PN_PSO_IMG_FLOAT_H4) h4 |= bit; else if (k == PN_PSO_IMG_FLOAT_H2) h2 |= bit;
         }
     if (!(um | sm | flm)) return p;
     VkPipeline q = vka_cs_pipeline_img(cs, lay, um, sm, flm, h4, h2);

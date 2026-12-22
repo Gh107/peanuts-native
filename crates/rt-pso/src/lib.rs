@@ -23,6 +23,7 @@ pub mod gs_link;
 pub mod guarded_log2;
 pub mod has_cap;
 pub mod heavy;
+mod img_decl;
 pub mod img_floatize;
 pub mod img_retype;
 pub mod input_remap;
@@ -82,6 +83,11 @@ pub use gs_fill::{gs_fill, pn_pso_gs_fill_alloc};
 pub use gs_link::{gs_link, pn_pso_gs_link_alloc};
 pub use guarded_log2::guarded_log2;
 pub use has_cap::{has_cap, pn_pso_has_cap};
+pub use img_decl::{
+    PN_PSO_IMG_DECL_MAX, PN_PSO_IMG_FLOAT_CAST, PN_PSO_IMG_FLOAT_H2, PN_PSO_IMG_FLOAT_H4,
+    PN_PSO_IMG_FLOAT_NONE, PnPsoImgDecl, pn_pso_img_decl_find, pn_pso_img_decl_scan,
+    pn_pso_img_float_rule, pn_pso_img_int_bytes,
+};
 pub use img_floatize::{img_floatize, pn_pso_img_floatize_alloc};
 pub use img_retype::{img_retype, pn_pso_img_retype_alloc};
 pub use input_remap::{input_remap, pn_pso_input_remap_alloc};

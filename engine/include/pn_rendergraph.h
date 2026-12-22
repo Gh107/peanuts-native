@@ -163,6 +163,12 @@
 #define PN_RG_USE_BUF_READS (1 << 2)
 
 /**
+ * ... the library could not tell a binding's slot (`DMSH_VK_BF_NOSLOT`), so it may write. For
+ * `mesh_prepass_cut` alone (`mesh_writes`, vka_draw.c); no rule of the graph looks at it.
+ */
+#define PN_RG_USE_NOSLOT (1 << 3)
+
+/**
  * Flags for `PnRgConfig::flags`.
  */
 #define PN_RG_FLAG_POISON (1 << 0)
@@ -396,6 +402,11 @@
  * `NVN_SHADER_STAGE_COMPUTE_BIT`: its own binding, never a graphics stage.
  */
 #define PN_RG_BINDPROG_COMPUTE 32
+
+/**
+ * The depth images kept per pair.
+ */
+#define PN_RG_PREPASS_SLOTS 4
 
 /**
  * Cause codes are below this (`PN_RG_END_*`); larger ones count as `other`.
@@ -976,6 +987,24 @@ typedef struct PnRgGbar {
     struct PnRgBarrier out;
     struct PnRgGbarStats stats;
 } PnRgGbar;
+
+/**
+ * A pair's state, frames counted from 1. All zero: nothing seen yet.
+ */
+typedef struct PnRgPrepassPair {
+    /**
+     * The depth images (`pn_rg_depth_shape`) its colour draws tested EQUAL against.
+     */
+    uint64_t dep[PN_RG_PREPASS_SLOTS];
+    /**
+     * The frame each was last seen.
+     */
+    uint64_t seen[PN_RG_PREPASS_SLOTS];
+    /**
+     * The frame its prepass draw was last cut.
+     */
+    uint64_t cut;
+} PnRgPrepassPair;
 
 typedef struct PnReplayStats {
     uint64_t stops[10];
@@ -1879,6 +1908,40 @@ bool pn_rg_keeps_color_store(uint8_t c_load, uint8_t c_dc, uint8_t rmask, uint8_
  * Return the graphics stage bits whose binding a `BindProgram` record replaces (`vka_bindprog.h`).
  */
 uint32_t pn_rg_bindprog_mask(uint32_t stages, bool prog, bool known, bool has_vs, bool has_mesh);
+
+/**
+ * A depth target's identity: a hash of its shape; never 0 (0: no depth target).
+ */
+uint64_t pn_rg_depth_shape(uint32_t format,
+                           uint32_t w,
+                           uint32_t h,
+                           uint32_t depth,
+                           uint32_t samples,
+                           uint32_t layer);
+
+/**
+ * Notes a colour draw of the pair, testing EQUAL against depth image `dep` in frame `frame`. True: a prepass draw of the
+ * pair was cut in this frame or the one before (the colour draw then needs that depth: drawn by `prepass_draw`, else
+ * LEQUAL). False: none was (the prepass was drawn as the game asked, or not at all): EQUAL as asked.
+ *
+ * # Safety
+ * `p` must point to a pair only this call uses.
+ */
+bool pn_rg_prepass_colour(struct PnRgPrepassPair *p,
+                          uint64_t dep,
+                          uint64_t frame);
+
+/**
+ * Whether a depth-only draw of the pair's prepass mesh shader into depth image `dep` in frame `frame` is cut: the pair's
+ * colour draws tested EQUAL against an image of that shape within the last 4 frames. Noted as cut then. False: drawn as
+ * asked (another image: a shadow map; or no colour draw seen yet).
+ *
+ * # Safety
+ * `p` must point to a pair only this call uses.
+ */
+bool pn_rg_prepass_cut(struct PnRgPrepassPair *p,
+                       uint64_t dep,
+                       uint64_t frame);
 
 int32_t pn_rg_mesh_stop(uint32_t op);
 

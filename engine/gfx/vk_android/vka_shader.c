@@ -287,10 +287,10 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         if (!why) pn_module_records(L, (const void **)&s->e, (const void **)&s->b);   // its arrays over tables of handles as their samplers, a compute shader's bindless images as one each
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";
-        // PEANUTS: the formats its shader images declare (vka_imgdecl.h), when it has any. Not on Qualcomm's driver (512.676, Adreno 740): an R32_UINT / R32G32_UINT view
+        // PEANUTS: the formats its shader images declare (rt-pso/src/img_decl.rs), when it has any. Not on Qualcomm's driver (512.676, Adreno 740): an R32_UINT / R32G32_UINT view
         // puts that format in the image's format list, the driver then makes the image without UBWC, and Kirby Star Allies' G-buffer, drawn uncompressed, came out in five
         // vertical strips (DM_VK_UBWC=0 gives the same strips with no such view); the declared format's views stay off there (peanuts-docs/reference/rendering.md)
-        // A compute shader's formats are read there too: img_retype (vka_draw.c) tells a raw access from a formatted one by them (vka_imgdecl.h vkid_float_rule)
+        // A compute shader's formats are read there too: img_retype (vka_draw.c) tells a raw access from a formatted one by them (pn_pso_img_float_rule)
         int idv = SHADER_CFG_GET(img_decl, -1);
         s->idecl_views = (uint8_t)((idv >= 0 ? idv : vka_hal_defaults()->img_decl) != 0);
         int deferred = V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS);
@@ -303,7 +303,7 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         if (w && e->stage == DMSH_VK_STAGE_GS && !V.multi_vp && gs_multi_vp(w, nb)) why = "a geometry shader that writes ViewportIndex on a device without multiViewport";   // PEANUTS (gs_multi_vp)
         int rs = w && !why && !deferred && vka_rs_on();
         unsigned fl = rs ? rs_scan(s, w, nb) : 0;
-        int nd = w && !why && img ? vkid_spv_scan(w, nb / 4, &s->idecl) : 0;
+        int nd = w && !why && img ? pn_pso_img_decl_scan(w, nb / 4, &s->idecl) : 0;
         memset(s->fcomp, 0xf, sizeof s->fcomp);
         if (deferred || why) free(w);
         else {

@@ -12,7 +12,7 @@ line	ref	note	disposition	proof	phase	function
 54	PEANUTS	rt-vk-backend compute_warm.rs (PEANUTS)	open			vka_auto_rules
 -	PEANUTS	vka_pso.c cw_start (PEANUTS)	obsolete	comment reworded; tracked open by the current row		vka_auto_rules
 55	#503	vka_draw.c partial pushes (PEANUTS: #503); Qualcomm too	test	HAL field push_delta: crates/rt-gpu-hal/tests/defaults_tests.rs every_backend_equals_the_call_sites_it_replaces		vka_auto_rules
-58	PEANUTS	vka_shader.c, vka_imgdecl.h (PEANUTS)	open			vka_auto_rules
+57	PEANUTS	vka_shader.c, rt-pso/src/img_decl.rs (PEANUTS)	open			vka_auto_rules
 59	PEANUTS	vka_dev.c, rt-vk-backend vin_format.rs (PEANUTS)	open			vka_auto_rules
 -	PEANUTS	vka_dev.c, vka_draw.c vin_format (PEANUTS)	obsolete	Reworded: held by vka_auto.h "vka_dev.c, rt-vk-backend vin_format.rs (PEANUTS)..." with the Rust files' names.		vka_auto_rules
 62	PEANUTS	rt-vk-backend pipeline/layouts.rs; PEANUTS	open			vka_auto_rules
@@ -24,3 +24,4 @@ line	ref	note	disposition	proof	phase	function
 -	driver	Qualcomm's own driver before 512.800 (V.qcom_old)	test	crates/rt-gpu-hal/tests/defaults_tests.rs qcom_driver_age_boundaries		
 -	#503	vka_draw.c partial pushes (PEANUTS: #503)	obsolete	Reworded; the new comment on the push_delta rule carries it.		vka_auto_rules
 -	PEANUTS	vka_shader.c sg_plan (PEANUTS)	obsolete	comment reworded; tracked open by the current row		vka_auto_rules
+-	PEANUTS	vka_shader.c, vka_imgdecl.h (PEANUTS)	obsolete	comment reworded; tracked open by the current row		vka_auto_rules
