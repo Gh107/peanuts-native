@@ -680,7 +680,8 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     // N's GPU work (Breath of the Wild) leaves it idle that long every frame; the GPU then also ran under the clock governor's step-up (81 % busy at 550-615 MHz). Breath of
     // the Wild's field on the Thor (Turnip): 47.2 -> 52.5 fps, head 3.4 -> 1.9 ms, GPU clock 615 -> 680 MHz; 64 for the in-pass split was worse (39 fps), 100 and 250 a
     // little worse than 150 (2026-11-21)
-    g_chunk_draws = EXEC_LIVE_I32(chunk_draws, 150);   // live: from the next submission
+    int cd_set = EXEC_LIVE_I32(chunk_draws, -1);
+    g_chunk_draws = cd_set >= 0 ? cd_set : (int)vka_hal_defaults()->chunk_draws_default;   // live: from the next submission (-1: HAL default)
     g_chunk_first = EXEC_LIVE_I32(chunk_first_draws, 0);   // DM_VK_CHUNK_FIRST (live, 0 = off): a small first part, so the GPU starts on the first passes sooner (pn_rg_part_draws)
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
@@ -798,17 +799,16 @@ int vka_rp_flush_wait(void) {
     g_n_fw += (uint64_t)submitted;   // a command buffer switch for the wait (the statistics' flush waits)
     return (submitted && !r) ? 1 : 0;
 }
-// PEANUTS: DM_VK_CHUNK_PASS's default, on its own line to change after a wider comparison: 150 since 2026-11-21 (was 600), measured only on Breath of the Wild with
-// Turnip (see DM_VK_CHUNK above). Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler, in every game
-#define VKA_CHUNK_PASS_DEFAULT 150   // PEANUTS: DM_VK_CHUNK_PASS default
-static int chunk_pass_eff(int set) { return set >= 0 ? set : vka_hal_no_midpass_split() ? 0 : VKA_CHUNK_PASS_DEFAULT; }   // PEANUTS: DM_VK_CHUNK_PASS as set (-1: the HAL decides, 0 on TBDR Mali/PowerVR)
+// DM_VK_CHUNK_PASS defaults come from the HAL (600 on Turnip/generic; 0 on TBDR Mali, PanVK, Qualcomm stock, and PowerVR).
+// Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler.
+static int chunk_pass_eff(int set) { return set >= 0 ? set : vka_hal_no_midpass_split() ? 0 : (int)vka_hal_defaults()->chunk_pass_default; }   // PEANUTS: DM_VK_CHUNK_PASS as set (-1: the HAL decides, 0 on TBDR Mali/PowerVR)
 // PEANUTS: DM_VK_RG_SHADOW: the part and pass switches this submission is replayed with, for the render graph to plan with (vka_rg_facts.c)
 int vka_rg_switches(struct PnRgShadowSwitches *s) {
     *s = (struct PnRgShadowSwitches){.chunk_draws = g_chunk_draws > 0 ? (uint32_t)g_chunk_draws : 0, .chunk_first_draws = (uint32_t)g_chunk_first, .chunk_pass_draws = (uint32_t)chunk_pass_eff(EXEC_LIVE_I32(chunk_pass_draws, -1)), .max_parts = NCHUNK,
                                      .pass_keep = vka_pass_keep(), .bar_keep = EXEC_LIVE_BOOL(bar_keep, 1), .pass_clears = EXEC_LIVE_BOOL(pass_clears, 1), .mdi_kinds = (uint32_t)(vka_mdi_gpu(0, NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 16) | vka_mdi_gpu(1, NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 20) << 1), .mdi_max_draws = V.props.limits.maxDrawIndirectCount};
     return g_cb != VK_NULL_HANDLE;
 }
-// DM_VK_CHUNK_PASS=n (live; default VKA_CHUNK_PASS_DEFAULT, 0 = off): a pass that has had n draws in the part in progress is also ended there and the part submitted; the next draw opens it again over the
+// DM_VK_CHUNK_PASS=n (live; default from HAL, 0 = off): a pass that has had n draws in the part in progress is also ended there and the part submitted; the next draw opens it again over the
 // same targets (loadOp LOAD, after the pass end's barrier), so its contents and the draws' order are kept. A pass of 1,700 draws whose GPU work (14-18 ms) only began after
 // all of it was recorded then starts on the GPU while the rest is recorded. Donkey Kong Bananza's level (Adreno 840, DM_VK_GPUPROF): the extra splits cost no measurable GPU
 // time (20.2-20.5 ms a frame with them, 20.8-21.0 without); with the GPU clock floor the GPU finished 6-10 ms after recording instead of 10-33

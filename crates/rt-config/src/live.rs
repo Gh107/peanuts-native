@@ -713,7 +713,7 @@ impl PnLiveControls {
             raw32: AtomicI32::new(-1),
             dlss_mode: AtomicI32::new(3),
             replay_nice: AtomicI32::new(-8),
-            chunk_draws: AtomicI32::new(150),
+            chunk_draws: AtomicI32::new(-1),
             chunk_pass_draws: AtomicI32::new(-1),
             chunk_first_draws: AtomicI32::new(0),
             synclog: AtomicI32::new(0),
@@ -1682,7 +1682,7 @@ impl PnLiveControls {
                 self.replay_nice.store(nice, Ordering::Release);
             }
             "DM_VK_CHUNK" => {
-                self.chunk_draws.store(v.and_then(parse_c_i32).unwrap_or(150), Ordering::Release);
+                self.chunk_draws.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_CHUNK_PASS" => {
                 self.chunk_pass_draws.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);

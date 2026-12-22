@@ -713,7 +713,7 @@ static int init_once(void) {
              V.vin_scaled_cvt ? "fetched as integers and converted in the vertex shader" : "used as they are", !V.vin_scaled_cvt); }   // (the value that turns it the other way)
     auto_log(&(vka_auto_in){.driver_id = V.driver_id, .d = vka_hal_defaults(), .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
-                            .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, pdr.driverName);   // push_desc_qcom_old
+                            .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF, .scaled_missing = scaled_missing}, pdr.driverName);   // push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // DM_VK_DESC_LOCK, before the encoder takes the push entry
     vka_enc_install();
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)

@@ -23,6 +23,8 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
     let q = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
     let t = driver_id == VK_DRIVER_ID_MESA_TURNIP;
     let m = driver_id == VK_DRIVER_ID_ARM_PROPRIETARY;
+    let p = driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY;
+    let pv = driver_id == VK_DRIVER_ID_MESA_PANVK;
     // vka_auto.h vka_qcom_old and Arm Mali r49p0+
     let old = q && (driver_version >> 22) == 512 && ((driver_version >> 12) & 0x3ff) < 800;
     let mali_r49 = m && (driver_version >> 22) >= 49;
@@ -35,7 +37,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         one_lane_profile: q,                      // vka_shader.c one_lane_env / one_lane_forced
         gs_fill: q,                               // vka_shader.c gs_fill
         quad_shfl: t,                             // vka_shader.c quad_shfl
-        img_decl: !q,                             // vka_shader.c idecl_views
+        img_decl: !old,                           // vka_shader.c idecl_views (enabled on Qualcomm >= 512.800)
         prewarm_threads: if old { 0 } else { 4 }, // vka_pso.c pso_prewarm_threads
         prewarm_startup: !old,                    // vka_pso.c startup wait
         push_desc_profile_off: old,               // vka_pso.c layout_slow
@@ -52,7 +54,7 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
         mesh_through_compute: q,                  // vka_dev.c mesh_qcom
         vin_dyn_off: old,                         // vka_dev.c DM_VK_VIN_DYN
         vin_scaled_cvt: q && old,                 // vka_dev.c DM_VK_VIN_SCALED_CVT
-        scaled_formats_missing: q,                // vka_auto.h DM_VK_VIN_SCALED_CVT rule
+        scaled_formats_missing: q && old,         // vka_auto.h DM_VK_VIN_SCALED_CVT rule (probed on Qualcomm >= 512.800)
         turnip_debug_env: t,                      // vka_dev.c TU_DEBUG / IR3_SHADER_DEBUG
         skip_timeline_probe: driver_id == VK_DRIVER_ID_MESA_RADV, // vka_dev.c timelines
         present_gate_wait_ms: if t { 30 } else { 0 }, // vka_present.c
@@ -68,6 +70,8 @@ fn today(driver_id: i32, driver_version: u32, _adreno_740: bool) -> PnBackendDef
                 || (((driver_version >> 22) & 0x3ff) == 26
                     && ((driver_version >> 12) & 0x3ff) < 99)),
         depth_eq_relax: false,
+        chunk_draws_default: if m || p { 0 } else { 150 },
+        chunk_pass_default: if m || p || q || pv { 0 } else { 600 },
         guarded_log2: m, // vka_shader.c prep_words
     }
 }
@@ -227,7 +231,7 @@ fn ffi_fills_and_rejects_null() {
 #[test]
 fn layout_is_stable() {
     assert_eq!(core::mem::size_of::<PnBackendDefaultsInput>(), 16);
-    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 52);
+    assert_eq!(core::mem::size_of::<PnBackendDefaults>(), 60);
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaults, prewarm_threads),
         12
@@ -256,6 +260,14 @@ fn layout_is_stable() {
         50
     );
     assert_eq!(core::mem::offset_of!(PnBackendDefaults, depth_eq_relax), 51);
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaults, chunk_draws_default),
+        52
+    );
+    assert_eq!(
+        core::mem::offset_of!(PnBackendDefaults, chunk_pass_default),
+        56
+    );
     assert_eq!(
         core::mem::offset_of!(PnBackendDefaultsInput, adreno_740),
         12
@@ -467,4 +479,52 @@ fn qcom_stock_serializes_background_pso_compiles_without_changing_prewarm() {
     assert!(!hal(VK_DRIVER_ID_SAMSUNG_PROPRIETARY, VK_VENDOR_SAMSUNG, 0, false).pso_single_slot);
     assert!(!hal(VK_DRIVER_ID_IMAGINATION_PROPRIETARY, VK_VENDOR_IMG, 0, false).pso_single_slot);
     assert!(!hal(0, 0x1234, 0, false).pso_single_slot);
+}
+
+#[test]
+fn chunk_defaults_and_qcom_img_decl_by_backend() {
+    let q_old = hal(
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_VENDOR_QUALCOMM,
+        QCOM_512_676,
+        false,
+    );
+    assert!(!q_old.img_decl);
+    assert!(q_old.scaled_formats_missing);
+    assert_eq!((q_old.chunk_draws_default, q_old.chunk_pass_default), (150, 0));
+
+    let q_new = hal(
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_VENDOR_QUALCOMM,
+        QCOM_512_800,
+        false,
+    );
+    assert!(q_new.img_decl);
+    assert!(!q_new.scaled_formats_missing);
+    assert_eq!((q_new.chunk_draws_default, q_new.chunk_pass_default), (150, 0));
+
+    let q_842 = hal(
+        VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        VK_VENDOR_QUALCOMM,
+        (842 << 22) | (56 << 12),
+        false,
+    );
+    assert!(q_842.img_decl);
+    assert!(!q_842.scaled_formats_missing);
+    assert_eq!((q_842.chunk_draws_default, q_842.chunk_pass_default), (150, 0));
+
+    let mali = hal(VK_DRIVER_ID_ARM_PROPRIETARY, VK_VENDOR_ARM, 49 << 22, false);
+    assert_eq!((mali.chunk_draws_default, mali.chunk_pass_default), (0, 0));
+
+    let pvr = hal(VK_DRIVER_ID_IMAGINATION_PROPRIETARY, VK_VENDOR_IMG, 0, false);
+    assert_eq!((pvr.chunk_draws_default, pvr.chunk_pass_default), (0, 0));
+
+    let panvk = hal(VK_DRIVER_ID_MESA_PANVK, VK_VENDOR_ARM, 0x0686_3063, false);
+    assert_eq!((panvk.chunk_draws_default, panvk.chunk_pass_default), (150, 0));
+
+    let turnip = hal(VK_DRIVER_ID_MESA_TURNIP, VK_VENDOR_QUALCOMM, 0x0680_2063, false);
+    assert_eq!((turnip.chunk_draws_default, turnip.chunk_pass_default), (150, 600));
+
+    let generic = hal(0, 0x1234, 0, false);
+    assert_eq!((generic.chunk_draws_default, generic.chunk_pass_default), (150, 600));
 }

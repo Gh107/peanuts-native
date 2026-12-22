@@ -57,7 +57,7 @@
 /**
  * Layout version of `PnBackendDefaults`; bump on any field change.
  */
-#define PN_BACKEND_DEFAULTS_VERSION 7
+#define PN_BACKEND_DEFAULTS_VERSION 8
 
 /**
  * No queue family can run the replay.
@@ -613,6 +613,14 @@ typedef struct PnBackendDefaults {
      * non-depth-writing draws (off on every backend until proven on hardware).
      */
     bool depth_eq_relax;
+    /**
+     * `DM_VK_CHUNK`: draws per submission chunk when unset (`0` = single submission).
+     */
+    uint32_t chunk_draws_default;
+    /**
+     * `DM_VK_CHUNK_PASS`: draws per mid-pass split when unset (`0` = never split inside a pass).
+     */
+    uint32_t chunk_pass_default;
 } PnBackendDefaults;
 
 /**

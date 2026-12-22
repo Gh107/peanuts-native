@@ -343,9 +343,9 @@ DM_VK_BIND_LOG	developer	Diagnostics			text			both
 DM_VK_BISECT	developer	Diagnostics			text			both						
 DM_VK_BLEND_COPY	developer	Graphics			text			both						
 DM_VK_CAPS_OFF	developer	Diagnostics			text			both						
-DM_VK_CHUNK	developer	Graphics			text			both						
+DM_VK_CHUNK	developer	Graphics			text		150 (0 on Mali stock and PowerVR)	both						
 DM_VK_CHUNK_FIRST	developer	Graphics			text			both						
-DM_VK_CHUNK_PASS	developer	Graphics			text			both						
+DM_VK_CHUNK_PASS	developer	Graphics			text		600 on Turnip and other non-tiler drivers; 0 on Qualcomm stock, Mali, PanVK, and PowerVR	both						
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						
@@ -448,7 +448,7 @@ DM_VK_I64_ADDR_LOWER	developer	Graphics			text			both
 DM_VK_I64_SPV_DIR	internal	Diagnostics			text			both						test harness
 DM_VK_IMGMEM	developer	Memory			text			both						
 DM_VK_IMG_DEAD	developer	Memory			text			both						
-DM_VK_IMG_DECL	developer	Graphics			text		0 with Qualcomm's driver, 1 with others	both						
+DM_VK_IMG_DECL	developer	Graphics			text		0 with Qualcomm's driver before 512.800, 1 with others	both						
 DM_VK_IMG_DECL_REMAKE	developer	Graphics			text			both						
 DM_VK_IMG_DUMP	developer	Diagnostics			text			both						
 DM_VK_IMG_FAMILY	developer	Memory			text		1: on for every game; 0 each image its own memory	both						
@@ -672,7 +672,7 @@ DM_VK_VEGETATION	advanced	Graphics	Full vegetation		toggle			game		Game settings
 DM_VK_VIEW_LEARN	developer	Graphics			text			both						
 DM_VK_VIEW_RELIST	developer	Graphics			text			both						
 DM_VK_VIN_DYN	developer	Graphics			text		On where the device has it; off with Qualcomm's driver before 512.800	both						
-DM_VK_VIN_SCALED_CVT	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both						
+DM_VK_VIN_SCALED_CVT	developer	Graphics			text		1 on Qualcomm's driver before 512.800 or when scaled vertex formats lack VERTEX_BUFFER, 0 otherwise	both						
 DM_VK_VIN_SKIP	developer	Graphics			text			both						
 DM_VK_VMIRROR	developer	Graphics			text			both						
 DM_VK_VWIN	developer	Graphics			text			both						

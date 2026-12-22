@@ -10,17 +10,17 @@ enum { VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };
 static PnBackendDefaults hal_turnip(void) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .shuffle_lds = true, .quad_shfl = true, .img_decl = true, .prewarm_threads = 4,
                                .prewarm_startup = true, .pso_single_slot = true, .cs_warm = true, .dyn_filter = true, .push_delta = true, .d16_depth_split = true, .oq_sysmem = true,
-                               .turnip_debug_env = true, .present_gate_wait_ms = 30, .zshare_big_color = true, .fsr3_wave = true, .ds_clear_pass = true};
+                               .turnip_debug_env = true, .present_gate_wait_ms = 30, .zshare_big_color = true, .fsr3_wave = true, .ds_clear_pass = true, .chunk_draws_default = 150, .chunk_pass_default = 600};
 }
 static PnBackendDefaults hal_qcom(int old) {
-    return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .qcom_old = old, .subgroup_pin = !old, .subgroup_gs = true, .one_lane_profile = true, .gs_fill = true,
+    return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .qcom_old = old, .subgroup_pin = !old, .subgroup_gs = true, .one_lane_profile = true, .gs_fill = true, .img_decl = !old,
                                .prewarm_threads = old ? 0 : 4, .prewarm_startup = !old, .push_desc_profile_off = old, .depth_only_blend = old, .dyn_filter = !old,
                                .push_delta = true, .mesh_prepass_skip = true, .desc_lock = old, .mesh_through_compute = true, .vin_dyn_off = old, .vin_scaled_cvt = old,
-                               .scaled_formats_missing = true};
+                               .scaled_formats_missing = old, .chunk_draws_default = 150, .chunk_pass_default = 0};
 }
 static PnBackendDefaults hal_other(void) {
     return (PnBackendDefaults){.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .subgroup_gs = true, .img_decl = true, .prewarm_threads = 4, .prewarm_startup = true,
-                               .dyn_filter = true};
+                               .dyn_filter = true, .chunk_draws_default = 150, .chunk_pass_default = 600};
 }
 
 static int fails;
@@ -68,12 +68,12 @@ int main(void) {
     // ... with its mesh shaders (DM_VK_MESH=1): the prepass cut is on
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .d = &qn, .mesh_ext = 1, .prof_prepass_cut = 3}, r, 16);
     CHECK((v = val(r, n, "DM_VK_MESH_PREPASS_SKIP")) && !strcmp(v, "1"), "Qualcomm with mesh shaders: prepass cut");
-    // ... a profile without those keys and a device without the mesh extension: only GS fill (and partial pushes, PEANUTS: #503)
+    // ... a profile without those keys and a device without the mesh extension: GS fill and partial pushes (PEANUTS: #503)
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .d = &qn, .memu = 1}, r, 16);
-    CHECK(n == 4 && val(r, n, "DM_VK_GS_FILL") && (v = val(r, n, "DM_VK_PUSH_DELTA")) && !strcmp(v, "1"), "Qualcomm 512.800+, no mesh extension, empty profile: GS fill, push delta, declared image formats off, scaled vertex formats converted only (%d)", n);   // PEANUTS: #503, DM_VK_IMG_DECL, DM_VK_VIN_SCALED_CVT
-    CHECK(!val(r, n, "DM_VK_SUBGROUP_PIN"), "Qualcomm 512.800+: subgroup sizes pinned");   // PEANUTS
-    CHECK((v = val(r, n, "DM_VK_VIN_SCALED_CVT")) && !strcmp(v, "1"), "Qualcomm: integers read as floats converted in the vertex shader");   // PEANUTS
-    CHECK((v = val(r, n, "DM_VK_IMG_DECL")) && !strcmp(v, "0"), "Qualcomm: shader images not viewed in their declared format");   // PEANUTS
+    CHECK(n == 2 && val(r, n, "DM_VK_GS_FILL") && (v = val(r, n, "DM_VK_PUSH_DELTA")) && !strcmp(v, "1"), "Qualcomm 512.800+, no mesh extension, empty profile: GS fill and push delta only (%d)", n);   // PEANUTS: #503, DM_VK_IMG_DECL, DM_VK_VIN_SCALED_CVT
+    CHECK(!val(r, n, "DM_VK_SUBGROUP_PIN") && !val(r, n, "DM_VK_IMG_DECL") && !val(r, n, "DM_VK_VIN_SCALED_CVT"), "Qualcomm 512.800+: subgroup pin, img_decl on, scaled probe clean");   // PEANUTS
+    n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .d = &qn, .memu = 1, .scaled_missing = 6}, r, 16);
+    CHECK(n == 3 && (v = val(r, n, "DM_VK_VIN_SCALED_CVT")) && !strcmp(v, "1") && strstr(r[n - 1].why, "VERTEX_BUFFER"), "Qualcomm 512.800+ with missing scaled formats: converts in vertex shader");
 
     // Qualcomm before 512.800: prewarm off, vertex input in the pipeline (only where the device has the dynamic state)
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .d = &qo, .vin_dyn_ext = 1, .memu = 1}, r, 16);

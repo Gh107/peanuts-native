@@ -1518,7 +1518,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(!live.nanscan_dump_active.load(Ordering::Acquire));
     assert_eq!(live.dlss_mode.load(Ordering::Acquire), 3);
     assert_eq!(live.replay_nice.load(Ordering::Acquire), -8);
-    assert_eq!(live.chunk_draws.load(Ordering::Acquire), 150);
+    assert_eq!(live.chunk_draws.load(Ordering::Acquire), -1);
     assert_eq!(live.chunk_pass_draws.load(Ordering::Acquire), -1);
     assert_eq!(live.chunk_first_draws.load(Ordering::Acquire), 0);
     assert_eq!(live.place_join_mb.load(Ordering::Acquire), -1);

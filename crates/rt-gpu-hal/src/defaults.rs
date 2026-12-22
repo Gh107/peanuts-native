@@ -11,7 +11,7 @@ use crate::hal::{
 };
 
 /// Layout version of `PnBackendDefaults`; bump on any field change.
-pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 7;
+pub const PN_BACKEND_DEFAULTS_VERSION: u32 = 8;
 
 /// What the defaults depend on besides the backend.
 #[repr(C)]
@@ -125,6 +125,10 @@ pub struct PnBackendDefaults {
     /// `DM_VK_DEPTH_EQ_RELAX`: relax `NVN_DEPTH_FUNC_EQUAL` to `NVN_DEPTH_FUNC_LEQUAL` for
     /// non-depth-writing draws (off on every backend until proven on hardware).
     pub depth_eq_relax: bool,
+    /// `DM_VK_CHUNK`: draws per submission chunk when unset (`0` = single submission).
+    pub chunk_draws_default: u32,
+    /// `DM_VK_CHUNK_PASS`: draws per mid-pass split when unset (`0` = never split inside a pass).
+    pub chunk_pass_default: u32,
 }
 
 /// Qualcomm's own driver before 512.800: driver ID 8 and version 512.x with x below 800
@@ -181,6 +185,11 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         4
     };
     let pso_miss_frame_budget_ms = if old && prewarm_threads == 0 { 6 } else { 0 };
+    let (chunk_draws_default, chunk_pass_default) = match backend {
+        PnGpuBackend::MaliStock | PnGpuBackend::PowerVr => (0, 0),
+        PnGpuBackend::QualcommStock | PnGpuBackend::MaliPanVk => (150, 0),
+        _ => (150, 600),
+    };
     PnBackendDefaults {
         version: PN_BACKEND_DEFAULTS_VERSION,
         qcom_old: old,
@@ -192,7 +201,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         one_lane_profile: qcom,
         gs_fill: qcom,
         quad_shfl: turnip,
-        img_decl: !qcom,
+        img_decl: !old,
         prewarm_threads,
         prewarm_startup: !old,
         push_desc_profile_off: old,
@@ -214,7 +223,7 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         mesh_through_compute: qcom,
         vin_dyn_off: old,
         vin_scaled_cvt: qcom && old,
-        scaled_formats_missing: qcom,
+        scaled_formats_missing: qcom && old,
         turnip_debug_env: turnip,
         skip_timeline_probe: input.driver_id == VK_DRIVER_ID_MESA_RADV,
         present_gate_wait_ms: if turnip { 30 } else { 0 },
@@ -227,6 +236,8 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         robust_buffer_access: false,
         push_desc_force_off: panvk_push_desc_broken(input.driver_id, input.driver_version),
         depth_eq_relax: false,
+        chunk_draws_default,
+        chunk_pass_default,
     }
 }
 
