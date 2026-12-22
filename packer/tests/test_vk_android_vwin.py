@@ -33,7 +33,8 @@ typedef struct VkBuffer_T *VkBuffer; typedef uint64_t VkDeviceSize;
 typedef struct { VkBuffer buffer; VkDeviceSize offset, range; } VkDescriptorBufferInfo;
 #define VK_NULL_HANDLE 0
 #define VKA_ENV(name, def) (def)
-static struct { uint64_t sb_range; int sparse_buf; } V = {1u << 27, 1};
+#define DRAW_CFG_GET(field, def) 0   // the declared size (DM_VK_SB_UNBOUNDED=0)
+static struct { uint64_t sb_range; int sparse_buf, fd_alias; } V = {1u << 27, 1};
 static VkBuffer const SEG = (VkBuffer)0x10, WIN = (VkBuffer)0x20;
 static uint64_t g_run, g_sparse; static int g_unplaced, g_vwin_calls, g_np;
 enum { UNP_STORAGE };
@@ -46,6 +47,7 @@ uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical) { if (!
 DRAW_STUBS = r'''
 static void ub_trk_add(uint64_t addr, uint64_t size) { }   // (the replay's uniform-buffer tracker: not what this test looks at)
 static int g_last_rw;
+void vka_mem_buf_join(uint64_t addr, uint64_t len) { }
 uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkDeviceSize *off) { g_vwin_calls++; g_last_rw = is_rw; if (!g_np) return 0; *buf = WIN; *off = 0; return len; }
 '''
 
@@ -62,7 +64,6 @@ enum PnVwMirrorReason {
     PnVwMirrorReason_AutoNoSparse = 2,
     PnVwMirrorReason_AutoSparseRefused = 3,
     PnVwMirrorReason_SkippedNonReplay = 4,
-    PnVwMirrorReason_SkippedRw = 5,
 };
 struct PnVwAutoIn {
     int32_t vmirror_live;
@@ -86,7 +87,6 @@ static struct PnVwMirrorPlan pn_mem_vw_decide_mirror(const struct PnVwAutoIn *i)
     if (i->vmirror_live == 0) return p;
     if (!i->is_replay_thread) { p.reason = PnVwMirrorReason_SkippedNonReplay; return p; }
     if (i->vmirror_live > 0) { p.allow_mirror = true; p.reason = PnVwMirrorReason_ForcedOn; return p; }
-    if (i->is_rw) { p.reason = PnVwMirrorReason_SkippedRw; return p; }
     if (!i->sparse_ok) { p.allow_mirror = true; p.auto_triggered = true; p.reason = PnVwMirrorReason_AutoNoSparse; return p; }
     if (i->sparse_refused) { p.allow_mirror = true; p.auto_triggered = true; p.reason = PnVwMirrorReason_AutoSparseRefused; return p; }
     return p;
@@ -95,13 +95,17 @@ static _Atomic(void *) g_rlc_tp; static int g_me;
 #define __builtin_thread_pointer() ((void *)&g_me)
 int vks_timeline(void) { return 1; }
 int vka_hung(void) { return 0; }
+int vka_shadow_on(void) { return 0; }
 static uint64_t vw_up(uint64_t n) { return (n + 65535) & ~(uint64_t)65535; }
-typedef struct { uint64_t lo, hi, buf; bool mirror; uint32_t pieces; } PnVwInfo;
+typedef struct { uint64_t lo, hi, buf; bool mirror, rw_active, gathered, dirty; uint32_t pieces; } PnVwInfo;
+static int g_gathered, g_dirtied;
+static uint64_t pn_mem_vw_rw_win_cap(enum PnRamTier t) { return 64ull << 20; }
+static void pn_mem_vw_mark_dirty(int w, uint64_t addr, uint64_t len) { g_dirtied++; }
 static pthread_mutex_t g_vwmu = PTHREAD_MUTEX_INITIALIZER;
 static int pn_mem_vw_find(uint64_t addr, uint64_t len) { return g_news ? 0 : -1; }
 static int vw_new(uint64_t lo, uint64_t hi, int sparse, const struct PnVwAutoIn *ai, const struct PnVwMirrorPlan *mp) { g_news++; g_lo = lo; g_win_mirror = !sparse; return 0; }
-static int vw_demote(int w, const PnVwInfo *wi, uint64_t cap, int auto_trig) { g_demotes++; g_win_mirror = 1; g_sync_ret = 1; return 1; }
-static bool pn_mem_vw_window(int w, PnVwInfo *o) { o->lo = g_lo; o->hi = g_lo + (1u << 20); o->buf = (uint64_t)(uintptr_t)WIN; o->mirror = g_win_mirror; o->pieces = g_np; return 1; }
+static int vw_demote(int w, const PnVwInfo *wi, uint64_t cap, int auto_trig, int is_rw, enum PnRamTier tier) { g_demotes++; g_win_mirror = 1; g_sync_ret = 1; return 1; }
+static bool pn_mem_vw_window(int w, PnVwInfo *o) { o->lo = g_lo; o->hi = g_lo + (1u << 20); o->buf = (uint64_t)(uintptr_t)WIN; o->mirror = g_win_mirror; o->gathered = g_gathered; o->rw_active = o->dirty = false; o->pieces = g_np; return 1; }
 static int vw_sync(int w, const PnVwInfo *wi) { return g_sync_ret; }
 static int vw_copy(int w, const PnVwInfo *wi) { g_copies++; return g_copy_ok; }
 '''
@@ -176,6 +180,9 @@ int main(void) {
     g_live_mirror = -1; b = 0;
     uint64_t rw_existing = vka_vwin_run(0x80008000, 0x1000, 1, &b, &o);
     printf("rw_existing %llu %d %d\n", (unsigned long long)rw_existing, b == WIN, g_copies);
+    g_gathered = 1;   // the draw's preparation gathered it (vka_vwin_prep): writable, and scattered back later
+    uint64_t rw_gathered = vka_vwin_run(0x80008000, 0x1000, 1, &b, &o);
+    printf("rw_gathered %llu %d %d %d\n", (unsigned long long)rw_gathered, b == WIN, g_copies, g_dirtied);
     return 0;
 }
 '''
@@ -184,15 +191,31 @@ DEMOTE_MAIN = r'''
 int main(void) {
     VkBuffer b = 0; VkDeviceSize o = 7; V.sparse_buf = 1; g_np = 2; g_live_mirror = -1;
     atomic_store(&g_rlc_tp, (void *)&g_me);
-    g_sync_ret = -2;
-    uint64_t rw_no_demote = vka_vwin_run(0x80008000, 0x100000, 1, &b, &o);
-    printf("rw %llu %d %d\n", (unsigned long long)rw_no_demote, g_demotes, g_copies);
-    g_sync_ret = -2; b = 0;
-    uint64_t ro_demote = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
-    printf("ro %llu %d %d %d\n", (unsigned long long)ro_demote, g_demotes, g_copies, b == WIN);
+    g_sync_ret = -2;   // the driver refuses the sparse window's granule
+    uint64_t first = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
+    printf("first %llu %d %d %d\n", (unsigned long long)first, g_demotes, g_copies, b == WIN);
+    b = 0;             // the window is a mirror now: the reads after it keep it
+    uint64_t second = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
+    printf("second %llu %d %d %d\n", (unsigned long long)second, g_demotes, g_copies, b == WIN);
+    g_live_mirror = 0; // DM_VK_VMIRROR=0 still wins
+    uint64_t off = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
+    printf("off %llu\n", (unsigned long long)off);
+    g_live_mirror = -1; atomic_store(&g_rlc_tp, (void *)1);   // another thread records
+    uint64_t other = vka_vwin_run(0x80008000, 0x100000, 0, &b, &o);
+    printf("other %llu %d\n", (unsigned long long)other, g_copies);
+    atomic_store(&g_rlc_tp, (void *)&g_me);   // writes: only once the window is gathered
+    uint64_t rw = vka_vwin_run(0x80008000, 0x100000, 1, &b, &o);
+    g_gathered = 1; b = 0;
+    uint64_t rw_gathered = vka_vwin_run(0x80008000, 0x100000, 1, &b, &o);
+    printf("rw %llu %llu %d %d\n", (unsigned long long)rw, (unsigned long long)rw_gathered, b == WIN, g_dirtied);
     return 0;
 }
 '''
+
+
+def vwin_run_c():
+    heads = ('static int vw_sparse_ok(', 'static void vw_auto_in(', 'uint64_t vka_vwin_run(')
+    return ''.join(c_function(VKA / 'vka_mem.c', h) for h in heads)
 
 
 def run_c(source):
@@ -207,7 +230,7 @@ def run_c(source):
 @unittest.skipUnless(shutil.which('cc') or shutil.which('gcc') or shutil.which('clang'), 'no C compiler')
 class VirtualPoolWindow(unittest.TestCase):
     def test_ssbo_desc(self):
-        out = run_c(PRELUDE + DRAW_STUBS + c_function(VKA / 'vka_draw.c', 'static int ssbo_desc(') + MAIN).splitlines()
+        out = run_c(PRELUDE + DRAW_STUBS + c_function(VKA / 'vka_draw.c', 'static uint64_t sb_sparse_run(') + c_function(VKA / 'vka_draw.c', 'static int ssbo_desc(') + MAIN).splitlines()
         self.assertEqual(out[0], f'virtual 1 1 {16 << 20} 1 0')
         self.assertEqual(out[1], 'plain 1 1 256 4096 0')
         self.assertEqual(out[2], 'unplaced 0 1 0')
@@ -217,28 +240,32 @@ class VirtualPoolWindow(unittest.TestCase):
         self.assertEqual(out[6], f'refused 1 1 {0x600} 1 1')
 
     def test_window_without_pieces(self):
-        out = run_c(PRELUDE + MEM_STUBS + c_function(VKA / 'vka_mem.c', 'uint64_t vka_vwin_run(') + MEM_MAIN).strip()
+        out = run_c(PRELUDE + MEM_STUBS + vwin_run_c() + MEM_MAIN).strip()
         self.assertEqual(out, f'0 {0x100000} 1 0')
 
     def test_mirror(self):
-        out = run_c(PRELUDE + MEM_STUBS + c_function(VKA / 'vka_mem.c', 'uint64_t vka_vwin_run(') + MIRROR_MAIN).splitlines()
+        out = run_c(PRELUDE + MEM_STUBS + vwin_run_c() + MIRROR_MAIN).splitlines()
         self.assertEqual(out[0], 'off 0 0')
         self.assertEqual(out[1], 'other 0 0')
-        self.assertEqual(out[2], 'auto_rw 0 0')
+        self.assertEqual(out[2], 'auto_rw 0 1')   # made, but not writable before it is gathered
         self.assertEqual(out[3], f'auto_ro {0x100000} 1 1 0 1')
         self.assertEqual(out[4], 'nobatch 0 0 2')
         self.assertEqual(out[5], 'later 0 2')
         self.assertEqual(out[6], 'rw_existing 0 0 2')
+        self.assertEqual(out[7], f'rw_gathered {0x1000} 1 2 1')
 
     def test_granule_demote(self):
-        out = run_c(PRELUDE + MEM_STUBS + c_function(VKA / 'vka_mem.c', 'uint64_t vka_vwin_run(') + DEMOTE_MAIN).splitlines()
-        self.assertEqual(out[0], 'rw 0 0 0')
-        self.assertEqual(out[1], f'ro {0x100000} 1 1 1')
+        out = run_c(PRELUDE + MEM_STUBS + vwin_run_c() + DEMOTE_MAIN).splitlines()
+        self.assertEqual(out[0], f'first {0x100000} 1 1 1')
+        self.assertEqual(out[1], f'second {0x100000} 1 2 1')
+        self.assertEqual(out[2], 'off 0')
+        self.assertEqual(out[3], 'other 0 2')
+        self.assertEqual(out[4], f'rw 0 {0x100000} 1 1')
 
     def test_shadow_read_hook_in_vw_pieces(self):
         src = c_function(VKA / 'vka_mem.c', 'static void vw_pieces(')
         read_pos = src.find('vka_shadow_note_read(ph + done, n)')
-        piece_pos = src.find('pn_mem_vw_piece(')
+        piece_pos = src.find('pn_mem_vw_piece_phys(')
         self.assertGreater(read_pos, 0)
         self.assertGreater(piece_pos, read_pos)
 
@@ -251,7 +278,6 @@ class VirtualPoolWindow(unittest.TestCase):
         self.assertIn('OOM defer-destroying', dem)
 
         vnew = c_function(VKA / 'vka_mem.c', 'static int vw_new(')
-        self.assertIn('refused = 1', vnew)
         self.assertIn('ri.sparse_refused = true', vnew)
 
         valloc = c_function(VKA / 'vka_mem.c', 'static VkBuffer vw_alloc_mirror(')

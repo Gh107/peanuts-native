@@ -1470,12 +1470,12 @@ uint64_t vka_vwin_run(uint64_t addr, uint64_t len, int is_rw, VkBuffer *buf, VkD
     int w = pn_mem_vw_find(addr, len);
     if (w < 0)
         w = vw_new(addr, addr + vw_up(len), sparse, &ai, &mp);
-    if (w >= 0 && pn_mem_vw_window(w, &wi) && (!wi.mirror || mirror || wi.rw_active || wi.gathered)) {
+    ai.sparse_refused = true;   // for a window that is a mirror already, or becomes one below: sparse was refused for it
+    struct PnVwMirrorPlan dmp = pn_mem_vw_decide_mirror(&ai);
+    if (w >= 0 && pn_mem_vw_window(w, &wi) && (!wi.mirror || dmp.allow_mirror || wi.rw_active || wi.gathered)) {
         int rw_ok = !wi.mirror || !is_rw || (wi.hi - wi.lo) <= pn_mem_vw_rw_win_cap(ai.ram_tier);
         int sr = rw_ok ? vw_sync(w, &wi) : 0;
         if (sr == -2) {
-            ai.sparse_refused = true;
-            struct PnVwMirrorPlan dmp = pn_mem_vw_decide_mirror(&ai);
             if (dmp.allow_mirror && vw_demote(w, &wi, dmp.mirror_cap_bytes, dmp.auto_triggered, is_rw, ai.ram_tier) && pn_mem_vw_window(w, &wi))
                 sr = vw_sync(w, &wi);
         }
