@@ -684,9 +684,11 @@ impl Lowered {
 
     /// Rule L8's dead-store marks (`SkeletonPlan::l8_dc_at`): backward intra-submission analysis
     /// finding attachments guaranteed to be full-area cleared or discarded after a single-draw pass
-    /// ends and strictly before any image read, unknown program, work op, barrier, inline UB
-    /// update, transform feedback end, partial/masked/conditional clear, or re-bound draw touching
-    /// the same attachment serial.
+    /// ends and strictly before any image read, unknown program, work op, transform feedback end,
+    /// partial/masked/conditional clear, or re-bound draw touching the same attachment serial.
+    /// Barriers and inline UB updates reset the active pass state (dropping pending `cur_clears`
+    /// because they may stay inside the same pass) while preserving `later_dead` proven across a
+    /// different render-target pass.
     pub(crate) fn l8_marks(&self) -> Vec<(u32, u32, u32)> {
         fn add_dead(v: &mut Vec<((u64, u64), u8)>, key: (u64, u64), asp: u8) {
             if asp == 0 || key.0 == 0 {
@@ -779,7 +781,7 @@ impl Lowered {
         for (i, op) in self.ops.iter().enumerate().rev() {
             match *op {
                 PlanOp::State | PlanOp::TiledCache | PlanOp::SetRt(_) => {}
-                PlanOp::Work | PlanOp::TfEnd | PlanOp::Barrier | PlanOp::UpdateUb { .. } => {
+                PlanOp::Work | PlanOp::TfEnd => {
                     reset(
                         &mut later_dead,
                         &mut cur_clears,
@@ -788,6 +790,17 @@ impl Lowered {
                         &mut cur_draws,
                         &mut cur_saw_write,
                     );
+                }
+                PlanOp::Barrier | PlanOp::UpdateUb { .. } => {
+                    // Barriers and inline UB updates read no render-target image, so `later_dead`
+                    // proven after an intervening pass on another RtSet remains valid. Drop
+                    // `cur_clears` (do not flush) because a kept barrier or deferred UB update can
+                    // keep the immediately following clear/discard inside the same pass.
+                    cur_clears.clear();
+                    cur_rt = None;
+                    cur_dc = (0, 0);
+                    cur_draws = 0;
+                    cur_saw_write = false;
                 }
                 PlanOp::Draw { .. } => {
                     while meta.next_if(|m| m.op as usize > i).is_some() {}
