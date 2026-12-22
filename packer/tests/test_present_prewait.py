@@ -54,7 +54,7 @@ def old_prewait(name, facts, title, tl_host):
 
 
 def new_prewait(option_on, tl_host):
-    return int(not (tl_host and option_on))   # vka_present.c: prewait = !(V.tl_host && VKA_ENV("DM_VK_PRESENT_TL_NO_PREWAIT", 0))
+    return int(not (tl_host and option_on))   # vka_present.c: prewait = !(V.tl_host && no_pw)
 
 
 def waits(prewait, fg, env):
@@ -66,8 +66,14 @@ class Host(unittest.TestCase):
         src = PRESENT.read_text(encoding='utf-8')
         self.assertNotIn(TRAILS, src)
         self.assertNotIn('Adreno (TM) 650', src)
-        self.assertIn('if (prewait < 0) prewait = !(V.tl_host && VKA_ENV("DM_VK_PRESENT_TL_NO_PREWAIT", 0));', src)
-        self.assertRegex(src, r'pw_env = VKA_ENV\("DM_VK_PRESENT_PREWAIT", -1\), pw = pw_env >= 0 \? pw_env : \(prewait \|\| g_fg_on\);')
+        # rt-config reads both switches; the present thread takes its fields and keeps the same expressions
+        self.assertIn('int no_pw = cfg && cfg->present.tl_no_prewait ? 1 : 0;', src)
+        self.assertIn('prewait = !(V.tl_host && no_pw);', src)
+        self.assertIn('int pw_env = live ? atomic_load_explicit(&live->present_prewait, memory_order_acquire) : -1;', src)
+        self.assertIn('int pw = pw_env >= 0 ? pw_env : (prewait || g_fg_on);', src)
+        self.assertIn('.waitSemaphoreCount = it->fence ? 2 : 1', src)
+        parse = (REPO / 'crates/rt-config/src/parse.rs').read_text(encoding='utf-8')
+        self.assertIn('get_nonempty("' + OPTION + '")', parse)
 
     def test_the_profile_offers_and_recommends_it(self):
         g = game.load(str(REPO / 'games' / TRAILS))
