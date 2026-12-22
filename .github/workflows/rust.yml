@@ -5,7 +5,7 @@ name: rust
 
 on:
   pull_request:
-    branches: [main, dev]   # core-v2 has its own checks (rust-core.yml), which know the crates that are not formatted yet
+    branches: [main, dev]   # the other branch runs rust-core.yml, which knows the crates that are not formatted yet
     paths: ['crates/**', 'third_party/rust-vendor/**', .github/workflows/rust.yml]
   push:
     branches: [main]
