@@ -639,8 +639,8 @@ $(B)/t_android_mavc: $(MAVC_DEPS) | $(B)
 .PHONY: android-mavc
 android-mavc: $(B)/t_android_mavc
 	$(B)/t_android_mavc $(QUIET)
-$(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../gfx/vk_android/vka_present_fit.h ../motion_fusion.h ../dm_input.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c
+$(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_gpu_hal.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,gpu_hal)
 # The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (vka_gml.h); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
@@ -676,9 +676,9 @@ run: $(B)/t_android_texfollow
 $(B)/t_android_mapbudget: t_android_mapbudget.c $(VKA)/vka_mapbudget.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_mapbudget.c
 # PEANUTS: the preparing step guard (vka_psoguard.h)
-# The preparing step's MemAvailable floor (vka_psoguard.h; vka_pso.c pp_prepare); the programs a killed run ended in: crates/rt-gpu-hal prep_guard.rs
-$(B)/t_android_psoguard: t_android_psoguard.c $(VKA)/vka_psoguard.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psoguard.c
+# The preparing step's MemAvailable floor (rt-pso/src/pso_gate.rs; vka_pso.c pp_prepare); the programs a killed run ended in: crates/rt-gpu-hal prep_guard.rs
+$(B)/t_android_psoguard: t_android_psoguard.c ../../include/pn_pso.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psoguard.c $(call RT_LINK,pso)
 # detached prewarm pause barrier during pp_prepare (vka_pwquiesce.h; vka_pso.c pw_main, pp_prepare)
 $(B)/t_android_pwquiesce: t_android_pwquiesce.c $(VKA)/vka_pwquiesce.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pwquiesce.c -lpthread
@@ -707,13 +707,13 @@ run: $(B)/t_nvn_progkeys
 $(B)/t_nvn_progsnap: t_nvn_progsnap.c ../../gfx/nvn/nvn_progsnap.h ../../gfx/nvn/nvn_obj.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ t_nvn_progsnap.c
 run: $(B)/t_nvn_progsnap
-# A scaled texture copy is a blit only into a blit destination; a depth one into a format that is none is a draw (vka_t2tpath.h; vka_exec.c copy_t2t)
-$(B)/t_android_t2tpath: t_android_t2tpath.c $(VKA)/vka_t2tpath.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_t2tpath.c
+# A scaled texture copy is a blit only into a blit destination; a depth one into a format that is none is a draw (rt-rendergraph/src/t2t_path.rs; vka_exec.c copy_t2t)
+$(B)/t_android_t2tpath: t_android_t2tpath.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_t2tpath.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_t2tpath
 # multisample depth resolve SPIR-V shader validation (vka_depthcopy_spv.h; vka_exec.c t2t_depth_draw)
-$(B)/t_android_depth_resolve: t_android_depth_resolve.c $(VKA)/vka_depthcopy_spv.h $(VKA)/vka_t2tpath.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_depth_resolve.c
+$(B)/t_android_depth_resolve: t_android_depth_resolve.c $(VKA)/vka_depthcopy_spv.h ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_depth_resolve.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_depth_resolve
 # A submitted command handle, or a JUMP / CALL target, that names no record is left out, not read (vka_cmdhandle.h; vka_worker.c gpb_sub_commit, vka_exec.c exec)
 $(B)/t_android_cmdhandle: t_android_cmdhandle.c $(VKA)/vka_cmdhandle.h | $(B)
@@ -728,9 +728,9 @@ run: $(B)/t_nvn_levelof
 $(B)/t_android_wbfollow: t_android_wbfollow.c $(VKA)/vka_wbfollow.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_wbfollow.c
 run: $(B)/t_android_wbfollow
-# Swapchain acquires that time out one after another make a new swapchain (vka_acqwait.h; vka_present.c present_one)
-$(B)/t_android_acqwait: t_android_acqwait.c $(VKA)/vka_acqwait.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_acqwait.c
+# Swapchain acquires that time out one after another make a new swapchain (rt-gpu-hal/src/present_policy.rs; vka_present.c present_one)
+$(B)/t_android_acqwait: t_android_acqwait.c ../../include/pn_gpu_hal.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_acqwait.c $(call RT_LINK,gpu_hal)
 run: $(B)/t_android_acqwait
 # The fence an image or view retired during recording waits for: the recording submission's, not the one before (rt-rendergraph; vka_ndsr.c, vka_fsr3.c, vka_dlss.c, vka_tbuf.c)
 $(B)/t_android_retire: t_android_retire.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
@@ -744,10 +744,10 @@ run: $(B)/t_android_raw32
 $(B)/t_android_sparse_plain: t_android_sparse_plain.c $(VKA)/vka_sparse_plain.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_sparse_plain.c
 run: $(B)/t_android_sparse_plain
-$(B)/t_android_psogate: t_android_psogate.c $(VKA)/vka_psogate.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psogate.c
+$(B)/t_android_psogate: t_android_psogate.c ../../include/pn_pso.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psogate.c $(call RT_LINK,pso)
 # Automatic defaults by driver: the rules and the "[auto]" log line (vka_auto.h; vka_dev.c auto_log)
-$(B)/t_android_auto: t_android_auto.c $(VKA)/vka_auto.h $(VKA)/vka_psogate.h | $(B)
+$(B)/t_android_auto: t_android_auto.c $(VKA)/vka_auto.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_auto.c
 $(B)/t_android_dgate: t_android_dgate.c $(VKA)/vka_dgate.h $(VKA)/vka_dgates.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dgate.c
@@ -759,9 +759,9 @@ $(B)/t_android_imgdecl: t_android_imgdecl.c $(VKA)/vka_imgdecl.h | $(B)
 # Where a shader's dynamic texture handles come from (vka_dynsrc.h vkds_prove): the replay loads Ryujinx's fallback arrays only for handles from c2's tables
 $(B)/t_android_dynsrc: t_android_dynsrc.c $(VKA)/vka_dynsrc.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dynsrc.c
-# the colour targets a draw that writes no colour is given on Qualcomm's driver (vka_zonly.h; vka_pso.c DM_VK_DEPTH_ONLY_BLEND)
-$(B)/t_android_zonly: t_android_zonly.c $(VKA)/vka_zonly.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_zonly.c
+# the colour targets a draw that writes no colour is given on Qualcomm's driver (rt-pso/src/zonly.rs; vka_pso.c DM_VK_DEPTH_ONLY_BLEND)
+$(B)/t_android_zonly: t_android_zonly.c ../../include/pn_pso.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_zonly.c $(call RT_LINK,pso)
 run: $(B)/t_android_zonly
 # The pipeline cache stamp: which file a run reads after a shader library update (rt-pso/src/stamp.rs; vka_pso.c pc_open_once)
 $(B)/t_android_pckeep: t_android_pckeep.c $(RT_LIB) ../../include/pn_pso.h | $(B)
@@ -915,8 +915,8 @@ android-imgfam: $(B)/t_android_imgfam
 # which draws are not skipped while their pipeline is made in the background (vka_psosync.h vkps_why; vka_draw.c draw_body): small
 # targets and draws that write memory, the size limit's edges, other draws left skipped. Built with run; android-psosync builds and runs it
 run: $(B)/t_android_psosync
-$(B)/t_android_psosync: t_android_psosync.c $(VKA)/vka_psosync.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psosync.c
+$(B)/t_android_psosync: t_android_psosync.c ../../include/pn_pso.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_psosync.c $(call RT_LINK,pso)
 .PHONY: android-psosync
 android-psosync: $(B)/t_android_psosync
 	$(B)/t_android_psosync
