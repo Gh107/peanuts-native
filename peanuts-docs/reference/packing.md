@@ -243,6 +243,13 @@
 
 ## Packing on the phone
 
+### An older packer stage lacks the Rust Yaz0 decoder
+
+- **Symptom:** Gradle reports that the packer stage lacks the Rust Yaz0 decoder.
+- **Cause:** The stage contains the former CPython extension. The shader split now loads [the shared Rust decoder](../development/BUILDER.md#yaz0) through ctypes.
+- **Fix:** Install the target with `rustup target add aarch64-linux-android` and refresh the existing stage with `scripts/ondevice-stage.sh <work dir> zbic`.
+- **Found on:** Android pack worker stages built before the Yaz0 migration.
+
 ### Prepare is not offered for a game whose supported build is its base game
 
 - **Symptom:** on Android, **Add game** on a dump folder with `base/exefs` and `base/romfs` but no `updates/` (or a `.nup` with a base package only) does not offer Prepare: it asks to "Pick the pack folder", the game card has no Prepare, and ⋯ has no Prepare again. Only a pack made on a Mac works.

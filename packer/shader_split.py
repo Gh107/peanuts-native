@@ -3634,15 +3634,48 @@ def ungzip(d, label):
     return out
 
 
-# PEANUTS begin: Yaz0 in C (engine/peanuts/pack_worker/nxyaz0.c) where this Python has the module: the phone's Python home (lib-dynload), the PC builder's .build/pymod
-try: import _nxyaz0
-except ImportError: _nxyaz0 = None
-# PEANUTS end
+def _load_yaz0():
+    """Find the Rust library in lib-dynload or the PC builder's PYTHONPATH."""
+    import importlib.util
+    spec = importlib.util.find_spec('_nxyaz0_rs')
+    if not spec or not spec.origin: return None
+    try:
+        import ctypes
+        decode = ctypes.CDLL(spec.origin).pn_yaz0_decode
+    except (ImportError, OSError, AttributeError):
+        return None
+    decode.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+    decode.restype = ctypes.c_bool
+
+    def native(s):
+        if not memoryview(s).c_contiguous: return None
+        try:
+            data = bytes(s)
+            n = int.from_bytes(data[4:8], 'big')
+            # A group of 8 maximum runs consumes 25 bytes and emits 2184.
+            if n > (len(data) // 25 + 1) * 2184: return None
+            # Do not zero-fill a large output from a corrupt size before checking the stream.
+            if n >= 16 << 20 and not decode(data, len(data), None, n): return None
+            if not n: return b''
+            # CPython can return the BytesIO backing bytes without a second full-size copy.
+            out = io.BytesIO()
+            out.seek(n - 1)
+            out.write(b'\0')
+            with out.getbuffer() as view:
+                if not decode(data, len(data), ctypes.byref(ctypes.c_char.from_buffer(view)), n): return None
+            return out.getvalue()
+        except (MemoryError, OverflowError):
+            return None
+    return native
+
+
+_nxyaz0 = _load_yaz0()
+
 
 def yaz0(s, label='Yaz0'):
     """Yaz0 decompression (Super Mario 3D World + Bowser's Fury: almost all of RomFS is .szs = SARC wrapped in Yaz0). Pure Python runs at about 20–45 MB/s per core, under a minute for the whole 4.7 GB RomFS in parallel, and needs no extra dependency.
     Group header bits: 1 = one literal byte; 0 = back-reference, 2 bytes {length high nibble, 12-bit distance} (distance + 1); length 0 reads one more byte + 0x12, else + 2. Overlapping copies are expanded by their period"""
-    if _nxyaz0 and (d := _nxyaz0.decode(s)) is not None: return d   # PEANUTS: the same bytes in C; None where the loop below stops with an error, which it then names
+    if _nxyaz0 and (d := _nxyaz0(s)) is not None: return d   # PEANUTS: the same bytes in Rust; None where the loop below stops with an error, which it then names
     n = int.from_bytes(s[4:8], 'big'); out = bytearray(); si = 16
     try:
         while len(out) < n:

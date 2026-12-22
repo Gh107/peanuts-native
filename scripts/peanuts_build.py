@@ -35,7 +35,7 @@ PUSH_SCRIPT = REPO / 'scripts' / 'push-pack.py'
 OOZ_SRC = REPO / 'third_party' / 'ooz'
 OOZ_BUILD = REPO / '.build' / 'ooz'
 NXAES_SRC = REPO / 'engine' / 'peanuts' / 'pack_worker' / 'nxaes.c'
-NXYAZ0_SRC = REPO / 'engine' / 'peanuts' / 'pack_worker' / 'nxyaz0.c'
+NXYAZ0_SRC = REPO / 'crates/archives/src/yaz0/worker.rs'
 PYMOD_BUILD = REPO / '.build' / 'pymod'
 WINDOWS = sys.platform == 'win32'
 LINUX = sys.platform.startswith('linux')
@@ -315,9 +315,20 @@ def build_nxaes():
 
 
 def build_nxyaz0():
-    """-> (.build/pymod, '') holding _nxyaz0 for this Python (shader_split.py's Yaz0 in C, many times faster than its Python loop, which it falls back to
-    without the module), built from engine/peanuts/pack_worker/nxyaz0.c when it is missing or older than its source, or (None, why this computer has none)"""
-    return build_pymod('_nxyaz0', NXYAZ0_SRC)
+    """Optional Rust library for the Linux split. Rebuild on either source change."""
+    if not LINUX: return None, 'the native Yaz0 decoder is built on Linux only'
+    out = PYMOD_BUILD / '_nxyaz0_rs.so'
+    if not stale(out, [NXYAZ0_SRC, REPO / 'crates/archives/src/yaz0/decode.rs']): return PYMOD_BUILD, ''
+    rustc = shutil.which(os.environ.get('RUSTC') or 'rustc')
+    if not rustc: return None, 'the native Yaz0 decoder needs rustc'
+    PYMOD_BUILD.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix('.tmp.so')
+    rc, _ = run([rustc, '--edition=2021', '--crate-type=cdylib', '-O', '-o', str(tmp), str(NXYAZ0_SRC)], False, 'the Yaz0 build')
+    if rc or not tmp.is_file():
+        tmp.unlink(missing_ok=True)
+        return None, f'the Yaz0 build failed (exit code {rc})'
+    os.replace(tmp, out)
+    return PYMOD_BUILD, ''
 
 
 def build_pymod(name, src):
@@ -681,7 +692,7 @@ def main():
         ue = target.resolve().parent / f'{app}-work' / 'android-shaders' / 'ue_shaders'
         pc['DM_UE_DECODE'] = str(ue)
         if not args.dry_run: ue.parent.mkdir(parents=True, exist_ok=True)
-    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in C, in the folder an Unreal game's _nxaes is in too
+    pymod, why = build_nxyaz0()   # shader_split.py's Yaz0 in Rust, in the folder an Unreal game's _nxaes is in too
     if pymod and 'PYTHONPATH' not in pc: pc['PYTHONPATH'] = str(pymod) + (os.pathsep + os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else '')
     elif not pymod and LINUX: say(f'note: {why}; the split decodes Yaz0 in Python, which is many times slower')
     for k, v in pc.items():

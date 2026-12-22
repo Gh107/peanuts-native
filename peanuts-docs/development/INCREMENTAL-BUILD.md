@@ -10,7 +10,7 @@ Upstream already keeps an older library's entries, but only with a manifest of t
 
 On a computer (the builder, `scripts/pack_android.py` without the app) none of this keeps anything: there is no `PN_REUSE_DIR`, so every build makes
 every part again as before. The builder gets two parts of this all the same, as they make every build faster with the same outputs: the walk of a `.nup` by
-its nodes and, on Linux, the split's Yaz0 in C ([BUILDER.md, Yaz0](BUILDER.md#yaz0)).
+its nodes and, on Linux, the split's Yaz0 in Rust ([BUILDER.md, Yaz0](BUILDER.md#yaz0)).
 
 ## What is kept
 
@@ -267,7 +267,7 @@ keeps, across builds, the result of every plain file job (`<PN_REUSE_DIR>/split/
 - the names and SHA-256s of the files and folders beside it whose name starts with its stem (the name without its last extension), and for a Next Level
   Games index those of every file its reader can open (below);
 - the job's direct-scan entry (its recorded containers, `DM_SPLIT_DIRECT`);
-- a common part: the tools' and the profile's sources (`digest_sources`: shader_split.py and the modules of packer, packer/formats, games and engine/peanuts it imports, so a tool it never imports does not start the scan over), `split_reuse.py` itself and the `_nxyaz0` module (or none), Unity's common strings
+- a common part: the tools' and the profile's sources (`digest_sources`: shader_split.py and the modules of packer, packer/formats, games and engine/peanuts it imports, so a tool it never imports does not start the scan over), `split_reuse.py` itself and the `_nxyaz0_rs.so` library (or none), Unity's common strings
   from main, the zstd dictionaries, `DM_SPLIT_SELECTED`, the split's environment and Python's version. Another common part (other tools, another main whose
   strings differ) starts the kept results over.
 

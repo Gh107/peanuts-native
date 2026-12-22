@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	PyInit__nxyaz0			gone			replaced by ctypes loading the worker library directly in shader_split.py
+function	decode			moved	crates/archives/src/yaz0/worker.rs::pn_yaz0_decode	packer/tests/test_split_yaz0.py::test_corpus	The pack worker and archives share one decoder.
+function	yaz0			moved	crates/archives/src/yaz0/decode.rs::walk	packer/tests/test_split_yaz0.py::test_corpus	The pack worker and archives share one decoder.

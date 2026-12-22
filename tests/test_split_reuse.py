@@ -250,7 +250,7 @@ class SplitReuse(unittest.TestCase):
             changed = importlib.util.module_from_spec(spec); spec.loader.exec_module(changed)
             parts.append(changed.Context(None, {}, None, None, [], pickle.Unpickler).part)
             fake = self.tmp / 'yaz0'; fake.mkdir()
-            (fake / '_nxyaz0.py').write_text('def decode(s): return None\n')
+            (fake / '_nxyaz0_rs.py').write_text('# synthetic library identity\n')
             sys.path.insert(0, str(fake))
             try: parts.append(split_reuse.Context(None, {}, None, None, [], pickle.Unpickler).part)
             finally: sys.path.remove(str(fake))

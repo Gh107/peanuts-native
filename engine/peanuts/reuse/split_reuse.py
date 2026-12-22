@@ -88,14 +88,14 @@ def digest(*parts):
 
 
 def own_sources():
-    """What decides a result besides the tools digest_sources lists: this module (what is kept, canon) and the C Yaz0 decoder shader_split.py takes when it is
-    there (_nxyaz0: its bytes are the loop's or None, but a module of another build must not keep results it made). → [(name, its SHA-256)]"""
+    """What decides a result besides the tools digest_sources lists: this module (what is kept, canon) and the Rust Yaz0 decoder shader_split.py takes when it is
+    there (_nxyaz0_rs: its bytes are the loop's or None, but a module of another build must not keep results it made). → [(name, its SHA-256)]"""
     out = [('split_reuse.py', hashlib.sha256(Path(__file__).read_bytes()).digest())]
     import importlib.util
-    spec = importlib.util.find_spec('_nxyaz0')
-    if spec is None: out.append(('_nxyaz0', b'none'))
-    elif spec.origin and os.path.isfile(spec.origin): out.append(('_nxyaz0', hashlib.sha256(Path(spec.origin).read_bytes()).digest()))
-    else: out.append(('_nxyaz0', f'module {spec.origin}'.encode()))   # (built in: no file to hash)
+    spec = importlib.util.find_spec('_nxyaz0_rs')
+    if spec is None: out.append(('_nxyaz0_rs', b'none'))
+    elif spec.origin and os.path.isfile(spec.origin): out.append(('_nxyaz0_rs', hashlib.sha256(Path(spec.origin).read_bytes()).digest()))
+    else: out.append(('_nxyaz0_rs', f'module {spec.origin}'.encode()))   # (built in: no file to hash)
     return out
 
 

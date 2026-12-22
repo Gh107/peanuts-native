@@ -140,7 +140,9 @@ On Linux and macOS (x86-64 or arm64) the builder does that step itself for the g
 
 ## Yaz0
 
-Nintendo's own games keep nearly all of their shaders in Yaz0 files (`.szs`, and `.bfres` members of SARC archives), and decoding them was nearly all of their shader split's time. On Linux the builder compiles the `_nxyaz0` module (Yaz0 in C, [`engine/peanuts/pack_worker/nxyaz0.c`](../../engine/peanuts/pack_worker/nxyaz0.c)) for its own Python into `.build/pymod` and puts that folder on the pack step's `PYTHONPATH`; the APK carries the same module for the phone's split. The outputs are the same byte for byte with and without it. The builder gets this and the faster walk of a `.nup`, but none of the phone's keep rules: a build on a computer makes every shader, module and scan result again ([INCREMENTAL-BUILD.md](INCREMENTAL-BUILD.md)). It needs gcc or clang and Python's headers (`python3-dev` or `python3-devel`); without them the builder says so in a `note:` line and the split decodes in Python, about 20 times slower. On macOS and Windows the split decodes in Python.
+The Linux builder uses `rustc` to compile the [Yaz0 decoder](../../crates/archives/src/yaz0/decode.rs) shared with the archive reader. It places `_nxyaz0_rs.so` in `.build/pymod` on the pack step's `PYTHONPATH`. The Android pack worker builds the same library for `aarch64-linux-android` and ships it in the Python home's `lib-dynload`. Install that Rust target before building the stage.
+
+On macOS, Windows and Linux without the library, the split runs the slower Python decoder. It also uses that decoder to report malformed streams. Both paths produce the same bytes.
 
 ## .NET
 

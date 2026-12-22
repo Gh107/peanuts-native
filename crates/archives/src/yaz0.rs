@@ -3,7 +3,9 @@
 //
 // Yaz0 decompression (slice and O(1)-memory streaming Read decoder) + encoder.
 // Algorithms and bounds-checking invariants refactored from Peanuts Native's
-// packer/shader_split.py and engine/peanuts/pack_worker/nxyaz0.c (davdxpx, igawa6).
+// packer/shader_split.py and the original pack worker (davdxpx, igawa6).
+
+mod decode;
 
 use std::io::{self, Read, Write};
 
@@ -62,9 +64,7 @@ pub fn max_reachable_output(payload_len: usize) -> u64 {
     let full_groups = (payload_len / 25) as u64;
     let rem = payload_len % 25;
     let rem_bound = (rem.saturating_sub(1) as u64).saturating_mul(91);
-    full_groups
-        .saturating_mul(2184)
-        .saturating_add(rem_bound)
+    full_groups.saturating_mul(2184).saturating_add(rem_bound)
 }
 
 /// Streaming O(1)-memory Yaz0 decompressor implementing [`std::io::Read`].
@@ -211,8 +211,8 @@ impl<R: Read> Yaz0Reader<R> {
                 } else {
                     (self.read_byte()? as usize) + 0x12
                 };
-                let clamped = (raw_len as u64)
-                    .min(self.uncompressed_size - self.total_written) as usize;
+                let clamped =
+                    (raw_len as u64).min(self.uncompressed_size - self.total_written) as usize;
                 self.pending_dist = dist;
                 self.pending_len = clamped;
             }
@@ -253,10 +253,7 @@ pub fn decompress_slice(data: &[u8]) -> Result<Vec<u8>, ArchiveError> {
 }
 
 /// Decompresses a Yaz0 slice with an explicit maximum output limit `max_bytes`.
-pub fn decompress_slice_with_limit(
-    data: &[u8],
-    max_bytes: usize,
-) -> Result<Vec<u8>, ArchiveError> {
+pub fn decompress_slice_with_limit(data: &[u8], max_bytes: usize) -> Result<Vec<u8>, ArchiveError> {
     let hdr = parse_header(data)?;
     let n = hdr.uncompressed_size as usize;
     if n > max_bytes {
@@ -277,89 +274,18 @@ pub fn decompress_slice_with_limit(
     }
 
     let mut out = vec![0u8; n];
-    let mut o = 0usize;
-    let mut si = YAZ0_HEADER_SIZE;
-    let len = data.len();
-
-    while o < n {
-        if si >= len {
-            return Err(ArchiveError::UnexpectedEof {
-                format: "Yaz0",
-                expected: n as u64,
-                decoded: o as u64,
-            });
-        }
-        let mut h = data[si];
-        si += 1;
-        for _ in 0..8 {
-            if o >= n {
-                break;
-            }
-            if (h & 0x80) != 0 {
-                if si >= len {
-                    return Err(ArchiveError::UnexpectedEof {
-                        format: "Yaz0",
-                        expected: n as u64,
-                        decoded: o as u64,
-                    });
-                }
-                out[o] = data[si];
-                o += 1;
-                si += 1;
-            } else {
-                if len - si < 2 {
-                    return Err(ArchiveError::UnexpectedEof {
-                        format: "Yaz0",
-                        expected: n as u64,
-                        decoded: o as u64,
-                    });
-                }
-                let b1 = data[si];
-                let b2 = data[si + 1];
-                si += 2;
-                let dist = (((b1 & 0x0f) as usize) << 8 | (b2 as usize)) + 1;
-                let nibble = (b1 >> 4) as usize;
-                let mut copy_len = if nibble > 0 {
-                    nibble + 2
-                } else {
-                    if si >= len {
-                        return Err(ArchiveError::UnexpectedEof {
-                            format: "Yaz0",
-                            expected: n as u64,
-                            decoded: o as u64,
-                        });
-                    }
-                    let ext = data[si] as usize;
-                    si += 1;
-                    ext + 0x12
-                };
-                if dist > o {
-                    return Err(ArchiveError::InvalidBackReference {
-                        offset: o as u64,
-                        distance: dist,
-                        written: o as u64,
-                    });
-                }
-                if copy_len > n - o {
-                    copy_len = n - o;
-                }
-                if dist == 1 {
-                    let fill = out[o - 1];
-                    out[o..o + copy_len].fill(fill);
-                    o += copy_len;
-                } else if dist >= copy_len {
-                    out.copy_within(o - dist..o - dist + copy_len, o);
-                    o += copy_len;
-                } else {
-                    for _ in 0..copy_len {
-                        out[o] = out[o - dist];
-                        o += 1;
-                    }
-                }
-            }
-            h <<= 1;
-        }
-    }
+    decode::walk(&data[YAZ0_HEADER_SIZE..], n, Some(&mut out)).map_err(|err| match err {
+        decode::Error::Eof(o) => ArchiveError::UnexpectedEof {
+            format: "Yaz0",
+            expected: n as u64,
+            decoded: o as u64,
+        },
+        decode::Error::Distance(o, distance) => ArchiveError::InvalidBackReference {
+            offset: o as u64,
+            distance,
+            written: o as u64,
+        },
+    })?;
     Ok(out)
 }
 
