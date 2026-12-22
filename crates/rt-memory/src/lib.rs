@@ -30,6 +30,8 @@
 //!   detection and adaptive async give-back hysteresis.
 //! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
 //! - [`mapbudget`]: process memory-maps budget policy and zero-allocation `/proc/self/maps` histogram (`vka_mem.c`).
+//! - [`imgfam`]: live resolution-variant image families and shared allocation planning
+//!   (`vka_tex.c`, `vka_imgmem.c`).
 //! - [`zshare`]: zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
@@ -42,6 +44,7 @@ pub mod ffi;
 pub mod gmem_radix;
 pub mod gml_coalesce;
 pub mod guest;
+pub mod imgfam;
 pub mod lifetime;
 pub mod mapbudget;
 pub mod pool_policy;
@@ -80,6 +83,7 @@ pub use gml_coalesce::{
     strategy_supports_alias_flush_skip, total_bytes,
 };
 pub use guest::{GuestMap, PnHoles, PnMemRange};
+pub use imgfam::*;
 pub use lifetime::{Fence, Lifetimes, PnResHandle, ReleaseError};
 pub use mapbudget::*;
 pub use pool_policy::{

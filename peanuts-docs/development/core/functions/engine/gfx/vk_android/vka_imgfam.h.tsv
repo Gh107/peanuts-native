@@ -1,0 +1,13 @@
+kind	name	function	commit	fate	where	test	why
+function	vkif_add			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_add	crates/rt-memory/tests/imgfam_tests.rs::census_family_growth_drop_and_separation	
+function	vkif_bind_fail			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_bind_fail	crates/rt-memory/tests/imgfam_tests.rs::heaps_full_table_key_limits_bind_fail_and_first_use	
+function	vkif_bind_plan			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_bind_plan	crates/rt-memory/tests/imgfam_tests.rs::heaps_full_table_key_limits_bind_fail_and_first_use	
+function	vkif_del			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_del	crates/rt-memory/tests/imgfam_tests.rs::census_family_growth_drop_and_separation	
+function	vkif_drop_pool			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_drop_pool	crates/rt-memory/tests/imgfam_tests.rs::census_family_growth_drop_and_separation	
+function	vkif_family			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_family	crates/rt-memory/tests/imgfam_tests.rs::census_family_growth_drop_and_separation	
+function	vkif_heap_add			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_heap_add	crates/rt-memory/tests/imgfam_tests.rs::heaps_full_table_key_limits_bind_fail_and_first_use	
+function	vkif_heap_at			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_heap_at	crates/rt-memory/tests/imgfam_tests.rs::heaps_full_table_key_limits_bind_fail_and_first_use	
+function	vkif_heap_find			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_heap_find	crates/rt-memory/tests/imgfam_tests.rs::heaps_full_table_key_limits_bind_fail_and_first_use	
+function	vkif_heap_unref			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_heap_unref	crates/rt-memory/tests/imgfam_tests.rs::heaps_full_table_key_limits_bind_fail_and_first_use	
+function	vkif_heap_use			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_heap_use	crates/rt-memory/tests/imgfam_tests.rs::heaps_full_table_key_limits_bind_fail_and_first_use	
+function	vkif_shape			moved	crates/rt-memory/src/imgfam.rs::pn_mem_if_shape	crates/rt-memory/tests/imgfam_tests.rs::shape_predicate_parity	

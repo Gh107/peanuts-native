@@ -38,9 +38,8 @@
 #include "vka_sparse_plain.h"   // PEANUTS: profile sparse_plain_all, on by default (storage_mode, mirror_mip_storage, vka_tex_mirror_mip)
 #include "vka_block_linear_spv.h"   // PEANUTS: the block-linear write-back shader (block_linear.comp)
 #include "../nvn/nvn_tex.h"
-#include "vka_imgfam.h"   // image families: live resolution variants share one allocation (DM_VK_IMG_FAMILY)
-_Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
-               && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
+_Static_assert(PN_MEM_IF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && PN_MEM_IF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
+               && PN_MEM_IF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "pn_memory.h's imgfam NVN values");
 
 __attribute__((weak)) int dm_codec_is_video_mem(const void *mem, uint64_t size, uint32_t *stride) { (void)mem; (void)size; (void)stride; return 0; }
 __attribute__((weak)) uint64_t dm_codec_video_gen(const void *mem) { (void)mem; return 0; }
@@ -496,15 +495,15 @@ uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse); void nvn
 uint64_t nvn_pool_fin(void);
 static int pool_sparse(const void *pool) { int sp = 0; return pool && nvn_pool_live(pool, NULL, &sp) && sp; }
 static unsigned pool_flags(const void *pool) { unsigned f = 0; nvn_pool_live(pool, &f, NULL); return f; }
-// Image families (vka_imgfam.h): DM_VK_IMG_FAMILY=1 (read once, restart; default 1 for every game since the owner decision of 2026-12-07, 0 each image its own memory) records the live descriptions of the family's shape (gpb_tex_init) and binds a
+// Image families (pn_memory.h): DM_VK_IMG_FAMILY=1 (read once, restart; default 1 for every game since the owner decision of 2026-12-07, 0 each image its own memory) records the live descriptions of the family's shape (gpb_tex_init) and binds a
 // family's images to one allocation (img_create_). g_ifam: under g_tmu
-static vkif_census g_ifam;
+static PnMemIfCensus *g_ifam;
 static int ifam_on(void) { return TEX_CFG_BOOL(tex.img_family, 1); }
 static int ifam_shape(const tex_t *t) {
     const nvn_texdesc *d = &t->d;
-    if (!t->pool || !vkif_shape(d->target, d->flags, d->depth, d->levels, d->samples, d->stride, t->has_layout, 1, 0xffffffffu, 0)) return 0;   // (the cheap checks first)
+    if (!t->pool || !pn_mem_if_shape(d->target, d->flags, d->depth, d->levels, d->samples, d->stride, t->has_layout, 1, 0xffffffffu, 0)) return 0;   // (the cheap checks first)
     int sp = 0; unsigned fl = 0; if (!nvn_pool_live(t->pool, &fl, &sp)) return 0;
-    return vkif_shape(d->target, d->flags, d->depth, d->levels, d->samples, d->stride, t->has_layout, 1, fl, sp);
+    return pn_mem_if_shape(d->target, d->flags, d->depth, d->levels, d->samples, d->stride, t->has_layout, 1, fl, sp);
 }
 uint64_t nvn_sparse_gen(void); uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n);   // hle_nvn.c: sparse virtual pools
 int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp); void nvn_sparse_protect(const void *pool, uint64_t a, uint64_t n);
@@ -797,13 +796,13 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     if (zs) fl |= VK_IMAGE_CREATE_ALIAS_BIT;
     if (g_rswant) { im->w = vkrs_dim(im->w, vka_rs_q); im->h = vkrs_dim(im->h, vka_rs_q); im->rsc = 1; zs = 0; fl &= ~(VkImageCreateFlags)VK_IMAGE_CREATE_ALIAS_BIT; }   // PEANUTS: a scaled render target (vka_resscale.inc): its format list above is the texture's own size's, so it shares as before
     VkImageType it = is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
-    // Image families (vka_imgfam.h, DM_VK_IMG_FAMILY): an image of the shape whose (pool, offset, format) holds live descriptions of other sizes may be bound to the family's
+    // Image families (pn_memory.h, DM_VK_IMG_FAMILY): an image of the shape whose (pool, offset, format) holds live descriptions of other sizes may be bound to the family's
     // allocation (below). Colour formats only, and only where VK_EXT_image_compression_control is on: such an image is made uncompressed, so its aliases of other sizes read
     // and write the same plain bytes. A compressed alias would read the metadata (Adreno's UBWC flags) another size left at those bytes, and re-initializing an alias when
     // another one wrote last would need every use of every image followed; without the extension each image keeps memory of its own, as before
     uint32_t flw = 0, flh = 0;
-    int fcand = !no_alias && !zs && !res && !g_rswant && !tbuf && !is_vid && f->kind <= 2 && V.comp_ctl && ifam_on() && g_ifam.n && im->levels == 1 && im->layers == 1 && im->samples == 1 && !base && ifam_shape(t)
-                && vkif_family(&g_ifam, (uint64_t)(uintptr_t)t->pool, t->off, d->format, im->w, im->h, &flw, &flh);
+    int fcand = !no_alias && !zs && !res && !g_rswant && !tbuf && !is_vid && f->kind <= 2 && V.comp_ctl && ifam_on() && pn_mem_if_census_len(g_ifam) && im->levels == 1 && im->layers == 1 && im->samples == 1 && !base && ifam_shape(t)
+                && pn_mem_if_family(g_ifam, (uint64_t)(uintptr_t)t->pool, t->off, d->format, im->w, im->h, &flw, &flh);
     VkImageCompressionControlEXT ficc = {VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT, .flags = VK_IMAGE_COMPRESSION_DISABLED_EXT};
     if (fcand && !(no_comp && V.comp_ctl)) fli.pNext = &ficc;   // (a raw-view or RGB9E5-guarded image is uncompressed already: icc)
     VkImageFormatProperties ip;
@@ -2268,13 +2267,13 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
     vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     im->inited = 1;
     if (im->gl_ahb) return;   // PEANUTS: GL interop: GL draws its content (a linear buffer: the layout change keeps its bytes); nothing to clear or upload
-    // Image family allocation (vka_imgfam.h vkif_heap_use): zeroed whole on first use of any image in it so no later image wipes what another drew (a new descriptor clears nothing on console).
+    // Image family allocation (pn_memory.h pn_mem_if_heap_use): zeroed whole on first use of any image in it so no later image wipes what another drew (a new descriptor clears nothing on console).
     // First-use image skips its own clear (already zero; family images are uncompressed); later images keep family bytes (GPU-only pools skip clear/fill). Without a buffer to fill, clear the new extent past cleared bytes.
     // (ST_TRACK / ST_SPARSE storage-tracked content still uploads after zeroing on first use.)
     if (im->m.fam && cb) {
         VkBuffer zb; uint64_t zn; int fuse = vka_imem_fam_use(&im->m, &zb, &zn);
-        if (fuse == VKIF_USE_ALL) { vk.vkCmdFillBuffer(cb, zb, 0, zn, 0); vka_barrier(cb); }
-        if ((fuse == VKIF_USE_KEEP && (mode == ST_ZERO || mode == ST_FILL)) || (fuse == VKIF_USE_ALL && mode == ST_ZERO)) { im->mode = (uint8_t)mode; g_st_up[mode]++; vka_barrier(cb); return; }
+        if (fuse == PN_MEM_IF_USE_ALL) { vk.vkCmdFillBuffer(cb, zb, 0, zn, 0); vka_barrier(cb); }
+        if ((fuse == PN_MEM_IF_USE_KEEP && (mode == ST_ZERO || mode == ST_FILL)) || (fuse == PN_MEM_IF_USE_ALL && mode == ST_ZERO)) { im->mode = (uint8_t)mode; g_st_up[mode]++; vka_barrier(cb); return; }
     }
     if (mode != ST_ZERO) im->from_mem = 1;
     im->mode = (uint8_t)mode;
@@ -2831,7 +2830,7 @@ void vka_tex_drop_pool(const void *pool) {
             i++;
         }
     }
-    if (g_ifam.n) vkif_drop_pool(&g_ifam, (uint64_t)(uintptr_t)pool);   // image families: the pool's descriptions
+    if (pn_mem_if_census_len(g_ifam)) pn_mem_if_drop_pool(g_ifam, (uint64_t)(uintptr_t)pool);   // image families: the pool's descriptions
     // PEANUTS: once per finalized pool, also when every image in it is held and nothing was evicted: a memo hit skips treg_dead, so a registration in the dead pool
     // would keep its cached view instead of the null view
     atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
@@ -3441,8 +3440,9 @@ void gpb_tex_init(const tex_t *t) {
     if (!g_tex_own) g_tex_own = pn_tex_own_new();
     pn_tex_own_set(g_tex_own, t->serial, (size_t)(uintptr_t)t);
     if (ifam_on()) {   // image families: the description recorded, or a texture initialized again out of the shape forgotten
-        if (fam) { vkif_desc dd = {t->serial, (uint64_t)(uintptr_t)t->pool, t->off, t->d.format, t->d.width ? t->d.width : 1, t->d.height ? t->d.height : 1}; vkif_add(&g_ifam, &dd); }
-        else vkif_del(&g_ifam, t->serial);
+        if (fam && !g_ifam) g_ifam = pn_mem_if_census_new();
+        if (fam) { PnMemIfDesc dd = {t->serial, (uint64_t)(uintptr_t)t->pool, t->off, t->d.format, t->d.width ? t->d.width : 1, t->d.height ? t->d.height : 1}; pn_mem_if_add(g_ifam, &dd); }
+        else pn_mem_if_del(g_ifam, t->serial);
     }
     pthread_mutex_unlock(&g_tmu);
 }
@@ -3467,7 +3467,7 @@ void gpb_tex_release(tex_t *t) {
         if (k <= 4 || !(k & (k - 1))) VLOG("texture serial %llu: Finalize of a copy of its texture object, the original still holds it: its image stays (%llu so far)", (unsigned long long)t->serial, (unsigned long long)k);
         pthread_mutex_unlock(&g_tmu); return;
     }
-    if (g_ifam.n) vkif_del(&g_ifam, t->serial);   // image families: its description goes (its image keeps the allocation until it goes)
+    if (pn_mem_if_census_len(g_ifam)) pn_mem_if_del(g_ifam, t->serial);   // image families: its description goes (its image keeps the allocation until it goes)
     smap_ent *e = map_get(t->serial); vka_img *im = e ? e->im : NULL;
     if (e) map_del(t->serial);
     cpuw_take(t->serial, 0); vksm_del(&g_tfcpuw, t->serial);

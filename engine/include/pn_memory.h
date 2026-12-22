@@ -143,6 +143,62 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_GML_DEFAULT_MAX_MERGED (16 << 20)
 
 /**
+ * NVN `NVN_TEXTURE_TARGET_2D`.
+ */
+#define PN_MEM_IF_NVN_TARGET_2D 1
+
+/**
+ * NVN `NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE`.
+ */
+#define PN_MEM_IF_NVN_FLAGS (4 | 8)
+
+/**
+ * NVN `NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS`.
+ */
+#define PN_MEM_IF_NVN_POOL_CPU_NO_ACCESS 1
+
+/**
+ * Maximum byte length of a shared-allocation family key.
+ */
+#define PN_MEM_IF_KEY_MAX 96
+
+/**
+ * Maximum number of tracked shared family allocations in [`PnMemIfHeaps`].
+ */
+#define PN_MEM_IF_HEAPS_MAX 256
+
+/**
+ * Bind plan: image joins an existing allocation at index `*out_i` (ref already taken).
+ */
+#define PN_MEM_IF_JOIN 0
+
+/**
+ * Bind plan: caller allocates a new allocation of `*out_size` bytes and registers it via
+ * [`pn_mem_if_heap_add`].
+ */
+#define PN_MEM_IF_NEW 1
+
+/**
+ * Bind plan: key is too long or the table is full; image keeps memory of its own.
+ */
+#define PN_MEM_IF_FULL 2
+
+/**
+ * First-use decision: zero the whole allocation, then apply the image's content without clearing.
+ */
+#define PN_MEM_IF_USE_ALL 0
+
+/**
+ * First-use decision: clear or fill the image over its own extent.
+ */
+#define PN_MEM_IF_USE_OWN 1
+
+/**
+ * First-use decision: keep the bytes already drawn or zeroed by the family.
+ */
+#define PN_MEM_IF_USE_KEEP 2
+
+/**
  * Share of `vm.max_map_count` (%) where the tracker switches to base-sized blocks.
  */
 #define PN_MEM_MB_FIRST_PCT 40
@@ -512,6 +568,13 @@ typedef struct PnLifetimes PnLifetimes;
  * Opaque sorted list of free extents `[start, start + len)` in units.
  */
 typedef struct PnMemExtents PnMemExtents;
+
+/**
+ * Opaque census of live image-family texture descriptions keyed by serial.
+ *
+ * The caller must serialize all access externally (under `g_tmu` in `vka_tex.c`).
+ */
+typedef struct PnMemIfCensus PnMemIfCensus;
 
 /**
  * Opaque zero-shared image memory table.
@@ -1097,6 +1160,42 @@ typedef struct PnSegLingerCfg {
      */
     bool enabled;
 } PnSegLingerCfg;
+
+/**
+ * One live texture description matching the image-family shape.
+ */
+typedef struct PnMemIfDesc {
+    uint64_t serial;
+    uint64_t pool;
+    int64_t off;
+    uint32_t format;
+    uint32_t w;
+    uint32_t h;
+} PnMemIfDesc;
+
+/**
+ * One shared family allocation entry inside [`PnMemIfHeaps`].
+ */
+typedef struct PnMemIfHeap {
+    uint8_t key[PN_MEM_IF_KEY_MAX];
+    uint32_t klen;
+    uint64_t h;
+    uint64_t size;
+    uint64_t cleared;
+    uint64_t zb;
+    int32_t refs;
+} PnMemIfHeap;
+
+/**
+ * Fixed-capacity table of shared image-family allocations.
+ *
+ * The caller must serialize all access externally (under `g_imu` in `vka_imgmem.c`).
+ */
+typedef struct PnMemIfHeaps {
+    struct PnMemIfHeap e[PN_MEM_IF_HEAPS_MAX];
+    int32_t n;
+    uint64_t bytes;
+} PnMemIfHeaps;
 
 /**
  * One fixed-size group entry in [`PnMemMbHist`].
@@ -2366,6 +2465,159 @@ size_t pn_mem_linger_sweep(uint64_t now_ns,
  * Each pointer is null or valid writable storage.
  */
 void pn_mem_linger_stats(uint64_t *hits, uint64_t *misses, uint64_t *bytes, uint32_t *count);
+
+/**
+ * Pure shape predicate: returns `1` if a texture may share an allocation with its resolution
+ * variants, or `0` otherwise.
+ */
+int32_t pn_mem_if_shape(uint32_t target,
+                        uint32_t flags,
+                        uint32_t depth,
+                        uint32_t levels,
+                        uint32_t samples,
+                        uint32_t stride,
+                        int32_t has_layout,
+                        int32_t has_pool,
+                        uint32_t pool_flags,
+                        int32_t pool_sparse);
+
+/**
+ * Allocates a new opaque [`PnMemIfCensus`], returning null on allocation panic.
+ */
+struct PnMemIfCensus *pn_mem_if_census_new(void);
+
+/**
+ * Frees a [`PnMemIfCensus`] returned by [`pn_mem_if_census_new`] (null-safe).
+ *
+ * # Safety
+ * `c` must be null or a unique pointer previously returned by [`pn_mem_if_census_new`].
+ */
+void pn_mem_if_census_free(struct PnMemIfCensus *c);
+
+/**
+ * Returns the number of live descriptions in `c` (`0` when `c` is null).
+ *
+ * # Safety
+ * `c` must be null or a valid pointer to [`PnMemIfCensus`] serialized externally.
+ */
+int32_t pn_mem_if_census_len(const struct PnMemIfCensus *c);
+
+/**
+ * Removes the description for `serial` from `c` (null-safe).
+ *
+ * # Safety
+ * `c` must be null or a valid exclusive pointer to [`PnMemIfCensus`] serialized externally.
+ */
+void pn_mem_if_del(struct PnMemIfCensus *c, uint64_t serial);
+
+/**
+ * Records or replaces `*d` in `c`. Returns `1` on success, `0` on null input or OOM.
+ *
+ * # Safety
+ * `c` and `d` must be null or valid pointers; access to `c` must be serialized externally.
+ */
+int32_t pn_mem_if_add(struct PnMemIfCensus *c, const struct PnMemIfDesc *d);
+
+/**
+ * Drops all descriptions belonging to `pool` from `c` (null-safe).
+ *
+ * # Safety
+ * `c` must be null or a valid exclusive pointer to [`PnMemIfCensus`] serialized externally.
+ */
+void pn_mem_if_drop_pool(struct PnMemIfCensus *c, uint64_t pool);
+
+/**
+ * Queries whether `(pool, off, format)` forms a multi-size family around `(w, h)`.
+ * Returns `1` when another live description has a different size, `0` otherwise.
+ * Always writes `(w, h)` or the largest live dimensions to `*lw`/`*lh` when non-null.
+ *
+ * # Safety
+ * `c`, `lw`, and `lh` must be null or valid pointers; access to `c` must be serialized externally.
+ */
+int32_t pn_mem_if_family(const struct PnMemIfCensus *c,
+                         uint64_t pool,
+                         int64_t off,
+                         uint32_t format,
+                         uint32_t w,
+                         uint32_t h,
+                         uint32_t *lw,
+                         uint32_t *lh);
+
+/**
+ * Finds the smallest allocation matching `key[..klen]` that holds `need` bytes.
+ * Returns its index, or `-1` if none or on invalid arguments.
+ *
+ * # Safety
+ * `t` must be null or valid; `key` must be valid for `klen` bytes when `klen > 0`.
+ */
+int32_t pn_mem_if_heap_find(const struct PnMemIfHeaps *t,
+                            const uint8_t *key,
+                            uint32_t klen,
+                            uint64_t need);
+
+/**
+ * Adds allocation `h` of `size` bytes under `key[..klen]` with `refs = 1`.
+ * Returns its index, or `-1` if the key is too long, the table is full, or `t` is null.
+ *
+ * # Safety
+ * `t` must be null or a valid exclusive pointer; `key` must be valid for `klen` bytes when `klen > 0`.
+ */
+int32_t pn_mem_if_heap_add(struct PnMemIfHeaps *t,
+                           const uint8_t *key,
+                           uint32_t klen,
+                           uint64_t h,
+                           uint64_t size);
+
+/**
+ * Finds the entry index for allocation handle `h`, or `-1` if absent or `t` is null.
+ *
+ * # Safety
+ * `t` must be null or a valid pointer to [`PnMemIfHeaps`].
+ */
+int32_t pn_mem_if_heap_at(const struct PnMemIfHeaps *t, uint64_t h);
+
+/**
+ * Drops one reference to allocation `h`.
+ * Returns `1` when the last image freed it (writing its zeroing buffer to `*zb` if non-null),
+ * `0` when other references remain, or `-1` if absent or `t` is null.
+ *
+ * # Safety
+ * `t` and `zb` must be null or valid pointers.
+ */
+int32_t pn_mem_if_heap_unref(struct PnMemIfHeaps *t, uint64_t h, uint64_t *zb);
+
+/**
+ * Decides how to bind an image requiring `need` bytes (with family max `cap`) under `key[..klen]`.
+ * Returns `PN_MEM_IF_JOIN`, `PN_MEM_IF_NEW`, or `PN_MEM_IF_FULL`.
+ *
+ * # Safety
+ * `t`, `out_i`, and `out_size` must be null or valid pointers; `key` must be valid for `klen`
+ * bytes when `klen > 0`.
+ */
+int32_t pn_mem_if_bind_plan(struct PnMemIfHeaps *t,
+                            const uint8_t *key,
+                            uint32_t klen,
+                            uint64_t need,
+                            uint64_t cap,
+                            int32_t *out_i,
+                            uint64_t *out_size);
+
+/**
+ * Gives back the reference taken by `PN_MEM_IF_JOIN` when the subsequent bind fails (null-safe).
+ *
+ * # Safety
+ * `t` must be null or a valid exclusive pointer to [`PnMemIfHeaps`].
+ */
+void pn_mem_if_bind_fail(struct PnMemIfHeaps *t, uint64_t h);
+
+/**
+ * Decides clearing behavior on first use of an image of `size` bytes bound to allocation `h`.
+ * Returns `PN_MEM_IF_USE_ALL`, `PN_MEM_IF_USE_OWN`, or `PN_MEM_IF_USE_KEEP`.
+ *
+ * # Safety
+ * `t` must be null or a valid exclusive pointer to [`PnMemIfHeaps`].
+ */
+int32_t pn_mem_if_heap_use(struct PnMemIfHeaps *t, uint64_t h, uint64_t size, int32_t can_all);
 
 /**
  * Tracker block size at `count` maps of `max` (`base`: first block size, 64 KiB on Android).
