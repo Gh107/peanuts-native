@@ -20,7 +20,6 @@
 #include "game_profile.h"
 #endif
 #include "vka_ovl.h"
-#include "vka_panel.h"   // PEANUTS: the panel's measured refresh grid (DM_VK_PACE_PANEL, DM_VK_PRESENT_GRID)
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 #include "../../include/pn_engine_config.h"
 
@@ -951,9 +950,9 @@ typedef struct { tex_t t; double period; int crop[4], has_crop; uint64_t ticket,
 static pq_item g_pq[PQ];
 static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved, taken by the present thread, shown; filled (a ticket is reserved by the game's present, filled when the replay reaches it: vka_worker.c)
 
-// the panel's refresh grid from the actual present times (vka_panel.h). g_panel and g_grid belong to the present thread; the game's thread, the frame
+// the panel's refresh grid from the actual present times (pn_gpu_hal.h). g_panel and g_grid belong to the present thread; the game's thread, the frame
 // limiter and the vsync event read the period through g_panel_ns (vka_panel_tick below), and the statistics line reads the counters: atomics, no lock
-static vkpanel g_panel; static vkgrid g_grid;
+static PnHalPanel g_panel; static PnHalPanelGrid g_grid;
 static _Atomic uint64_t g_panel_ns, g_panel_seed;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static void pres_note(uint64_t n, double t) { if (!n) return; g_pres[n % PRING].n = n; g_pres[n % PRING].t = t; }
@@ -967,10 +966,10 @@ static void timing_poll(void) {
         VLOG("present trace shown id=%u desired=%llu actual=%llu earliest=%llu margin=%llu poll=%llu",
              pt[i].presentID, (unsigned long long)pt[i].desiredPresentTime, (unsigned long long)pt[i].actualPresentTime,
              (unsigned long long)pt[i].earliestPresentTime, (unsigned long long)pt[i].presentMargin, (unsigned long long)now_ns());
-    // every actual present time (generated frames too) also feeds the estimate of the panel's refresh period and phase (vka_panel.h). When the estimate is
+    // every actual present time (generated frames too) also feeds the estimate of the panel's refresh period and phase (pn_gpu_hal.h). When the estimate is
     // dropped (readings off the grid: the panel changed its mode on its own) the driver's refresh period is read again, as after a window frame rate change
-    vkpanel_seed(&g_panel, g_refresh_ns);
-    for (uint32_t i = 0; i < n; i++) if (vkpanel_sample(&g_panel, pt[i].actualPresentTime) && !g_refresh_n) g_refresh_n = 1;
+    pn_hal_panel_seed(&g_panel, g_refresh_ns);
+    for (uint32_t i = 0; i < n; i++) if (pn_hal_panel_sample(&g_panel, pt[i].actualPresentTime) && !g_refresh_n) g_refresh_n = 1;
     atomic_store_explicit(&g_panel_ns, g_panel.period, memory_order_relaxed); atomic_store_explicit(&g_panel_seed, g_panel.seed, memory_order_relaxed);
 }
 
@@ -1028,10 +1027,10 @@ static void refresh_poll(void) {
     VkRefreshCycleDurationGOOGLE rc;
     // A reading of the same panel mode as the last is the same refresh (the driver's estimate drifts by 0.01-0.02 Hz: 60.22 / 60.23 / 60.24 Hz): taken without a line, and the
     // chain of desired present times goes on; before 2026-11-03 each drift logged a line and restarted the chain (one frame paced from "now" instead of its slot).
-    // the same mode is within 3 % (vka_panel.h vkpanel_same_mode), not 1 %: an AYN Thor's driver alternates between 120.00 Hz and its panel's 117.9-118.4 Hz
+    // the same mode is within 3 % (pn_gpu_hal.h pn_hal_panel_same_mode), not 1 %: an AYN Thor's driver alternates between 120.00 Hz and its panel's 117.9-118.4 Hz
     if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) && rc.refreshDuration && rc.refreshDuration != g_refresh_ns) {
         uint64_t a = rc.refreshDuration, b = g_refresh_ns;
-        if (vkpanel_same_mode(b, a)) g_refresh_ns = a;   // vkpanel_same_mode (was d * 100 < b)
+        if (pn_hal_panel_same_mode(b, a)) g_refresh_ns = a;   // pn_hal_panel_same_mode (was d * 100 < b)
         else { VLOG("display refresh %.2f Hz", 1e9 / rc.refreshDuration); g_refresh_ns = rc.refreshDuration; g_last_desired = 0; }
     }
     if (g_refresh_n > 300) g_refresh_n = 0;   // settled
@@ -1180,7 +1179,7 @@ static int present_one(const pq_item *it) {
         int nxhost_fps_limit_get(void) __attribute__((weak));
         int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
         if (lim > 0 && vote_period < 1.0 / lim) vote_period = 1.0 / lim;
-        vote_period = vkpanel_cap_vote(vote_period, lim, g_refresh_ns);   // a cap the panel has no mode for: 120 Hz (vka_panel.h)
+        vote_period = pn_hal_panel_cap_vote(vote_period, lim, g_refresh_ns);   // a cap the panel has no mode for: 120 Hz (pn_gpu_hal.h)
     }
     frame_rate(vote_period); refresh_poll();
 
@@ -1265,7 +1264,7 @@ static int present_one(const pq_item *it) {
         // about 48 of 105 a second, mostly generated frames, so the screen showed little more than the game's own rate)
         if (g_fg_on && g_refresh_ns && period < g_refresh_ns) period = g_refresh_ns;
         // DM_VK_PRESENT_GRID (live, default 1): without frame generation every game frame whose period is a whole number of the panel's measured refreshes gets
-        // a desired present time on the measured grid, one hold after the last (vka_panel.h vkgrid_next). The period is never shorter than the host's frame limit allows,
+        // a desired present time on the measured grid, one hold after the last (pn_gpu_hal.h pn_hal_panel_grid_next). The period is never shorter than the host's frame limit allows,
         // as in vka_fg_frame: a game on the host's 120 Hz tick held to 60 fps declares 8.3 ms, went out untimed and landed 1 and 3 refreshes apart. The lines below
         // remain for frame generation, for periods that are no whole number of refreshes, and until the grid is measured
         uint64_t grid = 0;
@@ -1280,7 +1279,7 @@ static int present_one(const pq_item *it) {
             int dl_on = 1;
 #endif
             uint64_t lead = dl_on ? atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed) : 0;
-            grid = vkgrid_next_deadline(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
+            grid = pn_hal_panel_grid_next_deadline(&g_grid, g_panel.last, g_panel.period, per, now_ns(), lead, &late);
             if (grid) { want = grid - g_panel.period / 2; g_last_desired = 0; atomic_fetch_add_explicit(&g_grid_timed, 1, memory_order_relaxed); if (late) atomic_fetch_add_explicit(&g_grid_late, 1, memory_order_relaxed); }
         } else g_grid.last = 0;
         if (it->ticket) atomic_fetch_add_explicit(&g_grid_presents, 1, memory_order_relaxed);
@@ -1455,10 +1454,10 @@ int gpb_link_stalled(void) { return 0; }
 int gpb_link_tick(uint64_t n, double *target, double *lead_ms, int *ticks, double *gap_ms) { (void)n; if (target) *target = 0; if (lead_ms) *lead_ms = 0; if (ticks) *ticks = 0; if (gap_ms) *gap_ms = 0; return 0; }
 int gpb_link_wait_tick(int vsyncs, uint64_t timeout_ns) { (void)vsyncs; (void)timeout_ns; return 0; }
 int gpb_link_wait_ticks(int ticks, uint64_t timeout_ns) { (void)ticks; (void)timeout_ns; return 0; }
-// PEANUTS begin: the panel's measured refresh for the host's pacing clocks, and the statistics line (vka_panel.h)
+// PEANUTS begin: the panel's measured refresh for the host's pacing clocks, and the statistics line (pn_gpu_hal.h)
 // A pacing period in whole refreshes of the panel (DM_VK_PACE_PANEL, live, default 1): the acquire pacer's slot period (hle_nvn.c), the frame limiter's (hle_fpslock.c)
 // and the vi vsync event's (hle_sdk16.c). The period as given when the switch is off, nothing is measured yet, it is no whole number of refreshes within 2 %,
-// or local play is on (vkpanel_tick). Any thread
+// or local play is on (pn_hal_panel_tick). Any thread
 int dm_coop_active_play(void) __attribute__((weak));                // engine/host/hle_coop.c: 1 only when a room/peers or explicit co-op session are active
 struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // engine/host/hle_coop.c: absent in a build without the co-op module
 static int local_play(void) {
@@ -1466,7 +1465,7 @@ static int local_play(void) {
     return &dm_coop_node_made && dm_coop_node_made();
 }
 uint64_t vka_panel_tick(uint64_t period_ns) {
-    return vkpanel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
+    return pn_hal_panel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());
 }
 // One line per statistics window of the game's thread (nvn_present.c tsummary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
 // many refreshes each game frame stayed on screen. iv_ms: the window's on-screen intervals (-1 discarded, 0 no reading); nominal_ns / tick_ns: the pacer's period on
@@ -1482,7 +1481,7 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
         double k = floor(iv_ms[i] / ref + 0.5); h[k < 2 ? 1 : k > 3 ? 4 : (int)k]++;
     }
     const char *src = !nominal_ns ? "no pacing" : !pace_panel_on() ? "fallback: DM_VK_PACE_PANEL=0" : !p ? "fallback: no measured refresh"
-                    : local_play() ? "fallback: local play" : vkpanel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
+                    : local_play() ? "fallback: local play" : pn_hal_panel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
     int rs = &nxhost_peanuts_rt_state ? nxhost_peanuts_rt_state() : -1; char comp[64];
     if (rs == 1) snprintf(comp, sizeof comp, "loaded, its page asked for %u times", &peanuts_frame_polls ? peanuts_frame_polls() : 0);
     else snprintf(comp, sizeof comp, "%s", rs < 0 ? "not in this build" : rs == 0 ? "pending" : rs == 2 ? "none" : "refused");

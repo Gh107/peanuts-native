@@ -1,0 +1,14 @@
+kind	name	function	commit	fate	where	test	why
+function	vkgrid_next			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_grid_next	crates/rt-gpu-hal/tests/panel_tests.rs::grid_chains_deadlines_and_null_safety	
+function	vkgrid_next_deadline			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_grid_next_deadline	crates/rt-gpu-hal/tests/panel_tests.rs::grid_chains_deadlines_and_null_safety	
+function	vkpanel_cap_vote			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_cap_vote	crates/rt-gpu-hal/tests/panel_tests.rs::fit_tick_near_up_hold_and_cap_vote	
+function	vkpanel_fit			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_fit	crates/rt-gpu-hal/tests/panel_tests.rs::fit_tick_near_up_hold_and_cap_vote	
+function	vkpanel_hold			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_hold	crates/rt-gpu-hal/tests/panel_tests.rs::fit_tick_near_up_hold_and_cap_vote	
+function	vkpanel_near			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_near	crates/rt-gpu-hal/tests/panel_tests.rs::fit_tick_near_up_hold_and_cap_vote	
+function	vkpanel_reset			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_reset	crates/rt-gpu-hal/tests/panel_tests.rs::constants_and_absdiff_and_reset	
+function	vkpanel_same_mode			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_same_mode	crates/rt-gpu-hal/tests/panel_tests.rs::same_mode_and_nominal_measured_alternation	
+function	vkpanel_sample			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_sample	crates/rt-gpu-hal/tests/panel_tests.rs::estimator_convergence_mode_changes_and_resets	
+function	vkpanel_seed			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_seed	crates/rt-gpu-hal/tests/panel_tests.rs::estimator_convergence_mode_changes_and_resets	
+function	vkpanel_tick			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_tick	crates/rt-gpu-hal/tests/panel_tests.rs::fit_tick_near_up_hold_and_cap_vote	
+function	vkpanel_up			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_up	crates/rt-gpu-hal/tests/panel_tests.rs::fit_tick_near_up_hold_and_cap_vote	
+function	vkpn_absdiff			moved	crates/rt-gpu-hal/src/panel.rs::pn_hal_panel_absdiff	crates/rt-gpu-hal/tests/panel_tests.rs::constants_and_absdiff_and_reset	

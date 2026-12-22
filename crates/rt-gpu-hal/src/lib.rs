@@ -13,6 +13,7 @@ pub mod device_facts;
 pub mod guard;
 pub mod hal;
 pub mod live;
+pub mod panel;
 pub mod prep_guard;
 pub mod present_policy;
 
@@ -46,6 +47,13 @@ pub use caps_off::{
     PN_CAP_OFF_LOGIC_OP, PN_CAP_OFF_NULL_DESC,
 };
 pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
+pub use panel::{
+    pn_hal_panel_absdiff, pn_hal_panel_cap_vote, pn_hal_panel_fit, pn_hal_panel_grid_next,
+    pn_hal_panel_grid_next_deadline, pn_hal_panel_hold, pn_hal_panel_near, pn_hal_panel_reset,
+    pn_hal_panel_same_mode, pn_hal_panel_sample, pn_hal_panel_seed, pn_hal_panel_tick,
+    pn_hal_panel_up, PnHalPanel, PnHalPanelGrid, PN_HAL_PANEL_BAD, PN_HAL_PANEL_BLOCK,
+    PN_HAL_PANEL_FIRST, PN_HAL_PANEL_GAP, PN_HAL_PANEL_MAX_NS, PN_HAL_PANEL_MIN_NS,
+};
 pub use present_policy::{
     pn_hal_acq_timeout, pn_hal_fit_rect, pn_hal_fit_size, pn_hal_pick_present_mode,
     PN_HAL_ACQ_TIMEOUTS, PN_VK_PRESENT_MODE_FIFO_KHR, PN_VK_PRESENT_MODE_MAILBOX_KHR,

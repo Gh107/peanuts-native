@@ -203,6 +203,36 @@
 #define PN_BCN_MASK_NONE 0
 
 /**
+ * Minimum believable refresh period in nanoseconds (5 ms, 200 Hz).
+ */
+#define PN_HAL_PANEL_MIN_NS 5000000
+
+/**
+ * Maximum believable refresh period in nanoseconds (25 ms, 40 Hz).
+ */
+#define PN_HAL_PANEL_MAX_NS 25000000
+
+/**
+ * Unbroken refresh readings required before the first period estimate is exposed.
+ */
+#define PN_HAL_PANEL_FIRST 32
+
+/**
+ * Refreshes spanned by each estimation block.
+ */
+#define PN_HAL_PANEL_BLOCK 256
+
+/**
+ * Consecutive off-grid readings that trigger a reset of the current estimate.
+ */
+#define PN_HAL_PANEL_BAD 8
+
+/**
+ * Maximum refresh count between two samples before treating the interval as a pause.
+ */
+#define PN_HAL_PANEL_GAP 8
+
+/**
  * The step's threads at most (`PP_MAXT`).
  */
 #define PN_PREP_SLOTS 8
@@ -811,6 +841,55 @@ typedef struct PnAdpfPlan {
 } PnAdpfPlan;
 
 /**
+ * State for estimating the display panel's actual refresh period and phase from
+ * `VK_GOOGLE_display_timing` present timestamps.
+ */
+typedef struct PnHalPanel {
+    /**
+     * Driver-reported refresh period (`vkGetRefreshCycleDurationGOOGLE`), in ns.
+     */
+    uint64_t seed;
+    /**
+     * Estimated panel refresh period in ns (`0` = no estimate yet).
+     */
+    uint64_t period;
+    /**
+     * Newest on-grid actual present timestamp (the grid's phase).
+     */
+    uint64_t last;
+    /**
+     * First present timestamp of the current measurement block.
+     */
+    uint64_t t0;
+    /**
+     * Refreshes accumulated since `t0`.
+     */
+    uint32_t n;
+    /**
+     * Completed blocks measured since the last reset.
+     */
+    uint32_t blocks;
+    /**
+     * Consecutive readings that fell off the grid.
+     */
+    uint32_t bad;
+    /**
+     * Number of times an active estimate was dropped.
+     */
+    uint32_t resets;
+} PnHalPanel;
+
+/**
+ * State for chaining desired present timestamps on the measured panel grid.
+ */
+typedef struct PnHalPanelGrid {
+    /**
+     * Most recently assigned desired present timestamp on the grid.
+     */
+    uint64_t last;
+} PnHalPanelGrid;
+
+/**
  * Decision returned by [`prep_budget_step`] and [`pn_prep_budget_step`].
  */
 typedef struct PnPrepBudgetDecision {
@@ -1343,6 +1422,122 @@ struct PnAdpfPlan pn_hal_adpf_plan(int64_t shortest_period_ns,
                                    bool adpf_transport,
                                    int32_t explicit_span_pct,
                                    bool has_gpu_report);
+
+/**
+ * Return the absolute difference `|a - b|`.
+ */
+uint64_t pn_hal_panel_absdiff(uint64_t a, uint64_t b);
+
+/**
+ * Clear the estimated period and current block state, setting `last` and `t0` to `t`.
+ * Does nothing if `p` is null.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnHalPanel`].
+ */
+void pn_hal_panel_reset(struct PnHalPanel *p, uint64_t t);
+
+/**
+ * Return `1` when two driver-reported refresh periods belong to the same panel mode
+ * (within 3% of the earlier reading), or `0` otherwise.
+ */
+int32_t pn_hal_panel_same_mode(uint64_t was_ns, uint64_t now_ns);
+
+/**
+ * Update the panel estimator with a driver-reported refresh period in ns.
+ *
+ * Readings outside [`PN_HAL_PANEL_MIN_NS`]..=[`PN_HAL_PANEL_MAX_NS`] clear the seed and
+ * reset the estimate. Same-mode readings keep an existing estimate; when no estimate
+ * exists yet, the newer same-mode reading replaces the seed. A mode change resets state.
+ * Does nothing if `p` is null.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnHalPanel`].
+ */
+void pn_hal_panel_seed(struct PnHalPanel *p, uint64_t refresh_ns);
+
+/**
+ * Feed one actual present timestamp (in ns, display report order) into the panel estimator.
+ *
+ * Returns `1` when an estimate was dropped at this reading (signaling the caller to poll
+ * the driver's refresh period again), or `0` otherwise. Returns `0` if `p` is null.
+ *
+ * # Safety
+ * `p` must be null or point to a valid, writable [`PnHalPanel`].
+ */
+int32_t pn_hal_panel_sample(struct PnHalPanel *p, uint64_t t);
+
+/**
+ * Fit `period_ns` to the nearest whole number of `panel_ns` refreshes when within 2%,
+ * otherwise return `period_ns` unchanged.
+ */
+uint64_t pn_hal_panel_fit(uint64_t period_ns, uint64_t panel_ns);
+
+/**
+ * Return the pacing clock period in ns: whole panel refreshes via [`pn_hal_panel_fit`]
+ * when `panel_ns != 0`, `on != 0`, and `local_play == 0`; otherwise `period_ns`.
+ */
+uint64_t pn_hal_panel_tick(uint64_t period_ns, uint64_t panel_ns, int32_t on, int32_t local_play);
+
+/**
+ * Return the grid point `anchor + i * r` nearest to `t` (returns `anchor` when `r == 0`).
+ */
+uint64_t pn_hal_panel_near(uint64_t anchor, uint64_t r, uint64_t t);
+
+/**
+ * Return the first grid point `anchor + i * r` at or after `t` (returns `anchor` when `r == 0`).
+ */
+uint64_t pn_hal_panel_up(uint64_t anchor, uint64_t r, uint64_t t);
+
+/**
+ * Return the frame-rate period to vote for a game capped at `lim` fps on a panel
+ * refreshing every `refresh_ns` ns (`0` = unknown).
+ *
+ * When the game runs at its cap (`period * lim < 1.05`) and the cap's period is not
+ * within 0.02 refresh of a whole number of refreshes, votes `1.0 / 120.0` (120 Hz).
+ */
+double pn_hal_panel_cap_vote(double period, int32_t lim, uint64_t refresh_ns);
+
+/**
+ * Return how many refreshes `period_ns` holds an image when within 0.15 refresh of a
+ * whole number in `1..=64`, or `0` otherwise.
+ */
+uint32_t pn_hal_panel_hold(uint64_t period_ns, uint64_t r);
+
+/**
+ * Advance the desired-present-time chain using the compositor's queue deadline.
+ *
+ * Sets `*late` (when non-null) to `1` if an active chain missed its deadline or drifted
+ * more than eight holds ahead and had to restart from `now + max(deadline_ns, r / 2)`,
+ * or `0` otherwise. Returns `0` and clears `g->last` when no whole hold fits, `anchor`
+ * is `0`, or `g` is null.
+ *
+ * # Safety
+ * `g` must be null or point to a valid, writable [`PnHalPanelGrid`].
+ * `late` must be null or point to a valid, writable `i32`.
+ */
+uint64_t pn_hal_panel_grid_next_deadline(struct PnHalPanelGrid *g,
+                                         uint64_t anchor,
+                                         uint64_t r,
+                                         uint64_t period_ns,
+                                         uint64_t now,
+                                         uint64_t deadline_ns,
+                                         int32_t *late);
+
+/**
+ * Advance the desired-present-time chain using the half-refresh fallback lead
+ * (`deadline_ns = 0`).
+ *
+ * # Safety
+ * `g` must be null or point to a valid, writable [`PnHalPanelGrid`].
+ * `late` must be null or point to a valid, writable `i32`.
+ */
+uint64_t pn_hal_panel_grid_next(struct PnHalPanelGrid *g,
+                                uint64_t anchor,
+                                uint64_t r,
+                                uint64_t period_ns,
+                                uint64_t now,
+                                int32_t *late);
 
 /**
  * Opens the guard beside the parts cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): reads the programs left out, adds those

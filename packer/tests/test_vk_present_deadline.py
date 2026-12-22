@@ -27,7 +27,7 @@ class PresentDeadline(unittest.TestCase):
 #include <stdint.h>
 #include <stddef.h>
 #include <stdatomic.h>
-#include "engine/gfx/vk_android/vka_panel.h"
+#include "engine/include/pn_gpu_hal.h"
 typedef int VkResult;
 enum { VK_ERROR_DEVICE_LOST = -4, VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE = 1,
        VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 2 };
@@ -39,8 +39,8 @@ static struct { int q, qmu, display_timing; } V = {1, 1, 1};
 static struct { int fence; } g_fr[1];
 static int g_sdone[1], g_swap, g_fg_on;
 static uint64_t g_refresh_ns = 8437500, g_last_desired;
-static vkpanel g_panel;
-static vkgrid g_grid;
+static PnHalPanel g_panel;
+static PnHalPanelGrid g_grid;
 static _Atomic uint32_t g_grid_timed, g_grid_late, g_grid_presents;
 static _Atomic uint64_t g_presentation_deadline; // PEANUTS: current display metadata
 static uint64_t test_now, queue_delay, wait_delay, deadline;
@@ -61,6 +61,31 @@ static VkResult present(int q, const VkPresentInfoKHR *pi) {
     const VkPresentTimeGOOGLE *pt = pi->pNext->pTimes;
     assert(pt->presentID == 7); deadline = pt->desiredPresentTime;
     assert(deadline >= test_now); presented++; return 0;
+}
+static uint64_t test_near(uint64_t anchor, uint64_t r, uint64_t t) {
+    if (t >= anchor) return anchor + (t - anchor + r / 2) / r * r;
+    uint64_t back = (anchor - t + r / 2) / r * r;
+    return anchor > back ? anchor - back : anchor;
+}
+static uint64_t test_up(uint64_t anchor, uint64_t r, uint64_t t) {
+    if (t >= anchor) return anchor + (t - anchor + r - 1) / r * r;
+    return anchor - (anchor - t) / r * r;
+}
+static uint32_t test_hold(uint64_t period_ns, uint64_t r) {
+    if (!r || !period_ns) return 0;
+    uint64_t n = (period_ns + r / 2) / r;
+    uint64_t d = n * r > period_ns ? n * r - period_ns : period_ns - n * r;
+    return n >= 1 && n <= 64 && d * 100 <= r * 15 ? (uint32_t)n : 0;
+}
+uint64_t pn_hal_panel_grid_next_deadline(PnHalPanelGrid *g, uint64_t anchor, uint64_t r, uint64_t period_ns, uint64_t now, uint64_t deadline_ns, int32_t *late) {
+    uint32_t hold = test_hold(period_ns, r);
+    if (late) *late = 0;
+    if (!hold || !anchor) { g->last = 0; return 0; }
+    uint64_t lead = deadline_ns > r / 2 ? deadline_ns : r / 2;
+    uint64_t first = now + lead, t = g->last ? test_near(anchor, r, g->last + (uint64_t)hold * r) : 0;
+    if (t < first || t > first + 8ull * hold * r) { if (late) *late = g->last != 0; t = test_up(anchor, r, first); }
+    g->last = t;
+    return t;
 }
 static struct { VkResult (*vkQueueSubmit)(int, int, const void *, int);
     VkResult (*vkQueuePresentKHR)(int, const VkPresentInfoKHR *); } vk = {submit, present};
