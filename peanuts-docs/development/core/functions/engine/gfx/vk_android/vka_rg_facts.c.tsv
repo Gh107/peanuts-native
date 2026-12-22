@@ -1,3 +1,5 @@
 kind	name	function	commit	fate	where	test	why
 function	view_hash		142133112d	moved	crates/rt-rendergraph/src/shadow.rs::view_identity	crates/rt-rendergraph/src/shadow.rs::a_view_is_told_by_the_fields_its_flags_name	
 function	sh_writes		9545852ce3	moved	crates/rt-rendergraph/src/abi.rs::pn_rg_shader_use	crates/rt-rendergraph/src/abi.rs::a_shaders_bindings_tell_whether_it_reads_or_writes	
+function	vka_rg_dead_store			gone			replaced by unified vka_rg_pass_ops calling pn_rg_pass_ops in crates/rt-rendergraph/src/abi.rs
+function	vka_rg_ds			gone			replaced by unified vka_rg_pass_ops calling pn_rg_pass_ops in crates/rt-rendergraph/src/abi.rs

@@ -19,7 +19,7 @@ use crate::shadow::PnRgProgramFacts;
 use crate::vk_bits::*;
 
 pub const PN_RG_ABI_MAJOR: u32 = 1;
-pub const PN_RG_ABI_MINOR: u32 = 14;
+pub const PN_RG_ABI_MINOR: u32 = 15;
 
 /// Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
 /// (`pn_rg_plan_*`, ABI 1.2), B3 for the pass end's barrier (`pn_rg_plan_quiet`, ABI 1.4); with
@@ -90,6 +90,17 @@ pub const PN_RG_RULE_B3_CLEAR_ONLY: u32 = 1 << 18;
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
 /// and B3-targets.
 pub const PN_RG_RULES_DEFAULT: u32 = 0x36f80;
+/// The rules the replay has apply paths for (`vka_rg_facts.c`); opt-in rules such as L6 stay off
+/// in `PN_RG_RULES_DEFAULT` until explicitly requested via `DM_VK_RG_RULES`.
+pub const PN_RG_RULES_APPLIED: u32 = PN_RG_RULE_L2_CLEAR
+    | PN_RG_RULE_L6_OVERWRITE
+    | PN_RG_RULE_B3_END_NARROW
+    | PN_RG_RULE_L7_DS_NONE
+    | PN_RG_RULE_B3_EARLY
+    | PN_RG_RULE_B3_BUFFERS
+    | PN_RG_RULE_RT_SERIAL_KEEP
+    | PN_RG_RULE_L8_DEAD_STORE
+    | PN_RG_RULE_B3_TARGETS;
 const _: () = assert!(
     PN_RG_RULES_DEFAULT
         == PN_RG_RULE_B1_UB_BARRIER
@@ -722,6 +733,7 @@ pub unsafe extern "C" fn pn_rg_create(cfg: *const PnRgConfig) -> *mut PnRenderGr
         if cfg.abi_version >> 16 != PN_RG_ABI_MAJOR {
             return std::ptr::null_mut();
         }
+        crate::overwrite::l6_on_create(cfg.rule_mask & PN_RG_RULE_L6_OVERWRITE != 0);
         Box::into_raw(Box::new(PnRenderGraph::new(cfg)))
     })
     .unwrap_or(std::ptr::null_mut())
@@ -1300,6 +1312,144 @@ pub unsafe extern "C" fn pn_rg_plan_quiet(rg: *mut PnRenderGraph, sub: u64, op_s
                 && g.shadow.quiet_at(sub, op_seq, early, targets)
         })
         .unwrap_or(false)
+}
+
+/// Unified per-pass attachment ops returned by `pn_rg_pass_ops` (L7, L8, and L6).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PnRgPassOps {
+    /// L7: depth/stencil aspects (`PN_RG_DS_*`) that may use `STORE_OP_NONE`.
+    pub ds_none: u32,
+    /// L8: colour slot bits that may use `STORE_OP_DONT_CARE`.
+    pub l8_col_dc: u32,
+    /// L8: depth/stencil aspects (`PN_RG_DS_*`) that may use `STORE_OP_DONT_CARE`.
+    pub l8_ds_dc: u32,
+    /// L6: colour slot bits that may use `LOAD_OP_DONT_CARE`.
+    pub l6_dc: u32,
+    /// L6 action: 0 = none, 1 = measure/recheck (bind occlusion query), 2 = dont_care applied.
+    pub l6_action: i32,
+}
+
+/// ABI 1.15: unified L7 (`ds_none`), L8 (`l8_col_dc`/`l8_ds_dc`), and L6 (`l6_dc`/`l6_action`)
+/// query for a pass begun at record `op_seq` of `sub`. Returns `true` if any rule acted.
+///
+/// # Safety
+/// `rg` from `pn_rg_create` or null; `out` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_pass_ops(
+    rg: *mut PnRenderGraph,
+    sub: u64,
+    op_seq: u32,
+    ds_present: u32,
+    ds_kept: u32,
+    area_w: u32,
+    area_h: u32,
+    samples: u32,
+    l6_elig_mask: u32,
+    l6_can_measure: bool,
+    out: *mut PnRgPassOps,
+) -> bool {
+    if !out.is_null() {
+        // SAFETY: checked non-null; caller guarantees writable.
+        unsafe { *out = PnRgPassOps::default() };
+    }
+    let Some(inner) = (unsafe { rg.as_ref() }).and_then(|h| unsafe { h.enter() }) else {
+        return false;
+    };
+    inner
+        .guarded(|g| {
+            let mut res = PnRgPassOps::default();
+            let rules = g.config.rule_mask;
+            let present = ds_present & (PN_RG_DS_DEPTH | PN_RG_DS_STENCIL);
+            if present != 0 {
+                let uses = g.shadow.ds_uses_at(sub, op_seq);
+                let written = uses.map_or(DS_ALL, |u| u & (DS_DEPTH_WRITE | DS_STENCIL_WRITE));
+                let none = [PN_RG_DS_DEPTH, PN_RG_DS_STENCIL]
+                    .into_iter()
+                    .filter(|&a| ds_bits(a) & written == 0)
+                    .fold(0, |m, a| m | a)
+                    & present
+                    & !ds_kept;
+                g.shadow.note_ds(present, uses, none);
+                if rules & PN_RG_RULE_L7_DS_NONE != 0 {
+                    res.ds_none = none;
+                }
+            }
+            if rules & PN_RG_RULE_L8_DEAD_STORE != 0
+                && let Some((c, ds)) = g.shadow.l8_dc_at(sub, op_seq)
+            {
+                res.l8_col_dc = c;
+                res.l8_ds_dc = ds;
+            }
+            if rules & PN_RG_RULE_L6_OVERWRITE != 0
+                && samples == 1
+                && l6_elig_mask != 0
+                && let Some(mark) = g.shadow.l6_at(sub, op_seq)
+                && mark.mask != 0
+                && mark.expected != 0
+                && u64::from(area_w).saturating_mul(u64::from(area_h)) == mark.expected
+                && (l6_elig_mask & u32::from(mark.mask)) == u32::from(mark.mask)
+            {
+                match crate::overwrite::l6_verdict_and_stage(
+                    mark.pass_sig,
+                    mark.draw_sig,
+                    mark.expected,
+                    l6_can_measure,
+                ) {
+                    crate::overwrite::Verdict::DontCare => {
+                        res.l6_dc = u32::from(mark.mask);
+                        res.l6_action = 2;
+                    }
+                    crate::overwrite::Verdict::Measure | crate::overwrite::Verdict::Recheck
+                        if l6_can_measure =>
+                    {
+                        res.l6_action = 1;
+                    }
+                    _ => {}
+                }
+            }
+            if !out.is_null() {
+                // SAFETY: checked non-null; caller guarantees writable.
+                unsafe { *out = res };
+            }
+            res.ds_none != 0 || res.l8_col_dc != 0 || res.l8_ds_dc != 0 || res.l6_action != 0
+        })
+        .unwrap_or(false)
+}
+
+/// ABI 1.15: binds the most recently staged L6 candidate to occlusion query ring `slot`.
+/// Thread-safe; takes no `PnRenderGraph*`. Returns `false` if nothing is staged.
+///
+/// # Safety
+/// `gen_out` must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_l6_bind(slot: u32, gen_out: *mut u32) -> bool {
+    if gen_out.is_null() {
+        return false;
+    }
+    match crate::overwrite::l6_bind(slot as usize) {
+        Some(epoch) => {
+            // SAFETY: checked non-null; caller guarantees writable.
+            unsafe { *gen_out = epoch };
+            true
+        }
+        None => false,
+    }
+}
+
+/// ABI 1.15: completes an L6 occlusion query on `slot` with generation `epoch`.
+/// `samples == u64::MAX` means the result was unavailable. Thread-safe; takes no `PnRenderGraph*`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_l6_complete(slot: u32, epoch: u32, samples: u64) {
+    let s = (samples != u64::MAX).then_some(samples);
+    crate::overwrite::l6_complete(slot as usize, epoch, s);
+}
+
+/// ABI 1.15: permanently refuses the last L6 candidate seen (e.g. late feedback loop detected).
+/// Thread-safe; takes no `PnRenderGraph*`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_rg_l6_refuse_last() {
+    crate::overwrite::l6_refuse_last();
 }
 
 /// ABI 1.11: rule L8, returns true and fills `*color_dc_mask` (slot bits `0..8`) and

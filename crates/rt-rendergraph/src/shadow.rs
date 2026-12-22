@@ -30,7 +30,7 @@ use crate::lower::{
     Bindings, COND_GPU, Facts, FsFacts, Lowered, MdiGpu, ProgramFacts, QueueState,
     UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND, lower,
 };
-use crate::plan::{AttId, EndBarrier, PlanOp, RtSet, SkeletonConfig, SkeletonPlan};
+use crate::plan::{AttId, EndBarrier, L6Mark, PlanOp, RtSet, SkeletonConfig, SkeletonPlan};
 
 /// Cause codes are below this (`PN_RG_END_*`); larger ones count as `other`.
 pub const PN_RG_CAUSES: usize = 32;
@@ -906,6 +906,18 @@ impl ShadowState {
         p.plan.l8_dc_at(at)
     }
 
+    /// Rule L6 (`SkeletonPlan::l6_at`) for a pass begun at op `at` of `sub`.
+    /// Requires a certain, non-deferred plan (works in `MARKS_ONLY` mode).
+    pub(crate) fn l6_at(&self, sub: u64, at: u32) -> Option<L6Mark> {
+        let Some(Current::Planned(p)) = self.open.get(&sub) else {
+            return None;
+        };
+        if p.uncertain != 0 || p.deferred.is_some() {
+            return None;
+        }
+        p.plan.l6_at(at)
+    }
+
     /// Rule B3 (`SkeletonPlan::quiet_at`) for a pass begun at op `at` of `sub`; with `early`
     /// (`PN_RG_RULE_B3_EARLY`) also before a deferred plan is made, from the marks; with
     /// `targets` (`PN_RG_RULE_B3_TARGETS`) from the draws on its targets only
@@ -1301,6 +1313,23 @@ unsafe fn shadow_summary(rg: *mut PnRenderGraph, buf: *mut std::ffi::c_char, len
             text,
             "; L6 candidate passes {} ({} colour slots)",
             updates.l6_passes, updates.l6_slots
+        );
+    }
+    let l6 = crate::overwrite::l6_stats();
+    if l6.candidates != 0 || l6.completed != 0 || l6.refused != 0 || l6.proved != 0 {
+        use std::fmt::Write;
+        let _ = write!(
+            text,
+            "; L6 proofs {} (candidates {}, dont_care {}, measured {}, rechecked {}, completed {}, unavailable {}, refused {}, stale_gen {})",
+            l6.proved,
+            l6.candidates,
+            l6.dont_care,
+            l6.measured,
+            l6.rechecked,
+            l6.completed,
+            l6.unavailable,
+            l6.refused,
+            l6.stale_gen
         );
     }
     if updates.l7_asked != 0 {

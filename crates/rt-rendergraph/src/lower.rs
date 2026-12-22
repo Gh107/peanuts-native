@@ -24,9 +24,9 @@ use rt_ir::{
 use crate::abi::{PN_RG_DS_DEPTH, PN_RG_DS_STENCIL};
 use crate::plan::{
     AttId, BufRead, ByteRange, COLORS_UNKNOWN, ClearTarget, DS_ALL, DS_DEPTH_READ, DS_DEPTH_WRITE,
-    DS_STENCIL_READ, DS_STENCIL_WRITE, DiscardTarget, DrawReads, PlanOp, READ_ARGS_CPU, READ_COUNT,
-    READ_INDEX, READ_INDEX_GPU, READ_INDIRECT, READ_SSBO, READ_UBO, READ_VBUF, Rect, RtSet,
-    SkeletonConfig, SkeletonPlan, plan_flushed, plan_with_reads,
+    DS_STENCIL_READ, DS_STENCIL_WRITE, DiscardTarget, DrawReads, L6Mark, PlanOp, READ_ARGS_CPU,
+    READ_COUNT, READ_INDEX, READ_INDEX_GPU, READ_INDIRECT, READ_SSBO, READ_UBO, READ_VBUF, Rect,
+    RtSet, SkeletonConfig, SkeletonPlan, plan_flushed, plan_with_reads,
 };
 use crate::shadow::att_identity;
 
@@ -440,8 +440,85 @@ pub struct Lowered {
     pub ds: Vec<DsMark>,
     /// Rule L8: per draw/clear/discard metadata in op order.
     pub l8: Vec<L8Op>,
+    /// Rule L6: overwrite candidate draws in op order.
+    pub l6: Vec<L6Op>,
     /// Index of the queue's active `RtSet` in `targets` while lowering.
     cur_rt_idx: Option<u32>,
+}
+
+/// One draw recorded for rule L6 overwrite candidate proof lookup.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct L6Op {
+    pub op: u32,
+    pub rt: u32,
+    pub mask: u8,
+    pub pass_sig: u64,
+    pub draw_sig: u64,
+    pub expected: u64,
+}
+
+fn fnv_mix(h: &mut u64, v: u64) {
+    *h = (*h ^ v).wrapping_mul(1099511628211);
+}
+
+fn l6_pass_sig(rt_key: u64, rt: &RtSet) -> u64 {
+    let mut h = 1469598103934665603u64;
+    fnv_mix(&mut h, rt_key);
+    fnv_mix(&mut h, u64::from(rt.width));
+    fnv_mix(&mut h, u64::from(rt.height));
+    fnv_mix(&mut h, u64::from(rt.n_colors));
+    h
+}
+
+fn l6_draw_sig(q: &QueueState, d: Option<&PDraw>, di: Option<&PDrawIdx>, mask: u8) -> u64 {
+    let mut h = 1469598103934665603u64;
+    match (d, di) {
+        (Some(d), _) => {
+            fnv_mix(&mut h, 0);
+            fnv_mix(&mut h, d.prim as u64);
+            fnv_mix(&mut h, d.count as u64);
+            fnv_mix(&mut h, d.instances as u64);
+            fnv_mix(&mut h, d.first as u64);
+        }
+        (_, Some(d)) => {
+            fnv_mix(&mut h, 1);
+            fnv_mix(&mut h, d.prim as u64);
+            fnv_mix(&mut h, d.count as u64);
+            fnv_mix(&mut h, d.instances as u64);
+            fnv_mix(&mut h, d.itype as u64);
+            fnv_mix(&mut h, d.base_vertex as u64);
+        }
+        _ => fnv_mix(&mut h, 2),
+    }
+    for p in q.programs {
+        fnv_mix(&mut h, p.map_or(0, |f| f.key));
+    }
+    fnv_mix(&mut h, u64::from(q.chmask.unwrap_or(0)));
+    fnv_mix(&mut h, u64::from(q.raster.color.unwrap_or(0)));
+    if let Some(ms) = q.raster.ms {
+        for b in ms {
+            fnv_mix(&mut h, u64::from(b));
+        }
+    }
+    fnv_mix(&mut h, u64::from(q.raster.poly.unwrap_or(0)));
+    fnv_mix(&mut h, q.raster.ds.unwrap_or(0));
+    if let Some(vp) = q.raster.viewport {
+        for f in vp {
+            let bits = if f == 0.0 { 0 } else { f.to_bits() };
+            fnv_mix(&mut h, u64::from(bits));
+        }
+    }
+    if let Some([sx, sy, sw, sh]) = q.scissor {
+        fnv_mix(&mut h, 1);
+        fnv_mix(&mut h, sx as u64);
+        fnv_mix(&mut h, sy as u64);
+        fnv_mix(&mut h, sw as u64);
+        fnv_mix(&mut h, sh as u64);
+    } else {
+        fnv_mix(&mut h, 0);
+    }
+    fnv_mix(&mut h, u64::from(mask));
+    h
 }
 
 /// One draw, clear, or discard recorded for rule L8 intra-submission dead-store analysis.
@@ -571,13 +648,14 @@ impl Lowered {
         self.cur_cond
     }
 
-    /// B3, L7, and L8 depend on the record stream, independent of how passes split or join.
+    /// B3, L6, L7, and L8 depend on the record stream, independent of how passes split or join.
     pub(crate) fn marks(&self) -> SkeletonPlan {
         SkeletonPlan {
             ds_marks: self.ds_marks(),
             quiet_breaks: self.quiet_breaks(),
             quiet_marks: self.quiet_marks(),
             l8_marks: self.l8_marks(),
+            l6_marks: self.l6_marks(),
             ..SkeletonPlan::default()
         }
     }
@@ -589,6 +667,7 @@ impl Lowered {
         p.ds_marks = self.ds_marks();
         p.quiet_marks = self.quiet_marks();
         p.l8_marks = self.l8_marks();
+        p.l6_marks = self.l6_marks();
         p
     }
 
@@ -1005,6 +1084,45 @@ impl Lowered {
         out
     }
 
+    /// Rule L6's overwrite candidate marks, filtering duplicate colour slots that share
+    /// `(serial, view)`: either every slot of the duplicate group is marked or all are cleared.
+    pub(crate) fn l6_marks(&self) -> Vec<L6Mark> {
+        let mut out = Vec::with_capacity(self.l6.len());
+        for m in &self.l6 {
+            let Some(rt) = self.targets.get(m.rt as usize) else {
+                continue;
+            };
+            let mut mask = m.mask;
+            let n = usize::from(rt.n_colors).min(8);
+            for i in 0..n {
+                let Some(a) = rt.colors[i] else { continue };
+                let mut grp = 1u8 << i;
+                for j in 0..n {
+                    if j != i
+                        && rt.colors[j]
+                            .is_some_and(|b| b.serial == a.serial && b.view == a.view)
+                    {
+                        grp |= 1u8 << j;
+                    }
+                }
+                if grp.count_ones() > 1 && (mask & grp) != grp {
+                    mask &= !grp;
+                }
+            }
+            if mask == 0 {
+                continue;
+            }
+            out.push(L6Mark {
+                op: m.op,
+                mask,
+                pass_sig: m.pass_sig,
+                draw_sig: m.draw_sig,
+                expected: m.expected,
+            });
+        }
+        out
+    }
+
     /// The pass skeleton, knowing where the replay ended passes (`plan_flushed`).
     pub fn plan_flushed(&self, cfg: SkeletonConfig, flushes: &[(u32, u32)]) -> SkeletonPlan {
         let mut p = plan_flushed(
@@ -1019,6 +1137,7 @@ impl Lowered {
         p.ds_marks = self.ds_marks();
         p.quiet_marks = self.quiet_marks();
         p.l8_marks = self.l8_marks();
+        p.l6_marks = self.l6_marks();
         p
     }
 
@@ -1499,14 +1618,32 @@ fn lower_one(
                             .cond_ops
                             .last()
                             .is_some_and(|c| c.0 as usize == out.ops.len());
+                        let overwrites = if maybe || q.render_cond != RenderCond::Draw {
+                            0
+                        } else {
+                            q.overwrites(d.as_ref(), di.as_ref())
+                        };
+                        if overwrites != 0
+                            && !maybe
+                            && q.render_cond == RenderCond::Draw
+                            && let Some(rt_key) = q.rt_key
+                            && !q.stale
+                            && q.programs[STAGE_FRAGMENT as usize].is_some_and(|p| p.known)
+                            && let (Some(rt_idx), Some(rt)) = (out.cur_rt_idx, q.targets)
+                        {
+                            out.l6.push(L6Op {
+                                op: out.ops.len() as u32,
+                                rt: rt_idx,
+                                mask: overwrites,
+                                pass_sig: l6_pass_sig(rt_key, &rt),
+                                draw_sig: l6_draw_sig(q, d.as_ref(), di.as_ref(), overwrites),
+                                expected: u64::from(rt.width) * u64::from(rt.height),
+                            });
+                        }
                         PlanOp::Draw {
                             storage_writes: q.draw_writes(),
                             colors: q.colors(),
-                            overwrites: if maybe || q.render_cond != RenderCond::Draw {
-                                0
-                            } else {
-                                q.overwrites(d.as_ref(), di.as_ref())
-                            },
+                            overwrites,
                             reads: out.draw_reads(q, own, mesh, maybe),
                         }
                     }
@@ -3298,5 +3435,181 @@ mod tests {
         assert!(p.quiet_on_targets(8), "TfEnd at op 12 resets seen");
         assert!(p.quiet_on_targets(11), "TfEnd at op 12 resets seen");
         assert!(!p.quiet_on_targets(15));
+    }
+
+    #[test]
+    fn l6_marks_emit_in_marks_and_plan_filter_dups_and_track_state() {
+        struct L6Mock;
+        impl Facts for L6Mock {
+            fn targets(&mut self, rt: &PSetRt) -> RtSet {
+                let mut r = RtSet {
+                    n_colors: rt.n.clamp(0, 8) as u8,
+                    width: W,
+                    height: H,
+                    layers: 1,
+                    ..Default::default()
+                };
+                for i in 0..usize::from(r.n_colors) {
+                    if rt.color[i] != 0 {
+                        r.colors[i] = Some(AttId {
+                            serial: rt.color[i],
+                            view: 1,
+                            width: W,
+                            height: H,
+                            layers: 1,
+                            channels: 0xf,
+                        });
+                    }
+                }
+                r
+            }
+            fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+                let (known, full_outputs) = match prog {
+                    0x100 => (true, 0b01),
+                    0x200 => (true, 0b11),
+                    0x300 => (false, 0b01),
+                    _ => (true, 0b01),
+                };
+                (
+                    stages,
+                    Some(ProgramFacts {
+                        key: prog,
+                        known,
+                        fs: Some(FsFacts {
+                            outputs: full_outputs,
+                            full_outputs,
+                            ..FsFacts::default()
+                        }),
+                        ..ProgramFacts::default()
+                    }),
+                )
+            }
+        }
+        fn state_word(kind: i32, word: u32) -> Vec<u8> {
+            let mut b: PBindState = zeroed();
+            b.kind = kind;
+            b.bytes[..4].copy_from_slice(&word.to_le_bytes());
+            rec(OP_BIND_STATE, &bytes(&b))
+        }
+        fn ms_zero() -> Vec<u8> {
+            let mut b: PBindState = zeroed();
+            b.kind = BIND_STATE_MS;
+            rec(OP_BIND_STATE, &bytes(&b))
+        }
+        fn vp_full() -> Vec<u8> {
+            let mut v: PViewports = zeroed();
+            v.first = 0;
+            v.n = 1;
+            v.v[0] = [0.0, 0.0, W as f32, H as f32, 0.0, 1.0];
+            rec(OP_VIEWPORTS, &bytes(&v))
+        }
+        fn draw_tri(prim: i32, count: i32) -> Vec<u8> {
+            let mut d: PDraw = zeroed();
+            d.prim = prim;
+            d.count = count;
+            d.instances = 1;
+            rec(OP_DRAW, &bytes(&d))
+        }
+        fn set_rt2(c0: u64, c1: u64) -> Vec<u8> {
+            let mut p: PSetRt = zeroed();
+            p.n = 2;
+            p.color[0] = c0;
+            p.color[1] = c1;
+            rec(OP_SET_RT, &bytes(&p))
+        }
+        let setup = [
+            state_word(BIND_STATE_COLOR, LOGIC_OP_COPY << 8),
+            state_word(BIND_STATE_CHMASK, 0xff),
+            ms_zero(),
+            state_word(BIND_STATE_POLY, POLYGON_MODE_FILL << 3),
+            state_word(BIND_STATE_DS, 0),
+            vp_full(),
+        ];
+        let lower_l6 = |ops: &[Vec<u8>], q: &mut QueueState| {
+            let mut seg = ops.concat();
+            seg.extend(rec(OP_END, &[]));
+            let segs = HashMap::from([(0x1000u64, seg.as_slice())]);
+            let handles = [0x1000u64];
+            lower(SubmissionView::new(&handles, &segs).ops(), &mut L6Mock, q).unwrap()
+        };
+
+        // Valid candidate emitted in both marks() and plan(); distinct draw_sig on count/prim change.
+        let mut ops = setup.to_vec();
+        ops.push(set_rt2(10, 20)); // 6
+        ops.push(bind(0x100, 1 << STAGE_FRAGMENT)); // 7
+        ops.push(draw_tri(4, 3)); // 8: triangle
+        ops.push(draw_tri(5, 4)); // 9: strip (distinct draw_sig)
+        ops.push(bind(0x300, 1 << STAGE_FRAGMENT)); // 10: unknown FS -> skipped
+        ops.push(draw_tri(4, 3)); // 11
+        let mut q = QueueState::default();
+        let l = lower_l6(&ops, &mut q);
+        let m = l.marks();
+        let p = l.plan(turnip());
+        assert_eq!(m.l6_marks, p.l6_marks, "marks() and plan() parity");
+        assert_eq!(p.l6_marks.len(), 2);
+        assert_eq!(p.l6_marks[0].op, 8);
+        assert_eq!(p.l6_marks[0].mask, 0b01);
+        assert_eq!(p.l6_marks[0].expected, u64::from(W) * u64::from(H));
+        assert_eq!(p.l6_marks[1].op, 9);
+        assert_ne!(p.l6_marks[0].draw_sig, p.l6_marks[1].draw_sig);
+        assert_eq!(p.l6_at(11), None, "unknown FS skipped");
+
+        // Duplicate colour slots: partial mask clears both, full mask keeps both.
+        let mut ops_dup = setup.to_vec();
+        ops_dup.push(set_rt2(77, 77)); // 6
+        ops_dup.push(bind(0x100, 1 << STAGE_FRAGMENT)); // 7: only slot 0 -> cleared
+        ops_dup.push(draw_tri(4, 3)); // 8
+        ops_dup.push(bind(0x200, 1 << STAGE_FRAGMENT)); // 9: both slots -> kept
+        ops_dup.push(draw_tri(4, 3)); // 10
+        let mut q2 = QueueState::default();
+        let p2 = lower_l6(&ops_dup, &mut q2).plan(turnip());
+        assert_eq!(p2.l6_at(8), None, "partial duplicate slot mask cleared");
+        assert_eq!(p2.l6_at(10).map(|x| x.mask), Some(0b11));
+
+        // rt_key == None (no OP_SET_RT) or stale queue skipped.
+        let mut ops_stale = setup.to_vec();
+        ops_stale.push(set_rt2(10, 20));
+        ops_stale.push(bind(0x100, 1 << STAGE_FRAGMENT));
+        ops_stale.push(draw_tri(4, 3));
+        let mut q3 = QueueState {
+            stale: true,
+            ..QueueState::default()
+        };
+        let p3 = lower_l6(&ops_stale, &mut q3).marks();
+        // OP_SET_RT clears stale; test draw while stale before OP_SET_RT.
+        assert_eq!(p3.l6_marks.len(), 1);
+        let mut q4 = QueueState {
+            stale: true,
+            targets: Some(RtSet {
+                n_colors: 1,
+                width: W,
+                height: H,
+                layers: 1,
+                colors: [
+                    Some(AttId {
+                        serial: 10,
+                        view: 1,
+                        width: W,
+                        height: H,
+                        layers: 1,
+                        channels: 0xf,
+                    }),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ],
+                ..Default::default()
+            }),
+            ..QueueState::default()
+        };
+        let mut ops_nort = setup.to_vec();
+        ops_nort.push(bind(0x100, 1 << STAGE_FRAGMENT));
+        ops_nort.push(draw_tri(4, 3));
+        let p4 = lower_l6(&ops_nort, &mut q4).marks();
+        assert!(p4.l6_marks.is_empty(), "stale / rt_key==None skipped");
     }
 }

@@ -824,8 +824,8 @@ void vka_rp_prep_clear(const p_set_rt *rt, int has_rt); // before a clear of the
 typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; } vka_pclear;
 int vka_rg_quiet(void);   // vka_rg_facts.c: rule B3, a pass begun at the record replayed may overlap the passes before it
 int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h);   // vka_rg_facts.c: DM_VK_RG_RULES L2, the queued clears the plan folds into the begin at this record, -1: none planned
-void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint32_t kept);   // vka_rg_facts.c: DM_VK_RG_RULES L7, depth / stencil storeOp NONE where the plan sees no write
-void vka_rg_dead_store(VkRenderingAttachmentInfo *ca, int n, uint8_t *c_dc, VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s);   // vka_rg_facts.c: DM_VK_RG_RULES L8, dead storeOp DONT_CARE
+void vka_rg_pass_ops(VkRenderingAttachmentInfo *ca, int n, VkRenderingAttachmentInfo *d,
+    VkRenderingAttachmentInfo *s, uint32_t kept, uint32_t w, uint32_t h, uint32_t smp, uint32_t elig, int *l6);   // vka_rg_facts.c: DM_VK_RG_RULES L6/L7/L8
 void vka_clear_outside(const vka_pclear *c);         // the clear on the image, outside any pass, then a barrier
 // A clear of bound target c->ci (< 0: depth / stencil) into the render pass over those targets: an open one takes it as vkCmdClearAttachments; with none open it waits for
 // the next draw's pass (loadOp CLEAR), or is done outside when anything else comes first (vka_rp_end). 0 = not taken: the caller ends the pass and clears outside
@@ -917,7 +917,7 @@ void vka_oq_draw(void);          // vka_exec.c Occlusion queries: a draw about t
 void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded inside it: its query ends
 int vka_oq_will_begin(void);     // the next vka_oq_draw begins a query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
 void vka_oq_sysmem_note(void);   // a pass was announced as a feedback loop for its query (counted with the occlusion query statistics)
-
+int vka_oq_l6(int op, uint32_t arg);   // rule L6 precise proof pool: 3 ready, 2 can measure, 0 bind+begin, 1 end+post, <0 refuse last
 // ---------- Present (vka_present.c) ----------
 int vka_origin_ll(void);
 int vka_present_origin_ll(void);   // the presented window's origin (vka_exec.c)

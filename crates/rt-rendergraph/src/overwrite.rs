@@ -9,6 +9,7 @@
 // primitives do not overlap: the stream's candidate conditions must rule out the others.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 /// Frames in a row a candidate must cover the whole render area before it is proved.
 pub(crate) const PROOF_FRAMES: u32 = 8;
@@ -52,7 +53,7 @@ impl OverwriteProofs {
         match self.states.get(&(pass, draw)) {
             None if self.states.len() >= MAX_SIGNATURES => Verdict::Load,
             None | Some(State::Learning(_)) => Verdict::Measure,
-            Some(State::Proved(n)) if n + 1 >= RECHECK_FRAMES => Verdict::Recheck,
+            Some(State::Proved(n)) if n.saturating_add(1) >= RECHECK_FRAMES => Verdict::Recheck,
             Some(State::Proved(_)) => Verdict::DontCare,
             Some(State::Refused) => Verdict::Load,
         }
@@ -75,11 +76,16 @@ impl OverwriteProofs {
             (Some(State::Learning(n)), Some(true)) if n + 1 >= PROOF_FRAMES => State::Proved(0),
             (Some(State::Learning(n)), Some(true)) => State::Learning(n + 1),
             (Some(State::Proved(_)), Some(true)) => State::Proved(0),
-            (Some(State::Proved(n)), None) => State::Proved(n + 1),
+            (Some(State::Proved(n)), None) => State::Proved(n.saturating_add(1)),
             // no query while learning: the streak breaks
             (Some(State::Learning(_)) | None, None) => State::Learning(0),
         };
         self.states.insert(key, next);
+    }
+
+    /// Permanently refuses a candidate for the rest of the session.
+    pub fn refuse(&mut self, pass: u64, draw: u64) {
+        self.record(pass, draw, Some(0), 1);
     }
 
     /// Signatures proved now, for the statistics.
@@ -89,6 +95,196 @@ impl OverwriteProofs {
             .filter(|s| matches!(s, State::Proved(_)))
             .count()
     }
+}
+
+/// Process-global rule L6 proof counters for the shadow summary.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct L6Stats {
+    pub candidates: u64,
+    pub dont_care: u64,
+    pub measured: u64,
+    pub rechecked: u64,
+    pub completed: u64,
+    pub unavailable: u64,
+    pub refused: u64,
+    pub stale_gen: u64,
+    pub proved: u64,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct PendingL6 {
+    pass: u64,
+    draw: u64,
+    expected: u64,
+    epoch: u32,
+}
+
+/// Process-global rule L6 proof table and in-flight query bindings.
+/// Kept separate from `PnRenderGraph` so the completion thread never touches owner-only state.
+#[derive(Debug, Default)]
+pub struct L6State {
+    enabled: bool,
+    epoch: u32,
+    proofs: OverwriteProofs,
+    pending: HashMap<usize, PendingL6>,
+    staged: Option<(u64, u64, u64)>,
+    last: Option<(u64, u64)>,
+    stats: L6Stats,
+}
+
+impl L6State {
+    pub fn on_create(&mut self, enabled: bool) {
+        if enabled && !self.enabled {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.proofs = OverwriteProofs::default();
+            self.pending.clear();
+            self.staged = None;
+            self.last = None;
+        } else if !enabled && self.enabled {
+            self.pending.clear();
+            self.staged = None;
+            self.last = None;
+        }
+        self.enabled = enabled;
+    }
+
+    pub fn verdict_and_stage(
+        &mut self,
+        pass: u64,
+        draw: u64,
+        expected: u64,
+        can_measure: bool,
+    ) -> Verdict {
+        self.stats.candidates += 1;
+        let v = self.proofs.verdict(pass, draw);
+        match v {
+            Verdict::DontCare => {
+                // Age immediately so DontCare frames progress toward Recheck.
+                self.proofs.record(pass, draw, None, expected);
+                self.staged = None;
+                self.last = Some((pass, draw));
+                self.stats.dont_care += 1;
+            }
+            Verdict::Measure | Verdict::Recheck => {
+                if can_measure {
+                    self.staged = Some((pass, draw, expected));
+                    self.last = Some((pass, draw));
+                    if v == Verdict::Measure {
+                        self.stats.measured += 1;
+                    } else {
+                        self.stats.rechecked += 1;
+                    }
+                } else {
+                    self.staged = None;
+                    self.last = None;
+                }
+            }
+            Verdict::Load => {
+                self.staged = None;
+                self.last = None;
+            }
+        }
+        v
+    }
+
+    pub fn bind(&mut self, slot: usize) -> Option<u32> {
+        let (pass, draw, expected) = self.staged.take()?;
+        let epoch = self.epoch;
+        self.pending.insert(
+            slot,
+            PendingL6 {
+                pass,
+                draw,
+                expected,
+                epoch,
+            },
+        );
+        Some(epoch)
+    }
+
+    pub fn complete(&mut self, slot: usize, epoch: u32, samples: Option<u64>) {
+        if epoch != self.epoch {
+            self.stats.stale_gen += 1;
+            return;
+        }
+        let Some(p) = self.pending.get(&slot).copied() else {
+            return;
+        };
+        if p.epoch != epoch {
+            self.stats.stale_gen += 1;
+            return;
+        }
+        self.pending.remove(&slot);
+        let was_refused = matches!(self.proofs.states.get(&(p.pass, p.draw)), Some(State::Refused));
+        if samples.is_none() {
+            self.stats.unavailable += 1;
+        }
+        self.proofs.record(p.pass, p.draw, samples, p.expected);
+        self.stats.completed += 1;
+        let is_refused = matches!(self.proofs.states.get(&(p.pass, p.draw)), Some(State::Refused));
+        if !was_refused && is_refused {
+            self.stats.refused += 1;
+        }
+    }
+
+    pub fn refuse_last(&mut self) {
+        self.staged = None;
+        if let Some((pass, draw)) = self.last.take() {
+            let was_refused =
+                matches!(self.proofs.states.get(&(pass, draw)), Some(State::Refused));
+            self.proofs.refuse(pass, draw);
+            if !was_refused {
+                self.stats.refused += 1;
+            }
+        }
+    }
+
+    pub fn stats(&self) -> L6Stats {
+        let mut s = self.stats;
+        s.proved = self.proofs.proved() as u64;
+        s
+    }
+
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+}
+
+static L6: OnceLock<Mutex<L6State>> = OnceLock::new();
+
+fn with_l6<R>(f: impl FnOnce(&mut L6State) -> R) -> R {
+    let mu = L6.get_or_init(|| Mutex::new(L6State::default()));
+    let mut g = mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(&mut g)
+}
+
+pub(crate) fn l6_on_create(enabled: bool) {
+    with_l6(|s| s.on_create(enabled));
+}
+
+pub(crate) fn l6_verdict_and_stage(
+    pass: u64,
+    draw: u64,
+    expected: u64,
+    can_measure: bool,
+) -> Verdict {
+    with_l6(|s| s.verdict_and_stage(pass, draw, expected, can_measure))
+}
+
+pub(crate) fn l6_bind(slot: usize) -> Option<u32> {
+    with_l6(|s| s.bind(slot))
+}
+
+pub(crate) fn l6_complete(slot: usize, epoch: u32, samples: Option<u64>) {
+    with_l6(|s| s.complete(slot, epoch, samples));
+}
+
+pub(crate) fn l6_refuse_last() {
+    with_l6(|s| s.refuse_last());
+}
+
+pub(crate) fn l6_stats() -> L6Stats {
+    with_l6(|s| s.stats())
 }
 
 #[cfg(test)]
@@ -171,5 +367,105 @@ mod tests {
             Verdict::Measure,
             "known ones keep learning"
         );
+    }
+
+    #[test]
+    fn refuse_last_permanently_refuses_staged_and_dont_care() {
+        let mut s = L6State::default();
+        s.on_create(true);
+        assert_eq!(s.verdict_and_stage(1, 10, AREA, true), Verdict::Measure);
+        s.refuse_last();
+        assert_eq!(s.bind(0), None, "refuse_last clears staged binding");
+        assert_eq!(s.verdict_and_stage(1, 10, AREA, true), Verdict::Load);
+        assert_eq!(s.stats().refused, 1);
+
+        // Prove (2, 20), then refuse it during DontCare.
+        for _ in 0..PROOF_FRAMES {
+            assert_eq!(s.verdict_and_stage(2, 20, AREA, true), Verdict::Measure);
+            let g = s.bind(1).unwrap();
+            s.complete(1, g, Some(AREA));
+        }
+        assert_eq!(s.verdict_and_stage(2, 20, AREA, false), Verdict::DontCare);
+        s.refuse_last();
+        assert_eq!(s.verdict_and_stage(2, 20, AREA, true), Verdict::Load);
+        assert_eq!(s.stats().refused, 2);
+    }
+
+    #[test]
+    fn gen_mismatch_is_ignored_and_preserves_new_pending_slot() {
+        let mut s = L6State::default();
+        s.on_create(true);
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
+        let old_gen = s.bind(7).unwrap();
+
+        // Transition off -> on bumps gen and clears proofs and pending slots.
+        s.on_create(false);
+        s.on_create(true);
+        assert_ne!(s.epoch(), old_gen);
+
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
+        let new_gen = s.bind(7).unwrap();
+        assert_ne!(new_gen, old_gen);
+
+        // Stale completion must be ignored and must not consume the new slot 7 binding.
+        s.complete(7, old_gen, Some(AREA - 1));
+        assert_eq!(s.stats().stale_gen, 1);
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
+        let _ = s.bind(8);
+        s.complete(7, new_gen, Some(AREA));
+        assert_eq!(s.stats().completed, 1);
+        assert_eq!(s.stats().refused, 0);
+    }
+
+    #[test]
+    fn unavailable_breaks_learning_and_holds_recheck() {
+        let mut s = L6State::default();
+        s.on_create(true);
+        for _ in 0..PROOF_FRAMES - 1 {
+            assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
+            let g = s.bind(0).unwrap();
+            s.complete(0, g, Some(AREA));
+        }
+        // None while learning breaks streak back to 0.
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
+        let g = s.bind(0).unwrap();
+        s.complete(0, g, None);
+        assert_eq!(s.stats().unavailable, 1);
+        for i in 0..PROOF_FRAMES {
+            assert_eq!(
+                s.verdict_and_stage(1, 2, AREA, true),
+                Verdict::Measure,
+                "restart frame {i}"
+            );
+            let g = s.bind(0).unwrap();
+            s.complete(0, g, Some(AREA));
+        }
+        // Frames 9..71 are DontCare and age immediately even when can_measure is false.
+        for _ in 0..RECHECK_FRAMES - 1 {
+            assert_eq!(s.verdict_and_stage(1, 2, AREA, false), Verdict::DontCare);
+        }
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Recheck);
+        let g = s.bind(0).unwrap();
+        s.complete(0, g, None);
+        // Unavailable during Recheck must hold Recheck.
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, false), Verdict::Recheck);
+        assert_eq!(s.bind(0), None, "skipped recheck must not stage");
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Recheck);
+    }
+
+    #[test]
+    fn skipped_measure_does_not_stage_or_age_and_load_clears_last() {
+        let mut s = L6State::default();
+        s.on_create(true);
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, false), Verdict::Measure);
+        assert_eq!(s.bind(0), None);
+        // Refuse (9, 9) so it returns Load.
+        s.proofs.refuse(9, 9);
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
+        assert_eq!(s.verdict_and_stage(9, 9, AREA, true), Verdict::Load);
+        assert_eq!(s.bind(0), None);
+        s.refuse_last();
+        // (1, 2) must still be Measure because Load cleared `last`.
+        assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
     }
 }

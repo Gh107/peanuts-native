@@ -16,7 +16,7 @@
 #include "../../include/pn_engine_config.h"
 #define RG_LIVE_ON() ({ struct PnLiveControls *l_ = vka_rt_live(); l_ && atomic_load_explicit(&l_->rg_shadow, memory_order_relaxed); })
 // DM_VK_RG_RULES: the rules applied, of those with an apply side in the plan (L2, B3 and its early/target answers, L7, RT_SERIAL_KEEP, L8); -1, the default (pn_rg_rules)
-#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & (PN_RG_RULE_L2_CLEAR | PN_RG_RULE_B3_END_NARROW | PN_RG_RULE_L7_DS_NONE | PN_RG_RULE_B3_EARLY | PN_RG_RULE_B3_BUFFERS | PN_RG_RULE_RT_SERIAL_KEEP | PN_RG_RULE_L8_DEAD_STORE | PN_RG_RULE_B3_TARGETS); })
+#define RG_RULES() ({ struct PnLiveControls *l_ = vka_rt_live(); int32_t r_ = l_ ? atomic_load_explicit(&l_->rg_rules, memory_order_relaxed) : -1; pn_rg_rules(r_) & PN_RG_RULES_APPLIED; })
 #else
 #define RG_LIVE_ON() 0
 #define RG_RULES() 0u
@@ -145,23 +145,24 @@ int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h) {
     for (int k = 0; k < n; k++) q[k] = (PnRgQueuedClear){(uint64_t)(uintptr_t)c[k].im, c[k].rc.offset.x, c[k].rc.offset.y, c[k].rc.extent.width, c[k].rc.extent.height};
     return pn_rg_plan_fold(g_rg, g_sub, vka_rg_at, q, (uint32_t)n, w, h);
 }
-// L7 (pn_rg_plan_ds): the depth / stencil aspects d and s nothing writes from the record replayed up to the next work op are stored NONE; kept: those written at the begin
-void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint32_t kept) {
-    uint32_t none = vka_rg_n ? pn_rg_plan_ds(g_rg, g_sub, vka_rg_at, (d ? PN_RG_DS_DEPTH : 0u) | (s ? PN_RG_DS_STENCIL : 0u), kept) : 0;
-    if (d && (none & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
-    if (s && (none & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
-}
-// L8 (pn_rg_plan_dead_store): attachments proven overwritten/discarded later in the same submission use STORE_OP_DONT_CARE
-void vka_rg_dead_store(VkRenderingAttachmentInfo *ca, int n, uint8_t *c_dc, VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s) {
-    uint32_t col_dc = 0, ds_dc = 0;
-    if (!vka_rg_n || !(g_rules & PN_RG_RULE_L8_DEAD_STORE) || !pn_rg_plan_dead_store(g_rg, g_sub, vka_rg_at, &col_dc, &ds_dc)) return;
-    for (int i = 0; i < n && i < 8; i++)
-        if (ca && ca[i].imageView && ca[i].storeOp == VK_ATTACHMENT_STORE_OP_STORE && (col_dc & (1u << i))) {
+void vka_rg_pass_ops(VkRenderingAttachmentInfo *ca, int n, VkRenderingAttachmentInfo *d,
+    VkRenderingAttachmentInfo *s, uint32_t kept, uint32_t w, uint32_t h, uint32_t smp, uint32_t elig, int *l6) {
+    if (l6) *l6 = 0;
+    if (!vka_rg_n) return;
+    bool rdy = (g_rules & PN_RG_RULE_L6_OVERWRITE) && elig && vka_oq_l6(3, 0);
+    PnRgPassOps o = {0};
+    pn_rg_pass_ops(g_rg, g_sub, vka_rg_at, (d ? PN_RG_DS_DEPTH : 0u) | (s ? PN_RG_DS_STENCIL : 0u), kept, w, h, smp, rdy ? elig : 0u, rdy && vka_oq_l6(2, 0), &o);
+    if (d && (o.ds_none & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+    if (s && (o.ds_none & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+    for (int i = 0; i < n && i < 8 && ca; i++) {
+        if (ca[i].imageView && ca[i].storeOp == VK_ATTACHMENT_STORE_OP_STORE && (o.l8_col_dc & (1u << i)))
             ca[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-            if (c_dc) *c_dc |= (uint8_t)(1u << i);
-        }
-    if (d && d->imageView && d->storeOp == VK_ATTACHMENT_STORE_OP_STORE && (ds_dc & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    if (s && s->imageView && s->storeOp == VK_ATTACHMENT_STORE_OP_STORE && (ds_dc & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        if (ca[i].imageView && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD && (o.l6_dc & (1u << i)))
+            ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    }
+    if (d && d->imageView && d->storeOp == VK_ATTACHMENT_STORE_OP_STORE && (o.l8_ds_dc & PN_RG_DS_DEPTH)) d->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    if (s && s->imageView && s->storeOp == VK_ATTACHMENT_STORE_OP_STORE && (o.l8_ds_dc & PN_RG_DS_STENCIL)) s->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    if (l6) *l6 = o.l6_action;
 }
 void vka_rg_flush_wait(VkCommandBuffer cb) { PnRgBarrier b; if (vka_rg_n && g_rg && cb && !pn_rg_cb_switch(g_rg, PN_RG_CB_FLUSH_WAIT, &b) && b.emit) vka_barrier_stages(cb, b.src_stage, b.src_access, b.dst_stage, b.dst_access); }   // (the tracker is not fed in the comparison: no barrier until passes are planned)
 #else
@@ -175,7 +176,6 @@ void vka_rg_cond(uint32_t outcome) { (void)outcome; }
 int vka_rg_quiet(void) { return 0; }
 int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h) { (void)c; (void)n; (void)w; (void)h; return -1; }
 void vka_rg_flush_wait(VkCommandBuffer cb) { (void)cb; }
-void vka_rg_ds(VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s, uint32_t kept) { (void)d; (void)s; (void)kept; }
-void vka_rg_dead_store(VkRenderingAttachmentInfo *ca, int n, uint8_t *c_dc, VkRenderingAttachmentInfo *d, VkRenderingAttachmentInfo *s) { (void)ca; (void)n; (void)c_dc; (void)d; (void)s; }
+void vka_rg_pass_ops(VkRenderingAttachmentInfo *ca __attribute__((unused)), int n __attribute__((unused)), VkRenderingAttachmentInfo *d __attribute__((unused)), VkRenderingAttachmentInfo *s __attribute__((unused)), uint32_t kept __attribute__((unused)), uint32_t w __attribute__((unused)), uint32_t h __attribute__((unused)), uint32_t smp __attribute__((unused)), uint32_t elig __attribute__((unused)), int *l6) { if (l6) *l6 = 0; }
 #endif
 #endif

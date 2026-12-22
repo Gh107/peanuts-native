@@ -9,7 +9,7 @@
 
 #define PN_RG_ABI_MAJOR 1
 
-#define PN_RG_ABI_MINOR 14
+#define PN_RG_ABI_MINOR 15
 
 /**
  * Rule bits for `PnRgConfig::rule_mask`. Only L1 and L2 have planner code for load and store ops
@@ -127,6 +127,12 @@
  * and B3-targets.
  */
 #define PN_RG_RULES_DEFAULT 225152
+
+/**
+ * The rules the replay has apply paths for (`vka_rg_facts.c`); opt-in rules such as L6 stay off
+ * in `PN_RG_RULES_DEFAULT` until explicitly requested via `DM_VK_RG_RULES`.
+ */
+#define PN_RG_RULES_APPLIED ((((((((PN_RG_RULE_L2_CLEAR | PN_RG_RULE_L6_OVERWRITE) | PN_RG_RULE_B3_END_NARROW) | PN_RG_RULE_L7_DS_NONE) | PN_RG_RULE_B3_EARLY) | PN_RG_RULE_B3_BUFFERS) | PN_RG_RULE_RT_SERIAL_KEEP) | PN_RG_RULE_L8_DEAD_STORE) | PN_RG_RULE_B3_TARGETS)
 
 /**
  * What a shader's bindings use (`pn_rg_shader_use`): it writes memory (the replay's
@@ -820,6 +826,32 @@ typedef struct PnRgProgramFacts {
     bool img_read_free;
 } PnRgProgramFacts;
 
+/**
+ * Unified per-pass attachment ops returned by `pn_rg_pass_ops` (L7, L8, and L6).
+ */
+typedef struct PnRgPassOps {
+    /**
+     * L7: depth/stencil aspects (`PN_RG_DS_*`) that may use `STORE_OP_NONE`.
+     */
+    uint32_t ds_none;
+    /**
+     * L8: colour slot bits that may use `STORE_OP_DONT_CARE`.
+     */
+    uint32_t l8_col_dc;
+    /**
+     * L8: depth/stencil aspects (`PN_RG_DS_*`) that may use `STORE_OP_DONT_CARE`.
+     */
+    uint32_t l8_ds_dc;
+    /**
+     * L6: colour slot bits that may use `LOAD_OP_DONT_CARE`.
+     */
+    uint32_t l6_dc;
+    /**
+     * L6 action: 0 = none, 1 = measure/recheck (bind occlusion query), 2 = dont_care applied.
+     */
+    int32_t l6_action;
+} PnRgPassOps;
+
 typedef struct PnDrawAxis {
     int32_t start;
     uint32_t len;
@@ -1360,6 +1392,46 @@ int32_t pn_rg_plan_pass_at(struct PnRenderGraph *rg,
 bool pn_rg_plan_quiet(struct PnRenderGraph *rg, uint64_t sub, uint32_t op_seq);
 
 /**
+ * ABI 1.15: unified L7 (`ds_none`), L8 (`l8_col_dc`/`l8_ds_dc`), and L6 (`l6_dc`/`l6_action`)
+ * query for a pass begun at record `op_seq` of `sub`. Returns `true` if any rule acted.
+ *
+ * # Safety
+ * `rg` from `pn_rg_create` or null; `out` null or writable.
+ */
+bool pn_rg_pass_ops(struct PnRenderGraph *rg,
+                    uint64_t sub,
+                    uint32_t op_seq,
+                    uint32_t ds_present,
+                    uint32_t ds_kept,
+                    uint32_t area_w,
+                    uint32_t area_h,
+                    uint32_t samples,
+                    uint32_t l6_elig_mask,
+                    bool l6_can_measure,
+                    struct PnRgPassOps *out);
+
+/**
+ * ABI 1.15: binds the most recently staged L6 candidate to occlusion query ring `slot`.
+ * Thread-safe; takes no `PnRenderGraph*`. Returns `false` if nothing is staged.
+ *
+ * # Safety
+ * `gen_out` must be null or writable.
+ */
+bool pn_rg_l6_bind(uint32_t slot, uint32_t *gen_out);
+
+/**
+ * ABI 1.15: completes an L6 occlusion query on `slot` with generation `epoch`.
+ * `samples == u64::MAX` means the result was unavailable. Thread-safe; takes no `PnRenderGraph*`.
+ */
+void pn_rg_l6_complete(uint32_t slot, uint32_t epoch, uint64_t samples);
+
+/**
+ * ABI 1.15: permanently refuses the last L6 candidate seen (e.g. late feedback loop detected).
+ * Thread-safe; takes no `PnRenderGraph*`.
+ */
+void pn_rg_l6_refuse_last(void);
+
+/**
  * ABI 1.11: rule L8, returns true and fills `*color_dc_mask` (slot bits `0..8`) and
  * `*ds_dc_mask` (`PN_RG_DS_*`) when a pass begun at op `at` of `sub` has at least one attachment
  * provably overwritten or discarded later in the same submission before any read or ambiguity
@@ -1792,6 +1864,128 @@ void pn_rg_format_bar_stats(uint64_t bar_in,
                             double frames,
                             char *out,
                             size_t cap);
+
+/**
+ * Formats occlusion-query statistics since the previous call into `out` (NUL-terminated).
+ * Clears `out` when `frames <= 0` or neither resets nor reports advanced.
+ *
+ * # Safety
+ * `counts` holds 9 `u64` entries `[reset, rep, const, q, full, skip, unav, zero, sys]`;
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_oq_stats(const uint64_t *counts,
+                           int32_t oq_state,
+                           bool precise,
+                           uint64_t in_flight,
+                           uint32_t pool_cap,
+                           double frames,
+                           char *out,
+                           size_t cap);
+
+/**
+ * Formats depth-state pass statistics (`vka_draw.c` `g_zs`) into `out` (NUL-terminated).
+ *
+ * # Safety
+ * `zs` holds 21 `u32` values (`nd, nt, nw, op[8], flips, naw, ns, nb, nrd, ncl, npb, nlc, nbk, nts`);
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_zstats(const uint32_t *zs,
+                         char *out,
+                         size_t cap);
+
+/**
+ * Formats descriptor/push memoization statistics since the previous call into `out`.
+ *
+ * # Safety
+ * `counts` holds 8 `u64` entries `[hit, miss, skip, push, delta_w, delta_all, lock_calls, lock_waits]`;
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_drv_memo_stats(const uint64_t *counts,
+                                 bool lock_on,
+                                 char *out,
+                                 size_t cap);
+
+/**
+ * Formats one render-condition log address description (`vka_exec.c` `rcl_side`).
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_rcl_side(uint64_t addr,
+                           uint64_t val,
+                           bool mem,
+                           bool seen,
+                           uint32_t rep_type,
+                           uint64_t rep_sub,
+                           uint64_t cur_sub,
+                           uint64_t done_sub,
+                           uint32_t ent_kind,
+                           bool pend,
+                           char *out,
+                           size_t cap);
+
+/**
+ * Formats the pace line's draw-path summary (`vka_draw.c` `vka_draw_pace`).
+ *
+ * # Safety
+ * `pt` holds 8 `f64` phase durations (us); `ps` holds 6 `f64` set stats; `counts` holds 7 `u64`
+ * values `[vk, vb, bk, bb, dh, dm, ds]`; `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_draw_pace(double draw_us,
+                            int32_t timed_every,
+                            const double *pt,
+                            const double *ps,
+                            const uint64_t *counts,
+                            char *out,
+                            size_t cap);
+
+/**
+ * Formats one GPU hang submission record line (`vka_exec.c` `vka_exec_hang_report`).
+ *
+ * # Safety
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_hang_sub(uint64_t fence,
+                           uint64_t frame,
+                           uint64_t queue,
+                           uint64_t draws,
+                           uint64_t ops,
+                           uint64_t skipped,
+                           uint64_t t_ns,
+                           uint64_t sub_ns,
+                           uint64_t now_ns,
+                           char *out,
+                           size_t cap);
+
+/**
+ * Formats one render-condition block log line (`vka_exec.c` `rcl_flush`).
+ *
+ * # Safety
+ * `clears` is null or a NUL-terminated C string; `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_rc_block(uint64_t frame,
+                           bool skip,
+                           uint32_t nd,
+                           uint32_t nc,
+                           uint32_t nx,
+                           uint64_t k0,
+                           uint64_t k1,
+                           uint64_t k2,
+                           const char *clears,
+                           char *out,
+                           size_t cap);
+
+/**
+ * Formats texel-buffer statistics since the previous call into `out` (`vka_draw.c` `vka_tbuf_stats`).
+ *
+ * # Safety
+ * `counts` holds 14 `u64` entries `[made, restarts, copies, bytes, hits, place, watched, static, back, dyn, gpu, full, rebuilds, dropped]`;
+ * `out` is null or holds `cap` bytes.
+ */
+void pn_rg_format_tbuf_stats(const uint64_t *counts,
+                             double frames,
+                             char *out,
+                             size_t cap);
 
 /**
  * Select the Vulkan execution path for a texture-to-texture copy.

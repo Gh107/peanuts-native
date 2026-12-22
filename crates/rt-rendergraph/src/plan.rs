@@ -400,6 +400,17 @@ pub struct EndBarrier {
     pub shader_writes: bool,
 }
 
+/// Rule L6 (`SkeletonPlan::l6_at`): one draw that the stream shows may overwrite whole colour
+/// slots, keyed by `(pass_sig, draw_sig)` for the occlusion-query proof (`overwrite::L6State`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct L6Mark {
+    pub op: u32,
+    pub mask: u8,
+    pub pass_sig: u64,
+    pub draw_sig: u64,
+    pub expected: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkeletonPlan {
     pub passes: Vec<PlannedPass>,
@@ -437,6 +448,8 @@ pub struct SkeletonPlan {
     /// Rule L8 (`l8_dc_at`): per draw/clear with at least one provably dead attachment store,
     /// `(op, color_dc_mask, ds_dc_mask)` in ascending op order.
     pub l8_marks: Vec<(u32, u32, u32)>,
+    /// Rule L6 (`l6_at`): per overwrite candidate draw in ascending op order.
+    pub l6_marks: Vec<L6Mark>,
 }
 
 /// Rule L7: what draws and clears do to the depth and stencil attachment (`SkeletonPlan::ds_marks`).
@@ -466,6 +479,12 @@ impl SkeletonPlan {
             .ok()?;
         let (_, c, ds) = self.l8_marks[i];
         Some((c, ds))
+    }
+
+    /// Rule L6: the overwrite candidate mark for a pass begun at op `at`, if any.
+    pub fn l6_at(&self, at: u32) -> Option<L6Mark> {
+        let i = self.l6_marks.binary_search_by_key(&at, |m| m.op).ok()?;
+        Some(self.l6_marks[i])
     }
 
     /// Rule B3: from op `at` on, until the next op that ends any pass (work, a transform
