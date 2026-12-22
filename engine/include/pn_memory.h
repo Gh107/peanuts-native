@@ -249,28 +249,6 @@ static inline __attribute__((unused)) bool pn_mem_switch_on(int32_t live, int ha
 #define PN_MEM_MB_NBUCKET 6
 
 /**
- * A grant made while another room is still open takes its room in another lane, so both can give their tails back (Odyssey
- * grants for a second display list before the first one ends, on the same thread, for about a third of its lists). With
- * every lane's room open, the lane granted longest ago is used again: its open room is kept whole.
- */
-#define PN_MEM_CMD_LANES 4
-
-/**
- * Pools a table numbers.
- */
-#define PN_MEM_DP_SLOTS 1024
-
-/**
- * The texture IDs the registry holds (`vka_treg.h`).
- */
-#define PN_MEM_DP_TEX_IDS (16 << 20)
-
-/**
- * The reserved IDs at every pool's start.
- */
-#define PN_MEM_DP_RESERVED 256
-
-/**
  * The cap every join had before it was measured, in MiB: the measured cap is never less.
  */
 #define PN_MEM_JOIN_MIN_MB 256
@@ -640,25 +618,6 @@ typedef enum PnFlushDecision {
 } PnFlushDecision;
 
 /**
- * Why [`pn_mem_dp_id`] gave the ID it gave.
- */
-typedef enum PnDescIdWhy {
-    PnDescIdWhy_Placed,
-    /**
-     * A reserved ID of a small pool: skipped.
-     */
-    PnDescIdWhy_Reserved,
-    /**
-     * The pool was given up for a newer one: skipped.
-     */
-    PnDescIdWhy_GivenUp,
-    /**
-     * The pool was never placed (the table was full of large pools and nothing was given up yet): numbered from 0.
-     */
-    PnDescIdWhy_NeverPlaced,
-} PnDescIdWhy;
-
-/**
  * How an aligned request ended.
  */
 enum PnSaResult
@@ -683,11 +642,6 @@ typedef enum PnSaResult PnSaResult;
 typedef uint8_t PnSaResult;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
-
-/**
- * The index over the registered textures.
- */
-typedef struct PnFlushIndex PnFlushIndex;
 
 /**
  * Opaque handle behind `PnGmemRadix *`.
@@ -1383,103 +1337,6 @@ typedef struct PnMemMbHist {
     int64_t dropped;
     uint64_t bytes;
 } PnMemMbHist;
-
-/**
- * One lane's chunk.
- */
-typedef struct PnCmdLane {
-    /**
-     * `cur..end`: the chunk's free bytes. Null: no chunk yet.
-     */
-    uint8_t *cur;
-    uint8_t *end;
-    /**
-     * The open room's start. Null: none.
-     */
-    uint8_t *room;
-    /**
-     * The arena's `seq` at the lane's last grant.
-     */
-    uint64_t seq;
-} PnCmdLane;
-
-/**
- * One thread's lanes. All zero is the empty arena.
- */
-typedef struct PnCmdRooms {
-    struct PnCmdLane lanes[PN_MEM_CMD_LANES];
-    uint64_t seq;
-} PnCmdRooms;
-
-/**
- * One pool, or a finalized pool's range.
- */
-typedef struct PnDescPool {
-    /**
-     * Null: finalized.
-     */
-    const void *pool;
-    /**
-     * What the pool's IDs are added to: `lo`, or `lo - 256` for a small pool.
-     */
-    int32_t base;
-    /**
-     * The host entries the range holds: `lo..lo + cap`. `cap` 0: an alias, a pool over another one's storage that shares
-     * its range, or a captured pool ([`pn_mem_dp_put`]); never handed out as a free range.
-     */
-    int32_t lo;
-    int32_t cap;
-    bool small;
-    /**
-     * Where the descriptors live (the memory pool's memory + offset), null when not known. In NVN two pool objects
-     * initialized over the same memory see the same descriptors.
-     */
-    const void *store;
-    /**
-     * The table's `clock` at the last use.
-     */
-    uint32_t used;
-} PnDescPool;
-
-/**
- * A host table's pools. All zero but `limit` is the empty table. The caller holds its lock.
- */
-typedef struct PnDescPools {
-    struct PnDescPool e[PN_MEM_DP_SLOTS];
-    /**
-     * Slots made.
-     */
-    uint32_t n;
-    /**
-     * Where a new range starts.
-     */
-    int32_t next;
-    int32_t limit;
-    /**
-     * The slot looked up last.
-     */
-    uint32_t hint;
-    uint32_t clock;
-    /**
-     * Small pools given up for newer ones.
-     */
-    uint32_t evicted;
-} PnDescPools;
-
-/**
- * A pool's ID in the host table.
- */
-typedef struct PnDescId {
-    /**
-     * -1: skip it.
-     */
-    int32_t id;
-    enum PnDescIdWhy why;
-    /**
-     * Whether the pool is a small one.
-     */
-    bool small;
-} PnDescId;
 
 /**
  * The caller's segment table (`vka_mem.c` `g_sg`): `n` segments sorted by start and disjoint, `stride` bytes apart. Each
@@ -3115,140 +2972,6 @@ void pn_mem_mb_hist_add(struct PnMemMbHist *h, const char *ln, size_t len);
  * writable for `k` `i32`s.
  */
 int32_t pn_mem_mb_hist_top(const struct PnMemMbHist *h, int32_t *idx, int32_t k);
-
-/**
- * A room of `size` bytes for a grant, or null when the chunk of the lane it falls to has too little left: the caller adds
- * one with [`pn_mem_cmd_room_in`].
- *
- * # Safety
- * `rooms` must point to a zeroed or used [`PnCmdRooms`] no other thread uses meanwhile.
- */
-uint8_t *pn_mem_cmd_room(struct PnCmdRooms *rooms,
-                         size_t size);
-
-/**
- * The same from a new chunk `chunk..chunk + len`. What was left of the lane's old chunk is dropped.
- *
- * # Safety
- * `rooms` as for [`pn_mem_cmd_room`]; `chunk` must be the start of `len` bytes that stay the arena's.
- */
-uint8_t *pn_mem_cmd_room_in(struct PnCmdRooms *rooms,
-                            uint8_t *chunk,
-                            size_t len,
-                            size_t size);
-
-/**
- * A recording ended at the write pointer `wp`, in the segment that ends at `seg_end`. True: that segment is a lane's open
- * room and its tail after `wp` went back, so the caller ends the command buffer's segment at `wp`.
- *
- * # Safety
- * `rooms` as for [`pn_mem_cmd_room`]. The other pointers are only compared.
- */
-bool pn_mem_cmd_room_end(struct PnCmdRooms *rooms,
-                         uint8_t *wp,
-                         const uint8_t *seg_end);
-
-/**
- * A new room right at `at`, for a command buffer whose room went back there and that records again without a grant. Null
- * when something took the place meanwhile, or the chunk has too little left.
- *
- * # Safety
- * `rooms` as for [`pn_mem_cmd_room`]. `at` is only compared.
- */
-uint8_t *pn_mem_cmd_room_reopen(struct PnCmdRooms *rooms,
-                                const uint8_t *at,
-                                size_t size);
-
-/**
- * The base of a pool of `n` entries, for its Initialize: its own if it has one; the base of a pool over the same storage;
- * else the smallest finalized range that holds it, a new range at the table's end, or (a small pool only) the least
- * recently used small pool's slot. -1: no slot at all; the caller numbers it from 0, sharing the first pool's IDs. A pool
- * that takes a finalized range finds the old pool's registrations there until it registers its own, as an NVN pool's new
- * descriptors are whatever its memory held.
- *
- * # Safety
- * `pools` must point to a [`PnDescPools`] no other thread uses meanwhile. The other pointers are only compared.
- */
-int32_t pn_mem_dp_add(struct PnDescPools *pools,
-                      const void *pool,
-                      int32_t n,
-                      const void *store);
-
-/**
- * The host ID of a pool's ID, for a registration or a bind; marks the pool used.
- *
- * # Safety
- * As for [`pn_mem_dp_add`].
- */
-struct PnDescId pn_mem_dp_id(struct PnDescPools *pools, const void *pool, int32_t id);
-
-/**
- * The pool's slot, or -1.
- *
- * # Safety
- * As for [`pn_mem_dp_add`].
- */
-int32_t pn_mem_dp_slot(const struct PnDescPools *pools, const void *pool);
-
-/**
- * Live pools in the table, for the log.
- *
- * # Safety
- * As for [`pn_mem_dp_add`].
- */
-int32_t pn_mem_dp_live(const struct PnDescPools *pools);
-
-/**
- * The pool's Finalize: its range is free for a later pool, at its place (the table does not shrink).
- *
- * # Safety
- * As for [`pn_mem_dp_add`].
- */
-void pn_mem_dp_release(struct PnDescPools *pools,
-                       const void *pool);
-
-/**
- * Adds a pool with the base a frame capture gives it (`vka_replay.c`); nothing when every slot is taken.
- *
- * # Safety
- * As for [`pn_mem_dp_add`].
- */
-void pn_mem_dp_put(struct PnDescPools *pools,
-                   const void *pool,
-                   int32_t base);
-
-/**
- * An empty index. It lives as long as the process.
- */
-struct PnFlushIndex *pn_mem_fi_new(void);
-
-/**
- * The texture appended to the caller's list lies in `size` bytes at `mem`.
- *
- * # Safety
- * `index` must come from [`pn_mem_fi_new`], with no other thread using it meanwhile.
- */
-void pn_mem_fi_add(struct PnFlushIndex *index, uint64_t mem, uint64_t size);
-
-/**
- * The texture at position `i` leaves: the last one takes its place, in the caller's list too.
- *
- * # Safety
- * As for [`pn_mem_fi_add`].
- */
-void pn_mem_fi_remove(struct PnFlushIndex *index, size_t i);
-
-/**
- * The positions of the textures that overlap `[a, b)` and their number, highest first: a caller that removes them in this
- * order moves only entries it has looked at. They stay valid until the next lookup.
- *
- * # Safety
- * As for [`pn_mem_fi_add`]; `index` may be null (nothing registered yet). `n` must be writable.
- */
-const uint32_t *pn_mem_fi_find(struct PnFlushIndex *index,
-                               uint64_t a,
-                               uint64_t b,
-                               size_t *n);
 
 /**
  * Whether a pool of `size` bytes is placed by parts. `part_min` 0: never. A pool of less than two granules is placed

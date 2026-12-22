@@ -68,10 +68,10 @@ static int ft_on(void) { return tfu_key() || nvn_tex_follow(); }
 static _Atomic uint64_t g_ft_marks;   // flushes that marked a registered texture (either path): nvn_ft_stats
 typedef struct { const uint8_t *mem; uint64_t size; tex_t t; } flush_tex;
 static flush_tex *g_ft; static size_t g_nft, g_cft; static pthread_mutex_t g_ft_mu = PTHREAD_MUTEX_INITIALIZER;
-static PnFlushIndex *g_ftix;   // g_ft's positions by address (crates/rt-memory/src/nvn_flush_index.rs), kept in step with it under g_ft_mu; made with the first entry
+static PnNvnFlushIndex *g_ftix;   // g_ft's positions by address (crates/rt-nvn/src/flush_index.rs), kept in step with it under g_ft_mu; made with the first entry
 static uint64_t ft_lo(size_t i) { return (uint64_t)(uintptr_t)g_ft[i].mem; }
 static void ft_remove(size_t i) {   // g_ft[i] leaves: the last entry takes its place
-    pn_mem_fi_remove(g_ftix, i);
+    pn_nvn_fi_remove(g_ftix, i);
     g_ft[i] = g_ft[--g_nft];
 }
 static void ft_add(const tex_t *t) {
@@ -83,8 +83,8 @@ static void ft_add(const tex_t *t) {
     pthread_mutex_lock(&g_ft_mu);
     if (g_nft == g_cft && !(g_ft = realloc(g_ft, (g_cft = g_cft ? 2 * g_cft : 1024) * sizeof *g_ft))) die("flush_tex allocation failed");
     g_ft[g_nft++] = (flush_tex){t->mem, t->L.size, *t};
-    if (!g_ftix) g_ftix = pn_mem_fi_new();
-    pn_mem_fi_add(g_ftix, ft_lo(g_nft - 1), t->L.size);
+    if (!g_ftix) g_ftix = pn_nvn_fi_new();
+    pn_nvn_fi_add(g_ftix, ft_lo(g_nft - 1), t->L.size);
     pthread_mutex_unlock(&g_ft_mu);
 }
 static void ft_del(uint64_t serial) {
@@ -121,7 +121,7 @@ void ft_flush(const uint8_t *a, uint64_t n) {
     int key = tfu_key();
     pthread_mutex_lock(&g_ft_mu);
     // from the highest position down, so the entry ft_remove moves into a position is one already looked at
-    size_t found; const uint32_t *at = pn_mem_fi_find(g_ftix, (uint64_t)(uintptr_t)a, (uint64_t)(uintptr_t)a + n, &found);
+    size_t found; const uint32_t *at = pn_nvn_fi_find(g_ftix, (uint64_t)(uintptr_t)a, (uint64_t)(uintptr_t)a + n, &found);
     for (size_t k = 0; k < found; k++) {
         flush_tex *f = &g_ft[at[k]];
         if (key) gpb_tex_cpu_written(&f->t); else gpb_tex_flushed(&f->t);

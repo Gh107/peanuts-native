@@ -253,6 +253,7 @@ dependencies = [
  "rt-framegen",
  "rt-gpu-hal",
  "rt-memory",
+ "rt-nvn",
  "rt-pso",
  "rt-rendergraph",
  "rt-scheduler",
@@ -670,6 +671,7 @@ dependencies = [
  "rt-framegen",
  "rt-gpu-hal",
  "rt-memory",
+ "rt-nvn",
  "rt-pso",
  "rt-rendergraph",
  "rt-scheduler",
@@ -687,6 +689,10 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rt-nvn"
+version = "0.3.0-alpha.1"
 
 [[package]]
 name = "rt-pso"

@@ -1,6 +1,6 @@
 kind	name	function	commit	fate	where	test	why
-function	nvn_cmdarena_add			moved	crates/rt-memory/src/nvn_cmd_rooms.rs::pn_mem_cmd_room_in	crates/rt-memory/src/nvn_cmd_rooms.rs::a_list_takes_about_its_own_bytes	takes the room from the new chunk in the same call
-function	nvn_cmdarena_end			moved	crates/rt-memory/src/nvn_cmd_rooms.rs::pn_mem_cmd_room_end	crates/rt-memory/src/nvn_cmd_rooms.rs::a_list_takes_about_its_own_bytes	
-function	nvn_cmdarena_lane_at			moved	crates/rt-memory/src/nvn_cmd_rooms.rs::pn_mem_cmd_room_reopen	crates/rt-memory/src/nvn_cmd_rooms.rs::a_list_without_a_grant_continues_only_where_nothing_else_is	takes the room in the same call
-function	nvn_cmdarena_lane_pick			moved	crates/rt-memory/src/nvn_cmd_rooms.rs::next_lane	crates/rt-memory/src/nvn_cmd_rooms.rs::interleaved_grants_get_rooms_of_their_own	
-function	nvn_cmdarena_take			moved	crates/rt-memory/src/nvn_cmd_rooms.rs::pn_mem_cmd_room	crates/rt-memory/src/nvn_cmd_rooms.rs::a_list_takes_about_its_own_bytes	
+function	nvn_cmdarena_add			moved	crates/rt-nvn/src/cmd_rooms.rs::pn_nvn_cmd_room_in	crates/rt-nvn/src/cmd_rooms.rs::a_list_takes_about_its_own_bytes	takes the room from the new chunk in the same call
+function	nvn_cmdarena_end			moved	crates/rt-nvn/src/cmd_rooms.rs::pn_nvn_cmd_room_end	crates/rt-nvn/src/cmd_rooms.rs::a_list_takes_about_its_own_bytes	
+function	nvn_cmdarena_lane_at			moved	crates/rt-nvn/src/cmd_rooms.rs::pn_nvn_cmd_room_reopen	crates/rt-nvn/src/cmd_rooms.rs::a_list_without_a_grant_continues_only_where_nothing_else_is	takes the room in the same call
+function	nvn_cmdarena_lane_pick			moved	crates/rt-nvn/src/cmd_rooms.rs::next_lane	crates/rt-nvn/src/cmd_rooms.rs::interleaved_grants_get_rooms_of_their_own	
+function	nvn_cmdarena_take			moved	crates/rt-nvn/src/cmd_rooms.rs::pn_nvn_cmd_room	crates/rt-nvn/src/cmd_rooms.rs::a_list_takes_about_its_own_bytes	

@@ -170,6 +170,8 @@ mod platform {
     #[cfg(feature = "native-replay")]
     use rt_memory as _;
     #[cfg(feature = "native-replay")]
+    use rt_nvn as _;
+    #[cfg(feature = "native-replay")]
     use rt_pso as _;
     #[cfg(feature = "native-replay")]
     use rt_rendergraph as _;

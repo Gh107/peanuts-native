@@ -1,6 +1,5 @@
-// The Rust core (crates/rt-host: every runtime crate in one static library) links into a host test as into the Android host, and each part answers: rt-config's
-// environment snapshot (an override read back), rt-gpu-hal's BCn format range, rt-memory's and rt-rendergraph's ABI versions, rt-scheduler's watchdog slice,
-// rt-framegen's PE check (no image), rt-companion's host API table, rt-pso's answer to a null module, rt-texture's sRGB twin, rt-vk-backend before its init. Built and run by make rt-link (Makefile, RT_LINK).
+// The Rust core (crates/rt-host: every runtime crate in one static library) links into a host test as into the Android host, and each part answers one call
+// that needs no device: a value read back, an ABI version, a table's fixed entry, a null input refused. Built and run by make rt-link (Makefile, RT_LINK).
 #include <stdio.h>
 #include <string.h>
 #include "pn_core_host_api.h"
@@ -8,6 +7,7 @@
 #include "pn_framegen.h"
 #include "pn_gpu_hal.h"
 #include "pn_memory.h"
+#include "pn_nvn.h"
 #include "pn_pso.h"
 #include "pn_rendergraph.h"
 #include "pn_scheduler.h"
@@ -29,8 +29,8 @@ int main(void) {
     CHECK(pn_core_host_api_v1().api_version == PN_CORE_HOST_API_VERSION_1);
     CHECK(pn_pso_dual_src(NULL, 0, NULL, 0, NULL, NULL, 0) == -1);
     CHECK(pn_tex_srgb_twin(37) == 43);   // R8G8B8A8_UNORM's sRGB view
-    CHECK(pn_vkb_diag_begin() == 0);
+    CHECK(pn_vkb_diag_begin() == 0 && (uintptr_t)pn_nvn_prog_id(1) == 3);
     if (fails) return 1;
-    printf("t_rt_link: ok (librt_host.a: all ten parts linked and answering)\n");
+    printf("t_rt_link: ok (librt_host.a: all eleven parts linked and answering)\n");
     return 0;
 }

@@ -25,6 +25,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | runtime | [rt-framegen](rt-framegen/README.md) | Frame generation's readiness, image slab, pacer and the bounded `Lossless.dll` reader |
 | runtime | [rt-companion](rt-companion/README.md) | The host API an extension gets, the extension registry and the `anchors.toml` parser |
 | backend | [rt-vk-backend](rt-vk-backend/README.md) | The Vulkan output of the replay as it leaves C: today the NVN state, the pipeline key, the dynamic state, the draw path's diagnostics and the ring of host-signalled timeline values |
+| backend | [rt-nvn](rt-nvn/README.md) | The NVN front end as it leaves C: today the descriptor pools' ranges, the command memory rooms, the flush index and the program keys' rules |
 | link | [rt-host](rt-host/README.md) | `librt_host.a`, the one static library a host binary links |
 | build | [archives](archives/README.md) | Streaming readers of the Switch's containers and compressions |
 | build | [shader-split](shader-split/README.md) | Finds, deduplicates and packages a game's shaders |
@@ -36,8 +37,6 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | tool | [nvn-ir-gen](nvn-ir-gen/README.md) | Writes the command records' C header and Rust types from their schema |
 | tool | [conformance](conformance/README.md) | The judge and combiner of conformance reports |
 | testhost | [desktop-host](desktop-host/README.md) | The replay's conformance run on an x86_64 Linux desktop (lavapipe), correctness only |
-
-The layer `backend` also has a place for `rt-nvn`, the NVN front end, which does not exist yet.
 
 ## Which crate owns a piece of code
 

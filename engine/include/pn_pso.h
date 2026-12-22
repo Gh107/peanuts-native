@@ -876,18 +876,6 @@ int32_t pn_pso_precise_depth(const uint32_t *w,
                              size_t *out_nw);
 
 /**
- * The side table's key for a serial: never 0 (the pointer map's empty slot) nor 1 (its tombstone); serials start at 1.
- */
-const void *pn_pso_prog_id(uint64_t serial);
-
-/**
- * Whether the program object `p` may drop the record its serial finds: the owner may, and so may anyone when it has none
- * (keys a frame capture set). Only the addresses are compared.
- */
-bool pn_pso_prog_may_drop(const void *owner,
-                          const void *p);
-
-/**
  * Returns a static NUL-terminated label describing a `PN_PSO_SYNC_*` miss reason.
  */
 const char *pn_pso_sync_reason_name(int32_t why);

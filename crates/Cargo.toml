@@ -21,6 +21,7 @@ members = [
     "rt-scheduler",
     "rt-pso",
     "rt-vk-backend",
+    "rt-nvn",
     "rt-host",
     "desktop-host",
     "nx-romfs",

@@ -13,6 +13,7 @@ pub use rt_config;
 pub use rt_framegen;
 pub use rt_gpu_hal;
 pub use rt_memory;
+pub use rt_nvn;
 pub use rt_pso;
 pub use rt_rendergraph;
 pub use rt_scheduler;

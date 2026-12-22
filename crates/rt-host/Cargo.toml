@@ -12,6 +12,7 @@ crate-type = ["staticlib"]
 [dependencies]
 rt-config = { path = "../rt-config" }
 rt-gpu-hal = { path = "../rt-gpu-hal" }
+rt-nvn = { path = "../rt-nvn" }
 rt-memory = { path = "../rt-memory" }
 rt-rendergraph = { path = "../rt-rendergraph" }
 rt-scheduler = { path = "../rt-scheduler" }

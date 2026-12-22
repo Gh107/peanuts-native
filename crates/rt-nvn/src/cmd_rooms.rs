@@ -21,12 +21,12 @@ use std::ptr;
 /// A grant made while another room is still open takes its room in another lane, so both can give their tails back (Odyssey
 /// grants for a second display list before the first one ends, on the same thread, for about a third of its lists). With
 /// every lane's room open, the lane granted longest ago is used again: its open room is kept whole.
-pub const PN_MEM_CMD_LANES: usize = 4;
+pub const PN_NVN_CMD_LANES: usize = 4;
 
 /// One lane's chunk.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct PnCmdLane {
+pub struct PnNvnCmdLane {
     /// `cur..end`: the chunk's free bytes. Null: no chunk yet.
     pub cur: *mut u8,
     pub end: *mut u8,
@@ -38,17 +38,17 @@ pub struct PnCmdLane {
 
 /// One thread's lanes. All zero is the empty arena.
 #[repr(C)]
-pub struct PnCmdRooms {
-    pub lanes: [PnCmdLane; PN_MEM_CMD_LANES],
+pub struct PnNvnCmdRooms {
+    pub lanes: [PnNvnCmdLane; PN_NVN_CMD_LANES],
     pub seq: u64,
 }
 
-impl PnCmdRooms {
+impl PnNvnCmdRooms {
     /// The lane for the next grant: the first with no open room, else the one granted longest ago.
     fn next_lane(&self) -> usize {
         let free = self.lanes.iter().position(|l| l.room.is_null());
         free.unwrap_or_else(|| {
-            let lanes = 0..PN_MEM_CMD_LANES;
+            let lanes = 0..PN_NVN_CMD_LANES;
             lanes.min_by_key(|&i| self.lanes[i].seq).unwrap_or(0)
         })
     }
@@ -91,12 +91,12 @@ impl PnCmdRooms {
 }
 
 /// A room of `size` bytes for a grant, or null when the chunk of the lane it falls to has too little left: the caller adds
-/// one with [`pn_mem_cmd_room_in`].
+/// one with [`pn_nvn_cmd_room_in`].
 ///
 /// # Safety
-/// `rooms` must point to a zeroed or used [`PnCmdRooms`] no other thread uses meanwhile.
+/// `rooms` must point to a zeroed or used [`PnNvnCmdRooms`] no other thread uses meanwhile.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_cmd_room(rooms: *mut PnCmdRooms, size: usize) -> *mut u8 {
+pub unsafe extern "C" fn pn_nvn_cmd_room(rooms: *mut PnNvnCmdRooms, size: usize) -> *mut u8 {
     // SAFETY: the caller's contract.
     let rooms = unsafe { &mut *rooms };
     rooms.take(rooms.next_lane(), size)
@@ -105,10 +105,10 @@ pub unsafe extern "C" fn pn_mem_cmd_room(rooms: *mut PnCmdRooms, size: usize) ->
 /// The same from a new chunk `chunk..chunk + len`. What was left of the lane's old chunk is dropped.
 ///
 /// # Safety
-/// `rooms` as for [`pn_mem_cmd_room`]; `chunk` must be the start of `len` bytes that stay the arena's.
+/// `rooms` as for [`pn_nvn_cmd_room`]; `chunk` must be the start of `len` bytes that stay the arena's.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_cmd_room_in(
-    rooms: *mut PnCmdRooms,
+pub unsafe extern "C" fn pn_nvn_cmd_room_in(
+    rooms: *mut PnNvnCmdRooms,
     chunk: *mut u8,
     len: usize,
     size: usize,
@@ -116,7 +116,7 @@ pub unsafe extern "C" fn pn_mem_cmd_room_in(
     // SAFETY: the caller's contract.
     let rooms = unsafe { &mut *rooms };
     let lane = rooms.next_lane();
-    rooms.lanes[lane] = PnCmdLane {
+    rooms.lanes[lane] = PnNvnCmdLane {
         cur: chunk,
         end: chunk.wrapping_add(len),
         room: ptr::null_mut(),
@@ -129,10 +129,10 @@ pub unsafe extern "C" fn pn_mem_cmd_room_in(
 /// room and its tail after `wp` went back, so the caller ends the command buffer's segment at `wp`.
 ///
 /// # Safety
-/// `rooms` as for [`pn_mem_cmd_room`]. The other pointers are only compared.
+/// `rooms` as for [`pn_nvn_cmd_room`]. The other pointers are only compared.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_cmd_room_end(
-    rooms: *mut PnCmdRooms,
+pub unsafe extern "C" fn pn_nvn_cmd_room_end(
+    rooms: *mut PnNvnCmdRooms,
     wp: *mut u8,
     seg_end: *const u8,
 ) -> bool {
@@ -144,10 +144,10 @@ pub unsafe extern "C" fn pn_mem_cmd_room_end(
 /// when something took the place meanwhile, or the chunk has too little left.
 ///
 /// # Safety
-/// `rooms` as for [`pn_mem_cmd_room`]. `at` is only compared.
+/// `rooms` as for [`pn_nvn_cmd_room`]. `at` is only compared.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_cmd_room_reopen(
-    rooms: *mut PnCmdRooms,
+pub unsafe extern "C" fn pn_nvn_cmd_room_reopen(
+    rooms: *mut PnNvnCmdRooms,
     at: *const u8,
     size: usize,
 ) -> *mut u8 {
@@ -177,7 +177,7 @@ mod tests {
 
     /// The arena driven the way `nvn_cmdmem.c` drives it.
     struct Host {
-        rooms: PnCmdRooms,
+        rooms: PnNvnCmdRooms,
         chunks: Vec<Vec<u64>>,
         back: usize,
     }
@@ -194,12 +194,12 @@ mod tests {
 
         fn grant(&mut self, cmd: &mut Cmd) {
             // SAFETY: the arena is this test's own.
-            let mut room = unsafe { pn_mem_cmd_room(&mut self.rooms, ROOM) };
+            let mut room = unsafe { pn_nvn_cmd_room(&mut self.rooms, ROOM) };
             if room.is_null() {
                 self.chunks.push(vec![0; CHUNK / 8]);
                 let chunk = self.chunks.last_mut().unwrap().as_mut_ptr().cast();
                 // SAFETY: as above; the chunk lives as long as the host.
-                room = unsafe { pn_mem_cmd_room_in(&mut self.rooms, chunk, CHUNK, ROOM) };
+                room = unsafe { pn_nvn_cmd_room_in(&mut self.rooms, chunk, CHUNK, ROOM) };
             }
             assert!(!room.is_null());
             *cmd = Cmd {
@@ -212,7 +212,7 @@ mod tests {
         fn record(&mut self, cmd: &mut Cmd, n: usize, tag: u8) -> *mut u8 {
             if cmd.cur == cmd.end {
                 // SAFETY: the arena is this test's own.
-                let room = unsafe { pn_mem_cmd_room_reopen(&mut self.rooms, cmd.end, ROOM) };
+                let room = unsafe { pn_nvn_cmd_room_reopen(&mut self.rooms, cmd.end, ROOM) };
                 assert!(!room.is_null());
                 *cmd = Cmd {
                     cur: room,
@@ -229,7 +229,7 @@ mod tests {
 
         fn end(&mut self, cmd: &mut Cmd) {
             // SAFETY: the arena is this test's own.
-            if unsafe { pn_mem_cmd_room_end(&mut self.rooms, cmd.cur, cmd.end) } {
+            if unsafe { pn_nvn_cmd_room_end(&mut self.rooms, cmd.cur, cmd.end) } {
                 cmd.end = cmd.cur;
                 self.back += 1;
             }
@@ -295,7 +295,7 @@ mod tests {
                 .collect();
             assert!(lists.into_iter().all(intact));
         }
-        assert!(host.chunks.len() <= 1600 * ROOM / CHUNK + PN_MEM_CMD_LANES);
+        assert!(host.chunks.len() <= 1600 * ROOM / CHUNK + PN_NVN_CMD_LANES);
     }
 
     #[test]
@@ -311,7 +311,7 @@ mod tests {
         }
         assert!(lists.into_iter().all(intact));
         assert_eq!(host.back, 4000);
-        assert!(host.chunks.len() <= 4000 * 400 / CHUNK + 2 * PN_MEM_CMD_LANES);
+        assert!(host.chunks.len() <= 4000 * 400 / CHUNK + 2 * PN_NVN_CMD_LANES);
     }
 
     #[test]
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(second.0, first.0.wrapping_add(400));
         host.grant(&mut g);
         // SAFETY: the arena is this test's own.
-        assert!(unsafe { pn_mem_cmd_room_reopen(&mut host.rooms, f.end, ROOM) }.is_null());
+        assert!(unsafe { pn_nvn_cmd_room_reopen(&mut host.rooms, f.end, ROOM) }.is_null());
         let other = host.list(&mut g, 200, 0x43);
         assert!([first, second, other].into_iter().all(intact));
     }

@@ -1,7 +1,7 @@
 """DM_NVN_TEXPOOL_RANGE (nvn_dpool.c texpool_range) on the production descriptor pool code, without NVN or a GPU.
 
 Compiles nvn_dpool.c from its descriptor pool table up to nvnSamplerPoolInitialize with a stub prelude and runs scenarios:
-without the switch registrations take the descriptor pools' host ID (base + ID; nvn_desc_pools.rs's small pools skip their reserved IDs) and no
+without the switch registrations take the descriptor pools' host ID (base + ID; desc_pools.rs's small pools skip their reserved IDs) and no
 line is added (the small pools' table); with it each pool's IDs are limited to its own range on top of that host ID,
 also in a reused finalized range; the frame replayer's pools (nvn_dpool_base_set) are not limited; DM_NVN_TEXPOOL_RANGE=0
 =0 is the same as unset.
@@ -39,7 +39,7 @@ typedef struct { const pool_t *pool; int64_t off; int32_t n; } dpool_t;
 static void gpb_set_tex_pool_n(int n) { (void)n; }
 static void gpb_reg_tex(int id, const tex_t *t, const view_t *v) { (void)t; (void)v; printf("REG %d\n", id); }
 static void gpb_reg_image(int id, const tex_t *t, const view_t *v) { (void)t; (void)v; printf("IMG %d\n", id); }
-#include "pn_memory.h"
+#include "pn_nvn.h"
 '''
 MAIN = r'''
 int main(int argc, char **argv) {
@@ -72,7 +72,7 @@ class TexPoolRange(unittest.TestCase):
         if not cc:
             raise unittest.SkipTest('needs a C compiler')
         src = SOURCE.read_text()
-        body = src[src.index('PnDescPools g_tpt ='):src.index('NVN(nvnSamplerPoolInitialize')]
+        body = src[src.index('PnNvnDescPools g_tpt ='):src.index('NVN(nvnSamplerPoolInitialize')]
         cls.tmp = tempfile.TemporaryDirectory()
         path = Path(cls.tmp.name)
         (path / 'texpool.c').write_text(PRELUDE + body + MAIN)
@@ -102,7 +102,7 @@ class TexPoolRange(unittest.TestCase):
                                 'LOG [nvn] pool #3 (texture, 1048576 entries): numbered from 2097152 in the host table, separate from the earlier pools'])
         self.assertIn('REG 1068576', out)          # pool #2's 20000: base + ID, kept
         self.assertIn('IMG 2097452', out)          # pool #3's image 300
-        # the reused range: base + ID for 299 and 600, not limited. A 300-entry pool is small (nvn_desc_pools.rs): its base is the range's start - 256
+        # the reused range: base + ID for 299 and 600, not limited. A 300-entry pool is small (desc_pools.rs): its base is the range's start - 256
         self.assertEqual(out[-2:], ['REG %d' % (1048576 - 256 + 299), 'REG %d' % (1048576 - 256 + 600)])
 
     def test_env_zero_is_off(self):

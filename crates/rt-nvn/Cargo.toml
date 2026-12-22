@@ -1,0 +1,10 @@
+[package]
+name = "rt-nvn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "The NVN front end: what a game's NVN objects are to the host, and the records its commands become"
+
+[lib]
+crate-type = ["rlib"]

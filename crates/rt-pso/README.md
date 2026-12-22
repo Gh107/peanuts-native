@@ -7,7 +7,7 @@ Vulkan replay uses Rust directly for capability and subgroup queries, fragment o
 | Layer | `runtime` ([`scripts/check_crate_layers.py`](../../scripts/check_crate_layers.py)) |
 | Builds as | rlib |
 | C header | `engine/include/pn_pso.h` (cbindgen, checked by `tests/header.rs`) |
-| Takes the place of | the rewrites of `engine/gfx/vk_android/vka_spvpatch.c`, one at a time; the pool feedback's early/late twin table of `vka_shader.c`; `engine/gfx/nvn/nvn_progkeys.h` (a program's stage keys by its serial) |
+| Takes the place of | the rewrites of `engine/gfx/vk_android/vka_spvpatch.c`, one at a time; the pool feedback's early/late twin table of `vka_shader.c` |
 | Switches | `DM_VK_POOL_RELAY` (1: a vertex stage's pool reads relayed through the pixel stage on a device without vertex-pipeline stores); `DM_VK_ALPHA_FREEZE` (0: the alpha test's function stays a specialization constant; default 1: folded into the pixel module per pipeline, relay cache); `DM_VK_SPEC_FOLD` (1: every stage's specialization folded in; default 0); `DM_VK_POS_INVARIANT` (1: position outputs decorated `Invariant` in every module the hook makes; default 0) |
 | More | [SHADERS.md](../../peanuts-docs/development/android/SHADERS.md) |
 

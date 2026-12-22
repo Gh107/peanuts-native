@@ -4,7 +4,7 @@
 //! textures near it instead of every registered one: DOOM Eternal registers about 13,000 and flushes from its job threads,
 //! which spent most of their time in `ft_flush`, one at a time.
 //!
-//! The positions are those of the caller's list, kept in step with it: [`pn_mem_fi_add`] appends, [`pn_mem_fi_remove`] puts
+//! The positions are those of the caller's list, kept in step with it: [`pn_nvn_fi_add`] appends, [`pn_nvn_fi_remove`] puts
 //! the last entry in the place of the one that leaves. Each 64 KiB cell holds the positions of the textures that touch it;
 //! a texture over 16 MiB (or an empty one) is in a list every lookup goes through. Not thread safe: the caller's lock
 //! covers it.
@@ -57,7 +57,7 @@ impl Span {
 
 /// The index over the registered textures.
 #[derive(Default)]
-pub struct PnFlushIndex {
+pub struct PnNvnFlushIndex {
     spans: Vec<Span>,
     /// An emptied cell keeps its list for the next texture there, until the table has to grow.
     cells: HashMap<u64, Vec<u32>, BuildHasherDefault<CellHasher>>,
@@ -72,7 +72,7 @@ fn drop_position(list: &mut Vec<u32>, i: u32) {
     }
 }
 
-impl PnFlushIndex {
+impl PnNvnFlushIndex {
     fn insert(&mut self, i: u32, span: Span) {
         let Some((first, last)) = span.cells() else {
             self.wide.push(i);
@@ -150,16 +150,16 @@ impl PnFlushIndex {
 
 /// An empty index. It lives as long as the process.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_fi_new() -> *mut PnFlushIndex {
+pub extern "C" fn pn_nvn_fi_new() -> *mut PnNvnFlushIndex {
     Box::into_raw(Box::default())
 }
 
 /// The texture appended to the caller's list lies in `size` bytes at `mem`.
 ///
 /// # Safety
-/// `index` must come from [`pn_mem_fi_new`], with no other thread using it meanwhile.
+/// `index` must come from [`pn_nvn_fi_new`], with no other thread using it meanwhile.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_fi_add(index: *mut PnFlushIndex, mem: u64, size: u64) {
+pub unsafe extern "C" fn pn_nvn_fi_add(index: *mut PnNvnFlushIndex, mem: u64, size: u64) {
     // SAFETY: the caller's contract.
     unsafe { &mut *index }.add(Span {
         lo: mem,
@@ -170,9 +170,9 @@ pub unsafe extern "C" fn pn_mem_fi_add(index: *mut PnFlushIndex, mem: u64, size:
 /// The texture at position `i` leaves: the last one takes its place, in the caller's list too.
 ///
 /// # Safety
-/// As for [`pn_mem_fi_add`].
+/// As for [`pn_nvn_fi_add`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_fi_remove(index: *mut PnFlushIndex, i: usize) {
+pub unsafe extern "C" fn pn_nvn_fi_remove(index: *mut PnNvnFlushIndex, i: usize) {
     // SAFETY: the caller's contract.
     unsafe { &mut *index }.remove(i);
 }
@@ -181,10 +181,10 @@ pub unsafe extern "C" fn pn_mem_fi_remove(index: *mut PnFlushIndex, i: usize) {
 /// order moves only entries it has looked at. They stay valid until the next lookup.
 ///
 /// # Safety
-/// As for [`pn_mem_fi_add`]; `index` may be null (nothing registered yet). `n` must be writable.
+/// As for [`pn_nvn_fi_add`]; `index` may be null (nothing registered yet). `n` must be writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_fi_find(
-    index: *mut PnFlushIndex,
+pub unsafe extern "C" fn pn_nvn_fi_find(
+    index: *mut PnNvnFlushIndex,
     a: u64,
     b: u64,
     n: *mut usize,
@@ -212,7 +212,7 @@ mod tests {
     }
 
     /// A lookup against a test of every texture.
-    fn check(index: &mut PnFlushIndex, a: u64, b: u64) -> Vec<u32> {
+    fn check(index: &mut PnNvnFlushIndex, a: u64, b: u64) -> Vec<u32> {
         let spans = index.spans.iter().enumerate().rev();
         let every: Vec<u32> = spans
             .filter(|(_, s)| s.lo < b && a < s.hi)
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn a_flush_finds_what_a_test_of_every_texture_finds() {
         let mut random = Random(0x2545_F491_4F6C_DD1D);
-        let mut index = PnFlushIndex::default();
+        let mut index = PnNvnFlushIndex::default();
         let (mut flushes, mut found) = (0, 0);
         for _ in 0..60_000 {
             match random.below(10) {
@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn a_flush_of_all_memory_or_a_wrapped_one_finds_the_same() {
         let mut random = Random(0x9E37_79B9_7F4A_7C15);
-        let mut index = PnFlushIndex::default();
+        let mut index = PnNvnFlushIndex::default();
         for _ in 0..500 {
             let lo = random.below(1 << 39);
             let hi = lo + random.below(32 << 20);
@@ -285,9 +285,9 @@ mod tests {
     fn nothing_registered_finds_nothing() {
         let mut n = 1;
         // SAFETY: null is allowed.
-        unsafe { pn_mem_fi_find(std::ptr::null_mut(), 0, 1 << 40, &mut n) };
+        unsafe { pn_nvn_fi_find(std::ptr::null_mut(), 0, 1 << 40, &mut n) };
         assert_eq!(n, 0);
-        let mut index = PnFlushIndex::default();
+        let mut index = PnNvnFlushIndex::default();
         index.remove(0);
         assert!(index.find(0, 1 << 40).is_empty());
     }

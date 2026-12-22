@@ -22,13 +22,13 @@ ASIF = $(if $(filter Linux,$(shell uname -s)),$(PN_ASIF) -D_GNU_SOURCE)
 # static library, librt_host.a (crates/rt-host: all runtime crates, one std), and turns on the C bridges it uses. $(call RT_LINK,<names>) gives the flags that link
 # it and turn on those bridges as the Android host does (PN_HAS_RT_<NAME>=1, headers in engine/include); a test lists $(RT_LIB) among its prerequisites, and cargo
 # builds it for this computer (the first time, then when its sources change) in RT_TARGET, apart from crates/target, which Windows and Android builds use.
-# Names: config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend. Example: t_rt_link (make rt-link).
+# Names: config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend nvn. Example: t_rt_link (make rt-link).
 CARGO ?= cargo
 RT_CRATES = $(abspath ../../../crates)
 RT_TARGET ?= $(RT_CRATES)/target/host-tests
 RT_LIB = $(RT_TARGET)/release/librt_host.a
 RT_LINK = -I../../include $(patsubst %,-DPN_HAS_RT_%=1,$(shell echo $(1) | tr a-z A-Z)) $(RT_LIB) -lpthread -ldl -lm
-RT_ALL = config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend
+RT_ALL = config gpu_hal memory rendergraph scheduler framegen companion pso texture vk_backend nvn
 $(RT_LIB): rt-cargo ;
 .PHONY: rt-cargo
 rt-cargo:
@@ -616,7 +616,7 @@ $(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
-$(B)/t_android_shlib: $(VKA)/vka_treg.h ../../include/pn_memory.h   # sparse descriptor pages.
+$(B)/t_android_shlib: $(VKA)/vka_treg.h ../../include/pn_nvn.h   # sparse descriptor pages.
 $(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h $(VKA)/vka_gml.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)
 # The image memory blocks' extent allocator (rt-memory/src/extents.rs, vka_imgmem.c)

@@ -16,13 +16,12 @@
 #include "nvn_count.h"
 #include "nvn_tex.h"
 #include "nvn_shpcache.h"
-#include "../../include/pn_memory.h"   // pn_mem_dp_* (descriptor pools), pn_mem_cmd_* (rooms for empty-pool command memory grants, #807)
+#include "../../include/pn_nvn.h"   // pn_nvn_dp_* (descriptor pools), pn_nvn_cmd_* (rooms for empty-pool command memory grants, #807), pn_nvn_fi_* (registered textures by address), pn_nvn_prog_* (program keys by serial)
 #include "../tex/nvn_deswizzle.h"
 #include "nvn_gpu.h"
 #include "../../include/pn_scheduler.h"   // the present pace, the frame step, GPU timestamps
 #include "../../host/front.h"
 #include "nvn_dirty.h"
-#include "../../include/pn_pso.h"   // pn_pso_prog_*: program keys by serial
 #include <unistd.h>
 #include <sys/mman.h>
 #include <errno.h>
@@ -99,8 +98,8 @@ void pc_use(const pool_t *p, int kind, int64_t off, uint64_t n);   // nvn_pool.c
 void pc_log(uint64_t present);                           // nvn_pool.c
 uint8_t *vpool_reserve(pool_t *o); void vpool_release(pool_t *o);   // nvn_vpool.c: sparse virtual pools, see MapVirtual
 void ft_flush(const uint8_t *a, uint64_t n);             // nvn_texture.c: flush-tracked textures, see nvn_flushed
-extern PnDescPools g_tpt, g_spt;                         // nvn_dpool.c: the texture and sampler pool tables
-int dpool_base(PnDescPools *t, const void *pool);        // nvn_dpool.c
+extern PnNvnDescPools g_tpt, g_spt;                         // nvn_dpool.c: the texture and sampler pool tables
+int dpool_base(PnNvnDescPools *t, const void *pool);        // nvn_dpool.c
 void ft_del_range(const void *base, size_t size);   // nvn_texture.c: drop tracked textures in a finalized pool
 const prog_snap_t *pk_bind_snap(const prog_t *g, uint8_t key_out[6][8], uint8_t *ok_out);   // nvn_program.c: immutable host program snapshot     // nvn_program.c: a program's keys for a BindProgram record
 void cs_dump(void);                                      // nvn_cmdmem.c: DM_NVN_CMDSTAT, once a frame

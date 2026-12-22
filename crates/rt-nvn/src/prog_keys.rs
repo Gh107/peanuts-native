@@ -14,14 +14,14 @@ use std::ffi::c_void;
 
 /// The side table's key for a serial: never 0 (the pointer map's empty slot) nor 1 (its tombstone); serials start at 1.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prog_id(serial: u64) -> *const c_void {
+pub extern "C" fn pn_nvn_prog_id(serial: u64) -> *const c_void {
     std::ptr::without_provenance(serial.wrapping_add(2) as usize)
 }
 
 /// Whether the program object `p` may drop the record its serial finds: the owner may, and so may anyone when it has none
 /// (keys a frame capture set). Only the addresses are compared.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_pso_prog_may_drop(owner: *const c_void, p: *const c_void) -> bool {
+pub extern "C" fn pn_nvn_prog_may_drop(owner: *const c_void, p: *const c_void) -> bool {
     owner.is_null() || owner == p
 }
 
@@ -49,14 +49,14 @@ mod tests {
 
     impl Table {
         fn key(&self, p: &Prog) -> Option<u64> {
-            Some(self.records.get(&pn_pso_prog_id(p.serial))?.1)
+            Some(self.records.get(&pn_nvn_prog_id(p.serial))?.1)
         }
 
         /// `pk_drop`
         fn drop(&mut self, p: &Prog) {
-            let id = pn_pso_prog_id(p.serial);
+            let id = pn_nvn_prog_id(p.serial);
             if let Some(&(owner, _)) = self.records.get(&id)
-                && pn_pso_prog_may_drop(owner, addr(p))
+                && pn_nvn_prog_may_drop(owner, addr(p))
             {
                 self.records.remove(&id);
             }
@@ -68,18 +68,18 @@ mod tests {
             self.serials += 1;
             p.serial = self.serials;
             self.records
-                .insert(pn_pso_prog_id(p.serial), (addr(p), key));
+                .insert(pn_nvn_prog_id(p.serial), (addr(p), key));
         }
     }
 
     #[test]
     fn an_id_is_never_a_reserved_key_of_the_pointer_map() {
         for s in 1..1000 {
-            let id = pn_pso_prog_id(s);
+            let id = pn_nvn_prog_id(s);
             assert!(id.addr() > 1, "serial {s}");
-            assert_ne!(id, pn_pso_prog_id(s + 1), "serial {s}");
+            assert_ne!(id, pn_nvn_prog_id(s + 1), "serial {s}");
         }
-        assert_eq!(pn_pso_prog_id(0).addr(), 2);
+        assert_eq!(pn_nvn_prog_id(0).addr(), 2);
     }
 
     #[test]
@@ -112,7 +112,7 @@ mod tests {
     fn anyone_may_drop_a_record_without_an_owner() {
         let mut t = Table::default();
         let e = Prog { serial: 7 };
-        t.records.insert(pn_pso_prog_id(7), (ptr::null(), 0xe1));
+        t.records.insert(pn_nvn_prog_id(7), (ptr::null(), 0xe1));
         t.drop(&e.clone());
         assert_eq!(t.key(&e), None);
     }

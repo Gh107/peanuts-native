@@ -164,7 +164,7 @@ int main(void) {
     CHECK(!nvn_prog_is_program(game), "the reused memory was taken as a program");
 
     // the queue bindings a finalize drops (vka_exec.c prog_unbind): the owner retires its serial and its records' copies go; a copy of the object retires none, and
-    // the owner's bindings stay (Ori and the Will of the Wisps draws with copies, crates/rt-pso prog_keys.rs); a binding of the object itself (a capture's replay) goes as before
+    // the owner's bindings stay (Ori and the Will of the Wisps draws with copies, crates/rt-nvn prog_keys.rs); a binding of the object itself (a capture's replay) goes as before
     CHECK(nvn_prog_bound_gone(p, game, 7), "the owner's finalize left a record's copy of its serial bound");
     CHECK(!nvn_prog_bound_gone(p, game, 0), "a copy's finalize dropped the owner's binding");
     CHECK(!nvn_prog_bound_gone(p, game, 8), "a finalize dropped another serial's binding");

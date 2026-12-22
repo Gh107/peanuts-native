@@ -9,11 +9,11 @@
 //! box, the HUD drawn from the font page).
 //!
 //! - A small pool ([`SMALL`] entries or fewer) gets a range for its IDs past the reserved ones only
-//!   ([`PN_MEM_DP_RESERVED`]: nvnDeviceGetInteger 0x11 / 0x12): 16 host entries for a 272-entry pool instead of 512.
+//!   ([`PN_NVN_DP_RESERVED`]: nvnDeviceGetInteger 0x11 / 0x12): 16 host entries for a 272-entry pool instead of 512.
 //!   Applications never register into the reserved IDs (Fire Emblem: Three Houses' pools fill from 256 up); registrations
 //!   into them are skipped, and the Android replay reads a bound handle's ID below 256 of a small pool as no descriptor
 //!   (`vka_bind.c` `ubo_tex_id` / `ubo_samp_id`) instead of base + ID, which is in the previous pool's range.
-//! - `limit`: the IDs the host table can address (textures [`PN_MEM_DP_TEX_IDS`], samplers 16,384); 0 for none. Only small
+//! - `limit`: the IDs the host table can address (textures [`PN_NVN_DP_TEX_IDS`], samplers 16,384); 0 for none. Only small
 //!   pools are held to it: a large pool always gets a range at the table's end, and its IDs past the table are dropped where
 //!   they are registered (`vka_tex_desc.c` `gpb_reg_samp`, `vka_treg.h` `treg`). Trails through Daybreak II keeps three
 //!   1,048,576-entry texture pools live: bases 0, 1 M and 2 M.
@@ -26,11 +26,11 @@ use std::ffi::c_void;
 use std::ptr;
 
 /// Pools a table numbers.
-pub const PN_MEM_DP_SLOTS: usize = 1024;
+pub const PN_NVN_DP_SLOTS: usize = 1024;
 /// The texture IDs the registry holds (`vka_treg.h`).
-pub const PN_MEM_DP_TEX_IDS: i32 = 16 << 20;
+pub const PN_NVN_DP_TEX_IDS: i32 = 16 << 20;
 /// The reserved IDs at every pool's start.
-pub const PN_MEM_DP_RESERVED: i32 = 256;
+pub const PN_NVN_DP_RESERVED: i32 = 256;
 const SMALL: i32 = 512;
 const SMALL_GRAIN: i32 = 16;
 const LARGE_GRAIN: i32 = 256;
@@ -38,13 +38,13 @@ const LARGE_GRAIN: i32 = 256;
 /// One pool, or a finalized pool's range.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct PnDescPool {
+pub struct PnNvnDescPool {
     /// Null: finalized.
     pub pool: *const c_void,
     /// What the pool's IDs are added to: `lo`, or `lo - 256` for a small pool.
     pub base: i32,
     /// The host entries the range holds: `lo..lo + cap`. `cap` 0: an alias, a pool over another one's storage that shares
-    /// its range, or a captured pool ([`pn_mem_dp_put`]); never handed out as a free range.
+    /// its range, or a captured pool ([`pn_nvn_dp_put`]); never handed out as a free range.
     pub lo: i32,
     pub cap: i32,
     pub small: bool,
@@ -57,8 +57,8 @@ pub struct PnDescPool {
 
 /// A host table's pools. All zero but `limit` is the empty table. The caller holds its lock.
 #[repr(C)]
-pub struct PnDescPools {
-    pub e: [PnDescPool; PN_MEM_DP_SLOTS],
+pub struct PnNvnDescPools {
+    pub e: [PnNvnDescPool; PN_NVN_DP_SLOTS],
     /// Slots made.
     pub n: u32,
     /// Where a new range starts.
@@ -71,10 +71,10 @@ pub struct PnDescPools {
     pub evicted: u32,
 }
 
-/// Why [`pn_mem_dp_id`] gave the ID it gave.
+/// Why [`pn_nvn_dp_id`] gave the ID it gave.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PnDescIdWhy {
+pub enum PnNvnDescIdWhy {
     Placed,
     /// A reserved ID of a small pool: skipped.
     Reserved,
@@ -87,10 +87,10 @@ pub enum PnDescIdWhy {
 /// A pool's ID in the host table.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PnDescId {
+pub struct PnNvnDescId {
     /// -1: skip it.
     pub id: i32,
-    pub why: PnDescIdWhy,
+    pub why: PnNvnDescIdWhy,
     /// Whether the pool is a small one.
     pub small: bool,
 }
@@ -99,13 +99,13 @@ const fn round_up(n: i32, grain: i32) -> i32 {
     n.wrapping_add(grain - 1) & !(grain - 1)
 }
 
-impl PnDescPools {
-    fn made(&self) -> &[PnDescPool] {
+impl PnNvnDescPools {
+    fn made(&self) -> &[PnNvnDescPool] {
         &self.e[..self.n as usize]
     }
 
     fn full(&self) -> bool {
-        self.n as usize == PN_MEM_DP_SLOTS
+        self.n as usize == PN_NVN_DP_SLOTS
     }
 
     fn slot(&self, pool: *const c_void) -> Option<usize> {
@@ -199,7 +199,7 @@ impl PnDescPools {
                 .iter()
                 .rposition(|e| e.store == store && e.cap == 0)
         })?;
-        self.e[slot] = PnDescPool {
+        self.e[slot] = PnNvnDescPool {
             pool,
             cap: 0,
             used: self.clock,
@@ -214,7 +214,7 @@ impl PnDescPools {
         if self.full()
             && let Some(v) = self.least_used_small(0)
         {
-            let PnDescPool { lo, cap, .. } = self.e[v];
+            let PnNvnDescPool { lo, cap, .. } = self.e[v];
             if cap >= need && !self.shared(v, lo) {
                 return Some((v, lo, cap));
             }
@@ -230,9 +230,9 @@ impl PnDescPools {
 
     fn add(&mut self, pool: *const c_void, n: i32, store: *const c_void) -> Option<i32> {
         // The first pool keeps base 0 and its whole range.
-        let mut small = self.n > 0 && n > PN_MEM_DP_RESERVED && n <= SMALL;
+        let mut small = self.n > 0 && n > PN_NVN_DP_RESERVED && n <= SMALL;
         let need = if small {
-            round_up(n - PN_MEM_DP_RESERVED, SMALL_GRAIN)
+            round_up(n - PN_NVN_DP_RESERVED, SMALL_GRAIN)
         } else {
             round_up(n, LARGE_GRAIN)
         };
@@ -267,7 +267,7 @@ impl PnDescPools {
         } else {
             return None;
         };
-        if small && lo < PN_MEM_DP_RESERVED {
+        if small && lo < PN_NVN_DP_RESERVED {
             // The first pool's range, from 0: a small pool there would number its IDs below 0, so it takes the range whole,
             // or a new one.
             if cap >= n {
@@ -276,8 +276,8 @@ impl PnDescPools {
                 lo = self.grow(cap, small)?;
             }
         }
-        let base = if small { lo - PN_MEM_DP_RESERVED } else { lo };
-        self.e[slot] = PnDescPool {
+        let base = if small { lo - PN_NVN_DP_RESERVED } else { lo };
+        self.e[slot] = PnNvnDescPool {
             pool,
             base,
             lo,
@@ -290,14 +290,14 @@ impl PnDescPools {
         Some(base)
     }
 
-    fn id(&mut self, pool: *const c_void, id: i32) -> PnDescId {
+    fn id(&mut self, pool: *const c_void, id: i32) -> PnNvnDescId {
         let Some(i) = self.slot(pool) else {
             let (id, why) = if self.evicted > 0 {
-                (-1, PnDescIdWhy::GivenUp)
+                (-1, PnNvnDescIdWhy::GivenUp)
             } else {
-                (id, PnDescIdWhy::NeverPlaced)
+                (id, PnNvnDescIdWhy::NeverPlaced)
             };
-            return PnDescId {
+            return PnNvnDescId {
                 id,
                 why,
                 small: false,
@@ -307,12 +307,12 @@ impl PnDescPools {
         self.hint = i as u32;
         let e = &mut self.e[i];
         e.used = self.clock;
-        let (id, why) = if e.small && id < PN_MEM_DP_RESERVED {
-            (-1, PnDescIdWhy::Reserved)
+        let (id, why) = if e.small && id < PN_NVN_DP_RESERVED {
+            (-1, PnNvnDescIdWhy::Reserved)
         } else {
-            (e.base.wrapping_add(id), PnDescIdWhy::Placed)
+            (e.base.wrapping_add(id), PnNvnDescIdWhy::Placed)
         };
-        PnDescId {
+        PnNvnDescId {
             id,
             why,
             small: e.small,
@@ -327,10 +327,10 @@ impl PnDescPools {
 /// descriptors are whatever its memory held.
 ///
 /// # Safety
-/// `pools` must point to a [`PnDescPools`] no other thread uses meanwhile. The other pointers are only compared.
+/// `pools` must point to a [`PnNvnDescPools`] no other thread uses meanwhile. The other pointers are only compared.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_dp_add(
-    pools: *mut PnDescPools,
+pub unsafe extern "C" fn pn_nvn_dp_add(
+    pools: *mut PnNvnDescPools,
     pool: *const c_void,
     n: i32,
     store: *const c_void,
@@ -342,13 +342,13 @@ pub unsafe extern "C" fn pn_mem_dp_add(
 /// The host ID of a pool's ID, for a registration or a bind; marks the pool used.
 ///
 /// # Safety
-/// As for [`pn_mem_dp_add`].
+/// As for [`pn_nvn_dp_add`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_dp_id(
-    pools: *mut PnDescPools,
+pub unsafe extern "C" fn pn_nvn_dp_id(
+    pools: *mut PnNvnDescPools,
     pool: *const c_void,
     id: i32,
-) -> PnDescId {
+) -> PnNvnDescId {
     // SAFETY: the caller's contract.
     unsafe { &mut *pools }.id(pool, id)
 }
@@ -356,9 +356,9 @@ pub unsafe extern "C" fn pn_mem_dp_id(
 /// The pool's slot, or -1.
 ///
 /// # Safety
-/// As for [`pn_mem_dp_add`].
+/// As for [`pn_nvn_dp_add`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_dp_slot(pools: *const PnDescPools, pool: *const c_void) -> i32 {
+pub unsafe extern "C" fn pn_nvn_dp_slot(pools: *const PnNvnDescPools, pool: *const c_void) -> i32 {
     // SAFETY: the caller's contract.
     unsafe { &*pools }.slot(pool).map_or(-1, |i| i as i32)
 }
@@ -366,9 +366,9 @@ pub unsafe extern "C" fn pn_mem_dp_slot(pools: *const PnDescPools, pool: *const 
 /// Live pools in the table, for the log.
 ///
 /// # Safety
-/// As for [`pn_mem_dp_add`].
+/// As for [`pn_nvn_dp_add`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_dp_live(pools: *const PnDescPools) -> i32 {
+pub unsafe extern "C" fn pn_nvn_dp_live(pools: *const PnNvnDescPools) -> i32 {
     // SAFETY: the caller's contract.
     let made = unsafe { &*pools }.made();
     made.iter().filter(|e| !e.pool.is_null()).count() as i32
@@ -377,9 +377,9 @@ pub unsafe extern "C" fn pn_mem_dp_live(pools: *const PnDescPools) -> i32 {
 /// The pool's Finalize: its range is free for a later pool, at its place (the table does not shrink).
 ///
 /// # Safety
-/// As for [`pn_mem_dp_add`].
+/// As for [`pn_nvn_dp_add`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_dp_release(pools: *mut PnDescPools, pool: *const c_void) {
+pub unsafe extern "C" fn pn_nvn_dp_release(pools: *mut PnNvnDescPools, pool: *const c_void) {
     // SAFETY: the caller's contract.
     let pools = unsafe { &mut *pools };
     if let Some(i) = pools.slot(pool) {
@@ -390,13 +390,13 @@ pub unsafe extern "C" fn pn_mem_dp_release(pools: *mut PnDescPools, pool: *const
 /// Adds a pool with the base a frame capture gives it (`vka_replay.c`); nothing when every slot is taken.
 ///
 /// # Safety
-/// As for [`pn_mem_dp_add`].
+/// As for [`pn_nvn_dp_add`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_dp_put(pools: *mut PnDescPools, pool: *const c_void, base: i32) {
+pub unsafe extern "C" fn pn_nvn_dp_put(pools: *mut PnNvnDescPools, pool: *const c_void, base: i32) {
     // SAFETY: the caller's contract.
     let pools = unsafe { &mut *pools };
     if !pools.full() {
-        pools.e[pools.n as usize] = PnDescPool {
+        pools.e[pools.n as usize] = PnNvnDescPool {
             pool,
             base,
             lo: base,
@@ -415,12 +415,12 @@ mod tests {
 
     const SAMPLERS: i32 = 4096 * 4;
 
-    struct Table(Box<PnDescPools>);
+    struct Table(Box<PnNvnDescPools>);
 
     impl Table {
         fn new(limit: i32) -> Self {
             // SAFETY: null pointers and zeros, as the C side's statics start.
-            let mut pools: Box<PnDescPools> = unsafe { Box::new(std::mem::zeroed()) };
+            let mut pools: Box<PnNvnDescPools> = unsafe { Box::new(std::mem::zeroed()) };
             pools.limit = limit;
             Self(pools)
         }
@@ -428,28 +428,28 @@ mod tests {
         /// Pool `k` of `n` entries over storage of its own.
         fn add(&mut self, k: usize, n: i32) -> i32 {
             // SAFETY: the table is this test's own.
-            unsafe { pn_mem_dp_add(&mut *self.0, pool(k), n, store(k)) }
+            unsafe { pn_nvn_dp_add(&mut *self.0, pool(k), n, store(k)) }
         }
 
-        fn id(&mut self, k: usize, id: i32) -> PnDescId {
+        fn id(&mut self, k: usize, id: i32) -> PnNvnDescId {
             // SAFETY: the table is this test's own.
-            unsafe { pn_mem_dp_id(&mut *self.0, pool(k), id) }
+            unsafe { pn_nvn_dp_id(&mut *self.0, pool(k), id) }
         }
 
         /// The base of a pool with a slot.
         fn base(&mut self, k: usize) -> Option<i32> {
-            let got = self.id(k, PN_MEM_DP_RESERVED);
-            (got.why == PnDescIdWhy::Placed).then_some(got.id - PN_MEM_DP_RESERVED)
+            let got = self.id(k, PN_NVN_DP_RESERVED);
+            (got.why == PnNvnDescIdWhy::Placed).then_some(got.id - PN_NVN_DP_RESERVED)
         }
 
         fn release(&mut self, k: usize) {
             // SAFETY: the table is this test's own.
-            unsafe { pn_mem_dp_release(&mut *self.0, pool(k)) }
+            unsafe { pn_nvn_dp_release(&mut *self.0, pool(k)) }
         }
 
         fn live(&self) -> u32 {
             // SAFETY: the table is this test's own.
-            unsafe { pn_mem_dp_live(&*self.0) as u32 }
+            unsafe { pn_nvn_dp_live(&*self.0) as u32 }
         }
     }
 
@@ -485,28 +485,28 @@ mod tests {
     #[test]
     fn a_release_makes_room_in_a_full_table() {
         let mut t = Table::new(0);
-        for k in 0..PN_MEM_DP_SLOTS {
+        for k in 0..PN_NVN_DP_SLOTS {
             t.add(k, 256);
         }
         t.release(3);
-        assert_eq!((t.add(PN_MEM_DP_SLOTS, 256), t.0.evicted), (3 * 256, 0));
+        assert_eq!((t.add(PN_NVN_DP_SLOTS, 256), t.0.evicted), (3 * 256, 0));
     }
 
     #[test]
     fn thousands_of_small_pools_leave_the_scenes_and_the_newest_alone() {
         // ASTLIBRA Revision: new 272-entry pools over fresh memory, none finalized.
-        for (limit, kept) in [(PN_MEM_DP_TEX_IDS, PN_MEM_DP_SLOTS as u32), (SAMPLERS, 700)] {
+        for (limit, kept) in [(PN_NVN_DP_TEX_IDS, PN_NVN_DP_SLOTS as u32), (SAMPLERS, 700)] {
             let mut t = Table::new(limit);
             t.add(0, 4096);
             for k in 1..=5000 {
                 let base = t.add(k, 272);
-                assert!(base + PN_MEM_DP_RESERVED >= 4096 && base + 272 <= limit);
+                assert!(base + PN_NVN_DP_RESERVED >= 4096 && base + 272 <= limit);
                 for newest in k.saturating_sub(3).max(1)..=k {
-                    assert!(t.base(newest).unwrap() + PN_MEM_DP_RESERVED >= 4096);
+                    assert!(t.base(newest).unwrap() + PN_NVN_DP_RESERVED >= 4096);
                 }
                 assert_eq!(t.base(0), Some(0));
             }
-            assert!(t.0.next <= limit.min(4096 + PN_MEM_DP_SLOTS as i32 * 16));
+            assert!(t.0.next <= limit.min(4096 + PN_NVN_DP_SLOTS as i32 * 16));
             assert!(t.live() >= kept);
             assert_eq!(t.0.evicted, 5001 - t.live());
             let mut newest: Vec<_> = (4990..=5000).map(|k| t.base(k).unwrap()).collect();
@@ -527,7 +527,7 @@ mod tests {
         // The table fills up: the pool in use keeps its range.
         for k in 3..2003 {
             let base = t.add(k, 257);
-            assert!(base + PN_MEM_DP_RESERVED >= 4096 && base + 257 <= SAMPLERS);
+            assert!(base + PN_NVN_DP_RESERVED >= 4096 && base + 257 <= SAMPLERS);
             assert_eq!(t.base(1), Some(4096 - 256));
         }
         assert_eq!(t.base(0), Some(0));
@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn large_pools_are_never_given_up_or_held_to_the_limit() {
         // Trails through Daybreak II; Fire Emblem: Three Houses; Dark Souls Remastered's 12 sampler pools.
-        let mut t = Table::new(PN_MEM_DP_TEX_IDS);
+        let mut t = Table::new(PN_NVN_DP_TEX_IDS);
         assert_eq!([0, 1, 2].map(|k| t.add(k, 1 << 20)), [0, 1 << 20, 2 << 20]);
         let mut t = Table::new(SAMPLERS);
         assert_eq!((t.add(0, 3856), t.add(1, 4096)), (0, 4096));
@@ -548,11 +548,11 @@ mod tests {
         }
         assert_eq!(t.0.evicted, 0);
 
-        let mut t = Table::new(PN_MEM_DP_TEX_IDS);
+        let mut t = Table::new(PN_NVN_DP_TEX_IDS);
         let bases = [1 << 20, 4096, 4096, 4096, 4096].map(|n| t.add(t.0.n as usize, n));
         let end = (1 << 20) + 4 * 4096;
         for k in 5..3005 {
-            assert!(t.add(k, 272) + PN_MEM_DP_RESERVED >= end);
+            assert!(t.add(k, 272) + PN_NVN_DP_RESERVED >= end);
         }
         assert_eq!([0, 1, 2, 3, 4].map(|k| t.base(k).unwrap()), bases);
         // The slots ran out, the table did not: a 512-entry pool takes a slot and a new range.
@@ -570,7 +570,7 @@ mod tests {
         t.add(0, 4096);
         let base = t.add(1, 4096);
         // SAFETY: the table is this test's own.
-        let alias = |t: &mut Table, k| unsafe { pn_mem_dp_add(&mut *t.0, pool(k), 4096, store(1)) };
+        let alias = |t: &mut Table, k| unsafe { pn_nvn_dp_add(&mut *t.0, pool(k), 4096, store(1)) };
         assert_eq!(alias(&mut t, 2), base);
         // One of the two is finalized: its range is not free yet.
         t.release(1);
@@ -584,33 +584,33 @@ mod tests {
 
     #[test]
     fn an_id_without_a_range_is_skipped() {
-        let mut t = Table::new(PN_MEM_DP_TEX_IDS);
+        let mut t = Table::new(PN_NVN_DP_TEX_IDS);
         t.add(0, 4096);
         for k in 1..=1100 {
             t.add(k, 272);
         }
-        let skipped = |why, small| PnDescId { id: -1, why, small };
-        assert_eq!(t.id(1, 256), skipped(PnDescIdWhy::GivenUp, false));
-        assert_eq!(t.id(1100, 10), skipped(PnDescIdWhy::Reserved, true));
+        let skipped = |why, small| PnNvnDescId { id: -1, why, small };
+        assert_eq!(t.id(1, 256), skipped(PnNvnDescIdWhy::GivenUp, false));
+        assert_eq!(t.id(1100, 10), skipped(PnNvnDescIdWhy::Reserved, true));
         assert_eq!((t.id(0, 10).id, t.id(0, 256).id), (10, 256));
 
         // Nothing given up yet: every slot is a large pool's.
-        let mut t = Table::new(PN_MEM_DP_TEX_IDS);
-        for k in 0..=PN_MEM_DP_SLOTS {
+        let mut t = Table::new(PN_NVN_DP_TEX_IDS);
+        for k in 0..=PN_NVN_DP_SLOTS {
             t.add(k, 256);
         }
-        let got = t.id(PN_MEM_DP_SLOTS, 300);
-        assert_eq!((got.id, got.why), (300, PnDescIdWhy::NeverPlaced));
+        let got = t.id(PN_NVN_DP_SLOTS, 300);
+        assert_eq!((got.id, got.why), (300, PnNvnDescIdWhy::NeverPlaced));
     }
 
     #[test]
     fn a_captured_pool_keeps_its_base() {
-        let mut t = Table::new(PN_MEM_DP_TEX_IDS);
+        let mut t = Table::new(PN_NVN_DP_TEX_IDS);
         // SAFETY: the table is this test's own.
-        unsafe { pn_mem_dp_put(&mut *t.0, pool(7), 70_000) };
+        unsafe { pn_nvn_dp_put(&mut *t.0, pool(7), 70_000) };
         assert_eq!(t.id(7, 123).id, 70_123);
         // SAFETY: as above.
-        let slots = [7, 8].map(|k| unsafe { pn_mem_dp_slot(&*t.0, pool(k)) });
+        let slots = [7, 8].map(|k| unsafe { pn_nvn_dp_slot(&*t.0, pool(k)) });
         assert_eq!(slots, [0, -1]);
     }
 }

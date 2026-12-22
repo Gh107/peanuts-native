@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The descriptor pool ranges and the command memory rooms of rt-memory against the C code they were ported from: the same
+// The descriptor pool ranges and the command memory rooms of rt-nvn against the C code they were ported from: the same
 // random operations on both, and the same results and tables after every one. The numbers are the same in every run.
 #include <stdarg.h>
 #include <stdio.h>
@@ -7,7 +7,7 @@
 #include <string.h>
 #include "old_nvn_cmdarena.h"
 #include "old_nvn_dpool.h"
-#include "pn_memory.h"
+#include "pn_nvn.h"
 
 enum { POOL_SEEDS = 36, POOL_OPS = 3000, ROOM_SEEDS = 50, ROOM_OPS = 3000 };
 
@@ -55,7 +55,7 @@ static void reached(const char *state, long times) {
 
 static const int limits[] = {0, 16384, NVN_DPOOL_TEX_IDS, 4096};
 static nvn_dpool_tab c_pools;
-static PnDescPools rust_pools;
+static PnNvnDescPools rust_pools;
 static char pool_objects[6000], storages[200];   // only their addresses are used
 
 static struct {
@@ -75,10 +75,10 @@ static void compare_pools(void) {
     SAME("hint", c_pools.hint, rust_pools.hint);
     SAME("clock", c_pools.clock, rust_pools.clock);
     SAME("evicted", c_pools.evicted, rust_pools.evicted);
-    if (op % 64 == 0) SAME("live pools", nvn_dpool_live(&c_pools), pn_mem_dp_live(&rust_pools));
+    if (op % 64 == 0) SAME("live pools", nvn_dpool_live(&c_pools), pn_nvn_dp_live(&rust_pools));
     for (int i = 0; i < c_pools.n; i++) {
         const nvn_dpool_ent *c = &c_pools.e[i];
-        const PnDescPool *rust = &rust_pools.e[i];
+        const PnNvnDescPool *rust = &rust_pools.e[i];
         SAME("a slot's pool", c->pool, rust->pool);
         SAME("a slot's base", c->base, rust->base);
         SAME("a slot's lo", c->lo, rust->lo);
@@ -97,7 +97,7 @@ static void add_pool(int pool, int entries, int storage, int limit_index, unsign
     unsigned evicted_before = c_pools.evicted;
 
     int c = nvn_dpool_add2(&c_pools, object, entries, store);
-    int rust = pn_mem_dp_add(&rust_pools, object, entries, store);
+    int rust = pn_nvn_dp_add(&rust_pools, object, entries, store);
     SAME("the base", c, rust);
 
     int slot = nvn_dpool_slot(&c_pools, object);
@@ -117,18 +117,18 @@ static void add_pool(int pool, int entries, int storage, int limit_index, unsign
 static void release_pool(int pool) {
     now_doing("release pool %d", pool);
     nvn_dpool_release(&c_pools, &pool_objects[pool]);
-    pn_mem_dp_release(&rust_pools, &pool_objects[pool]);
+    pn_nvn_dp_release(&rust_pools, &pool_objects[pool]);
 }
 
 static void use_pool(int pool, int id) {
     now_doing("ID %d of pool %d", id, pool);
     int why, small;
     int c = nvn_dpool_id(&c_pools, &pool_objects[pool], id, &why, &small);
-    PnDescId rust = pn_mem_dp_id(&rust_pools, &pool_objects[pool], id);
+    PnNvnDescId rust = pn_nvn_dp_id(&rust_pools, &pool_objects[pool], id);
     SAME("the host ID", c, rust.id);
     SAME("why", why, rust.why);
     SAME("small", small, rust.small);
-    SAME("the slot", nvn_dpool_slot(&c_pools, &pool_objects[pool]), pn_mem_dp_slot(&rust_pools, &pool_objects[pool]));
+    SAME("the slot", nvn_dpool_slot(&c_pools, &pool_objects[pool]), pn_nvn_dp_slot(&rust_pools, &pool_objects[pool]));
     pools_seen.ids[why]++;
 }
 
@@ -139,7 +139,7 @@ static void put_captured_pool(int pool, int base) {
         c_pools.e[c_pools.n++] = (nvn_dpool_ent){.pool = &pool_objects[pool], .base = base, .lo = base};
         pools_seen.captured++;
     }
-    pn_mem_dp_put(&rust_pools, &pool_objects[pool], base);
+    pn_nvn_dp_put(&rust_pools, &pool_objects[pool], base);
 }
 
 static void run_pools(int s) {
@@ -180,7 +180,7 @@ static void run_pools(int s) {
 // ---------- command memory rooms ----------
 
 static nvn_cmdarena c_rooms;
-static PnCmdRooms rust_rooms;
+static PnNvnCmdRooms rust_rooms;
 static uint8_t *next_chunk;                               // made-up addresses: no byte of a chunk is read or written
 static struct { uint8_t *start, *end; } commands[8];      // the command buffers' segments
 
@@ -207,13 +207,13 @@ static void grant_room(int command, size_t size) {
     int lane = nvn_cmdarena_lane_pick(&c_rooms);
     rooms_seen.all_open += c_rooms.l[lane].room != NULL;
     uint8_t *c = nvn_cmdarena_take(&c_rooms, lane, size);
-    SAME("the room", c, pn_mem_cmd_room(&rust_rooms, size));
+    SAME("the room", c, pn_nvn_cmd_room(&rust_rooms, size));
     if (!c) {
         size_t length = one_in(5) ? random_below(5000) : 65536;
         now_doing("grant %zu bytes to command buffer %d from a new chunk of %zu", size, command, length);
         nvn_cmdarena_add(&c_rooms, lane, next_chunk, length);
         c = nvn_cmdarena_take(&c_rooms, lane, size);
-        SAME("the room", c, pn_mem_cmd_room_in(&rust_rooms, next_chunk, length, size));
+        SAME("the room", c, pn_nvn_cmd_room_in(&rust_rooms, next_chunk, length, size));
         rooms_seen.chunks++;
         rooms_seen.unaligned += (uintptr_t)next_chunk % 8 != 0;
         rooms_seen.too_small += c == NULL;
@@ -227,7 +227,7 @@ static void end_recording(int command) {
     uint8_t *written_to = start ? start + random_below((unsigned)(end - start) + 2) : NULL;   // at most a byte past the end
     now_doing("end command buffer %d at %p, segment end %p", command, (void *)written_to, (void *)end);
     int c = nvn_cmdarena_end(&c_rooms, written_to, end);
-    SAME("given back", c, pn_mem_cmd_room_end(&rust_rooms, written_to, end));
+    SAME("given back", c, pn_nvn_cmd_room_end(&rust_rooms, written_to, end));
     if (c) {
         commands[command].start = commands[command].end = written_to;
         rooms_seen.given_back++;
@@ -241,7 +241,7 @@ static void reopen_room(int command, size_t size) {
     now_doing("reopen %zu bytes at %p for command buffer %d", size, (void *)at, command);
     int lane = nvn_cmdarena_lane_at(&c_rooms, at);
     uint8_t *c = lane < 0 ? NULL : nvn_cmdarena_take(&c_rooms, lane, size);
-    SAME("the room", c, pn_mem_cmd_room_reopen(&rust_rooms, at, size));
+    SAME("the room", c, pn_nvn_cmd_room_reopen(&rust_rooms, at, size));
     rooms_seen.reopened += c != NULL;
     set_segment(command, c, size);
 }
@@ -278,10 +278,10 @@ int main(void) {
     reached("small pools refused", pools_seen.small_refused);
     reached("pools sharing a range over the same storage", pools_seen.aliases);
     reached("captured pools", pools_seen.captured);
-    reached("IDs placed", pools_seen.ids[PnDescIdWhy_Placed]);
-    reached("reserved IDs skipped", pools_seen.ids[PnDescIdWhy_Reserved]);
-    reached("IDs of a pool given up", pools_seen.ids[PnDescIdWhy_GivenUp]);
-    reached("IDs of a pool never placed", pools_seen.ids[PnDescIdWhy_NeverPlaced]);
+    reached("IDs placed", pools_seen.ids[PnNvnDescIdWhy_Placed]);
+    reached("reserved IDs skipped", pools_seen.ids[PnNvnDescIdWhy_Reserved]);
+    reached("IDs of a pool given up", pools_seen.ids[PnNvnDescIdWhy_GivenUp]);
+    reached("IDs of a pool never placed", pools_seen.ids[PnNvnDescIdWhy_NeverPlaced]);
 
     for (int s = 1; s <= ROOM_SEEDS; s++) run_rooms(s);
     printf("command memory rooms: the same over %d seeds of %d operations\n", ROOM_SEEDS, ROOM_OPS);

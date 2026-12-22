@@ -13,13 +13,13 @@ NVN(nvnProgramFinalize, void, NVNprogram *p) {
     gpb_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; pk_drop((const prog_t *)p);
 }
 // a program's per-stage keys (side table: the program's serial → host object; bit i of ok = stage i computed). Kept by serial, as the replay keeps the program's resolved
-// shaders (vka_shader.c pr_find), not by the NVNprogram's address (crates/rt-pso prog_keys.rs): keyed by address, a copy of the object had no keys and made them at its first draw
+// shaders (vka_shader.c pr_find), not by the NVNprogram's address (crates/rt-nvn prog_keys.rs): keyed by address, a copy of the object had no keys and made them at its first draw
 // from the control section, which NVN guarantees only during SetShaders: Ori and the Will of the Wisps (Unity 2018.4) drew with copies whose sections it had reused, and
-// 32 vertex shaders got keys no split has. owner: the object SetShaders ran on (pn_pso_prog_may_drop)
+// 32 vertex shaders got keys no split has. owner: the object SetShaders ran on (pn_nvn_prog_may_drop)
 typedef struct { uint8_t key[6][8]; uint8_t ok; const prog_t *owner; const prog_snap_t *snap; } prog_keys_t;
 static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER; static plat_ptrmap_t *g_pk;   // a dedicated table (keys not shared with other side tables)
 static nvn_snap_arena_t g_snap_arena; static const prog_snap_t *g_zero_snap;   // immutable host program snapshots (nvn_progsnap.h)
-static const void *pk_id(const prog_t *p) { return pn_pso_prog_id(p->serial); }
+static const void *pk_id(const prog_t *p) { return pn_nvn_prog_id(p->serial); }
 static prog_keys_t *pk_get_locked(const prog_t *p, int make) {
     if (!g_pk && make) g_pk = plat_ptrmap_create();
     prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
@@ -29,7 +29,7 @@ static prog_keys_t *pk_get_locked(const prog_t *p, int make) {
 // Whether p may drop the keys its serial finds (as pk_drop decides); also when there are none left
 static int pk_owned_by(const prog_t *p) {
     pthread_mutex_lock(&g_pk_mu);
-    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL; int r = !k || pn_pso_prog_may_drop(k->owner, p);
+    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL; int r = !k || pn_nvn_prog_may_drop(k->owner, p);
     pthread_mutex_unlock(&g_pk_mu);
     return r;
 }
@@ -56,7 +56,7 @@ const prog_snap_t *pk_bind_snap(const prog_t *g, uint8_t key_out[6][8], uint8_t 
 static void pk_drop(const prog_t *p) {
     pthread_mutex_lock(&g_pk_mu);
     prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
-    if (k && pn_pso_prog_may_drop(k->owner, p)) { plat_ptrmap_remove(g_pk, pk_id(p)); free(k); }
+    if (k && pn_nvn_prog_may_drop(k->owner, p)) { plat_ptrmap_remove(g_pk, pk_id(p)); free(k); }
     pthread_mutex_unlock(&g_pk_mu);
 }
 
